@@ -36,7 +36,7 @@ pub enum MdPick {
 pub struct MdPane {
     pub view: Entity<MdView>,
     pub state: Rc<std::cell::RefCell<super::view::MdState>>,
-    pub key: (String, ViewKind, bool),
+    pub key: (String, ViewKind, bool, Option<gitvolt_core::forge::ForgeKind>),
     pub split: bool,
     _events: Subscription,
 }
@@ -109,6 +109,7 @@ impl GitVolt {
         let (id, worktree) = (tab.id, tab.worktree.clone());
         let by_sha: Rc<Vec<String>> =
             Rc::new(tab.graph.as_ref().map_or(Vec::new(), |g| g.by_sha.keys().map(|k| k.to_string()).collect()));
+        let forge = tab.forge.kind.map(|k| (crate::forge::mrview::link_env(tab), k));
         let Some(diff) = tab.diff.as_mut() else { return };
         diff.markdown = if pick_source { MdPick::Source } else { MdPick::Rendered };
         if !is_markdown(&diff.file) || diff.markdown != MdPick::Rendered {
@@ -135,7 +136,7 @@ impl GitVolt {
             path: old_path,
         };
         let split = wants_split(diff);
-        let key = (path.clone(), diff.view, split);
+        let key = (path.clone(), diff.view, split, forge.as_ref().map(|f| f.1));
         let content = if file_view {
             let shown = if new.is_empty() && !old.is_empty() { old } else { new };
             Content::Text(shown)
@@ -143,6 +144,7 @@ impl GitVolt {
             Content::Diff { old, new, split }
         };
         let env = LinkEnv {
+            users: None,
             kind: None,
             project: None,
             full_sha: Some(Rc::new(move |prefix: &str| {
@@ -150,11 +152,18 @@ impl GitVolt {
                 by_sha.iter().find(|s| s.starts_with(&p)).cloned()
             })),
         };
+        // On a forge, a file's references and flavour are its; loaded commits as ever.
+        let (env, flavor) = match forge {
+            Some((forge_env, kind)) => {
+                (LinkEnv { full_sha: env.full_sha.clone(), ..forge_env }, crate::forge::mrview::flavor_of(kind))
+            }
+            None => (env, Flavor::Github),
+        };
         let opts = MdOptions {
             ctx,
             old_ctx: Some(old_ctx),
             env,
-            flavor: Flavor::Github,
+            flavor,
             frontmatter: true,
             params,
             pane: true,
@@ -212,14 +221,7 @@ impl GitVolt {
                 }
             }
             MdEvent::ShowCommit { sha } => self.go_to_commit(sha.clone().into(), cx),
-            // The forge views aren't here yet: the page, then.
-            MdEvent::OpenMr { web_url, .. } => {
-                let url = web_url.clone();
-                let api = self.api.clone();
-                self.rt.spawn(async move {
-                    let _ = api.dispatch(gitvolt_core::api::Request::OpenUrl { url }).await;
-                });
-            }
+            MdEvent::OpenMr { number, web_url } => self.forge_open_or_browse(*number, web_url.clone(), cx),
             MdEvent::TooLarge => cx.notify(),
             MdEvent::Zoom(dir) => {
                 let dir = *dir;

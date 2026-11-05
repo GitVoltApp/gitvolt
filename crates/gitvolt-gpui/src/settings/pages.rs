@@ -1,7 +1,7 @@
 //! The registry (`registry.ts`) and the pages' settings (`pages/*.tsx`, and each feature's own).
 
 use super::frame::{self, bound, input_box, plain_button, set_bound};
-use crate::app::{GitVolt, icon};
+use crate::app::GitVolt;
 use crate::theme;
 use crate::ui::arm;
 use crate::ui::controls::{self, OnSelect};
@@ -268,7 +268,7 @@ pub fn pages() -> &'static [Page] {
                 scope: Scope::Profile,
                 icon: "key-round",
                 summary: fixed("accounts"),
-                body: Some(accounts_body),
+                body: Some(crate::forge::accounts::body),
             },
             Page {
                 id: "hosts",
@@ -1444,7 +1444,11 @@ fn target_remote(this: &mut GitVolt, def: &'static Def, _: &mut Window, cx: &mut
     let weak = cx.weak_entity();
     let on_change: OnSelect<String> = Rc::new(move |v, _, cx| {
         let value = if v.is_empty() { Value::Null } else { json!(v) };
-        weak.update(cx, |this, cx| set_bound(this, &def.binding, value, cx)).ok();
+        weak.update(cx, |this, cx| {
+            set_bound(this, &def.binding, value, cx);
+            this.forge_accounts_changed(cx);
+        })
+        .ok();
     });
     div()
         .flex()
@@ -1467,18 +1471,6 @@ fn gitflow_control(this: &mut GitVolt, _: &'static Def, _: &mut Window, cx: &mut
         ),
     )
     .into_any_element()
-}
-
-/// Accounts belong to the forge round: the page holds its place.
-fn accounts_body(_: &mut GitVolt, _: &mut Window, _: &mut Context<GitVolt>) -> Vec<AnyElement> {
-    vec![
-        div()
-            .mt(px(16.))
-            .text_color(theme::text_secondary())
-            .child("Forge accounts come with the merge request views.")
-            .child(div().child(icon("key-round", 14., theme::text_disabled())))
-            .into_any_element(),
-    ]
 }
 
 #[cfg(test)]

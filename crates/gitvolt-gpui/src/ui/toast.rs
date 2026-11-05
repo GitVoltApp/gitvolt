@@ -55,6 +55,11 @@ pub fn show(message: impl Into<SharedString>, cx: &mut App) {
     show_with(message, Options::default(), cx);
 }
 
+/// A toast that says something failed.
+pub fn show_error(message: impl Into<SharedString>, cx: &mut App) {
+    show_with(message, Options { error: true, ..Default::default() }, cx);
+}
+
 pub fn show_with(message: impl Into<SharedString>, options: Options, cx: &mut App) {
     let left = duration(&options);
     let t = &mut Ui::get_mut(cx).toast;
@@ -150,16 +155,20 @@ pub(super) fn element(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
         .child(message)
         .children(o.actions.iter().enumerate().map(|(i, a)| {
             let run = a.run.clone();
-            div()
-                .id(("toast-action", i))
-                .text_color(theme::link())
-                .cursor_pointer()
-                .hover(|d| d.underline())
-                .on_click(move |_, window, cx| {
-                    dismiss(cx);
-                    run(window, cx);
-                })
-                .child(a.label.clone())
+            let key = format!("toast-action:{}", a.label);
+            crate::ui::anchor(
+                key,
+                div()
+                    .id(("toast-action", i))
+                    .text_color(theme::link())
+                    .cursor_pointer()
+                    .hover(|d| d.underline())
+                    .on_click(move |_, window, cx| {
+                        dismiss(cx);
+                        run(window, cx);
+                    })
+                    .child(a.label.clone()),
+            )
         }))
         .when(o.sticky, |d| {
             d.child(

@@ -72,6 +72,7 @@ pub struct SettingsUi {
     /// Hosts' "Add a host" kind.
     pub host_kind: String,
     pub keyboard_filter: Option<Entity<TextInput>>,
+    pub accounts: crate::forge::accounts::AccountsUi,
 }
 
 impl Default for SettingsUi {
@@ -109,6 +110,7 @@ impl Default for SettingsUi {
             file_colours: Default::default(),
             host_kind: "gitlab".into(),
             keyboard_filter: None,
+            accounts: Default::default(),
         }
     }
 }
@@ -123,6 +125,7 @@ impl GitVolt {
         ui.floating = false;
         ui.flash = focus.map(str::to_string);
         ui.nav_cursor = None;
+        ui.accounts.asked = false;
         if let Some(page) = focus.and_then(pages::def).map(|d| d.page) {
             ui.page = page.to_string();
         }

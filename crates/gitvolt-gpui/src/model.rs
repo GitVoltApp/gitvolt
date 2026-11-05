@@ -507,6 +507,8 @@ pub struct RowView {
     pub parents: Vec<String>,
     /// A stash's branch, dimmed after its text.
     pub stash_branch: Option<SharedString>,
+    /// References in its message (`!12`, `group/project#3`): the menu's `Open !12`.
+    pub mr_refs: Vec<String>,
     /// The first line of its body, dimmed after the summary.
     pub body: SharedString,
     pub wip: Option<WipCounts>,
@@ -649,6 +651,7 @@ fn row_view(r: &RowPayload, chips: Vec<Chip>) -> RowView {
         email: r.author_email.clone(),
         parents: r.parents.clone(),
         stash_branch: stash_branch.map(Into::into),
+        mr_refs: r.mr_refs.clone(),
         body: r.body_first_line.clone().into(),
         collapsed: r.collapsed.as_ref().map(|c| Collapsed {
             key: c.key.clone(),
@@ -828,6 +831,7 @@ mod tests {
             email: String::new(),
             parents: parents.iter().map(|p| p.to_string()).collect(),
             stash_branch: None,
+            mr_refs: Vec::new(),
             body: SharedString::default(),
             wip: None,
             collapsed: None,
@@ -880,6 +884,7 @@ mod membership_tests {
             email: String::new(),
             parents: parents.iter().map(|p| p.to_string()).collect(),
             stash_branch: None,
+            mr_refs: Vec::new(),
             body: SharedString::default(),
             wip: None,
             collapsed: None,

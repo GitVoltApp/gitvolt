@@ -3113,6 +3113,7 @@ dependencies = [
  "onig",
  "pulldown-cmark",
  "raw-window-handle",
+ "serde",
  "serde_json",
  "similar",
  "smallvec",

@@ -3280,6 +3280,7 @@ mod ui_tests {
             email: String::new(),
             parents: vec!["abc".into()],
             stash_branch: None,
+            mr_refs: Vec::new(),
             body: SharedString::default(),
             wip: Some(Default::default()),
             collapsed: None,

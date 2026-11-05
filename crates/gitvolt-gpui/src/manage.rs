@@ -254,6 +254,7 @@ impl GitVolt {
         };
         let keep = [watch(&url, None, cx), watch(&name, Some(edited.clone()), cx)];
         let focus = url.read(cx).focus.clone();
+        let forks_ui = self.forks_open(cx);
         let stops = [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)];
         let mut m = modal::Modal::new(ID, move |window, cx| {
             let u = url.read(cx).text().trim().to_string();
@@ -316,6 +317,7 @@ impl GitVolt {
                             move |window, cx| send2(window, cx),
                         )),
                 )
+                .when_some(forks_ui.as_ref(), |d, f| d.child(crate::forge::accounts_forks::section(f, ID, window, cx)))
                 .into_any_element()
         })
         .width(520.)

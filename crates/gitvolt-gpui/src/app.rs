@@ -80,6 +80,8 @@ pub struct OpenAs {
     pub activate: bool,
 }
 
+pub type AfterReload = Box<dyn FnOnce(&mut GitVolt, &mut Context<GitVolt>)>;
+
 pub struct Tab {
     pub id: u32,
     pub name: SharedString,
@@ -102,6 +104,14 @@ pub struct Tab {
     pub revealed: Option<String>,
     pub graph: Option<Rc<GraphView>>,
     pub side: SideState,
+    /// Each MR/PR view's own state, by number: it outlives closing the view.
+    pub mr_views: HashMap<u64, crate::forge::mrview::MrUi>,
+    /// What waits for the next reload to land.
+    /// The Create MR/PR flyout, while it's open.
+    pub create: Option<crate::forge::create::CreateUi>,
+    pub after_reload: Vec<AfterReload>,
+    /// The tab's forge state, in memory.
+    pub forge: crate::forge::store::TabForge,
     pub selected: Option<usize>,
     pub commit: Option<Commit>,
     pub files: Option<Files>,
@@ -217,6 +227,10 @@ impl Tab {
             revealed: None,
             graph: None,
             side: SideState::new(id, cx),
+            mr_views: HashMap::new(),
+            create: None,
+            after_reload: Vec::new(),
+            forge: Default::default(),
             selected: None,
             commit: None,
             files: None,
@@ -355,6 +369,13 @@ pub struct GitVolt {
     pub retired_images: Rc<std::cell::RefCell<Vec<Arc<RenderImage>>>>,
     /// Measuring (`GITVOLT_BENCH`, bench.rs): called once per frame.
     pub frame_hook: Option<FrameHook>,
+    /// The shown tab's forge poller.
+    pub forge_poller: Option<crate::forge::poll::Poller>,
+    pub after_stack_push: Option<crate::stacks::AfterPush>,
+    /// The control Tab is on in a flyout.
+    pub flyout_kb: Option<String>,
+    /// The MR/PR view's edge being dragged: where it started, the width then, docked.
+    pub mr_drag: Option<(f32, f32, bool)>,
     /// A Markdown field on its own, for a script: the forge views will hold theirs.
     pub field_demo: Option<Entity<crate::md::field::MarkdownField>>,
     /// The window, for what an answer from the core has to ask or open.
@@ -398,6 +419,10 @@ impl GitVolt {
         crate::ui::Ui::get_mut(cx).app_keys =
             Some(Rc::new(move |k, window, cx| weak.update(cx, |v, cx| v.app_key(k, window, cx)).unwrap_or(false)));
         Self {
+            flyout_kb: None,
+            after_stack_push: None,
+            forge_poller: None,
+            mr_drag: None,
             base_font: font.clone(),
             settings_ui: Default::default(),
             prefs: serde_json::json!({ "density": "standard", "advanceAfterStage": true }),
@@ -791,6 +816,7 @@ impl GitVolt {
                         tab.reveal = None;
                         crate::bench::mark("graph_read");
                         tab.side.sections = sections.0;
+                        tab.sync_mr_section(cx);
                         tab.side.relist(cx);
                         tab.error = None;
                         this.sync_row_drafts(repo, cx);
@@ -834,6 +860,14 @@ impl GitVolt {
                 }
                 if let Some(sha) = pending {
                     this.go_to_sha(&sha, cx);
+                }
+                let waiting = this
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.id == repo)
+                    .map_or(Vec::new(), |t| std::mem::take(&mut t.after_reload));
+                for f in waiting {
+                    f(this, cx);
                 }
                 cx.notify();
             })
@@ -1937,7 +1971,8 @@ fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoElement {
                 .min_w_0()
                 .gap(px(4.))
                 .child(field("toolbar.repo", "REPOSITORY", repo_name, false, repo_menu, cx))
-                .child(tip("Check out a local branch", field("toolbar.branch", "BRANCH", branch, true, repo_menu, cx))),
+                .child(tip("Check out a local branch", field("toolbar.branch", "BRANCH", branch, true, repo_menu, cx)))
+                .children(crate::forge::review::zones::review_chip(this, cx)),
         )
         .child(
             div()
@@ -2130,6 +2165,7 @@ impl Render for GitVolt {
             window.focus(&handle, cx);
         }
         crate::ui::begin_frame(window, cx);
+        self.forge_sync_poller(cx);
         self.measure_editor_font(window);
         self.window = Some(window.window_handle());
         if let (Some(hook), Some(tab)) = (self.frame_hook.as_mut(), self.tabs.get_mut(self.active)) {
@@ -2161,10 +2197,14 @@ impl Render for GitVolt {
             self.sidebar_w
         };
         let center = viewport.width.as_f32() - left - if details.is_some() { self.details_w + 1. } else { 0. };
+        // A docked MR/PR view is a pane beside the graph, which shrinks to fit.
+        let center_room = center;
+        let center = center - self.mr_dock_width(center_room).unwrap_or(0.);
         let body_h = viewport.height.as_f32() - TITLE_H - TAB_H - TOOLBAR_H - STATUS_H;
         if let Some(m) = self.tabs.get_mut(self.active).and_then(Tab::merge_shown_mut) {
             m.set_size(center, body_h - crate::metrics::panel_bar_h());
         }
+        self.review_sync(window, cx);
         if let Some(tab) = self.tabs.get_mut(self.active) {
             let (width, height) = match &tab.history {
                 Some(h) => {
@@ -2208,6 +2248,7 @@ impl Render for GitVolt {
                 }
             }
         }
+        let submit_popover = crate::forge::review::zones::submit_popover(self, window, cx);
         let tab = self.tabs.get(self.active);
         let strip = tab.filter(|_| folded && !no_sidebar).map(|t| narrow_strip(t, cx));
         let menu = tab.and_then(|t| open_in_menu(t, cx));
@@ -2238,6 +2279,21 @@ impl Render for GitVolt {
                 Some(panel) => panel,
                 None => graph_table(self, center, window, cx),
             }
+        };
+        let main = match crate::forge::mrview::mr_flyout(self, center_room, window, cx) {
+            Some((flyout, true)) => {
+                div().flex().flex_1().min_w_0().min_h_0().child(flyout).child(main).into_any_element()
+            }
+            Some((flyout, false)) => div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(main)
+                .child(div().absolute().left_0().top_0().bottom_0().flex().child(flyout))
+                .into_any_element(),
+            None => main,
         };
         let banner_list = self.tabs.get(self.active).map_or(Vec::new(), |t| self.banner_list(t, cx));
         let banners = crate::ui::banner::banners(&banner_list);
@@ -2296,6 +2352,10 @@ impl Render for GitVolt {
                 if crate::ui::input::is_typing(window) {
                     return;
                 }
+                if this.flyout_key(k, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if (k.key == "enter" && this.activate_open_in(cx))
                     || this.sidebar_key(k, cx)
                     || this.file_list_key(k, cx)
@@ -2304,8 +2364,8 @@ impl Render for GitVolt {
                     cx.stop_propagation();
                 }
             }))
-            .on_action(cx.listener(|this, _: &ClearSelection, _, cx| {
-                if this.close_open_in(cx) || this.close_reveal(cx) {
+            .on_action(cx.listener(|this, _: &ClearSelection, window, cx| {
+                if this.flyout_escape(window, cx) || this.close_open_in(cx) || this.close_reveal(cx) {
                 } else if this.tabs.get(this.active).is_some_and(|t| t.history.is_some()) {
                     this.close_history(cx);
                 } else if this.diff_open() {
@@ -2394,6 +2454,8 @@ impl Render for GitVolt {
             .child(app)
             .children(settings)
             .children(font_picker)
+            .children(submit_popover)
+            .children(self.flyout_ring(cx))
             .children(overlays)
             .children(resize_handles(window))
             .into_any_element()
@@ -2434,6 +2496,7 @@ pub mod tests {
             email: String::new(),
             parents: Vec::new(),
             stash_branch: None,
+            mr_refs: Vec::new(),
             body: SharedString::default(),
             wip: None,
             collapsed: None,

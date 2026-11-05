@@ -78,7 +78,10 @@ impl Hit {
     }
 }
 
+pub type Toolbar = Rc<dyn Fn(&mut App) -> AnyElement>;
+
 pub struct MarkdownField {
+    toolbar: Option<Toolbar>,
     pub input: Entity<TextInput>,
     preview: Entity<MdView>,
     preview_focus: FocusHandle,
@@ -122,6 +125,7 @@ impl MarkdownField {
         let preview = cx.new(|cx| MdView::new(md, api, rt, retired, cx));
         let subs = vec![cx.subscribe(&input, |this, _, e: &InputEvent, cx| this.on_input(e, cx))];
         Self {
+            toolbar: None,
             input,
             preview,
             preview_focus: cx.focus_handle(),
@@ -151,6 +155,11 @@ impl MarkdownField {
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.input.update(cx, |i, cx| i.set_text(text, cx));
         cx.notify();
+    }
+
+    /// What sits at the end of the tabs' row: a template's picker.
+    pub fn set_toolbar(&mut self, build: Toolbar) {
+        self.toolbar = Some(build);
     }
 
     pub fn set_disabled(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -480,6 +489,7 @@ impl Render for MarkdownField {
                 cx.stop_propagation();
             }
         };
+        let tool = self.toolbar.clone().map(|b| b(cx));
         let foot = format!("Markdown supported · {} to preview", crate::commands::display_chord("Mod+Shift+P"));
         div()
             .id("md-field")
@@ -520,6 +530,8 @@ impl Render for MarkdownField {
                     .bg(theme::panel_bg1())
                     .border_b_1()
                     .border_color(theme::wip_input_border())
+                    .justify_between()
+                    .items_center()
                     .child(
                         div().flex().gap(px(2.)).child(self.tab("md-write", "Write", Mode::Write, cx)).child(self.tab(
                             "md-preview",
@@ -527,7 +539,8 @@ impl Render for MarkdownField {
                             Mode::Preview,
                             cx,
                         )),
-                    ),
+                    )
+                    .children(tool),
             )
             .child(
                 div()
