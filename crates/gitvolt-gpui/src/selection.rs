@@ -223,8 +223,8 @@ impl GitVolt {
                 let Some(ix) = tab.selected else { return false };
                 let ghosts = g.rows[ix].ghosts.clone();
                 let handle = tab.list.0.borrow().base_handle.clone();
-                let at =
-                    handle.bounds().origin + point(px(300.), handle.offset().y + px(ix as f32 * crate::model::ROW_H));
+                let at = handle.bounds().origin
+                    + point(px(300.), handle.offset().y + px(ix as f32 * crate::metrics::row_h()));
                 self.open_ghosts(ghosts, Bounds::new(at, size(px(8.), px(8.))), window, cx);
             }
             "enter"
@@ -263,7 +263,7 @@ impl GitVolt {
                 crate::ui::menu::open_context_for(
                     format!("row:{ix}"),
                     rows,
-                    point(x, top + px((ix + 1) as f32 * crate::model::ROW_H)),
+                    point(x, top + px((ix + 1) as f32 * crate::metrics::row_h())),
                     window,
                     cx,
                 );
@@ -403,7 +403,9 @@ impl GitVolt {
             return;
         }
         let api = self.api.clone();
-        let done = self.rt.spawn(async move { api.dispatch(Request::FileList { repo, spec }).await });
+        let done = self
+            .rt
+            .spawn(async move { api.dispatch(Request::FileList { repo: crate::app::core_repo(repo), spec }).await });
         cx.spawn(async move |this, cx| {
             let answer = done.await;
             this.update(cx, |this, cx| {
@@ -715,12 +717,9 @@ fn compare_commit(id: &str, row: Option<&RowView>) -> AnyElement {
         .child(avatar(&row.author, &row.email, 20.))
         .child(card)
         .child(
-            div()
-                .flex_none()
-                .text_size(px(12.))
-                .line_height(px(16.8))
-                .text_color(theme::text_normal())
-                .child(row.date.clone()),
+            div().flex_none().text_size(px(12.)).line_height(px(16.8)).text_color(theme::text_normal()).child(
+                if row.time > 0 { SharedString::from(crate::model::date_cell(row.time)) } else { row.date.clone() },
+            ),
         )
         .into_any_element()
 }

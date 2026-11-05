@@ -169,7 +169,7 @@ pub fn open_request(
         }
     };
     Ok(Request::OpenIn {
-        repo,
+        repo: crate::app::core_repo(repo),
         worktree,
         path: file.path.to_string(),
         line: None,
@@ -189,13 +189,27 @@ pub struct OpenIn {
 }
 
 impl GitVolt {
+    /// `configuredOpenerId`, else the last used: the repository's own editor over the profile's.
+    pub fn default_opener_id(&self) -> Option<String> {
+        let path = self.tabs.get(self.active).map(|t| t.repo_path.as_str());
+        let repo = path.map(|p| &self.profile["repos"][p]["editor"]).filter(|c| !c.is_null());
+        let choice = repo.unwrap_or(&self.profile["editor"]);
+        match choice["kind"].as_str() {
+            Some("custom") => Some("custom".to_string()),
+            Some(_) => choice["id"].as_str().map(str::to_string),
+            None => self.last_opener.clone(),
+        }
+    }
+
     /// Asks the core for the openers: when a tab opens, and again as its menu opens.
     pub fn list_openers(&mut self, repo: u32, cx: &mut Context<Self>) {
         if cfg!(test) {
             return;
         }
         let api = self.api.clone();
-        let read = self.rt.spawn(async move { api.dispatch(Request::ListOpenersFor { repo }).await });
+        let read = self
+            .rt
+            .spawn(async move { api.dispatch(Request::ListOpenersFor { repo: crate::app::core_repo(repo) }).await });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(v)) = read.await else { return };
             this.update(cx, |this, cx| {
@@ -255,7 +269,7 @@ impl GitVolt {
     /// The toggle, or ↓ on it: the menu opens on the default opener. Pressed again it closes.
     pub fn toggle_open_in(&mut self, cx: &mut Context<Self>) {
         let Some((rows, _)) = self.open_in_menu_rows() else { return };
-        let last = self.last_opener.clone();
+        let last = self.default_opener_id();
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         if tab.open_in.menu.take().is_none() {
             let list = tab.open_in.openers.clone().unwrap_or_default();
@@ -388,7 +402,7 @@ pub fn open_in_menu(tab: &Tab, cx: &mut Context<GitVolt>) -> Option<impl IntoEle
         .border_color(theme::section_border())
         .rounded(px(6.))
         .shadow(vec![BoxShadow {
-            color: theme::a(0x00000073),
+            color: theme::shadow_popup(),
             offset: point(px(0.), px(6.)),
             blur_radius: px(20.),
             spread_radius: px(0.),

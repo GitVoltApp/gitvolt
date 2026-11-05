@@ -28,7 +28,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub const LINE_H: f32 = 18.;
 const COLOUR_CHUNK: usize = 128;
 /// A switch keeps the previous file up this long while the next one is read.
 const SWITCH_WAIT: Duration = Duration::from_millis(200);
@@ -40,10 +39,13 @@ const BAR_H: f32 = 29.;
 pub const RULER_W: f32 = 10.;
 /// The panes' gutter: the hunk column, the numbers, the line buttons' lane.
 pub const HUNK_W: f32 = 18.;
-pub const NUM_W: f32 = 40.;
 pub const LANE_W: f32 = 22.;
-pub const PANE_GUTTER: f32 = HUNK_W + NUM_W + LANE_W;
-pub const OUT_GUTTER: f32 = NUM_W + 10.;
+pub fn pane_gutter() -> f32 {
+    HUNK_W + crate::diff::view::num_w() + LANE_W
+}
+pub fn out_gutter() -> f32 {
+    crate::diff::view::num_w() + 10.
+}
 const MINIMAP_MAX: f32 = 120.;
 
 /// Monaco's minimap for an editor this wide: a character a pixel wide, 8 px of gutter, 120 columns at most.
@@ -112,7 +114,7 @@ impl TextView {
     }
 
     pub fn content(&self) -> f32 {
-        self.line_count() as f32 * LINE_H
+        self.line_count() as f32 * crate::metrics::line_h()
     }
 
     pub fn max_scroll(&self) -> f32 {
@@ -121,12 +123,13 @@ impl TextView {
 
     /// Where line `n` (0-based) goes to stand in the middle.
     fn centre_on(&self, n: usize) -> f32 {
-        (n as f32 * LINE_H - (self.height - LINE_H) / 2.).clamp(0., self.max_scroll())
+        (n as f32 * crate::metrics::line_h() - (self.height - crate::metrics::line_h()) / 2.)
+            .clamp(0., self.max_scroll())
     }
 
     /// The line at `y` px from the editor's top.
     pub fn line_at(&self, y: f32) -> usize {
-        (((y + self.scroll) / LINE_H).max(0.) as usize).min(self.line_count() - 1)
+        (((y + self.scroll) / crate::metrics::line_h()).max(0.) as usize).min(self.line_count() - 1)
     }
 }
 
@@ -170,11 +173,11 @@ impl SidePane {
             self.anchor = None;
         }
         self.caret = at;
-        let n = at.0 as f32 * LINE_H;
+        let n = at.0 as f32 * crate::metrics::line_h();
         if n < self.view.scroll {
             self.view.scroll = n;
-        } else if n + LINE_H > self.view.scroll + self.view.height {
-            self.view.scroll = n + LINE_H - self.view.height;
+        } else if n + crate::metrics::line_h() > self.view.scroll + self.view.height {
+            self.view.scroll = n + crate::metrics::line_h() - self.view.height;
         }
     }
 }
@@ -242,11 +245,11 @@ impl Output {
     }
 
     pub fn show_caret(&mut self) {
-        let n = self.caret_line() as f32 * LINE_H;
+        let n = self.caret_line() as f32 * crate::metrics::line_h();
         if n < self.view.scroll {
             self.view.scroll = n;
-        } else if n + LINE_H > self.view.scroll + self.view.height {
-            self.view.scroll = (n + LINE_H - self.view.height).min(self.view.max_scroll());
+        } else if n + crate::metrics::line_h() > self.view.scroll + self.view.height {
+            self.view.scroll = (n + crate::metrics::line_h() - self.view.height).min(self.view.max_scroll());
         }
     }
 }
@@ -736,8 +739,9 @@ impl GitVolt {
         }
         let api = self.api.clone();
         let (w, p) = (worktree.clone(), path.clone());
-        let read =
-            self.rt.spawn(async move { api.dispatch(Request::ConflictFile { repo, worktree: w, path: p }).await });
+        let read = self.rt.spawn(async move {
+            api.dispatch(Request::ConflictFile { repo: crate::app::core_repo(repo), worktree: w, path: p }).await
+        });
         cx.spawn(async move |this, cx| {
             let answer = read.await.unwrap_or_else(|e| Err(GbError::other(e.to_string())));
             this.update(cx, |this, cx| {
@@ -806,6 +810,15 @@ impl GitVolt {
             }
         }
         cx.notify();
+    }
+
+    /// A new theme's token colours for the tool on `repo`'s tab.
+    pub fn recolour_merge(&mut self, repo: u32, cx: &mut Context<Self>) {
+        let Some(generation) = self.merge_tab(repo).and_then(|t| t.merge.as_ref()).map(|m| m.generation) else {
+            return;
+        };
+        self.merge_generation += 1;
+        self.colour_merge(repo, generation, cx);
     }
 
     /// Colours the panes and the output, from their tops.
@@ -996,7 +1009,7 @@ impl GitVolt {
         let ctx = WriteCtx { repo, worktree: worktree.clone() };
         let (send_path, send_worktree) = (path.clone(), worktree.clone());
         let (done_path, stale_path, stale_worktree, stale_text) = (path.clone(), path, worktree, text.clone());
-        let w = Write::new(&ctx, move |asked| call("resolveFile", json!({ "repo": repo, "worktree": send_worktree, "path": send_path, "resolution": { "kind": "text", "text": text }, "base": base, "confirmMarkers": asked.markers, "confirmDiscard": asked.discard })))
+        let w = Write::new(&ctx, move |asked| call("resolveFile", json!({ "repo": crate::app::core_repo(repo), "worktree": send_worktree, "path": send_path, "resolution": { "kind": "text", "text": text }, "base": base, "confirmMarkers": asked.markers, "confirmDiscard": asked.discard })))
             .on_success(move |this, out, cx| {
                 this.toast_submodule_behind(out, cx);
                 this.merge_left_resolved(repo, Some(done_path.clone()), cx);
@@ -1069,8 +1082,9 @@ impl GitVolt {
         }
         let api = self.api.clone();
         let (w, p) = (worktree.clone(), path.clone());
-        let read =
-            self.rt.spawn(async move { api.dispatch(Request::ConflictFile { repo, worktree: w, path: p }).await });
+        let read = self.rt.spawn(async move {
+            api.dispatch(Request::ConflictFile { repo: crate::app::core_repo(repo), worktree: w, path: p }).await
+        });
         cx.spawn(async move |this, cx| {
             let now = read.await.unwrap_or_else(|e| Err(GbError::other(e.to_string())));
             this.update(cx, |this, cx| {
@@ -1112,7 +1126,7 @@ impl GitVolt {
     ) {
         let (repo, worktree) = (ctx.repo, ctx.worktree.clone());
         let (done_path, stale_path) = (path.clone(), path.clone());
-        let w = Write::new(ctx, move |asked| call("resolveFile", json!({ "repo": repo, "worktree": worktree, "path": path, "resolution": { "kind": kind }, "base": base, "confirmMarkers": asked.markers, "confirmDiscard": asked.discard })))
+        let w = Write::new(ctx, move |asked| call("resolveFile", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "path": path, "resolution": { "kind": kind }, "base": base, "confirmMarkers": asked.markers, "confirmDiscard": asked.discard })))
             .origin(origin)
             .on_success(move |this, out, cx| {
                 this.toast_submodule_behind(out, cx);
@@ -1420,7 +1434,10 @@ mod tests {
             .output()
             .unwrap();
         assert!(!out.status.success());
-        let body = call("conflictFile", json!({ "repo": f.repo, "worktree": f.worktree, "path": "a.txt" }));
+        let body = call(
+            "conflictFile",
+            json!({ "repo": crate::app::core_repo(f.repo), "worktree": f.worktree, "path": "a.txt" }),
+        );
         let v = f.ok(body).await;
         let file = ConflictFile::of(&v).unwrap();
         assert!(file.textual());
@@ -1431,7 +1448,7 @@ mod tests {
         let save = |text: &str, base: Option<&str>| {
             call(
                 "resolveFile",
-                json!({ "repo": f.repo, "worktree": f.worktree, "path": "a.txt", "resolution": { "kind": "text", "text": text }, "base": base, "confirmMarkers": false, "confirmDiscard": false }),
+                json!({ "repo": crate::app::core_repo(f.repo), "worktree": f.worktree, "path": "a.txt", "resolution": { "kind": "text", "text": text }, "base": base, "confirmMarkers": false, "confirmDiscard": false }),
             )
         };
         let stale = f.send(save(&text, Some("not-the-hash"))).await.unwrap_err();

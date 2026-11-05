@@ -82,10 +82,10 @@ pub fn fit_count(widths: &[f32], avail: f32, more: impl Fn(usize) -> f32) -> usi
 fn chips_end(row: &RowView, width: f32, cx: &App) -> f32 {
     let widths: Vec<f32> = row.chips.iter().map(|c| chip_width(c, cx)).collect();
     let more_w = |n: usize| crate::ui::text_width(&format!("+{n}"), 11., FontWeight::NORMAL, cx) + 8. + CHIP_SPACING;
-    let shown = fit_count(&widths, width - CELL_PAD, more_w);
+    let shown = fit_count(&widths, width - crate::metrics::cell_pad(), more_w);
     let hidden = widths.len().saturating_sub(shown);
     let sum: f32 = widths.iter().take(shown).sum::<f32>() + shown.saturating_sub(1) as f32 * CHIP_SPACING;
-    (CELL_PAD + sum + if hidden > 0 { more_w(hidden) } else { 0. }).min(width)
+    (crate::metrics::cell_pad() + sum + if hidden > 0 { more_w(hidden) } else { 0. }).min(width)
 }
 
 /// A chip. `row`: its row's group, whose hover lights it as selecting the row does.
@@ -98,7 +98,7 @@ fn chip_inner(c: &Chip, lane: usize, full: bool, lit: bool, row: Option<SharedSt
         .when(!full, |d| d.min_w_0())
         .items_center()
         .gap(px(CHIP_GAP))
-        .h(px(CHIP_H))
+        .h(px(crate::metrics::chip_h()))
         .px(px(5.))
         .rounded(px(3.))
         .bg(tint)
@@ -132,7 +132,7 @@ fn rebasing_chip(name: &str, lane: usize) -> impl IntoElement + use<> {
             .flex_none()
             .items_center()
             .gap(px(CHIP_GAP))
-            .h(px(CHIP_H))
+            .h(px(crate::metrics::chip_h()))
             .px(px(5.))
             .rounded(px(3.))
             .bg(theme::lane_alpha(lane, 0.45))
@@ -177,7 +177,7 @@ fn chips_cell(
     let room = rebasing.map_or(0., |n| {
         crate::ui::text_width(n, 13., FontWeight::NORMAL, cx) + CHIP_PAD + 12. + CHIP_GAP + CHIP_SPACING + 2.
     });
-    let shown = fit_count(&widths, width - CELL_PAD - room, more_w);
+    let shown = fit_count(&widths, width - crate::metrics::cell_pad() - room, more_w);
     let hidden = chips.len().saturating_sub(shown);
     let sha = row.id.to_string();
     // Only the chips select the row: a press on the space around them stops here.
@@ -187,10 +187,10 @@ fn chips_cell(
         .flex()
         .flex_none()
         .w(px(width))
-        .h(px(ROW_H))
+        .h(px(crate::metrics::row_h()))
         .items_center()
         .gap(px(CHIP_SPACING))
-        .pl(px(CELL_PAD))
+        .pl(px(crate::metrics::cell_pad()))
         .overflow_hidden()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .children(rebasing.map(|n| rebasing_chip(n, lane)));
@@ -348,7 +348,7 @@ fn dim_chip(
         .items_center()
         .when(alone, |d| d.min_w_0())
         .when(!alone, |d| d.flex_none())
-        .h(px(CHIP_H))
+        .h(px(crate::metrics::chip_h()))
         .px(px(5.))
         .rounded(px(3.))
         .bg(theme::lane_alpha(lane, 0.45))
@@ -389,10 +389,10 @@ fn wip_cell(draft: Option<&Entity<crate::ui::input::TextInput>>, w: &WipCounts, 
         .flex()
         .flex_none()
         .w(px(width))
-        .h(px(ROW_H))
+        .h(px(crate::metrics::row_h()))
         .items_center()
         .gap(px(8.))
-        .px(px(CELL_PAD))
+        .px(px(crate::metrics::cell_pad()))
         .overflow_hidden()
         .child(
             div()
@@ -478,7 +478,9 @@ impl GitVolt {
         }
         let api = self.api.clone();
         let at = id.clone();
-        let done = self.rt.spawn(async move { api.dispatch(Request::CommitMessage { repo, id: at }).await });
+        let done = self.rt.spawn(async move {
+            api.dispatch(Request::CommitMessage { repo: crate::app::core_repo(repo), id: at }).await
+        });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(v)) = done.await else { return };
             let (summary, body) =
@@ -625,7 +627,7 @@ fn head_cell(
         .w(px(width))
         .h_full()
         .items_center()
-        .px(px(if col == Col::Sha { SHA_PAD } else { CELL_PAD }))
+        .px(px(if col == Col::Sha { SHA_PAD } else { crate::metrics::cell_pad() }))
         .child(label)
         .child(resizer)
 }
@@ -654,7 +656,7 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
     };
     // The scrollbar takes its room only when there's something to scroll.
     let list_h = window.viewport_size().height.as_f32() - 30. - 34. - 44. - 22. - HEADER_H;
-    let scrolls = (graph.rows.len() + usize::from(graph.truncated)) as f32 * ROW_H > list_h;
+    let scrolls = (graph.rows.len() + usize::from(graph.truncated)) as f32 * crate::metrics::row_h() > list_h;
     let gutter = if scrolls { SCROLLBAR_W } else { 0. };
     let available = width - gutter;
     let cols = allocate_columns(&tab.column_prefs, available, &tab.hidden_columns, graph.max_lanes);
@@ -819,12 +821,12 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
                             color
                         };
                         div()
-                            .h(px(ROW_H))
+                            .h(px(crate::metrics::row_h()))
                             .flex()
                             .flex_none()
                             .w(px(w))
                             .items_center()
-                            .px(px(CELL_PAD))
+                            .px(px(crate::metrics::cell_pad()))
                             .min_w_0()
                             .overflow_hidden()
                             .text_color(color)
@@ -939,15 +941,15 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
                     let node_tip = (row.kind == NodeKind::Commit && !row.email.is_empty()).then(|| {
                         let x = cols.labels
                             + node_x(row.lane, cols.graph, cols.clipped).unwrap_or_else(|| packed_x(cols.graph))
-                            - NODE_R;
+                            - crate::metrics::node_r();
                         tip(
                             format!("{} <{}>", row.author, row.email),
                             div()
                                 .id(("node", ix))
                                 .absolute()
                                 .left(px(x))
-                                .top(px((ROW_H - 2. * NODE_R) / 2.))
-                                .size(px(2. * NODE_R)),
+                                .top(px((crate::metrics::row_h() - 2. * crate::metrics::node_r()) / 2.))
+                                .size(px(2. * crate::metrics::node_r())),
                         )
                     });
                     let outlined = menu::is_target(&format!("row:{ix}"), cx);
@@ -981,7 +983,7 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
                         .group(group.clone())
                         .relative()
                         .flex()
-                        .h(px(ROW_H))
+                        .h(px(crate::metrics::row_h()))
                         .on_hover(cx.listener(move |this, entered: &bool, _, cx| this.hover_row(ix, *entered, cx)))
                         .on_mouse_down(
                             MouseButton::Left,
@@ -1044,7 +1046,21 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
                                 d.child(cell(cols.author, theme::text_disabled(), text))
                             }
                         })
-                        .when(!off(Col::Date), |d| d.child(cell(cols.date, theme::text_disabled(), row.date.clone())))
+                        .when(!off(Col::Date), |d| {
+                            let text: SharedString = if crate::metrics::relative_dates() && row.time > 0 {
+                                crate::model::date_cell(row.time).into()
+                            } else if row.time > 0 {
+                                crate::model::format_date(row.time).into()
+                            } else {
+                                row.date.clone()
+                            };
+                            let c = cell(cols.date, theme::text_disabled(), text);
+                            if crate::metrics::relative_dates() && row.time > 0 {
+                                d.child(crate::ui::tooltip::tip(crate::model::format_date(row.time), c))
+                            } else {
+                                d.child(c)
+                            }
+                        })
                         .when(!off(Col::Sha), |d| {
                             let color = if filter {
                                 theme::text_row_dimmed()
@@ -1061,7 +1077,7 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
                         .child(
                             div()
                                 .flex_1()
-                                .h(px(ROW_H))
+                                .h(px(crate::metrics::row_h()))
                                 .when(is_selected, |d| d.bg(theme::selected_row()))
                                 .when(!is_selected, |d| d.group_hover(group.clone(), |d| d.bg(theme::hover_row()))),
                         )
@@ -1126,12 +1142,12 @@ fn message_cell(
         theme::text_normal()
     };
     div()
-        .h(px(ROW_H))
+        .h(px(crate::metrics::row_h()))
         .flex()
         .flex_none()
         .w(px(width))
         .items_center()
-        .px(px(CELL_PAD))
+        .px(px(crate::metrics::cell_pad()))
         .min_w_0()
         .overflow_hidden()
         .text_color(color)
@@ -1154,7 +1170,7 @@ fn sha_cell(
     let id = row.id.to_string();
     let base = div()
         .font_family("JetBrains Mono")
-        .h(px(ROW_H))
+        .h(px(crate::metrics::row_h()))
         .flex()
         .flex_none()
         .w(px(width))
@@ -1185,7 +1201,7 @@ fn load_older_row(repo: u32, loaded: u32, loading: bool, cx: &mut Context<GitVol
     div()
         .id("load-older")
         .flex()
-        .h(px(ROW_H))
+        .h(px(crate::metrics::row_h()))
         .items_center()
         .gap(px(12.))
         .px(px(12.))
@@ -1377,7 +1393,7 @@ mod tests {
             })
             .unwrap();
         cx.run_until_parked();
-        let at = point(px(1100.), px(30. + 34. + 44. + 25. + ROW_H * 1.5));
+        let at = point(px(1100.), px(30. + 34. + 44. + 25. + crate::metrics::row_h() * 1.5));
         cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
         cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
         assert!(cx.update(|_, cx| menu::is_open(cx) && menu::is_target("row:1", cx)));

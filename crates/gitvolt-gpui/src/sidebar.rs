@@ -1294,7 +1294,7 @@ pub fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Context<Gi
                     .bottom(px(-3.))
                     .h(px(6.))
                     .cursor(CursorStyle::ResizeUpDown)
-                    .hover(|d| d.bg(theme::a(0x4d88ff80)))
+                    .hover(|d| d.bg(Hsla { a: 0.5, ..theme::blue() }))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -1771,7 +1771,9 @@ impl GitVolt {
             return;
         }
         let (api, r) = (self.api.clone(), remote_ref.clone());
-        let done = self.rt.spawn(async move { api.dispatch(Request::LastPush { repo, remote_ref: r }).await });
+        let done = self.rt.spawn(async move {
+            api.dispatch(Request::LastPush { repo: crate::app::core_repo(repo), remote_ref: r }).await
+        });
         cx.spawn(async move |this, cx| {
             let v = match done.await {
                 Ok(Ok(v)) => v,

@@ -16,7 +16,6 @@ use std::rc::Rc;
 pub const DETAILS_W: f32 = 400.;
 pub const DETAILS_MIN: f32 = 280.;
 pub const DETAILS_MAX: f32 = 720.;
-const FILE_ROW_H: f32 = 26.;
 /// A tree row: `[chevron | status icon][gap][name]`, indented by level (`TREE`, fileTree.ts).
 const TREE_BASE: f32 = 8.;
 const TREE_LEVEL: f32 = 20.;
@@ -356,7 +355,9 @@ impl GitVolt {
     pub fn copy_message(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(repo) = self.tabs.get(self.active).map(|t| t.id) else { return };
         let api = self.api.clone();
-        let done = self.rt.spawn(async move { api.dispatch(Request::CommitMessage { repo, id }).await });
+        let done = self
+            .rt
+            .spawn(async move { api.dispatch(Request::CommitMessage { repo: crate::app::core_repo(repo), id }).await });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(v)) = done.await else { return };
             let (summary, body) =
@@ -547,11 +548,13 @@ impl GitVolt {
     pub fn read_commit(&mut self, repo: u32, id: String, ix: usize, cx: &mut Context<Self>) {
         let api = self.api.clone();
         let read = self.rt.spawn(async move {
-            let details = api.dispatch(Request::CommitDetails { repo, id: id.clone() }).await?;
-            let message = api.dispatch(Request::CommitMessage { repo, id: id.clone() }).await?;
+            let details =
+                api.dispatch(Request::CommitDetails { repo: crate::app::core_repo(repo), id: id.clone() }).await?;
+            let message =
+                api.dispatch(Request::CommitMessage { repo: crate::app::core_repo(repo), id: id.clone() }).await?;
             let files = api
                 .dispatch(Request::FileList {
-                    repo,
+                    repo: crate::app::core_repo(repo),
                     spec: gitvolt_core::diff::DiffSpec::Commit { id: id.clone(), parent: 0 },
                 })
                 .await?;
@@ -573,8 +576,11 @@ impl GitVolt {
                 );
                 list.commit = Some(id);
                 list.by_status = tab.sort_by_status;
+                let all_files = tab.all_files;
+                this.seed_start_collapsed(&mut list);
+                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
                 tab.files = Some(list);
-                if tab.all_files {
+                if all_files {
                     this.read_tree(repo, cx);
                 }
                 cx.notify();
@@ -595,7 +601,9 @@ impl GitVolt {
         }
         let api = self.api.clone();
         let asked = id.clone();
-        let read = self.rt.spawn(async move { api.dispatch(Request::TreeFiles { repo, id: asked }).await });
+        let read = self.rt.spawn(async move {
+            api.dispatch(Request::TreeFiles { repo: crate::app::core_repo(repo), id: asked }).await
+        });
         cx.spawn(async move |this, cx| {
             let result = read.await;
             this.update(cx, |this, cx| {
@@ -844,7 +852,7 @@ pub fn avatar(name: &SharedString, email: &str, size: f32) -> Div {
             .bg(theme::avatar_backdrop())
             .child(img(picture).size(px(size)).rounded_full());
     }
-    let lane = crate::model::avatar_lane(name, email, theme::LANES.len());
+    let lane = crate::model::avatar_lane(name, email, 10);
     div()
         .flex()
         .flex_none()
@@ -1340,7 +1348,7 @@ pub fn file_list(
             let left_of = window.viewport_size().width.as_f32() - panel_w;
             range
                 .map(|i| {
-                    let base = div().id(i).relative().flex().w_full().h(px(FILE_ROW_H)).items_center().gap(px(6.)).pr(px(8.));
+                    let base = div().id(i).relative().flex().w_full().h(px(crate::metrics::file_row_h())).items_center().gap(px(6.)).pr(px(8.));
                     let full_path: SharedString = match &rows[i] {
                         ListRow::Folder { path, .. } => path.clone(),
                         ListRow::File { index, .. } => changes[*index].path.clone(),
