@@ -120,6 +120,7 @@ struct Snapshot {
     text: String,
     sel: Range<usize>,
     reversed: bool,
+    version: u64,
 }
 
 /// A word character, as the browser's word movement sees one.
@@ -139,6 +140,11 @@ pub struct Buffer {
     redo: Vec<Snapshot>,
     run: Option<EditKind>,
     multiline: bool,
+    /// Which text this is: each edit makes a new one, an undo or redo goes back to an old one.
+    version: u64,
+    last_version: u64,
+    /// The last edit: where, how many bytes went, how many came. `None` after an undo or redo.
+    change: Option<(usize, usize, usize)>,
 }
 
 impl Buffer {
@@ -155,7 +161,7 @@ impl Buffer {
     }
 
     fn snapshot(&self) -> Snapshot {
-        Snapshot { text: self.text.clone(), sel: self.sel.clone(), reversed: self.reversed }
+        Snapshot { text: self.text.clone(), sel: self.sel.clone(), reversed: self.reversed, version: self.version }
     }
 
     fn restore(&mut self, s: Snapshot) {
@@ -163,6 +169,56 @@ impl Buffer {
         self.sel = s.sel;
         self.reversed = s.reversed;
         self.marked = None;
+        self.version = s.version;
+        self.change = None;
+    }
+
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// The edit since this was last asked; `None` when the text came from an undo or a redo.
+    pub fn take_change(&mut self) -> Option<(usize, usize, usize)> {
+        self.change.take()
+    }
+
+    fn edited(&mut self, start: usize, removed: usize, inserted: usize) {
+        self.last_version += 1;
+        self.version = self.last_version;
+        self.change = Some((start, removed, inserted));
+    }
+
+    /// One undoable edit of several ranges, not overlapping, in order; the selection follows its text.
+    pub fn apply_ops(&mut self, ops: &[(Range<usize>, String)]) {
+        self.undo.push(self.snapshot());
+        self.redo.clear();
+        self.run = None;
+        let map = |at: usize| {
+            let mut delta = 0isize;
+            for (r, t) in ops {
+                // A caret where text goes in goes after it, as Monaco's does.
+                if at == r.start && r.is_empty() {
+                    return (at as isize + delta) as usize + t.len();
+                }
+                if at <= r.start {
+                    break;
+                }
+                if at < r.end {
+                    return (r.start as isize + delta) as usize + t.len().min(at - r.start);
+                }
+                delta += t.len() as isize - r.len() as isize;
+            }
+            (at as isize + delta) as usize
+        };
+        let sel = map(self.sel.start)..map(self.sel.end);
+        for (r, t) in ops.iter().rev() {
+            self.text.replace_range(r.clone(), t);
+        }
+        self.sel = sel;
+        self.marked = None;
+        self.last_version += 1;
+        self.version = self.last_version;
+        self.change = None;
     }
 
     /// Before an edit: a new undo step, unless it goes on the run before it.
@@ -214,6 +270,7 @@ impl Buffer {
             return;
         }
         self.checkpoint(kind);
+        self.edited(range.start, range.len(), new.len());
         self.text.replace_range(range.clone(), &new);
         let at = range.start + new.len();
         self.sel = at..at;
@@ -225,6 +282,7 @@ impl Buffer {
     pub fn replace_marked(&mut self, range: Option<Range<usize>>, new: &str, selected: Option<Range<usize>>) {
         let range = range.or_else(|| self.marked.clone()).unwrap_or_else(|| self.sel.clone());
         self.checkpoint(EditKind::Typing);
+        self.edited(range.start, range.len(), new.len());
         self.text.replace_range(range.clone(), new);
         self.marked = (!new.is_empty()).then(|| range.start..range.start + new.len());
         self.sel = match selected {
@@ -362,11 +420,11 @@ impl Buffer {
         u8s
     }
 
-    fn range_to_utf16(&self, r: &Range<usize>) -> Range<usize> {
+    pub fn range_to_utf16(&self, r: &Range<usize>) -> Range<usize> {
         self.to_utf16(r.start)..self.to_utf16(r.end)
     }
 
-    fn range_from_utf16(&self, r: &Range<usize>) -> Range<usize> {
+    pub fn range_from_utf16(&self, r: &Range<usize>) -> Range<usize> {
         self.utf8_of(r.start)..self.utf8_of(r.end)
     }
 }
@@ -394,6 +452,7 @@ struct Laid {
 }
 
 pub struct TextInput {
+    enter_submits: bool,
     pub focus: FocusHandle,
     pub buffer: Buffer,
     placeholder: SharedString,
@@ -417,6 +476,7 @@ pub struct TextInput {
     viewport: Size<Pixels>,
     last_caret: usize,
     follow_caret: bool,
+    secret: bool,
 }
 
 /// Whether Esc is the owner's.
@@ -446,11 +506,12 @@ impl TextInput {
     }
 
     fn with_lines(multiline: bool, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
+        let focus = cx.focus_handle().tab_stop(true);
         Self {
             focus,
             buffer: Buffer::new(multiline),
             placeholder: SharedString::default(),
+            enter_submits: false,
             multiline,
             claim_escape: Claim::Never,
             claim_arrows: false,
@@ -468,6 +529,7 @@ impl TextInput {
             viewport: Size::default(),
             last_caret: 0,
             follow_caret: true,
+            secret: false,
         }
     }
 
@@ -487,6 +549,12 @@ impl TextInput {
     }
 
     /// Esc is the owner's: `InputEvent::Escape`, and nothing behind the field sees it.
+    /// A password's field: each byte shows as a star, so the caret's offsets hold.
+    pub fn secret(mut self, on: bool) -> Self {
+        self.secret = on;
+        self
+    }
+
     pub fn claim_escape(mut self) -> Self {
         self.claim_escape = Claim::Always;
         self
@@ -499,6 +567,12 @@ impl TextInput {
     }
 
     /// ↑ and ↓ are the owner's in a field: `InputEvent::Arrow`.
+    /// A textarea whose Enter submits; Shift+Enter is its new line.
+    pub fn enter_submits(mut self) -> Self {
+        self.enter_submits = true;
+        self
+    }
+
     pub fn claim_arrows(mut self) -> Self {
         self.claim_arrows = true;
         self
@@ -729,7 +803,10 @@ impl TextInput {
     }
 
     fn arrow(&mut self, down: bool, shift: bool, cx: &mut Context<Self>) {
-        if self.multiline {
+        // A textarea's first line: Up leaves it, for an owner that has a field above it.
+        if self.multiline && self.claim_arrows && !down && !shift && self.buffer.sel.is_empty() && !self.buffer.text[..self.buffer.caret()].contains('\n') {
+            cx.emit(InputEvent::Arrow { down, shift });
+        } else if self.multiline {
             let at = self.vertical(down);
             self.jump(shift, at, cx);
         } else if self.claim_arrows {
@@ -740,8 +817,10 @@ impl TextInput {
     }
 
     fn enter(&mut self, shift: bool, cx: &mut Context<Self>) {
-        if self.multiline {
+        if self.multiline && (shift || !self.enter_submits) {
             self.edit(None, "\n", EditKind::Other, cx);
+        } else if self.multiline {
+            cx.emit(InputEvent::Submit { shift: false, ctrl: false });
         } else {
             cx.emit(InputEvent::Submit { shift, ctrl: false });
         }
@@ -896,7 +975,13 @@ impl Element for InputElement {
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_h = window.line_height();
         let empty = input.buffer.text.is_empty();
-        let shown: SharedString = if empty { input.placeholder.clone() } else { input.buffer.text.clone().into() };
+        let shown: SharedString = if empty {
+            input.placeholder.clone()
+        } else if input.secret {
+            "*".repeat(input.buffer.text.len()).into()
+        } else {
+            input.buffer.text.clone().into()
+        };
         let color = if empty { input.placeholder_color } else { input.text_color.unwrap_or(style.color) };
         let run = TextRun { len: shown.len(), font: style.font(), color, background_color: None, underline: None, strikethrough: None };
         let runs: Vec<TextRun> = match input.buffer.marked.as_ref().filter(|_| !empty) {

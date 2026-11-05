@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-actions!(gitvolt, [SelectNext, SelectPrevious, ClearSelection, Copy, SelectAll, PageDown, PageUp]);
+actions!(gitvolt, [SelectNext, SelectPrevious, ExtendNext, ExtendPrevious, ClearSelection, Copy, SelectAll, PageDown, PageUp]);
 
 const TITLE_H: f32 = 30.;
 const TAB_H: f32 = 34.;
@@ -34,6 +34,8 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("down", SelectNext, Some("GitVolt")),
         KeyBinding::new("up", SelectPrevious, Some("GitVolt")),
+        KeyBinding::new("shift-down", ExtendNext, Some("GitVolt")),
+        KeyBinding::new("shift-up", ExtendPrevious, Some("GitVolt")),
         KeyBinding::new("escape", ClearSelection, Some("GitVolt")),
         KeyBinding::new("ctrl-c", Copy, Some("GitVolt")),
         KeyBinding::new("ctrl-a", SelectAll, Some("GitVolt")),
@@ -56,12 +58,26 @@ pub struct Tab {
     pub name: SharedString,
     /// The worktree this tab shows, as the core's answer to opening it names it.
     pub worktree: String,
+    /// The repository's main path: what the profile's settings for it go by.
+    pub repo_path: String,
+    /// What's unfolded this session under its preset, until it switches.
+    pub expanded: Vec<String>,
+    /// The reveal panel open, and the hover that may open one.
+    pub reveal: Option<crate::presets::Reveal>,
+    pub reveal_hover: u64,
+    pub reveal_over: bool,
+    /// A hidden commit selected in a reveal panel: the details panel shows it, no row does.
+    pub revealed: Option<String>,
     pub graph: Option<Rc<GraphView>>,
     pub side: SideState,
     pub selected: Option<usize>,
     pub commit: Option<Commit>,
     pub files: Option<Files>,
     pub diff: Option<DiffState>,
+    /// The merge tool, while `diff` is a conflicted file.
+    pub merge: Option<crate::merge::MergeTool>,
+    /// The interactive rebase's session: its view stands in the graph's place.
+    pub rebase: Option<crate::irebase::RebaseSession>,
     /// File History in the diff's and the graph's place; `diff` then is the file it shows.
     pub history: Option<FileHistory>,
     pub keys: KeyArea,
@@ -77,15 +93,49 @@ pub struct Tab {
     pub zoom_input: Entity<TextInput>,
     pub list: UniformListScrollHandle,
     /// A compare in the details panel: from and to, as its bar names them.
-    pub compare: Option<(SharedString, SharedString)>,
+    /// Create file…'s inline input, on top of the list it was asked from.
+    pub create_file: Option<crate::manage::CreateFile>,
+    /// A file just made: it opens in File View once the WIP lists hold it.
+    pub open_after_wip: Option<String>,
+    /// The inline editor open on a row of the graph.
+    pub row_editor: Option<crate::inline::RowEditor>,
+    /// An Open tab's screen: it has no repository, and `id` isn't one.
+    pub open_screen: Option<Box<crate::open::OpenScreen>>,
+    pub compare: Option<crate::selection::Compare>,
+    /// A compare's or multi-selection's rows; `selected` is then the keyboard's row among them.
+    pub picks: crate::selection::Picks,
     pub find: crate::find::FindState,
-    /// The WIP row's draft summary.
-    pub wip_draft: Entity<TextInput>,
+    /// The WIP panel's own state.
+    pub wip: crate::wip::WipUi,
+    /// The WIP rows' draft boxes, by worktree.
+    pub row_drafts: HashMap<String, Entity<TextInput>>,
+    /// The journal's paused operation, as of the last look: what the operation's status names.
+    pub paused: Option<gitvolt_core::journal::PausedInfo>,
+    /// Each stop selects the WIP row once; a paused entry that ended outside GitVolt settles once.
+    pub stops_shown: HashSet<String>,
+    pub settled: HashSet<u64>,
+    /// `repoInfo`, as the core says it: the remotes' URLs, the worktrees' submodule support.
+    pub info: serde_json::Value,
+    /// The sidebar's read, as the core says it: what the writes go by.
+    pub sidebar: Rc<serde_json::Value>,
+    /// Writes queued or running that move HEAD: `(id, branch, commit)`, folded into what's shown.
+    pub head_moves: Vec<(u64, Option<Option<String>>, Option<String>)>,
+    /// Actions queued or running: the same one on the same target isn't started twice.
+    pub in_flight: HashSet<String>,
+    /// What a ref is being put through: its chip and row show a spinner meanwhile.
+    pub pending: HashMap<String, &'static str>,
+    /// The WIP row, once the graph that has it arrives.
+    pub reveal_wip: bool,
+    pub last_fetch: Option<std::time::Instant>,
+    /// "Fetch skipped: authentication required", until a fetch succeeds.
+    pub fetch_skipped: Option<String>,
     pub column_prefs: ColumnPrefs,
     pub hidden_columns: HashSet<Col>,
     /// The rows of the branch whose chip the pointer rests on; the others dim.
     pub branch_keep: Option<Rc<HashSet<usize>>>,
     pub branch_hover: u64,
+    /// The commit whose dimmed branch chip the pointer's hover shows.
+    pub hover_chip: Option<SharedString>,
     /// How deep the graph reads, past `GRAPH_LIMIT` once a jump or Load older asked for more.
     pub limit: u32,
     /// What to select once the graph that's loading holds it.
@@ -124,12 +174,20 @@ impl Tab {
             id,
             name,
             worktree: String::new(),
+            repo_path: String::new(),
+            expanded: Vec::new(),
+            reveal: None,
+            reveal_hover: 0,
+            reveal_over: false,
+            revealed: None,
             graph: None,
             side: SideState::new(id, cx),
             selected: None,
             commit: None,
             files: None,
             diff: None,
+            merge: None,
+            rebase: None,
             history: None,
             keys: KeyArea::Graph,
             all_files: false,
@@ -139,13 +197,31 @@ impl Tab {
             file_filter,
             zoom_input,
             list: UniformListScrollHandle::new(),
+            create_file: None,
+            open_after_wip: None,
+            row_editor: None,
+            open_screen: None,
             compare: None,
+            picks: Default::default(),
             find: crate::find::FindState::new(id, cx),
-            wip_draft: cx.new(|cx| TextInput::new(cx).placeholder("// WIP").placeholder_color(theme::wip_input_placeholder()).claim_escape()),
+            wip: crate::wip::WipUi::new(id, cx),
+            row_drafts: HashMap::new(),
+            paused: None,
+            stops_shown: HashSet::new(),
+            settled: HashSet::new(),
+            info: serde_json::Value::Null,
+            sidebar: Rc::default(),
+            head_moves: Vec::new(),
+            in_flight: HashSet::new(),
+            pending: HashMap::new(),
+            reveal_wip: false,
+            last_fetch: None,
+            fetch_skipped: None,
             column_prefs: ColumnPrefs::default(),
             hidden_columns: HashSet::new(),
             branch_keep: None,
             branch_hover: 0,
+            hover_chip: None,
             limit: GRAPH_LIMIT,
             select_after_load: None,
             error: None,
@@ -175,7 +251,25 @@ pub struct GitVolt {
     pub side_weights: HashMap<SectionKind, f32>,
     pub side_drag: SideDrag,
     pub last_pushes: PushCache,
+    /// The profile and the settings, as the core says them; `Null` until they're read.
+    pub lfs: crate::lfs::Lfs,
+    /// Each repository's file colours, compiled, until the profile changes.
+    pub colours_cache: std::cell::RefCell<HashMap<String, Rc<crate::filecolours::Matcher>>>,
+    pub profile: serde_json::Value,
+    pub settings: serde_json::Value,
+    /// What opened before the profile was read.
+    pub pending_recent: Vec<(String, String)>,
+    pub open_tabs_made: u32,
+    /// A script's answer to the next directory picker.
+    pub script_folder: Option<String>,
+    pub repo_order: crate::open::RepoOrder,
+    pub repo_grouped: bool,
+    /// The branch picker's order: the newest tip first, else by name.
+    pub branch_order_recent: bool,
     pub details_w: f32,
+    /// The commit's share of the details panel, and its divider being dragged.
+    pub details_split: f32,
+    pub split_drag: Option<crate::details::SplitDrag>,
     pub column_drag: Option<ColumnDrag>,
     pub messages: MessageCache,
     /// A tab being dragged along the strip.
@@ -184,12 +278,49 @@ pub struct GitVolt {
     pub saved_columns: serde_json::Value,
     /// Where the keyboard goes next frame: a subscription has no window to move it with.
     pub focus_next_frame: Option<FocusHandle>,
+    pub activity_shown: Rc<std::cell::RefCell<crate::feedback::ActivityShown>>,
+    /// By worktree: the drafts stopped merges set aside.
+    pub merge_asides: std::collections::HashMap<String, crate::wip::MergeAside>,
+    /// Worktrees whose merge Abort is running: Abort's handler restores their drafts.
+    pub merge_aborting: HashSet<String>,
     /// The opener used last, "Open in…"'s default for this session.
     pub last_opener: Option<String>,
     /// Images no longer shown: the frame after they go, the window drops them from its atlas.
     pub retired_images: Rc<std::cell::RefCell<Vec<Arc<RenderImage>>>>,
     /// Measuring (`GITVOLT_BENCH`, bench.rs): called once per frame.
     pub frame_hook: Option<FrameHook>,
+    /// The window, for what an answer from the core has to ask or open.
+    pub window: Option<AnyWindowHandle>,
+    /// What the core's events say is going on.
+    pub ops: crate::ops::Ops,
+    /// The WIP draft of each worktree, and how far they're saved.
+    pub drafts: HashMap<String, crate::wip::Draft>,
+    pub drafts_dirty: u64,
+    pub drafts_saved: u64,
+    /// The WIP lists' split, and which sections are collapsed.
+    pub wip_ratio: f32,
+    pub wip_closed: [bool; 3],
+    /// The Fetch/Pull button's default.
+    pub sync_mode: crate::sync::SyncMode,
+    /// The activity log's own state.
+    pub activity: crate::feedback::ActivityUi,
+    /// The credential prompt on screen.
+    pub auth_shown: Option<u64>,
+    /// Repos whose last fetch failed: a background failure reaches the bell only when it starts.
+    pub failing_fetch: HashSet<u32>,
+    pub next_move: u64,
+    pub branch_drag: Option<crate::refs::BranchDrag>,
+    /// A split button's main part held down: which, and whether its menu opened.
+    pub hold: Option<(&'static str, bool)>,
+    /// For a test: what was sent, and what's not been answered yet.
+    pub sent: Rc<std::cell::RefCell<Vec<serde_json::Value>>>,
+    pub unanswered: Vec<(Rc<crate::write::Write>, crate::write::Asked, Vec<gitvolt_core::askpass::SshOffer>)>,
+    /// A newer conflict read replaces what an older one was going to show.
+    pub merge_generation: u64,
+    /// The newest colouring: an older one stops at its next piece.
+    pub merge_colour_stop: Arc<std::sync::atomic::AtomicU64>,
+    /// What the unsaved question's Save goes on to, once that file's resolved.
+    pub merge_after_save: Option<(String, crate::write::After)>,
 }
 
 impl GitVolt {
@@ -197,7 +328,7 @@ impl GitVolt {
         let focus = cx.focus_handle();
         let weak = cx.weak_entity();
         crate::ui::Ui::get_mut(cx).app_keys = Some(Rc::new(move |k, window, cx| weak.update(cx, |v, cx| v.app_key(k, window, cx)).unwrap_or(false)));
-        Self { api, rt, tabs: Vec::new(), active: 0, focus, font, git_version: SharedString::default(), dragging_scrollbar: false, closed_tabs: Vec::new(), sidebar_w: DEFAULT_SIDEBAR_W, sidebar_narrow: false, side_weights: HashMap::new(), side_drag: SideDrag::None, last_pushes: Rc::default(), details_w: crate::details::DETAILS_W, column_drag: None, messages: Rc::default(), tab_drag: None, saved_columns: serde_json::Value::Null, focus_next_frame: None, last_opener: None, retired_images: Rc::default(), frame_hook: None }
+        Self { activity_shown: Default::default(), merge_asides: HashMap::new(), merge_aborting: HashSet::new(), api, rt, tabs: Vec::new(), active: 0, focus, font, git_version: SharedString::default(), dragging_scrollbar: false, closed_tabs: Vec::new(), sidebar_w: DEFAULT_SIDEBAR_W, sidebar_narrow: false, side_weights: HashMap::new(), side_drag: SideDrag::None, last_pushes: Rc::default(), lfs: Default::default(), colours_cache: Default::default(), profile: serde_json::Value::Null, settings: serde_json::Value::Null, pending_recent: Vec::new(), open_tabs_made: 0, script_folder: None, repo_order: Default::default(), repo_grouped: false, branch_order_recent: false, details_w: crate::details::DETAILS_W, details_split: crate::details::SPLIT_DEFAULT, split_drag: None, column_drag: None, messages: Rc::default(), tab_drag: None, saved_columns: serde_json::Value::Null, focus_next_frame: None, last_opener: None, retired_images: Rc::default(), frame_hook: None, window: None, ops: Default::default(), drafts: HashMap::new(), drafts_dirty: 0, drafts_saved: 0, wip_ratio: crate::wip::SPLIT_DEFAULT, wip_closed: [false; 3], sync_mode: crate::sync::SyncMode::FetchAll, activity: Default::default(), auth_shown: None, failing_fetch: HashSet::new(), next_move: 0, branch_drag: None, hold: None, sent: Rc::default(), unanswered: Vec::new(), merge_generation: 0, merge_colour_stop: Arc::default(), merge_after_save: None }
     }
 
     /// Follows the core's events and reads the versions the status bar shows.
@@ -220,16 +351,14 @@ impl GitVolt {
         });
         cx.spawn(async move |this, cx| {
             while let Some(e) = rx.recv().await {
-                let repo = match e {
-                    AppEvent::RepoChanged { repo, .. } | AppEvent::RefsUpdated { repo } => repo,
-                    _ => continue,
-                };
-                if this.update(cx, |this, cx| this.reload(repo, cx)).is_err() {
+                if this.update(cx, |this, cx| this.on_event(e, cx)).is_err() {
                     return;
                 }
             }
         })
         .detach();
+        self.start_fetch_schedule(cx);
+        self.load_state(cx);
         let info = rt.spawn({
             let api = api.clone();
             async move { api.dispatch(Request::AppInfo).await }
@@ -247,34 +376,83 @@ impl GitVolt {
         .detach();
     }
 
+    /// One event from the core: what's going on, and what to read again.
+    pub fn on_event(&mut self, e: AppEvent, cx: &mut Context<Self>) {
+        self.ops.apply(&e);
+        self.lfs_on_event(&e, cx);
+        match e {
+            AppEvent::RepoChanged { repo, .. } => {
+                self.reload(repo, cx);
+                self.reread_wip(repo, cx);
+                self.reread_open_file(repo, cx);
+            }
+            AppEvent::RefsUpdated { repo } => {
+                self.reload(repo, cx);
+                self.read_repo_info(repo, cx);
+            }
+            AppEvent::OpStarted { .. } => self.after_op_started(cx),
+            AppEvent::AuthWaiting { .. } | AppEvent::AuthResolved { .. } | AppEvent::OpFinished { .. } => self.sync_auth_modal(cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Opens a path; an active Open tab takes it (a fresh start opens the folder in its only tab).
     pub fn open(&mut self, path: String, cx: &mut Context<Self>) {
+        let here = self.tabs.get(self.active).filter(|t| t.is_open_tab()).map(|t| t.id);
+        self.open_in(path, here, cx);
+    }
+
+    /// `in_tab`: the Open tab the repository takes the place of.
+    pub fn open_in(&mut self, path: String, in_tab: Option<u32>, cx: &mut Context<Self>) {
+        let asked = path.clone();
         let api = self.api.clone();
         let opened = self.rt.spawn(async move {
             let v = api.dispatch(Request::OpenRepo { path }).await?;
             let id = v["id"].as_u64().unwrap_or(0) as u32;
             api.dispatch(Request::WatchRepo { repo: id }).await?;
-            Ok::<_, gitvolt_core::error::GbError>((id, v["name"].as_str().unwrap_or_default().to_string(), v["worktree"].as_str().unwrap_or_default().to_string()))
+            Ok::<_, gitvolt_core::error::GbError>((id, v["name"].as_str().unwrap_or_default().to_string(), v["worktree"].as_str().unwrap_or_default().to_string(), v["path"].as_str().unwrap_or_default().to_string()))
         });
         cx.spawn(async move |this, cx| {
             let result = opened.await;
             this.update(cx, |this, cx| match result {
-                Ok(Ok((id, name, worktree))) => {
+                Ok(Ok((id, name, worktree, repo_path))) => {
                     crate::bench::mark("repo_open");
+                    this.note_recent(&repo_path, &name);
+                    let spot = in_tab.and_then(|t| this.tabs.iter().position(|x| x.id == t));
                     if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
                         this.active = i;
+                        if let Some(s) = spot {
+                            this.tabs.remove(s);
+                            this.active = this.tabs.iter().position(|t| t.id == id).unwrap_or(0);
+                        }
                     } else {
                         let mut tab = Tab::new(id, name.into(), cx);
-                        tab.worktree = worktree;
+                        tab.worktree = worktree.clone();
+                        tab.repo_path = repo_path.clone();
                         this.restore_columns(&mut tab);
-                        this.tabs.push(tab);
+                        let at = match spot {
+                            Some(s) => {
+                                this.tabs[s] = tab;
+                                s
+                            }
+                            None => {
+                                let at = if this.tabs.is_empty() { 0 } else { (this.active + 1).min(this.tabs.len()) };
+                                this.tabs.insert(at, tab);
+                                at
+                            }
+                        };
+                        this.active = at;
+                        this.load_lfs(id, false, false, cx);
+                        this.read_repo_info(id, cx);
                         this.list_openers(id, cx);
-                        this.active = this.tabs.len() - 1;
+                        this.load_journal(id, worktree, cx);
                         this.reload(id, cx);
                     }
                     cx.notify();
                 }
-                Ok(Err(e)) => eprintln!("Couldn't open the repository: {}", e.message),
-                Err(e) => eprintln!("Couldn't open the repository: {e}"),
+                Ok(Err(e)) => this.open_failed(in_tab, &asked, e.message, cx),
+                Err(e) => this.open_failed(in_tab, &asked, e.to_string(), cx),
             })
             .ok();
         })
@@ -292,34 +470,74 @@ impl GitVolt {
         let api = self.api.clone();
         let worktree = tab.worktree.clone();
         let limit = tab.limit;
+        let (view, pin) = self.graph_options(repo);
         let read = self.rt.spawn(async move {
-            let graph = api.graph(repo, Some(limit), None, None, None, None).await?;
+            let graph = api.graph(repo, Some(limit), pin, None, None, view).await?;
             let sidebar = api.dispatch(Request::Sidebar { repo }).await?;
-            Ok::<_, gitvolt_core::error::GbError>((SendGraph(graph_view(&graph)), SendSections(sections_of(&sidebar, &worktree))))
+            let view_json = graph.view.as_ref().and_then(|v| serde_json::to_value(v).ok());
+            let sections = SendSections(sections_of(&sidebar, &worktree, view_json.as_ref()));
+            Ok::<_, gitvolt_core::error::GbError>((SendGraph(graph_view(&graph)), sections, sidebar))
         });
         cx.spawn(async move |this, cx| {
             let result = read.await;
             this.update(cx, |this, cx| {
                 let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
                 tab.loading = false;
+                let was_wip = tab.is_wip_selected();
                 match result {
-                    Ok(Ok((graph, sections))) => {
+                    Ok(Ok((graph, sections, raw))) => {
+                        tab.sidebar = Rc::new(raw);
                         // The selection follows its commit across a reload.
+                        // What's on screen stays where it was: the selected commit if it shows, else the top row.
+                        if let Some(old) = tab.graph.as_ref() {
+                            let handle = tab.list.0.borrow().base_handle.clone();
+                            let (top, view) = (-handle.offset().y.as_f32(), handle.bounds().size.height.as_f32());
+                            let on_screen = tab.selected.filter(|i| (*i as f32 + 1.) * ROW_H > top && (*i as f32) * ROW_H < top + view);
+                            let anchor = on_screen.or(Some((top / ROW_H).floor() as usize));
+                            if let Some(a) = anchor
+                                && let Some(id) = old.rows.get(a).map(|r| r.id.clone())
+                                && let Some(now) = graph.0.by_sha.get(id.as_ref())
+                                && *now != a
+                            {
+                                let to = (top + (*now as f32 - a as f32) * ROW_H).max(0.);
+                                handle.set_offset(point(handle.offset().x, px(-to)));
+                            }
+                        }
                         let selected = tab.selected.and_then(|i| tab.graph.as_ref()?.rows.get(i)).map(|r| r.id.to_string());
                         tab.selected = selected.and_then(|id| graph.0.by_sha.get(&id).copied());
+                        let before: Vec<SharedString> = if tab.picks.rows.is_empty() { Vec::new() } else { tab.graph.as_ref().map_or(Vec::new(), |g| g.rows.iter().map(|r| r.id.clone()).collect()) };
                         tab.graph = Some(Rc::new(graph.0));
+                        // Its rows are laid out on the old graph's lanes.
+                        tab.reveal = None;
                         crate::bench::mark("graph_read");
                         tab.side.sections = sections.0;
                         tab.side.relist(cx);
                         tab.error = None;
+                        this.sync_row_drafts(repo, cx);
+                        this.sync_paused(repo);
+                        this.check_amend(repo, cx);
+                        this.after_stop(repo, cx);
+                        this.remap_picks(repo, &before, cx);
                     }
                     Ok(Err(e)) => tab.error = Some(e.message.into()),
                     Err(e) => tab.error = Some(e.to_string().into()),
                 }
+                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                // A WIP row that's gone (the last change committed) leaves the panel with it; a commit
+                // that's gone (undone) too.
+                if (was_wip && !tab.is_wip_selected()) || (tab.selected.is_none() && tab.compare.is_none() && tab.picks.rows.is_empty() && tab.revealed.is_none()) {
+                    tab.selected = None;
+                    tab.commit = None;
+                    tab.files = None;
+                }
                 let again = std::mem::take(&mut tab.again);
                 let pending = tab.select_after_load.take_if(|sha| tab.graph.as_ref().is_some_and(|g| g.by_sha.contains_key(sha.as_str())));
+                let wip_row = std::mem::take(&mut tab.reveal_wip).then(|| tab.graph.as_ref().and_then(|g| g.rows.iter().position(|r| r.worktree.as_deref() == Some(tab.worktree.as_str())))).flatten();
                 if again {
                     this.reload(repo, cx);
+                }
+                if let Some(row) = wip_row {
+                    this.select(row, cx);
                 }
                 if let Some(sha) = pending {
                     this.go_to_sha(&sha, cx);
@@ -331,6 +549,59 @@ impl GitVolt {
         .detach();
     }
 
+    /// The journal's pause, where the operation's status reads it.
+    pub fn sync_paused(&mut self, repo: u32) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == repo) else { return };
+        let worktree = tab.wip_worktree().unwrap_or(tab.worktree.as_str()).to_string();
+        let paused = self.ops.journal(repo, &worktree).and_then(|j| j.paused.clone());
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) {
+            tab.paused = paused;
+        }
+    }
+
+    /// `ConflictBanner`'s watcher, per reload of the tab's worktree: an operation that ended outside GitVolt with its
+    /// journal entry paused settles once; a new stop selects the WIP row, which holds the operation. It waits while
+    /// a merge, rebase or pull of the repo runs: those states are transient.
+    pub fn after_stop(&mut self, repo: u32, cx: &mut Context<Self>) {
+        if self.integrating(repo) {
+            return;
+        }
+        let Some(tab) = self.tabs.iter().find(|t| t.id == repo) else { return };
+        let worktree = tab.worktree.clone();
+        let Some(g) = tab.graph.clone() else { return };
+        let progress = g.in_progress.get(&worktree);
+        if progress.is_none() {
+            let Some(entry) = self.ops.journal(repo, &worktree).and_then(|j| j.paused.as_ref()).map(|p| p.entry) else { return };
+            let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+            if tab.settled.insert(entry) {
+                let ctx = crate::write::WriteCtx { repo, worktree: worktree.clone() };
+                let w = crate::write::Write::new(&ctx, move |_| crate::write::call("settlePaused", serde_json::json!({ "repo": repo, "worktree": worktree }))).on_end(move |this, ok, _| {
+                    if !ok && let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) {
+                        tab.settled.remove(&entry);
+                    }
+                });
+                self.write(w, cx);
+            }
+            return;
+        }
+        let Some(p) = progress else { return };
+        let stop = crate::commit_box::operation_view(p, None, None, &|_| None, &|_| None).stop;
+        let is_active = self.tabs.get(self.active).is_some_and(|t| t.id == repo);
+        let Some(wip_row) = g.rows.iter().position(|r| r.worktree.as_deref() == Some(worktree.as_str())) else { return };
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        if !is_active || tab.stops_shown.contains(&stop) {
+            return;
+        }
+        tab.stops_shown.insert(stop);
+        // Already there with a file open (a click beat it): leave the view alone.
+        if tab.selected == Some(wip_row) && tab.diff.is_some() {
+            return;
+        }
+        if tab.selected != Some(wip_row) {
+            self.select(wip_row, cx);
+        }
+    }
+
     /// Reads a deeper window; `select` once it holds that commit.
     pub fn load_deep(&mut self, repo: u32, limit: u32, select: Option<String>, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
@@ -340,10 +611,17 @@ impl GitVolt {
     }
 
     pub fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if self.tabs.get(self.active).is_some_and(|t| t.selected != Some(ix)) && self.ask_unsaved(move |v, cx| v.select(ix, cx), cx) {
+            return;
+        }
+        self.flush_drafts();
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let Some(row) = tab.graph.as_ref().and_then(|g| g.rows.get(ix)) else { return };
         let (kind, id, worktree) = (row.kind, row.id.to_string(), row.worktree.clone());
         tab.selected = Some(ix);
+        tab.revealed = None;
+        tab.compare = None;
+        tab.picks = Default::default();
         tab.keys = KeyArea::Graph;
         tab.commit = None;
         tab.files = None;
@@ -352,7 +630,11 @@ impl GitVolt {
         cx.notify();
         match (kind, worktree) {
             (gitvolt_graph::NodeKind::Commit | gitvolt_graph::NodeKind::Merge | gitvolt_graph::NodeKind::Stash, _) => self.read_commit(repo, id, ix, cx),
-            (gitvolt_graph::NodeKind::Wip, Some(w)) => self.read_wip(repo, w, ix, cx),
+            (gitvolt_graph::NodeKind::Wip, Some(w)) => {
+                self.show_draft(repo, cx);
+                self.check_amend(repo, cx);
+                self.read_wip(repo, w, cx);
+            }
             _ => {}
         }
     }
@@ -376,6 +658,11 @@ impl GitVolt {
     fn page(&mut self, down: bool, window: &Window, cx: &mut Context<Self>) {
         let height = window.viewport_size().height.as_f32();
         let sign = if down { 1. } else { -1. };
+        // In the graph, a page of rows from the keyboard's row.
+        if self.tabs.get(self.active).is_some_and(|t| t.keys == KeyArea::Graph && t.diff.is_none() && t.history.is_none()) {
+            let rows = (((height - TITLE_H - TAB_H - TOOLBAR_H - STATUS_H - crate::table::HEADER_H) / ROW_H).floor() - 1.).max(1.);
+            return self.move_selection((sign * rows) as i64, cx);
+        }
         if self.tabs.get(self.active).is_some_and(|t| t.keys == KeyArea::Files && t.files.is_some()) {
             // What's over the list: the window's bars, the commit, the list's own header.
             self.page_files(down, ((height - 400.) / 26.).max(1.) as usize, cx);
@@ -399,15 +686,44 @@ impl GitVolt {
         }
     }
 
+    /// Shift+↑ / ↓: the range from the anchor grows, in the graph. False: they're not the graph's (a file or the rebase
+    /// editor is on top, or the keyboard's elsewhere).
+    fn extend(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.tabs.get(self.active) else { return false };
+        if tab.keys != KeyArea::Graph || tab.diff.is_some() || tab.history.is_some() || tab.rebase_shown().is_some() {
+            return false;
+        }
+        let Some(count) = tab.graph.as_ref().map(|g| g.rows.len()).filter(|n| *n > 0) else { return false };
+        let at = tab.selected.map_or(0, |s| if down { (s + 1).min(count - 1) } else { s.saturating_sub(1) });
+        if tab.selected != Some(at) {
+            self.select_row(at, crate::selection::SelectMods { ctrl: false, shift: true }, cx);
+        }
+        true
+    }
+
     pub fn close_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
         if ix >= self.tabs.len() {
             return;
         }
+        // A hidden tab's unsaved merge is shown, to be asked about.
+        if ix != self.active && self.tabs[ix].merge_dirty() {
+            self.active = ix;
+            cx.notify();
+        }
+        if ix == self.active && self.ask_unsaved(move |v, cx| v.close_tab(ix, cx), cx) {
+            return;
+        }
         let tab = self.tabs.remove(ix);
-        self.closed_tabs.push(tab.worktree.clone());
-        let api = self.api.clone();
-        self.rt.spawn(async move { api.dispatch(Request::UnwatchRepo { repo: tab.id }).await });
+        if !tab.is_open_tab() {
+            self.closed_tabs.push(tab.worktree.clone());
+            let api = self.api.clone();
+            self.rt.spawn(async move { api.dispatch(Request::UnwatchRepo { repo: tab.id }).await });
+        }
         self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        // With no tab open, the Open Repository screen.
+        if self.tabs.is_empty() {
+            self.open_blank_tab(cx);
+        }
         cx.notify();
     }
 
@@ -476,19 +792,6 @@ impl GitVolt {
             window,
             cx,
         );
-    }
-
-    pub fn pick_repository(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = picked.await
-                && let Some(path) = paths.first()
-            {
-                let path = path.to_string_lossy().into_owned();
-                this.update(cx, |this, cx| this.open(path, cx)).ok();
-            }
-        })
-        .detach();
     }
 
     fn diff_open(&self) -> bool {
@@ -566,7 +869,7 @@ fn title_bar(this: &GitVolt, window: &Window, cx: &mut Context<GitVolt>) -> impl
                 .px(px(6.))
                 .child(button("minimize", "minus").on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, window, _| window.minimize_window()))
                 .child(button("maximize", "square").on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, window, _| window.zoom_window()))
-                .child(button("close", "x").on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(|_, _, window, _| window.remove_window()))),
+                .child(button("close", "x").on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(|this, _, _, cx| this.close_window(cx)))),
         )
 }
 
@@ -584,6 +887,7 @@ fn tab_bar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoElement {
                 .flex_none()
                 .items_center()
                 .gap(px(6.))
+                .h(px(TAB_H))
                 .min_w(px(90.))
                 .max_w(px(220.))
                 .pl(px(12.))
@@ -595,6 +899,7 @@ fn tab_bar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoElement {
                 .relative()
                 .when(outlined, |d| d.child(crate::ui::outline()))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
                     this.active = i;
                     this.tab_drag = Some(i);
                     cx.notify();
@@ -626,7 +931,13 @@ fn tab_bar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoElement {
                 )),
         ));
     }
-    let tabs = tabs.on_mouse_down(MouseButton::Right, cx.listener(|this, e: &MouseDownEvent, window, cx| {
+    let tabs = tabs.on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
+        // Empty space only, as a browser's tab strip: a new tab on the Open repository screen.
+        if e.click_count == 2 {
+            this.open_blank_tab(cx);
+        }
+    }))
+    .on_mouse_down(MouseButton::Right, cx.listener(|this, e: &MouseDownEvent, window, cx| {
         let weak = cx.weak_entity();
         let rows = this.tabbar_rows(&weak);
         menu::open_context(rows, e.position, window, cx);
@@ -639,14 +950,88 @@ fn tab_bar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoElement {
         .bg(theme::tab_bar_bg())
         .border_b_1()
         .border_color(theme::section_border())
-        .child(tip(format!("Open repository ({})", crate::commands::display_chord("Mod+O")), bar_button("open", "folder-plus").on_click(cx.listener(|this, _, _, cx| this.pick_repository(cx)))))
+        .child(tip(format!("Open repository ({})", crate::commands::display_chord("Mod+O")), bar_button("open", "folder-plus").on_click(cx.listener(|this, _, _, cx| {
+            this.open_blank_tab(cx);
+        }))))
         .child(tabs)
-        .child(tip("Notifications: background errors", bar_button("bell", "bell")))
+        .child(crate::feedback::bell(this, cx))
         .child(tip(format!("Settings ({})", crate::commands::display_chord("Mod+,")), bar_button("settings", "settings")))
         .child(tip("Switch profile", div().flex().flex_none().items_center().gap(px(6.)).px(px(12.)).h_full().child(div().size(px(7.)).rounded_full().bg(theme::blue())).child("Default")))
 }
 
-/// A toolbar's button (`.tb-btn`): its icon over its caption. Writes aren't in this build yet: those say so by being disabled.
+/// How long holding a split button's main part takes to open its menu.
+const LONG_PRESS: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// What a toolbar's action button says and does.
+struct TbAction {
+    id: &'static str,
+    glyph: &'static str,
+    label: SharedString,
+    tooltip: SharedString,
+    off: bool,
+    busy: bool,
+    queued: bool,
+    /// Its ▾, when it's a split button: holding the button opens that menu.
+    caret: Option<(&'static str, &'static str)>,
+    run: fn(&mut GitVolt, &mut Window, &mut Context<GitVolt>),
+}
+
+fn tb_action(a: TbAction, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+    let TbAction { id, glyph, label, tooltip, off, busy, queued, caret, run } = a;
+    let color = if off { theme::text_disabled() } else { theme::text_normal() };
+    let (icon_el, spin): (Option<Svg>, Option<AnyElement>) = if busy { (None, Some(crate::commit_box::spinner(ElementId::Name(format!("{id}-spin").into()), 16., color).into_any_element())) } else { (Some(icon(glyph, 16., color)), None) };
+    let button = div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(2.))
+        .min_w(px(44.))
+        .h(px(38.))
+        .px(px(6.))
+        .when(caret.is_some(), |d| d.pr(px(4.)).rounded_l(px(4.)))
+        .when(caret.is_none(), |d| d.rounded(px(4.)))
+        .text_size(px(11.))
+        .text_color(color)
+        .when(!off && !busy, |d| d.cursor_pointer().hover(|d| d.bg(theme::hover_row()).text_color(theme::text_selected())))
+        .children(icon_el)
+        .children(spin)
+        .child(label)
+        .when(queued, |d| d.child(div().absolute().top(px(4.)).right(px(4.)).size(px(6.)).rounded_full().bg(theme::blue())))
+        .when_some(caret, |d, (caret_id, caption)| {
+            d.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                this.hold = Some((id, false));
+                let timer = cx.background_executor().timer(LONG_PRESS);
+                cx.spawn(async move |this, cx| {
+                    timer.await;
+                    let Some(this) = this.upgrade() else { return };
+                    let window = this.read_with(cx, |v, _| if v.hold == Some((id, false)) { v.window } else { None });
+                    let Some(window) = window else { return };
+                    window
+                        .update(cx, |_, window, cx| {
+                            this.update(cx, |v, cx| {
+                                v.hold = Some((id, true));
+                                open_caret_menu(caret_id, caption, window, cx, v);
+                            });
+                        })
+                        .ok();
+                })
+                .detach();
+            }))
+        })
+        .on_click(cx.listener(move |this, _, window, cx| {
+            let held = this.hold.take().is_some_and(|h| h.1);
+            if !held && !off && !busy {
+                run(this, window, cx);
+            }
+        }));
+    tip(tooltip, crate::ui::anchor(id, button))
+}
+
+/// A toolbar's button (`.tb-btn`): its icon over its caption.
 fn tb_button(id: &'static str, name: &'static str, label: &'static str, enabled: bool) -> Stateful<Div> {
     let color = if enabled { theme::text_normal() } else { theme::text_disabled() };
     div()
@@ -668,8 +1053,19 @@ fn tb_button(id: &'static str, name: &'static str, label: &'static str, enabled:
         .child(label)
 }
 
+/// Opens a split button's menu under its ▾.
+fn open_caret_menu(id: &'static str, label: &str, window: &mut Window, cx: &mut Context<GitVolt>, this: &mut GitVolt) {
+    let weak = cx.weak_entity();
+    let rows = match id {
+        "tb-undo-caret" => return this.open_undo_menu(window, cx),
+        "tb-sync-caret" => crate::sync::sync_menu_rows(this.sync_mode, &weak),
+        _ => crate::sync::push_menu_rows(this, &weak),
+    };
+    menu::open_below(id, rows, OpenOptions { label: Some(format!("{label} options").into()), ..Default::default() }, window, cx);
+}
+
 /// A split button's ▾, its own hover and tooltip; a press opens its menu.
-fn tb_caret(id: &'static str, label: &'static str, rows: fn(&GitVolt, &WeakEntity<GitVolt>) -> Vec<MenuRow>, cx: &mut Context<GitVolt>) -> impl IntoElement {
+fn tb_caret(id: &'static str, label: &'static str, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
     let open = menu::is_open_on(id, cx);
     tip(
         format!("{label} options"),
@@ -689,31 +1085,11 @@ fn tb_caret(id: &'static str, label: &'static str, rows: fn(&GitVolt, &WeakEntit
                 .hover(|d| d.bg(theme::hover_row()))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    let weak = cx.weak_entity();
-                    let list = rows(this, &weak);
-                    menu::open_below(id, list, OpenOptions { label: Some(format!("{label} options").into()), ..Default::default() }, window, cx);
+                    open_caret_menu(id, label, window, cx, this);
                 }))
                 .child(icon("chevron-down", 11., theme::text_secondary())),
         ),
     )
-}
-
-fn undo_menu(_: &GitVolt, _: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
-    vec![MenuRow::action("undo.history.none", "Nothing to undo", "undo-2", "Nothing to undo", |_, _| {}).disabled("Nothing to undo")]
-}
-
-fn fetch_menu(_: &GitVolt, _: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
-    vec![
-        MenuRow::header("fetch.title", "Default action"),
-        MenuRow::pending("fetch.fetchAll", "Fetch All", "check"),
-        MenuRow::pending("fetch.pullFfOrMerge", "Pull (fast-forward if possible)", ""),
-        MenuRow::pending("fetch.pullFfOnly", "Pull (fast-forward only)", ""),
-        MenuRow::pending("fetch.pullRebase", "Pull (rebase)", ""),
-    ]
-}
-
-fn push_menu(_: &GitVolt, _: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
-    vec![MenuRow::pending("push.otherBranch", "Other branch…", "git-branch"), MenuRow::Separator, MenuRow::pending("push.force", "Force push (with lease)…", "upload")]
 }
 
 fn repo_menu(this: &GitVolt, weak: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
@@ -731,25 +1107,71 @@ fn repo_menu(this: &GitVolt, weak: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
     rows
 }
 
-fn branch_menu(this: &GitVolt, weak: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+/// The toolbar's branch picker: the local branches, by name or by the newest tip.
+pub fn branch_items(this: &GitVolt) -> Vec<crate::ui::picker::PickItem> {
     let Some(tab) = this.tabs.get(this.active) else { return Vec::new() };
-    let locals = tab.side.sections.iter().find(|s| s.kind == SectionKind::Local).map_or(&[][..], |s| &s.items[..]);
-    let _ = weak;
+    let current = tab.head_branch();
+    let mut locals = tab.locals();
+    let by_name = |a: &str, b: &str| a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b));
+    if this.branch_order_recent {
+        locals.sort_by(|a, b| b.tip_time.cmp(&a.tip_time).then_with(|| by_name(&a.name, &b.name)));
+    } else {
+        locals.sort_by(|a, b| by_name(&a.name, &b.name));
+    }
     locals
-        .iter()
+        .into_iter()
         .map(|b| {
-            let is_head = matches!(b.kind, crate::sidebar::ItemKind::Local { is_head: true, .. });
-            let row = MenuRow::action(format!("branch:{}", b.name), b.name.clone(), if is_head { "check" } else { "" }, if is_head { format!("{} is checked out", b.name) } else { format!("Check out {}", b.name) }, |_, _| {});
-            if is_head { row } else { row.disabled(menu::NOT_YET) }
+            let on = current.as_deref() == Some(b.name.as_str());
+            let detail = (b.ahead > 0 || b.behind > 0).then(|| SharedString::from(format!("{}↑ {}↓", b.ahead, b.behind)));
+            crate::ui::picker::PickItem { id: b.name.clone().into(), label: b.name.into(), detail, icon: Some(if on { "check" } else { "git-branch" }), current: on, tooltip: None }
         })
         .collect()
+}
+
+fn branch_toggle(this: &GitVolt, weak: &WeakEntity<GitVolt>) -> crate::ui::picker::PickToggle {
+    let w = weak.clone();
+    let recent = this.branch_order_recent;
+    crate::ui::picker::PickToggle {
+        icon: if recent { "clock" } else { "arrow-down-az" },
+        label: if recent { "Most recent first: switch to A–Z".into() } else { "Sorted A–Z: switch to most recent first".into() },
+        run: Rc::new(move |_, cx| {
+            let w2 = w.clone();
+            w.update(cx, |v, cx| {
+                v.branch_order_recent = !v.branch_order_recent;
+                v.save_layout();
+                crate::ui::picker::set_items(branch_items(v), Some(branch_toggle(v, &w2)), cx);
+            })
+            .ok();
+        }),
+    }
+}
+
+fn open_branch_picker(this: &GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) {
+    let weak = cx.weak_entity();
+    let items = branch_items(this);
+    let toggle = branch_toggle(this, &weak);
+    crate::ui::picker::open_below(
+        "toolbar.branch",
+        items,
+        "Check out a local branch",
+        Some(toggle),
+        move |item, _, cx| {
+            let name = item.id.clone();
+            if item.current {
+                return;
+            }
+            weak.update(cx, |v, cx| v.checkout_local(&name, cx)).ok();
+        },
+        window,
+        cx,
+    );
 }
 
 fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoElement {
     let tab = this.tabs.get(this.active);
     let field = |id: &'static str, caption: &'static str, value: SharedString, branch: bool, rows: fn(&GitVolt, &WeakEntity<GitVolt>) -> Vec<MenuRow>, cx: &mut Context<GitVolt>| {
         let label = format!("{}: {value}", if branch { "Branch" } else { "Repository" });
-        let open = menu::is_open_on(id, cx);
+        let open = menu::is_open_on(id, cx) || crate::ui::picker::is_open_on(id, cx);
         crate::ui::anchor(
             id,
             div()
@@ -766,6 +1188,9 @@ fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoElement {
                 .hover(|d| d.bg(theme::hover_row()))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
+                    if branch {
+                        return open_branch_picker(this, window, cx);
+                    }
                     let weak = cx.weak_entity();
                     let list = rows(this, &weak);
                     menu::open_below(id, list, OpenOptions { label: Some(label.clone().into()), ..Default::default() }, window, cx);
@@ -775,10 +1200,54 @@ fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoElement {
         )
     };
     let tip_of = |id: &str| crate::commands::get(id).map_or(SharedString::default(), |c| c.full_tooltip());
-    let write = |id: &'static str, name: &'static str, label: &'static str, command: &str| tip(tip_of(command), tb_button(id, name, label, false));
-    let branch = tab.and_then(|t| t.graph.as_ref()).map(|g| g.head_branch.clone()).unwrap_or_default();
+    let head = tab.and_then(Tab::head_branch);
+    let branch: SharedString = match (&head, tab.and_then(Tab::head_sha)) {
+        (Some(b), _) => b.clone().into(),
+        (None, Some(sha)) => format!("HEAD ({})", sha.chars().take(7).collect::<String>()).into(),
+        _ => tab.and_then(|t| t.graph.as_ref()).map(|g| g.head_branch.clone()).unwrap_or_default(),
+    };
     let repo_name = tab.map(|t| t.name.clone()).unwrap_or_default();
     let changes = tab.and_then(|t| t.graph.as_ref()).and_then(|g| g.rows.first()).and_then(|r| r.wip.as_ref()).map_or(0, WipCounts::files);
+    use gitvolt_core::events::OpKind;
+    let local = tab.and_then(|t| head.as_ref().and_then(|h| t.local_branch(h)));
+    let journal = tab.and_then(|t| this.ops.journal(t.id, &t.worktree));
+    let (undo_tip, undo_off) = crate::sync::undo_view(journal, true, &crate::commands::display_chord("Mod+Z"));
+    let (redo_tip, redo_off) = crate::sync::undo_view(journal, false, &crate::commands::display_chord("Mod+Shift+Z"));
+    let repo = tab.map(|t| t.id).unwrap_or_default();
+    let queued = |kind: OpKind| this.ops.queued_kind(repo, kind);
+    let sync = crate::sync::sync_view(this.sync_mode, local.as_ref(), head.as_deref());
+    let in_flight = |key: String| tab.is_some_and(|t| t.in_flight.contains(&key));
+    let sync_running = this.ops.ops.values().any(|o| o.repo == Some(repo) && ((o.kind == OpKind::Fetch && (o.interactive || o.shown)) || o.kind == OpKind::Pull));
+    let sync_busy = in_flight("fetch|".into()) || in_flight(format!("pull|{}", head.as_deref().unwrap_or(""))) || sync_running;
+    let sync_tip: SharedString = if in_flight("fetch|".into()) && this.sync_mode == crate::sync::SyncMode::FetchAll { "Fetching…".into() } else if sync_busy && this.sync_mode != crate::sync::SyncMode::FetchAll && head.is_some() { format!("Pulling {}…", head.as_deref().unwrap_or_default()).into() } else { sync.tooltip.clone().into() };
+    let (push_tip, push_off) = crate::sync::push_view(local.as_ref(), head.as_deref(), &tab.map_or("origin".to_string(), Tab::default_remote));
+    let push_busy = local.as_ref().is_some_and(|b| in_flight(format!("push|{}", b.full_name)));
+    let push_tip: SharedString = if push_busy { format!("Pushing {}…", local.as_ref().map_or("", |b| b.name.as_str())).into() } else { push_tip.into() };
+    let dirty = tab.is_some_and(|t| t.graph.as_ref().is_some_and(|g| g.rows.iter().any(|r| r.worktree.as_deref() == Some(t.worktree.as_str()))));
+    let newest = tab.and_then(|t| t.sidebar["stashes"].as_array().and_then(|s| s.first().cloned()));
+    let pop_tip: SharedString = newest.as_ref().map_or("No stashes".to_string(), |s| format!("Pop \"{}\"", s["message"].as_str().unwrap_or_default())).into();
+    let has_head = tab.and_then(Tab::head_sha).is_some();
+    let undo = tb_action(TbAction { id: "tb-undo", glyph: "undo-2", label: "Undo".into(), tooltip: undo_tip.into(), off: undo_off, busy: false, queued: queued(OpKind::Undo), caret: Some(("tb-undo-caret", "Undo")), run: |v, _, cx| {
+        if let Some(ctx) = v.tabs.get(v.active).map(Tab::write_target) {
+            v.undo(ctx, crate::ui::arm::Origin::control("tb-undo"), cx);
+        }
+    } }, cx);
+    let redo = tb_action(TbAction { id: "tb-redo", glyph: "redo-2", label: "Redo".into(), tooltip: redo_tip.into(), off: redo_off, busy: false, queued: queued(OpKind::Redo), caret: None, run: |v, _, cx| {
+        if let Some(ctx) = v.tabs.get(v.active).map(Tab::write_target) {
+            v.redo(ctx, crate::ui::arm::Origin::control("tb-redo"), cx);
+        }
+    } }, cx);
+    let sync_button = tb_action(TbAction { id: "tb-sync", glyph: if this.sync_mode == crate::sync::SyncMode::FetchAll { "download" } else { "arrow-down-to-line" }, label: sync.label.clone().into(), tooltip: sync_tip, off: sync.disabled, busy: sync_busy, queued: queued(OpKind::Fetch) || queued(OpKind::Pull), caret: Some(("tb-sync-caret", "Fetch")), run: |v, _, cx| v.sync_default(cx) }, cx);
+    let push = tb_action(TbAction { id: "tb-push", glyph: "upload", label: "Push".into(), tooltip: push_tip, off: push_off, busy: push_busy, queued: queued(OpKind::Push), caret: Some(("tb-push-caret", "Push")), run: |v, _, cx| v.push_head(crate::ui::arm::Origin::control("tb-push"), cx) }, cx);
+    let branch_button = tb_action(TbAction { id: "tb-branch", glyph: "git-branch-plus", label: "Branch".into(), tooltip: tip_of("branch.create"), off: !has_head, busy: false, queued: false, caret: None, run: |v, window, cx| {
+        crate::commands::invoke("branch.create", v, window, cx);
+    } }, cx);
+    let stash = tb_action(TbAction { id: "tb-stash", glyph: "archive", label: "Stash".into(), tooltip: if dirty { "Stash every change, named from the WIP message".into() } else { "No changes to stash".into() }, off: !dirty, busy: false, queued: queued(OpKind::Stash), caret: None, run: |v, window, cx| {
+        crate::commands::invoke("stash.push", v, window, cx);
+    } }, cx);
+    let pop = tb_action(TbAction { id: "tb-pop", glyph: "archive-restore", label: "Pop".into(), tooltip: pop_tip, off: newest.is_none(), busy: false, queued: false, caret: None, run: |v, window, cx| {
+        crate::commands::invoke("stash.pop", v, window, cx);
+    } }, cx);
     div()
         .flex()
         .flex_none()
@@ -788,20 +1257,20 @@ fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoElement {
         .bg(theme::action_bar_bg())
         .border_b_1()
         .border_color(theme::section_border())
-        .child(div().flex().flex_1().min_w_0().gap(px(4.)).child(field("toolbar.repo", "REPOSITORY", repo_name, false, repo_menu, cx)).child(field("toolbar.branch", "BRANCH", branch, true, branch_menu, cx)))
+        .child(div().flex().flex_1().min_w_0().gap(px(4.)).child(field("toolbar.repo", "REPOSITORY", repo_name, false, repo_menu, cx)).child(tip("Check out a local branch", field("toolbar.branch", "BRANCH", branch, true, repo_menu, cx))))
         .child(
             div()
                 .flex()
                 .flex_none()
                 .items_center()
                 .gap(px(12.))
-                .child(div().flex().flex_none().items_center().child(write("tb-undo", "undo-2", "Undo", "edit.undo")).child(tb_caret("tb-undo-caret", "Undo", undo_menu, cx)))
-                .child(write("tb-redo", "redo-2", "Redo", "edit.redo"))
-                .child(div().flex().flex_none().items_center().child(write("tb-fetch", "download", "Fetch", "repo.fetch")).child(tb_caret("tb-fetch-caret", "Fetch", fetch_menu, cx)))
-                .child(div().flex().flex_none().items_center().child(write("tb-push", "upload", "Push", "sync.push")).child(tb_caret("tb-push-caret", "Push", push_menu, cx)))
-                .child(write("tb-branch", "git-branch-plus", "Branch", "branch.create"))
-                .child(write("tb-stash", "archive", "Stash", "stash.push"))
-                .child(write("tb-pop", "archive", "Pop", "stash.pop")),
+                .child(div().flex().flex_none().items_center().child(undo).child(tb_caret("tb-undo-caret", "Undo", cx)))
+                .child(redo)
+                .child(div().flex().flex_none().items_center().child(sync_button).child(tb_caret("tb-sync-caret", "Fetch", cx)))
+                .child(div().flex().flex_none().items_center().child(push).child(tb_caret("tb-push-caret", "Push", cx)))
+                .child(branch_button)
+                .child(stash)
+                .child(pop),
         )
         .child(
             div()
@@ -812,6 +1281,8 @@ fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoElement {
                 .items_center()
                 .gap(px(12.))
                 .when(changes > 0, |d| {
+                    let pressed = tab.is_some_and(Tab::is_wip_selected);
+                    let color = if pressed { theme::text_selected() } else { theme::orange() };
                     d.child(tip(
                         tip_of("view.goToWip"),
                         div()
@@ -827,16 +1298,16 @@ fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoElement {
                             .px(px(6.))
                             .rounded(px(4.))
                             .text_size(px(11.))
-                            .text_color(theme::orange())
-                            .bg(theme::mix(theme::orange(), 0.14, transparent_black()))
+                            .text_color(color)
+                            .bg(theme::mix(theme::orange(), if pressed { 0.3 } else { 0.14 }, transparent_black()))
                             .border_1()
-                            .border_color(theme::mix(theme::orange(), 0.4, transparent_black()))
+                            .border_color(theme::mix(theme::orange(), if pressed { 0.6 } else { 0.4 }, transparent_black()))
                             .cursor_pointer()
-                            .hover(|d| d.bg(theme::mix(theme::orange(), 0.24, transparent_black())))
+                            .when(!pressed, |d| d.hover(|d| d.bg(theme::mix(theme::orange(), 0.24, transparent_black()))))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 crate::commands::invoke("view.goToWip", this, window, cx);
                             }))
-                            .child(icon("file-pen", 16., theme::orange()))
+                            .child(icon("file-pen", 16., color))
                             .child(format!("{changes} change{}", if changes == 1 { "" } else { "s" })),
                     ))
                 })
@@ -849,7 +1320,8 @@ fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoElement {
         )
 }
 
-fn status_bar(this: &GitVolt) -> impl IntoElement {
+fn status_bar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+    let items = crate::feedback::status_items(this, cx);
     div()
         .flex()
         .flex_none()
@@ -863,6 +1335,7 @@ fn status_bar(this: &GitVolt) -> impl IntoElement {
         .text_size(px(11.))
         .text_color(theme::text_secondary())
         .child(tip(format!("Zoom ({} / {})", crate::commands::display_chord("Mod+="), crate::commands::display_chord("Mod+-")), div().child("100%")))
+        .children(items)
         .child(div().flex_1())
         .child(tip(format!("Keyboard shortcuts ({})", crate::commands::display_chord("Mod+/")), icon("keyboard", 13., theme::text_secondary())))
         .when(!this.git_version.is_empty(), |d| d.child(format!("git {}", this.git_version)))
@@ -896,6 +1369,7 @@ impl Render for GitVolt {
             window.focus(&handle, cx);
         }
         crate::ui::begin_frame(window, cx);
+        self.window = Some(window.window_handle());
         if let (Some(hook), Some(tab)) = (self.frame_hook.as_mut(), self.tabs.get_mut(self.active)) {
             hook(tab, window);
         }
@@ -904,15 +1378,25 @@ impl Render for GitVolt {
         }
         let viewport = window.viewport_size();
         self.fetch_avatars(cx);
+        if let Some(repo) = self.tabs.get(self.active).map(|t| t.id) {
+            self.sync_paused(repo);
+        }
         let details_w = self.details_w;
-        let details = self.tabs.get(self.active).and_then(|t| details_panel(t, details_w, window, cx));
+        let panel_h = viewport.height.as_f32() - TITLE_H - TAB_H - TOOLBAR_H - STATUS_H;
+        let details = self.tabs.get(self.active).and_then(|t| details_panel(self, t, details_w, panel_h, window, cx));
         let tab = self.tabs.get(self.active);
         let open_file = tab.is_some_and(|t| t.diff.is_some() || t.history.is_some());
         let folded = open_file && !tab.is_some_and(|t| t.sidebar_open);
         let folded = folded || self.sidebar_narrow;
-        let left = if folded { NARROW_W } else { self.sidebar_w };
-        let center = viewport.width.as_f32() - left - if details.is_some() { self.details_w } else { 0. };
+        // The rebase editor takes the sidebar's place too.
+        let open_id = tab.filter(|t| t.is_open_tab()).map(|t| t.id);
+        let no_sidebar = tab.is_some_and(|t| t.rebase_shown().is_some()) || open_id.is_some();
+        let left = if no_sidebar { 0. } else if folded { NARROW_W } else { self.sidebar_w };
+        let center = viewport.width.as_f32() - left - if details.is_some() { self.details_w + 1. } else { 0. };
         let body_h = viewport.height.as_f32() - TITLE_H - TAB_H - TOOLBAR_H - STATUS_H;
+        if let Some(m) = self.tabs.get_mut(self.active).and_then(Tab::merge_shown_mut) {
+            m.set_size(center, body_h - crate::diff::view::HEADER_H);
+        }
         if let Some(tab) = self.tabs.get_mut(self.active) {
             let (width, height) = match &tab.history {
                 Some(h) => {
@@ -921,18 +1405,32 @@ impl Render for GitVolt {
                 }
                 None => (center, body_h - crate::diff::view::HEADER_H),
             };
+            let committing = tab.wip.committing;
             if let Some(diff) = tab.diff.as_mut() {
+                diff.commit_held = committing;
                 let (w, h) = body_size(diff, width, height);
                 diff.ensure_layout(w, h);
             }
         }
         let tab = self.tabs.get(self.active);
-        let strip = tab.filter(|_| folded).map(|t| narrow_strip(t, cx));
+        let strip = tab.filter(|_| folded && !no_sidebar).map(|t| narrow_strip(t, cx));
         let menu = tab.and_then(|t| open_in_menu(t, cx));
-        let main = match tab.and_then(|t| if t.history.is_some() { history_panel(t, center, cx) } else { diff_panel(t, center, self.last_opener.as_deref(), window, cx) }) {
+        let rebase_ghost = tab.and_then(crate::irebase::view::chip_ghost);
+        let rebase = tab.and_then(|t| crate::irebase::view::rebase_panel(t, center, window, cx));
+        let open_page = open_id.map(|id| crate::open::open_screen(self, id, window, cx));
+        let tab = self.tabs.get(self.active);
+        let main = if let Some(page) = open_page { page } else if let Some(panel) = rebase { panel } else { match tab.and_then(|t| if t.history.is_some() { history_panel(t, center, cx) } else { diff_panel(t, center, self.last_opener.as_deref(), t.wip_ctx().and_then(|c| self.ops.staging(c.repo, &c.worktree)), window, cx) }) {
             Some(panel) => panel,
             None => graph_table(self, center, window, cx),
-        };
+        } };
+        let banner_list = self.tabs.get(self.active).map_or(Vec::new(), |t| self.banner_list(t, cx));
+        let banners = crate::ui::banner::banners(&banner_list);
+        let drag_ghost = self.branch_drag.as_ref().filter(|d| d.active).map(|d| {
+            div().absolute().left(d.at.x + px(8.)).top(d.at.y + px(8.)).flex().items_center().gap(px(4.)).h(px(20.)).px(px(5.)).rounded(px(3.)).bg(theme::panel_bg1()).border_1().border_color(theme::blue()).text_color(theme::text_selected()).child(icon("git-branch", 13., theme::text_selected())).child(d.chip.name.clone())
+        });
+        if self.activity_open(cx) {
+            self.sync_activity_shown();
+        }
         let overlays = crate::ui::overlays(window, cx);
         let app = div()
             .relative()
@@ -943,6 +1441,16 @@ impl Render for GitVolt {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.arrow(true, cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.arrow(false, cx)))
+            .on_action(cx.listener(|this, _: &ExtendNext, window, cx| {
+                if crate::ui::input::is_typing(window) || !this.extend(true, cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ExtendPrevious, window, cx| {
+                if crate::ui::input::is_typing(window) || !this.extend(false, cx) {
+                    cx.propagate();
+                }
+            }))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy_selection(cx)))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
             .on_action(cx.listener(|this, _: &PageDown, window, cx| this.page(true, window, cx)))
@@ -953,16 +1461,17 @@ impl Render for GitVolt {
                 if crate::ui::input::is_typing(window) {
                     return;
                 }
-                if (k.key == "enter" && this.activate_open_in(cx)) || this.sidebar_key(k, cx) || this.file_list_key(k, cx) {
+                if (k.key == "enter" && this.activate_open_in(cx)) || this.sidebar_key(k, cx) || this.file_list_key(k, cx) || this.graph_key(k, window, cx) {
                     cx.stop_propagation();
                 }
             }))
             .on_action(cx.listener(|this, _: &ClearSelection, _, cx| {
-                if this.close_open_in(cx) || this.exit_compare(cx) {
+                if this.close_open_in(cx) || this.close_reveal(cx) {
                 } else if this.tabs.get(this.active).is_some_and(|t| t.history.is_some()) {
                     this.close_history(cx);
                 } else if this.diff_open() {
                     this.close_file(cx);
+                } else if this.exit_compare(cx) {
                 } else if let Some(tab) = this.tabs.get_mut(this.active) {
                     tab.selected = None;
                     tab.commit = None;
@@ -970,34 +1479,59 @@ impl Render for GitVolt {
                     cx.notify();
                 }
             }))
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+                this.on_merge_drag(e, window, cx);
+                this.on_split_drag(e, cx);
+                this.on_rebase_drag(e, cx);
                 this.on_side_drag(e, cx);
                 this.on_column_drag(e, cx);
                 this.on_tab_drag(e, cx);
+                this.on_branch_drag(e, cx);
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
+.on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                this.end_merge_drag();
+                this.end_split_drag();
+                this.end_rebase_drag(cx);
                 this.end_side_drag(cx);
                 this.end_column_drag(cx);
                 this.tab_drag = None;
+                this.end_branch_drag(window, cx);
+                if this.hold.is_some_and(|h| !h.1) {
+                    // A click follows and takes it.
+                    let hold = this.hold;
+                    cx.defer_in(window, move |this, _, _| {
+                        if this.hold == hold {
+                            this.hold = None;
+                        }
+                    });
+                }
             }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| {
+.on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                this.end_merge_drag();
+                this.end_split_drag();
+                this.end_rebase_drag(cx);
                 this.end_side_drag(cx);
                 this.end_column_drag(cx);
                 this.tab_drag = None;
+                this.end_branch_drag(window, cx);
+                this.hold = None;
             }))
             .child(title_bar(self, window, cx))
             .child(tab_bar(self, cx))
-            .child(toolbar(self, cx))
-            .child(div().flex().flex_1().min_h_0().when_some(strip, |d, s| d.child(s)).when(!folded, |d| d.child(sidebar(self, body_h, window, cx))).child(main).children(details))
-            .child(status_bar(self))
-            .children(menu);
+            .when(open_id.is_none(), |d| d.child(toolbar(self, cx)))
+            .children(banners)
+            .child(div().flex().flex_1().min_h_0().when_some(strip, |d, s| d.child(s)).when(!folded && !no_sidebar, |d| d.child(sidebar(self, body_h, window, cx))).child(main).children(details))
+            .child(status_bar(self, cx))
+            .children(menu)
+            .children(drag_ghost)
+            .children(rebase_ghost);
         // Dialogs and menus float outside the app's key context: no shortcut acts behind them.
         div()
             .relative()
             .size_full()
             .font_family(self.font.clone())
             .text_size(px(13.))
-            .line_height(px(18.2))
+            .line_height(relative(1.4))
             .bg(theme::app_bg())
             .text_color(theme::text_normal())
             .child(app)
@@ -1022,7 +1556,7 @@ pub mod tests {
     /// Neither a commit nor WIP: selecting one would read on the runtime, whose wake-up from
     /// another thread GPUI's deterministic test scheduler refuses.
     fn row(i: usize) -> RowView {
-        RowView { id: format!("{i:040}").into(), kind: NodeKind::Collapsed, lane: 0, color: 0, segments: Vec::new(), summary: format!("Change {i}").into(), author: "Ada".into(), date: SharedString::default(), sha: format!("{i:06}").into(), initials: "A".into(), avatar: 0, chips: Vec::new(), worktree: None, email: String::new(), parents: Vec::new(), stash_branch: None, wip: None }
+        RowView { id: format!("{i:040}").into(), kind: NodeKind::Collapsed, lane: 0, color: 0, segments: Vec::new(), summary: format!("Change {i}").into(), author: "Ada".into(), date: SharedString::default(), sha: format!("{i:06}").into(), initials: "A".into(), avatar: 0, chips: Vec::new(), worktree: None, email: String::new(), parents: Vec::new(), stash_branch: None, body: SharedString::default(), wip: None, collapsed: None, fold: None, ghosts: Vec::new() }
     }
 
     pub fn with_rows(cx: &mut TestAppContext, count: usize) -> (WindowHandle<GitVolt>, VisualTestContext, tokio::runtime::Runtime) {
@@ -1040,7 +1574,7 @@ pub mod tests {
                         let rows: Vec<RowView> = (0..count).map(row).collect();
                         let by_sha: HashMap<String, usize> = rows.iter().enumerate().map(|(i, r)| (r.id.to_string(), i)).collect();
                         let mut tab = Tab::new(1, "fixture".into(), cx);
-                        tab.graph = Some(Rc::new(GraphView { rows, max_lanes: 1, head_row: None, head_branch: "main".into(), pinned: SharedString::default(), truncated: false, by_sha }));
+                        tab.graph = Some(Rc::new(GraphView { rows, max_lanes: 1, head_row: None, head_branch: "main".into(), truncated: false, by_sha, head_sha: None, worktrees: Vec::new(), in_progress: Default::default(), membership: Vec::new(), pinned_refs: Vec::new(), view: None, fork: None }));
                         v.tabs.push(tab);
                         window.focus(&v.focus, cx);
                         v
@@ -1093,6 +1627,7 @@ pub mod tests {
         let (window, mut cx, _runtime) = with_rows(cx, 1);
         cx.run_until_parked();
         cx.simulate_keystrokes("ctrl-w");
-        assert_eq!(window.read_with(&cx, |v, _| v.tabs.len()).unwrap(), 0);
+        let shown = window.read_with(&cx, |v, _| v.tabs.iter().map(Tab::is_open_tab).collect::<Vec<_>>()).unwrap();
+        assert_eq!(shown, [true], "with no tab open, the Open Repository screen");
     }
 }

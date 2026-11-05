@@ -1,8 +1,9 @@
 # GPUI rewrite: first slice and measurements
 
 **Status:** in progress on the `gpui-rewrite` branch, beside the CEF app, which stays the product.
-`crates/gitvolt-gpui` draws GitVolt's main view natively from the same `gitvolt-core`. It reads and
-doesn't write. **The rewrite's goal is the current look, 1:1; most of the app isn't there yet.**
+`crates/gitvolt-gpui` draws GitVolt's main view natively from the same `gitvolt-core`. It reads, and writes
+through the same `Request`s as the web UI, so hooks, config, credentials and the journal behave the same.
+**The rewrite's goal is the current look, 1:1; a good part of the app isn't there yet.**
 
 ## What the slice has
 
@@ -41,19 +42,118 @@ a row, changed bytes by position, the bar's marks); an image in Side-by-side, Sw
 Difference with zoom, pan, Match sizes, the backgrounds and its Hex or Source toggle. "Open in" lists
 every opener, as the app's `Api` wires them.
 
-Not there yet, by size of the work: every write (the toolbar's buttons and the menus' rows are disabled,
-and so hunk and line staging, and editing in a diff), the MR/PR views and review comments, Markdown, Mermaid,
-PDF and media views (a PDF or media file shows as hex), settings, profiles and other themes, tab groups,
-branch presets, the Keyboard Shortcuts panel, accessibility roles, spell check, zoom, and macOS and Windows
-checks. In the diff: moved-code detection and code lens. The core still runs on a
-temporary data directory until this build writes.
+## What writes
 
-Differences from the web UI that are known, in the area that's there:
+`build_api` wires the `Api` as the app does: the login shell's environment, askpass, and a data folder of its
+own (`gitvolt-gpui`, beside the CEF app's, never shared). Requests are built as `ui/src/api/client.ts` builds
+them and go through `src/write.rs`, the port of `runWrite`: a question the core answers with arms where the
+action started and sends again, an error toasts, the answer updates the journal, the staging state and the lists.
 
+- **The WIP panel:** its header and discard, View all files, Path and Tree, the filter, Conflicted, Unstaged and
+  Staged with their resizer, stage, unstage and discard of a file, a folder or everything, staging's own Undo and
+  Redo, per-worktree drafts (the WIP row's input and the commit box are one text, kept in `drafts.json`), the commit
+  box with Amend, the identity line and Ctrl+Enter, the operation box (status, Continue, Skip, Abort, each stop's
+  message once, a merge's message added to the draft and taken back on Abort), and Mark resolved.
+- **The diff:** hunk rows with Stage, Unstage and Discard, the line button in the gutter, staging a selection,
+  the working copy edited in place (Inline and File View), Save, Stale and the unsaved-edits question on leaving a
+  file or closing the window.
+- **The toolbar:** Undo and Redo with their history menu, Fetch or the chosen Pull, Push (force with lease, the
+  upstream panel, a rejection's choice), Branch, Stash, Pop, the WIP button, split buttons' hold and
+  press-drag-release.
+- **Feedback:** the core's op events, the action queue with Resume and Clear, spinners only while working, running
+  marks on chips and sidebar rows, the activity log, Debug's command list, the bell, the status bar's items, background
+  fetch on the settings' interval, refs events reloading, banners with their actions.
+- **Credentials:** the askpass modal (one at a time, a password's characters as stars), the switch-to-SSH offer, a
+  background fetch's "authentication required" in the status bar.
+- **Branches, tags, commits:** checkout (with a chip's double click, the sidebar's, diverged and autostash questions),
+  create, rename, delete with its remote, merge, rebase, fast-forward, cherry-pick, revert, reset, set upstream, tag
+  create, delete and push, a branch dragged onto a chip, and the real Fast-forward, Merge and Rebase rows.
+- **Managing:** add and remove a remote, Copy URL, create, remove and switch a worktree, Create file, a submodule's update.
+- **The merge tool (`src/merge/`):** a conflicted WIP file opens it in the diff's place: Current and Incoming over the output, each with its hunk
+  column, line numbers, the hovered line's take or drop button, minimap and ruler; ticks by hunk, by line (Space, Shift+Space for the hunk) and by side;
+  the output edited by hand, its regions tracked as Monaco tracks them, a tick an undoable edit that takes the ticks back too; F7 and the arrows;
+  Ctrl+S or Save and mark resolved, arming for what's left unresolved; a stale save's Reload from disk or Overwrite; a file deleted on disk; binary,
+  delete/modify and other non-text conflicts' buttons; a conflicted row's Take current, Take incoming, Mark resolved and a folder's; moving to the next
+  conflicted file when one's resolved, however it was; the unsaved-work question on leaving, closing a tab or the window.
+- **Interactive rebase (`src/irebase/`):** the editor in the graph's place with the sidebar away and the selected row in the details panel: pick, reword,
+  squash, fixup, drop, edit by the dropdown or the keys, Ctrl+arrows and dragging a row or a selection, the message edited in place, predicted conflicts,
+  chips dragged to a row, added, struck out and reverted, Undo and Redo of the plan, Reset, Reload after RefMoved, Start. From a branch's menu, a dropped
+  chip's menu, "after this commit", Drop commit and the palette. An Edit stop in the box: commit in pieces, Continue under it, what Abort keeps. Each stop
+  selects the WIP row once, and an operation that ended outside GitVolt settles its paused entry.
+
+- **Selecting graph rows (`src/selection.rs`):** a press selects, Ctrl toggles, Shift and Shift+arrows take a range from the anchor. Two rows are a compare (with the
+  swap, the two sides' rows and View all files on its TO), a commit and a WIP row compare it with that tree, three or more are the multi-selection summary. A right-click
+  inside one has the selection's menu: Squash N commits, Squash N commits interactively…, Cherry-pick N commits, Revert N commits, Interactive rebase from here. Picks
+  follow their commits across a reload; a reload keeps what's on screen where it was. Home, End, the page keys, → and Enter on the first file, the menu key.
+- **The graph's rows:** a body's first line after the summary, the SHA that copies itself, the branch's dimmed chip on a hovered or selected row and the branch focus by its
+  membership (`branchMembership`), the avatar at Author's minimum, another worktree's WIP row taking a double click; a press beside the chips doesn't select.
+- **The commit's panel:** the split between it and its files (dragged, double-click resets, in `layout.json`), ids that copy, the committer's row, the author's own date.
+- **The Open Repository screen (`src/open.rs`):** an Open tab, with no tab open or from Ctrl+O, the folder button, a double click on the tab strip: the default-directory banner,
+  Recent (pinned, removed, filtered, in the profile and the palette), Open directory…, Clone (the destination following the URL, progress, Cancel, its errors), Your repos
+  (directories added and removed, refreshed, A–Z or newest, one list or grouped). What's opened or cloned takes the Open tab's place; one that fails says so on the screen.
+- **Inline creation and pickers:** Create branch here, the toolbar's Branch and Create tag here are `src/inline.rs`'s field over the row's chips, with its hint or error floating
+  below, Ctrl+Enter for create only, an annotated tag's message under it; the dialog only where there's no row. `ui::picker` is `RefPicker`: the toolbar's branch list with its order
+  toggle, Set upstream, the header's pin. The push panel drops from the button. Add remote takes the URL first and the name follows its owner. Create file's inline field sits on top of
+  its list, a folder prefilled, and the new file opens in File View. Create worktree has Browse… and Open in a new tab; Remove worktree has With branch; "checked out elsewhere" its links.
+- **Git LFS (`src/lfs.rs`):** a file row's mark, Track and Stop tracking, LFS: Pull and Fetch, the status bar's "isn't installed", a diff's "not downloaded" with Download and Show pointer.
+- **Git flow (`src/gitflow.rs`):** the Git Flow panel, Set up and its settings, Start with its kinds, Finish with its tag and message, a conflicting merge's toast and its Merge action.
+- **Submodules (`src/submodules.rs`):** Add, Update, Sync URLs, Open in a tab (the palette's list, the panel's double click, a file row), Initialise, Remove, the panel's menu and +.
+- **Stacks (`src/stacks.rs`):** detection as `detect.ts`, Push stack bottom first with its one toast, Rebase stack onto its base with its armed row and what it says stays behind.
+- **Branch presets and Hide (`src/presets.rs`):** the button beside the sidebar's filter with its cycle and menu; what a graph read carries (`view`, and the `pin`); Hide and Show of a branch,
+  tag or folder from the menus, the sidebar's eye and Alt+click, on a built-in in the repository's Custom; the ⋮ rows, fold and hidden marks, the reveal panel with Expand in graph, Collapse branch, Fold merged branch,
+  the hidden list with Show and Show all; the pin's picker.
+- **File colours (`src/filecolours.rs`):** the patterns compiled by hand as `glob.ts` does, the rows' tints by `rowTint`, the menus' Scope line and Colour rows.
+- **The Fork trunk notice** above Commit, with Create branch… and Dismiss.
+
+## Not there yet
+
+By size of the work: the MR/PR views and review comments, Markdown, Mermaid, PDF and media views (a PDF or media file shows as hex), settings (Branch presets' and File colours' pages among them),
+profiles and other themes, tab groups, the Keyboard Shortcuts panel, accessibility roles, spell check, zoom, and macOS and Windows checks. In the diff: moved-code detection and code lens.
+In the details panel: editing a commit's message (the pencil, `HeadMessageEditor`), and "vs 1st parent" on a merge.
+
+Everything above was run from the tests and from `GITVOLT_SCRIPT`, which sends events through the window as the
+platform would (`README`). **None of it has had a real mouse or keyboard on it**, IME included.
+
+## Differences from the web UI
+
+Known, in the area that's there:
+
+- **One tab per repository:** tabs go by the core's repository id, and a worktree of an open repository shares its handle, so a linked worktree is never a second tab. "Open in a new tab" (Create
+  worktree's checkbox, the checked-out-elsewhere toast's link) switches this tab to it, and the sidebar and WIP menus have no Open in a new tab or Go to its tab rows; opening a linked worktree's folder goes to the repository's tab.
+- **Writes, dialogs:** Add remote has no forks list: that's the forge layer's. Tab reaches a prompt's checkbox and buttons, but no select. An annotated tag's message box has no resize. A clone's progress bar is drawn, not Chromium's.
+- **Writes, questions:** a question from a write's own answer, when the menu row that began it has closed, is a
+  popover (asking first, as a preview does, holds the row and arms it, as there). A linked worktree's tab moves to the main
+  one rather than a twin closing. Undo's menu opens once its entries are read. Finish's and Start's radio buttons and Set up's fields are the app's, drawn alike.
+- **Selecting rows:** the compare's sides and the multi list take their tooltips on the summary only, as there, without the web's keyboard path into them. The menu key opens the row's menu at its left under the row.
+- **Open screen:** the window's title says the Open tab rather than the last repository's. Below 900 px wide the three columns don't stack. A group of "grouped" lists scrolls with its column rather than by even shares of the height.
+  Tab reaches the fields, Recent's rows, Open directory and Clone, not the pin and remove buttons or Your repos' rows. The directory picker doesn't start where the web's does: the portal is asked for no start.
+- **Presets:** "Edit presets…" isn't in the menu, since Settings isn't here. The ghost stub's hover zone on the graph isn't there: the "⋮ N hidden" text opens the list on a press, or Enter on the row; so the list needs a press, not a hover. The reveal panel's rows have no right-click, and no
+  Up and Down inside it; a ⋮ row's dotted lane opens it after the same rest as the row, not at once; a fold's panel opens on a press, not a hover. It doesn't curve the merge's row into its lane. H on a sidebar row isn't bound (the eye and Alt+click are). Going to a commit a preset hides (`revealCommit`) says it's not loaded rather than unfolding it.
+- **File colours:** with no Settings page, "Colour …" asks which scope in a picker and adds there at once; there's no edit, reorder, try-a-path or import. A scope's Start collapsed isn't applied. The menu's Scope line is text, with no swatch. The tints are for the default dark theme.
+- **LFS:** the "not downloaded" notice is the diff's; a File History row's sides use the same read, so they show it too.
+- **WIP and commit box:** a conflicted row's label sits under the row's hover buttons, as there.
+- **Merge tool:** the editors are the plain one under Editing below: no find (Ctrl+F does nothing there), no multiple cursors, and their right-click has Copy,
+  and Paste in the output, not Monaco's whole menu. The work lives in the open tool: every way of leaving asks first, so there's no store of drafts behind it,
+  it goes with the app (the web UI's goes with its window's session), and without work coming back to a file opens at its first conflict rather than where you
+  were. An undo of a hand edit takes its region's "edited" mark back too. A hunk's checkbox and Take all aren't Tab stops: Shift+Space on a pane's line takes its
+  hunk, and Take all from Current or Incoming are in the palette. The minimap draws its characters as bars and has no slider; the ruler's thumb shows while
+  the pointer's over the editor, not on a scroll. The unsaved and stale questions are the centred popover. No fade on a line button; its + and − are icons.
+- **Interactive rebase:** in a drag the rows move at once, without the 150 ms slide. The action dropdown's rows have no tooltip beside them while the menu's
+  on the keyboard. Start, Reset and Take all's keyboard way is the palette, not Tab. The rebasing chip's ring stands still (an idle app costs nothing), and it
+  doesn't float its full name on hover. A deleted chip's and a dropped row's line is drawn over the text, a little under where Chromium's goes. A stop's
+  question from Drop commit (the autostash) is a popover, as it comes after the row's menu closed. The title's chips don't truncate with an ellipsis.
+- **Editing:** a plain editor, not Monaco: no multiple cursors, no suggestions, no blink; Up and Down go by logical line,
+  and so do Home and End in wrapped text. Colours catch up 120 ms after typing. A press on a removed line doesn't
+  move the caret. An inline selection can take removed lines too.
+- **Background fetch:** the interval is read at the start; it isn't paused for a minimized window, and doesn't run at once
+  on opening. The chosen Pull is kept in `layout.json`, drafts and merge drafts in `drafts.json`, not the profile.
+- **Activity log:** Activity and Commands only, without Requests, Actions, the diagnostics or the performance overlay;
+  rows are simpler.
+- **Credentials:** a password field shows stars rather than the browser's dots.
 - **Text:** a line's advance is 7.8 px, the font's; Chromium rounds it to 8. Lines end a little earlier
   and wrap a little later. The hex view paints on Chromium's 8 px grid. UI text is a pixel or two wider.
-- **Diff:** the first change is centred about 10 px lower than Monaco's; the ruler sits beside a 10 px
-  column where Monaco overlays its scrollbar on the text; the toolbar stays one row when it's too narrow
+- **Diff:** the first change is centred about 10 px lower than Monaco's, its rows a pixel lower; the removed side's
+  number column isn't tinted beside an added line; the toolbar stays one row when it's too narrow
   instead of wrapping. Monaco's taller hidden-lines row is its 24 px here too.
 - **Embedded languages** load as a grammar names them. Shiki leaves a lazy one plain until it's been
   loaded, which depends on what was opened before: a Markdown fence is coloured here from the start.
@@ -65,8 +165,7 @@ Differences from the web UI that are known, in the area that's there:
   that; zooming out samples linearly. No right-click menu, no keyboard on the swipe handle, and the
   background pick lasts the session. As in the web UI, only Ctrl+wheel zooms.
 - **Hex:** the panes don't select or copy, and have no find.
-- **Open in:** an editor starts from this process's environment, since this build doesn't capture the
-  login shell's; the opener from Settings isn't read; the last one used lasts the session; stored
+- **Open in:** the opener from Settings isn't read; the last one used lasts the session; stored
   versions' copies go in a `gitvolt-gpui` cache folder of their own.
 - **File list:** View all files is for commits, not the WIP row (`Request::WorktreeFiles`). Folder rows
   have no change counts or guide lines.
@@ -74,30 +173,24 @@ Differences from the web UI that are known, in the area that's there:
   right-click menu in a field.
 - **Tooltips and cards** appear without the 150 ms fade. A card takes no pointer: nothing floats that the
   pointer can enter.
-- **Menus:** a row's highlight doesn't fade in (the web UI's 50 ms). A split button's hold doesn't open its
-  menu yet, since no split button acts. The Open in dropdown in the diff's toolbar is still its own menu, without
-  press, drag and release; the same list in a file's right-click menu is the shared one. No forge rows,
-  and which of Fast-forward, Merge and Rebase a branch offers is approximated by where its row is, until they're
-  wired. Forge's and tab groups' rows are absent or disabled.
-- **Chips:** a truncated chip doesn't float its full copy on hover, a selected commit doesn't show the dim
-  chip of the branch it's on, a stack from `+N` is read-only (its right-click is on the `+N`, by submenus), and a
-  remote's icon is the cloud, not its forge's mark. Dragging a branch onto another isn't there.
+- **Menus:** a row's highlight doesn't fade in (the web UI's 50 ms). The Open in dropdown in the diff's toolbar is still its own menu, without
+  press, drag and release; the same list in a file's right-click menu is the shared one. No forge rows; tab groups' rows are absent or disabled. A menu's note row is told its line count.
+- **Chips:** a truncated chip doesn't float its full copy on hover, a stack from `+N` is read-only (its right-click is on the `+N`, by submenus), and a
+  remote's icon is the cloud, not its forge's mark.
 - **Graph:** rows change colour at once, without the 200 and 500 ms easing. The table clips where the web UI
   scrolls sideways, so a hand-set wide Message runs off the edge, and a graph with too many lanes for its
-  default width shows the collapse zone sooner than it would. The pin in the header says the trunk and doesn't
-  pick another. Column resizers and panel dividers are for the mouse, not the arrow keys.
-- **Sidebar:** no eye on a row, since there are no presets; a remote's folder has a plain folder icon; a card
-  doesn't list an MR. Copy URL on a remote is disabled until its URL is read.
+  default width shows the collapse zone sooner than it would. No lane scrollbar under a clipped Graph column; a Branch/Tag column at its minimum shows chips as they fit rather than their icons alone. Column resizers and panel dividers are for the mouse, not the arrow keys. The SHA shows six characters however wide its column.
+- **Sidebar:** a remote's folder has a plain folder icon; a card doesn't list an MR.
 - **Tabs:** a dragged tab doesn't slide; there are no groups, and Add to new group is disabled. Rename lasts
   the session.
-- **Sizes** are remembered in `layout.json` in this build's cache folder, not in the profile, since there are no
-  profiles here yet.
-- **Palette:** no Settings or recent repositories yet. An action that isn't ported is listed and says so when
+- **Sizes** are remembered in `layout.json` in this build's cache folder, not in the profile, since there's no
+  switching profiles here yet. The profile and the settings (recent repositories, presets, pins, file colours) are the core's, in a `gitvolt-gpui` config folder of this build's own. Tabs aren't restored from it: a start opens the given repository, or the Open screen.
+- **Palette:** no Settings yet. An action that isn't ported is listed and says so when
   picked.
 - **Go to:** a pasted forge link or MR number says the forge views aren't here yet.
 - **Find:** a full hash outside the loaded window says so rather than loading until it appears. In a file
   it's this box and not Monaco's widget, without its regex, case or whole-word toggles.
-- **Commit:** no committer row, edit button or copying an id; a parent that isn't loaded says so instead of
+- **Commit:** no edit button; the signature is its icon without the badge's card; a parent that isn't loaded says so instead of
   loading more of the graph.
 
 ## Dependency

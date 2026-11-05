@@ -60,11 +60,18 @@ pub struct ArmRequest {
     pub body: SharedString,
     pub confirm_label: SharedString,
     pub option: Option<ArmOption>,
+    /// An icon button's own icon: the armed label keeps it.
+    pub icon: Option<&'static str>,
 }
 
 impl ArmRequest {
     pub fn new(tone: Tone, arm: impl Into<SharedString>, title: impl Into<SharedString>, confirm_label: impl Into<SharedString>) -> Self {
-        Self { arm: arm.into(), tone, caption: None, title: title.into(), body: SharedString::default(), confirm_label: confirm_label.into(), option: None }
+        Self { arm: arm.into(), tone, caption: None, title: title.into(), body: SharedString::default(), confirm_label: confirm_label.into(), option: None, icon: None }
+    }
+
+    pub fn icon(mut self, name: &'static str) -> Self {
+        self.icon = Some(name);
+        self
     }
 
     pub fn danger(arm: impl Into<SharedString>, title: impl Into<SharedString>, confirm_label: impl Into<SharedString>) -> Self {
@@ -119,6 +126,8 @@ pub struct ArmState {
     pub armed: Option<Armed>,
     /// A menu is running a row: `Origin::current` is that row.
     pub(crate) running_row: bool,
+    /// The running row's action asks later: its menu stays open meanwhile.
+    pub(crate) held: bool,
 }
 
 /// Arms `origin`; `then` answers on the second click (`ok`) or once it's disarmed (`!ok`). Only one
@@ -139,6 +148,24 @@ pub fn request(req: ArmRequest, origin: Origin, then: impl FnOnce(ArmAnswer, &mu
     Ui::get_mut(cx).arm.armed = Some(Armed { req, origin, at: Instant::now(), checked, overlay: None, then: Some(Box::new(then)) });
     super::tooltip::hide(cx);
     cx.refresh_windows();
+}
+
+/// For a menu row's action that may ask after an `await`: the menu stays open until `release_row`, so
+/// the question can arm the row. What it returns goes to `release_row`.
+pub fn hold_row(cx: &mut App) -> Option<u64> {
+    let ui = Ui::get_mut(cx);
+    if !ui.arm.running_row {
+        return None;
+    }
+    ui.arm.held = true;
+    ui.menu.as_ref().map(|m| m.seq)
+}
+
+/// The hold's over: the menu closes unless the row armed meanwhile.
+pub fn release_row(hold: Option<u64>, window: &mut Window, cx: &mut App) {
+    if hold.is_some() && Ui::get(cx).menu.as_ref().map(|m| m.seq) == hold && !armed_on_row(cx) {
+        super::menu::close(window, cx);
+    }
 }
 
 fn origin_bounds(origin: &Origin, cx: &App) -> Option<Bounds<Pixels>> {
@@ -193,6 +220,14 @@ pub fn is_armed(cx: &App) -> bool {
     Ui::get(cx).arm.armed.is_some()
 }
 
+/// The key of the control that's armed, if one is.
+pub fn armed_control(cx: &App) -> Option<SharedString> {
+    match &Ui::get(cx).arm.armed.as_ref()?.origin {
+        Origin::Control { key, .. } => Some(key.clone()),
+        _ => None,
+    }
+}
+
 pub(super) fn is_armed_in_place(cx: &App) -> bool {
     Ui::get(cx).arm.armed.as_ref().is_some_and(|a| matches!(a.origin, Origin::Control { .. }))
 }
@@ -230,9 +265,9 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let Origin::Control { key, cover, grow_right } = &a.origin else { return None };
     let bounds = cover.as_ref().and_then(|c| ui.anchor(c)).or_else(|| ui.anchor(key))?;
     let covering = cover.is_some();
-    let (label, tone, caption) = (a.req.arm.clone(), a.req.tone, a.req.caption.clone());
+    let (label, tone, caption, glyph) = (a.req.arm.clone(), a.req.tone, a.req.caption.clone(), a.req.icon);
     let grow_right = *grow_right;
-    let needed = super::text_width(&label, 12.5, FontWeight::SEMIBOLD, cx) + 22.;
+    let needed = super::text_width(&label, 12.5, FontWeight::SEMIBOLD, cx) + 22. + if glyph.is_some() { 19. } else { 0. };
     let vw = window.viewport_size().width.as_f32();
     let box_ = Rect::of(bounds);
     let width = bounds.size.width.as_f32();
@@ -251,6 +286,7 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         .occlude()
         .flex()
         .items_center()
+        .gap(px(6.))
         .when(covering, |d| d.justify_center())
         .px(px(10.))
         .border_1()
@@ -267,6 +303,7 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         .on_click(|_, window, cx| {
             confirm_click(window, cx);
         })
+        .children(glyph.map(|g| crate::app::icon(g, 13., theme::mix(color, 0.35, theme::text_selected()))))
         .child(label);
     Ui::get_mut(cx).arm.armed.as_mut()?.overlay = Some(Bounds::new(point(px(left), px(box_.top)), size(px(w), px(h))));
     let shown = div().absolute().top_0().left_0().size_0().child(overlay);

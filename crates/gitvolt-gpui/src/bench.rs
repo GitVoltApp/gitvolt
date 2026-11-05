@@ -192,6 +192,203 @@ impl GitVolt {
     }
 }
 
+/// `GITVOLT_SCRIPT=<file>`: real flows on a fixture with no input device, a line at a time, each input
+/// going through the window as an event from the platform would: `click x y`, `rclick x y`, `dclick x y`,
+/// `move x y`, `press x y`, `release x y`, `key ctrl-s`, `type text`, `wait ms`, `select row`, `open index`,
+/// `cmd id`, `shot out.png`, `dump` (a JSON line of what's on screen), `quit`.
+async fn script(v: &Entity<GitVolt>, file: &str, cx: &mut AsyncWindowContext) {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        eprintln!("No script at {file}");
+        return;
+    };
+    let lines: Vec<String> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string).collect();
+    for line in lines {
+        let (verb, rest) = line.split_once(' ').unwrap_or((&line, ""));
+        let (verb, rest) = (verb.to_string(), rest.to_string());
+        let verb = verb.as_str();
+        // `pick <label>`: a row of the open menu. `clickon`, `rclickon`, `dclickon`, `presson`: the anchor whose key
+        // ends with the text (a chip's `chip:<row>:<name>`). `clickrow`, `rclickrow`, `dclickrow`: a graph row by its summary.
+        let target = cx
+            .update(|_, cx| match verb {
+                "pick" | "hover" => crate::ui::menu::row_point(&rest, cx).or_else(|| crate::ui::picker::row_point(&rest, cx)),
+                // `pickv Delete|Both`.
+                "pickv" => rest.split_once('|').and_then(|(row, variant)| crate::ui::menu::variant_point(row, variant, cx)),
+                "clickon" | "shiftclickon" | "ctrlclickon" | "rclickon" | "dclickon" | "presson" | "dragto" | "releaseon" => crate::ui::Ui::get(cx).anchor_ending(&rest).map(|b| b.center()),
+                "clickrow" | "shiftclickrow" | "ctrlclickrow" | "rclickrow" | "dclickrow" => v.read(cx).row_point(&rest),
+                _ => None,
+            })
+            .ok()
+            .flatten();
+        if target.is_none() && matches!(verb, "pick" | "pickv" | "hover" | "clickon" | "shiftclickon" | "ctrlclickon" | "rclickon" | "dclickon" | "presson" | "dragto" | "releaseon" | "clickrow" | "shiftclickrow" | "ctrlclickrow" | "rclickrow" | "dclickrow") {
+            println!("{{\"nothing\":{:?},\"text\":{:?}}}", verb, rest);
+        }
+        let xy = || {
+            if let Some(t) = target {
+                return t;
+            }
+            let mut n = rest.split_whitespace().filter_map(|t| t.parse::<f32>().ok());
+            point(px(n.next().unwrap_or(0.)), px(n.next().unwrap_or(0.)))
+        };
+        let modifiers = match verb {
+            "shiftclickon" | "shiftclickrow" => Modifiers::shift(),
+            "ctrlclickon" | "ctrlclickrow" => Modifiers::control(),
+            _ => Modifiers::default(),
+        };
+        let down = move |position, button, click_count| PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count, first_mouse: false });
+        let up = move |position, button, click_count| PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count });
+        let moved = |position| PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() });
+        let events: Vec<PlatformInput> = match verb {
+            "click" | "pick" | "pickv" | "clickon" | "shiftclickon" | "ctrlclickon" | "clickrow" | "shiftclickrow" | "ctrlclickrow" if verb != "click" && target.is_none() => Vec::new(),
+            "rclickon" | "dclickon" | "rclickrow" | "dclickrow" | "presson" | "dragto" | "releaseon" | "hover" if target.is_none() => Vec::new(),
+            "click" | "pick" | "pickv" | "clickon" | "shiftclickon" | "ctrlclickon" | "clickrow" | "shiftclickrow" | "ctrlclickrow" => vec![moved(xy()), down(xy(), MouseButton::Left, 1), up(xy(), MouseButton::Left, 1)],
+            "rclick" | "rclickon" | "rclickrow" => vec![moved(xy()), down(xy(), MouseButton::Right, 1), up(xy(), MouseButton::Right, 1)],
+            "dclick" | "dclickon" | "dclickrow" => vec![moved(xy()), down(xy(), MouseButton::Left, 1), up(xy(), MouseButton::Left, 1), down(xy(), MouseButton::Left, 2), up(xy(), MouseButton::Left, 2)],
+            "move" | "hover" => vec![moved(xy())],
+            "press" | "presson" => vec![moved(xy()), down(xy(), MouseButton::Left, 1)],
+            "drag" | "dragto" => vec![PlatformInput::MouseMove(MouseMoveEvent { position: xy(), pressed_button: Some(MouseButton::Left), modifiers: Modifiers::default() })],
+            "release" | "releaseon" => vec![up(xy(), MouseButton::Left, 1)],
+            _ => Vec::new(),
+        };
+        for e in events {
+            cx.update(|window, cx| {
+                window.dispatch_event(e, cx);
+            })
+            .ok();
+            cx.background_executor().timer(Duration::from_millis(16)).await;
+        }
+        match verb {
+            "key" => {
+                cx.update(|window, cx| {
+                    for k in rest.split_whitespace() {
+                        if let Ok(stroke) = Keystroke::parse(k.to_string().leak()) {
+                            window.dispatch_keystroke(stroke, cx);
+                        }
+                    }
+                })
+                .ok();
+            }
+            "type" => {
+                cx.update(|window, cx| {
+                    for c in rest.chars() {
+                        let key = if c == ' ' { "space".to_string() } else { c.to_string() };
+                        window.dispatch_keystroke(Keystroke { modifiers: Modifiers::default(), key, key_char: Some(c.to_string()) }, cx);
+                    }
+                })
+                .ok();
+            }
+            "wait" => cx.background_executor().timer(Duration::from_millis(rest.parse().unwrap_or(100))).await,
+            "select" => v.update(cx, |g, cx| g.select(rest.parse().unwrap_or(0), cx)),
+            "open" => v.update(cx, |g, cx| g.open_file(rest.parse().unwrap_or(0), cx)),
+            "cmd" => {
+                cx.update(|window, cx| {
+                    v.update(cx, |g, cx| {
+                        if !crate::commands::invoke(&rest, g, window, cx) {
+                            println!("{{\"unusable\":{:?}}}", rest);
+                        }
+                    });
+                })
+                .ok();
+            }
+            // The window, as a file: another process looks at it, so the frame's already on screen.
+            "shot" => {
+                cx.background_executor().timer(Duration::from_millis(120)).await;
+                let status = std::process::Command::new("crates/gitvolt-gpui/tools/winshot.sh").arg(std::process::id().to_string()).arg(&rest).status();
+                if let Err(e) = status {
+                    eprintln!("No screenshot: {e}");
+                }
+            }
+            "dump" => {
+                cx.update(|_, cx| println!("{}", v.read(cx).dump(cx))).ok();
+            }
+            // The next directory picker answers this, and no dialog opens.
+            "pickfolder" => v.update(cx, |g, _| g.script_folder = Some(rest.clone())),
+            "quit" => {
+                cx.update(|_, cx| cx.quit()).ok();
+                return;
+            }
+            _ => {}
+        }
+        cx.background_executor().timer(Duration::from_millis(40)).await;
+    }
+}
+
+impl GitVolt {
+    /// What a script checks: the toast, the selection, what's open, what's going on.
+    /// For a script: where the graph's row with this summary is, while it's scrolled to the top.
+    pub fn row_point(&self, text: &str) -> Option<Point<Pixels>> {
+        let g = self.tabs.get(self.active)?.graph.as_ref()?;
+        let i = g.rows.iter().position(|r| r.summary.contains(text) || r.collapsed.as_ref().is_some_and(|c| format!("more commits on {}", c.branch).contains(text)))?;
+        Some(point(px(650.), px(133. + 28. * i as f32 + 14.)))
+    }
+
+    pub fn dump(&self, cx: &App) -> String {
+        let tab = self.tabs.get(self.active);
+        let sections = tab.and_then(|t| t.files.as_ref()).filter(|f| f.wip.is_some()).map(|f| {
+            use crate::wip::Which;
+            let list = |w| f.section_files(w).iter().map(|x| x.path.to_string()).collect::<Vec<_>>();
+            serde_json::json!({ "conflicted": list(Which::Conflicted), "unstaged": list(Which::Unstaged), "staged": list(Which::Staged) })
+        });
+        let head = tab.and_then(|t| t.graph.as_ref()).map(|g| (g.head_branch.to_string(), g.head_sha.clone(), g.rows.len()));
+        let journal = tab.and_then(|t| self.ops.journal(t.id, &t.worktree));
+        let merge = tab.and_then(|t| t.merge_shown()).map(|m| {
+            let view = |i: usize| m.view(i).scroll;
+            serde_json::json!({
+                "path": m.path,
+                "dirty": m.dirty(),
+                "count": m.count_text(),
+                "regions": m.output.as_ref().map(|o| o.spans.iter().map(|s| o.edit.buffer.text[s.from..s.to].to_string()).collect::<Vec<_>>()),
+                "lines": m.output.as_ref().map(|o| o.edit.buffer.text.lines().count()),
+                "edited": m.output.as_ref().map(|o| o.edited.iter().copied().collect::<Vec<_>>()),
+                "scroll": (0..m.editor_count()).map(view).collect::<Vec<_>>(),
+                "picked": m.picks.values().filter(|p| p.any()).count(),
+            })
+        });
+        let rebase = tab.and_then(|t| t.rebase.as_ref()).map(|s| {
+            serde_json::json!({
+                "open": s.view_open,
+                "running": s.running,
+                "rows": s.state.rows.iter().map(|r| format!("{} {}{}", r.action.wire(), r.summary, if r.edited.is_some() { " *" } else { "" })).collect::<Vec<_>>(),
+                "selected": s.state.selected.len(),
+                "chips": s.state.chips.iter().map(|c| format!("{}@{}{}", c.branch, &c.at[..c.at.len().min(7)], if c.deleted { " deleted" } else { "" })).collect::<Vec<_>>(),
+                "editing": s.editing.is_some(),
+                "predicted": s.prediction.by_row.len(),
+                "moved": s.moved,
+            })
+        });
+        serde_json::json!({
+            "rebase": rebase,
+            "merge": merge,
+            "toast": crate::ui::toast::message(cx).map(|m| m.to_string()),
+            "armed": crate::ui::arm::is_armed(cx),
+            "menu": crate::ui::menu::shown(cx),
+            "picker": crate::ui::picker::shown(cx),
+            "fork": tab.and_then(|t| t.graph.as_ref()).and_then(|g| g.fork.clone()),
+            "editor": tab.and_then(|t| t.row_editor.as_ref()).map(|e| (e.row_id.clone(), e.name.read(cx).text().to_string(), e.error(cx))),
+            "selected": tab.and_then(|t| t.selected),
+            "tabs": self.tabs.iter().map(|t| t.name.to_string()).collect::<Vec<_>>(),
+            "openScreen": tab.and_then(|t| t.open_screen.as_ref()).map(|s| serde_json::json!({ "error": s.error, "cloneError": s.clone_error, "busy": s.busy, "url": s.url.read(cx).text(), "dest": s.dest.read(cx).text(), "repos": s.repos.as_ref().map(|r| r.iter().map(|x| x.name.clone()).collect::<Vec<_>>()) })),
+            "recent": self.profile["recent"].as_array().map(|l| l.iter().map(|r| r["name"].clone()).collect::<Vec<_>>()),
+            "picks": tab.map(|t| t.picks.rows.clone()),
+            "compare": tab.and_then(|t| t.compare.as_ref()).map(|c| format!("{c:?}")),
+            "busy": tab.and_then(|t| t.busy_reason()),
+            "operation": tab.and_then(|t| t.operation()).map(|o| (o.title, o.hint, o.detail)),
+            "commit": tab.and_then(|t| t.commit.as_ref()).map(|c| c.summary.to_string()),
+            "open": tab.and_then(|t| t.diff.as_ref()).map(|d| d.file.path.to_string()),
+            "wip": sections,
+            "summary": tab.map(|t| t.wip.summary.read(cx).text().to_string()),
+            "head": head.as_ref().map(|h| h.0.clone()),
+            "headSha": head.as_ref().and_then(|h| h.1.clone()),
+            "rows": head.as_ref().map(|h| h.2),
+            "undo": journal.and_then(|j| j.undo.as_ref()).map(|u| u.label.clone()),
+            "redo": journal.and_then(|j| j.redo.as_ref()).map(|u| u.label.clone()),
+            "running": self.ops.ops.values().map(|o| o.label.clone()).collect::<Vec<_>>(),
+            "prompts": self.ops.prompts.iter().map(|p| p.text.clone()).collect::<Vec<_>>(),
+            "activity": self.ops.activity.iter().take(5).map(|e| format!("{}: {:?}", e.label, e.outcome)).collect::<Vec<_>>(),
+        })
+        .to_string()
+    }
+}
+
 /// The same run as the CEF build's: settle 5 s, idle 20 s, scroll 16 px per frame for 8 s.
 pub fn start(view: Entity<GitVolt>, window: &mut Window, cx: &mut App) {
     const STEP: f32 = 16.;
@@ -202,7 +399,7 @@ pub fn start(view: Entity<GitVolt>, window: &mut Window, cx: &mut App) {
         v.frame_hook = Some(Box::new(move |tab, window| {
             let mut s = hooked.borrow_mut();
             s.frames += 1;
-            if s.first_rows_ms == 0 && tab.graph.is_some() {
+            if s.first_rows_ms == 0 && (tab.graph.is_some() || tab.is_open_tab()) {
                 s.first_rows_ms = now_ms();
             }
             if s.scrolling {
@@ -232,8 +429,8 @@ pub fn start(view: Entity<GitVolt>, window: &mut Window, cx: &mut App) {
                 cx.background_executor().timer(Duration::from_millis(5)).await;
             }
             let shown = match std::env::var("GITVOLT_SHOW") {
-                Ok(spec) => Some(show(&v, &spec, cx).await),
-                Err(_) => None,
+                Ok(spec) if !spec.is_empty() => Some(show(&v, &spec, cx).await),
+                _ => None,
             };
             // Another file, then the first again: what a grammar already compiled costs.
             let mut later = Vec::new();
@@ -242,6 +439,9 @@ pub fn start(view: Entity<GitVolt>, window: &mut Window, cx: &mut App) {
                     timer(cx, 2).await;
                     later.push(reopen(&v, file, cx).await);
                 }
+            }
+            if let Ok(file) = std::env::var("GITVOLT_SCRIPT") {
+                script(&v, &file, cx).await;
             }
             if std::env::var_os("GITVOLT_BENCH").is_none() {
                 return;
