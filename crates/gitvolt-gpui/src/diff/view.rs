@@ -55,6 +55,8 @@ pub struct DiffData {
     pub eol_only: bool,
     /// The widest line, in characters: how far text can scroll sideways.
     pub widest: usize,
+    /// A Markdown file's two texts, for its rendered views.
+    pub raw: Option<(Arc<str>, Arc<str>)>,
 }
 
 impl DiffData {
@@ -64,7 +66,7 @@ impl DiffData {
         let (mut a, mut b) = (Side::new(old), Side::new(new));
         mark_words(&ops, &old_raw, &new_raw, &mut a, &mut b);
         let widest = a.lines.iter().chain(&b.lines).map(|l| l.text.len()).max().unwrap_or(0);
-        Self { old: a, new: b, ops, has_old: old.is_some(), encoding, eol_only, widest }
+        Self { old: a, new: b, ops, has_old: old.is_some(), encoding, eol_only, widest, raw: None }
     }
 }
 
@@ -100,6 +102,10 @@ pub enum Binary {
     Hex(Arc<HexData>),
     /// A raster image, or an SVG with its text's diff for its Source toggle.
     Image { old: ImageSide, new: ImageSide, svg: Option<(Arc<DiffData>, Texts)> },
+    /// A PDF's bytes and sizes, by side.
+    Pdf { old: Option<(Arc<Vec<u8>>, u64)>, new: Option<(Arc<Vec<u8>>, u64)>, binary: bool, encoding: SharedString },
+    /// Audio, video or a font, by side.
+    Media(Box<(Option<crate::media::MediaSide>, Option<crate::media::MediaSide>)>),
 }
 
 /// A position in the text: a row, and a byte of what it shows on `new` (or the old side).
@@ -218,6 +224,10 @@ pub struct DiffState {
     pub hex: Option<HexView>,
     /// An image's diff.
     pub image: Option<ImageView>,
+    /// A PDF's pages.
+    pub pdf: Option<crate::pdf::PdfView>,
+    /// Audio, video or a font.
+    pub media: Option<crate::media::MediaView>,
     /// The picks that hold from image to image, and "Match sizes" per file for the session.
     pub background: Background,
     pub match_picks: Rc<std::cell::RefCell<HashMap<String, bool>>>,
@@ -235,6 +245,13 @@ pub struct DiffState {
     pub caret: Option<TextPos>,
     /// Bring the caret into view at the next layout.
     pub reveal_caret: bool,
+    /// A Markdown file: its view switch and what shows it.
+    pub markdown: crate::md::files::MdPick,
+    pub md: Option<crate::md::files::MdPane>,
+    /// A heading to go to, once the rendered view has it.
+    pub md_anchor: Option<String>,
+    /// How wide the body last was.
+    pub md_width: Option<f32>,
 }
 
 /// Which bar `toolbar` draws.
@@ -283,6 +300,8 @@ impl DiffState {
             history_file: false,
             hex: None,
             image: None,
+            pdf: None,
+            media: None,
             background: Background::Checker,
             match_picks: Rc::default(),
             restored: false,
@@ -292,6 +311,10 @@ impl DiffState {
             edit: None,
             caret: None,
             reveal_caret: false,
+            markdown: crate::md::files::MdPick::Rendered,
+            md: None,
+            md_anchor: None,
+            md_width: None,
         }
     }
 
@@ -313,7 +336,7 @@ impl DiffState {
 
     /// What's the web UI's global prefs.
     pub fn take_prefs(&mut self, from: &DiffState) {
-        (self.mode, self.ignore_whitespace, self.wrap, self.background) = (from.mode, from.ignore_whitespace, from.wrap, from.background);
+        (self.mode, self.ignore_whitespace, self.wrap, self.background, self.markdown) = (from.mode, from.ignore_whitespace, from.wrap, from.background, from.markdown);
         self.match_picks = from.match_picks.clone();
     }
 
@@ -329,7 +352,7 @@ impl DiffState {
 
     /// A binary is shown, not lines: it has no blame.
     pub fn shows_binary(&self) -> bool {
-        self.hex.is_some() || self.image.as_ref().is_some_and(|i| !i.svg)
+        self.hex.is_some() || self.image.as_ref().is_some_and(|i| !i.svg) || self.pdf.as_ref().is_some_and(|p| p.binary) || self.media.is_some()
     }
 
     /// Lays out anew at the next frame: what's under the toolbar changed.
@@ -402,6 +425,9 @@ impl DiffState {
             if !image.source_on {
                 return;
             }
+        }
+        if self.pdf.as_ref().is_some_and(|p| !p.source_on) || self.media.as_ref().is_some_and(|m| !m.source_on) {
+            return;
         }
         if same {
             return;
@@ -702,6 +728,7 @@ impl GitVolt {
             let (Ok(old), Ok(new)) = (old, new) else { return Err(GbError::other("This file's sides can't be read")) };
             let v = api.dispatch(Request::DiffContents { repo: crate::app::core_repo(repo), path: file.path.to_string(), old, new, force, old_path: file.old_path.clone() }).await?;
             let path = file.path.to_string();
+            let old_md = file.old_path.as_deref().is_some_and(crate::md::files::is_markdown_path);
             let editable = super::edit::is_editable(&file, &new_side, &v).then(|| (v["new"]["text"].as_str().unwrap_or_default().to_string(), v["old"]["text"].as_str().map(str::to_string), v["new"]["hash"].as_str().unwrap_or_default().to_string(), new_side["worktree"].as_str().unwrap_or_default().to_string()));
             // A WIP diff's hunks, so its header rows are laid out with it.
             let wip_hunks = match &file.origin {
@@ -709,7 +736,7 @@ impl GitVolt {
                 _ => None,
             };
             // A binary's dumps load with its contents, so it's ready to show as a text file is.
-            let hex = if wants_hex(&v, history_file) {
+            let hex = if wants_hex(&v, history_file) && !(shows_media(&v) && crate::media::media_of(&path).is_some() && !history_file) {
                 let (Ok(old), Ok(new)) = (serde_json::from_value(old_side), serde_json::from_value(new_side)) else { return Err(GbError::other("This file's sides can't be read")) };
                 Some(api.dispatch(Request::HexDump { repo: crate::app::core_repo(repo), path: path.clone(), old, new }).await?)
             } else {
@@ -717,7 +744,7 @@ impl GitVolt {
             };
             tokio::task::spawn_blocking(move || match hex {
                 Some(hex) => (Read::Binary(Binary::Hex(Arc::new(HexData::of(&hex)))), wip_hunks, editable),
-                None => (contents(&path, &v, ignore, history_file, &svg), wip_hunks, editable),
+                None => (contents(&path, old_md, &v, ignore, history_file, &svg), wip_hunks, editable),
             })
             .await
             .map_err(|e| GbError::other(e.to_string()))
@@ -754,6 +781,7 @@ impl GitVolt {
                         diff.stop_colours = Arc::default();
                         let stop = diff.stop_colours.clone();
                         this.color(repo, generation, data, texts, stop, cx);
+                        this.sync_markdown(cx);
                     }
                     Ok(Ok(Read::Binary(Binary::Hex(data)))) => diff.set_hex(data),
                     Ok(Ok(Read::Binary(Binary::Image { old, new, svg }))) => {
@@ -765,6 +793,21 @@ impl GitVolt {
                             let stop = diff.stop_colours.clone();
                             this.color(repo, generation, data, texts, stop, cx);
                         }
+                    }
+                    Ok(Ok(Read::Binary(Binary::Pdf { old, new, binary, encoding }))) => {
+                        let mut pdf = crate::pdf::PdfView::new(old.as_ref().map(|s| s.1), new.as_ref().map(|s| s.1), diff.view == ViewKind::File, this.retired_images.clone());
+                        pdf.binary = binary;
+                        pdf.encoding = encoding;
+                        diff.pdf = Some(pdf);
+                        diff.hex = None;
+                        diff.notice = None;
+                        this.open_pdf_sides(old.map(|s| s.0), new.map(|s| s.0), generation, cx);
+                    }
+                    Ok(Ok(Read::Binary(Binary::Media(sides)))) => {
+                        let (old, new) = *sides;
+                        diff.media = Some(crate::media::MediaView::new(old, new, diff.view == ViewKind::File, this.retired_images.clone()));
+                        diff.hex = None;
+                        diff.notice = None;
                     }
                     Ok(Ok(Read::Notice(n))) => {
                         diff.notice = Some(n);
@@ -895,6 +938,13 @@ impl GitVolt {
         if self.tabs.get(self.active).and_then(Tab::merge_shown).is_some() {
             return self.merge_step(forward, cx);
         }
+        if let Some(view) = self.shown_md() {
+            view.update(cx, |v, cx| {
+                v.state.borrow_mut().step_change(forward);
+                cx.notify();
+            });
+            return;
+        }
         self.with_diff(cx, |d| {
             if let Some(hex) = &d.hex {
                 if let Some(row) = super::hex::step(hex, d.cursor, forward) {
@@ -911,10 +961,35 @@ impl GitVolt {
     }
 
     pub fn scroll_diff(&mut self, rows: f32, cx: &mut Context<Self>) {
+        if let Some(pdf) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut()).and_then(|d| d.pdf.as_mut()).filter(|p| !p.source_on) {
+            let by = if rows.abs() <= 1. { rows * 40. } else { rows.signum() * (pdf.view_height() - 40.).max(40.) };
+            pdf.scroll_by(by);
+            self.draw_pdf_pages(cx);
+            cx.notify();
+            return;
+        }
+        if self.tabs.get(self.active).and_then(|t| t.diff.as_ref()).and_then(|d| d.media.as_ref()).is_some_and(|m| !m.source_on) {
+            return self.media_scroll(rows * 40., cx);
+        }
+        if let Some(view) = self.shown_md() {
+            // Chromium's arrow step, and a page less a little.
+            let by = if rows.abs() <= 1. { rows * 40. } else { rows.signum() * (view.read(cx).state.borrow().view_height() - 40.).max(40.) };
+            view.update(cx, |v, cx| {
+                v.state.borrow_mut().scroll_by(by);
+                cx.notify();
+            });
+            return;
+        }
         self.with_diff(cx, |d| d.scroll_by(rows * crate::metrics::line_h()));
     }
 
     pub fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.shown_md() {
+            if let Some(text) = view.read(cx).state.borrow().selected_text() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+            return;
+        }
         let text = self.merge_selected_text().or_else(|| self.tabs.get(self.active).and_then(|t| t.diff.as_ref()).and_then(DiffState::selected_text));
         if let Some(text) = text {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -922,6 +997,13 @@ impl GitVolt {
     }
 
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.shown_md() {
+            view.update(cx, |v, cx| {
+                v.state.borrow_mut().select_all();
+                cx.notify();
+            });
+            return;
+        }
         self.with_diff(cx, |d| {
             let last = d.rows.len().saturating_sub(1);
             d.selection = Some(Selection { anchor: TextPos { row: 0, byte: 0 }, head: TextPos { row: last, byte: usize::MAX }, old_side: false });
@@ -959,10 +1041,46 @@ enum Read {
 fn wants_hex(v: &Value, history_file: bool) -> bool {
     let binary = |s: &Value| s["binary"].as_bool() == Some(true);
     let any = binary(&v["old"]) || binary(&v["new"]);
-    any && v["tooLarge"].as_bool() != Some(true) && (v["image"].as_bool() != Some(true) || history_file)
+    any && v["tooLarge"].as_bool() != Some(true) && (v["image"].as_bool() != Some(true) || history_file) && (history_file || !shows_pdf(v))
 }
 
-fn contents(path: &str, v: &Value, ignore_whitespace: bool, history_file: bool, svg: &SvgRenderer) -> Read {
+/// A press in a view that isn't the code's: the file's keys are the ones that apply, as over the code.
+fn takes_keys(body: AnyElement, cx: &mut Context<GitVolt>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+            if let Some(tab) = this.tabs.get_mut(this.active) {
+                tab.keys = KeyArea::Diff;
+            }
+        }))
+        .child(body)
+        .into_any_element()
+}
+
+/// `isPdf`: the core's `pdf` flag, and every side there with its bytes.
+fn shows_pdf(v: &Value) -> bool {
+    let with_bytes = |s: &Value| !s.is_object() || s["base64"].as_str().is_some();
+    v["pdf"].as_bool() == Some(true) && v["tooLarge"].as_bool() != Some(true) && (v["old"].is_object() || v["new"].is_object()) && with_bytes(&v["old"]) && with_bytes(&v["new"])
+}
+
+/// `showsMedia`: a media path, loaded, and each side there binary with its bytes.
+fn shows_media(v: &Value) -> bool {
+    let with_bytes = |s: &Value| !s.is_object() || (s["binary"].as_bool() == Some(true) && s["base64"].as_str().is_some());
+    v["media"].as_bool() == Some(true) && v["tooLarge"].as_bool() != Some(true) && (v["old"].is_object() || v["new"].is_object()) && with_bytes(&v["old"]) && with_bytes(&v["new"])
+}
+
+fn side_bytes(s: &Value) -> Option<(Arc<Vec<u8>>, u64)> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(s["base64"].as_str()?).ok()?;
+    let size = s["size"].as_u64().unwrap_or(bytes.len() as u64);
+    Some((Arc::new(bytes), size))
+}
+
+fn contents(path: &str, old_path_markdown: bool, v: &Value, ignore_whitespace: bool, history_file: bool, svg: &SvgRenderer) -> Read {
     if v["tooLarge"].as_bool() == Some(true) {
         return Read::Notice(Notice::TooLarge);
     }
@@ -971,12 +1089,26 @@ fn contents(path: &str, v: &Value, ignore_whitespace: bool, history_file: bool, 
         return Read::Notice(Notice::Lfs(missing));
     }
     let binary = |s: &Value| s["binary"].as_bool() == Some(true);
+    if shows_pdf(v) && !history_file {
+        let encoding = v["new"]["encoding"].as_str().or(v["old"]["encoding"].as_str()).unwrap_or_default().to_string().into();
+        return Read::Binary(Binary::Pdf { old: side_bytes(&v["old"]), new: side_bytes(&v["new"]), binary: binary(&v["old"]) || binary(&v["new"]), encoding });
+    }
+    if shows_media(v) && !history_file
+        && let Some((kind, mime)) = crate::media::media_of(path)
+    {
+        let side = |s: &Value| side_bytes(s).map(|(b, size)| crate::media::MediaSide::of(&b, size, kind, mime));
+        return Read::Binary(Binary::Media(Box::new((side(&v["old"]), side(&v["new"])))));
+    }
     if v["image"].as_bool() == Some(true) && (binary(&v["old"]) || binary(&v["new"])) {
         return Read::Binary(Binary::Image { old: decode_side(&v["old"], svg), new: decode_side(&v["new"], svg), svg: None });
     }
     let (old, new) = (blob_text(&v["old"]), blob_text(&v["new"]));
     let encoding = v["new"]["encoding"].as_str().or(v["old"]["encoding"].as_str()).unwrap_or_default().to_string();
-    let data = Arc::new(DiffData::build(old.as_deref(), new.as_deref(), ignore_whitespace, encoding.into(), v["eolOnly"].as_bool() == Some(true)));
+    let mut built = DiffData::build(old.as_deref(), new.as_deref(), ignore_whitespace, encoding.into(), v["eolOnly"].as_bool() == Some(true));
+    if crate::md::files::is_markdown_path(path) || old_path_markdown {
+        built.raw = Some((old.as_deref().unwrap_or("").into(), new.as_deref().unwrap_or("").into()));
+    }
+    let data = Arc::new(built);
     let texts = Texts { path: path.to_string(), old, new };
     // An SVG is an image with its text behind the Source toggle; File History's File shows it as text.
     if path.to_lowercase().ends_with(".svg") && !history_file {
@@ -1733,9 +1865,9 @@ pub(crate) fn header(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoEl
         None => (String::new(), path.to_string()),
     };
     let (glyph, color) = status_icon(diff.file.status);
-    let encoding = diff.data.as_ref().map(|d| d.encoding.clone()).unwrap_or_default();
+    let encoding = diff.data.as_ref().map(|d| d.encoding.clone()).or(diff.pdf.as_ref().map(|p| p.encoding.clone())).unwrap_or_default();
     let file = diff.view == ViewKind::File;
-    let binary = diff.hex.as_ref().filter(|_| diff.image.is_none()).map(|h| (h.data.summary(file), h.data.capped_note(file)));
+    let binary = diff.hex.as_ref().filter(|_| diff.image.is_none() && diff.pdf.is_none() && diff.media.is_none()).map(|h| (h.data.summary(file), h.data.capped_note(file)));
     let image_cap = diff.hex.as_ref().filter(|_| diff.image.as_ref().is_some_and(|i| i.source_on)).and_then(|h| h.data.capped_note(file));
     div()
         .flex()
@@ -1817,13 +1949,20 @@ pub fn toolbar(diff: &DiffState, kind: ToolbarKind, width: f32, cx: &mut Context
                         });
                         this.read_contents(false, cx);
                     }
+                    this.sync_markdown(cx);
                 }))
             })
             .into_any_element()
     };
+    let rendered_now = diff.shows_rendered(cx);
     let mode_button = |id: &'static str, label: &'static str, mode: Mode, cx: &mut Context<GitVolt>| {
         let enabled = in_diff && diff.hex.is_none();
-        segment(id, label, diff.mode == mode, enabled)
+        // A rendered diff is Split or one column: a Hunk pick shows it as Inline, and Hunk says why it's off.
+        if rendered_now && mode == Mode::Hunk {
+            return tip(crate::md::files::RENDERED_HUNK_TIP, segment(id, label, false, false)).into_any_element();
+        }
+        let on = if rendered_now && diff.mode == Mode::Hunk { mode == Mode::Inline } else { diff.mode == mode };
+        segment(id, label, on, enabled)
             .when(enabled, |d| {
                 d.on_click(cx.listener(move |this, _, _, cx| {
                     this.with_diff(cx, |d| {
@@ -1831,6 +1970,7 @@ pub fn toolbar(diff: &DiffState, kind: ToolbarKind, width: f32, cx: &mut Context
                         d.hscroll = 0.;
                         d.relayout();
                     });
+                    this.sync_markdown(cx);
                 }))
             })
             .into_any_element()
@@ -1839,7 +1979,9 @@ pub fn toolbar(diff: &DiffState, kind: ToolbarKind, width: f32, cx: &mut Context
         let color = if pressed { theme::text_selected() } else { theme::text_secondary() };
         div().id(id).flex().flex_none().size(px(22.)).items_center().justify_center().rounded(px(3.)).when(pressed, |d| d.bg(theme::selected_row())).when(enabled, |d| d.hover(|d| d.bg(theme::hover_row()))).when(!enabled, |d| d.opacity(0.4)).child(icon(name, 14., color))
     };
-    let can_step = in_diff && !diff.changes.is_empty();
+    let rendered = diff.shows_rendered(cx);
+    let md_changes = diff.md.as_ref().is_some_and(|m| !m.view.read(cx).state.borrow().change_marks().is_empty());
+    let can_step = in_diff && if rendered { md_changes } else { !diff.changes.is_empty() };
     let (panel, has_history) = match &kind {
         ToolbarKind::Panel { has_history, .. } => (true, *has_history),
         ToolbarKind::History(_) => (false, false),
@@ -1853,7 +1995,7 @@ pub fn toolbar(diff: &DiffState, kind: ToolbarKind, width: f32, cx: &mut Context
     let binary = diff.shows_binary();
     let hex = diff.hex.is_some();
     // Not for an image, unless it's an SVG's Source, which is a text diff.
-    let text_tools = diff.image.as_ref().is_none_or(|i| i.source_on);
+    let text_tools = diff.image.as_ref().is_none_or(|i| i.source_on) && diff.pdf.is_none() && diff.media.is_none();
     div()
         .flex()
         .flex_none()
@@ -1874,6 +2016,7 @@ pub fn toolbar(diff: &DiffState, kind: ToolbarKind, width: f32, cx: &mut Context
                 .justify_end()
                 .items_center()
                 .gap(px(10.))
+                .when(crate::md::files::is_markdown(&diff.file), |d| d.child(crate::md::files::view_toggle(diff, cx)))
                 .children(staging)
                 .when(panel, |d| {
                     d.child(segmented(vec![
@@ -1896,15 +2039,17 @@ pub fn toolbar(diff: &DiffState, kind: ToolbarKind, width: f32, cx: &mut Context
                     div()
                         .flex()
                         .gap(px(2.))
-                        .when(diff_tools, |d| d.child(icon_button("ignore-ws", "pilcrow", diff.ignore_whitespace, in_diff && !hex).when(in_diff && !hex, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_whitespace(cx))))))
-                        .child(tip("Word wrap", icon_button("wrap", "text-wrap", diff.wrap, !hex).when(!hex, |d| {
+                        .when(diff_tools && rendered, |d| d.child(tip(crate::md::files::RENDERED_WHITESPACE_TIP, icon_button("ignore-ws", "pilcrow", diff.ignore_whitespace, false))))
+                        .when(diff_tools && !rendered, |d| d.child(icon_button("ignore-ws", "pilcrow", diff.ignore_whitespace, in_diff && !hex).when(in_diff && !hex, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_whitespace(cx))))))
+                        .when(rendered, |d| d.child(tip(crate::md::files::RENDERED_WRAP_TIP, icon_button("wrap", "text-wrap", diff.wrap, false))))
+                        .when(!rendered, |d| d.child(tip("Word wrap", icon_button("wrap", "text-wrap", diff.wrap, !hex).when(!hex, |d| {
                             d.on_click(cx.listener(|this, _, _, cx| {
                                 this.with_diff(cx, |d| {
                                     d.wrap = !d.wrap;
                                     d.hscroll = 0.;
                                 });
                             }))
-                        }))),
+                        })))),
                     )
                 }),
         )
@@ -1913,6 +2058,13 @@ pub fn toolbar(diff: &DiffState, kind: ToolbarKind, width: f32, cx: &mut Context
 /// The text's body in a panel `width` by `height` px: what `ensure_layout` lays out.
 pub fn body_size(diff: &DiffState, width: f32, height: f32) -> (f32, f32) {
     // `height`: what's under the panel's header.
+    if diff.pdf.is_some() || diff.media.is_some() {
+        let bar = if diff.pdf.is_some() { crate::pdf::TOOLBAR_H } else { crate::media::TOOLBAR_H };
+        if diff.pdf.as_ref().is_some_and(|p| p.source_on) || diff.media.as_ref().is_some_and(|m| m.source_on) {
+            return (width - RULER_W, height - TOOLBAR_H - bar);
+        }
+        return (width, height - TOOLBAR_H - bar);
+    }
     if let Some(image) = diff.image.as_ref().filter(|i| !i.source_on) {
         let _ = image;
         return (width, height - TOOLBAR_H - IMAGE_TOOLBAR_H);
@@ -1944,12 +2096,13 @@ pub fn diff_panel(tab: &Tab, width: f32, last_opener: Option<&str>, undo: Option
     }
     let staging = tab.wip_ctx().map(|ctx| crate::wip::staging_buttons(("diff-staging-undo", "diff-staging-redo"), ctx, undo, tab.wip.committing, cx).into_any_element());
     let open_in = crate::open_in::open_in_button(tab, last_opener, cx);
+    let media_open_in = if diff.media.is_some() { crate::open_in::open_in_button(tab, last_opener, cx) } else { None };
     let find = tab.find.open.then(|| crate::find::find_box(&tab.find, window, cx));
-    Some(div().relative().flex().flex_col().flex_1().min_w_0().min_h_0().bg(theme::app_bg()).children(find).child(header(diff, cx)).child(toolbar(diff, ToolbarKind::Panel { has_history: crate::history::history_start(&diff.file, tab.commit.as_ref().map_or(&[][..], |c| c.parents.as_slice()), &tab.worktree).is_some(), open_in, staging }, width, cx)).child(diff_body(diff, width, &tab.zoom_input, cx)).into_any_element())
+    Some(div().relative().flex().flex_col().flex_1().min_w_0().min_h_0().bg(theme::app_bg()).children(find).child(header(diff, cx)).child(toolbar(diff, ToolbarKind::Panel { has_history: crate::history::history_start(&diff.file, tab.commit.as_ref().map_or(&[][..], |c| c.parents.as_slice()), &tab.worktree).is_some(), open_in, staging }, width, cx)).child(diff_body(diff, width, &tab.zoom_input, media_open_in, cx)).into_any_element())
 }
 
 /// What's under the toolbar, in an editor `width` px wide.
-pub fn diff_body(diff: &DiffState, width: f32, zoom_input: &Entity<crate::ui::input::TextInput>, cx: &mut Context<GitVolt>) -> AnyElement {
+pub fn diff_body(diff: &DiffState, width: f32, zoom_input: &Entity<crate::ui::input::TextInput>, open_in_el: Option<AnyElement>, cx: &mut Context<GitVolt>) -> AnyElement {
     if let Some(Notice::Lfs(missing)) = &diff.notice {
         return crate::lfs::lfs_placeholder(missing, diff.lfs_pointer, diff.lfs_busy, diff.lfs_no_git, cx);
     }
@@ -1963,8 +2116,23 @@ pub fn diff_body(diff: &DiffState, width: f32, zoom_input: &Entity<crate::ui::in
         };
         return image_body(image, file, source, zoom_input, cx);
     }
+    if let Some(pdf) = &diff.pdf {
+        let source = diff.hex.as_ref().filter(|_| pdf.source_on).map(|h| hex_body(diff, h, cx));
+        return takes_keys(crate::pdf::pdf_body(pdf, source, cx), cx);
+    }
+    if let Some(media) = &diff.media {
+        let source = diff.hex.as_ref().filter(|_| media.source_on).map(|h| hex_body(diff, h, cx));
+        return takes_keys(crate::media::media_body(media, source, open_in_el, cx), cx);
+    }
     if let Some(hex) = &diff.hex {
         return hex_body(diff, hex, cx);
+    }
+    if let Some(body) = crate::md::files::rendered_body(diff, cx) {
+        return takes_keys(body, cx);
+    }
+    let banner = crate::md::files::too_large_banner(diff, cx);
+    if let Some(banner) = banner {
+        return div().flex().flex_col().flex_1().min_w_0().min_h_0().child(banner).child(text_body(diff, width, cx)).into_any_element();
     }
     text_body(diff, width, cx)
 }
@@ -2171,7 +2339,7 @@ mod tests {
     #[test]
     fn what_a_sides_read_says_decides_what_shows() {
         let svg = cx_free_svg_renderer();
-        let notice = |v: Value| match contents("a.rs", &v, false, false, &svg) {
+        let notice = |v: Value| match contents("a.rs", false, &v, false, false, &svg) {
             Read::Notice(n) => Some(n),
             Read::Text(..) | Read::Binary(_) => None,
         };
