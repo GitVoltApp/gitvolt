@@ -53,6 +53,12 @@ fn decode(base64_text: &str) -> Option<image::RgbaImage> {
 
 impl GitVolt {
     /// What the frame before asked for.
+    /// `resetAvatars`: a setting changed what the core answers, so everyone's asked again.
+    pub fn reset_avatars(&mut self, cx: &mut Context<Self>) {
+        STORE.with(|s| s.borrow_mut().clear());
+        cx.notify();
+    }
+
     pub fn fetch_avatars(&mut self, cx: &mut Context<Self>) {
         let wanted = WANTED.with(|w| std::mem::take(&mut *w.borrow_mut()));
         if wanted.is_empty() || cfg!(test) {
@@ -63,7 +69,7 @@ impl GitVolt {
             let api = self.api.clone();
             let asked = email.clone();
             let done = self.rt.spawn(async move {
-                let v = api.dispatch(Request::Avatar { email: asked, repo, name: Some(name) }).await.ok()?;
+                let v = api.dispatch(Request::Avatar { email: asked, repo: repo.map(crate::app::core_repo), name: Some(name) }).await.ok()?;
                 decode(v["base64"].as_str()?)
             });
             cx.spawn(async move |this, cx| {

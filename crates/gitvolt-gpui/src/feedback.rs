@@ -28,16 +28,14 @@ pub const SLOW_MS: Duration = Duration::from_millis(2000);
 /// How long an autostash step runs before the status names it.
 pub const SLOW_STASH: Duration = Duration::from_secs(60);
 /// `fetchIntervalSecs` as it runs: its default when unread; 0 turns it off.
-pub fn fetch_interval(secs: Option<u64>) -> Option<Duration> {
-    match secs.unwrap_or(FETCH_DEFAULT_SECS) {
-        0 => None,
-        n => Some(Duration::from_secs(n.clamp(FETCH_MIN_SECS, FETCH_MAX_SECS))),
+/// `clampFetchInterval`: 0 (or less, or not a number) is off; else between a minute and a day.
+pub fn clamp_fetch_interval(secs: f64) -> u32 {
+    if secs <= 0. || secs.is_nan() {
+        return 0;
     }
+    secs.round().clamp(60., 86_400.) as u32
 }
 
-const FETCH_DEFAULT_SECS: u64 = 60;
-const FETCH_MIN_SECS: u64 = 60;
-const FETCH_MAX_SECS: u64 = 86_400;
 
 fn capitalized(s: &str) -> String {
     let mut c = s.chars();
@@ -132,12 +130,135 @@ pub struct ActivityOps {
 #[derive(Default, Clone)]
 pub struct ActivityUi {
     pub commands_view: bool,
+    /// Requests or Actions in the place of the others.
+    pub extra_view: Option<&'static str>,
+    pub requests: Vec<Value>,
+    /// What the user ran, newest last (`actionLog.ts`).
+    pub actions: Vec<ActionEntry>,
+    pub failed_only: bool,
     pub errors_only: bool,
     pub show_background: bool,
     pub focus_op: Option<u64>,
     pub focus_command: Option<u64>,
     pub commands: Vec<Value>,
     pub open_rows: std::collections::HashSet<u64>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ActionEntry {
+    pub id: String,
+    pub label: String,
+    pub at: String,
+}
+
+/// A request's and an action's line.
+fn debug_list(id: &'static str, lines: Vec<(bool, String, String)>, empty: &'static str) -> AnyElement {
+    let mut list = div().id(id).flex().flex_col().flex_1().min_h_0().overflow_y_scroll().border_t_1().border_color(theme::section_border());
+    if lines.is_empty() {
+        list = list.child(div().p(px(12.)).text_color(theme::text_secondary()).child(empty));
+    }
+    for (ok, text, detail) in lines {
+        list = list.child(div().flex().gap(px(8.)).items_center().px(px(6.)).py(px(4.)).border_b_1().border_color(theme::section_border()).child(div().flex_none().size(px(8.)).rounded_full().bg(if ok { theme::green() } else { theme::red() })).child(div().flex_1().min_w_0().truncate().font_family(crate::diff::view::FONT).text_size(px(12.)).child(text)).child(div().flex_none().text_size(px(11.)).text_color(theme::text_secondary()).child(detail)));
+    }
+    list.into_any_element()
+}
+
+fn requests_body(v: &ActivityShown) -> AnyElement {
+    let lines = v.activity.requests.iter().rev().filter(|r| !v.activity.failed_only || r["ok"] == false).map(|r| (r["ok"] != false, format!("{} {}", r["method"].as_str().unwrap_or_default(), r["params"].as_str().unwrap_or_default()), format!("{:.1} ms", r["durationMs"].as_f64().unwrap_or(0.)))).collect();
+    debug_list("requests-list", lines, "No requests yet")
+}
+
+fn actions_body(v: &ActivityShown) -> AnyElement {
+    let lines = v.activity.actions.iter().rev().map(|a| (true, format!("{} ({})", a.label, a.id), a.at.clone())).collect();
+    debug_list("actions-list", lines, "No actions yet: every menu, palette, shortcut and toolbar action is listed here")
+}
+
+/// `gitCheck.ts`: the spawn failed because there's no git binary, or it's too old.
+pub fn blocks_git(e: &gitvolt_core::error::GbError) -> bool {
+    let kind = format!("{:?}", e.kind);
+    let lower = e.message.to_lowercase();
+    kind == "GitTooOld" || (kind == "Io" && lower.contains("failed to run git") && (lower.contains("no such file") || lower.contains("not found") || lower.contains("os error 2")))
+}
+
+/// `GitTooOldScreen`: the app is blocked until git's there.
+pub fn git_too_old_screen(too_old: bool, message: SharedString, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(10.))
+        .bg(theme::app_bg())
+        .text_color(theme::text_normal())
+        .text_size(px(13.))
+        .child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text_selected()).child(if too_old { "GitVolt needs git 2.40 or newer" } else { "GitVolt could not run git" }))
+        .child(message)
+        .child("Install or upgrade git, then retry:")
+        .child(div().font_family(crate::diff::view::FONT).px(px(8.)).py(px(4.)).rounded(px(4.)).bg(theme::panel_bg()).child("sudo apt install git"))
+        .child(div().text_color(theme::text_secondary()).child("Other systems: https://git-scm.com/downloads"))
+        .child(controls::button("git-retry", "Retry", controls::ButtonKind::Primary, true).on_click(cx.listener(|this, _, _, cx| {
+            this.git_problem = None;
+            this.listen_app_info(cx);
+            cx.notify();
+        })))
+}
+
+impl GitVolt {
+    /// `actionLog.ts`'s record: a command ran.
+    pub fn log_action(&mut self, id: &str, label: &str) {
+        let at = crate::model::format_date(crate::format::now() as i64);
+        self.activity.actions.push(ActionEntry { id: id.to_string(), label: label.to_string(), at });
+        if self.activity.actions.len() > 500 {
+            self.activity.actions.remove(0);
+        }
+    }
+
+    fn read_requests(&mut self, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        let api = self.api.clone();
+        let read = self.rt.spawn(async move { api.dispatch(gitvolt_core::api::Request::RequestLog).await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(v)) = read.await {
+                this.update(cx, |t, cx| {
+                    t.activity.requests = v.as_array().cloned().unwrap_or_default();
+                    t.sync_activity_shown();
+                    cx.refresh_windows();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// "Copy diagnostics": what the core says of itself, secrets scrubbed.
+    fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
+        let api = self.api.clone();
+        let tabs = self.tabs.len();
+        let ui = serde_json::from_value(serde_json::json!({ "userAgent": "GPUI", "settings": { "zoom": crate::zoom::percent(), "theme": crate::theme::applied().id, "tabs": tabs } }));
+        let read = self.rt.spawn(async move {
+            match ui {
+                Ok(ui) => api.dispatch(gitvolt_core::api::Request::Diagnostics { ui }).await,
+                Err(e) => Err(gitvolt_core::error::GbError::other(e.to_string())),
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = read.await;
+            this.update(cx, |_, cx| match answer {
+                Ok(Ok(v)) => {
+                    let text = v.as_str().map_or_else(|| v.to_string(), str::to_string);
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    crate::ui::toast::show("Copied diagnostics", cx);
+                }
+                Ok(Err(e)) => crate::ui::toast::show(e.message, cx),
+                Err(e) => crate::ui::toast::show(e.to_string(), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
 }
 
 const ACTIVITY_ID: &str = "activity-log";
@@ -172,24 +293,64 @@ impl GitVolt {
     }
 
     /// The app's one background fetch, each interval of the settings', of the shown tab: a hidden one
-    /// does no work, and between fetches nothing wakes.
-    pub fn start_fetch_schedule(&mut self, cx: &mut Context<Self>) {
-        if cfg!(test) || std::env::var_os("GITVOLT_NO_BACKGROUND_FETCH").is_some() {
+    /// does no work, nor does a minimized window, and between fetches nothing wakes. A change of the interval
+    /// starts it anew; the first fetch comes at once on opening, as the web UI's does.
+    pub fn sync_fetch_schedule(&mut self, cx: &mut Context<Self>) {
+        if cfg!(test) || std::env::var_os("GITVOLT_NO_BACKGROUND_FETCH").is_some() || self.settings.is_null() {
             return;
         }
-        let api = self.api.clone();
-        let state = self.rt.spawn(async move { api.dispatch(gitvolt_core::api::Request::LoadState).await });
-        cx.spawn(async move |this, cx| {
-            let saved = state.await.ok().and_then(Result::ok).and_then(|v| v["settings"]["fetchIntervalSecs"].as_u64());
-            let Some(interval) = fetch_interval(saved) else { return };
+        let secs = clamp_fetch_interval(self.settings["fetchIntervalSecs"].as_f64().unwrap_or(60.));
+        if self.fetch_schedule.as_ref().is_some_and(|f| f.0 == secs) {
+            return;
+        }
+        // Dropping the old task ends its loop.
+        if secs == 0 {
+            self.fetch_schedule = None;
+            return;
+        }
+        let interval = Duration::from_secs(secs as u64);
+        let task = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(interval).await;
+                let live = this.update(cx, |v, cx| v.scheduled_fetch(interval, cx));
+                if live.is_err() {
+                    return;
+                }
+            }
+        });
+        self.fetch_schedule = Some((secs, task));
+        self.fetch_if_due(cx);
+    }
+
+    /// Started, or the tab became active: one fetch at once if the last one is older than the interval.
+    pub fn fetch_if_due(&mut self, cx: &mut Context<Self>) {
+        if let Some(secs) = self.fetch_schedule.as_ref().map(|f| f.0) {
+            self.scheduled_fetch(Duration::from_secs(secs as u64), cx);
+        }
+    }
+
+    /// A tick missed while minimized is replayed once when the window's back.
+    pub fn fetch_on_focus(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.fetch_missed) {
+            self.fetch_if_due(cx);
+        }
+    }
+
+    pub fn listen_for_launches(&mut self, rx: std::sync::mpsc::Receiver<Option<String>>, cx: &mut Context<Self>) {
+        let rx = std::sync::Arc::new(std::sync::Mutex::new(rx));
+        cx.spawn(async move |this, cx| {
+            loop {
+                let r = rx.clone();
+                let next = cx.background_executor().spawn(async move { r.lock().map_or(None, |r| r.recv().ok()) }).await;
+                let Some(path) = next else { return };
                 let live = this.update(cx, |v, cx| {
-                    let Some(tab) = v.tabs.get(v.active) else { return };
-                    // A fetch by hand this interval counts.
-                    if tab.last_fetch.is_none_or(|at| at.elapsed() + Duration::from_secs(1) >= interval) {
-                        v.run_fetch(tab.id, true, None, cx);
+                    if let Some(path) = path {
+                        v.open_as(crate::app::OpenAs { path, in_tab: None, new_tab: false, alias: None, at: None, activate: true }, cx);
                     }
+                    if let Some(window) = v.window {
+                        window.update(cx, |_, window, _| window.activate_window()).ok();
+                    }
+                    cx.notify();
                 });
                 if live.is_err() {
                     return;
@@ -199,9 +360,23 @@ impl GitVolt {
         .detach();
     }
 
+    fn scheduled_fetch(&mut self, interval: Duration, cx: &mut Context<Self>) {
+        // A minimized window fetches nothing; coming back asks at once if it's due.
+        if self.window_hidden {
+            self.fetch_missed = true;
+            return;
+        }
+        let Some(tab) = self.tabs.get(self.active).filter(|t| !t.is_open_tab()) else { return };
+        // A fetch by hand this interval counts.
+        if tab.last_fetch.is_none_or(|at| at.elapsed() + Duration::from_secs(1) >= interval) {
+            let id = tab.id;
+            self.run_fetch(id, true, None, cx);
+        }
+    }
+
     /// Cancels the queue's running op, drops an item, resumes or clears.
     fn queue_rows(&self, repo: u32, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
-        let Some(q) = self.ops.queues.get(&repo) else { return Vec::new() };
+        let Some(q) = self.ops.queues.get(&crate::app::core_repo(repo)) else { return Vec::new() };
         let mut rows = Vec::new();
         let action = |id: String, label: String, glyph: &'static str, tooltip: String, body: Value| {
             let weak = this.clone();
@@ -215,12 +390,12 @@ impl GitVolt {
         }
         for item in &q.queued {
             let tip = if q.stopped.is_some() { "Not run: drop it from the queue" } else { "Queued: drop it from the queue" };
-            rows.push(action(format!("queue.{}", item.id), format!("Remove {}", item.label), "x", tip.into(), call("queueRemove", json!({ "repo": repo, "id": item.id }))));
+            rows.push(action(format!("queue.{}", item.id), format!("Remove {}", item.label), "x", tip.into(), call("queueRemove", json!({ "repo": crate::app::core_repo(repo), "id": item.id }))));
         }
         if q.stopped.is_some() {
             rows.push(MenuRow::Separator);
-            rows.push(action("queue.resume".into(), "Resume".into(), "play", "Run the items that didn't run, each against the repository as it is now".into(), call("queueResume", json!({ "repo": repo }))));
-            rows.push(action("queue.clear".into(), "Clear".into(), "list-x", "Drop the items that didn't run".into(), call("queueClear", json!({ "repo": repo }))));
+            rows.push(action("queue.resume".into(), "Resume".into(), "play", "Run the items that didn't run, each against the repository as it is now".into(), call("queueResume", json!({ "repo": crate::app::core_repo(repo) }))));
+            rows.push(action("queue.clear".into(), "Clear".into(), "list-x", "Drop the items that didn't run".into(), call("queueClear", json!({ "repo": crate::app::core_repo(repo) }))));
         }
         rows
     }
@@ -454,8 +629,8 @@ pub fn status_items(v: &GitVolt, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
     let tab = v.tabs.get(v.active);
     let repo = tab.map(|t| t.id);
     if let Some(repo) = repo
-        && !queue_idle(v.ops.queues.get(&repo))
-        && let Some(q) = v.ops.queues.get(&repo)
+        && !queue_idle(v.ops.queues.get(&crate::app::core_repo(repo)))
+        && let Some(q) = v.ops.queues.get(&crate::app::core_repo(repo))
     {
         let stopped = q.stopped.is_some();
         out.push(
@@ -527,6 +702,7 @@ fn activity_view(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, 
             .on_click(move |_, _, cx| {
                 weak.update(cx, |v, cx| {
                     v.activity.commands_view = go_commands;
+                    v.activity.extra_view = None;
                     if go_commands {
                         v.read_commands(cx);
                     }
@@ -537,8 +713,32 @@ fn activity_view(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, 
             .child(label)
     };
     let close = div().id("activity-close").flex().size(px(22.)).items_center().justify_center().rounded(px(3.)).cursor_pointer().hover(|d| d.bg(theme::hover_row())).on_click(|_, window, cx| modal::close(ACTIVITY_ID, window, cx)).child(icon("x", 14., theme::text_secondary()));
-    let head = div().flex().flex_none().items_center().gap(px(8.)).child(div().flex().flex_1().min_w_0().gap(px(2.)).child(tab_button("activity-tab", "Activity", !commands_view, false, weak.clone())).child(tab_button("commands-tab", "Commands", commands_view, true, weak.clone()))).child(close);
-    let body = if commands_view { commands_body(v) } else { activity_body(v, weak) };
+    let extra = v.activity.extra_view;
+    let extra_tab = |id: &'static str, label: &'static str, which: &'static str, weak: WeakEntity<GitVolt>| {
+        let on = extra == Some(which);
+        crate::ui::anchor(id, div().id(id).px(px(10.)).py(px(4.)).rounded(px(4.)).cursor_pointer().when(on, |d| d.bg(theme::selected_row()).text_color(theme::text_selected())).when(!on, |d| d.text_color(theme::text_secondary()).hover(|d| d.bg(theme::hover_row()).text_color(theme::text_normal()))).on_click(move |_, _, cx| {
+            weak.update(cx, |v, cx| {
+                v.activity.extra_view = Some(which);
+                v.activity.commands_view = false;
+                if which == "requests" {
+                    v.read_requests(cx);
+                }
+                v.sync_activity_shown();
+                cx.refresh_windows();
+            }).ok();
+        }).child(label))
+    };
+    let w_diag = weak.clone();
+    let tools = crate::ui::anchor("copy-diagnostics", div().id("copy-diagnostics").flex_none().px(px(8.)).py(px(3.)).rounded(px(4.)).border_1().border_color(theme::section_border()).cursor_pointer().hover(|d| d.bg(theme::hover_row())).on_click(move |_, _, cx| {
+        w_diag.update(cx, |v, cx| v.copy_diagnostics(cx)).ok();
+    }).child("Copy diagnostics"));
+    let head = div().flex().flex_none().items_center().gap(px(8.)).child(div().flex().flex_1().min_w_0().gap(px(2.)).child(tab_button("activity-tab", "Activity", !commands_view && extra.is_none(), false, weak.clone())).child(tab_button("commands-tab", "Commands", commands_view, true, weak.clone())).child(extra_tab("requests-tab", "Requests", "requests", weak.clone())).child(extra_tab("actions-tab", "Actions", "actions", weak.clone())).child(div().ml_auto().child(tools))).child(close);
+    let body = match extra {
+        Some("requests") => requests_body(v),
+        Some(_) => actions_body(v),
+        None if commands_view => commands_body(v),
+        None => activity_body(v, weak),
+    };
     div().flex().flex_col().gap(px(10.)).h(px(height - 32.)).child(head).child(body).into_any_element()
 }
 

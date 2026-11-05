@@ -388,7 +388,7 @@ impl GitVolt {
         let generation = h.generation;
         let (worktree, path, rev, skip) = (h.worktree.clone(), h.path.to_string(), h.rev.clone(), h.rows.len() as u32);
         let api = self.api.clone();
-        let read = self.rt.spawn(async move { api.dispatch(Request::FileHistory { repo, worktree, path, rev, skip, limit: PAGE }).await });
+        let read = self.rt.spawn(async move { api.dispatch(Request::FileHistory { repo: crate::app::core_repo(repo), worktree, path, rev, skip, limit: PAGE }).await });
         cx.spawn(async move |this, cx| {
             let result = read.await;
             this.update(cx, |this, cx| {
@@ -474,7 +474,7 @@ impl GitVolt {
         if view == HistoryView::Changes && needs_file_list(&row) {
             let api = self.api.clone();
             let id = row.sha.to_string();
-            let read = self.rt.spawn(async move { api.dispatch(Request::FileList { repo, spec: DiffSpec::Commit { id, parent: 0 } }).await });
+            let read = self.rt.spawn(async move { api.dispatch(Request::FileList { repo: crate::app::core_repo(repo), spec: DiffSpec::Commit { id, parent: 0 } }).await });
             cx.spawn(async move |this, cx| {
                 let files = read.await.ok().and_then(Result::ok).map(|v| file_changes(&v, &Origin::Commit { id: row.sha.to_string() }));
                 this.update(cx, |this, cx| {
@@ -535,7 +535,7 @@ impl GitVolt {
         h.blame = BlameState::Loading;
         let worktree = h.worktree.clone();
         let api = self.api.clone();
-        let read = self.rt.spawn(async move { api.dispatch(Request::Blame { repo, worktree, rev, path }).await });
+        let read = self.rt.spawn(async move { api.dispatch(Request::Blame { repo: crate::app::core_repo(repo), worktree, rev, path }).await });
         cx.spawn(async move |this, cx| {
             let result = read.await;
             this.update(cx, |this, cx| {
@@ -739,11 +739,11 @@ fn blame_strip(h: &FileHistory, diff: &DiffState, width: f32, cx: &mut Context<G
                     .overflow_hidden()
                     .bg(theme::panel_bg())
                     .text_color(theme::text_secondary())
-                    .line_height(px(crate::diff::view::LINE_H))
+                    .line_height(px(crate::metrics::line_h()))
                     .cursor_pointer()
                     .hover(|d| d.bg(theme::hover_row()).text_color(theme::text_normal()))
                     .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| this.pick_blame(sha.clone(), e.modifiers().alt, cx)))
-                    .child(div().flex_none().w(px(3.)).h_full().bg(theme::lane(color_index(&g.sha, theme::LANES.len()))))
+                    .child(div().flex_none().w(px(3.)).h_full().bg(theme::lane(color_index(&g.sha, 10))))
                     .child(
                         div()
                             .flex()
@@ -751,7 +751,7 @@ fn blame_strip(h: &FileHistory, diff: &DiffState, width: f32, cx: &mut Context<G
                             .min_w_0()
                             .items_center()
                             .gap(px(6.))
-                            .h(px(crate::diff::view::LINE_H))
+                            .h(px(crate::metrics::line_h()))
                             .when_some(c, |d, c| d.child(avatar(&c.author, &c.email, AVATAR_PX)))
                             .child(div().flex_1().min_w_0().truncate().when_some(c, |d, c| d.child(c.summary.clone())))
                             .child(div().flex().flex_none().w(px(45.5)).justify_end().when_some(c, |d, c| d.child(compact_relative_time(c.time, now)))),

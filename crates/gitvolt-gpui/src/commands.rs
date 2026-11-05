@@ -185,7 +185,7 @@ pub fn all() -> Vec<Command> {
         Command::new("file.closeFile", "Close file", File, "file-x", "Close the open file and go back to the graph", &["Mod+W"]).when(file_open).hidden().run(|v, _, cx| v.close_file_or_history(cx)),
         Command::new("file.closeTab", "Close tab", File, "x", "Close the current tab", &["Mod+W"]).when(has_tab).run(|v, _, cx| v.close_tab(v.active, cx)),
         Command::new("file.reopenTab", "Reopen closed tab", File, "rotate-ccw", "Reopen the most recently closed tab", &["Mod+Shift+T"]).when(|v, _| !v.closed_tabs.is_empty()).run(|v, _, cx| v.reopen_tab(cx)),
-        Command::new("file.settings", "Settings", File, "settings", "App, profile and repository settings", &["Mod+,"]),
+        Command::new("file.settings", "Settings", File, "settings", "App, profile and repository settings", &["Mod+,"]).run(|v, window, cx| v.show_settings(None, window, cx)),
         Command::new("file.quit", "Quit", File, "log-out", "Quit GitVolt", &[]).run(|this, _, cx| this.close_window(cx)),
         Command::new("view.nextTab", "Next tab", View, "arrow-right-to-line", "Switch to the next tab", &["Ctrl+Tab", "Ctrl+PageDown"]).when(many_tabs).hidden().run(|v, _, cx| v.step_tab(1, cx)),
         Command::new("view.prevTab", "Previous tab", View, "arrow-left-to-line", "Switch to the previous tab", &["Ctrl+Shift+Tab", "Ctrl+PageUp"]).when(many_tabs).hidden().run(|v, _, cx| v.step_tab(-1, cx)),
@@ -196,6 +196,12 @@ pub fn all() -> Vec<Command> {
         };
     }
     out.extend([tab_command!("view.tab1", 1), tab_command!("view.tab2", 2), tab_command!("view.tab3", 3), tab_command!("view.tab4", 4), tab_command!("view.tab5", 5), tab_command!("view.tab6", 6), tab_command!("view.tab7", 7), tab_command!("view.tab8", 8)]);
+    macro_rules! theme_command {
+        ($id:literal, $label:literal) => {
+            Command::new(concat!("view.theme.", $id), concat!("Theme: ", $label), View, "palette", concat!("Switch to the ", $label, " theme"), &[]).hidden().run(|v, _, cx| v.set_settings(|s| s["theme"] = $id.into(), cx))
+        };
+    }
+    out.extend([theme_command!("default-dark", "Default Dark"), theme_command!("light", "Light"), theme_command!("monokai", "Monokai"), theme_command!("darcula", "Darcula"), theme_command!("dracula", "Dracula"), theme_command!("one-dark", "One Dark"), theme_command!("solarized-dark", "Solarized Dark"), theme_command!("solarized-light", "Solarized Light"), theme_command!("github-dark", "GitHub Dark"), theme_command!("nord", "Nord")]);
     out.extend([
         Command::new("view.lastTab", "Go to the last tab", View, "arrow-right-to-line", "Switch to the last tab", &["Mod+9"]).when(many_tabs).hidden().run(|v, _, cx| v.go_to_tab(v.tabs.len() - 1, cx)),
         Command::new("edit.undo", "Undo", Edit, "undo-2", "Undo the last action", &["Mod+Z"]).yields().when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.rebase_shown().is_some()) || v.staging_ctx().is_some() || v.tabs.get(v.active).and_then(|t| v.ops.journal(t.id, &t.worktree)).is_some_and(|s| s.undo.is_some() && s.undo_blocked.is_none())).run(|v, _, cx| {
@@ -218,7 +224,7 @@ pub fn all() -> Vec<Command> {
         Command::new("edit.gotoClipboard", "Go to what's on the clipboard", Edit, "clipboard-paste", "Go to the commit, merge request, file or branch the clipboard names", &["Mod+V"]).when(has_tab).yields().run(|v, _, cx| v.go_to_clipboard(cx)),
         Command::new("view.goToWip", "Go to working directory changes", View, "file-pen", "Show the working directory changes", &["Mod+Shift+G"]).when(has_wip).run(|v, _, cx| v.go_to_wip(cx)),
         Command::new("view.toggleSidebar", "Toggle sidebar", View, "panel-left", "Switch the sidebar between full and icon strip", &["Mod+B"]).when(has_tab).run(|v, _, cx| v.toggle_sidebar(cx)),
-        Command::new("view.theme", "Theme…", View, "palette", "Choose the colour theme", &[]),
+        Command::new("view.theme", "Theme…", View, "palette", "Choose the colour theme", &[]).run(|v, window, cx| v.show_settings(Some("theme"), window, cx)),
         Command::new("nav.back", "Go back", View, "arrow-left", "Back to the previous MR/PR, file or commit you visited", &[]),
         Command::new("nav.forward", "Go forward", View, "arrow-right", "Forward to the next MR/PR, file or commit you visited", &[]),
         Command::new("presets.next", "Next branch preset", View, "git-fork", "Switch the graph to the next branch preset in the cycle", &["Mod+Alt+G"]).when(has_repo).run(|v, _, cx| v.cycle_preset(cx)),
@@ -310,11 +316,15 @@ pub fn all() -> Vec<Command> {
             }
         }),
         Command::new("commit.commit", "Commit", Repository, "git-commit-horizontal", "Commit with the message in the commit box", &["Mod+Enter"]).when(|v, _| v.panel_ctx().is_some()).hidden().yields().run(|v, _, cx| v.commit_key(cx)),
+        Command::new("view.zoomIn", "Zoom in", View, "zoom-in", "Zoom the app in, or the open file's text", &["Mod+="]).hidden().run(|v, _, cx| v.zoom_key(1, cx)),
+        Command::new("view.zoomInPlus", "Zoom in", View, "zoom-in", "Zoom the app in, or the open file's text", &["Mod++"]).hidden().run(|v, _, cx| v.zoom_key(1, cx)),
+        Command::new("view.zoomOut", "Zoom out", View, "zoom-out", "Zoom the app out, or the open file's text", &["Mod+-"]).hidden().run(|v, _, cx| v.zoom_key(-1, cx)),
+        Command::new("view.zoomReset", "Reset zoom", View, "scaling", "Back to 100%, or the open file's own text size", &["Mod+0"]).hidden().run(|v, _, cx| v.zoom_key(0, cx)),
         Command::new("help.about", "About GitVolt", Help, "info", "Version information", &[]).run(|v, window, cx| v.open_about(window, cx)),
         Command::new("help.activityLog", "Activity log", Help, "history", "Every finished fetch and clone, with git's message", &[]).run(|v, window, cx| v.open_activity(None, window, cx)),
         Command::new("help.debug", "Debug…", Help, "bug", "The git commands GitVolt ran, the actions you ran, diagnostics and the perf overlay", &[]).run(|v, window, cx| v.open_debug(None, window, cx)),
-        Command::new("help.shortcuts", "Keyboard shortcuts", Help, "keyboard", "Every keyboard shortcut, filterable", &["Mod+/"]),
-        Command::new("help.checkUpdates", "Check for updates", Help, "refresh-cw", "Ask GitHub for a newer GitVolt release (GitVolt's own; nothing about your repositories)", &[]),
+        Command::new("help.shortcuts", "Keyboard shortcuts", Help, "keyboard", "Every keyboard shortcut, filterable", &["Mod+/"]).run(|v, window, cx| v.open_shortcuts(window, cx)),
+        Command::new("help.checkUpdates", "Check for updates", Help, "refresh-cw", "Ask GitHub for a newer GitVolt release (GitVolt's own; nothing about your repositories)", &[]).run(|v, window, cx| v.check_for_updates(window, cx)),
     ]);
     out
 }
@@ -334,6 +344,7 @@ pub fn get(id: &str) -> Option<Command> {
 /// Runs `id` if it's usable.
 pub fn invoke(id: &str, v: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> bool {
     let Some(c) = get(id).filter(|c| c.usable(v, cx)) else { return false };
+    v.log_action(c.id, &c.label);
     if let Some(run) = c.run {
         run(v, window, cx);
     }
@@ -342,10 +353,15 @@ pub fn invoke(id: &str, v: &mut GitVolt, window: &mut Window, cx: &mut Context<G
 
 /// A row for a menu: its action through the view. Disabled while it isn't ported, or isn't usable.
 pub fn row(c: &Command, this: &WeakEntity<GitVolt>, usable: bool) -> MenuRow {
-    let (run, weak) = (c.run, this.clone());
+    let (run, weak, id, label) = (c.run, this.clone(), c.id, c.label.clone());
     let row = MenuRow::action(c.id, c.label.clone(), c.icon, c.tooltip.clone(), move |window, cx| {
         if let Some(run) = run {
-            weak.update(cx, |v, cx| run(v, window, cx)).ok();
+            let (id, label) = (id, label.clone());
+            weak.update(cx, |v, cx| {
+                v.log_action(id, &label);
+                run(v, window, cx);
+            })
+            .ok();
         }
     });
     let row = match c.chord() {
@@ -389,11 +405,16 @@ impl GitVolt {
     /// The app layer of the key router: a chord that names a usable command runs it.
     pub fn app_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(combo) = combo_of(k) else { return false };
+        // Settings owns the keys while it's open, not while it's the floating editor.
+        if self.settings_ui.open && !self.settings_ui.floating {
+            return self.settings_chord(&combo, window, cx);
+        }
         let typing = crate::ui::input::is_typing(window);
         let Some(c) = table().iter().find(|c| c.usable(self, cx) && c.shortcuts.iter().any(|s| resolve_chord(s) == combo)).cloned() else { return false };
         if c.yields_to_typing && typing {
             return false;
         }
+        self.log_action(c.id, &c.label);
         if let Some(run) = c.run {
             run(self, window, cx);
         }
@@ -425,7 +446,7 @@ impl GitVolt {
         let Some(repo) = self.tabs.get(self.active).map(|t| t.id) else { return };
         let api = self.api.clone();
         // No request of its own: `OpenIn` finds the containing folder of `<path>/root`, `path` itself.
-        let done = self.rt.spawn(async move { api.dispatch(Request::OpenIn { repo, worktree: path, path: "root".into(), line: None, opener: "file-manager".into(), source: None, fallback: None }).await });
+        let done = self.rt.spawn(async move { api.dispatch(Request::OpenIn { repo: crate::app::core_repo(repo), worktree: path, path: "root".into(), line: None, opener: "file-manager".into(), source: None, fallback: None }).await });
         cx.spawn(async move |this, cx| {
             let failure = match done.await {
                 Ok(Ok(_)) => None,
@@ -443,6 +464,7 @@ impl GitVolt {
         let n = self.tabs.len() as i64;
         if n > 0 {
             self.active = (self.active as i64 + by).rem_euclid(n) as usize;
+            self.save_tabs(cx);
             cx.notify();
         }
     }
@@ -450,6 +472,7 @@ impl GitVolt {
     pub fn go_to_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
         if ix < self.tabs.len() {
             self.active = ix;
+            self.save_tabs(cx);
             cx.notify();
         }
     }
