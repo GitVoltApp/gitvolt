@@ -9,9 +9,7 @@ use gitvolt_core::open_copy;
 use gitvolt_core::openers::chooser::system_chooser;
 use gitvolt_core::openers::default_app::system_default_app;
 use gitvolt_core::openers::folder_picker::system_folder_picker;
-use gitvolt_core::openers::{
-    ChildEnvHook, LaunchCommand, Launcher, detect_system, spawn_detached_with, system_url_opener,
-};
+use gitvolt_core::openers::{ChildEnvHook, detect_system, launcher, system_url_opener};
 use gitvolt_core::paths;
 use gitvolt_core::settings::SettingsStore;
 use gitvolt_core::shellenv::ShellEnv;
@@ -161,24 +159,6 @@ fn build_api(cli: GitCli, launch: Option<String>, child_env: ChildEnvHook, quit:
             Arc::new(gitvolt_forge::tokens::SystemTokenStore::system(paths::data_dir().join("forge-tokens"))),
         ),
     }
-}
-
-/// "Open in…"'s launcher: detached, argv only, with `child_env`'s environment (so an editor
-/// doesn't start under XWayland or with the app's IBus sync mode). With a captured login-shell
-/// environment (`SSH_AUTH_SOCK`, `PATH` additions), the editor starts from that one
-/// instead of the app's, and `child_env` still runs last. The API awaits the capture before an
-/// editor launch, so `captured()` has it by then (or it failed, and the app's own env is used).
-fn launcher(child_env: ChildEnvHook, shell_env: Option<Arc<ShellEnv>>) -> Launcher {
-    Arc::new(move |c: &LaunchCommand| {
-        let captured = shell_env.as_ref().and_then(|s| s.captured());
-        spawn_detached_with(c, &|cmd: &mut std::process::Command| {
-            // The capture already left GitVolt's own variables (`PRIVATE_ENV`) out.
-            if let Some(vars) = &captured {
-                cmd.env_clear().envs(vars.iter().map(|(k, v)| (k, v)));
-            }
-            child_env(cmd);
-        })
-    })
 }
 
 /// The main window as the folder-picker portal's parent: `x11:<xid>` (the CEF runtime's window is

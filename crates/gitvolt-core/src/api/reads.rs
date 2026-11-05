@@ -135,6 +135,22 @@ impl Api {
         })
     }
 
+    /// The `graph` read, typed: a native UI takes it as it is, with no JSON between.
+    pub async fn graph_payload(
+        &self,
+        repo: u32,
+        limit: Option<u32>,
+        pin: Option<PinSetting>,
+        rescan: Option<bool>,
+        active: Option<String>,
+        view: Option<gitvolt_graph::ViewSpec>,
+    ) -> Result<GraphPayload, GbError> {
+        match self.graph(repo, limit, pin, rescan, active, view, None).await? {
+            GraphRead::Plain(payload) => Ok(*payload),
+            GraphRead::Versioned(_) => Err(GbError::other("a graph read without `since` answered versioned")),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn graph(
         &self,

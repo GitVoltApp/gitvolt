@@ -3,7 +3,7 @@
 
 #[cfg(windows)]
 use super::win32;
-use super::{LaunchCommand, find_in_path};
+use super::{LaunchCommand, Launcher, find_in_path};
 use crate::error::{GbError, GbErrorKind};
 use crate::links::UrlOpener;
 #[cfg(any(windows, test))]
@@ -121,6 +121,24 @@ pub(super) fn explorer_args(args: &[OsString]) -> Vec<OsString> {
             q
         })
         .collect()
+}
+
+/// "Open in…"'s launcher: detached, argv only, with `child_env`'s environment (so an editor
+/// doesn't start under XWayland or with the app's IBus sync mode). With a captured login-shell
+/// environment (`SSH_AUTH_SOCK`, `PATH` additions), the editor starts from that one
+/// instead of the app's, and `child_env` still runs last. The API awaits the capture before an
+/// editor launch, so `captured()` has it by then (or it failed, and the app's own env is used).
+pub fn launcher(child_env: ChildEnvHook, shell_env: Option<Arc<crate::shellenv::ShellEnv>>) -> Launcher {
+    Arc::new(move |c: &LaunchCommand| {
+        let captured = shell_env.as_ref().and_then(|s| s.captured());
+        spawn_detached_with(c, &|cmd: &mut std::process::Command| {
+            // The capture already left GitVolt's own variables (`PRIVATE_ENV`) out.
+            if let Some(vars) = &captured {
+                cmd.env_clear().envs(vars.iter().map(|(k, v)| (k, v)));
+            }
+            child_env(cmd);
+        })
+    })
 }
 
 /// `spawn_detached_with` and no environment hook.
