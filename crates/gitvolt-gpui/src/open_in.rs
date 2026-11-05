@@ -462,6 +462,7 @@ mod tests {
             deletions: None,
             old,
             new,
+            conflict: None,
             origin,
         }
     }

@@ -1,7 +1,7 @@
 //! What each right-click shows (`ui/src/menu/builders.ts`, `menuEnv.ts`, each feature's `menus.ts`):
-//! labels, groups and order as in the web UI. Rows whose action needs writes or a dialog not ported yet
-//! stay in their place, disabled (`MenuRow::pending`); read-only ones work. Which integrate rows show
-//! is approximated until they're wired. No forge rows: there's no forge layer here yet.
+//! labels, groups and order as in the web UI. Rows whose action isn't ported yet (interactive rebase,
+//! worktrees, LFS, file colours, presets) stay in their place, disabled (`MenuRow::pending`). No forge
+//! rows: there's no forge layer here yet.
 
 use crate::app::GitVolt;
 use crate::details::{FileChange, Origin};
@@ -12,6 +12,16 @@ use gitvolt_graph::NodeKind;
 use gpui::prelude::*;
 use gpui::*;
 use std::rc::Rc;
+
+/// Which WIP list a file's row is in; a commit's list has none.
+fn file_section(file: &FileChange) -> Option<crate::wip::Which> {
+    match &file.origin {
+        Origin::Wip { staged: true, .. } => Some(crate::wip::Which::Staged),
+        Origin::Wip { .. } if file.conflict.is_some() => Some(crate::wip::Which::Conflicted),
+        Origin::Wip { .. } => Some(crate::wip::Which::Unstaged),
+        Origin::Commit { .. } => None,
+    }
+}
 
 fn short(sha: &str) -> String {
     sha.chars().take(SHORT_SHA).collect()
@@ -37,24 +47,31 @@ fn variant(
     }
 }
 
-/// A variant of a row that's waiting for its action.
-fn pending_variant(id: &str, label: &str, tooltip: impl Into<SharedString>) -> Variant {
-    Variant {
-        id: id.to_string().into(),
-        label: Some(label.to_string().into()),
-        icon: None,
-        tooltip: tooltip.into(),
-        run: Rc::new(|_, _| {}),
-        disabled: Some(crate::ui::menu::NOT_YET.into()),
-    }
-}
-
 fn copier(this: &WeakEntity<GitVolt>, text: String) -> impl Fn(&mut Window, &mut App) + 'static {
     let this = this.clone();
     move |_, cx| {
         let text = text.clone();
         this.update(cx, |v, cx| v.copy_text(text, cx)).ok();
     }
+}
+
+/// A file list's Create file…: the inline input on top of that list. `prefill`: a folder's path.
+pub fn create_file_row(
+    section: Option<crate::wip::Which>,
+    prefill: Option<String>,
+    this: &WeakEntity<GitVolt>,
+) -> MenuRow {
+    let weak = this.clone();
+    MenuRow::action(
+        "files.createFile",
+        "Create file…",
+        "file-plus",
+        "Create a new, empty file in the working tree (you can undo this)",
+        move |_, cx| {
+            let prefill = prefill.clone();
+            weak.update(cx, |v, cx| v.open_create_file_inline(section, prefill, cx)).ok();
+        },
+    )
 }
 
 fn copy_sha_row(id: &str, sha: &str, this: &WeakEntity<GitVolt>) -> MenuRow {
@@ -98,10 +115,9 @@ impl GitVolt {
         let Some(graph) = tab.graph.as_ref() else { return Vec::new() };
         let Some(row) = graph.rows.get(row_ix) else { return Vec::new() };
         if row.kind == NodeKind::Wip {
-            return self.wip_rows(row);
+            return self.wip_rows(this, row);
         }
         let sha = row.id.to_string();
-        let head = graph.head_branch.to_string();
         let head_sha = graph.head_row.and_then(|i| graph.rows.get(i)).map(|r| r.id.to_string());
         let is_head_commit = head_sha.as_deref() == Some(sha.as_str());
         let stash = row.kind == NodeKind::Stash;
@@ -111,49 +127,80 @@ impl GitVolt {
         let summary = row.summary.to_string();
         let target = branch.map_or(s6.clone(), |b| b.name.to_string());
 
+        let ctx = tab.write_target();
+        let local_b = local.and_then(|c| tab.local_branch(&c.name));
+        let head_for = tab.head_branch();
+        let head = head_for.clone().unwrap_or_else(|| "HEAD".to_string());
+        let head_sha_now = tab.head_sha();
+        let is_head_commit = head_sha_now.as_deref() == Some(sha.as_str()) || is_head_commit;
+        let busy = tab.busy_reason();
+
         let mut sync = Vec::new();
-        if let Some(b) = local {
-            sync.push(MenuRow::pending("sync.push", "Push", "upload"));
-            sync.push(MenuRow::pending("branch.setUpstream", "Set upstream", "arrow-up-from-dot"));
-            let _ = b;
+        if let Some(b) = &local_b {
+            sync.extend(crate::sync::sync_rows(self, b, this));
+            sync.extend(self.push_stack_row(&b.name, this));
+            let (weak, c, name) = (this.clone(), ctx.clone(), b.name.clone());
+            sync.push(MenuRow::action(
+                "branch.setUpstream",
+                "Set upstream",
+                "arrow-up-right",
+                format!("Choose the remote branch {name} tracks"),
+                move |_, cx| {
+                    let (c, name) = (c.clone(), name.clone());
+                    weak.update(cx, |v, cx| v.pick_upstream(c, name, cx)).ok();
+                },
+            ));
         }
         if !stash && !is_head_commit {
-            sync.push(MenuRow::pending("commit.reset", format!("Reset {head} to this commit"), "rotate-ccw").variants(
-                vec![
-                    pending_variant("soft", "Soft", "keep all changes"),
-                    pending_variant("mixed", "Mixed", "keep working copy but reset index"),
-                    pending_variant("hard", "Hard", "discard all changes"),
-                ],
-                Some("mixed"),
-            ));
+            let reset = |mode: &'static str| -> crate::ui::Action {
+                let (weak, to) = (this.clone(), sha.clone());
+                Rc::new(move |_: &mut Window, cx: &mut App| {
+                    let to = to.clone();
+                    let origin = crate::ui::arm::Origin::None;
+                    weak.update(cx, |v, cx| v.reset_to(to, mode, origin, cx)).ok();
+                })
+            };
+            let v = |id: &str, label: &str, tip: &str, run: crate::ui::Action| Variant {
+                id: id.to_string().into(),
+                label: Some(label.to_string().into()),
+                icon: None,
+                tooltip: tip.to_string().into(),
+                run,
+                disabled: busy.clone().map(Into::into),
+            };
+            let mixed = reset("mixed");
+            sync.push(
+                MenuRow::action(
+                    "commit.reset",
+                    format!("Reset {head} to this commit"),
+                    "rotate-ccw",
+                    format!("Move {head} to {s7}, keeping the working copy but resetting the index"),
+                    move |w, cx| mixed(w, cx),
+                )
+                .variants(
+                    vec![
+                        v("soft", "Soft", "keep all changes", reset("soft")),
+                        v("mixed", "Mixed", "keep working copy but reset index", reset("mixed")),
+                        v("hard", "Hard", "discard all changes", reset("hard")),
+                    ],
+                    Some("mixed"),
+                )
+                .disabled_if(busy.clone()),
+            );
         }
 
         let mut integrate = Vec::new();
-        if let Some(b) = branch.filter(|b| !b.head) {
-            let below = graph.head_row.is_some_and(|h| row_ix > h);
-            if below {
-                integrate.push(MenuRow::pending(
-                    "integrate.ff",
-                    format!("Fast-forward {} to {head}", b.name),
-                    "git-merge",
-                ));
-            } else {
-                integrate.push(MenuRow::pending(
-                    "integrate.merge",
-                    format!("Merge {} into {head}", b.name),
-                    "git-merge",
-                ));
-                integrate.push(MenuRow::pending(
-                    "integrate.rebase",
-                    format!("Rebase {head} onto {}", b.name),
-                    "git-branch",
-                ));
+        if let Some(b) = branch {
+            let why = busy.clone().or_else(|| head_for.is_none().then(|| "Check out a branch first".to_string()));
+            let env =
+                crate::refs::IntegrateEnv { head_branch: head_for.clone(), head_sha: head_sha_now.clone(), busy: why };
+            let checked_out = local_b.as_ref().is_some_and(|l| l.checked_out.is_some());
+            integrate = crate::refs::integrate_rows(&sha, b, checked_out, graph, &env, this, &ctx);
+            integrate.extend(self.rebase_onto_rows(&sha, b, None, this));
+            if b.local {
+                integrate.extend(self.rebase_stack_row(&b.name, this));
+                integrate.extend(self.gitflow_finish_row(&b.name, this));
             }
-            integrate.push(MenuRow::pending(
-                "irebase.onto",
-                format!("Interactive rebase {head} onto {}", b.name),
-                "list-ordered",
-            ));
         }
 
         let mut branch_rows = Vec::new();
@@ -161,20 +208,105 @@ impl GitVolt {
         if !stash {
             let mut checkout = Vec::new();
             let mut worktree = Vec::new();
-            for c in row.chips.iter().filter(|c| c.local && !c.head) {
-                checkout.push(MenuRow::pending(format!("checkout:{}", c.name), c.name.clone(), "git-branch"));
-                worktree.push(MenuRow::pending(format!("wt:{}", c.name), c.name.clone(), "git-branch"));
+            for c in row.chips.iter().filter(|c| !c.tag) {
+                if c.local && !c.head {
+                    let (weak, chip, id) = (this.clone(), c.clone(), sha.clone());
+                    checkout.push(
+                        MenuRow::action(
+                            format!("checkout:{}", c.name),
+                            c.name.clone(),
+                            "git-branch",
+                            format!("Check out {}", c.name),
+                            move |_, cx| {
+                                let (chip, id) = (chip.clone(), id.clone());
+                                weak.update(cx, |v, cx| v.checkout_chip(&id, &chip, cx)).ok();
+                            },
+                        )
+                        .disabled_if(busy.clone()),
+                    );
+                    let (weak, name) = (this.clone(), c.name.to_string());
+                    worktree.push(MenuRow::action(
+                        format!("wt:{}", c.name),
+                        c.name.clone(),
+                        "git-branch",
+                        format!("Check out {} in a new directory", c.name),
+                        move |window, cx| {
+                            let name = name.clone();
+                            weak.update(cx, |v, cx| {
+                                v.open_create_worktree(
+                                    serde_json::json!({ "kind": "existing", "name": name }),
+                                    window,
+                                    cx,
+                                )
+                            })
+                            .ok();
+                        },
+                    ));
+                } else if !c.local && !c.remotes.is_empty() {
+                    let r =
+                        c.remotes.iter().find(|x| x.0 == "origin").or(c.remotes.first()).cloned().unwrap_or_default();
+                    let branch_name = r.1.trim_start_matches(&format!("refs/remotes/{}/", r.0)).to_string();
+                    let (weak, chip, id) = (this.clone(), c.clone(), sha.clone());
+                    checkout.push(
+                        MenuRow::action(
+                            format!("checkout:{}", r.1),
+                            format!("{}/{branch_name}", r.0),
+                            "git-branch",
+                            format!("Check out {branch_name}, tracking {}/{branch_name}", r.0),
+                            move |_, cx| {
+                                let (chip, id) = (chip.clone(), id.clone());
+                                weak.update(cx, |v, cx| v.checkout_chip(&id, &chip, cx)).ok();
+                            },
+                        )
+                        .disabled_if(busy.clone()),
+                    );
+                }
             }
             if !checkout.is_empty() {
                 checkout.push(MenuRow::Separator);
+            }
+            if !worktree.is_empty() {
                 worktree.push(MenuRow::Separator);
             }
-            checkout.push(MenuRow::pending(
-                "checkout:detached",
-                format!("Detached HEAD at {s7}"),
-                "git-commit-horizontal",
+            let (weak, id, c, h) = (this.clone(), sha.clone(), ctx.clone(), head_sha_now.clone());
+            checkout.push(
+                MenuRow::action(
+                    "checkout:detached",
+                    format!("Detached HEAD at {s7}"),
+                    "git-commit-vertical",
+                    "Check out this commit without a branch",
+                    move |_, cx| {
+                        let (id, c, h) = (id.clone(), c.clone(), h.clone());
+                        weak.update(cx, |v, cx| {
+                            v.checkout(
+                                c,
+                                serde_json::json!({ "kind": "detached", "oid": id }),
+                                serde_json::json!({ "head": h, "refs": {} }),
+                                None,
+                                crate::ui::arm::Origin::None,
+                                None,
+                                cx,
+                            )
+                        })
+                        .ok();
+                    },
+                )
+                .disabled_if(busy.clone()),
+            );
+            let (weak, at) = (this.clone(), sha.clone());
+            worktree.push(MenuRow::action(
+                "wt:new",
+                "New branch here…",
+                "folder-plus",
+                "Create a branch here and check it out in a new directory",
+                move |window, cx| {
+                    let at = at.clone();
+                    weak.update(cx, |v, cx| {
+                        v.open_create_worktree(serde_json::json!({ "kind": "new", "name": "", "at": at }), window, cx)
+                    })
+                    .ok();
+                },
             ));
-            worktree.push(MenuRow::pending("wt:new", "New branch here…", "git-branch-plus"));
             branch_rows.push(MenuRow::submenu(
                 "branch.checkout",
                 "Checkout",
@@ -185,74 +317,103 @@ impl GitVolt {
             branch_rows.push(MenuRow::submenu(
                 "branch.createWorktree",
                 "Create worktree from",
-                "tree-pine",
+                "folder-plus",
                 "Check out a branch in a new directory",
                 worktree,
             ));
-            branch_rows.push(MenuRow::pending("branch.createHere", "Create branch here", "git-branch-plus"));
-
-            if !is_head_commit {
-                commit_rows.push(
-                    MenuRow::pending("commit.cherryPick", format!("Cherry-pick onto {head}"), "git-commit-horizontal")
-                        .variants(
-                            vec![pending_variant(
-                                "noCommit",
-                                "No commit",
-                                format!("Apply the changes to {head}'s files and stage them, without committing"),
-                            )],
-                            None,
-                        ),
-                );
-                commit_rows.push(MenuRow::pending("commit.revert", "Revert this commit", "rotate-ccw").variants(
-                    vec![pending_variant(
-                        "noCommit",
-                        "No commit",
-                        format!("Undo the changes in {head}'s files and stage that, without committing"),
-                    )],
-                    None,
-                ));
-            }
-            commit_rows.push(MenuRow::pending("tag.createHere", "Create tag here", "tag").variants(
-                vec![
-                    pending_variant("lightweight", "Lightweight", format!("A tag that only names {s6}")),
-                    pending_variant("annotated", "Annotated", "A tag with its own message, author and date"),
-                ],
-                None,
+            let (weak, id, start) = (
+                this.clone(),
+                sha.clone(),
+                branch
+                    .map(|b| {
+                        if b.local {
+                            format!("refs/heads/{}", b.name)
+                        } else {
+                            b.remotes.first().map_or(String::new(), |r| r.1.clone())
+                        }
+                    })
+                    .filter(|s| !s.is_empty()),
+            );
+            branch_rows.push(MenuRow::action(
+                "branch.createHere",
+                "Create branch here",
+                "git-branch-plus",
+                format!("Create a branch at {}", branch.map_or(s7.clone(), |b| b.name.to_string())),
+                move |window, cx| {
+                    let (id, start) = (id.clone(), start.clone());
+                    weak.update(cx, |v, cx| v.create_branch_at(id, start, window, cx)).ok();
+                },
             ));
-            if !is_head_commit {
-                commit_rows.push(MenuRow::pending(
-                    "irebase.fromHere",
-                    "Interactive rebase after this commit",
-                    "list-ordered",
-                ));
-                commit_rows.push(MenuRow::pending("irebase.drop", "Drop commit", "trash-2"));
-            }
+
+            let one = crate::selection::CommitRef {
+                oid: sha.clone(),
+                summary: summary.clone(),
+                merge: row.parents.len() > 1,
+            };
+            commit_rows.extend(self.pick_rows(&[one], this));
+            let tag = |annotated: bool| -> crate::ui::Action {
+                let (weak, id) = (this.clone(), sha.clone());
+                Rc::new(move |window: &mut Window, cx: &mut App| {
+                    let id = id.clone();
+                    weak.update(cx, |v, cx| v.create_tag_at(id, annotated, window, cx)).ok();
+                })
+            };
+            let plain = tag(false);
+            commit_rows.push(
+                MenuRow::action(
+                    "tag.createHere",
+                    "Create tag here",
+                    "tag",
+                    format!("Create a lightweight tag at {s6}"),
+                    move |w, cx| plain(w, cx),
+                )
+                .variants(
+                    vec![
+                        Variant {
+                            id: "lightweight".into(),
+                            label: Some("Lightweight".into()),
+                            icon: None,
+                            tooltip: format!("A tag that only names {s6}").into(),
+                            run: tag(false),
+                            disabled: None,
+                        },
+                        Variant {
+                            id: "annotated".into(),
+                            label: Some("Annotated".into()),
+                            icon: None,
+                            tooltip: "A tag with its own message, author and date".into(),
+                            run: tag(true),
+                            disabled: None,
+                        },
+                    ],
+                    None,
+                ),
+            );
+            commit_rows.extend(self.rebase_commit_rows(&sha, &row.parents, this));
         }
-        let _ = (&summary, &target);
+        let _ = &target;
 
         let mut stash_rows = Vec::new();
         if stash {
-            stash_rows.push(MenuRow::pending("stash.apply", "Apply", "archive-restore"));
-            stash_rows.push(MenuRow::pending("stash.pop", "Pop", "archive-restore"));
-            stash_rows.push(MenuRow::pending("stash.drop", "Delete", "trash-2"));
+            stash_rows = self.stash_action_rows(&sha, Some(&summary), this);
         }
 
         let mut manage = Vec::new();
-        if let Some(b) = local {
-            manage.push(MenuRow::pending("branch.rename", format!("Rename {}", b.name), "pencil"));
-            let delete = MenuRow::pending("branch.delete", "Delete", "trash-2").variants(
-                vec![pending_variant(
-                    "local",
-                    "Local",
-                    format!("Delete the local branch {} (you can undo this)", b.name),
-                )],
-                None,
-            );
-            manage.push(if b.head {
-                delete.disabled(format!("Can't delete {}: it's checked out", b.name))
-            } else {
-                delete
-            });
+        if let Some(b) = branch {
+            if let Some(l) = &local_b {
+                let (weak, name, oid) = (this.clone(), l.name.clone(), l.target.clone());
+                manage.push(MenuRow::action(
+                    "branch.rename",
+                    format!("Rename {}", l.name),
+                    "pencil-line",
+                    format!("Rename the local branch {}", l.name),
+                    move |window, cx| {
+                        let (name, oid) = (name.clone(), oid.clone());
+                        weak.update(cx, |v, cx| v.rename_branch(name, oid, window, cx)).ok();
+                    },
+                ));
+            }
+            manage.extend(crate::refs::delete_row(tab, b, this));
         }
 
         let mut copy = Vec::new();
@@ -304,7 +465,7 @@ impl GitVolt {
                 "commit.compareHead",
                 "Compare with HEAD",
                 "git-compare",
-                format!("Compare {} with HEAD ({head})", b.name),
+                format!("Compare {} with HEAD ({})", b.name, graph.head_branch),
                 move |_, cx| {
                     let (from, to) = (from.clone(), h.clone());
                     weak.update(cx, |v, cx| v.compare_commits(from, to, cx)).ok();
@@ -322,17 +483,87 @@ impl GitVolt {
                 },
             ));
         }
-        if let Some(b) = branch {
-            let hide = MenuRow::pending("presets.hideBranch", "Hide branch", "eye-off");
-            view.push(if b.head { hide.disabled("The trunk is always shown") } else { hide });
-        }
+        view.extend(self.preset_branch_rows(&sha, branch, this));
         grouped(vec![sync, integrate, branch_rows, commit_rows, stash_rows, manage, copy, view])
     }
 
-    fn wip_rows(&self, _: &RowView) -> Vec<MenuRow> {
+    fn wip_rows(&self, this: &WeakEntity<GitVolt>, row: &RowView) -> Vec<MenuRow> {
+        let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
+        let worktree = row.worktree.clone().unwrap_or_else(|| tab.worktree.clone());
+        let name = row.wip.as_ref().and_then(|w| w.name.clone()).map_or("this worktree".to_string(), |n| n.to_string());
+        let (weak, ctx) = (this.clone(), crate::write::WriteCtx { repo: tab.id, worktree });
+        let stash = MenuRow::action(
+            "wip.stash",
+            "Stash changes",
+            "archive",
+            format!("Stash every change in {name}, named from its WIP message"),
+            move |_, cx| {
+                let ctx = ctx.clone();
+                weak.update(cx, |v, cx| v.stash_push(ctx, cx)).ok();
+            },
+        );
+        let mut rows = vec![stash, self.discard_all_row(this)];
+        let path = row.worktree.clone().unwrap_or_else(|| tab.worktree.clone());
+        let mut worktree = Vec::new();
+        if path != tab.worktree {
+            let (weak, p, shown) = (this.clone(), path.clone(), path.clone());
+            worktree.push(MenuRow::action(
+                "wip.switch",
+                "Switch to this worktree",
+                "arrow-right-left",
+                format!("Make {shown} this tab's worktree (its WIP, commit box and Undo)"),
+                move |_, cx| {
+                    let p = p.clone();
+                    weak.update(cx, |v, cx| v.switch_worktree(p, cx)).ok();
+                },
+            ));
+        }
+        worktree.extend(self.remove_worktree_rows("wip.remove", &path, None, this));
+        if !worktree.is_empty() {
+            rows.push(MenuRow::Separator);
+            rows.extend(worktree);
+        }
+        rows
+    }
+
+    /// A stash's Apply, Pop and Delete.
+    pub fn stash_action_rows(&self, sha: &str, message: Option<&str>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+        let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
+        let ctx = tab.write_target();
+        let apply = |pop: bool| {
+            let (weak, c, oid) = (this.clone(), ctx.clone(), sha.to_string());
+            move |_: &mut Window, cx: &mut App| {
+                let (c, oid) = (c.clone(), oid.clone());
+                weak.update(cx, |v, cx| v.apply_stash(c, oid, pop, cx)).ok();
+            }
+        };
+        let (weak, oid, name) = (this.clone(), sha.to_string(), message.map(str::to_string));
         vec![
-            MenuRow::pending("wip.stash", "Stash changes", "archive"),
-            MenuRow::pending("wip.discardAll", "Discard all changes…", "trash-2"),
+            MenuRow::action(
+                "stash.apply",
+                "Apply",
+                "package-open",
+                "Apply the stash and keep it (staged changes come back staged)",
+                apply(false),
+            ),
+            MenuRow::action(
+                "stash.pop",
+                "Pop",
+                "archive-restore",
+                "Apply the stash, then delete it (you can undo this)",
+                apply(true),
+            ),
+            MenuRow::action(
+                "stash.drop",
+                "Delete",
+                "trash-2",
+                "Delete the stash (you can undo this)",
+                move |window, cx| {
+                    let (c, oid, name) = (ctx.clone(), oid.clone(), name.clone());
+                    let origin = crate::ui::arm::Origin::current(cx);
+                    weak.update(cx, |v, cx| v.drop_stash(c, oid, name, origin, window, cx)).ok();
+                },
+            ),
         ]
     }
 
@@ -345,11 +576,87 @@ impl GitVolt {
         this: &WeakEntity<GitVolt>,
     ) -> Vec<MenuRow> {
         let loaded = sha.is_some_and(|s| self.in_graph(s));
-        grouped(vec![
-            vec![MenuRow::pending("tag.delete", "Delete", "trash-2").variants(
-                vec![pending_variant("local", "Local", format!("Delete the tag {name} here (you can undo this)"))],
-                Some("local"),
+        let remotes: Vec<String> =
+            self.tabs.get(self.active).map_or(Vec::new(), |t| t.remote_groups().into_iter().map(|g| g.0).collect());
+        let remote = remotes.iter().find(|r| *r == "origin").or(remotes.first()).cloned();
+        let del = |local: bool, r: Option<String>| -> crate::ui::Action {
+            let (weak, tag) = (this.clone(), name.to_string());
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                let (tag, r) = (tag.clone(), r.clone());
+                let origin = crate::ui::arm::Origin::current(cx);
+                weak.update(cx, |v, cx| v.delete_tag(tag, local, r, origin, window, cx)).ok();
+            })
+        };
+        let vr = |id: &str, label: &str, tip: String, run: crate::ui::Action| Variant {
+            id: id.to_string().into(),
+            label: Some(label.to_string().into()),
+            icon: None,
+            tooltip: tip.into(),
+            run,
+            disabled: None,
+        };
+        let mut variants =
+            vec![vr("local", "Local", format!("Delete the tag {name} here (you can undo this)"), del(true, None))];
+        if let Some(r) = &remote {
+            variants.push(vr(
+                "remote",
+                "Remote",
+                format!("Delete {name} from {r} (a push: can't be undone)"),
+                del(false, Some(r.clone())),
+            ));
+            variants.push(vr("both", "Both", format!("Delete {name} from {r}, then here"), del(true, Some(r.clone()))));
+        }
+        let plain = del(true, None);
+        let push: Vec<MenuRow> = match remotes.len() {
+            0 => Vec::new(),
+            1 => {
+                let (weak, r, tag) = (this.clone(), remotes[0].clone(), name.to_string());
+                vec![MenuRow::action(
+                    "tag.push",
+                    format!("Push {name} to {r}"),
+                    "upload",
+                    format!("Send the tag {name} to {r}"),
+                    move |_, cx| {
+                        let (r, tag) = (r.clone(), tag.clone());
+                        weak.update(cx, |v, cx| v.push_tags(r, Some(tag), cx)).ok();
+                    },
+                )]
+            }
+            _ => vec![MenuRow::submenu(
+                "tag.push",
+                format!("Push {name} to"),
+                "upload",
+                format!("Send the tag {name} to a remote"),
+                remotes
+                    .iter()
+                    .map(|r| {
+                        let (weak, r2, tag) = (this.clone(), r.clone(), name.to_string());
+                        MenuRow::action(
+                            format!("tag.push.{r}"),
+                            r.clone(),
+                            "upload",
+                            format!("Send the tag {name} to {r}"),
+                            move |_, cx| {
+                                let (r2, tag) = (r2.clone(), tag.clone());
+                                weak.update(cx, |v, cx| v.push_tags(r2, Some(tag), cx)).ok();
+                            },
+                        )
+                    })
+                    .collect(),
             )],
+        };
+        grouped(vec![
+            push,
+            vec![
+                MenuRow::action(
+                    "tag.delete",
+                    "Delete",
+                    "trash-2",
+                    format!("Delete the tag {name} here"),
+                    move |w, cx| plain(w, cx),
+                )
+                .variants(variants, Some("local")),
+            ],
             vec![MenuRow::action(
                 "tag.copyName",
                 "Copy tag name",
@@ -357,7 +664,7 @@ impl GitVolt {
                 format!("Copy \"{name}\""),
                 copier(this, name.to_string()),
             )],
-            vec![MenuRow::pending("presets.hideTag", "Hide tag", "eye-off")],
+            vec![self.preset_tag_row(name, this)],
             if in_sidebar { show_in_graph(sha, loaded, this) } else { Vec::new() },
         ])
     }
@@ -404,17 +711,101 @@ impl GitVolt {
                 weak.update(cx, |v, cx| v.open_folder(folder, cx)).ok();
             },
         )];
-        grouped(vec![copy, open, show_in_graph(head, head.is_some_and(|h| self.in_graph(h)), this)])
+        let tab = self.tabs.get(self.active);
+        let manage = {
+            let mut rows = Vec::new();
+            if tab.is_some_and(|t| t.worktree != path) {
+                let (weak, p) = (this.clone(), path.to_string());
+                let shown = path.to_string();
+                rows.push(MenuRow::action(
+                    "sidebar.worktree.switch",
+                    "Switch to",
+                    "arrow-right-left",
+                    format!("Make {shown} this tab's worktree (its WIP, commit box and Undo)"),
+                    move |_, cx| {
+                        let p = p.clone();
+                        weak.update(cx, |v, cx| v.switch_worktree(p, cx)).ok();
+                    },
+                ));
+            }
+            rows.extend(self.remove_worktree_rows("sidebar.worktree.remove", path, branch, this));
+            rows
+        };
+        grouped(vec![manage, copy, open, show_in_graph(head, head.is_some_and(|h| self.in_graph(h)), this)])
+    }
+
+    /// `Remove worktree | Worktree | With branch |`: the variant also deletes its local branch (none when detached). Never
+    /// the main worktree's; greyed for a locked one.
+    pub fn remove_worktree_rows(
+        &self,
+        id: &'static str,
+        path: &str,
+        branch: Option<&str>,
+        this: &WeakEntity<GitVolt>,
+    ) -> Vec<MenuRow> {
+        let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
+        let Some(g) = tab.graph.as_ref() else { return Vec::new() };
+        let main = g.worktrees.iter().find(|w| w.is_main).map_or(String::new(), |w| w.path.clone());
+        let w = g.worktrees.iter().find(|w| w.path == path);
+        if w.is_some_and(|w| w.is_main) || path == main {
+            return Vec::new();
+        }
+        let shown = crate::manage::worktree_shown(&main, path);
+        let name = w
+            .and_then(|w| w.branch.clone())
+            .or_else(|| branch.map(str::to_string))
+            .map(|b| b.trim_start_matches("refs/heads/").to_string());
+        let local = name.as_deref().and_then(|n| tab.local_branch(n));
+        let locked = tab.sidebar["worktrees"]
+            .as_array()
+            .and_then(|l| l.iter().find(|x| x["path"] == path))
+            .is_some_and(|x| x["locked"].as_bool() == Some(true))
+            .then_some("Locked: unlock it first");
+        let tooltip = format!("Delete {shown}'s directory (its branch stays)");
+        let go = |with: bool| -> crate::ui::Action {
+            let (weak, p, b) = (this.clone(), path.to_string(), name.clone());
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                let (p, b, origin) = (p.clone(), b.clone(), crate::ui::arm::Origin::current(cx));
+                weak.update(cx, |v, cx| v.remove_worktree(p, b, with, origin, window, cx)).ok();
+            })
+        };
+        let run = go(false);
+        let mut row = MenuRow::action(id, "Remove worktree", "folder-x", tooltip.clone(), move |w, cx| run(w, cx));
+        if let Some(l) = local {
+            let off: Option<SharedString> = locked.map(Into::into);
+            row = row.variants(
+                vec![
+                    Variant {
+                        id: "worktree".into(),
+                        label: Some("Worktree".into()),
+                        icon: None,
+                        tooltip: tooltip.into(),
+                        run: go(false),
+                        disabled: off.clone(),
+                    },
+                    Variant {
+                        id: "branch".into(),
+                        label: Some("With branch".into()),
+                        icon: None,
+                        tooltip: format!(
+                            "Remove {shown} and delete its branch {} (you can undo deleting the branch)",
+                            l.name
+                        )
+                        .into(),
+                        run: go(true),
+                        disabled: off,
+                    },
+                ],
+                Some("worktree"),
+            );
+        }
+        vec![row.disabled_if(locked)]
     }
 
     /// A stash in the sidebar.
     pub fn stash_rows(&self, sha: &str, message: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         grouped(vec![
-            vec![
-                MenuRow::pending("stash.apply", "Apply", "archive-restore"),
-                MenuRow::pending("stash.pop", "Pop", "archive-restore"),
-                MenuRow::pending("stash.drop", "Delete", "trash-2"),
-            ],
+            self.stash_action_rows(sha, Some(message), this),
             vec![
                 copy_sha_row("sidebar.copySha", sha, this),
                 MenuRow::action(
@@ -432,7 +823,19 @@ impl GitVolt {
     /// A remote's folder in the sidebar.
     pub fn remote_rows(&self, name: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         grouped(vec![
-            vec![MenuRow::pending("remote.pushTags", format!("Push all tags to {name}"), "upload")],
+            vec![{
+                let (weak, r) = (this.clone(), name.to_string());
+                MenuRow::action(
+                    "remote.pushTags",
+                    format!("Push all tags to {name}"),
+                    "upload",
+                    format!("Send every local tag {name} doesn't have"),
+                    move |_, cx| {
+                        let r = r.clone();
+                        weak.update(cx, |v, cx| v.push_tags(r, None, cx)).ok();
+                    },
+                )
+            }],
             vec![
                 MenuRow::action(
                     "sidebar.copyRemote",
@@ -441,15 +844,34 @@ impl GitVolt {
                     format!("Copy \"{name}\""),
                     copier(this, name.to_string()),
                 ),
-                MenuRow::pending("sidebar.copyUrl", "Copy URL", "square-arrow-out-up-right"),
+                {
+                    let (weak, r) = (this.clone(), name.to_string());
+                    MenuRow::action(
+                        "sidebar.copyUrl",
+                        "Copy URL",
+                        "square-arrow-out-up-right",
+                        format!("Copy the URL of {name}"),
+                        move |_, cx| {
+                            let r = r.clone();
+                            weak.update(cx, |v, cx| v.copy_remote_url(r, cx)).ok();
+                        },
+                    )
+                },
             ],
-            vec![MenuRow::pending("sidebar.removeRemote", "Remove remote…", "trash-2")],
+            vec![{
+                let (weak, r) = (this.clone(), name.to_string());
+                MenuRow::action(
+                    "sidebar.removeRemote",
+                    "Remove remote…",
+                    "trash-2",
+                    format!("Remove {name} from this repository"),
+                    move |window, cx| {
+                        let (r, origin) = (r.clone(), crate::ui::arm::Origin::current(cx));
+                        weak.update(cx, |v, cx| v.remove_remote(r, origin, window, cx)).ok();
+                    },
+                )
+            }],
         ])
-    }
-
-    /// A branch folder in the sidebar.
-    pub fn folder_rows(&self) -> Vec<MenuRow> {
-        vec![MenuRow::pending("presets.hideFolder", "Hide folder", "eye-off")]
     }
 
     /// A tab.
@@ -536,7 +958,7 @@ impl GitVolt {
 
     /// The tab bar's empty space.
     pub fn tabbar_rows(&self, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
-        let (a, b) = (this.clone(), this.clone());
+        let (a, b, c) = (this.clone(), this.clone(), this.clone());
         grouped(vec![
             vec![
                 MenuRow::action(
@@ -558,11 +980,22 @@ impl GitVolt {
                     "folder-plus",
                     "Open the Open Repository screen in a new tab",
                     move |_, cx| {
-                        b.update(cx, |v, cx| v.pick_repository(cx)).ok();
+                        b.update(cx, |v, cx| {
+                            v.open_blank_tab(cx);
+                        })
+                        .ok();
                     },
                 )
                 .shortcut("Ctrl+O"),
-                MenuRow::pending("tabbar.clone", "Clone repository…", "copy-plus"),
+                MenuRow::action(
+                    "tabbar.clone",
+                    "Clone repository…",
+                    "copy-plus",
+                    "Clone a repository into a new tab",
+                    move |_, cx| {
+                        c.update(cx, |v, cx| v.open_clone_tab(cx)).ok();
+                    },
+                ),
             ],
         ])
     }
@@ -572,23 +1005,26 @@ impl GitVolt {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let path = file.path.to_string();
         let abs = format!("{}/{path}", tab.worktree.trim_end_matches('/'));
-        let mut stage = Vec::new();
-        match &file.origin {
-            Origin::Wip { staged: true, .. } => stage.push(MenuRow::pending("file.unstage", "Unstage", "minus")),
-            Origin::Wip { staged: false, .. } => {
-                stage.push(MenuRow::pending("file.stageFile", "Stage", "plus"));
-                stage.push(MenuRow::pending("file.discard", "Discard changes…", "trash-2"));
-            }
-            Origin::Commit { .. } => {}
-        }
+        let stage = self.file_stage_rows(file, this);
         let restore = match &file.origin {
-            Origin::Commit { .. } => vec![MenuRow::pending("file.restore", "Restore from this commit", "rotate-ccw")],
+            Origin::Commit { id } if file.status != crate::details::UNCHANGED && !id.is_empty() => {
+                let (weak, sha, p) = (this.clone(), id.clone(), path.clone());
+                vec![MenuRow::action(
+                    "file.restore",
+                    "Restore from this commit",
+                    "rotate-ccw",
+                    format!("Put {path} back as this commit has it (you can undo this)"),
+                    move |_, cx| {
+                        let (sha, p) = (sha.clone(), p.clone());
+                        let origin = crate::ui::arm::Origin::None;
+                        weak.update(cx, |v, cx| v.restore_file(sha, p, origin, cx)).ok();
+                    },
+                )]
+            }
+            Origin::Commit { .. } => Vec::new(),
             Origin::Wip { .. } => Vec::new(),
         };
-        let ext = path.rsplit_once('.').map(|(_, e)| e.to_string());
-        let colour = ext.as_ref().map_or(Vec::new(), |e| {
-            vec![MenuRow::pending("file.colour.type", format!("Colour *.{e} files…"), "palette")]
-        });
+        let colour = self.file_colour_rows(&path, this);
         let copy = vec![
             MenuRow::action(
                 "file.copyPath",
@@ -675,29 +1111,35 @@ impl GitVolt {
                 },
             ),
         ];
-        let lfs = ext.map_or(Vec::new(), |e| {
-            vec![MenuRow::pending("file.lfsTrack", format!("Track *.{e} with LFS"), "cloud-download")]
-        });
+        let lfs = self.lfs_rows(file, this);
+        let submodule = self.file_submodule_rows(file, this);
         grouped(vec![
             stage,
             restore,
+            submodule,
             colour,
             copy,
             vec![open],
             view,
             history,
             lfs,
-            vec![MenuRow::pending("files.createFile", "Create file…", "file-plus")],
+            vec![create_file_row(file_section(file), None, this)],
         ])
     }
 
     /// A folder of the file list.
-    pub fn file_folder_rows(&self, path: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub fn file_folder_rows(
+        &self,
+        path: &str,
+        section: Option<crate::wip::Which>,
+        this: &WeakEntity<GitVolt>,
+    ) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let abs = format!("{}/{path}", tab.worktree.trim_end_matches('/'));
         let (weak, folder) = (this.clone(), abs.clone());
         grouped(vec![
-            vec![MenuRow::pending("folder.colour", "Colour this folder…", "palette")],
+            section.map_or(Vec::new(), |which| self.folder_stage_rows(path, which, this)),
+            self.folder_colour_rows(path, this),
             vec![
                 MenuRow::action(
                     "folder.copyPath",
@@ -734,6 +1176,7 @@ impl GitVolt {
                     weak.update(cx, |v, cx| v.open_folder(f, cx)).ok();
                 },
             )],
+            vec![create_file_row(section, Some(format!("{path}/")), this)],
         ])
     }
 

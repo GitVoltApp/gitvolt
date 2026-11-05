@@ -1676,6 +1676,7 @@ mod tests {
             deletions: None,
             old: Value::Null,
             new: Value::Null,
+            conflict: None,
             origin: crate::details::Origin::Commit { id: "c".into() },
         });
         d.notice = None;

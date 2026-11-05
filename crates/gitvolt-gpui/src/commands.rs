@@ -170,6 +170,18 @@ fn has_tab(v: &GitVolt, _: &App) -> bool {
     !v.tabs.is_empty()
 }
 
+fn lfs_ready(v: &GitVolt, _: &App) -> bool {
+    v.tabs.get(v.active).and_then(|t| v.lfs.status.get(&t.id)).is_some_and(|s| s.used && s.version.is_some())
+}
+
+fn has_flow(v: &GitVolt, _: &App) -> bool {
+    v.tabs.get(v.active).is_some_and(|t| t.flow().is_some())
+}
+
+fn has_repo(v: &GitVolt, _: &App) -> bool {
+    v.tabs.get(v.active).is_some_and(|t| !t.is_open_tab())
+}
+
 fn many_tabs(v: &GitVolt, _: &App) -> bool {
     v.tabs.len() > 1
 }
@@ -201,8 +213,11 @@ pub fn all() -> Vec<Command> {
             "Open the Open Repository screen in a new tab",
             &["Mod+O"],
         )
-        .run(|v, _, cx| v.pick_repository(cx)),
-        Command::new("file.clone", "Clone repository…", File, "copy-plus", "Clone a repository into a new tab", &[]),
+        .run(|v, _, cx| {
+            v.open_blank_tab(cx);
+        }),
+        Command::new("file.clone", "Clone repository…", File, "copy-plus", "Clone a repository into a new tab", &[])
+            .run(|v, _, cx| v.open_clone_tab(cx)),
         Command::new(
             "file.closeFile",
             "Close file",
@@ -228,7 +243,8 @@ pub fn all() -> Vec<Command> {
         .when(|v, _| !v.closed_tabs.is_empty())
         .run(|v, _, cx| v.reopen_tab(cx)),
         Command::new("file.settings", "Settings", File, "settings", "App, profile and repository settings", &["Mod+,"]),
-        Command::new("file.quit", "Quit", File, "log-out", "Quit GitVolt", &[]).run(|_, _, cx| cx.quit()),
+        Command::new("file.quit", "Quit", File, "log-out", "Quit GitVolt", &[])
+            .run(|this, _, cx| this.close_window(cx)),
         Command::new(
             "view.nextTab",
             "Next tab",
@@ -278,353 +294,124 @@ pub fn all() -> Vec<Command> {
         tab_command!("view.tab8", 8),
     ]);
     out.extend([
-        Command::new(
-            "view.lastTab",
-            "Go to the last tab",
-            View,
-            "arrow-right-to-line",
-            "Switch to the last tab",
-            &["Mod+9"],
-        )
-        .when(many_tabs)
-        .hidden()
-        .run(|v, _, cx| v.go_to_tab(v.tabs.len() - 1, cx)),
-        Command::new("edit.undo", "Undo", Edit, "undo-2", "Undo the last action", &["Mod+Z"]).yields(),
-        Command::new("edit.redo", "Redo", Edit, "redo-2", "Redo what was undone", &["Mod+Shift+Z"]).yields(),
-        Command::new(
-            "edit.filterSidebar",
-            "Filter sidebar",
-            Edit,
-            "list-filter",
-            "Focus the sidebar filter",
-            &["Mod+Alt+F"],
-        )
-        .when(has_tab)
-        .run(|v, window, cx| v.focus_sidebar_filter(window, cx)),
-        Command::new("edit.find", "Find in graph", Edit, "search", "Find commits by message, SHA or path", &["Mod+F"])
-            .when(has_graph)
-            .run(|v, window, cx| v.open_find(window, cx)),
-        Command::new(
-            "edit.palette",
-            "Command palette",
-            Edit,
-            "command",
-            "Search actions, branches, files, settings and tabs",
-            &["Mod+P"],
-        )
-        .run(|v, window, cx| v.open_palette("", window, cx)),
-        Command::new(
-            "edit.gotoClipboard",
-            "Go to what's on the clipboard",
-            Edit,
-            "clipboard-paste",
-            "Go to the commit, merge request, file or branch the clipboard names",
-            &["Mod+V"],
-        )
-        .when(has_tab)
-        .yields()
-        .run(|v, _, cx| v.go_to_clipboard(cx)),
-        Command::new(
-            "view.goToWip",
-            "Go to working directory changes",
-            View,
-            "file-pen",
-            "Show the working directory changes",
-            &["Mod+Shift+G"],
-        )
-        .when(has_wip)
-        .run(|v, _, cx| v.go_to_wip(cx)),
-        Command::new(
-            "view.toggleSidebar",
-            "Toggle sidebar",
-            View,
-            "panel-left",
-            "Switch the sidebar between full and icon strip",
-            &["Mod+B"],
-        )
-        .when(has_tab)
-        .run(|v, _, cx| v.toggle_sidebar(cx)),
+        Command::new("view.lastTab", "Go to the last tab", View, "arrow-right-to-line", "Switch to the last tab", &["Mod+9"]).when(many_tabs).hidden().run(|v, _, cx| v.go_to_tab(v.tabs.len() - 1, cx)),
+        Command::new("edit.undo", "Undo", Edit, "undo-2", "Undo the last action", &["Mod+Z"]).yields().when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.rebase_shown().is_some()) || v.staging_ctx().is_some() || v.tabs.get(v.active).and_then(|t| v.ops.journal(t.id, &t.worktree)).is_some_and(|s| s.undo.is_some() && s.undo_blocked.is_none())).run(|v, _, cx| {
+            if v.tabs.get(v.active).is_some_and(|t| t.rebase_shown().is_some()) {
+                v.rebase_undo(true, cx);
+            } else {
+                v.undo_key(false, cx);
+            }
+        }),
+        Command::new("edit.redo", "Redo", Edit, "redo-2", "Redo what was undone", &["Mod+Shift+Z"]).yields().when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.rebase_shown().is_some()) || v.staging_ctx().is_some() || v.tabs.get(v.active).and_then(|t| v.ops.journal(t.id, &t.worktree)).is_some_and(|s| s.redo.is_some() && s.redo_blocked.is_none())).run(|v, _, cx| {
+            if v.tabs.get(v.active).is_some_and(|t| t.rebase_shown().is_some()) {
+                v.rebase_undo(false, cx);
+            } else {
+                v.undo_key(true, cx);
+            }
+        }),
+        Command::new("edit.filterSidebar", "Filter sidebar", Edit, "list-filter", "Focus the sidebar filter", &["Mod+Alt+F"]).when(has_tab).run(|v, window, cx| v.focus_sidebar_filter(window, cx)),
+        Command::new("edit.find", "Find in graph", Edit, "search", "Find commits by message, SHA or path", &["Mod+F"]).when(|v, cx| has_graph(v, cx) && v.tabs.get(v.active).is_none_or(|t| t.merge_shown().is_none() && t.rebase_shown().is_none())).run(|v, window, cx| v.open_find(window, cx)),
+        Command::new("edit.palette", "Command palette", Edit, "command", "Search actions, branches, files, settings and tabs", &["Mod+P"]).run(|v, window, cx| v.open_palette("", window, cx)),
+        Command::new("edit.gotoClipboard", "Go to what's on the clipboard", Edit, "clipboard-paste", "Go to the commit, merge request, file or branch the clipboard names", &["Mod+V"]).when(has_tab).yields().run(|v, _, cx| v.go_to_clipboard(cx)),
+        Command::new("view.goToWip", "Go to working directory changes", View, "file-pen", "Show the working directory changes", &["Mod+Shift+G"]).when(has_wip).run(|v, _, cx| v.go_to_wip(cx)),
+        Command::new("view.toggleSidebar", "Toggle sidebar", View, "panel-left", "Switch the sidebar between full and icon strip", &["Mod+B"]).when(has_tab).run(|v, _, cx| v.toggle_sidebar(cx)),
         Command::new("view.theme", "Theme…", View, "palette", "Choose the colour theme", &[]),
-        Command::new(
-            "nav.back",
-            "Go back",
-            View,
-            "arrow-left",
-            "Back to the previous MR/PR, file or commit you visited",
-            &[],
-        ),
-        Command::new(
-            "nav.forward",
-            "Go forward",
-            View,
-            "arrow-right",
-            "Forward to the next MR/PR, file or commit you visited",
-            &[],
-        ),
-        Command::new(
-            "presets.next",
-            "Next branch preset",
-            View,
-            "git-fork",
-            "Switch the graph to the next branch preset in the cycle",
-            &["Mod+Alt+G"],
-        ),
-        Command::new(
-            "presets.choose",
-            "Choose branch preset…",
-            View,
-            "git-fork",
-            "List every branch preset, at the button beside the sidebar filter",
-            &["Mod+Alt+Shift+G"],
-        ),
-        Command::new(
-            "view.focusSidebar",
-            "Focus the sidebar",
-            View,
-            "panel-left",
-            "Put the keyboard in the sidebar",
-            &["Alt+1"],
-        )
-        .when(has_tab)
-        .hidden()
-        .run(|v, window, cx| v.focus_sidebar(window, cx)),
-        Command::new(
-            "view.focusGraph",
-            "Focus the graph",
-            View,
-            "git-graph",
-            "Put the keyboard in the graph (closing the open file, as Esc does)",
-            &["Alt+2"],
-        )
-        .when(has_tab)
-        .hidden()
-        .run(|v, window, cx| v.focus_graph(window, cx)),
-        Command::new(
-            "view.focusFiles",
-            "Focus the file list",
-            View,
-            "list",
-            "Put the keyboard in the file list",
-            &["Alt+3"],
-        )
-        .when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.files.is_some()))
-        .hidden()
-        .run(|v, window, cx| v.focus_files(window, cx)),
-        Command::new(
-            "diff.nextChange",
-            "Next change",
-            View,
-            "arrow-down",
-            "Go to the next change in the diff",
-            &["F7"],
-        )
-        .when(file_open)
-        .hidden()
-        .run(|v, _, cx| v.step_change(true, cx)),
-        Command::new(
-            "diff.prevChange",
-            "Previous change",
-            View,
-            "arrow-up",
-            "Go to the previous change in the diff",
-            &["Shift+F7"],
-        )
-        .when(file_open)
-        .hidden()
-        .run(|v, _, cx| v.step_change(false, cx)),
-        Command::new("diff.nextFile", "Next file", View, "file-down", "Open the next file in the file list", &["F8"])
-            .when(file_open)
-            .hidden()
-            .run(|v, _, cx| v.step_files(true, cx)),
-        Command::new(
-            "diff.prevFile",
-            "Previous file",
-            View,
-            "file-up",
-            "Open the previous file in the file list",
-            &["Shift+F8"],
-        )
-        .when(file_open)
-        .hidden()
-        .run(|v, _, cx| v.step_files(false, cx)),
-        Command::new("diff.mode.hunk", "Hunk diff view", View, "type", "Show the diff as Hunk", &["Mod+Shift+1"])
-            .when(file_open)
-            .hidden()
-            .run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Hunk))),
-        Command::new("diff.mode.inline", "Inline diff view", View, "type", "Show the diff as Inline", &["Mod+Shift+2"])
-            .when(file_open)
-            .hidden()
-            .run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Inline))),
-        Command::new("diff.mode.split", "Split diff view", View, "type", "Show the diff as Split", &["Mod+Shift+3"])
-            .when(file_open)
-            .hidden()
-            .run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Split))),
-        Command::new(
-            "history.file",
-            "File history of the open file",
-            View,
-            "history",
-            "Show the commits that changed the open file",
-            &["Mod+Shift+H"],
-        )
-        .when(file_open)
-        .hidden()
-        .run(|v, _, cx| v.open_history(false, cx)),
-        Command::new(
-            "history.blame",
-            "Blame the open file",
-            View,
-            "user",
-            "Show who last changed each line of the open file",
-            &["Mod+Shift+B"],
-        )
-        .when(file_open)
-        .hidden()
-        .run(|v, _, cx| v.open_history(true, cx)),
-        Command::new(
-            "repo.copyPath",
-            "Copy repository path",
-            Repository,
-            "copy",
-            "Copy the current repository's directory path",
-            &[],
-        )
-        .when(has_tab)
-        .run(|v, _, cx| v.copy_repo_path(cx)),
-        Command::new(
-            "repo.openFolder",
-            "Open in file manager",
-            Repository,
-            "folder-open",
-            "Open the tab's worktree directory in the file manager",
-            &[],
-        )
-        .when(has_tab)
-        .run(|v, _, cx| v.open_repo_folder(cx)),
-        Command::new(
-            "repo.fetch",
-            "Fetch all",
-            Repository,
-            "download",
-            "Fetch every remote of the current repository",
-            &["Mod+L"],
-        ),
-        Command::new("repo.syncDefault", "Fetch", Repository, "download", "Fetch every remote", &[]),
-        Command::new(
-            "worktree.switch",
-            "Switch worktree…",
-            Repository,
-            "arrow-right-left",
-            "Change the tab's active worktree",
-            &[],
-        ),
-        Command::new(
-            "branch.create",
-            "Branch",
-            Repository,
-            "git-branch-plus",
-            "Create a branch at HEAD",
-            &["Mod+Shift+N"],
-        ),
-        Command::new(
-            "stash.push",
-            "Stash",
-            Repository,
-            "archive",
-            "Stash every change, named from the WIP message",
-            &["Mod+Alt+S"],
-        ),
-        Command::new(
-            "stash.pop",
-            "Pop",
-            Repository,
-            "archive-restore",
-            "Apply the newest stash and delete it",
-            &["Mod+Alt+P"],
-        ),
-        Command::new(
-            "sync.pull",
-            "Pull",
-            Repository,
-            "arrow-down-to-line",
-            "Pull the current branch's upstream",
-            &["Mod+Shift+L"],
-        ),
-        Command::new("sync.push", "Push", Repository, "upload", "Push the current branch", &["Mod+Shift+K"]),
-        Command::new(
-            "gitflow.init",
-            "Set up git flow…",
-            Repository,
-            "workflow",
-            "Choose git flow's branches and prefixes for this repository",
-            &[],
-        ),
-        Command::new(
-            "repo.interactiveRebase",
-            "Interactive rebase…",
-            Repository,
-            "list-ordered",
-            "Reorder, reword, squash or drop the current branch's commits on its upstream",
-            &[],
-        ),
-        Command::new(
-            "file.create",
-            "Create file…",
-            Repository,
-            "file-plus",
-            "Create a new, empty file in the working tree (you can undo this)",
-            &[],
-        ),
-        Command::new(
-            "remote.add",
-            "Add remote…",
-            Repository,
-            "plus",
-            "Add a remote by URL, or one of the project's forks",
-            &[],
-        ),
-        Command::new(
-            "submodule.add",
-            "Submodules: Add…",
-            Repository,
-            "boxes",
-            "Clone a repository into this one as a submodule (git submodule add)",
-            &[],
-        ),
-        Command::new("help.about", "About GitVolt", Help, "info", "Version information", &[])
-            .run(|v, window, cx| v.open_about(window, cx)),
-        Command::new(
-            "help.activityLog",
-            "Activity log",
-            Help,
-            "history",
-            "Every finished fetch and clone, with git's message",
-            &[],
-        ),
-        Command::new(
-            "help.debug",
-            "Debug…",
-            Help,
-            "bug",
-            "The git commands GitVolt ran, the actions you ran, diagnostics and the perf overlay",
-            &[],
-        ),
-        Command::new(
-            "help.shortcuts",
-            "Keyboard shortcuts",
-            Help,
-            "keyboard",
-            "Every keyboard shortcut, filterable",
-            &["Mod+/"],
-        ),
-        Command::new(
-            "help.checkUpdates",
-            "Check for updates",
-            Help,
-            "refresh-cw",
-            "Ask GitHub for a newer GitVolt release (GitVolt's own; nothing about your repositories)",
-            &[],
-        ),
+        Command::new("nav.back", "Go back", View, "arrow-left", "Back to the previous MR/PR, file or commit you visited", &[]),
+        Command::new("nav.forward", "Go forward", View, "arrow-right", "Forward to the next MR/PR, file or commit you visited", &[]),
+        Command::new("presets.next", "Next branch preset", View, "git-fork", "Switch the graph to the next branch preset in the cycle", &["Mod+Alt+G"]).when(has_repo).run(|v, _, cx| v.cycle_preset(cx)),
+        Command::new("presets.choose", "Choose branch preset…", View, "git-fork", "List every branch preset, at the button beside the sidebar filter", &["Mod+Alt+Shift+G"]).when(has_repo).run(|v, window, cx| v.open_preset_menu(window, cx)),
+        Command::new("view.focusSidebar", "Focus the sidebar", View, "panel-left", "Put the keyboard in the sidebar", &["Alt+1"]).when(has_tab).hidden().run(|v, window, cx| v.focus_sidebar(window, cx)),
+        Command::new("view.focusGraph", "Focus the graph", View, "git-graph", "Put the keyboard in the graph (closing the open file, as Esc does)", &["Alt+2"]).when(has_tab).hidden().run(|v, window, cx| v.focus_graph(window, cx)),
+        Command::new("view.focusFiles", "Focus the file list", View, "list", "Put the keyboard in the file list", &["Alt+3"]).when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.files.is_some())).hidden().run(|v, window, cx| v.focus_files(window, cx)),
+        Command::new("diff.nextChange", "Next change", View, "arrow-down", "Go to the next change in the diff", &["F7"]).when(file_open).hidden().run(|v, _, cx| v.step_change(true, cx)),
+        Command::new("diff.prevChange", "Previous change", View, "arrow-up", "Go to the previous change in the diff", &["Shift+F7"]).when(file_open).hidden().run(|v, _, cx| v.step_change(false, cx)),
+        Command::new("diff.nextFile", "Next file", View, "file-down", "Open the next file in the file list", &["F8"]).when(file_open).hidden().run(|v, _, cx| v.step_files(true, cx)),
+        Command::new("diff.prevFile", "Previous file", View, "file-up", "Open the previous file in the file list", &["Shift+F8"]).when(file_open).hidden().run(|v, _, cx| v.step_files(false, cx)),
+        Command::new("diff.mode.hunk", "Hunk diff view", View, "type", "Show the diff as Hunk", &["Mod+Shift+1"]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Hunk))),
+        Command::new("diff.mode.inline", "Inline diff view", View, "type", "Show the diff as Inline", &["Mod+Shift+2"]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Inline))),
+        Command::new("diff.mode.split", "Split diff view", View, "type", "Show the diff as Split", &["Mod+Shift+3"]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Split))),
+        Command::new("history.file", "File history of the open file", View, "history", "Show the commits that changed the open file", &["Mod+Shift+H"]).when(file_open).hidden().run(|v, _, cx| v.open_history(false, cx)),
+        Command::new("history.blame", "Blame the open file", View, "user", "Show who last changed each line of the open file", &["Mod+Shift+B"]).when(file_open).hidden().run(|v, _, cx| v.open_history(true, cx)),
+        Command::new("repo.copyPath", "Copy repository path", Repository, "copy", "Copy the current repository's directory path", &[]).when(has_tab).run(|v, _, cx| v.copy_repo_path(cx)),
+        Command::new("repo.openFolder", "Open in file manager", Repository, "folder-open", "Open the tab's worktree directory in the file manager", &[]).when(has_tab).run(|v, _, cx| v.open_repo_folder(cx)),
+        Command::new("repo.fetch", "Fetch all", Repository, "download", "Fetch every remote of the current repository", &["Mod+L"]).yields().when(has_tab).run(|v, _, cx| {
+            let repo = v.tabs[v.active].id;
+            v.run_fetch(repo, false, None, cx);
+        }),
+        Command::new("repo.syncDefault", "Fetch", Repository, "download", "Fetch every remote", &[]).when(has_tab).run(|v, _, cx| v.sync_default(cx)),
+        Command::new("worktree.switch", "Switch worktree…", Repository, "arrow-right-left", "Change the tab's active worktree", &[]).when(|v, _| v.tabs.get(v.active).and_then(|t| t.graph.as_ref()).is_some_and(|g| g.worktrees.len() > 1)).run(|v, window, cx| v.choose_worktree(window, cx)),
+        Command::new("branch.create", "Branch", Repository, "git-branch-plus", "Create a branch at HEAD", &["Mod+Shift+N"]).when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.head_sha().is_some())).run(|v, window, cx| {
+            let Some(tab) = v.tabs.get(v.active) else { return };
+            let (Some(sha), start) = (tab.head_sha(), tab.head_branch().map(|b| format!("refs/heads/{b}"))) else { return };
+            v.create_branch_at(sha, start, window, cx);
+        }),
+        Command::new("stash.push", "Stash", Repository, "archive", "Stash every change, named from the WIP message", &["Mod+Alt+S"]).yields().when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.graph.as_ref().is_some_and(|g| g.rows.iter().any(|r| r.worktree.as_deref() == Some(t.worktree.as_str()))))).run(|v, _, cx| {
+            let ctx = v.tabs[v.active].write_target();
+            v.stash_push(ctx, cx);
+        }),
+        Command::new("files.createFile", "Create file…", File, "file-plus", "Create an empty file in the working tree", &[]).run(|this, window, cx| this.open_create_file(window, cx)),
+        Command::new("stash.pop", "Pop", Repository, "archive-restore", "Apply the newest stash and delete it", &["Mod+Alt+P"]).yields().when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.sidebar["stashes"].as_array().is_some_and(|s| !s.is_empty()))).run(|v, _, cx| {
+            let tab = &v.tabs[v.active];
+            let (ctx, oid) = (tab.write_target(), tab.sidebar["stashes"][0]["id"].as_str().unwrap_or_default().to_string());
+            v.apply_stash(ctx, oid, true, cx);
+        }),
+        Command::new("sync.pull", "Pull", Repository, "arrow-down-to-line", "Pull the current branch's upstream", &["Mod+Shift+L"]).yields().when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.head_branch().and_then(|h| t.local_branch(&h)).is_some_and(|b| b.upstream.is_some() && !b.gone))).run(|v, _, cx| {
+            let ctx = v.tabs[v.active].write_target();
+            let mode = if v.sync_mode == crate::sync::SyncMode::FetchAll { "ffOrMerge" } else { v.sync_mode.pull_mode() };
+            v.pull(ctx, mode, None, crate::ui::arm::Origin::None, cx);
+        }),
+        Command::new("sync.push", "Push", Repository, "upload", "Push the current branch", &["Mod+Shift+K"]).yields().when(has_tab).run(|v, _, cx| v.push_head(crate::ui::arm::Origin::None, cx)),
+        Command::new("gitflow.init", "Set up git flow…", Repository, "workflow", "Choose git flow's branches and prefixes for this repository", &[]).when(|v, _| v.tabs.get(v.active).is_some_and(|t| !t.is_open_tab() && t.flow().is_none())).run(|v, window, cx| v.open_gitflow_settings(window, cx)),
+        Command::new("gitflow.settings", "Git flow settings…", Repository, "settings-2", "Change git flow's branches and prefixes for this repository", &[]).when(has_flow).run(|v, window, cx| v.open_gitflow_settings(window, cx)),
+        Command::new("gitflow.start.feature", "Start feature…", Repository, "sparkles", "Start a git flow feature from the development branch", &[]).when(has_flow).run(|v, window, cx| v.open_gitflow_start("feature", window, cx)),
+        Command::new("gitflow.start.release", "Start release…", Repository, "rocket", "Start a git flow release from the development branch", &[]).when(has_flow).run(|v, window, cx| v.open_gitflow_start("release", window, cx)),
+        Command::new("gitflow.start.hotfix", "Start hotfix…", Repository, "wrench", "Start a git flow hotfix from the production branch", &[]).when(has_flow).run(|v, window, cx| v.open_gitflow_start("hotfix", window, cx)),
+        Command::new("gitflow.finish", "Finish the checked-out git flow branch…", Repository, "circle-check-big", "Finish the feature, release or hotfix that's checked out", &[]).when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.head_flow_branch().is_some())).run(|v, window, cx| {
+            if let Some(b) = v.tabs.get(v.active).and_then(crate::app::Tab::head_flow_branch) {
+                v.open_gitflow_finish(b, window, cx);
+            }
+        }),
+        Command::new("irebase.moveUp", "Move the selected commits up", Repository, "arrow-up", "Move the rebase plan's selected rows up a place", &["Mod+Up"]).yields().when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.rebase_shown().is_some())).hidden().run(|v, _, cx| v.with_rebase(cx, |s, _| s.edit(|st| crate::irebase::model::move_selected(st, false)))),
+        Command::new("irebase.moveDown", "Move the selected commits down", Repository, "arrow-down", "Move the rebase plan's selected rows down a place", &["Mod+Down"]).yields().when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.rebase_shown().is_some())).hidden().run(|v, _, cx| v.with_rebase(cx, |s, _| s.edit(|st| crate::irebase::model::move_selected(st, true)))),
+        Command::new("irebase.start", "Start the interactive rebase", Repository, "list-ordered", "Run the plan in the rebase editor", &[]).when(|v, _| v.tabs.get(v.active).and_then(|t| t.rebase_shown()).is_some_and(|s| crate::irebase::model::problems(&s.state, &crate::irebase::model::grouping(&s.state.rows)).is_empty())).run(|v, _, cx| v.start_rebase(crate::ui::arm::Origin::control("rebase-start"), cx)),
+        Command::new("irebase.reset", "Reset the rebase plan", Repository, "rotate-ccw", "Put the plan back as it opened", &[]).when(|v, _| v.tabs.get(v.active).and_then(|t| t.rebase_shown()).is_some_and(|s| crate::irebase::model::dirty(&s.state))).run(|v, _, cx| v.with_rebase(cx, |s, _| s.edit(crate::irebase::model::reset))),
+        Command::new("merge.takeCurrent", "Take all from Current", Repository, "arrow-left-to-line", "In the merge tool: every conflict's lines from the current side", &[]).when(|v, _| v.tabs.get(v.active).and_then(|t| t.merge_shown()).is_some_and(|m| m.textual())).run(|v, _, cx| v.merge_take_all(crate::merge::model::Side::Current, cx)),
+        Command::new("merge.takeIncoming", "Take all from Incoming", Repository, "arrow-right-to-line", "In the merge tool: every conflict's lines from the incoming side", &[]).when(|v, _| v.tabs.get(v.active).and_then(|t| t.merge_shown()).is_some_and(|m| m.textual())).run(|v, _, cx| v.merge_take_all(crate::merge::model::Side::Incoming, cx)),
+        Command::new("repo.interactiveRebase", "Interactive rebase…", Repository, "list-ordered", "Reorder, reword, squash or drop the current branch's commits on its upstream", &[]).when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.rebase_head().is_some() || t.rebase_op().is_some())).run(|v, _, cx| v.palette_rebase(cx)),
+        Command::new("file.create", "Create file…", Repository, "file-plus", "Create a new, empty file in the working tree (you can undo this)", &[]).when(has_repo).run(|v, window, cx| v.open_create_file(window, cx)),
+        Command::new("lfs.pull", "LFS: Pull", Repository, "cloud-download", "Download the Git LFS files of the checked-out commit and put them in the working tree (git lfs pull)", &[]).when(lfs_ready).run(|v, _, cx| v.lfs_transfer(true, cx)),
+        Command::new("lfs.fetch", "LFS: Fetch", Repository, "download", "Download the Git LFS files of the checked-out commit, leaving the working tree as it is (git lfs fetch)", &[]).when(lfs_ready).run(|v, _, cx| v.lfs_transfer(false, cx)),
+        Command::new("remote.add", "Add remote…", Repository, "plus", "Add a remote by URL, or one of the project's forks", &[]).when(has_repo).run(|v, window, cx| v.open_add_remote(window, cx)),
+        Command::new("submodule.update", "Submodules: Update", Repository, "folder-sync", "Check out each submodule at its recorded commit, cloning any not initialised yet (git submodule update --init --recursive)", &["Mod+Alt+B"]).when(|v, _| v.uses_submodules()).run(|v, _, cx| v.palette_submodule_update(cx)),
+        Command::new("submodule.sync", "Submodules: Sync URLs", Repository, "link-2", "Copy the submodules' URLs from .gitmodules into the config (git submodule sync --recursive)", &[]).when(|v, _| v.uses_submodules()).run(|v, _, cx| v.palette_submodule_sync(cx)),
+        Command::new("submodule.open", "Submodules: Open in a tab…", Repository, "boxes", "Choose a submodule to open as a repository tab", &["Mod+Alt+O"]).when(|v, _| v.uses_submodules()).run(|v, _, cx| v.palette_submodule_open(cx)),
+        Command::new("submodule.add", "Submodules: Add…", Repository, "plus", "Clone a repository into this one as a submodule (git submodule add)", &[]).when(has_repo).run(|v, window, cx| v.open_add_submodule(window, cx)),
+        Command::new("file.save", "Save", File, "save", "Save the working copy being edited", &["Mod+S"]).when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.merge_shown().is_some_and(|m| m.textual() && m.base.is_some()) || t.diff.as_ref().is_some_and(|d| d.edit.is_some()))).hidden().run(|v, _, cx| {
+            if v.tabs.get(v.active).and_then(|t| t.merge_shown()).is_some() {
+                v.merge_save(false, cx);
+            } else {
+                v.save_working_copy(None, cx);
+            }
+        }),
+        Command::new("stage.file", "Stage file", Repository, "file-plus", "Stage the open file", &["Mod+Shift+S"]).when(|v, _| v.open_wip_file().is_some_and(|f| f.1 == Some(false))).hidden().run(|v, _, cx| v.stage_open_file(cx)),
+        Command::new("stage.unstageFile", "Unstage file", Repository, "file-minus", "Move the open file back to Unstaged", &["Mod+Shift+S"]).when(|v, _| v.open_wip_file().is_some_and(|f| f.1 == Some(true))).hidden().run(|v, _, cx| v.stage_open_file(cx)),
+        Command::new("stage.hunk", "Stage the hunk or lines at the cursor", Repository, "square-split-vertical", "The lines selected in the diff, else the hunk the cursor is in (F7 moves it to the next change)", &["Mod+Shift+D"]).when(|v, _| v.tabs.get(v.active).and_then(|t| t.diff.as_ref()).and_then(|d| d.hunks.as_ref()).is_some_and(|h| !h.hunks.is_empty())).hidden().run(|v, _, cx| v.stage_at_cursor(cx)),
+        Command::new("stage.all", "Stage all changes", Repository, "list-plus", "Stage every unstaged change", &[]).when(|v, _| v.wip_counts().is_some_and(|c| c.1 > 0)).hidden().run(|v, _, cx| {
+            if let Some(ctx) = v.panel_ctx() {
+                v.stage_all_guarded(&ctx, cx);
+            }
+        }),
+        Command::new("stage.unstageAll", "Unstage all changes", Repository, "list-minus", "Move every staged change back to Unstaged", &[]).when(|v, _| v.wip_counts().is_some_and(|c| c.0 > 0)).hidden().run(|v, _, cx| {
+            if let Some(ctx) = v.panel_ctx() {
+                v.unstage_all(&ctx, cx);
+            }
+        }),
+        Command::new("commit.commit", "Commit", Repository, "git-commit-horizontal", "Commit with the message in the commit box", &["Mod+Enter"]).when(|v, _| v.panel_ctx().is_some()).hidden().yields().run(|v, _, cx| v.commit_key(cx)),
+        Command::new("help.about", "About GitVolt", Help, "info", "Version information", &[]).run(|v, window, cx| v.open_about(window, cx)),
+        Command::new("help.activityLog", "Activity log", Help, "history", "Every finished fetch and clone, with git's message", &[]).run(|v, window, cx| v.open_activity(None, window, cx)),
+        Command::new("help.debug", "Debug…", Help, "bug", "The git commands GitVolt ran, the actions you ran, diagnostics and the perf overlay", &[]).run(|v, window, cx| v.open_debug(None, window, cx)),
+        Command::new("help.shortcuts", "Keyboard shortcuts", Help, "keyboard", "Every keyboard shortcut, filterable", &["Mod+/"]),
+        Command::new("help.checkUpdates", "Check for updates", Help, "refresh-cw", "Ask GitHub for a newer GitVolt release (GitVolt's own; nothing about your repositories)", &[]),
     ]);
     out
 }

@@ -23,6 +23,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", CloseModal, Some("Modal")),
         KeyBinding::new("tab", FocusNext, Some("Modal")),
         KeyBinding::new("shift-tab", FocusPrev, Some("Modal")),
+        KeyBinding::new("tab", FocusNext, Some("OpenScreen")),
+        KeyBinding::new("shift-tab", FocusPrev, Some("OpenScreen")),
     ]);
 }
 
@@ -35,6 +37,8 @@ pub struct Modal {
     pub framed: bool,
     /// How far down the window it sits, for one that's not centred (the palette's 12vh).
     pub top: Option<f32>,
+    /// Dropped from where its action started, in the anchored-popover family: no shade behind it, a press outside cancels.
+    pub anchored: Option<super::place::Rect>,
     build: Build,
     on_close: Option<super::Action>,
     focus: Option<FocusHandle>,
@@ -52,6 +56,7 @@ impl Modal {
             width: 420.,
             framed: true,
             top: None,
+            anchored: None,
             build: Rc::new(build),
             on_close: None,
             focus: None,
@@ -68,6 +73,11 @@ impl Modal {
 
     pub fn unframed(mut self) -> Self {
         self.framed = false;
+        self
+    }
+
+    pub fn anchored(mut self, anchor: Option<Bounds<Pixels>>) -> Self {
+        self.anchored = Some(anchor.map_or(super::place::Rect::at(0., 0.), super::place::Rect::of));
         self
     }
 
@@ -138,15 +148,27 @@ pub fn is_open(id: &str, cx: &App) -> bool {
     Ui::get(cx).modals.iter().any(|m| m.id.as_ref() == id)
 }
 
+type Shown = (SharedString, f32, bool, Option<f32>, Option<super::place::Rect>, Build, FocusHandle);
+
 pub(super) fn elements(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
-    let items: Vec<(SharedString, f32, bool, Option<f32>, Build, FocusHandle)> = Ui::get(cx)
+    let items: Vec<Shown> = Ui::get(cx)
         .modals
         .iter()
-        .map(|m| (m.id.clone(), m.width, m.framed, m.top, m.build.clone(), m.focus.clone().expect("set on opening")))
+        .map(|m| {
+            (
+                m.id.clone(),
+                m.width,
+                m.framed,
+                m.top,
+                m.anchored,
+                m.build.clone(),
+                m.focus.clone().expect("set on opening"),
+            )
+        })
         .collect();
     items
         .into_iter()
-        .map(|(id, width, framed, top, build, focus)| {
+        .map(|(id, width, framed, top, anchored, build, focus)| {
             let content = build(window, cx);
             let body = div()
                 .id(ElementId::Name(SharedString::from(format!("{id}-dialog"))))
@@ -154,12 +176,13 @@ pub(super) fn elements(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
                 .flex()
                 .flex_col()
                 .flex_none()
-                .w(px(width))
+                .when(anchored.is_none(), |d| d.w(px(width)))
+                .when(anchored.is_some(), |d| d.max_w(px(width)))
                 .max_w(window.viewport_size().width - px(32.));
             let body = if framed {
                 body.gap(px(10.))
-                    .px(px(18.))
-                    .py(px(16.))
+                    .when(anchored.is_none(), |d| d.px(px(18.)).py(px(16.)))
+                    .when(anchored.is_some(), |d| d.px(px(14.)).py(px(12.)))
                     .bg(theme::panel_bg1())
                     .border_1()
                     .border_color(theme::section_border())
@@ -170,6 +193,33 @@ pub(super) fn elements(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
                 body
             };
             let body = body.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(content);
+            if let Some(anchor) = anchored {
+                let placed = super::place::placed(body, move |size, vp, _| {
+                    let (x, y) = super::place::place_popover(
+                        Some(anchor),
+                        size.width.as_f32(),
+                        size.height.as_f32(),
+                        vp.width.as_f32(),
+                        vp.height.as_f32(),
+                    );
+                    point(px(x), px(y))
+                });
+                return div()
+                    .id(ElementId::Name(SharedString::from(format!("{id}-backdrop"))))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .occlude()
+                    .key_context("Modal")
+                    .track_focus(&focus)
+                    .on_action(|_: &CloseModal, window, cx| close_top(window, cx))
+                    .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
+                    .on_action(|_: &FocusPrev, window, cx| window.focus_prev(cx))
+                    .on_mouse_down(MouseButton::Left, |_, window, cx| close_top(window, cx))
+                    .child(placed)
+                    .into_any_element();
+            }
             div()
                 .id(ElementId::Name(SharedString::from(format!("{id}-backdrop"))))
                 .absolute()
@@ -251,6 +301,7 @@ pub fn prompt(
     });
     let checked = Rc::new(std::cell::Cell::new(req.checkbox.as_ref().is_some_and(|c| c.1)));
     let answered = Rc::new(std::cell::Cell::new(false));
+    let stops = [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)];
     let tried = Rc::new(std::cell::Cell::new(false));
 
     let blocked = {
@@ -306,7 +357,7 @@ pub fn prompt(
             let blocked = error.is_some() || (req.require_change && unchanged);
             let show_error = error.filter(|_| !value.is_empty() && (tried.get() || !unchanged));
             let focused = true;
-            let submit2 = submit.clone();
+            let (submit2, submit3) = (submit.clone(), submit.clone());
             let checked2 = checked.clone();
             div()
                 .flex()
@@ -330,21 +381,34 @@ pub fn prompt(
                 )
                 .when_some(show_error, |d, e| d.child(div().text_color(theme::red()).child(e)))
                 .when_some(req.checkbox.clone(), |d, (label, _)| {
-                    d.child(check_row("prompt-check", checked.get(), label, move |on, _, cx| {
-                        checked2.set(on);
+                    let toggled = checked2.clone();
+                    let row = check_row("prompt-check", checked.get(), label, move |on, _, cx| {
+                        toggled.set(on);
                         cx.refresh_windows();
-                    }))
+                    });
+                    d.child(controls::tabbable(
+                        row.border_1().border_color(transparent_black()).rounded(px(3.)).ml(px(-1.)),
+                        &stops[0],
+                        move |_, cx| {
+                            checked2.set(!checked2.get());
+                            cx.refresh_windows();
+                        },
+                    ))
                 })
                 .child(
                     actions_row()
-                        .child(
+                        .child(controls::tabbable(
                             controls::button("prompt-cancel", "Cancel", ButtonKind::Plain, true)
                                 .on_click(|_, window, cx| close(ID, window, cx)),
-                        )
-                        .child(
+                            &stops[1],
+                            |window, cx| close(ID, window, cx),
+                        ))
+                        .child(controls::tabbable(
                             controls::button("prompt-ok", req.confirm_label.clone(), ButtonKind::Plain, !blocked)
                                 .when(!blocked, |d| d.on_click(move |_, window, cx| submit2(window, cx))),
-                        ),
+                            &stops[2],
+                            move |window, cx| submit3(window, cx),
+                        )),
                 )
                 .into_any_element()
         }
@@ -451,5 +515,32 @@ mod tests {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(*got.borrow(), [Some("new".to_string())]);
+    }
+
+    #[gpui::test]
+    fn tab_reaches_a_prompts_checkbox_and_buttons(cx: &mut TestAppContext) {
+        let (mut cx, _) = open_host(cx);
+        let got: Rc<RefCell<Vec<Option<PromptAnswer>>>> = Rc::default();
+        let log = got.clone();
+        cx.update(|window, cx| {
+            let req = PromptRequest {
+                title: "New".into(),
+                label: "Name".into(),
+                initial: "a".into(),
+                confirm_label: "Make".into(),
+                checkbox: Some(("Check out".into(), true)),
+                ..Default::default()
+            };
+            prompt(req, move |a, _, _| log.borrow_mut().push(a), window, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("tab space");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(got.borrow().is_empty(), "Enter on the checkbox toggles it: Space and Enter both did");
+        cx.simulate_keystrokes("space tab tab enter");
+        cx.run_until_parked();
+        assert_eq!(*got.borrow(), [Some(PromptAnswer { value: "a".into(), checked: false })]);
     }
 }

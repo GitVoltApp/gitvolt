@@ -8,7 +8,8 @@ use crate::sidebar::SectionKind;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-const KINDS: [SectionKind; 6] = [
+const KINDS: [SectionKind; 7] = [
+    SectionKind::Gitflow,
     SectionKind::Local,
     SectionKind::Remote,
     SectionKind::Worktrees,
@@ -53,6 +54,24 @@ impl GitVolt {
         if let Some(w) = v["detailsWidth"].as_f64() {
             self.details_w = (w as f32).clamp(crate::details::DETAILS_MIN, crate::details::DETAILS_MAX);
         }
+        self.repo_order =
+            if v["yourReposOrder"] == "alpha" { crate::open::RepoOrder::Alpha } else { crate::open::RepoOrder::Recent };
+        self.repo_grouped = v["yourReposLayout"] == "grouped";
+        self.branch_order_recent = v["branchPickerOrder"] == "recent";
+        if let Some(r) = v["detailsSplit"].as_f64() {
+            self.details_split = (r as f32).clamp(0.1, 0.75);
+        }
+        if let Some(r) = v["wipRatio"].as_f64() {
+            self.wip_ratio = (r as f32).clamp(0.05, 0.95);
+        }
+        if let Some(c) = v["wipCollapsed"].as_array() {
+            for (i, on) in c.iter().take(3).enumerate() {
+                self.wip_closed[i] = on.as_bool() == Some(true);
+            }
+        }
+        if let Some(m) = v["syncButton"].as_str() {
+            self.sync_mode = crate::sync::SyncMode::of(m);
+        }
         self.saved_columns = v["columns"].clone();
         for kind in KINDS {
             if let Some(h) = v["sidebarPanels"][kind.key()].as_f64() {
@@ -71,7 +90,7 @@ impl GitVolt {
                 HIDEABLE.iter().filter(|(c, _)| tab.hidden_columns.contains(c)).map(|(c, _)| col_key(*c)).collect();
             columns.insert(tab.worktree.clone(), json!({ "labels": p.labels, "graph": p.graph, "author": p.author, "date": p.date, "sha": p.sha, "message": p.message, "hidden": hidden }));
         }
-        json!({ "sidebarWidth": self.sidebar_w, "sidebarNarrow": self.sidebar_narrow, "sidebarPanels": panels, "detailsWidth": self.details_w, "columns": columns })
+        json!({ "sidebarWidth": self.sidebar_w, "sidebarNarrow": self.sidebar_narrow, "sidebarPanels": panels, "branchPickerOrder": if self.branch_order_recent { "recent" } else { "alpha" }, "yourReposOrder": if self.repo_order == crate::open::RepoOrder::Alpha { "alpha" } else { "recent" }, "yourReposLayout": if self.repo_grouped { "grouped" } else { "merged" }, "detailsWidth": self.details_w, "detailsSplit": self.details_split, "columns": columns, "wipRatio": self.wip_ratio, "wipCollapsed": self.wip_closed, "syncButton": self.sync_mode.key() })
     }
 
     /// A repository's columns, as they were left.

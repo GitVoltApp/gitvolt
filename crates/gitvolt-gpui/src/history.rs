@@ -87,6 +87,7 @@ pub fn file_target(row: &HistoryRow) -> FileChange {
         deletions: None,
         old: ABSENT(),
         new: at_commit(&row.sha),
+        conflict: None,
         origin: Origin::Commit { id: row.sha.to_string() },
     }
 }
@@ -123,6 +124,7 @@ pub fn changes_target(row: &HistoryRow, files: Option<&[FileChange]>) -> FileCha
         deletions: None,
         old,
         new,
+        conflict: None,
         origin: Origin::Commit { id: row.sha.to_string() },
     }
 }
@@ -1152,6 +1154,7 @@ mod tests {
                 deletions: None,
                 old: Value::Null,
                 new: Value::Null,
+                conflict: None,
                 origin: Origin::Commit { id: "c".into() },
             })),
         );
@@ -1335,6 +1338,7 @@ mod tests {
             deletions: None,
             old: json!({"kind": "atCommit", "commit": "p"}),
             new: at_commit("c"),
+            conflict: None,
             origin: Origin::Commit { id: "c".into() },
         };
         let t = changes_target(&r, Some(&[entry]));
@@ -1353,6 +1357,7 @@ mod tests {
             deletions: None,
             old: Value::Null,
             new,
+            conflict: None,
             origin,
         };
         let commit = Origin::Commit { id: "c".into() };

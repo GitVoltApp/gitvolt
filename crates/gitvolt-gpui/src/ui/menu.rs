@@ -31,6 +31,9 @@ const BORDER: f32 = 1.;
 const ROOT_MIN_W: f32 = 220.;
 const SUB_MIN_W: f32 = 200.;
 const OPTION_H: f32 = 28.;
+const NOTE_W: f32 = 264.;
+const NOTE_LINE_H: f32 = 15.;
+const NOTE_PAD_Y: f32 = 10.;
 /// The pointer may cross sibling rows on a diagonal into an open submenu: a row takes over once it
 /// stops heading there, at once for any other move, or after this long without one.
 pub const SUBMENU_GRACE: Duration = Duration::from_millis(300);
@@ -71,6 +74,10 @@ pub struct ActionRow {
     pub disabled: Option<SharedString>,
     pub shortcut: Option<SharedString>,
     pub swatch: Option<Hsla>,
+    /// A choice among its siblings: a radio instead of the icon, green when it's the one.
+    pub radio: Option<bool>,
+    /// In its own colour, in bold, with no icon's place: a dropdown's named options.
+    pub tint: Option<Hsla>,
 }
 
 #[derive(Clone)]
@@ -90,6 +97,11 @@ pub enum MenuRow {
         label: SharedString,
         detail: Option<SharedString>,
         swatch: Option<Hsla>,
+    },
+    /// A line or `lines` of small text on what the rows below choose.
+    Note {
+        label: SharedString,
+        lines: u8,
     },
     Separator,
 }
@@ -116,6 +128,8 @@ impl MenuRow {
             disabled: None,
             shortcut: None,
             swatch: None,
+            radio: None,
+            tint: None,
         })
     }
 
@@ -145,6 +159,17 @@ impl MenuRow {
         MenuRow::Header { id: id.into(), label: label.into(), detail: None, swatch: None }
     }
 
+    pub fn note(label: impl Into<SharedString>, lines: u8) -> Self {
+        MenuRow::Note { label: label.into(), lines }
+    }
+
+    pub fn radio(mut self, on: bool) -> Self {
+        if let MenuRow::Action(a) = &mut self {
+            a.radio = Some(on);
+        }
+        self
+    }
+
     pub fn disabled(mut self, why: impl Into<SharedString>) -> Self {
         if let MenuRow::Action(a) = &mut self {
             a.disabled = Some(why.into());
@@ -162,6 +187,13 @@ impl MenuRow {
     pub fn shortcut(mut self, chord: impl Into<SharedString>) -> Self {
         if let MenuRow::Action(a) = &mut self {
             a.shortcut = Some(chord.into());
+        }
+        self
+    }
+
+    pub fn tint(mut self, color: Hsla) -> Self {
+        if let MenuRow::Action(a) = &mut self {
+            a.tint = Some(color);
         }
         self
     }
@@ -185,7 +217,7 @@ impl MenuRow {
         match self {
             MenuRow::Action(a) => Some(&a.id),
             MenuRow::Submenu { id, .. } | MenuRow::Header { id, .. } => Some(id),
-            MenuRow::Separator => None,
+            MenuRow::Note { .. } | MenuRow::Separator => None,
         }
     }
 
@@ -193,7 +225,7 @@ impl MenuRow {
         match self {
             MenuRow::Action(a) => a.disabled.is_none(),
             MenuRow::Submenu { .. } => true,
-            MenuRow::Header { .. } | MenuRow::Separator => false,
+            MenuRow::Header { .. } | MenuRow::Note { .. } | MenuRow::Separator => false,
         }
     }
 
@@ -210,7 +242,11 @@ impl MenuRow {
     }
 
     fn height(&self) -> f32 {
-        if matches!(self, MenuRow::Separator) { SEP_H } else { ROW_H }
+        match self {
+            MenuRow::Separator => SEP_H,
+            MenuRow::Note { lines, .. } => NOTE_PAD_Y + *lines as f32 * NOTE_LINE_H,
+            _ => ROW_H,
+        }
     }
 }
 
@@ -239,7 +275,11 @@ fn start_index(rows: &[MenuRow], initial: Option<&str>) -> usize {
     let at = initial.and_then(|i| rows.iter().position(|r| r.id().is_some_and(|id| id.as_ref() == i)));
     match at {
         Some(i) if rows[i].enabled() => i,
-        _ => first_enabled(rows),
+        // Of a choice's rows, the one that's chosen.
+        _ => rows
+            .iter()
+            .position(|r| matches!(r, MenuRow::Action(a) if a.radio == Some(true)))
+            .unwrap_or_else(|| first_enabled(rows)),
     }
 }
 
@@ -392,6 +432,8 @@ pub struct OpenOptions {
     /// Re-run by `refresh`.
     pub build: Option<Builder>,
     pub label: Option<SharedString>,
+    /// As narrow as its longest row.
+    pub narrow: bool,
 }
 
 fn level_size(rows: &[MenuRow], min_w: f32, cx: &App) -> (f32, f32) {
@@ -402,6 +444,7 @@ fn level_size(rows: &[MenuRow], min_w: f32, cx: &App) -> (f32, f32) {
         h += r.height();
         let row = match r {
             MenuRow::Separator => 0.,
+            MenuRow::Note { label, .. } => 24. + ui.measure(label, 11., FontWeight::NORMAL).min(NOTE_W),
             MenuRow::Header { label, detail, swatch, .. } => {
                 18. + ui.measure(label, 13., FontWeight::NORMAL)
                     + swatch.map_or(0., |_| 18.)
@@ -410,6 +453,10 @@ fn level_size(rows: &[MenuRow], min_w: f32, cx: &App) -> (f32, f32) {
             MenuRow::Submenu { label, .. } => 18. + 22. + ui.measure(label, 13., FontWeight::NORMAL) + 20.,
             MenuRow::Action(a) => {
                 let variants: f32 = a.variants.iter().map(|v| variant_w(v, cx)).sum();
+                if a.tint.is_some() {
+                    w = w.max((18. + ui.measure(&a.label, 13., FontWeight::SEMIBOLD)).ceil() + 2. * BORDER);
+                    continue;
+                }
                 18. + 22.
                     + ui.measure(&a.label, 13., FontWeight::NORMAL)
                     + a.swatch.map_or(0., |_| 16.)
@@ -470,7 +517,7 @@ fn open(
     tooltip::hide(cx);
     let viewport = window.viewport_size();
     let (vw, vh) = (viewport.width.as_f32(), viewport.height.as_f32());
-    let (w, h) = level_size(&rows, ROOT_MIN_W, cx);
+    let (w, h) = level_size(&rows, if o.narrow { 0. } else { ROOT_MIN_W }, cx);
     let bounds = anchor.as_ref().and_then(|k| Ui::get(cx).anchor(k)).map(Rect::of);
     let (left, top) = place::place_menu(at.0, at.1, w, h, vw, vh, bounds);
     let active = start_index(&rows, o.initial.as_deref());
@@ -553,7 +600,6 @@ pub fn is_target(key: &str, cx: &App) -> bool {
 }
 
 /// What's open, for a test: the deepest level's rows, active marked.
-#[cfg(test)]
 pub fn shown(cx: &App) -> Vec<Vec<String>> {
     Ui::get(cx)
         .menu
@@ -568,7 +614,9 @@ pub fn shown(cx: &App) -> Vec<Vec<String>> {
                         .map(|(i, r)| {
                             let label = match r {
                                 MenuRow::Action(a) => a.label.to_string(),
-                                MenuRow::Submenu { label, .. } | MenuRow::Header { label, .. } => label.to_string(),
+                                MenuRow::Submenu { label, .. }
+                                | MenuRow::Header { label, .. }
+                                | MenuRow::Note { label, .. } => label.to_string(),
                                 MenuRow::Separator => "-".to_string(),
                             };
                             if i == l.active { format!("*{label}") } else { label }
@@ -592,9 +640,19 @@ pub fn close(window: &mut Window, cx: &mut App) {
         arm::disarm(window, cx);
     }
     tooltip::hide(cx);
+    let at = Ui::get(cx).menu.as_ref().and_then(|m| m.levels.first()).map(|l| point(px(l.left), px(l.top)));
+    if let Some(at) = at {
+        Ui::get_mut(cx).last_menu_at = at;
+    }
     if Ui::get_mut(cx).menu.take().is_some() {
         cx.refresh_windows();
     }
+}
+
+/// Where the last menu stood: what's chained off it takes its place.
+pub fn last_origin(cx: &App) -> Point<Pixels> {
+    let ui = Ui::get(cx);
+    ui.menu.as_ref().and_then(|m| m.levels.first()).map_or(ui.last_menu_at, |l| point(px(l.left), px(l.top)))
 }
 
 /// Runs the menu's builder again: the rows update, the open submenus and the active rows stay.
@@ -988,7 +1046,8 @@ fn pick(depth: usize, index: usize, run: Run, by_key: bool, window: &mut Window,
     Ui::get_mut(cx).arm.running_row = true;
     run(window, cx);
     Ui::get_mut(cx).arm.running_row = false;
-    if arm::armed_on_row(cx) {
+    let held = std::mem::take(&mut Ui::get_mut(cx).arm.held);
+    if arm::armed_on_row(cx) || held {
         with_menu(cx, |m| m.armed_row = Some((depth, index)));
         tooltip::hide(cx);
         cx.refresh_windows();
@@ -1189,6 +1248,21 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                 MenuRow::Separator => {
                     level = level.child(div().flex_none().h(px(1.)).my(px(4.)).bg(theme::section_border()))
                 }
+                MenuRow::Note { label, lines } => {
+                    level = level.child(
+                        div()
+                            .flex_none()
+                            .h(px(r.height()))
+                            .max_h(px(NOTE_PAD_Y + *lines as f32 * NOTE_LINE_H))
+                            .pt(px(4.))
+                            .pb(px(6.))
+                            .px(px(12.))
+                            .text_size(px(11.))
+                            .line_height(px(NOTE_LINE_H))
+                            .text_color(theme::text_secondary())
+                            .child(label.clone()),
+                    );
+                }
                 MenuRow::Header { label, detail, swatch, .. } => {
                     level = level.child(
                         div()
@@ -1230,8 +1304,12 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                 }
                 MenuRow::Action(a) => {
                     let disabled = a.disabled.is_some();
-                    let color = if disabled {
+                    let color = if let Some(t) = a.tint.filter(|_| !disabled) {
+                        t
+                    } else if disabled {
                         theme::text_disabled()
+                    } else if a.radio == Some(true) {
+                        theme::green()
                     } else if active {
                         theme::text_selected()
                     } else {
@@ -1241,7 +1319,13 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                     let over_variant = m.over_variant == Some((depth, i));
                     let mut row = row_base(active, disabled)
                         .text_color(color)
-                        .child(icon_slot(a.icon, color))
+                        .when(a.tint.is_some(), |d| d.font_weight(FontWeight::SEMIBOLD))
+                        .when(a.tint.is_none(), |d| {
+                            d.child(match a.radio {
+                                Some(on) => radio_mark(on),
+                                None => icon_slot(a.icon, color),
+                            })
+                        })
                         .when_some(a.swatch, |d, s| d.child(div().flex_none().size(px(8.)).rounded_full().bg(s)))
                         .child(div().flex_1().child(a.label.clone()))
                         .when_some(a.shortcut.clone(), |d, s| {
@@ -1361,6 +1445,56 @@ fn row_base(active: bool, _disabled: bool) -> Div {
         .pr(px(8.))
         .whitespace_nowrap()
         .when(active, |d| d.bg(theme::selected_row()))
+}
+
+/// For a script: where the open menu's row whose label holds `text` is, the deepest level first.
+pub fn row_point(text: &str, cx: &App) -> Option<Point<Pixels>> {
+    let menu = Ui::get(cx).menu.as_ref()?;
+    menu.levels.iter().rev().find_map(|lv| {
+        let i = lv.rows.iter().position(|r| match r {
+            MenuRow::Action(a) => a.label.contains(text),
+            MenuRow::Submenu { label, .. } => label.contains(text),
+            _ => false,
+        })?;
+        Some(point(px(lv.left + 40.), px(lv.row_top(i, None) + lv.rows[i].height() / 2.)))
+    })
+}
+
+/// For a script: where the variant `label` of the open menu's row holding `text` is.
+pub fn variant_point(text: &str, label: &str, cx: &App) -> Option<Point<Pixels>> {
+    let menu = Ui::get(cx).menu.as_ref()?;
+    menu.levels.iter().rev().find_map(|lv| {
+        let i = lv
+            .rows
+            .iter()
+            .position(|r| matches!(r, MenuRow::Action(a) if a.label.contains(text) && !a.variants.is_empty()))?;
+        let MenuRow::Action(a) = &lv.rows[i] else { return None };
+        let mut right = lv.left + lv.w - BORDER - 8.;
+        for v in a.variants.iter().rev() {
+            let w = variant_w(v, cx);
+            if v.label.as_ref().is_some_and(|l| l.as_ref() == label) {
+                return Some(point(px(right - w / 2.), px(lv.row_top(i, None) + lv.rows[i].height() / 2.)));
+            }
+            right -= w;
+        }
+        None
+    })
+}
+
+/// `.tb-radio`.
+fn radio_mark(on: bool) -> AnyElement {
+    let ring = if on { theme::green() } else { theme::text_secondary() };
+    div()
+        .flex()
+        .flex_none()
+        .size(px(14.))
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border(px(1.5))
+        .border_color(ring)
+        .when(on, |d| d.child(div().size(px(7.)).rounded_full().bg(theme::green())))
+        .into_any_element()
 }
 
 /// The row's icon, 14 px at 85%; a blank keeps the column (a select's unchosen rows).
@@ -1510,6 +1644,26 @@ mod tests {
         assert_eq!(levels(&mut cx)[0][4], "*Two");
         cx.simulate_click(at, Modifiers::none());
         assert_eq!(*log.borrow(), ["two"]);
+        assert!(levels(&mut cx).is_empty());
+    }
+
+    #[gpui::test]
+    fn a_held_row_keeps_its_menu_until_it_is_released(cx: &mut TestAppContext) {
+        let (mut cx, _) = open_window(cx);
+        let hold: Rc<std::cell::Cell<Option<u64>>> = Rc::default();
+        let h = hold.clone();
+        cx.update(|window, cx| {
+            open_context(
+                vec![MenuRow::action("ask", "Ask", "check", "", move |_, cx| h.set(arm::hold_row(cx)))],
+                point(px(100.), px(200.)),
+                window,
+                cx,
+            );
+        });
+        cx.simulate_click(point(px(150.), px(row_y(0))), Modifiers::none());
+        assert!(hold.get().is_some());
+        assert_eq!(levels(&mut cx).len(), 1, "the action asks later");
+        cx.update(|window, cx| arm::release_row(hold.get(), window, cx));
         assert!(levels(&mut cx).is_empty());
     }
 

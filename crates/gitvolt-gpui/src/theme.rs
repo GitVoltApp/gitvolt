@@ -91,6 +91,24 @@ pub fn status_modified() -> Hsla {
 pub fn status_deleted() -> Hsla {
     c(0xd9413d)
 }
+pub fn status_conflicted() -> Hsla {
+    c(0xb56ee6)
+}
+pub fn conflict_ours() -> Hsla {
+    c(0x15a0bf)
+}
+pub fn conflict_theirs() -> Hsla {
+    c(0xf2ca33)
+}
+pub fn conflict_base() -> Hsla {
+    c(0xc517b6)
+}
+pub fn stats_added_bright() -> Hsla {
+    c(0x5cb85c)
+}
+pub fn stats_deleted_bright() -> Hsla {
+    c(0xf0625d)
+}
 pub fn selection_bg() -> Hsla {
     c(0x264f78)
 }
@@ -206,6 +224,21 @@ pub fn range_border() -> Hsla {
 }
 
 /// `color-mix(in srgb, a share, b)`: `share` of `a`, the rest of `b`, alpha mixed too.
+/// `--tg-<name>`: a tab group's and a preset's colours; a name outside the palette is gray.
+pub fn tag_group(name: &str) -> Hsla {
+    c(match name {
+        "blue" => 0x5b9cff,
+        "purple" => 0xb48cff,
+        "cyan" => 0x3fc8d8,
+        "orange" => 0xff9e4a,
+        "yellow" => 0xf2c94c,
+        "pink" => 0xff7ab8,
+        "green" => 0x5fd17f,
+        "red" => 0xff6b6b,
+        _ => 0xa6aab1,
+    })
+}
+
 pub fn mix(a: Hsla, share: f32, b: Hsla) -> Hsla {
     let (x, y) = (a.to_rgb(), b.to_rgb());
     let (ax, ay) = (x.a * share, y.a * (1. - share));
@@ -215,6 +248,11 @@ pub fn mix(a: Hsla, share: f32, b: Hsla) -> Hsla {
     }
     let ch = |p: f32, q: f32| (p * ax + q * ay) / alpha;
     Rgba { r: ch(x.r, y.r), g: ch(x.g, y.g), b: ch(x.b, y.b), a: alpha }.into()
+}
+
+/// `top`, with its alpha, painted over `below`: an opaque stand-in for a translucent background.
+pub fn over(top: Hsla, below: Hsla) -> Hsla {
+    mix(Hsla { a: 1., ..top }, top.a, below)
 }
 
 /// Lane colours 0-9 (`--graph-0`..`--graph-9`).

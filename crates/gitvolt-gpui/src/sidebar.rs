@@ -26,11 +26,11 @@ const ICON_W: f32 = 13.;
 const ROW_GAP: f32 = 6.;
 const ROW_PAD: f32 = 8.;
 const DEFAULT_WEIGHT: f32 = 200.;
-pub const DEFAULT_SIDEBAR_W: f32 = 240.;
+pub const DEFAULT_SIDEBAR_W: f32 = 241.;
 pub const MIN_W: f32 = 160.;
 pub const MAX_W: f32 = 480.;
 pub const NARROW_W: f32 = 41.;
-const FILTER_H: f32 = 41.;
+const FILTER_H: f32 = 40.;
 
 /// A tree row's left padding at `depth` (1-based): a child's icon sits under its parent's name.
 pub fn row_indent(depth: u8) -> f32 {
@@ -39,6 +39,7 @@ pub fn row_indent(depth: u8) -> f32 {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SectionKind {
+    Gitflow,
     Local,
     Remote,
     Worktrees,
@@ -50,6 +51,7 @@ pub enum SectionKind {
 impl SectionKind {
     pub fn key(self) -> &'static str {
         match self {
+            SectionKind::Gitflow => "gitflow",
             SectionKind::Local => "local",
             SectionKind::Remote => "remote",
             SectionKind::Worktrees => "worktrees",
@@ -62,6 +64,7 @@ impl SectionKind {
     pub fn label(self) -> &'static str {
         match self {
             SectionKind::Local => "Local",
+            SectionKind::Gitflow => "Git Flow",
             SectionKind::Remote => "Remote",
             SectionKind::Worktrees => "Worktrees",
             SectionKind::Stashes => "Stashes",
@@ -73,6 +76,7 @@ impl SectionKind {
     pub fn icon(self) -> &'static str {
         match self {
             SectionKind::Local => "laptop",
+            SectionKind::Gitflow => "workflow",
             SectionKind::Remote => "cloud",
             SectionKind::Worktrees => "tree-pine",
             SectionKind::Stashes => "archive",
@@ -82,11 +86,11 @@ impl SectionKind {
     }
 
     fn nests(self) -> bool {
-        matches!(self, SectionKind::Local | SectionKind::Remote | SectionKind::Tags)
+        matches!(self, SectionKind::Gitflow | SectionKind::Local | SectionKind::Remote | SectionKind::Tags)
     }
 
     fn empty(self) -> &'static str {
-        "Nothing here"
+        if self == SectionKind::Gitflow { "No feature, release or hotfix branches" } else { "Nothing here" }
     }
 }
 
@@ -137,6 +141,8 @@ pub enum ItemKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SideItem {
+    /// `hidden`, `collapsed` or `folded` under the open preset.
+    pub state: Option<String>,
     pub key: String,
     pub name: String,
     pub target: Option<String>,
@@ -169,12 +175,34 @@ fn opt(v: &Value, key: &str) -> Option<String> {
 }
 
 /// `sectionsOf`: the sidebar's sections, in their fixed order.
-pub fn sections_of(v: &Value, worktree: &str) -> Vec<Section> {
+/// What each row is under the open preset.
+fn mark_preset_states(out: &mut [Section], view: Option<&Value>) {
+    let Some(view) = view else { return };
+    let states: HashMap<&str, &str> = view["branches"].as_array().map_or(HashMap::new(), |b| {
+        b.iter().filter_map(|x| Some((x["name"].as_str()?, x["state"].as_str()?))).collect()
+    });
+    let hidden_tags: HashSet<&str> =
+        view["hiddenTags"].as_array().map_or(HashSet::new(), |t| t.iter().filter_map(Value::as_str).collect());
+    for s in out {
+        for it in &mut s.items {
+            it.state = match s.kind {
+                SectionKind::Local | SectionKind::Remote | SectionKind::Gitflow => {
+                    states.get(it.name.as_str()).filter(|x| **x != "shown").map(|x| x.to_string())
+                }
+                SectionKind::Tags => hidden_tags.contains(it.name.as_str()).then(|| "hidden".to_string()),
+                _ => None,
+            };
+        }
+    }
+}
+
+pub fn sections_of(v: &Value, worktree: &str, view: Option<&Value>) -> Vec<Section> {
     let list = |key: &str| v[key].as_array().cloned().unwrap_or_default();
     let n = |b: &Value, key: &str| b[key].as_u64().unwrap_or(0) as u32;
     let locals = list("locals")
         .iter()
         .map(|b| SideItem {
+            state: None,
             key: text(b, "fullName"),
             name: text(b, "name"),
             target: opt(b, "target"),
@@ -196,6 +224,7 @@ pub fn sections_of(v: &Value, worktree: &str) -> Vec<Section> {
         let remote = text(&r, "name");
         for b in r["branches"].as_array().map_or(&[][..], Vec::as_slice) {
             remotes.push(SideItem {
+                state: None,
                 key: text(b, "fullName"),
                 name: text(b, "name").trim_start_matches(&format!("{remote}/")).to_string(),
                 target: opt(b, "target"),
@@ -212,6 +241,7 @@ pub fn sections_of(v: &Value, worktree: &str) -> Vec<Section> {
     let worktrees = list("worktrees")
         .iter()
         .map(|w| SideItem {
+            state: None,
             key: format!("wt:{}", text(w, "path")),
             name: text(w, "name"),
             target: opt(w, "head"),
@@ -228,6 +258,7 @@ pub fn sections_of(v: &Value, worktree: &str) -> Vec<Section> {
     let stashes = list("stashes")
         .iter()
         .map(|s| SideItem {
+            state: None,
             key: format!("stash:{}", n(s, "index")),
             name: text(s, "message"),
             target: opt(s, "id"),
@@ -238,6 +269,7 @@ pub fn sections_of(v: &Value, worktree: &str) -> Vec<Section> {
     let tags = list("tags")
         .iter()
         .map(|t| SideItem {
+            state: None,
             key: text(t, "fullName"),
             name: text(t, "name"),
             target: opt(t, "target"),
@@ -257,6 +289,7 @@ pub fn sections_of(v: &Value, worktree: &str) -> Vec<Section> {
         .map_or(&[][..], Vec::as_slice)
         .iter()
         .map(|m| SideItem {
+            state: None,
             key: format!("submodule:{}", text(m, "path")),
             name: text(m, "path"),
             target: None,
@@ -271,16 +304,29 @@ pub fn sections_of(v: &Value, worktree: &str) -> Vec<Section> {
             },
         })
         .collect();
-    let mut out = vec![
+    let flow = crate::gitflow::Flow::of(&v["gitflow"]);
+    let locals: Vec<SideItem> = locals;
+    let flow_section = flow.map(|f| Section {
+        kind: SectionKind::Gitflow,
+        // Keyed apart from the Local panel's rows of the same branches.
+        items: locals
+            .iter()
+            .filter(|b| f.classify(&b.name).is_some())
+            .map(|b| SideItem { key: format!("gitflow:{}", b.key), ..b.clone() })
+            .collect(),
+    });
+    let mut out: Vec<Section> = flow_section.into_iter().collect();
+    out.extend([
         Section { kind: SectionKind::Local, items: locals },
         Section { kind: SectionKind::Remote, items: remotes },
         Section { kind: SectionKind::Worktrees, items: worktrees },
         Section { kind: SectionKind::Stashes, items: stashes },
         Section { kind: SectionKind::Tags, items: tags },
-    ];
+    ]);
     if !subs.is_empty() {
         out.push(Section { kind: SectionKind::Submodules, items: subs });
     }
+    mark_preset_states(&mut out, view);
     out
 }
 
@@ -623,6 +669,11 @@ impl SideState {
 /// What a drag on the sidebar is moving.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SideDrag {
+    /// The WIP lists' divider.
+    WipSplit {
+        y: f32,
+        ratio: f32,
+    },
     None,
     /// The width: where it started, and the width then.
     Width {
@@ -762,6 +813,19 @@ impl GitVolt {
         }
     }
 
+    /// A branch row's double-click: checks it out; a checked-out one does nothing.
+    fn side_double_click(&mut self, item: &SideItem, cx: &mut Context<Self>) {
+        match &item.kind {
+            ItemKind::Local { .. } => self.checkout_local(&item.name, cx),
+            ItemKind::Remote { remote, full, .. } => {
+                let branch = full.trim_start_matches(&format!("refs/remotes/{remote}/")).to_string();
+                self.checkout_remote(remote, &branch, item.target.as_deref().unwrap_or_default(), cx);
+            }
+            ItemKind::Submodule { status, .. } => self.activate_submodule(item.name.clone(), status, cx),
+            _ => {}
+        }
+    }
+
     pub fn go_to_sha(&mut self, sha: &str, cx: &mut Context<Self>) {
         let at = self.tabs.get(self.active).and_then(|t| t.graph.as_ref()?.by_sha.get(sha).copied());
         match at {
@@ -826,10 +890,7 @@ impl GitVolt {
                 self.stash_rows(item.target.as_deref().unwrap_or_default(), message, this)
             }
             ItemKind::Tag { .. } => self.tag_rows(&item.name, item.target.as_deref(), true, this),
-            ItemKind::Submodule { .. } => vec![
-                menu::MenuRow::pending("sidebar.submodule.open", "Open in a tab", "boxes"),
-                menu::MenuRow::pending("sidebar.submodule.update", "Update this submodule", "refresh-cw"),
-            ],
+            ItemKind::Submodule { status, .. } => self.sidebar_submodule_rows(&item.name, status, this),
         }
     }
 
@@ -844,6 +905,17 @@ impl GitVolt {
                     .round()
                     .clamp(crate::details::DETAILS_MIN, crate::details::DETAILS_MAX);
                 cx.notify();
+            }
+            SideDrag::WipSplit { y, ratio } => {
+                if e.pressed_button != Some(MouseButton::Left) {
+                    return self.end_side_drag(cx);
+                }
+                let height = crate::ui::Ui::get(cx).anchor("wip-split").map_or(0., |b| b.size.height.as_f32());
+                if height > 0. {
+                    let (lo, hi) = crate::wip::split_bounds(height);
+                    self.wip_ratio = (ratio + (e.position.y.as_f32() - y) / height).clamp(lo, hi);
+                    cx.notify();
+                }
             }
             SideDrag::Width { x, w } => {
                 if e.pressed_button != Some(MouseButton::Left) {
@@ -936,6 +1008,7 @@ pub fn narrow_strip(tab: &Tab, cx: &mut Context<GitVolt>) -> AnyElement {
                 .child(
                     div()
                         .text_size(px(10.))
+                        .line_height(px(14.))
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme::count_blue())
                         .child(panel.matched.to_string()),
@@ -1020,23 +1093,12 @@ pub fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Context<Gi
             .p(px(6.))
             .child(collapse)
             .children(filter)
-            .child(tip(
-                crate::ui::menu::NOT_YET,
-                div()
-                    .flex()
-                    .flex_none()
-                    .size(px(26.))
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.))
-                    .bg(theme::control_bg())
-                    .child(icon("git-graph", 13., theme::text_disabled())),
-            )),
+            .child(crate::presets::preset_button(this, cx)),
     );
     let Some(tab) = tab else { return bar.into_any_element() };
     let panels = tab.side.panels.clone();
     let specs = this.side_specs(&panels);
-    let heights = layout_panels((body_h - FILTER_H).max(0.), &specs);
+    let heights = layout_panels((body_h - FILTER_H - 5.).max(0.), &specs);
     let targets = divider_targets(&specs);
     let sidebar_right = width + 6.;
     let mut stack = div().flex().flex_col().flex_1().min_h_0().overflow_hidden();
@@ -1090,21 +1152,51 @@ pub fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Context<Gi
                             .child(panel.matched.to_string()),
                     ),
             )
-            .when(matches!(kind, SectionKind::Remote | SectionKind::Worktrees), |d| {
-                let (glyph, label) = if kind == SectionKind::Remote {
-                    ("plus", "Add remote…")
-                } else {
-                    ("folder-plus", "Add worktree…")
-                };
-                d.child(tip(
-                    format!("{label} ({})", crate::ui::menu::NOT_YET),
-                    div().flex().flex_none().size(px(18.)).items_center().justify_center().child(icon(
-                        glyph,
-                        13.,
-                        theme::text_disabled(),
-                    )),
-                ))
-            })
+            .when(
+                matches!(
+                    kind,
+                    SectionKind::Remote | SectionKind::Worktrees | SectionKind::Gitflow | SectionKind::Submodules
+                ),
+                |d| {
+                    let (glyph, label) = match kind {
+                        SectionKind::Remote => ("plus", "Add remote…"),
+                        SectionKind::Gitflow => ("plus", "Start a feature, release or hotfix"),
+                        SectionKind::Submodules => ("plus", "Add submodule"),
+                        _ => ("folder-plus", "Add worktree…"),
+                    };
+                    d.child(tip(
+                        label,
+                        div()
+                            .id(("side-add", kind as usize))
+                            .flex()
+                            .flex_none()
+                            .size(px(18.))
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(3.))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(theme::hover_row()))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                if kind == SectionKind::Remote {
+                                    this.open_add_remote(window, cx);
+                                } else if kind == SectionKind::Gitflow {
+                                    this.open_gitflow_start("feature", window, cx);
+                                } else if kind == SectionKind::Submodules {
+                                    this.open_add_submodule(window, cx);
+                                } else {
+                                    let at = this.tabs.get(this.active).and_then(Tab::head_sha).unwrap_or_default();
+                                    this.open_create_worktree(
+                                        serde_json::json!({ "kind": "new", "name": "", "at": at }),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }))
+                            .child(icon(glyph, 13., theme::text_secondary())),
+                    ))
+                },
+            )
             .when(kind.nests() && !panel.collapsed, |d| {
                 let recent = panel.recent;
                 d.child(tip(
@@ -1161,6 +1253,7 @@ pub fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Context<Gi
                 let cursor = tab.side.cursor.get(&kind).copied().unwrap_or(0);
                 let weak = weak.clone();
                 let push = this.last_pushes.clone();
+                let pending = tab.pending.clone();
                 let list = uniform_list(
                     ("side-list", p),
                     panel.rows.len(),
@@ -1168,7 +1261,17 @@ pub fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Context<Gi
                         let list = &rows[p].rows;
                         range
                             .map(|i| {
-                                side_row(&list[i], i, kind, keys_here && cursor == i, sidebar_right, &weak, &push, cx)
+                                side_row(
+                                    &list[i],
+                                    i,
+                                    kind,
+                                    keys_here && cursor == i,
+                                    sidebar_right,
+                                    &weak,
+                                    &push,
+                                    &pending,
+                                    cx,
+                                )
                             })
                             .collect()
                     }),
@@ -1245,6 +1348,13 @@ pub fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Context<Gi
     .into_any_element()
 }
 
+/// A branch or tag folder's prefix (`deployed-commit/`), what hiding it picks; a remote's name left out.
+fn folder_prefix(kind: SectionKind, key: &str) -> String {
+    let path = key.split_once(':').map_or(key, |x| x.1);
+    let path = if kind == SectionKind::Remote { path.split_once('/').map_or("", |x| x.1) } else { path };
+    format!("{path}/")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn side_row(
     row: &FlatRow,
@@ -1254,6 +1364,7 @@ fn side_row(
     sidebar_right: f32,
     this: &WeakEntity<GitVolt>,
     push: &PushCache,
+    pending: &HashMap<String, &'static str>,
     cx: &mut Context<GitVolt>,
 ) -> AnyElement {
     let base = div()
@@ -1288,7 +1399,11 @@ fn side_row(
                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                         let rows = match &remote {
                             Some(r) => this.remote_rows(r, &weak),
-                            None => this.folder_rows(),
+                            None => {
+                                let prefix = folder_prefix(kind, &menu_key);
+                                let hidden = this.folder_looks_hidden(kind, &prefix);
+                                vec![this.preset_folder_row(&prefix, kind == SectionKind::Tags, hidden, &weak)]
+                            }
                         };
                         menu::open_context_for(menu_key.clone(), rows, e.position, window, cx);
                     }),
@@ -1305,7 +1420,19 @@ fn side_row(
             let target = item.target.clone();
             let (weak, menu_item, menu_key) = (this.clone(), item.clone(), key.clone());
             let hover_item = item.clone();
+            let dbl_item = item.clone();
+            let alt_item = item.clone();
+            let hidden = item.state.as_deref() == Some("hidden");
+            let eye_item = item.clone();
+            let eye_group: SharedString = format!("side-eye-{i}").into();
+            let running = match &item.kind {
+                ItemKind::Local { full, .. } | ItemKind::Remote { full, .. } => pending.contains_key(full),
+                _ => false,
+            };
             let glyph: AnyElement = match &item.kind {
+                _ if running => {
+                    crate::commit_box::spinner(("side-spin", i), 13., theme::text_secondary()).into_any_element()
+                }
                 ItemKind::Local { is_head: true, .. } => div()
                     .flex()
                     .flex_none()
@@ -1327,6 +1454,42 @@ fn side_row(
                 ItemKind::Stash { .. } => icon("archive", 13., theme::sidebar_icon()).into_any_element(),
                 ItemKind::Tag { .. } => icon("tag", 13., theme::sidebar_icon()).into_any_element(),
                 ItemKind::Submodule { .. } => icon("boxes", 13., theme::sidebar_icon()).into_any_element(),
+            };
+            // A branch or tag row's leading icon: an eye-off while the preset hides it; on hover, a button that hides or shows it.
+            let can_eye = !running
+                && matches!(
+                    item.kind,
+                    ItemKind::Local { is_head: false, .. } | ItemKind::Remote { .. } | ItemKind::Tag { .. }
+                );
+            let glyph: AnyElement = if can_eye {
+                let rest: AnyElement =
+                    if hidden { icon("eye-off", 13., theme::text_disabled()).into_any_element() } else { glyph };
+                div()
+                    .id(("side-eye", i))
+                    .relative()
+                    .flex_none()
+                    .size(px(13.))
+                    .rounded(px(3.))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_side_item(&eye_item, cx);
+                    }))
+                    .child(
+                        div().absolute().top_0().left_0().group_hover(eye_group.clone(), |d| d.invisible()).child(rest),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .invisible()
+                            .group_hover(eye_group.clone(), |d| d.visible())
+                            .child(icon(if hidden { "eye" } else { "eye-off" }, 13., theme::text_selected())),
+                    )
+                    .into_any_element()
+            } else {
+                glyph
             };
             let label_el = match &item.kind {
                 ItemKind::Stash { .. } => {
@@ -1390,6 +1553,17 @@ fn side_row(
                     this.jump_to(target.clone(), cx);
                 }))
                 .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener({
+                        let item = dbl_item.clone();
+                        move |this, e: &MouseDownEvent, _, cx| {
+                            if e.click_count == 2 {
+                                this.side_double_click(&item, cx);
+                            }
+                        }
+                    }),
+                )
+                .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                         crate::ui::tooltip::hide(cx);
@@ -1397,6 +1571,19 @@ fn side_row(
                         menu::open_context_for(menu_key.clone(), rows, e.position, window, cx);
                     }),
                 )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener({
+                        let item = alt_item.clone();
+                        move |this, e: &MouseDownEvent, _, cx| {
+                            if e.modifiers.alt {
+                                cx.stop_propagation();
+                                this.toggle_side_item(&item, cx);
+                            }
+                        }
+                    }),
+                )
+                .when(hidden, |d| d.text_color(theme::text_disabled()))
                 .child(glyph)
                 .child(label_el)
                 .children(ab)
@@ -1409,6 +1596,17 @@ fn side_row(
                             .text_size(px(11.))
                             .text_color(theme::text_secondary())
                             .child(s),
+                    )
+                })
+                .when(item.state.as_deref() == Some("folded"), |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .ml_auto()
+                            .pl(px(6.))
+                            .text_size(px(11.))
+                            .text_color(theme::text_secondary())
+                            .child("folded"),
                     )
                 });
             let (card_this, card_push) = (this.clone(), push.clone());
@@ -1480,7 +1678,7 @@ fn hover_card(item: &SideItem, push: &PushCache, this: &WeakEntity<GitVolt>, cx:
                     short(&h)
                 )))
             })
-            .child(meta(status.clone())),
+            .child(meta(crate::submodules::card_state(status).to_string())),
         ItemKind::Tag { message, tagger, .. } => {
             let sha = item.target.as_deref().unwrap_or_default();
             let line = match (message, tagger) {
@@ -1533,7 +1731,7 @@ fn hover_card(item: &SideItem, push: &PushCache, this: &WeakEntity<GitVolt>, cx:
     card.into_any_element()
 }
 
-fn tilde(path: &str) -> String {
+pub fn tilde(path: &str) -> String {
     match std::env::var("HOME") {
         Ok(home) if !home.is_empty() && path.starts_with(&home) => format!("~{}", &path[home.len()..]),
         _ => path.to_string(),
@@ -1611,6 +1809,7 @@ mod tests {
                 "submodules": {},
             }),
             "/w",
+            None,
         )
     }
 
