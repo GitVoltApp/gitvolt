@@ -1,4 +1,5 @@
 use super::*;
+use gitvolt_core::openers::LaunchCommand;
 #[cfg(unix)]
 use std::ffi::OsString;
 

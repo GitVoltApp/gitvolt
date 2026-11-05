@@ -40,7 +40,7 @@ mod win32;
 #[cfg(any(windows, test))]
 mod win_detect;
 
-pub use launch::{launch_command, spawn_detached, spawn_detached_with, system_url_opener, ChildEnvHook, PRIVATE_ENV};
+pub use launch::{launch_command, launcher, spawn_detached, spawn_detached_with, system_url_opener, ChildEnvHook, PRIVATE_ENV};
 pub use template::template_opener;
 use template::substitute_template_word;
 
