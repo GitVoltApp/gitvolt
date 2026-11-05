@@ -1095,8 +1095,8 @@ fn watch_window(window: &mut Window, cx: &mut App) {
     if m.viewport != window.viewport_size() {
         return window.defer(cx, close);
     }
-    // So does the window losing focus, once that lasts.
-    if window.is_window_active() || m.blur_pending {
+    // So does the window losing focus, once that lasts. A scripted run may never have had it.
+    if window.is_window_active() || m.blur_pending || std::env::var_os("GITVOLT_SCRIPT").is_some() {
         return;
     }
     with_menu(cx, |m| m.blur_pending = true);
@@ -1309,7 +1309,7 @@ pub fn variant_point(text: &str, label: &str, cx: &App) -> Option<Point<Pixels>>
         let mut right = lv.left + lv.w - BORDER - 8.;
         for v in a.variants.iter().rev() {
             let w = variant_w(v, cx);
-            if v.label.as_ref().is_some_and(|l| l.as_ref() == label) {
+            if v.label.as_ref().is_some_and(|l| l.as_ref() == label) || v.id.as_ref() == label {
                 return Some(point(px(right - w / 2.), px(lv.row_top(i, None) + lv.rows[i].height() / 2.)));
             }
             right -= w;
