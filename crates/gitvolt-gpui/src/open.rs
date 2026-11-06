@@ -429,11 +429,19 @@ impl GitVolt {
         let _ = start;
         let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
         cx.spawn(async move |this, cx| {
-            let path = match picked.await {
+            let answer = picked.await;
+            let path = match &answer {
                 Ok(Ok(Some(paths))) => paths.first().map(|p| p.to_string_lossy().into_owned()),
                 _ => None,
             };
-            this.update(cx, |this, cx| then(this, path, cx)).ok();
+            this.update(cx, |this, cx| {
+                // No desktop portal: nothing would open, and a click that does nothing says nothing.
+                if let Ok(Err(e)) = &answer {
+                    this.show_toast(format!("The folder dialog isn't available: {e}"), cx);
+                }
+                then(this, path, cx);
+            })
+            .ok();
         })
         .detach();
     }
@@ -581,9 +589,11 @@ fn open_btn(id: impl Into<ElementId>, primary: bool, enabled: bool) -> Stateful<
         .px(px(12.))
         .rounded(px(4.))
         .border_1()
-        .when(primary, |d| d.bg(theme::blue()).border_color(theme::blue()).text_color(theme::text_on_accent()))
+        .when(primary && enabled, |d| d.bg(theme::blue()).border_color(theme::blue()).text_color(theme::text_on_accent()))
+        // Chromium's opacity is the whole button's; GPUI's would lay the border and the text over a dimmed ground.
+        .when(primary && !enabled, |d| d.bg(theme::mix(theme::blue(), 0.5, theme::app_bg())).border_color(theme::mix(theme::blue(), 0.5, theme::app_bg())).text_color(theme::mix(theme::text_on_accent(), 0.5, theme::app_bg())))
         .when(!primary, |d| d.bg(theme::panel_bg1()).border_color(theme::section_border()).text_color(theme::text_selected()))
-        .when(!enabled, |d| d.opacity(0.5))
+        .when(!enabled && !primary, |d| d.opacity(0.5))
         .when(enabled, |d| d.cursor_pointer().when(!primary, |d| d.hover(|d| d.bg(theme::hover_row()))).when(primary, |d| d.hover(|d| d.bg(theme::mix(theme::blue(), 0.9, white())))))
 }
 
@@ -669,13 +679,13 @@ pub fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut Contex
             .border_color(theme::section_border())
             .child("Set a default repos directory: it's where clones go (and “Your repos” scans it).")
             .children(use_btn)
-            .child(open_btn("open-choose", false, true).child("Choose…").on_click(cx.listener(move |this, _, _, cx| {
+            .child(crate::ui::anchor("open-choose", open_btn("open-choose", false, true).child("Choose…").on_click(cx.listener(move |this, _, _, cx| {
                 this.pick_folder(start.clone(), |this, picked, cx| {
                     if let Some(p) = picked {
                         this.set_default_folder(p, cx);
                     }
                 }, cx);
-            })))
+            }))))
             .children(screen.banner_error.clone().map(error_text))
     });
 
@@ -803,11 +813,11 @@ pub fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut Contex
             .child(div().flex_none().child(text))
             .child(div().relative().flex_1().h(px(8.)).rounded(px(4.)).bg(theme::app_bg()).overflow_hidden().child(div().absolute().left_0().top_0().bottom_0().w(relative(f32::from(percent.unwrap_or(0)) / 100.)).bg(theme::blue())))
             .children(op_id.map(|op| {
-                open_btn("clone-cancel", false, true).child("Cancel").on_click(cx.listener(move |this, _, _, cx| {
+                crate::ui::anchor("clone-cancel", open_btn("clone-cancel", false, true).child("Cancel").on_click(cx.listener(move |this, _, _, cx| {
                     let api = this.api.clone();
                     this.rt.spawn(async move { api.dispatch(Request::CancelOp { op }).await });
                     cx.notify();
-                }))
+                })))
             }))
     });
     let w = weak.clone();

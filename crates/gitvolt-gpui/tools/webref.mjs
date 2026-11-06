@@ -6,6 +6,13 @@
 //
 // `steps.mjs` default-exports `async (r) => { ... }`, with `r` as below. The instance has its own
 // config, cache and data folders, under target/bench/work/web-profile.
+import { spawnSync as respawn } from 'node:child_process';
+import { readFileSync as readCgroup } from 'node:fs';
+// In a capped scope of its own (`capped.sh`), with everything it starts: a kill stays there.
+if (!/\/run-[^/]*\.scope$/m.test(readCgroup('/proc/self/cgroup', 'utf8'))) {
+  const again = respawn(new URL('capped.sh', import.meta.url).pathname, [process.execPath, ...process.argv.slice(1)], { stdio: 'inherit' });
+  process.exit(again.status ?? 1);
+}
 import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';

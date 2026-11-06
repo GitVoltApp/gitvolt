@@ -163,6 +163,21 @@ fn mark_preset_states(out: &mut [Section], view: Option<&Value>) {
     }
 }
 
+/// `withActiveSidebar`: the sidebar marks the tab's own current branch and worktree. The core reads it once for every tab.
+pub fn with_active_sidebar(v: &mut Value, active: &str) {
+    if active.is_empty() {
+        return;
+    }
+    for b in v["locals"].as_array_mut().into_iter().flatten() {
+        let checked_out = b["checkedOut"].as_str().map(str::to_string);
+        b["isHead"] = Value::Bool(checked_out.as_deref() == Some(active));
+        b["worktree"] = checked_out.filter(|c| c != active).map_or(Value::Null, Value::String);
+    }
+    for w in v["worktrees"].as_array_mut().into_iter().flatten() {
+        w["isCurrent"] = Value::Bool(w["path"].as_str() == Some(active));
+    }
+}
+
 pub fn sections_of(v: &Value, worktree: &str, view: Option<&Value>) -> Vec<Section> {
     let list = |key: &str| v[key].as_array().cloned().unwrap_or_default();
     let n = |b: &Value, key: &str| b[key].as_u64().unwrap_or(0) as u32;
@@ -706,7 +721,7 @@ impl GitVolt {
         }
     }
 
-    /// A branch row's double-click: checks it out; a checked-out one does nothing.
+    /// A row's double-click: a branch is checked out (a checked-out one does nothing), a worktree becomes the tab's active one.
     fn side_double_click(&mut self, item: &SideItem, cx: &mut Context<Self>) {
         match &item.kind {
             ItemKind::Local { .. } => self.checkout_local(&item.name, cx),
@@ -715,6 +730,7 @@ impl GitVolt {
                 self.checkout_remote(remote, &branch, item.target.as_deref().unwrap_or_default(), cx);
             }
             ItemKind::Submodule { status, .. } => self.activate_submodule(item.name.clone(), status, cx),
+            ItemKind::Worktree { path, .. } => self.switch_worktree(path.clone(), cx),
             _ => {}
         }
     }
@@ -739,7 +755,7 @@ impl GitVolt {
                 let row = item.target.as_ref().and_then(|t| self.tabs.get(self.active)?.graph.as_ref()?.by_sha.get(t).copied());
                 let Some(row) = row else { return vec![menu::MenuRow::pending("sidebar.showInGraph", "Show in graph", "git-graph").disabled("Not in the loaded history")] };
                 let chip = self.tabs.get(self.active).and_then(|t| t.graph.as_ref()).and_then(|g| g.rows[row].chips.iter().find(|c| c.name.as_ref() == item.name.as_str() || c.name.as_ref() == item.full_name()).cloned());
-                let fallback = crate::model::Chip { name: item.full_name().into(), head: matches!(item.kind, ItemKind::Local { is_head: true, .. }), local: matches!(item.kind, ItemKind::Local { .. }), remote: matches!(item.kind, ItemKind::Remote { .. }), tag: false, remotes: Vec::new() };
+                let fallback = crate::model::Chip { name: item.full_name().into(), head: matches!(item.kind, ItemKind::Local { is_head: true, .. }), local: matches!(item.kind, ItemKind::Local { .. }), remote: matches!(item.kind, ItemKind::Remote { .. }), tag: false, remotes: Vec::new() , worktree: None };
                 let mut rows = self.commit_rows(row, Some(chip.as_ref().unwrap_or(&fallback)), this);
                 rows.push(menu::MenuRow::Separator);
                 let (weak, sha) = (this.clone(), item.target.clone().unwrap_or_default());
@@ -876,7 +892,7 @@ pub fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Context<Gi
     let width = this.sidebar_w;
     let weak = cx.weak_entity();
     let tab = this.tabs.get(this.active);
-    let mut bar = div().relative().flex().flex_col().flex_none().w(px(width)).h_full().min_h_0().bg(theme::panel_bg()).border_r_1().border_color(theme::section_border());
+    let mut bar = div().relative().flex().flex_col().flex_none().w(px(width + 1.)).h_full().min_h_0().bg(theme::panel_bg()).border_r_1().border_color(theme::section_border());
     let collapse = tip(
         format!("Collapse sidebar ({})", crate::commands::display_chord("Mod+B")),
         div().id("sidebar-fold").flex().flex_none().size(px(22.)).items_center().justify_center().rounded_full().bg(theme::panel_bg1()).hover(|d| d.bg(theme::hover_row())).cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))).child(icon("chevron-left", 14., theme::text_secondary())),
@@ -945,7 +961,7 @@ pub fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Context<Gi
                     }))
                     .child(icon(if panel.collapsed { "chevron-right" } else { "chevron-down" }, 12., theme::sidebar_icon()))
                     .child(icon(kind.icon(), 13., theme::text_secondary()))
-                    .child(div().flex_1().truncate().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text_secondary()).child(panel_label(tab, kind).to_uppercase()))
+                    .child(div().flex_1().truncate().font_features(crate::glyphs::spacing(0.04)).text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text_secondary()).child(panel_label(tab, kind).to_uppercase()))
                     .child(div().text_size(px(11.)).font_weight(FontWeight::BOLD).text_color(theme::count_blue()).child(panel.matched.to_string())),
             )
             .when(matches!(kind, SectionKind::Remote | SectionKind::Worktrees | SectionKind::Gitflow | SectionKind::Submodules), |d| {
@@ -1022,8 +1038,11 @@ pub fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Context<Gi
                 .with_sizing_behavior(ListSizingBehavior::Auto)
                 .when_some(tab.side.scroll.get(&kind), |list, handle| list.track_scroll(handle))
                 .flex_1()
+                .min_w_0()
                 .min_h_0();
-                section = section.child(list);
+                // Chromium's lane takes its width from the rows.
+                let lane = tab.side.scroll.get(&kind).map(|h| crate::ui::scrollbar::vertical(("side-bar", p), &h.0.borrow().base_handle));
+                section = section.child(div().flex().flex_1().min_h_0().child(list).children(lane));
             }
         }
         if let Some(j) = targets[p] {
@@ -1111,7 +1130,7 @@ fn panel_label(tab: &Tab, kind: SectionKind) -> &'static str {
 
 #[allow(clippy::too_many_arguments)]
 fn side_row(row: &FlatRow, i: usize, kind: SectionKind, on_key: bool, sidebar_right: f32, this: &WeakEntity<GitVolt>, push: &PushCache, pending: &HashMap<String, &'static str>, marks: &RowMarks, cx: &mut Context<GitVolt>) -> AnyElement {
-    let base = div().id(i).relative().flex().w_full().h(px(ROW_H)).items_center().gap(px(ROW_GAP)).pr(px(8.)).whitespace_nowrap();
+    let base = div().id(i).role(Role::TreeItem).relative().flex().w_full().h(px(ROW_H)).items_center().gap(px(ROW_GAP)).pr(px(8.)).whitespace_nowrap();
     let outlined = on_key || menu::is_target(row.key(), cx);
     let outline = |d: Stateful<Div>| d.when(outlined, |d| d.child(crate::ui::outline()));
     match row {
@@ -1441,6 +1460,22 @@ mod tests {
                 FlatRow::Item { label, .. } => label.clone(),
             })
             .collect()
+    }
+
+    #[test]
+    fn the_sidebar_marks_the_tabs_own_worktree() {
+        let mut v = serde_json::json!({
+            "locals": [{ "name": "main", "isHead": true, "checkedOut": "/a", "worktree": null }, { "name": "one", "isHead": false, "checkedOut": "/b", "worktree": "/b" }, { "name": "free", "isHead": false, "checkedOut": null, "worktree": null }],
+            "worktrees": [{ "path": "/a", "isCurrent": true }, { "path": "/b", "isCurrent": false }],
+        });
+        with_active_sidebar(&mut v, "/b");
+        assert_eq!(v["locals"][0]["isHead"], false);
+        assert_eq!(v["locals"][0]["worktree"], "/a");
+        assert_eq!(v["locals"][1]["isHead"], true);
+        assert_eq!(v["locals"][1]["worktree"], serde_json::Value::Null);
+        assert_eq!(v["locals"][2]["isHead"], false);
+        assert_eq!(v["worktrees"][0]["isCurrent"], false);
+        assert_eq!(v["worktrees"][1]["isCurrent"], true);
     }
 
     #[test]

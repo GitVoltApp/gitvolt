@@ -21,6 +21,9 @@ use std::time::Duration;
 pub const HEADER_H: f32 = 25.;
 pub const SCROLLBAR_W: f32 = 10.;
 const SHA_PAD: f32 = 6.;
+/// `--motion-row-color` and `--motion-row-dim`.
+const ROW_COLOR: Duration = Duration::from_millis(200);
+const ROW_DIM: Duration = Duration::from_millis(500);
 const PIN_FULL_MIN: f32 = 130.;
 /// How long the pointer rests on a chip before its branch is focused.
 const BRANCH_FOCUS_DELAY: Duration = Duration::from_millis(500);
@@ -119,6 +122,9 @@ fn chip_inner(c: &Chip, lane: usize, full: bool, lit: bool, row: Option<SharedSt
         };
         chip = chip.child(tip(format!("{remote} → {branch} (Remote)"), glyph));
     }
+    if let Some(path) = &c.worktree {
+        chip = chip.child(tip(format!("Checked out in {path}"), icon("tree-pine", ICON, text)));
+    }
     chip
 }
 
@@ -130,7 +136,7 @@ fn rebasing_chip(name: &str, lane: usize) -> impl IntoElement + use<> {
     let color = theme::lane(lane);
     tip(
         format!("{name} is being rebased"),
-        div().flex().flex_none().items_center().gap(px(CHIP_GAP)).h(px(crate::metrics::chip_h())).px(px(5.)).rounded(px(3.)).bg(theme::lane_alpha(lane, 0.45)).border_1().border_dashed().border_color(color).text_color(theme::text_selected()).child(icon("loader-circle", 12., theme::text_selected())).child(name.to_string()),
+        div().flex().flex_none().items_center().gap(px(CHIP_GAP)).h(px(crate::metrics::chip_h())).px(px(5.)).rounded(px(3.)).bg(theme::lane_alpha(lane, 0.45)).border_1().border_dashed().border_color(color).text_color(theme::text_selected()).child(crate::ui::spin::spinner("loader-circle", 12., theme::text_selected())).child(name.to_string()),
     )
 }
 
@@ -505,7 +511,7 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
         pin_tip,
         crate::ui::anchor(
             "graph-pin",
-            div().id("graph-pin").flex().flex_none().min_w_0().items_center().gap(px(3.)).px(px(4.)).rounded(px(3.)).cursor_pointer().when(pin_open, |d| d.bg(theme::hover_row())).hover(|d| d.bg(theme::hover_row())).on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+            div().id("graph-pin").flex().min_w_0().items_center().gap(px(3.)).ml(px(6.)).px(px(4.)).py(px(1.)).font_features(crate::glyphs::spacing(0.)).rounded(px(3.)).cursor_pointer().when(pin_open, |d| d.bg(theme::hover_row())).hover(|d| d.bg(theme::hover_row())).on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                 cx.stop_propagation();
                 this.open_pin_picker(window, cx);
             })).child(icon("pin", 12., theme::text_secondary())).when(!compact, |d| d.child(div().min_w_0().truncate().child(pin_label.clone()))),
@@ -519,7 +525,8 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
         .items_center()
         .border_b_1()
         .border_color(theme::section_border())
-        .text_size(px(11.))
+        .font_features(crate::glyphs::spacing(0.04))
+        .text_size(px(10.))
         .text_color(theme::text_secondary())
         .on_mouse_down(MouseButton::Right, {
             let weak = weak.clone();
@@ -532,7 +539,7 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
         header = header.child(head_cell(Col::Labels, cols.labels, "BRANCH / TAG", "Branch / Tag", "tag", &head, cx));
     }
     header = header
-        .child(head_cell(Col::Graph, cols.graph, "GRAPH", "Graph", "git-graph", &head, cx).gap(px(10.)).children(pin))
+        .child(head_cell(Col::Graph, cols.graph, "GRAPH", "Graph", "git-graph", &head, cx).children(pin))
         .child(head_cell(Col::Message, cols.message, "COMMIT MESSAGE", "Commit message", "message-square", &head, cx));
     if shown(Col::Author) {
         header = header.child(head_cell(Col::Author, cols.author, "AUTHOR", "Author", "user", &head, cx));
@@ -586,9 +593,22 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
                     let painter = graph.clone();
                     let picture = if row.kind == NodeKind::Commit { crate::avatars::image_for(&row.email, &row.author) } else { None };
                     let group: SharedString = format!("row-{ix}").into();
+                    // `graph.css`'s row motion: a selection's and a dim's colour ease.
+                    let row_key = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); row.id.hash(&mut h); h.finish() };
+                    let running = std::cell::Cell::new(false);
+                    let eased = |slot: u64, target: Hsla| {
+                        let (length, curve) = if filter || branch { (ROW_DIM, crate::ui::ease::Curve::EaseOut) } else { (ROW_COLOR, crate::ui::ease::Curve::EaseIn) };
+                        let mut on = false;
+                        let c = crate::ui::ease::colour(row_key ^ slot, target, length, curve, &mut on);
+                        if on {
+                            running.set(true);
+                        }
+                        c
+                    };
                     let cell = |w: f32, color: Hsla, text: SharedString| {
                         // A dim row keeps its dim; the stronger of Find's and a branch's wins.
-                        let color = if filter { theme::text_row_dimmed() } else if branch { theme::text_row_dimmed_branch() } else { color };
+                        let color = if filter { theme::text_row_dimmed() } else if branch { theme::text_row_dimmed_branch() } else if is_selected { theme::text_selected() } else { color };
+                        let color = eased(w.to_bits() as u64 + 16, color);
                         div()
                             .h(px(crate::metrics::row_h()))
                             .flex()
@@ -599,7 +619,6 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
                             .min_w_0()
                             .overflow_hidden()
                             .text_color(color)
-                            .when(is_selected && !filter && !branch, |d| d.text_color(theme::text_selected()))
                             .when(is_selected, |d| d.bg(theme::selected_row()))
                             .when(!is_selected, |d| d.group_hover(group.clone(), |d| d.bg(theme::hover_row())))
                             .child(div().truncate().child(text))
@@ -614,7 +633,7 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
                         None => {
                             let dim_color = if filter { theme::text_row_dimmed() } else if branch { theme::text_row_dimmed_branch() } else { theme::text_disabled() };
                             let body = if let Some(c) = &row.collapsed {
-                                message_cell(cols.message, is_selected, filter, branch, format!("⋮ {} more commits on {}", c.count, c.branch).into(), Vec::new(), None, dim_color, true, group.clone())
+                                message_cell(cols.message, is_selected, filter, branch, format!("⋮ {} more commits on {}", c.count, c.branch).into(), Vec::new(), None, dim_color, true, group.clone(), &eased)
                             } else {
                                 let mut marks: Vec<AnyElement> = row.stash_branch.clone().into_iter().map(|b| div().flex_none().ml(px(10.)).text_color(dim_color).child(b).into_any_element()).collect();
                                 if let Some(f) = &row.fold {
@@ -629,7 +648,7 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
                                         this.open_ghosts(ghosts.clone(), at, window, cx);
                                     })).child(crate::presets::hidden_text(&row.ghosts).0)).into_any_element());
                                 }
-                                message_cell(cols.message, is_selected, filter, branch, row.summary.clone(), marks, (!row.body.is_empty()).then(|| row.body.clone()), dim_color, false, group.clone())
+                                message_cell(cols.message, is_selected, filter, branch, row.summary.clone(), marks, (!row.body.is_empty()).then(|| row.body.clone()), dim_color, false, group.clone(), &eased)
                             };
                             if row.kind == NodeKind::Collapsed {
                                 body.into_any_element()
@@ -650,8 +669,10 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
                     let rebasing = rebasing_branch.as_deref().filter(|_| head_sha.as_deref() == Some(row.id.as_ref()));
                     let editor = view.tabs.get(view.active).and_then(|t| t.row_editor.as_ref()).filter(|e| e.row_id == row.id.as_ref()).map(|e| crate::inline::editor_element(e, cols.labels, window, cx));
                     let labels = (!off(Col::Labels)).then(|| chips_cell(row, ix, cols.labels, is_selected, &group, &pending_refs, rebasing, member, editor, &weak, cx));
-                    div()
+                    let element = div()
                         .id(ix)
+                        .role(Role::Row)
+                        .aria_label(row.summary.clone())
                         .group(group.clone())
                         .relative()
                         .flex()
@@ -693,13 +714,17 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
                         })
                         .when(!off(Col::Sha), |d| {
                             let color = if filter { theme::text_row_dimmed() } else if branch { theme::text_row_dimmed_branch() } else if is_selected { theme::text_selected() } else { theme::text_disabled() };
-                            d.child(sha_cell(cols.sha, row, color, is_selected, group.clone(), cx))
+                            d.child(sha_cell(cols.sha, row, eased(3, color), is_selected, group.clone(), cx))
                         })
                         // The space past the last column takes the row's hover and selection too.
                         .child(div().flex_1().h(px(crate::metrics::row_h())).when(is_selected, |d| d.bg(theme::selected_row())).when(!is_selected, |d| d.group_hover(group.clone(), |d| d.bg(theme::hover_row()))))
                         .children(node_tip)
                         .when(outlined, |d| d.child(div().absolute().top_0().left_0().size_full().border_1().border_color(theme::blue())))
-                        .into_any_element()
+                        .into_any_element();
+                    if running.get() {
+                        window.request_animation_frame();
+                    }
+                    element
                 })
                 .collect()
         }),
@@ -707,17 +732,31 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
     .track_scroll(&tab.list)
     .flex_1()
     .min_w_0();
+    // Columns wider than the pane scroll sideways, the header with them and a scrollbar along the bottom, as `.graph-scroll`.
+    let total = [Col::Labels, Col::Graph, Col::Message, Col::Author, Col::Date, Col::Sha].into_iter().filter(|c| *c == Col::Graph || *c == Col::Message || !tab.hidden_columns.contains(c)).map(|c| match c {
+        Col::Labels => cols.labels,
+        Col::Graph => cols.graph,
+        Col::Message => cols.message,
+        Col::Author => cols.author,
+        Col::Date => cols.date,
+        Col::Sha => cols.sha,
+    }).sum::<f32>();
+    let wide = total > available + 0.5;
+    let base_handle = tab.list.0.borrow().base_handle.clone();
+    let list = if wide { list.with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained) } else { list };
+    let across = if wide { base_handle.offset().x.as_f32().max(available - total) } else { 0. };
     let find = tab.find.open.then(|| crate::find::find_box(&tab.find, window, cx));
     let thumb = scrollbar(tab, cx);
     let reveal = tab.reveal.as_ref().map(|r| crate::presets::reveal_panel(tab, r, cols, list_h, tab.revealed.as_deref(), cx));
-    div().relative().flex().flex_col().flex_1().min_w_0().min_h_0().bg(theme::app_bg()).children(find).child(div().flex().flex_none().pr(px(gutter)).overflow_hidden().child(header)).child(div().relative().flex().flex_1().min_h_0().child(list).when(scrolls, |d| d.child(thumb)).children(reveal)).into_any_element()
+    div().relative().flex().flex_col().flex_1().min_w_0().min_h_0().bg(theme::app_bg()).children(find).child(div().flex().flex_none().pr(px(gutter)).overflow_hidden().child(header.ml(px(across)).when(wide, |d| d.flex_none().w(px(total))))).child(div().relative().flex().flex_1().min_h_0().child(list).when(scrolls, |d| d.child(thumb)).children(reveal)).when(wide, |d| d.child(div().flex_none().h(px(crate::ui::scrollbar::LANE)).pr(px(gutter)).child(crate::ui::scrollbar::horizontal("graph-across", &base_handle)))).into_any_element()
 }
 
 /// The Message cell: the summary, and after it what's dimmed (a stash's branch, a fold's and a hidden branch's marks, a body's
 /// first line), cut off first. `all_dim`: a ⋮ row's text.
 #[allow(clippy::too_many_arguments)]
-fn message_cell(width: f32, selected: bool, filter: bool, branch: bool, summary: SharedString, marks: Vec<AnyElement>, body: Option<SharedString>, dim: Hsla, all_dim: bool, group: SharedString) -> Div {
+fn message_cell(width: f32, selected: bool, filter: bool, branch: bool, summary: SharedString, marks: Vec<AnyElement>, body: Option<SharedString>, dim: Hsla, all_dim: bool, group: SharedString, eased: &dyn Fn(u64, Hsla) -> Hsla) -> Div {
     let color = if all_dim { dim } else if filter { theme::text_row_dimmed() } else if branch { theme::text_row_dimmed_branch() } else if selected { theme::text_selected() } else { theme::text_normal() };
+    let (color, dim) = (eased(1, color), eased(2, dim));
     div()
         .h(px(crate::metrics::row_h()))
         .flex()

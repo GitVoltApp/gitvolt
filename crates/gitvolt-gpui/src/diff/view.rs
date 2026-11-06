@@ -129,6 +129,19 @@ impl Selection {
     }
 }
 
+/// What a change of mode or a toggle keeps in place (`scrollAnchor.ts`): the first change the open showed, the top or the bottom
+/// when it's scrolled to one, or the line at the viewport's centre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ScrollAnchor {
+    First,
+    Top,
+    Bottom,
+    Line { new: Option<u32>, old: Option<u32>, fraction: f32 },
+}
+
+/// Monaco's own step: 50 px a notch, where the page's is 53 (`zoom::wheel_delta`).
+pub const MONACO_WHEEL: f32 = 50. / 53.;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drag {
     None,
@@ -185,6 +198,10 @@ pub struct ReviewState {
 }
 
 pub struct DiffState {
+    /// The place `set_mode` and the toggles keep (`setDiffPrefs`), until the next layout.
+    pub pending_anchor: Option<ScrollAnchor>,
+    /// Where the open's reveal of the first change left it: while it's still there, a change of mode reveals it again.
+    pub first_change_at: Option<f32>,
     /// Review mode: its cards' places among the rows, what they measured, and the elements built for this frame.
     pub zones: Vec<crate::forge::review::zones::ZoneSlot>,
     pub zone_heights: Rc<std::cell::RefCell<HashMap<String, f32>>>,
@@ -224,6 +241,8 @@ pub struct DiffState {
     pub selection: Option<Selection>,
     /// A line to go to, once the file's there (a pasted `path:12`).
     pub pending_line: Option<u32>,
+    /// The pointer's over File View's minimap: its slider shows.
+    pub minimap_hover: bool,
     /// Find's marks in the file, and the one it's on.
     pub found: Rc<Vec<crate::find::TextMatch>>,
     pub found_at: Option<usize>,
@@ -302,6 +321,8 @@ impl DiffState {
             folded: HashSet::new(),
             fold_ends: Rc::new(Vec::new()),
             reveal_first: false,
+            pending_anchor: None,
+            first_change_at: None,
             hover: None,
             hscroll: 0.,
             selection: None,
@@ -313,6 +334,7 @@ impl DiffState {
             pending_line: None,
             found: Rc::new(Vec::new()),
             found_at: None,
+            minimap_hover: false,
             cursor: 0,
             drag: Drag::None,
             body: Rc::new(Cell::new(Bounds::default())),
@@ -505,6 +527,10 @@ impl DiffState {
             && let Some(first) = self.changes.first()
         {
             self.center_on(*first);
+            self.first_change_at = Some(self.scroll);
+        }
+        if let Some(anchor) = self.pending_anchor.take() {
+            self.restore_anchor(anchor);
         }
         self.scroll = self.scroll.clamp(0., self.layout.max_scroll());
         if std::mem::take(&mut self.reveal_caret)
@@ -584,25 +610,79 @@ impl DiffState {
 
     /// The selected text, lines joined by `\n`.
     pub fn set_mode(&mut self, mode: Mode) {
+        self.keep_place();
         self.mode = mode;
         self.hscroll = 0.;
         self.relayout();
     }
 
+    /// `captureAnchor`: what the next layout puts back.
+    pub fn keep_place(&mut self) {
+        if self.pending_anchor.is_some() || self.layout.offsets.is_empty() {
+            return;
+        }
+        let (top, height) = (self.scroll, self.layout.height);
+        self.pending_anchor = Some(if self.first_change_at == Some(top) {
+            ScrollAnchor::First
+        } else if top <= 0. {
+            ScrollAnchor::Top
+        } else if top + height >= self.layout.content() - 1. {
+            ScrollAnchor::Bottom
+        } else {
+            let y = top + height / 2.;
+            let row = self.layout.row_at(y);
+            let (from, to) = (self.layout.offsets[row], self.layout.offsets.get(row + 1).copied().unwrap_or(y));
+            let r = self.rows.get(row);
+            ScrollAnchor::Line { new: r.and_then(|r| r.new), old: r.and_then(|r| r.old), fraction: if to > from { (y - from) / (to - from) } else { 0. } }
+        });
+    }
+
+    /// `restoreAnchor`, on the new rows: a line a mode hides goes to the first one shown after it.
+    fn restore_anchor(&mut self, anchor: ScrollAnchor) {
+        let height = self.layout.height;
+        match anchor {
+            ScrollAnchor::First => {
+                if let Some(first) = self.changes.first() {
+                    self.center_on(*first);
+                    self.first_change_at = Some(self.scroll);
+                }
+            }
+            ScrollAnchor::Top => self.scroll = 0.,
+            ScrollAnchor::Bottom => self.scroll = (self.layout.content() - height).clamp(0., self.layout.max_scroll()),
+            ScrollAnchor::Line { new, old, fraction } => {
+                let exact = self.rows.iter().position(|r| (new.is_some() && r.new == new) || (new.is_none() && old.is_some() && r.old == old));
+                let row = exact.or_else(|| self.rows.iter().position(|r| match (new, r.new, old, r.old) {
+                    (Some(a), Some(b), _, _) => b >= a,
+                    (_, _, Some(a), Some(b)) => b >= a,
+                    _ => false,
+                }));
+                if let Some(row) = row {
+                    let (from, to) = (self.layout.offsets[row], self.layout.offsets.get(row + 1).copied().unwrap_or(0.));
+                    let y = from + if exact.is_some() { fraction * (to - from) } else { 0. };
+                    self.scroll = (y - height / 2.).clamp(0., self.layout.max_scroll());
+                }
+            }
+        }
+    }
+
     /// Find's matches in what's shown, in row order.
-    pub fn find_text(&self, query: &str) -> Vec<crate::find::TextMatch> {
+    pub fn find_text(&self, query: &str, flags: crate::find::FindFlags) -> Vec<crate::find::TextMatch> {
         let Some(data) = self.data.as_ref() else { return Vec::new() };
         if query.is_empty() {
             return Vec::new();
         }
+        let matcher = crate::find::Matcher::new(query, flags);
+        let within = self.selection.filter(|_| flags.selection).map(|s| s.range());
         let split = self.split();
         let mut out = Vec::new();
         for (row, r) in self.rows.iter().enumerate() {
             let sides: &[bool] = if split { &[true, false] } else { &[false] };
             for &old_side in sides {
                 if let Some(line) = row_line(data, r, split, old_side) {
-                    for (from, to) in crate::find::find_in_line(&line.text, query) {
-                        out.push(crate::find::TextMatch { row, old_side, from, to });
+                    for (from, to) in matcher.in_line(&line.text) {
+                        if within.is_none_or(|(a, b)| row >= a.row && row <= b.row) {
+                            out.push(crate::find::TextMatch { row, old_side, from, to });
+                        }
                     }
                 }
             }
@@ -651,6 +731,23 @@ impl DiffState {
     }
 
     /// The text's left edge, for what's placed against it.
+    /// Monaco's sticky scroll, in File View with the setting on: the rows of the scopes around what's at the view's top, at most five.
+    pub fn sticky_rows(&self) -> Vec<usize> {
+        if self.view != ViewKind::File || !crate::metrics::editor_style().sticky || self.rows.is_empty() {
+            return Vec::new();
+        }
+        let scopes_at = |y: f32| {
+            let ix = self.layout.row_at(y).min(self.rows.len() - 1);
+            let Some(n) = self.rows[ix].new.or(self.rows[ix].old) else { return Vec::new() };
+            (0..n).filter(|i| self.fold_ends.get(*i as usize).copied().flatten().is_some_and(|end| end > n)).collect::<Vec<u32>>()
+        };
+        let mut lines = scopes_at(self.scroll);
+        // What's under the pinned lines is what they have to be the scopes of.
+        lines = scopes_at(self.scroll + lines.len().min(5) as f32 * crate::metrics::line_h());
+        let keep = lines.len().saturating_sub(5);
+        lines[keep..].iter().filter_map(|n| self.rows.iter().position(|r| r.new.or(r.old) == Some(*n))).collect()
+    }
+
     pub fn gutter_w(&self) -> f32 {
         self.gutter()
     }
@@ -967,6 +1064,7 @@ impl GitVolt {
 
     pub fn toggle_whitespace(&mut self, cx: &mut Context<Self>) {
         self.with_diff(cx, |d| {
+            d.keep_place();
             d.ignore_whitespace = !d.ignore_whitespace;
             d.generation += 1;
         });
@@ -1032,6 +1130,20 @@ impl GitVolt {
         let text = self.merge_selected_text().or_else(|| self.tabs.get(self.active).and_then(|t| t.diff.as_ref()).and_then(DiffState::selected_text));
         if let Some(text) = text {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    /// Linux's primary selection, as Chromium's page and Monaco's `selectionClipboard` keep it: what a press selected in a
+    /// diff, a merge editor or rendered Markdown. A field keeps its own (`ui::input`).
+    pub fn publish_selection(&mut self, cx: &mut Context<Self>) {
+        let text = if let Some(view) = self.shown_md() {
+            view.read(cx).state.borrow().selected_text()
+        } else {
+            self.merge_selected_text().or_else(|| self.tabs.get(self.active).and_then(|t| t.diff.as_ref()).and_then(DiffState::selected_text))
+        };
+        if let Some(text) = text.filter(|t| !t.is_empty() && self.last_primary.as_ref() != Some(t)) {
+            cx.write_to_primary(ClipboardItem::new_string(text.clone()));
+            self.last_primary = Some(text);
         }
     }
 
@@ -1158,7 +1270,7 @@ fn contents(path: &str, old_path_markdown: bool, v: &Value, ignore_whitespace: b
 
 /// Monaco's line number column: five characters' room, a pixel over.
 pub fn num_w() -> f32 {
-    (crate::metrics::advance() * 5. + 1.).floor()
+    (crate::metrics::advance() * 5.).floor()
 }
 
 pub fn mono() -> Font {
@@ -1233,9 +1345,13 @@ fn paint_number(n: u32, right: Pixels, y: Pixels, color: Hsla, p: &Painter, wind
     line.paint(point(right - line.width, y), px(crate::metrics::line_h()), TextAlign::Left, None, window, cx).ok();
 }
 
-fn paint_sign(glyph: &'static str, x: Pixels, y: Pixels, color: Hsla, p: &Painter, window: &mut Window, cx: &mut App) {
-    let line = window.text_system().shape_line(glyph.into(), px(crate::metrics::editor_font_size()), &[TextRun { len: glyph.len(), font: p.font.clone(), color, background_color: None, underline: None, strikethrough: None }], None);
-    line.paint(point(x + (px(SIGN_W) - line.width) / 2., y), px(crate::metrics::line_h()), TextAlign::Left, None, window, cx).ok();
+fn paint_sign(glyph: &'static str, x: Pixels, y: Pixels, color: Hsla, _: &Painter, window: &mut Window, _: &mut App) {
+    // Monaco's diff glyphs: strokes of a pixel, nine across, in the margin's first pixels.
+    let (left, mid) = (x + px(1.), y + px((crate::metrics::line_h() / 2.).floor()));
+    window.paint_quad(fill(Bounds::new(point(left, mid), size(px(9.), px(1.))), color));
+    if glyph == "+" {
+        window.paint_quad(fill(Bounds::new(point(left + px(4.), mid - px(4.)), size(px(1.), px(9.))), color));
+    }
 }
 
 /// One pane's text from `x`, clipped to `clip`: each visual line with its guides, word marks and
@@ -1256,7 +1372,7 @@ fn paint_text(ix: usize, n: u32, line: &Line, spans: &[Span], old_side: bool, ma
                 let gx = x - px(p.hscroll) + px(crate::metrics::advance() * ((usize::from(level) - 1) * crate::metrics::tab_size()) as f32);
                 window.paint_quad(fill(Bounds::new(point(gx, y), size(px(1.), px(crate::metrics::line_h()))), theme::editor().indent_guide));
             }
-            for &(a, b) in &line.marks {
+            for &(a, b) in line.marks.iter().filter(|_| p.view != ViewKind::File) {
                 let (a, b) = ((a as usize).max(from), (b as usize).min(to));
                 if b > a {
                     let (l, r) = (shaped.x_for_index(a - from), shaped.x_for_index(b - from));
@@ -1325,8 +1441,8 @@ fn spans_of(pieces: &[Arc<Vec<Vec<Span>>>], n: u32) -> &[Span] {
 fn paint_inline(b: Bounds<Pixels>, ix: usize, r: &Row, p: &Painter, window: &mut Window, cx: &mut App) {
     let y = b.origin.y;
     let bottom = y + b.size.height;
-    let num = if ix == p.cursor { theme::editor().line_number_active } else { theme::editor().line_number };
-    let (old_right, new_right) = (b.origin.x + px(num_w() - 4.), b.origin.x + px(2. * num_w() - 4.));
+    let num = if ix == p.cursor && r.kind != RowKind::Removed { theme::editor().line_number_active } else { theme::editor().line_number };
+    let (old_right, new_right) = (b.origin.x + px(num_w() - 1.), b.origin.x + px(2. * num_w() - 1.));
     let sign_x = b.origin.x + px(2. * num_w());
     let text_x = sign_x + px(SIGN_W);
     let clip = Bounds::from_corners(point(text_x, y), point(b.origin.x + b.size.width, bottom));
@@ -1335,6 +1451,10 @@ fn paint_inline(b: Bounds<Pixels>, ix: usize, r: &Row, p: &Painter, window: &mut
         RowKind::Removed => {
             window.paint_quad(fill(b, theme::diff_removed_line()));
             if let Some(n) = r.old {
+                // A line with no words of its own marked changed whole: Monaco tints its text's whole row.
+                if p.data.old.lines[n as usize].marks.is_empty() {
+                    window.paint_quad(fill(clip, theme::diff_removed_text()));
+                }
                 paint_number(n, old_right, y, num, p, window, cx);
                 paint_sign("−", sign_x, y, theme::status_deleted(), p, window, cx);
                 paint_text(ix, n, &p.data.old.lines[n as usize], spans_of(&hl.old, n), true, theme::diff_removed_text(), text_x, y, clip, p, window, cx);
@@ -1343,15 +1463,22 @@ fn paint_inline(b: Bounds<Pixels>, ix: usize, r: &Row, p: &Painter, window: &mut
         RowKind::Added => {
             window.paint_quad(fill(Bounds::from_corners(point(b.origin.x + px(num_w()), y), point(b.origin.x + b.size.width, bottom)), theme::diff_inserted_line()));
             if let Some(n) = r.new {
+                if p.data.new.lines[n as usize].marks.is_empty() {
+                    window.paint_quad(fill(clip, theme::diff_inserted_text()));
+                }
                 paint_number(n, new_right, y, num, p, window, cx);
                 paint_sign("+", sign_x, y, theme::status_added(), p, window, cx);
                 paint_text(ix, n, &p.data.new.lines[n as usize], spans_of(&hl.new, n), false, theme::diff_inserted_text(), text_x, y, clip, p, window, cx);
             }
         }
         _ if p.view == ViewKind::File => {
-            let right = b.origin.x + px(num_w() - 4.);
+            let right = b.origin.x + px(num_w() - 1.);
             let at = b.origin.x + px(num_w() + FOLD_W);
             let clip = Bounds::from_corners(point(at, y), point(b.origin.x + b.size.width, bottom));
+            // Monaco's current line.
+            if ix == p.cursor && let Some(band) = theme::editor().line_highlight {
+                window.paint_quad(fill(clip, band));
+            }
             let (n, old_side) = match (r.new, r.old) {
                 (Some(n), _) => (n, false),
                 (None, Some(n)) => (n, true),
@@ -1406,16 +1533,22 @@ fn paint_split(b: Bounds<Pixels>, ix: usize, r: &Row, p: &Painter, window: &mut 
     let change = r.kind == RowKind::Change;
     let pane = |left: Pixels, n: Option<u32>, old_side: bool, window: &mut Window, cx: &mut App| {
         let area = Bounds::new(point(left, y), size(half, height));
+        let margin = if old_side { SPLIT_LEFT_MARGIN } else { 0. };
+        let text_at = px(margin + num_w() + SIGN_W);
         let Some(n) = n else {
-            window.paint_quad(fill(area, pattern_slash(theme::diff_diagonal(), 2., 6.)));
+            let hatch = Bounds::from_corners(point(left + text_at, y), area.bottom_right());
+            window.paint_quad(fill(hatch, pattern_slash(theme::diff_diagonal(), 2., 6.)));
             return;
         };
         if change {
             window.paint_quad(fill(area, if old_side { theme::diff_removed_line() } else { theme::diff_inserted_line() }));
+            let side = if old_side { &p.data.old } else { &p.data.new };
+            if side.lines[n as usize].marks.is_empty() {
+                window.paint_quad(fill(Bounds::from_corners(point(left + text_at, y), area.bottom_right()), if old_side { theme::diff_removed_text() } else { theme::diff_inserted_text() }));
+            }
         }
         let (side, spans, mark) = if old_side { (&p.data.old, spans_of(&hl.old, n), theme::diff_removed_text()) } else { (&p.data.new, spans_of(&hl.new, n), theme::diff_inserted_text()) };
-        let margin = if old_side { SPLIT_LEFT_MARGIN } else { 0. };
-        paint_number(n, left + px(margin + num_w() - 4.), y, if ix == p.cursor { theme::editor().line_number_active } else { theme::editor().line_number }, p, window, cx);
+        paint_number(n, left + px(margin + num_w() - 1.), y, if ix == p.cursor && !old_side { theme::editor().line_number_active } else { theme::editor().line_number }, p, window, cx);
         if change {
             let (glyph, color) = if old_side { ("−", theme::status_deleted()) } else { ("+", theme::status_added()) };
             paint_sign(glyph, left + px(margin + num_w()), y, color, p, window, cx);
@@ -1484,6 +1617,13 @@ fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut Window, cx
     if max_h > 0. && !diff.wrap && (e.position.y - b.origin.y).as_f32() >= b.size.height.as_f32() - SCROLLBAR_W && x >= gutter {
         diff.hscroll = ((x - gutter) / (pane - gutter)).clamp(0., 1.) * max_h;
         diff.drag = Drag::Horizontal;
+        cx.notify();
+        return;
+    }
+    // A press on a pinned line goes to it.
+    let pinned = ((e.position.y - b.origin.y).as_f32() / crate::metrics::line_h()) as usize;
+    if let Some(ix) = diff.sticky_rows().get(pinned).copied() {
+        diff.scroll = diff.layout.offsets.get(ix).copied().unwrap_or(0.).clamp(0., diff.layout.max_scroll());
         cx.notify();
         return;
     }
@@ -1569,10 +1709,11 @@ fn on_mouse_move(this: &mut GitVolt, e: &MouseMoveEvent, window: &mut Window, cx
             } else if below > 0. {
                 diff.scroll_by(below.min(crate::metrics::line_h() * 3.));
             }
-            if let Some((at, _)) = pos_at(diff, e.position, window)
-                && let Some(sel) = diff.selection.as_mut()
-            {
-                sel.head = at;
+            if let Some((at, _)) = pos_at(diff, e.position, window) {
+                // A press in an editor leaves no selection until the head moves: only the caret.
+                if let Some(sel) = diff.selection.as_mut() {
+                    sel.head = at;
+                }
                 diff.cursor = at.row;
                 if diff.edit.is_some() {
                     this.edit_drag(at, cx);
@@ -1599,6 +1740,68 @@ fn on_mouse_move(this: &mut GitVolt, e: &MouseMoveEvent, window: &mut Window, cx
                 cx.notify();
             }
         }
+    }
+}
+
+impl GitVolt {
+    /// Where a selection's drag is going on, if one is: the text's box.
+    fn text_drag_bounds(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        if let Some(view) = self.shown_md() {
+            let view = view.read(cx);
+            let st = view.state.borrow();
+            return st.text_dragging().then(|| st.view_bounds());
+        }
+        let tab = self.tabs.get(self.active)?;
+        if let Some(m) = tab.merge_shown() {
+            let i = (0..m.editor_count()).find(|i| m.view(*i).drag == crate::merge::PaneDrag::Text)?;
+            return Some(m.view(i).body.get());
+        }
+        tab.diff.as_ref().filter(|d| d.drag == Drag::Text).map(|d| d.body.get())
+    }
+
+    fn text_drag_step(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.shown_md() {
+            view.update(cx, |m, cx| m.on_move(e, window, cx));
+        } else if self.tabs.get(self.active).is_some_and(|t| t.merge_shown().is_some()) {
+            self.merge_drag(e, window, cx);
+        } else {
+            on_mouse_move(self, e, window, cx);
+        }
+    }
+
+    /// A press moved. A selection's drag that's left the text goes on, wherever the pointer is, even out of the window; past
+    /// the top or the bottom the text keeps coming while the pointer rests there, as Monaco's and Chromium's do.
+    pub fn text_drag_moved(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(bounds) = self.text_drag_bounds(cx) else {
+            self.text_drag_at = None;
+            return;
+        };
+        if bounds.contains(&e.position) {
+            self.text_drag_at = None;
+            return;
+        }
+        self.text_drag_step(e, window, cx);
+        if self.text_drag_at.replace(e.position).is_some() {
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(50)).await;
+                let more = this.update_in(cx, |this, window, cx| {
+                    let Some(position) = this.text_drag_at else { return false };
+                    if this.text_drag_bounds(cx).is_none() {
+                        this.text_drag_at = None;
+                        return false;
+                    }
+                    this.text_drag_step(&MouseMoveEvent { position, pressed_button: Some(MouseButton::Left), modifiers: Modifiers::default() }, window, cx);
+                    true
+                });
+                if !matches!(more, Ok(true)) {
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 }
 
@@ -1630,6 +1833,7 @@ fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyElement {
         caret: Rc::new(Cell::new(None)),
     };
     let caret_cell = p.caret.clone();
+    let sticky = diff.sticky_rows();
     let caret_at = diff.caret;
     let editor = diff.edit.as_ref().map(|e| e.focus.clone());
     let input_entity = cx.entity();
@@ -1653,6 +1857,17 @@ fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyElement {
         .cursor(CursorStyle::IBeam)
         .on_mouse_down(MouseButton::Left, cx.listener(on_mouse_down))
         .on_mouse_down(MouseButton::Right, cx.listener(on_text_menu))
+        .on_mouse_down(MouseButton::Middle, cx.listener(|this, e: &MouseDownEvent, window, cx| {
+            // X's primary selection, at the place pressed, as Monaco's.
+            if !this.tabs.get(this.active).and_then(|t| t.diff.as_ref()).is_some_and(|d| d.edit.is_some()) {
+                return;
+            }
+            on_mouse_down(this, e, window, cx);
+            this.with_diff_quiet(|d| d.drag = Drag::None);
+            if let Some(text) = cx.read_from_primary().and_then(|i| i.text()) {
+                this.paste_text(&text, cx);
+            }
+        }))
         .on_mouse_move(cx.listener(on_mouse_move))
         .on_mouse_up(MouseButton::Left, cx.listener(selection_settled))
         .on_mouse_up_out(MouseButton::Left, cx.listener(selection_settled))
@@ -1681,6 +1896,15 @@ fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyElement {
                                     _ => paint_inline(b, ix, &rows[ix], &p, window, cx),
                                 }
                             }
+                            let h = crate::metrics::line_h();
+                            for (k, ix) in sticky.iter().enumerate() {
+                                let b = Bounds::new(point(bounds.origin.x, bounds.origin.y + px(k as f32 * h)), size(bounds.size.width, px(h)));
+                                window.paint_quad(fill(b, theme::app_bg()));
+                                paint_inline(b, *ix, &rows[*ix], &p, window, cx);
+                            }
+                            if !sticky.is_empty() {
+                                window.paint_quad(fill(Bounds::new(point(bounds.origin.x, bounds.origin.y + px(sticky.len() as f32 * h)), size(bounds.size.width, px(1.))), theme::section_border()));
+                            }
                         }
                     });
                     let pane = if p.split { bounds.size.width.as_f32() / 2. } else { bounds.size.width.as_f32() };
@@ -1700,7 +1924,7 @@ fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyElement {
                         }
                         cx.stop_propagation();
                         let delta = e.delta.pixel_delta(window.line_height());
-                        let (dx, dy) = if e.modifiers.shift { (delta.y, px(0.)) } else { (delta.x, delta.y) };
+                        let (dx, dy) = (delta.x * MONACO_WHEEL, delta.y * MONACO_WHEEL);
                         entity
                             .update(cx, |this, cx| {
                                 this.with_diff(cx, |d| {
@@ -1797,10 +2021,14 @@ fn ruler(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoElement + use<
 
 /// File View's strip: the file in small, each character a pixel wide, and the viewport over it.
 fn minimap(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+    let hover = diff.minimap_hover;
     let (data, hl, rows, layout, scroll) = (diff.data.clone(), diff.highlight.clone(), diff.rows.clone(), diff.layout.clone(), diff.scroll);
     let cell = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let paint_cell = cell.clone();
-    strip_events(div().id("minimap").flex_none().w(px(width)).h_full(), cell, cx).child(
+    let bar = div().id("minimap").flex_none().w(px(width)).h_full().on_hover(cx.listener(|this, on: &bool, _, cx| {
+        this.with_diff(cx, |d| d.minimap_hover = *on);
+    }));
+    strip_events(bar, cell, cx).child(
         canvas(
             |_, _, _| {},
             move |b, _, window, _| {
@@ -1846,7 +2074,10 @@ fn minimap(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -> impl Into
                     }
                 });
                 let top = (top_row as f32 - first as f32) * MINIMAP_LINE;
-                window.paint_quad(fill(Bounds::new(point(b.origin.x, b.origin.y + px(top)), size(b.size.width, px(view_rows as f32 * MINIMAP_LINE))), theme::scroll_thumb()));
+                // Monaco's `showSlider: mouseover`.
+                if hover {
+                    window.paint_quad(fill(Bounds::new(point(b.origin.x, b.origin.y + px(top)), size(b.size.width, px(view_rows as f32 * MINIMAP_LINE))), theme::scroll_thumb()));
+                }
             },
         )
         .size_full(),
@@ -2089,6 +2320,7 @@ pub fn toolbar(diff: &DiffState, kind: ToolbarKind, width: f32, cx: &mut Context
                         .when(!rendered, |d| d.child(tip("Word wrap", icon_button("wrap", "text-wrap", diff.wrap, !hex).when(!hex, |d| {
                             d.on_click(cx.listener(|this, _, _, cx| {
                                 this.with_diff(cx, |d| {
+                                    d.keep_place();
                                     d.wrap = !d.wrap;
                                     d.hscroll = 0.;
                                 });
@@ -2129,7 +2361,8 @@ fn minimap_width(width: f32) -> f32 {
     if !crate::metrics::editor_style().minimap {
         return 0.;
     }
-    (width * 0.0975).min(MINIMAP_MAX).floor()
+    // Monaco's layout: what's left beside the margin and the scrollbar, at a character's width and two.
+    ((width - num_w() - FOLD_W - SCROLLBAR_W) / (crate::metrics::advance() + 2.)).min(MINIMAP_MAX).floor()
 }
 
 /// The panel for `tab`'s open file, `width` px wide.
@@ -2141,8 +2374,8 @@ pub fn diff_panel(tab: &Tab, width: f32, last_opener: Option<&str>, undo: Option
     let staging = tab.wip_ctx().map(|ctx| crate::wip::staging_buttons(("diff-staging-undo", "diff-staging-redo"), ctx, undo, tab.wip.committing, cx).into_any_element());
     let open_in = crate::open_in::open_in_button(tab, last_opener, cx);
     let media_open_in = if diff.media.is_some() { crate::open_in::open_in_button(tab, last_opener, cx) } else { None };
-    let find = tab.find.open.then(|| crate::find::find_box(&tab.find, window, cx));
-    Some(div().relative().flex().flex_col().flex_1().min_w_0().min_h_0().bg(theme::app_bg()).children(find).child(header(diff, cx)).child(toolbar(diff, ToolbarKind::Panel { has_history: crate::history::history_start(&diff.file, tab.commit.as_ref().map_or(&[][..], |c| c.parents.as_slice()), &tab.worktree).is_some(), open_in, staging }, width, cx)).child(diff_body(diff, width, &tab.zoom_input, media_open_in, cx)).into_any_element())
+    let find = tab.find.open.then(|| crate::find::editor_find(&tab.find, if diff.view == ViewKind::File { minimap_width(width) } else { RULER_W }, window, cx));
+    Some(div().relative().flex().flex_col().flex_1().min_w_0().min_h_0().bg(theme::app_bg()).child(header(diff, cx)).child(toolbar(diff, ToolbarKind::Panel { has_history: crate::history::history_start(&diff.file, tab.commit.as_ref().map_or(&[][..], |c| c.parents.as_slice()), &tab.worktree).is_some(), open_in, staging }, width, cx)).child(diff_body(diff, width, &tab.zoom_input, media_open_in, cx)).children(find).into_any_element())
 }
 
 /// What's under the toolbar, in an editor `width` px wide.
@@ -2258,6 +2491,58 @@ mod tests {
         d.relayout();
         d.selection = Some(Selection { anchor: TextPos { row: 1, byte: 0 }, head: TextPos { row: 1, byte: 3 }, old_side: true });
         assert_eq!(d.selected_text().as_deref(), Some("two"));
+    }
+
+    fn long_pair() -> (String, String) {
+        let old: Vec<String> = (0..400).map(|i| format!("line {i}")).collect();
+        let mut new = old.clone();
+        new[100] = "changed 100".into();
+        new[300] = "changed 300".into();
+        (old.join("\n"), new.join("\n"))
+    }
+
+    #[test]
+    fn a_change_of_mode_keeps_the_line_at_the_viewports_centre() {
+        let (old, new) = long_pair();
+        let mut d = state(&old, &new);
+        d.ensure_layout(800., 600.);
+        // The user's place, somewhere that's no change's: into the hidden lines Hunk leaves out.
+        d.scroll = d.layout.offsets[200];
+        let y = d.scroll + 300.;
+        let line = d.rows[d.layout.row_at(y)].new;
+        d.set_mode(Mode::Split);
+        d.ensure_layout(800., 600.);
+        assert_eq!(d.rows[d.layout.row_at(d.scroll + 300.)].new, line, "the same line in Split");
+        d.set_mode(Mode::Hunk);
+        d.ensure_layout(800., 600.);
+        assert!(d.scroll < d.layout.max_scroll(), "not the empty end of a shorter view");
+        let shown = d.rows[d.layout.row_at(d.scroll + 300.)].new;
+        assert!(shown.is_some_and(|n| n >= line.unwrap_or(0)), "the first line shown after it, not the end: {shown:?}");
+    }
+
+    #[test]
+    fn a_change_of_mode_shows_the_opens_first_change_while_its_still_there() {
+        let (old, new) = long_pair();
+        let mut d = state(&old, &new);
+        d.reveal_first = true;
+        d.ensure_layout(800., 600.);
+        let first = d.first_change_at;
+        assert_eq!(first, Some(d.scroll));
+        d.set_mode(Mode::Hunk);
+        d.ensure_layout(800., 600.);
+        let at = d.changes.first().map_or(-1., |c| d.layout.offsets[*c]);
+        assert!(at >= d.scroll && at < d.scroll + 600., "the change is in view: at {at}, scrolled {}", d.scroll);
+    }
+
+    #[test]
+    fn a_change_of_mode_at_the_top_stays_at_the_top() {
+        let (old, new) = long_pair();
+        let mut d = state(&old, &new);
+        d.ensure_layout(800., 600.);
+        d.scroll = 0.;
+        d.set_mode(Mode::Split);
+        d.ensure_layout(800., 600.);
+        assert_eq!(d.scroll, 0.);
     }
 
     #[test]

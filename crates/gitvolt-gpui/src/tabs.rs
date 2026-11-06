@@ -83,7 +83,7 @@ impl GitVolt {
         self.groups().into_iter().find(|g| g["tabs"].as_array().is_some_and(|t| t.iter().any(|x| x == state_id)))
     }
 
-    fn next_group_color(&self) -> &'static str {
+    pub fn next_group_color(&self) -> &'static str {
         let groups = self.groups();
         GROUP_COLORS.iter().find(|c| !groups.iter().any(|g| g["color"] == **c)).copied().unwrap_or(GROUP_COLORS[groups.len() % GROUP_COLORS.len()])
     }
@@ -102,7 +102,9 @@ impl GitVolt {
         }
         let active_id = self.tabs.get(self.active).map(|t| t.state_id.clone());
         let tabs: Vec<Value> = self.tabs.iter().map(|t| {
-            if t.is_open_tab() {
+            if let Some(path) = &t.unopened {
+                json!({ "id": t.state_id, "kind": "repo", "path": path, "alias": t.alias, "worktree": t.worktree })
+            } else if t.is_open_tab() {
                 json!({ "id": t.state_id, "kind": "open", "path": null, "alias": t.alias })
             } else {
                 json!({ "id": t.state_id, "kind": "repo", "path": t.repo_path, "alias": t.alias, "worktree": t.worktree })
@@ -142,7 +144,7 @@ impl GitVolt {
             let mut out = Vec::new();
             for path in paths {
                 out.push(match path {
-                    Some(path) => crate::tabs::open_one(&api, path).await.ok(),
+                    Some(path) => Some(crate::tabs::open_one(&api, path).await.map_err(|e| e.to_string())),
                     None => None,
                 });
             }
@@ -156,9 +158,9 @@ impl GitVolt {
             let Ok((opened, extra_opened)) = read.await else { return };
             this.update(cx, |this, cx| {
                 let mut active_at = None;
-                for ((state_id, kind, _, alias), found) in wanted.into_iter().zip(opened) {
+                for ((state_id, kind, path, alias), found) in wanted.into_iter().zip(opened) {
                     match found {
-                        Some(o) => {
+                        Some(Ok(o)) => {
                             let at = this.tabs.len();
                             this.add_opened_tab(o, alias, Some(state_id.clone()), at, cx);
                         }
@@ -166,6 +168,21 @@ impl GitVolt {
                             this.open_blank_tab(cx);
                             let last = this.active;
                             this.tabs[last].state_id = state_id.clone();
+                        }
+                        // It stays in the strip and the profile, saying why, and comes back if the repository does.
+                        Some(Err(error)) => {
+                            let path = path.unwrap_or_default();
+                            this.open_blank_tab(cx);
+                            let last = this.active;
+                            let name = std::path::Path::new(&path).file_name().map_or(path.clone(), |n| n.to_string_lossy().into_owned());
+                            let tab = &mut this.tabs[last];
+                            tab.state_id = state_id.clone();
+                            tab.name = alias.clone().unwrap_or(name).into();
+                            tab.alias = alias;
+                            if let Some(screen) = tab.open_screen.as_mut() {
+                                screen.error = Some(format!("Couldn't open {path}: {error}"));
+                            }
+                            tab.unopened = Some(path);
                         }
                         None => continue,
                     }
@@ -295,14 +312,14 @@ impl GitVolt {
             let swatch = p["color"].as_str().and_then(theme::Col::parse).map_or(theme::blue(), theme::Col::hsla);
             let weak = this.clone();
             let id2 = id.clone();
-            MenuRow::action(format!("profile.{id}"), label(p), if on { "check" } else { "" }, "", move |_, cx| {
+            MenuRow::action(format!("profile.{id}"), label(p), "", "", move |_, cx| {
                 let id = id2.clone();
                 weak.update(cx, |v, cx| {
                     if v.profile["id"] != id.as_str() {
                         v.switch_profile(id, cx);
                     }
                 }).ok();
-            }).swatch(swatch)
+            }).dot(swatch, on)
         }).collect();
         rows.push(MenuRow::Separator);
         let weak = this.clone();
@@ -370,7 +387,9 @@ impl GitVolt {
         let s2 = submit.clone();
         let sub = cx.subscribe_in(&input, window, move |_, _, e: &InputEvent, window, cx| {
             if matches!(e, InputEvent::Submit { .. }) {
-                s2(window, cx);
+                // Out of this view's update: `submit` goes back into it.
+                let s2 = s2.clone();
+                window.defer(cx, move |window, cx| s2(window, cx));
             }
         });
         let view = input.clone();
@@ -388,7 +407,7 @@ impl GitVolt {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(10.))
+                .gap(px(12.))
                 .child(modal::title(if new { "New profile" } else { "Edit profile" }))
                 .child(div().flex().flex_col().gap(px(4.)).child("Name").child(div().flex().items_center().h(px(28.)).px(px(8.)).rounded(px(4.)).bg(theme::app_bg()).border_1().border_color(if focused { theme::blue() } else { theme::section_border() }).text_color(theme::text_selected()).child(view.clone())))
                 .child(div().text_size(px(12.)).text_color(theme::text_secondary()).child("Leave it empty to show just the color in the tab bar."))
@@ -410,7 +429,7 @@ impl GitVolt {
         }
     }
 
-    fn edit_groups(&mut self, change: impl FnOnce(&mut Vec<Value>), cx: &mut Context<Self>) {
+    pub fn edit_groups(&mut self, change: impl FnOnce(&mut Vec<Value>), cx: &mut Context<Self>) {
         let mut groups = self.groups();
         change(&mut groups);
         self.profile["tabGroups"] = json!(groups);
@@ -588,46 +607,6 @@ impl GitVolt {
         self.save_tabs(cx);
     }
 
-    /// The group's chip: its colour, its name; a click folds it, a right-click is its menu.
-    pub fn group_chip(&self, g: &Value, cx: &mut Context<GitVolt>) -> AnyElement {
-        let id = g["id"].as_str().unwrap_or_default().to_string();
-        let collapsed = g["collapsed"] == true;
-        let color = theme::tag_group(g["color"].as_str().unwrap_or("gray"));
-        let name = g["name"].as_str().unwrap_or_default().to_string();
-        let (i1, i2) = (id.clone(), id.clone());
-        let key: SharedString = format!("tab-group:{id}").into();
-        let k2 = key.clone();
-        crate::ui::tooltip::tip(
-            group_label(g),
-            crate::ui::anchor(
-                key,
-                div()
-                    .id(ElementId::Name(format!("tab-group-{id}").into()))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .h_full()
-                    .px(px(6.))
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        let id = i1.clone();
-                        v.edit_groups(move |g| {
-                            if let Some(x) = g.iter_mut().find(|x| x["id"] == id.as_str()) {
-                                x["collapsed"] = json!(x["collapsed"] != true);
-                            }
-                        }, cx);
-                    }))
-                    .on_mouse_down(MouseButton::Right, cx.listener(move |v, _, window, cx| {
-                        cx.stop_propagation();
-                        v.open_group_menu(i2.clone(), k2.clone(), window, cx);
-                    }))
-                    .child(div().flex().items_center().justify_center().min_w(px(14.)).h(px(18.)).px(px(6.)).rounded(px(4.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).when(!collapsed, |d| d.bg(color).text_color(theme::tg_ink())).when(collapsed, |d| d.text_color(color).border_1().border_color(color)).child(name)),
-            ),
-        )
-        .into_any_element()
-    }
-
     /// `GroupMenu.tsx`: its name and colour, then New tab in group, Save and close group, Ungroup tabs and Delete group.
     pub fn open_group_menu(&mut self, id: String, anchor: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         const ID: &str = "tab-group-menu";
@@ -639,15 +618,16 @@ impl GitVolt {
         });
         let focus = name.read(cx).focus.clone();
         let weak = cx.weak_entity();
-        let (w0, id0) = (weak.clone(), id.clone());
-        let sub = cx.subscribe(&name, move |_, input, e: &InputEvent, cx| {
+        let id0 = id.clone();
+        // It runs inside this view's update: `this`, never a handle to the same view.
+        let sub = cx.subscribe(&name, move |this, input, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Changed | InputEvent::Submit { .. }) {
                 let (text, id) = (input.read(cx).text().to_string(), id0.clone());
-                w0.update(cx, |v, cx| v.edit_groups(move |g| {
+                this.edit_groups(move |g| {
                     if let Some(x) = g.iter_mut().find(|x| x["id"] == id.as_str()) {
                         x["name"] = json!(text);
                     }
-                }, cx)).ok();
+                }, cx);
             }
         });
         let bounds = crate::ui::Ui::get(cx).anchor(&anchor);

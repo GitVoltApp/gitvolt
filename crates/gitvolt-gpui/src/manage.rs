@@ -231,7 +231,7 @@ impl GitVolt {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(10.))
+                .gap(px(12.))
                 .child(modal::title("Add remote"))
                 .child(boxed("URL", &url, focused_field(&url, cx)))
                 .children(parsed.map(|(host, path)| div().flex().items_center().gap(px(6.)).mt(px(-4.)).text_size(px(12.)).text_color(theme::text_secondary()).child(crate::app::icon("cloud", 14., theme::text_secondary())).child(format!("{host}/{path}"))))
@@ -539,7 +539,7 @@ impl GitVolt {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(10.))
+                .gap(px(12.))
                 .child(modal::title("Create worktree"))
                 .child(div().flex().flex_col().gap(px(4.)).child(if existing { "Branch" } else { "New branch" }).child(div().flex().child(box_of(&name, name.read(cx).is_focused(window)))))
                 .when_some(error, |d, e| d.child(div().text_color(theme::red()).child(e)))
@@ -578,9 +578,10 @@ impl GitVolt {
         let w = Write::new(&ctx, move |_| call("worktreeAdd", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "path": p, "branch": branch }))).on_success(move |this, out, cx| {
             let made = out["path"].as_str().map_or_else(|| path.clone(), str::to_string);
             toast::show(format!("Created worktree {made}"), cx);
-            this.reload(repo, cx);
             if open {
                 this.switch_worktree(made, cx);
+            } else {
+                this.reload(repo, cx);
             }
         });
         self.write(w, cx);
@@ -696,10 +697,28 @@ impl GitVolt {
     }
 
     /// Switch to: this tab's worktree becomes `path` (its WIP, commit box and Undo).
+    /// `setActiveWorktree`: what the tab's HEAD, WIP panel, commit box, staging and Undo are about.
     pub fn switch_worktree(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        if tab.worktree == path {
+            return;
+        }
+        let (repo, core) = (tab.id, crate::app::core_repo(tab.id));
+        // Another tab already shows this worktree: go there rather than make two tabs of one.
+        if let Some(twin) = self.tabs.iter().position(|t| t.id != repo && crate::app::core_repo(t.id) == core && t.worktree == path) {
+            let main = tab.graph.as_ref().and_then(|g| g.worktrees.iter().find(|w| w.is_main).map(|w| w.path.clone())).unwrap_or_default();
+            toast::show(format!("{} is already open in another tab", worktree_shown(&main, &path)), cx);
+            self.active = twin;
+            self.save_tabs(cx);
+            cx.notify();
+            return;
+        }
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
-        tab.worktree = path;
-        let repo = tab.id;
+        // A WIP row selected: the panel follows to the new worktree's, when it has changes.
+        tab.reveal_wip = tab.is_wip_selected();
+        tab.worktree = path.clone();
+        self.load_journal(repo, path, cx);
+        self.save_tabs(cx);
         self.reload(repo, cx);
         cx.notify();
     }
