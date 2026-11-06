@@ -875,7 +875,10 @@ fn add_form(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) 
         None => "Add a forge account".to_string(),
     };
     // The host box, its list floating so opening it shifts nothing.
-    let mut host_box = div().relative().child(field_box("account-host", host_input, replacing.is_some(), window, cx));
+    let mut host_box = div().relative().child(crate::ui::anchor(
+        "account-host",
+        field_box("account-host", host_input, replacing.is_some(), window, cx),
+    ));
     if list_open {
         let mut list = div()
             .id("host-combo-list")
@@ -956,21 +959,24 @@ fn add_form(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) 
         div().flex().flex_none().border_1().border_color(theme::section_border()).rounded(px(6.)).overflow_hidden();
     for (i, (k, name)) in KINDS.iter().copied().enumerate() {
         let stop = this.accounts_stop(&format!("kind:{name}"), cx);
-        seg = seg.child(seg_button(
-            ElementId::Name(format!("account-kind:{name}").into()),
-            name,
-            kind == k,
-            i == 0,
-            move |v, _| {
-                if let Some(f) = v.settings_ui.accounts.form.as_mut() {
-                    f.picked = Some(k);
-                    if f.typed.is_some() && f.replacing.is_none() {
-                        // The host stays what was typed.
+        seg = seg.child(crate::ui::anchor(
+            format!("account-kind:{name}"),
+            seg_button(
+                ElementId::Name(format!("account-kind:{name}").into()),
+                name,
+                kind == k,
+                i == 0,
+                move |v, _| {
+                    if let Some(f) = v.settings_ui.accounts.form.as_mut() {
+                        f.picked = Some(k);
+                        if f.typed.is_some() && f.replacing.is_none() {
+                            // The host stays what was typed.
+                        }
                     }
-                }
-            },
-            stop,
-            cx,
+                },
+                stop,
+                cx,
+            ),
         ));
     }
     let note = if picked.is_none() && !host.is_empty() {
@@ -1026,7 +1032,10 @@ fn add_form(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) 
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().flex_1().min_w_0().child(field_box("account-token", token_input, false, window, cx)))
+                .child(div().flex_1().min_w_0().child(crate::ui::anchor(
+                    "account-token",
+                    field_box("account-token", token_input, false, window, cx),
+                )))
                 .child(create),
         ))
         .child(help_row(

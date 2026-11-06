@@ -172,7 +172,12 @@ impl GitVolt {
     pub fn settings_body_width(&self) -> f32 {
         let vw = self.window_width;
         let dialog = crate::settings::frame::SETTINGS_W.min(vw - 48.);
-        dialog - if vw <= 760. { 180. } else { 220. } - 56.
+        let lane = if crate::ui::scrollbar::shows(&self.settings_ui.scroll, Axis::Vertical) {
+            crate::ui::scrollbar::LANE
+        } else {
+            0.
+        };
+        dialog - if vw <= 760. { 180. } else { 220. } - 56. - lane
     }
 
     /// What depends on the settings, compared with what's applied: nothing runs for an unrelated setting.
@@ -265,9 +270,7 @@ impl GitVolt {
         self.editor_font_dirty = false;
         let ts = window.text_system();
         let id = ts.resolve_font(&crate::diff::view::mono());
-        if let Ok(a) = ts.advance(id, px(crate::metrics::editor_font_size()), 'm') {
-            crate::metrics::set_advance(a.width.as_f32());
-        }
+        crate::metrics::set_advance(ts.layout_width(id, px(crate::metrics::editor_font_size()), 'm').as_f32());
     }
 
     /// What's laid out by these sizes is laid out again.

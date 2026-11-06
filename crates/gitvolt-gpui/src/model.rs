@@ -483,6 +483,8 @@ pub struct Chip {
     pub tag: bool,
     /// Its remote branches: `(remote, full ref)`.
     pub remotes: Vec<(String, String)>,
+    /// The other worktree that has it checked out.
+    pub worktree: Option<SharedString>,
 }
 
 /// One graph row, ready to draw: nothing here is formatted during a frame.
@@ -620,6 +622,7 @@ fn chip(l: &RefLabel) -> Chip {
         remote: !l.remotes.is_empty(),
         tag: l.tag,
         remotes: l.remotes.iter().map(|r| (r.remote.clone(), r.full_name.clone())).collect(),
+        worktree: l.worktree.clone().map(Into::into),
     }
 }
 
@@ -894,7 +897,15 @@ mod membership_tests {
     }
 
     fn local(name: &str, head: bool) -> Chip {
-        Chip { name: name.to_string().into(), head, local: true, remote: false, tag: false, remotes: Vec::new() }
+        Chip {
+            name: name.to_string().into(),
+            head,
+            local: true,
+            remote: false,
+            tag: false,
+            remotes: Vec::new(),
+            worktree: None,
+        }
     }
 
     #[test]
@@ -922,6 +933,7 @@ mod membership_tests {
             remote: true,
             tag: false,
             remotes: vec![("origin".into(), "refs/remotes/origin/main".into())],
+            worktree: None,
         };
         let rows =
             vec![row("o", &["l"], vec![origin]), row("l", &["a"], vec![local("main", true)]), row("a", &[], vec![])];
@@ -932,7 +944,15 @@ mod membership_tests {
 
     #[test]
     fn a_tag_never_claims() {
-        let tag = Chip { name: "v1".into(), head: false, local: false, remote: false, tag: true, remotes: Vec::new() };
+        let tag = Chip {
+            name: "v1".into(),
+            head: false,
+            local: false,
+            remote: false,
+            tag: true,
+            remotes: Vec::new(),
+            worktree: None,
+        };
         let rows = vec![row("t", &["a"], vec![tag]), row("a", &[], vec![])];
         assert_eq!(branch_membership(&rows, &[]), vec![None, None]);
     }

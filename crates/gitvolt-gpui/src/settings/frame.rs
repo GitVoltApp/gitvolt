@@ -69,7 +69,7 @@ pub fn marked(text: &str, ranges: &[Range<usize>]) -> AnyElement {
     StyledText::new(text.to_string()).with_highlights(ranges.iter().map(|r| (r.clone(), style))).into_any_element()
 }
 
-fn scope_label(scope: Scope, this: &GitVolt) -> String {
+pub fn scope_label(scope: Scope, this: &GitVolt) -> String {
     match scope {
         Scope::App => "GitVolt".into(),
         Scope::Profile => {
@@ -223,7 +223,8 @@ fn number_control(
         .id(ElementId::Name(format!("{id}-number").into()))
         .flex()
         .flex_none()
-        .w(px(132.))
+        // The CSS's 132 is the content's; its border is on top.
+        .w(px(134.))
         .h(px(28.))
         .rounded(px(4.))
         .bg(theme::app_bg())
@@ -251,7 +252,35 @@ fn number_control(
             }
         }))
         .child(minus)
-        .child(div().flex().flex_1().min_w_0().items_center().justify_center().overflow_hidden().child(input))
+        .child({
+            // Centred, as the CSS's `text-align`: the field is as wide as its text, and a press beside it still lands in it.
+            let typed = input.read(cx).text().to_string();
+            let run = TextRun {
+                len: typed.len(),
+                font: window.text_style().font(),
+                color: black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let width = window
+                .text_system()
+                .shape_line(typed.into(), window.text_style().font_size.to_pixels(window.rem_size()), &[run], None)
+                .width
+                .as_f32();
+            let press = focus.clone();
+            div()
+                .id(ElementId::Name(format!("{id}-field").into()))
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .cursor(CursorStyle::IBeam)
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&press, cx))
+                .child(div().flex_none().w(px(width + 2.)).max_w_full().child(input))
+        })
         .child(plus)
         .into_any_element()
 }
@@ -310,7 +339,6 @@ impl GitVolt {
     /// What's at a release: a held button stops, drags end.
     pub fn settings_release(&mut self, cx: &mut Context<Self>) {
         self.settings_ui.hold += 1;
-        self.settings_ui.scroll_drag = None;
         self.settings_ui.float_drag = None;
         self.settings_ui.file_colours.drag = None;
         self.settings_ui.presets.drag = None;
@@ -318,31 +346,51 @@ impl GitVolt {
     }
 }
 
-fn switch_control(on: bool, def: &'static Def, cx: &mut Context<GitVolt>) -> AnyElement {
+/// A control's Tab stop, the same one each frame.
+fn stop(this: &mut GitVolt, id: &'static str, cx: &mut Context<GitVolt>) -> FocusHandle {
+    this.settings_ui.stops.entry(id).or_insert_with(|| cx.focus_handle().tab_stop(true)).clone()
+}
+
+fn switch_control(this: &mut GitVolt, on: bool, def: &'static Def, cx: &mut Context<GitVolt>) -> AnyElement {
+    let focus = stop(this, def.id, cx);
+    let weak = cx.weak_entity();
     crate::ui::anchor(
         format!("setting:{}", def.id),
-        div()
-            .id(ElementId::Name(format!("input-{}", def.id).into()))
-            .flex()
-            .flex_none()
-            .p(px(4.))
-            .rounded(px(6.))
-            .cursor_pointer()
-            .hover(|d| d.bg(theme::control_bg()))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                set_bound(this, &def.binding, json!(!on), cx);
-            }))
-            .child(controls::switch_track(on, false)),
+        controls::tabbable(
+            div()
+                .id(ElementId::Name(format!("input-{}", def.id).into()))
+                .role(Role::Switch)
+                .aria_label(def.label)
+                .flex()
+                .flex_none()
+                .p(px(3.))
+                .border_1()
+                .border_color(transparent_black())
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|d| d.bg(theme::control_bg()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    set_bound(this, &def.binding, json!(!on), cx);
+                }))
+                .child(controls::switch_track(on, false)),
+            &focus,
+            move |_, cx| {
+                weak.update(cx, |this, cx| set_bound(this, &def.binding, json!(!on), cx)).ok();
+            },
+        ),
     )
     .into_any_element()
 }
 
 fn select_control(
-    this: &GitVolt,
+    this: &mut GitVolt,
     def: &'static Def,
     options: Vec<(Value, String)>,
+    window: &Window,
     cx: &mut Context<GitVolt>,
 ) -> AnyElement {
+    let focus = stop(this, def.id, cx);
+    let focus_on = focus.is_focused(window);
     let value = bound(this, &def.binding);
     let weak = cx.weak_entity();
     let opts: controls::SelectOptions<Value> =
@@ -354,11 +402,35 @@ fn select_control(
     let shown = if opts.iter().any(|o| o.0 == value) { None } else { opts.first().map(|o| o.1.clone()) };
     let chosen =
         if opts.iter().any(|o| o.0 == value) { value } else { opts.first().map_or(Value::Null, |o| o.0.clone()) };
+    let key: SharedString = format!("setting:{}", def.id).into();
+    let (k2, o2, c2, f2) = (key.clone(), opts.clone(), chosen.clone(), on_change.clone());
     div()
+        .id(ElementId::Name(format!("stop-{}", def.id).into()))
+        .role(Role::ComboBox)
+        .aria_label(def.label)
+        .relative()
         .flex()
         .flex_none()
         .w(px(240.))
-        .child(controls::select(format!("setting:{}", def.id), chosen, opts, shown, on_change, cx))
+        .track_focus(&focus)
+        .on_key_down(move |e: &KeyDownEvent, window, cx| {
+            if matches!(e.keystroke.key.as_str(), "enter" | "space" | "down") {
+                cx.stop_propagation();
+                controls::open_select(&k2, &o2, &c2, &f2, window, cx);
+            }
+        })
+        .child(controls::select(key, chosen, opts, shown, on_change, cx))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(transparent_black())
+                .when(focus_on, |d| d.border_color(theme::blue())),
+        )
         .into_any_element()
 }
 
@@ -374,10 +446,13 @@ pub fn setting_row(
     let is_modified = modified(this, def);
     let flash = this.settings_ui.flash.as_deref() == Some(def.id);
     let control: AnyElement = match &def.control {
-        Ctl::Switch => switch_control(bound(this, &def.binding) == json!(true), def, cx),
+        Ctl::Switch => {
+            let on = bound(this, &def.binding) == json!(true);
+            switch_control(this, on, def, cx)
+        }
         Ctl::Select(options) => {
             let list = options(this);
-            select_control(this, def, list, cx)
+            select_control(this, def, list, window, cx)
         }
         Ctl::Number(spec) => number_control(this, def, *spec, window, cx),
         Ctl::Custom(f) => f(this, def, window, cx),
@@ -425,40 +500,44 @@ pub fn setting_row(
         )
         .when(!def.description.is_empty(), |d| {
             d.child(
-                div()
-                    .mt(px(2.))
-                    .text_size(px(12.))
-                    .text_color(theme::text_secondary())
+                crate::ui::hanging(div().mt(px(2.)).text_size(px(12.)).text_color(theme::text_secondary()))
                     .child(marked(&def.description, &desc)),
             )
         });
-    let (text, control) =
-        if font_row { super::fonts::font_row_parts(this, def, text, control, window, cx) } else { (text, control) };
+    // A font's row: its preview under the text, the control centred beside the text only (`.setting-row:has(.font-preview-box)`).
+    let (text, preview, control) = if font_row {
+        let (t, p, c) = super::fonts::font_row_parts(this, def, text, control, window, cx);
+        (t, Some(p), c)
+    } else {
+        (text, None, control)
+    };
+    let top = div().flex().items_center().gap(px(16.)).child(text).child(
+        div()
+            .flex()
+            .flex_none()
+            .w(px(if font_row { 320. } else { 380. }))
+            .min_h(px(28.))
+            .items_center()
+            .justify_end()
+            .flex_wrap()
+            .gap(px(8.))
+            .child(control),
+    );
     crate::ui::anchor(
         format!("setting-row:{}", def.id),
         div()
             .id(ElementId::Name(format!("setting-{}", def.id).into()))
             .flex()
-            .items_center()
-            .gap(px(16.))
+            .flex_col()
+            .gap(px(8.))
             .px(px(14.))
             .py(px(10.))
-            .when(font_row, |d| d.items_start())
             .when(!first, |d| d.border_t_1().border_color(theme::section_border()))
             .when(flash, |d| d.bg(theme::selected_row()))
-            .child(text)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .w(px(if font_row { 320. } else { 380. }))
-                    .min_h(px(28.))
-                    .items_center()
-                    .justify_end()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .child(control),
-            ),
+            .child(top)
+            .children(preview.map(|p| {
+                div().flex().gap(px(16.)).child(div().flex_1().min_w_0().child(p)).child(div().flex_none().w(px(320.)))
+            })),
     )
     .into_any_element()
 }
@@ -466,6 +545,7 @@ pub fn setting_row(
 pub fn group_title(title: &str, hint: Option<&str>) -> Div {
     div()
         .mb(px(6.))
+        .font_features(crate::glyphs::spacing(0.06))
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_secondary())
@@ -638,7 +718,7 @@ fn nav(
                     .items_center()
                     .gap(px(8.))
                     .px(px(8.))
-                    .py(px(5.))
+                    .h(px(28.125))
                     .rounded(px(4.))
                     .cursor_pointer()
                     .when(count == Some(0), |d| d.opacity(0.45))
@@ -665,6 +745,8 @@ fn nav(
 impl GitVolt {
     pub fn settings_set_page(&mut self, id: &str, cx: &mut Context<Self>) {
         self.settings_ui.page = id.to_string();
+        // A field of the page that's going keeps no keyboard: the dialog's Esc still has to reach it.
+        self.focus_next_frame = self.settings_ui.focus.clone();
         self.settings_ui.flash = None;
         self.settings_ui.scroll = ScrollHandle::new();
         if let Some(s) = self.settings_ui.search.clone() {
@@ -839,6 +921,7 @@ pub fn settings_overlay(this: &mut GitVolt, window: &mut Window, cx: &mut Contex
     let panel = div()
         .id("settings-dialog")
         .occlude()
+        .child(crate::ui::spin::cover())
         .relative()
         .flex()
         .flex_none()
@@ -870,23 +953,25 @@ pub fn settings_overlay(this: &mut GitVolt, window: &mut Window, cx: &mut Contex
                 .child(nav(this, &listed, if searching { "" } else { page.id }, counts.as_deref(), cx)),
         )
         .child(
-            div()
-                .relative()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .child(
-                    div()
-                        .id("settings-body")
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll)
-                        .px(px(28.))
-                        .pt(px(18.))
-                        .pb(px(28.))
-                        .children(body),
-                )
-                .child(body_scrollbar(this, cx)),
+            div().relative().flex_1().min_w_0().h_full().child(
+                div()
+                    .flex()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("settings-body")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&scroll)
+                            .px(px(28.))
+                            .pt(px(18.))
+                            .pb(px(28.))
+                            .children(body),
+                    )
+                    .child(crate::ui::scrollbar::vertical("settings-bar", &scroll)),
+            ),
         )
         .child(tip(
             "Close (Esc)",
@@ -916,6 +1001,7 @@ pub fn settings_overlay(this: &mut GitVolt, window: &mut Window, cx: &mut Contex
             .left_0()
             .size_full()
             .occlude()
+            .child(crate::ui::spin::cover())
             .flex()
             .items_center()
             .justify_center()
@@ -931,8 +1017,14 @@ pub fn settings_overlay(this: &mut GitVolt, window: &mut Window, cx: &mut Contex
                     cx.notify();
                 }
             }))
-            .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
-            .on_action(|_: &FocusPrev, window, cx| window.focus_prev(cx))
+            .on_action({
+                let root = focus.clone();
+                move |_: &FocusNext, window, cx| crate::ui::modal::step_focus(&root, false, window, cx)
+            })
+            .on_action({
+                let root = focus.clone();
+                move |_: &FocusPrev, window, cx| crate::ui::modal::step_focus(&root, true, window, cx)
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.close_settings(window, cx)))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 if crate::ui::input::is_typing(window) {
@@ -971,66 +1063,9 @@ pub fn release_listener(cx: &mut Context<GitVolt>) -> AnyElement {
     .into_any_element()
 }
 
-/// The slim thumb over the page's right edge.
-fn body_scrollbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> AnyElement {
-    let handle = this.settings_ui.scroll.clone();
-    let (view, offset, max) =
-        (handle.bounds().size.height.as_f32(), -handle.offset().y.as_f32(), handle.max_offset().y.as_f32());
-    if max <= 0. || view <= 0. {
-        return div().into_any_element();
-    }
-    let content = view + max;
-    let thumb_h = (view * view / content).max(24.);
-    let top = (view - thumb_h) * (offset / max);
-    div()
-        .id("settings-thumb")
-        .absolute()
-        .top(px(top))
-        .right(px(0.))
-        .w(px(10.))
-        .h(px(thumb_h))
-        .child(
-            div()
-                .mx(px(2.))
-                .my(px(2.))
-                .h(px(thumb_h - 4.))
-                .rounded(px(4.))
-                .bg(if this.settings_ui.scroll_drag.is_some() {
-                    theme::scroll_thumb_hover()
-                } else {
-                    theme::scroll_thumb()
-                })
-                .hover(|d| d.bg(theme::scroll_thumb_hover())),
-        )
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                this.settings_ui.scroll_drag = Some((e.position.y.as_f32(), offset));
-                cx.notify();
-            }),
-        )
-        .into_any_element()
-}
-
 impl GitVolt {
     fn on_settings_drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
         self.on_lane_drag(e, cx);
         self.on_float_drag(e, cx);
-        let Some((from, start)) = self.settings_ui.scroll_drag else { return };
-        if e.pressed_button != Some(MouseButton::Left) {
-            self.settings_ui.scroll_drag = None;
-            return;
-        }
-        let handle = self.settings_ui.scroll.clone();
-        let (view, max) = (handle.bounds().size.height.as_f32(), handle.max_offset().y.as_f32());
-        if max <= 0. {
-            return;
-        }
-        let thumb = (view * view / (view + max)).max(24.);
-        let per = max / (view - thumb).max(1.);
-        let to = (start + (e.position.y.as_f32() - from) * per).clamp(0., max);
-        handle.set_offset(point(handle.offset().x, px(-to)));
-        cx.notify();
     }
 }

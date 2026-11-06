@@ -732,6 +732,11 @@ pub fn sections() -> Vec<Section> {
     }
     let rank = |t: &str| ORDER.iter().position(|o| *o == t).unwrap_or(ORDER.len());
     by.sort_by(|x, y| rank(&x.0).cmp(&rank(&y.0)).then_with(|| x.0.cmp(&y.0)));
+    // In the web's order, which its registries make: `assets/shortcut-order.txt` is that list, read from the panel.
+    let order: Vec<&str> = include_str!("../assets/shortcut-order.txt").lines().collect();
+    for (_, rows) in &mut by {
+        rows.sort_by_key(|r| order.iter().position(|o| *o == r.label).unwrap_or(order.len()));
+    }
     by.into_iter().map(|(title, rows)| Section { title, rows }).collect()
 }
 
@@ -771,6 +776,7 @@ fn list_view(input: &Entity<TextInput>, window: &Window, cx: &App) -> AnyElement
             div()
                 .mt(px(14.))
                 .mb(px(4.))
+                .font_features(crate::glyphs::spacing(0.04))
                 .text_size(px(12.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text_secondary())
@@ -816,13 +822,18 @@ fn list_view(input: &Entity<TextInput>, window: &Window, cx: &App) -> AnyElement
         .gap(px(6.))
         .flex_1()
         .min_h_0()
-        .child(div().flex().w(px(220.)).child(controls::clearable(
-            "sc-filter",
-            input,
-            move |_, cx| i2.update(cx, |i, cx| i.set_text("", cx)),
-            window,
-            cx,
-        )))
+        .child(
+            div().flex().w(px(220.)).child(
+                controls::clearable(
+                    "sc-filter",
+                    input,
+                    move |_, cx| i2.update(cx, |i, cx| i.set_text("", cx)),
+                    window,
+                    cx,
+                )
+                .h(px(29.)),
+            ),
+        )
         .child(body)
         .into_any_element()
 }

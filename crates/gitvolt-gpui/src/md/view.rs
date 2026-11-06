@@ -373,6 +373,23 @@ fn set_kids(node: &mut BoxNode, id: u32, new: Vec<BoxNode>) -> bool {
     go(node, id, &mut Some(new))
 }
 
+/// Each `details` of the tree, in order: what a read of the same file again keeps open.
+fn walk_details(node: &mut BoxNode, f: &mut dyn FnMut(&mut bool)) {
+    match &mut node.kind {
+        BoxKind::Details { open, summary, body } => {
+            f(open);
+            walk_details(summary, f);
+            body.iter_mut().for_each(|k| walk_details(k, f));
+        }
+        BoxKind::Flow(kids) => kids.iter_mut().for_each(|k| walk_details(k, f)),
+        BoxKind::Table(t) => {
+            t.rows.iter_mut().for_each(|r| r.cells.iter_mut().for_each(|c| walk_details(&mut c.content, f)))
+        }
+        BoxKind::Columns { cols, .. } => cols.iter_mut().for_each(|k| walk_details(k, f)),
+        _ => {}
+    }
+}
+
 fn toggle_in(node: &mut BoxNode, id: u32) -> bool {
     if node.id == id
         && let BoxKind::Details { open, .. } = &mut node.kind
@@ -476,18 +493,7 @@ impl WinShaper<'_> {
                 });
             }
         }
-        // Advances in whole pixels, as Chromium's are with hinting on.
-        let mut at = 0.;
-        let mut out_w = 0.;
-        let count = glyphs.len();
-        for i in 0..count {
-            let next = glyphs.get(i + 1).map_or(layout.width.as_f32(), |g| g.x);
-            let adv = (next - glyphs[i].x).round();
-            glyphs[i].x = at;
-            at += adv;
-            out_w = at;
-        }
-        Shaped { glyphs, width: out_w }
+        Shaped { glyphs, width: layout.width.as_f32() }
     }
 
     fn image_box(&mut self, slot: u32) -> ImageState {
@@ -1197,6 +1203,16 @@ impl MdState {
         let start = stream[..at].char_indices().rev().take_while(|(_, c)| is_word(*c)).last().map_or(at, |(i, _)| i);
         let end = stream[at..].char_indices().find(|(_, c)| !is_word(*c)).map_or(stream.len(), |(i, _)| at + i);
         (start, end)
+    }
+
+    /// A selection's drag is going on.
+    pub fn text_dragging(&self) -> bool {
+        matches!(self.drag, Drag::Text)
+    }
+
+    /// The pane's box, for what's past its edge.
+    pub fn view_bounds(&self) -> Bounds<Pixels> {
+        self.bounds
     }
 
     pub fn selected_text(&self) -> Option<String> {
@@ -2363,9 +2379,20 @@ impl MdView {
 
     fn adopt(&mut self, result: Result<(Arc<Vec<safe::Dom>>, Built), bool>, cx: &mut Context<Self>) {
         match result {
-            Ok((dom, built)) => {
+            Ok((dom, mut built)) => {
                 let mut st = self.state.borrow_mut();
                 st.dom = Some(dom);
+                // A read of the same file again (a theme switch, a save) keeps what was opened, as the web's DOM does.
+                let mut opened = Vec::new();
+                if let Some(old) = st.doc.as_mut() {
+                    old.built.tops.iter_mut().for_each(|t| walk_details(t, &mut |o| opened.push(*o)));
+                }
+                let mut fresh = 0;
+                built.tops.iter_mut().for_each(|t| walk_details(t, &mut |_| fresh += 1));
+                if fresh == opened.len() {
+                    let mut at = opened.into_iter();
+                    built.tops.iter_mut().for_each(|t| walk_details(t, &mut |o| *o = at.next().unwrap_or(*o)));
+                }
                 st.adopt(built);
                 drop(st);
                 self.colour(cx);
@@ -3091,7 +3118,7 @@ impl MdView {
         cx.notify();
     }
 
-    fn on_move(&mut self, e: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn on_move(&mut self, e: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let mut st = self.state.borrow_mut();
         let pressed = e.pressed_button == Some(MouseButton::Left);
         match st.drag {
@@ -3211,7 +3238,7 @@ impl MdView {
             return;
         }
         let delta = e.delta.pixel_delta(window.line_height());
-        let (dx, dy) = if e.modifiers.shift { (delta.y, px(0.)) } else { (delta.x, delta.y) };
+        let (dx, dy) = (delta.x, delta.y);
         let mut st = self.state.borrow_mut();
         if dx.as_f32() != 0.
             && let Some(block) = st.hit(e.position).hblock

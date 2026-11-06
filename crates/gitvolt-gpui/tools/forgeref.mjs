@@ -7,6 +7,13 @@
 //
 // `steps.mjs` default-exports `async (r) => { ... }`: `r.page` is Playwright's page, and `shot`, `metrics` and `ev`
 // are as in `webref.mjs`.
+import { spawnSync as respawn } from 'node:child_process';
+import { readFileSync as readCgroup } from 'node:fs';
+// In a capped scope of its own (`capped.sh`), with everything it starts: a kill stays there.
+if (!/\/run-[^/]*\.scope$/m.test(readCgroup('/proc/self/cgroup', 'utf8'))) {
+  const again = respawn(new URL('capped.sh', import.meta.url).pathname, [process.execPath, ...process.argv.slice(1)], { stdio: 'inherit' });
+  process.exit(again.status ?? 1);
+}
 import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';

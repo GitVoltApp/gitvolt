@@ -457,13 +457,7 @@ pub fn mr_flyout(
             .cursor_pointer()
             .hover(|d| d.bg(theme::hover_row()))
     };
-    let spin = |n: &'static str, key: &'static str| {
-        icon(n, 14., theme::text_secondary()).with_animation(
-            key,
-            Animation::new(std::time::Duration::from_secs(1)).repeat(),
-            |s, d| s.with_transformation(Transformation::rotate(percentage(d))),
-        )
-    };
+    let spin = |n: &'static str, _key: &'static str| crate::ui::spin::spinner(n, 14., theme::text_secondary());
     let dock_tip = if docked || dock_pref && !dockable {
         "Undock (float over the graph)"
     } else if dockable {
@@ -619,6 +613,7 @@ pub fn mr_flyout(
             .id("mr-flyout")
             .key_context("MrView")
             .occlude()
+            .child(crate::ui::spin::cover())
             .relative()
             .flex()
             .flex_col()

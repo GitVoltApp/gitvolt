@@ -17,6 +17,7 @@ pub mod arm;
 pub mod banner;
 pub mod colour;
 pub mod controls;
+pub mod ease;
 pub mod fuzzy;
 pub mod input;
 pub mod menu;
@@ -24,6 +25,8 @@ pub mod modal;
 pub mod picker;
 pub mod place;
 pub mod popover;
+pub mod scrollbar;
+pub mod spin;
 pub mod toast;
 pub mod tooltip;
 
@@ -116,6 +119,12 @@ impl Ui {
             .filter(|(k, _)| prefixes.iter().any(|p| k.starts_with(p)))
             .map(|(k, b)| (k.to_string(), *b))
             .collect()
+    }
+
+    /// For the real-input flows: every anchor that's shown.
+    pub fn all_anchors(&self) -> Vec<(String, Bounds<Pixels>)> {
+        let current = if self.anchors.is_empty() { &self.last_anchors } else { &self.anchors };
+        current.iter().map(|(k, b)| (k.to_string(), *b)).collect()
     }
 
     pub fn anchor(&self, key: &str) -> Option<Bounds<Pixels>> {
@@ -218,6 +227,7 @@ pub fn set_font(family: SharedString, cx: &mut App) {
 
 /// The next frame's anchors begin here; what armed control or tooltip lost its anchor goes.
 pub fn begin_frame(window: &mut Window, cx: &mut App) {
+    spin::begin_frame();
     let ui = Ui::get_mut(cx);
     if ui.measurer.is_none() {
         ui.measurer = Some(window.text_system().clone());
@@ -234,6 +244,12 @@ pub(crate) fn set_anchor(key: SharedString, bounds: Bounds<Pixels>, cx: &mut App
 
 /// Everything that floats, in the web UI's z-order: the toast, dialogs (800), menus (900), tooltips
 /// and cards (1000), the armed overlay (1010). Goes last in the root.
+/// For a wrapped text: GPUI counts a line's trailing space towards its width, where a browser lets it hang past the edge, so a
+/// last word within a space of the edge went to the next line. A space's room past the edge gives the browser's breaks.
+pub fn hanging(el: Div) -> Div {
+    el.mr(px(-3.))
+}
+
 pub fn overlays(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let mut out = Vec::new();
     out.extend(toast::element(window, cx));

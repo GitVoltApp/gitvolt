@@ -50,7 +50,6 @@ pub struct SettingsUi {
     pub float_all: Option<bool>,
     /// A −/+ button held: the press its repeats belong to.
     pub hold: u64,
-    pub scroll_drag: Option<(f32, f32)>,
     /// A lane being dragged: its index, and where the pointer is over.
     pub lane_drag: Option<(usize, bool, Point<Pixels>)>,
     /// `custom-<hex>` counter for a test; a new id's randomness otherwise.
@@ -58,6 +57,8 @@ pub struct SettingsUi {
     pub fonts_loading: bool,
     pub font_picker: Option<fonts::FontPicker>,
     pub font_preview: Option<String>,
+    /// The Tab stops of a page's switches and selects.
+    pub stops: HashMap<&'static str, FocusHandle>,
     pub font_draft: HashMap<String, String>,
     pub font_asked: HashSet<String>,
     /// Editor pickers' custom command: what's being typed, its error.
@@ -94,12 +95,12 @@ impl Default for SettingsUi {
             all_colours: None,
             float_all: None,
             hold: 0,
-            scroll_drag: None,
             lane_drag: None,
             fonts: None,
             fonts_loading: false,
             font_picker: None,
             font_preview: None,
+            stops: Default::default(),
             font_draft: HashMap::new(),
             font_asked: HashSet::new(),
             editor_custom: HashMap::new(),

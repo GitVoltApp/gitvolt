@@ -51,6 +51,7 @@ struct Snapshot {
     gutter: f32,
     pane: bool,
     minimap: f32,
+    minimap_hover: bool,
     hover_button: Option<(usize, bool)>,
     current_line: usize,
     caret: Option<(usize, usize)>,
@@ -173,6 +174,19 @@ fn editor(s: Snapshot, cx: &mut Context<GitVolt>) -> AnyElement {
             crate::diff::view::edit_keys_of(el, cx)
         };
     el.on_mouse_down(
+        MouseButton::Middle,
+        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+            if index != 2 {
+                return;
+            }
+            this.merge_press(index, e, window, cx);
+            this.end_merge_drag();
+            if let Some(text) = cx.read_from_primary().and_then(|i| i.text()) {
+                this.merge_paste(&text, cx);
+            }
+        }),
+    )
+    .on_mouse_down(
         MouseButton::Left,
         cx.listener(move |this, e: &MouseDownEvent, window, cx| this.merge_press(index, e, window, cx)),
     )
@@ -308,7 +322,7 @@ fn paint_editor(s: &Snapshot, b: Bounds<Pixels>, window: &mut Window, cx: &mut A
         }
         cx.stop_propagation();
         let delta = e.delta.pixel_delta(window.line_height());
-        let (dx, dy) = if e.modifiers.shift { (delta.y, px(0.)) } else { (delta.x, delta.y) };
+        let (dx, dy) = (delta.x * crate::diff::view::MONACO_WHEEL, delta.y * crate::diff::view::MONACO_WHEEL);
         weak.update(cx, |this, cx| {
             this.with_merge(cx, |m, _| {
                 if index >= m.editor_count() {
@@ -340,6 +354,14 @@ fn paint_minimap(s: &Snapshot, b: Bounds<Pixels>, view_right: f32, window: &mut 
     let first = (share * count.saturating_sub(shown) as f32) as usize;
     let width = s.minimap - MINIMAP_GUTTER;
     let area = Bounds::new(point(x, b.origin.y), size(px(width), b.size.height));
+    if s.minimap_hover {
+        let lines_in_view = height / crate::metrics::line_h();
+        let top = (s.scroll / crate::metrics::line_h() - first as f32) * MINIMAP_LINE;
+        window.paint_quad(fill(
+            Bounds::new(point(x, b.origin.y + px(top)), size(px(width), px(lines_in_view * MINIMAP_LINE))),
+            theme::scroll_thumb(),
+        ));
+    }
     window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
         for (i, n) in (first..count.min(first + shown)).enumerate() {
             let y = b.origin.y + px(i as f32 * MINIMAP_LINE);
@@ -672,6 +694,7 @@ fn snapshot_pane(tool: &MergeTool, i: usize, cx: &mut Context<GitVolt>) -> Snaps
         gutter: pane_gutter(),
         pane: true,
         minimap: minimap_width(p.view.width, pane_gutter()),
+        minimap_hover: p.view.minimap_hover,
         hover_button,
         current_line: p.caret.0,
         caret: Some(p.caret),
@@ -704,6 +727,7 @@ fn snapshot_output(tool: &MergeTool, cx: &mut Context<GitVolt>) -> Option<Snapsh
         gutter: out_gutter(),
         pane: false,
         minimap: minimap_width(o.view.width, out_gutter()),
+        minimap_hover: o.view.minimap_hover,
         hover_button: None,
         current_line: caret.0,
         caret: Some(caret),
@@ -1007,6 +1031,7 @@ impl GitVolt {
         let hscroll = m.view(index).hscroll;
         let byte = shape(&text, window).closest_index_for_x(px((x - gutter + hscroll).max(0.)));
         window.focus(&m.view(index).focus.clone(), cx);
+        m.last_pressed = index;
         if index < 2 {
             let p = &mut m.panes[index];
             p.want_col = None;
@@ -1052,6 +1077,17 @@ impl GitVolt {
 
     /// The press drags, wherever the pointer's gone: the root sends it here.
     pub fn on_merge_drag(&mut self, e: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
+        // Past a pane's edge, the text's own drag goes by `text_drag_moved`.
+        if self.tabs.get(self.active).and_then(Tab::merge_shown).is_some_and(|m| {
+            (0..m.editor_count())
+                .any(|i| m.view(i).drag == PaneDrag::Text && !m.view(i).body.get().contains(&e.position))
+        }) {
+            return;
+        }
+        self.merge_drag(e, window, cx);
+    }
+
+    pub fn merge_drag(&mut self, e: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
         let Some(m) = self.tabs.get_mut(self.active).and_then(Tab::merge_shown_mut) else { return };
         let Some(index) = (0..m.editor_count()).find(|i| m.view(*i).drag != PaneDrag::None) else { return };
         if e.pressed_button != Some(MouseButton::Left) {
@@ -1138,7 +1174,9 @@ impl GitVolt {
             - minimap_width(v.width, if index < 2 { pane_gutter() } else { out_gutter() });
         let hover =
             (over && y >= 0. && y < b.size.height.as_f32() && (y + v.scroll) < v.content()).then(|| v.line_at(y));
-        let changed = hover != v.hover || !v.pointer_in;
+        let strip = !over && x < b.size.width.as_f32() - RULER_W && y >= 0. && y < b.size.height.as_f32();
+        let changed = hover != v.hover || !v.pointer_in || strip != v.minimap_hover;
+        v.minimap_hover = strip;
         v.hover = hover;
         v.pointer_in = true;
         if changed {

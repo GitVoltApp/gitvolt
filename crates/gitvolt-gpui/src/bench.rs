@@ -187,6 +187,17 @@ impl GitVolt {
             menu::open_context(rows, point(px(700.), px(160. + row as f32 * 28.)), window, cx);
         } else if let Some(i) = part.strip_prefix("sub").and_then(|n| n.parse::<usize>().ok()) {
             menu::open_sub_for_screenshot(i, window, cx);
+        } else if let Some(label) = part.strip_prefix("settings=") {
+            if let Some(page) = crate::settings::pages::pages().iter().find(|p| p.label == label) {
+                self.show_settings(None, window, cx);
+                self.settings_ui.page = page.id.to_string();
+                cx.notify();
+            }
+        } else if let Some(label) = part.strip_prefix("theme=") {
+            if let Some(t) = crate::theme::builtins().iter().find(|t| t.label == label) {
+                let id = t.id.clone();
+                self.set_settings(move |s| s["theme"] = serde_json::json!(id), cx);
+            }
         } else if part == "hamburger" {
             let rows = crate::commands::hamburger_rows(&weak, self, cx);
             menu::open_below("hamburger", rows, Default::default(), window, cx);
@@ -314,6 +325,7 @@ async fn script(v: &Entity<GitVolt>, file: &str, cx: &mut AsyncWindowContext) {
         let modifiers = match verb {
             "shiftclickon" | "shiftclickrow" => Modifiers::shift(),
             "ctrlclickon" | "ctrlclickrow" => Modifiers::control(),
+            "altclick" => Modifiers { alt: true, ..Default::default() },
             _ => Modifiers::default(),
         };
         let down = move |position, button, click_count| {
@@ -326,8 +338,8 @@ async fn script(v: &Entity<GitVolt>, file: &str, cx: &mut AsyncWindowContext) {
             PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() })
         };
         let events: Vec<PlatformInput> = match verb {
-            "click" | "pick" | "pickv" | "clickon" | "shiftclickon" | "ctrlclickon" | "clickrow" | "shiftclickrow"
-            | "ctrlclickrow"
+            "click" | "altclick" | "pick" | "pickv" | "clickon" | "shiftclickon" | "ctrlclickon" | "clickrow"
+            | "shiftclickrow" | "ctrlclickrow"
                 if verb != "click" && target.is_none() =>
             {
                 Vec::new()
@@ -337,8 +349,10 @@ async fn script(v: &Entity<GitVolt>, file: &str, cx: &mut AsyncWindowContext) {
             {
                 Vec::new()
             }
-            "click" | "pick" | "pickv" | "clickon" | "shiftclickon" | "ctrlclickon" | "clickrow" | "shiftclickrow"
-            | "ctrlclickrow" => vec![moved(xy()), down(xy(), MouseButton::Left, 1), up(xy(), MouseButton::Left, 1)],
+            "click" | "altclick" | "pick" | "pickv" | "clickon" | "shiftclickon" | "ctrlclickon" | "clickrow"
+            | "shiftclickrow" | "ctrlclickrow" => {
+                vec![moved(xy()), down(xy(), MouseButton::Left, 1), up(xy(), MouseButton::Left, 1)]
+            }
             "rclick" | "rclickon" | "rclickrow" => {
                 vec![moved(xy()), down(xy(), MouseButton::Right, 1), up(xy(), MouseButton::Right, 1)]
             }
@@ -410,6 +424,36 @@ async fn script(v: &Entity<GitVolt>, file: &str, cx: &mut AsyncWindowContext) {
                 .ok();
             }
             "wait" => cx.background_executor().timer(Duration::from_millis(rest.parse().unwrap_or(100))).await,
+            // Widths of `[[size, weight, text, family?], ..]` in a file, into `<file>.out`, to set beside the reference's.
+            "measure" => {
+                cx.update(|window, cx| {
+                    let asked: Vec<(f32, f32, String, Option<String>)> = std::fs::read_to_string(&rest)
+                        .ok()
+                        .and_then(|t| serde_json::from_str(&t).ok())
+                        .unwrap_or_default();
+                    let family = v.read(cx).font.clone();
+                    let out: Vec<f32> = asked
+                        .iter()
+                        .map(|(size, weight, text, other)| {
+                            let f = Font {
+                                weight: FontWeight(*weight),
+                                ..font(other.clone().map_or(family.clone(), Into::into))
+                            };
+                            let run = TextRun {
+                                len: text.len(),
+                                font: f,
+                                color: black(),
+                                background_color: None,
+                                underline: None,
+                                strikethrough: None,
+                            };
+                            window.text_system().shape_line(text.clone().into(), px(*size), &[run], None).width.as_f32()
+                        })
+                        .collect();
+                    std::fs::write(format!("{rest}.out"), serde_json::to_string(&out).unwrap_or_default()).ok();
+                })
+                .ok();
+            }
             "select" => v.update(cx, |g, cx| g.select(rest.parse().unwrap_or(0), cx)),
             "open" => v.update(cx, |g, cx| g.open_file(rest.parse().unwrap_or(0), cx)),
             "cmd" => {
@@ -563,6 +607,79 @@ impl GitVolt {
         })
         .to_string()
     }
+}
+
+/// `GITVOLT_DEBUG_PIPE=<fifo>`: for the real-input flows (`tools/flows/`), which have no script inside the app. Each line
+/// written to the fifo answers with what's on screen in `<fifo>.out`: `dump`, the anchors, the menu's rows and where the
+/// window is. A thread blocked on the fifo, so it costs nothing while it's quiet; without the variable, nothing runs.
+pub fn start_debug_pipe(view: Entity<GitVolt>, window: &mut Window, cx: &mut App) {
+    use futures::StreamExt;
+    let Some(fifo) = std::env::var_os("GITVOLT_DEBUG_PIPE").map(std::path::PathBuf::from) else { return };
+    crate::zoom::trace_input();
+    let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+    let reading = fifo.clone();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        // Open for reading and writing: a blocking read then waits across each writer that comes and goes.
+        let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(&reading) else { return };
+        for line in std::io::BufReader::new(file).lines() {
+            if line.is_err() || tx.unbounded_send(()).is_err() {
+                return;
+            }
+        }
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let mut out = fifo.into_os_string();
+            out.push(".out");
+            let tmp = {
+                let mut t = out.clone();
+                t.push(".tmp");
+                t
+            };
+            while rx.next().await.is_some() {
+                let answer = cx.update(|window, cx| {
+                    let mut d: serde_json::Value = serde_json::from_str(&view.read(cx).dump(cx)).unwrap_or_default();
+                    let b = window.window_bounds().get_bounds();
+                    d["window"] = serde_json::json!({
+                        "x": b.origin.x.as_f32(), "y": b.origin.y.as_f32(), "w": b.size.width.as_f32(), "h": b.size.height.as_f32(),
+                        "viewW": window.viewport_size().width.as_f32(), "viewH": window.viewport_size().height.as_f32(),
+                        "active": window.is_window_active(), "visible": window.is_visible(), "maximized": window.is_maximized(),
+                        "scale": window.scale_factor(),
+                    });
+                    d["anchors"] = crate::ui::Ui::get(cx).all_anchors().into_iter().map(|(k, b)| (k, serde_json::json!([b.origin.x.as_f32(), b.origin.y.as_f32(), b.size.width.as_f32(), b.size.height.as_f32()]))).collect::<serde_json::Map<_, _>>().into();
+                    d["menuRows"] = crate::ui::menu::rows_at(cx).into();
+                    d["pickerRows"] = crate::ui::picker::rows_at(cx).into();
+                    d["modals"] = crate::ui::modal::ids(cx).into();
+                    d["popover"] = crate::ui::Ui::get(cx).popover.is_some().into();
+                    d["tooltip"] = crate::ui::Ui::get(cx).tips.text().map(|t| t.to_string()).into();
+                    d["cursor"] = crate::zoom::last_cursor().into();
+                    d["pid"] = std::process::id().into();
+                    d["input"] = crate::zoom::input_trace().into();
+                    let f = crate::zoom::frame_times();
+                    d["frames"] = serde_json::json!({ "n": f.frames, "render": f.render_us, "layoutPaint": f.layout_paint_us, "submit": f.submit_us });
+                    let v = view.read(cx);
+                    let tab = v.tabs.get(v.active);
+                    d["graphRows"] = tab.and_then(|t| t.graph.as_ref()).map_or(Vec::new(), |g| g.rows.iter().take(300).map(|r| serde_json::json!({ "id": r.id, "summary": r.summary })).collect::<Vec<_>>()).into();
+                    d["listOffset"] = tab.map_or(0., |t| t.list.0.borrow().base_handle.offset().y.as_f32()).into();
+                    d["sideScroll"] = tab.map_or(Vec::new(), |t| t.side.scroll.values().map(|h| h.0.borrow().base_handle.offset().y.as_f32()).collect::<Vec<_>>()).into();
+                    d["diff"] = tab.and_then(|t| t.diff.as_ref()).map(|x| serde_json::json!({
+                        "path": x.file.path.to_string(), "view": format!("{:?}", x.view), "mode": format!("{:?}", x.mode), "scroll": x.scroll, "max": x.layout.max_scroll(), "hscroll": x.hscroll,
+                        "selected": x.selected_text(), "cursor": x.cursor, "wrap": x.wrap, "dirty": x.editing_dirty(), "drag": format!("{:?}", x.drag),
+                    })).into();
+                    d["clipboard"] = cx.read_from_clipboard().and_then(|c| c.text()).into();
+                    d["primary"] = cx.read_from_primary().and_then(|c| c.text()).into();
+                    d
+                });
+                if let Ok(d) = answer {
+                    // A rename, so a reader never sees half of it.
+                    if std::fs::write(&tmp, d.to_string()).is_ok() {
+                        std::fs::rename(&tmp, &out).ok();
+                    }
+                }
+            }
+        })
+        .detach();
 }
 
 /// The same run as the CEF build's: settle 5 s, idle 20 s, scroll 16 px per frame for 8 s.

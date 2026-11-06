@@ -207,7 +207,10 @@ impl GitVolt {
         let listed = self.settings_pages();
         for d in crate::settings::pages::defs().iter().filter(|d| listed.iter().any(|p| p.id == d.page)) {
             let weak = this.clone();
-            let page = crate::settings::pages::page(d.page).map_or("", |p| p.label);
+            // `settingEntries`: scope › page › group.
+            let page = crate::settings::pages::page(d.page).map_or(String::new(), |p| {
+                format!("{} › {} › {}", crate::settings::frame::scope_label(p.scope, self), p.label, d.group)
+            });
             let id = d.id;
             out.push(Entry {
                 group: PaletteGroup::Setting,
@@ -519,6 +522,7 @@ fn palette_view(
                     .px(px(14.))
                     .pt(px(6.))
                     .pb(px(2.))
+                    .font_features(crate::glyphs::spacing(0.06))
                     .text_size(px(10.))
                     .text_color(theme::text_disabled())
                     .child(title),

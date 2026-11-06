@@ -1610,6 +1610,7 @@ pub fn create_flyout(
             .id("create-flyout")
             .key_context("MrView")
             .occlude()
+            .child(crate::ui::spin::cover())
             .relative()
             .flex()
             .flex_col()
@@ -1708,7 +1709,11 @@ fn create_form(
         })
     };
     let end_head = |caption: &'static str| {
-        div().text_size(px(10.5)).text_color(theme::text_disabled()).child(caption.to_uppercase())
+        div()
+            .font_features(crate::glyphs::spacing(0.06))
+            .text_size(px(10.5))
+            .text_color(theme::text_disabled())
+            .child(caption.to_uppercase())
     };
     let name_el = |name: String| {
         tip(

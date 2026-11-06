@@ -50,7 +50,7 @@ fn labels(g: &GraphView) -> impl Iterator<Item = (usize, &Chip)> {
 }
 
 /// `findBase`: the base's row, and its branch name (`main` for `origin/main`).
-fn find_base(g: &GraphView, base: &str) -> Option<(usize, String)> {
+pub fn find_base(g: &GraphView, base: &str) -> Option<(usize, String)> {
     for (row, c) in labels(g) {
         if c.local && format!("{HEADS}{}", c.name) == base {
             return Some((row, base[HEADS.len()..].to_string()));
@@ -853,7 +853,15 @@ mod tests {
     use std::prelude::v1::test;
 
     fn local(name: &str) -> Chip {
-        Chip { name: name.to_string().into(), head: false, local: true, remote: false, tag: false, remotes: Vec::new() }
+        Chip {
+            name: name.to_string().into(),
+            head: false,
+            local: true,
+            remote: false,
+            tag: false,
+            remotes: Vec::new(),
+            worktree: None,
+        }
     }
 
     fn row(id: &str, parents: &[&str], chips: Vec<Chip>) -> RowView {
@@ -940,6 +948,7 @@ mod tests {
             remote: true,
             tag: false,
             remotes: vec![("origin".into(), "refs/remotes/origin/main".into())],
+            worktree: None,
         };
         let g = graph(vec![row("m", &[], vec![origin])]);
         assert_eq!(

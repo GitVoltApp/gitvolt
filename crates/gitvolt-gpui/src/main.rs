@@ -17,6 +17,7 @@ mod find;
 mod forge;
 mod format;
 mod gitflow;
+mod glyphs;
 mod goto;
 mod graph;
 mod history;
@@ -50,6 +51,7 @@ mod submodules;
 mod sync;
 mod table;
 mod tabs;
+mod tabstrip;
 mod theme;
 mod ui;
 mod updates;
@@ -72,6 +74,22 @@ use gpui::*;
 use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
+
+/// The window's root: the app, cached, so a frame of what turns over it (`ui::spin`) doesn't lay it out and paint it again.
+struct Root {
+    app: Entity<GitVolt>,
+    layer: Entity<ui::spin::SpinLayer>,
+}
+
+impl Render for Root {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        glyphs::follow(window, cx);
+        let mut full = StyleRefinement::default();
+        full.size.width = Some(relative(1.).into());
+        full.size.height = Some(relative(1.).into());
+        div().size_full().relative().child(AnyView::from(self.app.clone()).cached(full)).child(self.layer.clone())
+    }
+}
 
 struct Assets;
 
@@ -220,9 +238,15 @@ fn main() {
     // The single instance, by this build's own config folder: a later launch hands its path over and goes. A script or a
     // measurement is a process of its own.
     let scripted = ["GITVOLT_BENCH", "GITVOLT_SHOW", "GITVOLT_SCRIPT"].iter().any(|k| std::env::var_os(k).is_some());
-    let (instance, mut forwarded) = if scripted { (None, None) } else { claim_instance(path.as_deref()) };
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a tokio runtime");
     let handle = runtime.handle().clone();
+    // Serving later launches registers its socket with the runtime, so it has to be running by then.
+    let (instance, mut forwarded) = if scripted {
+        (None, None)
+    } else {
+        let _entered = runtime.enter();
+        claim_instance(path.as_deref())
+    };
     // The login shell's environment, captured once: git started meanwhile waits for it, bounded.
     let shell_env = ShellEnv::from_login_shell();
     let cli = GitCli::new(Arc::new(CommandLog::new(1000))).with_shell_env(shell_env.clone());
@@ -236,6 +260,13 @@ fn main() {
     let saved_store = store.clone();
     let saved = store.state();
     let api = with_forge(api.with_store(store), scripted);
+    // This build's log files, in its own cache folder: Settings' Debug logging and Logs folder work on them.
+    let logging = gitvolt_core::paths::cache_base()
+        .and_then(|c| gitvolt_core::logging::init(&c.join(APP_DIR).join("logs"), false, false).ok());
+    let (api, _log_guard) = match logging {
+        Some(l) => (api.with_log_handle(l.handle), Some(l.guard)),
+        None => (api, None),
+    };
     let api = Arc::new(with_openers(api, opener_env));
     runtime.spawn(shell_env.warm());
     // The per-session askpass socket, before anything can run a network command. Without it the app
@@ -288,6 +319,8 @@ fn main() {
                     WindowBounds::Windowed(bounds)
                 }),
                 titlebar: None,
+                // `tauri.conf.json`'s.
+                window_min_size: Some(size(px(900.), px(500.))),
                 window_decorations: Some(if system_title_bar {
                     WindowDecorations::Server
                 } else {
@@ -359,7 +392,9 @@ fn main() {
                 {
                     bench::start(view.clone(), window, cx);
                 }
-                view
+                bench::start_debug_pipe(view.clone(), window, cx);
+                let layer = ui::spin::SpinLayer::new(cx);
+                cx.new(|_| Root { app: view, layer })
             });
             if let Err(e) = result {
                 eprintln!("Couldn't open a window: {e}");

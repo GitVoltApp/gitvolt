@@ -344,20 +344,31 @@ impl GitVolt {
             let creates = error.is_none() && !missing && !locals2.contains(&c.develop);
             let can = usable(&c);
             let (s1, s2) = (send.clone(), send.clone());
-            let mut grid = div().flex().flex_wrap().gap_y(px(10.)).gap_x(px(12.));
+            // The web's grid: columns a little wider than the dialog's content, so the second reaches its padding's edge.
+            let mut grid = div().flex().flex_wrap().w(px(440.)).gap_y(px(12.)).gap_x(px(12.));
             for (i, l) in LABELS.iter().enumerate() {
-                grid = grid.child(div().w(px(206.)).child(labelled(*l, &inputs[i], window, cx)));
+                grid = grid.child(div().w(px(214.)).child(labelled(*l, &inputs[i], window, cx)));
             }
             div()
                 .flex()
                 .flex_col()
-                .gap(px(10.))
+                .gap(px(12.))
                 .child(modal::title(if editing { "Git flow settings" } else { "Set up git flow" }))
                 .child(grid)
                 .children(error.map(err))
                 .when(missing, |d| d.child(err(format!("There's no branch {}: create it first", c.master))))
-                .when(creates, |d| d.child(format!("{} doesn't exist yet: it's created at {}.", c.develop, c.master)))
-                .child("Kept in this repository's git config, where the git flow command line reads them too.")
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .when(creates, |d| {
+                            d.child(format!("{} doesn't exist yet: it's created at {}.", c.develop, c.master))
+                        })
+                        .child(crate::ui::hanging(div()).child(
+                            "Kept in this repository's git config, where the git flow command line reads them too.",
+                        )),
+                )
                 .child(
                     modal::actions_row()
                         .child(controls::tabbable(
@@ -493,7 +504,7 @@ impl GitVolt {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(10.))
+                .gap(px(12.))
                 .child(modal::title(format!("Start a {}", kind_label(k).to_lowercase())))
                 .child(div().flex().gap(px(16.)).children(radios))
                 .child(
@@ -713,7 +724,7 @@ impl GitVolt {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(10.))
+                .gap(px(12.))
                 .child(modal::title(format!("Finish {name}")))
                 .child(format!("Finishing {}, then leaves you on {develop}.", steps.join(", ")))
                 .when(tagged, |d| {

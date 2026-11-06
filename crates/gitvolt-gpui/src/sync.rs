@@ -1597,7 +1597,7 @@ fn push_panel(
         div()
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(12.))
             .child(
                 div()
                     .flex()

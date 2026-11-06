@@ -309,6 +309,10 @@ impl GitVolt {
         });
     }
 
+    pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.insert(text, EditKind::Other, cx);
+    }
+
     fn insert(&mut self, text: &str, kind: EditKind, cx: &mut Context<Self>) {
         self.with_edit(cx, |e| {
             e.buffer.replace(None, text, kind);
@@ -909,7 +913,8 @@ impl EntityInputHandler for GitVolt {
         let at = diff.caret?;
         let y = diff.layout.offsets.get(at.row).copied().unwrap_or(0.) - diff.scroll;
         Some(Bounds::new(
-            bounds.origin + point(px(diff.gutter_w() + at.byte as f32 * 7.8 - diff.hscroll), px(y)),
+            bounds.origin
+                + point(px(diff.gutter_w() + at.byte as f32 * crate::metrics::advance() - diff.hscroll), px(y)),
             size(px(1.), px(crate::metrics::line_h())),
         ))
     }

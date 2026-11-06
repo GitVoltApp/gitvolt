@@ -406,7 +406,7 @@ fn section_head(title: &str, note: Option<&str>) -> Div {
         .items_baseline()
         .gap(px(6.))
         .mb(px(6.))
-        .text_size(px(12.))
+        .text_size(px(13.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_selected())
         .child(title.to_string())
@@ -425,11 +425,15 @@ fn action_choice(key: String, value: &str, read_only: bool, on: OnAction, cx: &m
             div()
                 .id(ElementId::Name(format!("{key}-{a}").into()))
                 .px(px(8.))
-                .py(px(2.))
-                .text_size(px(12.))
-                .when(on_now, |d| d.bg(theme::selected_row()).text_color(theme::text_selected()))
+                .py(px(3.))
+                .when(on_now, |d| {
+                    d.bg(theme::selected_row()).text_color(match a {
+                        "show" => theme::green(),
+                        "hide" => theme::red(),
+                        _ => theme::blue(),
+                    })
+                })
                 .when(!on_now, |d| d.text_color(theme::text_secondary()))
-                .when(read_only && !on_now, |d| d.opacity(0.5))
                 .when(!read_only, |d| d.cursor_pointer().hover(|d| d.bg(theme::hover_row())))
                 .on_click(cx.listener(move |v, _, _, cx| {
                     if !read_only {
@@ -665,7 +669,7 @@ fn rule_row(
             .child(
                 div()
                     .flex_none()
-                    .min_w(px(70.))
+                    .min_w(px(66.))
                     .flex()
                     .justify_end()
                     .text_size(px(12.))
@@ -831,6 +835,7 @@ pub fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) 
             .items_baseline()
             .mb(px(4.))
             .px(px(6.))
+            .font_features(crate::glyphs::spacing(0.06))
             .text_size(px(11.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text_secondary())
@@ -840,7 +845,15 @@ pub fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) 
                     .child(title.to_uppercase())
                     .children(detail.map(|d| div().font_weight(FontWeight::NORMAL).child(format!(" · {d}")))),
             )
-            .when(head, |d| d.child(div().text_size(px(10.)).font_weight(FontWeight::NORMAL).child("in the cycle")))
+            .when(head, |d| {
+                d.child(
+                    div()
+                        .font_features(crate::glyphs::spacing(0.))
+                        .text_size(px(10.))
+                        .font_weight(FontWeight::NORMAL)
+                        .child("in the cycle"),
+                )
+            })
     };
     for (g, title) in [("builtin", "Built in"), ("all", "All repositories"), ("repo", "This repository")] {
         if g == "repo" && !has_repo {
@@ -869,21 +882,14 @@ pub fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) 
         .child(div().mt_auto().px(px(6.)).pt(px(10.)).border_t_1().border_color(theme::section_border()).text_size(px(11.)).line_height(relative(1.45)).text_color(theme::text_secondary()).child("Drag to set the order. The button's click steps through the ticked presets; the ▾ menu always lists them all."));
     // The editor.
     let mut editor = div().flex().flex_col().flex_1().min_w_0().gap(px(14.)).px(px(16.)).pt(px(14.)).pb(px(16.));
-    let label = |t: &str| {
-        div()
-            .mb(px(4.))
-            .text_size(px(11.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme::text_secondary())
-            .child(t.to_string())
-    };
+    let label = |t: &str| div().mb(px(4.)).text_size(px(12.)).text_color(theme::text_secondary()).child(t.to_string());
     let name_field: AnyElement = if read_only {
         div()
             .flex()
             .items_center()
-            .h(px(26.))
+            .h(px(28.))
             .px(px(8.))
-            .w(px(220.))
+            .w_full()
             .rounded(px(4.))
             .bg(theme::app_bg())
             .border_1()
@@ -956,10 +962,10 @@ pub fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) 
             .flex_wrap()
             .items_end()
             .gap(px(16.))
-            .child(div().child(label("Name")).child(name_field))
+            .child(div().flex_1().min_w(px(180.)).child(label("Name")).child(name_field))
             .child(div().child(label("Available in")).child(scope_el)),
     );
-    let mut colours = div().flex().gap(px(6.));
+    let mut colours = div().flex().gap(px(8.));
     for c in GROUP_COLORS {
         let (on, id2) = (p["color"] == c, pid.clone());
         colours = colours.child(crate::ui::tooltip::tip(
@@ -968,12 +974,22 @@ pub fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) 
                 format!("bp-colour:{c}"),
                 div()
                     .id(ElementId::Name(format!("bp-colour-{c}").into()))
-                    .size(px(18.))
+                    .relative()
+                    .size(px(20.))
                     .rounded_full()
                     .bg(preset_colour(c))
                     .border_2()
-                    .border_color(if on { theme::text_selected() } else { transparent_black() })
-                    .when(read_only && !on, |d| d.opacity(0.4))
+                    .border_color(if on { theme::text_selected() } else { preset_colour(c) })
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(theme::panel_bg()),
+                    )
                     .when(!read_only, |d| d.cursor_pointer())
                     .on_click(cx.listener(move |v, _, _, cx| {
                         if !read_only && !on {
@@ -987,7 +1003,7 @@ pub fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) 
     // Rules.
     let rules = p["rules"].as_array().cloned().unwrap_or_default();
     let counts = preview.as_ref().and_then(|v| v["rules"].as_array()).filter(|c| c.len() == rules.len() + 1).cloned();
-    let mut rule_list = div().flex().flex_col();
+    let mut rule_list = div().flex().flex_col().border_1().border_color(theme::section_border()).rounded(px(6.));
     for (i, r) in rules.iter().enumerate() {
         rule_list = rule_list.child(rule_row(
             this,
@@ -1006,7 +1022,11 @@ pub fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) 
             .flex()
             .items_center()
             .gap(px(8.))
+            .min_h(px(30.))
+            .pl(px(4.))
+            .pr(px(8.))
             .py(px(4.))
+            .when(!rules.is_empty(), |d| d.border_t_1().border_color(theme::section_border()))
             .child(div().flex_none().size(px(20.)))
             .child(div().flex_none().w(px(14.)))
             .child(action_choice(
@@ -1023,7 +1043,7 @@ pub fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) 
             .child(
                 div()
                     .flex_none()
-                    .min_w(px(70.))
+                    .min_w(px(66.))
                     .flex()
                     .justify_end()
                     .text_size(px(12.))
@@ -1161,6 +1181,7 @@ pub fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) 
             div()
                 .flex()
                 .flex_col()
+                .gap(px(6.))
                 .child(opt(
                     "bp-fold",
                     "foldMerged",
@@ -1196,13 +1217,22 @@ pub fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) 
     // The summary.
     let num = |k: &str| preview.as_ref().and_then(|v| v[k].as_u64()).map_or("–".to_string(), |n| n.to_string());
     editor = editor.child(match &repo_name {
-        Some(n) => div().text_size(px(12.)).text_color(theme::text_secondary()).child(format!(
-            "In {n} now: {} shown · {} collapsed · {} hidden · {} merged branches folded",
-            num("shown"),
-            num("collapsed"),
-            num("hidden"),
-            num("folded")
-        )),
+        Some(n) => div()
+            .px(px(10.))
+            .py(px(8.))
+            .bg(theme::panel_bg1())
+            .border_1()
+            .border_color(theme::section_border())
+            .rounded(px(4.))
+            .text_size(px(12.))
+            .text_color(theme::text_secondary())
+            .child(format!(
+                "In {n} now: {} shown · {} collapsed · {} hidden · {} merged branches folded",
+                num("shown"),
+                num("collapsed"),
+                num("hidden"),
+                num("folded")
+            )),
         None => hint("Open a repository to see what this preset decides in it."),
     });
     let (e2, copy, del_id, del_name, del_key) =

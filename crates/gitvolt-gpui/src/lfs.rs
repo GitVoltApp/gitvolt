@@ -404,6 +404,7 @@ pub fn lfs_mark_element(on: bool) -> AnyElement {
         .border_1()
         .border_color(theme::section_border())
         .rounded(px(3.))
+        .font_features(crate::glyphs::spacing(0.02))
         .text_size(px(9.))
         .line_height(px(13.))
         .font_weight(FontWeight::SEMIBOLD)

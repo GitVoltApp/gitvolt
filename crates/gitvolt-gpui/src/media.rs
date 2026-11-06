@@ -748,8 +748,7 @@ fn font_pane(
         .bg(theme::app_bg())
         .on_scroll(cx.listener(move |this, e: &ScrollEvent, window, cx| {
             let delta = e.delta.pixel_delta(window.line_height());
-            let (dx, dy) =
-                if e.modifiers.shift { (delta.y.as_f32(), 0.) } else { (delta.x.as_f32(), delta.y.as_f32()) };
+            let (dx, dy) = (delta.x.as_f32(), delta.y.as_f32());
             this.with_diff(cx, |d| {
                 if let Some(m) = d.media.as_mut() {
                     let (my, mx) = m.max_scroll(i);
@@ -819,6 +818,7 @@ fn font_pane(
                                     .flex_none()
                                     .justify_center()
                                     .h(px(15.4))
+                                    .font_features(crate::glyphs::spacing(0.03))
                                     .text_size(px(11.))
                                     .line_height(px(15.4))
                                     .text_color(theme::text_secondary())
@@ -970,6 +970,7 @@ fn player_pane(
             d.child(
                 div()
                     .h(px(15.4))
+                    .font_features(crate::glyphs::spacing(0.03))
                     .text_size(px(11.))
                     .line_height(px(15.4))
                     .text_color(theme::text_secondary())
