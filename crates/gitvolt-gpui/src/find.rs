@@ -556,22 +556,25 @@ pub fn editor_find(find: &FindState, right: f32, window: &Window, cx: &mut Conte
                   run: fn(&mut GitVolt, &mut Context<GitVolt>)| {
         tip(
             tooltip,
-            div()
-                .id(id)
-                .flex()
-                .flex_none()
-                .size(px(20.))
-                .items_center()
-                .justify_center()
-                .rounded(px(3.))
-                .when(!enabled, |d| d.opacity(0.4))
-                .when(enabled, |d| {
-                    d.cursor_pointer()
-                        .hover(|d| d.bg(rgba(if light { 0xb8b8b850 } else { 0x5a5d5e50 })))
-                        .on_click(cx.listener(move |this, _, _, cx| run(this, cx)))
-                })
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(icon(glyph, 16., fg)),
+            crate::ui::anchor(
+                id,
+                div()
+                    .id(id)
+                    .flex()
+                    .flex_none()
+                    .size(px(20.))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(3.))
+                    .when(!enabled, |d| d.opacity(0.4))
+                    .when(enabled, |d| {
+                        d.cursor_pointer()
+                            .hover(|d| d.bg(rgba(if light { 0xb8b8b850 } else { 0x5a5d5e50 })))
+                            .on_click(cx.listener(move |this, _, _, cx| run(this, cx)))
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(icon(glyph, 16., fg)),
+            ),
         )
     };
     div()

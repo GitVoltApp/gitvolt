@@ -58,6 +58,20 @@ pub fn method_label(kind: ForgeKind, m: MergeMethod) -> &'static str {
     }
 }
 
+/// `filter: brightness(1.1)`, the merge button's hover.
+fn brighter(c: Hsla) -> Hsla {
+    Hsla { l: (c.l * 1.1).min(1.), ..c }
+}
+
+/// `.mr-merge-pick`'s left border over the button's ground, between a split button's parts: GPUI has one border colour to an
+/// element, and draws it over the element's children.
+fn pick_divider(ground: Option<Hsla>) -> Div {
+    div()
+        .flex_none()
+        .w(px(1.))
+        .bg(ground.map_or(theme::section_border(), |g| theme::mix(theme::text_on_accent(), 0.35, g)))
+}
+
 fn method_tip(m: MergeMethod) -> &'static str {
     match m {
         MergeMethod::Merge => "Merges with a merge commit",
@@ -651,7 +665,7 @@ pub fn merge_box(
             base.bg(theme::green())
                 .border_color(theme::green())
                 .text_color(theme::text_on_accent())
-                .hover(|d| d.bg(theme::green()))
+                .hover(|d| d.bg(brighter(theme::green())))
         } else {
             base
         };
@@ -674,10 +688,11 @@ pub fn merge_box(
             key,
             mr_button(key, busy.is_none())
                 .px(px(5.))
+                .border_l_0()
                 .rounded_l(px(0.))
-                .border_l_1()
                 .bg(if ready { theme::green() } else { theme::control_bg() })
                 .border_color(if ready { theme::green() } else { theme::section_border() })
+                .when(ready, |d| d.hover(|d| d.bg(brighter(theme::green()))))
                 .child(icon("chevron-down", 14., if ready { theme::text_on_accent() } else { theme::text_disabled() }))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -725,34 +740,40 @@ pub fn merge_box(
             .child(forge_avatar(by, 16.))
             .child(div().font_weight(FontWeight::BOLD).text_color(theme::text_selected()).child(by.name.clone()));
     }
-    let top = div()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .px(px(12.))
-        .py(px(10.))
-        .bg(theme::panel_bg1())
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .size(px(22.))
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(theme::mix(tone_color, 0.18, transparent_black()))
-                .child(dot_icon),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(title_row)
-                .child(div().min_h(px(17.)).text_size(px(12.)).text_color(note_color).child(note.unwrap_or_default())),
-        )
-        .child(crate::ui::anchor("mr-merge-act", div().flex().flex_none().items_center().child(go).children(chevron)));
+    let top =
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(12.))
+            .py(px(10.))
+            .bg(theme::panel_bg1())
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .size(px(22.))
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(theme::mix(tone_color, 0.18, transparent_black()))
+                    .child(dot_icon),
+            )
+            .child(
+                div().flex().flex_col().flex_1().min_w_0().child(title_row).child(
+                    div().min_h(px(17.)).text_size(px(12.)).text_color(note_color).child(note.unwrap_or_default()),
+                ),
+            )
+            .child(crate::ui::anchor(
+                "mr-merge-act",
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_stretch()
+                    .child(go)
+                    .when(pick, |d| d.child(pick_divider(ready.then(theme::green))))
+                    .children(chevron),
+            ));
     let mut section = div()
         .id("mr-merge")
         .flex()
@@ -798,13 +819,15 @@ pub fn merge_box(
             });
         let btn: AnyElement =
             if updating.is_none() { tip(tip_text, btn).into_any_element() } else { btn.into_any_element() };
-        let more = (!others.is_empty()).then(|| {
+        let has_more = !others.is_empty();
+        let more = has_more.then(|| {
             let key = "mr-update-more";
             let (m3, weak, target) = (mr.clone(), cx.weak_entity(), mr.target_branch.clone());
             crate::ui::anchor(
                 key,
                 mr_primary(key, enabled)
                     .px(px(5.))
+                    .border_l_0()
                     .rounded_l(px(0.))
                     .child(icon("chevron-down", 14., theme::text_on_accent()))
                     .on_mouse_down(
@@ -846,7 +869,15 @@ pub fn merge_box(
                 .border_t_1()
                 .border_color(theme::section_border())
                 .child(div().flex_1().min_w(px(200.)).text_size(px(12.)).child(note))
-                .child(div().flex().ml_auto().child(btn).children(more)),
+                .child(
+                    div()
+                        .flex()
+                        .ml_auto()
+                        .items_stretch()
+                        .child(btn)
+                        .when(has_more, |d| d.child(pick_divider(Some(theme::button_primary()))))
+                        .children(more),
+                ),
         );
     }
     if live

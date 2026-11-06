@@ -71,6 +71,8 @@ pub struct RemoteProject {
     pub host: Option<String>,
     pub path: Option<String>,
     pub account: Option<ForgeKind>,
+    /// Which of the host's accounts is used (`ForgeAccount.id`).
+    pub account_id: Option<String>,
     pub project: Option<ForgeProject>,
     pub error: Option<String>,
 }
@@ -110,6 +112,8 @@ pub struct TabForge {
     pub remote_errors: HashMap<String, String>,
     pub owner_avatars: HashMap<String, String>,
     pub me: Option<String>,
+    /// The account behind the target project (`ForgeAccount.id`): the repository's chosen one on the host, else the host's default.
+    pub account_id: Option<String>,
     /// Remote-tracking ref → its MR/PR: the badges.
     pub by_ref: BTreeMap<String, ForgeMr>,
     /// Merged or closed ones that badge nothing: a stack's walk reads them.
@@ -172,6 +176,7 @@ impl Default for TabForge {
             stack_prompted: Default::default(),
             stack_running: Default::default(),
             compare_seen: None,
+            account_id: None,
             kind: None,
             remote: None,
             project: None,

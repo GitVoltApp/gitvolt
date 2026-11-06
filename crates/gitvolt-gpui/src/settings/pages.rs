@@ -39,6 +39,12 @@ pub enum Binding {
     Repo(&'static str, fn() -> Value, Option<After>),
     /// Kept beside the sizes, where the web UI uses localStorage.
     Local(&'static str, fn() -> Value),
+    /// One choice over several stored values. `get` says null where it can't be changed, so there's nothing to reset.
+    Computed {
+        get: fn(&GitVolt) -> Value,
+        set: fn(&mut GitVolt, Value, &mut Context<GitVolt>),
+        default: fn() -> Value,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -148,7 +154,7 @@ fn fixed(text: &'static str) -> fn(&GitVolt) -> String {
     match text {
         "general" => |_| "How GitVolt behaves day to day.".into(),
         "appearance" => |_| {
-            "Density and fonts. The theme and colours are under Theme, the editor font under Diffs and editors, the zoom in the status bar.".into()
+            "Density, the window's title bar and fonts. The theme and colours are under Theme, the editor font under Diffs and editors, the zoom in the status bar.".into()
         },
         "theme" => |_| {
             "The colours of the app, the commit graph and the editors. Density and fonts are under Appearance.".into()
@@ -384,6 +390,23 @@ fn build_defs() -> Vec<Def> {
             Ctl::Custom(density_control),
             Binding::Local("density", || json!("standard")),
         ),
+        // Groups show in the order their first setting comes: Window before Fonts.
+        d(
+            "titleBar",
+            "Title bar",
+            "appearance",
+            "Window",
+            "title bar titlebar separate combined compact system gitvolt tabs space height row browser window frame decorations buttons minimize maximize close native gnome desktop windows macos traffic lights restart",
+            TITLE_BAR_DESCRIPTION,
+            Ctl::Custom(title_bar_control),
+            Binding::Computed {
+                get: |v| {
+                    if v.chrome.system_only { Value::Null } else { json!(crate::chrome::stored_choice(&v.settings)) }
+                },
+                set: |v, c, cx| set_title_bar(v, c.as_str().unwrap_or("separate"), cx),
+                default: || json!("separate"),
+            },
+        ),
         d(
             "uiFontFamily",
             "UI font",
@@ -468,16 +491,6 @@ fn build_defs() -> Vec<Def> {
                 placeholder: "None",
             }),
             app("readingLineWidth", || json!(0)),
-        ),
-        d(
-            "systemTitleBar",
-            "Use the system title bar",
-            "appearance",
-            "Window",
-            "title bar titlebar window frame decorations buttons minimize maximize close native gnome desktop windows macos traffic lights",
-            "The desktop's own title bar and window frame instead of GitVolt's, with ☰ back in the tab bar. Takes effect when GitVolt restarts. An X11 session always has the desktop's.",
-            Ctl::Switch,
-            app("systemTitleBar", || json!(false)),
         ),
         d(
             "theme",
@@ -911,6 +924,16 @@ fn build_defs() -> Vec<Def> {
             Binding::Repo("forgeTargetRemote", || Value::Null, None),
         ),
         d(
+            "forgeAccount",
+            "Forge account",
+            "repository",
+            "Merge requests",
+            "account github gitlab forgejo forge private work multiple identities",
+            "The account for this repository's merge requests, forks and avatars. Automatic: the host's first account in Settings › Accounts.",
+            Ctl::Custom(forge_account_control),
+            Binding::Repo("forgeAccount", || Value::Null, Some(|v, cx| v.forge_account_chosen(cx))),
+        ),
+        d(
             "branchUpdate",
             "Update an MR's branch by",
             "repository",
@@ -943,57 +966,71 @@ fn build_defs() -> Vec<Def> {
     out
 }
 
-fn density_control(this: &mut GitVolt, _: &'static Def, _: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
+const DENSITY_CHOICES: &[(&str, &str)] =
+    &[("compact", "Compact"), ("standard", "Standard"), ("comfortable", "Comfortable")];
+const TITLE_BAR_CHOICES: &[(&str, &str)] = &[("separate", "Separate"), ("combined", "Combined"), ("system", "System")];
+const TITLE_BAR_DESCRIPTION: &str = "• Separate: GitVolt's title bar, above the tabs.\n• Combined: the tabs in the title bar, with ☰ and the window buttons.\n• System: the desktop's own title bar and frame, ☰ in the tab bar.\nTakes effect when GitVolt restarts.";
+
+fn density_control(
+    this: &mut GitVolt,
+    def: &'static Def,
+    window: &mut Window,
+    cx: &mut Context<GitVolt>,
+) -> AnyElement {
     let now = this.prefs["density"].as_str().unwrap_or("standard").to_string();
-    let mut row = div().flex().flex_none().gap(px(16.));
-    for (id, label) in [("compact", "Compact"), ("standard", "Standard"), ("comfortable", "Comfortable")] {
-        let on = now == id;
-        row = row.child(crate::ui::anchor(
-            format!("setting:density:{id}"),
-            radio(
-                id,
-                on,
-                label,
-                cx.listener(move |this, _, _, cx| {
-                    let def = def("density").expect("density");
-                    set_bound(this, &def.binding, json!(id), cx);
-                }),
-            ),
-        ));
-    }
-    row.into_any_element()
+    let set =
+        |this: &mut GitVolt, id, cx: &mut Context<GitVolt>| set_bound(this, &def_of("density").binding, json!(id), cx);
+    frame::choice_group(
+        this,
+        def,
+        frame::Choices { value: &now, options: DENSITY_CHOICES, disabled: false, set },
+        window,
+        cx,
+    )
 }
 
-/// `.radio`.
-pub fn radio(
-    id: &'static str,
-    on: bool,
-    label: &'static str,
-    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    div()
-        .id(id)
+fn set_title_bar(this: &mut GitVolt, choice: &str, cx: &mut Context<GitVolt>) {
+    this.set_settings(
+        |s| {
+            s["systemTitleBar"] = json!(choice == "system");
+            s["compactTitleBar"] = json!(choice == "combined");
+        },
+        cx,
+    );
+}
+
+/// `TitleBarControl`: Separate, Combined or System, and under it Restart GitVolt once the choice isn't what the window was built with. That line keeps
+/// its space while hidden, so nothing moves. In an X11 session it's System, fixed, and the same line says why.
+fn title_bar_control(
+    this: &mut GitVolt,
+    def: &'static Def,
+    window: &mut Window,
+    cx: &mut Context<GitVolt>,
+) -> AnyElement {
+    let chrome = this.chrome;
+    let choice = if chrome.system_only { "system" } else { crate::chrome::stored_choice(&this.settings) };
+    let group = frame::choice_group(
+        this,
+        def,
+        frame::Choices { value: choice, options: TITLE_BAR_CHOICES, disabled: chrome.system_only, set: set_title_bar },
+        window,
+        cx,
+    );
+    let restart = crate::chrome::restart_shown(chrome, &this.settings);
+    let hint = |text: &'static str| div().text_size(px(12.)).text_color(theme::text_secondary()).child(text);
+    let mut line = div()
         .flex()
         .items_center()
-        .gap(px(6.))
-        .cursor_pointer()
-        .on_click(click)
-        .child(
-            div()
-                .flex_none()
-                .ml(px(5.))
-                .mr(px(3.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(13.))
-                .rounded_full()
-                .bg(controls::native_ground())
-                .border_1()
-                .border_color(if on { controls::native_accent() } else { controls::native_border() })
-                .when(on, |d| d.child(div().size(px(7.)).rounded_full().bg(controls::native_accent()))),
-        )
-        .child(label)
+        .justify_end()
+        .gap(px(8.))
+        .h(px(30.))
+        .when(!chrome.system_only && !restart, |d| d.invisible());
+    if chrome.system_only {
+        line = line.child(hint("An X11 session always has the desktop's title bar."));
+    } else {
+        line = line.child(hint("Takes effect after a restart.")).child(frame::restart_button(this, restart, cx));
+    }
+    div().flex().flex_none().flex_col().items_end().gap(px(10.)).child(group).child(line).into_any_element()
 }
 
 fn open_logs(_: &mut GitVolt, _: &'static Def, _: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
@@ -1460,6 +1497,44 @@ fn target_remote(this: &mut GitVolt, def: &'static Def, _: &mut Window, cx: &mut
         .w(px(240.))
         .child(controls::select("setting:forgeTargetRemote", remote, Rc::new(options), None, on_change, cx))
         .into_any_element()
+}
+
+/// `ForgeAccountControl`: which account this repository uses on its forge host (a private and a work one, say).
+fn forge_account_control(
+    this: &mut GitVolt,
+    def: &'static Def,
+    _: &mut Window,
+    cx: &mut Context<GitVolt>,
+) -> AnyElement {
+    this.repo_accounts_wanted(cx);
+    let chosen = bound(this, &def.binding).as_str().map(str::to_string);
+    let options = crate::forge::accounts::forge_account_options(this.repo_accounts_seen(), chosen.as_deref());
+    let options: Vec<(String, SharedString, Option<SharedString>)> =
+        options.into_iter().map(|(v, l)| (v, l.into(), None)).collect();
+    let weak = cx.weak_entity();
+    let on_change: OnSelect<String> = Rc::new(move |v, _, cx| {
+        let value = if v.is_empty() { Value::Null } else { json!(v) };
+        weak.update(cx, |this, cx| set_bound(this, &def.binding, value, cx)).ok();
+    });
+    div()
+        .flex()
+        .flex_none()
+        .w(px(240.))
+        .child(controls::select(
+            "setting:forgeAccount",
+            chosen.unwrap_or_default(),
+            Rc::new(options),
+            None,
+            on_change,
+            cx,
+        ))
+        .into_any_element()
+}
+
+/// `useShown`: whether a setting's row is on its page now. A search finds it all the same.
+pub fn on_its_page(this: &GitVolt, def: &Def) -> bool {
+    def.id != "forgeAccount"
+        || crate::forge::accounts::forge_account_shown(this.repo_accounts_seen(), bound(this, &def.binding).as_str())
 }
 
 fn gitflow_control(this: &mut GitVolt, _: &'static Def, _: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
