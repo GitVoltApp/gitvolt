@@ -1,10 +1,22 @@
 # GPUI rewrite: first slice and measurements
 
-**Status:** in progress on the `gpui-rewrite` branch, beside the CEF app, which stays the product.
+**Status:** in progress on the `gpui-rewrite` branch, beside the CEF app, which stays the product for now.
 `crates/gitvolt-gpui` draws GitVolt's main view natively from the same `gitvolt-core`. It reads, and writes
 through the same `Request`s as the web UI, so hooks, config, credentials and the journal behave the same.
 **The rewrite's goal is the current look, 1:1. The app is ported but for what "Not there yet" and "Differences from the web UI" name, the largest being sounds and films (no playback), and it has run on Linux only.**
-The branch is on main at 55263b6: GitVolt 1.5.0, then Several accounts on one forge and two fixes (section below).
+The branch is on GitVolt 1.6.0 and main at 50ddc69 (sections below).
+
+## GitVolt 1.6.0
+
+What 1.6.0 adds beyond main at 55263b6, `git diff 55263b6..v1.6.0`:
+
+- **Ported, main's 50ddc69:** an action key in the rebase editor moves on to the row after the last selected one, unless it opened a message.
+- **Ported:** a file's Discard runs once until its answer (`discardOnce`), its row with a spinner in its Discard's place and its Stage and menu rows waiting; Discard unstaged one at a time.
+- **In the core, so here too:** git started without a fork, the quicker one-file discard, the first account's keyring name.
+
+## The diff's tints, against Monaco
+
+Compared on one fixture (a word changed, lines removed and added whole, a block of unequal sides) in Inline, Split and Hunk, sampled pixel by pixel, the CEF 1.5.0 package beside this build. A line removed or added whole tints its row, but inline a removed line's tint ends with its text; a paired line with no words of its own changed stays plain; the old numbers' strip keeps the removed tint beside an added line. What differs still: a block of unequal sides pairs its lines by shared words (`align_lines`), not Monaco's character diff, so which words of a paired line are marked can differ, and Split puts a block's hatch after its lines where Monaco may put it between them. Nothing marks the caret in the strip beside the ruler, where Monaco has a tick.
 
 ## GitVolt 1.5.0 and main (55263b6)
 
@@ -153,7 +165,7 @@ Everything above first ran from the tests and from `GITVOLT_SCRIPT`, which sends
 - **Run on Xwayland and native Wayland (`NATIVE=1`), by the suite:** first start, start with a path, tabs restored, a later launch handing its path to the first and exiting 0, quit by the window's button with no socket left, closing with unsaved edits (Save, Esc, Discard), window size kept, maximize and restore, minimize and a later launch bringing it back; a drag's, a double and triple click's and Shift+click's selection in a diff, Ctrl+C into the commit box, a drag past the text's edge; every shortcut of the command table by chord, the arrows, Home, End and the page keys in the graph, Shift+Down; the German layout's AltGr characters and umlauts in a field and `Ctrl+,` `Ctrl+-` `Ctrl++` `Ctrl+=` `Ctrl+/` `Ctrl+0` `Ctrl+Shift+1..3` by physical keys; a spinner's cost and hung fetch's Cancel; a stale save's Overwrite and Reload, a hidden tab's unsaved close, undo and redo in an editor, Discard hunk, Stage hunk; the panel, tab, chip and rebase row drags and Esc in them, the split button's press-hold and press-drag-release, the merge tool's ticks, panes' selections and scroll sync by the ruler and minimap, Rendered Markdown's drag selection (`drags`); fast-forward, a chip drag's menu row, soft and mixed reset, Set upstream, a tag's push and delete on a remote, Copy URL, Remove remote confirmed, the compare's swap; cherry-pick and revert stops through the merge tool; Create worktree, a worktree row's double click, checked-out-elsewhere's links, Remove worktree With branch; saved tab groups, profile delete; system title bar, the git-too-old screen, a folder dialog with no portal; Alt+click; details toggle and a live theme switch with a diagram open; submodule Update, Initialise, Sync URLs, Remove; a file and a repository deleted while open, quick clicks, the smallest window. Random input: about 2,200 actions on each backend and 2,500 more on Xwayland, 1,000 on each after the parity round, and about 1,350 on each on 55263b6's final code, no panic and no hang.
 - **Run on Xwayland only:** the wheel, by the suite in the graph, a diff, the sidebar, a file list and a menu, by hand in Markdown and the merge tool's scroll sync; 4000 commits under the wheel; the right edge's and a corner's resize, a window drag from the title bar and a double click on it; the rebase editor's Undo and Redo of the plan, bare keys, Ctrl+Up and message by double click; the palette's Interactive rebase with an upstream; Rendered Markdown's F7 and ruler; submenus by hover and arming's cancel, by hand. Against the fake forge: an account by the settings page, the MR view's wheel, a note, reply and resolve, a note's edit and delete, a reviewer added, the reaction picker's search, Approve's arming, Create MR's flyout opening.
 - **Added by the 1.5.0 round, on both backends unless it says (`titlebar`):** Separate, Combined and System across real restarts by the button, the new process checked to be this binary in the isolated folders; Restart with unsaved edits, Esc and Discard edits; the groups' keys and Tab; what moves the window (a position only on Xwayland); the bell's two clicks; 30 tabs in Combined; maximized; an X11 session's fixed System, Xwayland only. On Xwayland only (`accounts`, `leftovers`): two accounts on the fake forge, a repository picking the second, a restart keeping it, Remove's caption, no token in the log, profile or dump; the banner's Use, Queue Clear and Resume, Alt+click on a folder, the update dialog's Restart with unsaved edits (under `GITVOLT_FAKE_UPDATE`, so the core then says there's no update to restart into), auto-merge set and cancelled, Discard draft, forks' second page.
-- **Added after the first use by hand (`ruler`, on both backends; `reviewrange`, `mergebtn`, Xwayland):** the overview ruler held by its slider without the view moving, pressed off it centring there, a drag going on off the strip until it's let go; a maximized window's edges doing nothing; a drag from the "+" over three lines, blue while it goes and yellow with the box open; GitHub's Merge split button's height, divider and hover, beside the CEF's in a picture.
+- **Added after the first use by hand (`ruler`, on both backends; `reviewrange`, `mergebtn`, Xwayland):** the overview ruler, File View's minimap and the graph's scrollbar held without the view moving, pressed off the ruler centring there, a drag going on off the strip until it's let go; the open file's row closing it and opening it again; a maximized window's edges doing nothing; a drag from the "+" over three lines, blue while it goes and yellow with the box open; GitHub's Merge split button's height, divider and hover, beside the CEF's in a picture.
 - **Added by the parity round (`strip`, `rows2`, `clone`):** a tab's drag, into, out of and onto a group, a group by its chip, Esc in a drag, the chip's list, Rename in place; settings' Tab stops and the trap, a page's scrollbar track, a lane and a rule dragged, a theme switch with a source diff open, find's toggles, the Colour row's strip, sticky scroll; a clone's Cancel under a hung `git`; the Create flyout's target and draft.
 - **Not run by real input:** a wheel on native Wayland (the fake device has no notch and GPUI drops it; `zoom.rs`'s conversion has a unit test); IME (no input method in the nested compositor); resize edges on Wayland; a clone's credentials; LFS Download (no LFS storage in a fixture); git flow's conflict toast; Rebase stack with merges, a stack push failure; a successful Choose on the Open screen's banner (the nested compositor has no portal to answer); swipe handle, PDF ruler and font bars; `<video>` in Markdown; forge: file, tag, Monaco and remote forge rows, Use as the main remote, the push toast's link, the remote picker, stacks on GitHub and Forgejo, settings and Hosts rows, GitHub's and Forgejo's views; a selection's primary selection across another program; the CEF reference wasn't run under the same input, so "as the web's" here means its code, unless the section below says it was compared.
 
@@ -279,23 +291,23 @@ The Markdown round added `pulldown-cmark` (MIT), `toml` (MIT/Apache), `yaml-rust
 
 ## Measurements
 
-The ported app against the 1.5.0 release, `tools/benchvs.sh`, by turns on one generated repository (4000 commits, 2000 loaded, a 3000-line file with two changes in the working copy), each in a nested KWin at 1600x900 on a virtual 60 Hz output, with the desktop in ordinary use (load 2-3). Three runs each after a warm-up that doesn't count. Timed from pictures, about 30 ms apart, so a time is good to about that; memory and CPU from `/proc`, all the processes of a build. No frame times: a release of the CEF build has no port to ask.
+The ported app against the 1.6.0 release, `tools/benchvs.sh`, by turns on one generated repository (4000 commits, 2000 loaded, a 3000-line file with two changes in the working copy), each in a nested KWin at 1600x900 on a virtual 60 Hz output, with the desktop in ordinary use (load 1-3). Three runs each after a warm-up that doesn't count. Timed from pictures, about 30 ms apart; memory and CPU from `/proc`, all the processes of a build. No frame times: a release of the CEF build has no port to ask.
 
-| | CEF 1.5.0 (Xwayland) | GPUI (Xwayland) | GPUI (Wayland) |
+| | CEF 1.6.0 (Xwayland) | GPUI (Xwayland) | GPUI (Wayland) |
 |---|---|---|---|
-| Start to graph rows, warm | 974-1037 ms | 620-637 ms | 386-409 ms |
-| Open a 3000-line diff, first in the process | 562-595 ms | 24-31 ms | 19-25 ms |
-| Idle CPU, graph | 0.30-0.45% | 0.20-0.25% | 0.05-0.10% |
-| Idle CPU, diff open | 2.6-2.8% | 0.2-0.3% | 0.0-0.1% |
-| CPU while the wheel turns, 20 notches a second | 69-72% of a core | 10.1-10.7% | no wheel there (below) |
-| Memory after settling, PSS | 590-597 MB | 165-166 MB | 167 MB |
-| The same, anonymous | 432-438 MB | 54 MB | 54 MB |
-| The same, RSS summed | 1342-1354 MB, 10 processes | 238-239 MB, 1 process | 224-225 MB, 1 process |
-| With the diff open, PSS | 706-718 MB | 174-175 MB | 174 MB |
+| Start to graph rows, warm | 1003-1055 ms | 648-1138 ms | 373-665 ms |
+| Open a 3000-line diff, first in the process | 549-593 ms | under the method's limit | under the method's limit |
+| Idle CPU, graph | 0.40-0.45% | 0.20-0.25% | 0.05-0.10% |
+| Idle CPU, diff open | 2.1-2.3% | 0.1-0.2% | 0.0-0.1% |
+| CPU while the wheel turns, 20 notches a second | 71-73% of a core | 9.9-11.5% | no wheel there (below) |
+| Memory after settling, PSS | 572-574 MB | 149-153 MB | 145-147 MB |
+| The same, anonymous | 434-436 MB | 54 MB | 54 MB |
+| The same, RSS summed | 1352-1357 MB, 10 processes | 236-240 MB, 1 process | 224-226 MB, 1 process |
+| With the diff open, PSS | 688-697 MB | 159-162 MB | 152-154 MB |
 | GPU memory | 60 MiB | 92 MiB | 92 MiB |
 | Size | 369 MB installed | 122 MB binary, not stripped | same |
 
-The wheel's row isn't one quantity: CEF animates each notch at the display's rate, GPUI moves at once, so GPUI draws about 20 frames a second there where CEF draws about 60. Per frame that's near what the table below found. The fake device has no notch on Wayland. CEF ran with its system title bar (an X11 session) and `system-ui` from no desktop session, and that build's own first diff here is against a smaller file than the table below's. Not measured on the real desktop at its 144 Hz, and not with a forge account; a first run after a boot will be slower for both.
+A diff's time runs from the click's input process returning, so it starts up to some 30 ms late: GPUI's readings were 4-7 ms, which says only that it's drawn within that; CEF's 549-593 ms is good to about the same. Start times spread more on this run than the first's (620-637 and 386-409 ms a day earlier), so the desktop's load shows in them. The wheel's row isn't one quantity: CEF animates each notch at the display's rate, GPUI moves at once, so GPUI draws about 20 frames a second there where CEF draws about 60. Per frame that's near what the table below found. The fake device has no notch on Wayland. CEF ran with its system title bar (an X11 session) and `system-ui` from no desktop session. Not measured on the real desktop at its 144 Hz, and not with a forge account; a first run after a boot will be slower for both.
 
 The table below is the first slice's, kept for its frame times:
 

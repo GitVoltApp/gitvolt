@@ -330,6 +330,8 @@ pub struct GitVolt {
     pub window_height: f32,
     pub git_version: SharedString,
     pub dragging_scrollbar: bool,
+    /// Where on the thumb the press took it.
+    pub scrollbar_grab: f32,
     /// The closed tabs' paths, newest last, for Reopen closed tab.
     pub closed_tabs: Vec<crate::tabs::ClosedTab>,
     pub sidebar_w: f32,
@@ -468,6 +470,7 @@ impl GitVolt {
             font,
             git_version: SharedString::default(),
             dragging_scrollbar: false,
+            scrollbar_grab: 0.,
             closed_tabs: Vec::new(),
             sidebar_w: DEFAULT_SIDEBAR_W,
             sidebar_narrow: false,
@@ -1152,7 +1155,10 @@ impl GitVolt {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let handle = &tab.list.0.borrow().base_handle;
         let max = handle.max_offset().y;
-        let share = ((y - top) / height).clamp(0., 1.);
+        let Some((thumb, _)) = crate::ui::scrollbar::thumb(height.as_f32(), height.as_f32(), max.as_f32(), 0.) else {
+            return;
+        };
+        let share = (((y - top).as_f32() - self.scrollbar_grab) / (height.as_f32() - thumb).max(1.)).clamp(0., 1.);
         handle.set_offset(point(handle.offset().x, -max * share));
         cx.notify();
     }

@@ -24,6 +24,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 pub const COMMIT_QUEUED: &str = "Commit queued";
+pub const DISCARDING: &str = "Discarding…";
 pub const TYPE_A_MESSAGE: &str = "Type a message to commit";
 pub const STAGING_BUSY: &str = "Staging…";
 const VIEW_BAR_H: f32 = 36.;
@@ -481,6 +482,8 @@ pub struct WipUi {
     /// Staging writes sent and not answered: the commit button waits for them.
     pub staging: u32,
     pub discarding: bool,
+    /// The paths a Discard of theirs is running for: until it's answered, it can't be sent again.
+    pub discarding_paths: Vec<String>,
     /// `None`: not asked yet. `Some(None)`: git has no identity.
     pub identity: Option<Option<(String, String)>>,
     pub all_files: bool,
@@ -491,6 +494,11 @@ pub struct WipUi {
 }
 
 impl WipUi {
+    /// `discardingAny`: everything's being discarded, or one of these paths is.
+    pub fn discarding_any(&self, paths: &[String]) -> bool {
+        self.discarding || paths.iter().any(|p| self.discarding_paths.contains(p))
+    }
+
     pub fn new(id: u32, cx: &mut Context<GitVolt>) -> Self {
         let filter = cx.new(|cx| TextInput::new(cx).placeholder("Filter files").claim_escape());
         cx.subscribe(&filter, move |this, _, e: &InputEvent, cx| match e {
@@ -526,6 +534,7 @@ impl WipUi {
             committing: false,
             staging: 0,
             discarding: false,
+            discarding_paths: Vec::new(),
             identity: None,
             all_files: false,
             committing_since: None,
@@ -796,6 +805,18 @@ impl GitVolt {
         send: impl Fn() -> Value + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.staging_write_then(ctx, origin, advance, send, |_| {}, cx);
+    }
+
+    fn staging_write_then(
+        &mut self,
+        ctx: &WriteCtx,
+        origin: ArmOrigin,
+        advance: bool,
+        send: impl Fn() -> Value + 'static,
+        after: impl Fn(&mut Tab) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if self.staging_gate(ctx) {
             return;
         }
@@ -810,6 +831,7 @@ impl GitVolt {
             .on_end(move |this, _, cx| {
                 if let Some(tab) = this.wip_tab_mut(repo) {
                     tab.wip.staging = tab.wip.staging.saturating_sub(1);
+                    after(tab);
                 }
                 cx.notify();
             });
@@ -869,14 +891,34 @@ impl GitVolt {
         );
     }
 
+    /// `discardOnce`: while one of `paths` is being discarded, or everything is, another is a no-op: sent before the first was
+    /// answered it would find nothing left and fail. They're marked until the answer, and the row shows it's running.
     pub fn discard_paths(&mut self, ctx: &WriteCtx, paths: Vec<String>, cx: &mut Context<Self>) {
-        let (repo, worktree) = (ctx.repo, ctx.worktree.clone());
-        self.staging_write(ctx, ArmOrigin::None, true, move || call("discard", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "scope": { "kind": "paths", "paths": paths } })), cx);
+        let Some(tab) = self.wip_tab_mut(ctx.repo) else { return };
+        if tab.wip.discarding_any(&paths) || tab.wip.committing {
+            return;
+        }
+        tab.wip.discarding_paths.extend(paths.iter().cloned());
+        let (repo, worktree, sent) = (ctx.repo, ctx.worktree.clone(), paths.clone());
+        self.staging_write_then(
+            ctx,
+            ArmOrigin::None,
+            true,
+            move || call("discard", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "scope": { "kind": "paths", "paths": paths } })),
+            move |tab| tab.wip.discarding_paths.retain(|p| !sent.contains(p)),
+            cx,
+        );
     }
 
+    /// One at a time per worktree, as Discard all: it has no confirm, so a double click sent two.
     pub fn discard_unstaged(&mut self, ctx: &WriteCtx, cx: &mut Context<Self>) {
+        let Some(tab) = self.wip_tab_mut(ctx.repo) else { return };
+        if tab.wip.discarding || tab.wip.committing {
+            return;
+        }
+        tab.wip.discarding = true;
         let (repo, worktree) = (ctx.repo, ctx.worktree.clone());
-        self.staging_write(ctx, ArmOrigin::None, true, move || call("discard", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "scope": { "kind": "unstaged" } })), cx);
+        self.staging_write_then(ctx, ArmOrigin::None, true, move || call("discard", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "scope": { "kind": "unstaged" } })), |tab| tab.wip.discarding = false, cx);
     }
 
     /// A row's Discard: arms where it started, then discards those files' changes (undoable).
@@ -889,6 +931,10 @@ impl GitVolt {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Already being discarded: nothing to arm.
+        if self.tabs.iter().find(|t| t.id == ctx.repo).is_some_and(|t| t.wip.discarding_any(&paths_of(&files))) {
+            return;
+        }
         let n = files.len();
         let mut req = ArmRequest::danger(discard_arm(n, &name), format!("Discard {name}?"), "Discard");
         req.body = "Its changes are removed. You can undo this.".into();
@@ -1599,12 +1645,13 @@ impl GitVolt {
             );
         }
         let mut discard = Vec::new();
+        let discarding_all = self.tabs.get(self.active).is_some_and(|t| t.wip.discarding);
         if which == Which::Unstaged && !shown.is_empty() && !shown.iter().all(FileChange::is_submodule) {
             let (w2, c2) = (this.clone(), ctx.clone());
             discard.push(MenuRow::action("wip.discardUnstaged", "Discard unstaged changes", "trash-2", "Discard every unstaged change and delete the untracked files; the staged ones stay (you can undo this)", move |_, cx| {
                 let c = c2.clone();
                 w2.update(cx, |v, cx| v.discard_unstaged(&c, cx)).ok();
-            }).disabled_if(queued));
+            }).disabled_if(queued.or(discarding_all.then_some(DISCARDING))));
         }
         discard.push(self.discard_all_row(this));
         grouped(vec![own, discard])
@@ -1620,7 +1667,7 @@ impl GitVolt {
             .unwrap_or(0);
         let reason = match tab {
             Some(t) if t.wip.committing => Some(COMMIT_QUEUED),
-            Some(t) if t.wip.discarding => Some("Discarding…"),
+            Some(t) if t.wip.discarding => Some(DISCARDING),
             Some(t) if t.operation().is_some() => Some("Abort instead"),
             _ if count == 0 => Some("Nothing to discard"),
             _ => None,
@@ -1700,13 +1747,15 @@ impl GitVolt {
                 .disabled_if(queued),
             ];
         }
+        // Being discarded already (its row's button, or this menu again): the answer is on its way.
+        let busy = queued.or(tab.wip.discarding_any(&paths_of(std::slice::from_ref(file))).then_some(DISCARDING));
         let (w1, c1, f1) = (this.clone(), ctx.clone(), file.clone());
         let mut rows = vec![
             MenuRow::action("file.stageFile", "Stage", "plus", "Stage this file's change", move |_, cx| {
                 let (c, p) = (c1.clone(), paths_of(std::slice::from_ref(&f1)));
                 w1.update(cx, |v, cx| v.stage_paths(&c, p, cx)).ok();
             })
-            .disabled_if(queued),
+            .disabled_if(busy),
         ];
         if !file.is_submodule() {
             let (w2, f2) = (this.clone(), file.clone());
@@ -1722,7 +1771,7 @@ impl GitVolt {
                         w2.update(cx, |v, cx| v.discard_files(c, vec![f], n, origin, window, cx)).ok();
                     },
                 )
-                .disabled_if(queued),
+                .disabled_if(busy),
             );
         }
         rows
@@ -1780,13 +1829,21 @@ impl GitVolt {
                 .disabled_if(queued),
             ];
         }
+        let busy = queued.or(self
+            .tabs
+            .get(self.active)
+            .is_some_and(|t| {
+                t.wip
+                    .discarding_any(&paths_of(&under.iter().filter(|f| !f.is_submodule()).cloned().collect::<Vec<_>>()))
+            })
+            .then_some(DISCARDING));
         let (w1, c1, p1) = (this.clone(), ctx.clone(), paths_of(&under));
         let mut rows = vec![
             MenuRow::action("folder.stage", "Stage", "plus", format!("Stage the changes in {path}"), move |_, cx| {
                 let (c, p) = (c1.clone(), p1.clone());
                 w1.update(cx, |v, cx| v.stage_paths(&c, p, cx)).ok();
             })
-            .disabled_if(queued),
+            .disabled_if(busy),
         ];
         let discardable: Vec<FileChange> = under.into_iter().filter(|f| !f.is_submodule()).collect();
         if !discardable.is_empty() {
@@ -1803,7 +1860,7 @@ impl GitVolt {
                         w2.update(cx, |v, cx| v.discard_files(c, f, n, origin, window, cx)).ok();
                     },
                 )
-                .disabled_if(queued),
+                .disabled_if(busy),
             );
         }
         rows
@@ -2038,6 +2095,29 @@ pub enum Tone {
     Positive,
 }
 
+/// `.row-action[data-pending]`: its write runs: the spinner in the icon's box, at full strength, taking no click.
+fn action_pending(id: impl Into<ElementId>, tooltip: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
+    tip(
+        tooltip.into(),
+        div()
+            .id(id.into())
+            .flex()
+            .flex_none()
+            .size(px(22.))
+            .items_center()
+            .justify_center()
+            .rounded(px(3.))
+            .border_1()
+            .border_color(color)
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(crate::commit_box::spinner("row-action-pending", 13., color)),
+    )
+}
+
 /// `.row-action`: an icon button in a row, a press never selecting the row; with `text`, an outlined one.
 pub fn action_icon(
     id: impl Into<ElementId>,
@@ -2153,6 +2233,18 @@ pub fn row_actions(
     let queued = |t: &str| if committing { COMMIT_QUEUED.to_string() } else { t.to_string() };
     let bg = theme::over(if on { theme::selected_row() } else { theme::hover_row() }, theme::panel_bg());
     let narrow = panel_w <= 280.;
+    // Its files are being discarded: the Discard shows it runs, neither button sends another write, and they stay up while it does.
+    let discarding = which == Which::Unstaged
+        && tab.wip.discarding_any(&paths_of(&files.iter().filter(|f| !f.is_submodule()).cloned().collect::<Vec<_>>()));
+    let busy = |t: &str| {
+        if committing {
+            COMMIT_QUEUED.to_string()
+        } else if discarding {
+            DISCARDING.to_string()
+        } else {
+            t.to_string()
+        }
+    };
     let mut bar = div()
         .absolute()
         .right(px(8.))
@@ -2163,7 +2255,7 @@ pub fn row_actions(
         .gap(px(4.))
         .pl(px(6.))
         .bg(bg)
-        .when(!on, |d| d.invisible().group_hover(group.clone(), |d| d.visible()));
+        .when(!on && !discarding, |d| d.invisible().group_hover(group.clone(), |d| d.visible()));
     match which {
         Which::Conflicted => {
             let path = files[0].path.to_string();
@@ -2204,35 +2296,42 @@ pub fn row_actions(
             if !discardable.is_empty() {
                 let (weak, ctx, list, nm, k) = (this.clone(), ctx.clone(), discardable, name.clone(), key.clone());
                 let control: SharedString = format!("{key}:discard").into();
-                bar = bar.child(crate::ui::anchor(
-                    control.clone(),
-                    action_icon(
-                        ElementId::Name(control.clone()),
-                        queued("Discard changes"),
-                        "trash-2",
-                        Tone::Danger,
-                        None,
-                        committing,
-                        move |window, cx| {
-                            let origin = ArmOrigin::Control {
-                                key: format!("{k}:discard").into(),
-                                cover: Some(k.clone()),
-                                grow_right: Some(false),
-                            };
-                            let (ctx, list, nm) = (ctx.clone(), list.clone(), nm.clone());
-                            weak.update(cx, |v, cx| v.discard_files(ctx, list, nm, origin, window, cx)).ok();
-                        },
-                    ),
-                ));
+                if discarding && !committing {
+                    bar = bar.child(crate::ui::anchor(
+                        control.clone(),
+                        action_pending(ElementId::Name(control.clone()), DISCARDING, theme::red()),
+                    ));
+                } else {
+                    bar = bar.child(crate::ui::anchor(
+                        control.clone(),
+                        action_icon(
+                            ElementId::Name(control.clone()),
+                            queued("Discard changes"),
+                            "trash-2",
+                            Tone::Danger,
+                            None,
+                            committing,
+                            move |window, cx| {
+                                let origin = ArmOrigin::Control {
+                                    key: format!("{k}:discard").into(),
+                                    cover: Some(k.clone()),
+                                    grow_right: Some(false),
+                                };
+                                let (ctx, list, nm) = (ctx.clone(), list.clone(), nm.clone());
+                                weak.update(cx, |v, cx| v.discard_files(ctx, list, nm, origin, window, cx)).ok();
+                            },
+                        ),
+                    ));
+                }
             }
             let (weak, ctx, paths) = (this.clone(), ctx.clone(), paths_of(&files));
             bar = bar.child(action_icon(
                 ElementId::Name(format!("{key}:stage").into()),
-                queued("Stage"),
+                busy("Stage"),
                 "plus",
                 Tone::Positive,
                 (!narrow).then(|| "Stage File".into()),
-                committing,
+                committing || discarding,
                 move |_, cx| {
                     let (ctx, paths) = (ctx.clone(), paths.clone());
                     weak.update(cx, |v, cx| v.stage_paths(&ctx, paths, cx)).ok();
@@ -2339,13 +2438,16 @@ fn section_view(
         if which == Which::Unstaged {
             if !shown.iter().all(FileChange::is_submodule) {
                 let (w, c) = (weak.clone(), ctx.clone());
+                let discarding = tab.wip.discarding;
+                let tip_text =
+                    if discarding && !committing { DISCARDING.to_string() } else { queued("Discard unstaged changes") };
                 row = row.child(action_sized(
                     "wip-discard-unstaged",
-                    queued("Discard unstaged changes"),
+                    tip_text,
                     "trash-2",
                     Tone::Danger,
                     None,
-                    committing,
+                    committing || discarding,
                     (24., 24.),
                     move |_, cx| {
                         let c = c.clone();
@@ -2668,7 +2770,7 @@ pub fn wip_panel(
     let discard_tip = if tab.wip.committing {
         COMMIT_QUEUED
     } else if tab.wip.discarding {
-        "Discarding…"
+        DISCARDING
     } else if in_progress {
         "Abort instead"
     } else if count == 0 {
@@ -3422,6 +3524,32 @@ mod ui_tests {
         let s = sent(&window, &cx);
         assert_eq!(s[0]["params"]["scope"]["kind"], "all");
         assert_eq!(s[0]["params"]["scope"]["confirmed"], json!(["a.txt", "c.txt"]));
+    }
+
+    #[gpui::test]
+    fn a_files_discard_runs_once_until_its_answer(cx: &mut TestAppContext) {
+        use gitvolt_core::error::{GbError, GbErrorKind};
+        let (window, mut cx, _rt) = wip_window(cx, &[("a.txt", "M")], &[]);
+        let sent = |window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext| {
+            window
+                .update(cx, |v, _, cx| {
+                    let ctx = v.tabs[v.active].wip_ctx().unwrap();
+                    v.discard_paths(&ctx, vec!["a.txt".into()], cx);
+                    v.discard_paths(&ctx, vec!["a.txt".into()], cx);
+                    (v.tabs[v.active].wip.staging, v.tabs[v.active].wip.discarding_any(&["a.txt".to_string()]))
+                })
+                .unwrap()
+        };
+        assert_eq!(sent(&window, &mut cx), (1, true), "the second click found it running");
+        let e = GbError { kind: GbErrorKind::Io, message: "no".into(), command_id: None, stderr: None, detail: None };
+        window.update(&mut cx, |v, _, cx| v.answer_write(Err(e), cx)).unwrap();
+        cx.run_until_parked();
+        let free = window
+            .read_with(&cx, |v, _| {
+                (v.tabs[v.active].wip.staging, v.tabs[v.active].wip.discarding_any(&["a.txt".to_string()]))
+            })
+            .unwrap();
+        assert_eq!(free, (0, false), "the answer frees it");
     }
 
     #[gpui::test]
