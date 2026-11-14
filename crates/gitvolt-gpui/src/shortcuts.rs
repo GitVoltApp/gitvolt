@@ -37,6 +37,13 @@ const HINTS: &[H] = &[
         context: "(when in the summary)",
     },
     H {
+        id: "key.gitmoji",
+        section: "Commit message",
+        label: "Pick an emoji (gitmojis first)",
+        keys: &[":"],
+        context: "(in the message)",
+    },
+    H {
         id: "key.msgBlur",
         section: "Commit message",
         label: "Leave the message input",

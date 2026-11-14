@@ -513,6 +513,7 @@ impl WipUi {
                 .placeholder_color(theme::wip_input_placeholder())
                 .claim_escape()
                 .claim_arrows()
+                .emoji_completion(crate::ui::input::EmojiPick::Glyph)
         });
         cx.subscribe(&summary, move |this, _, e: &InputEvent, cx| this.commit_field_event(id, true, e, cx)).detach();
         let description = cx.new(|cx| {
@@ -521,6 +522,7 @@ impl WipUi {
                 .placeholder_color(theme::wip_input_placeholder())
                 .claim_escape()
                 .claim_arrows()
+                .emoji_completion(crate::ui::input::EmojiPick::Glyph)
         });
         cx.subscribe(&description, move |this, _, e: &InputEvent, cx| this.commit_field_event(id, false, e, cx))
             .detach();
@@ -2676,7 +2678,12 @@ fn section_view(
                     .filter(|c| c.section == Some(which))
                     .map(|c| crate::manage::create_file_input(c, cx)),
             )
-            .child(list)
+            .child(
+                div().flex().flex_1().min_h_0().child(list).child(crate::ui::scrollbar::vertical(
+                    ("wip-list-bar", which.index()),
+                    &s.list.0.borrow().base_handle,
+                )),
+            )
     });
     let el = div().flex().flex_col().min_h_0().overflow_hidden().child(head).children(body);
     let el = match (closed, basis, conflicted_h) {

@@ -764,13 +764,14 @@ pub fn merge_box(
                     div().min_h(px(17.)).text_size(px(12.)).text_color(note_color).child(note.unwrap_or_default()),
                 ),
             )
+            // Merge alone arms, as the web's button does: the chevron stays beside its label.
             .child(crate::ui::anchor(
-                "mr-merge-act",
+                "mr-merge-buttons",
                 div()
                     .flex()
                     .flex_none()
                     .items_stretch()
-                    .child(go)
+                    .child(crate::ui::anchor("mr-merge-act", go))
                     .when(pick, |d| d.child(pick_divider(ready.then(theme::green))))
                     .children(chevron),
             ));

@@ -336,6 +336,7 @@ impl GitVolt {
                 .placeholder_color(crate::theme::wip_input_placeholder())
                 .claim_escape()
                 .claim_arrows()
+                .emoji_completion(crate::ui::input::EmojiPick::Glyph)
         });
         let description = cx.new(|cx| {
             TextInput::multiline(cx)
@@ -343,6 +344,7 @@ impl GitVolt {
                 .placeholder_color(crate::theme::wip_input_placeholder())
                 .claim_escape()
                 .claim_arrows()
+                .emoji_completion(crate::ui::input::EmojiPick::Glyph)
         });
         cx.subscribe(&summary, move |this, _, e: &InputEvent, cx| this.rebase_message_event(repo, true, e, cx))
             .detach();

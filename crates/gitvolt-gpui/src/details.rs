@@ -1052,12 +1052,17 @@ impl GitVolt {
             tab.wip_worktree().unwrap_or_default().to_string(),
         );
         let summary = cx.new(|cx| {
-            let mut i = crate::ui::input::TextInput::new(cx).claim_escape();
+            let mut i = crate::ui::input::TextInput::new(cx)
+                .claim_escape()
+                .emoji_completion(crate::ui::input::EmojiPick::Glyph);
             i.set_text(&summary_text, cx);
             i
         });
         let body = cx.new(|cx| {
-            let mut i = crate::ui::input::TextInput::multiline(cx).placeholder("Description").claim_escape();
+            let mut i = crate::ui::input::TextInput::multiline(cx)
+                .placeholder("Description")
+                .claim_escape()
+                .emoji_completion(crate::ui::input::EmojiPick::Glyph);
             i.set_text(&body_text, cx);
             i
         });
@@ -1628,7 +1633,15 @@ fn files_view(
         .children(filter_row)
         .children(tree_error)
         .children(creating)
-        .child(list)
+        // Chromium's lane beside the rows, as the sidebar's: the web's list scrolls with one.
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(list)
+                .child(crate::ui::scrollbar::vertical("file-list-bar", &files.list.0.borrow().base_handle)),
+        )
 }
 
 /// What a file list shows: all of it, or a WIP section's part of it.

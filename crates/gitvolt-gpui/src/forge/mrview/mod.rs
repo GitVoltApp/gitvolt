@@ -642,7 +642,7 @@ pub fn mr_flyout(
                 }
             }))
             .child(head)
-            .child(body)
+            .child(crate::ui::arm::bounds("mr-body", body))
             .children(bar)
             .child(
                 div()

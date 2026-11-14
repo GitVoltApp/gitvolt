@@ -302,6 +302,14 @@ pub struct GitVolt {
     pub settings_openers: Option<Rc<Vec<crate::open_in::Opener>>>,
     /// `UpdateState`, as the core says it.
     pub update_state: serde_json::Value,
+    /// Install and restart is under way: a second press does nothing.
+    pub update_running: bool,
+    /// What the install answered (`InstallOutcome`), while the dialog shows it.
+    pub update_outcome: serde_json::Value,
+    /// How this GitVolt was installed (`AppInfo`'s `installKind`): what Install and restart does.
+    pub install_kind: String,
+    /// What the update dialog shows, copied before each frame: the dialog draws while this view does, and can't read it then.
+    pub update_mirror: Rc<std::cell::RefCell<(serde_json::Value, bool, serde_json::Value, String)>>,
     /// Git can't be run, or is too old: nothing works, and this says why (`GitTooOldScreen`).
     pub git_problem: Option<(bool, SharedString)>,
     /// `ProfileMeta[]`: the switcher's list.
@@ -382,6 +390,8 @@ pub struct GitVolt {
     pub last_opener: Option<String>,
     /// Images no longer shown: the frame after they go, the window drops them from its atlas.
     pub retired_images: Rc<std::cell::RefCell<Vec<Arc<RenderImage>>>>,
+    /// After an update: the bell's "Updated to GitVolt …" and Help › What's new.
+    pub whats_new: crate::whats_new::WhatsNew,
     /// Measuring (`GITVOLT_BENCH`, bench.rs): called once per frame.
     pub frame_hook: Option<FrameHook>,
     /// The shown tab's forge poller.
@@ -434,6 +444,11 @@ impl GitVolt {
         crate::ui::Ui::get_mut(cx).app_keys =
             Some(Rc::new(move |k, window, cx| weak.update(cx, |v, cx| v.app_key(k, window, cx)).unwrap_or(false)));
         Self {
+            update_mirror: Default::default(),
+            update_running: false,
+            update_outcome: serde_json::Value::Null,
+            install_kind: "none".into(),
+            whats_new: Default::default(),
             flyout_kb: None,
             after_stack_push: None,
             forge_poller: None,
@@ -578,8 +593,12 @@ impl GitVolt {
             match info.await {
                 Ok(Ok(v)) => {
                     let version = v["gitVersion"].as_str().unwrap_or_default().to_string();
+                    let kind = v["installKind"].as_str().unwrap_or("none").to_string();
                     this.update(cx, |this, cx| {
                         this.git_version = version.into();
+                        if std::env::var_os("GITVOLT_FAKE_UPDATE").is_none() {
+                            this.install_kind = kind;
+                        }
                         this.git_problem = None;
                         cx.notify();
                     })
@@ -2155,6 +2174,8 @@ impl Render for GitVolt {
                 }
             }
         }
+        *self.update_mirror.borrow_mut() =
+            (self.update_state.clone(), self.update_running, self.update_outcome.clone(), self.install_kind.clone());
         let submit_popover = crate::forge::review::zones::submit_popover(self, window, cx);
         let tab = self.tabs.get(self.active);
         let strip = tab.filter(|_| folded && !no_sidebar).map(|t| narrow_strip(t, cx));
