@@ -118,6 +118,11 @@ pub fn place_popover(anchor: Option<Rect>, w: f32, h: f32, vw: f32, vh: f32) -> 
     (left, POPOVER_M.max(top.min(vh - h - POPOVER_M)))
 }
 
+/// `popoverRoom`: the most height a popover at `anchor` has, the larger room below it or above.
+pub fn popover_room(anchor: Rect, vh: f32) -> f32 {
+    (vh - POPOVER_M - anchor.bottom - POPOVER_GAP).max(anchor.top - POPOVER_GAP - POPOVER_M)
+}
+
 /// Which way an armed control's label grows, and how wide it may get: toward the side of `bounds`
 /// with room for it, `preferred` first; with room on neither, the roomier one, clipped.
 pub fn arm_placement(control: (f32, f32), bounds: (f32, f32), needed: f32, preferred: Option<bool>) -> (bool, f32) {
@@ -127,6 +132,17 @@ pub fn arm_placement(control: (f32, f32), bounds: (f32, f32), needed: f32, prefe
     let (first, other) = if first_right { (room_right, room_left) } else { (room_left, room_right) };
     let grow_right = if needed <= first { first_right } else if needed <= other { !first_right } else { roomier_right };
     (grow_right, (control.1 - control.0).max(if grow_right { room_right } else { room_left }))
+}
+
+/// The span an armed label stays inside (`grow.ts`'s `armBounds`): the narrowest container
+/// (`arm::bounds`) the control sits across, else the window, less the edge either way.
+pub fn arm_bounds(control: Rect, containers: impl IntoIterator<Item = Rect>, vw: f32) -> (f32, f32) {
+    let window = (EDGE, vw - EDGE);
+    containers
+        .into_iter()
+        .filter(|c| c.right > c.left && c.left <= control.left && control.right <= c.right && c.top < control.bottom && control.top < c.bottom)
+        .min_by(|a, b| (a.right - a.left).total_cmp(&(b.right - b.left)))
+        .map_or(window, |c| (c.left.max(window.0), c.right.min(window.1)))
 }
 
 /// A child put where `place` says from its measured size and the window's. Use it as a root child,
@@ -239,6 +255,19 @@ mod tests {
         assert_eq!(arm_placement((900., 950.), (0., 1000.), 200., None), (false, 950.));
         assert_eq!(arm_placement((100., 150.), (0., 1000.), 120., Some(false)), (false, 150.));
         assert_eq!(arm_placement((100., 150.), (0., 200.), 500., Some(true)), (false, 150.), "room on neither side: the roomier");
+    }
+
+    #[test]
+    fn an_armed_label_stays_in_its_container() {
+        let merge = Rect { left: 440., right: 520., top: 300., bottom: 328. };
+        let panel = Rect { left: 0., right: 540., top: 100., bottom: 900. };
+        let column = Rect { left: 0., right: 1600., top: 0., bottom: 900. };
+        assert_eq!(arm_bounds(merge, [], 1600.), (8., 1592.), "no container: the window");
+        assert_eq!(arm_bounds(merge, [column, panel], 1600.), (8., 540.), "the narrowest one around it");
+        assert_eq!(arm_bounds(merge, [Rect { left: 600., ..panel }], 1600.), (8., 1592.), "one beside it doesn't count");
+        // A panel's right edge: the label grows left, keeping the button's right edge.
+        assert!(!arm_placement((merge.left, merge.right), arm_bounds(merge, [panel], 1600.), 250., None).0);
+        assert!(arm_placement((merge.left, merge.right), arm_bounds(merge, [], 1600.), 250., None).0, "the window had room right");
     }
 
     #[test]
