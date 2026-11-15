@@ -784,7 +784,7 @@ impl GitVolt {
                         g.rows
                             .iter()
                             .filter(|r| r.wip.is_none())
-                            .map(|r| (r.id.as_ref(), r.summary.as_ref(), r.parents.first().map(String::as_str))),
+                            .map(|r| (r.id.as_ref(), r.summary.as_ref(), r.parents.as_slice())),
                         tip,
                         base,
                     )
