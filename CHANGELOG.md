@@ -8,6 +8,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 ### Fixed
 
 - **An index refresh no longer wakes the file watcher.** `git status` rewriting the index (in a terminal, or GitVolt's own reads) woke it for an empty pass each time.
+- **A submodule opens in a tab of its own.** It showed only "… is not a worktree of this
+  repository": GitVolt took the submodule's git dir (`.git/modules/…`) for its checkout.
 
 ## [1.8.1] - 2026-12-01
 
