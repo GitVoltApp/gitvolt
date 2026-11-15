@@ -43,6 +43,21 @@ async fn every_worktree_of_a_repository_opens_one_handle() {
     drop(ticket);
 }
 
+/// A submodule's git dir is the superproject's `.git/modules/…`, where `git worktree list` names the git dir itself as
+/// the main worktree: opened, it's its checkout, and its graph reads with the checkout as the active worktree.
+#[tokio::test]
+async fn a_submodule_opens_as_its_checkout_and_reads_its_graph() {
+    let r = TestRepo::new();
+    fixtures::submodules(&r);
+    let sub = crate::platform::fs::canonicalize(r.path().join("vendor/parser")).unwrap();
+    let api = api();
+    let s = api.open_repo(sub.to_str().unwrap()).await.unwrap();
+    assert_eq!(s.path, sub.display().to_string(), "its checkout, not its git dir");
+    assert_eq!(s.worktree, sub.display().to_string());
+    let graph = api.graph_payload(s.id, Some(50), None, None, Some(s.worktree.clone()), None).await;
+    assert!(graph.is_ok(), "{:?}", graph.err().map(|e| e.message));
+}
+
 #[tokio::test]
 async fn the_graph_lays_out_the_active_worktree_as_the_open_one() {
     let r = TestRepo::new();
