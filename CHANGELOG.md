@@ -5,9 +5,16 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Changed
+
+- **Tags list newest first,** the latest release on top. The sort button still switches to the folder tree.
+
 ### Fixed
 
 - **An index refresh no longer wakes the file watcher.** `git status` rewriting the index (in a terminal, or GitVolt's own reads) woke it for an empty pass each time.
+- **A merge request whose branch merged its target in lists its commits.** Its header now counts
+  and shows what the branch has and its target hasn't (git's `base..tip`), as the forge does.
+- **The line beside a diff's overview ruler** stands against the ruler, not 10 px to its left.
 - **A submodule opens in a tab of its own.** It showed only "… is not a worktree of this
   repository": GitVolt took the submodule's git dir (`.git/modules/…`) for its checkout.
 
