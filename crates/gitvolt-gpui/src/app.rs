@@ -334,6 +334,9 @@ pub struct GitVolt {
     /// The press now going down closed the bell's menu: its click doesn't open it again.
     pub bell_press_closed: bool,
     pub fetch_missed: bool,
+    /// The tab whose background fetch the busy queue skipped (a user's change cancels one): it runs again once that
+    /// repo's queue is idle, not an interval later.
+    pub fetch_owed: Option<u32>,
     pub window_width: f32,
     pub window_height: f32,
     pub git_version: SharedString,
@@ -472,6 +475,7 @@ impl GitVolt {
             window_press: None,
             bell_press_closed: false,
             fetch_missed: false,
+            fetch_owed: None,
             window_width: 1600.,
             window_height: 900.,
             activity_shown: Default::default(),
@@ -631,7 +635,16 @@ impl GitVolt {
 
     /// One event from the core: what's going on, and what to read again.
     pub fn on_event(&mut self, e: AppEvent, cx: &mut Context<Self>) {
+        let was_idle = match &e {
+            AppEvent::QueueChanged { repo, .. } => Some((*repo, crate::ops::queue_idle(self.ops.queues.get(repo)))),
+            _ => None,
+        };
         self.ops.apply(&e);
+        if let Some((repo, false)) = was_idle
+            && crate::ops::queue_idle(self.ops.queues.get(&repo))
+        {
+            self.fetch_on_idle(repo, cx);
+        }
         self.lfs_on_event(&e, cx);
         match e {
             AppEvent::RepoChanged { repo, .. } => {

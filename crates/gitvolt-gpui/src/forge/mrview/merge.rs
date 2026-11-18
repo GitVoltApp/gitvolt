@@ -635,7 +635,7 @@ pub fn merge_box(
         MergeTone::Bad => theme::red(),
     };
     let dot_icon: AnyElement = if mr.state == MrState::Merging {
-        crate::commit_box::spinner("mr-merge-spin", 13., tone_color).into_any_element()
+        crate::ui::spin::forge_spinner("loader-circle", 13., tone_color).into_any_element()
     } else {
         icon(glyph, 13., tone_color).into_any_element()
     };
