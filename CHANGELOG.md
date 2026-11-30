@@ -5,6 +5,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-11-30
+
 ### Added
 
 - **Stash just some files.** Right-click a file or folder in Staged or Unstaged (or press
