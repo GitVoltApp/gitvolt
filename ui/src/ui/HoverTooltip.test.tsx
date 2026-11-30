@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HoverTooltip, placeShown } from './HoverTooltip';
+import { TooltipHost } from './TooltipHost';
+import { hideTooltip, showTooltip } from './tooltipStore';
 import { countSyntheticPointerEvents } from './pointerRest';
 
 describe('HoverTooltip', () => {
@@ -209,6 +211,55 @@ describe('HoverTooltip', () => {
   });
 });
 
+describe('one tooltip at a time', () => {
+  it('moving onto another trigger hides the first tooltip at once, even when its leave never came', () => {
+    render(<div><HoverTooltip content="tip A"><span>A</span></HoverTooltip><HoverTooltip content="tip B"><span>B</span></HoverTooltip></div>);
+    fireEvent.mouseEnter(screen.getByText('A'));
+    expect(screen.getByRole('tooltip')).toHaveTextContent('tip A');
+    fireEvent.mouseEnter(screen.getByText('B'), { relatedTarget: screen.getByText('A') });
+    expect(screen.getAllByRole('tooltip').map((t) => t.textContent)).toEqual(['tip B']);
+  });
+
+  it('a trigger inside another (a chip and its stack row) takes over its tooltip, and gives it back on leaving for it', () => {
+    render(
+      <HoverTooltip content="outer tip">
+        <span data-testid="outer">
+          outer
+          <HoverTooltip content="inner tip"><span>inner</span></HoverTooltip>
+          <HoverTooltip content={null}><span>quiet</span></HoverTooltip>
+        </span>
+      </HoverTooltip>,
+    );
+    const outer = screen.getByTestId('outer');
+    const tips = () => screen.queryAllByRole('tooltip').map((t) => t.textContent);
+    fireEvent.mouseEnter(outer);
+    expect(tips()).toEqual(['outer tip']);
+    fireEvent.mouseEnter(screen.getByText('inner'), { relatedTarget: outer });
+    expect(tips()).toEqual(['inner tip']);
+    fireEvent.mouseLeave(screen.getByText('inner'), { relatedTarget: outer });
+    expect(tips()).toEqual(['outer tip']);
+    // A trigger with no tooltip of its own still hides the outer one while hovered.
+    fireEvent.mouseEnter(screen.getByText('quiet'), { relatedTarget: outer });
+    expect(tips()).toEqual([]);
+    fireEvent.mouseLeave(screen.getByText('quiet'), { relatedTarget: outer });
+    expect(tips()).toEqual(['outer tip']);
+    // Leaving both at once: nothing comes back.
+    fireEvent.mouseEnter(screen.getByText('inner'), { relatedTarget: outer });
+    fireEvent.mouseLeave(screen.getByText('inner'), { relatedTarget: document.body });
+    expect(tips()).toEqual([]);
+  });
+
+  it('the imperative tooltip (showTooltip) and a hover tooltip never show together', () => {
+    render(<><TooltipHost /><HoverTooltip content="hover tip"><span>target</span></HoverTooltip></>);
+    act(() => showTooltip(new DOMRect(0, 0, 10, 10), 'menu tip'));
+    fireEvent.mouseEnter(screen.getByText('target'));
+    expect(screen.getAllByRole('tooltip').map((t) => t.textContent)).toEqual(['hover tip']);
+    act(() => showTooltip(new DOMRect(0, 0, 10, 10), 'menu tip'));
+    expect(screen.getAllByRole('tooltip').map((t) => t.textContent)).toEqual(['menu tip']);
+    act(() => hideTooltip());
+  });
+});
+
 describe('HoverTooltip placement="pointer"', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -399,6 +450,16 @@ describe('placement near the window edge', () => {
 });
 
 describe('placeShown: a card beside its anchor stays inside the window', () => {
+  it("'right-of': beside the element, centred on the trigger; with no room there, below (or above) all of it, never over it", () => {
+    const size = { width: 200, height: 20 };
+    const anchor = { left: 100, top: 300, bottom: 320, rightOf: { top: 300, right: 400, bottom: 380 } };
+    expect(placeShown(anchor, size)).toEqual({ left: 406, top: 300 });
+    const wide = { width: window.innerWidth - 300, height: 20 };
+    expect(placeShown(anchor, wide).top).toBe(384);
+    const low = { ...anchor, top: window.innerHeight - 60, bottom: window.innerHeight - 40, rightOf: { top: window.innerHeight - 60, right: 400, bottom: window.innerHeight - 10 } };
+    expect(placeShown(low, wide).top).toBe(window.innerHeight - 60 - 4 - 20);
+  });
+
   it('a card that grew taller than the room below its centred spot moves up to fit', () => {
     const vh = window.innerHeight;
     const anchor = { left: 300, top: vh - 40, bottom: vh - 20, leftOf: 700 };

@@ -3,6 +3,7 @@ import { onPointerLeftWindow } from './windowLeave';
 import { createPortal } from 'react-dom';
 import { registerKeys } from './keyRouter';
 import { pointerResting } from './pointerRest';
+import { hideTooltip, hover, type HoverOwner } from './tooltipStore';
 import './tooltip.css';
 
 /** The plain Esc that dismisses a shown tooltip (`HoverTooltip`, `TooltipHost`). */
@@ -26,7 +27,10 @@ export const isDismissKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.ctrlK
  *   message tooltip). `'left-of'` puts it left of the element `leftOf` returns for
  *   the trigger (a panel), its right edge LEFT_OF_GAP px before that element's left edge, centred
  *   on the trigger's height: over the area beside the panel, so it never covers the rows above or
- *   below the hovered one (the file list). Without room there, it goes below.
+ *   below the hovered one (the file list). Without room there, it goes below. `'right-of'` is its
+ *   mirror, right of the element `rightOf` returns (looked up as the tooltip shows, so it may be
+ *   one the hover itself opens: a graph chip's hover stack); without room there it goes below
+ *   that element, flipped above it, so it never covers it either. With no such element, below.
  * - `content` may be a function, called once the delay has elapsed. It can return the content
  *   (e.g. from a cache) or a promise of it: if that takes over `loadingDelayMs` (~100 ms),
  *   `loadingContent` ("Loading…") shows meanwhile. A load that resolves after the pointer left
@@ -35,6 +39,10 @@ export const isDismissKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.ctrlK
  *   outside the tooltip, and on window resize.
  * - Esc dismisses a shown tooltip (WCAG 1.4.13), and does nothing else: it's the key router's
  *   `tooltip` layer (`keyRouter.ts`), so the app's Esc (`useAppEscape`) never sees that press.
+ * - One tooltip at a time, app-wide (`hover` in `tooltipStore.ts`): entering a trigger hides any
+ *   other's tooltip at once. Entering one inside another (a chip's icon, a row of its hover
+ *   stack) hides the outer one until the pointer leaves the inner one for it again. A static
+ *   `content` of null shows nothing but still counts as that inner trigger.
  *
  * Pointer-only: keyboard focus doesn't open it (see the call sites for how keyboard users get
  * the same information).
@@ -49,9 +57,11 @@ export interface HoverTooltipOptions {
   disabled?: boolean;
   loadingDelayMs?: number;
   loadingContent?: ReactNode;
-  placement?: 'below' | 'pointer' | 'left-of';
+  placement?: 'below' | 'pointer' | 'left-of' | 'right-of';
   /** placement 'left-of': the element (e.g. the panel holding the trigger) to sit left of. */
   leftOf?: (trigger: HTMLElement) => Element | null;
+  /** placement 'right-of': the element to sit right of and never cover (null: below as usual). */
+  rightOf?: (trigger: HTMLElement) => Element | null;
 }
 
 type TriggerProps = { onMouseEnter(e: MouseEvent<HTMLElement>): void; onMouseLeave(e: MouseEvent<HTMLElement>): void; onMouseOver(e: MouseEvent<HTMLElement>): void; onMouseMove(e: MouseEvent<HTMLElement>): void };
@@ -70,8 +80,9 @@ const gapFor = (interactive: boolean) => (interactive ? -1 : GAP);
 const isThenable = (v: unknown): v is PromiseLike<ReactNode> => typeof (v as { then?: unknown } | null)?.then === 'function';
 
 /** What the tooltip is placed against: the trigger's box, or (placement 'pointer') the cursor.
- * `leftOf`: placement 'left-of', the left edge of the element it sits left of. */
-type Anchor = { left: number; top: number; bottom: number; leftOf?: number };
+ * `leftOf`: placement 'left-of', the left edge of the element it sits left of. `rightOf`:
+ * placement 'right-of', the box of the element it sits right of. */
+type Anchor = { left: number; top: number; bottom: number; leftOf?: number; rightOf?: { top: number; right: number; bottom: number } };
 /** What's on screen: `node` is null for static content, which then renders live from props. */
 type Shown = { anchor: Anchor; node: ReactNode | null };
 
@@ -90,12 +101,17 @@ export function measureNatural(el: HTMLElement): Size {
   return { width, height };
 }
 
-/** Where a shown tooltip goes: beside its anchor's left (`leftOf`, centred on it and kept inside
- * the window) when there's room, else below it (`placeBelow`). */
-export function placeShown(anchor: Anchor & { leftOf?: number }, size: Size, gap = GAP): { left: number; top: number } {
+/** Where a shown tooltip goes: beside its anchor's left (`leftOf`) or right (`rightOf`), centred on
+ * it and kept inside the window, when there's room; else below it (`placeBelow`), or for
+ * `rightOf` below that element (flipped above it). */
+export function placeShown(anchor: Anchor, size: Size, gap = GAP): { left: number; top: number } {
+  const centred = () => Math.max(EDGE, Math.min((anchor.top + anchor.bottom - size.height) / 2, window.innerHeight - EDGE - size.height));
   const beside = anchor.leftOf === undefined ? null : anchor.leftOf - LEFT_OF_GAP - size.width;
-  if (beside !== null && beside >= EDGE) {
-    return { left: beside, top: Math.max(EDGE, Math.min((anchor.top + anchor.bottom - size.height) / 2, window.innerHeight - EDGE - size.height)) };
+  if (beside !== null && beside >= EDGE) return { left: beside, top: centred() };
+  if (anchor.rightOf) {
+    const left = anchor.rightOf.right + LEFT_OF_GAP;
+    if (left + size.width <= window.innerWidth - EDGE) return { left, top: centred() };
+    return placeBelow({ left: anchor.left, top: Math.min(anchor.top, anchor.rightOf.top), bottom: Math.max(anchor.bottom, anchor.rightOf.bottom) }, size, gap);
   }
   return placeBelow(anchor, size, gap);
 }
@@ -174,7 +190,7 @@ function pointerPosition(x: number, y: number, { width, height }: Size) {
   return { left: Math.max(EDGE, left), top: Math.max(EDGE, top) };
 }
 
-export function useHoverTooltip({ content, delayMs = 0, interactive: interactiveOpt = false, className, disabled = false, loadingDelayMs = 100, loadingContent = 'Loading…', placement = 'below', leftOf }: HoverTooltipOptions) {
+export function useHoverTooltip({ content, delayMs = 0, interactive: interactiveOpt = false, className, disabled = false, loadingDelayMs = 100, loadingContent = 'Loading…', placement = 'below', leftOf, rightOf }: HoverTooltipOptions) {
   const atPointer = placement === 'pointer';
   const interactive = interactiveOpt && !atPointer;
   const [shown, setShown] = useState<Shown | null>(null);
@@ -200,6 +216,13 @@ export function useHoverTooltip({ content, delayMs = 0, interactive: interactive
   contentRef.current = content;
   const leftOfRef = useRef(leftOf);
   leftOfRef.current = leftOf;
+  const rightOfRef = useRef(rightOf);
+  rightOfRef.current = rightOf;
+  // The trigger whose tooltip this one's enter hid, the pointer still inside it (this trigger is
+  // inside that one): it shows again when the pointer leaves this one.
+  const outer = useRef<HoverOwner | null>(null);
+  const resumeRef = useRef<() => void>(() => {});
+  const self = useRef<HoverOwner | null>(null);
 
   const clearTimers = () => {
     for (const t of timers.current) clearTimeout(t);
@@ -211,8 +234,10 @@ export function useHoverTooltip({ content, delayMs = 0, interactive: interactive
     clearTimers();
     disarm.current?.();
     disarm.current = null;
+    if (hover.owner === self.current) hover.owner = null;
     setShown(null);
   }, []);
+  self.current ??= { hide, inside: () => inside.current, resume: () => resumeRef.current(), holds: (n) => !!tipEl.current?.contains(n) };
 
   const arm = () => {
     if (disarm.current) return;
@@ -256,7 +281,17 @@ export function useHoverTooltip({ content, delayMs = 0, interactive: interactive
     clearTimers();
     disarm.current?.();
     disarm.current = null;
+    inside.current = false;
+    if (hover.owner === self.current) hover.owner = null;
   }, []);
+
+  // Beside the `rightOf` element, looked up now: the hover that showed the tooltip may have opened it.
+  const anchorNow = (anchor: Anchor): Anchor => {
+    const el = placement === 'right-of' && triggerEl.current ? rightOfRef.current?.(triggerEl.current) : null;
+    if (!el) return anchor;
+    const { top, right, bottom } = el.getBoundingClientRect();
+    return { ...anchor, rightOf: { top, right, bottom } };
+  };
 
   // Below the trigger, flipped above if it doesn't fit (or next to the pointer), and kept inside
   // the window. Re-run when the content changes ("Loading…" -> the message), since the size
@@ -272,7 +307,7 @@ export function useHoverTooltip({ content, delayMs = 0, interactive: interactive
     if (atPointer) {
       ({ left, top } = pointerPosition(pointer.current.x, pointer.current.y, size));
     } else {
-      ({ left, top } = placeShown(shown.anchor, size, gapFor(interactive)));
+      ({ left, top } = placeShown(anchorNow(shown.anchor), size, gapFor(interactive)));
     }
     tip.style.left = `${left}px`;
     tip.style.top = `${top}px`;
@@ -289,7 +324,7 @@ export function useHoverTooltip({ content, delayMs = 0, interactive: interactive
       if (h === last) return;
       const size = measureNatural(tip);
       // Beside its anchor too (a sidebar MR row's card): it grew, so it may no longer fit there.
-      const p = placeShown(anchor, size, gapFor(interactive));
+      const p = placeShown(anchorNow(anchor), size, gapFor(interactive));
       tip.style.left = `${p.left}px`;
       tip.style.top = `${p.top}px`;
       last = tip.getBoundingClientRect().height;
@@ -315,6 +350,7 @@ export function useHoverTooltip({ content, delayMs = 0, interactive: interactive
       setShown({ anchor, node });
     };
     const c = contentRef.current;
+    if (c === null || c === undefined) return;
     if (typeof c !== 'function') return show(null);
     const result = c();
     if (!isThenable(result)) return show(result);
@@ -337,11 +373,24 @@ export function useHoverTooltip({ content, delayMs = 0, interactive: interactive
     inside.current = true;
     triggerEl.current = e.currentTarget;
     pointer.current = { x: e.clientX, y: e.clientY };
+    const prev = hover.owner;
+    outer.current = prev && prev !== self.current && prev.inside() ? prev : null;
+    start();
+  };
+  const start = () => {
+    // The one-tooltip rule: another trigger's tooltip goes at once (unless this one is in it).
+    const prev = hover.owner;
+    if (prev && prev !== self.current && !(triggerEl.current && prev.holds(triggerEl.current))) prev.hide();
+    hideTooltip();
+    hover.owner = self.current;
     const gen = ++generation.current;
     clearTimers();
     arm();
     if (delayMs <= 0) reveal(gen);
     else timers.current.push(setTimeout(() => reveal(gen), delayMs));
+  };
+  resumeRef.current = () => {
+    if (inside.current && !disabled) start();
   };
   const triggerProps: TriggerProps = {
     onMouseEnter: enter,
@@ -356,7 +405,10 @@ export function useHoverTooltip({ content, delayMs = 0, interactive: interactive
     onMouseLeave(e) {
       inside.current = false;
       if (interactive && isInside(tipEl.current, e.relatedTarget)) return;
+      const back = outer.current;
+      outer.current = null;
       hide();
+      back?.resume();
     },
     onMouseMove(e) {
       // The first move over a trigger whose enter waited for one (above).

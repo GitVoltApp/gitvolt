@@ -17,11 +17,27 @@ export const useTooltip = create<{ tip: Tip | null }>(() => ({ tip: null }));
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 
+/** A `useHoverTooltip` trigger, as the one-tooltip rule sees it. */
+export interface HoverOwner {
+  hide(): void;
+  /** The pointer is still over its trigger (it was entered and not left). */
+  inside(): boolean;
+  /** Shows its tooltip again (the pointer came back to it from a trigger inside it). */
+  resume(): void;
+  /** Its shown tooltip holds `node` (an interactive one's content): that tooltip stays. */
+  holds(node: Node): boolean;
+}
+
+/** The hover trigger whose tooltip shows (or is pending): the app shows one tooltip at a time, so
+ * any other tooltip shown (either kind) hides it first. */
+export const hover: { owner: HoverOwner | null } = { owner: null };
+
 /** Shows `text` next to `target` (an element, or a rect for a target with no element, such as a
  * canvas-drawn node): immediately by default (the app-wide rule), after
  * `delay` ms if given. */
 export function showTooltip(target: Element | DOMRect, text: string, delay = 0, placement: TooltipPlacement = 'below'): void {
   clearTimeout(timer);
+  hover.owner?.hide();
   const show = () => useTooltip.setState({ tip: { text, rect: target instanceof Element ? target.getBoundingClientRect() : target, placement } });
   if (delay > 0) timer = setTimeout(show, delay);
   else show();

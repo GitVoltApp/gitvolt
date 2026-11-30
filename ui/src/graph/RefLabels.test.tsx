@@ -414,6 +414,33 @@ describe("a worktree's detached-HEAD chip", () => {
     expect(onContextMenu).toHaveBeenCalledWith(label, expect.anything());
   });
 
+  it("the chip's tooltip sits beside its open stack, and gives way at once to the next row and its icons", () => {
+    const labels = [wt('wt-with-a-long-folder-name'), remoteOnly('dev', 'origin')];
+    const { container } = render(<RefLabels labels={labels} color={0} width={90} sha={sha} />);
+    const chip = container.querySelector<HTMLElement>('.ref-labels > .ref-worktree')!;
+    const box = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.classList.contains('ref-stack')) return new DOMRect(100, 40, 240, 44);
+      if (this === chip) return new DOMRect(100, 40, 80, 22);
+      return new DOMRect(0, 0, 0, 0);
+    });
+    const tips = () => screen.queryAllByRole('tooltip').map((t) => t.textContent);
+    fireEvent.mouseEnter(chip);
+    expect(tips()).toEqual(['/src/wt-with-a-long-folder-name (HEAD detached at ccccccc)']);
+    // Right of the stack, at the chip's height: not over the row below it.
+    expect(screen.getByRole('tooltip').style.left).toBe(`${340 + 6}px`);
+    expect(screen.getByRole('tooltip').style.top).toBe('51px');
+    const next = [...container.querySelectorAll<HTMLElement>('.ref-stack-row')][1];
+    fireEvent.mouseEnter(next, { relatedTarget: chip });
+    expect(tips()).toEqual([]);
+    const icon = next.querySelector<HTMLElement>('.ref-icon')!;
+    fireEvent.mouseEnter(icon, { relatedTarget: next });
+    expect(tips()).toEqual(['origin → dev (Remote)']);
+    fireEvent.mouseLeave(icon, { relatedTarget: next });
+    fireEvent.mouseLeave(next, { relatedTarget: chip });
+    expect(tips()).toEqual(['/src/wt-with-a-long-folder-name (HEAD detached at ccccccc)']);
+    box.mockRestore();
+  });
+
   it("a hidden one's row in the hover stack: its tooltip, and a click bubbles to the row", () => {
     const onRowClick = vi.fn();
     const hidden = wt('wt-hidden-in-the-stack');

@@ -60,10 +60,10 @@ function TagSources({ label, tabId }: { label: RefLabel; tabId: string }) {
  * resting chip once the chip is hovered, but the browser only moves the hover onto the copy on
  * the next pointer move (or a later synthetic one), so a pointer that lands straight on a resting
  * icon gets its tooltip at once from that icon. The wrapper is the same in both, so the copy lays
- * out exactly like the chip.
+ * out exactly like the chip. In the hover stack, its tooltip goes beside the stack (`inStack`).
  */
 function SourceIcon({ tip, other = false, children }: { tip: ReactNode; /** A tag the remote has at another commit: orange. */ other?: boolean; children: ReactNode }) {
-  const { triggerProps, tooltip } = useHoverTooltip({ content: tip });
+  const { triggerProps, tooltip } = useHoverTooltip({ content: tip, ...inStack });
   return (
     <span className={other ? 'ref-icon ref-icon-other' : 'ref-icon'} {...triggerProps}>
       {children}
@@ -71,6 +71,11 @@ function SourceIcon({ tip, other = false, children }: { tip: ReactNode; /** A ta
     </span>
   );
 }
+
+/** A tooltip from the hover stack (a row's, a row's icon's, or the chip's while its stack is open)
+ * goes right of the stack, at the hovered row's height, never over the rows the pointer may move
+ * to next; with no room there, below or above the whole stack. */
+const inStack = { placement: 'right-of', rightOf: (t: HTMLElement) => t.closest('.ref-stack') } as const;
 
 /** The branch a rebase is replaying, at HEAD's row while its worktree rebases:
  * a spinner and the name, dashed. HEAD is detached then, so the branch has no chip of its own.
@@ -155,7 +160,8 @@ function ChipContent({ label, full = false, compact = false }: { label: RefLabel
 function Chip({ color, className = 'ref-label', content, refs = NO_REFS, onBranchHover, onContextMenu, onDoubleClick, onClick, stack, tip, ariaLabel, dragRef }: { onClick?: (e: MouseEvent<HTMLElement>) => void; /** Omitted: the lane colour inherited from `.ref-labels`. */ color?: string; className?: string; content: (full: boolean) => ReactNode; stack?: () => ReactNode; refs?: readonly string[]; onBranchHover?: BranchHover; onContextMenu?: (e: MouseEvent<HTMLElement>) => void; onDoubleClick?: (e: MouseEvent<HTMLElement>) => void; /** The chip's own instant tooltip (the rebasing, the icon-only detached HEAD and the worktree chips). */ tip?: ReactNode; ariaLabel?: string; /** A local branch's chip: its ref, as a branch drag's source or target (branchDrag.ts). */ dragRef?: string | null }) {
   const [expanded, setExpanded] = useState(false);
   const dragClass = useBranchDragClass(dragRef);
-  const { triggerProps, tooltip } = useHoverTooltip({ content: tip ?? null, disabled: tip === undefined });
+  // Its stack, once open, lies under it: the tooltip goes beside it.
+  const { triggerProps, tooltip } = useHoverTooltip({ content: tip ?? null, disabled: tip === undefined, placement: 'right-of', rightOf: (t) => t.querySelector(':scope > .ref-stack') });
   // Entering a branch chip starts its branch's focus, leaving ends it. A chip unmounted
   // under the pointer (scrolled out of the virtual window) never gets its mouseleave: end it then.
   const focusing = useRef<BranchHover | null>(null);
@@ -204,9 +210,11 @@ function StackRow({ label, sha, first, onBranchHover, onContextMenu, onDoubleCli
   const focusing = useRef<BranchHover | null>(null);
   useEffect(() => () => focusing.current?.(null), []);
   // A tag's row has the tag's tooltip, as its chip does, and a worktree's its
-  // path; not the first row, which lies over that chip and its own tooltip (`first`).
+  // path; not the first row, which lies over that chip and its own tooltip (`first`). Another
+  // row with no tooltip still takes the hover from the chip's (null content): its tooltip is
+  // about the first row.
   const wt = detachedWorktreeOf(label);
-  const { triggerProps, tooltip } = useHoverTooltip({ content: label.tag ? <TagTip annotation={label.annotation} sha={sha} /> : wt ? worktreeTip(wt, sha) : null, disabled: !(label.tag || wt) || first });
+  const { triggerProps, tooltip } = useHoverTooltip({ content: label.tag ? <TagTip annotation={label.annotation} sha={sha} /> : wt ? worktreeTip(wt, sha) : null, disabled: first, ...inStack });
   const dragClass = useBranchDragClass(label.local);
   return (
     <span
