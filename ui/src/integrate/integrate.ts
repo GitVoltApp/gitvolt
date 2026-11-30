@@ -21,8 +21,9 @@ export interface IntegrateRun { ff(y: string): void; go(kind: IntegrateKind, y: 
  * The Integrate group for a branch label chip `Y`, with HEAD on `X`: Fast-forward Y
  * to X (Y local), Fast-forward X to Y when possible, Merge Y into X, Rebase X onto Y.
  * If Y is already in X's history, only Fast-forward Y to X applies, unless Y is checked
- * out in a worktree. Merge creates a commit when a fast-forward is possible or ancestry
- * is unknown. With diverged branches it uses git's ordinary merge behavior.
+ * out in a worktree. When X could fast-forward to Y, Merge makes a merge commit all the same
+ * (`--no-ff`: the fast-forward has its own row); otherwise, diverged or not loaded, it's a plain
+ * `git merge`, so the repository's merge settings apply as in a terminal.
  * Greyed with `busy` during another merge or rebase, or on a detached HEAD.
  */
 export function integrateRows(t: CommitTarget, env: Pick<MenuEnv, 'headBranch'> & Partial<Pick<MenuEnv, 'headSha' | 'isAncestor' | 'sidebar'>>, busy: string | null, run: IntegrateRun = { ff: () => {}, go: () => {} }): MenuRow[] {
@@ -43,8 +44,8 @@ export function integrateRows(t: CommitTarget, env: Pick<MenuEnv, 'headBranch'> 
   // X in Y's history: the fast-forward runs `--ff-only`, so its label and result agree whatever `merge.ff` says.
   const inY = env.headSha ? env.isAncestor?.(env.headSha, t.sha) ?? null : null;
   if (inY === true && t.sha !== env.headSha) rows.push({ kind: 'action', id: 'integrate.ffOnly', label: `Fast-forward ${x} to ${target}`, icon: FastForward, tooltip: `Moves ${x} up to ${target}; no merge commit is made`, run: () => run.go('merge', target, true), disabledReason });
-  const mergeCommit = inY !== false;
-  rows.push({ kind: 'action', id: 'integrate.merge', label: `Merge ${target} into ${x}`, icon: GitMerge, tooltip: mergeCommit ? `Create a merge commit on ${x} with ${target} as its second parent` : `git merge ${target} on ${x}`, run: () => run.go(mergeCommit ? 'mergeCommit' : 'merge', target), disabledReason });
+  const mergeCommit = inY === true;
+  rows.push({ kind: 'action', id: 'integrate.merge', label: `Merge ${target} into ${x}`, icon: GitMerge, tooltip: mergeCommit ? `Makes a merge commit, though ${x} could fast-forward to ${target}` : `git merge ${target} on ${x}`, run: () => run.go(mergeCommit ? 'mergeCommit' : 'merge', target), disabledReason });
   rows.push({ kind: 'action', id: 'integrate.rebase', label: `Rebase ${x} onto ${target}`, icon: GitPullRequestArrow, tooltip: `git rebase ${target} on ${x}`, run: () => run.go('rebase', target), disabledReason });
   return rows;
 }

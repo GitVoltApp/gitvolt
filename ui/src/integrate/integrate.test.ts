@@ -70,7 +70,8 @@ describe('integrate', () => {
     const unknown = action('integrate.merge', () => null);
     expect(unknown.row.label).toBe('Merge feature/x into main');
     unknown.row.run();
-    expect(unknown.go).toHaveBeenCalledWith('mergeCommit', 'feature/x');
+    // Not loaded: a plain merge, so the repository's merge settings decide, as in a terminal.
+    expect(unknown.go).toHaveBeenCalledWith('merge', 'feature/x');
     vi.spyOn(api, 'integratePreview').mockResolvedValue(preview({}));
     const send = vi.spyOn(api, 'integrate').mockResolvedValue(ok({ status: 'done', commits: 1, fastForward: true }) as never);
     await startIntegrate(ctx, 'merge', 'feature/x', 'main', true);
@@ -84,7 +85,7 @@ describe('integrate', () => {
     const merge = rows.find((r) => r.kind === 'action' && r.id === 'integrate.merge');
     if (merge?.kind !== 'action') throw new Error('Missing merge commit action');
     expect(merge.label).toBe('Merge feature/x into develop');
-    expect(merge.tooltip).toContain('Create a merge commit');
+    expect(merge.tooltip).toBe('Makes a merge commit, though develop could fast-forward to feature/x');
     merge.run();
     expect(go).toHaveBeenCalledWith('mergeCommit', 'feature/x');
 

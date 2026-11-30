@@ -10,6 +10,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 - **Stash just some files.** Right-click a file or folder in Staged or Unstaged (or press
   Ctrl+Alt+Shift+S on the open file) to stash only its changes in that list; Pop puts them back
   there, and the rest stays as it is. "Add … to <latest stash>" builds one stash up from such bits.
+- **Merge with a merge commit when a fast-forward would do.** A branch menu or drop onto a branch
+  that's only behind now offers Merge beside Fast-forward, keeping both parents (#35).
 
 ### Fixed
 
