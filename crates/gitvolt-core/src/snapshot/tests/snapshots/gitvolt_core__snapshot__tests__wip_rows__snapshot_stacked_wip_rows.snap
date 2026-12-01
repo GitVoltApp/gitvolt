@@ -1,5 +1,5 @@
 ---
-source: crates/gitvolt-core/src/snapshot.rs
+source: crates/gitvolt-core/src/snapshot/tests/wip_rows.rs
 expression: "build(&r, BuildOptions::default()).await.ascii()"
 ---
 W        // WIP (main)

@@ -1,0 +1,54 @@
+use super::*;
+use crate::testing::{fixtures, isolated_git_env, TestRepo};
+
+mod avatars;
+mod dispatch;
+mod forge;
+mod logs;
+mod never_writes;
+mod openers;
+mod reads;
+mod worktrees;
+
+fn api() -> Api {
+    Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()), Some("/launch/path".into()))
+}
+
+fn req(json: serde_json::Value) -> Request {
+    serde_json::from_value(json).unwrap()
+}
+
+async fn open(api: &Api, r: &TestRepo) -> u64 {
+    api.dispatch(req(serde_json::json!({"method": "openRepo", "params": {"path": r.path()}}))).await.unwrap()["id"].as_u64().unwrap()
+}
+
+struct FakeAvatars;
+impl crate::avatar::AvatarProvider for FakeAvatars {
+    fn avatar<'a>(&'a self, email: &'a str) -> crate::avatar::AvatarFuture<'a> {
+        Box::pin(async move { Ok((email == "ada@example.com").then(|| crate::avatar::AvatarPayload { mime: "image/png".into(), base64: "iVBO".into() })) })
+    }
+}
+
+type Launches = Arc<Mutex<Vec<crate::openers::LaunchCommand>>>;
+
+fn with_openers(api: Api) -> (Api, Launches) {
+    use crate::openers::ArgStyle;
+    let launches: Launches = Arc::default();
+    let sink = launches.clone();
+    let api = api.with_openers(
+        Arc::new(|| vec![
+            Opener::new("vscode", "VS Code", OpenerKind::Editor, "/fake/code", ArgStyle::VsCode),
+            Opener::new("jetbrains-phpstorm", "PhpStorm", OpenerKind::Editor, "/fake/phpstorm", ArgStyle::JetBrains),
+            Opener::new("file-manager", "Files", OpenerKind::FileManager, "/fake/nautilus", ArgStyle::Exec(vec![crate::openers::ExecArg::File])),
+        ]),
+        Arc::new(move |c: &crate::openers::LaunchCommand| {
+            sink.lock().unwrap().push(c.clone());
+            Ok(())
+        }),
+    );
+    (api, launches)
+}
+
+fn argv(c: &crate::openers::LaunchCommand) -> Vec<String> {
+    std::iter::once(c.program.to_string_lossy().into_owned()).chain(c.args.iter().map(|a| a.to_string_lossy().into_owned())).collect()
+}

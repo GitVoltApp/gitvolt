@@ -505,7 +505,12 @@ fn only_the_write_pipeline_and_the_journal_build_write_invocations() {
             !(rel.starts_with("write") || rel.starts_with("journal") || rel == Path::new("journal.rs") || rel == Path::new("git.rs"))
         })
         .filter(|f| {
-            // Test modules (after the first `#[cfg(test)]`) may mint a test token.
+            // Test modules (a `tests.rs` or `tests/` file, or after the first `#[cfg(test)]`) may
+            // mint a test token.
+            let rel = f.strip_prefix(&src).unwrap();
+            if rel.file_stem() == Some("tests".as_ref()) || rel.components().any(|c| c.as_os_str() == "tests") {
+                return false;
+            }
             let text = std::fs::read_to_string(f).unwrap();
             let prod = text.split("#[cfg(test)]").next().unwrap();
             let squashed: String = prod.split_whitespace().collect();
