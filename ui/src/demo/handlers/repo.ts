@@ -70,6 +70,8 @@ export const repoHandlers = {
     ctx.state.watched.clear();
     return null;
   },
+  // Nothing changes the demo's repositories behind its back.
+  recheckRepo: async () => null,
   appInfo: async () => APP_INFO,
   // No launch path and no forwarded opens: the demo's tabs come from its profile.
   launchRepo: async () => null,

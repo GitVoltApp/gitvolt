@@ -360,6 +360,11 @@ pub enum Request {
     UnwatchRepo { repo: u32 },
     /// Stops every watcher (the UI's startup reset: none survive a reload); `null`.
     UnwatchAll,
+    /// The window got the focus back: this repo's watcher checks the refs and HEADs (and the
+    /// shown worktree's index) against what it last saw, and reports what an event was missed
+    /// for as a `repoChanged`. File stats and small reads; git runs only for what moved. `null`
+    /// once done, at once for a repo not watched.
+    RecheckRepo { repo: u32 },
     /// Tab `holder` shows repository `repo` (and no other); `null`. A handle no tab holds goes
     /// (`repo_holds.rs`).
     HoldRepo { holder: String, repo: u32 },
@@ -1445,6 +1450,7 @@ impl Request {
             | Request::WatchRepo { .. }
             | Request::UnwatchRepo { .. }
             | Request::UnwatchAll
+            | Request::RecheckRepo { .. }
             | Request::HoldRepo { .. }
             | Request::ReleaseRepo { .. }
             | Request::ReleaseAll
@@ -3201,6 +3207,10 @@ impl Api {
             }
             Request::UnwatchAll => {
                 self.unwatch_all();
+                to_json(())
+            }
+            Request::RecheckRepo { repo } => {
+                self.recheck_repo(repo).await;
                 to_json(())
             }
             Request::HoldRepo { holder, repo } => {
@@ -5544,6 +5554,7 @@ mod tests {
             json!({"method": "scanFolders", "params": {"roots": [root], "refresh": true}}),
             json!({"method": "suggestReposFolder"}),
             json!({"method": "watchRepo", "params": {"repo": id}}),
+            json!({"method": "recheckRepo", "params": {"repo": id}}),
             json!({"method": "unwatchRepo", "params": {"repo": id}}),
             json!({"method": "unwatchAll"}),
             json!({"method": "findText", "params": {"repo": id, "query": "x"}}),

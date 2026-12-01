@@ -3,6 +3,7 @@ import { onEvent } from '../api/client';
 import { PanelErrorBoundary } from '../errors/PanelErrorBoundary';
 import type { TabState } from '../api/gen/TabState';
 import { useFetchScheduler } from './fetchSchedule';
+import { useFocusRecheck } from './focusRecheck';
 import { useForgePolling } from '../forge/usePolling';
 import { RepoContext } from './repoContext';
 import { useRuntime } from './runtime';
@@ -89,6 +90,8 @@ export const RepoTab = memo(function RepoTab({ tab }: { tab: TabState }) {
 
   // Background fetch: this tab's timer lives only while it's shown.
   useFetchScheduler(tab.id, repoId);
+  // The window back in focus: the watcher checks for what it may have missed.
+  useFocusRecheck(repoId);
   // --- the forge poller, live only while the tab shows ---
   useForgePolling(tab.id, repoId);
 

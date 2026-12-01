@@ -5,6 +5,12 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Fixed
+
+- **macOS: commits made outside GitVolt show up in big repositories.** The file watcher fell
+  minutes behind while files kept changing, and could miss a commit until the next fetch. Coming
+  back to the window now also checks for anything it missed (#34).
+
 ## [1.8.0] - 2026-11-30
 
 ### Added

@@ -264,6 +264,8 @@ export const api = {
   releaseAll: () => t().call({ method: 'releaseAll' }) as Promise<null>,
   /** Stops every watcher: the startup reset, so none outlive a reload. */
   unwatchAll: () => t().call({ method: 'unwatchAll' }) as Promise<null>,
+  /** The window got the focus back: the repo's watcher checks for changes it may have missed. */
+  recheckRepo: (repo: number) => t().call({ method: 'recheckRepo', params: { repo } }) as Promise<null>,
   repoInfo: (repo: number) => call<RepoInfoPayload>({ method: 'repoInfo', params: { repo } }),
   sidebar: (repo: number) => call<SidebarPayload>({ method: 'sidebar', params: { repo } }),
   lastPush: (repo: number, remoteRef: string) => call<LastPushPayload | null>({ method: 'lastPush', params: { repo, remoteRef } }),

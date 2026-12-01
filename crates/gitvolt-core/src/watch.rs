@@ -9,7 +9,12 @@
 //! `.git/refs` (recursive) and each linked worktree's gitdir. Ignored trees like `node_modules`
 //! or `vendor` would otherwise eat the inotify watch limit. Past `MAX_FLAT_DIRS` directories, or
 //! once inotify's own limit is hit, the watch is *degraded*: it keeps reporting what it does see,
-//! but its status cache is no longer trusted, so every graph build re-reads status.
+//! but its status cache is no longer trusted, so every graph build re-reads status. On macOS,
+//! FSEvents is given only the plan's outermost folders and events are sorted by the plan here
+//! (`covered`): its watches are all recursive, and thousands of them are slow to match.
+//!
+//! When the window gets the focus back, `recheck` compares the refs/HEAD snapshot (and the shown
+//! worktree's index) with what the watcher last saw, in case an event was missed.
 //!
 //! Never triggering itself: reads (GitVolt's, git's, an editor's) only open files, which the
 //! Linux backend (`inotify`) doesn't even subscribe to, so they never wake it; `git status` runs
@@ -37,15 +42,19 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod covered;
 #[cfg(target_os = "linux")]
 mod inotify;
 #[cfg(target_os = "linux")]
 type Backend = inotify::QuietInotify;
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+type Backend = covered::Covered<notify::RecommendedWatcher>;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 type Backend = notify::RecommendedWatcher;
 
 pub const DEBOUNCE: Duration = Duration::from_millis(150);
@@ -59,6 +68,10 @@ const STREAM_WINDOW: Duration = Duration::from_secs(3);
 /// A worktree the tab doesn't show (only its WIP counts are visible): its file changes are read
 /// at most this often while they keep coming, and once more when they stop.
 pub const INACTIVE_INTERVAL: Duration = Duration::from_secs(5);
+/// Lost events call for a full rescan (every worktree's status, the refs): at most one this
+/// often, the others since folded into one at its end, so a burst of them (FSEvents under heavy
+/// churn) can't run them back to back.
+pub const RESCAN_INTERVAL: Duration = Duration::from_secs(3);
 
 /// One worktree being watched; both paths canonical.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -299,6 +312,14 @@ fn git_state(common_dir: &Path, worktrees: &[WatchedWorktree]) -> GitState {
     }
 }
 
+/// An index file's size and modification time: when neither moved, nor did its entries.
+type IndexStat = (u64, std::time::SystemTime);
+
+fn index_stat(file: &Path) -> Option<IndexStat> {
+    let m = std::fs::metadata(file).ok()?;
+    Some((m.len(), m.modified().ok()?))
+}
+
 /// The worktrees in both snapshots whose HEAD now resolves to another commit.
 fn moved_tips(old: &GitState, new: &GitState) -> Vec<PathBuf> {
     new.tips.iter().filter(|(root, tip)| old.tips.get(*root).is_some_and(|was| was != *tip)).map(|(root, _)| root.clone()).collect()
@@ -321,11 +342,15 @@ struct Tuning {
     overflow_after_status: bool,
     /// While set, the watcher's WIP-list computations fail.
     fail_lists: Option<Arc<AtomicBool>>,
+    /// While set, the backend's events are lost (as FSEvents' were behind a busy queue).
+    deaf: Option<Arc<AtomicBool>>,
+    /// Each full rescan takes this much longer (a big repository's take seconds).
+    slow_rescan: Option<Duration>,
 }
 
 impl Default for Tuning {
     fn default() -> Self {
-        Self { max_flat: MAX_FLAT_DIRS, max_watches: None, overflow_after_status: false, fail_lists: None }
+        Self { max_flat: MAX_FLAT_DIRS, max_watches: None, overflow_after_status: false, fail_lists: None, deaf: None, slow_rescan: None }
     }
 }
 
@@ -517,6 +542,11 @@ struct Batch {
     touched: HashMap<PathBuf, BTreeSet<String>>,
     /// The kernel queue overflowed: events were lost.
     overflow: bool,
+    /// How, as the backend told (FSEvents says whether the kernel or the user side dropped them).
+    lost: Option<String>,
+    /// The window got the focus back: compare the refs/HEAD snapshot (and the shown worktree's
+    /// index) with what the watcher last saw (`RepoWatcher::recheck`).
+    recheck: bool,
     /// A linked worktree was added or removed (`<common>/worktrees/<name>`).
     topology: bool,
     /// Folders deleted or renamed away.
@@ -551,12 +581,13 @@ struct LastRun {
 
 impl Batch {
     fn is_empty(&self) -> bool {
-        self.kinds.is_empty() && !self.overflow && !self.topology && self.gone.is_empty() && self.vanished.is_empty()
+        self.kinds.is_empty() && !self.overflow && !self.recheck && !self.topology && self.gone.is_empty() && self.vanished.is_empty()
     }
 
     fn add(&mut self, ev: &notify::Event, at: Instant, spec: &WatchSpec) {
         if ev.need_rescan() {
             self.overflow = true;
+            self.lost.get_or_insert_with(|| ev.info().unwrap_or("event queue overflow").to_string());
             return;
         }
         let linked = spec.common_dir.join("worktrees");
@@ -637,6 +668,9 @@ struct Shared {
     serial: u64,
     wakeups: AtomicU64,
     degraded: AtomicBool,
+    /// Events were lost and their rescan is held back (`RESCAN_INTERVAL`): until it runs, the
+    /// status cache may miss changes.
+    lost: AtomicBool,
     /// How many inotify watches are in place.
     watches: AtomicUsize,
     /// `WatchHold`s alive (writes running): events are gathered, not reported.
@@ -705,6 +739,8 @@ pub struct RepoWatcher {
     wip: Arc<WipCache>,
     #[cfg_attr(not(test), allow(dead_code))]
     inject: mpsc::UnboundedSender<notify::Event>,
+    /// `recheck` requests, each answered once the loop has handled it.
+    recheck: mpsc::UnboundedSender<oneshot::Sender<()>>,
 }
 
 /// The loop's ends of a `RepoWatcher` made before its watch is set up.
@@ -714,6 +750,7 @@ struct Handles {
     ready: watch::Sender<bool>,
     tx: mpsc::UnboundedSender<notify::Event>,
     rx: mpsc::UnboundedReceiver<notify::Event>,
+    recheck: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
 }
 
 impl RepoWatcher {
@@ -724,12 +761,29 @@ impl RepoWatcher {
 
     fn pending(wip: Arc<WipCache>) -> (Self, Handles) {
         static SERIAL: AtomicU64 = AtomicU64::new(0);
-        let shared = Arc::new(Shared { serial: SERIAL.fetch_add(1, Ordering::Relaxed), wakeups: AtomicU64::new(0), degraded: AtomicBool::new(false), watches: AtomicUsize::new(0), holds: AtomicUsize::new(0), released: tokio::sync::Notify::new(), absorbed: Default::default(), layout: std::sync::Mutex::new((PathBuf::new(), Vec::new())) });
+        let shared = Arc::new(Shared { serial: SERIAL.fetch_add(1, Ordering::Relaxed), wakeups: AtomicU64::new(0), degraded: AtomicBool::new(false), lost: AtomicBool::new(false), watches: AtomicUsize::new(0), holds: AtomicUsize::new(0), released: tokio::sync::Notify::new(), absorbed: Default::default(), layout: std::sync::Mutex::new((PathBuf::new(), Vec::new())) });
         let stop = CancellationToken::new();
         let (ready_tx, ready) = watch::channel(false);
         let (tx, rx) = mpsc::unbounded_channel();
-        let w = Self { shared: shared.clone(), stop: stop.clone(), ready, wip, inject: tx.clone() };
-        (w, Handles { shared, stop, ready: ready_tx, tx, rx })
+        let (recheck, rechecks) = mpsc::unbounded_channel();
+        let w = Self { shared: shared.clone(), stop: stop.clone(), ready, wip, inject: tx.clone(), recheck };
+        (w, Handles { shared, stop, ready: ready_tx, tx, rx, recheck: rechecks })
+    }
+
+    /// Checks what an event may have been missed for (the window got the focus back): the
+    /// refs/HEAD/stash/config snapshot against the watcher's last one, and the shown worktree's
+    /// index against its last status (a stat, and its entries only if that moved). Whatever
+    /// moved is handled as a change: reported, and the status of each worktree whose HEAD now
+    /// resolves elsewhere (or of the shown one, its index or HEAD changed) read again. Nothing
+    /// moved runs no git. What's returned resolves once it's handled; `None` before the first
+    /// pass is done (which reads everything anyway).
+    fn recheck(&self) -> Option<oneshot::Receiver<()>> {
+        if !*self.ready.borrow() {
+            return None;
+        }
+        let (tx, rx) = oneshot::channel();
+        self.recheck.send(tx).ok()?;
+        Some(rx)
     }
 
     /// Blocking (index reads and inotify setup): call from `spawn_blocking` inside a tokio
@@ -757,7 +811,7 @@ impl RepoWatcher {
 
     /// Whether its status cache may stand in for status reads: set up, and not degraded.
     pub fn trusted(&self) -> bool {
-        *self.ready.borrow() && !self.degraded()
+        *self.ready.borrow() && !self.degraded() && !self.shared.lost.load(Ordering::SeqCst)
     }
 
     /// How many debounced batches of relevant events this watch has handled (tests use it to
@@ -797,8 +851,9 @@ fn watched_worktrees(list: &[Worktree]) -> Vec<WatchedWorktree> {
 
 /// Sets up inotify for `spec` and spawns the watch loop (blocking; see `RepoWatcher::start`).
 fn launch(spec: WatchSpec, cli: GitCli, wip: Arc<WipCache>, bus: EventBus, h: Handles, tuning: Tuning) -> Result<(), GbError> {
-    let tx = h.tx.clone();
+    let (tx, deaf) = (h.tx.clone(), tuning.deaf.clone());
     let handler = move |res: notify::Result<notify::Event>| match res {
+        Ok(_) if deaf.as_ref().is_some_and(|d| d.load(Ordering::SeqCst)) => {}
         Ok(ev) if relevant(&ev) => {
             let _ = tx.send(ev);
         }
@@ -809,6 +864,14 @@ fn launch(spec: WatchSpec, cli: GitCli, wip: Arc<WipCache>, bus: EventBus, h: Ha
     let base = plan_capped(&spec.common_dir, &spec.worktrees, tuning.max_flat);
     let mut watches = Watches { w, applied: WatchPlan::default(), max: tuning.max_watches, full: false };
     watches.sync(&base);
+    let truncated = if base.truncated { format!(", truncated at {} (changes in the rest are missed)", tuning.max_flat) } else { String::new() };
+    tracing::info!(
+        "watching {}: {} worktree(s), {} folders flat and {} recursive{truncated}",
+        spec.workdir.display(),
+        spec.worktrees.len(),
+        base.flat.len(),
+        base.recursive.len()
+    );
     h.shared.watches.store(watches.applied.len(), Ordering::SeqCst);
     *h.shared.layout.lock().expect("layout poisoned") = (spec.common_dir.clone(), spec.worktrees.clone());
     let git = git_state(&spec.common_dir, &spec.worktrees);
@@ -834,8 +897,11 @@ fn launch(spec: WatchSpec, cli: GitCli, wip: Arc<WipCache>, bus: EventBus, h: Ha
         deferred: HashMap::new(),
         runs: HashMap::new(),
         indexes: HashMap::new(),
+        index_stats: HashMap::new(),
+        last_rescan: None,
+        held_rescan: None,
     };
-    tokio::spawn(state.run(h.rx, h.ready));
+    tokio::spawn(state.run(h.rx, h.recheck, h.ready));
     Ok(())
 }
 
@@ -861,7 +927,7 @@ struct Loop {
     inject: mpsc::UnboundedSender<notify::Event>,
     /// An overflow before this is the watcher's own doing (its status reads open every file).
     quiet_until: Instant,
-    /// The last `update_trust` covered the worktrees.
+    /// The last `update_trust` found the watch whole (not degraded).
     trusted: bool,
     /// Per worktree root: file changes held back (`schedule`).
     deferred: HashMap<PathBuf, Deferred>,
@@ -870,13 +936,20 @@ struct Loop {
     /// Per worktree root: its index's entries (`status::index_digest`) just before its last
     /// status read.
     indexes: HashMap<PathBuf, u64>,
+    /// Per worktree root: its index file's stat just before its last status read, for `recheck`
+    /// (which reads the entries only when this moved).
+    index_stats: HashMap<PathBuf, Option<IndexStat>>,
+    /// When the last full rescan (lost events) ran.
+    last_rescan: Option<Instant>,
+    /// A rescan held back until `RESCAN_INTERVAL` after the last one: when, and what lost events.
+    held_rescan: Option<(Instant, String)>,
     /// `WipCache::now` once the watches were in place: a status read stamped later sees what
     /// changed before the watch, so the first pass may share it.
     armed: u64,
 }
 
 impl Loop {
-    async fn run(mut self, mut rx: mpsc::UnboundedReceiver<notify::Event>, ready: watch::Sender<bool>) {
+    async fn run(mut self, mut rx: mpsc::UnboundedReceiver<notify::Event>, mut rechecks: mpsc::UnboundedReceiver<oneshot::Sender<()>>, ready: watch::Sender<bool>) {
         if self.stop.is_cancelled() {
             return;
         }
@@ -895,16 +968,22 @@ impl Loop {
         let _ = ready.send(true);
         loop {
             // Events, or the turn of changes held back.
-            let due = self.deferred.values().map(|d| d.due).min();
+            let due = self.deferred.values().map(|d| d.due).chain(self.held_rescan.as_ref().map(|(at, _)| *at)).min();
             let turn = async {
                 match due {
                     Some(at) => tokio::time::sleep_until(at).await,
                     None => std::future::pending().await,
                 }
             };
+            // Each answered once handled (dropped unanswered if there was nothing to do).
+            let mut replies = Vec::new();
             let first = tokio::select! {
                 _ = self.stop.cancelled() => return,
                 _ = turn => None,
+                Some(reply) = rechecks.recv() => {
+                    replies.push(reply);
+                    None
+                }
                 ev = rx.recv() => match ev { Some(e) => Some(e), None => return },
             };
             // Each with when it arrived.
@@ -925,7 +1004,13 @@ impl Loop {
             for (ev, at) in events.iter().filter(|(ev, _)| !self.own_overflow(ev)) {
                 batch.add(ev, *at, &self.spec);
             }
+            self.pace_rescans(&mut batch);
+            let rescan = batch.overflow;
             let woke = !batch.is_empty();
+            while let Ok(reply) = rechecks.try_recv() {
+                replies.push(reply);
+            }
+            batch.recheck = !replies.is_empty();
             self.drop_refresh_writes(&mut batch);
             self.schedule(&mut batch);
             if batch.is_empty() {
@@ -935,8 +1020,19 @@ impl Loop {
                 self.shared.wakeups.fetch_add(1, Ordering::SeqCst);
             }
             self.handle(batch, absorbed).await;
+            if rescan {
+                if let Some(slow) = self.tuning.slow_rescan {
+                    tokio::time::sleep(slow).await;
+                }
+                // Spaced from its end: a rescan that takes longer than the interval can't be
+                // followed by another at once.
+                self.last_rescan = Some(Instant::now());
+            }
             self.update_trust();
             self.quiet_until = Instant::now() + DEBOUNCE;
+            for reply in replies {
+                let _ = reply.send(());
+            }
         }
     }
 
@@ -949,8 +1045,38 @@ impl Loop {
         self.roots().filter(|r| !r.is_dir()).collect()
     }
 
+    /// At most one full rescan per `RESCAN_INTERVAL`: lost events sooner are held back, to be
+    /// rescanned once at its end (a held rescan whose turn came joins `batch`).
+    fn pace_rescans(&mut self, batch: &mut Batch) {
+        let now = Instant::now();
+        if self.held_rescan.as_ref().is_some_and(|(at, _)| *at <= now)
+            && let Some((_, lost)) = self.held_rescan.take()
+        {
+            batch.overflow = true;
+            batch.lost.get_or_insert(lost);
+        }
+        if !batch.overflow {
+            return;
+        }
+        if let Some(last) = self.last_rescan
+            && now < last + RESCAN_INTERVAL
+        {
+            tracing::debug!("holding back a rescan until {RESCAN_INTERVAL:?} after the last one");
+            let lost = batch.lost.take().unwrap_or_else(|| "event queue overflow".to_string());
+            batch.overflow = false;
+            if self.held_rescan.is_none() {
+                self.held_rescan = Some((last + RESCAN_INTERVAL, lost));
+                // Changes may go unseen until it runs.
+                self.update_trust();
+            }
+            return;
+        }
+        self.held_rescan = None;
+    }
+
     fn own_overflow(&self, ev: &notify::Event) -> bool {
-        let own = ev.need_rescan() && Instant::now() < self.quiet_until;
+        // FSEvents never reports reads: what it dropped was never the watcher's doing.
+        let own = !cfg!(target_os = "macos") && ev.need_rescan() && Instant::now() < self.quiet_until;
         if own {
             tracing::debug!("dropping an event-queue overflow caused by the watcher's own status read");
         }
@@ -1111,6 +1237,7 @@ impl Loop {
             self.forget_worktrees(&vanished).await;
             topology.extend(vanished.iter().map(|p| p.display().to_string()));
         }
+        let mut replanned = true;
         if batch.topology || batch.overflow || !vanished.is_empty() {
             let (added, removed) = self.respec().await;
             status.extend(added.iter().cloned());
@@ -1118,21 +1245,39 @@ impl Loop {
         } else if kinds.contains(&ChangeKind::Head) || kinds.contains(&ChangeKind::Index) {
             // A checkout may add or remove tracked directories.
             self.replan().await;
+        } else {
+            replanned = false;
         }
         let git_kinds = [ChangeKind::Refs, ChangeKind::Head, ChangeKind::Stash, ChangeKind::Config, ChangeKind::State];
         let mut next = None;
-        if batch.overflow || rebased || git_kinds.iter().any(|k| kinds.contains(k)) {
+        if batch.overflow || batch.recheck || rebased || git_kinds.iter().any(|k| kinds.contains(k)) {
             let (c, w) = (self.spec.common_dir.clone(), self.spec.worktrees.clone());
             next = tokio::task::spawn_blocking(move || git_state(&c, &w)).await.ok();
         }
         // A commit, reset or pull on a checked-out branch (with the git CLI, say) moves the commit
         // its worktree's status compares with, though neither its HEAD nor its index entries
         // need change: read it again, or the WIP row keeps what was just committed as staged.
-        if let Some(next) = &next {
-            status.extend(moved_tips(&self.git, next));
-        }
+        let moved = next.as_ref().map(|next| moved_tips(&self.git, next)).unwrap_or_default();
+        status.extend(moved.iter().cloned());
         if batch.overflow {
+            tracing::warn!("file events were lost ({}): re-reading the refs and every worktree's status", batch.lost.as_deref().unwrap_or("overflow"));
             status.extend(self.roots());
+        }
+        // What the focus check found that no event told: the shown worktree's index or HEAD
+        // changed since its last status (its file changes aren't checked: that's a full status).
+        let mut rechecked = None;
+        if batch.recheck {
+            let active = self.active();
+            let head = next.as_ref().is_some_and(|n| n.heads != self.git.heads);
+            if self.spec.worktrees.iter().any(|w| w.root == active) && !status.contains(&active) && (head || self.index_moved(&active).await) {
+                kinds.insert(ChangeKind::Index);
+                status.insert(active.clone());
+                rechecked = Some(active);
+            }
+            // A checkout found here may add or remove tracked folders, as one an event told of.
+            if !replanned && (head || rechecked.is_some() || !moved.is_empty()) {
+                self.replan().await;
+            }
         }
         // Gone worktrees (and any the re-listing couldn't drop) are never read.
         status.retain(|r| r.is_dir());
@@ -1150,10 +1295,19 @@ impl Loop {
         self.note_runs(&status, &batch.touched);
         let mut changed = self.refresh_status(&status, false, &batch.touched, batch.overflow).await;
         if let Some(next) = next {
-            if batch.overflow || rebased {
-                // Lost events, or a write's own changes: report only what the snapshot shows changed.
+            let found = changed_kinds(&self.git, &next);
+            if batch.overflow || rebased || batch.recheck {
+                // Lost events, a write's own changes, or a check: report only what the snapshot
+                // shows changed.
                 kinds.retain(|k| !git_kinds.contains(k));
-                kinds.extend(changed_kinds(&self.git, &next));
+                kinds.extend(found.iter().copied());
+            }
+            if batch.recheck && (!found.is_empty() || !moved.is_empty() || rechecked.is_some()) {
+                tracing::info!(
+                    "focus check: {found:?} changed with no file event; HEAD moved in {moved:?}; index re-read in {rechecked:?}"
+                );
+            } else if !found.is_empty() {
+                tracing::debug!("git state changed: {found:?}; HEAD moved in {moved:?}");
             }
             self.git = next;
         }
@@ -1165,6 +1319,25 @@ impl Loop {
             kinds.insert(ChangeKind::Submodules);
         }
         self.emit(kinds, changed);
+    }
+
+    /// Whether `root`'s index entries changed since its last status read: its file's stat, and
+    /// only if that moved, its entries (a refresh's own write leaves them as they were).
+    async fn index_moved(&mut self, root: &Path) -> bool {
+        let Some(file) = self.spec.worktrees.iter().find(|w| w.root == root).map(|w| w.git_dir.join("index")) else { return false };
+        let stat = index_stat(&file);
+        if self.index_stats.get(root).is_some_and(|s| *s == stat) {
+            return false;
+        }
+        let r = root.to_path_buf();
+        let digest = tokio::task::spawn_blocking(move || crate::status::index_digest(&r)).await.ok().flatten();
+        let moved = digest != self.indexes.get(root).copied();
+        // Kept only when the entries match: else the status read that follows notes both (it
+        // may be skipped, the index locked, and the next check must still see the change).
+        if !moved {
+            self.index_stats.insert(root.to_path_buf(), stat);
+        }
+        moved
     }
 
     /// The submodules of a worktree in `roots` (whose status was just read) changed since the
@@ -1246,6 +1419,8 @@ impl Loop {
             self.spec.handle = fresh;
         }
         let active = self.active();
+        // Before the reads: an index written after this is a change to `recheck`.
+        let stats: HashMap<PathBuf, Option<IndexStat>> = self.spec.worktrees.iter().filter(|w| roots.contains(&w.root)).map(|w| (w.root.clone(), index_stat(&w.git_dir.join("index")))).collect();
         let (cli, wip, handle, fail, active, armed) = (&self.cli, &self.wip, &self.spec.handle, &self.tuning.fail_lists, &active, self.armed);
         let reads = roots.iter().filter(|root| still_a_worktree(root) && !crate::status::checkout_pending(root) && !crate::status::index_locked(root)).map(|root| async move {
             // Only a read that file changes (or the first pass, or lost events) called for
@@ -1299,6 +1474,7 @@ impl Loop {
                         Some(d) => self.indexes.insert(root.clone(), d),
                         None => self.indexes.remove(root),
                     };
+                    self.index_stats.insert(root.clone(), stats.get(root).copied().flatten());
                     let entry = WipEntry::from_raw(&raw);
                     let differs = if first { before.is_some_and(|b| b.digest != entry.digest) } else { self.digests.get(root) != Some(&entry.digest) };
                     let relisted = match lists {
@@ -1372,16 +1548,20 @@ impl Loop {
     fn update_trust(&mut self) {
         let degraded = self.watches.full || self.truncated;
         self.shared.degraded.store(degraded, Ordering::SeqCst);
-        let trusted = !degraded && !self.stop.is_cancelled();
-        if trusted {
+        // A held rescan withdraws the coverage until it runs, without a report: it reports what
+        // it finds.
+        let lost = self.held_rescan.is_some();
+        self.shared.lost.store(lost, Ordering::SeqCst);
+        let whole = !degraded && !self.stop.is_cancelled();
+        if whole && !lost {
             self.wip.cover(self.shared.serial, self.roots().collect());
         } else {
             self.wip.uncover(self.shared.serial);
-            if self.trusted {
+            if self.trusted && !whole {
                 self.emit(BTreeSet::from([ChangeKind::Worktree, ChangeKind::Index]), self.roots().map(|r| r.display().to_string()).collect());
             }
         }
-        self.trusted = trusted;
+        self.trusted = whole;
     }
 
     /// `repoChanged`, minus `worktree`/`index` unless some worktree's status changed. Nothing is
@@ -1468,6 +1648,16 @@ impl Api {
         // Ends early (the sender is dropped) if it was unwatched meanwhile.
         let _ = ready.wait_for(|r| *r).await;
         Ok(())
+    }
+
+    /// The window got the focus back: `id`'s watcher checks for changes an event may have been
+    /// missed for (`RepoWatcher::recheck`), and reports them as usual. Returns once done; a
+    /// repository not watched (not the shown tab's) has nothing to check.
+    pub(crate) async fn recheck_repo(&self, id: u32) {
+        let done = self.watchers.lock().expect("watchers poisoned").get(&id).and_then(RepoWatcher::recheck);
+        if let Some(done) = done {
+            let _ = done.await;
+        }
     }
 
     pub(crate) fn unwatch_repo(&self, id: u32) {
@@ -2006,8 +2196,13 @@ mod tests {
 
     /// Starts a watcher with test `tuning` for an opened, graphed repo, as `watchRepo` would.
     async fn watched_tuned(r: &TestRepo, tuning: Tuning) -> (Api, u32, broadcast::Receiver<AppEvent>) {
+        watched_tuned_at(r.path(), tuning).await
+    }
+
+    /// `watched_tuned`, the repository opened from `path` (a linked worktree's, say).
+    async fn watched_tuned_at(path: &Path, tuning: Tuning) -> (Api, u32, broadcast::Receiver<AppEvent>) {
         let api = api();
-        let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"].as_u64().unwrap() as u32;
+        let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": path}})).await["id"].as_u64().unwrap() as u32;
         call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await;
         let h = api.handle(id).unwrap();
         let spec = api.watch_spec(id, &h).await.unwrap();
@@ -3038,5 +3233,190 @@ mod tests {
         ui_refresh(&api, id, true).await;
         assert_eq!(ran_since(&api, m, "status", None), 0, "{:?}", ran_after(&api, m));
         assert_eq!(ran_since(&api, m, "diff --numstat", None), 0, "{:?}", ran_after(&api, m));
+    }
+
+    /// A watcher whose events can be lost on demand (`Tuning::deaf`).
+    async fn deaf_watch(r: &TestRepo) -> (Api, u32, broadcast::Receiver<AppEvent>, Arc<AtomicBool>) {
+        let deaf = Arc::new(AtomicBool::new(false));
+        let (api, id, rx) = watched_tuned(r, Tuning { deaf: Some(deaf.clone()), ..Default::default() }).await;
+        (api, id, rx, deaf)
+    }
+
+    async fn recheck(api: &Api, id: u32) {
+        assert!(call(api, serde_json::json!({"method": "recheckRepo", "params": {"repo": id}})).await.is_null());
+    }
+
+    /// A commit from a terminal whose ref write the watcher never heard of (FSEvents fell behind)
+    /// is found when the window gets the focus back: refs reported, and the worktree whose HEAD
+    /// moved re-read, so what was staged leaves its WIP row.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_missed_commit_is_found_by_the_focus_check() {
+        let r = TestRepo::new();
+        fixtures::basic(&r);
+        r.write("file_1.txt", "staged\n");
+        r.git(&["add", "file_1.txt"]);
+        let (api, id, mut rx, deaf) = deaf_watch(&r).await;
+        deaf.store(true, Ordering::SeqCst);
+        r.git(&["commit", "-q", "-m", "from a terminal"]);
+        assert!(next_change(&mut rx, Duration::from_millis(600)).await.is_none(), "missed");
+        deaf.store(false, Ordering::SeqCst);
+        let m = mark(&api);
+        recheck(&api, id).await;
+        let (kinds, worktrees) = next_change(&mut rx, Duration::from_millis(100)).await.expect("reported by the time it returns");
+        assert!(kinds.contains(&ChangeKind::Refs), "{kinds:?}");
+        assert_eq!(worktrees, vec![canonical(r.path())]);
+        assert_eq!(ran_since(&api, m, "status", None), 1, "{:?}", ran_after(&api, m));
+        let fresh_api = self::api();
+        let fresh = call(&fresh_api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"].as_u64().unwrap() as u32;
+        let wt = canonical(r.path());
+        assert_eq!(wip_view(&api, id, &wt).await, wip_view(&fresh_api, fresh, &wt).await);
+    }
+
+    /// Nothing moved: nothing is reported and no git runs, even with the index file rewritten
+    /// (a refresh's write leaves its entries as they were). A `git add` the watcher missed is
+    /// found from the index's entries, and re-reads only the shown worktree's status.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_focus_check_runs_no_git_unless_something_moved() {
+        let r = TestRepo::new();
+        fixtures::basic(&r);
+        let (api, id, mut rx, deaf) = deaf_watch(&r).await;
+        tokio::time::sleep(Duration::from_millis(600)).await; // the first pass's echoes
+        let (m, woken) = (mark(&api), wakeups(&api, id));
+        recheck(&api, id).await;
+        deaf.store(true, Ordering::SeqCst);
+        let index = r.path().join(".git/index");
+        let bytes = std::fs::read(&index).unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        std::fs::write(&index, &bytes).unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        deaf.store(false, Ordering::SeqCst);
+        recheck(&api, id).await;
+        assert!(next_change(&mut rx, Duration::from_millis(300)).await.is_none());
+        assert_eq!(ran_after(&api, m), Vec::<String>::new());
+        assert_eq!(wakeups(&api, id), woken, "a check is no file event");
+
+        deaf.store(true, Ordering::SeqCst);
+        r.write("file_1.txt", "changed\n");
+        r.git(&["add", "file_1.txt"]);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        deaf.store(false, Ordering::SeqCst);
+        let m = mark(&api);
+        recheck(&api, id).await;
+        let (kinds, worktrees) = next_change(&mut rx, Duration::from_millis(100)).await.expect("the stage found");
+        assert_eq!((kinds, worktrees), (vec![ChangeKind::Index], vec![canonical(r.path())]));
+        assert_eq!(ran_since(&api, m, "status", None), 1, "{:?}", ran_after(&api, m));
+        let m = mark(&api);
+        recheck(&api, id).await;
+        assert_eq!(ran_after(&api, m), Vec::<String>::new(), "checked once");
+    }
+
+    /// A checkout the watcher missed, found by the focus check, re-plans the watches: the
+    /// checked-out branch's new folders are watched (on macOS, their events were dropped).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_checkout_found_by_the_focus_check_watches_its_new_folders() {
+        let r = TestRepo::new();
+        r.commit("c");
+        let main = r.git(&["branch", "--show-current"]).trim().to_string();
+        r.git(&["switch", "-q", "-c", "other"]);
+        r.write("added/deep/notes.txt", "x\n");
+        r.git(&["add", "added"]);
+        r.git(&["commit", "-q", "-m", "a folder"]);
+        r.git(&["switch", "-q", &main]);
+        let (api, id, mut rx, deaf) = deaf_watch(&r).await;
+        tokio::time::sleep(Duration::from_millis(600)).await; // the first pass's echoes
+        let watched = with_watcher(&api, id, |w| w.watches_len());
+        deaf.store(true, Ordering::SeqCst);
+        r.git(&["switch", "-q", "other"]);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        deaf.store(false, Ordering::SeqCst);
+        assert_eq!(with_watcher(&api, id, |w| w.watches_len()), watched, "missed");
+        recheck(&api, id).await;
+        let (kinds, _) = next_change(&mut rx, Duration::from_millis(100)).await.expect("the checkout found");
+        assert!(kinds.contains(&ChangeKind::Head), "{kinds:?}");
+        // Its own echoes (the status's index refresh) come and go first.
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        while rx.try_recv().is_ok() {}
+        r.write("added/deep/notes.txt", "edited\n");
+        let (kinds, worktrees) = next_change(&mut rx, Duration::from_secs(5)).await.expect("an edit in a folder the checkout added");
+        assert!(kinds.contains(&ChangeKind::Worktree), "{kinds:?}");
+        assert_eq!(worktrees, vec![canonical(r.path())]);
+    }
+
+    /// A missed index change whose status read was skipped (the index locked) is still found
+    /// by a later check, once it can be read.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_missed_index_change_read_later_is_still_found() {
+        let r = TestRepo::new();
+        fixtures::basic(&r);
+        let linked = r.root().join("wt-hotfix");
+        let deaf = Arc::new(AtomicBool::new(false));
+        let (api, id, mut rx) = watched_tuned_at(&linked, Tuning { deaf: Some(deaf.clone()), ..Default::default() }).await;
+        // The tab shows the linked worktree (its index is the only one locked by `index_locked`).
+        call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null, "active": canonical(&linked)}})).await;
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let git_dir = PathBuf::from(r.git_in(&linked, &["rev-parse", "--absolute-git-dir"]).trim());
+        deaf.store(true, Ordering::SeqCst);
+        std::fs::write(linked.join("hotfix-note.txt"), "x\n").unwrap();
+        r.git_in(&linked, &["add", "hotfix-note.txt"]);
+        std::fs::write(git_dir.join("index.lock"), "").unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let m = mark(&api);
+        recheck(&api, id).await;
+        assert_eq!(ran_since(&api, m, "status", None), 0, "locked: not read");
+        std::fs::remove_file(git_dir.join("index.lock")).unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        deaf.store(false, Ordering::SeqCst);
+        while rx.try_recv().is_ok() {}
+        let m = mark(&api);
+        recheck(&api, id).await;
+        assert_eq!(ran_since(&api, m, "status", None), 1, "{:?}", ran_after(&api, m));
+        let (kinds, worktrees) = next_change(&mut rx, Duration::from_millis(100)).await.expect("the stage found");
+        assert!(kinds.contains(&ChangeKind::Index), "{kinds:?}");
+        assert_eq!(worktrees, vec![canonical(&linked)]);
+    }
+
+    /// Lost events in a burst run one full rescan at once and one more for all the others,
+    /// `RESCAN_INTERVAL` after the first one ended (a big repository's takes seconds), never one
+    /// each. Until the held one runs, the status cache isn't trusted.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_burst_of_lost_events_runs_two_rescans_spaced_from_the_end_of_the_first() {
+        let r = TestRepo::new();
+        fixtures::basic(&r);
+        let slow = Duration::from_millis(1500);
+        let (api, id, _rx) = watched_tuned(&r, Tuning { slow_rescan: Some(slow), ..Default::default() }).await;
+        tokio::time::sleep(Duration::from_millis(600)).await; // the first pass's echoes
+        let (m, start) = (mark(&api), Instant::now());
+        // Each rescan reads both worktrees' status.
+        let rescans = || ran_since(&api, m, "status", None) / 2;
+        with_watcher(&api, id, |w| w.inject(overflow()));
+        // The first ends after `slow` (and the own-overflow window after it).
+        tokio::time::sleep_until(start + slow + Duration::from_millis(800)).await;
+        assert_eq!(rescans(), 1, "{:?}", ran_after(&api, m));
+        assert!(api.status_is_watched(id));
+        for _ in 0..3 {
+            with_watcher(&api, id, |w| w.inject(overflow()));
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+        assert!(!api.status_is_watched(id), "events were lost: the cache isn't trusted meanwhile");
+        // Started at once, the next would be due `RESCAN_INTERVAL` after the first started.
+        tokio::time::sleep_until(start + slow + RESCAN_INTERVAL - Duration::from_millis(300)).await;
+        assert_eq!(rescans(), 1, "{:?}", ran_after(&api, m));
+        tokio::time::sleep_until(start + slow + RESCAN_INTERVAL + Duration::from_millis(1200)).await;
+        assert_eq!(rescans(), 2, "{:?}", ran_after(&api, m));
+        tokio::time::sleep(slow + RESCAN_INTERVAL).await;
+        assert_eq!(rescans(), 2, "{:?}", ran_after(&api, m));
+        assert!(api.status_is_watched(id));
+    }
+
+    /// A repository with no watcher (not the shown tab's) has nothing to check.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_focus_check_of_an_unwatched_repository_does_nothing() {
+        let r = TestRepo::new();
+        fixtures::basic(&r);
+        let api = api();
+        let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"].as_u64().unwrap() as u32;
+        let m = mark(&api);
+        recheck(&api, id).await;
+        assert_eq!(ran_after(&api, m), Vec::<String>::new());
     }
 }

@@ -49,6 +49,7 @@ describe('repo handlers', () => {
     expect(await t.call({ method: 'watchRepo', params: { repo: 1 } })).toBeNull();
     expect(await t.call({ method: 'unwatchRepo', params: { repo: 1 } })).toBeNull();
     expect(await t.call({ method: 'unwatchAll' })).toBeNull();
+    expect(await t.call({ method: 'recheckRepo', params: { repo: 1 } })).toBeNull();
     expect(await t.call({ method: 'launchRepo' })).toBeNull();
     expect(await t.call({ method: 'takeOpenRequests' })).toEqual([]);
     expect(await t.call({ method: 'logFrontend', params: { level: 'info', message: 'x', stack: null } })).toBeNull();

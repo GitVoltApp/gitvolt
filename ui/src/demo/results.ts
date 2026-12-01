@@ -102,6 +102,7 @@ export interface DemoResults {
   releaseRepo: null;
   releaseAll: null;
   unwatchAll: null;
+  recheckRepo: null;
   appInfo: AppInfoPayload;
   submodules: SubmoduleInfo[];
   lfsStatus: LfsStatusPayload;

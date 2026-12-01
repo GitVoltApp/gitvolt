@@ -2159,6 +2159,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "ts-rs",
+ "unicode-normalization",
  "windows",
  "windows-sys 0.61.2",
  "zbus",

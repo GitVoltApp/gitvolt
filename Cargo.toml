@@ -91,6 +91,9 @@ notify = "8.2.0"
 # Its Linux side, on inotify directly: `notify`'s backend always subscribes to file opens. Already
 # in the tree through notify; same version.
 inotify = "0.11.5"
+# macOS's watcher matches event paths in NFC (git's spelling; the disk's may be NFD). Already in
+# the tree through gix; same version.
+unicode-normalization = "0.1.25"
 # The system's font families for the font pickers (gitvolt-core fonts.rs): reads the font files'
 # name tables, and on Linux fontconfig's configuration for the folders, without a C library.
 fontdb = "0.23"

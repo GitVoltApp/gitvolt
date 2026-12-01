@@ -79,6 +79,7 @@ export const COVERAGE = {
   releaseRepo: 'canned',
   releaseAll: 'canned',
   unwatchAll: 'real',
+  recheckRepo: 'canned',
   queueState: 'real',
   queueRemove: 'real',
   queueResume: 'real',
