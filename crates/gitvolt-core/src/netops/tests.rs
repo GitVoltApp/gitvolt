@@ -967,6 +967,7 @@ fn gated_ssh(r: &TestRepo, started: &Path, go: &Path) -> String {
     crate::platform::fs::to_git_path(&script)
 }
 
+#[cfg(unix)]
 async fn wait_for(path: &Path) {
     tokio::time::timeout(Duration::from_secs(10), async {
         while !path.exists() {
@@ -978,6 +979,7 @@ async fn wait_for(path: &Path) {
 }
 
 /// A branch created from a menu while a fetch runs: a write the queue runs.
+#[cfg(unix)]
 async fn create_branch(api: &Api, r: &TestRepo, id: u32, name: &str) -> Result<serde_json::Value, GbError> {
     let head = r.git(&["rev-parse", "HEAD"]);
     let params = serde_json::json!({"repo": id, "worktree": crate::write::test_support::wt(r.path()), "name": name, "start": head, "checkout": false});

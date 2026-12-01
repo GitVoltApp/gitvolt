@@ -35,10 +35,12 @@ describe('contents', () => {
     const { a, t, blob, ctx } = await repo();
     const img = await contentsHandlers.diffContents({ repo: 1, path: 'logo.png', old: { kind: 'absent' }, new: await blob(a, 'logo.png'), force: false }, ctx);
     expect(img).toMatchObject({ image: true, old: null, new: { raw: true, size: png.length } });
-    const stored = await contentsHandlers.blobBytes({ repo: 1, path: 'logo.png', side: await blob(a, 'logo.png') }, ctx);
+    // The demo's bytes are a `Uint8Array` (`Bytes` is the IPC's `ArrayBuffer` or one).
+    const stored = await contentsHandlers.blobBytes({ repo: 1, path: 'logo.png', side: await blob(a, 'logo.png') }, ctx) as Uint8Array;
+    expect(stored).toBeInstanceOf(Uint8Array);
     expect([...stored]).toEqual([...png]);
     expect(stored.byteLength).toBe(stored.buffer.byteLength);
-    const file = await contentsHandlers.blobBytes({ repo: 1, path: 'logo.png', side: { kind: 'worktree', worktree: t.dir } }, ctx);
+    const file = await contentsHandlers.blobBytes({ repo: 1, path: 'logo.png', side: { kind: 'worktree', worktree: t.dir } }, ctx) as Uint8Array;
     expect([...file]).toEqual([...png]);
     expect(file.byteLength).toBe(file.buffer.byteLength);
     await expect(contentsHandlers.blobBytes({ repo: 1, path: 'logo.png', side: { kind: 'absent' } }, ctx)).rejects.toMatchObject({ kind: 'NotFound' });

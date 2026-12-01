@@ -398,3 +398,16 @@ async fn queue_requests_dispatch() {
     assert_eq!(w.queue.state(), crate::write::types::QueueStatePayload::default());
     drop((b, c));
 }
+
+/// Every method has its reply type in `RequestReplies`, under the name serde gives it: the
+/// router's exhaustive match makes a row per variant, and this holds ts-rs's camelCase to serde's,
+/// which the UI's `ReplyOf<method>` relies on.
+#[test]
+fn every_request_declares_its_reply() {
+    let cfg = ts_rs::Config::default();
+    let names = |decl: String, pattern: &str| -> std::collections::BTreeSet<String> { regex::Regex::new(pattern).unwrap().captures_iter(&decl).map(|c| c[1].to_string()).collect() };
+    let methods = names(Request::decl(&cfg), r#""method": "(\w+)""#);
+    let replies = names(crate::api::router::RequestReplies::decl(&cfg), r"[{,] (\w+): ");
+    assert!(methods.len() > 100, "{methods:?}");
+    assert_eq!(methods, replies);
+}

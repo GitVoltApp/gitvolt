@@ -28,8 +28,9 @@ React UI that draws it, and Tauri 3 on its Chromium (CEF) runtime holding the tw
 The Cargo workspace has six crates under `crates/`; the UI is a separate npm project in `ui/`.
 
 **`gitvolt-core`** owns everything a git client does, with no Tauri dependency. Its entry point is
-`Api` (`src/api.rs`): one `Request` enum of every method the UI can call, and one `dispatch`
-function that answers it. Around that: repository reads (`walk.rs`, `snapshot.rs`, `details.rs`,
+`Api` (`src/api.rs`): one `Request` enum of every method the UI can call (`api/request.rs`), and
+one `call` that answers it through a router (`api/router.rs`) to the handlers, grouped by domain
+in `api/` (`reads.rs`, `writes.rs`, `forge.rs`, `openers.rs`, `app.rs`, `repos.rs`). Around that: repository reads (`walk.rs`, `snapshot.rs`, `details.rs`,
 `diff.rs`, `history.rs`, …), the graph layout (`graph/`), the write pipeline (`write/`) and its
 undo journal (`journal/`), the file watcher (`watch.rs`), the event bus (`events.rs`), settings and
 profiles (`settings.rs`), askpass (`askpass.rs`), log files (`logging.rs`), and the forge layer's
@@ -155,15 +156,22 @@ Before any window, `main` also checks two other ways the binary can be started:
 ### The request API
 
 The UI and the backend talk through one Tauri command, `api`, which takes a `Request` and returns
-JSON or a `GbError`. `Request` is a serde enum tagged as `{"method": "...", "params": {...}}`, so
-adding a method means adding a variant and a match arm in `Api::dispatch`. The UI's side is
-`ui/src/api/transport.ts` (Tauri `invoke` in the app, a WebSocket to the harness elsewhere) and
-`ui/src/api/client.ts` (typed wrappers).
+JSON or a `GbError`. `Request` is a serde enum tagged as `{"method": "...", "params": {...}}`.
+Adding a method means adding a variant and a row in the router's `routes!` table
+(`api/router.rs`): `Variant { fields } -> ReplyType => handler`. The table is one exhaustive
+match, so a variant without a row doesn't compile, and a handler whose value isn't the declared
+reply type doesn't either. The same rows generate `RequestReplies` (`ui/src/api/gen/`), each
+method's reply type, so the UI's side is typed end to end: `ui/src/api/methods.ts` has
+`ParamsOf<M>` and `ReplyOf<M>`, `ui/src/api/client.ts`'s wrappers go through one
+`call(method, params)` typed by them, and the website demo's handlers (`ui/src/demo/`) must answer
+`ReplyOf<M>` too. The transport is `ui/src/api/transport.ts` (Tauri `invoke` in the app, a
+WebSocket to the harness elsewhere).
 
 One request answers with bytes instead of JSON: `blobBytes`, a file side's bytes as they are, for
 the sides `diffContents` marks `raw` (images, PDFs, audio, video, fonts). `Api::call` returns it as
-`Reply::Bytes`; the app sends it as a raw IPC response (an `ArrayBuffer` in the page, over the same
-`ipc:` scheme), the harness as a binary WebSocket frame, and the website demo as a `Uint8Array`.
+`Reply::Bytes` (its declared reply type is `Bytes`, `ArrayBuffer | Uint8Array` in the UI); the app
+sends it as a raw IPC response (an `ArrayBuffer` in the page, over the same `ipc:` scheme), the
+harness as a binary WebSocket frame, and the website demo as a `Uint8Array`.
 The contents cache (`diff/hexContents.ts`) keeps those bytes beside the side's metadata and counts
 them to the byte.
 
@@ -209,7 +217,7 @@ when it can't take the lock. Every other read runs with `GIT_OPTIONAL_LOCKS=0`.
 Every write runs the git CLI, never gix, and every write goes through one function, `run_write`
 (`write/mod.rs`). A write is a `WriteIntent`; only the write module can mint the `WriteToken` that
 `GitInvocation::write` requires, so a read path can't build a write by accident. An API test
-(`WRITE_METHODS` in `api.rs`) checks that every method either is a declared write or never writes
+(`WRITE_METHODS` in `api/tests/never_writes.rs`) checks that every method either is a declared write or never writes
 (an index refresh aside: the index's entries stay as they were).
 
 Why the CLI: GitVolt should behave exactly as `git` does in a terminal. Hooks (pre-commit,

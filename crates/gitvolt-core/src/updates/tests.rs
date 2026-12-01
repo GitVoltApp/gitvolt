@@ -420,6 +420,7 @@ async fn windows_installers_start_and_gitvolt_quits() {
 }
 
 /// A downloaded and verified `.dmg` update, the app running from `exe(<temp dir>)`.
+#[cfg(unix)]
 async fn dmg_ready(exe: impl FnOnce(&Path) -> PathBuf) -> (Setup, PathBuf) {
     let name = super::release::asset_name(InstallKind::Dmg, &super::version::Version::parse("0.3.0").unwrap()).unwrap();
     let mut releases = deb_release();

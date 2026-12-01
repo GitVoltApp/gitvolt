@@ -1,18 +1,16 @@
 // The UI's backend in the browser: each request runs its handler, typed
 // against the generated Request union (a method without a handler fails `tsc`), on the demo's
 // state. Replies and errors are copies, as if they had crossed a socket; errors are GbErrors.
-import type { Request } from '../api/gen/Request';
+import type { Method, ParamsOf, ReplyOf } from '../api/methods';
 import type { Transport } from '../api/transport';
 import type { DemoContext } from './context';
 import type { EventBus } from './engine/events';
 import { asGbError } from './engine/errors';
 import { recordRequest } from './log';
-import type { DemoResults } from './results';
 
-export type Method = Request['method'];
-export type ParamsOf<M extends Method> = Extract<Request, { method: M }> extends { params: infer P } ? P : undefined;
-export type ResultOf<M extends Method> = M extends keyof DemoResults ? DemoResults[M] : unknown;
-export type Handler<M extends Method> = (params: ParamsOf<M>, ctx: DemoContext) => Promise<ResultOf<M>>;
+export type { Method, ParamsOf };
+/** What the core answers `M` (`RequestReplies`): a handler answering another shape fails `tsc`. */
+export type Handler<M extends Method> = (params: ParamsOf<M>, ctx: DemoContext) => Promise<ReplyOf<M>>;
 /** Exhaustive: a method missing here fails `tsc`. */
 export type HandlerTable = { [M in Method]: Handler<M> };
 

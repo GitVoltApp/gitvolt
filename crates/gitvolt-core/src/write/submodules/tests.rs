@@ -243,6 +243,7 @@ fn lib_source(r: &TestRepo) -> std::path::PathBuf {
 }
 
 /// A `post-checkout` hook (run in the new clone) with `body`, through `core.hooksPath`.
+#[cfg(unix)]
 fn checkout_hook(r: &TestRepo, data: &std::path::Path, body: &str) -> crate::api::Api {
     let hooks = r.root().join("hooks");
     std::fs::create_dir_all(&hooks).unwrap();

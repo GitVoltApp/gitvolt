@@ -88,8 +88,13 @@ plus the e2e specs for the areas you changed.
   `tsc --noEmit`. `just lint` runs both.
 - Every write to a repository goes through the write pipeline (`run_write`, see
   [ARCHITECTURE.md](ARCHITECTURE.md#writes)). A new write method is listed in `WRITE_METHODS` in
-  `crates/gitvolt-core/src/api.rs`; a new read gets a sample in the API test that checks reads
-  never write (beyond refreshing the index's stat info, as git does).
+  `crates/gitvolt-core/src/api/tests/never_writes.rs`; a new read gets a sample in the API test
+  that checks reads never write (beyond refreshing the index's stat info, as git does).
+- A new request is a `Request` variant (`crates/gitvolt-core/src/api/request.rs`) and a row in
+  the router's `routes!` table (`api/router.rs`) that declares its reply type:
+  `MyRead { repo, path } -> MyPayload => self.my_read(repo, path).await,`. The compiler holds the
+  handler to that type, and `just gen-types` puts it in `RequestReplies`, which types the UI's
+  `call('myRead', …)` and the website demo's handler.
 - An idle GitVolt uses no CPU, so animations are held to a budget:
   - An animation that never ends (`infinite`) is only for work in progress (a spinner while an
     operation runs), and animates only `transform` or `opacity`. The compositor runs those alone;

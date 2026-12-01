@@ -1,4 +1,9 @@
 use super::*;
+use super::request_log::{relative_message, variant_name, wire_method, write_scope};
+use crate::openers::OpenerKind;
+use crate::settings::EditorChoice;
+use std::sync::atomic::Ordering;
+use ts_rs::TS;
 use crate::testing::{fixtures, isolated_git_env, TestRepo};
 
 mod avatars;
