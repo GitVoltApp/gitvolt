@@ -53,6 +53,8 @@ const EXEMPT: Record<string, string> = {
   'branches/BranchNameInput.tsx': 'input Enter / Esc',
   'errors/PanelErrorBoundary.tsx': 'error panel Esc',
   'diff/monaco/host.ts': 'Monaco-owned keys',
+  'diff/monaco/hostTesting.ts': 'tests only: the fake Monaco',
+  'graph/GraphHeader.tsx': "the column menu from the keyboard (Shift+F10 / Menu), as the graph's own Context menu hint",
   'diff/monaco/hexPanes.ts': 'hex pane keys',
   'app/shortcuts.ts': 'the Ctrl-chord dispatcher (its actions are listed by the panel)',
   'nav/input.ts': 'Alt+←/→ dispatch (its actions, Go back / Go forward, are listed by the panel)',

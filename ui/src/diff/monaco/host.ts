@@ -1,16 +1,12 @@
 import type * as MonacoNs from 'monaco-editor/editor/editor.api';
-import { DEFAULT_DIFF_PREFS, type EditorDiffPrefs } from '../diffPrefs';
-import { changedLineEstimate, diffAlgorithmFor, diffEditorOptions, EDITOR_SCROLLBAR, editorDisplayOptions, editorFontFamily, editorSettingsChanged, fileViewOptions } from '../options';
-import { enableDeletedLineCopy, zoneAfter } from './deletedCopy';
+import { changedLineEstimate, diffAlgorithmFor, diffEditorOptions, editorDisplayOptions, editorFontFamily, editorSettingsChanged } from '../options';
+import { enableDeletedLineCopy } from './deletedCopy';
 import { installLazyDeletedZones } from './deletedZone';
 import { installPairAlgorithms, restartEditorWorker, setPairAlgorithm } from './diffWork';
-import { PairCache, pairChars, type ModelPair } from './modelCache';
+import { pairChars } from './modelCache';
 import { keepOriginalWrap } from './originalWrap';
 import { HexPanes, type HexView } from './hexPanes';
-import { FileMarginStrip, type FileMargin } from './fileMargin';
-import { deletedLineAt, LineGutter, type LineGutterSpec } from './lineGutter';
-import { captureAnchor, restoreAnchor, revealRange, type ScrollAnchor } from './scrollAnchor';
-import { openTop, revealTop, stepTarget, type ChangeBox } from '../changeNav';
+import { LineGutter, type LineGutterSpec } from './lineGutter';
 import { overflowLayer } from './overflow';
 import { ReviewGutter, type ReviewGutterSpec } from './reviewGutter';
 import { ReviewZones, type ReviewZoneSpec } from './reviewZones';
@@ -18,186 +14,24 @@ import { followEditorSettings, loadEditorFont, monaco, openLinksInBrowser } from
 import { useAppState } from '../../app/state';
 import { bindEditorTheme } from '../../theme/editorThemes';
 import { appEditorTheme, ensureLanguage, ensureTheme, setAppEditorTheme } from './shiki';
+import { ANCHOR_HOLD_MS, DiffPlace, REVEAL_CONTEXT_LINES } from './diffPlace';
+import { editorSettings, SCROLL_IMMEDIATE, setHidden, type Pair } from './hostBase';
+import type { DiffContent, DiffLines, DiffSelection, DiffShowRequest, EditorContextMenuEvent, EditorProbe, HunkZone, MonacoHost } from './hostTypes';
 
-/** A line to open a diff at (a diff note's `file:line`): on the new side (`modified`) or the old;
- * with `end`, the lines `line` to `end` (a multi-line note's `file:start-end`). */
-export interface DiffLine { side: 'original' | 'modified'; line: number; end?: number }
-export interface DiffShowRequest {
-  /** The target's key (repo/worktree and path): what `modifiedText` checks. */
-  identity?: string; path: string; original: string; modified: string; language: string; prefs: EditorDiffPrefs; hunkZones?: HunkZoneRequest;
-  /** Opens at this line, centred with the cursor on it, instead of at the first change. */
-  line?: DiffLine;
-  /** The file list's added + deleted lines (numstat), for the diff's algorithm (`diffAlgorithmFor`);
-   * estimated from the texts when absent. */
-  changedLines?: number;
-}
+export type { DiffContent, DiffLine, DiffLines, DiffSelection, DiffShowRequest, EditorContextMenuEvent, EditorProbe, FileContent, FileShowRequest, HunkZone, HunkZoneRequest, MonacoHost } from './hostTypes';
 export type { LineGutterSpec };
-export type { FileMargin };
+export type { FileMargin } from './fileMargin';
 export type { ReviewZoneItem, ReviewZoneSpec } from './reviewZones';
 export type { ReviewGutterSpec } from './reviewGutter';
-/** Lines of one side of the diff (`start` to `end`, 1-based). */
-export interface DiffLines { side: 'original' | 'modified'; start: number; end: number }
 export type { HexShowRequest, HexView } from './hexPanes';
-/** A hunk's header row: after modified line `after` (0: above line 1). */
-export interface HunkZone { after: number }
-/** A WIP diff's hunk header rows, shown with the diff (Hunk mode only): `zones` is waited for with
- * the diff's own computation, so the rows are laid out in the frame the diff appears in and
- * nothing moves when they fill. `placed` gets the rows' DOM nodes (`[]` outside Hunk mode) each
- * time they're laid out: this show, and a mode change after it. */
-export interface HunkZoneRequest { zones: Promise<HunkZone[]>; placed(nodes: HTMLElement[]): void }
-export interface FileShowRequest { identity?: string; path: string; text: string; language: string; wordWrap: boolean }
-/** What an editor holds, to tell whether a re-attached one still shows the right content. */
-export type DiffContent = Pick<DiffShowRequest, 'path' | 'original' | 'modified'>;
-export type FileContent = Pick<FileShowRequest, 'path' | 'text'>;
-export interface EditorContextMenuEvent {
-  path: string;
-  side: 'original' | 'modified' | 'file';
-  line: number;
-  selection: { startLine: number; endLine: number } | null;
-  /** The selected text, `''` when `selection` is null (the Monaco `Copy` row). */
-  selectionText: string;
-  /** Inline and Hunk mode: the old-side line of the deleted-lines zone the click was on. */
-  deletedLine?: number;
-  x: number;
-  y: number;
-}
+export { HUNK_ZONE_PX, REVEAL_CONTEXT_LINES } from './diffPlace';
 
-export interface MonacoHost {
-  /** `next`: the diff the attaching view will show. The one editor is shared, so it may still
-   * hold another view's diff (the panel closed, then another commit's file opened); it's
-   * hidden until `showDiff` puts `next` on screen, so that one is never presented for a frame.
-   * A show still in flight is the previous view's: dropped, so it can't land (and un-hide the
-   * editor) under the attaching view before that view's own `showDiff`. */
-  attachDiff(el: HTMLElement, next?: DiffContent): void;
-  detachDiff(el: HTMLElement): void;
-  /** The view showing the diff in `el` went away, hidden or unmounted (a closed panel, another
-   * tab): a show still in flight is dropped, and after `RELEASE_AFTER_MS` (at once for a large
-   * diff) the editor lets its models go, a small pair kept for a show of it again. Never an edited
-   * working copy's: its unsaved edits and undo history stay. An attach or a show calls it off. */
-  leaveDiff(el: HTMLElement): void;
-  /** A kept (hidden, then shown again) panel's view: true when the diff editor is still in
-   * `el`, so it needn't attach again. It hides a diff other than `next` until `showDiff` puts
-   * `next` on screen, as `attachDiff` does. False (nothing done) when it's elsewhere. */
-  keepDiff(el: HTMLElement, next: DiffContent): boolean;
-  /** Resolves once the diff is on screen. Monaco computes it off-screen first, so the previous
-   * diff stays until the new one swaps in whole: decorations, Hunk mode's collapsed regions and
-   * its first change centred, with the cursor on it (at the top instead when it shows there whole),
-   * or `line` centred when asked for. That place is held through late relayouts until the user takes over, as `setDiffPrefs`'s.
-   * A newer call makes an older one a no-op.
-   * `attachDiff` must have run first: before that there's no diff editor, and it resolves
-   * without showing anything. */
-  showDiff(req: DiffShowRequest): Promise<void>;
-  /** The user's mode and toggles, applied to the shown diff. The line at the viewport centre
-   * stays there (the top or bottom, when scrolled to one), including after a recompute
-   * (Ignore whitespace), until the user takes over (a pointer, the wheel, a key, Next/Previous
-   * change) or another file shows. No jump to the first change: that's for a new file only. */
-  setDiffPrefs(prefs: EditorDiffPrefs): void;
-  /** Next: the first change starting below the viewport's centre line; Previous: the last one
-   * ending above it (`stepTarget`), centred, with the cursor on it. Right after a step (or the
-   * open), while the view is still where it was put, it goes on from that change. Wraps. */
-  goToChange(direction: 'next' | 'previous'): void;
-  /** `next`: as `attachDiff`'s, for File View. */
-  attachFile(el: HTMLElement, next?: FileContent): void;
-  detachFile(el: HTMLElement): void;
-  /** As `keepDiff`, for File View. */
-  keepFile(el: HTMLElement, next: FileContent): boolean;
-  /** `attachFile` must have run first: before that there's no file editor, and it resolves
-   * without showing anything. */
-  showFile(req: FileShowRequest): Promise<void>;
-  /** File View's word wrap, applied in place: the model (and so the scroll position) is kept. */
-  setFileWordWrap(on: boolean): void;
-  /** File View's margin strip (the blame gutter): `width` px reserved left of the
-   * line numbers (at most `maxShare` of the editor), with a node laid over it; 0 removes it. `null` for 0, or before the file editor exists. */
-  setFileMargin(width: number, maxShare?: number): FileMargin | null;
-  /** Puts the keyboard in the attached editor: the diff's modified side, else the file editor.
-   * A no-op while neither is attached. */
-  focus(): void;
-  /** Opens Monaco's find widget (Ctrl+F while a file is open) in the attached
-   * editor: the diff's side holding the keyboard (else its modified side), else the file editor.
-   * A no-op while neither is attached. */
-  openFind(): void;
-  /** A seam for the app's context menu, which replaces Monaco's. `null` restores Monaco's own menu. */
-  setContextMenuHandler(handler: ((e: EditorContextMenuEvent) => void) | null): void;
-  /** Lays the attached editors out in their boxes, except a hidden (0×0) one: a kept panel
-   * closed with `display: none` keeps its layout for when it shows again. */
-  layout(): void;
-  /** Detaches an editor whose box has left the document without a detach: a kept panel
-   *  unmounted while hidden, whose attach cleanup already ran (and kept the editor) when it
-   * was hidden. The view calls it on unmount (`releaseDetachedEditors`); the next attach elsewhere
-   * lets such a box go too. */
-  releaseDetached(): void;
-  /** The diff's modified side is the working-tree file: editable. Its host element
-   * gets `data-editable="true"` (key routing: an editable Monaco keeps its own Ctrl+Z). */
-  setModifiedEditable(on: boolean): void;
-  /** The modified side's text as edited, or `null` with no diff shown. */
-  modifiedText(identity?: string): string | null;
-  /** Called on each user edit of the modified side (never for a `showDiff`); `null` removes it. */
-  onModifiedEdit(cb: (() => void) | null): void;
-  setFileEditable(on: boolean): void;
-  fileText(identity?: string): string | null;
-  onFileEdit(cb: (() => void) | null): void;
-  /** The next `showDiff`/`showFile` of the same path restores today's cursor and scroll (a save's reload). */
-  keepViewOnNextShow(): void;
-  /** File View's scroll position; `null` with no file shown (a place's scroll). */
-  fileScrollTop(): number | null;
-  /** Scrolls File View to `top`, at once (Back/Forward). */
-  setFileScrollTop(top: number): void;
-  /** File View at lines `line`–`end` (a pasted `path:12-20`): selected, the cursor on the
-   * first, centred. Clamped to the file. */
-  revealFileLines(line: number, end: number): void;
-  /** File View's cursor and scroll, to put back after the rendered Markdown view. */
-  fileViewState(): MonacoNs.editor.ICodeEditorViewState | null;
-  restoreFileViewState(state: MonacoNs.editor.ICodeEditorViewState | null): void;
-  /** The gutter's per-line stage/unstage button (`LineGutter`); `null` removes it. */
-  setLineGutter(spec: LineGutterSpec | null): void;
-  /** Each selection in either editor (and again when it scrolls), as the lines it covers on that
-   * side and where its last line is on screen; `null` when it's empty. `null` removes the listener. */
-  onDiffSelection(cb: ((s: DiffSelection | null) => void) | null): void;
-  /** The diff editor's cursor: its line, on the side holding the keyboard, else the new side
-   * (where Next/Previous change puts it). `null` while no diff is attached. */
-  diffCursor(): { side: 'original' | 'modified'; line: number } | null;
-  /** Review mode's cards: a view zone under each item's line, its card in a
-   * layer over the editor (`spec.placed` gets the cards' nodes). Laid with each show of
-   * `spec.path` (before it renders), and again on a mode change or a recompute; `null` removes them. */
-  setReviewZones(spec: ReviewZoneSpec | null): void;
-  /** Review mode's "+" in the glyph margin, on the lines that take a comment; `null` removes it. */
-  setReviewGutter(spec: ReviewGutterSpec | null): void;
-  /** The selection's lines on the side holding the keyboard (else the new side), or the cursor's
-   * line when nothing is selected. `null` while no diff is attached. */
-  diffLines(): DiffLines | null;
-  /** Lines `start` to `end` of a side, as shown (`null` with no diff shown). */
-  diffLineText(side: 'original' | 'modified', start: number, end: number): string[] | null;
-  /** Next: the first review card (thread or draft) starting below the view's centre; Previous:
-   * the last one ending above it; centred. Wraps. Its key, or `null` with none. */
-  goToReviewZone(direction: 'next' | 'previous'): string | null;
-  /** A binary's hex view in `el`: editors of its own, hex | text per side,
-   * until `dispose` (which the view calls when `el` goes). While it's on screen, Next/Previous
-   * change, `focus` and `openFind` act on it, and the context menu is this host's. */
-  hexView(el: HTMLElement): HexView;
-}
-
-type Side = EditorContextMenuEvent['side'];
-
-/** A non-empty selection in the diff: the 1-based lines it covers on `side`, and
- * where its last line is on screen. */
-export interface DiffSelection { side: 'original' | 'modified'; start: number; end: number; rect: { top: number; left: number; bottom: number } }
-/** The height of a hunk's header row. */
-export const HUNK_ZONE_PX = 24;
-/** Monaco's own zones take its default ordinal (10000): a header row comes after them. */
-const HUNK_ZONE_ORDINAL = 10001;
-
-/** Lines of context above a change taller than the view when it's revealed (as Hunk mode's). */
-export const REVEAL_CONTEXT_LINES = 3;
 /** How long a diff may take to compute before it's shown anyway (without its decorations). */
 const DIFF_BACKSTOP_MS = 5000;
 /** A diff no longer wanted that has computed this long is cut short (`restartEditorWorker`), so
  * the next one doesn't wait for it in the one worker. A quicker one is let finish: a new worker
  * costs more than what's left of it. */
 const RESTART_AFTER_MS = 200;
-/** Recently shown diffs' models kept (`PairCache`): this many pairs, this many characters. A
- * 30,000-line lock file's pair is ~2.8 M. */
-const CACHED_PAIRS = 4;
-const CACHED_CHARS = 6_000_000;
 /** A diff whose view has left (`leaveDiff`) lets its models go after this long (a reopen within
  * it costs nothing), or at once above `RELEASE_AT_ONCE_CHARS`; the pairs kept then shrink to
  * `IDLE_CACHED_CHARS`. A closed 50,000-line diff (3.7 M characters) held ~3 MB of the editor
@@ -205,54 +39,15 @@ const CACHED_CHARS = 6_000_000;
 const RELEASE_AFTER_MS = 10_000;
 const RELEASE_AT_ONCE_CHARS = 1_000_000;
 const IDLE_CACHED_CHARS = 1_000_000;
-/** How long a prefs change keeps its anchor for relayouts that land later (word wrap's line
- * breaks), counted from the change or, when it recomputes the diff (Ignore whitespace), from the
- * recompute's result. */
-const ANCHOR_HOLD_MS = 2000;
-/** The longest a recompute is waited for before the place is let go anyway. */
-const ANCHOR_RECOMPUTE_MAX_MS = 15_000;
 /** How long a save's kept cursor and scroll wait for the reload's show. */
 const KEPT_VIEW_MS = 5000;
 /** At most this long waiting for the editor font before the first editor is made. */
 const FONT_BACKSTOP_MS = 1000;
-/** Monaco's `ScrollType.Immediate`: no smooth scrolling. */
-const SCROLL_IMMEDIATE = 1;
-/** A held place: a line at the viewport centre (a prefs change), the first change (an open), or
- * a note's lines (an open at a range, `revealRange`). */
-type Hold = ScrollAnchor | 'first' | Required<DiffLine>;
 
-type LineChange = MonacoNs.editor.ILineChange;
-type Pair = ModelPair<MonacoNs.editor.ITextModel>;
 /** A modified model as made: no edit to undo or redo (an original one is read-only). Only such a
  * pair is kept for later: an edited one's text and undo history are the working copy's. */
 const unedited = (m: MonacoNs.editor.ITextModel) => !m.canUndo() && !m.canRedo();
 
-/** What the diff's editor is drawn with, as Monaco resolved it (e2e: `window.__gbEditor`). */
-export interface EditorProbe { fontFamily: string; fontSize: number; lineHeight: number; fontLigatures: string; renderWhitespace: string; minimap: boolean; tabSize: number | null }
-declare global {
-  interface Window { __gbEditor?: () => EditorProbe | null }
-}
-
-/** Each change's extent in the diff's scroll space, from whichever sides have its lines. Both
- * editors share that space: in Inline and Hunk the original editor is the old-line-number strip,
- * its deleted lines level with the modified side's zone for them (see `scrollAnchor.ts`). */
-function changeBoxes(ed: MonacoNs.editor.IStandaloneDiffEditor, changes: LineChange[]): ChangeBox[] {
-  const o = ed.getOriginalEditor();
-  const m = ed.getModifiedEditor();
-  return changes.map((c) => {
-    const tops: number[] = [];
-    const bottoms: number[] = [];
-    if (c.originalEndLineNumber > 0) {
-      tops.push(o.getTopForLineNumber(c.originalStartLineNumber));
-      bottoms.push(o.getBottomForLineNumber(c.originalEndLineNumber));
-    }
-    if (c.modifiedEndLineNumber > 0) {
-      tops.push(m.getTopForLineNumber(c.modifiedStartLineNumber));
-      bottoms.push(m.getBottomForLineNumber(c.modifiedEndLineNumber));
-    }
-    return { top: Math.min(...tops), bottom: Math.max(...bottoms) };
-  });
-}
 /**
  * Puts both sides of a diff whose models were just swapped back in step with Monaco's scroll
  * sync. A new model gives each editor a new view at the top without a scroll event, while the
@@ -267,9 +62,6 @@ function resyncScroll(ed: MonacoNs.editor.IStandaloneDiffEditor): void {
   m.setScrollTop(1, SCROLL_IMMEDIATE);
   m.setScrollTop(0, SCROLL_IMMEDIATE);
 }
-/** The modified line a change's cursor goes to. A pure deletion reports the line above it; its
- * removed lines show below that line. */
-const changeLine = (c: LineChange) => (c.modifiedEndLineNumber === 0 ? c.modifiedStartLineNumber + 1 : c.modifiedStartLineNumber);
 /** Keys that are only modifiers: pressing one alone isn't the user taking over the scroll. */
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'OS', 'Super', 'Hyper', 'Fn', 'FnLock', 'CapsLock', 'NumLock', 'ScrollLock', 'Symbol', 'SymbolLock']);
 
@@ -279,113 +71,15 @@ function withBackstop(p: Promise<void>, ms: number): Promise<void> {
   return Promise.race([p, new Promise<void>((r) => { timer = setTimeout(r, ms); })]).finally(() => clearTimeout(timer));
 }
 
-/** The editor settings now (Settings › Diffs and editors). */
-const editorSettings = () => useAppState.getState().settings;
-
 const sameDiff = (a: DiffContent, b: DiffContent) => a.path === b.path && a.original === b.original && a.modified === b.modified;
-const sameFile = (a: FileContent, b: FileContent) => a.path === b.path && a.text === b.text;
-
-/** Hides (or shows) an editor's element. `opacity` does the hiding: Monaco's diff editor
- * sets `visibility: visible` on its two inner editors, which wins over a `visibility: hidden`
- * inherited from here, so that alone left the held diff painted. `visibility` stays too: it keeps
- * the element itself out of hit-testing and the accessibility tree.
- *
- * Hidden, it's inert as well (`inert`, and `pointer-events: none` for good measure): the inner
- * editors' forced `visibility: visible` would otherwise keep them clickable and focusable. Focus
- * inside it goes to the focus zone around it (the diff panel) first, rather than to `<body>`. */
-function setHidden(el: HTMLElement, hidden: boolean): void {
-  if (hidden && el.contains(document.activeElement)) {
-    const zone = el.parentElement?.closest<HTMLElement>('[data-focus-zone]');
-    if (zone) zone.focus({ preventScroll: true });
-    else (document.activeElement as HTMLElement | null)?.blur();
-  }
-  el.style.visibility = hidden ? 'hidden' : '';
-  el.style.opacity = hidden ? '0' : '';
-  el.style.pointerEvents = hidden ? 'none' : '';
-  el.toggleAttribute('inert', hidden);
-}
-
-/** Hides `el` while the editor in it holds content (`shown`) other than what the attaching view
- * will show (`next`). Visible again once that is shown. */
-function hideUnless<T>(el: HTMLElement, shown: T | null, next: T | undefined, same: (a: T, b: T) => boolean): void {
-  setHidden(el, !!shown && !!next && !same(shown, next));
-}
 
 /** One diff editor and one file editor for the whole app, re-parented into whichever
- * container attaches. */
-class Host implements MonacoHost {
-  private readonly diffEl = document.createElement('div');
-  private readonly fileEl = document.createElement('div');
-  private diff: MonacoNs.editor.IStandaloneDiffEditor | null = null;
-  private file: MonacoNs.editor.IStandaloneCodeEditor | null = null;
-  /** The models on screen, and what they were made for. */
-  private shownPair: Pair | null = null;
-  /** Recently shown pairs, kept for a show of the same texts again. */
-  private readonly cache = new PairCache<MonacoNs.editor.ITextModel>(CACHED_PAIRS, CACHED_CHARS);
-  private diffView: MonacoNs.editor.IDiffEditorViewModel | null = null;
-  /** The view model last made, while its diff computes (`abandonCompute`). */
-  private computing: { view: MonacoNs.editor.IDiffEditorViewModel; started: number; done: boolean } | null = null;
-  private releaseTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The place a prefs change keeps while its relayouts may still land (a recompute, word wrap's
-   * line breaks), until the user takes over by input. Scroll positions can't tell: Monaco moves
-   * the view itself while it relayouts (recovering its viewport start, restoring its scroll
-   * state), and reports that before or after the relayout's own events, depending on the path. */
-  private anchor: Hold | null = null;
-  /** The change a reveal (the open's, a step's) put the view on, and the scroll it left: the next
-   * step goes on from that change while the view is still there (`stepTarget`'s `current`). */
-  private revealed: { index: number; top: number } | null = null;
-  private anchorTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Recomputes (Ignore whitespace) that prefs changes asked for and whose results aren't in: the
-   * place is held until the last one is. Monaco computes each to the end (a later one doesn't
-   * cancel an earlier one), and each result fires onDidUpdateDiff. */
-  private pendingDiffs = 0;
-  /** A re-anchor is queued for after the current relayout (see `onRelayout`). */
-  private reanchorQueued = false;
-  /** Our own re-anchor is scrolling: its scroll events aren't a relayout to follow. */
-  private restoring = false;
-  private fileModel: MonacoNs.editor.ITextModel | null = null;
-  /** What each editor has on screen (null: nothing yet). */
-  private diffShown: DiffContent | null = null;
-  private fileShown: FileContent | null = null;
-  // The latest diff prefs and File View wrap, whoever set them last: a show call adopts its own
-  // at call time, and a later set* call during its grammar load still wins.
-  private prefs: EditorDiffPrefs = DEFAULT_DIFF_PREFS;
-  private fileWrap = DEFAULT_DIFF_PREFS.wordWrap;
-  private computedCount = 0;
-  private menu: ((e: EditorContextMenuEvent) => void) | null = null;
-  private margin: FileMarginStrip | null = null;
-  private diffPath = '';
-  private diffIdentity: string | undefined;
-  private fileIdentity: string | undefined;
-  private filePathShown: string | undefined;
-  private filePath = '';
-  private diffSeq = 0;
-  private fileSeq = 0;
-  private readonly ro = new ResizeObserver(() => this.layout());
-  /** The boxes the editors were last attached to (and are observed in), until detached. */
-  private diffBox: HTMLElement | null = null;
-  private fileBox: HTMLElement | null = null;
-  private keptTimer: ReturnType<typeof setTimeout> | undefined;
-  private modEdit: { dispose(): void } | null = null;
-  /** The shown diff's hunk header rows: what it asked for, and the view zones laid out now. */
-  private hunkZones: { req: HunkZoneRequest; zones: HunkZone[] } | null = null;
-  private zoneIds: string[] = [];
-  private zoneNodes: HTMLElement[] = [];
-  private zoneWidthSub: { dispose(): void } | null = null;
-  private gutter: LineGutter | null = null;
-  /** Review mode's cards (once a view asks), the spec asked for (kept for an editor not created
-   * yet), and its gutter. */
-  private review: ReviewZones | null = null;
-  private reviewSpec: ReviewZoneSpec | null = null;
-  private reviewGutter: ReviewGutter | null = null;
-  private selSubs: { dispose(): void }[] = [];
-  private fileEditSub: { dispose(): void } | null = null;
-  /** The hex view on screen, if any (`hexView`). */
-  private hex: HexPanes | null = null;
-  /** A save's place, and the text each editor held then (the text its reload brings back). */
-  private keptView: { diffPath: string; diff: MonacoNs.editor.IDiffEditorViewState | null; diffText: string | null; filePath: string; file: MonacoNs.editor.ICodeEditorViewState | null; fileText: string | null } | null = null;
-
+ * container attaches. Its parts: `HostBase` (the state, layout, the context menu), `FileHost`
+ * (File View), `DiffPlace` (where the diff is, Hunk mode's rows); here, the diff's show, its
+ * models' cache and release, review mode, editing, focus and find. */
+class Host extends DiffPlace implements MonacoHost {
   constructor() {
+    super();
     this.diffEl.className = 'monaco-host';
     this.fileEl.className = 'monaco-host';
     followEditorSettings();
@@ -629,215 +323,6 @@ class Host implements MonacoHost {
     if (performance.now() - c.started >= RESTART_AFTER_MS) restartEditorWorker();
   }
 
-  /** A new diff opens at its first change (`openTop`: centred, or at the top when it shows there
-   * whole), in every mode, with the cursor on it. Once per `showDiff`, never on a prefs change, so
-   * it doesn't fight the user's own scrolling. The place is held like a prefs change's: what lays
-   * out later (word wrap's line breaks, view zones, Hunk's collapsed regions, the editor's own
-   * size) would move the change, so it's revealed again until the user takes over. */
-  private openAtFirstChange(ed: MonacoNs.editor.IStandaloneDiffEditor): void {
-    const first = ed.getLineChanges()?.[0];
-    if (!first) return;
-    ed.getModifiedEditor().setPosition({ lineNumber: this.clampLine(changeLine(first)), column: 1 });
-    this.revealChange(ed, 0, true);
-    this.anchor = 'first';
-    this.holdFor(ANCHOR_HOLD_MS);
-  }
-
-  /** As `openAtFirstChange`, for a line asked for (a note's `file:line`): centred, with the cursor
-   * on it in its side, and held through late relayouts as a prefs change's line is. A range
-   * (`file:start-end`) is selected, the cursor on its first line, and centred (`revealRange`). */
-  private openAtLine(ed: MonacoNs.editor.IStandaloneDiffEditor, at: DiffLine): void {
-    const side = at.side === 'original' ? ed.getOriginalEditor() : ed.getModifiedEditor();
-    const model = side.getModel();
-    const clamp = (n: number) => Math.max(1, Math.min(n, model?.getLineCount() ?? n));
-    const line = clamp(at.line);
-    const end = clamp(at.end ?? line);
-    if (end > line && model) {
-      side.setSelection({ selectionStartLineNumber: end, selectionStartColumn: model.getLineMaxColumn(end), positionLineNumber: line, positionColumn: 1 });
-      this.anchor = { side: at.side, line, end };
-    } else {
-      side.setPosition({ lineNumber: line, column: 1 });
-      this.anchor = { side: at.side, line, fraction: 0.5 };
-    }
-    this.restore(ed, this.anchor);
-    this.holdFor(ANCHOR_HOLD_MS);
-  }
-
-  /** Scrolls change `index` into place: `openTop` for the open, else `revealTop` (centred).
-   * False when there's no such change. */
-  private revealChange(ed: MonacoNs.editor.IStandaloneDiffEditor, index: number, open: boolean): boolean {
-    const box = changeBoxes(ed, ed.getLineChanges() ?? [])[index];
-    if (!box) return false;
-    const m = ed.getModifiedEditor();
-    const height = m.getLayoutInfo().height;
-    const margin = REVEAL_CONTEXT_LINES * m.getOption(monaco.editor.EditorOption.lineHeight);
-    this.restoring = true;
-    try {
-      m.setScrollTop(open ? openTop(box, height, margin) : revealTop(box, height, margin), SCROLL_IMMEDIATE);
-    } finally {
-      this.restoring = false;
-    }
-    this.revealed = { index, top: m.getScrollTop() };
-    return true;
-  }
-
-  /** The change the view is still on, where a reveal left it; null once it's moved. */
-  private revealedChange(): number | null {
-    const m = this.diff?.getModifiedEditor();
-    return m && this.revealed && Math.abs(m.getScrollTop() - this.revealed.top) <= 1 ? this.revealed.index : null;
-  }
-
-  private clampLine(line: number): number {
-    return Math.max(1, Math.min(line, this.diff?.getModifiedEditor().getModel()?.getLineCount() ?? line));
-  }
-
-  setDiffPrefs(prefs: EditorDiffPrefs): void {
-    const ed = this.diff;
-    const recomputes = prefs.ignoreWhitespace !== this.prefs.ignoreWhitespace;
-    // An anchor still held (a relayout or recompute not in yet) is the truer place than the
-    // scroll now, whatever Monaco scrolled meanwhile. The open's first change only while the view
-    // is still on it: a move we saw no input for is the user's too.
-    const held = this.anchor === 'first' && this.revealedChange() === null ? null : this.anchor;
-    const anchor = ed && this.shownPair ? (held ?? captureAnchor(ed, this.prefs.mode)) : null;
-    this.applyDiffPrefs(prefs);
-    // The view keeps a line now, not a change (and a recompute renumbers them): the steps go by
-    // the centre line again, even where the scroll happens to be the same. The open's first
-    // change is revealed again (`restore`).
-    this.revealed = null;
-    if (!ed || !anchor) return;
-    this.anchor = anchor;
-    this.restore(ed, anchor);
-    if (recomputes) this.pendingDiffs++;
-    this.holdFor(this.pendingDiffs > 0 ? ANCHOR_RECOMPUTE_MAX_MS : ANCHOR_HOLD_MS);
-  }
-
-  /** Scrolls back to `at`. */
-  private restore(ed: MonacoNs.editor.IStandaloneDiffEditor, at: Hold): void {
-    if (at === 'first') {
-      this.revealChange(ed, 0, true);
-      return;
-    }
-    this.restoring = true;
-    try {
-      if (typeof at === 'object' && 'end' in at) revealRange(ed, at, REVEAL_CONTEXT_LINES * ed.getModifiedEditor().getOption(monaco.editor.EditorOption.lineHeight));
-      else restoreAnchor(ed, at);
-    } finally {
-      this.restoring = false;
-    }
-  }
-
-  private holdFor(ms: number): void {
-    clearTimeout(this.anchorTimer);
-    this.anchorTimer = setTimeout(() => this.dropAnchor(), ms);
-  }
-
-  /**
-   * A relayout, or Monaco moving the view, while a place is held: re-anchor once it's over.
-   * Monaco relayouts view zones inside a StableEditorScrollState capture/restore
-   * (DiffEditorWidget's applyViewZones) and fires onDidContentSizeChange from inside it, so a
-   * scroll right away would be undone by that restore. Hidden areas (Hunk) and line breaks (word
-   * wrap) recover the viewport start inside a view-event collector, and their events come after
-   * that scroll. So the re-anchor runs in a microtask, after Monaco's own restore, whatever the
-   * order. Only input lets the place go (see `attachDiff`).
-   */
-  private onRelayout(): void {
-    if (!this.anchor || this.reanchorQueued) return;
-    this.reanchorQueued = true;
-    queueMicrotask(() => {
-      this.reanchorQueued = false;
-      if (this.anchor && this.diff) this.restore(this.diff, this.anchor);
-    });
-  }
-
-  private applyDiffPrefs(prefs: EditorDiffPrefs): void {
-    const modeChanged = prefs.mode !== this.prefs.mode;
-    this.prefs = prefs;
-    // Editing stays as the view set it: a prefs change, or a save's reload, never makes the
-    // working copy read-only under the user's typing.
-    this.diff?.updateOptions({ ...diffEditorOptions(prefs, this.menu === null, editorSettings()), readOnly: this.diffEl.dataset.editable !== 'true' });
-    if (modeChanged && this.shownPair) {
-      this.layHunkZones();
-      this.review?.shown(this.diffPath, prefs.mode);
-    }
-  }
-
-  /** Removes the hunk header rows. */
-  private clearHunkZones(): void {
-    const ids = this.zoneIds;
-    this.zoneIds = [];
-    this.zoneNodes = [];
-    if (ids.length) this.diff?.getModifiedEditor().changeViewZones((acc) => { for (const id of ids) acc.removeZone(id); });
-  }
-
-  /** Lays out the shown diff's hunk header rows: in Hunk mode only; Inline and
-   * Split keep their lines together, with the gutter's line buttons instead. Each row is right
-   * above its hunk's first line: after Monaco's own zones there (the "N hidden lines" bar). */
-  private layHunkZones(): void {
-    this.clearHunkZones();
-    const ed = this.diff;
-    const hz = this.hunkZones;
-    if (!ed || !hz) return;
-    const nodes: HTMLElement[] = [];
-    if (this.prefs.mode === 'hunk' && hz.zones.length) {
-      const mod = ed.getModifiedEditor();
-      // A zone is as wide as the widest line; a row spans the editor's view, its buttons at the end.
-      this.zoneWidthSub ??= mod.onDidLayoutChange(() => this.sizeHunkZones());
-      mod.changeViewZones((acc) => {
-        for (const z of hz.zones) {
-          // Monaco sets the zone's own `display`: the row is a box inside it.
-          const domNode = document.createElement('div');
-          domNode.className = 'hunk-zone';
-          const row = domNode.appendChild(document.createElement('div'));
-          row.className = 'hunk-row';
-          nodes.push(row);
-          this.zoneIds.push(acc.addZone({ afterLineNumber: z.after, heightInPx: HUNK_ZONE_PX, domNode, ordinal: HUNK_ZONE_ORDINAL }));
-        }
-      });
-      this.zoneNodes = nodes;
-      this.sizeHunkZones();
-    }
-    hz.req.placed(nodes);
-  }
-
-  private sizeHunkZones(): void {
-    const info = this.diff?.getModifiedEditor().getLayoutInfo();
-    if (!info) return;
-    // Clear of the vertical scrollbar, which Monaco lays over the content's right edge.
-    const width = `${Math.max(0, info.contentWidth - Math.max(info.verticalScrollbarWidth, EDITOR_SCROLLBAR.verticalScrollbarSize) - 4)}px`;
-    for (const n of this.zoneNodes) if (n.parentElement) n.parentElement.style.minWidth = width;
-  }
-
-  private dropAnchor(): void {
-    this.anchor = null;
-    this.pendingDiffs = 0;
-    clearTimeout(this.anchorTimer);
-  }
-
-  goToChange(direction: 'next' | 'previous'): void {
-    if (this.hex?.isShown()) return this.hex.goToChange(direction);
-    // The user's own move (F7, Next/Previous change): a kept place mustn't pull the view back.
-    this.dropAnchor();
-    const ed = this.diff;
-    if (!ed) return;
-    const changes = ed.getLineChanges() ?? [];
-    const m = ed.getModifiedEditor();
-    const view = { top: m.getScrollTop(), height: m.getLayoutInfo().height };
-    const i = stepTarget(changeBoxes(ed, changes), view, direction, this.revealedChange());
-    if (i === null) return;
-    m.setPosition({ lineNumber: this.clampLine(changeLine(changes[i]!)), column: 1 });
-    this.revealChange(ed, i, false);
-  }
-
-  diffCursor(): { side: 'original' | 'modified'; line: number } | null {
-    const ed = this.diff;
-    if (!ed || !this.diffEl.parentElement) return null;
-    // As `openFind`: the side holding the keyboard, else the new one (where Next/Previous change
-    // puts the cursor).
-    const side = ed.getOriginalEditor().hasTextFocus() ? 'original' : 'modified';
-    const pos = (side === 'original' ? ed.getOriginalEditor() : ed.getModifiedEditor()).getPosition();
-    return pos ? { side, line: pos.lineNumber } : null;
-  }
-
   /** Hides the diff editor while it holds another diff than the view's (`hideUnless`), and review
    * mode's cards over it with it. */
   private hideDiff(hidden: boolean): void {
@@ -914,73 +399,9 @@ class Host implements MonacoHost {
     return this.review.goTo(direction, REVEAL_CONTEXT_LINES * ed.getModifiedEditor().getOption(monaco.editor.EditorOption.lineHeight));
   }
 
-  attachFile(el: HTMLElement, next?: FileContent): void {
-    this.fileSeq++;
-    hideUnless(this.fileEl, this.fileShown, next, sameFile);
-    if (this.fileBox && this.fileBox !== el) this.ro.unobserve(this.fileBox);
-    this.fileBox = el;
-    el.appendChild(this.fileEl);
-    this.ro.observe(el);
-    if (!this.file) {
-      this.file = monaco.editor.create(this.fileEl, { ...fileViewOptions(this.fileWrap, this.menu === null, editorSettings()), theme: appEditorTheme(monaco), overflowWidgetsDomNode: overflowLayer() });
-      openLinksInBrowser();
-      this.wireMenu(this.file, 'file');
-    }
-    this.layout();
-  }
-
-  keepFile(el: HTMLElement, next: FileContent): boolean {
-    if (!this.file || this.fileEl.parentElement !== el) return false;
-    this.fileSeq++;
-    hideUnless(this.fileEl, this.fileShown, next, sameFile);
-    return true;
-  }
-
-  detachFile(el: HTMLElement): void {
-    this.ro.unobserve(el);
-    if (this.fileBox === el) this.fileBox = null;
-    if (this.fileEl.parentElement === el) el.removeChild(this.fileEl);
-  }
-
   releaseDetached(): void {
     if (this.diffBox && !this.diffBox.isConnected) this.detachDiff(this.diffBox);
     if (this.fileBox && !this.fileBox.isConnected) this.detachFile(this.fileBox);
-  }
-
-  async showFile(req: FileShowRequest): Promise<void> {
-    const seq = ++this.fileSeq;
-    try {
-      await this.presentFile(req, seq);
-    } catch (e) {
-      if (seq === this.fileSeq) setHidden(this.fileEl, false);
-      throw e;
-    }
-  }
-
-  private async presentFile(req: FileShowRequest, seq: number): Promise<void> {
-    this.fileWrap = req.wordWrap;
-    const lang = await ensureLanguage(monaco, req.language);
-    const ed = this.file;
-    if (seq !== this.fileSeq || !ed) return;
-    this.filePath = req.path;
-    this.fileIdentity = req.identity;
-    this.setFileEditable(false);
-    ed.updateOptions({ ...fileViewOptions(this.fileWrap, this.menu === null, editorSettings()), ...this.margin?.options() });
-    // The same content we already show, or showed when it was saved (a save's reload): keep the
-    // model, so Monaco's undo stack, and what was typed since the save, survive.
-    const saved = this.keptView?.filePath === req.path ? this.keptView : null;
-    const typedSince = ed.getValue() !== req.text;
-    const same = this.fileModel && this.filePathShown === req.path && (!typedSince || saved?.fileText === req.text) && ed.getModel() === this.fileModel;
-    const model = same ? this.fileModel! : monaco.editor.createModel(req.text, lang);
-    if (!same) ed.setModel(model);
-    this.filePathShown = req.path;
-    this.fileShown = { path: req.path, text: req.text };
-    setHidden(this.fileEl, false);
-    if (this.fileModel !== model) this.fileModel?.dispose();
-    this.fileModel = model;
-    // Typing since the save has moved the place on from the saved one.
-    if (saved?.file && !(same && typedSince)) ed.restoreViewState(saved.file);
-    this.keptView = null;
   }
 
   setModifiedEditable(on: boolean): void {
@@ -1032,21 +453,6 @@ class Host implements MonacoHost {
     this.modEdit = cb && this.diff ? this.diff.getModifiedEditor().onDidChangeModelContent((e) => { if (!e.isFlush) cb(); }) : null;
   }
 
-  setFileEditable(on: boolean): void {
-    this.file?.updateOptions({ readOnly: !on });
-    this.fileEl.dataset.editable = String(on);
-  }
-
-  fileText(identity?: string): string | null {
-    if (identity !== undefined && identity !== this.fileIdentity) return null;
-    return this.file && this.fileEl.parentElement && this.fileModel ? this.file.getValue() : null;
-  }
-
-  onFileEdit(cb: (() => void) | null): void {
-    this.fileEditSub?.dispose();
-    this.fileEditSub = cb && this.file ? this.file.onDidChangeModelContent((e) => { if (!e.isFlush) cb(); }) : null;
-  }
-
   probe(): EditorProbe | null {
     const ed = this.diff?.getModifiedEditor();
     if (!ed) return null;
@@ -1065,44 +471,6 @@ class Host implements MonacoHost {
     // A save that changed nothing shows nothing again: the kept place isn't held for a later show.
     clearTimeout(this.keptTimer);
     this.keptTimer = setTimeout(() => { this.keptView = null; }, KEPT_VIEW_MS);
-  }
-
-  fileScrollTop(): number | null {
-    return this.file && this.fileEl.parentElement && this.fileModel ? this.file.getScrollTop() : null;
-  }
-
-  setFileScrollTop(top: number): void {
-    if (this.file && this.fileEl.parentElement) this.file.setScrollTop(top, SCROLL_IMMEDIATE);
-  }
-
-  revealFileLines(line: number, end: number): void {
-    const ed = this.file;
-    const model = this.fileModel;
-    if (!ed || !model || !this.fileEl.parentElement) return;
-    const clamp = (n: number) => Math.max(1, Math.min(n, model.getLineCount()));
-    const from = clamp(line);
-    const to = clamp(end);
-    ed.setSelection({ selectionStartLineNumber: to, selectionStartColumn: model.getLineMaxColumn(to), positionLineNumber: from, positionColumn: 1 });
-    ed.revealRangeInCenter({ startLineNumber: from, startColumn: 1, endLineNumber: to, endColumn: 1 }, SCROLL_IMMEDIATE);
-  }
-
-  fileViewState(): MonacoNs.editor.ICodeEditorViewState | null {
-    return this.file && this.fileEl.parentElement ? this.file.saveViewState() : null;
-  }
-
-  restoreFileViewState(state: MonacoNs.editor.ICodeEditorViewState | null): void {
-    if (state && this.file) this.file.restoreViewState(state);
-  }
-
-  setFileWordWrap(on: boolean): void {
-    this.fileWrap = on;
-    this.file?.updateOptions({ wordWrap: on ? 'on' : 'off' });
-  }
-
-  setFileMargin(width: number, maxShare?: number): FileMargin | null {
-    const ed = this.file;
-    if (!ed) return null;
-    return (this.margin ??= new FileMarginStrip(ed, () => ed.getOption(monaco.editor.EditorOption.fontInfo))).set(width, maxShare);
   }
 
   hexView(el: HTMLElement): HexView {
@@ -1137,66 +505,6 @@ class Host implements MonacoHost {
     this.diff?.updateOptions({ contextmenu: handler === null });
     this.file?.updateOptions({ contextmenu: handler === null });
     this.hex?.setContextMenu(handler === null);
-  }
-
-  layout(): void {
-    const size = (el: HTMLElement) => ({ width: el.parentElement?.clientWidth ?? 0, height: el.parentElement?.clientHeight ?? 0 });
-    const shown = (d: { width: number; height: number }) => d.width > 0 && d.height > 0;
-    const diff = size(this.diffEl);
-    const file = size(this.fileEl);
-    if (this.diff && this.diffEl.parentElement && shown(diff)) this.diff.layout(diff);
-    if (this.file && this.fileEl.parentElement && shown(file)) this.file.layout(file);
-  }
-
-  /** Builds and shows the menu for `ed`/`side` at `(x, y)`, from the current selection (or the
-   * cursor, keyboard-triggered). Shared by the mouse and keyboard paths. A no-op while no
-   * handler is set: with `contextmenu: false` (`setContextMenuHandler`),
-   * Monaco's own `editor.action.showContextMenu` is inert too (it checks the same option), so
-   * there is nothing to fall back to either way. */
-  private openMenuAt(ed: MonacoNs.editor.IStandaloneCodeEditor, side: Side, line: number, x: number, y: number, deletedLine?: number): void {
-    if (!this.menu) return;
-    const sel = ed.getSelection();
-    const hasSelection = !!sel && !sel.isEmpty();
-    this.menu({
-      path: side === 'file' ? this.filePath : this.diffPath,
-      side,
-      line,
-      selection: hasSelection ? { startLine: sel.startLineNumber, endLine: sel.endLineNumber } : null,
-      selectionText: hasSelection ? (ed.getModel()?.getValueInRange(sel) ?? '') : '',
-      x,
-      y,
-      ...(deletedLine === undefined ? {} : { deletedLine }),
-    });
-  }
-
-  /** Shift+F10 / the ContextMenu key: `onContextMenu` is mouse-only, so a
-   * keyboard invocation never reaches it. Opens at the cursor's screen position
-   * (`getScrolledVisiblePosition`, relative to the editor; the editor's own box origin makes it
-   * a page position), just below the line, like a real context menu would. */
-  private openMenuAtCursor(ed: MonacoNs.editor.IStandaloneCodeEditor, side: Side): void {
-    const pos = ed.getPosition();
-    if (!pos) return;
-    const rect = ed.getDomNode()?.getBoundingClientRect();
-    const visible = ed.getScrolledVisiblePosition(pos);
-    const x = (rect?.left ?? 0) + (visible?.left ?? 0);
-    const y = (rect?.top ?? 0) + (visible?.top ?? 0) + (visible?.height ?? 0);
-    this.openMenuAt(ed, side, pos.lineNumber, x, y);
-  }
-
-  private wireMenu(ed: MonacoNs.editor.IStandaloneCodeEditor, side: Side): void {
-    ed.onContextMenu((e) => {
-      if (!this.menu) return;
-      // With `contextmenu: false` Monaco no longer suppresses the webview's native menu.
-      e.event.preventDefault();
-      const t = e.target;
-      const zone = side === 'modified' && this.diff && (t.type === monaco.editor.MouseTargetType.CONTENT_VIEW_ZONE || t.type === monaco.editor.MouseTargetType.GUTTER_VIEW_ZONE)
-        ? deletedLineAt(this.diff, ed, t.detail.viewZoneId, zoneAfter(t.detail), e.event.posy)
-        : null;
-      this.openMenuAt(ed, side, t.position?.lineNumber ?? ed.getSelection()?.startLineNumber ?? 1, e.event.posx, e.event.posy, zone?.line);
-    });
-    const fromKeyboard = () => this.openMenuAtCursor(ed, side);
-    ed.addCommand(monaco.KeyMod.Shift | monaco.KeyCode.F10, fromKeyboard);
-    ed.addCommand(monaco.KeyCode.ContextMenu, fromKeyboard);
   }
 }
 
