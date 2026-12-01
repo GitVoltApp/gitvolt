@@ -1,4 +1,6 @@
 use super::*;
+use sha2::Digest;
+use std::path::Path;
 
 fn store(data: &Path) -> JournalStore {
     JournalStore::new(data, Path::new("/r/.git"), Path::new("/r"))

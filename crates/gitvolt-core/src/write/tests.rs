@@ -529,7 +529,7 @@ fn only_the_write_pipeline_and_the_journal_build_write_invocations() {
 async fn hook_output_lines_are_redacted_before_they_are_emitted() {
     let bus = crate::events::EventBus::new();
     let mut rx = bus.subscribe();
-    let (tx, task) = super::forward_output(bus, 5);
+    let (tx, task) = super::pipeline::forward_output(bus, 5);
     tx.send(format!("remote: https://user:glpat-{}@host/x.git", "a".repeat(21))).unwrap();
     drop(tx);
     task.await.unwrap();

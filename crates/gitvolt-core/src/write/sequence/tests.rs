@@ -574,12 +574,12 @@ fn a_revert_naming_its_commit_abbreviated_counts() {
     let tip = r.git(&["rev-parse", "HEAD"]);
     let repo = gix::open(r.path()).unwrap();
     let id = |h: &str| gix::ObjectId::from_hex(h.as_bytes()).unwrap();
-    assert!(crate::write::reverts_only(&repo, id(&tip), id(&base), std::slice::from_ref(&x)).unwrap());
+    assert!(crate::write::settle::reverts_only(&repo, id(&tip), id(&base), std::slice::from_ref(&x)).unwrap());
     let other = r.git(&["rev-parse", "HEAD~2"]);
-    assert!(!crate::write::reverts_only(&repo, id(&tip), id(&base), &[other]).unwrap(), "another commit's revert doesn't count");
+    assert!(!crate::write::settle::reverts_only(&repo, id(&tip), id(&base), &[other]).unwrap(), "another commit's revert doesn't count");
     r.git(&["commit", "-q", "--allow-empty", "-m", &format!("This reverts commit {}", &x[..6])]);
     let short = r.git(&["rev-parse", "HEAD"]);
-    assert!(!crate::write::reverts_only(&repo, id(&short), id(&tip), std::slice::from_ref(&x)).unwrap(), "6 digits are too few");
+    assert!(!crate::write::settle::reverts_only(&repo, id(&short), id(&tip), std::slice::from_ref(&x)).unwrap(), "6 digits are too few");
 }
 
 /// Finding C: an untracked file where a pick puts a directory is stashed too.

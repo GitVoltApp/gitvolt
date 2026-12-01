@@ -1,8 +1,15 @@
 use super::*;
+use super::classify::relevant;
+use super::event_loop::gather;
+use super::git_state::{changed_kinds, moved_tips};
+use super::plan::plan_capped;
 use crate::api::{Api, Request};
-use crate::events::AppEvent;
+use crate::events::{AppEvent, ChangeKind};
 use crate::log::CommandLog;
 use crate::testing::{fixtures, isolated_git_env, TestRepo};
+use notify::event::{AccessKind, AccessMode, CreateKind, EventKind, ModifyKind, RemoveKind, RenameMode};
+use std::collections::BTreeSet;
+use std::path::Path;
 use tokio::sync::broadcast;
 
 mod classify;
