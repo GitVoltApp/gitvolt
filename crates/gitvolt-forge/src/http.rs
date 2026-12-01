@@ -24,13 +24,20 @@
 //! (ureq's `RedirectAuthHeaders::Never`, the default).
 
 use crate::gravatar::USER_AGENT;
-use crate::time::{retry_after_secs, unix_now};
-use gitvolt_core::error::{ErrorDetail, GbError, GbErrorKind};
+use crate::time::unix_now;
+use gitvolt_core::error::{GbError, GbErrorKind};
 use gitvolt_core::forge::RateLimitState;
 use gitvolt_core::redact::{redact, Secret};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+mod media;
+mod response;
+
+use media::agent_for_downloads;
+pub use media::{DownloadTo, ImageFetch};
+pub use response::{body_message, limited_until, parse_link, parse_next_link, rate_headers, rate_limited_error, spent_until, status_error, RateHeaders};
 
 pub const ETAG_ENTRIES: usize = 256;
 pub const MAX_BODY: u64 = 8 * 1024 * 1024;
@@ -118,65 +125,6 @@ impl HttpResponse {
     }
 }
 
-/// What one response said about the rate limit.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct RateHeaders {
-    pub remaining: Option<u32>,
-    pub reset_at: Option<i64>,
-    pub retry_after_secs: Option<i64>,
-    pub limit: Option<u32>,
-    /// GitHub's `x-ratelimit-resource` (`core`, `graphql`, `search`…).
-    pub resource: Option<String>,
-}
-
-/// `get` reads one lowercase header name.
-pub fn rate_headers(get: impl Fn(&str) -> Option<String>, now: i64) -> RateHeaders {
-    let num = |names: [&str; 2]| names.iter().find_map(|n| get(n)).and_then(|v| v.trim().parse::<i64>().ok());
-    RateHeaders {
-        remaining: num(["x-ratelimit-remaining", "ratelimit-remaining"]).map(|n| n.max(0) as u32),
-        reset_at: num(["x-ratelimit-reset", "ratelimit-reset"]),
-        retry_after_secs: get("retry-after").and_then(|v| retry_after_secs(&v, now)),
-        limit: num(["x-ratelimit-limit", "ratelimit-limit"]).map(|n| n.max(0) as u32),
-        resource: get("x-ratelimit-resource").map(|r| r.trim().to_ascii_lowercase()),
-    }
-}
-
-/// A 2xx that spent the last of the budget: nothing more until its reset (GitHub answers the next
-/// one 403, GitLab 429). `None` when some is left or the reset is past.
-pub fn spent_until(h: &RateHeaders, now: i64) -> Option<i64> {
-    (h.remaining == Some(0)).then_some(h.reset_at?).filter(|r| *r > now).map(|r| r.min(now.saturating_add(MAX_LIMIT_WAIT_SECS)))
-}
-
-/// Until when a response means "rate limited": a 429 always; a 403 only with the limit spent
-/// (GitHub's primary limit) or a `Retry-After` (its secondary limits).
-pub fn limited_until(status: u16, h: &RateHeaders, now: i64) -> Option<i64> {
-    let limited = status == 429 || (status == 403 && (h.remaining == Some(0) || h.retry_after_secs.is_some()));
-    if !limited {
-        return None;
-    }
-    let wait = h.retry_after_secs.map(|s| s.clamp(1, MAX_LIMIT_WAIT_SECS)).or(h.reset_at.filter(|r| *r > now).map(|r| r.saturating_sub(now).min(MAX_LIMIT_WAIT_SECS))).unwrap_or(DEFAULT_LIMIT_WAIT_SECS);
-    Some(now.saturating_add(wait))
-}
-
-pub fn rate_limited_error(host: &str, until: i64, now: i64) -> GbError {
-    let mins = (until.saturating_sub(now).clamp(1, MAX_LIMIT_WAIT_SECS) + 59) / 60;
-    GbError::new(GbErrorKind::RateLimited, format!("{host} rate limit reached: try again in {mins} min")).with_detail(ErrorDetail::RateLimited { until })
-}
-
-pub fn parse_next_link(link: &str) -> Option<String> {
-    parse_link(link, "next")
-}
-
-/// The URL of a `Link` header's `rel` entry (`next`, `last`).
-pub fn parse_link(link: &str, rel: &str) -> Option<String> {
-    let want = format!("rel=\"{rel}\"");
-    link.split(',').find_map(|part| {
-        let (url, params) = part.split_once(';')?;
-        let found = params.split(';').any(|p| p.trim().replace(' ', "") == want);
-        found.then(|| url.trim().trim_start_matches('<').trim_end_matches('>').to_string())
-    })
-}
-
 /// Percent-encodes a path segment or a query value: RFC 3986's unreserved characters stay.
 pub fn encode_component(s: &str) -> String {
     s.bytes()
@@ -208,42 +156,9 @@ pub fn under(url: &str, base: &str) -> bool {
     same_origin(url, base) && (url == base || url.starts_with(&format!("{base}/")) || url.starts_with(&format!("{base}?")))
 }
 
-/// The forge's own words from an error body (`error_description`, `message`, `error`),
-/// redacted and cut to 200 characters.
-pub fn body_message(body: &[u8]) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_slice(body).ok()?;
-    let said = ["error_description", "message", "error"].iter().find_map(|k| match &v[*k] {
-        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
-        // --- GitLab's validation messages come as a list of strings ---
-        serde_json::Value::Array(a) if a.iter().all(|x| x.is_string()) => {
-            let parts: Vec<&str> = a.iter().filter_map(|x| x.as_str()).map(str::trim).filter(|x| !x.is_empty()).collect();
-            if parts.is_empty() { None } else { Some(parts.join("; ")) }
-        }
-        serde_json::Value::Null => None,
-        other if !other.is_string() => Some(other.to_string()),
-        _ => None,
-    })?;
-    // --- GitHub's "Validation Failed" says what failed in `errors[].message`, or in
-    // `errors[]` itself as plain strings ("User can only have one pending review per pull request") ---
-    let detail: Vec<&str> = v["errors"].as_array().map(|a| a.iter().filter_map(|e| e.as_str().or_else(|| e["message"].as_str())).map(str::trim).filter(|m| !m.is_empty()).collect()).unwrap_or_default();
-    let said = if detail.is_empty() { said } else { format!("{said}: {}", detail.join("; ")) };
-    Some(redact(&said).chars().take(200).collect())
-}
-
 /// A 403 (the token works but isn't allowed this), as opposed to a 401 (the token is rejected).
 /// Core's, so the hub tells them apart too.
 pub use gitvolt_core::forge::{is_forbidden, FORBIDDEN_MARK as REFUSED};
-
-pub fn status_error(host: &str, status: u16, body: &[u8]) -> GbError {
-    let said = body_message(body);
-    match status {
-        401 => GbError::new(GbErrorKind::AuthFailed, format!("{host} rejected the token: replace it in Settings › Accounts.")),
-        403 => GbError::new(GbErrorKind::AuthFailed, format!("{host}{REFUSED}{}", said.unwrap_or_else(|| "the token isn't allowed to do this".into()))),
-        404 => GbError::new(GbErrorKind::NotFound, format!("Not found on {host}")),
-        409 | 422 => GbError::new(GbErrorKind::InvalidInput, format!("{host}: {}", said.unwrap_or_else(|| format!("HTTP {status}")))),
-        _ => GbError::other(format!("{host} answered HTTP {status}{}", said.map(|m| format!(": {m}")).unwrap_or_default())),
-    }
-}
 
 #[derive(Debug)]
 struct Cached {
@@ -322,23 +237,6 @@ struct Inner {
     fresh_hits: std::sync::atomic::AtomicU64,
     #[cfg(test)]
     link_rewrite: Option<LinkRewrite>,
-}
-
-/// What `get_image_within` found.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ImageFetch {
-    Found { content_type: String, bytes: Vec<u8> },
-    /// 404/410: the status.
-    Missing(u16),
-    /// 401/403: the status.
-    Forbidden(u16),
-    /// It redirected to a sign-in page (GitLab's `/users/sign_in`, GitHub's `/login`): the address
-    /// wants a browser session. The page isn't fetched.
-    SignIn,
-    /// It redirected to an address the allowlist refuses: its host.
-    Elsewhere(String),
-    /// Larger than the size cap (`get_media_within`'s `limit`): not read past it.
-    TooLarge,
 }
 
 #[derive(Clone)]
@@ -541,171 +439,6 @@ impl HttpClient {
             next = r.next_page;
         }
         Ok(out)
-    }
-
-    /// `get_image` for Markdown images: the token only under `own_origin` or the
-    /// API base; one redirect, followed only when `allowed` accepts its target (never https →
-    /// http), else `Elsewhere(<host>)` without asking it; 401/403 are `Forbidden` (a signature
-    /// that ran out), 404/410 `Missing`.
-    pub async fn get_image_within(&self, url: &str, own_origin: &str, allowed: &(dyn Fn(&str) -> bool + Sync)) -> Result<ImageFetch, GbError> {
-        self.get_media_within(url, own_origin, allowed, MAX_IMAGE).await
-    }
-
-    /// `get_image_within` with its own size cap (a video's): a larger answer is `TooLarge`.
-    pub async fn get_media_within(&self, url: &str, own_origin: &str, allowed: &(dyn Fn(&str) -> bool + Sync), limit: u64) -> Result<ImageFetch, GbError> {
-        let api = self.inner.cfg.api_base.clone();
-        let mut target = url.to_string();
-        let mut may_auth = true;
-        for hop in 0..2 {
-            let auth = may_auth && (under(&target, own_origin) || under(&target, &api));
-            may_auth = auth;
-            let raw = match self.once(Method::Get, &target, None, None, auth, limit, None).await {
-                Err(e) if e.message == too_large(self.host(), limit).message => return Ok(ImageFetch::TooLarge),
-                r => r?,
-            };
-            if auth && under(&target, &api) {
-                self.observe(&raw)?;
-            }
-            if is_redirect(raw.status) && hop == 0 {
-                let next = self.redirect_target(&target, &raw)?;
-                if is_sign_in(&next) {
-                    return Ok(ImageFetch::SignIn);
-                }
-                // --- https → http is "ask" too, never an error ---
-                if !image_redirect_followed(&target, &next, allowed) {
-                    return Ok(ImageFetch::Elsewhere(origin(&next).map(|(_, a)| a).unwrap_or_default()));
-                }
-                target = next;
-                continue;
-            }
-            return match raw.status {
-                200 => Ok(ImageFetch::Found { content_type: raw.headers.get("content-type").cloned().unwrap_or_default(), bytes: raw.body }),
-                s @ (404 | 410) => Ok(ImageFetch::Missing(s)),
-                s @ (401 | 403) => Ok(ImageFetch::Forbidden(s)),
-                s => Err(status_error(self.host(), s, &raw.body)),
-            };
-        }
-        Err(GbError::other(format!("{} redirected an image too many times", self.host())))
-    }
-
-    /// An image (`Ok(None)` for a 404), with the token only when `url` is under `own_origin` (a
-    /// forge's web base) or the API base. Not ETag-cached: the avatar disk cache keeps what it needs.
-    /// One redirect is followed, never from https to http; the token only goes where it's scoped.
-    pub async fn get_image(&self, url: &str, own_origin: &str) -> Result<Option<(String, Vec<u8>)>, GbError> {
-        let api = self.inner.cfg.api_base.clone();
-        let mut target = url.to_string();
-        let mut may_auth = true;
-        for hop in 0..2 {
-            let auth = may_auth && (under(&target, own_origin) || under(&target, &api));
-            may_auth = auth;
-            let raw = self.once(Method::Get, &target, None, None, auth, MAX_IMAGE, None).await?;
-            if auth && under(&target, &api) {
-                self.observe(&raw)?;
-            }
-            if is_redirect(raw.status) && hop == 0 {
-                let next = self.redirect_target(&target, &raw)?;
-                if target.starts_with("https://") && !next.starts_with("https://") {
-                    return Err(GbError::other(format!("{} redirected an image to plain http; GitVolt didn't follow it", self.host())));
-                }
-                target = next;
-                continue;
-            }
-            return match raw.status {
-                200 => Ok(Some((raw.headers.get("content-type").cloned().unwrap_or_default(), raw.body))),
-                404 => Ok(None),
-                s => Err(status_error(self.host(), s, &raw.body)),
-            };
-        }
-        Err(GbError::other(format!("{} redirected an image too many times", self.host())))
-    }
-
-    /// A small file (an update's `SHA256SUMS`), never with the token: `url` and every redirect
-    /// must pass `allowed`, never from https to http; at most `limit` bytes.
-    pub async fn fetch_within(&self, url: &str, allowed: &(dyn Fn(&str) -> bool + Sync), limit: u64) -> Result<Vec<u8>, GbError> {
-        let mut target = url.to_string();
-        for _ in 0..=DOWNLOAD_HOPS {
-            self.check_download_target(url, &target, allowed)?;
-            let raw = self.once(Method::Get, &target, None, None, false, limit, Some("application/octet-stream")).await?;
-            if is_redirect(raw.status) {
-                target = self.redirect_target(&target, &raw)?;
-                continue;
-            }
-            return match raw.status {
-                200 => Ok(raw.body),
-                s => Err(status_error(self.host(), s, &raw.body)),
-            };
-        }
-        Err(GbError::other(format!("{} redirected the download too many times", self.host())))
-    }
-
-    /// Streams `url` into `to.dest`, never with the token, following up to `DOWNLOAD_HOPS`
-    /// redirects that `allowed` takes (never https → http). `to.progress` hears the bytes so far;
-    /// once `to.cancel` is set it stops (`Cancelled`). On any failure `to.dest` is removed.
-    pub async fn download_within(&self, url: &str, allowed: &(dyn Fn(&str) -> bool + Sync), limit: u64, to: DownloadTo<'_>) -> Result<u64, GbError> {
-        let result = self.download_hops(url, allowed, limit, &to).await;
-        if result.is_err() {
-            let _ = std::fs::remove_file(to.dest);
-        }
-        result
-    }
-
-    async fn download_hops(&self, url: &str, allowed: &(dyn Fn(&str) -> bool + Sync), limit: u64, to: &DownloadTo<'_>) -> Result<u64, GbError> {
-        use std::sync::atomic::Ordering;
-        let mut target = url.to_string();
-        for _ in 0..=DOWNLOAD_HOPS {
-            self.check_download_target(url, &target, allowed)?;
-            self.gate(false)?;
-            let permit = self.inner.permits.clone().acquire_owned().await.map_err(|e| GbError::other(e.to_string()))?;
-            // The blocking read sees the flag between chunks; the cancel itself answers at once.
-            let (inner, at, dest) = (self.inner.clone(), target.clone(), to.dest.to_path_buf());
-            let received = Arc::new(std::sync::atomic::AtomicU64::new(0));
-            let (seen, stop) = (received.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
-            let stopped = stop.clone();
-            let mut job = tokio::task::spawn_blocking(move || {
-                let _permit = permit;
-                let hop = inner.download_blocking(&at, &dest, limit, &seen, &stopped);
-                // Its own clean-up too: after a cancel nobody waits for it.
-                if hop.is_err() || stopped.load(Ordering::SeqCst) {
-                    let _ = std::fs::remove_file(&dest);
-                }
-                hop
-            });
-            let mut tick = tokio::time::interval(Duration::from_millis(100));
-            let hop = loop {
-                tokio::select! {
-                    done = &mut job => break done.map_err(|e| GbError::other(format!("download task failed: {e}")))?,
-                    _ = tick.tick() => {
-                        // A cancel answers at once, even while a read waits on a stalled server:
-                        // the blocking read stops at its next chunk and removes the file.
-                        if to.cancel.load(Ordering::SeqCst) {
-                            stop.store(true, Ordering::SeqCst);
-                            return Err(GbError::new(GbErrorKind::Cancelled, "The download was cancelled"));
-                        }
-                        (to.progress)(received.load(Ordering::SeqCst));
-                    }
-                }
-            };
-            match hop? {
-                Hop::Done(n) => {
-                    (to.progress)(n);
-                    return Ok(n);
-                }
-                Hop::Redirect(location) => target = resolve_location(&target, &location).ok_or_else(|| GbError::other(format!("{} sent a redirect GitVolt couldn't follow", self.host())))?,
-            }
-        }
-        Err(GbError::other(format!("{} redirected the download too many times", self.host())))
-    }
-
-    /// A download's next address: one `allowed` takes, and never plain http after https.
-    fn check_download_target(&self, first: &str, url: &str, allowed: &(dyn Fn(&str) -> bool + Sync)) -> Result<(), GbError> {
-        if is_https(first) && !is_https(url) {
-            return Err(GbError::other("The download was redirected to plain http; GitVolt didn't follow it"));
-        }
-        if !allowed(url) {
-            let host = origin(url).map(|(_, a)| a).unwrap_or_default();
-            return Err(GbError::other(format!("The download was sent to {host}, which GitVolt doesn't download updates from")));
-        }
-        Ok(())
     }
 
     fn redirect_target(&self, from: &str, raw: &Raw) -> Result<String, GbError> {
@@ -929,31 +662,6 @@ fn agent(global: Option<Duration>, response_start: Duration, body: Option<Durati
         .into()
 }
 
-/// A download (an update package) may take this long at most.
-pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
-
-fn agent_for_downloads() -> ureq::Agent {
-    agent(None, RESPONSE_START, Some(DOWNLOAD_TIMEOUT))
-}
-
-/// Redirects a download follows at most (GitHub: the release asset, then its storage host).
-const DOWNLOAD_HOPS: usize = 3;
-
-/// Where one download request went.
-enum Hop {
-    /// Done: the bytes written.
-    Done(u64),
-    /// A redirect to this URL (not yet checked).
-    Redirect(String),
-}
-
-/// What `download_within` wrote to, and how it reports.
-pub struct DownloadTo<'a> {
-    pub dest: &'a std::path::Path,
-    pub progress: &'a (dyn Fn(u64) + Sync),
-    pub cancel: &'a std::sync::atomic::AtomicBool,
-}
-
 /// A redirect's `Location` from `from`: absolute http(s), or an absolute path on the same origin.
 fn resolve_location(from: &str, loc: &str) -> Option<String> {
     if loc.starts_with("http://") || loc.starts_with("https://") {
@@ -980,29 +688,10 @@ fn is_redirect(status: u16) -> bool {
     matches!(status, 301 | 302 | 303 | 307 | 308)
 }
 
-fn is_https(url: &str) -> bool {
-    url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"))
-}
-
 /// An answer larger than `limit`: its size isn't read past the cap.
 fn too_large(host: &str, limit: u64) -> GbError {
     let mb = limit / (1024 * 1024);
     GbError::new(GbErrorKind::Network, if mb > 0 { format!("{host}'s answer is larger than {mb} MB") } else { format!("{host}'s answer is larger than {limit} bytes") })
-}
-
-/// A Markdown image's redirect from `from` to `next` is followed only when it stays on https (or
-/// started on plain http: the harness) and `allowed` takes it; otherwise `get_image_within` answers
-/// `Elsewhere(<host>)` and the UI offers "Load image from <host>".
-fn image_redirect_followed(from: &str, next: &str, allowed: &(dyn Fn(&str) -> bool + Sync)) -> bool {
-    (is_https(next) || !is_https(from)) && allowed(next)
-}
-
-/// `url`'s path is a forge's sign-in page.
-fn is_sign_in(url: &str) -> bool {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r);
-    let path = rest.find('/').map_or("", |i| &rest[i..]);
-    let path = path.split(['?', '#']).next().unwrap_or("").trim_end_matches('/').to_ascii_lowercase();
-    path.ends_with("/users/sign_in") || path.ends_with("/login")
 }
 
 /// A request that failed, and whether no connection could be made at all.
@@ -1031,50 +720,6 @@ fn connect_failed(e: &ureq::Error) -> bool {
 }
 
 impl Inner {
-    /// One download request: a redirect's `Location`, or the body streamed into `dest`.
-    fn download_blocking(&self, url: &str, dest: &std::path::Path, limit: u64, received: &std::sync::atomic::AtomicU64, stop: &std::sync::atomic::AtomicBool) -> Result<Hop, GbError> {
-        use std::io::{Read, Write};
-        use std::sync::atomic::Ordering;
-        let host = origin(url).map(|(_, a)| a).unwrap_or_default();
-        let req = ureq::http::Request::builder().method("GET").uri(url).header("Accept", "application/octet-stream").body(()).map_err(|e| GbError::other(format!("couldn't build a request to {host}: {e}")))?;
-        let mut resp = self.download_agent.run(req).map_err(|e| GbError::new(GbErrorKind::Network, format!("Couldn't reach {host}: {}", redact(&e.to_string()))))?;
-        let status = resp.status().as_u16();
-        if is_redirect(status) {
-            let loc = resp.headers().get("location").and_then(|v| v.to_str().ok()).ok_or_else(|| GbError::other(format!("{host} redirected the download without saying where")))?;
-            return Ok(Hop::Redirect(loc.to_string()));
-        }
-        if status != 200 {
-            let body = resp.body_mut().with_config().limit(64 * 1024).read_to_vec().unwrap_or_default();
-            return Err(status_error(&host, status, &body));
-        }
-        let declared: Option<u64> = resp.headers().get("content-length").and_then(|v| v.to_str().ok()?.trim().parse().ok());
-        if declared.is_some_and(|n| n > limit) {
-            return Err(too_large(&host, limit));
-        }
-        let mut reader = resp.body_mut().with_config().limit(limit).reader();
-        let mut file = std::fs::File::create(dest)?;
-        let mut buf = vec![0u8; 64 * 1024];
-        let mut total = 0u64;
-        loop {
-            if stop.load(Ordering::SeqCst) {
-                return Err(GbError::new(GbErrorKind::Cancelled, "The download was cancelled"));
-            }
-            let n = match reader.read(&mut buf) {
-                Ok(n) => n,
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(GbError::new(GbErrorKind::Network, format!("The download from {host} was cut short ({})", redact(&e.to_string())))),
-            };
-            if n == 0 {
-                break;
-            }
-            file.write_all(&buf[..n])?;
-            total += n as u64;
-            received.store(total, Ordering::SeqCst);
-        }
-        file.sync_all()?;
-        Ok(Hop::Done(total))
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn send_blocking(&self, method: Method, url: &str, body: Option<Vec<u8>>, if_none_match: Option<String>, auth: bool, limit: u64, accept: Option<&'static str>) -> Result<Raw, Box<Failed>> {
         let host = &self.cfg.host;

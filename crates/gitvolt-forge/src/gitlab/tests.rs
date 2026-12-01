@@ -388,7 +388,7 @@ fn review_comment(start: Option<ReviewLine>, end: ReviewLine) -> NewReviewCommen
 
 #[test]
 fn a_refused_comment_blames_the_line_only_when_gitlab_does_in_plain_words() {
-    let refused = |body: &str| super::line_refused(crate::http::status_error("gitlab.example.com", 400, body.as_bytes())).message;
+    let refused = |body: &str| super::reviews::line_refused(crate::http::status_error("gitlab.example.com", 400, body.as_bytes())).message;
     assert_eq!(
         refused(r#"{"message": "400 Bad request - Note {:line_code=>[\"can't be blank\", \"must be a valid line code\"], :position=>[\"is incomplete\"]}"}"#),
         "GitLab won't take a comment on that line: line code can't be blank, must be a valid line code; position is incomplete"
@@ -399,7 +399,7 @@ fn a_refused_comment_blames_the_line_only_when_gitlab_does_in_plain_words() {
     assert_eq!(refused(r#"{"message": "400 Bad request - something odd"}"#), "GitLab refused the comment: 400 Bad request - something odd");
     assert_eq!(refused(""), "GitLab refused the comment");
     let forbidden = crate::http::status_error("gitlab.example.com", 403, br#"{"message": "403 Forbidden"}"#);
-    assert_eq!(super::line_refused(forbidden.clone()).message, forbidden.message, "not a 400: as it came");
+    assert_eq!(super::reviews::line_refused(forbidden.clone()).message, forbidden.message, "not a 400: as it came");
 }
 
 #[test]

@@ -524,12 +524,12 @@ fn a_pending_comment_is_no_thread_and_an_outdated_one_says_so() {
 fn a_single_comment_refused_for_a_pending_review_is_said_plainly() {
     use gitvolt_core::error::{GbError, GbErrorKind};
     let e = GbError::new(GbErrorKind::InvalidInput, "github.com: Validation Failed: user_id can only have one pending review per pull request");
-    assert_eq!(super::single_comment_refused(e).message, super::SINGLE_WHILE_PENDING);
+    assert_eq!(super::reviews::single_comment_refused(e).message, super::SINGLE_WHILE_PENDING);
     // As github.com sends it: the reason a plain string in `errors`.
     let e = crate::http::status_error("github.com", 422, br#"{"message":"Unprocessable Entity","errors":["User can only have one pending review per pull request"]}"#);
-    assert_eq!(super::single_comment_refused(e).message, super::SINGLE_WHILE_PENDING);
+    assert_eq!(super::reviews::single_comment_refused(e).message, super::SINGLE_WHILE_PENDING);
     let other = GbError::new(GbErrorKind::InvalidInput, "github.com: Validation Failed: line must be part of the diff");
-    assert!(super::single_comment_refused(other).message.contains("part of the diff"));
+    assert!(super::reviews::single_comment_refused(other).message.contains("part of the diff"));
 }
 
 #[tokio::test]

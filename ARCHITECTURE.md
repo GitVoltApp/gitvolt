@@ -40,7 +40,11 @@ accounts, the cache). Core never speaks HTTP; it defines traits that the other c
 **`gitvolt-forge`** implements that contract for real forges: `github.rs` (GitHub REST, and GraphQL where REST lacks it),
 `gitlab.rs` (GitLab REST v4), `forgejo.rs` (Forgejo's API v1, Gitea's), one HTTP client per account (`http.rs`), the token store
 (`tokens.rs`), avatar and Markdown-image fetching, and Gravatar (`gravatar.rs`). It depends on core,
-never the other way round.
+never the other way round. Each provider's file holds its struct and the `ForgeProvider` impl; the
+longer methods are in the same areas under its folder: `client.rs` (the token's user, the
+repository, paging, GraphQL), `users.rs` (avatars, people), `pulls.rs`, `reviews.rs`, `checks.rs`,
+and `json.rs` (the forge's JSON → core's types). `http/` holds `media.rs` (images, videos,
+downloads) and `response.rs` (rate-limit and `Link` headers, error bodies).
 
 **`gitvolt-app`** is the desktop binary (`gitvolt`). Its code is a library (`src/lib.rs`, whose
 `run` is the binary's `main` and, on Windows, the DLL entry point CEF's sandbox bootstrap calls). It

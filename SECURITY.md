@@ -63,7 +63,7 @@ current code; each point names where to look.
   where the token is, not the token.
 - A token is sent only in the `Authorization` header, and only to its own account's host. API
   requests follow no redirects. An image redirect is re-checked, and the token never goes to
-  another origin (`crates/gitvolt-forge/src/http.rs`).
+  another origin (`crates/gitvolt-forge/src/http.rs`, `http/media.rs`).
 - In memory a token is a `Secret` type that never prints or serializes its value. As a second
   line of defence, every log line, git error and message shown in the UI passes through a
   redaction filter (`crates/gitvolt-core/src/redact.rs`). The filter removes URL credentials,

@@ -1,4 +1,6 @@
 use super::*;
+use super::media::image_redirect_followed;
+use gitvolt_core::error::ErrorDetail;
 use crate::test_server::{closed_base, Canned, TestServer};
 
 const TOKEN: &str = "glpat-FAKE-test-token";
