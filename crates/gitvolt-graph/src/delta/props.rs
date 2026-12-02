@@ -413,6 +413,21 @@ fn applying_the_diff_of_two_payloads_gives_the_new_one() {
     }
 }
 
+/// `v` with every object's keys sorted, as serde_json writes them unless a crate in the same build
+/// turns on its `preserve_order` (gpui does, in a workspace build): the golden file stays the same
+/// either way.
+fn sorted_keys(v: serde_json::Value) -> serde_json::Value {
+    match v {
+        serde_json::Value::Object(m) => {
+            let mut entries: Vec<_> = m.into_iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            serde_json::Value::Object(entries.into_iter().map(|(k, v)| (k, sorted_keys(v))).collect())
+        }
+        serde_json::Value::Array(a) => serde_json::Value::Array(a.into_iter().map(sorted_keys).collect()),
+        v => v,
+    }
+}
+
 /// The golden triples the UI's applier replays (ui/src/graph/delta.test.ts): JSON `[{old, delta,
 /// new}]` from a few seeded changes, written to `ui/src/graph/delta.golden.json` when
 /// `GITVOLT_WRITE_GOLDEN` is set, and else compared with it.
@@ -442,7 +457,7 @@ fn golden_triples_for_the_ui() {
                 out.push_str(",\n");
             }
             first = false;
-            out.push_str(&serde_json::to_string(&triple).unwrap());
+            out.push_str(&serde_json::to_string(&sorted_keys(triple)).unwrap());
             old = new;
         }
     }

@@ -93,7 +93,7 @@ struct Node {
 #[allow(clippy::too_many_arguments)]
 fn add_rows(node: &Node, prefix: &str, depth: u8, files: &[FileChange], collapsed: &HashSet<String>, scope: &str, offset: usize, out: &mut Vec<ListRow>) {
     for (name, child) in &node.folders {
-        // A folder whose only child is a folder merges into one row (`a/b/c`, spec §9.3).
+        // A folder whose only child is a folder merges into one row (`a/b/c`), as the web's file tree does.
         let (mut name, mut child) = (name.clone(), child);
         while child.files.is_empty() && child.folders.len() == 1 {
             let (next, grand) = child.folders.iter().next().expect("len is 1");

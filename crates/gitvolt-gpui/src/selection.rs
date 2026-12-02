@@ -1,4 +1,4 @@
-//! Selecting rows of the graph (`ui/src/repo/store.ts`' `selectRow` and `pick`, K27; `details/CompareHeader.tsx`,
+//! Selecting rows of the graph (`ui/src/repo/store.ts`' `selectRow` and `pick`; `details/CompareHeader.tsx`,
 //! `details/MultiSummary.tsx`; the `selection` menu): a click selects a row, Ctrl+click toggles one, Shift+click and
 //! Shift+arrows take a range from the anchor. Two rows are a compare, the first picked as FROM; three or more a
 //! multi-selection, with nothing to load.

@@ -2147,7 +2147,7 @@ impl MdView {
                 let side = if commit == "worktree" { serde_json::json!({ "kind": "worktree", "worktree": worktree }) } else { serde_json::json!({ "kind": "atCommit", "commit": commit }) };
                 let job = rt.spawn(async move {
                     let (Ok(old), Ok(new)) = (serde_json::from_value(serde_json::json!({ "kind": "absent" })), serde_json::from_value(side)) else { return Err("the repository isn't available here".to_string()) };
-                    let v = api.dispatch(Request::DiffContents { repo, path: path.clone(), old, new, force: false, old_path: None }).await.map_err(|e| e.message)?;
+                    let v = crate::diff::read_contents(&api, repo, path.clone(), old, new, false, None).await.map_err(|e| e.message)?;
                     let known = v["image"].as_bool() == Some(true) || path.to_ascii_lowercase().ends_with(".svg");
                     if !known || v["tooLarge"].as_bool() == Some(true) {
                         return Err("not found in the repository".to_string());

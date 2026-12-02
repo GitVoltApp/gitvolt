@@ -4,7 +4,7 @@
 `crates/gitvolt-gpui` draws GitVolt's main view natively from the same `gitvolt-core`. It reads, and writes
 through the same `Request`s as the web UI, so hooks, config, credentials and the journal behave the same.
 **The rewrite's goal is the current look, 1:1. The app is ported but for what "Not there yet" and "Differences from the web UI" name, the largest being sounds and films (no playback), and it has run on Linux only.**
-The branch is on GitVolt 1.6.3 and main at de85bd2 (sections below).
+The branch is on GitVolt 1.8.1 and main at 3d91c14, with the UI ported up to 1.6.3 and main at de85bd2 (sections below; what 1.7.0 to 1.8.1 added is under "Not there yet").
 
 ## GitVolt 1.6.3 and main (de85bd2)
 
@@ -186,6 +186,30 @@ Markdown (`src/md/`) is pulldown-cmark into a tree of its own, the web's plugins
 
 By size of the work: spell check, and macOS and Windows checks. In the diff: moved-code detection and code lens. In the forge: comments on a rendered Markdown diff's blocks, and a forge-hosted video in a body (`forgeVideo`, `forgeOpenVideo`).
 In the details panel: "vs 1st parent" on a merge.
+
+**GitVolt 1.7.0 to 1.8.1 (main at 3d91c14):** this build was rebased onto them and builds against their core, so it
+has what the core does on its own: reads refreshing the index, fewer status runs around writes, Pop and Apply keeping
+other files staged, conflict prediction with `git merge-tree`, the forge's
+fewer requests and bounded caches, the background fetch's one connection per remote, the watcher's fixes. What their UI
+gained that isn't here yet:
+
+- **Stash just some files** from a WIP list (a file's or folder's menu, Ctrl+Alt+Shift+S), each part popped back where
+  it was, and **Add … to the latest stash** (`stashPush`'s `paths`, `part` and `into`). Stash here still takes everything.
+- **Merge with a merge commit when a fast-forward would do** (`integrate`'s `mergeCommit` kind): a branch that's only
+  behind still offers only Fast-forward here.
+- **Window focus rechecks** what the watcher missed (`recheckRepo`).
+- **A closed tab lets go of its repository** (`holdRepo`, `releaseRepo`): handles stay until quit here, as before.
+- **Images, PDFs and media as raw bytes:** the core marks those sides `raw` and `blobBytes` reads them; this build
+  reads them so too (`diff::read_contents`) but encodes them to base64 for its views as before, keeping the cost the web lost.
+- **Graph deltas** (`graph`'s `since`, `GraphReply`): this build reads a whole payload each time, typed
+  (`Api::graph_payload`), with no JSON between. A rebase's commits showing as each lands isn't checked here.
+- **The sidebar's main and develop first** in Local and Remote (#31).
+- **One tooltip at a time,** and a graph chip's beside its hover stack: not compared here.
+- **File History closes its walk** with its view (`fileHistoryClose`); here the core stops it after a minute idle.
+- **The sidebar's edge by keyboard** (←/→, Home/End), and a click on deleted lines above line 1 copying them.
+
+The rest of their changes are Chromium's or Monaco's (the message pump's backoff, the spare renderer, hidden tabs'
+canvases, Monaco's legacy diff algorithm and its model cache) or the web UI's own rendering work.
 
 The forge's flows ran by script against the harness's fake forge only (GitLab, GitHub, Forgejo), never a real one; by real input against the same fake forge, GitLab only.
 

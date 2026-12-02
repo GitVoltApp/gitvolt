@@ -249,7 +249,7 @@ pub fn undo_view(s: Option<&JournalState>, undo: bool, key: &str) -> (String, bo
     }
 }
 
-/// §5.4's prompt: what moved since, and what undoing it does.
+/// Undo's prompt when refs moved: what moved since, and what undoing it does.
 pub fn moved_text(label: &str, refs: &[Value]) -> String {
     let is_ref = |v: Option<&str>| v.is_some_and(|s| s.starts_with("refs/"));
     let short_ref = |n: &str| n.trim_start_matches("refs/heads/").trim_start_matches("refs/remotes/").trim_start_matches("refs/tags/").to_string();

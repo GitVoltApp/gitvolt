@@ -5,6 +5,11 @@ sizes, colours, wording, shortcuts, menus, hover and arming behaviour. A small d
 it's named in `docs/decisions/gpui-rewrite.md`. `docs/decisions/gpui-rewrite.md` says what's done and
 what's missing; keep it true. Read `AGENTS.md` first: its rules apply here, the UI conventions most.
 
+A build with `GITVOLT_PREVIEW_ID=1` at compile time is the side-by-side preview: its folders, app id
+(Wayland app_id, X11 WM_CLASS), keyring service and single instance are `gitvolt-gpui-preview`
+instead of `gitvolt-gpui` (`APP_DIR` in `src/main.rs`), and its title bar says "GitVolt (GPUI
+preview)", so it runs beside GitVolt and a default build of this one without sharing anything.
+
 ## How to port something
 
 1. **Read the feature in `ui/src`** (its `.tsx`, `.ts` and `.css`, and its tests, which say what it

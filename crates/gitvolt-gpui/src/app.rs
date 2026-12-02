@@ -691,7 +691,7 @@ impl GitVolt {
         let (view, pin) = self.graph_options(repo);
         let read = self.rt.spawn(async move {
             // The tab's own worktree: its HEAD, labels and row-0 WIP, as `withActive` and the core's `active` have them.
-            let graph = api.graph(core_repo(repo), Some(limit), pin, None, (!worktree.is_empty()).then(|| worktree.clone()), view).await?;
+            let graph = api.graph_payload(core_repo(repo), Some(limit), pin, None, (!worktree.is_empty()).then(|| worktree.clone()), view).await?;
             let mut sidebar = api.dispatch(Request::Sidebar { repo: crate::app::core_repo(repo) }).await?;
             crate::sidebar::with_active_sidebar(&mut sidebar, &worktree);
             let view_json = graph.view.as_ref().and_then(|v| serde_json::to_value(v).ok());

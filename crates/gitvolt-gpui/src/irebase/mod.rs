@@ -1053,7 +1053,7 @@ mod tests {
         let (rows, chips) = to_request(&s);
         let out = f.ok(call("interactiveRebase", json!({ "repo": crate::app::core_repo(f.repo), "worktree": f.worktree, "branch": s.branch, "base": s.base.name, "expect": s.expect, "rows": rows, "chips": chips, "confirm": { "autostash": false } }))).await;
         assert_eq!(out["outcome"]["status"], "stopped");
-        let graph = f.api.graph(f.repo, Some(100), None, None, None, None).await.unwrap();
+        let graph = f.api.graph_payload(f.repo, Some(100), None, None, None, None).await.unwrap();
         let progress = serde_json::to_value(&graph).unwrap()["inProgress"][&f.worktree].clone();
         let op = progress.clone();
         assert_eq!(op["kind"], "rebase");

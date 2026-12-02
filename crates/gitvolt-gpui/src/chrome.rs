@@ -283,7 +283,7 @@ pub fn window_buttons(window: &Window, cx: &mut Context<GitVolt>) -> impl IntoEl
 
 /// `TitleBar`'s row, under Separate.
 pub fn title_bar(this: &GitVolt, window: &Window, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
-    let name = this.tabs.get(this.active).map(|t| format!("GitVolt — {}", t.name)).unwrap_or_else(|| "GitVolt".into());
+    let name = this.tabs.get(this.active).map(|t| format!("{} — {}", crate::APP_NAME, t.name)).unwrap_or_else(|| crate::APP_NAME.into());
     drag_space(div().id("title-bar"), cx)
         .flex()
         .flex_none()

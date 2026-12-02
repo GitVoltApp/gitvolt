@@ -121,8 +121,20 @@ fn ui_font() -> SharedString {
     }
 }
 
-/// This build's folder in the user's data and cache folders, apart from the CEF app's until the switch.
-const APP_DIR: &str = "gitvolt-gpui";
+/// This build's folder in the user's data, config and cache folders, apart from the CEF app's until the switch; also its
+/// window's app id (Wayland's app_id, X11's WM_CLASS), its keyring service and, by its config folder, its single
+/// instance. `GITVOLT_PREVIEW_ID` set when it's compiled (the side-by-side preview package) makes all of them
+/// `gitvolt-gpui-preview`, so that build shares nothing with this one either.
+const APP_DIR: &str = match option_env!("GITVOLT_PREVIEW_ID") {
+    Some(_) => "gitvolt-gpui-preview",
+    None => "gitvolt-gpui",
+};
+
+/// The title bar's name: the preview build says it is one.
+const APP_NAME: &str = match option_env!("GITVOLT_PREVIEW_ID") {
+    Some(_) => "GitVolt (GPUI preview)",
+    None => "GitVolt",
+};
 
 /// "Open in…", as `gitvolt-app`'s `build_api` wires it. Stored versions' copies have a cache folder of
 /// their own, apart from the app's.
@@ -173,7 +185,7 @@ fn with_forge(api: Api, scripted: bool) -> Api {
     }
     let child_env: ChildEnvHook = Arc::new(|_| {});
     let avatar_dir = gitvolt_core::paths::cache_base().map(|c| c.join(APP_DIR).join("forge-avatars"));
-    let tokens = SystemTokenStore::new(Some(Box::new(KeyringBackend::new("gitvolt-gpui"))), FileTokenStore::new(data.join("forge-tokens")));
+    let tokens = SystemTokenStore::new(Some(Box::new(KeyringBackend::new(APP_DIR))), FileTokenStore::new(data.join("forge-tokens")));
     let api = api.with_forge(Arc::new(Forge::new(ForgeConfig { overrides: Default::default(), only_overrides: false, avatar_dir })), Arc::new(tokens));
     match gitvolt_core::openers::system_url_opener(child_env) {
         Some(opener) => api.with_url_opener(opener),
@@ -319,7 +331,7 @@ fn main() {
             // `tauri.conf.json`'s.
             window_min_size: Some(size(px(900.), px(500.))),
             window_decorations: Some(if chrome.custom { WindowDecorations::Client } else { WindowDecorations::Server }),
-            app_id: Some("gitvolt-gpui".into()),
+            app_id: Some(APP_DIR.into()),
             // Measuring: a window behind another isn't throttled to GPUI's 24 Hz.
             inactive_frame_interval: std::env::var_os("GITVOLT_BENCH").map(|_| std::time::Duration::ZERO),
             ..Default::default()
