@@ -330,9 +330,14 @@ async fn script(v: &Entity<GitVolt>, file: &str, cx: &mut AsyncWindowContext) {
                 .ok();
             }
             // The window, as a file: another process looks at it, so the frame's already on screen.
+            // `GITVOLT_SHOT_CMD`: another taker, where there's no X11 (the CI's smoke run, `tools/smoke.sh`): a program and
+            // its first arguments, split at spaces; the pid and the file follow.
             "shot" => {
                 cx.background_executor().timer(Duration::from_millis(120)).await;
-                let status = std::process::Command::new("crates/gitvolt-gpui/tools/winshot.sh").arg(std::process::id().to_string()).arg(&rest).status();
+                let taker = std::env::var("GITVOLT_SHOT_CMD").unwrap_or_default();
+                let mut words = taker.split_whitespace();
+                let program = words.next().unwrap_or("crates/gitvolt-gpui/tools/winshot.sh");
+                let status = std::process::Command::new(program).args(words).arg(std::process::id().to_string()).arg(&rest).status();
                 if let Err(e) = status {
                     eprintln!("No screenshot: {e}");
                 }

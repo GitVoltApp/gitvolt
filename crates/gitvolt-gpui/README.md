@@ -107,6 +107,7 @@ runs beside GitVolt and a default build of this one. Only its forge tokens are G
   `pickv <row>|<variant>`, `hover <row>`, `clickon`, `shiftclickon`, `ctrlclickon`, `rclickon`, `dclickon`, `presson`, `dragto`, `releaseon <end of an
   anchor's key>`, `clickrow`, `shiftclickrow`, `ctrlclickrow`, `rclickrow`, `dclickrow <summary>`. `tools/run.sh <repo> <script>` runs one isolated: config, data and cache
   under `target/bench/work/xdg`, no avatars, no global git config. Only ever on a throwaway repo under `target/bench/work/`.
+  `tools/smoke.sh` is the CI's run on macOS and Windows (`gpui-platforms.yml`): a debug build on a fictional repository it makes, in `GITVOLT_DEV_DIRS`, a shot of each view taken by `GITVOLT_SHOT_CMD` (the screen, as `smoke-shot.sh` or `smoke-shot.ps1` take it), and a merge request on the harness's fake forge.
   `tools/md-fixture.sh` makes `md-fixture`, with old and new versions of Markdown, PDFs, a WAV, videos and fonts, and diagrams. `tools/conflict-fixture.sh merge|rebase|irebase` makes one that's stopped in a merge, stopped in a rebase, or ready for a plan. `dump`'s
   `merge` and `rebase` say what those tools hold, `settings` and `profile` what those hold, `zoom` the zoom. `GITVOLT_FAKE_UPDATE=<state>` shows the update pill in that state, asking no host. Their anchors: `merge-hunk:<side>:<n>`, `merge-line:<side>`, `merge-take-all-<side>`, `merge-save`,
   `merge-next`, `irow:<oid>`, `iaction:<oid>`, `ichip:<oid>:<branch>`, `ichip-add:<oid>`, `rebase-start`, `rebase-cancel`, `op-abort-at`, `op-continue-at`.
