@@ -19,9 +19,6 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 /// Device pixels a logical pixel is on the grid: 0 for no grid. `f32` bits.
 static GRID: AtomicU32 = AtomicU32::new(1f32.to_bits());
 
-/// Device pixels a logical pixel is, zoom included. `f32` bits.
-static SCALE: AtomicU32 = AtomicU32::new(1f32.to_bits());
-
 const LETTER_SPACING: &str = "ltsp";
 
 /// CSS's `letter-spacing` in ems, for `.font_features(..)`; `spacing(0.)` turns an inherited one off.
@@ -70,33 +67,12 @@ const WIDTH_SLACK: f32 = 0.01;
 
 /// Keeps the grid with the window's scale and zoom; what's been laid out on another is laid out again.
 pub(crate) fn follow(window: &Window, cx: &App) {
-    SCALE.store(window.scale_factor().to_bits(), Relaxed);
     let real = window.scale_factor() / crate::zoom::percent() as f32 * 100.;
     let grid = if (real - 1.).abs() < 0.001 { crate::zoom::percent() as f32 / 100. } else { 0. };
     if GRID.swap(grid.to_bits(), Relaxed) != grid.to_bits() {
         // Adding no font clears GPUI's line caches, which is all that's wanted of it.
         cx.text_system().add_fonts(Vec::new()).ok();
     }
-}
-
-/// How far to move a line of text, in logical pixels, so its baseline falls where Blink's does in a box `line_height` tall.
-/// Blink lays out in device pixels with the font's ascent and descent rounded, and floors the half-leading
-/// (`FontHeight::AddLeading`); GPUI centres the unrounded ascent and descent. At a display scale of 1 the two agree to a
-/// fraction of a pixel; at 120 % GPUI's text sat a device pixel lower (a branch chip's name against its box).
-pub(crate) fn baseline_nudge(ascent: f32, descent: f32, line_height: f32) -> f32 {
-    blink_minus_gpui(ascent, descent, line_height, f32::from_bits(SCALE.load(Relaxed)), f32::from_bits(GRID.load(Relaxed)))
-}
-
-fn blink_minus_gpui(ascent: f32, descent: f32, line_height: f32, scale: f32, grid: f32) -> f32 {
-    if scale <= 0. {
-        return 0.;
-    }
-    let on_grid = |v: f32| if grid > 0. { (v * grid).round() / grid } else { v };
-    let (a, d) = (on_grid(ascent), on_grid(descent));
-    let gpui = ((line_height - a - d) / 2. + a) * scale;
-    let (a, d) = ((ascent * scale).round(), (descent * scale).round());
-    let blink = ((line_height * scale - a - d) / 2.).floor() + a;
-    (blink - gpui) / scale
 }
 
 pub(crate) struct Whole(pub(crate) Arc<dyn PlatformTextSystem>, pub(crate) RwLock<HashMap<FontId, f32>>);
@@ -181,17 +157,6 @@ mod tests {
     fn line(xs: &[f32], width: f32) -> LineLayout {
         let glyphs = xs.iter().enumerate().map(|(i, x)| ShapedGlyph { id: GlyphId(i as u32), position: point(px(*x), px(0.)), index: i, is_emoji: false }).collect();
         LineLayout { font_size: px(13.), width: px(width), ascent: px(0.), descent: px(0.), runs: vec![ShapedRun { font_id: FontId(0), glyphs }], len: xs.len() }
-    }
-
-    #[test]
-    fn a_baseline_falls_where_blinks_does() {
-        // Ubuntu at 13 px (ascent 0.932 em, descent 0.189) in a 1.4 line: at 120 % Blink's baseline is 16 device pixels down
-        // (half-leading floored to 1, ascent 15), GPUI's 16.7.
-        let (a, d, lh) = (0.932 * 13., 0.189 * 13., 13. * 1.4);
-        let nudge = blink_minus_gpui(a, d, lh, 1.2, 0.);
-        assert!((nudge * 1.2 + 0.715).abs() < 0.01, "{nudge}");
-        // At 100 %, on the grid, a tenth of a pixel: the same pixel once rounded.
-        assert!(blink_minus_gpui(a, d, lh, 1., 1.).abs() < 0.11);
     }
 
     fn xs(l: &LineLayout) -> Vec<f32> {

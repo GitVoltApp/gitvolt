@@ -341,14 +341,6 @@ pub(crate) fn anchor(key: impl Into<SharedString>, child: impl IntoElement) -> t
 }
 
 /// The width of `text` in the UI font at `size` px.
-/// `glyphs::baseline_nudge` for the UI font at `size` in the root's 1.4 line.
-pub(crate) fn baseline_nudge(size: f32, cx: &App) -> f32 {
-    let Some(font) = Ui::get(cx).font.clone() else { return 0. };
-    let ts = cx.text_system();
-    let id = ts.resolve_font(&font);
-    crate::glyphs::baseline_nudge(ts.ascent(id, px(size)).as_f32(), ts.descent(id, px(size)).as_f32(), size * 1.4)
-}
-
 pub(crate) fn text_width(text: &str, size: f32, weight: FontWeight, cx: &App) -> f32 {
     Ui::get(cx).measure(text, size, weight)
 }

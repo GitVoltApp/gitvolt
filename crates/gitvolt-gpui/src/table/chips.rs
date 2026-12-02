@@ -53,9 +53,8 @@ pub(super) fn chips_end(row: &RowView, width: f32, cx: &App) -> f32 {
     (crate::metrics::cell_pad() + sum + if hidden > 0 { more_w(hidden) } else { 0. }).min(width)
 }
 
-/// A chip. `row`: its row's group, whose hover lights it as selecting the row does. `nudge`: `ui::baseline_nudge` at 13 px,
-/// the name's baseline where Chromium's is in the chip.
-pub(super) fn chip_inner(c: &Chip, lane: usize, full: bool, lit: bool, row: Option<SharedString>, nudge: f32) -> Div {
+/// A chip. `row`: its row's group, whose hover lights it as selecting the row does.
+pub(super) fn chip_inner(c: &Chip, lane: usize, full: bool, lit: bool, row: Option<SharedString>) -> Div {
     let tint = theme::lane_alpha(lane, if c.head || lit { 0.45 } else { 0.25 });
     let text = if c.head || lit { theme::text_selected() } else { theme::text_normal() };
     let local_name = c.name.clone();
@@ -73,7 +72,7 @@ pub(super) fn chip_inner(c: &Chip, lane: usize, full: bool, lit: bool, row: Opti
         .when_some(c.mismatch.as_ref(), |d, up| d.child(crate::sidebar::upstream_warning(&c.name, up, 12.)))
         .when(c.head, |d| d.child(icon("check", head_check(), text)))
         .when(c.tag, |d| d.child(icon("tag", 12., text)))
-        .child(div().relative().top(px(nudge)).when(!full, |d| d.min_w_0().truncate()).child(c.name.clone()));
+        .child(div().when(!full, |d| d.min_w_0().truncate()).child(c.name.clone()));
     if c.local {
         chip = chip.child(tip(format!("{local_name} (Local)"), icon("laptop", ICON, text)));
     }
@@ -106,7 +105,6 @@ fn rebasing_chip(name: &str, lane: usize) -> impl IntoElement + use<> {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn chips_cell(row: &RowView, ix: usize, width: f32, selected: bool, group: &SharedString, row_pending: &[&str], rebasing: Option<&str>, member: Option<std::sync::Arc<Membership>>, editor: Option<AnyElement>, this: &WeakEntity<GitVolt>, cx: &mut Context<GitVolt>) -> Stateful<Div> {
     let lane = row.color as usize;
-    let nudge = crate::ui::baseline_nudge(13., cx);
     // A detached HEAD sharing the cell with the rebasing chip is just its check.
     let chips: Vec<Chip> = row.chips.iter().map(|c| if rebasing.is_some() && c.head && c.name.as_ref() == "HEAD" { Chip { name: SharedString::default(), ..c.clone() } } else { c.clone() }).collect();
     let widths: Vec<f32> = chips.iter().map(|c| chip_width(c, cx)).collect();
@@ -125,7 +123,7 @@ pub(super) fn chips_cell(row: &RowView, ix: usize, width: f32, selected: bool, g
         let tag_tip = c.tag.then(|| format!("Tag at {}", &sha[..sha.len().min(SHORT_SHA)]));
         let pending = row_pending.iter().any(|p| c_refs(c).iter().any(|r| r == *p));
         let badge = crate::forge::card::chip_badge(c).map(|(tab, kind, mr)| crate::forge::card::mr_badge(tab, kind, &mr, ICON, true, cx));
-        let body = chip_inner(c, lane, false, selected, Some(group.clone()), nudge)
+        let body = chip_inner(c, lane, false, selected, Some(group.clone()))
             .children(badge)
             .when(pending, |d| d.child(crate::commit_box::spinner(("chip-spin", ix * 64 + i), 11., theme::text_secondary())))
             .id(("chip", ix * 64 + i))
@@ -196,7 +194,7 @@ pub(super) fn chips_cell(row: &RowView, ix: usize, width: f32, selected: bool, g
         cell = cell.child(Anchor::new(badge).card(format!("chips:{ix}"), move |_, _| {
             let mut stack = div().flex().flex_col().gap(px(3.)).p(px(3.)).bg(theme::panel_bg1()).border_1().border_color(theme::section_border()).rounded(px(4.)).shadow(crate::ui::shadow(theme::shadow_popup(), 6., 20.)).text_size(px(13.));
             for c in &list {
-                stack = stack.child(chip_inner(c, lane, true, false, None, nudge));
+                stack = stack.child(chip_inner(c, lane, true, false, None));
             }
             stack.into_any_element()
         }));
@@ -245,7 +243,7 @@ fn dim_chip(m: &Membership, ix: usize, alone: bool, this: &WeakEntity<GitVolt>, 
             cx.stop_propagation();
             this.select_row(ix, e.modifiers.into(), cx);
         }))
-        .child(div().relative().top(px(crate::ui::baseline_nudge(13., cx))).min_w_0().truncate().child(m.name.clone()))
+        .child(div().min_w_0().truncate().child(m.name.clone()))
 }
 
 /// A chip's full ref names.

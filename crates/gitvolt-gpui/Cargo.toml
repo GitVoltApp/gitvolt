@@ -17,9 +17,9 @@ regex = "1"
 # Zed v1.27.0 plus three patches (layout at 1/64 device px; variable fonts at the weight asked for; colour emoji), from the
 # `gitvolt/v1.27.0` branch of the GitVoltApp/zed fork: docs/decisions/gpui-rewrite.md, "Dependency". crates.io's gpui
 # is a year behind; Zed's advice is to pin a revision until its automated releases land (zed-industries/zed#66275).
-gpui = { git = "https://github.com/GitVoltApp/zed", rev = "0b032049e4f8d564895029b39709a99e34dc64d8" }
+gpui = { git = "https://github.com/GitVoltApp/zed", rev = "5008f109c413dfc41ef355624c4f74afe733ca26" }
 # `font-kit`: macOS' text system (Core Text); without it GPUI draws no text there.
-gpui_platform = { git = "https://github.com/GitVoltApp/zed", rev = "0b032049e4f8d564895029b39709a99e34dc64d8", features = ["wayland", "x11", "font-kit"] }
+gpui_platform = { git = "https://github.com/GitVoltApp/zed", rev = "5008f109c413dfc41ef355624c4f74afe733ca26", features = ["wayland", "x11", "font-kit"] }
 base64.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 flate2 = "1"
@@ -70,4 +70,4 @@ x11rb = "0.13"
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
-gpui = { git = "https://github.com/GitVoltApp/zed", rev = "0b032049e4f8d564895029b39709a99e34dc64d8", features = ["test-support"] }
+gpui = { git = "https://github.com/GitVoltApp/zed", rev = "5008f109c413dfc41ef355624c4f74afe733ca26", features = ["test-support"] }

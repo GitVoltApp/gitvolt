@@ -73,11 +73,10 @@ pub(crate) fn preview_graph(width: f32, cx: &App) -> AnyElement {
     let rows = Rc::new(preview_rows());
     let graph_w = auto_graph_width(2);
     let row_h = crate::metrics::row_h();
-    let nudge = crate::ui::baseline_nudge(13., cx);
     let mut out = div().relative().w(px(width)).h(px(row_h * rows.len() as f32)).overflow_hidden().text_size(px(13.));
     for (ix, row) in rows.iter().enumerate() {
         let selected = ix == SELECTED;
-        let dim = selected.then(|| div().flex().flex_none().items_center().h(px(crate::metrics::chip_h())).px(px(5.)).rounded(px(3.)).bg(theme::lane_alpha(0, 0.45)).text_color(theme::text_selected()).opacity(0.5).child(div().relative().top(px(nudge)).child("main")));
+        let dim = selected.then(|| div().flex().flex_none().items_center().h(px(crate::metrics::chip_h())).px(px(5.)).rounded(px(3.)).bg(theme::lane_alpha(0, 0.45)).text_color(theme::text_selected()).opacity(0.5).child("main"));
         let geometry = RowGeometry { chips_end: chips_end(row, LABELS, cx), graph_x: LABELS, graph_w, clipped: false, selected, head: ix == 0 };
         let painter = rows.clone();
         let labels = div()
@@ -90,7 +89,7 @@ pub(crate) fn preview_graph(width: f32, cx: &App) -> AnyElement {
             .pl(px(crate::metrics::cell_pad()))
             .overflow_hidden()
             // A selected row's ground is under its message and the columns after it, not its chips (graph.css).
-            .children(row.chips.iter().map(|c| chip_inner(c, row.color as usize, false, selected, None, nudge)))
+            .children(row.chips.iter().map(|c| chip_inner(c, row.color as usize, false, selected, None)))
             .children(dim);
         let message = div()
             .flex()
