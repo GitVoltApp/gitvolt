@@ -1,7 +1,8 @@
-# The GPUI build (crates/gitvolt-gpui) on macOS (Apple Silicon) and Windows: build, clippy and its
-# tests. Linux is checked locally. On demand only: a push to `gpui-platforms` whose head commit's
-# message has `[gpui ci]` in it, or the label `gpui-ci` added to a pull request (each time it's
-# added). Actions are pinned by commit, as in release.yml.
+# The GPUI build (crates/gitvolt-gpui) on macOS (Apple Silicon) and Windows: build, clippy, its
+# tests, and screenshots of the app on the runner's desktop (`gpui-screenshots-<os>`). Linux is
+# checked locally. On demand only: a push to `gpui-platforms` whose head commit's message has
+# `[gpui ci]` in it, or the label `gpui-ci` added to a pull request (each time it's added). Actions
+# are pinned by commit, as in release.yml.
 name: GPUI platforms
 
 on:
@@ -118,4 +119,34 @@ jobs:
           path: |
             target/nextest/ci/junit.xml
             target/nextest/ci/*.log
+          if-no-files-found: warn
+
+      # The debug build on the runner's desktop: a small fictional repository through its views, the
+      # screen captured at each, then a merge request against the harness's fake forge (127.0.0.1)
+      # (crates/gitvolt-gpui/tools/smoke.sh). Fails only if the app doesn't start, crashes or hangs.
+      - name: Build the fake forge
+        id: harness
+        if: steps.build.outcome == 'success' && !cancelled()
+        continue-on-error: true
+        run: cargo build -p gitvolt-harness
+
+      - name: Screenshots
+        id: smoke
+        if: steps.build.outcome == 'success' && !cancelled()
+        timeout-minutes: 15
+        env:
+          HARNESS: ${{ steps.harness.outcome == 'success' && 'target/debug/gitvolt-harness' || '' }}
+        run: |
+          set +e
+          crates/gitvolt-gpui/tools/smoke.sh target/debug/gitvolt-gpui smoke ${HARNESS:+"$HARNESS"}
+          status=$?
+          { echo "### Screenshots: exit $status"; cat smoke/summary.md 2>/dev/null; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload the screenshots
+        if: always() && steps.smoke.outcome != 'skipped'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gpui-screenshots-${{ matrix.os }}
+          path: smoke/
           if-no-files-found: warn
