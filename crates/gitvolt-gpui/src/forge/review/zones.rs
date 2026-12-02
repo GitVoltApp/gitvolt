@@ -1428,6 +1428,7 @@ pub fn submit_popover(this: &mut GitVolt, window: &mut Window, cx: &mut Context<
                             .flex_col()
                             .max_h(px(300.))
                             .overflow_y_scroll()
+                            .restrict_scroll_to_axis()
                             .mb(px(8.))
                             .pb(px(4.))
                             .border_b_1()

@@ -288,6 +288,7 @@ impl GitVolt {
                 .max_h(px(460.))
                 .min_h(px(60.))
                 .overflow_y_scroll()
+                .restrict_scroll_to_axis()
                 .px(px(12.))
                 .pb(px(8.))
                 .rounded(px(6.))

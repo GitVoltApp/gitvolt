@@ -10,6 +10,7 @@ use crate::model::{Chip, Ghost, RowView, graph_rows};
 use crate::theme;
 use crate::ui::menu::{self, MenuRow, OpenOptions};
 use crate::ui::modal;
+use crate::ui::scrollbar::OneAxis;
 use crate::ui::tooltip::tip;
 use gitvolt_core::api::Request;
 use gpui::prelude::*;
@@ -1262,6 +1263,7 @@ pub fn reveal_panel(
         }),
     )
     .track_scroll(&r.list)
+    .one_axis()
     .h(px(list_h));
     deferred(
         div()

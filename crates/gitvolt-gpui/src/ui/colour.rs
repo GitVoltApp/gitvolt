@@ -796,13 +796,36 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             .track_focus(&focus)
             .debug_selector(|| label.to_string())
             .on_mouse_down(MouseButton::Left, |_, window, cx| commit(window, cx))
-            .on_mouse_move(|e: &MouseMoveEvent, window, cx| {
-                let Some((slot, bounds)) = Ui::get(cx).colour.as_deref().and_then(|p| p.dragging) else { return };
-                if e.pressed_button == Some(MouseButton::Left) {
-                    pick_at(slot, bounds, e.position, window, cx);
-                }
-            })
-            .on_mouse_up(MouseButton::Left, |_, _, cx| with_state(cx, |p| p.dragging = None))
+            // A drag follows the pointer wherever it goes, over the panel too: the panel occludes this layer, so its own
+            // listeners (which need it hovered) heard only the press.
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    |_, _, window, _| {
+                        window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
+                            if phase != DispatchPhase::Capture {
+                                return;
+                            }
+                            let Some((slot, bounds)) = Ui::get(cx).colour.as_deref().and_then(|p| p.dragging) else {
+                                return;
+                            };
+                            if e.pressed_button == Some(MouseButton::Left) {
+                                pick_at(slot, bounds, e.position, window, cx);
+                            }
+                        });
+                        window.on_mouse_event(|e: &MouseUpEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture
+                                && e.button == MouseButton::Left
+                                && Ui::get(cx).colour.as_deref().is_some_and(|p| p.dragging.is_some())
+                            {
+                                with_state(cx, |p| p.dragging = None);
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_0(),
+            )
             .on_key_down(|e: &KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
                 let m = &k.modifiers;
@@ -863,5 +886,43 @@ mod tests {
         assert!(limit < 0.4 && oklch_pixel(50., limit, 200.).is_some());
         let c = from_oklch(Oklch { l: 50., c: 0.4, h: 200. }, 1.);
         assert!((to_oklch(c).h - 200.).abs() < 2.);
+    }
+
+    struct Host;
+    impl Render for Host {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            super::super::begin_frame(window, cx);
+            let none: OnValue = Rc::new(|_, _, _| {});
+            div()
+                .size_full()
+                .relative()
+                .child(swatch("sw", "#4d88ff", "Blue", false, 20., none.clone(), none, Rc::new(|_, _| {}), cx))
+                .children(super::super::overlays(window, cx))
+        }
+    }
+
+    #[gpui::test]
+    fn a_held_press_drags_the_square_and_a_strip(cx: &mut TestAppContext) {
+        cx.update(super::super::init);
+        let window = cx.update(|cx| cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Host))).unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        cx.simulate_click(point(px(10.), px(10.)), Modifiers::none());
+        let cur =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| Ui::get(cx).colour.as_ref().map(|p| p.cur)).expect("open");
+        let anchor =
+            |name: &'static str, cx: &mut VisualTestContext| cx.update(|_, cx| Ui::get(cx).anchor(name)).expect(name);
+        for slot in ["colour-square", "colour-hue"] {
+            let b = anchor(slot, &mut cx);
+            let at = |fx: f32, fy: f32| point(b.origin.x + b.size.width * fx, b.origin.y + b.size.height * fy);
+            cx.simulate_mouse_down(at(0.2, 0.3), MouseButton::Left, Modifiers::none());
+            let pressed = cur(&mut cx);
+            cx.simulate_mouse_move(at(0.7, 0.6), Some(MouseButton::Left), Modifiers::none());
+            let dragged = cur(&mut cx);
+            assert!(dragged != pressed, "{slot}: the drag moves it");
+            cx.simulate_mouse_up(at(0.7, 0.6), MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(at(0.9, 0.9), None, Modifiers::none());
+            assert!(cur(&mut cx) == dragged, "{slot}: released, a move doesn't");
+        }
     }
 }

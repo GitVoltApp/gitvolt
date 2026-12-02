@@ -366,18 +366,22 @@ impl Strip {
 
     /// `stripItems`: each group's chip before its first tab, what a collapsed group hides left out.
     pub fn items(&self, active: Option<&str>) -> Vec<String> {
+        self.laid_out(active).into_iter().filter(|(_, hidden)| !hidden).map(|(k, _)| k).collect()
+    }
+
+    /// `items`, with a collapsed group's tabs too, each saying it's hidden: as the web UI's, they stay laid out at no width, so
+    /// collapsing and expanding slide.
+    pub fn laid_out(&self, active: Option<&str>) -> Vec<(String, bool)> {
         let mut out = Vec::new();
         for t in &self.tabs {
             let g = self.group_of(t);
             if let Some(g) = g
                 && g["tabs"][0] == t.as_str()
             {
-                out.push(format!("chip:{}", g["id"].as_str().unwrap_or_default()));
+                out.push((format!("chip:{}", g["id"].as_str().unwrap_or_default()), false));
             }
-            if g.is_some_and(|g| g["collapsed"] == true) && active != Some(t.as_str()) {
-                continue;
-            }
-            out.push(format!("tab:{t}"));
+            let hidden = g.is_some_and(|g| g["collapsed"] == true) && active != Some(t.as_str());
+            out.push((format!("tab:{t}"), hidden));
         }
         out
     }
@@ -466,6 +470,8 @@ pub struct StripState {
     pub list: Option<String>,
     list_gen: u64,
     revealed: Option<u32>,
+    /// Each tab's width when last drawn whole, by its state id: a collapse slides it from there.
+    widths: HashMap<String, f32>,
 }
 
 impl GitVolt {
@@ -881,7 +887,9 @@ fn tab_element(
         .role(Role::Tab)
         .aria_label(tab.name.clone())
         .flex()
-        .flex_none()
+        // `.tab`'s `flex: 0 1 auto`: too many tabs shrink to their minimum before the strip scrolls.
+        .flex_grow_0()
+        .flex_shrink(1.)
         .items_center()
         .gap(px(6.))
         .h(px(crate::app::TAB_H))
@@ -890,6 +898,7 @@ fn tab_element(
         .max_w(px(239.))
         .pl(px(12.))
         .pr(px(6.))
+        .cursor_pointer()
         .border_r_1()
         .border_color(if separator { theme::section_border() } else { transparent_black() })
         .when(active, |d| d.bg(theme::action_bar_bg()).text_color(theme::text_selected()))
@@ -946,6 +955,7 @@ fn tab_element(
             div()
                 .id(("tab-close", i))
                 .role(Role::Button)
+                .cursor_pointer()
                 .aria_label(format!("Close {}", tab.name))
                 .group(group_id.clone())
                 .flex()
@@ -1129,10 +1139,14 @@ pub fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>)
     let animating = drag.is_some_and(|d| {
         d.settle.as_ref().is_some_and(|(s, _)| s.running(now)) || d.slides.values().any(|s| s.running(now))
     });
-    let order: Vec<String> = drag
-        .filter(|d| d.active)
-        .map(|d| d.strip.items(active_state.as_deref()))
-        .unwrap_or_else(|| strip_state.items(active_state.as_deref()));
+    // A collapsed group's tabs are laid out too while nothing's dragged, at a width that slides to and from none.
+    let order: Vec<(String, bool)> = match drag.filter(|d| d.active) {
+        Some(d) => d.strip.items(active_state.as_deref()).into_iter().map(|k| (k, false)).collect(),
+        None if drag.is_none() => strip_state.laid_out(active_state.as_deref()),
+        None => strip_state.items(active_state.as_deref()).into_iter().map(|k| (k, false)).collect(),
+    };
+    let mut sliding = false;
+    let mut seen_widths = Vec::new();
     let moving: Vec<String> = drag.filter(|d| d.active).map(|d| d.moving.clone()).unwrap_or_default();
     let lifted_dx = drag.map_or(0., |d| d.settle.as_ref().map_or(d.dx, |(s, _)| s.now(now)));
     let (mut row, mut lifted_children) = (
@@ -1147,12 +1161,16 @@ pub fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>)
         Vec::new(),
     );
     let mut reveal_child = None;
+    // The row's children so far: a hidden tab at rest isn't one, so the scroll handle's index isn't `order`'s.
+    let mut placed = 0usize;
     let view = crate::ui::Ui::get(cx).anchor("strip-view");
-    for (child, key) in order.iter().enumerate() {
+    for (child, (key, hidden)) in order.iter().enumerate() {
         let is_moving = moving.contains(key);
         let offset = drag.and_then(|d| d.slides.get(key)).map_or(0., |s| s.now(now));
         let width = drag.and_then(|d| d.widths.get(key)).copied();
         let home = drag.and_then(|d| d.lefts.get(key)).copied();
+        // A tab at rest shrinks to `.tab`'s minimum, not to its label's width (its wrapper's automatic minimum).
+        let mut shrinks_to = None;
         let element = if let Some(id) = key.strip_prefix("chip:") {
             let Some(g) = groups.iter().find(|g| g["id"] == id) else { continue };
             chip_element(this, g, cx)
@@ -1160,12 +1178,12 @@ pub fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>)
             let Some(state_id) = key.strip_prefix("tab:") else { continue };
             let Some(i) = this.tabs.iter().position(|t| t.state_id == state_id) else { continue };
             if reveal == Some(this.tabs[i].id) {
-                reveal_child = Some(child);
+                reveal_child = Some(placed);
             }
             let in_order = |q: usize| {
                 order
                     .get(q)
-                    .and_then(|k| k.strip_prefix("tab:"))
+                    .and_then(|(k, _)| k.strip_prefix("tab:"))
                     .and_then(|s| this.tabs.iter().position(|t| t.state_id == s))
             };
             let next_is_active = in_order(child + 1) == Some(this.active);
@@ -1181,15 +1199,40 @@ pub fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>)
                     .find(|g| g["tabs"].as_array().is_some_and(|t| t.iter().any(|x| x == state_id)))
                     .and_then(|g| g["color"].as_str().map(String::from)),
             };
-            crate::ui::anchor(
+            let element = crate::ui::anchor(
                 format!("tabx:{i}"),
                 tab_element(this, i, colour.map(|c| theme::tag_group(&c)), separator, cx),
             )
-            .into_any_element()
+            .into_any_element();
+            // `.tab-hidden`'s slide: the width and the opacity, 150 ms ease-out, to and from none.
+            let mut running = false;
+            let shown =
+                crate::ui::ease::number(slide_key(state_id), if *hidden { 0. } else { 1. }, SLIDE, &mut running);
+            sliding |= running;
+            if shown >= 1. {
+                shrinks_to = Some(this.chrome.tab_min_w());
+                if let Some(b) = crate::ui::Ui::get(cx).anchor(&format!("tabx:{i}")) {
+                    seen_widths.push((state_id.to_string(), b.size.width.as_f32()));
+                }
+                element
+            } else if shown <= 0. && !running {
+                continue;
+            } else {
+                let whole = this.strip_ui.widths.get(state_id).copied().unwrap_or(this.chrome.tab_min_w() + 19.);
+                div()
+                    .flex_none()
+                    .h_full()
+                    .overflow_hidden()
+                    .w(px(whole * shown))
+                    .opacity(shown)
+                    .child(div().flex().h_full().w(px(whole)).child(element))
+                    .into_any_element()
+            }
         };
         if is_moving {
             let (Some(w), Some(l)) = (width, home) else { continue };
             row = row.child(div().flex_none().w(px(w)).h_full());
+            placed += 1;
             let origin = view.map_or(0., |v| v.left().as_f32());
             lifted_children.push(
                 div()
@@ -1210,8 +1253,25 @@ pub fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>)
             continue;
         }
         let strip_key = format!("strip:{key}");
-        row = row
-            .child(crate::ui::anchor(strip_key, div().flex_none().relative().h_full().left(px(offset)).child(element)));
+        row = row.child(crate::ui::anchor(
+            strip_key,
+            div()
+                .flex()
+                .flex_grow_0()
+                .flex_shrink(1.)
+                .when_some(shrinks_to, |d, w| d.min_w(px(w)))
+                .relative()
+                .h_full()
+                .left(px(offset))
+                .child(element),
+        ));
+        placed += 1;
+    }
+    this.strip_ui.widths.extend(seen_widths);
+    if sliding {
+        window.request_animation_frame();
+        // A group expanding grows its tabs in: the active one stays in view to the end.
+        this.strip_ui.revealed = None;
     }
     if this.strip_ui.revealed != reveal && drag.is_none() {
         this.strip_ui.revealed = reveal;
@@ -1250,6 +1310,25 @@ pub fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>)
                 menu::open_context(rows, e.position, window, cx);
             }),
         );
+    // Tabs past either edge: a fade there says the strip scrolls (the wheel turns it).
+    let (at, max) = (-handle.offset().x.as_f32(), handle.max_offset().x.as_f32());
+    let fade = |left: bool| {
+        let (a, b) = (theme::tab_bar_bg(), Hsla { a: 0., ..theme::tab_bar_bg() });
+        let stops = if left {
+            (linear_color_stop(a, 0.), linear_color_stop(b, 1.))
+        } else {
+            (linear_color_stop(b, 0.), linear_color_stop(a, 1.))
+        };
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(px(EDGE_FADE))
+            .when(left, |d| d.left_0())
+            .when(!left, |d| d.right_0())
+            .bg(linear_gradient(90., stops.0, stops.1))
+    };
+    let (fade_left, fade_right) = edge_fades(at, max);
     crate::ui::anchor(
         "strip-view",
         div()
@@ -1260,10 +1339,27 @@ pub fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>)
             .h_full()
             .overflow_hidden()
             .child(row)
+            .when(fade_left, |d| d.child(fade(true)))
+            .when(fade_right, |d| d.child(fade(false)))
             .children(lifted_children)
             .children(list),
     )
     .into_any_element()
+}
+
+/// How wide the strip's edge fades are.
+const EDGE_FADE: f32 = 28.;
+
+/// Which edges fade, scrolled `at` px of `max`: one with tabs past it.
+pub fn edge_fades(at: f32, max: f32) -> (bool, bool) {
+    (at > 0.5, max - at > 0.5)
+}
+
+fn slide_key(state_id: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    ("tab-slide", state_id).hash(&mut h);
+    h.finish()
 }
 
 #[cfg(test)]
@@ -1354,5 +1450,16 @@ mod tests {
         s.groups[0]["collapsed"] = json!(true);
         assert_eq!(s.items(Some("c")), ["tab:a", "chip:g", "tab:c", "tab:d"]);
         assert_eq!(s.items(Some("a")), ["tab:a", "chip:g", "tab:d"]);
+        // Laid out, they're there, hidden: their width slides to and from none.
+        let hidden = |k: &str| (k.to_string(), k == "tab:b" || k == "tab:c");
+        assert_eq!(s.laid_out(Some("a")), ["tab:a", "chip:g", "tab:b", "tab:c", "tab:d"].map(hidden));
+    }
+
+    #[test]
+    fn an_edge_fades_with_tabs_past_it() {
+        assert_eq!(edge_fades(0., 0.), (false, false), "all of them fit");
+        assert_eq!(edge_fades(0., 300.), (false, true));
+        assert_eq!(edge_fades(120., 300.), (true, true));
+        assert_eq!(edge_fades(300., 300.), (true, false));
     }
 }

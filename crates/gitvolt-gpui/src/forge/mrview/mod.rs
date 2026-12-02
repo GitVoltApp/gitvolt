@@ -548,6 +548,7 @@ pub fn mr_flyout(
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .restrict_scroll_to_axis()
         .gap(px(12.))
         .pt(px(12.))
         .pb(px(12.))

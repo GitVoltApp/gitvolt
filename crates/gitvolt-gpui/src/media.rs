@@ -387,15 +387,45 @@ impl ttf_parser::OutlineBuilder for Outline<'_> {
     }
 }
 
-/// `text`'s outlines at `size`, from x and baseline y, into SVG path data; the width it took.
-fn text_path(face: &ttf_parser::Face, text: &str, size: f32, x: f32, y: f32, d: &mut String) -> f32 {
-    let k = size / face.units_per_em() as f32;
+/// The face a sample draws a character it lacks in: the system's default sans-serif, as Chromium falls back for a web
+/// font's missing character (the font preview names no other family), else the bundled editor font.
+fn fallback_face() -> Option<ttf_parser::Face<'static>> {
+    static SYSTEM: std::sync::OnceLock<Option<(Vec<u8>, u32)>> = std::sync::OnceLock::new();
+    let system = SYSTEM.get_or_init(|| {
+        if cfg!(test) {
+            return None;
+        }
+        let o = std::process::Command::new("fc-match").args(["-f", "%{file}\n%{index}", "sans-serif"]).output().ok()?;
+        let text = String::from_utf8_lossy(&o.stdout).into_owned();
+        let mut lines = text.lines();
+        let (file, index) = (lines.next()?, lines.next().and_then(|i| i.trim().parse().ok()).unwrap_or(0));
+        let bytes = std::fs::read(file).ok().filter(|b| b.len() < 64 << 20)?;
+        ttf_parser::Face::parse(&bytes, index).is_ok().then_some((bytes, index))
+    });
+    match system {
+        Some((bytes, index)) => ttf_parser::Face::parse(bytes, *index).ok(),
+        None => ttf_parser::Face::parse(include_bytes!("../assets/fonts/JetBrainsMono-Latin-400.ttf"), 0).ok(),
+    }
+}
+
+/// The first of `faces` that has `c`, and its glyph.
+fn glyph_in<'a>(
+    faces: &[&'a ttf_parser::Face<'a>],
+    c: char,
+) -> Option<(&'a ttf_parser::Face<'a>, ttf_parser::GlyphId)> {
+    faces.iter().find_map(|f| f.glyph_index(c).map(|id| (*f, id)))
+}
+
+/// `text`'s outlines at `size`, from x and baseline y, into SVG path data; the width it took. A character the first face
+/// lacks comes from the next.
+fn text_path(faces: &[&ttf_parser::Face], text: &str, size: f32, x: f32, y: f32, d: &mut String) -> f32 {
     let mut at = x;
     for c in text.chars() {
-        let Some(id) = face.glyph_index(c) else {
+        let Some((face, id)) = glyph_in(faces, c) else {
             at += size * 0.5;
             continue;
         };
+        let k = size / face.units_per_em() as f32;
         if d.len() < MAX_OUTLINE_BYTES {
             face.outline_glyph(id, &mut Outline { d, x: at, y, k });
         }
@@ -463,15 +493,18 @@ pub fn font_sample(
     let (_, cell_w, cell_h, per) = grid;
     let mut d = String::new();
     let mut widest = content_w;
+    let fallback = fallback_face();
+    let faces: Vec<&ttf_parser::Face> = std::iter::once(&face).chain(fallback.as_ref()).collect();
     for (size, base) in &lines {
-        widest = widest.max(LABEL_W + text_path(&face, PANGRAM, *size, LABEL_W, *base, &mut d));
+        widest = widest.max(LABEL_W + text_path(&faces, PANGRAM, *size, LABEL_W, *base, &mut d));
     }
-    let k = 22. / em;
     // A glyph's line box, centred in its box.
     let base = 1. + (cell_h - 2.) / 2. - (asc + desc) * 11. + asc * 22.;
     for (i, c) in ('\u{21}'..='\u{7e}').enumerate() {
         let (x, y) = ((i % per) as f32 * (cell_w + 2.), (i / per) as f32 * (cell_h + 2.) + grid_top);
-        let Some(id) = face.glyph_index(c) else { continue };
+        // One the font lacks is drawn in a fallback, as the web's grid shows it.
+        let Some((face, id)) = glyph_in(&faces, c) else { continue };
+        let k = 22. / (face.units_per_em() as f32).max(1.);
         let adv = face.glyph_hor_advance(id).unwrap_or(0) as f32 * k;
         if d.len() < MAX_OUTLINE_BYTES {
             face.outline_glyph(id, &mut Outline { d: &mut d, x: x + (cell_w - adv) / 2., y: y + base, k });
@@ -507,11 +540,14 @@ pub struct MediaSide {
     pub drawing: bool,
     pub failed: bool,
     pub theme: u64,
+    /// A sound's bytes, for its player.
+    pub bytes: Option<Arc<Vec<u8>>>,
 }
 
 impl MediaSide {
     /// Reads what's cheap from a side's bytes, off the UI thread.
-    pub fn of(bytes: &[u8], size: u64, kind: Kind, mime: &'static str) -> Self {
+    pub fn of(shared: &Arc<Vec<u8>>, size: u64, kind: Kind, mime: &'static str) -> Self {
+        let bytes: &[u8] = shared;
         let mut side = Self {
             kind,
             mime,
@@ -525,6 +561,7 @@ impl MediaSide {
             drawing: false,
             failed: false,
             theme: 0,
+            bytes: (kind == Kind::Audio).then(|| shared.clone()),
         };
         match kind {
             Kind::Font => match sfnt_of(bytes) {
@@ -560,6 +597,12 @@ pub struct MediaView {
 
 impl Drop for MediaView {
     fn drop(&mut self) {
+        // A sound stops with its file.
+        if [self.old.as_ref(), self.new.as_ref()].into_iter().flatten().any(|s| {
+            s.bytes.as_ref().is_some_and(|b| crate::audio::state().id.is_some_and(|id| id.0 == Arc::as_ptr(b) as usize))
+        }) {
+            crate::audio::stop();
+        }
         for s in [self.old.as_ref(), self.new.as_ref()].into_iter().flatten() {
             if let Some(sample) = &s.sample {
                 self.retired.borrow_mut().push(sample.image.clone());
@@ -938,14 +981,101 @@ fn d_grab(d: &mut crate::diff::view::DiffState, i: usize, e: &MouseDownEvent) {
     }
 }
 
-/// The note: what Chromium couldn't play says as the web does; what it could, that this build can't.
+/// The note: what Chromium couldn't play says as the web does; a film, that it plays in the system's player.
 pub fn unplayable_note(side_kind: Kind, mime: &str, codec: Option<&str>) -> String {
     let format = video_format(mime, codec);
     match (side_kind, codec) {
-        (Kind::Audio, _) => format!("This build can't play audio ({format})"),
+        (Kind::Audio, _) => format!("This sound's format ({format}) can't play here"),
         (_, Some("H.264" | "HEVC")) => format!("This video's format ({format}) can't play here"),
-        _ => format!("This build can't play video ({format})"),
+        _ => format!("Video ({format}) plays in your system's player"),
     }
+}
+
+/// Where a press on the seek bar is along it, 0 to 1.
+pub fn seek_fraction(x: f32, left: f32, width: f32) -> f32 {
+    if width <= 0. { 0. } else { ((x - left) / width).clamp(0., 1.) }
+}
+
+/// A sound's controls (`<audio controls>`'s): Play or Pause, the time, and a bar that seeks.
+fn audio_controls(i: usize, side: &MediaSide, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+    let bytes = side.bytes.clone()?;
+    let id: crate::audio::SoundId = (Arc::as_ptr(&bytes) as usize, i);
+    let st = crate::audio::state();
+    let mine = st.id == Some(id);
+    let playing = mine && st.playing;
+    let (pos, total) = if mine { (st.pos, st.total) } else { (std::time::Duration::ZERO, None) };
+    let frac = total.filter(|t| !t.is_zero()).map_or(0., |t| (pos.as_secs_f32() / t.as_secs_f32()).clamp(0., 1.));
+    let error = if mine { st.error.clone() } else { None };
+    let toggle = div()
+        .id(if i == 0 { "media-play-old" } else { "media-play-new" })
+        .flex()
+        .flex_none()
+        .size(px(28.))
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(theme::control_bg())
+        .hover(|d| d.bg(theme::hover_row()))
+        .cursor_pointer()
+        .child(if playing {
+            div()
+                .flex()
+                .gap(px(3.))
+                .child(div().w(px(3.)).h(px(10.)).bg(theme::text_selected()))
+                .child(div().w(px(3.)).h(px(10.)).bg(theme::text_selected()))
+                .into_any_element()
+        } else {
+            crate::app::icon("play", 14., theme::text_selected()).into_any_element()
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if playing {
+                crate::audio::pause();
+            } else {
+                crate::audio::play(id, bytes.clone());
+            }
+            this.follow_audio(cx);
+        }));
+    let track_w = 180.;
+    // Where the bar is on screen, for a press on it: there it seeks.
+    let at: Rc<std::cell::Cell<Bounds<Pixels>>> = Rc::default();
+    let painted = at.clone();
+    let bar =
+        div()
+            .id(if i == 0 { "media-seek-old" } else { "media-seek-new" })
+            .relative()
+            .w(px(track_w))
+            .py(px(6.))
+            .cursor_pointer()
+            .child(canvas(move |b, _, _| painted.set(b), |_, _, _, _| {}).absolute().size_full())
+            .child(div().relative().h(px(4.)).rounded(px(2.)).bg(theme::section_border()).child(
+                div().absolute().left_0().top_0().h_full().w(px(track_w * frac)).rounded(px(2.)).bg(theme::blue()),
+            ))
+            .when_some(total.filter(|_| mine), |d, t| {
+                d.on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, _| {
+                    let b = at.get();
+                    crate::audio::seek(t.mul_f32(seek_fraction(
+                        e.position.x.as_f32(),
+                        b.origin.x.as_f32(),
+                        b.size.width.as_f32(),
+                    )));
+                })
+            });
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(6.))
+            .child(div().flex().items_center().gap(px(10.)).child(toggle).child(bar).child(
+                div().text_color(theme::text_secondary()).child(format!(
+                    "{} / {}",
+                    crate::audio::clock(pos),
+                    total.map_or("–:––".to_string(), crate::audio::clock)
+                )),
+            ))
+            .when_some(error, |d, e| d.child(div().text_color(theme::text_secondary()).child(e)))
+            .into_any_element(),
+    )
 }
 
 fn player_pane(
@@ -955,6 +1085,8 @@ fn player_pane(
     open_in: Option<AnyElement>,
     cx: &mut Context<GitVolt>,
 ) -> AnyElement {
+    let controls = if side.kind == Kind::Audio { audio_controls(i, side, cx) } else { None };
+    let film = side.kind == Kind::Video;
     div()
         .flex()
         .flex_col()
@@ -984,20 +1116,42 @@ fn player_pane(
                 .items_center()
                 .gap(px(8.))
                 .text_color(theme::text_secondary())
-                .child(unplayable_note(side.kind, side.mime, side.codec))
+                .when(controls.is_none(), |d| d.child(unplayable_note(side.kind, side.mime, side.codec)))
+                .children(controls)
                 .when_some(side.info.clone(), |d, i| d.child(i))
                 .child(
-                    div().flex().items_center().gap(px(8.)).children(open_in).child(
-                        div()
-                            .id(if i == 0 { "media-show-hex-old" } else { "media-show-hex-new" })
-                            .px(px(10.))
-                            .py(px(3.))
-                            .rounded(px(3.))
-                            .bg(theme::blue())
-                            .text_color(theme::text_on_accent())
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_rich_hex(cx)))
-                            .child("Show hex"),
-                    ),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .children(open_in)
+                        .when(film, |d| {
+                            d.child(
+                                div()
+                                    .id(if i == 0 { "media-system-player-old" } else { "media-system-player-new" })
+                                    .px(px(10.))
+                                    .py(px(3.))
+                                    .rounded(px(3.))
+                                    .bg(theme::blue())
+                                    .text_color(theme::text_on_accent())
+                                    .cursor_pointer()
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| this.open_side_in_default_app(i == 0, cx)),
+                                    )
+                                    .child("Play in the system player"),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id(if i == 0 { "media-show-hex-old" } else { "media-show-hex-new" })
+                                .px(px(10.))
+                                .py(px(3.))
+                                .rounded(px(3.))
+                                .bg(theme::blue())
+                                .text_color(theme::text_on_accent())
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_rich_hex(cx)))
+                                .child("Show hex"),
+                        ),
                 ),
         )
         .into_any_element()
@@ -1184,22 +1338,46 @@ mod tests {
         let ttf = include_bytes!("../assets/fonts/JetBrainsMono-Latin-400.ttf");
         let face = ttf_parser::Face::parse(ttf, 0).unwrap();
         let mut d = String::new();
-        let w = text_path(&face, PANGRAM, 12., 0., 12., &mut d);
+        let w = text_path(&[&face], PANGRAM, 12., 0., 12., &mut d);
         assert!(w > 0. && !d.is_empty());
         let mut full = "x".repeat(MAX_OUTLINE_BYTES);
-        let same = text_path(&face, PANGRAM, 12., 0., 12., &mut full);
+        let same = text_path(&[&face], PANGRAM, 12., 0., 12., &mut full);
         assert_eq!(full.len(), MAX_OUTLINE_BYTES, "no more outlines");
         assert_eq!(same, w, "the width's still known");
     }
 
     #[test]
-    fn what_plays_in_the_web_says_this_build_cant() {
+    fn a_character_the_font_lacks_comes_from_the_fallback() {
+        let ttf = include_bytes!("../assets/fonts/JetBrainsMono-Latin-400.ttf");
+        let font = ttf_parser::Face::parse(ttf, 0).unwrap();
+        let fallback = fallback_face().unwrap();
+        let faces = [&font, &fallback];
+        let (first, _) = glyph_in(&faces, '$').unwrap();
+        assert!(std::ptr::eq(first, &font), "the font's own when it has it");
+        assert!(glyph_in(&faces, '\u{4e2d}').is_none(), "nothing has it: a gap, as before");
+        // A face with only letters and digits (the dot-matrix font of the report) still has the whole grid drawn.
+        let letters_only = |c: char| if c.is_ascii_alphanumeric() { font.glyph_index(c) } else { None };
+        let drawn =
+            ('\u{21}'..='\u{7e}').filter(|c| letters_only(*c).or_else(|| fallback.glyph_index(*c)).is_some()).count();
+        assert_eq!(drawn, 94, "every glyph of the grid");
+    }
+
+    #[test]
+    fn a_press_on_the_seek_bar_goes_that_far_in() {
+        assert_eq!(seek_fraction(145., 100., 180.), 0.25);
+        assert_eq!(seek_fraction(20., 100., 180.), 0.);
+        assert_eq!(seek_fraction(400., 100., 180.), 1.);
+        assert_eq!(seek_fraction(100., 100., 0.), 0.);
+    }
+
+    #[test]
+    fn what_cant_play_here_says_so() {
         assert_eq!(
             unplayable_note(Kind::Video, "video/mp4", Some("H.264")),
             "This video's format (H.264) can't play here"
         );
-        assert_eq!(unplayable_note(Kind::Video, "video/webm", None), "This build can't play video (WebM)");
-        assert_eq!(unplayable_note(Kind::Audio, "audio/wav", None), "This build can't play audio (WAV)");
+        assert_eq!(unplayable_note(Kind::Video, "video/webm", None), "Video (WebM) plays in your system's player");
+        assert_eq!(unplayable_note(Kind::Audio, "audio/wav", None), "This sound's format (WAV) can't play here");
     }
 
     #[test]

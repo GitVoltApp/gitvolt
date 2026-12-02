@@ -877,6 +877,7 @@ impl GitVolt {
                         tab.reveal = None;
                         crate::bench::mark("graph_read");
                         tab.side.sections = sections.0;
+                        tab.side.adopt_prefs(&this.profile["repos"][tab.repo_path.as_str()]);
                         tab.sync_mr_section(cx);
                         tab.side.relist(cx);
                         tab.error = None;
@@ -1219,6 +1220,7 @@ pub fn hamburger(width: f32, cx: &mut Context<GitVolt>) -> impl IntoElement + us
             "hamburger",
             div()
                 .id("hamburger")
+                .cursor_pointer()
                 .flex()
                 .flex_none()
                 .w(px(width))
@@ -1281,6 +1283,7 @@ fn tab_bar(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -
         div()
             .id(id)
             .role(Role::Button)
+            .cursor_pointer()
             .aria_label(id)
             .flex()
             .flex_none()
@@ -2172,7 +2175,9 @@ impl Render for GitVolt {
                         return was_file != file;
                     }
                     let pane = if p.both() { (w - 2.) / 2. } else { w };
-                    let changed = was_file != file || p.pane_size() != (pane, h);
+                    let dpr = window.scale_factor();
+                    let changed = was_file != file || p.pane_size() != (pane, h) || p.dpr != dpr;
+                    p.dpr = dpr;
                     p.resize(pane, h);
                     changed
                 });
@@ -2556,6 +2561,26 @@ pub mod tests {
         cx.run_until_parked();
         let halfway = offset(&window, &mut cx);
         assert!(halfway < px(-10_000.) && halfway > px(-20_000.), "{halfway:?}");
+    }
+
+    #[gpui::test]
+    fn a_sideways_wheel_never_scrolls_the_graph_down(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = with_rows(cx, 1000);
+        cx.run_until_parked();
+        let offset = |window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext| {
+            window.read_with(cx, |v, _| v.tabs[0].list.0.borrow().base_handle.offset()).unwrap()
+        };
+        cx.simulate_event(ScrollEvent {
+            position: point(px(800.), px(500.)),
+            delta: ScrollDelta::Pixels(point(px(-120.), px(0.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            offset(&window, &mut cx).y,
+            px(0.),
+            "the columns fit: nothing to scroll sideways, and not down either"
+        );
     }
 
     #[gpui::test]

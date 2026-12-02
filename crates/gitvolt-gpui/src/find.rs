@@ -764,7 +764,13 @@ pub fn find_box(find: &FindState, window: &Window, cx: &mut Context<GitVolt>) ->
                 div().text_color(theme::text_secondary()).child("No older commits match.").into_any_element()
             }
             Some(hits) => {
-                let mut list = div().id("find-older-list").flex().flex_col().max_h(px(240.)).overflow_y_scroll();
+                let mut list = div()
+                    .id("find-older-list")
+                    .flex()
+                    .flex_col()
+                    .max_h(px(240.))
+                    .overflow_y_scroll()
+                    .restrict_scroll_to_axis();
                 for (i, h) in hits.iter().enumerate() {
                     let sha = h.id.clone();
                     list = list.child(

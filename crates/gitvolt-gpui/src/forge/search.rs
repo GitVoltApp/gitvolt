@@ -224,7 +224,14 @@ impl SearchPop {
 impl Render for SearchPop {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.shown();
-        let mut list = div().id("pick-list").flex().flex_col().mt(px(4.)).max_h(px(220.)).overflow_y_scroll();
+        let mut list = div()
+            .id("pick-list")
+            .flex()
+            .flex_col()
+            .mt(px(4.))
+            .max_h(px(220.))
+            .overflow_y_scroll()
+            .restrict_scroll_to_axis();
         for (i, o) in shown.iter().enumerate() {
             let on = i == self.cursor;
             let opt = o.clone();

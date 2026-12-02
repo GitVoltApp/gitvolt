@@ -167,6 +167,54 @@ fn limit_memory() {
 #[cfg(not(unix))]
 fn limit_memory() {}
 
+/// fontconfig's pattern for a standard font's PostScript name (`Helvetica-BoldOblique`: `Helvetica:bold:italic`), as
+/// Chromium asks fontconfig for the family pdf.js names on the canvas; `None` for Symbol and Dingbats, which keep hayro's.
+pub fn system_pattern(postscript: &str) -> Option<String> {
+    let (family, style) = postscript.split_once('-').unwrap_or((postscript, ""));
+    let family = match family {
+        "Helvetica" | "Courier" => family,
+        "Times" => "Times",
+        _ => return None,
+    };
+    let mut pattern = family.to_string();
+    if style.contains("Bold") {
+        pattern.push_str(":bold");
+    }
+    if style.contains("Italic") || style.contains("Oblique") {
+        pattern.push_str(":italic");
+    }
+    Some(pattern)
+}
+
+/// A font the PDF names but doesn't embed: the system's for that name, as pdf.js gets it in Chromium (the web UI bundles
+/// no standard fonts, so its canvas asks fontconfig: Helvetica is Nimbus Sans or Liberation Sans on Linux), else hayro's
+/// own (Foxit's). Read once a process.
+fn resolve_font(
+    query: &hayro::hayro_interpret::font::FontQuery,
+) -> Option<(hayro::hayro_interpret::font::FontData, u32)> {
+    use hayro::hayro_interpret::font::FontQuery;
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    let standard = match query {
+        FontQuery::Standard(s) => *s,
+        FontQuery::Fallback(f) => f.pick_standard_font(),
+    };
+    static SYSTEM: OnceLock<Mutex<HashMap<String, Option<hayro::hayro_interpret::font::FontData>>>> = OnceLock::new();
+    let found = system_pattern(standard.postscript_name()).and_then(|pattern| {
+        let mut cache = SYSTEM.get_or_init(Mutex::default).lock().ok()?;
+        cache
+            .entry(pattern.clone())
+            .or_insert_with(|| {
+                let o = std::process::Command::new("fc-match").args(["-f", "%{file}", &pattern]).output().ok()?;
+                let bytes =
+                    std::fs::read(String::from_utf8_lossy(&o.stdout).trim()).ok().filter(|b| b.len() < 32 << 20)?;
+                Some(std::sync::Arc::new(bytes) as hayro::hayro_interpret::font::FontData)
+            })
+            .clone()
+    });
+    Some(found.map_or_else(|| standard.get_font_data(), |data| (data, 0)))
+}
+
 /// A page's pixels at `scale`, kept under what a canvas gets.
 fn draw_page(pdf: &hayro::hayro_syntax::Pdf, page: u32, scale: f32) -> Result<Vec<u8>, String> {
     use hayro::vello_cpu::color::palette::css::WHITE;
@@ -177,7 +225,10 @@ fn draw_page(pdf: &hayro::hayro_syntax::Pdf, page: u32, scale: f32) -> Result<Ve
     let fit = if area > MAX_CANVAS_PIXELS { (MAX_CANVAS_PIXELS / area).sqrt() as f32 } else { 1. };
     let scale = (scale * fit).min(60000. / w.max(h).max(1.));
     let cache = hayro::RenderCache::new();
-    let settings = hayro::hayro_interpret::InterpreterSettings::default();
+    let settings = hayro::hayro_interpret::InterpreterSettings {
+        font_resolver: std::sync::Arc::new(resolve_font),
+        ..Default::default()
+    };
     let render = hayro::RenderSettings::default();
     let pix = hayro::PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE };
     let pixmap = hayro::render(p, &cache, &settings, &render, &pix);
@@ -253,6 +304,15 @@ pub fn run_if_worker() -> bool {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn a_standard_font_is_asked_of_fontconfig_by_its_family_and_style() {
+        assert_eq!(system_pattern("Helvetica").as_deref(), Some("Helvetica"));
+        assert_eq!(system_pattern("Helvetica-BoldOblique").as_deref(), Some("Helvetica:bold:italic"));
+        assert_eq!(system_pattern("Times-Roman").as_deref(), Some("Times"));
+        assert_eq!(system_pattern("Courier-Oblique").as_deref(), Some("Courier:italic"));
+        assert_eq!(system_pattern("Symbol"), None, "hayro's own");
+    }
 
     /// A PDF of one blue square, by hand.
     pub fn small_pdf() -> Vec<u8> {

@@ -714,6 +714,11 @@ impl Engine {
             Some((s, n)) => (s, Some(n)),
             None => (include, None),
         };
+        // Markdown's front matter includes `source.yaml`, one of the languages Shiki loads lazily: the web's front matter
+        // is plain until a YAML file has been shown, so it's plain here.
+        if scope == "source.yaml" && self.base["scopeName"] == "text.html.markdown" {
+            return None;
+        }
         let other = load_grammar(scope)?;
         self.grammars.insert(other["scopeName"].as_str().unwrap_or(""), other);
         match name {
@@ -1611,6 +1616,14 @@ mod tests {
         }
         assert!(engine("rust").injections.is_empty());
         assert!(engine("markdown").injections.is_empty(), "nothing injects into it unless it's loaded with it");
+    }
+
+    #[test]
+    fn markdowns_front_matter_is_plain_and_its_code_coloured() {
+        let lines = highlight("markdown", "---\ntitle: Notes\ndraft: true\n---\n\n```rust\nfn main() {}\n```").unwrap();
+        let colours = |n: usize| lines[n].iter().map(|s| s.color).collect::<std::collections::HashSet<_>>();
+        assert_eq!(colours(1).len(), 1, "the front matter is one colour: {:?}", lines[1]);
+        assert!(colours(6).len() > 1, "a fence is coloured: {:?}", lines[6]);
     }
 
     #[test]

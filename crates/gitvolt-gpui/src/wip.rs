@@ -2883,6 +2883,7 @@ pub fn wip_panel(
                 "Every tracked file of the working tree, not only the changed ones",
                 div()
                     .id("wip-all-files")
+                    .cursor_pointer()
                     .flex()
                     .flex_none()
                     .items_center()

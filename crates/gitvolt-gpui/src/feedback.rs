@@ -208,6 +208,7 @@ fn debug_list(id: &'static str, lines: Vec<(bool, String, String)>, empty: &'sta
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .restrict_scroll_to_axis()
         .border_t_1()
         .border_color(theme::section_border());
     if lines.is_empty() {
@@ -817,6 +818,7 @@ pub fn bell(v: &GitVolt, width: f32, cx: &mut Context<GitVolt>) -> impl IntoElem
             "bell",
             div()
                 .id("bell")
+                .cursor_pointer()
                 .relative()
                 .flex()
                 .flex_none()
@@ -1162,6 +1164,7 @@ fn activity_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .restrict_scroll_to_axis()
         .border_t_1()
         .border_color(theme::section_border());
     if rows.is_empty() {
@@ -1280,6 +1283,7 @@ fn commands_body(v: &ActivityShown) -> AnyElement {
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .restrict_scroll_to_axis()
         .border_t_1()
         .border_color(theme::section_border());
     for c in &v.activity.commands {

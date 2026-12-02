@@ -1127,6 +1127,7 @@ pub fn rebase_panel(tab: &Tab, width: f32, window: &Window, cx: &mut Context<Git
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .restrict_scroll_to_axis()
         .track_scroll(&s.scroll)
         .py(px(4.));
     for (i, row) in state.rows.iter().enumerate() {

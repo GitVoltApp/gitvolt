@@ -807,6 +807,7 @@ impl TextInput {
             .w(px(w))
             .max_h(px(h))
             .overflow_y_scroll()
+            .restrict_scroll_to_axis()
             .track_scroll(&self.emoji_ui.scroll)
             .p(px(4.))
             .rounded(px(6.))

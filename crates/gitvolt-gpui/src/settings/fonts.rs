@@ -6,6 +6,7 @@ use super::pages::Def;
 use crate::app::{GitVolt, icon};
 use crate::theme;
 use crate::ui::input::{InputEvent, TextInput};
+use crate::ui::scrollbar::OneAxis;
 use gpui::prelude::*;
 use gpui::*;
 use serde_json::{Value, json};
@@ -40,10 +41,96 @@ pub fn families_of(list: &str) -> Vec<String> {
     list.split(',').map(|f| f.trim().trim_matches(['"', '\'']).to_string()).filter(|f| !f.is_empty()).collect()
 }
 
-/// What `system-ui` and other generic names are here: fontconfig says.
+/// What `system-ui` and other generic names are here: fontconfig says, but for `system-ui`, which is the desktop's UI font
+/// (`system_ui`).
 fn resolve_generic(name: &str) -> Option<String> {
+    if name == "system-ui" {
+        return system_ui();
+    }
+    fc_match(name)
+}
+
+fn fc_match(name: &str) -> Option<String> {
     let o = std::process::Command::new("fc-match").args(["-f", "%{family[0]}", name]).output().ok()?;
     (o.status.success() && !o.stdout.is_empty()).then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+/// `system-ui` as Chromium has it on Linux: the family of GTK's `gtk-font-name` (GNOME's `font-name` setting, or
+/// `settings.ini` elsewhere, as KDE writes it), and fontconfig's `system-ui` only without one. Fontconfig alone gave Noto
+/// Sans where the web UI drew Ubuntu, 4% narrower.
+pub fn system_ui() -> Option<String> {
+    let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("KDE"));
+    let gsettings = || {
+        let o = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "font-name"])
+            .output()
+            .ok()?;
+        o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().trim_matches('\'').to_string())
+    };
+    let ini = || {
+        let home = std::env::var_os("XDG_CONFIG_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".config")))?;
+        let text = std::fs::read_to_string(home.join("gtk-3.0/settings.ini")).ok()?;
+        text.lines().find_map(|l| {
+            l.trim()
+                .strip_prefix("gtk-font-name")?
+                .trim_start()
+                .strip_prefix('=')
+                .map(|v| v.trim().trim_matches('"').to_string())
+        })
+    };
+    let gtk = if kde { ini().or_else(gsettings) } else { gsettings().or_else(ini) };
+    gtk.as_deref().and_then(pango_family).or_else(|| fc_match("system-ui"))
+}
+
+/// A Pango font description's family (`Ubuntu Light 11`: `Ubuntu`): the size, then the style words, come off the end.
+pub fn pango_family(desc: &str) -> Option<String> {
+    const STYLES: &[&str] = &[
+        "normal",
+        "roman",
+        "regular",
+        "book",
+        "oblique",
+        "italic",
+        "small-caps",
+        "thin",
+        "ultra-light",
+        "extra-light",
+        "light",
+        "semi-light",
+        "demi-light",
+        "medium",
+        "semi-bold",
+        "demi-bold",
+        "bold",
+        "ultra-bold",
+        "extra-bold",
+        "heavy",
+        "black",
+        "ultra-black",
+        "extra-black",
+        "ultra-condensed",
+        "extra-condensed",
+        "condensed",
+        "semi-condensed",
+        "semi-expanded",
+        "expanded",
+        "extra-expanded",
+        "ultra-expanded",
+    ];
+    let mut words: Vec<&str> = desc.split_whitespace().collect();
+    if words.last().is_some_and(|w| w.trim_end_matches("px").parse::<f32>().is_ok()) {
+        words.pop();
+    }
+    while words.len() > 1
+        && words.last().is_some_and(|w| STYLES.contains(&w.trim_end_matches(',').to_lowercase().as_str()))
+    {
+        words.pop();
+    }
+    let family = words.join(" ");
+    let family = family.trim().trim_end_matches(',').trim();
+    (!family.is_empty()).then(|| family.split(',').next().unwrap_or(family).trim().to_string())
 }
 
 /// The UI font a setting gives: its first family, generic names resolved; empty is the platform's.
@@ -410,7 +497,32 @@ fn preview_panel(this: &GitVolt, role: &str, window: &Window, cx: &App) -> AnyEl
             let size = this.settings["readingFontSize"].as_f64().unwrap_or(13.).clamp(8., 32.) as f32;
             let lh = this.settings["readingLineHeight"].as_f64().unwrap_or(1.55).clamp(1.2, 2.4) as f32;
             let first = families_of(&family).into_iter().next().unwrap_or_else(|| this.font.to_string());
-            frame.p(px(12.)).h(px((16. + size * (1.3 * 1.25 + 0.3) + size * lh * 5. + size * 0.4 * 3.).round())).font_family(SharedString::from(first)).text_size(px(size)).line_height(relative(lh)).child(div().text_size(px(size * 1.25)).font_weight(FontWeight::SEMIBOLD).child("Release notes")).child(div().mt(px(size * 0.4)).child("The quick brown fox jumps over the lazy dog. READMEs, descriptions and comments show in this font, wherever Markdown is rendered.")).child(div().mt(px(size * 0.4)).child("Call scale(values, 1.5) to resize every value.")).child(div().mt(px(size * 0.4)).child(MIXED_SCRIPTS)).into_any_element()
+            // `.font-preview-prose code`: the editor font at 0.92em, padded, on the panel colour.
+            let mono = families_of(this.settings["editorFontFamily"].as_str().unwrap_or_default())
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| crate::diff::view::FONT.to_string());
+            let ligatures = this.settings["editorFontLigatures"] == true;
+            let code = div()
+                .flex_none()
+                .font_family(SharedString::from(mono))
+                .when(!ligatures, |d| d.font_features(FontFeatures::disable_ligatures()))
+                .text_size(px(size * 0.92))
+                .line_height(px(size * 0.92 * 1.3))
+                .px(px(size * 0.92 * 0.35))
+                .py(px(size * 0.92 * 0.1))
+                .rounded(px(3.))
+                .bg(theme::panel_bg1())
+                .child("scale(values, 1.5)");
+            let call = div()
+                .mt(px(size * 0.4))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .child("Call\u{a0}")
+                .child(code)
+                .child("\u{a0}to resize every value.");
+            frame.p(px(12.)).h(px((16. + size * (1.3 * 1.25 + 0.3) + size * lh * 5. + size * 0.4 * 3.).round())).font_family(SharedString::from(first)).text_size(px(size)).line_height(relative(lh)).child(div().text_size(px(size * 1.25)).font_weight(FontWeight::SEMIBOLD).child("Release notes")).child(div().mt(px(size * 0.4)).child("The quick brown fox jumps over the lazy dog. READMEs, descriptions and comments show in this font, wherever Markdown is rendered.")).child(call).child(div().mt(px(size * 0.4)).child(MIXED_SCRIPTS)).into_any_element()
         }
         _ => {
             let first = families_of(&family).into_iter().next().unwrap_or_else(|| this.base_font.to_string());
@@ -604,6 +716,7 @@ pub fn font_picker_overlay(this: &mut GitVolt, window: &mut Window, cx: &mut Con
         }
     })
     .track_scroll(&scroll)
+    .one_axis()
     .h(px(view));
     let w = weak.clone();
     let refresh = weak.clone();
@@ -693,6 +806,16 @@ pub fn font_picker_overlay(this: &mut GitVolt, window: &mut Window, cx: &mut Con
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn a_pango_description_gives_its_family() {
+        assert_eq!(pango_family("Ubuntu Light 11").as_deref(), Some("Ubuntu"));
+        assert_eq!(pango_family("Ubuntu Sans 11").as_deref(), Some("Ubuntu Sans"));
+        assert_eq!(pango_family("Noto Sans Semi-Bold Italic 10.5").as_deref(), Some("Noto Sans"));
+        assert_eq!(pango_family("Cantarell, 11").as_deref(), Some("Cantarell"));
+        assert_eq!(pango_family("Bold 11").as_deref(), Some("Bold"), "a lone word is a family");
+        assert_eq!(pango_family(" "), None);
+    }
 
     #[test]
     fn one_family_or_a_list() {

@@ -96,6 +96,17 @@ pub fn format_date_parts(y: i32, mo: u32, day: u32, hour: u32, mi: u32, preset: 
     }
 }
 
+/// A date as `DateText` shows it, and its other form, for the tooltip: relative under Show relative dates, with the
+/// exact one (and its time zone) on hover; else the exact one, "5 minutes ago" on hover.
+pub fn date_forms(unix_seconds: i64) -> (String, String) {
+    let relative = crate::format::relative_time(unix_seconds, crate::format::now());
+    if crate::metrics::relative_dates() {
+        (relative, crate::format::date_with_zone(unix_seconds, ""))
+    } else {
+        (format_date(unix_seconds), relative)
+    }
+}
+
 /// What the date column shows: relative under its setting, the exact format on hover.
 pub fn date_cell(unix_seconds: i64) -> String {
     if crate::metrics::relative_dates() {
@@ -182,7 +193,8 @@ pub fn auto_graph_width(max_lanes: u16) -> f32 {
 
 /// `allocateColumns`: Branch/Tag, Graph and SHA always get their width; Message fills what's left, and
 /// at its minimum squeezes Author and Date in proportion; a hand-set Message squeezes nothing, and the
-/// table runs past the window. With no hand-set width, the Graph fits its lanes while Message has room.
+/// table runs past the window. With no hand-set width, the Graph fits its lanes (`GraphView`'s `graphW`): a narrow table
+/// squeezes Author and Date, then scrolls, and never cuts lanes off.
 pub fn allocate_columns(
     prefs: &ColumnPrefs,
     available: f32,
@@ -198,7 +210,7 @@ pub fn allocate_columns(
     let graph = match prefs.graph {
         // Never wider than its lanes need: the chosen width is kept, and only clamped while it exceeds this graph's.
         Some(g) => g.min(wanted).max(GRAPH_MIN),
-        None => wanted.min((available - labels - author - date - sha - MESSAGE_MIN).max(GRAPH_MIN)),
+        None => wanted,
     };
     let clipped = graph < lanes_width(max_lanes);
     if let Some(m) = prefs.message {
@@ -768,13 +780,17 @@ mod tests {
     }
 
     #[test]
-    fn the_graph_column_takes_what_its_lanes_want_until_the_message_needs_the_room() {
+    fn the_graph_column_takes_what_its_lanes_want_and_a_narrow_table_scrolls() {
         // The web UI's measured layout: 22 lanes at a 1349 px row.
         let wide = columns(1349., 22);
         assert_eq!((wide.graph, wide.message, wide.clipped), (506., 253., false));
+        // Narrower (the commit panel open): Author and Date give way, then the table runs past the view.
         let tight = columns(1000., 22);
-        assert_eq!((tight.graph, tight.message, tight.clipped), (250., 160., true));
-        assert_eq!(columns(400., 22).graph, 48., "never under its minimum");
+        assert_eq!(
+            (tight.graph, tight.message, tight.author, tight.date, tight.clipped),
+            (506., 160., 60., 90., false)
+        );
+        assert!(tight.total > 1000.);
     }
 
     #[test]

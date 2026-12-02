@@ -183,6 +183,13 @@ fn up(p: Point<Pixels>) -> Point<Pixels> {
     point(p.x * factor(), p.y * factor())
 }
 
+/// A size in the screen's pixels as the zoomed app's: what `open_window` scales back up. The main window's saved size is
+/// the screen's (`window_bounds` isn't scaled), as the web's window state keeps DIPs whatever the page's zoom: so a window
+/// left at 120 % reopens at its size, not 1.2 times it.
+pub fn in_app_pixels(s: Size<Pixels>) -> Size<Pixels> {
+    scaled_down(s)
+}
+
 fn input_down(e: PlatformInput) -> PlatformInput {
     match e {
         PlatformInput::MouseDown(mut x) => {
@@ -866,6 +873,17 @@ impl PlatformWindow for ZoomWindow {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn a_saved_window_reopens_at_its_size_whatever_the_zoom() {
+        // Saved as the screen has it, 1920 × 1080; opened at 120 % as 1600 × 900 of the app's, which `open_window` scales
+        // back to 1920 × 1080 (it was 2304 × 1296).
+        set_percent(120);
+        let s = in_app_pixels(size(px(1920.), px(1080.)));
+        assert_eq!((s.width.as_f32().round(), s.height.as_f32().round()), (1600., 900.));
+        assert_eq!(scaled_up(s).width.as_f32().round(), 1920.);
+        set_percent(100);
+    }
 
     #[test]
     fn a_step_goes_to_the_next_and_stops_at_the_ends() {

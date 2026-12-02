@@ -8,6 +8,7 @@ use crate::theme;
 use crate::ui::controls::clearable;
 use crate::ui::input::{InputEvent, TextInput};
 use crate::ui::menu;
+use crate::ui::scrollbar::OneAxis;
 use crate::ui::tooltip::{Anchor, Placement, tip};
 use gitvolt_core::api::Request;
 use gpui::prelude::*;
@@ -173,6 +174,8 @@ impl SideItem {
 pub struct Section {
     pub kind: SectionKind,
     pub items: Vec<SideItem>,
+    /// A branch panel's trunk branches, by key, and their ranks (`trunk_ranker`): in `tree` sort, they lead their level.
+    pub trunks: HashMap<String, u8>,
 }
 
 fn text(v: &Value, key: &str) -> String {
@@ -181,6 +184,45 @@ fn text(v: &Value, key: &str) -> String {
 
 fn opt(v: &Value, key: &str) -> Option<String> {
     v[key].as_str().map(str::to_string)
+}
+
+const PRODUCTION: [&str; 3] = ["main", "master", "trunk"];
+const DEVELOPMENT: [&str; 2] = ["develop", "dev"];
+
+/// `trunkRanker`: the trunk branches lead the Local and Remote panels' levels, so folders (`backup/`, `ci/`) don't push them
+/// down. 0, production (a remote's default branch; git flow's master; main, master, trunk), then 1, development (git flow's
+/// develop; develop, dev), which wins over the default branch. Full names only: `backup/main` isn't one. A remote branch counts
+/// its own remote's default, a local one any remote's.
+fn trunk_ranker(v: &Value) -> impl Fn(&SideItem) -> Option<u8> {
+    let flow = crate::gitflow::Flow::of(&v["gitflow"]);
+    let develop: HashSet<String> =
+        DEVELOPMENT.iter().map(|s| s.to_string()).chain(flow.as_ref().map(|f| f.develop.clone())).collect();
+    let production: HashSet<String> =
+        PRODUCTION.iter().map(|s| s.to_string()).chain(flow.as_ref().map(|f| f.master.clone())).collect();
+    let defaults: HashMap<String, String> = v["remotes"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter_map(|g| {
+            let name = text(g, "name");
+            let short = g["defaultBranch"].as_str()?.strip_prefix(&format!("refs/remotes/{name}/"))?.to_string();
+            Some((name, short))
+        })
+        .collect();
+    move |it: &SideItem| {
+        let default = match &it.kind {
+            ItemKind::Remote { remote, .. } => defaults.get(remote) == Some(&it.name),
+            ItemKind::Local { .. } => defaults.values().any(|d| *d == it.name),
+            _ => return None,
+        };
+        if develop.contains(&it.name) {
+            Some(1)
+        } else if production.contains(&it.name) || default {
+            Some(0)
+        } else {
+            None
+        }
+    }
 }
 
 /// `sectionsOf`: the sidebar's sections, in their fixed order.
@@ -338,17 +380,21 @@ pub fn sections_of(v: &Value, worktree: &str, view: Option<&Value>) -> Vec<Secti
             .filter(|b| f.classify(&b.name).is_some())
             .map(|b| SideItem { key: format!("gitflow:{}", b.key), ..b.clone() })
             .collect(),
+        trunks: HashMap::new(),
     });
+    let rank = trunk_ranker(v);
+    let trunks = |items: &[SideItem]| items.iter().filter_map(|it| Some((it.key.clone(), rank(it)?))).collect();
+    let plain = |kind, items| Section { kind, items, trunks: HashMap::new() };
     let mut out: Vec<Section> = flow_section.into_iter().collect();
     out.extend([
-        Section { kind: SectionKind::Local, items: locals },
-        Section { kind: SectionKind::Remote, items: remotes },
-        Section { kind: SectionKind::Worktrees, items: worktrees },
-        Section { kind: SectionKind::Stashes, items: stashes },
-        Section { kind: SectionKind::Tags, items: tags },
+        Section { kind: SectionKind::Local, trunks: trunks(&locals), items: locals },
+        Section { kind: SectionKind::Remote, trunks: trunks(&remotes), items: remotes },
+        plain(SectionKind::Worktrees, worktrees),
+        plain(SectionKind::Stashes, stashes),
+        plain(SectionKind::Tags, tags),
     ]);
     if !subs.is_empty() {
-        out.push(Section { kind: SectionKind::Submodules, items: subs });
+        out.push(plain(SectionKind::Submodules, subs));
     }
     mark_preset_states(&mut out, view);
     out
@@ -402,23 +448,28 @@ fn walk(
     n: &Node<'_>,
     depth: u8,
     prefix: &str,
-    kind: SectionKind,
+    s: &Section,
     filtering: bool,
     collapsed: &HashSet<String>,
     out: &mut Vec<FlatRow>,
 ) {
+    let kind = s.kind;
     enum Entry<'b, 'a> {
         Folder(&'b str, &'b Node<'a>),
         Leaf(&'a SideItem, &'a str),
     }
     let mut entries: Vec<Entry<'_, '_>> = n.folders.iter().map(|(k, v)| Entry::Folder(k, v)).collect();
     entries.extend(n.items.iter().map(|i| Entry::Leaf(i, i.name.rsplit('/').next().unwrap_or(&i.name))));
-    // One alphabetical list per level, folders and branches mixed.
+    // One alphabetical list per level, folders and branches mixed; the trunk branches lead it.
     let name_of = |e: &Entry<'_, '_>| match e {
         Entry::Folder(f, _) => f.to_string(),
         Entry::Leaf(_, n) => n.to_string(),
     };
-    entries.sort_by(|a, b| by_name(&name_of(a), &name_of(b)));
+    let rank = |e: &Entry<'_, '_>| match e {
+        Entry::Leaf(it, _) => s.trunks.get(&it.key).copied().unwrap_or(u8::MAX),
+        Entry::Folder(..) => u8::MAX,
+    };
+    entries.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| by_name(&name_of(a), &name_of(b))));
     for e in entries {
         match e {
             Entry::Leaf(item, name) => out.push(FlatRow::Item {
@@ -434,7 +485,7 @@ fn walk(
                 let remote = (kind == SectionKind::Remote && depth == 1).then(|| folder.to_string());
                 out.push(FlatRow::Folder { key, name: folder.to_string(), depth, collapsed: closed, remote });
                 if !closed {
-                    walk(child, depth + 1, &path, kind, filtering, collapsed, out);
+                    walk(child, depth + 1, &path, s, filtering, collapsed, out);
                 }
             }
         }
@@ -534,7 +585,7 @@ pub fn build_panels(
                 }
                 n.items.push(it);
             }
-            walk(&root, 1, "", s.kind, !q.is_empty(), collapsed, &mut panel.rows);
+            walk(&root, 1, "", s, !q.is_empty(), collapsed, &mut panel.rows);
             panel
         })
         .collect()
@@ -690,8 +741,76 @@ impl SideState {
         self.relist(cx);
     }
 
+    /// Takes the repository's collapsed panels and folders and its sorts from the profile; whether that changed anything.
+    pub fn adopt_prefs(&mut self, rs: &Value) -> bool {
+        let (collapsed, recent) = side_prefs(rs);
+        let changed = collapsed != self.collapsed || recent != self.recent;
+        self.collapsed = collapsed;
+        self.recent = recent;
+        changed
+    }
+
     fn scroll_of(&mut self, kind: SectionKind) -> UniformListScrollHandle {
         self.scroll.entry(kind).or_default().clone()
+    }
+}
+
+/// What the profile keeps of a repository's sidebar (`RepoSettings.collapsed`, `sidebarSort`): the collapsed panels' and
+/// folders' keys, and the panels sorted newest first (`defaultSort` where none's been picked).
+pub fn side_prefs(rs: &Value) -> (HashSet<String>, HashSet<SectionKind>) {
+    let collapsed = rs["collapsed"]
+        .as_array()
+        .map_or(HashSet::new(), |a| a.iter().filter_map(|k| k.as_str().map(str::to_string)).collect());
+    let mut recent = default_recent();
+    for kind in [SectionKind::Gitflow, SectionKind::Local, SectionKind::Remote, SectionKind::Tags] {
+        match rs["sidebarSort"][kind.key()].as_str() {
+            Some("recent") => {
+                recent.insert(kind);
+            }
+            Some("tree") => {
+                recent.remove(&kind);
+            }
+            _ => {}
+        }
+    }
+    (collapsed, recent)
+}
+
+/// The profile's repository settings with the sidebar's state written in: the keys it had stay in their order.
+fn write_side_prefs(rs: &mut Value, collapsed: &HashSet<String>, sorts: &[(SectionKind, bool)]) {
+    let had: Vec<String> = rs["collapsed"]
+        .as_array()
+        .map_or(Vec::new(), |a| a.iter().filter_map(|k| k.as_str().map(str::to_string)).collect());
+    let mut keys: Vec<String> = had.iter().filter(|k| collapsed.contains(*k)).cloned().collect();
+    let mut added: Vec<&String> = collapsed.iter().filter(|k| !had.contains(k)).collect();
+    added.sort();
+    keys.extend(added.into_iter().cloned());
+    rs["collapsed"] = serde_json::json!(keys);
+    for (kind, recent) in sorts {
+        if !rs["sidebarSort"].is_object() {
+            rs["sidebarSort"] = serde_json::json!({});
+        }
+        rs["sidebarSort"][kind.key()] = serde_json::json!(if *recent { "recent" } else { "tree" });
+    }
+}
+
+impl GitVolt {
+    /// The profile's sidebar state, into every tab on that repository.
+    pub fn sync_side_prefs(&mut self, cx: &App) {
+        for tab in self.tabs.iter_mut().filter(|t| !t.repo_path.is_empty()) {
+            if tab.side.adopt_prefs(&self.profile["repos"][tab.repo_path.as_str()]) {
+                tab.side.relist(cx);
+            }
+        }
+    }
+
+    /// The active tab's collapsed keys and `sorted` panels' sorts, into the profile, as the web UI keeps them per repository.
+    fn save_side_prefs(&mut self, sorted: &[SectionKind], cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active).filter(|t| !t.repo_path.is_empty()) else { return };
+        let collapsed = tab.side.collapsed.clone();
+        let sorts: Vec<(SectionKind, bool)> = sorted.iter().map(|k| (*k, tab.side.recent.contains(k))).collect();
+        let path = tab.repo_path.clone();
+        self.update_repo(&path, move |rs| write_side_prefs(rs, &collapsed, &sorts), cx);
     }
 }
 
@@ -733,6 +852,7 @@ impl Tab {
     pub fn sync_mr_section(&mut self, cx: &App) {
         let section = self.forge.kind.map(|kind| Section {
             kind: SectionKind::Mrs,
+            trunks: HashMap::new(),
             items: self
                 .forge
                 .list
@@ -863,7 +983,7 @@ impl GitVolt {
                     Some(FlatRow::Folder { key, .. }) => {
                         let key = key.clone();
                         tab.side.toggle(key, cx);
-                        cx.notify();
+                        self.save_side_prefs(&[], cx);
                     }
                     None => {}
                 }
@@ -875,7 +995,7 @@ impl GitVolt {
                 {
                     let key = key.clone();
                     tab.side.toggle(key, cx);
-                    cx.notify();
+                    self.save_side_prefs(&[], cx);
                 }
                 return true;
             }
@@ -1143,6 +1263,7 @@ impl GitVolt {
                 // On a file, the strip's click goes back to the graph, as the web UI does.
                 tab.history = None;
                 tab.diff = None;
+                self.save_side_prefs(&[], cx);
             }
         }
         cx.notify();
@@ -1239,7 +1360,7 @@ pub fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Context<Gi
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(tab) = this.tabs.get_mut(this.active) {
                             tab.side.toggle(section_key(kind), cx);
-                            cx.notify();
+                            this.save_side_prefs(&[], cx);
                         }
                     }))
                     .child(icon(
@@ -1336,7 +1457,7 @@ pub fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Context<Gi
                                     tab.side.recent.insert(kind);
                                 }
                                 tab.side.relist(cx);
-                                cx.notify();
+                                this.save_side_prefs(&[kind], cx);
                             }
                         }))
                         .child(icon(if recent { "clock" } else { "list-tree" }, 12., theme::text_secondary())),
@@ -1421,6 +1542,7 @@ pub fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Context<Gi
                 )
                 .with_sizing_behavior(ListSizingBehavior::Auto)
                 .when_some(tab.side.scroll.get(&kind), |list, handle| list.track_scroll(handle))
+                .one_axis()
                 .flex_1()
                 .min_w_0()
                 .min_h_0();
@@ -1573,7 +1695,7 @@ fn side_row(
                         tab.side.cursor.insert(kind, i);
                         tab.side.keys = Some(kind);
                         tab.side.toggle(toggle_key.clone(), cx);
-                        cx.notify();
+                        this.save_side_prefs(&[], cx);
                     }
                 }))
                 .on_mouse_down(
@@ -1675,6 +1797,7 @@ fn side_row(
                     if hidden { icon("eye-off", 13., theme::text_disabled()).into_any_element() } else { glyph };
                 div()
                     .id(("side-eye", i))
+                    .cursor_pointer()
                     .relative()
                     .flex_none()
                     .size(px(13.))
@@ -2081,7 +2204,7 @@ mod tests {
     #[test]
     fn one_list_per_level_folders_and_branches_mixed() {
         let p = build_panels(&sample(), "", &HashSet::new(), &HashSet::new());
-        assert_eq!(labels(&p[0]), ["dev", "feature/", "b1", "b10", "main"]);
+        assert_eq!(labels(&p[0]), ["main", "dev", "feature/", "b1", "b10"]);
         assert_eq!(p[0].matched, 4);
         assert_eq!(labels(&p[1]), ["origin/", "main"]);
     }
@@ -2091,7 +2214,7 @@ mod tests {
         let mut collapsed = HashSet::new();
         collapsed.insert("local:feature".to_string());
         let closed = build_panels(&sample(), "", &HashSet::new(), &collapsed);
-        assert_eq!(labels(&closed[0]), ["dev", "feature/", "main"]);
+        assert_eq!(labels(&closed[0]), ["main", "dev", "feature/"]);
         let p = build_panels(&sample(), "B1", &HashSet::new(), &collapsed);
         assert_eq!(labels(&p[0]), ["feature/", "b1", "b10"], "open while filtering");
         assert_eq!(p[0].matched, 2);
@@ -2101,6 +2224,77 @@ mod tests {
             1,
             "a remote's name counts"
         );
+    }
+
+    // Web: model.test.ts, "the trunk branches lead their level".
+    #[test]
+    fn the_trunk_branches_lead_their_level_production_then_development() {
+        let local = |n: &str| json!({"name": n, "fullName": format!("refs/heads/{n}"), "target": "a", "tipTime": 1});
+        let remote = |r: &str, n: &str| json!({"name": format!("{r}/{n}"), "fullName": format!("refs/remotes/{r}/{n}"), "target": "r", "tipTime": 1});
+        let (locals, fork, origin) = (
+            ["backup/old", "feature/login", "dev", "master", "alpha", "production"].map(local),
+            ["ci/table", "develop", "main", "backup/main", "production"].map(|n| remote("fork", n)),
+            ["a-fix", "production", "trunk"].map(|n| remote("origin", n)),
+        );
+        let v = json!({
+            "locals": locals,
+            "remotes": [
+                {"name": "fork", "branches": fork},
+                {"name": "origin", "defaultBranch": "refs/remotes/origin/production", "branches": origin},
+            ],
+            "worktrees": [], "stashes": [], "tags": [], "submodules": {},
+        });
+        let p = build_panels(&sections_of(&v, "/w", None), "", &HashSet::new(), &HashSet::new());
+        // Local counts any remote's default branch; a remote only its own. `backup/main` isn't a trunk.
+        assert_eq!(labels(&p[0]), ["master", "production", "dev", "alpha", "backup/", "old", "feature/", "login"]);
+        assert_eq!(
+            labels(&p[1]),
+            [
+                "fork/",
+                "main",
+                "develop",
+                "backup/",
+                "main",
+                "ci/",
+                "table",
+                "production",
+                "origin/",
+                "production",
+                "trunk",
+                "a-fix"
+            ]
+        );
+        // Git flow's names count; its develop comes after main even as the default branch.
+        let flow_locals = ["alpha", "next", "stable", "main"].map(local);
+        let flow = json!({
+            "locals": flow_locals,
+            "remotes": [{"name": "origin", "defaultBranch": "refs/remotes/origin/next", "branches": []}],
+            "gitflow": {"master": "stable", "develop": "next", "feature": "feature/", "release": "release/", "hotfix": "hotfix/", "versionTag": "v"},
+            "worktrees": [], "stashes": [], "tags": [], "submodules": {},
+        });
+        let p = build_panels(&sections_of(&flow, "/w", None), "", &HashSet::new(), &HashSet::new());
+        let local = p.iter().find(|p| p.kind == SectionKind::Local).unwrap();
+        assert_eq!(labels(local), ["main", "stable", "next", "alpha"]);
+        // Newest first keeps its own order.
+        let recent = build_panels(&sample(), "", &HashSet::from([SectionKind::Local]), &HashSet::new());
+        assert_eq!(labels(&recent[0]), ["feature/b10", "main", "dev", "feature/b1"]);
+    }
+
+    #[test]
+    fn the_collapsed_panels_and_the_sorts_are_the_profiles_per_repository() {
+        let rs = json!({"collapsed": ["section:tags", "local:feature"], "sidebarSort": {"tags": "tree", "remote": "recent"}});
+        let (collapsed, recent) = side_prefs(&rs);
+        assert_eq!(collapsed, HashSet::from(["section:tags".to_string(), "local:feature".to_string()]));
+        assert_eq!(recent, HashSet::from([SectionKind::Remote]));
+        assert_eq!(side_prefs(&json!({})).1, default_recent(), "Tags start newest first");
+        let mut rs = rs;
+        write_side_prefs(
+            &mut rs,
+            &HashSet::from(["local:feature".to_string(), "section:stashes".to_string()]),
+            &[(SectionKind::Tags, true)],
+        );
+        assert_eq!(rs["collapsed"], json!(["local:feature", "section:stashes"]));
+        assert_eq!(rs["sidebarSort"], json!({"tags": "recent", "remote": "recent"}));
     }
 
     #[test]

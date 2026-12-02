@@ -3,7 +3,7 @@
 **Status:** in progress on the `gpui-rewrite` branch, beside the CEF app, which stays the product for now.
 `crates/gitvolt-gpui` draws GitVolt's main view natively from the same `gitvolt-core`. It reads, and writes
 through the same `Request`s as the web UI, so hooks, config, credentials and the journal behave the same.
-**The rewrite's goal is the current look, 1:1. The app is ported but for what "Not there yet" and "Differences from the web UI" name, the largest being sounds and films (no playback), and it has run on Linux only.**
+**The rewrite's goal is the current look, 1:1. The app is ported but for what "Not there yet" and "Differences from the web UI" name, the largest being films (they open in the system's player) and pages (they open in the browser), and it has run on Linux only.**
 The branch is on GitVolt 1.8.1 and main at 3d91c14, with the UI ported up to 1.6.3 and main at de85bd2 (sections below; what 1.7.0 to 1.8.1 added is under "Not there yet").
 
 ## GitVolt 1.6.3 and main (de85bd2)
@@ -179,7 +179,9 @@ Markdown (`src/md/`) is pulldown-cmark into a tree of its own, the web's plugins
 
 - **PDF (`src/pdf.rs`):** pages, Fit width and the slider's ladder, Ctrl+wheel and a double click for 100%, the keys Ctrl+= Ctrl+- Ctrl+0 (the Keyboard Shortcuts panel lists them), Page N, Hex, Old and New side by side in step page by page, only the pages near the view drawn, each page within pdf.js's 16 megapixels. On generated files (embedded fonts, a gradient, a clip, dashes, a JPEG, half alpha, Multiply, rotated, landscape and small pages, an owner-password file, 300 pages) `hayro` matched pdf.js to the eye in every image compared.
 - **Mermaid (`src/md/mermaid.rs`):** `mermaid-rs-renderer` drew all eight kinds tried (flowchart, sequence, class, state, ER, gantt, pie, gitGraph) correctly, in the web's dark or default colours. It's drawn from a picture of its SVG, so nothing in it can run or load; a label can't add markup (a test pins it). A `.mmd` file shows its source, as the web's.
-- **Sounds and films (`src/media.rs`):** GPUI has no player and a decoder's a heavy dependency, so there's no playback and no frame. A pane says so, with what the header holds (a WAV's or FLAC's length, rate and channels; an MP4's or QuickTime's length, picture size and codec), Open in and Show hex.
+- **Sounds and films (`src/media.rs`, `src/audio.rs`):** a sound plays in the pane (rodio on cpal and ALSA, Symphonia's decoders: WAV, FLAC, MP3, Ogg Vorbis), one at a time, with Play/Pause, its time and a bar that seeks; the output opens on the first Play, and nothing runs while nothing plays. A film has no decoder here (no permissive pure-Rust VP8, VP9 or AV1; libvpx or dav1d would be system libraries to bundle): Play in the system player opens that side (a read-only copy of a stored version) in the default app. Each pane keeps what the header holds (a WAV's or FLAC's length, rate and channels; an MP4's or QuickTime's length, picture size and codec), Open in and Show hex.
+- **CSV and TSV (`src/delimited.rs`):** `Source | Table`, its own pick kept app-wide; File View's table and Diff View's table diff (rows lined up, a changed row's cells marked, the old header shown removed), the web's limits (8 MB, 500 columns, a diff's 50,000 rows and 750 ms) with the reason in Table's tooltip. Every row one line, only those in view drawn.
+- **Pages (HTML):** this build doesn't draw them: a bar over an HTML file's source has Open old in browser and Open new in browser, each side opened in the system's default app (a stored version as a read-only copy, as Open in… does). Embedding a renderer (a system webview through wry in a child window, Blitz, or CEF in a pane) was looked at and deferred: the source and the browser cover it for now.
 - **Fonts (`src/media.rs`):** the sample and Basic Latin's grid are drawn from the file's own outlines (`ttf-parser`) as one picture, never added to the app's fonts, so a repository's font can't change the app's text, and they can't collide with its families. TTF, OTF and WOFF (each table unpacked within a bound).
 
 ## Not there yet
@@ -203,8 +205,6 @@ gained that isn't here yet:
   reads them so too (`diff::read_contents`) but encodes them to base64 for its views as before, keeping the cost the web lost.
 - **Graph deltas** (`graph`'s `since`, `GraphReply`): this build reads a whole payload each time, typed
   (`Api::graph_payload`), with no JSON between. A rebase's commits showing as each lands isn't checked here.
-- **The sidebar's main and develop first** in Local and Remote (#31).
-- **One tooltip at a time,** and a graph chip's beside its hover stack: not compared here.
 - **File History closes its walk** with its view (`fileHistoryClose`); here the core stops it after a minute idle.
 - **The sidebar's edge by keyboard** (←/→, Home/End), and a click on deleted lines above line 1 copying them.
 
@@ -242,6 +242,21 @@ Not side by side: the fork notice, the Stack panel and Create stack MRs (the ref
 
 Known, in the area that's there:
 
+- **The diff's lines:** a file under 1,700 lines on both sides together lines up as Monaco's `DefaultLinesDiffComputer` does (`diff/lines.rs`: its weighted LCS walked back from the end, then its shifting), so a blank line or a changed line pairs as the web's; its character-level refinement and its joining of changes a few characters apart aren't here, so a block can show as two where the web shows one. Past that, Myers (Monaco's own fallback), not the legacy algorithm main takes for large many-change diffs.
+- **Tooltips:** whole at once, with no 150 ms fade-in: the maintainer read the fade as a delay. One at a time, the innermost
+  target's winning (an icon's over its chip's), as main's e7c11981; there's no hover stack of a chip's refs here, so nothing
+  to place one beside.
+- **Keyboard Shortcuts:** the rows the web panel lists when it opens (`assets/shortcut-order.txt`). Its registries are
+  live, so it lists the Markdown editor's, the MR view's and review's keys, the rebase editor's moves and an edited file's
+  Save only once those have been used; this build's table had every registration site at once, and listed them always.
+- **The UI font** is `system-ui` as Chromium has it: GTK's `gtk-font-name` (GNOME's `font-name`, or `settings.ini`),
+  fontconfig's `system-ui` only without one. Chromium draws it with the desktop's subpixel (LCD) antialiasing and slight
+  hinting; GPUI's Linux renderer draws grayscale and unhinted, which reads heavier, and has no setting for either.
+- **Text widths:** compared at 120 % app zoom on a 1x screen, a line of UI text is 1-2 % off Chromium's (wider at
+  13 px, narrower at 12 px), so a description can wrap a word earlier or later: GPUI places glyphs at their fractional
+  advances, and Chromium's placement at that zoom isn't that. Sizes, line heights and boxes are the web's.
+- **About:** the licenses are this build's own (`scripts/licenses-gpui.sh`); Check for updates is off with a line saying
+  why, as this build has no releases to check.
 - **Title bar:** Linux's wording only: the Windows and macOS descriptions aren't kept, as nothing else of those is run. An X11 session is `WAYLAND_DISPLAY` unset and `XDG_SESSION_TYPE` not `wayland`: this build on Xwayland inside a Wayland session counts as Wayland, as CEF on Xwayland does. A choice's hover has no fade, the chosen fill does. A folder row's hover eye isn't there (Alt+click and the menu are).
 - **Accounts:** a restored strip keeps two tabs of one repository, where the web's drops the second (only a hand-edited profile has them).
 - **Writes, dialogs:** Tab reaches a prompt's checkbox and buttons, but no select. An annotated tag's message box has no resize. A clone's progress bar is drawn, not Chromium's. Create worktree's Browse… sits beside its field; the web's is an unstyled grey button a whole row wide, not copied.
@@ -281,7 +296,8 @@ Known, in the area that's there:
 - **Lightbox:** no video; above 100% it's smooth rather than pixelated; a wheel notch steps once, whatever its size.
 - **Mermaid:** side by side with CEF the web's diagrams fill the column too, so the size is as there; a small diagram is scaled more here, as the crate lays it out narrower (a box 308 px wide with a larger label against the web's 373). The layout and shapes are that crate's, not mermaid.js's: rounded corners, no glow, thicker arrows, different spacing, DejaVu or the system's font rather than `trebuchet ms`. It's more forgiving: a sequence line with no target draws where mermaid.js says it's an error. The picture is drawn once at the column's width, up to 4×, so a pane widened later keeps its width; each diagram is drawn in turn from the top rather than as it comes near the view, the first after about 700 ms (the worker's fonts). One diagram's timeout gives up on the rest of that file, which stay as source. The error line doesn't wrap, and isn't selectable.
 - **PDF:** no text layer, so no selecting, copying or finding in a page. No form widgets or annotations but what `hayro` draws, and encrypted files with a user password say so, as the web's. After switching from Diff to File View the web's Fit width stays at 100% until a resize (a measure that comes too soon there); here it fits at once. A page that fails stays blank paper, as there, but a worker that's died fails its whole side, with the error.
-- **Sounds and films:** nothing plays, no first frame, no controls, also for what Chromium would play (WAV, FLAC, MP3, Ogg, WebM, H.264 where it has the codec): the note says "This build can't play…". An MP4 or QuickTime's H.264 or HEVC note is the web's words. The header's details are an addition, which the web's player doesn't show. A WebM says no codec.
+- **Sounds and films:** a sound's controls are this build's own (no volume or speed, no Opus), and one sound plays at a time. A film never plays in the pane, and has no first frame: Play in the system player hands it over. An MP4 or QuickTime's H.264 or HEVC note is the web's words. The header's details are an addition, which the web's player doesn't show. A WebM says no codec.
+- **CSV and TSV:** a selection doesn't copy cells tab-separated; F7 doesn't step through a table diff's changes, and there's no overview ruler beside it.
 - **Fonts:** WOFF2 isn't read: its tables are one Brotli stream with transforms of their own, so the pane says the font couldn't be loaded. Glyphs are outlines without hinting, a little lighter than Chromium's at small sizes. The samples have no colour-font or variable axes support, beyond the default instance, and no shaping: a pangram in Latin needs none.
 - **Toolbar buttons of a PDF, film or font** aren't Tab stops, like the image diff's. Their keyboard way is Ctrl+= Ctrl+- Ctrl+0 for the zoom, and Show hex in the palette. A font's pane scrolls across by the wheel or its bar only.
 - **Credentials:** a password field shows stars rather than the browser's dots.
@@ -335,7 +351,10 @@ Known, in the area that's there:
 [zed-industries/zed#66275](https://github.com/zed-industries/zed/issues/66275) advises: crates.io's
 0.2.2 is a year behind. Both are Apache-2.0. Zed's `editor`, `multi_buffer`, `language`, `markdown`
 and `ui` are GPL, so GitVolt can't use them; the diff editor has to be its own. `image` (MIT/Apache) was
-already in the lockfile through gpui. Every crate the
+already in the lockfile through gpui. Two of Zed's crates are vendored with GitVolt's patches under `vendor/`, each
+with a `GITVOLT-PATCH.md`: `gpui_wgpu`, so a variable system font (Ubuntu) is drawn and measured at the weight asked for
+rather than its default instance; and `gpui`, so layout runs at Chromium's 1/64 px instead of rounding every length to
+whole device pixels first (a 28 px graph row is 33.6 px at 120 %, as the web's, not 34). Every crate the
 binary links on Linux is under an allowed license, checked by `cargo about generate --offline --locked --fail -c about.toml -m crates/gitvolt-gpui/Cargo.toml` (cargo-about 0.9.2, under `target/bench/work/tools`), the first time that's been run on this crate: nothing refused, on 593 crates: 537 MIT, 19 Unicode-3.0, 16 Apache-2.0, 10 BSD-3-Clause, 6 ISC, 3 Zlib, 2 CC0-1.0, 2 MPL-2.0 (`option-ext`, `uluru`: the allow-list's weak, file-level copyleft), 1 BSD-2-Clause, 1 CDLA-Permissive-2.0. No copyleft is chosen: the only GPL in an expression is `self_cell`'s `Apache-2.0 OR GPL-2.0-only`, used as Apache-2.0. `about.toml`'s `private = { ignore = true }` leaves out what isn't published, so Zed's crates (`gpui_*`, `collections`, `refineable`, `scheduler`, `sum_tree`, `http_client`, all Apache-2.0 by `cargo metadata`) aren't in that list and need adding by hand or by a config of this build's own. A release of this build isn't wired up; `docs/licensing.md` says what its notices would be made from.
 
 `assets/generate.mjs` makes what's embedded from the web UI's npm packages, so both draw the same:

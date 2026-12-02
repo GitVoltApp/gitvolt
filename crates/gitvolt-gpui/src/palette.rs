@@ -507,6 +507,7 @@ fn palette_view(
         .py(px(4.))
         .max_h(px(max_h))
         .overflow_y_scroll()
+        .restrict_scroll_to_axis()
         .track_scroll(&s.scroll);
     let mut last_group = None;
     for (i, at) in s.results.iter().enumerate() {
@@ -621,34 +622,6 @@ fn palette_view(
         )
         .child(list)
         .into_any_element()
-}
-
-impl GitVolt {
-    /// About GitVolt: its version, the build it is.
-    pub fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let git = self.git_version.clone();
-        let m = Modal::new("about", move |_, _| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(modal::title(concat!("GitVolt ", env!("CARGO_PKG_VERSION"))))
-                .child(div().text_color(theme::text_secondary()).child(format!("git {git}")))
-                .child(
-                    modal::actions_row().child(
-                        crate::ui::controls::button(
-                            "about-close",
-                            "Close",
-                            crate::ui::controls::ButtonKind::Plain,
-                            true,
-                        )
-                        .on_click(|_, window, cx| modal::close("about", window, cx)),
-                    ),
-                )
-                .into_any_element()
-        });
-        modal::open(m, window, cx);
-    }
 }
 
 #[cfg(test)]

@@ -591,6 +591,23 @@ fn table_columns(t: &TableBox, stream: &str, s: &mut dyn Shaper) -> (usize, Vec<
     (cols, min, max)
 }
 
+/// Whole pixels, as a table's columns are. Where every column has its widest (`fits`), each is rounded up when the room
+/// holds that: rounded down, a column a fraction short of its widest cell wrapped it ("East room" under "Main hall").
+/// Otherwise down, and what rounding leaves goes to the last one.
+fn whole_columns(widths: &[f32], room: f32, fits: bool) -> Vec<f32> {
+    let up: Vec<f32> = widths.iter().map(|w| w.ceil()).collect();
+    if fits && up.iter().sum::<f32>() <= room.max(widths.iter().sum::<f32>()).ceil() {
+        return up;
+    }
+    let sum: f32 = widths.iter().sum();
+    let mut rounded: Vec<f32> = widths.iter().map(|w| w.floor()).collect();
+    let left = (sum - rounded.iter().sum::<f32>()).round().max(0.);
+    if let Some(last) = rounded.last_mut() {
+        *last += left;
+    }
+    rounded
+}
+
 fn layout_table(t: &TableBox, avail: f32, stream: &str, s: &mut dyn Shaper) -> (LaidTable, f32) {
     let (cols, min, max) = table_columns(t, stream, s);
     let (sum_min, sum_max): (f32, f32) = (min.iter().sum(), max.iter().sum());
@@ -610,14 +627,7 @@ fn layout_table(t: &TableBox, avail: f32, stream: &str, s: &mut dyn Shaper) -> (
         let k = (room - sum_min) / (sum_max - sum_min);
         widths = min.iter().zip(&max).map(|(a, b)| a + (b - a) * k).collect();
     }
-    // Whole pixels, as a table's columns are; what rounding leaves goes to the last one.
-    let sum: f32 = widths.iter().sum();
-    let mut rounded: Vec<f32> = widths.iter().map(|w| w.floor()).collect();
-    let left = (sum - rounded.iter().sum::<f32>()).round().max(0.);
-    if let Some(last) = rounded.last_mut() {
-        *last += left;
-    }
-    widths = rounded;
+    widths = whole_columns(&widths, room, t.full || sum_max <= room);
     let total: f32 = widths.iter().sum::<f32>() + 1.;
     let mut y = 0.;
     let caption = t.caption.as_ref().map(|c| {
@@ -830,6 +840,23 @@ pub mod tests {
         fn image(&mut self, _: u32) -> ImageState {
             ImageState::Shown { w: 100., h: 50. }
         }
+    }
+
+    #[test]
+    fn a_column_with_room_is_never_a_fraction_short_of_its_widest_cell() {
+        // "East room" measured 85.7 with its padding: rounded down to 85, it wrapped.
+        assert_eq!(whole_columns(&[85.7, 140.2], 400., true), [86., 141.]);
+        // No room for it: down, the rest to the last, as before.
+        assert_eq!(whole_columns(&[85.7, 140.2], 226., true), [85., 141.]);
+        assert_eq!(whole_columns(&[60.5, 90.5], 151., false), [60., 91.]);
+    }
+
+    #[test]
+    fn glyphs_land_on_device_pixels_at_any_scale() {
+        let at_125 = super::super::view::device_snap(1.25);
+        // 7.3 and 14.6 apart: on 1.25's grid, 7.2 and 14.4, not 7 and 15.
+        assert_eq!([at_125(7.3), at_125(14.6)], [7.2, 14.4]);
+        assert_eq!(super::super::view::device_snap(1.)(7.6), 8.);
     }
 
     pub fn built(md: &str) -> Built {

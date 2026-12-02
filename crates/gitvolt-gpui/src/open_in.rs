@@ -45,7 +45,7 @@ pub fn default_opener<'a>(list: &'a [Opener], last: Option<&str>) -> Option<&'a 
         .or_else(|| usable().next())
 }
 
-fn is_html(path: &str) -> bool {
+pub fn is_html(path: &str) -> bool {
     let lower = path.to_lowercase();
     [".html", ".htm", ".xhtml"].iter().any(|e| lower.ends_with(e))
 }
@@ -179,6 +179,45 @@ pub fn open_request(
     })
 }
 
+/// One side of a diff, for "Open old/new in browser" or "Play in the system player": the version shown on that side (a
+/// WIP list's new side is the working-tree file), opened by `opener` (the system's default app), a stored version as a
+/// read-only copy in the open cache, as Open in… does. `None`: that side has no file.
+pub fn side_request(
+    repo: u32,
+    tab_worktree: &str,
+    file: &FileChange,
+    opener: &str,
+    old: bool,
+) -> Option<Result<Request, serde_json::Error>> {
+    let side = if old { &file.old } else { &file.new };
+    if side.is_null() || side["kind"].as_str() == Some("absent") {
+        return None;
+    }
+    if !old {
+        return Some(open_request(repo, tab_worktree, file, opener));
+    }
+    let worktree = match &file.origin {
+        Origin::Wip { worktree, .. } => worktree.clone(),
+        Origin::Commit { .. } => tab_worktree.to_string(),
+    };
+    let path = file.old_path.as_deref().map_or_else(|| file.path.to_string(), str::to_string);
+    Some(serde_json::from_value(side.clone()).map(|source| Request::OpenIn {
+        repo: crate::app::core_repo(repo),
+        worktree,
+        path,
+        line: None,
+        opener: opener.to_string(),
+        source: Some(source),
+        fallback: None,
+    }))
+}
+
+/// The opener a side opens in its own app with (a page in the browser, a film in the player): the system's default
+/// app, else its Open With chooser (the web's).
+pub fn browser_opener(list: &[Opener]) -> Option<&Opener> {
+    list.iter().find(|o| o.kind == "defaultApp").or_else(|| list.iter().find(|o| o.kind == "chooser"))
+}
+
 /// A tab's button: its openers, once listed, and its menu.
 #[derive(Default)]
 pub struct OpenIn {
@@ -229,6 +268,37 @@ impl GitVolt {
         tab.open_in.menu = None;
         let Some(file) = tab.diff.as_ref().map(|d| d.file.clone()) else { return };
         self.open_file_with(opener, file, cx);
+    }
+
+    /// One side in the system's default app (`side_request`): "Open old/new in browser" on an HTML diff, a page this build
+    /// doesn't draw; "Play in the system player" on a film, which it can't play.
+    pub fn open_side_in_default_app(&mut self, old: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let Some(file) = tab.diff.as_ref().map(|d| d.file.clone()) else { return };
+        let Some(opener) = tab.open_in.openers.as_deref().and_then(|l| browser_opener(l)).cloned() else {
+            return self.show_toast("There's no app to open it with", cx);
+        };
+        let request = match side_request(tab.id, &tab.worktree, &file, &opener.id, old) {
+            Some(Ok(r)) => r,
+            Some(Err(e)) => return self.show_toast(format!("Couldn't open {}: {e}", file.path), cx),
+            None => return,
+        };
+        if cfg!(test) {
+            return;
+        }
+        let api = self.api.clone();
+        let done = self.rt.spawn(async move { api.dispatch(request).await });
+        cx.spawn(async move |this, cx| {
+            let failure = match done.await {
+                Ok(Ok(_)) => None,
+                Ok(Err(e)) => Some(e.message),
+                Err(e) => Some(e.to_string()),
+            };
+            if let Some(failure) = failure {
+                this.update(cx, |this, cx| this.show_toast(failure, cx)).ok();
+            }
+        })
+        .detach();
     }
 
     /// Opens `file`, of the active tab's lists, with `opener`.
@@ -333,6 +403,7 @@ pub fn open_in_button(tab: &Tab, last: Option<&str>, cx: &mut Context<GitVolt>) 
     let part = |id: &'static str| {
         div()
             .id(id)
+            .cursor_pointer()
             .flex()
             .items_center()
             .gap(px(5.))
@@ -500,6 +571,39 @@ mod tests {
         assert_eq!(default_opener(&list, Some("default-app")).unwrap().id, "vscode");
         assert_eq!(default_opener(&list[2..], None).unwrap().id, "files");
         assert_eq!(default_opener(&list[..0], None), None);
+    }
+
+    #[test]
+    fn each_side_of_a_page_opens_its_own_version_in_the_browser() {
+        assert_eq!(browser_opener(&all()).unwrap().id, "default-app");
+        assert_eq!(browser_opener(&all()[3..]).unwrap().id, "other", "the chooser without a default app");
+        let old = serde_json::json!({ "kind": "object", "oid": "a".repeat(40) });
+        let new = serde_json::json!({ "kind": "atCommit", "commit": "c".repeat(40) });
+        let mut f = file("site/index.html", Origin::Commit { id: "c".into() }, old.clone(), new);
+        f.old_path = Some("site/home.html".into());
+        let Request::OpenIn { path, source, worktree, opener, .. } =
+            side_request(1, "/w", &f, "default-app", true).unwrap().unwrap()
+        else {
+            panic!("an OpenIn")
+        };
+        assert_eq!(
+            (path.as_str(), worktree.as_str(), opener.as_str()),
+            ("site/home.html", "/w", "default-app"),
+            "the old side by its old name"
+        );
+        assert_eq!(serde_json::to_value(source).unwrap(), old);
+        let Request::OpenIn { path, .. } = side_request(1, "/w", &f, "default-app", false).unwrap().unwrap() else {
+            panic!("an OpenIn")
+        };
+        assert_eq!(path, "site/index.html");
+        let added = file(
+            "new.html",
+            Origin::Commit { id: "c".into() },
+            serde_json::json!({ "kind": "absent" }),
+            serde_json::json!({ "kind": "atCommit", "commit": "c".repeat(40) }),
+        );
+        assert!(side_request(1, "/w", &added, "default-app", true).is_none(), "an added page has no old side");
+        assert!(is_html("A.HTM") && !is_html("a.md"));
     }
 
     #[test]

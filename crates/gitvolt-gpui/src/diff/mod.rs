@@ -5,6 +5,7 @@ pub mod hex;
 pub mod image;
 pub mod language;
 mod languages;
+mod lines;
 pub mod model;
 pub mod staging;
 pub mod textmate;

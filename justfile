@@ -292,6 +292,12 @@ licenses:
     scripts/licenses.sh
     cd ui && npm run build
 
+# The GPUI build's notices (crates/gitvolt-gpui), into target/licenses-gpui: its Rust crates (cargo-about, Zed's
+# unpublished GPUI crates added) and the npm packages it embeds data from. Its About › Open source licenses shows them;
+# the preview package installs them. Fails on a license outside the allow-list in about.toml.
+licenses-gpui:
+    scripts/licenses-gpui.sh
+
 # The Arch package (target/release/bundle/arch/GitVolt-<ver>-1-x86_64.pkg.tar.zst), made from the
 # .deb of `just package` without makepkg: same payload, pacman's .PKGINFO and .MTREE, Depends
 # mapped through the table in scripts/arch-pkg.py. `just package` already runs it.

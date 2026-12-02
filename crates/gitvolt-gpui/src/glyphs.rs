@@ -63,6 +63,15 @@ pub fn round_advances(
     }
 }
 
+/// A hair under: a width on the grid (55 px at 120%: 66 device pixels) went through GPUI's layout as `66 / 1.2`, 54.999996 in
+/// `f32`, and a text given its own width back wrapped its last word or letter ("Close / tab", "UTF- / 8"). Nothing draws
+/// differently for it.
+pub fn below_the_grid(width: f32) -> f32 {
+    if width > 0. { width - WIDTH_SLACK } else { width }
+}
+
+const WIDTH_SLACK: f32 = 0.01;
+
 /// Keeps the grid with the window's scale and zoom; what's been laid out on another is laid out again.
 pub fn follow(window: &Window, cx: &App) {
     let real = window.scale_factor() / crate::zoom::percent() as f32 * 100.;
@@ -136,6 +145,7 @@ impl PlatformTextSystem for Whole {
         };
         let grid = f32::from_bits(GRID.load(Relaxed));
         round_advances(&mut layout, grid, own, spacing);
+        layout.width = px(below_the_grid(layout.width.as_f32()));
         // Chromium rounds a font's ascent and descent too: a line's baseline falls where theirs half-leading puts it.
         if grid > 0. {
             layout.ascent = px((layout.ascent.as_f32() * grid).round() / grid);
@@ -220,6 +230,19 @@ mod tests {
         round_advances(&mut l, 1., |_, _| 7.29, |_| 0.4);
         assert_eq!(xs(&l), [0., 7., 15.]);
         assert!((l.width.as_f32() - 22.2).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_width_survives_the_round_trip_through_the_device_grid() {
+        // What GPUI's layout does with a text's measured width: up to a whole logical pixel (`TextLayout`), up to a device
+        // pixel (`ceil_to_device_pixel`), and back to logical pixels as the width the text gets.
+        for zoom in [1., 1.1, 1.2, 1.25, 1.5, 1.75, 2.] {
+            for device in 1..4000 {
+                let width = below_the_grid(device as f32 / zoom);
+                let given = (width.ceil() * zoom).ceil() / zoom;
+                assert!(given >= width, "{device} device px at {zoom}: {given} < {width}");
+            }
+        }
     }
 
     #[test]

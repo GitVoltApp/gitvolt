@@ -1574,6 +1574,7 @@ pub fn create_flyout(
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .restrict_scroll_to_axis()
         .gap(px(14.))
         .pt(px(14.))
         .pb(px(14.))
@@ -1869,6 +1870,7 @@ fn create_form(
             .py(px(4.))
             .max_h(px(200.))
             .overflow_y_scroll()
+            .restrict_scroll_to_axis()
             .border_t_1()
             .border_color(theme::section_border());
         for (i, (sha, summary)) in ui.commits.iter().enumerate() {

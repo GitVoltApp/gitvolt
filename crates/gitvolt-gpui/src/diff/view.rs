@@ -23,6 +23,35 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const SIGN_W: f32 = 18.;
+
+thread_local! {
+    /// The diff's mode, Ignore whitespace and Word wrap as last picked, for the next diff opened with none open (the web
+    /// keeps them app-wide in `diffPrefs`). Read from and saved to the layout file's `prefs` (`GitVolt::remember_diff_prefs`).
+    static SAVED_PREFS: Cell<(Mode, bool, bool)> = const { Cell::new((Mode::Inline, false, false)) };
+}
+
+/// The web's `diffMode` key for a mode, and back.
+pub fn mode_key(m: Mode) -> &'static str {
+    match m {
+        Mode::Hunk => "hunk",
+        Mode::Inline => "inline",
+        Mode::Split => "split",
+    }
+}
+
+pub fn mode_of(key: &str) -> Option<Mode> {
+    [Mode::Hunk, Mode::Inline, Mode::Split].into_iter().find(|m| mode_key(*m) == key)
+}
+
+/// The prefs a layout file's `prefs` hold (`diffMode`, `ignoreWhitespace`, `wordWrap`), as the next diff takes them.
+pub fn load_saved_prefs(prefs: &Value) {
+    let (mode, ws, wrap) = SAVED_PREFS.with(Cell::get);
+    let mode = prefs["diffMode"].as_str().and_then(mode_of).unwrap_or(mode);
+    SAVED_PREFS.with(|s| {
+        s.set((mode, prefs["ignoreWhitespace"].as_bool().unwrap_or(ws), prefs["wordWrap"].as_bool().unwrap_or(wrap)))
+    });
+}
+
 /// File View's column between the numbers and the text: the fold chevrons.
 const FOLD_W: f32 = 26.;
 /// JetBrains Mono's advance at `crate::metrics::editor_font_size()`; lines wrap by it.
@@ -310,6 +339,12 @@ pub struct DiffState {
     pub hover: Option<(usize, bool)>,
     pub hscroll: f32,
     pub selection: Option<Selection>,
+    /// A press on a removed line in Inline or Hunk, and whether Shift was down: its release copies the line, or the block.
+    pub removed_press: Option<(usize, bool)>,
+    /// A CSV or TSV file shows its source, not its table (`delimited`); and its table, worked out once per text.
+    pub table_source: bool,
+    pub table: crate::delimited::TableCache,
+    pub table_view: crate::delimited::TableView,
     /// A line to go to, once the file's there (a pasted `path:12`).
     pub pending_line: Option<u32>,
     /// The pointer's over File View's minimap: its slider shows.
@@ -397,6 +432,10 @@ impl DiffState {
             hover: None,
             hscroll: 0.,
             selection: None,
+            removed_press: None,
+            table_source: crate::delimited::source_picked(),
+            table: Default::default(),
+            table_view: Default::default(),
             zones: Vec::new(),
             zone_heights: Default::default(),
             zone_elements: Default::default(),
@@ -443,6 +482,9 @@ impl DiffState {
             state.view = if d.file.status == UNCHANGED { ViewKind::Diff } else { d.view };
             state.take_prefs(d);
             state.generation = d.generation + 1;
+        } else {
+            // The first diff since one closed: the last pick, app-wide (the web's `diffPrefs`).
+            (state.mode, state.ignore_whitespace, state.wrap) = SAVED_PREFS.with(Cell::get);
         }
         if unchanged {
             state.view = ViewKind::File;
@@ -454,6 +496,7 @@ impl DiffState {
     pub fn take_prefs(&mut self, from: &DiffState) {
         (self.mode, self.ignore_whitespace, self.wrap, self.background, self.markdown) =
             (from.mode, from.ignore_whitespace, from.wrap, from.background, from.markdown);
+        self.table_source = from.table_source;
         self.match_picks = from.match_picks.clone();
     }
 
@@ -894,21 +937,52 @@ impl DiffState {
         if from == to {
             return None;
         }
+        let split = self.mode == Mode::Split;
+        // Inline and Hunk, as Monaco: its own selection skips the removed lines (they're a view zone), so what's copied
+        // is the new side's code. A selection within removed lines only copies them.
+        let removed = |row: usize| self.rows.get(row).is_some_and(|r| r.kind == RowKind::Removed);
+        let skip_removed = !split
+            && (from.row..=to.row).any(|row| !removed(row) && self.rows.get(row).is_some_and(|r| r.new.is_some()));
         let mut out = String::new();
+        let mut first = true;
         for row in from.row..=to.row {
             let Some(r) = self.rows.get(row) else { break };
-            let Some(line) = row_line(data, r, self.mode == Mode::Split, sel.old_side) else {
+            if skip_removed && r.kind == RowKind::Removed {
+                continue;
+            }
+            let Some(line) = row_line(data, r, split, sel.old_side) else {
                 continue;
             };
             let text = line.text.as_ref();
             let start = if row == from.row { from.byte.min(text.len()) } else { 0 };
             let end = if row == to.row { to.byte.min(text.len()) } else { text.len() };
-            if !out.is_empty() || row > from.row {
+            if !first || row > from.row && !(skip_removed && (from.row..row).all(removed)) {
                 out.push('\n');
             }
+            first = false;
             out.push_str(text.get(start..end).unwrap_or_default());
         }
         Some(out)
+    }
+
+    /// A click on a removed line in Inline or Hunk (the web's `deletedCopy`): that line, or with Shift its whole block,
+    /// as the text to copy. `None` off a removed line, or in Split (its old side selects as text).
+    pub fn removed_lines_at(&self, row: usize, whole_block: bool) -> Option<Vec<String>> {
+        let data = self.data.as_ref()?;
+        let removed = |i: usize| self.rows.get(i).filter(|r| r.kind == RowKind::Removed).and_then(|r| r.old);
+        if self.mode == Mode::Split || removed(row).is_none() {
+            return None;
+        }
+        let (mut first, mut last) = (row, row);
+        if whole_block {
+            while first > 0 && removed(first - 1).is_some() {
+                first -= 1;
+            }
+            while removed(last + 1).is_some() {
+                last += 1;
+            }
+        }
+        Some((first..=last).filter_map(removed).map(|i| data.old.lines[i as usize].text.to_string()).collect())
     }
 }
 
@@ -1298,6 +1372,24 @@ impl GitVolt {
             f(diff);
             cx.notify();
         }
+        self.remember_diff_prefs();
+    }
+
+    /// The open diff's mode, Ignore whitespace and Word wrap, kept for the next diff and the next run when they changed.
+    pub fn remember_diff_prefs(&mut self) {
+        let Some(d) = self.tabs.get(self.active).and_then(|t| t.diff.as_ref()) else { return };
+        let now = (d.mode, d.ignore_whitespace, d.wrap);
+        if SAVED_PREFS.with(Cell::get) == now && self.prefs["diffMode"].is_string() {
+            return;
+        }
+        SAVED_PREFS.with(|s| s.set(now));
+        if !self.prefs.is_object() {
+            self.prefs = serde_json::json!({});
+        }
+        self.prefs["diffMode"] = mode_key(now.0).into();
+        self.prefs["ignoreWhitespace"] = now.1.into();
+        self.prefs["wordWrap"] = now.2.into();
+        self.save_layout();
     }
 
     pub fn toggle_whitespace(&mut self, cx: &mut Context<Self>) {
@@ -1318,6 +1410,10 @@ impl GitVolt {
                 v.state.borrow_mut().step_change(forward);
                 cx.notify();
             });
+            return;
+        }
+        if self.tabs.get(self.active).and_then(|t| t.diff.as_ref()).is_some_and(|d| d.step_table(forward)) {
+            cx.notify();
             return;
         }
         self.with_diff(cx, |d| {
@@ -1552,7 +1648,8 @@ fn contents(
         encoding.into(),
         v["eolOnly"].as_bool() == Some(true),
     );
-    if crate::md::files::is_markdown_path(path) || old_path_markdown {
+    // A Markdown file's rendered view and a CSV's or TSV's table read the texts as they are.
+    if crate::md::files::is_markdown_path(path) || old_path_markdown || crate::delimited::delimiter_of(path).is_some() {
         built.raw = Some((old.as_deref().unwrap_or("").into(), new.as_deref().unwrap_or("").into()));
     }
     let data = Arc::new(built);
@@ -1686,13 +1783,20 @@ fn paint_number(n: u32, right: Pixels, y: Pixels, color: Hsla, p: &Painter, wind
     line.paint(point(right - line.width, y), px(crate::metrics::line_h()), TextAlign::Left, None, window, cx).ok();
 }
 
+/// How far into the sign's column its nine-pixel glyph starts: where Monaco's codicon sits, about centred between the
+/// number's last pixel and the margin's edge (measured against CEF 1.8.1 at 125 %: 1 px left it two device pixels short).
+const SIGN_INSET: f32 = 3.;
+
 fn paint_sign(glyph: &'static str, x: Pixels, y: Pixels, color: Hsla, _: &Painter, window: &mut Window, _: &mut App) {
-    // Monaco's diff glyphs: strokes of a pixel, nine across, in the margin's first pixels, at `.insert-sign`'s opacity.
+    // Monaco's diff glyphs: strokes of a pixel, nine across, centred in the sign's column (its codicon's box), at
+    // `.insert-sign`'s opacity.
+    // A stroke is one device pixel, whatever the zoom: one of 1.2 snapped to one or two pixels row by row.
     let color = Hsla { a: color.a * 0.7, ..color };
-    let (left, mid) = (x + px(1.), y + px((crate::metrics::line_h() / 2.).floor()));
-    window.paint_quad(fill(Bounds::new(point(left, mid), size(px(9.), px(1.))), color));
+    let hair = px(1. / window.scale_factor());
+    let (left, mid) = (x + px(SIGN_INSET), y + px((crate::metrics::line_h() / 2.).floor()));
+    window.paint_quad(fill(Bounds::new(point(left, mid), size(px(9.), hair)), color));
     if glyph == "+" {
-        window.paint_quad(fill(Bounds::new(point(left + px(4.), mid - px(4.)), size(px(1.), px(9.))), color));
+        window.paint_quad(fill(Bounds::new(point(left + px(4.), mid - px(4.)), size(hair, px(9.))), color));
     }
 }
 
@@ -2146,6 +2250,7 @@ fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut Window, cx
     let Some(tab) = this.tabs.get_mut(this.active) else { return };
     tab.keys = KeyArea::Diff;
     let Some(diff) = tab.diff.as_mut() else { return };
+    diff.removed_press = None;
     let Some(data) = diff.data.clone() else { return };
     let b = diff.body.get();
     let y = (e.position.y - b.origin.y).as_f32() + diff.scroll;
@@ -2195,8 +2300,35 @@ fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut Window, cx
         }
         return;
     }
+    // The "−" of a removed line in Inline or Hunk: Monaco's menu there, the block's lines or this one.
+    if !diff.split()
+        && r.kind == RowKind::Removed
+        && e.click_count == 1
+        && (2. * num_w()..2. * num_w() + SIGN_W).contains(&x)
+    {
+        let (Some(block), Some(one)) = (diff.removed_lines_at(row, true), diff.removed_lines_at(row, false)) else {
+            return;
+        };
+        let copy = |lines: Vec<String>| {
+            move |_: &mut Window, cx: &mut App| cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")))
+        };
+        let n = r.old.map_or(0, |i| i + 1);
+        let rows = vec![
+            crate::ui::menu::MenuRow::action("diff.copyChangedLines", "Copy changed lines", "copy", "", copy(block)),
+            crate::ui::menu::MenuRow::action(
+                "diff.copyChangedLine",
+                format!("Copy changed line ({n})"),
+                "copy",
+                "",
+                copy(one),
+            ),
+        ];
+        crate::ui::menu::open_context(rows, e.position, window, cx);
+        return;
+    }
     let Some((at, old_side)) = pos_at(diff, e.position, window) else { return };
     let line = row_line(&data, &r, diff.split(), old_side);
+    let removed_press = !diff.split();
     let selection = match (e.click_count, line) {
         (2, Some(line)) => {
             let (a, b) = word_at(&line.text, at.byte);
@@ -2207,11 +2339,14 @@ fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut Window, cx
             head: TextPos { row: at.row, byte: line.text.len() },
             old_side,
         },
-        _ if e.modifiers.shift => {
+        // Shift on a removed line copies its block (on release) rather than extending the selection.
+        _ if e.modifiers.shift && !(removed_press && r.kind == RowKind::Removed) => {
             diff.selection.map_or(Selection { anchor: at, head: at, old_side }, |s| Selection { head: at, ..s })
         }
         _ => Selection { anchor: at, head: at, old_side },
     };
+    diff.removed_press =
+        (removed_press && e.click_count == 1 && r.kind == RowKind::Removed).then_some((at.row, e.modifiers.shift));
     diff.selection = Some(selection);
     diff.cursor = at.row;
     diff.drag = Drag::Text;
@@ -2554,6 +2689,17 @@ pub(crate) fn edit_keys_of(el: Stateful<Div>, cx: &mut Context<GitVolt>) -> Stat
 fn selection_settled(this: &mut GitVolt, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<GitVolt>) {
     let dragging = this.tabs.get(this.active).and_then(|t| t.diff.as_ref()).is_some_and(|d| d.drag == Drag::Text);
     this.with_diff_quiet(|d| d.drag = Drag::None);
+    // A click on a removed line (no drag: the selection's empty) copies it; with Shift, its block.
+    let press = this.tabs.get_mut(this.active).and_then(|t| t.diff.as_mut()).and_then(|d| {
+        let press = d.removed_press.take()?;
+        let empty = d.selection.is_none_or(|s| s.anchor == s.head);
+        (empty || press.1).then(|| d.removed_lines_at(press.0, press.1)).flatten()
+    });
+    if let Some(lines) = press {
+        let n = lines.len();
+        cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+        this.show_toast(format!("Copied {n} line{}", if n == 1 { "" } else { "s" }), cx);
+    }
     if dragging {
         this.read_selection_counts(cx);
         cx.notify();
@@ -2992,8 +3138,13 @@ pub fn toolbar(diff: &DiffState, kind: ToolbarKind, width: f32, cx: &mut Context
                 .into_any_element()
         };
     let rendered_now = diff.shows_rendered(cx);
+    let table_now = in_diff && diff.shows_table();
     let mode_button = |id: &'static str, label: &'static str, mode: Mode, cx: &mut Context<GitVolt>| {
         let enabled = in_diff && diff.hex.is_none();
+        // A table diff lines rows up in one column: no mode is on, and each says why it's off.
+        if table_now {
+            return tip(crate::delimited::TABLE_MODE_TIP, segment(id, label, false, false)).into_any_element();
+        }
         // A rendered diff is Split or one column: a Hunk pick shows it as Inline, and Hunk says why it's off.
         if rendered_now && mode == Mode::Hunk {
             return tip(crate::md::files::RENDERED_HUNK_TIP, segment(id, label, false, false)).into_any_element();
@@ -3023,13 +3174,22 @@ pub fn toolbar(diff: &DiffState, kind: ToolbarKind, width: f32, cx: &mut Context
             .justify_center()
             .rounded(px(3.))
             .when(pressed, |d| d.bg(theme::selected_row()))
-            .when(enabled, |d| d.hover(|d| d.bg(theme::hover_row())))
+            .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(theme::hover_row())))
             .when(!enabled, |d| d.opacity(0.4))
             .child(icon(name, 14., color))
     };
     let rendered = diff.shows_rendered(cx);
     let md_changes = diff.md.as_ref().is_some_and(|m| !m.view.read(cx).state.borrow().change_marks().is_empty());
-    let can_step = in_diff && if rendered { md_changes } else { !diff.changes.is_empty() };
+    let table_changes = table_now
+        && diff.table_shown().is_some_and(|s| matches!(&*s, crate::delimited::Shown::Diff(d) if !d.changes.is_empty()));
+    let can_step = in_diff
+        && if table_now {
+            table_changes
+        } else if rendered {
+            md_changes
+        } else {
+            !diff.changes.is_empty()
+        };
     let (panel, has_history) = match &kind {
         ToolbarKind::Panel { has_history, .. } => (true, *has_history),
         ToolbarKind::History(_) => (false, false),
@@ -3073,6 +3233,9 @@ pub fn toolbar(diff: &DiffState, kind: ToolbarKind, width: f32, cx: &mut Context
                 .items_center()
                 .gap(px(10.))
                 .when(crate::md::files::is_markdown(&diff.file), |d| d.child(crate::md::files::view_toggle(diff, cx)))
+                .when(crate::delimited::delimiter_for(&diff.file, diff.view).is_some(), |d| {
+                    d.child(crate::delimited::view_toggle(diff, cx))
+                })
                 .children(staging)
                 .when(panel, |d| {
                     d.child(segmented(vec![
@@ -3122,13 +3285,19 @@ pub fn toolbar(diff: &DiffState, kind: ToolbarKind, width: f32, cx: &mut Context
                         div()
                             .flex()
                             .gap(px(2.))
-                            .when(diff_tools && rendered, |d| {
+                            .when(diff_tools && table_now, |d| {
+                                d.child(tip(
+                                    crate::delimited::TABLE_WHITESPACE_TIP,
+                                    icon_button("ignore-ws", "pilcrow", diff.ignore_whitespace, false),
+                                ))
+                            })
+                            .when(diff_tools && rendered && !table_now, |d| {
                                 d.child(tip(
                                     crate::md::files::RENDERED_WHITESPACE_TIP,
                                     icon_button("ignore-ws", "pilcrow", diff.ignore_whitespace, false),
                                 ))
                             })
-                            .when(diff_tools && !rendered, |d| {
+                            .when(diff_tools && !rendered && !table_now, |d| {
                                 d.child(
                                     icon_button("ignore-ws", "pilcrow", diff.ignore_whitespace, in_diff && !hex)
                                         .when(in_diff && !hex, |d| {
@@ -3136,13 +3305,19 @@ pub fn toolbar(diff: &DiffState, kind: ToolbarKind, width: f32, cx: &mut Context
                                         }),
                                 )
                             })
-                            .when(rendered, |d| {
+                            .when(table_now, |d| {
+                                d.child(tip(
+                                    crate::delimited::TABLE_WRAP_TIP,
+                                    icon_button("wrap", "text-wrap", diff.wrap, false),
+                                ))
+                            })
+                            .when(rendered && !table_now, |d| {
                                 d.child(tip(
                                     crate::md::files::RENDERED_WRAP_TIP,
                                     icon_button("wrap", "text-wrap", diff.wrap, false),
                                 ))
                             })
-                            .when(!rendered, |d| {
+                            .when(!rendered && !table_now, |d| {
                                 d.child(tip(
                                     "Word wrap",
                                     icon_button("wrap", "text-wrap", diff.wrap, !hex).when(!hex, |d| {
@@ -3288,6 +3463,9 @@ pub fn diff_body(
     if let Some(body) = crate::md::files::rendered_body(diff, cx) {
         return takes_keys(body, cx);
     }
+    if let Some(body) = crate::delimited::table_body(diff, width, cx) {
+        return takes_keys(body, cx);
+    }
     let banner = crate::md::files::too_large_banner(diff, cx);
     if let Some(banner) = banner {
         return div()
@@ -3336,6 +3514,7 @@ fn text_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -> AnyElem
                     .child("Only the line endings changed"),
             )
         })
+        .children(has_text.then(|| page_bar(diff, cx)).flatten())
         .child(
             div()
                 .flex()
@@ -3355,6 +3534,50 @@ fn text_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -> AnyElem
                 .when(has_text && !file_view, |d| d.child(crate::ui::anchor("diff-ruler", ruler(diff, cx)))),
         )
         .into_any_element()
+}
+
+/// An HTML file's bar: this build doesn't draw pages (the web's rendered view), so each side opens in the browser.
+fn page_bar(diff: &DiffState, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+    let f = &diff.file;
+    if !crate::open_in::is_html(&f.path) && !f.old_path.as_deref().is_some_and(crate::open_in::is_html) {
+        return None;
+    }
+    let present = |v: &Value| !v.is_null() && v["kind"].as_str() != Some("absent");
+    let in_diff = diff.view == ViewKind::Diff;
+    let sides: Vec<(bool, &'static str)> = if in_diff {
+        [(true, "Open old in browser"), (false, "Open new in browser")]
+            .into_iter()
+            .filter(|(old, _)| present(if *old { &f.old } else { &f.new }))
+            .collect()
+    } else {
+        vec![(f.new.is_null() || !present(&f.new), "Open in browser")]
+    };
+    let button = |old: bool, label: &'static str, cx: &mut Context<GitVolt>| {
+        let id: SharedString = format!("page-open-{}", if old { "old" } else { "new" }).into();
+        crate::ui::anchor(
+            id.clone(),
+            crate::ui::controls::button(id, label, crate::ui::controls::ButtonKind::Plain, true)
+                .py(px(2.))
+                .px(px(10.))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_side_in_default_app(old, cx))),
+        )
+    };
+    Some(
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(4.))
+            .bg(theme::panel_bg1())
+            .border_b_1()
+            .border_color(theme::section_border())
+            .text_color(theme::text_secondary())
+            .child(div().flex_1().min_w_0().child("This build doesn't show pages: open a version in your browser."))
+            .children(sides.into_iter().map(|(old, label)| button(old, label, cx)))
+            .into_any_element(),
+    )
 }
 
 impl GitVolt {
@@ -3460,6 +3683,59 @@ mod tests {
         d.selection =
             Some(Selection { anchor: TextPos { row: 1, byte: 0 }, head: TextPos { row: 1, byte: 0 }, old_side: false });
         assert_eq!(d.selected_text(), None, "nothing selected");
+    }
+
+    #[test]
+    fn inline_copies_skip_removed_lines_unless_only_they_are_selected() {
+        let mut d = state("one\ntwo\nthree\nfour", "one\nTWO\nfour");
+        // Rows: one, two (removed), three (removed), TWO (added), four.
+        d.selection =
+            Some(Selection { anchor: TextPos { row: 0, byte: 1 }, head: TextPos { row: 4, byte: 2 }, old_side: false });
+        assert_eq!(d.selected_text().as_deref(), Some("ne\nTWO\nfo"), "the new side's code, as Monaco copies it");
+        d.selection =
+            Some(Selection { anchor: TextPos { row: 1, byte: 1 }, head: TextPos { row: 3, byte: 2 }, old_side: false });
+        assert_eq!(
+            d.selected_text().as_deref(),
+            Some("TW"),
+            "from inside removed lines: no line break before the first kept one"
+        );
+        d.selection =
+            Some(Selection { anchor: TextPos { row: 1, byte: 1 }, head: TextPos { row: 2, byte: 3 }, old_side: false });
+        assert_eq!(d.selected_text().as_deref(), Some("wo\nthr"), "within removed lines, those");
+        d.mode = Mode::Hunk;
+        d.relayout();
+        d.selection =
+            Some(Selection { anchor: TextPos { row: 0, byte: 0 }, head: TextPos { row: 4, byte: 4 }, old_side: false });
+        assert_eq!(d.selected_text().as_deref(), Some("one\nTWO\nfour"), "Hunk too");
+    }
+
+    #[test]
+    fn a_click_on_removed_lines_copies_the_line_or_with_shift_the_block() {
+        let mut d = state("one\ntwo\nthree\nfour", "one\nTWO\nfour");
+        assert_eq!(d.removed_lines_at(2, false), Some(vec!["three".to_string()]));
+        assert_eq!(d.removed_lines_at(1, true), Some(vec!["two".to_string(), "three".to_string()]));
+        assert_eq!(d.removed_lines_at(3, false), None, "an added line");
+        // The whole file deleted: its block starts at the first row.
+        let gone = state("a\nb", "");
+        assert_eq!(gone.removed_lines_at(0, true), Some(vec!["a".to_string(), "b".to_string()]));
+        d.mode = Mode::Split;
+        d.relayout();
+        assert_eq!(d.removed_lines_at(1, false), None, "Split selects its old side as text");
+    }
+
+    #[test]
+    fn the_next_diff_with_none_open_takes_the_last_mode_wrap_and_whitespace() {
+        load_saved_prefs(&serde_json::json!({ "diffMode": "split", "ignoreWhitespace": true, "wordWrap": true }));
+        let d = DiffState::carrying(change(), None);
+        assert_eq!((d.mode, d.ignore_whitespace, d.wrap), (Mode::Split, true, true));
+        let mut open = DiffState::carrying(change(), None);
+        open.mode = Mode::Hunk;
+        let next = DiffState::carrying(change(), Some(&open));
+        assert_eq!(next.mode, Mode::Hunk, "with one open, its prefs carry");
+        load_saved_prefs(&serde_json::json!({ "diffMode": "bogus" }));
+        assert_eq!(DiffState::carrying(change(), None).mode, Mode::Split, "an unknown mode keeps the last");
+        assert_eq!(mode_of(mode_key(Mode::Hunk)), Some(Mode::Hunk));
+        load_saved_prefs(&serde_json::json!({ "diffMode": "inline", "ignoreWhitespace": false, "wordWrap": false }));
     }
 
     #[test]

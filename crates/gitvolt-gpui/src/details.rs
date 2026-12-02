@@ -5,6 +5,7 @@ use crate::app::{GitVolt, KeyArea, Tab, icon};
 use crate::model::{SHORT_SHA, initials};
 use crate::theme;
 use crate::ui::input::TextInput;
+use crate::ui::scrollbar::OneAxis;
 use crate::ui::tooltip::tip;
 use crate::write::call;
 use gitvolt_core::api::Request;
@@ -292,13 +293,14 @@ pub struct Commit {
     pub full_id: SharedString,
     /// A committer who isn't the author: their row carries the committed date.
     pub committer: Option<(SharedString, String)>,
-    /// The author's date, when it differs from the committed one.
-    pub authored: Option<SharedString>,
+    /// The author's date (unix seconds), when it differs from the committed one.
+    pub authored: Option<i64>,
     /// Every parent, whole.
     pub parents: Vec<SharedString>,
     pub author: SharedString,
     pub email: String,
-    pub date: SharedString,
+    /// The committed date, in unix seconds: shown in the date setting's form when drawn (`DateText`).
+    pub date: i64,
     pub co_authors: Vec<SharedString>,
     pub summary: SharedString,
     pub body: Vec<SharedString>,
@@ -854,8 +856,7 @@ fn commit_of(details: &Value, message: &Value) -> Commit {
                 by["email"].as_str().unwrap_or_default().to_string(),
             )
         }),
-        authored: (who["time"] != by["time"])
-            .then(|| crate::model::format_date(who["time"].as_i64().unwrap_or(0)).into()),
+        authored: (who["time"] != by["time"]).then(|| who["time"].as_i64().unwrap_or(0)),
         parents: details["parents"]
             .as_array()
             .map_or(&[][..], Vec::as_slice)
@@ -865,7 +866,7 @@ fn commit_of(details: &Value, message: &Value) -> Commit {
             .collect(),
         author: details["author"]["name"].as_str().unwrap_or_default().to_string().into(),
         email: details["author"]["email"].as_str().unwrap_or_default().to_string(),
-        date: crate::model::format_date(details["committer"]["time"].as_i64().unwrap_or(0)).into(),
+        date: details["committer"]["time"].as_i64().unwrap_or(0),
         co_authors: details["coAuthors"]
             .as_array()
             .map_or(&[][..], Vec::as_slice)
@@ -917,6 +918,16 @@ pub fn avatar(name: &SharedString, email: &str, size: f32) -> Div {
         .child(initials(name))
 }
 
+/// `DateText`: a date as the settings have it (exact, or "5 minutes ago" under Show relative dates), the other form on hover.
+pub fn date_text(at: i64, prefix: Option<&str>) -> crate::ui::tooltip::Anchor {
+    let (shown, other) = crate::model::date_forms(at);
+    let text = match prefix {
+        Some(p) => format!("{p} {shown}"),
+        None => shown,
+    };
+    tip(other, div().child(text))
+}
+
 pub fn segmented(items: Vec<AnyElement>) -> Div {
     div()
         .flex()
@@ -954,6 +965,7 @@ fn segment_base(id: impl Into<ElementId>, on: bool, enabled: bool) -> Stateful<D
         .when(on, |d| d.bg(theme::selected_row()).text_color(theme::text_selected()))
         .when(!on, |d| d.text_color(theme::text_secondary()))
         .when(!on && enabled, |d| d.hover(|d| d.text_color(theme::text_selected())))
+        .when(enabled, |d| d.cursor_pointer())
         .when(!enabled, |d| d.opacity(0.4))
 }
 
@@ -1232,22 +1244,21 @@ fn commit_view(
         _ => Some("parents:"),
     };
     let full = c.full_id.clone();
-    let date_col =
-        |top: Option<SharedString>, authored: Option<SharedString>| {
-            div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .ml_auto()
-                .items_end()
-                .text_size(px(12.))
-                .line_height(px(15.6))
-                .text_color(theme::text_normal())
-                .children(top)
-                .children(authored.map(|a| {
-                    div().text_size(px(11.)).text_color(theme::text_disabled()).child(format!("authored {a}"))
-                }))
-        };
+    let date_col = |top: Option<i64>, authored: Option<i64>| {
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .ml_auto()
+            .items_end()
+            .text_size(px(12.))
+            .line_height(px(15.6))
+            .text_color(theme::text_normal())
+            .children(top.map(|at| date_text(at, None)))
+            .children(authored.map(|at| {
+                div().text_size(px(11.)).text_color(theme::text_disabled()).child(date_text(at, Some("authored")))
+            }))
+    };
     let person = |name: &SharedString, email: &str, size: f32| {
         div()
             .flex()
@@ -1265,7 +1276,7 @@ fn commit_view(
         .gap(px(8.))
         .min_w_0()
         .child(person(&c.author, &c.email, 28.))
-        .child(date_col(c.committer.is_none().then(|| c.date.clone()), c.authored.clone()));
+        .child(date_col(c.committer.is_none().then_some(c.date), c.authored));
     let committer = c.committer.as_ref().map(|(name, email)| {
         div()
             .flex()
@@ -1276,7 +1287,7 @@ fn commit_view(
             .min_w_0()
             .child(person(name, email, 20.))
             .child(div().text_color(theme::text_disabled()).child("committed"))
-            .child(date_col(Some(c.date.clone()), None))
+            .child(date_col(Some(c.date), None))
     });
     div()
         .flex()
@@ -1356,6 +1367,7 @@ fn commit_view(
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
                     .mb(px(8.))
                     .px(px(10.))
                     .pt(px(6.))
@@ -1533,6 +1545,7 @@ fn files_view(
             .rounded(px(4.))
             .text_color(if on { theme::text_selected() } else { theme::text_secondary() })
             .when(on, |d| d.bg(theme::selected_row()))
+            .cursor_pointer()
             .hover(|d| d.text_color(theme::text_selected()))
             .child(icon(glyph, 12., if on { theme::text_selected() } else { theme::text_secondary() }))
             .child(label)
@@ -1675,7 +1688,7 @@ pub fn file_list(
             let left_of = window.viewport_size().width.as_f32() - panel_w;
             range
                 .map(|i| {
-                    let base = div().id(i).relative().flex().w_full().h(px(crate::metrics::file_row_h())).items_center().gap(px(6.)).pr(px(8.));
+                    let base = div().id(i).relative().flex().cursor_pointer().w_full().h(px(crate::metrics::file_row_h())).items_center().gap(px(6.)).pr(px(8.));
                     let full_path: SharedString = match &rows[i] {
                         ListRow::Folder { path, .. } => path.clone(),
                         ListRow::File { index, .. } => changes[*index].path.clone(),
@@ -1784,6 +1797,7 @@ pub fn file_list(
         }),
     )
     .track_scroll(handle)
+    .one_axis()
     .flex_1()
     .min_h_0()
 }
@@ -1830,7 +1844,7 @@ fn filter_row(
             .rounded(px(3.))
             .when(!can_step, |d| d.opacity(0.4))
             .when(can_step, |d| {
-                d.hover(|d| d.bg(theme::hover_row())).on_click(cx.listener(move |this, _, _, cx| {
+                d.cursor_pointer().hover(|d| d.bg(theme::hover_row())).on_click(cx.listener(move |this, _, _, cx| {
                     let to =
                         this.tabs.get(this.active).and_then(|t| t.files.as_ref()).and_then(|f| f.jump_changed(down));
                     if let Some(index) = to {
@@ -1937,10 +1951,10 @@ pub fn details_panel(
             cx,
         )
     });
+    // `.commit-header`'s offsetHeight, as the web measures it: its 6 px margin below isn't in it.
     let header = 37.
         + 4.
         + 32.
-        + 6.
         + if tab.commit.as_ref().is_some_and(|c| c.committer.is_some()) { 36. } else { 0. }
         + if tab.commit.as_ref().is_some_and(|c| !c.co_authors.is_empty()) { 26. } else { 0. };
     let (lo, hi) = split_bounds(height, header);

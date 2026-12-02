@@ -86,6 +86,30 @@ pub fn select<T: Clone + PartialEq + 'static>(
     on_change: OnSelect<T>,
     cx: &App,
 ) -> AnyElement {
+    select_look(key, value, options, shown, on_change, false, cx)
+}
+
+/// `select` beside a button, as Settings › Forge hosts' (`.host-add button` outranks `.select`): the button's ground and padding.
+pub fn select_as_button<T: Clone + PartialEq + 'static>(
+    key: impl Into<SharedString>,
+    value: T,
+    options: SelectOptions<T>,
+    shown: Option<SharedString>,
+    on_change: OnSelect<T>,
+    cx: &App,
+) -> AnyElement {
+    select_look(key, value, options, shown, on_change, true, cx)
+}
+
+fn select_look<T: Clone + PartialEq + 'static>(
+    key: impl Into<SharedString>,
+    value: T,
+    options: SelectOptions<T>,
+    shown: Option<SharedString>,
+    on_change: OnSelect<T>,
+    button: bool,
+    cx: &App,
+) -> AnyElement {
     let key: SharedString = key.into();
     let open = menu::is_open_on(&key, cx);
     let current = shown.or_else(|| options.iter().find(|o| o.0 == value).map(|o| o.1.clone())).unwrap_or_default();
@@ -100,14 +124,15 @@ pub fn select<T: Clone + PartialEq + 'static>(
             .items_center()
             .justify_between()
             .gap(px(8.))
-            .pl(px(8.))
-            .pr(px(10.))
+            .pl(px(if button { 12. } else { 8. }))
+            .pr(px(if button { 12. } else { 10. }))
             .py(px(5.))
             .text_color(theme::text_selected())
-            .bg(theme::app_bg())
+            .bg(if button { theme::panel_bg1() } else { theme::app_bg() })
             .border_1()
             .border_color(if open { theme::blue() } else { theme::section_border() })
             .rounded(px(4.))
+            .cursor_pointer()
             .hover(|d| d.bg(theme::hover_row()))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 open_select(&k, &options, &chosen, &on_change, window, cx)
@@ -396,5 +421,72 @@ mod tests {
         assert_eq!(split_chord("Ctrl+Shift+T"), ["Ctrl", "Shift", "T"]);
         assert_eq!(split_chord("Ctrl++"), ["Ctrl", "+"]);
         assert_eq!(split_chord("F7"), ["F7"]);
+    }
+
+    #[test]
+    fn a_control_that_acts_has_the_pointer_and_a_disabled_one_doesnt() {
+        let cursor = |mut d: Stateful<Div>| d.style().mouse_cursor;
+        assert_eq!(cursor(button("b", "Fetch", ButtonKind::Plain, true)), Some(CursorStyle::PointingHand));
+        assert_eq!(cursor(button("b", "Fetch", ButtonKind::Plain, false)), None);
+        assert_eq!(
+            cursor(crate::details::segment("s", "Split", false, true)),
+            Some(CursorStyle::PointingHand),
+            "a segmented control's choice"
+        );
+        assert_eq!(
+            cursor(crate::details::segment("s", "Split", true, true)),
+            Some(CursorStyle::PointingHand),
+            "the chosen one too, as `.segmented > button`"
+        );
+        assert_eq!(cursor(crate::details::segment("s", "Hunk", false, false)), None);
+    }
+
+    struct Rows(f32);
+    impl Render for Rows {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            super::super::begin_frame(window, cx);
+            let row = |i: usize, label: &'static str| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .py(px(5.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(4.))
+                            .child(super::super::anchor(format!("label{i}"), div().child(label))),
+                    )
+                    .child(keycaps("Ctrl+PageDown"))
+            };
+            div().size_full().flex().flex_col().child(
+                div()
+                    .id("body")
+                    .w(px(self.0))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
+                    .child(row(0, "Close tab"))
+                    .child(row(1, "Open repository…"))
+                    .child(row(2, "Reopen closed tab")),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_short_label_beside_keycaps_stays_on_one_line(cx: &mut TestAppContext) {
+        cx.update(super::super::init);
+        let window = cx.update(|cx| cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Rows(600.)))).unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        let one = cx.update(|_, cx| super::super::Ui::get(cx).anchor("label2")).expect("drawn").size.height;
+        for i in 0..3 {
+            let b = cx.update(|_, cx| super::super::Ui::get(cx).anchor(&format!("label{i}"))).expect("drawn");
+            assert_eq!(b.size.height, one, "label{i} wrapped: {b:?}");
+        }
     }
 }

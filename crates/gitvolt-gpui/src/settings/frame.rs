@@ -39,10 +39,13 @@ pub fn input_box(
     cx: &App,
 ) -> Stateful<Div> {
     let focused = input.read(cx).is_focused(window);
+    // Grows from its own size (`flex: 1 1 auto`), not from none: in a column, `flex: 1`'s zero basis took the height's place and
+    // the box shrank to its text (Trunk branches).
     div()
         .id(id)
         .flex()
-        .flex_1()
+        .flex_grow(1.)
+        .flex_shrink(1.)
         .min_w_0()
         .items_center()
         .h(px(28.))
@@ -261,7 +264,9 @@ fn number_control(
         .child(minus)
         .child({
             // Centred, as the CSS's `text-align`: the field is as wide as its text, and a press beside it still lands in it.
+            // Empty, it's the placeholder ("None") that takes the room.
             let typed = input.read(cx).text().to_string();
+            let typed = if typed.is_empty() { spec.placeholder.to_string() } else { typed };
             let run = TextRun {
                 len: typed.len(),
                 font: window.text_style().font(),
@@ -897,7 +902,15 @@ fn nav(
     counts: Option<&[(&'static str, usize)]>,
     cx: &mut Context<GitVolt>,
 ) -> AnyElement {
-    let mut list = div().id("settings-nav").flex().flex_col().gap(px(10.)).flex_1().min_h_0().overflow_y_scroll();
+    let mut list = div()
+        .id("settings-nav")
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .restrict_scroll_to_axis();
     let mut index = 0;
     for scope in [Scope::App, Scope::Profile, Scope::Repo] {
         let pages: Vec<&&'static Page> = listed.iter().filter(|p| p.scope == scope).collect();
@@ -1179,6 +1192,7 @@ pub fn settings_overlay(this: &mut GitVolt, window: &mut Window, cx: &mut Contex
                             .min_w_0()
                             .h_full()
                             .overflow_y_scroll()
+                            .restrict_scroll_to_axis()
                             .track_scroll(&scroll)
                             .px(px(28.))
                             .pt(px(18.))

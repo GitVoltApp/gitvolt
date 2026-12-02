@@ -906,6 +906,7 @@ pub fn toolbar_button(id: &'static str, label: impl Into<SharedString>, on: bool
         .px(px(8.))
         .py(px(2.))
         .rounded(px(4.))
+        .cursor_pointer()
         .text_color(if on { theme::text_selected() } else { theme::text_secondary() })
         .when(on, |d| d.bg(theme::selected_row()))
         .when(!on, |d| d.hover(|d| d.bg(theme::hover_row()).text_color(theme::text_selected())))

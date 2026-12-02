@@ -8,6 +8,7 @@ use crate::details::{Files, Origin, avatar, file_changes};
 use crate::model::{RowView, SHORT_SHA};
 use crate::theme;
 use crate::ui::menu::{MenuRow, Variant, grouped};
+use crate::ui::scrollbar::OneAxis;
 use crate::ui::tooltip::{Anchor, tip};
 use gitvolt_core::api::Request;
 use gitvolt_graph::NodeKind;
@@ -888,6 +889,7 @@ pub fn multi_summary(tab: &Tab, rows: Vec<usize>, cx: &mut Context<GitVolt>) -> 
                 .collect()
         }),
     )
+    .one_axis()
     .flex_1()
     .min_h_0()
     .px(px(12.))

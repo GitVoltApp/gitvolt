@@ -308,6 +308,7 @@ fn wm_button(id: &'static str, name: &'static str) -> Stateful<Div> {
         .role(Role::Button)
         .aria_label(id)
         .group(id)
+        .cursor_pointer()
         .flex()
         .items_center()
         .justify_center()
