@@ -20,7 +20,7 @@ pub struct Classified {
     pub worktree: Option<usize>,
 }
 
-fn is_lock(path: &Path) -> bool {
+pub(super) fn is_lock(path: &Path) -> bool {
     path.file_name().is_some_and(|n| n.to_string_lossy().ends_with(".lock"))
 }
 

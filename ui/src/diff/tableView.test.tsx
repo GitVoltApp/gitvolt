@@ -154,8 +154,8 @@ describe('a CSV or TSV diff in Diff View', () => {
     expect(await screen.findByRole('note')).toHaveTextContent(TABLE_DIFF_TOO_LARGE);
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.getByTestId('text-diff').closest('.file-source')).toBeVisible();
-    const tableButton = within(toggle()!).getByRole('button', { name: 'Table' });
-    expect(tableButton).toHaveAttribute('aria-disabled', 'true');
+    // The toolbar reads what the body published (`useTableStatus`), in its own render after the body's.
+    await waitFor(() => expect(within(toggle()!).getByRole('button', { name: 'Table' })).toHaveAttribute('aria-disabled', 'true'));
     expect(within(toggle()!).getByRole('button', { name: 'Source' })).toHaveAttribute('aria-pressed', 'true');
     expect(button('Split')).not.toHaveAttribute('aria-disabled');
   });

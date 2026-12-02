@@ -18,7 +18,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use super::{AbsorbedRead, Backend, Handles, Shared, Tuning, WatchSpec, DEBOUNCE, MAX_WAIT};
-use super::classify::{classify, relevant, WatchedWorktree};
+use super::classify::{classify, is_lock, relevant, WatchedWorktree};
 use super::git_state::{changed_kinds, git_state, index_stat, moved_tips, GitState, IndexStat};
 use super::lists::untracked_counts;
 use super::plan::{plan_capped, untracked_dirs, WatchPlan, Watches};
@@ -86,6 +86,10 @@ impl Batch {
         let linked = spec.common_dir.join("worktrees");
         for (i, p) in ev.paths.iter().enumerate() {
             let gone = match ev.kind {
+                // A lock file renamed into place (`index.lock` → `index`, a refresh's own write
+                // too) is no folder gone: its other half tells what changed. Taken for one, every
+                // such write woke the loop for nothing.
+                _ if is_lock(p) => false,
                 EventKind::Remove(RemoveKind::Folder) | EventKind::Modify(ModifyKind::Name(RenameMode::From)) => true,
                 // Windows can't tell a removed folder from a file; inotify always says which.
                 EventKind::Remove(RemoveKind::Any) => {

@@ -161,25 +161,36 @@ async fn another_path_changing_ends_the_stream_back_off() {
 /// A worktree the tab doesn't show (an agent editing and building in a linked worktree):
 /// its status runs at most every `INACTIVE_INTERVAL` while its events keep coming, once more
 /// when they stop, and no WIP lists (numstat) are computed for it, only its counts.
-#[cfg(target_os = "linux")] // exact git-run counts in a time window: inotify's timing (Windows' notifications and macOS's FSEvents batch changes differently)
+#[cfg(target_os = "linux")] // one write, one batch: inotify's timing (Windows' notifications and macOS's FSEvents batch changes differently)
 #[tokio::test(flavor = "multi_thread")]
 async fn a_busy_inactive_worktree_is_throttled_and_gets_counts_only() {
+    // Writes further apart than `DEBOUNCE` (each its own batch, a run each unthrottled), for
+    // about three intervals.
+    let interval = Duration::from_millis(1500);
     let r = TestRepo::new();
     fixtures::basic(&r);
-    let (api, id, _rx) = watched(&r).await;
+    let (api, id, mut rx) = watched_tuned(&r, Tuning { inactive_interval: interval, ..Default::default() }).await;
     let hotfix = r.root().join("wt-hotfix");
     let m = mark(&api);
-    for i in 0..20 {
+    for i in 0..15 {
         std::fs::write(hotfix.join(format!("new_{i}.txt")), "x\n").unwrap();
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        tokio::time::sleep(DEBOUNCE * 2).await;
     }
-    tokio::time::sleep(INACTIVE_INTERVAL + Duration::from_millis(800)).await;
-    let runs = ran_since(&api, m, "status", Some(&hotfix));
-    assert!((2..=3).contains(&runs), "{runs} status runs in 6 s");
+    // The run after they stop reads them all.
+    let added = || api.handle(id).unwrap().wip.get(&hotfix).map(|e| e.counts.added);
+    while added() != Some(15) {
+        next_change(&mut rx, Duration::from_secs(30)).await.expect("its runs report the files");
+    }
+    // At once for the first write, then each an interval after the last (half of one here:
+    // a run's git starts a moment after its turn, a moment that varies).
+    let starts: Vec<i64> = runs_since(&api, m, "status", Some(&hotfix)).iter().map(|e| e.started_ms).collect();
+    assert!(starts.len() >= 2, "{starts:?}");
+    let gaps: Vec<i64> = starts.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(gaps.iter().all(|g| *g >= interval.as_millis() as i64 / 2), "throttled: {gaps:?} ms apart");
     assert_eq!(ran_since(&api, m, "diff --numstat", Some(&hotfix)) + ran_since(&api, m, "diff --numstat --cached", Some(&hotfix)), 0, "no lists for it");
     let g = call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await;
     let added = g["rows"].as_array().unwrap().iter().find_map(|r| r["wip"].as_object().filter(|w| w["worktreeName"] == "wt-hotfix").map(|w| w["added"].as_u64().unwrap()));
-    assert_eq!(added, Some(20), "the counts end right");
+    assert_eq!(added, Some(15), "the counts end right");
 }
 
 /// The worktree the graph lays out as the open one (`active`) is the responsive one.

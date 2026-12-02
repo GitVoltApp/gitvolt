@@ -92,11 +92,13 @@ struct Tuning {
     deaf: Option<Arc<AtomicBool>>,
     /// Each full rescan takes this much longer (a big repository's take seconds).
     slow_rescan: Option<Duration>,
+    /// `INACTIVE_INTERVAL`.
+    inactive_interval: Duration,
 }
 
 impl Default for Tuning {
     fn default() -> Self {
-        Self { max_flat: MAX_FLAT_DIRS, max_watches: None, overflow_after_status: false, fail_lists: None, deaf: None, slow_rescan: None }
+        Self { max_flat: MAX_FLAT_DIRS, max_watches: None, overflow_after_status: false, fail_lists: None, deaf: None, slow_rescan: None, inactive_interval: INACTIVE_INTERVAL }
     }
 }
 

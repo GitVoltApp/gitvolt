@@ -133,6 +133,11 @@ async fn change_naming(rx: &mut broadcast::Receiver<AppEvent>, wt: &str) -> std:
 /// How many git processes ran since `mark` (a command log id) by subcommand (`status`,
 /// `diff --numstat`, `diff --numstat --cached`, `worktree list`, …), in `cwd` when given.
 fn ran_since(api: &Api, mark: u64, sub: &str, cwd: Option<&Path>) -> usize {
+    runs_since(api, mark, sub, cwd).len()
+}
+
+/// `ran_since`'s processes, oldest first.
+fn runs_since(api: &Api, mark: u64, sub: &str, cwd: Option<&Path>) -> Vec<crate::log::CommandLogEntry> {
     let name = |args: &[String]| {
         let mut i = 0;
         while i < args.len() && args[i].starts_with('-') {
@@ -147,18 +152,24 @@ fn ran_since(api: &Api, mark: u64, sub: &str, cwd: Option<&Path>) -> usize {
         }
     };
     let cwd = cwd.map(|c| crate::platform::fs::canonicalize(c).unwrap());
-    api.cli
+    let mut runs: Vec<_> = api
+        .cli
         .log()
         .entries()
-        .iter()
+        .into_iter()
         .filter(|e| e.id > mark)
         .filter(|e| name(&e.args) == sub)
         .filter(|e| cwd.as_ref().is_none_or(|c| crate::platform::fs::canonicalize(Path::new(&e.cwd)).is_ok_and(|p| p == *c)))
-        .count()
+        .collect();
+    runs.sort_by_key(|e| e.id);
+    runs
 }
 
+/// The newest git process's id: those that start later have a higher one. Not the last one
+/// logged (`last_git`): a command is logged as it ends, so of two running at once (the first
+/// pass's statuses), the later one may be logged first.
 fn mark(api: &Api) -> u64 {
-    last_git(api).unwrap_or(0)
+    api.cli.log().entries().iter().map(|e| e.id).max().unwrap_or(0)
 }
 
 fn ran_after(api: &Api, mark: u64) -> Vec<String> {

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { useTheme } from '../theme/store';
 import { markRects, RULER_WIDTH, rulerColors, sliderOf, type RulerMark } from './mdRuler';
 import { bindRulerPointer } from './rulerPointer';
@@ -75,7 +76,9 @@ export function RulerFrame({ pane, active = true, split = false, marks, watchCon
       box.dataset.marks = String(list.length);
       // Above a horizontal scrollbar, if the pane has one.
       box.style.bottom = `${Math.max(0, el.offsetHeight - el.clientHeight)}px`;
-      setRuled(list.length > 0 || content > visible + 1);
+      // In this frame, with the marks just drawn: a render scheduled from here would land after
+      // the paint, the pane's own scrollbar showing a frame before the strip takes its place.
+      flushSync(() => setRuled(list.length > 0 || content > visible + 1));
       draw();
       place();
     };

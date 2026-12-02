@@ -1,5 +1,5 @@
 import * as git from 'isomorphic-git';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readCommit } from '../read/commitText';
 import { makeTestRepo, GRACE, type TestRepo } from '../read/testkit';
 import { readInProgress, readRef, runWrite, NO_EXPECT, type UndoKind, type WriteCx, type WriteIntent } from '../writeSeam';
@@ -518,8 +518,10 @@ describe('the step runner', () => {
     expect(readInProgress(t.memfs, t.repo.gitdir)).toMatchObject({ kind: 'rebase' });
   });
 
-  // Load-proof (src/test-perf.ts): the cost of 60 commits against 15, in CPU time, best of 2
-  // interleaved; a linear rebase stays near 4×, a quadratic one goes to 16×.
+  // Its work, not its time (which swings with the machine's load): the file-system calls a
+  // 60-commit rebase makes against a 15-commit one. A linear rebase stays near 4× (3.5 now), a
+  // quadratic one goes to 16×. The setup stages each commit's one file: staging the whole tree
+  // is quadratic, and was most of the run.
   it('a rebase grows linearly with its commits (15 vs 60)', async () => {
     const rebase = async (n: number) => {
       const t = await makeTestRepo();
@@ -529,25 +531,22 @@ describe('the step runner', () => {
       await t.checkout('topic');
       const rows: string[] = [];
       for (let i = 0; i < n; i++) {
-        await t.write(`topic/${String(i).padStart(2, '0')}.txt`, `${i}\n`);
-        rows.push(await t.commit(`Topic ${i}`));
+        const path = `topic/${String(i).padStart(2, '0')}.txt`;
+        await t.write(path, `${i}\n`);
+        rows.push(await t.commit(`Topic ${i}`, undefined, { only: [path] }));
       }
       await t.checkout('main');
       await t.write('upstream.txt', 'upstream\n');
       await t.commit('Upstream');
       await t.checkout('topic');
-      const t0 = process.cpuUsage();
+      // Every call, the promise API's too (it calls these).
+      const calls = (['readFileSync', 'writeFileSync', 'mkdirSync', 'rmdirSync', 'unlinkSync', 'statSync', 'lstatSync', 'readdirSync', 'readlinkSync', 'symlinkSync', 'existsSync'] as const)
+        .map((m) => vi.spyOn(t.memfs, m));
       const end = await linear(t, 'main', rows, { headName: 'refs/heads/topic' });
-      const d = process.cpuUsage(t0);
       expect(end.status).toBe('done');
-      return (d.user + d.system) / 1000;
+      return calls.reduce((sum, c) => sum + c.mock.calls.length, 0);
     };
-    await rebase(15); // warm-up
-    let [small, large] = [Infinity, Infinity];
-    for (let r = 0; r < 2; r++) {
-      small = Math.min(small, await rebase(15));
-      large = Math.min(large, await rebase(60));
-    }
-    expect(large / small, `15 commits: ${small.toFixed(0)} ms, 60: ${large.toFixed(0)} ms`).toBeLessThan(8);
-  }, 60_000);
+    const [small, large] = [await rebase(15), await rebase(60)];
+    expect(large / small, `15 commits: ${small} calls, 60: ${large}`).toBeLessThan(6);
+  });
 });

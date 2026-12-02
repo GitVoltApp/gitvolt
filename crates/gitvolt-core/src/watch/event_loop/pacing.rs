@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
-use super::super::{AbsorbedRead, INACTIVE_INTERVAL, RESCAN_INTERVAL, STREAM_INTERVAL, STREAM_WINDOW};
+use super::super::{AbsorbedRead, RESCAN_INTERVAL, STREAM_INTERVAL, STREAM_WINDOW};
 use super::{Batch, Deferred, LastRun, Loop};
 
 impl Loop {
@@ -97,7 +97,7 @@ impl Loop {
             if !(batch.overflow || batch.urgent.contains(&root)) {
                 let touched = batch.touched.get(&root).cloned().unwrap_or_default();
                 let interval = if root != active {
-                    INACTIVE_INTERVAL
+                    self.tuning.inactive_interval
                 } else if self.streaming(&root, &touched, now) {
                     STREAM_INTERVAL
                 } else {
