@@ -337,7 +337,7 @@ fn cx_free_svg_renderer() -> SvgRenderer {
 fn a_raw_side_reaches_its_view_as_the_bytes_blob_bytes_read() {
     let svg = cx_free_svg_renderer();
     let c = Contents { v: serde_json::json!({"pdf": true, "new": {"binary": true, "raw": true, "size": 4}}), old: None, new: Some(Arc::new(b"%PDF".to_vec())) };
-    match contents("a.pdf", false, &c, false, false, &svg) {
+    match contents("a.pdf", false, &c, false, false, false, &svg) {
         Read::Binary(crate::diff::view::state::Binary::Pdf { old: None, new: Some((bytes, 4)), .. }) => assert_eq!(bytes.as_slice(), b"%PDF"),
         _ => panic!("a PDF with its bytes shows as one"),
     }
@@ -347,7 +347,7 @@ fn a_raw_side_reaches_its_view_as_the_bytes_blob_bytes_read() {
 #[test]
 fn what_a_sides_read_says_decides_what_shows() {
     let svg = cx_free_svg_renderer();
-    let notice = |v: Value| match contents("a.rs", false, &Contents::json(v), false, false, &svg) {
+    let notice = |v: Value| match contents("a.rs", false, &Contents::json(v), false, false, false, &svg) {
         Read::Notice(n) => Some(n),
         Read::Text(..) | Read::Binary(_) => None,
     };
@@ -357,4 +357,37 @@ fn what_a_sides_read_says_decides_what_shows() {
     assert!(wants_hex(&Contents::json(serde_json::json!({"new": {"binary": true}, "image": true})), true), "but as hex in File History's File");
     assert!(!wants_hex(&Contents::json(serde_json::json!({"new": {"binary": true}, "tooLarge": true})), false));
     assert_eq!(notice(serde_json::json!({"old": {"text": "a"}, "new": {"text": "b", "encoding": "UTF-8"}})), None);
+}
+
+#[test]
+fn a_rendered_view_or_a_table_builds_its_source_diff_only_when_asked() {
+    let svg = cx_free_svg_renderer();
+    let v = serde_json::json!({"old": {"text": "# Gallery\n\nOld line\n"}, "new": {"text": "# Gallery\n\nNew line\nMore\n", "encoding": "UTF-8"}});
+    let read = |path: &str, defer: bool| match contents(path, false, &Contents::json(v.clone()), false, false, defer, &svg) {
+        Read::Text(data, texts) => (data, texts),
+        _ => panic!("{path} is text"),
+    };
+    for path in ["notes/release-notes.md", "data/stations.csv"] {
+        let (waiting, texts) = read(path, true);
+        assert_eq!(waiting.waiting, Some((true, true)), "{path}");
+        assert!(waiting.ops.is_empty() && waiting.old.lines.is_empty() && waiting.new.lines.is_empty(), "{path}: nothing aligned or made");
+        assert!(texts.old.is_none() && texts.new.is_none(), "{path}: nothing to colour");
+        assert_eq!(waiting.raw.as_ref().map(|(o, n)| (o.len(), n.len())), Some((20, 25)), "{path}: the texts as they are");
+        assert_eq!(waiting.encoding, "UTF-8");
+        // Source: what an open in Source would have built, and its colours' texts.
+        let (built, texts) = waiting.source(path, false).expect("it waits");
+        let (now, _) = read(path, false);
+        same_data(&built, &now, path);
+        assert_eq!(built.raw, now.raw);
+        assert!(built.waiting.is_none() && built.source(path, false).is_none());
+        assert_eq!((texts.old.as_deref(), texts.new.as_deref()), (Some("# Gallery\n\nOld line\n"), Some("# Gallery\n\nNew line\nMore\n")));
+    }
+    // An added file's absent side stays absent.
+    let added = serde_json::json!({"new": {"text": "a,b\n1,2\n"}});
+    let Read::Text(waiting, _) = contents("data/new.csv", false, &Contents::json(added), false, false, true, &svg) else { panic!() };
+    let (built, texts) = waiting.source("data/new.csv", false).unwrap();
+    assert!(!built.has_old && texts.old.is_none() && built.old.lines.is_empty());
+    // Anything else is built at once.
+    let (rs, _) = read("src/main.rs", true);
+    assert!(rs.waiting.is_none() && !rs.ops.is_empty());
 }

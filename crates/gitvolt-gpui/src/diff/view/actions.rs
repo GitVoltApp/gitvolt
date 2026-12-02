@@ -79,6 +79,8 @@ impl GitVolt {
             return self.read_conflict(cx);
         }
         let (repo, generation, ignore, history_file) = (tab.id, diff.generation, diff.ignore_whitespace, diff.history_file);
+        // Shown Rendered or as a table, the source diff waits for Source; once built, a read again builds it again.
+        let defer = diff.view == ViewKind::Diff && diff.data.as_ref().is_none_or(|d| d.waiting.is_some()) && self.source_waits(diff);
         let file = diff.file.clone();
         let (old_side, new_side) = crate::diff::edit::sides_for(&file, diff.view);
         let api = self.api.clone();
@@ -105,7 +107,7 @@ impl GitVolt {
             };
             tokio::task::spawn_blocking(move || match hex {
                 Some(hex) => (Read::Binary(Binary::Hex(Arc::new(HexData::of(&hex)))), wip_hunks, editable),
-                None => (contents(&path, old_md, &c, ignore, history_file, &svg), wip_hunks, editable),
+                None => (contents(&path, old_md, &c, ignore, history_file, defer, &svg), wip_hunks, editable),
             })
             .await
             .map_err(|e| GbError::other(e.to_string()))
@@ -135,6 +137,10 @@ impl GitVolt {
                     }
                 }
                 match result {
+                    Ok(Ok(Read::Text(data, _))) if data.waiting.is_some() => {
+                        diff.set_waiting(data);
+                        this.sync_markdown(cx);
+                    }
                     Ok(Ok(Read::Text(data, texts))) => {
                         diff.set_data(data.clone());
                         diff.sync_selection();
@@ -177,6 +183,44 @@ impl GitVolt {
                     Ok(Err(e)) => diff.notice = Some(Notice::Failed(e.message.into())),
                     Err(e) => diff.notice = Some(Notice::Failed(e.to_string().into())),
                 }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Whether the rendered view or the table is what the open file shows by the picks (web: `DiffTextBody`'s `away`).
+    fn source_waits(&self, diff: &DiffState) -> bool {
+        let markdown = crate::md::files::is_markdown(&diff.file) && self.prefs["markdownView"] != "source";
+        let table = crate::delimited::delimiter_for(&diff.file, diff.view).is_some() && !diff.table_source;
+        markdown || table
+    }
+
+    /// The source diff a rendered view or a table held back, built the first time the source shows: Source picked, or
+    /// the rendered view or table can't be (too large). Its colours follow, as a read's.
+    pub(crate) fn build_source(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        let repo = tab.id;
+        let Some(diff) = tab.diff.as_mut().filter(|d| !d.source_building) else { return };
+        let Some(waiting) = diff.data.clone().filter(|d| d.waiting.is_some()) else { return };
+        diff.source_building = true;
+        let (generation, ignore, path) = (diff.generation, diff.ignore_whitespace, diff.file.path.to_string());
+        let from = waiting.clone();
+        let built = self.rt.spawn_blocking(move || from.source(&path, ignore));
+        cx.spawn(async move |this, cx| {
+            let Ok(Some((data, texts))) = built.await else { return };
+            this.update(cx, |this, cx| {
+                let Some(diff) = this.tabs.iter_mut().find(|t| t.id == repo).and_then(|t| t.diff.as_mut()).filter(|d| d.generation == generation && d.data.as_ref().is_some_and(|d| Arc::ptr_eq(d, &waiting))) else { return };
+                let data = Arc::new(data);
+                diff.rekey_table(&waiting, &data);
+                diff.set_data(data.clone());
+                diff.source_building = false;
+                diff.sync_selection();
+                diff.stop_colours.store(true, Ordering::Relaxed);
+                diff.stop_colours = Arc::default();
+                let stop = diff.stop_colours.clone();
+                this.color(repo, generation, data, texts, stop, cx);
                 cx.notify();
             })
             .ok();

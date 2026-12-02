@@ -117,6 +117,8 @@ pub(crate) struct DiffState {
     pub(crate) lfs_busy: bool,
     pub(super) lfs_no_git: bool,
     pub(crate) data: Option<Arc<DiffData>>,
+    /// The source diff `data` held back is being built (`GitVolt::build_source`).
+    pub(crate) source_building: bool,
     pub(super) highlight: Arc<Highlight>,
     /// The first colours arrived, or there are none to come.
     pub(crate) coloured: bool,
@@ -213,6 +215,7 @@ impl DiffState {
             ignore_whitespace: false,
             notice: Some(Notice::Loading),
             data: None,
+            source_building: false,
             highlight: Arc::default(),
             coloured: false,
             stop_colours: Arc::default(),

@@ -389,6 +389,13 @@ pub(crate) fn diff_body(diff: &DiffState, width: f32, zoom_input: &Entity<crate:
     if let Some(body) = crate::delimited::table_body(diff, width, cx) {
         return takes_keys(body, cx);
     }
+    // The source shows: what a rendered view or a table held back is built now.
+    if diff.data.as_ref().is_some_and(|d| d.waiting.is_some()) && !diff.source_building {
+        let this = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            this.update(cx, |this, cx| this.build_source(cx)).ok();
+        });
+    }
     let banner = crate::md::files::too_large_banner(diff, cx);
     if let Some(banner) = banner {
         return div().flex().flex_col().flex_1().min_w_0().min_h_0().child(banner).child(text_body(diff, width, cx)).into_any_element();

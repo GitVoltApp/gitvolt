@@ -51,6 +51,9 @@ pub(crate) struct DiffData {
     pub(super) widest: usize,
     /// A Markdown file's two texts, for its rendered views.
     pub(crate) raw: Option<(Arc<str>, Arc<str>)>,
+    /// The rendered view or the table shows, so nothing's aligned yet: `raw` waits for Source (`source`). Whether each side
+    /// is there (an absent one is `""` in `raw`).
+    pub(crate) waiting: Option<(bool, bool)>,
 }
 
 /// How many bytes `a` and `b` start with alike, compared a block at a time.
@@ -74,7 +77,32 @@ impl DiffData {
         let (mut a, mut b) = (Side::new(old), Side::new(new));
         mark_words(&ops, &old_raw, &new_raw, &mut a, &mut b);
         let widest = a.lines.iter().chain(&b.lines).map(|l| l.text.len()).max().unwrap_or(0);
-        Self { old: a, new: b, ops, has_old: old.is_some(), encoding, eol_only, widest, raw: None }
+        Self { old: a, new: b, ops, has_old: old.is_some(), encoding, eol_only, widest, raw: None, waiting: None }
+    }
+
+    /// The texts of a Markdown file shown Rendered or a CSV shown as a table, with no lines, alignment or colours: the source
+    /// diff under it is built the first time Source shows (web: `TextDiff`'s `defer`).
+    fn waiting(old: Option<&str>, new: Option<&str>, encoding: SharedString, eol_only: bool) -> Self {
+        Self {
+            old: Side::new(None),
+            new: Side::new(None),
+            ops: Vec::new(),
+            has_old: old.is_some(),
+            encoding,
+            eol_only,
+            widest: 0,
+            raw: Some((old.unwrap_or("").into(), new.unwrap_or("").into())),
+            waiting: Some((old.is_some(), new.is_some())),
+        }
+    }
+
+    /// The source diff `waiting` data held back, built (off the UI thread), with its texts to colour; `None` when it's built.
+    pub(crate) fn source(&self, path: &str, ignore_whitespace: bool) -> Option<(Self, Texts)> {
+        let ((has_old, has_new), (old, new)) = (self.waiting?, self.raw.clone()?);
+        let (old, new) = (has_old.then(|| old.to_string()), has_new.then(|| new.to_string()));
+        let mut built = Self::build(old.as_deref(), new.as_deref(), ignore_whitespace, self.encoding.clone(), self.eol_only);
+        built.raw = self.raw.clone();
+        Some((built, Texts { path: path.to_string(), old, new }))
     }
 
     /// After typing: what `build` makes of `after`, from `self`, built of `before` against the same `old`. The two texts
@@ -187,7 +215,8 @@ fn side_bytes(c: &Contents, key: &str) -> Option<(Arc<Vec<u8>>, u64)> {
     Some((bytes, size))
 }
 
-pub(super) fn contents(path: &str, old_path_markdown: bool, c: &Contents, ignore_whitespace: bool, history_file: bool, svg: &SvgRenderer) -> Read {
+/// `defer`: a rendered view or a table will show instead of the source, which waits (`DiffData::waiting`).
+pub(super) fn contents(path: &str, old_path_markdown: bool, c: &Contents, ignore_whitespace: bool, history_file: bool, defer: bool, svg: &SvgRenderer) -> Read {
     let v = &c.v;
     if v["tooLarge"].as_bool() == Some(true) {
         return Read::Notice(Notice::TooLarge);
@@ -213,9 +242,14 @@ pub(super) fn contents(path: &str, old_path_markdown: bool, c: &Contents, ignore
     }
     let (old, new) = (blob_text(&v["old"]), blob_text(&v["new"]));
     let encoding = v["new"]["encoding"].as_str().or(v["old"]["encoding"].as_str()).unwrap_or_default().to_string();
-    let mut built = DiffData::build(old.as_deref(), new.as_deref(), ignore_whitespace, encoding.into(), v["eolOnly"].as_bool() == Some(true));
+    let eol_only = v["eolOnly"].as_bool() == Some(true);
     // A Markdown file's rendered view and a CSV's or TSV's table read the texts as they are.
-    if crate::md::files::is_markdown_path(path) || old_path_markdown || crate::delimited::delimiter_of(path).is_some() {
+    let rendered = crate::md::files::is_markdown_path(path) || old_path_markdown || crate::delimited::delimiter_of(path).is_some();
+    if rendered && defer {
+        return Read::Text(Arc::new(DiffData::waiting(old.as_deref(), new.as_deref(), encoding.into(), eol_only)), Texts { path: path.to_string(), old: None, new: None });
+    }
+    let mut built = DiffData::build(old.as_deref(), new.as_deref(), ignore_whitespace, encoding.into(), eol_only);
+    if rendered {
         built.raw = Some((old.as_deref().unwrap_or("").into(), new.as_deref().unwrap_or("").into()));
     }
     let data = Arc::new(built);

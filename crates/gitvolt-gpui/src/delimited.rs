@@ -429,6 +429,13 @@ impl DiffState {
         }
     }
 
+    /// The source diff built under the table (`GitVolt::build_source`): the same texts, so its parse and columns stay.
+    pub(crate) fn rekey_table(&self, from: &std::sync::Arc<crate::diff::view::DiffData>, to: &std::sync::Arc<crate::diff::view::DiffData>) {
+        if let Some(c) = self.table.borrow_mut().as_mut().filter(|c| c.key.0 == std::sync::Arc::as_ptr(from) as *const u8 as usize) {
+            c.key.0 = std::sync::Arc::as_ptr(to) as *const u8 as usize;
+        }
+    }
+
     /// The table shows in the editor's place: Table picked, and nothing kept it from being one.
     pub(crate) fn shows_table(&self) -> bool {
         !self.table_source && self.table_shown().is_some_and(|s| !matches!(*s, Shown::Note(_)))

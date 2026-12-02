@@ -51,8 +51,10 @@ of each was already here, the branch building against their core:
   payload in process (`Api::graph_payload`), and redraws every frame anyway. Monaco's legacy algorithm and model
   cache, typing after a save (Monaco's model), hidden tabs' canvases and PDFs, the message pump, the spare renderer,
   deferred filters and pickers built when opened (React's rendering work).
-- **Not ported:** a Markdown or CSV file shown Rendered still builds its source diff at once, where the web's waits
-  for Source.
+- **Ported, rendered views wait for Source (`diff/view/data.rs`'s `DiffData::waiting`, `GitVolt::build_source`):** a
+  Markdown file's rendered diff and a CSV's or TSV's table diff hold only the two texts; the source diff (aligned, its
+  words marked, coloured) is built the first time the source shows (Source picked, or the rendered view or the table
+  can't be one), then kept, so a read again builds it at once, as the web's `kept`. Each view keeps its own scroll.
 
 ## GitVolt 1.6.3 and main (de85bd2)
 
