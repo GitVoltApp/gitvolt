@@ -351,16 +351,16 @@ Known, in the area that's there:
 [zed-industries/zed#66275](https://github.com/zed-industries/zed/issues/66275) advises: crates.io's
 0.2.2 is a year behind. Both are Apache-2.0. Zed's `editor`, `multi_buffer`, `language`, `markdown`
 and `ui` are GPL, so GitVolt can't use them; the diff editor has to be its own. `image` (MIT/Apache) was
-already in the lockfile through gpui. The revision is Zed's `v1.27.0` commit plus two patches of GitVolt's, see below. Every crate the
+already in the lockfile through gpui. The revision is Zed's `v1.27.0` commit plus three patches of GitVolt's, see below. Every crate the
 binary links on Linux is under an allowed license, checked by `cargo about generate --offline --locked --fail -c about.toml -m crates/gitvolt-gpui/Cargo.toml` (cargo-about 0.9.2, under `target/bench/work/tools`), the first time that's been run on this crate: nothing refused, on 593 crates: 537 MIT, 19 Unicode-3.0, 16 Apache-2.0, 10 BSD-3-Clause, 6 ISC, 3 Zlib, 2 CC0-1.0, 2 MPL-2.0 (`option-ext`, `uluru`: the allow-list's weak, file-level copyleft), 1 BSD-2-Clause, 1 CDLA-Permissive-2.0. No copyleft is chosen: the only GPL in an expression is `self_cell`'s `Apache-2.0 OR GPL-2.0-only`, used as Apache-2.0. `about.toml`'s `private = { ignore = true }` leaves out what isn't published, so Zed's crates (`gpui_*`, `collections`, `refineable`, `scheduler`, `sum_tree`, `http_client`, all Apache-2.0 by `cargo metadata`) aren't in that list and need adding by hand or by a config of this build's own. A release of this build isn't wired up; `docs/licensing.md` says what its notices would be made from.
 
 ### Zed, patched
 
 Every Zed crate comes from the `gitvolt/v1.27.0` branch of the
 [GitVoltApp/zed](https://github.com/GitVoltApp/zed/tree/gitvolt/v1.27.0) fork, at
-[`aa636c1`](https://github.com/GitVoltApp/zed/commit/aa636c1c2444554326e8772100573523b9ab32ac), one revision for all of
+[`0b03204`](https://github.com/GitVoltApp/zed/commit/0b032049e4f8d564895029b39709a99e34dc64d8), one revision for all of
 them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of any. The branch is Zed's `v1.27.0`
-(`c84af5b`) and two commits, each written to go upstream as it is:
+(`c84af5b`) and three commits, each written to go upstream as it is:
 
 - [`3801717`](https://github.com/GitVoltApp/zed/commit/3801717360afd9e1a4b243cec4bacf92e2ed69f3) `gpui`: layout at
   1/64 device px. GPUI rounds every authored length and measured text box to whole device pixels before layout, then
@@ -373,6 +373,12 @@ them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of an
   and drew with no variation coordinates, so Ubuntu as Ubuntu 26.04 ships it (one `[wdth,wght]` file per style) had
   no bold and was lighter than Chromium's. A face with a `wght` axis asked for another weight now gets an instance at
   that weight, shaped, measured and drawn there; static faces are untouched.
+- [`0b03204`](https://github.com/GitVoltApp/zed/commit/0b032049e4f8d564895029b39709a99e34dc64d8) `gpui_wgpu`: colour
+  emoji. A face without Latin letters was dropped when its family loaded, so "Noto Color Emoji" never reached a font's
+  fallbacks and cosmic-text's own fallback drew "☹️", "❤️" or "😀" from a black-and-white font (DejaVu Sans), and the
+  emoji variation selector was ignored. Such a face now loads (it leads a font only when fallbacks follow it, as a CSS
+  list can, so the settings' preview of "Noto Color Emoji" draws as Chromium's), and a grapheme that asks for emoji
+  presentation goes to a colour font: the font's own, else the system's.
 
 To move to a newer Zed: rebase the branch (or a new `gitvolt/<tag>` one) onto the tag, push it, and point every Zed
 entry in `crates/gitvolt-gpui/Cargo.toml` at the new commit. A patch that Zed has taken upstream drops out of the
