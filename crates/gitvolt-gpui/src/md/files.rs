@@ -238,6 +238,24 @@ impl GitVolt {
         crate::ui::modal::open(crate::ui::modal::Modal::new("md-field-demo", move |_, _| div().w(px(560.)).child(shown.clone()).into_any_element()).width(600.).focus(focus), window, cx);
     }
 
+    /// Whether the open file has a Source and a Rendered (or Table) view to switch between.
+    pub(crate) fn can_toggle_rendered(&self) -> bool {
+        self.tabs.get(self.active).and_then(|t| t.diff.as_ref()).is_some_and(|d| is_markdown(&d.file) || crate::delimited::delimiter_of(&d.file.path).is_some())
+    }
+
+    /// Ctrl+Shift+V: the open Markdown file between Source and Rendered, a CSV or TSV between Source and Table
+    /// (web: `diff.toggleRendered`).
+    pub(crate) fn toggle_rendered(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.tabs.get(self.active).and_then(|t| t.diff.as_ref()) else { return };
+        if is_markdown(&d.file) {
+            let pick = if d.markdown == MdPick::Source { MdPick::Rendered } else { MdPick::Source };
+            self.pick_markdown(pick, cx);
+        } else if crate::delimited::delimiter_of(&d.file.path).is_some() {
+            let source = !d.table_source;
+            self.pick_table(source, cx);
+        }
+    }
+
     fn pick_markdown(&mut self, pick: MdPick, cx: &mut Context<Self>) {
         self.prefs["markdownView"] = serde_json::json!(if pick == MdPick::Rendered { "rendered" } else { "source" });
         self.save_layout();

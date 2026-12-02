@@ -665,6 +665,16 @@ impl GitVolt {
         cx.notify();
     }
 
+    /// Alt+4: the keyboard to the open file.
+    pub(crate) fn focus_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.side.keys = None;
+            tab.keys = crate::app::KeyArea::Diff;
+        }
+        cx.notify();
+    }
+
     pub(crate) fn set_find_text(&mut self, q: &str, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let (input, id) = (tab.find.input.clone(), tab.id);

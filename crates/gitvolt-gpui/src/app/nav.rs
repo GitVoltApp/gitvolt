@@ -92,6 +92,21 @@ impl GitVolt {
     }
 
     /// Rename…: a display name for the tab; the repository is unchanged.
+    /// Shift+↓/↑: the graph's selection grows; with a file open, the next or previous change (`changeKeys.ts`). A field
+    /// keeps them, extending its own selection.
+    pub(super) fn shift_arrow(&mut self, down: bool, window: &Window, cx: &mut Context<Self>) {
+        if crate::ui::input::is_typing(window) {
+            return cx.propagate();
+        }
+        if self.extend(down, cx) {
+            return;
+        }
+        if self.diff_open() {
+            return self.step_change(down, cx);
+        }
+        cx.propagate();
+    }
+
     pub(super) fn diff_open(&self) -> bool {
         self.tabs.get(self.active).is_some_and(|t| t.diff.is_some())
     }

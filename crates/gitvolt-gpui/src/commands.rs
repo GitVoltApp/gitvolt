@@ -91,6 +91,11 @@ pub(crate) fn resolve_chord(chord: &str) -> String {
     resolve_on(chord, cfg!(target_os = "macos"))
 }
 
+/// A chord by its Linux names, as the CEF panel's exported list has them.
+pub(crate) fn resolve_on_linux(chord: &str) -> String {
+    resolve_on(chord, false)
+}
+
 fn resolve_on(chord: &str, mac: bool) -> String {
     match chord.strip_prefix("Mod+") {
         Some(rest) => format!("{}+{rest}", if mac { "Cmd" } else { "Ctrl" }),
@@ -267,8 +272,12 @@ fn all() -> Vec<Command> {
         Command::new("view.focusGraph", "Focus the graph", View, "git-graph", "Put the keyboard in the graph (closing the open file, as Esc does)", &["Alt+2"]).when(has_tab).hidden().run(|v, window, cx| v.focus_graph(window, cx)),
         Command::new("view.focusFiles", "Focus the file list", View, "list", "Put the keyboard in the file list", &["Alt+3"]).when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.files.is_some())).hidden().run(|v, window, cx| v.focus_files(window, cx)),
         Command::new("diff.showHex", "Show hex", View, "type", "Switch a PDF, sound, film or font between its view and its hex", &[]).when(|v, _| v.tabs.get(v.active).and_then(|t| t.diff.as_ref()).is_some_and(|d| d.pdf.is_some() || d.media.is_some())).run(|v, _, cx| v.toggle_rich_hex(cx)),
-        Command::new("diff.nextChange", "Next change", View, "arrow-down", "Go to the next change in the diff", &["F7"]).when(file_open).hidden().run(|v, _, cx| v.step_change(true, cx)),
-        Command::new("diff.prevChange", "Previous change", View, "arrow-up", "Go to the previous change in the diff", &["Shift+F7"]).when(file_open).hidden().run(|v, _, cx| v.step_change(false, cx)),
+        Command::new("view.focusDiff", "Focus the diff", View, "file-code", "Put the keyboard in the open file", &["Alt+4"]).when(file_open).hidden().run(|v, window, cx| v.focus_diff(window, cx)),
+        // Shift+↓/↑ outside a field step too: the window's Extend actions take them (`app.rs`), as `changeKeys.ts`.
+        Command::new("diff.nextChange", "Next change", View, "arrow-down", "Go to the next change in the diff", &["F7", "Shift+Down"]).when(file_open).hidden().run(|v, _, cx| v.step_change(true, cx)),
+        Command::new("diff.prevChange", "Previous change", View, "arrow-up", "Go to the previous change in the diff", &["Shift+F7", "Shift+Up"]).when(file_open).hidden().run(|v, _, cx| v.step_change(false, cx)),
+        // In a text box it's the field's (Paste as plain text).
+        Command::new("diff.toggleRendered", "Toggle Source / Rendered", View, "type", "Switch the open Markdown or HTML file between its source and its rendered view, or a CSV or TSV file between its source and its table", &["Mod+Shift+V"]).yields().hidden().when(|v, _| v.can_toggle_rendered()).run(|v, _, cx| v.toggle_rendered(cx)),
         Command::new("diff.nextFile", "Next file", View, "file-down", "Open the next file in the file list", &["F8"]).when(file_open).hidden().run(|v, _, cx| v.step_files(true, cx)),
         Command::new("diff.prevFile", "Previous file", View, "file-up", "Open the previous file in the file list", &["Shift+F8"]).when(file_open).hidden().run(|v, _, cx| v.step_files(false, cx)),
         Command::new("diff.mode.hunk", "Hunk diff view", View, "type", "Show the diff as Hunk", &["Mod+Shift+1"]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Hunk))),

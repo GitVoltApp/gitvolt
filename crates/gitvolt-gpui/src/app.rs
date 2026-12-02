@@ -507,16 +507,8 @@ impl Render for GitVolt {
             }))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.arrow(true, cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.arrow(false, cx)))
-            .on_action(cx.listener(|this, _: &ExtendNext, window, cx| {
-                if crate::ui::input::is_typing(window) || !this.extend(true, cx) {
-                    cx.propagate();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &ExtendPrevious, window, cx| {
-                if crate::ui::input::is_typing(window) || !this.extend(false, cx) {
-                    cx.propagate();
-                }
-            }))
+            .on_action(cx.listener(|this, _: &ExtendNext, window, cx| this.shift_arrow(true, window, cx)))
+            .on_action(cx.listener(|this, _: &ExtendPrevious, window, cx| this.shift_arrow(false, window, cx)))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy_selection(cx)))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
             .on_action(cx.listener(|this, _: &PageDown, window, cx| this.page(true, window, cx)))

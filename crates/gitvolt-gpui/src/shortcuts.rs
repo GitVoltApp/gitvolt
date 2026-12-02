@@ -2,7 +2,7 @@
 //! themselves, by section, with a filter box. The web UI has no rebinding, so neither has this.
 
 use crate::app::{GitVolt, icon};
-use crate::commands::{self, Group};
+use crate::commands;
 use crate::theme;
 use crate::ui::controls::{self, keycaps};
 use crate::ui::input::TextInput;
@@ -11,112 +11,110 @@ use crate::ui::tooltip::tip;
 use gpui::prelude::*;
 use gpui::*;
 
+/// A key a view handles itself, by the CEF list's id: what it's bound to here (the list has its label and context).
 struct H {
     id: &'static str,
-    section: &'static str,
-    label: &'static str,
     keys: &'static [&'static str],
-    context: &'static str,
 }
 
 /// The hints: `registerKeyHints` across the web UI, for keys that aren't app actions.
 const HINTS: &[H] = &[
-    H { id: "key.commit", section: "Commit message", label: "Commit", keys: &["Mod+Enter"], context: "(when in message input)" },
-    H { id: "key.msgNext", section: "Commit message", label: "Summary to description", keys: &["Enter"], context: "(when in the summary)" },
-    H { id: "key.gitmoji", section: "Commit message", label: "Pick an emoji (gitmojis first)", keys: &[":"], context: "(in the message)" },
-    H { id: "key.msgBlur", section: "Commit message", label: "Leave the message input", keys: &["Esc"], context: "(when in message input)" },
-    H { id: "key.textSizeIn", section: "Diff", label: "Larger text (over code: the code; over rendered Markdown: the reading text; also Ctrl+wheel)", keys: &["Mod+="], context: "" },
-    H { id: "key.textSizeOut", section: "Diff", label: "Smaller text (over a file or diff)", keys: &["Mod+-"], context: "" },
-    H { id: "key.textSizeReset", section: "Diff", label: "Reset the text size (over a file or diff)", keys: &["Mod+0"], context: "" },
-    H { id: "key.pdfZoom", section: "Diff", label: "Zoom a PDF in / out, or back to Fit width", keys: &["Mod+=", "Mod+-", "Mod+0"], context: "(over a PDF; also Ctrl+wheel)" },
-    H { id: "key.mdPreview", section: "Markdown", label: "Switch between Write and Preview", keys: &["Mod+Shift+P"], context: "(when writing a comment or description)" },
-    H { id: "lightbox.zoom", section: "Image viewer", label: "Zoom in / out", keys: &["+", "-"], context: "(or the mouse wheel)" },
-    H { id: "lightbox.fit", section: "Image viewer", label: "Fit to the window", keys: &["0"], context: "" },
-    H { id: "lightbox.actual", section: "Image viewer", label: "Actual size (100%)", keys: &["1"], context: "" },
-    H { id: "lightbox.pan", section: "Image viewer", label: "Pan a zoomed image", keys: &["Left", "Right", "Up", "Down"], context: "(or drag it)" },
-    H { id: "lightbox.close", section: "Image viewer", label: "Close", keys: &["Esc"], context: "" },
-    H { id: "lightbox.open", section: "Image viewer", label: "View an image full size", keys: &["Enter"], context: "(when an image in a comment has focus; or click it)" },
-    H { id: "key.reviewCardLeave", section: "Merge request", label: "Leave the comment card for the diff", keys: &["Esc"], context: "(on a comment card in the diff)" },
-    H { id: "key.reviewIconExpand", section: "Merge request", label: "Expand a collapsed thread", keys: &["Enter", "Space"], context: "" },
-    H { id: "key.reviewIconLeave", section: "Merge request", label: "Leave a collapsed thread for the diff", keys: &["Esc"], context: "" },
-    H { id: "key.reviewAdd", section: "Merge request", label: "Add the comment to your review", keys: &["Mod+Enter"], context: "(when writing a comment in the diff)" },
-    H { id: "key.reviewCancel", section: "Merge request", label: "Cancel the comment (arms first when it has text)", keys: &["Esc"], context: "(when writing a comment in the diff)" },
-    H { id: "key.reviewDraftSave", section: "Merge request", label: "Save the edited pending comment", keys: &["Mod+Enter"], context: "(when editing a pending comment in the diff)" },
-    H { id: "key.reviewDraftCancel", section: "Merge request", label: "Leave the edit", keys: &["Esc"], context: "(when editing a pending comment in the diff)" },
-    H { id: "key.renderedReviewCardLeave", section: "Merge request", label: "Leave the comment card for the rendered diff", keys: &["Esc"], context: "(on a comment card in the rendered Markdown diff)" },
-    H { id: "key.fc.move", section: "Settings", label: "Move the focused scope up or down", keys: &["Alt+↑", "Alt+↓"], context: "on the File colours page" },
-    H { id: "key.fc.paste", section: "Settings", label: "Paste scopes from the clipboard", keys: &["Mod+V"], context: "on the File colours page" },
-    H { id: "key.mrCreate", section: "Merge request", label: "Create the merge/pull request", keys: &["Mod+Enter"], context: "(when writing the title or description)" },
-    H { id: "key.mrReview", section: "Merge request", label: "Submit the review (Comment, Approve or Request changes)", keys: &["Mod+Enter"], context: "(in the review composer)" },
-    H { id: "key.mrNoteSave", section: "Merge request", label: "Save the edited comment", keys: &["Mod+Enter"], context: "(when editing a comment)" },
-    H { id: "key.mrNoteCancel", section: "Merge request", label: "Cancel the edit, or close the reaction picker", keys: &["Esc"], context: "(when editing a comment or picking a reaction)" },
-    H { id: "key.mrReply", section: "Merge request", label: "Send the comment or reply", keys: &["Mod+Enter"], context: "(when writing a comment)" },
-    H { id: "key.mrReplyResolve", section: "Merge request", label: "Reply and resolve the thread (or unresolve it)", keys: &["Mod+Shift+Enter"], context: "(when replying in a resolvable thread)" },
-    H { id: "key.stackCreate", section: "Merge request", label: "Create the stack of merge/pull requests", keys: &["Mod+Enter"], context: "(in the Create stack dialog)" },
-    H { id: "key.reveal.open", section: "Graph", label: "Show the commits a collapsed branch or folded merge holds", keys: &["Enter"], context: "(on a ⋮ row or a folded merge)" },
-    H { id: "key.reveal.move", section: "Graph", label: "Select the previous / next hidden commit", keys: &["Up", "Down"], context: "(in a reveal panel)" },
-    H { id: "key.reveal.close", section: "Graph", label: "Close the reveal panel", keys: &["Esc"], context: "(while one is open)" },
-    H { id: "key.fh.close", section: "File history", label: "Close file history", keys: &["Esc"], context: "(when not typing)" },
-    H { id: "key.rb.action", section: "Rebase editor", label: "Pick / Reword / Squash / Fixup / Drop / Edit", keys: &["P", "R", "S", "F", "D", "E"], context: "(when a row is selected)" },
-    H { id: "key.rb.move", section: "Rebase editor", label: "Move row", keys: &["Mod+Up", "Mod+Down"], context: "" },
-    H { id: "key.rb.msg", section: "Rebase editor", label: "Edit message", keys: &["Enter"], context: "(when a row is selected)" },
-    H { id: "key.rb.save", section: "Rebase editor", label: "Save the plan", keys: &["Mod+Enter"], context: "" },
-    H { id: "key.rb.cancel", section: "Rebase editor", label: "Cancel", keys: &["Esc"], context: "" },
-    H { id: "key.ghost.open", section: "Navigation", label: "List the hidden branches that start at a commit", keys: &["Enter"], context: "on a commit hidden branches fork from" },
-    H { id: "key.ghost.close", section: "Navigation", label: "Close the hidden branches list", keys: &["Esc"], context: "when it is open" },
-    H { id: "key.altclick.branch", section: "Navigation", label: "Hide or show a branch, tag or folder", keys: &["Alt+Click"], context: "branch or tag chip, sidebar branch, tag or folder" },
-    H { id: "key.bp.move", section: "Settings", label: "Move the focused preset or rule up or down", keys: &["Alt+↑", "Alt+↓"], context: "on the Branch presets page" },
-    H { id: "key.bp.paste", section: "Settings", label: "Paste a branch preset from the clipboard", keys: &["Mod+V"], context: "on the Branch presets page" },
-    H { id: "key.esc.file", section: "Navigation", label: "Close the open file or leave compare", keys: &["Esc"], context: "(when not typing)" },
-    H { id: "graph.move", section: "Graph", label: "Select previous / next commit", keys: &["Up", "Down"], context: "(when the graph has focus)" },
-    H { id: "graph.page", section: "Graph", label: "Page up / down", keys: &["PageUp", "PageDown"], context: "(when the graph has focus)" },
-    H { id: "graph.ends", section: "Graph", label: "First / last commit", keys: &["Home", "End"], context: "(when the graph has focus)" },
-    H { id: "graph.range", section: "Graph", label: "Extend the selection", keys: &["Shift+Up", "Shift+Down"], context: "(when the graph has focus)" },
-    H { id: "graph.open", section: "Graph", label: "Open the selected commit's first changed file", keys: &["Right", "Enter"], context: "(when the graph has focus)" },
-    H { id: "graph.menu", section: "Graph", label: "Context menu", keys: &["Shift+F10", "Menu"], context: "(when the graph has focus)" },
-    H { id: "graph.draft", section: "Graph", label: "Leave the WIP summary box", keys: &["Esc", "Enter"], context: "(when in the WIP summary input)" },
-    H { id: "files.move", section: "File list", label: "Previous / next file", keys: &["Up", "Down"], context: "(when the file list has focus)" },
-    H { id: "files.page", section: "File list", label: "Page up / down", keys: &["PageUp", "PageDown"], context: "(when the file list has focus)" },
-    H { id: "files.ends", section: "File list", label: "First / last file", keys: &["Home", "End"], context: "(when the file list has focus)" },
-    H { id: "files.expand", section: "File list", label: "Expand folder, or open the file", keys: &["Right"], context: "(when the file list has focus)" },
-    H { id: "files.collapse", section: "File list", label: "Collapse folder, or close the diff", keys: &["Left"], context: "(when the file list has focus)" },
-    H { id: "files.toggle", section: "File list", label: "Open or close the file, toggle a folder", keys: &["Enter", "Space"], context: "(when the file list has focus)" },
-    H { id: "files.menu", section: "File list", label: "Context menu", keys: &["Shift+F10", "Menu"], context: "(when the file list has focus)" },
-    H { id: "files.filter", section: "File list", label: "Close the file filter", keys: &["Esc"], context: "(when in the filter input)" },
-    H { id: "files.filterLeave", section: "File list", label: "Clear the file filter", keys: &["Esc"], context: "(when in the filter input)" },
-    H { id: "files.create", section: "File list", label: "Create the file / cancel", keys: &["Enter", "Esc"], context: "(when naming a new file)" },
-    H { id: "stage.undo", section: "Staging", label: "Undo the last staging action", keys: &["Mod+Z"], context: "(when in the diff view or WIP file list)" },
-    H { id: "stage.redo", section: "Staging", label: "Redo the staging action", keys: &["Mod+Shift+Z"], context: "(when in the diff view or WIP file list)" },
-    H { id: "sb.move", section: "Sidebar", label: "Previous / next row", keys: &["Up", "Down"], context: "(when the sidebar has focus)" },
-    H { id: "sb.ends", section: "Sidebar", label: "First / last row", keys: &["Home", "End"], context: "(when the sidebar has focus)" },
-    H { id: "sb.open", section: "Sidebar", label: "Activate the row", keys: &["Enter", "Space"], context: "(when the sidebar has focus)" },
-    H { id: "sb.expand", section: "Sidebar", label: "Expand / collapse a group", keys: &["Right", "Left"], context: "(when the sidebar has focus)" },
-    H { id: "sb.hide", section: "Sidebar", label: "Hide or show the branch or folder in the graph", keys: &["H"], context: "(when the sidebar has focus)" },
-    H { id: "sb.filter", section: "Sidebar", label: "Clear the filter / move into the list", keys: &["Esc", "Down"], context: "(when in the sidebar filter)" },
-    H { id: "sb.resize", section: "Sidebar", label: "Reset the width", keys: &["Enter"], context: "(when the resize handle has focus)" },
-    H { id: "find.next", section: "Find", label: "Next match", keys: &["Enter", "Down"], context: "(when in the find box)" },
-    H { id: "find.prev", section: "Find", label: "Previous match", keys: &["Shift+Enter", "Up"], context: "(when in the find box)" },
-    H { id: "find.close", section: "Find", label: "Close find", keys: &["Esc"], context: "(when in the find box)" },
-    H { id: "pal.move", section: "Command palette", label: "Previous / next result", keys: &["Up", "Down"], context: "(when the palette is open)" },
-    H { id: "pal.run", section: "Command palette", label: "Run the result", keys: &["Enter"], context: "(when the palette is open)" },
-    H { id: "pal.close", section: "Command palette", label: "Close", keys: &["Esc"], context: "(when the palette is open)" },
-    H { id: "merge.step", section: "Merge tool", label: "Next / previous conflict", keys: &["F7", "Shift+F7"], context: "" },
-    H { id: "merge.save", section: "Merge tool", label: "Save the result", keys: &["Mod+S"], context: "" },
-    H { id: "merge.toggle", section: "Merge tool", label: "Toggle the conflict at the cursor", keys: &["Space"], context: "(when the cursor is in a conflict)" },
-    H { id: "tabs.rename", section: "Navigation", label: "Commit / cancel a tab rename", keys: &["Enter", "Esc"], context: "(when renaming a tab)" },
-    H { id: "tabs.activate", section: "Navigation", label: "Activate the focused tab", keys: &["Enter", "Space"], context: "(when a tab has focus)" },
-    H { id: "tabs.groupToggle", section: "Navigation", label: "Collapse / expand the tab group", keys: &["Enter", "Space"], context: "(when a group chip has focus)" },
-    H { id: "tabs.groupMenu", section: "Navigation", label: "Tab group menu (colour, name, actions)", keys: &["Shift+F10", "Menu"], context: "(when a group chip has focus)" },
-    H { id: "tabs.groupList", section: "Navigation", label: "List the group's tabs; move, switch, close", keys: &["Down", "Up", "Enter", "Esc"], context: "(when a group chip has focus)" },
-    H { id: "dlg.close", section: "Dialogs and menus", label: "Close the dialog / menu", keys: &["Esc"], context: "" },
-    H { id: "menu.move", section: "Dialogs and menus", label: "Move in a menu", keys: &["Up", "Down", "Left", "Right", "Home", "End", "Enter"], context: "(when a menu is open)" },
-    H { id: "img.swipe", section: "Diff", label: "Move the swipe handle", keys: &["Left", "Right"], context: "(when the swipe handle has focus)" },
-    H { id: "diff.save", section: "Diff", label: "Save the working copy", keys: &["Mod+S"], context: "(when editing a file)" },
-    H { id: "themeFloat.move", section: "Theme editor", label: "Move the floating theme editor", keys: &["Alt+Left", "Alt+Right", "Alt+Up", "Alt+Down"], context: "(when its title bar has focus; or drag it)" },
-    H { id: "themeFloat.done", section: "Theme editor", label: "Back to Settings", keys: &["Esc"], context: "(when the floating theme editor has focus)" },
-    H { id: "key.zoomIn", section: "Navigation", label: "Zoom in", keys: &["Mod+="], context: "" },
-    H { id: "key.zoomOut", section: "Navigation", label: "Zoom out", keys: &["Mod+-"], context: "" },
-    H { id: "key.zoomReset", section: "Navigation", label: "Reset zoom", keys: &["Mod+0"], context: "" },
+    H { id: "key.commit", keys: &["Mod+Enter"] },
+    H { id: "key.msgNext", keys: &["Enter"] },
+    H { id: "key.gitmoji", keys: &[":"] },
+    H { id: "key.msgBlur", keys: &["Esc"] },
+    H { id: "key.textSizeIn", keys: &["Mod+="] },
+    H { id: "key.textSizeOut", keys: &["Mod+-"] },
+    H { id: "key.textSizeReset", keys: &["Mod+0"] },
+    H { id: "key.pdfZoom", keys: &["Mod+=", "Mod+-", "Mod+0"] },
+    H { id: "key.mdPreview", keys: &["Mod+Shift+P"] },
+    H { id: "lightbox.zoom", keys: &["+", "-"] },
+    H { id: "lightbox.fit", keys: &["0"] },
+    H { id: "lightbox.actual", keys: &["1"] },
+    H { id: "lightbox.pan", keys: &["Left", "Right", "Up", "Down"] },
+    H { id: "lightbox.close", keys: &["Esc"] },
+    H { id: "lightbox.open", keys: &["Enter"] },
+    H { id: "key.reviewCardLeave", keys: &["Esc"] },
+    H { id: "key.reviewIconExpand", keys: &["Enter", "Space"] },
+    H { id: "key.reviewIconLeave", keys: &["Esc"] },
+    H { id: "key.reviewAdd", keys: &["Mod+Enter"] },
+    H { id: "key.reviewCancel", keys: &["Esc"] },
+    H { id: "key.reviewDraftSave", keys: &["Mod+Enter"] },
+    H { id: "key.reviewDraftCancel", keys: &["Esc"] },
+    H { id: "key.renderedReviewCardLeave", keys: &["Esc"] },
+    H { id: "key.fc.move", keys: &["Alt+↑", "Alt+↓"] },
+    H { id: "key.fc.paste", keys: &["Mod+V"] },
+    H { id: "key.mrCreate", keys: &["Mod+Enter"] },
+    H { id: "key.mrReview", keys: &["Mod+Enter"] },
+    H { id: "key.mrNoteSave", keys: &["Mod+Enter"] },
+    H { id: "key.mrNoteCancel", keys: &["Esc"] },
+    H { id: "key.mrReply", keys: &["Mod+Enter"] },
+    H { id: "key.mrReplyResolve", keys: &["Mod+Shift+Enter"] },
+    H { id: "key.stackCreate", keys: &["Mod+Enter"] },
+    H { id: "key.reveal.open", keys: &["Enter"] },
+    H { id: "key.reveal.move", keys: &["Up", "Down"] },
+    H { id: "key.reveal.close", keys: &["Esc"] },
+    H { id: "key.fh.close", keys: &["Esc"] },
+    H { id: "key.rb.action", keys: &["P", "R", "S", "F", "D", "E"] },
+    H { id: "key.rb.move", keys: &["Mod+Up", "Mod+Down"] },
+    H { id: "key.rb.msg", keys: &["Enter"] },
+    H { id: "key.rb.save", keys: &["Mod+Enter"] },
+    H { id: "key.rb.cancel", keys: &["Esc"] },
+    H { id: "key.ghost.open", keys: &["Enter"] },
+    H { id: "key.ghost.close", keys: &["Esc"] },
+    H { id: "key.altclick.branch", keys: &["Alt+Click"] },
+    H { id: "key.bp.move", keys: &["Alt+↑", "Alt+↓"] },
+    H { id: "key.bp.paste", keys: &["Mod+V"] },
+    H { id: "key.esc.file", keys: &["Esc"] },
+    H { id: "graph.move", keys: &["Up", "Down"] },
+    H { id: "graph.page", keys: &["PageUp", "PageDown"] },
+    H { id: "graph.ends", keys: &["Home", "End"] },
+    H { id: "graph.range", keys: &["Shift+Up", "Shift+Down"] },
+    H { id: "graph.open", keys: &["Right", "Enter"] },
+    H { id: "graph.menu", keys: &["Shift+F10", "Menu"] },
+    H { id: "graph.draft", keys: &["Esc", "Enter"] },
+    H { id: "files.move", keys: &["Up", "Down"] },
+    H { id: "files.page", keys: &["PageUp", "PageDown"] },
+    H { id: "files.ends", keys: &["Home", "End"] },
+    H { id: "files.expand", keys: &["Right"] },
+    H { id: "files.collapse", keys: &["Left"] },
+    H { id: "files.toggle", keys: &["Enter", "Space"] },
+    H { id: "files.menu", keys: &["Shift+F10", "Menu"] },
+    H { id: "files.filter", keys: &["Esc"] },
+    H { id: "files.filterLeave", keys: &["Esc"] },
+    H { id: "files.create", keys: &["Enter", "Esc"] },
+    H { id: "stage.undo", keys: &["Mod+Z"] },
+    H { id: "stage.redo", keys: &["Mod+Shift+Z"] },
+    H { id: "sb.move", keys: &["Up", "Down"] },
+    H { id: "sb.ends", keys: &["Home", "End"] },
+    H { id: "sb.open", keys: &["Enter", "Space"] },
+    H { id: "sb.expand", keys: &["Right", "Left"] },
+    H { id: "sb.hide", keys: &["H"] },
+    H { id: "sb.filter", keys: &["Esc", "Down"] },
+    H { id: "sb.resize", keys: &["Enter"] },
+    H { id: "find.next", keys: &["Enter", "Down"] },
+    H { id: "find.prev", keys: &["Shift+Enter", "Up"] },
+    H { id: "find.close", keys: &["Esc"] },
+    H { id: "pal.move", keys: &["Up", "Down"] },
+    H { id: "pal.run", keys: &["Enter"] },
+    H { id: "pal.close", keys: &["Esc"] },
+    H { id: "merge.step", keys: &["F7", "Shift+F7"] },
+    H { id: "merge.save", keys: &["Mod+S"] },
+    H { id: "merge.toggle", keys: &["Space"] },
+    H { id: "tabs.rename", keys: &["Enter", "Esc"] },
+    H { id: "tabs.activate", keys: &["Enter", "Space"] },
+    H { id: "tabs.groupToggle", keys: &["Enter", "Space"] },
+    H { id: "tabs.groupMenu", keys: &["Shift+F10", "Menu"] },
+    H { id: "tabs.groupList", keys: &["Down", "Up", "Enter", "Esc"] },
+    H { id: "dlg.close", keys: &["Esc"] },
+    H { id: "menu.move", keys: &["Up", "Down", "Left", "Right", "Home", "End", "Enter"] },
+    H { id: "img.swipe", keys: &["Left", "Right"] },
+    H { id: "diff.save", keys: &["Mod+S"] },
+    H { id: "themeFloat.move", keys: &["Alt+Left", "Alt+Right", "Alt+Up", "Alt+Down"] },
+    H { id: "themeFloat.done", keys: &["Esc"] },
+    H { id: "key.zoomIn", keys: &["Mod+="] },
+    H { id: "key.zoomOut", keys: &["Mod+-"] },
+    H { id: "key.zoomReset", keys: &["Mod+0"] },
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -133,67 +131,48 @@ pub(crate) struct Section {
     rows: Vec<Row>,
 }
 
-const ORDER: [&str; 10] = ["Repo actions", "Navigation", "Edit and search", "Staging", "Commit message", "Diff", "File history", "Merge request", "Rebase editor", "Help"];
+/// The CEF panel's list, as `ui/src/shortcuts/dump.test.ts` exports it (`ui/src/shortcuts/all.json`): every section and
+/// row in its order, keys by their Linux names (Ctrl is the primary modifier). The panel lists exactly that; the command
+/// table and `HINTS` are what's bound here, and a test holds the two together.
+const LIST: &str = include_str!("../assets/shortcuts.json");
 
-fn section_of(group: Group) -> &'static str {
-    match group {
-        Group::File | Group::Repository => "Repo actions",
-        Group::Edit => "Edit and search",
-        Group::View => "Navigation",
-        Group::Help => "Help",
+/// What this build binds to `id`: the command table's chords, else the hint's keys, as they're written (`Mod+…`).
+fn bound(id: &str) -> Vec<String> {
+    if let Some(c) = commands::table().iter().find(|c| c.id == id) {
+        return c.shortcuts.clone();
     }
+    HINTS.iter().find(|h| h.id == id).map_or(Vec::new(), |h| h.keys.iter().map(|k| k.to_string()).collect())
 }
 
-/// Every real binding, usable now or not: the panel is the reference (web: `shortcutSections`).
+/// A key of the list as this platform shows it: the bound chord it names when there's one, so a chord that's Ctrl on a Mac
+/// too (Ctrl+Tab) stays so; else its Ctrl is the primary modifier.
+fn shown_key(key: &str, bound: &[String]) -> String {
+    let chord = bound.iter().find(|b| commands::resolve_on_linux(b) == key).cloned().unwrap_or_else(|| match key.strip_prefix("Ctrl+") {
+        Some(rest) => format!("Mod+{rest}"),
+        None => key.to_string(),
+    });
+    commands::display_chord(&chord)
+}
+
+/// Every shortcut, usable now or not: the panel is the reference (web: `shortcutSections`).
 fn sections() -> Vec<Section> {
-    let mut by: Vec<(String, Vec<Row>)> = Vec::new();
-    let mut add = |section: &str, row: Row| match by.iter_mut().find(|s| s.0 == section) {
-        Some(s) => s.1.push(row),
-        None => by.push((section.to_string(), vec![row])),
-    };
-    let mut seen: Vec<String> = Vec::new();
-    for c in commands::table().iter() {
-        if c.shortcuts.is_empty() {
-            continue;
-        }
-        let key = format!("{}|{}", c.label, c.shortcuts.join(","));
-        if seen.contains(&key) {
-            continue;
-        }
-        seen.push(key);
-        // The web actions' own `section`s.
-        let section = match c.id.split('.').next().unwrap_or_default() {
-            _ if c.id == "review.submit" => "Merge request",
-            "mr" => "Merge request",
-            "review" => "Diff",
-            "submodule" => "Submodules",
-            "irebase" => "Rebase editor",
-            "stage" => "Staging",
-            "commit" => "Commit message",
-            "diff" => "Diff",
-            "history" => "File history",
-            _ => section_of(c.group),
-        };
-        add(section, Row { id: c.id.to_string(), label: c.label.to_string(), keys: c.shortcuts.iter().map(|s| commands::display_chord(s)).collect(), context: String::new() });
-    }
-    for h in HINTS {
-        add(h.section, Row { id: h.id.to_string(), label: h.label.to_string(), keys: h.keys.iter().map(|k| commands::display_chord(k)).collect(), context: h.context.to_string() });
-    }
-    // Only what the web panel lists: its registries are live, so a hint or an action whose module loads or mounts with its
-    // feature (the Markdown editor's, the MR view's and review's, the rebase editor's moves, an edited file's Save) shows
-    // there only once that's been used. This table had every registration site at once, so it listed those too.
-    let order: Vec<&str> = include_str!("../assets/shortcut-order.txt").lines().collect();
-    for (_, rows) in &mut by {
-        rows.retain(|r| order.contains(&r.label.as_str()));
-    }
-    by.retain(|(_, rows)| !rows.is_empty());
-    let rank = |t: &str| ORDER.iter().position(|o| *o == t).unwrap_or(ORDER.len());
-    by.sort_by(|x, y| rank(&x.0).cmp(&rank(&y.0)).then_with(|| x.0.cmp(&y.0)));
-    // In the web's order, which its registries make: `assets/shortcut-order.txt` is that list, read from the panel.
-    for (_, rows) in &mut by {
-        rows.sort_by_key(|r| order.iter().position(|o| *o == r.label).unwrap_or(order.len()));
-    }
-    by.into_iter().map(|(title, rows)| Section { title, rows }).collect()
+    let all: Vec<serde_json::Value> = serde_json::from_str(LIST).unwrap_or_default();
+    all.iter()
+        .map(|s| Section {
+            title: s["section"].as_str().unwrap_or_default().to_string(),
+            rows: s["rows"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .map(|r| {
+                    let id = r["id"].as_str().unwrap_or_default().to_string();
+                    let ours = bound(&id);
+                    let keys = r["keys"].as_array().map_or(&[][..], Vec::as_slice).iter().filter_map(|k| k.as_str()).map(|k| shown_key(k, &ours)).collect();
+                    Row { label: r["label"].as_str().unwrap_or_default().to_string(), keys, context: r["context"].as_str().unwrap_or_default().to_string(), id }
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 /// Rows whose section, label, context or keys contain every word (web: `filterSections`).
@@ -297,37 +276,46 @@ mod tests {
     use super::*;
     use std::prelude::v1::test;
 
-    #[test]
-    fn every_chord_and_the_rebase_editors_bare_keys_are_listed() {
-        let all = sections();
-        assert_eq!(all[0].title, "Repo actions");
-        let rebase = all.iter().find(|s| s.title == "Rebase editor").expect("the rebase editor's section");
-        assert!(rebase.rows.iter().any(|r| r.keys.iter().any(|k| k.len() == 1)), "its letters: {:?}", rebase.rows);
-        assert!(all.iter().flat_map(|s| &s.rows).any(|r| r.id == "file.settings"));
-        assert!(all.iter().flat_map(|s| &s.rows).any(|r| r.id == "graph.move"));
-    }
+    /// The CEF rows this build has no binding for yet, and why.
+    const NOT_BOUND: &[(&str, &str)] = &[
+        ("nav.back", "Back and Forward through the visited MRs, files and commits aren't in this build yet"),
+        ("nav.forward", "Back and Forward through the visited MRs, files and commits aren't in this build yet"),
+    ];
 
     #[test]
-    fn only_what_the_web_panel_lists_each_once() {
-        let rows: Vec<Row> = sections().into_iter().flat_map(|s| s.rows).collect();
-        let mut ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
-        ids.sort();
-        let n = ids.len();
-        ids.dedup();
-        assert_eq!(ids.len(), n, "a row twice");
-        for gone in ["key.mrReply", "key.reviewAdd", "key.mdPreview", "review.comment", "irebase.moveUp", "file.save"] {
-            assert!(!ids.contains(&gone), "{gone}: the web panel lists it only once its feature's up");
+    fn the_panel_is_the_cef_panels_list_in_its_order() {
+        let all: Vec<serde_json::Value> = serde_json::from_str(LIST).unwrap();
+        let ours = sections();
+        assert_eq!(ours.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), all.iter().map(|s| s["section"].as_str().unwrap()).collect::<Vec<_>>());
+        for (s, cef) in ours.iter().zip(&all) {
+            let labels: Vec<&str> = cef["rows"].as_array().unwrap().iter().map(|r| r["label"].as_str().unwrap()).collect();
+            assert_eq!(s.rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), labels, "{}", s.title);
         }
+        let rebase = ours.iter().find(|s| s.title == "Rebase editor").expect("the rebase editor's section");
+        assert!(rebase.rows.iter().any(|r| r.keys.iter().any(|k| k.len() == 1)), "its letters: {:?}", rebase.rows);
     }
 
+    /// Every row of the CEF list is bound here with the same keys (the command table's chords, or a hint's keys, by its
+    /// id), but for `NOT_BOUND`.
     #[test]
-    fn the_mr_and_submodule_chords_are_under_their_own_sections() {
-        let all = sections();
-        let section_of = |id: &str| all.iter().find(|s| s.rows.iter().any(|r| r.id == id)).map(|s| s.title.as_str());
-        assert_eq!(section_of("mr.approve"), Some("Merge request"));
-        assert_eq!(section_of("review.submit"), Some("Merge request"));
-        assert_eq!(section_of("submodule.update"), Some("Submodules"));
-        assert!(all[0].rows.iter().all(|r| !r.id.starts_with("mr.") && !r.id.starts_with("submodule.")), "{:?}", all[0].rows);
+    fn every_cef_row_is_bound_here_with_its_keys() {
+        let all: Vec<serde_json::Value> = serde_json::from_str(LIST).unwrap();
+        let mut wrong = Vec::new();
+        for r in all.iter().flat_map(|s| s["rows"].as_array().unwrap()) {
+            let id = r["id"].as_str().unwrap();
+            if NOT_BOUND.iter().any(|(n, _)| *n == id) {
+                continue;
+            }
+            let ours: Vec<String> = bound(id).iter().map(|k| commands::resolve_on_linux(k)).collect();
+            let cef: Vec<String> = r["keys"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect();
+            if ours != cef {
+                wrong.push(format!("{id}: CEF {cef:?}, here {ours:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        for (id, _) in NOT_BOUND {
+            assert!(commands::table().iter().find(|c| c.id == *id).is_none_or(|c| c.run.is_none()), "{id} is bound now: take it off NOT_BOUND");
+        }
     }
 
     #[test]

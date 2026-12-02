@@ -59,7 +59,7 @@ impl GitVolt {
             let dst = format!("{}/{}", o["remote"].as_str().unwrap_or_default(), o["dst"].as_str().unwrap_or_default());
             let branch = o["branch"].as_str().unwrap_or_default();
             let done = match o["forced"].as_str() {
-                Some(kind) => format!("Force-pushed {branch} (with lease): it was {}", if kind == "rebase" { "rebased" } else { "amended" }),
+                Some(kind) => format!("Force pushed {branch} with lease ({} locally)", if kind == "rebase" { "rebased" } else { "amended" }),
                 None => format!("Pushed {branch} to {dst}"),
             };
             let shown = if o["upToDate"].as_bool() == Some(true) { format!("{dst} is up to date") } else { done.clone() };

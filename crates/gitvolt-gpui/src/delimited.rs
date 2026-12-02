@@ -436,7 +436,7 @@ impl DiffState {
 }
 
 impl GitVolt {
-    fn pick_table(&mut self, source: bool, cx: &mut Context<Self>) {
+    pub(crate) fn pick_table(&mut self, source: bool, cx: &mut Context<Self>) {
         SOURCE_PICKED.with(|c| c.set(source));
         if !self.prefs.is_object() {
             self.prefs = serde_json::json!({});
