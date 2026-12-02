@@ -423,33 +423,39 @@ fn text_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -> AnyElem
         .into_any_element()
 }
 
-/// An HTML file's bar: this build doesn't draw pages (the web's rendered view), so each side opens in the browser.
+/// An HTML file's bar: this build doesn't draw pages (the web's rendered view), so each side opens in the browser, the old
+/// one's button on the left and the new one's on the right, as the sides are.
 fn page_bar(diff: &DiffState, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
     let f = &diff.file;
     if !crate::open_in::is_html(&f.path) && !f.old_path.as_deref().is_some_and(crate::open_in::is_html) {
         return None;
     }
     let present = |v: &Value| !v.is_null() && v["kind"].as_str() != Some("absent");
-    let in_diff = diff.view == ViewKind::Diff;
-    let sides: Vec<(bool, &'static str)> = if in_diff { [(true, "Open old in browser"), (false, "Open new in browser")].into_iter().filter(|(old, _)| present(if *old { &f.old } else { &f.new })).collect() } else { vec![(f.new.is_null() || !present(&f.new), "Open in browser")] };
     let button = |old: bool, label: &'static str, cx: &mut Context<GitVolt>| {
         let id: SharedString = format!("page-open-{}", if old { "old" } else { "new" }).into();
-        crate::ui::anchor(id.clone(), crate::ui::controls::button(id, label, crate::ui::controls::ButtonKind::Plain, true).py(px(2.)).px(px(10.)).on_click(cx.listener(move |this, _, _, cx| this.open_side_in_default_app(old, cx))))
+        crate::ui::anchor(id.clone(), crate::ui::controls::button(id, label, crate::ui::controls::ButtonKind::Plain, true).py(px(2.)).px(px(10.)).active(|d| d.bg(theme::selected_row())).on_click(cx.listener(move |this, _, _, cx| this.open_side_in_default_app(old, cx)))).into_any_element()
+    };
+    let (left, right) = if diff.view == ViewKind::Diff {
+        let old = present(&f.old).then(|| button(true, "Open old preview in browser", cx));
+        let new = present(&f.new).then(|| button(false, "Open new preview in browser", cx));
+        (old, new)
+    } else {
+        (Some(button(f.new.is_null() || !present(&f.new), "Open in browser", cx)), None)
     };
     Some(
         div()
             .flex_none()
             .flex()
             .items_center()
+            .justify_between()
             .gap(px(8.))
             .px(px(12.))
             .py(px(4.))
             .bg(theme::panel_bg1())
             .border_b_1()
             .border_color(theme::section_border())
-            .text_color(theme::text_secondary())
-            .child(div().flex_1().min_w_0().child("This build doesn't show pages: open a version in your browser."))
-            .children(sides.into_iter().map(|(old, label)| button(old, label, cx)))
+            .child(left.unwrap_or_else(|| div().into_any_element()))
+            .child(right.unwrap_or_else(|| div().into_any_element()))
             .into_any_element(),
     )
 }
