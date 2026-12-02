@@ -193,10 +193,15 @@ fn filter(all: &[Section], q: &str) -> Vec<Section> {
         .collect()
 }
 
-fn list_view(input: &Entity<TextInput>, window: &Window, cx: &App) -> AnyElement {
+/// The filter over the list. `scroll`: the list scrolls on its own, with Chromium's lane beside it (the panel's `.sc-body`);
+/// `None` in Settings, whose page scrolls it.
+fn list_view(input: &Entity<TextInput>, scroll: Option<&ScrollHandle>, window: &Window, cx: &App) -> AnyElement {
     let q = input.read(cx).text().to_string();
     let shown = filter(&sections(), &q);
-    let mut body = div().id("sc-body").flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis();
+    let mut body = div().id("sc-body").flex_1().min_w_0().min_h_0().overflow_y_scroll().restrict_scroll_to_axis();
+    if let Some(h) = scroll {
+        body = body.track_scroll(h);
+    }
     if shown.is_empty() {
         body = body.child(div().px(px(4.)).py(px(16.)).text_color(theme::text_secondary()).child("No shortcuts match."));
     }
@@ -214,6 +219,10 @@ fn list_view(input: &Entity<TextInput>, window: &Window, cx: &App) -> AnyElement
         }
     }
     let i2 = input.clone();
+    let body = match scroll {
+        Some(h) => div().flex().flex_1().min_h_0().child(body).child(crate::ui::scrollbar::vertical("sc-bar", h)).into_any_element(),
+        None => body.into_any_element(),
+    };
     div().flex().flex_col().gap(px(6.)).flex_1().min_h_0().child(div().flex().w(px(220.)).child(controls::clearable("sc-filter", input, move |_, cx| i2.update(cx, |i, cx| i.set_text("", cx)), window, cx).h(px(29.)))).child(body).into_any_element()
 }
 
@@ -234,6 +243,7 @@ impl GitVolt {
             cx.notify();
         });
         let view = input.clone();
+        let scroll = ScrollHandle::new();
         let height = window.viewport_size().height.as_f32() * 0.8;
         let mut m = Modal::new(ID, move |window, cx| {
             div()
@@ -246,10 +256,11 @@ impl GitVolt {
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .child(modal::title("Keyboard Shortcuts").flex_1().child(icon("keyboard", 16., theme::text_selected())).child(keycaps(&commands::display_chord("Mod+/"))))
+                        // `.modal h2`'s 12 px under it, as this panel's measures (`tabs.css`).
+                        .child(modal::heading().mb(px(12.)).flex_1().child(icon("keyboard", 16., theme::text_selected())).child("Keyboard Shortcuts").child(keycaps(&commands::display_chord("Mod+/"))))
                         .child(tip("Close shortcuts", div().id("sc-close").flex().size(px(22.)).items_center().justify_center().rounded(px(3.)).cursor_pointer().hover(|d| d.bg(theme::hover_row())).on_click(|_, window, cx| modal::close(ID, window, cx)).child(icon("x", 14., theme::text_secondary())))),
                 )
-                .child(list_view(&view, window, cx))
+                .child(list_view(&view, Some(&scroll), window, cx))
                 .into_any_element()
         })
         .width(640.)
@@ -267,7 +278,7 @@ pub(crate) fn settings_body(this: &mut GitVolt, window: &mut Window, cx: &mut Co
         cx.subscribe(&input, |_, _, _: &crate::ui::input::InputEvent, cx| cx.notify()).detach();
         input
     }).clone();
-    let list = list_view(&input, window, cx);
+    let list = list_view(&input, None, window, cx);
     vec![div().mt(px(16.)).flex().flex_col().child(list).into_any_element()]
 }
 
