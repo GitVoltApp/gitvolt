@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 mod sniff;
 mod font;
+mod player;
 mod view;
 
 pub(crate) use sniff::media_of;
@@ -54,15 +55,16 @@ pub(crate) struct MediaSide {
     drawing: bool,
     failed: bool,
     theme: u64,
-    /// A sound's bytes, for its player.
+    /// A sound's bytes, for its player, and its length.
     bytes: Option<Arc<Vec<u8>>>,
+    length: Option<std::time::Duration>,
 }
 
 impl MediaSide {
     /// Reads what's cheap from a side's bytes, off the UI thread.
     pub(crate) fn of(shared: &Arc<Vec<u8>>, size: u64, kind: Kind, mime: &'static str) -> Self {
         let bytes: &[u8] = shared;
-        let mut side = Self { kind, mime, size, codec: None, info: None, sfnt: None, name: None, sample: None, sample_for: (0., 0.), drawing: false, failed: false, theme: 0, bytes: (kind == Kind::Audio).then(|| shared.clone()) };
+        let mut side = Self { kind, mime, size, codec: None, info: None, sfnt: None, name: None, sample: None, sample_for: (0., 0.), drawing: false, failed: false, theme: 0, bytes: (kind == Kind::Audio).then(|| shared.clone()), length: None };
         match kind {
             Kind::Font => match sfnt_of(bytes) {
                 Some(s) if ttf_parser::Face::parse(&s, 0).is_ok() => {
@@ -74,6 +76,7 @@ impl MediaSide {
             Kind::Video | Kind::Audio => {
                 side.codec = video_codec(bytes);
                 side.info = describe(bytes);
+                side.length = side.bytes.as_ref().and_then(crate::audio::length);
             }
         }
         side
@@ -231,7 +234,8 @@ mod tests {
     use super::*;
     use super::font::{fallback_face, glyph_in, inflate, read_names, sample_layout, text_path};
     use super::sniff::video_format;
-    use super::view::{seek_fraction, unplayable_note};
+    use super::player::seek_fraction;
+    use super::view::unplayable_note;
     use std::prelude::v1::test;
 
     #[test]

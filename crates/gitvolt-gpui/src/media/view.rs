@@ -5,7 +5,6 @@ use crate::theme;
 use crate::ui::tooltip::tip;
 use gpui::prelude::*;
 use gpui::*;
-use std::rc::Rc;
 use std::sync::Arc;
 use super::{TOOLBAR_H, GUTTER, PAD, MediaSide, MediaView};
 use super::sniff::{Kind, video_format};
@@ -155,79 +154,14 @@ pub(super) fn unplayable_note(side_kind: Kind, mime: &str, codec: Option<&str>) 
     }
 }
 
-/// Where a press on the seek bar is along it, 0 to 1.
-pub(super) fn seek_fraction(x: f32, left: f32, width: f32) -> f32 {
-    if width <= 0. { 0. } else { ((x - left) / width).clamp(0., 1.) }
-}
-
-/// A sound's controls (`<audio controls>`'s): Play or Pause, the time, and a bar that seeks.
-fn audio_controls(i: usize, side: &MediaSide, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
-    let bytes = side.bytes.clone()?;
-    let id: crate::audio::SoundId = (Arc::as_ptr(&bytes) as usize, i);
-    let st = crate::audio::state();
-    let mine = st.id == Some(id);
-    let playing = mine && st.playing;
-    let (pos, total) = if mine { (st.pos, st.total) } else { (std::time::Duration::ZERO, None) };
-    let frac = total.filter(|t| !t.is_zero()).map_or(0., |t| (pos.as_secs_f32() / t.as_secs_f32()).clamp(0., 1.));
-    let error = if mine { st.error.clone() } else { None };
-    let toggle = div()
-        .id(if i == 0 { "media-play-old" } else { "media-play-new" })
-        .flex()
-        .flex_none()
-        .size(px(28.))
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(theme::control_bg())
-        .hover(|d| d.bg(theme::hover_row()))
-        .cursor_pointer()
-        .child(if playing {
-            div().flex().gap(px(3.)).child(div().w(px(3.)).h(px(10.)).bg(theme::text_selected())).child(div().w(px(3.)).h(px(10.)).bg(theme::text_selected())).into_any_element()
-        } else {
-            crate::app::icon("play", 14., theme::text_selected()).into_any_element()
-        })
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if playing {
-                crate::audio::pause();
-            } else {
-                crate::audio::play(id, bytes.clone());
-            }
-            this.follow_audio(cx);
-        }));
-    let track_w = 180.;
-    // Where the bar is on screen, for a press on it: there it seeks.
-    let at: Rc<std::cell::Cell<Bounds<Pixels>>> = Rc::default();
-    let painted = at.clone();
-    let bar = div()
-        .id(if i == 0 { "media-seek-old" } else { "media-seek-new" })
-        .relative()
-        .w(px(track_w))
-        .py(px(6.))
-        .cursor_pointer()
-        .child(canvas(move |b, _, _| painted.set(b), |_, _, _, _| {}).absolute().size_full())
-        .child(div().relative().h(px(4.)).rounded(px(2.)).bg(theme::section_border()).child(div().absolute().left_0().top_0().h_full().w(px(track_w * frac)).rounded(px(2.)).bg(theme::blue())))
-        .when_some(total.filter(|_| mine), |d, t| {
-            d.on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, _| {
-                let b = at.get();
-                crate::audio::seek(t.mul_f32(seek_fraction(e.position.x.as_f32(), b.origin.x.as_f32(), b.size.width.as_f32())));
-            })
-        });
-    Some(
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(6.))
-            .child(div().flex().items_center().gap(px(10.)).child(toggle).child(bar).child(div().text_color(theme::text_secondary()).child(format!("{} / {}", crate::audio::clock(pos), total.map_or("–:––".to_string(), crate::audio::clock)))))
-            .when_some(error, |d, e| d.child(div().text_color(theme::text_secondary()).child(e)))
-            .into_any_element(),
-    )
-}
-
+/// A sound or a film (`PlayerPane`): a sound that plays here shows its player alone; a film, or a sound that can't play,
+/// says so, with Open in, the system's player for a film, and Show hex.
 fn player_pane(i: usize, side: &MediaSide, label: Option<&'static str>, open_in: Option<AnyElement>, cx: &mut Context<GitVolt>) -> AnyElement {
-    let controls = if side.kind == Kind::Audio { audio_controls(i, side, cx) } else { None };
+    let st = crate::audio::state();
+    let failed = side.kind == Kind::Audio && st.unreadable && st.id.is_some_and(|id| id.1 == i && side.bytes.as_ref().is_some_and(|b| id.0 == Arc::as_ptr(b) as usize));
+    let player = if side.kind == Kind::Audio && !failed { super::player::audio_player(i, side, cx) } else { None };
     let film = side.kind == Kind::Video;
-    div()
+    let pane = div()
         .flex()
         .flex_col()
         .flex_1()
@@ -238,51 +172,34 @@ fn player_pane(i: usize, side: &MediaSide, label: Option<&'static str>, open_in:
         .gap(px(12.))
         .p(px(16.))
         .bg(theme::app_bg())
-        .when_some(label, |d, l| d.child(div().h(px(15.4)).font_features(crate::glyphs::spacing(0.03)).text_size(px(11.)).line_height(px(15.4)).text_color(theme::text_secondary()).child(l.to_uppercase())))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(8.))
-                .text_color(theme::text_secondary())
-                .when(controls.is_none(), |d| d.child(unplayable_note(side.kind, side.mime, side.codec)))
-                .children(controls)
-                .when_some(side.info.clone(), |d, i| d.child(i))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .children(open_in)
-                        .when(film, |d| {
-                            d.child(
-                                div()
-                                    .id(if i == 0 { "media-system-player-old" } else { "media-system-player-new" })
-                                    .px(px(10.))
-                                    .py(px(3.))
-                                    .rounded(px(3.))
-                                    .bg(theme::blue())
-                                    .text_color(theme::text_on_accent())
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, _, cx| this.open_side_in_default_app(i == 0, cx)))
-                                    .child("Play in the system player"),
-                            )
-                        })
-                        .child(
-                            div()
-                                .id(if i == 0 { "media-show-hex-old" } else { "media-show-hex-new" })
-                                .px(px(10.))
-                                .py(px(3.))
-                                .rounded(px(3.))
-                                .bg(theme::blue())
-                                .text_color(theme::text_on_accent())
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_rich_hex(cx)))
-                                .child("Show hex"),
-                        ),
-                ),
-        )
-        .into_any_element()
+        .when_some(label, |d, l| d.child(div().h(px(15.4)).font_features(crate::glyphs::spacing(0.03)).text_size(px(11.)).line_height(px(15.4)).text_color(theme::text_secondary()).child(l.to_uppercase())));
+    if let Some(player) = player {
+        return pane.child(player).into_any_element();
+    }
+    let note = match st.error.filter(|_| failed) {
+        Some(e) => e,
+        None => unplayable_note(side.kind, side.mime, side.codec),
+    };
+    pane.child(
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.))
+            .text_color(theme::text_secondary())
+            .child(note)
+            .when_some(side.info.clone(), |d, i| d.child(i))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .children(open_in)
+                    .when(film, |d| d.child(crate::ui::controls::text_button(if i == 0 { "media-system-player-old" } else { "media-system-player-new" }, "Play in the system player").on_click(cx.listener(move |this, _, _, cx| this.open_side_in_default_app(i == 0, cx)))))
+                    .child(crate::ui::controls::text_button(if i == 0 { "media-show-hex-old" } else { "media-show-hex-new" }, "Show hex").on_click(cx.listener(|this, _, _, cx| this.toggle_rich_hex(cx)))),
+            ),
+    )
+    .into_any_element()
 }
 
 /// Audio, video or a font, in the diff panel's body.

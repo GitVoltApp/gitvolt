@@ -39,6 +39,27 @@ pub(crate) fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, k
     base.when(enabled, |d| d.cursor_pointer()).when(!enabled, |d| d.opacity(0.5))
 }
 
+/// `.text-button`: a small blue button in a pane (Show hex, the system's player, a page's browser), lighter under the
+/// pointer and darker while pressed, as the app's other buttons answer.
+pub(crate) fn text_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    let label: SharedString = label.into();
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .flex_none()
+        .px(px(10.))
+        .py(px(3.))
+        .rounded(px(4.))
+        .bg(theme::blue())
+        .text_color(theme::text_on_accent())
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(|d| d.bg(theme::mix(theme::blue(), 0.85, white())))
+        .active(|d| d.bg(theme::mix(theme::blue(), 0.8, black())))
+        .child(label)
+}
+
 /// `(value, label, tooltip)`s.
 pub(crate) type SelectOptions<T> = Rc<Vec<(T, SharedString, Option<SharedString>)>>;
 pub(crate) type OnSelect<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
