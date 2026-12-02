@@ -1,7 +1,7 @@
 //! Merge and the source branch's update (`MergeBox.tsx`, `branchUpdate.ts`, `projectSettings.ts`). Each click arms in place; a merge sends the head the
 //! view loaded, so a moved head is refused. No optimistic UI: the store changes only with the answer.
 
-use super::header::{mr_button, mr_primary, remote_tip};
+use super::header::{mr_button_unhovered, mr_primary, remote_tip};
 use crate::app::{GitVolt, core_repo, icon};
 use crate::forge::card::forge_avatar;
 use crate::forge::text::{forge_name, kind_of, mr_ref, pipeline_text};
@@ -56,6 +56,26 @@ fn method_label(kind: ForgeKind, m: MergeMethod) -> &'static str {
 }
 
 /// `filter: brightness(1.1)`, the merge button's hover.
+/// The merge button's main part: green and semibold when it would merge, with its brighter hover; else `mr_button`'s.
+pub(super) fn go_button(ready: bool, merges: bool) -> Stateful<Div> {
+    let base = mr_button_unhovered("mr-merge-go", ready).font_weight(if ready && merges { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM });
+    match (ready, merges) {
+        (true, true) => base.bg(theme::green()).border_color(theme::green()).text_color(theme::text_on_accent()).hover(|d| d.bg(brighter(theme::green()))),
+        (true, false) => base.hover(|d| d.bg(theme::control_hover_bg())),
+        (false, _) => base,
+    }
+}
+
+/// The merge button's method chevron: green beside a ready Merge, with its brighter hover; else `mr_button`'s.
+pub(super) fn method_button(key: &'static str, enabled: bool, ready: bool) -> Stateful<Div> {
+    let base = mr_button_unhovered(key, enabled).px(px(5.)).border_l_0().rounded_l(px(0.)).bg(if ready { theme::green() } else { theme::control_bg() }).border_color(if ready { theme::green() } else { theme::section_border() });
+    match (ready, enabled) {
+        (true, _) => base.hover(|d| d.bg(brighter(theme::green()))),
+        (false, true) => base.hover(|d| d.bg(theme::control_hover_bg())),
+        (false, false) => base,
+    }
+}
+
 fn brighter(c: Hsla) -> Hsla {
     Hsla { l: (c.l * 1.1).min(1.), ..c }
 }
@@ -495,8 +515,7 @@ pub(crate) fn merge_box(this: &mut GitVolt, tab: u32, kind: ForgeKind, listed: &
     let go_tip = if matches!(mode, MergeMode::Cancel | MergeMode::None) { None } else { chosen.map(|m| format!("{}{}", method_tip(m), if mode == MergeMode::Auto { " once all checks pass" } else { "" })) };
     let (m_run, d_run) = (mr.clone(), detail.cloned());
     let go = {
-        let base = mr_button("mr-merge-go", ready).font_weight(if ready && mode != MergeMode::Cancel { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).child(label);
-        let styled = if ready && mode != MergeMode::Cancel { base.bg(theme::green()).border_color(theme::green()).text_color(theme::text_on_accent()).hover(|d| d.bg(brighter(theme::green()))) } else { base };
+        let styled = go_button(ready, mode != MergeMode::Cancel).child(label);
         let styled = if pick { styled.rounded_r(px(0.)) } else { styled };
         styled.when(ready, |d| {
             d.on_click(cx.listener(move |v, _, window, cx| v.merge_run(tab, kind, &m_run, d_run.as_ref(), mode, Origin::control("mr-merge-act"), window, cx)))
@@ -510,7 +529,7 @@ pub(crate) fn merge_box(this: &mut GitVolt, tab: u32, kind: ForgeKind, listed: &
         let key = "mr-merge-method";
         let rows_methods = methods.clone();
         let weak = cx.weak_entity();
-        crate::ui::anchor(key, mr_button(key, busy.is_none()).px(px(5.)).border_l_0().rounded_l(px(0.)).bg(if ready { theme::green() } else { theme::control_bg() }).border_color(if ready { theme::green() } else { theme::section_border() }).when(ready, |d| d.hover(|d| d.bg(brighter(theme::green())))).child(icon("chevron-down", 14., if ready { theme::text_on_accent() } else { theme::text_disabled() })).on_mouse_down(MouseButton::Left, cx.listener(move |_, _, window, cx| {
+        crate::ui::anchor(key, method_button(key, busy.is_none(), ready).child(icon("chevron-down", 14., if ready { theme::text_on_accent() } else { theme::text_disabled() })).on_mouse_down(MouseButton::Left, cx.listener(move |_, _, window, cx| {
             cx.stop_propagation();
             let rows: Vec<MenuRow> = rows_methods.iter().map(|m| {
                 let (w, m) = (weak.clone(), *m);
@@ -630,6 +649,18 @@ pub(crate) fn merge_box(this: &mut GitVolt, tab: u32, kind: ForgeKind, listed: &
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    /// GPUI asserts one `.hover` an element in a debug build (`hover style already set`), as tests run: the MR/PR view's
+    /// buttons, in every state, each have one.
+    #[test]
+    fn each_button_of_the_view_takes_one_hover() {
+        for on in [false, true] {
+            let _ = (super::super::header::mr_button("a", on), mr_primary("b", on), super::super::header::card_btn("c"));
+            for other in [false, true] {
+                let _ = (super::super::actions::approve_button(on, other), method_button("d", on, other), go_button(on, other));
+            }
+        }
+    }
 
     #[test]
     fn the_main_update_way_follows_the_saved_one_then_the_forges() {

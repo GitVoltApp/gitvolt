@@ -25,6 +25,12 @@ pub(crate) fn remote_tip(t: &Tab, remote: &str, branch: &str) -> Option<String> 
 
 /// `.mr-button`.
 pub(crate) fn mr_button(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
+    mr_button_unhovered(id, enabled).when(enabled, |d| d.hover(|d| d.bg(theme::control_hover_bg())))
+}
+
+/// `mr_button` without its hover, for a button whose hover is its own: an element takes one `.hover` (GPUI asserts
+/// it in a debug build).
+pub(crate) fn mr_button_unhovered(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -40,18 +46,23 @@ pub(crate) fn mr_button(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div
         .text_size(px(12.))
         .text_color(if enabled { theme::text_normal() } else { theme::text_disabled() })
         .whitespace_nowrap()
-        .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(theme::control_hover_bg())))
+        .when(enabled, |d| d.cursor_pointer())
 }
 
 /// `.mr-button.primary`.
 pub(crate) fn mr_primary(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
     // The web's disabled primary stays blue: `.mr-button.primary`'s colours outrank `:disabled`'s.
-    mr_button(id, enabled).bg(theme::button_primary()).border_color(theme::button_primary()).text_color(theme::text_on_accent()).when(enabled, |d| d.hover(|d| d.bg(theme::button_primary())))
+    mr_button_unhovered(id, enabled).bg(theme::button_primary()).border_color(theme::button_primary()).text_color(theme::text_on_accent()).when(enabled, |d| d.hover(|d| d.bg(theme::button_primary())))
 }
 
 /// `.card-btn`.
 pub(crate) fn card_btn(id: impl Into<ElementId>) -> Stateful<Div> {
-    div().id(id).flex().flex_none().items_center().justify_center().h(px(22.)).min_w(px(22.)).rounded(px(4.)).border_1().border_color(theme::section_border()).bg(theme::control_bg()).cursor_pointer().hover(|d| d.bg(theme::control_hover_bg()))
+    card_btn_unhovered(id).hover(|d| d.bg(theme::control_hover_bg()))
+}
+
+/// `card_btn` without its hover, for a button whose hover is its own (`.mr-approve`).
+pub(crate) fn card_btn_unhovered(id: impl Into<ElementId>) -> Stateful<Div> {
+    div().id(id).flex().flex_none().items_center().justify_center().h(px(22.)).min_w(px(22.)).rounded(px(4.)).border_1().border_color(theme::section_border()).bg(theme::control_bg()).cursor_pointer()
 }
 
 /// `.mr-fact`: a card's box.
