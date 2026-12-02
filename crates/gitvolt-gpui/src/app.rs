@@ -947,7 +947,7 @@ pub(crate) mod tests {
     fn ctrl_w_closes_the_tab(cx: &mut TestAppContext) {
         let (window, mut cx, _runtime) = with_rows(cx, 1);
         cx.run_until_parked();
-        cx.simulate_keystrokes("ctrl-w");
+        cx.simulate_keystrokes("secondary-w");
         let shown = window.read_with(&cx, |v, _| v.tabs.iter().map(Tab::is_open_tab).collect::<Vec<_>>()).unwrap();
         assert_eq!(shown, [true], "with no tab open, the Open Repository screen");
     }

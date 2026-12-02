@@ -345,9 +345,15 @@ pub(crate) fn keycap_one(text: &str) -> Div {
         .child(text.to_string())
 }
 
-/// `keycaps`: a trailing `+` key stays a key.
-fn split_chord(chord: &str) -> Vec<String> {
+/// `keycaps`: a trailing `+` key stays a key. A macOS chord as it's shown (`⇧⌘N`) is a keycap to each modifier's glyph, then its key.
+pub(crate) fn split_chord(chord: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    let glyphs = chord.chars().take_while(|c| matches!(c, '⌃' | '⌥' | '⇧' | '⌘')).count();
+    if glyphs > 0 && glyphs < chord.chars().count() {
+        out.extend(chord.chars().take(glyphs).map(String::from));
+        out.push(chord.chars().skip(glyphs).collect());
+        return out;
+    }
     let mut rest = chord;
     while let Some(i) = rest[..rest.char_indices().last().map_or(0, |c| c.0)].find('+') {
         out.push(rest[..i].to_string());

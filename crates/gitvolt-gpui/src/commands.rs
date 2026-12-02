@@ -103,17 +103,52 @@ impl Command {
     }
 }
 
-/// `Mod` for the platform's primary modifier.
+/// `Mod` for the platform's primary modifier, Cmd on macOS and Ctrl elsewhere (web: `resolveChord`). A chord written with `Ctrl` stays
+/// Ctrl on a Mac too: Ctrl+Tab, where the Mac convention keeps it.
 pub(crate) fn resolve_chord(chord: &str) -> String {
+    resolve_on(chord, cfg!(target_os = "macos"))
+}
+
+fn resolve_on(chord: &str, mac: bool) -> String {
     match chord.strip_prefix("Mod+") {
-        Some(rest) => format!("{}+{rest}", if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" }),
+        Some(rest) => format!("{}+{rest}", if mac { "Cmd" } else { "Ctrl" }),
         None => chord.to_string(),
     }
 }
 
-/// A chord as menus and tooltips show it.
+/// A chord's keys, `["Ctrl", "Shift", "N"]`, or on macOS the glyphs in Apple's order (⌃⌥⇧⌘), `["⇧", "⌘", "N"]` (web:
+/// `chordKeycaps`).
+fn chord_keycaps(chord: &str) -> Vec<String> {
+    keycaps_on(chord, cfg!(target_os = "macos"))
+}
+
+fn keycaps_on(chord: &str, mac: bool) -> Vec<String> {
+    const MAC_MODIFIERS: [(&str, &str); 4] = [("Ctrl", "⌃"), ("Alt", "⌥"), ("Shift", "⇧"), ("Cmd", "⌘")];
+    let keys = crate::ui::controls::split_chord(&resolve_on(chord, mac));
+    let Some((key, mods)) = keys.split_last().filter(|_| mac) else { return keys };
+    if !mods.iter().all(|m| MAC_MODIFIERS.iter().any(|(name, _)| name == m)) {
+        return keys;
+    }
+    let key = match key.as_str() {
+        "Up" => "↑",
+        "Down" => "↓",
+        "Left" => "←",
+        "Right" => "→",
+        k => k,
+    };
+    MAC_MODIFIERS
+        .iter()
+        .filter(|(name, _)| mods.iter().any(|m| m == name))
+        .map(|(_, glyph)| *glyph)
+        .chain([key])
+        .map(str::to_string)
+        .collect()
+}
+
+/// A chord as menus, tooltips and the palette show it: `Ctrl+Shift+N`, or `⇧⌘N` on macOS (web: `displayChord`).
 pub(crate) fn display_chord(chord: &str) -> String {
-    resolve_chord(chord)
+    let caps = chord_keycaps(chord);
+    if cfg!(target_os = "macos") { caps.concat() } else { caps.join("+") }
 }
 
 /// The name a key press goes by; `None` for a bare key (web: `comboOf`).
@@ -703,7 +738,24 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), list.len());
-        assert_eq!(resolve_chord("Mod+Shift+T"), "Ctrl+Shift+T");
+        assert_eq!(resolve_on("Mod+Shift+T", false), "Ctrl+Shift+T");
+        assert_eq!(resolve_on("Mod+Shift+T", true), "Cmd+Shift+T");
+        assert_eq!(resolve_on("Ctrl+Tab", true), "Ctrl+Tab", "written Ctrl, it stays Ctrl on a Mac");
         assert_eq!(resolve_chord("Alt+1"), "Alt+1");
+        for c in &list {
+            for s in &c.shortcuts {
+                assert!(!s.starts_with("Cmd+"), "{}: Mod, so it's Ctrl off macOS", c.id);
+            }
+        }
+    }
+
+    #[test]
+    fn a_chord_reads_as_keycaps_and_on_macos_as_apples_glyphs() {
+        assert_eq!(keycaps_on("Mod+Shift+N", false), ["Ctrl", "Shift", "N"]);
+        assert_eq!(keycaps_on("Mod+Shift+N", true), ["⇧", "⌘", "N"]);
+        assert_eq!(keycaps_on("Mod+Alt+Up", true), ["⌥", "⌘", "↑"]);
+        assert_eq!(keycaps_on("Ctrl+Tab", true), ["⌃", "Tab"]);
+        assert_eq!(keycaps_on("F7", true), ["F7"]);
+        assert_eq!(keycaps_on("Mod++", true), ["⌘", "+"]);
     }
 }

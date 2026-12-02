@@ -72,10 +72,42 @@ impl WindowChrome {
         if self.compact { 91. } else { 109. }
     }
 
-    /// The space before ☰: gone in full screen and maximized, since nothing's on the left here and the screen's top edge moves the window then.
+    /// The space before ☰: gone in full screen and, but on macOS (its traffic lights are on the left), maximized, since nothing's on the
+    /// left here and the screen's top edge moves the window then.
     pub(crate) fn lead_space(self, maximized: bool, fullscreen: bool) -> bool {
-        self.compact && !fullscreen && !maximized
+        self.compact && !fullscreen && (cfg!(target_os = "macos") || !maximized)
     }
+}
+
+/// The width of macOS' traffic lights' slot at the start of GitVolt's own title bar, which moves the window as a title bar does (web:
+/// `.title-bar-lights`).
+const LIGHTS_W: f32 = 78.;
+
+/// The system's title bar. Linux: none, the frame being the window manager's or GitVolt's (`window_decorations`). Windows: hidden under
+/// GitVolt's own, kept for System. macOS: the frame stays (resizable, its traffic lights), the title bar see-through over GitVolt's own,
+/// the lights centred in its row (`traffic_lights` in the app's `chrome.rs`).
+pub(crate) fn titlebar(chrome: WindowChrome) -> Option<TitlebarOptions> {
+    if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+        return None;
+    }
+    let row = if chrome.compact { crate::app::TAB_H } else { TITLE_H };
+    Some(TitlebarOptions {
+        title: Some(crate::APP_NAME.into()),
+        appears_transparent: chrome.custom,
+        traffic_light_position: (cfg!(target_os = "macos") && chrome.custom)
+            .then(|| point(px(12.), px((row - 14.) / 2.))),
+    })
+}
+
+/// macOS' traffic lights' slot, in GitVolt's own title bar (or the tab bar in Combined); none in full screen, which hides them.
+pub(crate) fn lights_slot(
+    id: &'static str,
+    chrome: WindowChrome,
+    window: &Window,
+    cx: &mut Context<GitVolt>,
+) -> Option<Stateful<Div>> {
+    (cfg!(target_os = "macos") && chrome.custom && !window.is_fullscreen())
+        .then(|| drag_space(div().id(id), cx).flex_none().w(px(LIGHTS_W)).h_full())
 }
 
 /// The choice the two stored switches make, System winning (web: `titleBarChoice`).
@@ -267,19 +299,22 @@ pub(crate) fn fit_size(size: Size<Pixels>, monitor: Size<Pixels>, work: Size<Pix
 }
 
 /// `titleBarMouse`, on an empty space: dragged, it moves the window; a double click does what a title bar's does, a right click shows the window menu.
+/// Windows has no call to start a move: there the space is the window's caption, and the system does all three. It has
+/// nothing that takes a click: a press on it would be the caption's too.
 pub(crate) fn drag_space(el: Stateful<Div>, cx: &mut Context<GitVolt>) -> Stateful<Div> {
-    el.on_mouse_down(
-        MouseButton::Left,
-        cx.listener(|this, e: &MouseDownEvent, window, _| {
-            if e.click_count == 2 {
-                this.window_press = None;
-                toggle_maximize(window);
-            } else {
-                this.window_press(e);
-            }
-        }),
-    )
-    .on_mouse_down(MouseButton::Right, |e, window, _| window.show_window_menu(e.position))
+    el.window_control_area(WindowControlArea::Drag)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, e: &MouseDownEvent, window, _| {
+                if e.click_count == 2 {
+                    this.window_press = None;
+                    toggle_maximize(window);
+                } else {
+                    this.window_press(e);
+                }
+            }),
+        )
+        .on_mouse_down(MouseButton::Right, |e, window, _| window.show_window_menu(e.position))
 }
 
 /// A tab bar's or a window's button that also moves the window: a press that moves first moves it, a press and release in place runs `run` (web: `useDragOrClick`).
@@ -319,9 +354,12 @@ fn wm_button(id: &'static str, name: &'static str) -> Stateful<Div> {
         .child(icon(name, 10., theme::text_normal()).group_hover(id, |d| d.text_color(theme::text_selected())))
 }
 
-/// Minimise, maximise and close, in the title bar or the tab bar (web: `WindowButtons`).
-pub(crate) fn window_buttons(window: &Window, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
-    div()
+/// Minimise, maximise and close, in the title bar or the tab bar; none on macOS, whose traffic lights they are (web: `WindowButtons`).
+pub(crate) fn window_buttons(window: &Window, cx: &mut Context<GitVolt>) -> Option<impl IntoElement + use<>> {
+    if cfg!(target_os = "macos") {
+        return None;
+    }
+    let buttons = div()
         .flex()
         .flex_none()
         .items_center()
@@ -342,7 +380,8 @@ pub(crate) fn window_buttons(window: &Window, cx: &mut Context<GitVolt>) -> impl
         .child(crate::ui::anchor(
             "win-close",
             drag_or_click(wm_button("close", "wm-close"), |this, _, cx| this.close_window(cx), cx),
-        ))
+        ));
+    Some(buttons)
 }
 
 /// `TitleBar`'s row, under Separate.
@@ -352,15 +391,27 @@ pub(crate) fn title_bar(this: &GitVolt, window: &Window, cx: &mut Context<GitVol
         .get(this.active)
         .map(|t| format!("{} — {}", crate::APP_NAME, t.name))
         .unwrap_or_else(|| crate::APP_NAME.into());
-    drag_space(div().id("title-bar"), cx)
+    div()
+        .id("title-bar")
         .flex()
         .flex_none()
         .h(px(TITLE_H))
         .bg(theme::tab_bar_bg())
         .text_color(theme::text_secondary())
+        .children(lights_slot("title-bar-lights", this.chrome, window, cx))
         .child(crate::app::hamburger(34., cx))
-        .child(div().flex().flex_1().min_w_0().items_center().justify_center().text_size(px(12.)).child(name))
-        .child(window_buttons(window, cx))
+        .child(
+            drag_space(div().id("title-bar-drag"), cx)
+                .flex()
+                .flex_1()
+                .h_full()
+                .min_w_0()
+                .items_center()
+                .justify_center()
+                .text_size(px(12.))
+                .child(name),
+        )
+        .children(window_buttons(window, cx))
 }
 
 #[cfg(test)]
@@ -448,7 +499,11 @@ mod tests {
         assert_eq!((separate.bar_button_w(), combined.bar_button_w(), system.bar_button_w()), (34., 28., 34.));
         assert_eq!((separate.tab_min_w(), combined.tab_min_w()), (109., 91.));
         assert!(combined.lead_space(false, false));
-        assert!(!combined.lead_space(true, false), "maximized: the screen's top edge moves it");
+        assert_eq!(
+            combined.lead_space(true, false),
+            cfg!(target_os = "macos"),
+            "maximized: the screen's top edge moves it, but for macOS' lights"
+        );
         assert!(!combined.lead_space(false, true));
         assert!(!separate.lead_space(false, false));
     }

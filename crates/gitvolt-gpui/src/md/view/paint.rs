@@ -75,8 +75,7 @@ fn paint_shaped(
     let size_px = px(size_px);
     let mask = window.content_mask().bounds;
     let (left, right) = (mask.origin.x.as_f32() - 40., (mask.origin.x + mask.size.width).as_f32() + 40.);
-    for i in from..to {
-        let g = &sh.glyphs[i];
+    for g in &sh.glyphs[from..to] {
         let gx = snap(x + g.x - base);
         if gx < left {
             continue;

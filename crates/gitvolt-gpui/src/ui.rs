@@ -240,6 +240,25 @@ fn is_zoom(k: &Keystroke) -> bool {
     k.modifiers.control && !k.modifiers.alt && matches!(k.key.as_str(), "=" | "+" | "-" | "0")
 }
 
+/// X's primary selection: what was last selected, pasted with a middle click. Only X11 and Wayland have one; elsewhere
+/// there's nothing to read and a selection goes nowhere, as in the system's other apps.
+pub(crate) fn read_primary(cx: &App) -> Option<String> {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    return cx.read_from_primary().and_then(|i| i.text());
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    {
+        let _ = cx;
+        None
+    }
+}
+
+pub(crate) fn write_primary(text: String, cx: &App) {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    cx.write_to_primary(ClipboardItem::new_string(text));
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    let _ = (text, cx);
+}
+
 /// The UI font's family, for what's sized before it's laid out.
 pub(crate) fn set_font(family: SharedString, cx: &mut App) {
     Ui::get_mut(cx).font = Some(gpui::font(family));

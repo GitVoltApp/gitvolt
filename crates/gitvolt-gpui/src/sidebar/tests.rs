@@ -2,10 +2,20 @@ use super::model::{
     FlatRow, Panel, PanelSpec, build_panels, default_recent, divider_targets, layout_panels, resize_pair,
 };
 use super::state::{side_prefs, write_side_prefs};
+use super::view::tilde_in;
 use super::*;
 use serde_json::json;
 use std::collections::HashSet;
 use std::prelude::v1::test;
+
+#[test]
+fn the_home_folder_reads_as_a_tilde_but_on_windows() {
+    assert_eq!(tilde_in("/home/ada/repos/quay", Some("/home/ada")), "~/repos/quay");
+    assert_eq!(tilde_in("/home/ada", Some("/home/ada/")), "~");
+    assert_eq!(tilde_in("/home/adam/quay", Some("/home/ada")), "/home/adam/quay", "a folder that only starts like it");
+    assert_eq!(tilde_in(r"C:\Users\ada\quay", Some(r"C:\Users\ada")), r"C:\Users\ada\quay");
+    assert_eq!(tilde_in("/srv/quay", None), "/srv/quay");
+}
 
 fn sample() -> Vec<Section> {
     sections_of(

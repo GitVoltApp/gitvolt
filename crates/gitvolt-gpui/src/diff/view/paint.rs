@@ -632,7 +632,7 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
                 }
                 on_mouse_down(this, e, window, cx);
                 this.with_diff_quiet(|d| d.drag = Drag::None);
-                if let Some(text) = cx.read_from_primary().and_then(|i| i.text()) {
+                if let Some(text) = crate::ui::read_primary(cx) {
                     this.paste_text(&text, cx);
                 }
             }),

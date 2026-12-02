@@ -3,6 +3,8 @@
 //!
 //! `gitvolt-gpui [path]`, or `GITVOLT_OPEN=<path>`, opens a repository.
 #![recursion_limit = "256"]
+// No console window beside it on Windows, as `gitvolt-app`; a debug build keeps one for its logs.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod about;
 mod app;
@@ -405,7 +407,9 @@ fn main() {
                 } else {
                     WindowBounds::Windowed(bounds)
                 }),
-                titlebar: None,
+                titlebar: chrome::titlebar(chrome),
+                // macOS: GitVolt's own title bar moves the window (`start_window_move`), and its clicks aren't held back for a double click.
+                app_owns_titlebar_drag: chrome.custom,
                 // `tauri.conf.json`'s, the screen's pixels as the web's.
                 window_min_size: Some(zoom::in_app_pixels(size(px(900.), px(500.)))),
                 window_decorations: Some(if chrome.custom {

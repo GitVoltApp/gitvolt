@@ -17,7 +17,8 @@ gitvolt-graph.workspace = true
 # automated releases land (zed-industries/zed#66275).
 regex = "1"
 gpui = { git = "https://github.com/zed-industries/zed", rev = "c84af5b99cbc366d675064e52b23664a015b6e35" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "c84af5b99cbc366d675064e52b23664a015b6e35", features = ["wayland", "x11"] }
+# `font-kit`: macOS' text system (Core Text); without it GPUI draws no text there.
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "c84af5b99cbc366d675064e52b23664a015b6e35", features = ["wayland", "x11", "font-kit"] }
 base64.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 flate2 = "1"
@@ -57,6 +58,11 @@ unicode-segmentation = "1"
 [target.'cfg(unix)'.dependencies]
 # The worker process's memory limit, without `unsafe`. Already in the lockfile through gix and tempfile.
 rustix = { version = "1", features = ["process"] }
+
+# GPUI's window trait names its `HWND` (`src/zoom/window.rs` wraps the window); the render worker's memory limit is a job
+# object (`src/worker.rs`).
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
 gpui = { git = "https://github.com/zed-industries/zed", rev = "c84af5b99cbc366d675064e52b23664a015b6e35", features = ["test-support"] }

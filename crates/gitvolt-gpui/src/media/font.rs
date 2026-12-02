@@ -191,11 +191,12 @@ impl ttf_parser::OutlineBuilder for Outline<'_> {
 }
 
 /// The face a sample draws a character it lacks in: the system's default sans-serif, as Chromium falls back for a web
-/// font's missing character (the font preview names no other family), else the bundled editor font.
+/// font's missing character (the font preview names no other family), else the bundled editor font: fontconfig says
+/// which, so Windows and macOS take the bundled one.
 pub(super) fn fallback_face() -> Option<ttf_parser::Face<'static>> {
     static SYSTEM: std::sync::OnceLock<Option<(Vec<u8>, u32)>> = std::sync::OnceLock::new();
     let system = SYSTEM.get_or_init(|| {
-        if cfg!(test) {
+        if cfg!(test) || !cfg!(any(target_os = "linux", target_os = "freebsd")) {
             return None;
         }
         let o = std::process::Command::new("fc-match").args(["-f", "%{file}\n%{index}", "sans-serif"]).output().ok()?;

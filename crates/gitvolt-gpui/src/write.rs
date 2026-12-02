@@ -783,7 +783,8 @@ pub(crate) mod testing {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&root).expect("a scratch folder");
-        root.canonicalize().expect("canonical")
+        // The core's: std's gives Windows' `\\?\` form, which git reads as a host name.
+        gitvolt_core::platform::fs::canonicalize(&root).expect("canonical")
     }
 
     impl Fixture {

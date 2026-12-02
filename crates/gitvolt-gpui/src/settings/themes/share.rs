@@ -110,16 +110,8 @@ pub(super) fn theme_to_json(def: &ThemeDef, custom: Option<&Value>) -> String {
 
 pub(crate) fn new_custom_id() -> String {
     let mut buf = [0u8; 4];
-    if getrandom_bytes(&mut buf).is_err() {
-        let t = crate::format::now() as u64;
-        buf = (t as u32).to_le_bytes();
-    }
+    gitvolt_core::platform::random::fill(&mut buf);
     format!("custom-{:02x}{:02x}{:02x}{:02x}", buf[0], buf[1], buf[2], buf[3])
-}
-
-fn getrandom_bytes(buf: &mut [u8]) -> std::io::Result<()> {
-    use std::io::Read;
-    std::fs::File::open("/dev/urandom")?.read_exact(buf)
 }
 
 /// A pasted or imported theme as a new custom theme, or `None` (web: `themeFromJson`).
