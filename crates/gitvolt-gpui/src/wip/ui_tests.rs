@@ -341,3 +341,91 @@ fn leaving_a_dirty_file_asks_and_discard_goes_on(cx: &mut TestAppContext) {
     cx.run_until_parked();
     window.read_with(&cx, |v, _| assert!(v.tabs[0].diff.is_some(), "Cancel keeps it")).unwrap();
 }
+
+/// The rows a WIP file's and folder's menus have, and a run of one: what it sends.
+fn stash_rows(
+    window: &WindowHandle<GitVolt>,
+    cx: &mut VisualTestContext,
+    path: &str,
+    which: Which,
+    folder: bool,
+) -> Vec<crate::ui::menu::MenuRow> {
+    window
+        .update(cx, |v, _, cx| {
+            let weak = cx.weak_entity();
+            if folder {
+                return v.file_folder_rows(path, Some(which), &weak);
+            }
+            let file = v.tabs[0]
+                .files
+                .as_ref()
+                .unwrap()
+                .section_files(which)
+                .into_iter()
+                .find(|f| f.path.as_ref() == path)
+                .unwrap();
+            v.file_rows(&file, &weak)
+        })
+        .unwrap()
+}
+
+fn run_row(rows: &[crate::ui::menu::MenuRow], id: &str, cx: &mut VisualTestContext) {
+    let run = crate::ui::menu::action(rows, id).unwrap_or_else(|| panic!("no {id}")).run.clone();
+    cx.update(|window, cx| run(window, cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_wip_files_stash_takes_its_lists_part_and_add_joins_the_latest_stash(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = wip_window(cx, &[("src/a.txt", "M"), ("src/new.txt", "?")], &[("b.txt", "M")]);
+    // No stash yet: Stash only, in the Stage group (after Stage and Discard).
+    let rows = stash_rows(&window, &mut cx, "src/a.txt", Which::Unstaged, false);
+    let labels = crate::ui::menu::labels(&rows);
+    let at = |l: &str| labels.iter().position(|x| x == l).unwrap_or_else(|| panic!("{l} in {labels:?}"));
+    assert!(at("Discard changes…") < at("Stash unstaged changes"));
+    assert!(!labels.iter().any(|l| l.starts_with("Add ")));
+    run_row(&rows, "file.stash", &mut cx);
+    assert_eq!(
+        sent(&window, &cx).last().unwrap(),
+        &json!({ "method": "stashPush", "params": { "repo": 1, "worktree": "/w", "message": "", "paths": ["src/a.txt"], "part": "unstaged" } })
+    );
+    // With a stash: Add, named by its message without git's prefix, into its oid.
+    window.update(&mut cx, |v, _, _| v.tabs[0].sidebar = Rc::new(json!({ "stashes": [{ "id": "5ad", "message": "On main: A rather long experiment with the harbour lights" }] }))).unwrap();
+    let rows = stash_rows(&window, &mut cx, "b.txt", Which::Staged, false);
+    assert_eq!(
+        crate::ui::menu::labels(&rows)[..3],
+        ["Unstage", "Stash staged changes", "Add staged changes to \"A rather long experiment with t…\""]
+    );
+    run_row(&rows, "file.stashAdd", &mut cx);
+    assert_eq!(
+        sent(&window, &cx).last().unwrap()["params"],
+        json!({ "repo": 1, "worktree": "/w", "message": "", "paths": ["b.txt"], "part": "staged", "into": "5ad" })
+    );
+    // A folder's: its path, and the untracked files with the unstaged part.
+    let rows = stash_rows(&window, &mut cx, "src", Which::Unstaged, true);
+    let a = crate::ui::menu::action(&rows, "folder.stash").unwrap();
+    assert!(a.tooltip.contains("unstaged changes and untracked files in src/"), "{}", a.tooltip);
+    assert!(crate::ui::menu::action(&rows, "folder.stashAdd").is_some());
+    run_row(&rows, "folder.stash", &mut cx);
+    assert_eq!(sent(&window, &cx).last().unwrap()["params"]["paths"], json!(["src"]));
+    // A queued commit greys them, as Stage's.
+    window.update(&mut cx, |v, _, _| v.tabs[0].wip.committing = true).unwrap();
+    let rows = stash_rows(&window, &mut cx, "src/a.txt", Which::Unstaged, false);
+    assert_eq!(crate::ui::menu::action(&rows, "file.stash").unwrap().disabled.as_deref(), Some(COMMIT_QUEUED));
+}
+
+#[gpui::test]
+fn ctrl_alt_shift_s_stashes_the_open_files_part(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = wip_window(cx, &[("a.txt", "M")], &[("b.txt", "M")]);
+    window
+        .update(&mut cx, |v, _, _| {
+            let file = v.tabs[0].files.as_ref().unwrap().section_files(Which::Staged)[0].clone();
+            v.tabs[0].diff = Some(DiffState::new(file));
+        })
+        .unwrap();
+    window.update(&mut cx, |v, window, cx| crate::commands::invoke("stash.file", v, window, cx)).unwrap();
+    assert_eq!(
+        sent(&window, &cx).last().unwrap()["params"],
+        json!({ "repo": 1, "worktree": "/w", "message": "", "paths": ["b.txt"], "part": "staged" })
+    );
+}

@@ -144,6 +144,13 @@ impl GitVolt {
     }
 }
 
+/// A panel's edge that the keyboard can resize: the sidebar's right one, the details panel's left one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Edge {
+    Sidebar,
+    Details,
+}
+
 /// What a drag on the sidebar is moving.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum SideDrag {

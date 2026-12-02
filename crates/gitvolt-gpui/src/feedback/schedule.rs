@@ -5,10 +5,18 @@ use crate::app::GitVolt;
 use gpui::prelude::*;
 use std::time::Duration;
 
+/// After a tab's first graph, how long its first background fetch waits (web: `FIRST_FETCH_SETTLE_MS`).
+pub(crate) const FIRST_FETCH_SETTLE: Duration = Duration::from_secs(3);
+
+/// Whether a tab that never fetched may: its first graph landed `FIRST_FETCH_SETTLE` ago.
+fn first_fetch_due(first_graph_at: Option<std::time::Instant>) -> bool {
+    first_graph_at.is_some_and(|at| at.elapsed() >= FIRST_FETCH_SETTLE)
+}
+
 impl GitVolt {
     /// The app's one background fetch, each interval of the settings', of the shown tab: a hidden one
     /// does no work, nor does a minimized window, and between fetches nothing wakes. A change of the interval
-    /// starts it anew; the first fetch comes at once on opening, as the web UI's does.
+    /// starts it anew; a just-opened tab's first fetch waits for its graph and `FIRST_FETCH_SETTLE`, as the web UI's does.
     pub(crate) fn sync_fetch_schedule(&mut self, cx: &mut Context<Self>) {
         if cfg!(test) || std::env::var_os("GITVOLT_NO_BACKGROUND_FETCH").is_some() || self.settings.is_null() {
             return;
@@ -35,6 +43,11 @@ impl GitVolt {
         });
         self.fetch_schedule = Some((secs, task));
         self.fetch_if_due(cx);
+        // A tab whose first graph landed before the schedule started still gets its settled first fetch.
+        if let Some(t) = self.tabs.get(self.active).filter(|t| t.last_fetch.is_none() && t.first_graph_at.is_some()) {
+            let id = t.id;
+            self.fetch_after_settle(id, cx);
+        }
     }
 
     /// Started, or the tab became active: one fetch at once if the last one is older than the interval.
@@ -63,6 +76,22 @@ impl GitVolt {
         }
     }
 
+    /// A just-opened tab's first graph landed: its first background fetch comes `FIRST_FETCH_SETTLE` later, so the
+    /// open's own reads run first, not beside a fetch's network round trips (web: `tabSettled`).
+    pub(crate) fn fetch_after_settle(&mut self, repo: u32, cx: &mut Context<Self>) {
+        // With no schedule yet it's a no-op then: the schedule's start asks again.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FIRST_FETCH_SETTLE).await;
+            this.update(cx, |v, cx| {
+                if v.tabs.get(v.active).is_some_and(|t| t.id == repo) {
+                    v.fetch_if_due(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn scheduled_fetch(&mut self, interval: Duration, cx: &mut Context<Self>) {
         // A minimized window fetches nothing; coming back asks at once if it's due.
         if self.window_hidden {
@@ -70,10 +99,28 @@ impl GitVolt {
             return;
         }
         let Some(tab) = self.tabs.get(self.active).filter(|t| !t.is_open_tab()) else { return };
+        // One that never fetched waits for its first graph and `FIRST_FETCH_SETTLE` (`fetch_after_settle` asks then).
+        if tab.last_fetch.is_none() && !first_fetch_due(tab.first_graph_at) {
+            return;
+        }
         // A fetch by hand this interval counts.
         if tab.last_fetch.is_none_or(|at| at.elapsed() + Duration::from_secs(1) >= interval) {
             let id = tab.id;
             self.run_fetch(id, true, None, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+    use std::time::Instant;
+
+    #[test]
+    fn a_tab_that_never_fetched_waits_for_its_first_graph_and_three_seconds() {
+        assert!(!first_fetch_due(None), "no graph yet");
+        assert!(!first_fetch_due(Some(Instant::now())), "its graph just landed");
+        assert!(first_fetch_due(Instant::now().checked_sub(FIRST_FETCH_SETTLE)), "settled");
     }
 }

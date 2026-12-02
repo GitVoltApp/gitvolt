@@ -1,7 +1,7 @@
 //! A row's ref chips (`RefLabels.tsx`): their widths, how many fit, the chip itself and the dimmed
 //! membership chip.
 
-use super::{CHIP_GAP, CHIP_PAD, CHIP_SPACING, CONNECTOR_MIN, HEAD_CHECK, ICON};
+use super::{CHIP_GAP, CHIP_PAD, CHIP_SPACING, CONNECTOR_MIN, ICON, head_check};
 use crate::app::{GitVolt, icon};
 use crate::model::*;
 use crate::theme;
@@ -13,8 +13,12 @@ use gpui::*;
 fn chip_width(c: &Chip, cx: &App) -> f32 {
     let sources = usize::from(c.local) + c.remotes.len();
     let badge = usize::from(crate::forge::card::chip_badge(c).is_some());
-    let icons = usize::from(c.head) + usize::from(c.tag) + sources + badge;
-    let icon_w = if c.head { HEAD_CHECK } else { 0. } + if c.tag { 12. } else { 0. } + (sources + badge) as f32 * ICON;
+    let warn = usize::from(c.mismatch.is_some());
+    let icons = warn + usize::from(c.head) + usize::from(c.tag) + sources + badge;
+    let icon_w = warn as f32 * 12.
+        + if c.head { head_check() } else { 0. }
+        + if c.tag { 12. } else { 0. }
+        + (sources + badge) as f32 * ICON;
     CHIP_PAD + crate::ui::text_width(&c.name, 13., FontWeight::NORMAL, cx) + icon_w + icons as f32 * CHIP_GAP
 }
 
@@ -70,7 +74,8 @@ pub(super) fn chip_inner(c: &Chip, lane: usize, full: bool, lit: bool, row: Opti
         .when_some(row, |d, group| {
             d.group_hover(group, move |d| d.bg(theme::lane_alpha(lane, 0.45)).text_color(theme::text_selected()))
         })
-        .when(c.head, |d| d.child(icon("check", HEAD_CHECK, text)))
+        .when_some(c.mismatch.as_ref(), |d, up| d.child(crate::sidebar::upstream_warning(&c.name, up, 12.)))
+        .when(c.head, |d| d.child(icon("check", head_check(), text)))
         .when(c.tag, |d| d.child(icon("tag", 12., text)))
         .child(div().when(!full, |d| d.min_w_0().truncate()).child(c.name.clone()));
     if c.local {

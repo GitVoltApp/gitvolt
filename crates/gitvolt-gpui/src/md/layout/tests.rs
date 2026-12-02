@@ -5,7 +5,7 @@ use super::*;
 use std::prelude::v1::test;
 
 /// Every character `0.5 em` wide, on a font with an ascent of 14 and a descent of 4 at 13 px.
-struct Fake;
+pub(in crate::md) struct Fake;
 
 impl Shaper for Fake {
     fn shape(&mut self, text: &str, style: &TextStyle) -> Shaped {
@@ -145,6 +145,24 @@ fn a_table_takes_its_contents_width_up_to_the_measure() {
     let (_, l) = tops(&format!("| a |\n|---|\n| {} |\n", "x".repeat(50)), 100.);
     let LaidKind::Table(t) = &l[0].kind else { panic!() };
     assert!(t.overflow, "a word it can't break scrolls");
+}
+
+#[test]
+fn the_front_matter_fills_a_room_of_a_fraction_without_scrolling() {
+    for w in [300., 300.3, 300.5, 300.7, 517.6] {
+        let b = build(
+            &to_dom(
+                &parse("---\ntitle: Gallery release notes\nversion: 1\n---\n\n# Gallery\n", Flavor::Github, true).root,
+            ),
+            Params { font_px: 13., line_height: 1.55, editor_code: true },
+            None,
+        );
+        let l: Vec<Laid> = b.tops.iter().map(|t| layout_box(t, w, &b.stream, &mut Fake)).collect();
+        let LaidKind::Table(t) = &l[0].kind else { panic!("{:?}", l[0].kind) };
+        assert!(!t.overflow, "at {w}");
+        let right = t.rows[0].boxes.last().map(|(x, cw)| x + cw).unwrap();
+        assert!(right <= w && right >= w - 1.5, "at {w}: the values end at {right}");
+    }
 }
 
 #[test]

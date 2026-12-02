@@ -277,12 +277,8 @@ impl GitVolt {
             return;
         }
         let Some(d) = ui.draft.clone() else { return };
-        let md = crate::md::view::MdOptions::for_comment(
-            core_repo(tab),
-            crate::forge::mrview::link_env(t),
-            crate::forge::mrview::flavor_of(kind),
-            Default::default(),
-        );
+        let md =
+            self.comment_md(core_repo(tab), crate::forge::mrview::link_env(t), crate::forge::mrview::flavor_of(kind));
         let people = self.create_people_source(tab);
         let opts = FieldOptions {
             md,

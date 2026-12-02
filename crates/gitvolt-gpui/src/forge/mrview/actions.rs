@@ -1,14 +1,13 @@
 //! The view's actions (`MrActions.tsx`, `EditMr.tsx`, `PendingReview.tsx`): Approve and Review… in the APPROVALS box, Check out, Edit and ⋯ on the status
 //! line, and their forms under the header. A write's failure says why where it was started.
 
-use super::header::{card_btn, mr_button, mr_primary};
+use super::header::{card_btn, card_btn_unhovered, mr_button, mr_primary};
 use super::{Mode, thread};
 use crate::app::{GitVolt, core_repo, icon};
 use crate::forge::review::{self, Sent, is_pending, pending_text, retry_note, retry_plan};
 use crate::forge::search::{self, SearchOption, Source};
 use crate::forge::text::{forge_name, mr_ref};
 use crate::md::field::{FieldEvent, FieldOptions, MarkdownField};
-use crate::md::view::MdOptions;
 use crate::theme;
 use crate::ui::arm::{self, ArmRequest, Origin, Tone};
 use crate::ui::input::{InputEvent, TextInput};
@@ -285,7 +284,7 @@ impl GitVolt {
         };
         let description = t.forge.details.get(&number).map(|d| d.description.clone()).unwrap_or_default();
         let has_detail = t.forge.details.contains_key(&number);
-        let md = MdOptions::for_comment(core_repo(tab), super::link_env(t), super::flavor_of(kind), Default::default());
+        let md = self.comment_md(core_repo(tab), super::link_env(t), super::flavor_of(kind));
         let people = self.mr_people_source(tab, number);
         let opts = FieldOptions {
             md,
@@ -641,28 +640,11 @@ pub(super) fn review_buttons(
         icon(if approved { "circle-check" } else { "check" }, 13., theme::green()).into_any_element()
     };
     let can = !approved && busy.is_none();
-    let approve_btn = card_btn("mr-approve")
-        .when(approved, |d| {
-            d.bg(theme::mix(theme::green(), 0.24, theme::control_bg())).border_color(theme::mix(
-                theme::green(),
-                0.6,
-                transparent_black(),
-            ))
-        })
-        .when(!approved && busy.is_some(), |d| d.opacity(0.55))
-        .hover(|d| {
-            d.bg(theme::mix(theme::green(), 0.16, theme::control_bg())).border_color(theme::mix(
-                theme::green(),
-                0.5,
-                transparent_black(),
-            ))
-        })
-        .child(glyph)
-        .when(can, |d| {
-            d.on_click(cx.listener(move |v, _, window, cx| {
-                v.mr_approve(tab, kind, number, Origin::control("mr-fact-reviews"), window, cx)
-            }))
-        });
+    let approve_btn = approve_button(approved, busy.is_some()).child(glyph).when(can, |d| {
+        d.on_click(cx.listener(move |v, _, window, cx| {
+            v.mr_approve(tab, kind, number, Origin::control("mr-fact-reviews"), window, cx)
+        }))
+    });
     let approve_tip = if approved { format!("You approved {r}") } else { format!("Approve {r}") };
     let review_btn = card_btn("mr-review")
         .px(px(3.))
@@ -691,6 +673,26 @@ pub(super) fn review_buttons(
             ))
             .into_any_element(),
     ]
+}
+
+/// `.mr-approve`: the card's button, green when approved, dimmed while another action runs, and its own green hover.
+pub(super) fn approve_button(approved: bool, busy: bool) -> Stateful<Div> {
+    card_btn_unhovered("mr-approve")
+        .when(approved, |d| {
+            d.bg(theme::mix(theme::green(), 0.24, theme::control_bg())).border_color(theme::mix(
+                theme::green(),
+                0.6,
+                transparent_black(),
+            ))
+        })
+        .when(!approved && busy, |d| d.opacity(0.55))
+        .hover(|d| {
+            d.bg(theme::mix(theme::green(), 0.16, theme::control_bg())).border_color(theme::mix(
+                theme::green(),
+                0.5,
+                transparent_black(),
+            ))
+        })
 }
 
 /// The Edit form, or the review composer in its pending review panel, under the header.

@@ -123,7 +123,7 @@ impl MdView {
                 let job = rt.spawn_blocking(move || {
                     let b64 =
                         url.split_once(',').map(|x| x.1).unwrap_or_default().split_whitespace().collect::<String>();
-                    crate::diff::image::decode_raster(&b64)
+                    crate::diff::image::decode_raster_base64(&b64)
                 });
                 self.finish_image(slot, generation, job, cx);
             }
@@ -140,17 +140,19 @@ impl MdView {
                     else {
                         return Err("the repository isn't available here".to_string());
                     };
-                    let v = crate::diff::read_contents(&api, repo, path.clone(), old, new, false, None)
+                    let c = crate::diff::read_contents(&api, repo, path.clone(), old, new, false, None)
                         .await
                         .map_err(|e| e.message)?;
-                    let known = v["image"].as_bool() == Some(true) || path.to_ascii_lowercase().ends_with(".svg");
-                    if !known || v["tooLarge"].as_bool() == Some(true) {
+                    let known = c.v["image"].as_bool() == Some(true) || path.to_ascii_lowercase().ends_with(".svg");
+                    if !known || c.v["tooLarge"].as_bool() == Some(true) {
                         return Err("not found in the repository".to_string());
                     }
-                    tokio::task::spawn_blocking(move || match crate::diff::image::decode_side(&v["new"], &svg) {
-                        crate::diff::image::Side::Image { decoded, .. } => Ok(decoded),
-                        crate::diff::image::Side::None => Err("not found in the repository".to_string()),
-                        crate::diff::image::Side::Failed { .. } => Err("the image didn't decode".to_string()),
+                    tokio::task::spawn_blocking(move || {
+                        match crate::diff::image::decode_side(&c.v["new"], c.new.as_deref().map(Vec::as_slice), &svg) {
+                            crate::diff::image::Side::Image { decoded, .. } => Ok(decoded),
+                            crate::diff::image::Side::None => Err("not found in the repository".to_string()),
+                            crate::diff::image::Side::Failed { .. } => Err("the image didn't decode".to_string()),
+                        }
                     })
                     .await
                     .map_err(|e| e.to_string())?
@@ -182,7 +184,7 @@ impl MdView {
                         Some("found") => {
                             let b64 = v["base64"].as_str().unwrap_or_default().to_string();
                             tokio::task::spawn_blocking(move || {
-                                crate::diff::image::decode_raster(&b64)
+                                crate::diff::image::decode_raster_base64(&b64)
                                     .map(Ok)
                                     .unwrap_or(Err("the image didn't decode".to_string()))
                             })

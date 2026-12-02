@@ -16,7 +16,7 @@ use super::text::{mr_name, mr_ref};
 use crate::app::{GitVolt, Tab, core_repo, icon};
 use crate::md::field::{FieldEvent, FieldOptions, MarkdownField, PeopleSource};
 use crate::md::links::{LinkEnv, Project};
-use crate::md::view::{Content, MdEvent, MdOptions, MdView};
+use crate::md::view::{Content, MdEvent, MdView};
 use crate::theme;
 use crate::ui::tooltip::tip;
 use gitvolt_core::forge::ForgeKind;
@@ -133,6 +133,13 @@ impl Default for MrUi {
     }
 }
 
+impl MrUi {
+    /// Its rendered description and notes, for a change of the reading settings.
+    pub(crate) fn bodies(&self) -> impl Iterator<Item = &Entity<MdView>> {
+        self.bodies.values().map(|(_, view)| view)
+    }
+}
+
 /// The project a body's links resolve against.
 pub(crate) fn link_env(tab: &Tab) -> LinkEnv {
     let Some(kind) = tab.forge.kind else { return LinkEnv::default() };
@@ -171,11 +178,21 @@ pub(crate) fn flavor_of(kind: ForgeKind) -> crate::md::ast::Flavor {
 impl GitVolt {
     /// The tab's view of this MR/PR, on top. Already open on it: left as it is (web: `openMrView`).
     pub(crate) fn forge_open_mr(&mut self, tab: u32, number: u64, cx: &mut Context<Self>) {
+        self.forge_open_mr_as(tab, number, false, cx);
+    }
+
+    /// `forge_open_mr`, a Back/Forward place recorded first (the view being left keeps its scroll); `replace` (the
+    /// sidebar list's arrow keys) swaps the current MR/PR place instead of adding one.
+    pub(crate) fn forge_open_mr_as(&mut self, tab: u32, number: u64, replace: bool, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
         if t.forge.open_mr == Some(number) {
             cx.notify();
             return;
         }
+        if self.tabs.get(self.active).is_some_and(|t| t.id == tab) {
+            self.record_place(crate::nav::Place::Mr { number, scroll: 0. }, replace);
+        }
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
         if let Some(old) = t.forge.open_mr.take()
             && let Some(ui) = t.mr_views.get_mut(&old)
         {
@@ -251,7 +268,7 @@ impl GitVolt {
             FieldKey::Reply(_) => ("Reply", "Write a reply"),
             FieldKey::NoteEdit(_) => ("Edit comment", ""),
         };
-        let md = MdOptions::for_comment(core_repo(tab), link_env(t), flavor_of(kind), Default::default());
+        let md = self.comment_md(core_repo(tab), link_env(t), flavor_of(kind));
         let people = self.mr_people_source(tab, number);
         let opts = FieldOptions {
             md,
@@ -351,7 +368,7 @@ impl GitVolt {
             return Some(view.clone());
         }
         let kind = t.forge.kind?;
-        let mut opts = MdOptions::for_comment(core_repo(tab), link_env(t), flavor_of(kind), Default::default());
+        let mut opts = self.comment_md(core_repo(tab), link_env(t), flavor_of(kind));
         opts.base = base;
         let (api, rt, retired) = (self.api.clone(), self.rt.clone(), self.retired_images.clone());
         let content: Arc<str> = Arc::from(text);
@@ -375,7 +392,7 @@ impl GitVolt {
                     self.open_path_at(path, commit, false, cx);
                 }
             }
-            MdEvent::ShowCommit { sha } => self.go_to_commit(sha.clone().into(), cx),
+            MdEvent::ShowCommit { sha } => self.go_to_sha_place(sha, cx),
             MdEvent::OpenMr { number, .. } => self.forge_open_mr(tab, *number, cx),
             MdEvent::TooLarge => cx.notify(),
             MdEvent::Zoom(_) => {}
@@ -498,7 +515,7 @@ pub(crate) fn mr_flyout(
             head_btn("mr-dock")
                 .when(dockable || docked, |d| d.on_click(cx.listener(|v, _, _, cx| v.mr_toggle_dock(cx))))
                 .child(icon(
-                    if docked { "arrow-right-to-line" } else { "arrow-left-to-line" },
+                    if docked { "arrow-right-from-line" } else { "arrow-left-to-line" },
                     14.,
                     theme::text_secondary(),
                 )),

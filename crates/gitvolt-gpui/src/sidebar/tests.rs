@@ -222,3 +222,49 @@ fn a_stash_says_its_message_and_dims_its_branch() {
     assert_eq!(stash_label("On dev: my work"), ("my work".to_string(), Some("dev".to_string())));
     assert_eq!(stash_label("plain"), ("plain".to_string(), None));
 }
+
+#[gpui::test]
+fn the_sidebars_edge_takes_the_arrows_home_end_and_enter(cx: &mut gpui::TestAppContext) {
+    use gpui::{Keystroke, VisualTestContext};
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 0);
+    let key = |k: &'static str, cx: &mut VisualTestContext| {
+        let k = Keystroke::parse(k).unwrap();
+        window.update(cx, move |v, _, cx| v.edge_key(Edge::Sidebar, &k, cx)).unwrap()
+    };
+    let width = |cx: &mut VisualTestContext| window.read_with(cx, |v, _| v.sidebar_w).unwrap();
+    window.update(&mut cx, |v, _, _| v.sidebar_w = 400.).unwrap();
+    assert!(key("left", &mut cx));
+    assert_eq!(width(&mut cx), 384.);
+    key("right", &mut cx);
+    key("right", &mut cx);
+    assert_eq!(width(&mut cx), 416.);
+    key("home", &mut cx);
+    assert_eq!(width(&mut cx), MIN_W);
+    key("end", &mut cx);
+    assert_eq!(width(&mut cx), MAX_W);
+    key("enter", &mut cx);
+    assert_eq!(width(&mut cx), DEFAULT_SIDEBAR_W);
+    assert!(!key("ctrl-left", &mut cx), "a chord isn't the edge's");
+    // The details panel's grows to the left.
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.details_w = 400.;
+            v.edge_key(Edge::Details, &Keystroke::parse("left").unwrap(), cx);
+            assert_eq!(v.details_w, 416.);
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn a_press_on_the_edge_gives_it_the_keyboard_and_a_press_elsewhere_takes_it_back(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, point, px};
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 3);
+    cx.run_until_parked();
+    let width = window.read_with(&cx, |v, _| v.sidebar_w).unwrap();
+    cx.simulate_click(point(px(width + 1.), px(400.)), Modifiers::none());
+    cx.simulate_keystrokes("left");
+    assert_eq!(window.read_with(&cx, |v, _| v.sidebar_w).unwrap(), width - 16.);
+    cx.simulate_click(point(px(width + 300.), px(400.)), Modifiers::none());
+    cx.simulate_keystrokes("left");
+    assert_eq!(window.read_with(&cx, |v, _| v.sidebar_w).unwrap(), width - 16., "the graph's now");
+}

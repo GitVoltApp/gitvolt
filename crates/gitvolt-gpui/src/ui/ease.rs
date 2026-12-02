@@ -83,13 +83,22 @@ pub(crate) fn forget(key: u64) {
 
 /// An offset's slide, as CSS's `transition: transform`, ease-out; what's not asked for lately starts where it's asked.
 pub(crate) fn number(key: u64, target: f32, length: Duration, running: &mut bool) -> f32 {
+    eased(key, target, length, Curve::EaseOut, running)
+}
+
+/// `number` on `curve`.
+pub(crate) fn eased(key: u64, target: f32, length: Duration, curve: Curve, running: &mut bool) -> f32 {
     if cfg!(test) {
         return target;
     }
     let now = Instant::now();
     let at = |from: f32, to: f32, start: Instant| {
         let t = ((now - start).as_secs_f32() / length.as_secs_f32()).min(1.);
-        from + (to - from) * (1. - (1. - t) * (1. - t))
+        let shaped = match curve {
+            Curve::EaseIn => t * t,
+            Curve::EaseOut => 1. - (1. - t) * (1. - t),
+        };
+        from + (to - from) * shaped
     };
     NUMBERS.with_borrow_mut(|map| {
         if map.len() > KEPT {

@@ -31,6 +31,8 @@ use pointer::open_sub;
 pub(super) use pointer::{on_move, on_press, on_release};
 use row::start_index;
 pub(crate) use row::{MenuRow, NOT_YET, Variant};
+#[cfg(test)]
+pub(crate) use row::{action, labels};
 pub(super) use view::element;
 pub(crate) use view::{grouped, row_point, rows_at, variant_point};
 

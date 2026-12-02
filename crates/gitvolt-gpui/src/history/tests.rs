@@ -61,6 +61,15 @@ fn a_click_or_an_arrow_picks_a_commit_and_esc_gives_back_the_open_file(cx: &mut 
         .read_with(&cx, |v, _| {
             assert!(v.tabs[0].history.is_none());
             assert_eq!(v.tabs[0].diff.as_ref().unwrap().file.path.as_ref(), "open.rs");
+            // Its walk stops with it.
+            let s = start();
+            assert_eq!(
+                v.sent.borrow().last().unwrap(),
+                &crate::write::call(
+                    "fileHistoryClose",
+                    json!({ "repo": 1, "worktree": s.worktree, "path": s.path, "rev": s.rev })
+                )
+            );
         })
         .unwrap();
 }

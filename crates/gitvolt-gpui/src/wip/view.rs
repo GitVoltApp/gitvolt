@@ -956,6 +956,6 @@ pub(crate) fn wip_panel(
                 .child(split),
         )
         .child(commit_box)
-        .child(crate::details::details_resizer(width, cx))
+        .child(crate::details::details_resizer(width, &v.edge_focus[1], cx))
         .into_any_element()
 }

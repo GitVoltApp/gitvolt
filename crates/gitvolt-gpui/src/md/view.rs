@@ -232,6 +232,8 @@ pub(crate) struct MdState {
     pending_anchor: Option<String>,
     /// Keeps a rendered diff's first change at the top once it's opened.
     pub(super) reveal_first_change: bool,
+    /// Back/Forward's scroll for a document shown again: held while it's laid out, then let go.
+    pub(crate) pending_scroll: Option<f32>,
     bar_hover: bool,
     /// The change marks, for the ruler: top, height, kind.
     marks: Rc<Vec<(f32, f32, Mark)>>,
@@ -381,6 +383,7 @@ impl MdView {
             cursor: CursorStyle::Arrow,
             pending_anchor: None,
             reveal_first_change: false,
+            pending_scroll: None,
             bar_hover: false,
             marks: Rc::default(),
             consented: Vec::new(),
@@ -494,7 +497,7 @@ impl MdView {
     }
 
     /// The reading size or the line height changed: its boxes anew, what it scrolled to where it was.
-    pub(super) fn set_params(
+    pub(crate) fn set_params(
         &mut self,
         params: Params,
         reading_font: Option<String>,

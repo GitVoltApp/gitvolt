@@ -10,8 +10,8 @@ mod view;
 pub(crate) use model::{
     ItemKind, Section, SectionKind, SideItem, section_key, sections_of, stash_label, with_active_sidebar,
 };
-pub(crate) use state::{PushCache, SideDrag, SideState};
-pub(crate) use view::{narrow_strip, sidebar, tilde};
+pub(crate) use state::{Edge, PushCache, SideDrag, SideState};
+pub(crate) use view::{narrow_strip, sidebar, tilde, upstream_warning};
 
 const HEADER_H: f32 = 26.;
 const ROW_H: f32 = 24.;

@@ -362,6 +362,7 @@ impl GitVolt {
 
     /// Opens a file as it is at a commit, in its File View.
     pub(crate) fn open_path_at(&mut self, path: &str, sha: &str, history: bool, cx: &mut Context<Self>) {
+        self.record_file_place(path, sha);
         let file = crate::details::file_at_commit(path, sha);
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.history = None;

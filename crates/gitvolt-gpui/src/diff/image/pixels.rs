@@ -65,10 +65,14 @@ pub(crate) fn render_image(mut rgba: image::RgbaImage) -> RenderImage {
     RenderImage::new(vec![image::Frame::new(rgba)])
 }
 
-/// A raster side's base64 bytes, decoded.
-pub(crate) fn decode_raster(base64_text: &str) -> Option<Decoded> {
-    let bytes = base64::engine::general_purpose::STANDARD.decode(base64_text).ok()?;
-    let decoded = image::load_from_memory(&bytes).ok()?;
+/// A raster image in base64 (a `data:` URL's, a forge's), decoded.
+pub(crate) fn decode_raster_base64(base64_text: &str) -> Option<Decoded> {
+    decode_raster(&base64::engine::general_purpose::STANDARD.decode(base64_text).ok()?)
+}
+
+/// A raster image's bytes, decoded.
+pub(crate) fn decode_raster(bytes: &[u8]) -> Option<Decoded> {
+    let decoded = image::load_from_memory(bytes).ok()?;
     let (w, h) = (decoded.width(), decoded.height());
     let rgba = if w.max(h) > MAX_TEXTURE {
         decoded.thumbnail(MAX_TEXTURE, MAX_TEXTURE).into_rgba8()
@@ -78,13 +82,13 @@ pub(crate) fn decode_raster(base64_text: &str) -> Option<Decoded> {
     Some(Decoded { image: Arc::new(render_image(rgba)), w: w as f32, h: h as f32 })
 }
 
-/// One side of a read: its bytes, base64 for a raster image and text for an SVG.
-pub(crate) fn decode_side(v: &Value, svg: &SvgRenderer) -> Side {
+/// One side of a read: its raw bytes for a raster image, its text for an SVG.
+pub(crate) fn decode_side(v: &Value, bytes: Option<&[u8]>, svg: &SvgRenderer) -> Side {
     if !v.is_object() {
         return Side::None;
     }
     let size = v["size"].as_u64().unwrap_or(0);
-    let decoded = if let Some(b) = v["base64"].as_str() {
+    let decoded = if let Some(b) = bytes {
         decode_raster(b)
     } else if let Some(text) = v["text"].as_str() {
         svg.render_single_frame(text.as_bytes(), 1.).ok().map(|image| {

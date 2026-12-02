@@ -20,9 +20,10 @@ pub(crate) struct IntegrateEnv {
     pub(crate) busy: Option<String>,
 }
 
-/// The Integrate group for a branch chip `Y` with HEAD on `X`: only what can apply. A `Y` already in `X`'s
-/// history gets only the fast-forward; any other only the merge and the rebase; a `Y` checked out in a
-/// worktree can't be fast-forwarded. When the rows can't tell, all show and the core checks after the click.
+/// The Integrate group for a branch chip `Y` with HEAD on `X`: Fast-forward Y to X (Y local), Fast-forward X to
+/// Y when it can, Merge Y into X, Rebase X onto Y; only what can apply. A `Y` already in `X`'s history gets only
+/// the fast-forward; a `Y` checked out in a worktree can't be fast-forwarded. When the rows can't tell, the
+/// core checks after the click.
 pub(crate) fn integrate_rows(
     sha: &str,
     y: &Chip,
@@ -75,26 +76,43 @@ pub(crate) fn integrate_rows(
     if in_x == Some(true) {
         return rows;
     }
-    let ff = head.is_some_and(|h| h != sha && is_ancestor(g, h, sha) == Some(true));
-    rows.push(if ff {
-        MenuRow::action(
-            "integrate.merge",
-            format!("Fast-forward {x} to {target}"),
-            "git-merge",
-            format!("Moves {x} up to {target}; no merge commit is made"),
-            go("merge", true),
-        )
-        .disabled_if(env.busy.clone())
+    // X in Y's history: the fast-forward runs `--ff-only`, so its label and result agree whatever `merge.ff` says;
+    // Merge beside it makes a merge commit all the same (`mergeCommit`). Diverged or not loaded, it's a plain
+    // `git merge`, so the repository's merge settings apply as in a terminal.
+    let in_y = head.is_some_and(|h| h != sha && is_ancestor(g, h, sha) == Some(true));
+    if in_y {
+        rows.push(
+            MenuRow::action(
+                "integrate.ffOnly",
+                format!("Fast-forward {x} to {target}"),
+                "fast-forward",
+                format!("Moves {x} up to {target}; no merge commit is made"),
+                go("merge", true),
+            )
+            .disabled_if(env.busy.clone()),
+        );
+        rows.push(
+            MenuRow::action(
+                "integrate.merge",
+                format!("Merge {target} into {x}"),
+                "git-merge",
+                format!("Makes a merge commit, though {x} could fast-forward to {target}"),
+                go("mergeCommit", false),
+            )
+            .disabled_if(env.busy.clone()),
+        );
     } else {
-        MenuRow::action(
-            "integrate.merge",
-            format!("Merge {target} into {x}"),
-            "git-merge",
-            format!("git merge {target} on {x}"),
-            go("merge", false),
-        )
-        .disabled_if(env.busy.clone())
-    });
+        rows.push(
+            MenuRow::action(
+                "integrate.merge",
+                format!("Merge {target} into {x}"),
+                "git-merge",
+                format!("git merge {target} on {x}"),
+                go("merge", false),
+            )
+            .disabled_if(env.busy.clone()),
+        );
+    }
     rows.push(
         MenuRow::action(
             "integrate.rebase",
@@ -277,15 +295,15 @@ impl GitVolt {
         })
         .origin(origin)
         .on_success(move |this, o, cx| match o["status"].as_str() {
-            Some("upToDate") => toast::show(if kind == "merge" { format!("{target} is already merged into {x}") } else { format!("{x} is up to date") }, cx),
+            Some("upToDate") => toast::show(if kind == "rebase" { format!("{x} is up to date") } else { format!("{target} is already merged into {x}") }, cx),
             Some("stopped") => this.toast_rebase_outcome(o, cx),
             Some("done") => {
                 let text = if o["fastForward"].as_bool() == Some(true) {
                     format!("Fast-forwarded {x} to {target}")
-                } else if kind == "merge" {
-                    format!("Merged {target} into {x}")
-                } else {
+                } else if kind == "rebase" {
                     format!("Rebased {x} onto {target}")
+                } else {
+                    format!("Merged {target} into {x}")
                 };
                 toast::show(text, cx);
             }

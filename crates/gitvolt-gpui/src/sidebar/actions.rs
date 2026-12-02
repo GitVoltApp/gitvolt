@@ -2,7 +2,7 @@
 
 use super::model::{FlatRow, ItemKind, Panel, PanelSpec, SectionKind, SideItem, resize_pair, section_key};
 use super::state::SideDrag;
-use super::{MAX_W, MIN_W};
+use super::{DEFAULT_SIDEBAR_W, Edge, MAX_W, MIN_W};
 use crate::app::GitVolt;
 use crate::ui::menu;
 use gitvolt_core::api::Request;
@@ -136,7 +136,7 @@ impl GitVolt {
             _ => None,
         };
         if let Some(n) = next_mr {
-            self.forge_open_mr(tab_id, n, cx);
+            self.forge_open_mr_as(tab_id, n, true, cx);
         }
         cx.notify();
         true
@@ -206,6 +206,7 @@ impl GitVolt {
                     tag: false,
                     remotes: Vec::new(),
                     worktree: None,
+                    mismatch: None,
                 };
                 let mut rows = self.commit_rows(row, Some(chip.as_ref().unwrap_or(&fallback)), this);
                 rows.push(menu::MenuRow::Separator);
@@ -288,6 +289,41 @@ impl GitVolt {
                 }
             }
         }
+    }
+
+    /// A key on a panel's edge, as the web's `PanelResizer`: ←/→ 16 px, Home and End the narrowest and the widest,
+    /// Enter the default width. Whether it took it.
+    pub(crate) fn edge_key(&mut self, edge: Edge, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if k.modifiers.modified() {
+            return false;
+        }
+        // The details panel grows to the left.
+        let (width, min, max, default, sign) = match edge {
+            Edge::Sidebar => (self.sidebar_w, MIN_W, MAX_W, DEFAULT_SIDEBAR_W, 1.),
+            Edge::Details => (
+                self.details_w,
+                crate::details::DETAILS_MIN,
+                crate::details::DETAILS_MAX,
+                crate::details::DETAILS_W,
+                -1.,
+            ),
+        };
+        let next = match k.key.as_str() {
+            "left" => width - sign * 16.,
+            "right" => width + sign * 16.,
+            "home" => min,
+            "end" => max,
+            "enter" => default,
+            _ => return false,
+        };
+        let next = next.round().clamp(min, max);
+        match edge {
+            Edge::Sidebar => self.sidebar_w = next,
+            Edge::Details => self.details_w = next,
+        }
+        self.save_layout();
+        cx.notify();
+        true
     }
 
     pub(crate) fn end_side_drag(&mut self, cx: &mut Context<Self>) {

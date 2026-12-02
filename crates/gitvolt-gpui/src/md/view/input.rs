@@ -178,7 +178,13 @@ impl MdView {
         st.hover_code = code;
         st.hover_copy = copy;
         st.hover_load = load;
-        st.cursor = if link.is_some() || copy.is_some() || load.is_some() || hit.summary.is_some() {
+        // An image that opens in the lightbox: the web's zoom-in, which GPUI has no cursor for (`.md-img-zoomable`).
+        let zoomable = hit
+            .slot
+            .and_then(|s| st.doc.as_ref()?.slots.get(s as usize))
+            .is_some_and(|s| !s.src.mermaid && matches!(s.state, SlotState::Shown { .. }));
+        let was = st.cursor;
+        st.cursor = if link.is_some() || copy.is_some() || load.is_some() || hit.summary.is_some() || zoomable {
             CursorStyle::PointingHand
         } else if hit.slot.is_some() {
             CursorStyle::Arrow
@@ -228,7 +234,8 @@ impl MdView {
         if let Some(why) = broken {
             tooltip::show_at(why, Bounds::new(e.position, size(px(1.), px(14.))), tooltip::Placement::Below, cx);
         }
-        if changed {
+        // The cursor is set as it paints: a new one needs a frame.
+        if changed || self.state.borrow().cursor != was {
             cx.notify();
         }
     }

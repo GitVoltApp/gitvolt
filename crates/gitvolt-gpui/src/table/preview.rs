@@ -26,6 +26,7 @@ pub(crate) fn preview_rows() -> Vec<RowView> {
         tag: false,
         remotes: if remote { vec![("origin".to_string(), format!("refs/remotes/origin/{name}"))] } else { Vec::new() },
         worktree: None,
+        mismatch: None,
     };
     let row =
         |n: usize, kind: NodeKind, lane: u16, segments: Vec<Seg>, summary: &str, author: &str, chips: Vec<Chip>| {
@@ -147,8 +148,8 @@ pub(crate) fn preview_graph(width: f32, cx: &App) -> AnyElement {
             .gap(px(CHIP_SPACING))
             .pl(px(crate::metrics::cell_pad()))
             .overflow_hidden()
-            .when(selected, |d| d.bg(theme::selected_row()))
-            .children(row.chips.iter().map(|c| chip_inner(c, row.color as usize, false, false, None)))
+            // A selected row's ground is under its message and the columns after it, not its chips (graph.css).
+            .children(row.chips.iter().map(|c| chip_inner(c, row.color as usize, false, selected, None)))
             .children(dim);
         let message = div()
             .flex()

@@ -2,6 +2,7 @@
 
 use super::SAVED_PREFS;
 use super::state::{Binary, Notice};
+use crate::diff::Contents;
 use crate::diff::image::decode_side;
 use crate::diff::language::highlight_language;
 use crate::diff::model::{Line, Mode, Row, RowKind, Side, clear_marks, line_ops, mark_words, split_lines};
@@ -52,6 +53,9 @@ pub(crate) struct DiffData {
     pub(super) widest: usize,
     /// A Markdown file's two texts, for its rendered views.
     pub(crate) raw: Option<(Arc<str>, Arc<str>)>,
+    /// The rendered view or the table shows, so nothing's aligned yet: `raw` waits for Source (`source`). Whether each side
+    /// is there (an absent one is `""` in `raw`).
+    pub(crate) waiting: Option<(bool, bool)>,
 }
 
 /// How many bytes `a` and `b` start with alike, compared a block at a time.
@@ -91,7 +95,33 @@ impl DiffData {
         let (mut a, mut b) = (Side::new(old), Side::new(new));
         mark_words(&ops, &old_raw, &new_raw, &mut a, &mut b);
         let widest = a.lines.iter().chain(&b.lines).map(|l| l.text.len()).max().unwrap_or(0);
-        Self { old: a, new: b, ops, has_old: old.is_some(), encoding, eol_only, widest, raw: None }
+        Self { old: a, new: b, ops, has_old: old.is_some(), encoding, eol_only, widest, raw: None, waiting: None }
+    }
+
+    /// The texts of a Markdown file shown Rendered or a CSV shown as a table, with no lines, alignment or colours: the source
+    /// diff under it is built the first time Source shows (web: `TextDiff`'s `defer`).
+    fn waiting(old: Option<&str>, new: Option<&str>, encoding: SharedString, eol_only: bool) -> Self {
+        Self {
+            old: Side::new(None),
+            new: Side::new(None),
+            ops: Vec::new(),
+            has_old: old.is_some(),
+            encoding,
+            eol_only,
+            widest: 0,
+            raw: Some((old.unwrap_or("").into(), new.unwrap_or("").into())),
+            waiting: Some((old.is_some(), new.is_some())),
+        }
+    }
+
+    /// The source diff `waiting` data held back, built (off the UI thread), with its texts to colour; `None` when it's built.
+    pub(crate) fn source(&self, path: &str, ignore_whitespace: bool) -> Option<(Self, Texts)> {
+        let ((has_old, has_new), (old, new)) = (self.waiting?, self.raw.clone()?);
+        let (old, new) = (has_old.then(|| old.to_string()), has_new.then(|| new.to_string()));
+        let mut built =
+            Self::build(old.as_deref(), new.as_deref(), ignore_whitespace, self.encoding.clone(), self.eol_only);
+        built.raw = self.raw.clone();
+        Some((built, Texts { path: path.to_string(), old, new }))
     }
 
     /// After typing: what `build` makes of `after`, from `self`, built of `before` against the same `old`. The two texts
@@ -174,52 +204,58 @@ pub(super) enum Read {
     Notice(Notice),
 }
 
-/// A binary that isn't shown as an image: its hex dump. An image too, in File History's File. Media
-/// and PDFs, which this build can't show yet, fall here as well.
-pub(super) fn wants_hex(v: &Value, history_file: bool) -> bool {
+/// A binary that isn't shown as an image: its hex dump. An image too, in File History's File.
+pub(super) fn wants_hex(c: &Contents, history_file: bool) -> bool {
+    let v = &c.v;
     let binary = |s: &Value| s["binary"].as_bool() == Some(true);
     let any = binary(&v["old"]) || binary(&v["new"]);
     any && v["tooLarge"].as_bool() != Some(true)
         && (v["image"].as_bool() != Some(true) || history_file)
-        && (history_file || !shows_pdf(v))
+        && (history_file || !shows_pdf(c))
+}
+
+/// Each side there with its bytes, as `diffContents` marked it raw and `blobBytes` read it.
+fn with_bytes(c: &Contents, binary: bool) -> bool {
+    ["old", "new"].iter().all(|k| {
+        !c.v[*k].is_object() || ((!binary || c.v[*k]["binary"].as_bool() == Some(true)) && c.bytes(k).is_some())
+    })
 }
 
 /// The core's `pdf` flag, and every side there with its bytes (web: `isPdf`).
-fn shows_pdf(v: &Value) -> bool {
-    let with_bytes = |s: &Value| !s.is_object() || s["base64"].as_str().is_some();
+fn shows_pdf(c: &Contents) -> bool {
+    let v = &c.v;
     v["pdf"].as_bool() == Some(true)
         && v["tooLarge"].as_bool() != Some(true)
         && (v["old"].is_object() || v["new"].is_object())
-        && with_bytes(&v["old"])
-        && with_bytes(&v["new"])
+        && with_bytes(c, false)
 }
 
 /// A media path, loaded, and each side there binary with its bytes (web: `showsMedia`).
-pub(super) fn shows_media(v: &Value) -> bool {
-    let with_bytes =
-        |s: &Value| !s.is_object() || (s["binary"].as_bool() == Some(true) && s["base64"].as_str().is_some());
+pub(super) fn shows_media(c: &Contents) -> bool {
+    let v = &c.v;
     v["media"].as_bool() == Some(true)
         && v["tooLarge"].as_bool() != Some(true)
         && (v["old"].is_object() || v["new"].is_object())
-        && with_bytes(&v["old"])
-        && with_bytes(&v["new"])
+        && with_bytes(c, true)
 }
 
-fn side_bytes(s: &Value) -> Option<(Arc<Vec<u8>>, u64)> {
-    use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(s["base64"].as_str()?).ok()?;
-    let size = s["size"].as_u64().unwrap_or(bytes.len() as u64);
-    Some((Arc::new(bytes), size))
+fn side_bytes(c: &Contents, key: &str) -> Option<(Arc<Vec<u8>>, u64)> {
+    let bytes = c.bytes(key)?.clone();
+    let size = c.v[key]["size"].as_u64().unwrap_or(bytes.len() as u64);
+    Some((bytes, size))
 }
 
+/// `defer`: a rendered view or a table will show instead of the source, which waits (`DiffData::waiting`).
 pub(super) fn contents(
     path: &str,
     old_path_markdown: bool,
-    v: &Value,
+    c: &Contents,
     ignore_whitespace: bool,
     history_file: bool,
+    defer: bool,
     svg: &SvgRenderer,
 ) -> Read {
+    let v = &c.v;
     if v["tooLarge"].as_bool() == Some(true) {
         return Read::Notice(Notice::TooLarge);
     }
@@ -228,41 +264,41 @@ pub(super) fn contents(
         return Read::Notice(Notice::Lfs(missing));
     }
     let binary = |s: &Value| s["binary"].as_bool() == Some(true);
-    if shows_pdf(v) && !history_file {
+    if shows_pdf(c) && !history_file {
         let encoding =
             v["new"]["encoding"].as_str().or(v["old"]["encoding"].as_str()).unwrap_or_default().to_string().into();
         return Read::Binary(Binary::Pdf {
-            old: side_bytes(&v["old"]),
-            new: side_bytes(&v["new"]),
+            old: side_bytes(c, "old"),
+            new: side_bytes(c, "new"),
             binary: binary(&v["old"]) || binary(&v["new"]),
             encoding,
         });
     }
-    if shows_media(v)
+    if shows_media(c)
         && !history_file
         && let Some((kind, mime)) = crate::media::media_of(path)
     {
-        let side = |s: &Value| side_bytes(s).map(|(b, size)| crate::media::MediaSide::of(&b, size, kind, mime));
-        return Read::Binary(Binary::Media(Box::new((side(&v["old"]), side(&v["new"])))));
+        let side = |k: &str| side_bytes(c, k).map(|(b, size)| crate::media::MediaSide::of(&b, size, kind, mime));
+        return Read::Binary(Binary::Media(Box::new((side("old"), side("new")))));
     }
+    let image_side = |k: &str| decode_side(&v[k], c.bytes(k).map(|b| b.as_slice()), svg);
     if v["image"].as_bool() == Some(true) && (binary(&v["old"]) || binary(&v["new"])) {
-        return Read::Binary(Binary::Image {
-            old: decode_side(&v["old"], svg),
-            new: decode_side(&v["new"], svg),
-            svg: None,
-        });
+        return Read::Binary(Binary::Image { old: image_side("old"), new: image_side("new"), svg: None });
     }
     let (old, new) = (blob_text(&v["old"]), blob_text(&v["new"]));
     let encoding = v["new"]["encoding"].as_str().or(v["old"]["encoding"].as_str()).unwrap_or_default().to_string();
-    let mut built = DiffData::build(
-        old.as_deref(),
-        new.as_deref(),
-        ignore_whitespace,
-        encoding.into(),
-        v["eolOnly"].as_bool() == Some(true),
-    );
+    let eol_only = v["eolOnly"].as_bool() == Some(true);
     // A Markdown file's rendered view and a CSV's or TSV's table read the texts as they are.
-    if crate::md::files::is_markdown_path(path) || old_path_markdown || crate::delimited::delimiter_of(path).is_some() {
+    let rendered =
+        crate::md::files::is_markdown_path(path) || old_path_markdown || crate::delimited::delimiter_of(path).is_some();
+    if rendered && defer {
+        return Read::Text(
+            Arc::new(DiffData::waiting(old.as_deref(), new.as_deref(), encoding.into(), eol_only)),
+            Texts { path: path.to_string(), old: None, new: None },
+        );
+    }
+    let mut built = DiffData::build(old.as_deref(), new.as_deref(), ignore_whitespace, encoding.into(), eol_only);
+    if rendered {
         built.raw = Some((old.as_deref().unwrap_or("").into(), new.as_deref().unwrap_or("").into()));
     }
     let data = Arc::new(built);
@@ -270,8 +306,8 @@ pub(super) fn contents(
     // An SVG is an image with its text behind the Source toggle; File History's File shows it as text.
     if path.to_lowercase().ends_with(".svg") && !history_file {
         return Read::Binary(Binary::Image {
-            old: decode_side(&v["old"], svg),
-            new: decode_side(&v["new"], svg),
+            old: image_side("old"),
+            new: image_side("new"),
             svg: Some((data, texts)),
         });
     }

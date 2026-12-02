@@ -79,6 +79,9 @@ impl DiffState {
     }
 
     pub(crate) fn selected_text(&self) -> Option<String> {
+        if self.shows_table() {
+            return self.table_selected_text();
+        }
         let (data, sel) = (self.data.as_ref()?, self.selection?);
         let (from, to) = sel.range();
         if from == to {

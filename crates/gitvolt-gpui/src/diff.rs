@@ -8,6 +8,7 @@ mod languages;
 mod lines;
 pub(crate) mod model;
 mod staging;
+pub(crate) mod swatch;
 pub(crate) mod textmate;
 pub(crate) mod view;
 
@@ -15,10 +16,30 @@ use gitvolt_core::api::{Api, Reply, Request};
 use gitvolt_core::error::GbError;
 use gitvolt_core::payload::BlobSource;
 use serde_json::Value;
+use std::sync::Arc;
 
-/// `diffContents`, each side the core marks `raw` (an image's, a PDF's, a media file's) then read
-/// with `blobBytes` by the request's path, as the web's `loadContents` does, and handed on as the
-/// `base64` the views decode.
+/// What `diffContents` answered, and the bytes of each side it marks `raw` (an image's, a PDF's, a media file's),
+/// read with `blobBytes` by the request's path, as the web's `loadContents` does: handed to the views as they
+/// came, with no base64 between.
+pub(crate) struct Contents {
+    pub(crate) v: Value,
+    pub(crate) old: Option<Arc<Vec<u8>>>,
+    pub(crate) new: Option<Arc<Vec<u8>>>,
+}
+
+impl Contents {
+    /// An answer with no raw side.
+    #[cfg(test)]
+    pub(crate) fn json(v: Value) -> Self {
+        Self { v, old: None, new: None }
+    }
+
+    /// `"old"`'s or `"new"`'s bytes.
+    pub(crate) fn bytes(&self, key: &str) -> Option<&Arc<Vec<u8>>> {
+        if key == "old" { self.old.as_ref() } else { self.new.as_ref() }
+    }
+}
+
 pub(crate) async fn read_contents(
     api: &Api,
     repo: u32,
@@ -27,9 +48,8 @@ pub(crate) async fn read_contents(
     new: BlobSource,
     force: bool,
     old_path: Option<String>,
-) -> Result<Value, GbError> {
-    use base64::Engine;
-    let mut v = api
+) -> Result<Contents, GbError> {
+    let v = api
         .dispatch(Request::DiffContents {
             repo,
             path: path.clone(),
@@ -39,14 +59,15 @@ pub(crate) async fn read_contents(
             old_path,
         })
         .await?;
+    let mut out = Contents { v, old: None, new: None };
     for (key, side) in [("old", old), ("new", new)] {
-        if v[key]["raw"].as_bool() != Some(true) {
+        if out.v[key]["raw"].as_bool() != Some(true) {
             continue;
         }
         let Reply::Bytes(bytes) = api.call(Request::BlobBytes { repo, path: path.clone(), side }).await? else {
             return Err(GbError::other("blobBytes answered JSON"));
         };
-        v[key]["base64"] = Value::String(base64::engine::general_purpose::STANDARD.encode(bytes));
+        *(if key == "old" { &mut out.old } else { &mut out.new }) = Some(Arc::new(bytes));
     }
-    Ok(v)
+    Ok(out)
 }

@@ -109,6 +109,11 @@ pub(crate) fn resolve_chord(chord: &str) -> String {
     resolve_on(chord, cfg!(target_os = "macos"))
 }
 
+/// A chord by its Linux names, as the CEF panel's exported list has them.
+pub(crate) fn resolve_on_linux(chord: &str) -> String {
+    resolve_on(chord, false)
+}
+
 fn resolve_on(chord: &str, mac: bool) -> String {
     match chord.strip_prefix("Mod+") {
         Some(rest) => format!("{}+{rest}", if mac { "Cmd" } else { "Ctrl" }),
@@ -190,7 +195,9 @@ pub(crate) fn combo_of(k: &Keystroke) -> Option<String> {
     if primary.is_none() {
         let digit = key.len() == 1 && key.as_bytes()[0].is_ascii_digit();
         let function = key.starts_with('F') && key.len() > 1;
-        if !function && !(m.alt && digit) && !(m.alt && key == "Space") {
+        // Alt+← / Alt+→: Back and Forward.
+        let arrow = m.alt && !m.shift && (key == "Left" || key == "Right");
+        if !function && !(m.alt && digit) && !(m.alt && key == "Space") && !arrow {
             return None;
         }
     }
@@ -383,16 +390,21 @@ fn all() -> Vec<Command> {
         Command::new("view.goToWip", "Go to working directory changes", View, "file-pen", "Show the working directory changes", &["Mod+Shift+G"]).when(has_wip).run(|v, _, cx| v.go_to_wip(cx)),
         Command::new("view.toggleSidebar", "Toggle sidebar", View, "panel-left", "Switch the sidebar between full and icon strip", &["Mod+B"]).when(has_tab).run(|v, _, cx| v.toggle_sidebar(cx)),
         Command::new("view.theme", "Theme…", View, "palette", "Choose the colour theme", &[]).run(|v, window, cx| v.show_settings(Some("theme"), window, cx)),
-        Command::new("nav.back", "Go back", View, "arrow-left", "Back to the previous MR/PR, file or commit you visited", &[]),
-        Command::new("nav.forward", "Go forward", View, "arrow-right", "Forward to the next MR/PR, file or commit you visited", &[]),
+        // "Mouse back" and "Mouse forward" are names for the panel: the side buttons are `app.rs`'s.
+        Command::new("nav.back", "Go back", View, "arrow-left", "Back to the previous MR/PR, file or commit you visited", &["Alt+Left", "Mouse back"]).yields().when(has_repo).run(|v, _, cx| v.nav_go(-1, cx)),
+        Command::new("nav.forward", "Go forward", View, "arrow-right", "Forward to the next MR/PR, file or commit you visited", &["Alt+Right", "Mouse forward"]).yields().when(has_repo).run(|v, _, cx| v.nav_go(1, cx)),
         Command::new("presets.next", "Next branch preset", View, "git-fork", "Switch the graph to the next branch preset in the cycle", &["Mod+Alt+G"]).when(has_repo).run(|v, _, cx| v.cycle_preset(cx)),
         Command::new("presets.choose", "Choose branch preset…", View, "git-fork", "List every branch preset, at the button beside the sidebar filter", &["Mod+Alt+Shift+G"]).when(has_repo).run(|v, window, cx| v.open_preset_menu(window, cx)),
         Command::new("view.focusSidebar", "Focus the sidebar", View, "panel-left", "Put the keyboard in the sidebar", &["Alt+1"]).when(has_tab).hidden().run(|v, window, cx| v.focus_sidebar(window, cx)),
         Command::new("view.focusGraph", "Focus the graph", View, "git-graph", "Put the keyboard in the graph (closing the open file, as Esc does)", &["Alt+2"]).when(has_tab).hidden().run(|v, window, cx| v.focus_graph(window, cx)),
         Command::new("view.focusFiles", "Focus the file list", View, "list", "Put the keyboard in the file list", &["Alt+3"]).when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.files.is_some())).hidden().run(|v, window, cx| v.focus_files(window, cx)),
         Command::new("diff.showHex", "Show hex", View, "type", "Switch a PDF, sound, film or font between its view and its hex", &[]).when(|v, _| v.tabs.get(v.active).and_then(|t| t.diff.as_ref()).is_some_and(|d| d.pdf.is_some() || d.media.is_some())).run(|v, _, cx| v.toggle_rich_hex(cx)),
-        Command::new("diff.nextChange", "Next change", View, "arrow-down", "Go to the next change in the diff", &["F7"]).when(file_open).hidden().run(|v, _, cx| v.step_change(true, cx)),
-        Command::new("diff.prevChange", "Previous change", View, "arrow-up", "Go to the previous change in the diff", &["Shift+F7"]).when(file_open).hidden().run(|v, _, cx| v.step_change(false, cx)),
+        Command::new("view.focusDiff", "Focus the diff", View, "file-code", "Put the keyboard in the open file", &["Alt+4"]).when(file_open).hidden().run(|v, window, cx| v.focus_diff(window, cx)),
+        // Shift+↓/↑ outside a field step too: the window's Extend actions take them (`app.rs`), as `changeKeys.ts`.
+        Command::new("diff.nextChange", "Next change", View, "arrow-down", "Go to the next change in the diff", &["F7", "Shift+Down"]).when(file_open).hidden().run(|v, _, cx| v.step_change(true, cx)),
+        Command::new("diff.prevChange", "Previous change", View, "arrow-up", "Go to the previous change in the diff", &["Shift+F7", "Shift+Up"]).when(file_open).hidden().run(|v, _, cx| v.step_change(false, cx)),
+        // In a text box it's the field's (Paste as plain text).
+        Command::new("diff.toggleRendered", "Toggle Source / Rendered", View, "type", "Switch the open Markdown or HTML file between its source and its rendered view, or a CSV or TSV file between its source and its table", &["Mod+Shift+V"]).yields().hidden().when(|v, _| v.can_toggle_rendered()).run(|v, _, cx| v.toggle_rendered(cx)),
         Command::new("diff.nextFile", "Next file", View, "file-down", "Open the next file in the file list", &["F8"]).when(file_open).hidden().run(|v, _, cx| v.step_files(true, cx)),
         Command::new("diff.prevFile", "Previous file", View, "file-up", "Open the previous file in the file list", &["Shift+F8"]).when(file_open).hidden().run(|v, _, cx| v.step_files(false, cx)),
         Command::new("diff.mode.hunk", "Hunk diff view", View, "type", "Show the diff as Hunk", &["Mod+Shift+1"]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Hunk))),
@@ -417,6 +429,12 @@ fn all() -> Vec<Command> {
             let ctx = v.tabs[v.active].write_target();
             v.stash_push(ctx, cx);
         }),
+        // The open WIP file, as Stage file's Mod+Shift+S; Stash's own chord with Shift. The part is the list's it
+        // was opened from, as its menu's Stash row.
+        Command::new("stash.file", "Stash file", Repository, "archive", "Stash the open file’s staged changes if it was opened from Staged, its unstaged ones from Unstaged", &["Mod+Alt+Shift+S"]).yields().hidden().when(|v, _| v.open_wip_file().is_some_and(|(f, _)| match (&f.origin, v.tabs.get(v.active)) {
+            (crate::details::Origin::Wip { worktree, .. }, Some(t)) => crate::sync::stash_paths_blocked(t, worktree).is_none(),
+            _ => false,
+        })).run(|v, _, cx| v.stash_open_file(cx)),
         Command::new("files.createFile", "Create file…", File, "file-plus", "Create an empty file in the working tree", &[]).run(|this, window, cx| this.open_create_file(window, cx)),
         Command::new("stash.pop", "Pop", Repository, "archive-restore", "Apply the newest stash and delete it", &["Mod+Alt+P"]).yields().when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.sidebar["stashes"].as_array().is_some_and(|s| !s.is_empty()))).run(|v, _, cx| {
             let tab = &v.tabs[v.active];
@@ -713,6 +731,10 @@ mod tests {
         assert_eq!(combo_of(&key("f7")).as_deref(), Some("F7"));
         assert_eq!(combo_of(&key("shift-f8")).as_deref(), Some("Shift+F8"));
         assert_eq!(combo_of(&key("alt-1")).as_deref(), Some("Alt+1"));
+        assert_eq!(combo_of(&key("alt-left")).as_deref(), Some("Alt+Left"));
+        assert_eq!(combo_of(&key("alt-right")).as_deref(), Some("Alt+Right"));
+        assert_eq!(combo_of(&key("left")), None);
+        assert_eq!(combo_of(&key("alt-shift-left")), None);
         // Ctrl+Shift+digit as a platform gives it: the character, no Shift. US, then German.
         let typed = |c: &str| Keystroke { modifiers: Modifiers::control(), key: c.into(), key_char: Some(c.into()) };
         for (c, combo) in [

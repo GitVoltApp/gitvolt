@@ -185,10 +185,14 @@ impl GitVolt {
             diff.md = Some(MdPane { view, state, key, split, _events: events });
         }
         let anchor = diff.md_anchor.take();
+        let restore = diff.md_scroll.take();
         if let Some(m) = diff.md.as_ref() {
-            let reveal = !file_view && !keep;
+            let reveal = !file_view && !keep && restore.is_none();
             m.view.update(cx, |v, cx| {
                 v.state.borrow_mut().reveal_first_change = reveal;
+                if restore.is_some() {
+                    v.state.borrow_mut().pending_scroll = restore;
+                }
                 v.set_content(content, keep, cx);
                 if let Some(a) = anchor {
                     v.go_to_anchor(&a, cx);
@@ -201,11 +205,29 @@ impl GitVolt {
     /// The settings' reading rows, on what's open.
     pub(crate) fn apply_reading_settings(&mut self, cx: &mut Context<Self>) {
         let (params, reading, measure) = self.reading_params();
+        let (comment, comment_font) = self.comment_reading();
         for tab in &mut self.tabs {
             if let Some(m) = tab.diff.as_ref().and_then(|d| d.md.as_ref()) {
                 m.view.update(cx, |v, cx| v.set_params(params, reading.clone(), measure, cx));
             }
+            for body in tab.mr_views.values().flat_map(|u| u.bodies()) {
+                body.update(cx, |v, cx| v.set_params(comment, comment_font.clone(), None, cx));
+            }
         }
+    }
+
+    /// An MR/PR's bodies and a comment box's preview (`.md` outside a pane): the reading font, its size less 1, its line
+    /// height (markdown.css).
+    fn comment_reading(&self) -> (Params, Option<String>) {
+        let (p, reading, _) = self.reading_params();
+        (Params { font_px: (p.font_px - 1.).max(8.), line_height: p.line_height, editor_code: false }, reading)
+    }
+
+    pub(crate) fn comment_md(&self, repo: u32, env: LinkEnv, flavor: Flavor) -> MdOptions {
+        let (params, font) = self.comment_reading();
+        let mut opts = MdOptions::for_comment(repo, env, flavor, params);
+        opts.reading_font = font;
+        opts
     }
 
     fn on_md_event(&mut self, e: &MdEvent, cx: &mut Context<Self>) {
@@ -220,7 +242,7 @@ impl GitVolt {
                     diff.md_anchor = anchor.clone();
                 }
             }
-            MdEvent::ShowCommit { sha } => self.go_to_commit(sha.clone().into(), cx),
+            MdEvent::ShowCommit { sha } => self.go_to_sha_place(sha, cx),
             MdEvent::OpenMr { number, web_url } => self.forge_open_or_browse(*number, web_url.clone(), cx),
             MdEvent::TooLarge => cx.notify(),
             MdEvent::Zoom(dir) => {
@@ -279,6 +301,27 @@ impl GitVolt {
         );
     }
 
+    /// Whether the open file has a Source and a Rendered (or Table) view to switch between.
+    pub(crate) fn can_toggle_rendered(&self) -> bool {
+        self.tabs
+            .get(self.active)
+            .and_then(|t| t.diff.as_ref())
+            .is_some_and(|d| is_markdown(&d.file) || crate::delimited::delimiter_of(&d.file.path).is_some())
+    }
+
+    /// Ctrl+Shift+V: the open Markdown file between Source and Rendered, a CSV or TSV between Source and Table
+    /// (web: `diff.toggleRendered`).
+    pub(crate) fn toggle_rendered(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.tabs.get(self.active).and_then(|t| t.diff.as_ref()) else { return };
+        if is_markdown(&d.file) {
+            let pick = if d.markdown == MdPick::Source { MdPick::Rendered } else { MdPick::Source };
+            self.pick_markdown(pick, cx);
+        } else if crate::delimited::delimiter_of(&d.file.path).is_some() {
+            let source = !d.table_source;
+            self.pick_table(source, cx);
+        }
+    }
+
     fn pick_markdown(&mut self, pick: MdPick, cx: &mut Context<Self>) {
         self.prefs["markdownView"] = serde_json::json!(if pick == MdPick::Rendered { "rendered" } else { "source" });
         self.save_layout();
@@ -328,8 +371,7 @@ pub(crate) fn rendered_body(diff: &DiffState, cx: &mut Context<GitVolt>) -> Opti
     if diff.view == ViewKind::File {
         return Some(div().flex().flex_1().min_w_0().min_h_0().child(view).into_any_element());
     }
-    let (split, st) = (pane.split, view.read(cx).state.clone());
-    let marks = st.borrow().change_marks();
+    let split = pane.split;
     let rule_view = view.clone();
     Some(
         div()
@@ -339,12 +381,9 @@ pub(crate) fn rendered_body(diff: &DiffState, cx: &mut Context<GitVolt>) -> Opti
             .min_h_0()
             .relative()
             .child(view)
-            .child(
-                div().id("md-ruler").absolute().top_0().bottom_0().right_0().w(px(RULER_W)).child(
-                    canvas(|_, _, _| {}, move |b, _, window, cx| paint_ruler(b, &rule_view, &marks, split, window, cx))
-                        .size_full(),
-                ),
-            )
+            .child(div().id("md-ruler").absolute().top_0().bottom_0().right_0().w(px(RULER_W)).child(
+                canvas(|_, _, _| {}, move |b, _, window, cx| paint_ruler(b, &rule_view, split, window, cx)).size_full(),
+            ))
             .into_any_element(),
     )
 }
@@ -359,25 +398,20 @@ fn mark_tint(m: Mark) -> Hsla {
 
 /// Each change at least 2 px, centred on it and kept on the strip; split, removed on the left lane, added on
 /// the right, changed across. The slider's Monaco's `ScrollbarState`. A press moves the view and a drag follows (web: `markRects`).
-fn paint_ruler(
-    b: Bounds<Pixels>,
-    view: &Entity<MdView>,
-    marks: &[(f32, f32, Mark)],
-    split: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
+/// The marks are read here, after the view's prepaint has laid it out: read while rendering, a document laid out in its first
+/// frame left the strip empty until something else drew again.
+fn paint_ruler(b: Bounds<Pixels>, view: &Entity<MdView>, split: bool, window: &mut Window, cx: &mut App) {
     let st = view.read(cx).state.clone();
-    let (content, visible, scroll, max) = {
+    let (content, visible, scroll, max, marks) = {
         let s = st.borrow();
-        (s.total_height().max(s.view_height()), s.view_height(), s.scroll, s.max_scroll())
+        (s.total_height().max(s.view_height()), s.view_height(), s.scroll, s.max_scroll(), s.change_marks())
     };
     let strip = b.size.height.as_f32();
     if content <= 0. || strip <= 0. {
         return;
     }
     let ratio = strip / content;
-    for (top, h, kind) in marks {
+    for (top, h, kind) in marks.iter() {
         let (y1, y2) = ((top * ratio).floor(), ((top + h) * ratio).floor());
         let half = ((y2 - y1) / 2.).max(1.);
         let centre = ((y1 + y2) / 2.).max(half).min(strip - half);

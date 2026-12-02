@@ -72,6 +72,27 @@ pub(crate) fn button(
     base.when(enabled, |d| d.cursor_pointer()).when(!enabled, |d| d.opacity(0.5))
 }
 
+/// `.text-button`: a small blue button in a pane (Show hex, the system's player, a page's browser), lighter under the
+/// pointer and darker while pressed, as the app's other buttons answer.
+pub(crate) fn text_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    let label: SharedString = label.into();
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .flex_none()
+        .px(px(10.))
+        .py(px(3.))
+        .rounded(px(4.))
+        .bg(theme::blue())
+        .text_color(theme::text_on_accent())
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(|d| d.bg(theme::mix(theme::blue(), 0.85, white())))
+        .active(|d| d.bg(theme::mix(theme::blue(), 0.8, black())))
+        .child(label)
+}
+
 /// `(value, label, tooltip)`s.
 pub(crate) type SelectOptions<T> = Rc<Vec<(T, SharedString, Option<SharedString>)>>;
 pub(crate) type OnSelect<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
@@ -86,7 +107,7 @@ pub(crate) fn select<T: Clone + PartialEq + 'static>(
     on_change: OnSelect<T>,
     cx: &App,
 ) -> AnyElement {
-    select_look(key, value, options, shown, on_change, false, cx)
+    select_look(key, value, options, shown, on_change, Look::Field, cx)
 }
 
 /// `select` beside a button, as Settings › Forge hosts' (`.host-add button` outranks `.select`): the button's ground and padding.
@@ -98,7 +119,27 @@ pub(crate) fn select_as_button<T: Clone + PartialEq + 'static>(
     on_change: OnSelect<T>,
     cx: &App,
 ) -> AnyElement {
-    select_look(key, value, options, shown, on_change, true, cx)
+    select_look(key, value, options, shown, on_change, Look::Button, cx)
+}
+
+/// `select` as wide as what it shows, a little shorter, among words on a line (Settings › Branch presets' rules:
+/// `.bp-rule-what .select`).
+pub(crate) fn select_fit<T: Clone + PartialEq + 'static>(
+    key: impl Into<SharedString>,
+    value: T,
+    options: SelectOptions<T>,
+    shown: Option<SharedString>,
+    on_change: OnSelect<T>,
+    cx: &App,
+) -> AnyElement {
+    select_look(key, value, options, shown, on_change, Look::Fit, cx)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    Field,
+    Button,
+    Fit,
 }
 
 fn select_look<T: Clone + PartialEq + 'static>(
@@ -107,9 +148,10 @@ fn select_look<T: Clone + PartialEq + 'static>(
     options: SelectOptions<T>,
     shown: Option<SharedString>,
     on_change: OnSelect<T>,
-    button: bool,
+    look: Look,
     cx: &App,
 ) -> AnyElement {
+    let button = look == Look::Button;
     let key: SharedString = key.into();
     let open = menu::is_open_on(&key, cx);
     let current = shown.or_else(|| options.iter().find(|o| o.0 == value).map(|o| o.1.clone())).unwrap_or_default();
@@ -119,14 +161,14 @@ fn select_look<T: Clone + PartialEq + 'static>(
         div()
             .id(ElementId::Name(key))
             .flex()
-            .flex_1()
-            .min_w_0()
+            .when(look != Look::Fit, |d| d.flex_1().min_w_0())
+            .when(look == Look::Fit, |d| d.flex_none())
             .items_center()
             .justify_between()
             .gap(px(8.))
             .pl(px(if button { 12. } else { 8. }))
             .pr(px(if button { 12. } else { 10. }))
-            .py(px(5.))
+            .py(px(if look == Look::Fit { 3. } else { 5. }))
             .text_color(theme::text_selected())
             .bg(if button { theme::panel_bg1() } else { theme::app_bg() })
             .border_1()

@@ -128,7 +128,7 @@ impl GitVolt {
             Target::Forge(t) => self.go_to_forge(t, cx),
             Target::Ref(name) => {
                 if let Some(tip) = self.ref_tip(&name) {
-                    self.go_to_sha(&tip, cx);
+                    self.go_to_sha_place(&tip, cx);
                 }
             }
             Target::Commit { sha, ref_name, loose } => self.go_to_commit_text(sha, ref_name, loose, cx),
@@ -147,7 +147,7 @@ impl GitVolt {
     fn go_to_commit_text(&mut self, sha: String, ref_name: Option<String>, loose: bool, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         if let Some(tip) = ref_name.as_ref().and_then(|r| self.ref_tip(r)) {
-            return self.go_to_sha(&tip, cx);
+            return self.go_to_sha_place(&tip, cx);
         }
         let (repo, name, api, id) = (tab.id, tab.name.clone(), self.api.clone(), sha.clone());
         let located = self.rt.spawn(async move {
@@ -165,7 +165,7 @@ impl GitVolt {
                 if v["found"].as_bool() == Some(true) {
                     let full = v["id"].as_str().unwrap_or(&sha).to_string();
                     if this.in_graph(&full) {
-                        return this.go_to_sha(&full, cx);
+                        return this.go_to_sha_place(&full, cx);
                     }
                     if let Some(limit) = v["limit"].as_u64() {
                         return this.load_deep(repo, limit as u32, Some(full), cx);
@@ -226,7 +226,7 @@ impl GitVolt {
                 Some(_) => this.show_toast(format!("{rel} is a folder"), cx),
                 None => {
                     if let Some(tip) = ref_name.as_ref().and_then(|r| this.ref_tip(r)) {
-                        return this.go_to_sha(&tip, cx);
+                        return this.go_to_sha_place(&tip, cx);
                     }
                     if !loose {
                         this.show_toast(format!("No file {rel} in {name}"), cx);
@@ -240,6 +240,7 @@ impl GitVolt {
 
     /// Opens a file of the working tree, in its File View.
     pub(crate) fn open_worktree_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.record_file_place(path, "worktree");
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let file = crate::details::file_in_worktree(path, &tab.worktree);
         tab.history = None;

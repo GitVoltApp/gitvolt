@@ -45,7 +45,10 @@ const CHIP_GAP: f32 = 3.;
 const CHIP_SPACING: f32 = 4.;
 const CONNECTOR_MIN: f32 = 8.;
 const ICON: f32 = 14.;
-const HEAD_CHECK: f32 = 16.;
+/// The checked-out branch's check: `.ref-head-check`, 0.76 of the chip's height, in whole pixels.
+fn head_check() -> f32 {
+    (crate::metrics::chip_h() * 0.76).round()
+}
 const WIP_DRAFT_H: f32 = 22.;
 
 /// A column's edge being dragged.

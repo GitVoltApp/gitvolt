@@ -14,12 +14,12 @@ gitvolt-core.workspace = true
 gitvolt-forge.workspace = true
 gitvolt-graph.workspace = true
 regex = "1"
-# Zed v1.27.0 plus two patches (layout at 1/64 device px; variable fonts at the weight asked for), from the
+# Zed v1.27.0 plus three patches (layout at 1/64 device px; variable fonts at the weight asked for; colour emoji), from the
 # `gitvolt/v1.27.0` branch of the GitVoltApp/zed fork: docs/decisions/gpui-rewrite.md, "Dependency". crates.io's gpui
 # is a year behind; Zed's advice is to pin a revision until its automated releases land (zed-industries/zed#66275).
-gpui = { git = "https://github.com/GitVoltApp/zed", rev = "aa636c1c2444554326e8772100573523b9ab32ac" }
+gpui = { git = "https://github.com/GitVoltApp/zed", rev = "f00b1bea2d8ab4ffaa222a40910422779163a1da" }
 # `font-kit`: macOS' text system (Core Text); without it GPUI draws no text there.
-gpui_platform = { git = "https://github.com/GitVoltApp/zed", rev = "aa636c1c2444554326e8772100573523b9ab32ac", features = ["wayland", "x11", "font-kit"] }
+gpui_platform = { git = "https://github.com/GitVoltApp/zed", rev = "f00b1bea2d8ab4ffaa222a40910422779163a1da", features = ["wayland", "x11", "font-kit"] }
 base64.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 flate2 = "1"
@@ -60,10 +60,14 @@ unicode-segmentation = "1"
 # The worker process's memory limit, without `unsafe`. Already in the lockfile through gix and tempfile.
 rustix = { version = "1", features = ["process"] }
 
+# A restored window's place, held on X11 (`chrome::hold_x11_position`). Already in the lockfile through gpui.
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = "0.13"
+
 # GPUI's window trait names its `HWND` (`src/zoom/window.rs` wraps the window); the render worker's memory limit is a job
 # object (`src/worker.rs`).
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
-gpui = { git = "https://github.com/GitVoltApp/zed", rev = "aa636c1c2444554326e8772100573523b9ab32ac", features = ["test-support"] }
+gpui = { git = "https://github.com/GitVoltApp/zed", rev = "f00b1bea2d8ab4ffaa222a40910422779163a1da", features = ["test-support"] }

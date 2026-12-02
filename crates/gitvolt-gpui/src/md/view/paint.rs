@@ -705,7 +705,7 @@ impl PaintCx<'_> {
                     self.paint_node(k, &pl.laid, ox + pl.x, oy + pl.y, window, cx);
                 }
             }
-            (BoxKind::Columns { cols, gap }, LaidKind::Flow(p)) => {
+            (BoxKind::Columns { cols, gap, .. }, LaidKind::Flow(p)) => {
                 for (i, (k, pl)) in cols.iter().zip(p).enumerate() {
                     self.paint_node(k, &pl.laid, ox + pl.x, oy + pl.y, window, cx);
                     // A changed diagram's two sides have their frames; a split row's old cell is on the left.

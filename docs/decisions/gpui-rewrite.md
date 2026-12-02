@@ -4,7 +4,61 @@
 `crates/gitvolt-gpui` draws GitVolt's main view natively from the same `gitvolt-core`. It reads, and writes
 through the same `Request`s as the web UI, so hooks, config, credentials and the journal behave the same.
 **The rewrite's goal is the current look, 1:1. The app is ported but for what "Not there yet" and "Differences from the web UI" name, the largest being films (they open in the system's player) and pages (they open in the browser), and it has run on Linux only.**
-The branch is on GitVolt 1.8.1 and main at 3d91c14, with the UI ported up to 1.6.3 and main at de85bd2 (sections below; what 1.7.0 to 1.8.1 added is under "Not there yet").
+The branch is on GitVolt 1.8.1 and main at 334b0eab, with the UI ported up to it (sections below), and the Keyboard Shortcuts panel as main's 05cc2ef.
+
+## GitVolt 1.7.0 to 1.8.1 and main (334b0eab)
+
+What their UI gained beyond de85bd2, `git log de85bd2..334b0eab -- ui/src crates/gitvolt-core/src/api`; the core's half
+of each was already here, the branch building against their core:
+
+- **Ported, stash just some files (`sync/stash.rs`, `wip/rows.rs`):** a WIP file's and folder's menu has "Stash staged
+  changes" / "Stash unstaged changes" after Stage and Discard (`stashPush`'s `paths` and `part`), greyed by a queued
+  commit, an operation in the worktree or a conflicted file under the folder, none on a submodule; "Add … to
+  "<latest stash>"" beside it (`into`), its name cut as `shortStashName`; Ctrl+Alt+Shift+S on the open WIP file
+  (`stash.file`). The undo labels are the core's journal's.
+- **Ported, Merge with a merge commit (`refs/integrate.rs`):** a branch HEAD's could fast-forward to offers
+  Fast-forward and, beside it, Merge (`mergeCommit`, both parents kept); diverged or not loaded, a plain merge. The
+  drop menu reuses the rows.
+- **Ported, window focus rechecks (`app/recheck.rs`):** `recheckRepo` 300 ms after the window gets the focus, a blur
+  first cancelling it, one at a time.
+- **Ported, a closed tab lets go of its repository (`app/lifecycle.rs`):** `holdRepo` by the tab's state id as it
+  opens, `releaseRepo` as it closes or a profile switch clears the strip.
+- **Ported, raw bytes (`diff.rs`'s `Contents`):** `blobBytes`' bytes go to the image, PDF and media views as they
+  came; base64 stays only for `data:` URLs and forge images, which arrive so. The 16 MB question for those files is
+  the core's `tooLarge`, so here too.
+- **Ported, File History closes its walk (`history.rs`):** `fileHistoryClose` when it closes, another file's takes its
+  place or its tab closes. Its list was drawn row by row (GPUI's `List`) and paged by 200 from the walk already.
+- **Ported, the panel edges by keyboard (`sidebar/actions.rs`'s `edge_key`):** a press on the sidebar's or the details
+  panel's edge gives it the keyboard; ←/→ 16 px, Home, End, Enter the default; a press elsewhere takes it back. The
+  details panel's edge is 4 px and blue hovered or keyboard-focused, as `.panel-resizer`.
+- **Ported, the first background fetch waits (`feedback/schedule.rs`):** a just-opened tab's comes 3 s after its first
+  graph lands (`FIRST_FETCH_SETTLE`); it came at once on opening.
+- **Ported, the Keyboard Shortcuts panel (`shortcuts.rs`):** exactly main's exported list (`ui/src/shortcuts/all.json`,
+  `assets/shortcuts.json`), every section and row in its order, keys shown as the bound chords they name. A test
+  holds every row to what's bound here with the same keys; that brought Alt+4 (focus the diff), Ctrl+Shift+V
+  (Source / Rendered or Table) and Shift+↓/↑ stepping changes outside a field. Every row is bound.
+- **Ported, Back and Forward (`nav.rs`, `ui/src/nav/`):** one history per tab of the MRs/PRs, files in File View,
+  commits jumped to (a pasted id, a SHA link, an MR/PR's commit row) and File Histories visited, at most 50; a file of
+  the same list in File View and the sidebar's arrow keys through MRs/PRs replace the current place. Alt+←/→, the
+  mouse's side buttons (not while a menu or a dialog is open) and the palette's Go back / Go forward step through it;
+  the place left keeps its scroll, its Markdown view and its Blame, and one that can't be shown says so and is passed.
+- **Ported, text:** a forced push says "Force pushed X with lease (rebased locally)".
+- **In the core, so here too:** a rebase's HEAD poll every 40 ms sending `refsUpdated` per pick (each reloads the
+  graph; one during a read reads once more after it, which a test pins); a HEAD move reading only new commits; push
+  to a branch the remote has by name; a CLI commit re-reading status; reads refreshing the index; `merge-tree`
+  conflict prediction; the forge's fewer requests.
+- **Checked, already here:** a click on deleted lines above line 1 copies them (`removed_lines_at` is by row, not by
+  Monaco's zone; a whole-file deletion's test); one tooltip at a time (one `shown`), and the chip stack is a tooltip
+  card here, which takes no pointer, so no other tooltip can cover its rows; main and develop first in the sidebar
+  (`trunk_ranker`).
+- **Doesn't apply:** graph deltas (`since`, `GraphReply`): they cut what crosses the IPC; this build takes the typed
+  payload in process (`Api::graph_payload`), and redraws every frame anyway. Monaco's legacy algorithm and model
+  cache, typing after a save (Monaco's model), hidden tabs' canvases and PDFs, the message pump, the spare renderer,
+  deferred filters and pickers built when opened (React's rendering work).
+- **Ported, rendered views wait for Source (`diff/view/data.rs`'s `DiffData::waiting`, `GitVolt::build_source`):** a
+  Markdown file's rendered diff and a CSV's or TSV's table diff hold only the two texts; the source diff (aligned, its
+  words marked, coloured) is built the first time the source shows (Source picked, or the rendered view or the table
+  can't be one), then kept, so a read again builds it at once, as the web's `kept`. Each view keeps its own scroll.
 
 ## GitVolt 1.6.3 and main (de85bd2)
 
@@ -181,35 +235,13 @@ Markdown (`src/md/`) is pulldown-cmark into a tree of its own, the web's plugins
 - **Mermaid (`src/md/mermaid.rs`):** `mermaid-rs-renderer` drew all eight kinds tried (flowchart, sequence, class, state, ER, gantt, pie, gitGraph) correctly, in the web's dark or default colours. It's drawn from a picture of its SVG, so nothing in it can run or load; a label can't add markup (a test pins it). A `.mmd` file shows its source, as the web's.
 - **Sounds and films (`src/media.rs`, `src/audio.rs`):** a sound plays in the pane (rodio on cpal and ALSA, Symphonia's decoders: WAV, FLAC, MP3, Ogg Vorbis), one at a time, with Play/Pause, its time and a bar that seeks; the output opens on the first Play, and nothing runs while nothing plays. A film has no decoder here (no permissive pure-Rust VP8, VP9 or AV1; libvpx or dav1d would be system libraries to bundle): Play in the system player opens that side (a read-only copy of a stored version) in the default app. Each pane keeps what the header holds (a WAV's or FLAC's length, rate and channels; an MP4's or QuickTime's length, picture size and codec), Open in and Show hex.
 - **CSV and TSV (`src/delimited.rs`):** `Source | Table`, its own pick kept app-wide; File View's table and Diff View's table diff (rows lined up, a changed row's cells marked, the old header shown removed), the web's limits (8 MB, 500 columns, a diff's 50,000 rows and 750 ms) with the reason in Table's tooltip. Every row one line, only those in view drawn.
-- **Pages (HTML):** this build doesn't draw them: a bar over an HTML file's source has Open old in browser and Open new in browser, each side opened in the system's default app (a stored version as a read-only copy, as Open in… does). Embedding a renderer (a system webview through wry in a child window, Blitz, or CEF in a pane) was looked at and deferred: the source and the browser cover it for now.
+- **Pages (HTML):** this build doesn't draw them: a bar over an HTML file's source has Open old in browser and Open new in browser, each side opened in the system's default app (a stored version as a read-only copy, as Open in… does). A stored side's copy takes along the files the page uses by relative URL (`page_export.rs`: stylesheets, scripts, images with `srcset`, media, CSS's `url()` and `@import`, a stylesheet's own too), read from that side's revision and written at their paths beside it, by the web view's rules and limits (`htmlAssets.ts`: 32 files, 8 MB); never a URL with a scheme, a root path or one above the repository. A working-tree side opens in place, among its files. Embedding a renderer (a system webview through wry in a child window, Blitz, or CEF in a pane) was looked at and deferred: the source and the browser cover it for now.
 - **Fonts (`src/media.rs`):** the sample and Basic Latin's grid are drawn from the file's own outlines (`ttf-parser`) as one picture, never added to the app's fonts, so a repository's font can't change the app's text, and they can't collide with its families. TTF, OTF and WOFF (each table unpacked within a bound).
 
 ## Not there yet
 
 By size of the work: spell check, and macOS and Windows checks. In the diff: moved-code detection and code lens. In the forge: comments on a rendered Markdown diff's blocks, and a forge-hosted video in a body (`forgeVideo`, `forgeOpenVideo`).
 In the details panel: "vs 1st parent" on a merge.
-
-**GitVolt 1.7.0 to 1.8.1 (main at 3d91c14):** this build was rebased onto them and builds against their core, so it
-has what the core does on its own: reads refreshing the index, fewer status runs around writes, Pop and Apply keeping
-other files staged, conflict prediction with `git merge-tree`, the forge's
-fewer requests and bounded caches, the background fetch's one connection per remote, the watcher's fixes. What their UI
-gained that isn't here yet:
-
-- **Stash just some files** from a WIP list (a file's or folder's menu, Ctrl+Alt+Shift+S), each part popped back where
-  it was, and **Add … to the latest stash** (`stashPush`'s `paths`, `part` and `into`). Stash here still takes everything.
-- **Merge with a merge commit when a fast-forward would do** (`integrate`'s `mergeCommit` kind): a branch that's only
-  behind still offers only Fast-forward here.
-- **Window focus rechecks** what the watcher missed (`recheckRepo`).
-- **A closed tab lets go of its repository** (`holdRepo`, `releaseRepo`): handles stay until quit here, as before.
-- **Images, PDFs and media as raw bytes:** the core marks those sides `raw` and `blobBytes` reads them; this build
-  reads them so too (`diff::read_contents`) but encodes them to base64 for its views as before, keeping the cost the web lost.
-- **Graph deltas** (`graph`'s `since`, `GraphReply`): this build reads a whole payload each time, typed
-  (`Api::graph_payload`), with no JSON between. A rebase's commits showing as each lands isn't checked here.
-- **File History closes its walk** with its view (`fileHistoryClose`); here the core stops it after a minute idle.
-- **The sidebar's edge by keyboard** (←/→, Home/End), and a click on deleted lines above line 1 copying them.
-
-The rest of their changes are Chromium's or Monaco's (the message pump's backoff, the spare renderer, hidden tabs'
-canvases, Monaco's legacy diff algorithm and its model cache) or the web UI's own rendering work.
 
 The forge's flows ran by script against the harness's fake forge only (GitLab, GitHub, Forgejo), never a real one; by real input against the same fake forge, GitLab only.
 
@@ -351,16 +383,16 @@ Known, in the area that's there:
 [zed-industries/zed#66275](https://github.com/zed-industries/zed/issues/66275) advises: crates.io's
 0.2.2 is a year behind. Both are Apache-2.0. Zed's `editor`, `multi_buffer`, `language`, `markdown`
 and `ui` are GPL, so GitVolt can't use them; the diff editor has to be its own. `image` (MIT/Apache) was
-already in the lockfile through gpui. The revision is Zed's `v1.27.0` commit plus two patches of GitVolt's, see below. Every crate the
+already in the lockfile through gpui. The revision is Zed's `v1.27.0` commit plus four patches of GitVolt's, see below. Every crate the
 binary links on Linux is under an allowed license, checked by `cargo about generate --offline --locked --fail -c about.toml -m crates/gitvolt-gpui/Cargo.toml` (cargo-about 0.9.2, under `target/bench/work/tools`), the first time that's been run on this crate: nothing refused, on 593 crates: 537 MIT, 19 Unicode-3.0, 16 Apache-2.0, 10 BSD-3-Clause, 6 ISC, 3 Zlib, 2 CC0-1.0, 2 MPL-2.0 (`option-ext`, `uluru`: the allow-list's weak, file-level copyleft), 1 BSD-2-Clause, 1 CDLA-Permissive-2.0. No copyleft is chosen: the only GPL in an expression is `self_cell`'s `Apache-2.0 OR GPL-2.0-only`, used as Apache-2.0. `about.toml`'s `private = { ignore = true }` leaves out what isn't published, so Zed's crates (`gpui_*`, `collections`, `refineable`, `scheduler`, `sum_tree`, `http_client`, all Apache-2.0 by `cargo metadata`) aren't in that list and need adding by hand or by a config of this build's own. A release of this build isn't wired up; `docs/licensing.md` says what its notices would be made from.
 
 ### Zed, patched
 
 Every Zed crate comes from the `gitvolt/v1.27.0` branch of the
 [GitVoltApp/zed](https://github.com/GitVoltApp/zed/tree/gitvolt/v1.27.0) fork, at
-[`aa636c1`](https://github.com/GitVoltApp/zed/commit/aa636c1c2444554326e8772100573523b9ab32ac), one revision for all of
+[`f00b1be`](https://github.com/GitVoltApp/zed/commit/f00b1bea2d8ab4ffaa222a40910422779163a1da), one revision for all of
 them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of any. The branch is Zed's `v1.27.0`
-(`c84af5b`) and two commits, each written to go upstream as it is:
+(`c84af5b`) and five commits, each written to go upstream as it is:
 
 - [`3801717`](https://github.com/GitVoltApp/zed/commit/3801717360afd9e1a4b243cec4bacf92e2ed69f3) `gpui`: layout at
   1/64 device px. GPUI rounds every authored length and measured text box to whole device pixels before layout, then
@@ -373,6 +405,25 @@ them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of an
   and drew with no variation coordinates, so Ubuntu as Ubuntu 26.04 ships it (one `[wdth,wght]` file per style) had
   no bold and was lighter than Chromium's. A face with a `wght` axis asked for another weight now gets an instance at
   that weight, shaped, measured and drawn there; static faces are untouched.
+- [`0b03204`](https://github.com/GitVoltApp/zed/commit/0b032049e4f8d564895029b39709a99e34dc64d8) `gpui_wgpu`: colour
+  emoji. A face without Latin letters was dropped when its family loaded, so "Noto Color Emoji" never reached a font's
+  fallbacks and cosmic-text's own fallback drew "☹️", "❤️" or "😀" from a black-and-white font (DejaVu Sans), and the
+  emoji variation selector was ignored. Such a face now loads (it leads a font only when fallbacks follow it, as a CSS
+  list can, so the settings' preview of "Noto Color Emoji" draws as Chromium's), and a grapheme that asks for emoji
+  presentation goes to a colour font: the font's own, else the system's.
+- [`5008f10`](https://github.com/GitVoltApp/zed/commit/5008f109c413dfc41ef355624c4f74afe733ca26) `gpui`: a line's
+  baseline as Blink places it. `paint_line` centred the unrounded ascent and descent; Blink rounds each to whole
+  device pixels and floors the half-leading, from the window's scale factor. It replaced `glyphs::baseline_nudge`, a
+  move of branch chips' names only. Measured at a real 120 % against CEF 1.8.1 (`gpui-verify-4`, `rows` and
+  `R7-commit`), it moved none of the text sampled (graph rows, sidebar, file list, details), which already sat on
+  Chromium's device rows; without the nudge, chip names now end on Chromium's row where the nudge had them one higher.
+- [`f00b1be`](https://github.com/GitVoltApp/zed/commit/f00b1bea2d8ab4ffaa222a40910422779163a1da) `gpui_wgpu`: text
+  presentation stays text. With the system's colour emoji font after every chain, a character that is emoji only with
+  U+FE0F after it (↔, ☹, ™, a digit) went to it when the primary lacked it: the graph header's "dev ↔ origin/dev"
+  drew a colour arrow. Such a grapheme now takes a font of the chain that isn't a colour one, else cosmic-text's own
+  fallback, as a browser does; emoji presentation still goes to the colour font.
+  What still differs by a device pixel is where each app snaps a row at a fractional position (33.6 device px apart:
+  Chromium steps 33, 34, 34, 33, 34…, GPUI 34, 33, 34…), both ways, so some rows' text is a pixel off either side.
 
 To move to a newer Zed: rebase the branch (or a new `gitvolt/<tag>` one) onto the tag, push it, and point every Zed
 entry in `crates/gitvolt-gpui/Cargo.toml` at the new commit. A patch that Zed has taken upstream drops out of the

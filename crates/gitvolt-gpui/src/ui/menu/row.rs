@@ -241,3 +241,26 @@ pub(super) fn step(rows: &[MenuRow], from: usize, down: bool) -> usize {
     }
     from
 }
+
+/// A menu as a test reads it (web: the tests' `labels`): each action's label, with `[why]` when it's greyed.
+#[cfg(test)]
+pub(crate) fn labels(rows: &[MenuRow]) -> Vec<String> {
+    rows.iter()
+        .filter_map(|r| match r {
+            MenuRow::Action(a) => Some(match &a.disabled {
+                Some(why) => format!("{} [{why}]", a.label),
+                None => a.label.to_string(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The action row `id`, for a test to read or run.
+#[cfg(test)]
+pub(crate) fn action<'a>(rows: &'a [MenuRow], id: &str) -> Option<&'a ActionRow> {
+    rows.iter().find_map(|r| match r {
+        MenuRow::Action(a) if a.id.as_ref() == id => Some(a),
+        _ => None,
+    })
+}

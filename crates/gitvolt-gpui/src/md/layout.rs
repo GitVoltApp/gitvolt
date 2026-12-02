@@ -531,7 +531,7 @@ fn intrinsic(node: &BoxNode, stream: &str, s: &mut dyn Shaper) -> (f32, f32) {
             let (_, min, max) = table_columns(t, stream, s);
             (min.iter().sum::<f32>() + 1., max.iter().sum::<f32>() + 1.)
         }
-        BoxKind::Columns { cols, gap } => {
+        BoxKind::Columns { cols, gap, .. } => {
             let list: Vec<(f32, f32)> = cols.iter().map(|k| intrinsic(k, stream, s)).collect();
             (list.iter().map(|x| x.0).sum::<f32>() + gap, list.iter().map(|x| x.1).sum::<f32>() + gap)
         }
@@ -628,6 +628,14 @@ fn layout_table(t: &TableBox, avail: f32, stream: &str, s: &mut dyn Shaper) -> (
         widths = min.iter().zip(&max).map(|(a, b)| a + (b - a) * k).collect();
     }
     widths = whole_columns(&widths, room, t.full || sum_max <= room);
+    if t.full {
+        // Rounded up, the values' column could end a pixel past a room of a fraction (a split pane at 120 %), and scroll:
+        // `width: 100%` never does for that. It gives the pixel back, down to its least.
+        let over = widths.iter().sum::<f32>() - room.floor();
+        if let (true, Some(last), Some(least)) = (over > 0., widths.last_mut(), min.last()) {
+            *last = (*last - over).max(least.ceil());
+        }
+    }
     let total: f32 = widths.iter().sum::<f32>() + 1.;
     let mut y = 0.;
     let caption = t.caption.as_ref().map(|c| {
@@ -729,7 +737,7 @@ pub(super) fn layout_box(node: &BoxNode, avail: f32, stream: &str, s: &mut dyn S
                 if *open { std::iter::once(&**summary).chain(body.iter()).collect() } else { vec![&**summary] };
             flow(list.into_iter(), &mut laid, node, content_w, inner_x, pad_top, pad_bottom, stream, s);
         }
-        BoxKind::Columns { cols, gap } => {
+        BoxKind::Columns { cols, gap, .. } => {
             let n = cols.len().max(1) as f32;
             let col_w = ((content_w - gap * (n - 1.)) / n).max(0.);
             let mut placed = Vec::with_capacity(cols.len());
@@ -801,5 +809,6 @@ fn flow<'a>(
     laid.kind = LaidKind::Flow(placed);
 }
 
+// Its measuring stand-in lays out the rendered view's tests too.
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

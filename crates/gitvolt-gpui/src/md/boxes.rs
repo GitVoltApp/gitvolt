@@ -202,10 +202,11 @@ pub(super) enum BoxKind {
         body: Vec<BoxNode>,
         open: bool,
     },
-    /// A split row's or a changed diagram's two columns.
+    /// A split row's (`split`) or a changed diagram's two columns.
     Columns {
         cols: Vec<BoxNode>,
         gap: f32,
+        split: bool,
     },
     /// A block only the other side has: hatched.
     Hatch,

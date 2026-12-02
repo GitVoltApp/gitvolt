@@ -290,6 +290,11 @@ pub(crate) fn step_focus(root: &FocusHandle, back: bool, window: &mut Window, cx
 }
 
 pub(crate) fn title(text: impl Into<SharedString>) -> Div {
+    heading().child(text.into())
+}
+
+/// `.modal h2` with nothing in it yet: a title with an icon before its text.
+pub(crate) fn heading() -> Div {
     div()
         .flex()
         .items_center()
@@ -298,7 +303,6 @@ pub(crate) fn title(text: impl Into<SharedString>) -> Div {
         .text_size(px(15.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_selected())
-        .child(text.into())
 }
 
 /// `.modal-actions`.

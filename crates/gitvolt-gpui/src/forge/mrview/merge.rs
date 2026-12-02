@@ -1,7 +1,7 @@
 //! Merge and the source branch's update (`MergeBox.tsx`, `branchUpdate.ts`, `projectSettings.ts`). Each click arms in place; a merge sends the head the
 //! view loaded, so a moved head is refused. No optimistic UI: the store changes only with the answer.
 
-use super::header::{mr_button, mr_primary, remote_tip};
+use super::header::{mr_button_unhovered, mr_primary, remote_tip};
 use crate::app::{GitVolt, core_repo, icon};
 use crate::forge::card::forge_avatar;
 use crate::forge::text::{forge_name, kind_of, mr_ref, pipeline_text};
@@ -59,6 +59,39 @@ fn method_label(kind: ForgeKind, m: MergeMethod) -> &'static str {
 }
 
 /// `filter: brightness(1.1)`, the merge button's hover.
+/// The merge button's main part: green and semibold when it would merge, with its brighter hover; else `mr_button`'s.
+pub(super) fn go_button(ready: bool, merges: bool) -> Stateful<Div> {
+    let base = mr_button_unhovered("mr-merge-go", ready).font_weight(if ready && merges {
+        FontWeight::SEMIBOLD
+    } else {
+        FontWeight::MEDIUM
+    });
+    match (ready, merges) {
+        (true, true) => base
+            .bg(theme::green())
+            .border_color(theme::green())
+            .text_color(theme::text_on_accent())
+            .hover(|d| d.bg(brighter(theme::green()))),
+        (true, false) => base.hover(|d| d.bg(theme::control_hover_bg())),
+        (false, _) => base,
+    }
+}
+
+/// The merge button's method chevron: green beside a ready Merge, with its brighter hover; else `mr_button`'s.
+pub(super) fn method_button(key: &'static str, enabled: bool, ready: bool) -> Stateful<Div> {
+    let base = mr_button_unhovered(key, enabled)
+        .px(px(5.))
+        .border_l_0()
+        .rounded_l(px(0.))
+        .bg(if ready { theme::green() } else { theme::control_bg() })
+        .border_color(if ready { theme::green() } else { theme::section_border() });
+    match (ready, enabled) {
+        (true, _) => base.hover(|d| d.bg(brighter(theme::green()))),
+        (false, true) => base.hover(|d| d.bg(theme::control_hover_bg())),
+        (false, false) => base,
+    }
+}
+
 fn brighter(c: Hsla) -> Hsla {
     Hsla { l: (c.l * 1.1).min(1.), ..c }
 }
@@ -517,6 +550,10 @@ impl GitVolt {
     }
 }
 
+/// `.mr-merge-update` and `.mr-merge-opts`: a 38 px min-height of their content (`content-box`), their 8 px padding and
+/// top border on it.
+const MERGE_ROW_MIN_H: f32 = 38. + 16. + 1.;
+
 pub(crate) fn merge_box(
     this: &mut GitVolt,
     tab: u32,
@@ -658,17 +695,7 @@ pub(crate) fn merge_box(
     };
     let (m_run, d_run) = (mr.clone(), detail.cloned());
     let go = {
-        let base = mr_button("mr-merge-go", ready)
-            .font_weight(if ready && mode != MergeMode::Cancel { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-            .child(label);
-        let styled = if ready && mode != MergeMode::Cancel {
-            base.bg(theme::green())
-                .border_color(theme::green())
-                .text_color(theme::text_on_accent())
-                .hover(|d| d.bg(brighter(theme::green())))
-        } else {
-            base
-        };
+        let styled = go_button(ready, mode != MergeMode::Cancel).child(label);
         let styled = if pick { styled.rounded_r(px(0.)) } else { styled };
         styled.when(ready, |d| {
             d.on_click(cx.listener(move |v, _, window, cx| {
@@ -686,13 +713,7 @@ pub(crate) fn merge_box(
         let weak = cx.weak_entity();
         crate::ui::anchor(
             key,
-            mr_button(key, busy.is_none())
-                .px(px(5.))
-                .border_l_0()
-                .rounded_l(px(0.))
-                .bg(if ready { theme::green() } else { theme::control_bg() })
-                .border_color(if ready { theme::green() } else { theme::section_border() })
-                .when(ready, |d| d.hover(|d| d.bg(brighter(theme::green()))))
+            method_button(key, busy.is_none(), ready)
                 .child(icon("chevron-down", 14., if ready { theme::text_on_accent() } else { theme::text_disabled() }))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -740,41 +761,60 @@ pub(crate) fn merge_box(
             .child(forge_avatar(by, 16.))
             .child(div().font_weight(FontWeight::BOLD).text_color(theme::text_selected()).child(by.name.clone()));
     }
-    let top =
-        div()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .px(px(12.))
-            .py(px(10.))
-            .bg(theme::panel_bg1())
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .size(px(22.))
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(theme::mix(tone_color, 0.18, transparent_black()))
-                    .child(dot_icon),
-            )
-            .child(
-                div().flex().flex_col().flex_1().min_w_0().child(title_row).child(
-                    div().min_h(px(17.)).text_size(px(12.)).text_color(note_color).child(note.unwrap_or_default()),
+    // `.mr-merge-top`: the icon beside the title's line (both as tall as the icon), the reason under the title, the buttons
+    // centred on both lines.
+    let top = div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .px(px(12.))
+        .py(px(10.))
+        .bg(theme::panel_bg1())
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_start()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .size(px(22.))
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(theme::mix(tone_color, 0.18, transparent_black()))
+                        .child(dot_icon),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().flex().items_center().min_h(px(22.)).child(title_row))
+                        .child(
+                            div()
+                                .min_h(px(17.))
+                                .text_size(px(12.))
+                                .text_color(note_color)
+                                .child(note.unwrap_or_default()),
+                        ),
                 ),
-            )
-            // Merge alone arms, as the web's button does: the chevron stays beside its label.
-            .child(crate::ui::anchor(
-                "mr-merge-buttons",
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_stretch()
-                    .child(crate::ui::anchor("mr-merge-act", go))
-                    .when(pick, |d| d.child(pick_divider(ready.then(theme::green))))
-                    .children(chevron),
-            ));
+        )
+        // Merge alone arms, as the web's button does: the chevron stays beside its label.
+        .child(crate::ui::anchor(
+            "mr-merge-buttons",
+            div()
+                .flex()
+                .flex_none()
+                .items_stretch()
+                .child(crate::ui::anchor("mr-merge-act", go))
+                .when(pick, |d| d.child(pick_divider(ready.then(theme::green))))
+                .children(chevron),
+        ));
     let mut section = div()
         .id("mr-merge")
         .flex()
@@ -812,9 +852,23 @@ pub(crate) fn merge_box(
             update_label(kind, updating.unwrap_or(main), &mr.target_branch).unwrap_or_default();
         let m_up = mr.clone();
         let enabled = updating.is_none() && busy.is_none();
+        // Every way's label and the busy one in one cell (`.mr-merge-update-label`): as wide as the widest, whichever shows.
+        let shown = if updating.is_some() { busy_label.to_string() } else { label };
+        let mut widths: Vec<String> = offered
+            .iter()
+            .filter_map(|k| update_label(kind, *k, &mr.target_branch))
+            .flat_map(|(l, busy, _)| [l, busy.to_string()])
+            .collect();
+        widths.retain(|w| *w != shown);
+        let cell = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(shown)
+            .children(widths.into_iter().map(|w| div().h_0().overflow_hidden().invisible().child(w)));
         let btn = mr_primary("mr-update", enabled)
             .when(!others.is_empty(), |d| d.rounded_r(px(0.)))
-            .child(if updating.is_some() { busy_label.to_string() } else { label })
+            .child(cell)
             .when(enabled, |d| {
                 d.on_click(cx.listener(move |v, _, _, cx| v.merge_update(tab, kind, &m_up, main, settled, cx)))
             });
@@ -866,7 +920,7 @@ pub(crate) fn merge_box(
                 .gap_y(px(4.))
                 .px(px(12.))
                 .py(px(8.))
-                .min_h(px(38.))
+                .min_h(px(MERGE_ROW_MIN_H))
                 .border_t_1()
                 .border_color(theme::section_border())
                 .child(div().flex_1().min_w(px(200.)).text_size(px(12.)).child(note))
@@ -892,7 +946,7 @@ pub(crate) fn merge_box(
             .gap(px(16.))
             .px(px(12.))
             .py(px(8.))
-            .min_h(px(38.))
+            .min_h(px(MERGE_ROW_MIN_H))
             .border_t_1()
             .border_color(theme::section_border());
         if kind == ForgeKind::GitLab {
@@ -967,6 +1021,23 @@ pub(crate) fn merge_box(
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    /// GPUI asserts one `.hover` an element in a debug build (`hover style already set`), as tests run: the MR/PR view's
+    /// buttons, in every state, each have one.
+    #[test]
+    fn each_button_of_the_view_takes_one_hover() {
+        for on in [false, true] {
+            let _ =
+                (super::super::header::mr_button("a", on), mr_primary("b", on), super::super::header::card_btn("c"));
+            for other in [false, true] {
+                let _ = (
+                    super::super::actions::approve_button(on, other),
+                    method_button("d", on, other),
+                    go_button(on, other),
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_main_update_way_follows_the_saved_one_then_the_forges() {

@@ -71,13 +71,7 @@ impl Element for MdElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (more, marks_stale) = {
-            let mut st = self.state.borrow_mut();
-            let more = st.ensure(bounds, window);
-            let settled = st.doc.as_ref().is_some_and(|d| d.measured == d.tops.len());
-            (more, settled)
-        };
-        let _ = marks_stale;
+        let more = self.state.borrow_mut().ensure(bounds, window);
         let diagrams = {
             let mut st = self.state.borrow_mut();
             let ready = st.doc.as_ref().is_some_and(|d| d.width > 0.);

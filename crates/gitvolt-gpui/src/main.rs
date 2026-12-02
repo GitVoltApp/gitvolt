@@ -40,9 +40,11 @@ mod menus;
 mod merge;
 mod metrics;
 mod model;
+mod nav;
 mod open;
 mod open_in;
 mod ops;
+mod page_export;
 mod palette;
 mod pdf;
 mod presets;
@@ -154,14 +156,14 @@ fn with_openers(api: Api, shell_env: Option<Arc<ShellEnv>>) -> Api {
         Some(chooser) => api.with_chooser(chooser),
         None => api,
     };
-    match gitvolt_core::paths::cache_base() {
+    match (gitvolt_core::paths::cache_base(), page_export::open_cache()) {
         // `GITVOLT_NO_AVATARS`: checks on fixtures ask no one for their fictional authors' pictures.
-        Some(cache) if std::env::var_os("GITVOLT_NO_AVATARS").is_none() => api
-            .with_open_cache(cache.join(APP_DIR).join("open"))
+        (Some(cache), Some(open)) if std::env::var_os("GITVOLT_NO_AVATARS").is_none() => api
+            .with_open_cache(open)
             .with_avatars(Arc::new(Gravatar::new(cache.join(APP_DIR).join("avatars"), DEFAULT_BASE_URL))
                 as Arc<dyn AvatarProvider>),
-        Some(cache) => api.with_open_cache(cache.join(APP_DIR).join("open")),
-        None => api,
+        (_, Some(open)) => api.with_open_cache(open),
+        _ => api,
     }
 }
 
@@ -399,8 +401,14 @@ fn main() {
             // The saved size and the first one are the screen's pixels, as the web's (its zoom is the page's, not the
             // window's): the zoomed app opens it at that over the zoom, which the platform scales back up.
             // Centred as the screen has it, then its size in the app's pixels.
-            let centred = Bounds::centered(None, start_size, cx);
-            let bounds = Bounds::new(centred.origin, zoom::in_app_pixels(start_size));
+            // Where it was, where the window can place itself and it's mostly on the screens there now (`chrome::saved_origin`).
+            let can_place = cx.compositor_name() != "Wayland";
+            let work_areas: Vec<Bounds<Pixels>> = cx.displays().iter().map(|d| d.visible_bounds()).collect();
+            let saved_at =
+                saved_window.as_ref().and_then(|w| chrome::saved_origin(w.x, w.y, start_size, &work_areas, can_place));
+            chrome::hold_place(saved_at.is_some());
+            let origin = saved_at.unwrap_or_else(|| Bounds::centered(None, start_size, cx).origin);
+            let bounds = Bounds::new(origin, zoom::in_app_pixels(start_size));
             let options = WindowOptions {
                 window_bounds: Some(if saved_window.as_ref().is_some_and(|w| w.maximized) {
                     WindowBounds::Maximized(bounds)
@@ -433,6 +441,7 @@ fn main() {
                     v.listen(cx);
                     cx.observe_window_activation(window, |this, window, cx| {
                         this.forge_on_focus(window.is_window_active(), cx);
+                        this.recheck_on_focus(window.is_window_active(), cx);
                         if window.is_window_active() {
                             this.lfs_on_focus(cx);
                             this.fetch_on_focus(cx);
@@ -448,6 +457,7 @@ fn main() {
                     .detach();
                     let geometry = saved_store.clone();
                     cx.observe_window_bounds(window, move |_, window, _| {
+                        // Its place too where it has one: a maximized window keeps the last normal one's.
                         // Full screen keeps the last normal size: the monitor's own, restored as a normal window's, would cover all of it.
                         if window.is_fullscreen() {
                             return;
@@ -462,9 +472,14 @@ fn main() {
                         } else {
                             (b.size.width.as_f32() as f64, b.size.height.as_f32() as f64)
                         };
+                        let (x, y) = match (can_place, maximized) {
+                            (false, _) => (None, None),
+                            (true, true) => (was.as_ref().and_then(|w| w.x), was.as_ref().and_then(|w| w.y)),
+                            (true, false) => (Some(b.origin.x.as_f32() as f64), Some(b.origin.y.as_f32() as f64)),
+                        };
                         geometry.save_window(gitvolt_core::settings::WindowGeometry {
-                            x: None,
-                            y: None,
+                            x,
+                            y,
                             width: size_now.0,
                             height: size_now.1,
                             maximized,

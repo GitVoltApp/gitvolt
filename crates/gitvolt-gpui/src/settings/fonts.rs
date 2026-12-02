@@ -169,6 +169,41 @@ pub(crate) fn ui_family(setting: &str, default: &str) -> SharedString {
     first.into()
 }
 
+/// The editor's stack after a family (web: `DEFAULT_EDITOR_FONT_FAMILY`, the generic name left out).
+const EDITOR_STACK: [&str; 4] = [crate::diff::view::FONT, "Noto Sans Mono", "Ubuntu Sans Mono", "Liberation Mono"];
+
+/// What follows a family where a role's picker draws it (web: `FontRole.fallback`): the editor's stack, else the UI font's
+/// (`DEFAULT_UI_FONT`: the desktop's font, then the emoji fonts).
+fn role_fallbacks(role: &str, base_font: &str) -> Vec<String> {
+    if role == "editorFontFamily" {
+        return EDITOR_STACK.iter().map(|f| f.to_string()).collect();
+    }
+    [base_font, "Segoe UI", "Ubuntu", "Cantarell", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"]
+        .iter()
+        .map(|f| f.to_string())
+        .collect()
+}
+
+/// `name` first, then `fallbacks` without another mention of it (web: `withFallbacks`).
+fn stack_font(name: &str, fallbacks: Vec<String>) -> Font {
+    let rest = fallbacks.into_iter().filter(|f| !f.eq_ignore_ascii_case(name)).collect();
+    Font {
+        family: name.to_string().into(),
+        features: FontFeatures::default(),
+        fallbacks: Some(FontFallbacks::from_fonts(rest)),
+        weight: FontWeight::NORMAL,
+        style: FontStyle::Normal,
+    }
+}
+
+/// What draws "Default" in a role's picker (web: `FontRole.defaultStack`): the editor's font, else the UI font.
+fn default_font(role: &str, base_font: &str) -> Font {
+    stack_font(
+        if role == "editorFontFamily" { crate::diff::view::FONT } else { base_font },
+        role_fallbacks(role, base_font),
+    )
+}
+
 fn role_of(id: &str) -> (&'static str, &'static str, bool, &'static str) {
     match id {
         "uiFontFamily" => ("UI", "system UI font", false, "\"Inter\", sans-serif"),
@@ -201,34 +236,63 @@ pub(crate) struct FontPicker {
     _sub: Subscription,
 }
 
+/// The list's entries (web: `fontItems`): Default, the bundled font, a set font that isn't installed, the installed
+/// families (monospace ones only for the editor unless `all`, but for the set one), then "Custom font list…".
 fn items_for(this: &GitVolt, role: &str, all: bool, q: &str) -> Vec<Item> {
     let value = this.settings[role].as_str().unwrap_or_default();
-    let list = this.settings_ui.fonts.clone().unwrap_or_default();
+    let list = this.settings_ui.fonts.clone();
     let monospace = role == "editorFontFamily";
-    let mut names: Vec<String> = Vec::new();
-    if monospace {
-        names.push("JetBrains Mono".into());
-    }
-    if let Some(one) = single_family(value)
-        && installed_name(value, &list).is_none()
-        && !names.iter().any(|n| n.eq_ignore_ascii_case(&one))
+    let bundled = crate::diff::view::FONT;
+    let mut items = vec![Item::Default, Item::Family(bundled.into())];
+    let one = single_family(value);
+    if let Some(one) = &one
+        && list.is_some()
+        && !one.eq_ignore_ascii_case(bundled)
+        && installed_name(value, list.as_deref().map_or(&[], |l| l.as_slice())).is_none()
     {
-        names.push(one);
+        items.push(Item::Family(one.clone()));
     }
-    for f in list.iter() {
+    let current = one.map(|o| o.to_lowercase());
+    for f in list.iter().flat_map(|l| l.iter()) {
         let n = f["name"].as_str().unwrap_or_default();
-        if (all || !monospace || f["monospace"] == true) && !names.iter().any(|x| x == n) {
-            names.push(n.to_string());
+        if n.eq_ignore_ascii_case(bundled)
+            || (monospace && !all && f["monospace"] != true && current.as_deref() != Some(n.to_lowercase().as_str()))
+        {
+            continue;
         }
+        items.push(Item::Family(n.to_string()));
     }
     let q = q.trim().to_lowercase();
-    let mut out = Vec::new();
-    if q.is_empty() || "default".contains(&q) {
-        out.push(Item::Default);
-    }
-    out.extend(names.into_iter().filter(|n| q.is_empty() || n.to_lowercase().contains(&q)).map(Item::Family));
+    let (default_name, list) = (role_of(role).1, list.as_deref().map_or(&[][..], |l| l.as_slice()));
+    let mut out: Vec<Item> = items
+        .into_iter()
+        .filter(|i| {
+            q.is_empty()
+                || format!("{} {}", item_label(i), item_detail(i, default_name, list).unwrap_or_default())
+                    .to_lowercase()
+                    .contains(&q)
+        })
+        .collect();
     out.push(Item::Custom);
     out
+}
+
+fn item_label(item: &Item) -> String {
+    match item {
+        Item::Default => "Default".into(),
+        Item::Family(n) => n.clone(),
+        Item::Custom => "Custom font list…".into(),
+    }
+}
+
+/// The grey note at a row's end: the default's font, "bundled", or "not installed".
+fn item_detail(item: &Item, default_name: &str, list: &[Value]) -> Option<String> {
+    match item {
+        Item::Default => Some(format!("({default_name})")),
+        Item::Family(n) if n == crate::diff::view::FONT => Some("bundled".into()),
+        Item::Family(n) if !list.is_empty() && installed_name(n, list).is_none() => Some("not installed".into()),
+        _ => None,
+    }
 }
 
 impl GitVolt {
@@ -375,71 +439,75 @@ pub(crate) fn font_control(
     let custom = this.settings_ui.font_asked.contains(role) || (!value.is_empty() && single_family(&value).is_none());
     let (_, default_name, _, placeholder) = role_of(role);
     let open = this.settings_ui.font_picker.as_ref().is_some_and(|p| p.role == role);
+    // Web: `fontChoice`. Before the list loads, a family counts as installed.
+    let one = single_family(&value);
+    let known = one.as_ref().and_then(|o| {
+        if o.eq_ignore_ascii_case(crate::diff::view::FONT) {
+            Some(crate::diff::view::FONT.to_string())
+        } else {
+            installed_name(&value, &list)
+        }
+    });
+    let installed = known.is_some() || this.settings_ui.fonts.is_none();
     let shown: (String, Option<String>) = if value.is_empty() {
         ("Default".into(), Some(format!("({default_name})")))
     } else if custom {
         ("Custom font list…".into(), None)
     } else {
-        (installed_name(&value, &list).or_else(|| single_family(&value)).unwrap_or_default(), None)
+        (known.or(one).unwrap_or_default(), (!installed).then(|| "not installed".into()))
     };
-    let button =
-        crate::ui::anchor(
-            format!("setting:{role}"),
-            div()
-                .id(ElementId::Name(format!("input-{role}").into()))
-                .flex()
-                .flex_none()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .gap(px(8.))
-                .pl(px(8.))
-                .pr(px(10.))
-                .py(px(5.))
-                .text_color(theme::text_selected())
-                .bg(theme::app_bg())
-                .border_1()
-                .border_color(if open { theme::blue() } else { theme::section_border() })
-                .rounded(px(4.))
-                .cursor_pointer()
-                .hover(|d| d.bg(theme::hover_row()))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.open_font_picker(role, window, cx);
-                    }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_baseline()
-                        .gap(px(6.))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .when(!custom, |d| {
-                                    d.font_family(if value.is_empty() {
-                                        if role == "editorFontFamily" {
-                                            SharedString::from(crate::diff::view::FONT)
-                                        } else {
-                                            this.base_font.clone()
-                                        }
-                                    } else {
-                                        SharedString::from(shown.0.clone())
-                                    })
-                                })
-                                .child(shown.0),
-                        )
-                        .children(shown.1.map(|d| {
-                            div().flex_none().text_size(px(11.)).text_color(theme::text_secondary()).child(d)
-                        })),
-                )
-                .child(icon("chevron-down", 14., theme::text_secondary())),
-        );
+    // Its name in its font and the role's stack (web: `withFallbacks`); the stack alone for the default or a missing font.
+    let label_font = if value.is_empty() || !installed {
+        default_font(role, &this.base_font)
+    } else {
+        stack_font(&shown.0, role_fallbacks(role, &this.base_font))
+    };
+    let button = crate::ui::anchor(
+        format!("setting:{role}"),
+        div()
+            .id(ElementId::Name(format!("input-{role}").into()))
+            .flex()
+            .flex_none()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .pl(px(8.))
+            .pr(px(10.))
+            .py(px(5.))
+            .text_color(theme::text_selected())
+            .bg(theme::app_bg())
+            .border_1()
+            .border_color(if open { theme::blue() } else { theme::section_border() })
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(|d| d.bg(theme::hover_row()))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.open_font_picker(role, window, cx);
+                }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_baseline()
+                    .gap(px(6.))
+                    .child(div().min_w_0().truncate().when(!custom, |d| d.font(label_font)).child(shown.0))
+                    .children(shown.1.map(|d| {
+                        div()
+                            .flex_none()
+                            .font_family(this.base_font.clone())
+                            .text_size(px(11.))
+                            .text_color(theme::text_secondary())
+                            .child(d)
+                    })),
+            )
+            .child(icon("chevron-down", 14., theme::text_secondary())),
+    );
     let mut col = div().flex().flex_col().items_end().gap(px(6.)).w_full().min_w_0().child(button);
     if custom {
         let key = format!("{role}-custom");
@@ -488,19 +556,12 @@ fn preview_panel(this: &GitVolt, role: &str, window: &Window, cx: &App) -> AnyEl
             let first = families_of(&family).into_iter().next().unwrap_or_else(|| crate::diff::view::FONT.to_string());
             let spans = code_sample_spans();
             let font = Font {
-                family: first.into(),
                 features: if this.settings["editorFontLigatures"] == true {
                     FontFeatures::default()
                 } else {
                     FontFeatures::disable_ligatures()
                 },
-                fallbacks: Some(FontFallbacks::from_fonts(vec![
-                    crate::diff::view::FONT.to_string(),
-                    "Noto Sans Mono".into(),
-                    "monospace".into(),
-                ])),
-                weight: FontWeight::NORMAL,
-                style: FontStyle::Normal,
+                ..stack_font(&first, role_fallbacks(role, &this.base_font))
             };
             let lines = CODE_SAMPLE.iter().zip(spans.iter()).map(|(l, s)| {
                 let runs = crate::diff::view::runs(l, s, &font);
@@ -548,7 +609,7 @@ fn preview_panel(this: &GitVolt, role: &str, window: &Window, cx: &App) -> AnyEl
                 .child("Call\u{a0}")
                 .child(code)
                 .child("\u{a0}to resize every value.");
-            frame.p(px(12.)).h(px((16. + size * (1.3 * 1.25 + 0.3) + size * lh * 5. + size * 0.4 * 3.).round())).font_family(SharedString::from(first)).text_size(px(size)).line_height(relative(lh)).child(div().text_size(px(size * 1.25)).font_weight(FontWeight::SEMIBOLD).child("Release notes")).child(div().mt(px(size * 0.4)).child("The quick brown fox jumps over the lazy dog. READMEs, descriptions and comments show in this font, wherever Markdown is rendered.")).child(call).child(div().mt(px(size * 0.4)).child(MIXED_SCRIPTS)).into_any_element()
+            frame.p(px(12.)).h(px((16. + size * (1.3 * 1.25 + 0.3) + size * lh * 5. + size * 0.4 * 3.).round())).font(stack_font(&first, role_fallbacks(role, &this.base_font))).text_size(px(size)).line_height(relative(lh)).child(div().text_size(px(size * 1.25)).font_weight(FontWeight::SEMIBOLD).child("Release notes")).child(div().mt(px(size * 0.4)).child("The quick brown fox jumps over the lazy dog. READMEs, descriptions and comments show in this font, wherever Markdown is rendered.")).child(call).child(div().mt(px(size * 0.4)).child(MIXED_SCRIPTS)).into_any_element()
         }
         _ => {
             let first = families_of(&family).into_iter().next().unwrap_or_else(|| this.base_font.to_string());
@@ -558,7 +619,7 @@ fn preview_panel(this: &GitVolt, role: &str, window: &Window, cx: &App) -> AnyEl
                 .gap(px(3.))
                 .px(px(12.))
                 .py(px(8.))
-                .font_family(SharedString::from(first))
+                .font(stack_font(&first, role_fallbacks(role, &this.base_font)))
                 .text_size(px(13.))
                 .text_color(theme::text_normal())
                 .child(
@@ -659,7 +720,7 @@ pub(crate) fn font_picker_overlay(
     let (role, all, query, cursor, scroll) = (p.role, p.all, p.query.clone(), p.cursor, p.scroll.clone());
     let q = query.read(cx).text().to_string();
     let items = Rc::new(items_for(this, role, all, &q));
-    let (noun, _, monospace, _) = role_of(role);
+    let (_, _, monospace, _) = role_of(role);
     let value = this.settings[role].as_str().unwrap_or_default().to_string();
     let list = this.settings_ui.fonts.clone().unwrap_or_default();
     let anchor = crate::ui::Ui::get(cx).anchor(&format!("setting:{role}"));
@@ -675,20 +736,27 @@ pub(crate) fn font_picker_overlay(
         None => (100., 100., rows),
     };
     let weak = cx.weak_entity();
-    let default_font = this.base_font.clone();
+    let base_font = this.base_font.clone();
+    let default_name = role_of(role).1;
     let body = uniform_list("font-list", items.len(), {
-        let (items, weak, value, list, default_font) =
-            (items.clone(), weak.clone(), value.clone(), list.clone(), default_font.clone());
+        let (items, weak, value, list, base_font) =
+            (items.clone(), weak.clone(), value.clone(), list.clone(), base_font.clone());
         move |range, _, _| {
             range
                 .map(|i| {
                     let item = items[i].clone();
                     let selected = i == cursor;
                     let current = is_current(&item, &value, &list);
-                    let (label, family, detail): (String, Option<SharedString>, Option<&'static str>) = match &item {
-                        Item::Default => ("Default".into(), Some(default_font.clone()), None),
-                        Item::Family(n) => (n.clone(), Some(n.clone().into()), None),
-                        Item::Custom => ("Custom font list…".into(), None, None),
+                    let label = item_label(&item);
+                    let detail = item_detail(&item, default_name, &list);
+                    // Each family in its own font, then the role's stack; one that isn't installed in the stack alone.
+                    let font = match &item {
+                        Item::Default => Some(default_font(role, &base_font)),
+                        Item::Family(_) if detail.as_deref() == Some("not installed") => {
+                            Some(default_font(role, &base_font))
+                        }
+                        Item::Family(n) => Some(stack_font(n, role_fallbacks(role, &base_font))),
+                        Item::Custom => None,
                     };
                     let is_custom = item == Item::Custom;
                     let (w, w2, it) = (weak.clone(), weak.clone(), item.clone());
@@ -699,6 +767,7 @@ pub(crate) fn font_picker_overlay(
                     };
                     div()
                         .id(("font-row", i))
+                        .w_full()
                         .flex()
                         .items_center()
                         .gap(px(8.))
@@ -736,11 +805,18 @@ pub(crate) fn font_picker_overlay(
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .when_some(family, |d, f| d.font_family(f))
+                                .when_some(font, |d, f| d.font(f))
                                 .when(current, |d| d.font_weight(FontWeight::SEMIBOLD))
                                 .child(label),
                         )
-                        .children(detail)
+                        .children(detail.map(|t| {
+                            div()
+                                .flex_none()
+                                .font_family(base_font.clone())
+                                .text_size(px(11.))
+                                .text_color(theme::text_secondary())
+                                .child(t)
+                        }))
                 })
                 .collect()
         }
@@ -814,7 +890,7 @@ pub(crate) fn font_picker_overlay(
                         .ok();
                     })
                     .child(crate::ui::controls::check_box(all, 13.).mt_0())
-                    .child(format!("Show all fonts, not only monospace ones for the {noun} font")),
+                    .child("Show all fonts"),
             )
         })
         .child(body);

@@ -1,0 +1,1364 @@
+[
+  {
+    "section": "Repo actions",
+    "rows": [
+      {
+        "id": "file.openRepo",
+        "label": "Open repository…",
+        "keys": [
+          "Ctrl+O"
+        ]
+      },
+      {
+        "id": "file.closeFile",
+        "label": "Close file",
+        "keys": [
+          "Ctrl+W"
+        ]
+      },
+      {
+        "id": "file.closeTab",
+        "label": "Close tab",
+        "keys": [
+          "Ctrl+W"
+        ]
+      },
+      {
+        "id": "file.reopenTab",
+        "label": "Reopen closed tab",
+        "keys": [
+          "Ctrl+Shift+T"
+        ]
+      },
+      {
+        "id": "repo.fetch",
+        "label": "Fetch all",
+        "keys": [
+          "Ctrl+L"
+        ]
+      },
+      {
+        "id": "file.settings",
+        "label": "Settings",
+        "keys": [
+          "Ctrl+,"
+        ]
+      },
+      {
+        "id": "branch.create",
+        "label": "Branch",
+        "keys": [
+          "Ctrl+Shift+N"
+        ]
+      },
+      {
+        "id": "stash.push",
+        "label": "Stash",
+        "keys": [
+          "Ctrl+Alt+S"
+        ]
+      },
+      {
+        "id": "stash.pop",
+        "label": "Pop",
+        "keys": [
+          "Ctrl+Alt+P"
+        ]
+      },
+      {
+        "id": "stash.file",
+        "label": "Stash file",
+        "keys": [
+          "Ctrl+Alt+Shift+S"
+        ]
+      },
+      {
+        "id": "sync.push",
+        "label": "Push",
+        "keys": [
+          "Ctrl+Shift+K"
+        ]
+      },
+      {
+        "id": "sync.pull",
+        "label": "Pull",
+        "keys": [
+          "Ctrl+Shift+L"
+        ]
+      }
+    ]
+  },
+  {
+    "section": "Navigation",
+    "rows": [
+      {
+        "id": "view.nextTab",
+        "label": "Next tab",
+        "keys": [
+          "Ctrl+Tab",
+          "Ctrl+PageDown"
+        ]
+      },
+      {
+        "id": "view.prevTab",
+        "label": "Previous tab",
+        "keys": [
+          "Ctrl+Shift+Tab",
+          "Ctrl+PageUp"
+        ]
+      },
+      {
+        "id": "view.tab1",
+        "label": "Go to tab 1",
+        "keys": [
+          "Ctrl+1"
+        ]
+      },
+      {
+        "id": "view.tab2",
+        "label": "Go to tab 2",
+        "keys": [
+          "Ctrl+2"
+        ]
+      },
+      {
+        "id": "view.tab3",
+        "label": "Go to tab 3",
+        "keys": [
+          "Ctrl+3"
+        ]
+      },
+      {
+        "id": "view.tab4",
+        "label": "Go to tab 4",
+        "keys": [
+          "Ctrl+4"
+        ]
+      },
+      {
+        "id": "view.tab5",
+        "label": "Go to tab 5",
+        "keys": [
+          "Ctrl+5"
+        ]
+      },
+      {
+        "id": "view.tab6",
+        "label": "Go to tab 6",
+        "keys": [
+          "Ctrl+6"
+        ]
+      },
+      {
+        "id": "view.tab7",
+        "label": "Go to tab 7",
+        "keys": [
+          "Ctrl+7"
+        ]
+      },
+      {
+        "id": "view.tab8",
+        "label": "Go to tab 8",
+        "keys": [
+          "Ctrl+8"
+        ]
+      },
+      {
+        "id": "view.lastTab",
+        "label": "Go to the last tab",
+        "keys": [
+          "Ctrl+9"
+        ]
+      },
+      {
+        "id": "view.goToWip",
+        "label": "Go to working directory changes",
+        "keys": [
+          "Ctrl+Shift+G"
+        ]
+      },
+      {
+        "id": "view.toggleSidebar",
+        "label": "Toggle sidebar",
+        "keys": [
+          "Ctrl+B"
+        ]
+      },
+      {
+        "id": "nav.back",
+        "label": "Go back",
+        "keys": [
+          "Alt+Left",
+          "Mouse back"
+        ]
+      },
+      {
+        "id": "nav.forward",
+        "label": "Go forward",
+        "keys": [
+          "Alt+Right",
+          "Mouse forward"
+        ]
+      },
+      {
+        "id": "view.focusSidebar",
+        "label": "Focus the sidebar",
+        "keys": [
+          "Alt+1"
+        ]
+      },
+      {
+        "id": "view.focusGraph",
+        "label": "Focus the graph",
+        "keys": [
+          "Alt+2"
+        ]
+      },
+      {
+        "id": "view.focusFiles",
+        "label": "Focus the file list",
+        "keys": [
+          "Alt+3"
+        ]
+      },
+      {
+        "id": "view.focusDiff",
+        "label": "Focus the diff",
+        "keys": [
+          "Alt+4"
+        ]
+      },
+      {
+        "id": "presets.next",
+        "label": "Next branch preset",
+        "keys": [
+          "Ctrl+Alt+G"
+        ]
+      },
+      {
+        "id": "presets.choose",
+        "label": "Choose branch preset…",
+        "keys": [
+          "Ctrl+Alt+Shift+G"
+        ]
+      },
+      {
+        "id": "key.zoomIn",
+        "label": "Zoom in",
+        "keys": [
+          "Ctrl+="
+        ]
+      },
+      {
+        "id": "key.zoomOut",
+        "label": "Zoom out",
+        "keys": [
+          "Ctrl+-"
+        ]
+      },
+      {
+        "id": "key.zoomReset",
+        "label": "Reset zoom",
+        "keys": [
+          "Ctrl+0"
+        ]
+      },
+      {
+        "id": "key.ghost.open",
+        "label": "List the hidden branches that start at a commit",
+        "keys": [
+          "Enter"
+        ],
+        "context": "on a commit hidden branches fork from"
+      },
+      {
+        "id": "key.ghost.close",
+        "label": "Close the hidden branches list",
+        "keys": [
+          "Esc"
+        ],
+        "context": "when it is open"
+      },
+      {
+        "id": "key.altclick.branch",
+        "label": "Hide or show a branch, tag or folder",
+        "keys": [
+          "Alt+Click"
+        ],
+        "context": "branch or tag chip, sidebar branch, tag or folder"
+      },
+      {
+        "id": "key.esc.file",
+        "label": "Close the open file or leave compare",
+        "keys": [
+          "Esc"
+        ],
+        "context": "(when not typing)"
+      },
+      {
+        "id": "tabs.rename",
+        "label": "Commit / cancel a tab rename",
+        "keys": [
+          "Enter",
+          "Esc"
+        ],
+        "context": "(when renaming a tab)"
+      },
+      {
+        "id": "tabs.activate",
+        "label": "Activate the focused tab",
+        "keys": [
+          "Enter",
+          "Space"
+        ],
+        "context": "(when a tab has focus)"
+      },
+      {
+        "id": "tabs.groupToggle",
+        "label": "Collapse / expand the tab group",
+        "keys": [
+          "Enter",
+          "Space"
+        ],
+        "context": "(when a group chip has focus)"
+      },
+      {
+        "id": "tabs.groupMenu",
+        "label": "Tab group menu (colour, name, actions)",
+        "keys": [
+          "Shift+F10",
+          "Menu"
+        ],
+        "context": "(when a group chip has focus)"
+      },
+      {
+        "id": "tabs.groupList",
+        "label": "List the group's tabs; move, switch, close",
+        "keys": [
+          "Down",
+          "Up",
+          "Enter",
+          "Esc"
+        ],
+        "context": "(when a group chip has focus)"
+      }
+    ]
+  },
+  {
+    "section": "Edit and search",
+    "rows": [
+      {
+        "id": "edit.undo",
+        "label": "Undo",
+        "keys": [
+          "Ctrl+Z"
+        ]
+      },
+      {
+        "id": "edit.redo",
+        "label": "Redo",
+        "keys": [
+          "Ctrl+Shift+Z"
+        ]
+      },
+      {
+        "id": "edit.filterSidebar",
+        "label": "Filter sidebar",
+        "keys": [
+          "Ctrl+Alt+F"
+        ]
+      },
+      {
+        "id": "edit.find",
+        "label": "Find in graph",
+        "keys": [
+          "Ctrl+F"
+        ]
+      },
+      {
+        "id": "edit.palette",
+        "label": "Command palette",
+        "keys": [
+          "Ctrl+P"
+        ]
+      },
+      {
+        "id": "edit.gotoClipboard",
+        "label": "Go to what's on the clipboard",
+        "keys": [
+          "Ctrl+V"
+        ]
+      }
+    ]
+  },
+  {
+    "section": "Staging",
+    "rows": [
+      {
+        "id": "stage.file",
+        "label": "Stage file",
+        "keys": [
+          "Ctrl+Shift+S"
+        ]
+      },
+      {
+        "id": "stage.unstageFile",
+        "label": "Unstage file",
+        "keys": [
+          "Ctrl+Shift+S"
+        ]
+      },
+      {
+        "id": "stage.hunk",
+        "label": "Stage the hunk or lines at the cursor",
+        "keys": [
+          "Ctrl+Shift+D"
+        ]
+      },
+      {
+        "id": "stage.undo",
+        "label": "Undo the last staging action",
+        "keys": [
+          "Ctrl+Z"
+        ],
+        "context": "(when in the diff view or WIP file list)"
+      },
+      {
+        "id": "stage.redo",
+        "label": "Redo the staging action",
+        "keys": [
+          "Ctrl+Shift+Z"
+        ],
+        "context": "(when in the diff view or WIP file list)"
+      }
+    ]
+  },
+  {
+    "section": "Commit message",
+    "rows": [
+      {
+        "id": "commit.commit",
+        "label": "Commit",
+        "keys": [
+          "Ctrl+Enter"
+        ]
+      },
+      {
+        "id": "key.commit",
+        "label": "Commit",
+        "keys": [
+          "Ctrl+Enter"
+        ],
+        "context": "(when in message input)"
+      },
+      {
+        "id": "key.msgNext",
+        "label": "Summary to description",
+        "keys": [
+          "Enter"
+        ],
+        "context": "(when in the summary)"
+      },
+      {
+        "id": "key.gitmoji",
+        "label": "Pick an emoji (gitmojis first)",
+        "keys": [
+          ":"
+        ],
+        "context": "(in the message)"
+      },
+      {
+        "id": "key.msgBlur",
+        "label": "Leave the message input",
+        "keys": [
+          "Esc"
+        ],
+        "context": "(when in message input)"
+      }
+    ]
+  },
+  {
+    "section": "Diff",
+    "rows": [
+      {
+        "id": "diff.mode.hunk",
+        "label": "Hunk diff view",
+        "keys": [
+          "Ctrl+Shift+1"
+        ]
+      },
+      {
+        "id": "diff.mode.inline",
+        "label": "Inline diff view",
+        "keys": [
+          "Ctrl+Shift+2"
+        ]
+      },
+      {
+        "id": "diff.mode.split",
+        "label": "Split diff view",
+        "keys": [
+          "Ctrl+Shift+3"
+        ]
+      },
+      {
+        "id": "diff.toggleRendered",
+        "label": "Toggle Source / Rendered",
+        "keys": [
+          "Ctrl+Shift+V"
+        ]
+      },
+      {
+        "id": "diff.nextChange",
+        "label": "Next change",
+        "keys": [
+          "F7",
+          "Shift+Down"
+        ]
+      },
+      {
+        "id": "diff.prevChange",
+        "label": "Previous change",
+        "keys": [
+          "Shift+F7",
+          "Shift+Up"
+        ]
+      },
+      {
+        "id": "review.comment",
+        "label": "Comment on the line or selection",
+        "keys": [
+          "Ctrl+Alt+C"
+        ]
+      },
+      {
+        "id": "review.nextThread",
+        "label": "Next thread",
+        "keys": [
+          "F9"
+        ]
+      },
+      {
+        "id": "review.prevThread",
+        "label": "Previous thread",
+        "keys": [
+          "Shift+F9"
+        ]
+      },
+      {
+        "id": "diff.nextFile",
+        "label": "Next file",
+        "keys": [
+          "F8"
+        ]
+      },
+      {
+        "id": "diff.prevFile",
+        "label": "Previous file",
+        "keys": [
+          "Shift+F8"
+        ]
+      },
+      {
+        "id": "img.swipe",
+        "label": "Move the swipe handle",
+        "keys": [
+          "Left",
+          "Right"
+        ],
+        "context": "(when the swipe handle has focus)"
+      },
+      {
+        "id": "diff.save",
+        "label": "Save the working copy",
+        "keys": [
+          "Ctrl+S"
+        ],
+        "context": "(when editing a file)"
+      },
+      {
+        "id": "key.textSizeIn",
+        "label": "Larger text (over code: the code; over rendered Markdown: the reading text; also Ctrl+wheel)",
+        "keys": [
+          "Ctrl+="
+        ]
+      },
+      {
+        "id": "key.textSizeOut",
+        "label": "Smaller text (over a file or diff)",
+        "keys": [
+          "Ctrl+-"
+        ]
+      },
+      {
+        "id": "key.textSizeReset",
+        "label": "Reset the text size (over a file or diff)",
+        "keys": [
+          "Ctrl+0"
+        ]
+      }
+    ]
+  },
+  {
+    "section": "File history",
+    "rows": [
+      {
+        "id": "history.file",
+        "label": "File history of the open file",
+        "keys": [
+          "Ctrl+Shift+H"
+        ]
+      },
+      {
+        "id": "history.blame",
+        "label": "Blame the open file",
+        "keys": [
+          "Ctrl+Shift+B"
+        ]
+      },
+      {
+        "id": "key.fh.close",
+        "label": "Close file history",
+        "keys": [
+          "Esc"
+        ],
+        "context": "(when not typing)"
+      }
+    ]
+  },
+  {
+    "section": "Merge request",
+    "rows": [
+      {
+        "id": "review.submit",
+        "label": "Submit the pending review…",
+        "keys": [
+          "Ctrl+Alt+R"
+        ]
+      },
+      {
+        "id": "mr.approve",
+        "label": "Approve the MR/PR",
+        "keys": [
+          "Ctrl+Shift+A"
+        ]
+      },
+      {
+        "id": "mr.merge",
+        "label": "Merge the MR/PR",
+        "keys": [
+          "Ctrl+Shift+M"
+        ]
+      },
+      {
+        "id": "mr.updateBranch",
+        "label": "Update the MR/PR's branch",
+        "keys": [
+          "Ctrl+Alt+U"
+        ]
+      },
+      {
+        "id": "mr.openInBrowser",
+        "label": "Open the MR/PR in the browser",
+        "keys": [
+          "Ctrl+Shift+O"
+        ]
+      },
+      {
+        "id": "key.stackCreate",
+        "label": "Create the stack of merge/pull requests",
+        "keys": [
+          "Ctrl+Enter"
+        ],
+        "context": "(in the Create stack dialog)"
+      },
+      {
+        "id": "key.reviewAdd",
+        "label": "Add the comment to your review",
+        "keys": [
+          "Ctrl+Enter"
+        ],
+        "context": "(when writing a comment in the diff)"
+      },
+      {
+        "id": "key.reviewCancel",
+        "label": "Cancel the comment (arms first when it has text)",
+        "keys": [
+          "Esc"
+        ],
+        "context": "(when writing a comment in the diff)"
+      },
+      {
+        "id": "key.reviewDraftSave",
+        "label": "Save the edited pending comment",
+        "keys": [
+          "Ctrl+Enter"
+        ],
+        "context": "(when editing a pending comment in the diff)"
+      },
+      {
+        "id": "key.reviewDraftCancel",
+        "label": "Leave the edit",
+        "keys": [
+          "Esc"
+        ],
+        "context": "(when editing a pending comment in the diff)"
+      },
+      {
+        "id": "key.mrNoteSave",
+        "label": "Save the edited comment",
+        "keys": [
+          "Ctrl+Enter"
+        ],
+        "context": "(when editing a comment)"
+      },
+      {
+        "id": "key.mrNoteCancel",
+        "label": "Cancel the edit, or close the reaction picker",
+        "keys": [
+          "Esc"
+        ],
+        "context": "(when editing a comment or picking a reaction)"
+      },
+      {
+        "id": "key.mrReply",
+        "label": "Send the comment or reply",
+        "keys": [
+          "Ctrl+Enter"
+        ],
+        "context": "(when writing a comment)"
+      },
+      {
+        "id": "key.mrReplyResolve",
+        "label": "Reply and resolve the thread (or unresolve it)",
+        "keys": [
+          "Ctrl+Shift+Enter"
+        ],
+        "context": "(when replying in a resolvable thread)"
+      },
+      {
+        "id": "key.reviewCardLeave",
+        "label": "Leave the comment card for the diff",
+        "keys": [
+          "Esc"
+        ],
+        "context": "(on a comment card in the diff)"
+      },
+      {
+        "id": "key.reviewIconExpand",
+        "label": "Expand a collapsed thread",
+        "keys": [
+          "Enter",
+          "Space"
+        ],
+        "context": "(on its avatar in the diff's gutter; F9 goes there)"
+      },
+      {
+        "id": "key.reviewIconLeave",
+        "label": "Leave a collapsed thread for the diff",
+        "keys": [
+          "Esc"
+        ],
+        "context": "(on its avatar in the diff's gutter)"
+      },
+      {
+        "id": "key.renderedReviewCardLeave",
+        "label": "Leave the comment card for the rendered diff",
+        "keys": [
+          "Esc"
+        ],
+        "context": "(on a comment card in the rendered Markdown diff)"
+      },
+      {
+        "id": "key.mrCreate",
+        "label": "Create the merge/pull request",
+        "keys": [
+          "Ctrl+Enter"
+        ],
+        "context": "(when writing the title or description)"
+      },
+      {
+        "id": "key.mrReview",
+        "label": "Submit the review (Comment, Approve or Request changes)",
+        "keys": [
+          "Ctrl+Enter"
+        ],
+        "context": "(in the review composer)"
+      }
+    ]
+  },
+  {
+    "section": "Rebase editor",
+    "rows": [
+      {
+        "id": "key.rb.action",
+        "label": "Pick / Reword / Squash / Fixup / Drop / Edit",
+        "keys": [
+          "P",
+          "R",
+          "S",
+          "F",
+          "D",
+          "E"
+        ],
+        "context": "(when a row is selected)"
+      },
+      {
+        "id": "key.rb.move",
+        "label": "Move row",
+        "keys": [
+          "Ctrl+Up",
+          "Ctrl+Down"
+        ]
+      },
+      {
+        "id": "key.rb.msg",
+        "label": "Edit message",
+        "keys": [
+          "Enter"
+        ],
+        "context": "(when a row is selected)"
+      },
+      {
+        "id": "key.rb.save",
+        "label": "Save the plan",
+        "keys": [
+          "Ctrl+Enter"
+        ]
+      },
+      {
+        "id": "key.rb.cancel",
+        "label": "Cancel",
+        "keys": [
+          "Esc"
+        ]
+      }
+    ]
+  },
+  {
+    "section": "Help",
+    "rows": [
+      {
+        "id": "help.shortcuts",
+        "label": "Keyboard shortcuts",
+        "keys": [
+          "Ctrl+/"
+        ]
+      }
+    ]
+  },
+  {
+    "section": "Command palette",
+    "rows": [
+      {
+        "id": "pal.move",
+        "label": "Previous / next result",
+        "keys": [
+          "Up",
+          "Down"
+        ],
+        "context": "(when the palette is open)"
+      },
+      {
+        "id": "pal.run",
+        "label": "Run the result",
+        "keys": [
+          "Enter"
+        ],
+        "context": "(when the palette is open)"
+      },
+      {
+        "id": "pal.close",
+        "label": "Close",
+        "keys": [
+          "Esc"
+        ],
+        "context": "(when the palette is open)"
+      }
+    ]
+  },
+  {
+    "section": "Dialogs and menus",
+    "rows": [
+      {
+        "id": "dlg.close",
+        "label": "Close the dialog / menu",
+        "keys": [
+          "Esc"
+        ]
+      },
+      {
+        "id": "menu.move",
+        "label": "Move in a menu",
+        "keys": [
+          "Up",
+          "Down",
+          "Left",
+          "Right",
+          "Home",
+          "End",
+          "Enter"
+        ],
+        "context": "(when a menu is open)"
+      }
+    ]
+  },
+  {
+    "section": "File list",
+    "rows": [
+      {
+        "id": "files.move",
+        "label": "Previous / next file",
+        "keys": [
+          "Up",
+          "Down"
+        ],
+        "context": "(when the file list has focus)"
+      },
+      {
+        "id": "files.page",
+        "label": "Page up / down",
+        "keys": [
+          "PageUp",
+          "PageDown"
+        ],
+        "context": "(when the file list has focus)"
+      },
+      {
+        "id": "files.ends",
+        "label": "First / last file",
+        "keys": [
+          "Home",
+          "End"
+        ],
+        "context": "(when the file list has focus)"
+      },
+      {
+        "id": "files.expand",
+        "label": "Expand folder, or open the file",
+        "keys": [
+          "Right"
+        ],
+        "context": "(when the file list has focus)"
+      },
+      {
+        "id": "files.collapse",
+        "label": "Collapse folder, or close the diff",
+        "keys": [
+          "Left"
+        ],
+        "context": "(when the file list has focus)"
+      },
+      {
+        "id": "files.toggle",
+        "label": "Open or close the file, toggle a folder",
+        "keys": [
+          "Enter",
+          "Space"
+        ],
+        "context": "(when the file list has focus)"
+      },
+      {
+        "id": "files.menu",
+        "label": "Context menu",
+        "keys": [
+          "Shift+F10",
+          "Menu"
+        ],
+        "context": "(when the file list has focus)"
+      },
+      {
+        "id": "files.filter",
+        "label": "Close the file filter",
+        "keys": [
+          "Esc"
+        ],
+        "context": "(when in the filter input)"
+      },
+      {
+        "id": "files.filterLeave",
+        "label": "Clear the file filter",
+        "keys": [
+          "Esc"
+        ],
+        "context": "(when in the filter input)"
+      },
+      {
+        "id": "files.create",
+        "label": "Create the file / cancel",
+        "keys": [
+          "Enter",
+          "Esc"
+        ],
+        "context": "(when naming a new file)"
+      }
+    ]
+  },
+  {
+    "section": "Find",
+    "rows": [
+      {
+        "id": "find.next",
+        "label": "Next match",
+        "keys": [
+          "Enter",
+          "Down"
+        ],
+        "context": "(when in the find box)"
+      },
+      {
+        "id": "find.prev",
+        "label": "Previous match",
+        "keys": [
+          "Shift+Enter",
+          "Up"
+        ],
+        "context": "(when in the find box)"
+      },
+      {
+        "id": "find.close",
+        "label": "Close find",
+        "keys": [
+          "Esc"
+        ],
+        "context": "(when in the find box)"
+      }
+    ]
+  },
+  {
+    "section": "Graph",
+    "rows": [
+      {
+        "id": "key.reveal.open",
+        "label": "Show the commits a collapsed branch or folded merge holds",
+        "keys": [
+          "Enter"
+        ],
+        "context": "(on a ⋮ row or a folded merge)"
+      },
+      {
+        "id": "key.reveal.move",
+        "label": "Select the previous / next hidden commit",
+        "keys": [
+          "Up",
+          "Down"
+        ],
+        "context": "(in a reveal panel)"
+      },
+      {
+        "id": "key.reveal.close",
+        "label": "Close the reveal panel",
+        "keys": [
+          "Esc"
+        ],
+        "context": "(while one is open)"
+      },
+      {
+        "id": "graph.move",
+        "label": "Select previous / next commit",
+        "keys": [
+          "Up",
+          "Down"
+        ],
+        "context": "(when the graph has focus)"
+      },
+      {
+        "id": "graph.page",
+        "label": "Page up / down",
+        "keys": [
+          "PageUp",
+          "PageDown"
+        ],
+        "context": "(when the graph has focus)"
+      },
+      {
+        "id": "graph.ends",
+        "label": "First / last commit",
+        "keys": [
+          "Home",
+          "End"
+        ],
+        "context": "(when the graph has focus)"
+      },
+      {
+        "id": "graph.range",
+        "label": "Extend the selection",
+        "keys": [
+          "Shift+Up",
+          "Shift+Down"
+        ],
+        "context": "(when the graph has focus)"
+      },
+      {
+        "id": "graph.open",
+        "label": "Open the selected commit's first changed file",
+        "keys": [
+          "Right",
+          "Enter"
+        ],
+        "context": "(when the graph has focus)"
+      },
+      {
+        "id": "graph.menu",
+        "label": "Context menu",
+        "keys": [
+          "Shift+F10",
+          "Menu"
+        ],
+        "context": "(when the graph has focus)"
+      },
+      {
+        "id": "graph.draft",
+        "label": "Leave the WIP summary box",
+        "keys": [
+          "Esc",
+          "Enter"
+        ],
+        "context": "(when in the WIP summary input)"
+      }
+    ]
+  },
+  {
+    "section": "Image viewer",
+    "rows": [
+      {
+        "id": "lightbox.zoom",
+        "label": "Zoom in / out",
+        "keys": [
+          "+",
+          "-"
+        ],
+        "context": "(or the mouse wheel)"
+      },
+      {
+        "id": "lightbox.fit",
+        "label": "Fit to the window",
+        "keys": [
+          "0"
+        ]
+      },
+      {
+        "id": "lightbox.actual",
+        "label": "Actual size (100%)",
+        "keys": [
+          "1"
+        ]
+      },
+      {
+        "id": "lightbox.pan",
+        "label": "Pan a zoomed image",
+        "keys": [
+          "Left",
+          "Right",
+          "Up",
+          "Down"
+        ],
+        "context": "(or drag it)"
+      },
+      {
+        "id": "lightbox.close",
+        "label": "Close",
+        "keys": [
+          "Esc"
+        ]
+      },
+      {
+        "id": "lightbox.open",
+        "label": "View an image full size",
+        "keys": [
+          "Enter"
+        ],
+        "context": "(when an image in a comment has focus; or click it)"
+      }
+    ]
+  },
+  {
+    "section": "Markdown",
+    "rows": [
+      {
+        "id": "key.mdPreview",
+        "label": "Switch between Write and Preview",
+        "keys": [
+          "Ctrl+Shift+P"
+        ],
+        "context": "(when writing a comment or description)"
+      }
+    ]
+  },
+  {
+    "section": "Merge tool",
+    "rows": [
+      {
+        "id": "merge.step",
+        "label": "Next / previous conflict",
+        "keys": [
+          "F7",
+          "Shift+F7"
+        ]
+      },
+      {
+        "id": "merge.save",
+        "label": "Save the result",
+        "keys": [
+          "Ctrl+S"
+        ]
+      },
+      {
+        "id": "merge.toggle",
+        "label": "Toggle the conflict at the cursor",
+        "keys": [
+          "Space"
+        ],
+        "context": "(when the cursor is in a conflict)"
+      }
+    ]
+  },
+  {
+    "section": "Settings",
+    "rows": [
+      {
+        "id": "key.fc.move",
+        "label": "Move the focused scope up or down",
+        "keys": [
+          "Alt+↑",
+          "Alt+↓"
+        ],
+        "context": "on the File colours page"
+      },
+      {
+        "id": "key.fc.paste",
+        "label": "Paste scopes from the clipboard",
+        "keys": [
+          "Ctrl+V"
+        ],
+        "context": "on the File colours page"
+      },
+      {
+        "id": "key.bp.move",
+        "label": "Move the focused preset or rule up or down",
+        "keys": [
+          "Alt+↑",
+          "Alt+↓"
+        ],
+        "context": "on the Branch presets page"
+      },
+      {
+        "id": "key.bp.paste",
+        "label": "Paste a branch preset from the clipboard",
+        "keys": [
+          "Ctrl+V"
+        ],
+        "context": "on the Branch presets page"
+      }
+    ]
+  },
+  {
+    "section": "Sidebar",
+    "rows": [
+      {
+        "id": "sb.move",
+        "label": "Previous / next row",
+        "keys": [
+          "Up",
+          "Down"
+        ],
+        "context": "(when the sidebar has focus)"
+      },
+      {
+        "id": "sb.ends",
+        "label": "First / last row",
+        "keys": [
+          "Home",
+          "End"
+        ],
+        "context": "(when the sidebar has focus)"
+      },
+      {
+        "id": "sb.open",
+        "label": "Activate the row",
+        "keys": [
+          "Enter",
+          "Space"
+        ],
+        "context": "(when the sidebar has focus)"
+      },
+      {
+        "id": "sb.expand",
+        "label": "Expand / collapse a group",
+        "keys": [
+          "Right",
+          "Left"
+        ],
+        "context": "(when the sidebar has focus)"
+      },
+      {
+        "id": "sb.hide",
+        "label": "Hide or show the branch or folder in the graph",
+        "keys": [
+          "H"
+        ],
+        "context": "(when the sidebar has focus)"
+      },
+      {
+        "id": "sb.filter",
+        "label": "Clear the filter / move into the list",
+        "keys": [
+          "Esc",
+          "Down"
+        ],
+        "context": "(when in the sidebar filter)"
+      },
+      {
+        "id": "sb.resize",
+        "label": "Reset the width",
+        "keys": [
+          "Enter"
+        ],
+        "context": "(when the resize handle has focus)"
+      }
+    ]
+  },
+  {
+    "section": "Submodules",
+    "rows": [
+      {
+        "id": "submodule.update",
+        "label": "Submodules: Update",
+        "keys": [
+          "Ctrl+Alt+B"
+        ]
+      },
+      {
+        "id": "submodule.open",
+        "label": "Submodules: Open in a tab…",
+        "keys": [
+          "Ctrl+Alt+O"
+        ]
+      }
+    ]
+  },
+  {
+    "section": "Theme editor",
+    "rows": [
+      {
+        "id": "themeFloat.move",
+        "label": "Move the floating theme editor",
+        "keys": [
+          "Alt+Left",
+          "Alt+Right",
+          "Alt+Up",
+          "Alt+Down"
+        ],
+        "context": "(when its title bar has focus; or drag it)"
+      },
+      {
+        "id": "themeFloat.done",
+        "label": "Back to Settings",
+        "keys": [
+          "Esc"
+        ],
+        "context": "(when the floating theme editor has focus)"
+      }
+    ]
+  }
+]

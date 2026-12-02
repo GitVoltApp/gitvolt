@@ -629,25 +629,35 @@ pub(crate) fn details_panel(
             .children(split)
             .children(multi)
             .children(files)
-            .child(details_resizer(width, cx))
+            .child(details_resizer(width, &v.edge_focus[1], cx))
             .into_any_element(),
     )
 }
 
 /// The panel's resizer, on its left edge.
-pub(crate) fn details_resizer(width: f32, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+/// Blue while it has the pointer or the keyboard (`.panel-resizer`); ←/→, Home, End and Enter resize it.
+pub(crate) fn details_resizer(width: f32, focus: &FocusHandle, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
     div()
         .id("details-resize")
         .absolute()
         .top_0()
         .bottom_0()
-        .left(px(-3.))
-        .w(px(6.))
+        .left(px(-2.))
+        .w(px(4.))
         .cursor(CursorStyle::ResizeLeftRight)
+        .hover(|d| d.bg(theme::blue()))
+        .track_focus(focus)
+        .focus_visible(|d| d.bg(theme::blue()))
+        .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+            if this.edge_key(crate::sidebar::Edge::Details, &e.keystroke, cx) {
+                cx.stop_propagation();
+            }
+        }))
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
+                window.focus(&this.edge_focus[1], cx);
                 if e.click_count == 2 {
                     this.details_w = DETAILS_W;
                     this.save_layout();

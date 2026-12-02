@@ -19,6 +19,7 @@ use std::sync::Arc;
 mod bars;
 mod lifecycle;
 mod nav;
+mod recheck;
 mod tab;
 
 #[cfg(test)]
@@ -171,6 +172,10 @@ pub(crate) struct GitVolt {
     pub(crate) saved_columns: serde_json::Value,
     /// Where the keyboard goes next frame: a subscription has no window to move it with.
     pub(crate) focus_next_frame: Option<FocusHandle>,
+    /// The window's focus rechecks.
+    recheck: recheck::FocusRecheck,
+    /// The sidebar's and the details panel's edges, which take ←/→, Home, End and Enter (`crate::sidebar::Edge`).
+    pub(crate) edge_focus: [FocusHandle; 2],
     pub(crate) activity_shown: Rc<std::cell::RefCell<crate::feedback::ActivityShown>>,
     /// By worktree: the drafts stopped merges set aside.
     pub(crate) merge_asides: std::collections::HashMap<String, crate::wip::MergeAside>,
@@ -326,6 +331,8 @@ impl GitVolt {
             merge_generation: 0,
             merge_colour_stop: Arc::default(),
             merge_after_save: None,
+            recheck: Default::default(),
+            edge_focus: [cx.focus_handle(), cx.focus_handle()],
         }
     }
 
@@ -473,6 +480,7 @@ impl Render for GitVolt {
         }
         crate::zoom::frame_start();
         crate::ui::begin_frame(window, cx);
+        self.nav_watch();
         self.forge_sync_poller(cx);
         self.measure_editor_font(window);
         self.window = Some(window.window_handle());
@@ -643,18 +651,17 @@ impl Render for GitVolt {
             .flex_col()
             .key_context("GitVolt")
             .track_focus(&self.focus)
+            // A press anywhere takes the keyboard from a panel edge (one on the edge gives it back), as a click
+            // elsewhere blurs it in the web UI: a press on a row may stop before the window's own focus.
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                if this.edge_focus.iter().any(|h| h.is_focused(window)) {
+                    window.focus(&this.focus, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.arrow(true, cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.arrow(false, cx)))
-            .on_action(cx.listener(|this, _: &ExtendNext, window, cx| {
-                if crate::ui::input::is_typing(window) || !this.extend(true, cx) {
-                    cx.propagate();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &ExtendPrevious, window, cx| {
-                if crate::ui::input::is_typing(window) || !this.extend(false, cx) {
-                    cx.propagate();
-                }
-            }))
+            .on_action(cx.listener(|this, _: &ExtendNext, window, cx| this.shift_arrow(true, window, cx)))
+            .on_action(cx.listener(|this, _: &ExtendPrevious, window, cx| this.shift_arrow(false, window, cx)))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy_selection(cx)))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
             .on_action(cx.listener(|this, _: &PageDown, window, cx| this.page(true, window, cx)))
@@ -721,6 +728,15 @@ impl Render for GitVolt {
                         });
                     }
                 }),
+            )
+            // The mouse's side buttons: Back and Forward, not while a menu or a dialog is open (web: `nav/input.ts`).
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, _, cx| this.nav_button(-1, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _, _, cx| this.nav_button(1, cx)),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
@@ -805,7 +821,7 @@ pub(crate) mod tests {
 
     /// Neither a commit nor WIP: selecting one would read on the runtime, whose wake-up from
     /// another thread GPUI's deterministic test scheduler refuses.
-    fn row(i: usize) -> RowView {
+    pub(crate) fn row(i: usize) -> RowView {
         RowView {
             id: format!("{i:040}").into(),
             kind: NodeKind::Collapsed,

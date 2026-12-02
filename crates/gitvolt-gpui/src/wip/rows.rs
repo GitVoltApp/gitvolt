@@ -5,6 +5,7 @@ use super::lists::paths_of;
 use super::{COMMIT_QUEUED, DISCARDING, Which};
 use crate::app::{GitVolt, Tab};
 use crate::details::{FileChange, Files, Origin, UNCHANGED};
+use crate::sync::{StashOn, StashPart};
 use crate::ui::arm::Origin as ArmOrigin;
 use crate::ui::menu::{MenuRow, grouped};
 use crate::write::{Write, WriteCtx, call};
@@ -137,9 +138,15 @@ impl GitVolt {
             return self.conflict_rows(ctx, file.path.as_ref(), this);
         }
         let name = file.path.rsplit('/').next().unwrap_or_default().to_string();
+        // Stash just this file's part of its changes, beside Stage and Discard (web: `file.stash`).
+        let stash = if file.is_submodule() {
+            Vec::new()
+        } else {
+            self.stash_part_rows(tab, &ctx, StashOn::File(file.path.as_ref()), StashPart::of(*staged), this)
+        };
         if *staged {
             let (weak, c, f) = (this.clone(), ctx, file.clone());
-            return vec![
+            let mut rows = vec![
                 MenuRow::action(
                     "file.unstage",
                     "Unstage",
@@ -152,6 +159,8 @@ impl GitVolt {
                 )
                 .disabled_if(queued),
             ];
+            rows.extend(stash);
+            return rows;
         }
         // Being discarded already (its row's button, or this menu again): the answer is on its way.
         let busy = queued.or(tab.wip.discarding_any(&paths_of(std::slice::from_ref(file))).then_some(DISCARDING));
@@ -180,6 +189,7 @@ impl GitVolt {
                 .disabled_if(busy),
             );
         }
+        rows.extend(stash);
         rows
     }
 
@@ -219,9 +229,25 @@ impl GitVolt {
                 .disabled_if(reason),
             ];
         }
+        // Its files' part of their changes, beside Stage and Discard (web: `folder.stash`); git refuses a stash
+        // while a file is conflicted, so one under the folder says so.
+        let stashable = under.iter().any(|f| f.status != 'U');
+        let conflicted = files.section_files(Which::Conflicted).iter().any(|f| f.path.starts_with(&prefix))
+            || under.iter().any(|f| f.status == 'U');
+        let stash = if stashable {
+            self.stash_part_rows(
+                tab,
+                &ctx,
+                StashOn::Folder(path, conflicted),
+                StashPart::of(which == Which::Staged),
+                this,
+            )
+        } else {
+            Vec::new()
+        };
         if which == Which::Staged {
             let (weak, c) = (this.clone(), ctx);
-            return vec![
+            let mut rows = vec![
                 MenuRow::action(
                     "folder.unstage",
                     "Unstage",
@@ -234,6 +260,8 @@ impl GitVolt {
                 )
                 .disabled_if(queued),
             ];
+            rows.extend(stash);
+            return rows;
         }
         let busy = queued.or(self
             .tabs
@@ -269,6 +297,7 @@ impl GitVolt {
                 .disabled_if(busy),
             );
         }
+        rows.extend(stash);
         rows
     }
 

@@ -15,6 +15,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod select;
+
 /// Over this many characters (about 8 MB), a file shows its source rather than a table (`TABLE_MAX_CHARS`).
 const TABLE_MAX_CHARS: usize = 8 * 1024 * 1024;
 const TABLE_TOO_LARGE: &str = "Over 8 MB: the source shows instead of the table";
@@ -472,6 +474,37 @@ impl DiffState {
         cols
     }
 
+    /// What a copy takes of the table's selection; `None` when no table shows or nothing of it is selected.
+    pub(crate) fn table_selected_text(&self) -> Option<String> {
+        if !self.shows_table() {
+            return None;
+        }
+        let shown = self.table_shown()?;
+        let sel = self.table_view.sel.borrow();
+        match &*shown {
+            Shown::File(t) => {
+                sel.text(|r| if r < 0 { &t.header } else { t.rows.get(r as usize).map_or(&[][..], Vec::as_slice) })
+            }
+            Shown::Diff(d) => sel.text(|r| {
+                if r < 0 { &d.header } else { d.rows.get(r as usize).map_or(&[][..], |row| row.cells.as_slice()) }
+            }),
+            Shown::Note(_) => None,
+        }
+    }
+
+    /// The source diff built under the table (`GitVolt::build_source`): the same texts, so its parse and columns stay.
+    pub(crate) fn rekey_table(
+        &self,
+        from: &std::sync::Arc<crate::diff::view::DiffData>,
+        to: &std::sync::Arc<crate::diff::view::DiffData>,
+    ) {
+        if let Some(c) =
+            self.table.borrow_mut().as_mut().filter(|c| c.key.0 == std::sync::Arc::as_ptr(from) as *const u8 as usize)
+        {
+            c.key.0 = std::sync::Arc::as_ptr(to) as *const u8 as usize;
+        }
+    }
+
     /// The table shows in the editor's place: Table picked, and nothing kept it from being one.
     pub(crate) fn shows_table(&self) -> bool {
         !self.table_source && self.table_shown().is_some_and(|s| !matches!(*s, Shown::Note(_)))
@@ -479,7 +512,7 @@ impl DiffState {
 }
 
 impl GitVolt {
-    fn pick_table(&mut self, source: bool, cx: &mut Context<Self>) {
+    pub(crate) fn pick_table(&mut self, source: bool, cx: &mut Context<Self>) {
         SOURCE_PICKED.with(|c| c.set(source));
         if !self.prefs.is_object() {
             self.prefs = serde_json::json!({});
@@ -576,11 +609,22 @@ struct GridRow<'a> {
     kind: RowKind,
     changed: Option<&'a [bool]>,
     old_head: bool,
+    /// Its index (-1 the header), where its cells' text selects (`select`).
+    at: isize,
 }
 
 /// `.csv-row`: the gutter (`.csv-gutter`) and the cells (`.csv-cell`), tinted as a diff's row; the header row's
 /// (`.csv-head`) on the panel's background, its cells semibold.
-fn grid_row(r: &GridRow, columns: &[Column], tracks: &[f32], gutter: &[usize], width: f32, head: bool) -> AnyElement {
+fn grid_row(
+    r: &GridRow,
+    columns: &[Column],
+    tracks: &[f32],
+    gutter: &[usize],
+    width: f32,
+    head: bool,
+    sel: &Rc<RefCell<select::TableSelection>>,
+) -> AnyElement {
+    let at = r.at;
     let tint = match r.kind {
         RowKind::Added => Some(theme::diff_inserted_line()),
         RowKind::Removed => Some(theme::diff_removed_line()),
@@ -621,6 +665,14 @@ fn grid_row(r: &GridRow, columns: &[Column], tracks: &[f32], gutter: &[usize], w
         .children(columns.iter().zip(tracks).enumerate().map(|(i, (col, w))| {
             let cell = r.cells.get(i).map_or(String::new(), |c| display_cell(c));
             let changed = r.changed.is_some_and(|c| c.get(i) == Some(&true)) && (r.kind != RowKind::Same || head);
+            let len = cell.chars().count();
+            let picked = sel.borrow().cell_chars(at, i, len).map(|chars| select::char_bytes(&cell, chars));
+            let text =
+                StyledText::new(cell.clone()).with_highlights(picked.map(|b| {
+                    (b, HighlightStyle { background_color: Some(theme::selection_bg()), ..Default::default() })
+                }));
+            let layout = text.layout().clone();
+            let (down_sel, move_sel, down_layout, move_text) = (sel.clone(), sel.clone(), layout.clone(), cell.clone());
             div()
                 .flex_none()
                 .w(px(*w))
@@ -634,7 +686,27 @@ fn grid_row(r: &GridRow, columns: &[Column], tracks: &[f32], gutter: &[usize], w
                 .border_r_1()
                 .border_color(theme::section_border())
                 .overflow_hidden()
-                .child(div().min_w_0().truncate().child(cell))
+                .on_mouse_down(MouseButton::Left, move |e, window, _| {
+                    let ch = select::char_at(&down_layout, &cell, e.position);
+                    down_sel.borrow_mut().press(
+                        select::Place { r: at, c: i, ch },
+                        e.click_count,
+                        e.modifiers.shift,
+                        || select::word_at(&cell, ch),
+                        len,
+                    );
+                    window.refresh();
+                })
+                .on_mouse_move(move |e, window, _| {
+                    let ch = select::char_at(&layout, &move_text, e.position);
+                    if move_sel
+                        .borrow_mut()
+                        .drag(select::Place { r: at, c: i, ch }, e.pressed_button == Some(MouseButton::Left))
+                    {
+                        window.refresh();
+                    }
+                })
+                .child(div().min_w_0().truncate().cursor(CursorStyle::IBeam).child(text))
         }))
         .into_any_element()
 }
@@ -669,6 +741,8 @@ pub(crate) struct TableView {
     stepped: Cell<Option<usize>>,
     /// It opened at its first change.
     opened: Cell<bool>,
+    /// What's selected of its text.
+    sel: Rc<RefCell<select::TableSelection>>,
 }
 
 impl DiffState {
@@ -833,9 +907,11 @@ pub(crate) fn table_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>
         kind: RowKind::Same,
         changed: header_changed.as_deref(),
         old_head: false,
+        at: -1,
     };
-    let head_el = grid_row(&head, &columns, &tracks, &gutter, row_w, true);
-    let (rows_shown, cols, gut, tr) = (shown.clone(), columns.clone(), gutter.clone(), tracks.clone());
+    let head_el = grid_row(&head, &columns, &tracks, &gutter, row_w, true, &view.sel);
+    let (rows_shown, cols, gut, tr, sel) =
+        (shown.clone(), columns.clone(), gutter.clone(), tracks.clone(), view.sel.clone());
     let list = uniform_list("table-rows", count, move |range, _, _| {
         range
             .map(|i| {
@@ -846,6 +922,7 @@ pub(crate) fn table_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>
                         kind: RowKind::Same,
                         changed: None,
                         old_head: false,
+                        at: i as isize,
                     },
                     Shown::Diff(d) => {
                         let row = &d.rows[i];
@@ -855,11 +932,12 @@ pub(crate) fn table_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>
                             kind: row.kind,
                             changed: row.changed.as_deref(),
                             old_head: row.header,
+                            at: i as isize,
                         }
                     }
                     Shown::Note(_) => return div().into_any_element(),
                 };
-                grid_row(&r, &cols, &tr, &gut, row_w, false)
+                grid_row(&r, &cols, &tr, &gut, row_w, false, &sel)
             })
             .collect()
     })

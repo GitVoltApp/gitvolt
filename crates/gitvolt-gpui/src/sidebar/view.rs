@@ -146,7 +146,10 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
     let heights = layout_panels((body_h - FILTER_H - 5.).max(0.), &specs);
     let targets = divider_targets(&specs);
     let sidebar_right = width + 6.;
-    let mut stack = div().flex().flex_col().flex_1().min_h_0().overflow_hidden();
+    let mut stack = div().relative().flex().flex_col().flex_1().min_h_0().overflow_hidden();
+    // The dividers go over every panel (`.sb-divider`'s z-index): where one meets a header or a row, a press there drags.
+    let mut dividers = Vec::new();
+    let mut bottom = 0.;
     for (p, panel) in panels.iter().enumerate() {
         let kind = panel.kind;
         let height = heights[p];
@@ -366,16 +369,18 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                 section = section.child(div().flex().flex_1().min_h_0().child(list).children(lane));
             }
         }
+        bottom += height;
         if let Some(j) = targets[p] {
             let (up_h, low_h) = (heights[p], heights[j]);
-            section = section.child(
+            dividers.push(
                 div()
                     .id(("side-divider", p))
                     .absolute()
                     .left_0()
                     .right_0()
-                    .bottom(px(-3.))
+                    .top(px(bottom - 3.))
                     .h(px(6.))
+                    .block_mouse_except_scroll()
                     .cursor(CursorStyle::ResizeUpDown)
                     .hover(|d| d.bg(Hsla { a: 0.5, ..theme::blue() }))
                     .on_mouse_down(
@@ -404,7 +409,7 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
         }
         stack = stack.child(section);
     }
-    bar = bar.child(stack);
+    bar = bar.child(stack.children(dividers));
     bar.child(
         div()
             .id("side-resize")
@@ -414,10 +419,17 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
             .right(px(-3.))
             .w(px(6.))
             .cursor(CursorStyle::ResizeLeftRight)
+            .track_focus(&this.edge_focus[0])
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                if this.edge_key(crate::sidebar::Edge::Sidebar, &e.keystroke, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
+                    window.focus(&this.edge_focus[0], cx);
                     if e.click_count == 2 {
                         this.sidebar_w = DEFAULT_SIDEBAR_W;
                         this.save_layout();
@@ -656,6 +668,11 @@ fn side_row(
                 }
                 _ => div().flex_1().min_w_0().truncate().child(label.clone()),
             };
+            // An upstream with another branch name, before the name (`UpstreamWarning`).
+            let warn = match &item.kind {
+                ItemKind::Local { mismatch: Some(upstream), .. } => Some(upstream_warning(&item.name, upstream, 13.)),
+                _ => None,
+            };
             let ab = match &item.kind {
                 ItemKind::Local { ahead, behind, .. } if *ahead > 0 || *behind > 0 => Some(
                     div()
@@ -744,6 +761,7 @@ fn side_row(
                 )
                 .when(hidden, |d| d.text_color(theme::text_disabled()))
                 .child(glyph)
+                .children(warn)
                 .child(label_el)
                 .children(ab)
                 .children(trailing)
@@ -777,6 +795,15 @@ fn side_row(
                 .into_any_element()
         }
     }
+}
+
+/// The warning on a local branch whose upstream has another branch name (`branches/UpstreamWarning.tsx`), its tooltip at once.
+pub(crate) fn upstream_warning(branch: &str, upstream: &str, size: f32) -> AnyElement {
+    tip(
+        format!("Tracks {upstream}, not a branch named {branch}. That's often a mistake."),
+        div().flex().flex_none().child(icon("triangle-alert", size, theme::orange())),
+    )
+    .into_any_element()
 }
 
 /// `sidebar/HoverCard.tsx`: shows at once; only "Last push" waits on the core.

@@ -503,6 +503,8 @@ pub(crate) struct Chip {
     pub(crate) remotes: Vec<(String, String)>,
     /// The other worktree that has it checked out.
     pub(crate) worktree: Option<SharedString>,
+    /// A local branch's upstream when its branch name isn't this one's (`origin/develop`): a warning, first in the chip.
+    pub(crate) mismatch: Option<SharedString>,
 }
 
 /// One graph row, ready to draw: nothing here is formatted during a frame.
@@ -641,6 +643,7 @@ fn chip(l: &RefLabel) -> Chip {
         tag: l.tag,
         remotes: l.remotes.iter().map(|r| (r.remote.clone(), r.full_name.clone())).collect(),
         worktree: l.worktree.clone().map(Into::into),
+        mismatch: l.upstream_mismatch.clone().map(Into::into),
     }
 }
 
@@ -937,6 +940,7 @@ mod membership_tests {
             tag: false,
             remotes: Vec::new(),
             worktree: None,
+            mismatch: None,
         }
     }
 
@@ -966,6 +970,7 @@ mod membership_tests {
             tag: false,
             remotes: vec![("origin".into(), "refs/remotes/origin/main".into())],
             worktree: None,
+            mismatch: None,
         };
         let rows =
             vec![row("o", &["l"], vec![origin]), row("l", &["a"], vec![local("main", true)]), row("a", &[], vec![])];
@@ -984,6 +989,7 @@ mod membership_tests {
             tag: true,
             remotes: Vec::new(),
             worktree: None,
+            mismatch: None,
         };
         let rows = vec![row("t", &["a"], vec![tag]), row("a", &[], vec![])];
         assert_eq!(branch_membership(&rows, &[]), vec![None, None]);

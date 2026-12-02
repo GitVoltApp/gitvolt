@@ -266,6 +266,14 @@ impl DiffState {
         self.layout = Rc::new(Layout { width: -1., ..Layout::default() });
     }
 
+    /// A rendered view's or a table's texts, their source diff not built yet: nothing to reveal until it is.
+    pub(super) fn set_waiting(&mut self, data: Arc<DiffData>) {
+        self.data = Some(data);
+        self.notice = None;
+        self.source_building = false;
+        self.relayout();
+    }
+
     pub(crate) fn set_data(&mut self, data: Arc<DiffData>) {
         self.data = Some(data);
         self.notice = None;

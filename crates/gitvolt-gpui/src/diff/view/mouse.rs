@@ -1,7 +1,7 @@
 //! The text under the pointer, and the mouse on the text: press, drag-select, the context menu and the drag's auto-scroll.
 
 use super::data::{DiffData, ViewKind, row_line};
-use super::paint::{mono, num_w, shape_part};
+use super::paint::{Inlays, mono, num_w, shape_part};
 use super::state::{DiffState, Drag, Selection, TextPos};
 use super::{FOLD_W, SCROLLBAR_W, SIGN_W};
 use crate::app::{GitVolt, KeyArea};
@@ -34,7 +34,12 @@ fn pos_at(diff: &DiffState, position: Point<Pixels>, window: &Window) -> Option<
     let indent =
         if part == 0 { 0. } else { text.bytes().take_while(|b| *b == b' ').count() as f32 * crate::metrics::advance() };
     let shaped = shape_part(text, from, to, &[], &mono(), window);
-    Some((TextPos { row, byte: from + shaped.closest_index_for_x((x - px(indent)).max(px(0.))) }, old_side))
+    let x = Inlays::of(line, from, to, old_side && !split && diff.view != ViewKind::File).text_x(
+        &shaped,
+        from,
+        (x - px(indent)).max(px(0.)),
+    );
+    Some((TextPos { row, byte: from + shaped.closest_index_for_x(x) }, old_side))
 }
 
 pub(crate) fn word_at(text: &str, byte: usize) -> (usize, usize) {

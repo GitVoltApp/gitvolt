@@ -66,7 +66,7 @@ impl Build {
                     }
                 }
                 let id = self.id();
-                let mut n = BoxNode::new(id, BoxKind::Columns { cols, gap: 8. }, start);
+                let mut n = BoxNode::new(id, BoxKind::Columns { cols, gap: 8., split: false }, start);
                 n.margin.bottom = 10.;
                 n.mark = Some(Mark::Changed);
                 Some(vec![n])
@@ -108,7 +108,7 @@ impl Build {
                     }
                 }
                 let id = self.id();
-                let mut n = BoxNode::new(id, BoxKind::Columns { cols, gap: 24. }, start);
+                let mut n = BoxNode::new(id, BoxKind::Columns { cols, gap: 24., split: true }, start);
                 n.mark = *mark;
                 Some(vec![n])
             }
