@@ -226,3 +226,56 @@ async fn a_file_restores_from_a_commit_and_asks_over_its_own_changes() {
     f.ok(body(true)).await;
     assert_eq!(f.read("b.txt"), "b\n");
 }
+
+/// Main at `h`, feature/x at `x` one commit ahead of it: x's chip's Integrate rows, with HEAD on main.
+fn integrate_labels(cx: &mut gpui::TestAppContext, head_in_y: bool) -> Vec<String> {
+    use crate::model::GraphView;
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 0);
+    window
+        .update(&mut cx, |_, _, cx| {
+            let mut x = crate::app::tests::row(1);
+            let mut h = crate::app::tests::row(2);
+            (x.id, h.id) = ("x".into(), "h".into());
+            if head_in_y {
+                x.parents = vec!["h".into()];
+            }
+            h.parents = Vec::new();
+            let by_sha = [("x".to_string(), 0), ("h".to_string(), 1)].into_iter().collect();
+            let g = GraphView { rows: vec![x, h], max_lanes: 1, head_row: Some(1), head_branch: "main".into(), truncated: false, by_sha, head_sha: Some("h".into()), worktrees: Vec::new(), in_progress: Default::default(), membership: Vec::new(), pinned_refs: Vec::new(), view: None, fork: None };
+            let chip = crate::model::Chip { name: "feature/x".into(), head: false, local: true, remote: false, tag: false, remotes: Vec::new(), worktree: None, mismatch: None };
+            let env = IntegrateEnv { head_branch: Some("main".into()), head_sha: Some("h".into()), busy: None };
+            let ctx = crate::write::WriteCtx { repo: 1, worktree: "/w".into() };
+            let rows = integrate_rows("x", &chip, false, &g, &env, &cx.weak_entity(), &ctx);
+            crate::ui::menu::labels(&rows)
+        })
+        .unwrap()
+}
+
+#[gpui::test]
+fn a_branch_main_could_fast_forward_to_offers_fast_forward_and_a_merge_commit(cx: &mut gpui::TestAppContext) {
+    assert_eq!(integrate_labels(cx, true), ["Fast-forward main to feature/x", "Merge feature/x into main", "Rebase main onto feature/x"]);
+}
+
+#[gpui::test]
+fn a_diverged_branch_offers_one_plain_merge(cx: &mut gpui::TestAppContext) {
+    // Not in main's history and main not in its: the rows can't fast-forward either way.
+    assert_eq!(integrate_labels(cx, false), ["Merge feature/x into main", "Rebase main onto feature/x"]);
+}
+
+#[tokio::test]
+async fn merge_commit_keeps_both_parents_where_a_fast_forward_would_do() {
+    let f = Fixture::new().await;
+    let (repo, wt) = (f.repo, f.worktree.clone());
+    let base = f.git(&["rev-parse", "HEAD"]);
+    f.git(&["checkout", "-q", "-b", "side"]);
+    f.write("s.txt", "s\n");
+    f.git(&["add", "."]);
+    f.git(&["commit", "-qm", "Side"]);
+    let side = f.git(&["rev-parse", "HEAD"]);
+    f.git(&["checkout", "-q", "main"]);
+    let body = call("integrate", json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "kind": "mergeCommit", "target": "side", "confirm": { "autostash": false } }));
+    let r = f.ok(body.clone()).await;
+    assert_eq!(r["outcome"]["fastForward"], false);
+    assert_eq!(f.git(&["log", "-1", "--format=%P"]), format!("{base} {side}"));
+    assert_eq!(f.ok(body).await["outcome"]["status"], "upToDate");
+}
