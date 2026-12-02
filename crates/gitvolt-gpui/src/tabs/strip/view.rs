@@ -106,11 +106,18 @@ fn tab_element(this: &GitVolt, i: usize, group_color: Option<Hsla>, separator: b
         )
 }
 
-/// `.tab-group-chip`: its colour, its name in the ink that reads on it, a 2 px line from its pill along its tabs.
-fn chip_element(this: &GitVolt, g: &Value, cx: &mut Context<GitVolt>) -> AnyElement {
+/// `.tab-group-chip`: its colour, its name in the ink that reads on it, a 2 px line from its pill along its tabs. Folding
+/// fades its fill out and its name to the colour, and back (`.tg-chip-pill`'s `transition: background-color, color
+/// var(--motion-fast)`); `running` is set while it does.
+fn chip_element(this: &GitVolt, g: &Value, running: &mut bool, cx: &mut Context<GitVolt>) -> AnyElement {
     let id = g["id"].as_str().unwrap_or_default().to_string();
     let collapsed = g["collapsed"] == true;
     let color = theme::tag_group(g["color"].as_str().unwrap_or("gray"));
+    let fill = crate::ui::ease::eased(chip_fill_key(&id), if collapsed { 0. } else { 1. }, CHIP_FADE, crate::ui::ease::Curve::EaseIn, running);
+    let ink = theme::tg_ink();
+    let mix = |a: f32, b: f32| a + (b - a) * fill;
+    let (from, to) = (Rgba::from(color), Rgba::from(ink));
+    let name_colour: Hsla = Rgba { r: mix(from.r, to.r), g: mix(from.g, to.g), b: mix(from.b, to.b), a: mix(from.a, to.a) }.into();
     let name = g["name"].as_str().unwrap_or_default().to_string();
     let key: SharedString = format!("tab-group:{id}").into();
     let (i_menu, k_menu, i_hover) = (id.clone(), key.clone(), id.clone());
@@ -157,8 +164,8 @@ fn chip_element(this: &GitVolt, g: &Value, cx: &mut Context<GitVolt>) -> AnyElem
                     .text_size(px(12.))
                     // The web's 600 is drawn heavier, dark on the colour, than GPUI draws a 600: bold reads the same.
                     .font_weight(FontWeight::BOLD)
-                    .when(!collapsed, |d| d.bg(color).text_color(theme::tg_ink()))
-                    .when(collapsed, |d| d.text_color(color))
+                    .when(fill > 0., |d| d.bg(Hsla { a: color.a * fill, ..color }))
+                    .text_color(name_colour)
                     .when(!name.is_empty(), |d| d.child(div().min_w_0().truncate().child(name))),
             ),
     )
@@ -264,7 +271,10 @@ pub(crate) fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Gi
         let mut shrinks_to = None;
         let element = if let Some(id) = key.strip_prefix("chip:") {
             let Some(g) = groups.iter().find(|g| g["id"] == id) else { continue };
-            chip_element(this, g, cx)
+            let mut fading = false;
+            let chip = chip_element(this, g, &mut fading, cx);
+            sliding |= fading;
+            chip
         } else {
             let Some(state_id) = key.strip_prefix("tab:") else { continue };
             let Some(i) = this.tabs.iter().position(|t| t.state_id == state_id) else { continue };
@@ -378,6 +388,16 @@ const EDGE_FADE: f32 = 28.;
 /// Which edges fade, scrolled `at` px of `max`: one with tabs past it.
 pub(super) fn edge_fades(at: f32, max: f32) -> (bool, bool) {
     (at > 0.5, max - at > 0.5)
+}
+
+/// `--motion-fast`: 50 ms, ease-in.
+const CHIP_FADE: std::time::Duration = std::time::Duration::from_millis(50);
+
+fn chip_fill_key(group: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    ("chip-fill", group).hash(&mut h);
+    h.finish()
 }
 
 fn slide_key(state_id: &str) -> u64 {
