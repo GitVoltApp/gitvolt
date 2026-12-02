@@ -263,6 +263,18 @@ impl GitVolt {
         cx.notify();
     }
 
+    /// A File History's view closed (or another took its place): the core stops its walk, which would otherwise
+    /// wait a minute for a next page (`fileHistoryClose`).
+    pub(crate) fn close_history_walk(&self, repo: u32, h: &FileHistory) {
+        let (repo, worktree, path, rev) = (crate::app::core_repo(repo), h.worktree.clone(), h.path.to_string(), h.rev.clone());
+        if cfg!(test) {
+            self.sent.borrow_mut().push(crate::write::call("fileHistoryClose", json!({ "repo": repo, "worktree": worktree, "path": path, "rev": rev })));
+            return;
+        }
+        let api = self.api.clone();
+        self.rt.spawn(async move { api.dispatch(Request::FileHistoryClose { repo, worktree, path, rev }).await });
+    }
+
     /// A file picked in the right panel while File History is open opens in it too.
     pub(crate) fn follow_file(&mut self, file: FileChange, cx: &mut Context<Self>) -> bool {
         let Some(tab) = self.tabs.get_mut(self.active) else { return false };
@@ -275,7 +287,10 @@ impl GitVolt {
             let mut next = FileHistory::new(start, open.blame_on, open.view, Some(saved));
             next.list_w = open.list_w;
             next.generation = open.generation + 1;
-            tab.history = Some(next);
+            let (repo, was) = (tab.id, tab.history.replace(next));
+            if let Some(was) = was {
+                self.close_history_walk(repo, &was);
+            }
             self.load_history(cx);
         }
         cx.notify();
@@ -285,6 +300,7 @@ impl GitVolt {
     pub(crate) fn close_history(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let Some(mut history) = tab.history.take() else { return };
+        let repo = tab.id;
         let inner = tab.diff.take();
         let mut saved = history.saved.take();
         if let (Some(s), Some(i)) = (saved.as_mut(), inner.as_ref()) {
@@ -296,7 +312,9 @@ impl GitVolt {
         }
         tab.diff = saved;
         tab.keys = KeyArea::Files;
-        if tab.diff.is_some() {
+        let reread = tab.diff.is_some();
+        self.close_history_walk(repo, &history);
+        if reread {
             self.read_contents(false, cx);
         }
         cx.notify();
