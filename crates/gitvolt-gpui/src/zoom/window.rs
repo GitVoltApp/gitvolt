@@ -311,6 +311,8 @@ impl PlatformWindow for ZoomWindow {
         self.inner.0.borrow_mut().set_app_id(app_id)
     }
     fn map_window(&mut self) -> anyhow::Result<()> {
+        // Last before it shows: GPUI writes the window's size hints while it sets the window up.
+        crate::chrome::hold_x11_position(&**self.inner.0.borrow());
         self.inner.0.borrow_mut().map_window()
     }
     fn window_controls(&self) -> WindowControls {

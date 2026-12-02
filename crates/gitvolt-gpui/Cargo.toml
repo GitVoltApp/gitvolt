@@ -60,6 +60,10 @@ unicode-segmentation = "1"
 # The worker process's memory limit, without `unsafe`. Already in the lockfile through gix and tempfile.
 rustix = { version = "1", features = ["process"] }
 
+# A restored window's place, held on X11 (`chrome::hold_x11_position`). Already in the lockfile through gpui.
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = "0.13"
+
 # GPUI's window trait names its `HWND` (`src/zoom/window.rs` wraps the window); the render worker's memory limit is a job
 # object (`src/worker.rs`).
 [target.'cfg(windows)'.dependencies]

@@ -263,6 +263,73 @@ pub(crate) fn fit_size(size: Size<Pixels>, monitor: Size<Pixels>, work: Size<Pix
     Size { width: px((monitor.width.as_f32() * WHOLE_MONITOR_FILL).floor()), height: px((monitor.height.as_f32() * WHOLE_MONITOR_FILL).floor()) }
 }
 
+/// `MIN_VISIBLE`: less of the window than this on screen (of its area, over all work areas) and it's centred instead.
+const MIN_VISIBLE: f32 = 0.5;
+
+/// Where the window opens, as the web's `placement` has it: at its saved place while at least half of it is on the work
+/// areas present now; `None` (centred) without a saved place, or where the window can't place itself. That is Wayland:
+/// xdg-shell gives a window no say in where it goes. The web app runs through Xwayland (its CEF forces `GDK_BACKEND=x11`),
+/// so there it comes back where it was; this build runs on Wayland itself, and only the size comes back.
+pub(crate) fn saved_origin(x: Option<f64>, y: Option<f64>, size: Size<Pixels>, work_areas: &[Bounds<Pixels>], can_place: bool) -> Option<Point<Pixels>> {
+    let (x, y) = (x?, y?);
+    if !can_place || !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    let rect = Bounds::new(point(px(x as f32), px(y as f32)), size);
+    let area = |b: &Bounds<Pixels>| b.size.width.as_f32().max(0.) * b.size.height.as_f32().max(0.);
+    let shown: f32 = work_areas.iter().map(|w| area(&w.intersect(&rect))).sum();
+    (area(&rect) > 0. && shown >= area(&rect) * MIN_VISIBLE).then_some(rect.origin)
+}
+
+thread_local! {
+    /// The next window opens at a place of its own (`saved_origin`), which an X11 window manager must keep.
+    static HOLD_PLACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn hold_place(on: bool) {
+    HOLD_PLACE.set(on);
+}
+
+/// Before an X11 window is first shown: what it was created at is the user's own place (ICCCM's `USPosition`), its own
+/// top-left rather than its frame's (static gravity), so a window manager doesn't put it where it likes (mutter, under
+/// Xwayland too, places a window that says nothing). Neither GPUI nor X11 says it unless asked; elsewhere nothing to do.
+#[cfg(target_os = "linux")]
+pub(crate) fn hold_x11_position(window: &dyn raw_window_handle::HasWindowHandle) {
+    use raw_window_handle::RawWindowHandle;
+    use x11rb::connection::Connection;
+    use x11rb::properties::{WmSizeHints, WmSizeHintsSpecification};
+    use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt, Gravity};
+    if !HOLD_PLACE.take() {
+        return;
+    }
+    let id = match window.window_handle().map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::Xcb(h)) => h.window.get(),
+        Ok(RawWindowHandle::Xlib(h)) => h.window as u32,
+        _ => return,
+    };
+    let held = (|| -> Option<()> {
+        let (conn, _) = x11rb::connect(None).ok()?;
+        let at = conn.get_geometry(id).ok()?.reply().ok()?;
+        // GPUI creates an X11 window 2 device pixels right of where it's asked (its fix for a window at the default
+        // place): without this, each launch would put it 2 px further right.
+        let x = i32::from(at.x) - 2;
+        conn.configure_window(id, &ConfigureWindowAux::new().x(x)).ok()?;
+        let mut hints = WmSizeHints::get_normal_hints(&conn, id).ok()?.reply().ok().flatten().unwrap_or_default();
+        hints.position = Some((WmSizeHintsSpecification::UserSpecified, x, at.y.into()));
+        hints.win_gravity = Some(Gravity::STATIC);
+        hints.set_normal_hints(&conn, id).ok()?;
+        conn.flush().ok()
+    })();
+    if held.is_none() {
+        eprintln!("Couldn't keep the window's place on X11: it opens where the window manager puts it");
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn hold_x11_position(_: &dyn raw_window_handle::HasWindowHandle) {
+    HOLD_PLACE.set(false);
+}
+
 /// `titleBarMouse`, on an empty space: dragged, it moves the window; a double click does what a title bar's does, a right click shows the window menu.
 /// Windows has no call to start a move: there the space is the window's caption, and the system does all three. It has
 /// nothing that takes a click: a press on it would be the caption's too.
@@ -343,6 +410,21 @@ mod tests {
         assert_eq!(fit_size(sz(1280., 799.), bare, bare), sz(1280., 799.), "anything that leaves some of it out is kept");
         assert_eq!(fit_size(sz(1920., 1200.), sz(1920., 1200.), sz(1920., 1168.)), sz(1920., 1168.), "all of a work area a panel makes smaller");
         assert_eq!(fit_size(sz(1600., 900.), sz(0., 0.), sz(0., 0.)), sz(1600., 900.), "no monitor known: as saved");
+    }
+
+    #[test]
+    fn a_window_comes_back_where_it_was_while_it_is_mostly_on_screen() {
+        let size = size(px(1000.), px(600.));
+        let screens = [Bounds::new(point(px(0.), px(32.)), size_of(1920., 1048.)), Bounds::new(point(px(1920.), px(0.)), size_of(2560., 1440.))];
+        assert_eq!(saved_origin(Some(2100.), Some(120.), size, &screens, true), Some(point(px(2100.), px(120.))), "on the second monitor");
+        assert_eq!(saved_origin(Some(1500.), Some(100.), size, &screens, true), Some(point(px(1500.), px(100.))), "across both");
+        assert_eq!(saved_origin(Some(4200.), Some(100.), size, &screens, true), None, "mostly off every screen: centred");
+        assert_eq!(saved_origin(Some(100.), Some(100.), size, &screens[..1], false), None, "Wayland: the compositor places it");
+        assert_eq!(saved_origin(None, None, size, &screens, true), None, "never saved");
+    }
+
+    fn size_of(w: f32, h: f32) -> Size<Pixels> {
+        size(px(w), px(h))
     }
 
     #[test]

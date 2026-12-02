@@ -337,8 +337,13 @@ fn main() {
         // The saved size and the first one are the screen's pixels, as the web's (its zoom is the page's, not the
         // window's): the zoomed app opens it at that over the zoom, which the platform scales back up.
         // Centred as the screen has it, then its size in the app's pixels.
-        let centred = Bounds::centered(None, start_size, cx);
-        let bounds = Bounds::new(centred.origin, zoom::in_app_pixels(start_size));
+        // Where it was, where the window can place itself and it's mostly on the screens there now (`chrome::saved_origin`).
+        let can_place = cx.compositor_name() != "Wayland";
+        let work_areas: Vec<Bounds<Pixels>> = cx.displays().iter().map(|d| d.visible_bounds()).collect();
+        let saved_at = saved_window.as_ref().and_then(|w| chrome::saved_origin(w.x, w.y, start_size, &work_areas, can_place));
+        chrome::hold_place(saved_at.is_some());
+        let origin = saved_at.unwrap_or_else(|| Bounds::centered(None, start_size, cx).origin);
+        let bounds = Bounds::new(origin, zoom::in_app_pixels(start_size));
         let options = WindowOptions {
             window_bounds: Some(if saved_window.as_ref().is_some_and(|w| w.maximized) { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) }),
             titlebar: chrome::titlebar(chrome),
@@ -378,6 +383,7 @@ fn main() {
                 .detach();
                 let geometry = saved_store.clone();
                 cx.observe_window_bounds(window, move |_, window, _| {
+                    // Its place too where it has one: a maximized window keeps the last normal one's.
                     // Full screen keeps the last normal size: the monitor's own, restored as a normal window's, would cover all of it.
                     if window.is_fullscreen() {
                         return;
@@ -386,7 +392,12 @@ fn main() {
                     let b = window.window_bounds().get_bounds();
                     let was = geometry.window();
                     let size_now = if maximized { was.as_ref().map_or((b.size.width.as_f32() as f64, b.size.height.as_f32() as f64), |w| (w.width, w.height)) } else { (b.size.width.as_f32() as f64, b.size.height.as_f32() as f64) };
-                    geometry.save_window(gitvolt_core::settings::WindowGeometry { x: None, y: None, width: size_now.0, height: size_now.1, maximized, monitor: None });
+                    let (x, y) = match (can_place, maximized) {
+                        (false, _) => (None, None),
+                        (true, true) => (was.as_ref().and_then(|w| w.x), was.as_ref().and_then(|w| w.y)),
+                        (true, false) => (Some(b.origin.x.as_f32() as f64), Some(b.origin.y.as_f32() as f64)),
+                    };
+                    geometry.save_window(gitvolt_core::settings::WindowGeometry { x, y, width: size_now.0, height: size_now.1, maximized, monitor: None });
                 })
                 .detach();
                 // A later launch's path: a tab, and the window comes forward.
