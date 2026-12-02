@@ -293,6 +293,12 @@ fn all() -> Vec<Command> {
             let ctx = v.tabs[v.active].write_target();
             v.stash_push(ctx, cx);
         }),
+        // The open WIP file, as Stage file's Mod+Shift+S; Stash's own chord with Shift. The part is the list's it
+        // was opened from, as its menu's Stash row.
+        Command::new("stash.file", "Stash file", Repository, "archive", "Stash the open file’s staged changes if it was opened from Staged, its unstaged ones from Unstaged", &["Mod+Alt+Shift+S"]).yields().hidden().when(|v, _| v.open_wip_file().is_some_and(|(f, _)| match (&f.origin, v.tabs.get(v.active)) {
+            (crate::details::Origin::Wip { worktree, .. }, Some(t)) => crate::sync::stash_paths_blocked(t, worktree).is_none(),
+            _ => false,
+        })).run(|v, _, cx| v.stash_open_file(cx)),
         Command::new("files.createFile", "Create file…", File, "file-plus", "Create an empty file in the working tree", &[]).run(|this, window, cx| this.open_create_file(window, cx)),
         Command::new("stash.pop", "Pop", Repository, "archive-restore", "Apply the newest stash and delete it", &["Mod+Alt+P"]).yields().when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.sidebar["stashes"].as_array().is_some_and(|s| !s.is_empty()))).run(|v, _, cx| {
             let tab = &v.tabs[v.active];

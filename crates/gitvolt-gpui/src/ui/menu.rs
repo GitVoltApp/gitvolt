@@ -27,6 +27,8 @@ mod keys;
 mod view;
 
 pub(crate) use row::{MenuRow, NOT_YET, Variant};
+#[cfg(test)]
+pub(crate) use row::{action, labels};
 pub(crate) use view::{grouped, row_point, rows_at, variant_point};
 pub(super) use keys::{on_key, on_wheel};
 pub(super) use pointer::{on_move, on_press, on_release};

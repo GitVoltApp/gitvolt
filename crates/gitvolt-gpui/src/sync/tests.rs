@@ -161,3 +161,27 @@ async fn stash_push_pop_apply_and_drop() {
     let nothing = f.ok(call("stashPush", json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "message": "" }))).await;
     assert_eq!(nothing["outcome"]["status"], "nothingToStash");
 }
+
+#[tokio::test]
+async fn a_files_part_stashes_alone_and_another_joins_the_latest_stash() {
+    let f = Fixture::new().await;
+    let (repo, wt) = (f.repo, f.worktree.clone());
+    f.write("a.txt", "a's edit\n");
+    f.write("c.txt", "c's\n");
+    f.git(&["add", "c.txt"]);
+    let push = |paths: &[&str], part: &str, into: Option<String>| {
+        let mut p = json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "message": "", "paths": paths, "part": part });
+        if let Some(oid) = into {
+            p["into"] = json!(oid);
+        }
+        call("stashPush", p)
+    };
+    let r = f.ok(push(&["a.txt"], "unstaged", None)).await;
+    assert_eq!(r["outcome"]["status"], "stashed");
+    assert_eq!(f.git(&["status", "--porcelain"]), "A  c.txt", "c stays staged");
+    let first = f.git(&["rev-parse", "stash@{0}"]);
+    f.ok(push(&["c.txt"], "staged", Some(first))).await;
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
+    assert_eq!(f.git(&["stash", "list"]).lines().count(), 1, "one stash, built up");
+    assert_eq!(f.git(&["stash", "show", "--name-only", "--include-untracked", "stash@{0}"]), "a.txt\nc.txt");
+}

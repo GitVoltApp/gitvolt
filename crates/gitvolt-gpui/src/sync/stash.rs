@@ -1,7 +1,9 @@
-//! Stash and Pop (`ui/src/stash/*`), and a kept stash's banner.
+//! Stash and Pop (`ui/src/stash/*`), a WIP file's or folder's Stash and Add to the latest stash, and a kept
+//! stash's banner.
 
-use crate::app::GitVolt;
+use crate::app::{GitVolt, Tab};
 use crate::ui::arm::{self, ArmRequest, Origin};
+use crate::ui::menu::MenuRow;
 use crate::ui::toast::{self, Options};
 use crate::write::{Write, WriteCtx, call};
 use gitvolt_core::error::GbError;
@@ -9,7 +11,139 @@ use gpui::prelude::*;
 use gpui::*;
 use serde_json::json;
 
+/// The part of a WIP file's changes its list's Stash takes: the list's own (`StashPart`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StashPart {
+    Staged,
+    Unstaged,
+}
+
+impl StashPart {
+    pub(crate) fn of(staged: bool) -> Self {
+        if staged { Self::Staged } else { Self::Unstaged }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Staged => "staged",
+            Self::Unstaged => "unstaged",
+        }
+    }
+
+    /// What it leaves: the other list's changes.
+    fn other(self) -> &'static str {
+        match self {
+            Self::Staged => "unstaged",
+            Self::Unstaged => "staged",
+        }
+    }
+}
+
+/// What a WIP list's Stash row is on: a file, or a folder (and whether a file under it is conflicted).
+pub(crate) enum StashOn<'a> {
+    File(&'a str),
+    Folder(&'a str, bool),
+}
+
+/// A stash's name in a menu row: its own message, a long one cut short (web: `shortStashName`).
+pub(crate) fn short_stash_name(message: &str) -> String {
+    let text = crate::sidebar::stash_label(message).0;
+    if text.chars().count() > 32 { format!("{}…", text.chars().take(31).collect::<String>().trim_end()) } else { text }
+}
+
+/// Why a WIP file's or folder's Stash can't run now: a queued commit, or a merge, rebase… in its worktree
+/// (the write refuses then), as its neighbours say (web: `stashPathsBlocked`).
+pub(crate) fn stash_paths_blocked(tab: &Tab, worktree: &str) -> Option<String> {
+    if tab.wip.committing {
+        return Some(crate::wip::COMMIT_QUEUED.to_string());
+    }
+    let op = match tab.graph.as_ref()?.in_progress.get(worktree)? {
+        gitvolt_graph::InProgress::Merge { .. } => "merge",
+        gitvolt_graph::InProgress::Rebase { .. } => "rebase",
+        gitvolt_graph::InProgress::CherryPick { .. } => "cherry-pick",
+        gitvolt_graph::InProgress::Revert { .. } => "revert",
+        gitvolt_graph::InProgress::Other { .. } => "operation",
+    };
+    Some(format!("Finish or abort the {op} first"))
+}
+
+/// The newest stash in the tab's sidebar: its oid and message.
+pub(crate) fn newest_stash(tab: &Tab) -> Option<(String, String)> {
+    let s = tab.sidebar["stashes"].as_array()?.first()?;
+    Some((s["id"].as_str()?.to_string(), s["message"].as_str().unwrap_or_default().to_string()))
+}
+
 impl GitVolt {
+    /// A WIP file's or folder's Stash, then Add to the latest stash when there is one (web: the `file.stash` and
+    /// `folder.stash` menus): the part of its changes in its list, the rest left as it is.
+    pub(crate) fn stash_part_rows(&self, tab: &Tab, ctx: &WriteCtx, on: StashOn, part: StashPart, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+        let (key, other) = (part.key(), part.other());
+        let (path, conflicted) = match on {
+            StashOn::File(p) => (p, None),
+            StashOn::Folder(p, c) => (p, c.then(|| format!("Resolve the conflicted files in {p}/ first"))),
+        };
+        let blocked = conflicted.or_else(|| stash_paths_blocked(tab, &ctx.worktree));
+        let folder = matches!(on, StashOn::Folder(..));
+        let (id, label, tooltip) = if folder {
+            let what = if part == StashPart::Staged { "staged changes" } else { "unstaged changes and untracked files" };
+            ("folder.stash", format!("Stash {key} changes in {path}/"), format!("Stash the {what} in {path}/; their {other} changes and the other files stay as they are (you can undo this)"))
+        } else {
+            ("file.stash", format!("Stash {key} changes"), format!("Stash this file’s {key} changes; its {other} changes and the other files stay as they are (you can undo this)"))
+        };
+        let run = |into: Option<String>| {
+            let (weak, c, paths) = (this.clone(), ctx.clone(), vec![path.to_string()]);
+            move |_: &mut Window, cx: &mut App| {
+                let (c, paths, into) = (c.clone(), paths.clone(), into.clone());
+                weak.update(cx, |v, cx| v.stash_paths(c, paths, part, into, cx)).ok();
+            }
+        };
+        let mut rows = vec![MenuRow::action(id, label, "archive", tooltip, run(None)).disabled_if(blocked.clone())];
+        if let Some((oid, message)) = newest_stash(tab) {
+            let name = crate::sidebar::stash_label(&message).0;
+            let (id, what, tip) = if folder {
+                let what = if part == StashPart::Staged { "staged changes" } else { "unstaged changes and untracked files" };
+                ("folder.stashAdd", format!("{key} changes in {path}/"), format!("Add the {what} in {path}/"))
+            } else {
+                ("file.stashAdd", format!("{key} changes"), format!("Add this file’s {key} changes"))
+            };
+            let tooltip = format!("{tip} to the latest stash, \"{name}\", which keeps its name and its place (you can undo this)");
+            rows.push(MenuRow::action(id, format!("Add {what} to \"{}\"", short_stash_name(&message)), "package-plus", tooltip, run(Some(oid))).disabled_if(blocked));
+        }
+        rows
+    }
+
+    /// A WIP file's or folder's Stash: those paths only, the part of their changes in the list it was started
+    /// from, named from them by the core; with `into`, Add to stash: the part joins that stash (the latest,
+    /// as shown), which keeps its name and its place. The WIP draft is the rest's, so it's neither used nor cleared.
+    pub(crate) fn stash_paths(&mut self, ctx: WriteCtx, paths: Vec<String>, part: StashPart, into: Option<String>, cx: &mut Context<Self>) {
+        let (repo, worktree) = (ctx.repo, ctx.worktree.clone());
+        let w = Write::new(&ctx, move |_| {
+            let mut params = json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "message": "", "paths": paths, "part": part.key() });
+            if let Some(oid) = &into {
+                params["into"] = json!(oid);
+            }
+            call("stashPush", params)
+        })
+        .on_success(|_, out, cx| {
+            if out["status"] == "nothingToStash" {
+                toast::show("No changes to stash", cx);
+            }
+        });
+        self.write(w, cx);
+    }
+
+    /// Ctrl+Alt+Shift+S: the open WIP file's part, the list's it was opened from.
+    pub(crate) fn stash_open_file(&mut self, cx: &mut Context<Self>) {
+        let Some((file, staged)) = self.open_wip_file() else { return };
+        let crate::details::Origin::Wip { worktree, .. } = &file.origin else { return };
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        if stash_paths_blocked(tab, worktree).is_some() {
+            return;
+        }
+        let ctx = WriteCtx { repo: tab.id, worktree: worktree.clone() };
+        self.stash_paths(ctx, vec![file.path.to_string()], StashPart::of(staged == Some(true)), None, cx);
+    }
+
     /// A full stash: the WIP draft is its message, cleared after a stash that happened.
     pub(crate) fn stash_push(&mut self, ctx: WriteCtx, cx: &mut Context<Self>) {
         let message = self.drafts.get(&ctx.worktree).map_or(String::new(), |d| d.message().trim().to_string());

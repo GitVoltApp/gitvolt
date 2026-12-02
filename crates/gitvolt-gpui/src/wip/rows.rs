@@ -3,6 +3,7 @@
 
 use crate::app::{GitVolt, Tab};
 use crate::details::{FileChange, Files, Origin, UNCHANGED};
+use crate::sync::{StashOn, StashPart};
 use crate::ui::arm::Origin as ArmOrigin;
 use crate::ui::menu::{MenuRow, grouped};
 use crate::write::{Write, WriteCtx, call};
@@ -111,12 +112,16 @@ impl GitVolt {
             return self.conflict_rows(ctx, file.path.as_ref(), this);
         }
         let name = file.path.rsplit('/').next().unwrap_or_default().to_string();
+        // Stash just this file's part of its changes, beside Stage and Discard (web: `file.stash`).
+        let stash = if file.is_submodule() { Vec::new() } else { self.stash_part_rows(tab, &ctx, StashOn::File(file.path.as_ref()), StashPart::of(*staged), this) };
         if *staged {
             let (weak, c, f) = (this.clone(), ctx, file.clone());
-            return vec![MenuRow::action("file.unstage", "Unstage", "minus", "Move this file's staged change back to Unstaged", move |_, cx| {
+            let mut rows = vec![MenuRow::action("file.unstage", "Unstage", "minus", "Move this file's staged change back to Unstaged", move |_, cx| {
                 let (c, f) = (c.clone(), f.clone());
                 weak.update(cx, |v, cx| v.unstage_files(&c, vec![f], cx)).ok();
             }).disabled_if(queued)];
+            rows.extend(stash);
+            return rows;
         }
         // Being discarded already (its row's button, or this menu again): the answer is on its way.
         let busy = queued.or(tab.wip.discarding_any(&paths_of(std::slice::from_ref(file))).then_some(DISCARDING));
@@ -133,6 +138,7 @@ impl GitVolt {
                 w2.update(cx, |v, cx| v.discard_files(c, vec![f], n, origin, window, cx)).ok();
             }).disabled_if(busy));
         }
+        rows.extend(stash);
         rows
     }
 
@@ -160,12 +166,19 @@ impl GitVolt {
                 weak.update(cx, |v, cx| v.mark_all_resolved(&c, paths, origin, cx)).ok();
             }).disabled_if(reason)];
         }
+        // Its files' part of their changes, beside Stage and Discard (web: `folder.stash`); git refuses a stash
+        // while a file is conflicted, so one under the folder says so.
+        let stashable = under.iter().any(|f| f.status != 'U');
+        let conflicted = files.section_files(Which::Conflicted).iter().any(|f| f.path.starts_with(&prefix)) || under.iter().any(|f| f.status == 'U');
+        let stash = if stashable { self.stash_part_rows(tab, &ctx, StashOn::Folder(path, conflicted), StashPart::of(which == Which::Staged), this) } else { Vec::new() };
         if which == Which::Staged {
             let (weak, c) = (this.clone(), ctx);
-            return vec![MenuRow::action("folder.unstage", "Unstage", "minus", format!("Move the staged changes in {path} back to Unstaged"), move |_, cx| {
+            let mut rows = vec![MenuRow::action("folder.unstage", "Unstage", "minus", format!("Move the staged changes in {path} back to Unstaged"), move |_, cx| {
                 let (c, f) = (c.clone(), under.clone());
                 weak.update(cx, |v, cx| v.unstage_files(&c, f, cx)).ok();
             }).disabled_if(queued)];
+            rows.extend(stash);
+            return rows;
         }
         let busy = queued.or(self.tabs.get(self.active).is_some_and(|t| t.wip.discarding_any(&paths_of(&under.iter().filter(|f| !f.is_submodule()).cloned().collect::<Vec<_>>()))).then_some(DISCARDING));
         let (w1, c1, p1) = (this.clone(), ctx.clone(), paths_of(&under));
@@ -182,6 +195,7 @@ impl GitVolt {
                 w2.update(cx, |v, cx| v.discard_files(c, f, n, origin, window, cx)).ok();
             }).disabled_if(busy));
         }
+        rows.extend(stash);
         rows
     }
 

@@ -199,6 +199,7 @@ pub(crate) fn load(path: &str) -> Option<&'static [u8]> {
         "icons/quote.svg" => include_bytes!("../assets/icons/quote.svg"),
         "icons/send.svg" => include_bytes!("../assets/icons/send.svg"),
         "icons/smile-plus.svg" => include_bytes!("../assets/icons/smile-plus.svg"),
+        "icons/package-plus.svg" => include_bytes!("../assets/icons/package-plus.svg"),
         "icons/status-added.svg" => include_bytes!("../assets/icons/status-added.svg"),
         "icons/status-modified.svg" => include_bytes!("../assets/icons/status-modified.svg"),
         "icons/status-deleted.svg" => include_bytes!("../assets/icons/status-deleted.svg"),
