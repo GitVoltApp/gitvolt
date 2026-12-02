@@ -923,7 +923,7 @@ pub fn submit_popover(this: &mut GitVolt, window: &mut Window, cx: &mut Context<
                         cx.notify();
                     }
                 }))
-                .when(!cards.is_empty(), |d| d.child(div().id("review-loose").flex().flex_col().max_h(px(300.)).overflow_y_scroll().mb(px(8.)).pb(px(4.)).border_b_1().border_color(theme::section_border()).children(cards)))
+                .when(!cards.is_empty(), |d| d.child(div().id("review-loose").flex().flex_col().max_h(px(300.)).overflow_y_scroll().restrict_scroll_to_axis().mb(px(8.)).pb(px(4.)).border_b_1().border_color(theme::section_border()).children(cards)))
                 .child(composer),
         )
         .with_priority(3)

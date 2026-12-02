@@ -77,8 +77,22 @@ pub fn horizontal(id: impl Into<ElementId>, handle: &ScrollHandle) -> AnyElement
 }
 
 fn bar(id: ElementId, handle: ScrollHandle, axis: Axis) -> AnyElement {
-    if !shows(&handle, axis) {
-        return div().into_any_element();
+    let shown = shows(&handle, axis);
+    // Rendered by the last frame's sizes: once this frame's layout has the content (a page just opened, a list just
+    // filled), one more frame shows or hides the lane, as Chromium's comes with the first layout.
+    let check_handle = handle.clone();
+    let settle = canvas(
+        move |_, window, _| {
+            if shows(&check_handle, axis) != shown {
+                window.request_animation_frame();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0();
+    if !shown {
+        return div().child(settle).into_any_element();
     }
     let track = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let (track_paint, track_down) = (track.clone(), track.clone());
@@ -166,6 +180,7 @@ fn bar(id: ElementId, handle: ScrollHandle, axis: Axis) -> AnyElement {
             .size_full(),
         )
         .child(painted_thumb(handle, axis, dragging))
+        .child(settle)
         .into_any_element()
 }
 
@@ -193,6 +208,17 @@ fn painted_thumb(handle: ScrollHandle, axis: Axis, dragging: bool) -> impl IntoE
         Axis::Horizontal => t.top(px(BORDER)).h(px(LANE - 2. * BORDER)).left(px(at + BORDER)).w(px((len - 2. * BORDER).max(0.))),
     }
 }
+
+/// `restrict_scroll_to_axis` for a list: GPUI gives a sideways wheel or swipe to the vertical scroll of an element that only
+/// scrolls that way, where a browser scrolls nothing. A `div` has the style method already.
+pub trait OneAxis: InteractiveElement + Sized {
+    fn one_axis(mut self) -> Self {
+        self.interactivity().base_style.restrict_scroll_to_axis = Some(true);
+        self
+    }
+}
+
+impl OneAxis for UniformList {}
 
 #[cfg(test)]
 mod tests {

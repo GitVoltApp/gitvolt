@@ -416,7 +416,7 @@ impl GitVolt {
 fn palette_view(state: &Rc<RefCell<PaletteState>>, input: &Entity<TextInput>, window: &mut Window, _: &mut App) -> AnyElement {
     let s = state.borrow();
     let max_h = window.viewport_size().height.as_f32() * 0.5;
-    let mut list = div().id("palette-list").flex().flex_col().py(px(4.)).max_h(px(max_h)).overflow_y_scroll().track_scroll(&s.scroll);
+    let mut list = div().id("palette-list").flex().flex_col().py(px(4.)).max_h(px(max_h)).overflow_y_scroll().restrict_scroll_to_axis().track_scroll(&s.scroll);
     let mut last_group = None;
     for (i, at) in s.results.iter().enumerate() {
         let e = &s.prepared.entries[*at];
@@ -481,25 +481,6 @@ fn palette_view(state: &Rc<RefCell<PaletteState>>, input: &Entity<TextInput>, wi
         .child(div().flex().flex_none().h(px(40.)).items_center().px(px(14.)).text_size(px(14.)).line_height(px(19.6)).bg(theme::app_bg()).border_b_1().border_color(theme::section_border()).text_color(theme::text_selected()).child(input.clone()))
         .child(list)
         .into_any_element()
-}
-
-impl GitVolt {
-
-    /// About GitVolt: its version, the build it is.
-    pub fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let git = self.git_version.clone();
-        let m = Modal::new("about", move |_, _| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(modal::title(concat!("GitVolt ", env!("CARGO_PKG_VERSION"))))
-                .child(div().text_color(theme::text_secondary()).child(format!("git {git}")))
-                .child(modal::actions_row().child(crate::ui::controls::button("about-close", "Close", crate::ui::controls::ButtonKind::Plain, true).on_click(|_, window, cx| modal::close("about", window, cx))))
-                .into_any_element()
-        });
-        modal::open(m, window, cx);
-    }
 }
 
 #[cfg(test)]

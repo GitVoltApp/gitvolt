@@ -3,6 +3,7 @@
 pub mod hex;
 pub mod image;
 pub mod language;
+mod lines;
 mod languages;
 pub mod model;
 pub mod textmate;

@@ -13,6 +13,7 @@ use gitvolt_core::api::Request;
 use gitvolt_graph::NodeKind;
 use gpui::prelude::*;
 use gpui::*;
+use crate::ui::scrollbar::OneAxis;
 use std::rc::Rc;
 
 /// The rows of a compare or a multi-selection, in the order they were picked; a compare's FROM is the first, its TO the
@@ -666,6 +667,7 @@ pub fn multi_summary(tab: &Tab, rows: Vec<usize>, cx: &mut Context<GitVolt>) -> 
                 .collect()
         }),
     )
+    .one_axis()
     .flex_1()
     .min_h_0()
     .px(px(12.))

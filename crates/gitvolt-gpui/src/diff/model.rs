@@ -214,8 +214,14 @@ pub fn split_lines(text: Option<&str>) -> Vec<&str> {
     }
 }
 
+/// How the lines line up: Monaco's way for a small file (`super::lines`, so the rows are the web's), Myers past it.
 pub fn line_ops(old: &[&str], new: &[&str], ignore_whitespace: bool) -> Vec<DiffOp> {
     let (a, b) = (keys(old, ignore_whitespace), keys(new, ignore_whitespace));
+    if a.len() + b.len() < super::lines::DP_MAX_LINES {
+        let raw_a: Vec<&str> = old.iter().map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
+        let raw_b: Vec<&str> = new.iter().map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
+        return super::lines::monaco_ops(&super::lines::Sides { keys_a: &a, keys_b: &b, raw_a: &raw_a, raw_b: &raw_b });
+    }
     capture_diff_slices_deadline(Algorithm::Myers, &a, &b, Some(Instant::now() + LINE_DIFF_LIMIT))
 }
 

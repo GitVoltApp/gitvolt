@@ -711,7 +711,7 @@ pub fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) 
     // The summary.
     let num = |k: &str| preview.as_ref().and_then(|v| v[k].as_u64()).map_or("–".to_string(), |n| n.to_string());
     editor = editor.child(match &repo_name {
-        Some(n) => div().px(px(10.)).py(px(8.)).bg(theme::panel_bg1()).border_1().border_color(theme::section_border()).rounded(px(4.)).text_size(px(12.)).text_color(theme::text_secondary()).child(format!("In {n} now: {} shown · {} collapsed · {} hidden · {} merged branches folded", num("shown"), num("collapsed"), num("hidden"), num("folded"))),
+        Some(n) => summary_line(n, num),
         None => hint("Open a repository to see what this preset decides in it."),
     });
     let (e2, copy, del_id, del_name, del_key) = (entry.clone(), p.clone(), pid.clone(), entry.name().to_string(), "bp-delete");
@@ -799,6 +799,38 @@ impl GitVolt {
         self.settings_ui.page = "branch-presets".into();
         self.show_settings(None, window, cx);
     }
+}
+
+/// `Summary`: "In orbital now: ● 9 shown · ● 9 collapsed · ● 20 hidden · 14 merged branches folded", each count bold, the
+/// first three after their state's dot (`.bp-sum-dot`).
+fn summary_line(repo: &str, num: impl Fn(&str) -> String) -> Div {
+    let dot = |c: Hsla| div().flex_none().size(px(7.)).mr(px(5.)).rounded_full().bg(c);
+    let count = |k: &str| div().flex_none().font_weight(FontWeight::BOLD).text_color(theme::text_selected()).child(num(k));
+    let words = |t: &'static str| div().flex_none().whitespace_nowrap().child(t);
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .px(px(10.))
+        .py(px(8.))
+        .bg(theme::panel_bg1())
+        .border_1()
+        .border_color(theme::section_border())
+        .rounded(px(6.))
+        .text_size(px(12.))
+        .text_color(theme::text_secondary())
+        .child(div().flex_none().whitespace_nowrap().child(format!("In {repo} now:\u{a0}")))
+        .child(dot(theme::green()))
+        .child(count("shown"))
+        .child(words("\u{a0}shown ·\u{a0}"))
+        .child(dot(theme::blue()))
+        .child(count("collapsed"))
+        .child(words("\u{a0}collapsed ·\u{a0}"))
+        .child(dot(theme::red()))
+        .child(count("hidden"))
+        .child(words("\u{a0}hidden ·\u{a0}"))
+        .child(count("folded"))
+        .child(words("\u{a0}merged branches folded"))
 }
 
 #[cfg(test)]

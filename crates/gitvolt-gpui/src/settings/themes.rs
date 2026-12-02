@@ -463,7 +463,7 @@ fn colour_row(this: &mut GitVolt, token: &'static str, label: &'static str, note
         .gap(px(9.))
         .min_h(px(if compact { 28. } else { 30. }))
         .child(swatch)
-        .child(div().flex().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_size(px(12.)).text_color(theme::text_normal()).child(label).when(!note.is_empty(), |d| d.child(div().ml(px(4.)).text_color(theme::text_secondary()).child(note.to_string()))))
+        .child(div().flex().items_baseline().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_size(px(12.)).text_color(theme::text_normal()).child(label).when(!note.is_empty(), |d| d.child(div().ml(px(2.5)).text_size(px(10.)).text_color(theme::text_secondary()).child(note.to_string()))))
         .child(crate::ui::anchor(key.clone(), div().flex().flex_none().items_center().w(px(w)).h(px(24.)).px(px(6.)).rounded(px(4.)).bg(theme::app_bg()).border_1().border_color(if invalid { theme::status_deleted() } else if focused { theme::blue() } else { theme::section_border() }).font_family(mono).text_size(px(12.)).text_color(theme::text_selected()).overflow_hidden().child(input)))
         .into_any_element()
 }
@@ -796,30 +796,11 @@ fn editing_strip(this: &mut GitVolt, window: &Window, cx: &mut Context<GitVolt>)
 }
 
 /// A static slice of the app beside the colours: drawn with the theme's tokens, previews included.
-fn live_preview() -> AnyElement {
-    let chip = |text: &'static str, lane: usize, head: bool| div().flex().flex_none().items_center().h(px(22.)).px(px(5.)).rounded(px(3.)).bg(theme::lane_alpha(lane, if head { 0.45 } else { 0.25 })).text_color(if head { theme::text_selected() } else { theme::text_normal() }).child(text);
-    let dot = |x: f32, y: f32, lane: usize| div().absolute().left(px(x)).top(px(y)).size(px(16.)).rounded_full().bg(theme::lane(lane)).border_1().border_color(theme::node_fill());
-    let line = |x: f32, y: f32, h: f32, lane: usize| div().absolute().left(px(x)).top(px(y)).w(px(2.)).h(px(h)).bg(theme::lane(lane));
-    let row = |i: usize, chip_el: Option<Div>, summary: &'static str, selected: bool| {
-        div().absolute().top(px(i as f32 * 28.)).left_0().right_0().h(px(28.)).flex().items_center().when(selected, |d| d.bg(theme::selected_row())).child(div().flex_none().w(px(120.)).pl(px(8.)).children(chip_el)).child(div().flex_none().w(px(66.))).child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(if selected { theme::text_selected() } else { theme::text_normal() }).child(summary))
-    };
-    let graph = div()
-        .relative()
-        .mx(px(-8.))
-        .h(px(140.))
-        .overflow_hidden()
-        .child(row(0, Some(chip("main", 0, true)), "Merge branch 'feature/trade-ui'", false))
-        .child(row(1, Some(chip("feature/trade-ui", 1, false)), "Trade screen lists the cargo hold", false))
-        .child(row(2, None, "Fuel gauge reads the tank", true))
-        .child(row(3, None, "Trade screen: buy and sell prices", false))
-        .child(row(4, None, "Cargo hold has a weight limit", false))
-        .child(line(132., 14., 112., 0))
-        .child(line(154., 42., 84., 1))
-        .child(dot(125., 6., 0))
-        .child(dot(147., 34., 1))
-        .child(dot(125., 62., 0))
-        .child(dot(147., 90., 1))
-        .child(dot(125., 118., 0));
+/// `LivePreview`: a few graph rows drawn by the graph itself (its painter and chips), a changed file and three diff lines,
+/// in the applied theme.
+fn live_preview(cx: &App) -> AnyElement {
+    // The box's 340, less its border; the graph runs to the border, past the padding.
+    let graph = div().mx(px(-8.)).child(crate::table::preview_graph(338., cx));
     let code = |text: &'static str, bg: Option<Hsla>| div().px(px(4.)).py(px(1.)).font_family(crate::diff::view::FONT).text_size(px(10.)).whitespace_nowrap().overflow_hidden().text_color(theme::text_selected()).when_some(bg, |d, b| d.bg(b)).child(text);
     div()
         .flex()
@@ -850,7 +831,7 @@ pub fn theme_body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitV
     vec![
         div().mt(px(20.)).child(group_title("Theme", None)).child(cards).child(strip).into_any_element(),
         div().mt(px(20.)).child(group_title("Graph lanes", Some("drag to reorder, click to change"))).child(lanes).into_any_element(),
-        div().mt(px(20.)).child(group_title("Colours", None)).child(if wide { div().flex().items_start().gap(px(20.)).child(div().flex_1().min_w_0().child(colours)).child(live_preview()) } else { div().flex().flex_col().gap(px(20.)).child(colours).child(live_preview()) }).into_any_element(),
+        div().mt(px(20.)).child(group_title("Colours", None)).child(if wide { div().flex().items_start().gap(px(20.)).child(div().flex_1().min_w_0().child(colours)).child(live_preview(cx)) } else { div().flex().flex_col().gap(px(20.)).child(colours).child(live_preview(cx)) }).into_any_element(),
     ]
 }
 
@@ -995,7 +976,7 @@ pub fn floating_editor(this: &mut GitVolt, window: &mut Window, cx: &mut Context
         .child(super::frame::release_listener(cx))
         .child(bar)
         .child(find)
-        .child(div().id("theme-float-body").flex_1().min_h_0().overflow_y_scroll().px(px(10.)).pt(px(6.)).pb(px(10.)).child(list))
+        .child(div().id("theme-float-body").flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().px(px(10.)).pt(px(6.)).pb(px(10.)).child(list))
         .into_any_element()
 }
 

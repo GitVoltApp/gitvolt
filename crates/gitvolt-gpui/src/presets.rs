@@ -14,6 +14,7 @@ use crate::ui::tooltip::tip;
 use gitvolt_core::api::Request;
 use gpui::prelude::*;
 use gpui::*;
+use crate::ui::scrollbar::OneAxis;
 use serde_json::{Value, json};
 use std::rc::Rc;
 use std::time::Duration;
@@ -928,6 +929,7 @@ pub fn reveal_panel(tab: &Tab, r: &Reveal, cols: crate::model::Columns, view_h: 
         }),
     )
     .track_scroll(&r.list)
+    .one_axis()
     .h(px(list_h));
     deferred(
         div()

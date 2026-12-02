@@ -106,6 +106,12 @@ ctor = { version = "1.0.13", default-features = false }
 # CEF issue #3002 idle-busy-loop workaround; see vendor/tauri-runtime-cef/GITVOLT-PATCH.md.
 tauri-runtime-cef = { path = "vendor/tauri-runtime-cef" }
 
+[patch."https://github.com/zed-industries/zed"]
+# The GPUI build's text: a variable font drawn and shaped at the weight asked for; see vendor/gpui_wgpu/GITVOLT-PATCH.md.
+gpui_wgpu = { path = "vendor/gpui_wgpu" }
+# Layout at Chromium's precision (lengths not rounded to whole device pixels before layout); see vendor/gpui/GITVOLT-PATCH.md.
+gpui = { path = "vendor/gpui" }
+
 # Build speed (docs/dev-setup.md, "Build and test speed"). Dev and test builds keep file:line
 # for our own crates (panic locations and backtraces still point at the line) and drop full debug
 # info: smaller objects, faster links, a smaller target/. Dependencies keep only their symbols.

@@ -153,7 +153,7 @@ pub struct ActionEntry {
 
 /// A request's and an action's line.
 fn debug_list(id: &'static str, lines: Vec<(bool, String, String)>, empty: &'static str) -> AnyElement {
-    let mut list = div().id(id).flex().flex_col().flex_1().min_h_0().overflow_y_scroll().border_t_1().border_color(theme::section_border());
+    let mut list = div().id(id).flex().flex_col().flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().border_t_1().border_color(theme::section_border());
     if lines.is_empty() {
         list = list.child(div().p(px(12.)).text_color(theme::text_secondary()).child(empty));
     }
@@ -625,6 +625,7 @@ pub fn bell(v: &GitVolt, width: f32, cx: &mut Context<GitVolt>) -> impl IntoElem
             "bell",
             div()
                 .id("bell")
+                .cursor_pointer()
                 .relative()
                 .flex()
                 .flex_none()
@@ -817,7 +818,7 @@ fn activity_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
     } else {
         "Only background activity: untick Hide background to see it"
     };
-    let mut list = div().id("activity-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().border_t_1().border_color(theme::section_border());
+    let mut list = div().id("activity-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().border_t_1().border_color(theme::section_border());
     if rows.is_empty() {
         list = list.child(div().p(px(8.)).text_color(theme::text_secondary()).child(empty));
     }
@@ -890,7 +891,7 @@ fn activity_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
 }
 
 fn commands_body(v: &ActivityShown) -> AnyElement {
-    let mut list = div().id("commands-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().border_t_1().border_color(theme::section_border());
+    let mut list = div().id("commands-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().border_t_1().border_color(theme::section_border());
     for c in &v.activity.commands {
         let id = c["id"].as_u64().unwrap_or(0);
         let focused = v.activity.focus_command == Some(id);

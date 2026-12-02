@@ -1251,15 +1251,23 @@ fn paint_small_text(text: &str, x: f32, baseline: f32, color: Hsla, size_px: f32
     line.width.as_f32()
 }
 
+/// Rounds a position to a whole device pixel at `scale`.
+pub fn device_snap(scale: f32) -> impl Fn(f32) -> f32 {
+    move |v| if scale > 0. { (v * scale).round() / scale } else { v.round() }
+}
+
 fn paint_shaped(sh: &Shaped, from: usize, to: usize, x: f32, baseline: f32, size_px: f32, color: &mut dyn FnMut(usize) -> Hsla, window: &mut Window, cx: &mut App) {
     let base = sh.glyphs.get(from).map_or(0., |g| g.x);
-    let y = baseline.round();
+    // On the screen's pixels, as Skia draws a glyph: whole logical pixels at a scale of 125 % are steps of 1.25, and a
+    // word's letters came out unevenly spaced, a bold one's touching ("tit le").
+    let snap = device_snap(window.scale_factor());
+    let y = snap(baseline);
     let size_px = px(size_px);
     let mask = window.content_mask().bounds;
     let (left, right) = (mask.origin.x.as_f32() - 40., (mask.origin.x + mask.size.width).as_f32() + 40.);
     for i in from..to {
         let g = &sh.glyphs[i];
-        let gx = (x + g.x - base).round();
+        let gx = snap(x + g.x - base);
         if gx < left {
             continue;
         }
@@ -1684,17 +1692,8 @@ impl PaintCx<'_> {
                         window.paint_quad(PaintQuad { bounds: Bounds::new(point(px(ox + pl.x), px(oy + pl.y)), size(px(pl.laid.w), px(pl.laid.h))), corner_radii: Corners::all(px(6.)), background: gpui::transparent_black().into(), border_widths: Edges::all(px(2.)), border_color: c, border_style: BorderStyle::Solid });
                     }
                 }
-                if *gap > 8.
-                    && let Some(m) = node.mark
-                {
-                    let c = mark_color(m);
-                    if m != Mark::Added {
-                        rq(window, ox - 12., oy, 3., h, 2., c);
-                    }
-                    if m != Mark::Removed {
-                        rq(window, ox + w / 2. + 12. - 12., oy, 3., h, 2., c);
-                    }
-                }
+                // A split row draws no bar of its own (`.md-split-row` has none): its blocks, items and table rows
+                // carry theirs, so a changed table showed two, its rows' and the row's.
             }
             (BoxKind::Details { summary, body, open }, LaidKind::Flow(p)) => {
                 let list: Vec<&BoxNode> = if *open { std::iter::once(&**summary).chain(body.iter()).collect() } else { vec![&**summary] };

@@ -822,6 +822,7 @@ pub fn history_panel(tab: &Tab, width: f32, cx: &mut Context<GitVolt>) -> Option
                 .child(
                     crate::ui::tooltip::tip("Close (Esc)", div()
                         .id("history-close")
+                        .cursor_pointer()
                         .flex()
                         .flex_none()
                         .size(px(22.))

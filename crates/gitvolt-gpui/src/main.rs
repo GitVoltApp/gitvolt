@@ -4,12 +4,15 @@
 //! `gitvolt-gpui [path]`, or `GITVOLT_OPEN=<path>`, opens a repository.
 #![recursion_limit = "256"]
 
+mod about;
 mod app;
+mod audio;
 mod avatars;
 mod bench;
 mod chrome;
 mod commands;
 mod commit_box;
+mod delimited;
 mod details;
 mod feedback;
 mod glyphs;
@@ -112,13 +115,9 @@ impl AssetSource for Assets {
     }
 }
 
-/// What `system-ui` is here (the web UI's `--font-ui`): fontconfig says, as Chromium asks it.
+/// What `system-ui` is here (the web UI's `--font-ui`), as Chromium finds it.
 fn ui_font() -> SharedString {
-    let asked = std::process::Command::new("fc-match").args(["-f", "%{family[0]}", "system-ui"]).output();
-    match asked {
-        Ok(o) if o.status.success() && !o.stdout.is_empty() => String::from_utf8_lossy(&o.stdout).into_owned().into(),
-        _ => ".SystemUIFont".into(),
-    }
+    settings::fonts::system_ui().map_or(".SystemUIFont".into(), SharedString::from)
 }
 
 /// This build's folder in the user's data, config and cache folders, apart from the CEF app's until the switch; also its
@@ -129,6 +128,11 @@ const APP_DIR: &str = match option_env!("GITVOLT_PREVIEW_ID") {
     Some(_) => "gitvolt-gpui-preview",
     None => "gitvolt-gpui",
 };
+
+/// The preview reads and writes GitVolt's own forge tokens (its keyring service, `gitvolt`, and the file beside it when
+/// there's no keyring), so the accounts copied over with the settings work in both; a token changed in one is the
+/// other's too. Everything else of it stays apart.
+const SHARED_TOKENS: bool = option_env!("GITVOLT_PREVIEW_ID").is_some();
 
 /// The title bar's name: the preview build says it is one.
 const APP_NAME: &str = match option_env!("GITVOLT_PREVIEW_ID") {
@@ -158,7 +162,8 @@ fn with_openers(api: Api, shell_env: Option<Arc<ShellEnv>>) -> Api {
 }
 
 /// The forge layer. As `gitvolt-app`'s `build_api`, in this build's own folders and keyring service: a profile's id is
-/// the same across builds (`default`), so sharing a service would let this build overwrite the app's tokens.
+/// the same across builds (`default`), so sharing a service would let this build overwrite the app's tokens. The
+/// preview shares them on purpose (`SHARED_TOKENS`).
 ///
 /// `GITVOLT_TEST_FORGE=<http://127.0.0.1:port>` (or any scripted run, or `off`) never touches the keyring: tokens go in a
 /// file in the (isolated) data folder, only the fake forge's hosts can be reached, and a link only prints.
@@ -185,7 +190,11 @@ fn with_forge(api: Api, scripted: bool) -> Api {
     }
     let child_env: ChildEnvHook = Arc::new(|_| {});
     let avatar_dir = gitvolt_core::paths::cache_base().map(|c| c.join(APP_DIR).join("forge-avatars"));
-    let tokens = SystemTokenStore::new(Some(Box::new(KeyringBackend::new(APP_DIR))), FileTokenStore::new(data.join("forge-tokens")));
+    let tokens = if SHARED_TOKENS {
+        SystemTokenStore::system(gitvolt_core::paths::data_dir().join("forge-tokens"))
+    } else {
+        SystemTokenStore::new(Some(Box::new(KeyringBackend::new(APP_DIR))), FileTokenStore::new(data.join("forge-tokens")))
+    };
     let api = api.with_forge(Arc::new(Forge::new(ForgeConfig { overrides: Default::default(), only_overrides: false, avatar_dir })), Arc::new(tokens));
     match gitvolt_core::openers::system_url_opener(child_env) {
         Some(opener) => api.with_url_opener(opener),
@@ -324,12 +333,16 @@ fn main() {
         let start_size = saved_window.as_ref().map_or(size(px(1600.), px(900.)), |w| size(px(w.width as f32), px(w.height as f32)));
         // Never all of a monitor (the web's `fit_size`).
         let start_size = cx.primary_display().map_or(start_size, |d| chrome::fit_size(start_size, d.bounds().size, d.visible_bounds().size));
-        let bounds = Bounds::centered(None, start_size, cx);
+        // The saved size and the first one are the screen's pixels, as the web's (its zoom is the page's, not the
+        // window's): the zoomed app opens it at that over the zoom, which the platform scales back up.
+        // Centred as the screen has it, then its size in the app's pixels.
+        let centred = Bounds::centered(None, start_size, cx);
+        let bounds = Bounds::new(centred.origin, zoom::in_app_pixels(start_size));
         let options = WindowOptions {
             window_bounds: Some(if saved_window.as_ref().is_some_and(|w| w.maximized) { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) }),
             titlebar: None,
-            // `tauri.conf.json`'s.
-            window_min_size: Some(size(px(900.), px(500.))),
+            // `tauri.conf.json`'s, the screen's pixels as the web's.
+            window_min_size: Some(zoom::in_app_pixels(size(px(900.), px(500.)))),
             window_decorations: Some(if chrome.custom { WindowDecorations::Client } else { WindowDecorations::Server }),
             app_id: Some(APP_DIR.into()),
             // Measuring: a window behind another isn't throttled to GPUI's 24 Hz.

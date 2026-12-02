@@ -141,6 +141,9 @@ pub struct PdfView {
     pub source_on: bool,
     pane_w: f32,
     pane_h: f32,
+    /// The window's device pixels per pixel: pages are drawn at the zoom times this, a pixel of the page a pixel of the
+    /// screen (pdf.js' `outputScale`), and painted on whole device pixels.
+    pub dpr: f32,
     page: usize,
     wheel: f32,
     drag: PdfDrag,
@@ -173,7 +176,7 @@ fn pages_text(n: Option<usize>) -> String {
 impl PdfView {
     pub fn new(old: Option<u64>, new: Option<u64>, file: bool, retired: Rc<RefCell<Vec<Arc<RenderImage>>>>) -> Self {
         let side = |s: u64| Side { doc: Doc::Loading, size: s, pages: HashMap::new(), busy: false, failed: HashSet::new(), scroll: 0., hscroll: 0. };
-        Self { old: old.map(side), new: new.map(side), file, binary: true, encoding: SharedString::default(), fixed: None, source_on: false, pane_w: 0., pane_h: 0., page: 0, wheel: 0., drag: PdfDrag::None, bounds: Rc::default(), slider_at: Rc::default(), retired }
+        Self { old: old.map(side), new: new.map(side), file, binary: true, encoding: SharedString::default(), fixed: None, source_on: false, pane_w: 0., pane_h: 0., dpr: 1., page: 0, wheel: 0., drag: PdfDrag::None, bounds: Rc::default(), slider_at: Rc::default(), retired }
     }
 
     pub fn both(&self) -> bool {
@@ -378,7 +381,6 @@ impl GitVolt {
 
     /// The next page near each side's view that isn't drawn at this zoom, one at a time a side. Pages far off go.
     pub fn draw_pdf_pages(&mut self, cx: &mut Context<Self>) {
-        let dpr = 1.;
         let repo = self.tabs.get(self.active).map_or(0, |t| t.id);
         let rt = self.rt.clone();
         let Some(diff) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut()) else { return };
@@ -387,11 +389,14 @@ impl GitVolt {
         if pdf.source_on {
             return;
         }
-        let (scale, pane_h, retired) = (pdf.scale(), pdf.pane_h, pdf.retired.clone());
+        let (dpr, pane_h, retired) = (pdf.dpr, pdf.pane_h, pdf.retired.clone());
+        // What a page is drawn at, and kept by: a change of zoom or of the screen's scale draws it again.
+        let scale = pdf.scale() * dpr;
+        let layout_scale = pdf.scale();
         for is_old in [true, false] {
             let Some(side) = pdf.side_mut(is_old) else { continue };
             let Doc::Ready { sizes, worker } = &side.doc else { continue };
-            let near = visible_pages(sizes, scale, side.scroll, pane_h);
+            let near = visible_pages(sizes, layout_scale, side.scroll, pane_h);
             let worker = worker.clone();
             let keep: HashSet<usize> = near.iter().copied().collect();
             let gone: Vec<usize> = side.pages.keys().filter(|p| !keep.contains(p)).copied().collect();
@@ -410,7 +415,7 @@ impl GitVolt {
             let job = rt.spawn_blocking(move || {
                 let mut worker = worker.lock().map_err(|_| None)?;
                 // Past its time or its memory the worker's gone, and with it the document.
-                let drawn = worker.render_page(page as u32, scale * dpr).map_err(|why| worker.is_dead().then_some(why))?;
+                let drawn = worker.render_page(page as u32, scale).map_err(|why| worker.is_dead().then_some(why))?;
                 let rgba = image::RgbaImage::from_raw(drawn.w, drawn.h, drawn.rgba).ok_or(None)?;
                 Ok::<_, Option<String>>(render_image(rgba))
             });
@@ -491,6 +496,18 @@ impl GitVolt {
     }
 }
 
+/// Where a drawn page's picture goes on its paper `at`: at its own size in device pixels when that's the paper's, within
+/// rounding (no scaling, so no blur), else stretched to the paper (a page drawn smaller, past the canvas limit, or one
+/// still from another zoom).
+pub fn page_rect(at: Bounds<Pixels>, image: Size<DevicePixels>, dpr: f32) -> Bounds<Pixels> {
+    let (w, h) = (image.width.0 as f32 / dpr, image.height.0 as f32 / dpr);
+    if (w - at.size.width.as_f32()).abs() <= 1.5 && (h - at.size.height.as_f32()).abs() <= 1.5 {
+        Bounds::new(at.origin, size(px(w), px(h)))
+    } else {
+        at
+    }
+}
+
 fn pane(is_old: bool, label: Option<&'static str>, pdf: &PdfView, cx: &mut Context<GitVolt>) -> AnyElement {
     let Some(side) = pdf.side(is_old) else { return div().into_any_element() };
     let message: Option<SharedString> = match &side.doc {
@@ -526,12 +543,15 @@ fn pane(is_old: bool, label: Option<&'static str>, pdf: &PdfView, cx: &mut Conte
                     if y > (b.origin.y + b.size.height).as_f32() || y + h < b.origin.y.as_f32() {
                         continue;
                     }
-                    let at = Bounds::new(point(px(centre - w / 2.), px(y)), size(px(w), px(h)));
+                    // On whole device pixels, so the page's pixels land on the screen's one for one, unfiltered.
+                    let dpr = window.scale_factor();
+                    let snap = |v: f32| (v * dpr).round() / dpr;
+                    let at = Bounds::new(point(px(snap(centre - w / 2.)), px(snap(y))), size(px(w), px(h)));
                     // The paper's white in every theme.
                     window.paint_quad(fill(at.dilate(px(1.)), theme::image_frame_border()));
                     window.paint_quad(fill(at, gpui::white()));
                     if let Some((_, image)) = pages.iter().find(|(p, _)| *p == i) {
-                        window.paint_image(b, at, Corners::default(), image.clone(), 0, false).ok();
+                        window.paint_image(b.intersect(&at), page_rect(at, image.size(0), dpr), Corners::default(), image.clone(), 0, false).ok();
                     }
                 }
                 // The overview ruler's slider stands in for the scrollbar.
@@ -780,6 +800,19 @@ pub fn pdf_body(pdf: &PdfView, source: Option<AnyElement>, cx: &mut Context<GitV
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn a_page_drawn_at_the_screens_scale_paints_one_pixel_for_one() {
+        let at = Bounds::new(point(px(10.), px(20.)), size(px(612.), px(792.)));
+        // At 125 %: the page drawn 765 × 990 device pixels lands at its own size, not scaled.
+        let r = page_rect(at, size(DevicePixels(765), DevicePixels(990)), 1.25);
+        assert_eq!((r.size.width.as_f32(), r.size.height.as_f32()), (612., 792.));
+        // A pixel over from rounding still isn't scaled.
+        let r = page_rect(at, size(DevicePixels(766), DevicePixels(991)), 1.25);
+        assert_eq!(r.size.width.as_f32(), 612.8);
+        // Drawn smaller (past the canvas limit) or at another zoom: stretched to the paper.
+        assert_eq!(page_rect(at, size(DevicePixels(300), DevicePixels(400)), 1.25), at);
+    }
 
     fn sizes() -> Vec<PageSize> {
         vec![PageSize { w: 100., h: 200. }, PageSize { w: 120., h: 100. }, PageSize { w: 100., h: 300. }]

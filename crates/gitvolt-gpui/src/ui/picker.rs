@@ -10,6 +10,7 @@ use crate::app::icon;
 use crate::theme;
 use gpui::prelude::*;
 use gpui::*;
+use crate::ui::scrollbar::OneAxis;
 use std::rc::Rc;
 
 const WIDTH: f32 = 300.;
@@ -296,6 +297,7 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                 .collect()
         })
         .track_scroll(&list_handle)
+        .one_axis()
         .h(px(list_h - 4.))
         .into_any_element()
     };

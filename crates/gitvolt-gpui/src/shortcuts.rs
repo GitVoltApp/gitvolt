@@ -63,13 +63,6 @@ const HINTS: &[H] = &[
     H { id: "key.rb.msg", section: "Rebase editor", label: "Edit message", keys: &["Enter"], context: "(when a row is selected)" },
     H { id: "key.rb.save", section: "Rebase editor", label: "Save the plan", keys: &["Mod+Enter"], context: "" },
     H { id: "key.rb.cancel", section: "Rebase editor", label: "Cancel", keys: &["Esc"], context: "" },
-    H { id: "lightbox.zoom", section: "Image viewer", label: "Zoom in / out", keys: &["+", "-"], context: "(or the mouse wheel)" },
-    H { id: "lightbox.fit", section: "Image viewer", label: "Fit to the window", keys: &["0"], context: "" },
-    H { id: "lightbox.actual", section: "Image viewer", label: "Actual size (100%)", keys: &["1"], context: "" },
-    H { id: "lightbox.pan", section: "Image viewer", label: "Pan a zoomed image", keys: &["Left", "Right", "Up", "Down"], context: "(or drag it)" },
-    H { id: "lightbox.close", section: "Image viewer", label: "Close", keys: &["Esc"], context: "" },
-    H { id: "lightbox.open", section: "Image viewer", label: "View an image full size", keys: &["Enter"], context: "(when an image in a comment has focus; or click it)" },
-    H { id: "key.mdPreview", section: "Markdown", label: "Switch between Write and Preview", keys: &["Mod+Shift+P"], context: "(when writing a comment or description)" },
     H { id: "key.ghost.open", section: "Navigation", label: "List the hidden branches that start at a commit", keys: &["Enter"], context: "on a commit hidden branches fork from" },
     H { id: "key.ghost.close", section: "Navigation", label: "Close the hidden branches list", keys: &["Esc"], context: "when it is open" },
     H { id: "key.altclick.branch", section: "Navigation", label: "Hide or show a branch, tag or folder", keys: &["Alt+Click"], context: "branch or tag chip, sidebar branch, tag or folder" },
@@ -169,7 +162,12 @@ pub fn sections() -> Vec<Section> {
             continue;
         }
         seen.push(key);
+        // The web actions' own `section`s.
         let section = match c.id.split('.').next().unwrap_or_default() {
+            _ if c.id == "review.submit" => "Merge request",
+            "mr" => "Merge request",
+            "review" => "Diff",
+            "submodule" => "Submodules",
             "irebase" => "Rebase editor",
             "stage" => "Staging",
             "commit" => "Commit message",
@@ -182,10 +180,17 @@ pub fn sections() -> Vec<Section> {
     for h in HINTS {
         add(h.section, Row { id: h.id.to_string(), label: h.label.to_string(), keys: h.keys.iter().map(|k| commands::display_chord(k)).collect(), context: h.context.to_string() });
     }
+    // Only what the web panel lists: its registries are live, so a hint or an action whose module loads or mounts with its
+    // feature (the Markdown editor's, the MR view's and review's, the rebase editor's moves, an edited file's Save) shows
+    // there only once that's been used. This table had every registration site at once, so it listed those too.
+    let order: Vec<&str> = include_str!("../assets/shortcut-order.txt").lines().collect();
+    for (_, rows) in &mut by {
+        rows.retain(|r| order.contains(&r.label.as_str()));
+    }
+    by.retain(|(_, rows)| !rows.is_empty());
     let rank = |t: &str| ORDER.iter().position(|o| *o == t).unwrap_or(ORDER.len());
     by.sort_by(|x, y| rank(&x.0).cmp(&rank(&y.0)).then_with(|| x.0.cmp(&y.0)));
     // In the web's order, which its registries make: `assets/shortcut-order.txt` is that list, read from the panel.
-    let order: Vec<&str> = include_str!("../assets/shortcut-order.txt").lines().collect();
     for (_, rows) in &mut by {
         rows.sort_by_key(|r| order.iter().position(|o| *o == r.label).unwrap_or(order.len()));
     }
@@ -213,7 +218,7 @@ pub fn filter(all: &[Section], q: &str) -> Vec<Section> {
 fn list_view(input: &Entity<TextInput>, window: &Window, cx: &App) -> AnyElement {
     let q = input.read(cx).text().to_string();
     let shown = filter(&sections(), &q);
-    let mut body = div().id("sc-body").flex_1().min_h_0().overflow_y_scroll();
+    let mut body = div().id("sc-body").flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis();
     if shown.is_empty() {
         body = body.child(div().px(px(4.)).py(px(16.)).text_color(theme::text_secondary()).child("No shortcuts match."));
     }
@@ -304,6 +309,29 @@ mod tests {
         assert!(rebase.rows.iter().any(|r| r.keys.iter().any(|k| k.len() == 1)), "its letters: {:?}", rebase.rows);
         assert!(all.iter().flat_map(|s| &s.rows).any(|r| r.id == "file.settings"));
         assert!(all.iter().flat_map(|s| &s.rows).any(|r| r.id == "graph.move"));
+    }
+
+    #[test]
+    fn only_what_the_web_panel_lists_each_once() {
+        let rows: Vec<Row> = sections().into_iter().flat_map(|s| s.rows).collect();
+        let mut ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        ids.sort();
+        let n = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "a row twice");
+        for gone in ["key.mrReply", "key.reviewAdd", "key.mdPreview", "review.comment", "irebase.moveUp", "file.save"] {
+            assert!(!ids.contains(&gone), "{gone}: the web panel lists it only once its feature's up");
+        }
+    }
+
+    #[test]
+    fn the_mr_and_submodule_chords_are_under_their_own_sections() {
+        let all = sections();
+        let section_of = |id: &str| all.iter().find(|s| s.rows.iter().any(|r| r.id == id)).map(|s| s.title.as_str());
+        assert_eq!(section_of("mr.approve"), Some("Merge request"));
+        assert_eq!(section_of("review.submit"), Some("Merge request"));
+        assert_eq!(section_of("submodule.update"), Some("Submodules"));
+        assert!(all[0].rows.iter().all(|r| !r.id.starts_with("mr.") && !r.id.starts_with("submodule.")), "{:?}", all[0].rows);
     }
 
     #[test]

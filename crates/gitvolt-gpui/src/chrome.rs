@@ -265,7 +265,7 @@ pub fn drag_or_click(el: Stateful<Div>, run: impl Fn(&mut GitVolt, &mut Window, 
 }
 
 fn wm_button(id: &'static str, name: &'static str) -> Stateful<Div> {
-    div().id(id).role(Role::Button).aria_label(id).group(id).flex().items_center().justify_center().size(px(24.)).rounded_full().bg(theme::control_bg()).hover(|d| d.bg(theme::control_hover_bg())).child(icon(name, 10., theme::text_normal()).group_hover(id, |d| d.text_color(theme::text_selected())))
+    div().id(id).role(Role::Button).aria_label(id).group(id).cursor_pointer().flex().items_center().justify_center().size(px(24.)).rounded_full().bg(theme::control_bg()).hover(|d| d.bg(theme::control_hover_bg())).child(icon(name, 10., theme::text_normal()).group_hover(id, |d| d.text_color(theme::text_selected())))
 }
 
 /// `WindowButtons`: minimise, maximise and close, in the title bar or the tab bar.

@@ -12,6 +12,7 @@ use gitvolt_core::api::Request;
 use gitvolt_graph::NodeKind;
 use gpui::prelude::*;
 use gpui::*;
+use crate::ui::scrollbar::OneAxis;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -128,6 +129,112 @@ fn chip_inner(c: &Chip, lane: usize, full: bool, lit: bool, row: Option<SharedSt
     chip
 }
 
+/// The live preview's history (`LivePreview.tsx`), as the graph builder lays it out: `feature/trade-ui` forks from main
+/// (row 4), gets two commits beside one on main, and is merged back (row 0).
+pub fn preview_rows() -> Vec<RowView> {
+    const TOP: u32 = 0;
+    const BOTTOM: u32 = 1;
+    const FULL: u32 = 2;
+    let seg = |from: u32, to: u32, half: u32, color: u32| decode_segment(from | (to << 10) | (half << 20) | (color << 22));
+    let local = |name: &str, head: bool, remote: bool| Chip {
+        name: name.to_string().into(),
+        head,
+        local: true,
+        remote,
+        tag: false,
+        remotes: if remote { vec![("origin".to_string(), format!("refs/remotes/origin/{name}"))] } else { Vec::new() },
+        worktree: None,
+    };
+    let row = |n: usize, kind: NodeKind, lane: u16, segments: Vec<Seg>, summary: &str, author: &str, chips: Vec<Chip>| {
+        let email = format!("{}@example.com", author.split(' ').next().unwrap_or_default().to_lowercase());
+        RowView {
+            id: n.to_string().repeat(40).into(),
+            kind,
+            lane,
+            color: lane as u8,
+            segments,
+            summary: summary.to_string().into(),
+            author: author.to_string().into(),
+            date: SharedString::default(),
+            time: 0,
+            sha: SharedString::default(),
+            initials: initials(author).into(),
+            avatar: avatar_lane(author, &email, 10),
+            chips,
+            worktree: None,
+            email,
+            parents: Vec::new(),
+            stash_branch: None,
+            mr_refs: Vec::new(),
+            body: SharedString::default(),
+            wip: None,
+            collapsed: None,
+            fold: None,
+            ghosts: Vec::new(),
+        }
+    };
+    vec![
+        row(1, NodeKind::Merge, 0, vec![seg(0, 0, BOTTOM, 0), seg(0, 1, BOTTOM, 1)], "Merge branch 'feature/trade-ui'", "Mira Okonkwo", vec![local("main", true, true)]),
+        row(2, NodeKind::Commit, 1, vec![seg(0, 0, FULL, 0), seg(1, 1, TOP, 1), seg(1, 1, BOTTOM, 1)], "Trade screen lists the cargo hold", "Tobin Vasquez", vec![local("feature/trade-ui", false, false)]),
+        row(3, NodeKind::Commit, 0, vec![seg(0, 0, TOP, 0), seg(0, 0, BOTTOM, 0), seg(1, 1, FULL, 1)], "Fuel gauge reads the tank", "Mira Okonkwo", Vec::new()),
+        row(4, NodeKind::Commit, 1, vec![seg(0, 0, FULL, 0), seg(1, 1, TOP, 1), seg(1, 1, BOTTOM, 1)], "Trade screen: buy and sell prices", "Tobin Vasquez", Vec::new()),
+        row(5, NodeKind::Commit, 0, vec![seg(0, 0, TOP, 0), seg(1, 0, TOP, 1), seg(0, 0, BOTTOM, 0)], "Cargo hold has a weight limit", "Juno Halloran", Vec::new()),
+    ]
+}
+
+/// The theme editor's live preview of the graph (`PreviewGraph`): a few rows drawn by the graph's own painter and chips, the
+/// third selected with main's dimmed chip, in the applied theme. Inert.
+pub fn preview_graph(width: f32, cx: &App) -> AnyElement {
+    const LABELS: f32 = 120.;
+    const SELECTED: usize = 2;
+    let rows = Rc::new(preview_rows());
+    let graph_w = auto_graph_width(2);
+    let row_h = crate::metrics::row_h();
+    let mut out = div().relative().w(px(width)).h(px(row_h * rows.len() as f32)).overflow_hidden().text_size(px(13.));
+    for (ix, row) in rows.iter().enumerate() {
+        let selected = ix == SELECTED;
+        let dim = selected.then(|| div().flex().flex_none().items_center().h(px(crate::metrics::chip_h())).px(px(5.)).rounded(px(3.)).bg(theme::lane_alpha(0, 0.45)).text_color(theme::text_selected()).opacity(0.5).child("main"));
+        let geometry = RowGeometry { chips_end: chips_end(row, LABELS, cx), graph_x: LABELS, graph_w, clipped: false, selected, head: ix == 0 };
+        let painter = rows.clone();
+        let labels = div()
+            .flex()
+            .flex_none()
+            .w(px(LABELS))
+            .h(px(row_h))
+            .items_center()
+            .gap(px(CHIP_SPACING))
+            .pl(px(crate::metrics::cell_pad()))
+            .overflow_hidden()
+            .when(selected, |d| d.bg(theme::selected_row()))
+            .children(row.chips.iter().map(|c| chip_inner(c, row.color as usize, false, false, None)))
+            .children(dim);
+        let message = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h(px(row_h))
+            .items_center()
+            .px(px(crate::metrics::cell_pad()))
+            .text_color(if selected { theme::text_selected() } else { theme::text_normal() })
+            .when(selected, |d| d.bg(theme::selected_row()))
+            .child(div().min_w_0().truncate().child(row.summary.clone()));
+        out = out.child(
+            div()
+                .absolute()
+                .top(px(ix as f32 * row_h))
+                .left_0()
+                .w(px(width))
+                .h(px(row_h))
+                .flex()
+                .child(canvas(|_, _, _| {}, move |bounds, _, window, cx| paint_row(bounds, &painter[ix], ix, geometry, None, window, cx)).absolute().top_0().left_0().size_full())
+                .child(labels)
+                .child(div().flex_none().w(px(graph_w)))
+                .child(message),
+        );
+    }
+    out.into_any_element()
+}
+
 /// The labels cell: what fits, `+N` for the rest with their list on hover; each chip its own menu and
 /// its branch's focus.
 #[allow(clippy::too_many_arguments)]
@@ -152,7 +259,8 @@ fn chips_cell(row: &RowView, ix: usize, width: f32, selected: bool, group: &Shar
     let hidden = chips.len().saturating_sub(shown);
     let sha = row.id.to_string();
     // Only the chips select the row: a press on the space around them stops here.
-    let mut cell = div().id(("labels", ix)).relative().flex().flex_none().w(px(width)).h(px(crate::metrics::row_h())).items_center().gap(px(CHIP_SPACING)).pl(px(crate::metrics::cell_pad())).overflow_hidden().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).children(rebasing.map(|n| rebasing_chip(n, lane)));
+    // `graph.css`: the row's pointer, but for the Branch/Tag cell's empty space; its chips have their own.
+    let mut cell = div().id(("labels", ix)).cursor_default().relative().flex().flex_none().w(px(width)).h(px(crate::metrics::row_h())).items_center().gap(px(CHIP_SPACING)).pl(px(crate::metrics::cell_pad())).overflow_hidden().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).children(rebasing.map(|n| rebasing_chip(n, lane)));
     for (i, c) in chips.iter().take(shown).enumerate() {
         let (chip, menu_sha, weak, hover) = (c.clone(), sha.clone(), this.clone(), this.clone());
         let (press_chip, press_sha) = (c.clone(), sha.clone());
@@ -677,6 +785,8 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
                         .relative()
                         .flex()
                         .h(px(crate::metrics::row_h()))
+                        // A press selects: `.graph-row`'s pointer.
+                        .cursor_pointer()
                         .on_hover(cx.listener(move |this, entered: &bool, _, cx| this.hover_row(ix, *entered, cx)))
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                             if e.click_count == 2 {
@@ -730,6 +840,8 @@ pub fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context
         }),
     )
     .track_scroll(&tab.list)
+    // A sideways wheel or swipe never scrolls the rows: GPUI turns it into a vertical one on a list that only scrolls down.
+    .one_axis()
     .flex_1()
     .min_w_0();
     // Columns wider than the pane scroll sideways, the header with them and a scrollbar along the bottom, as `.graph-scroll`.
@@ -834,7 +946,29 @@ fn message_card(id: &str, summary: &SharedString, cache: &MessageCache, this: &W
             summary.clone()
         }
     };
-    div().flex_none().w(px(320.)).px(px(8.)).py(px(5.)).rounded(px(4.)).border_1().border_color(theme::section_border()).bg(theme::panel_bg1()).text_color(theme::text_selected()).text_size(px(12.)).line_height(px(16.8)).shadow(crate::ui::shadow(theme::shadow_tooltip(), 2., 8.)).child(text).into_any_element()
+    // `.hover-tooltip.msg-tooltip`: as wide as the message, up to 600 by 400; the summary semibold, the body under it.
+    let (summary, body) = match text.split_once("\n\n") {
+        Some((s, b)) => (SharedString::from(s.to_string()), Some(SharedString::from(b.to_string()))),
+        None => (text, None),
+    };
+    div()
+        .flex_none()
+        .max_w(px(600.))
+        .max_h(px(400.))
+        .overflow_hidden()
+        .px(px(8.))
+        .py(px(5.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(theme::section_border())
+        .bg(theme::panel_bg1())
+        .text_color(theme::text_selected())
+        .text_size(px(12.))
+        .line_height(px(16.8))
+        .shadow(crate::ui::shadow(theme::shadow_tooltip(), 2., 8.))
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(summary))
+        .children(body.map(|b| div().mt(px(8.)).text_color(theme::text_normal()).child(b)))
+        .into_any_element()
 }
 
 /// The graph's scrollbar: its thumb follows the list; a press or a drag jumps the list there.

@@ -338,7 +338,7 @@ fn git_identity(this: &mut GitVolt, _: &'static Def, _: &mut Window, cx: &mut Co
         None => "From your global git config".to_string(),
     };
     let info = this.settings_ui.identity.clone();
-    let desc = |t: String| div().text_size(px(12.)).text_color(theme::text_secondary()).child(t);
+    let desc = |t: String| crate::ui::right_aligned(&t, 12., cx).text_color(theme::text_secondary());
     let mut col = div().flex().flex_col().items_end().min_w_0();
     if let Some(i) = &info {
         if i["identity"].is_object() {
@@ -369,8 +369,15 @@ fn extra_gitconfig(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx:
 }
 
 /// `examplePath`.
+/// `examplePath`: a placeholder under a made-up home, as the web's (`/home/you/…`), not the user's own.
 pub fn example_path(name: &str) -> String {
-    format!("{}/{name}", std::env::var("HOME").unwrap_or_else(|_| "~".into()))
+    if cfg!(windows) {
+        format!("C:\\Users\\you\\{}", name.replace('/', "\\"))
+    } else if cfg!(target_os = "macos") {
+        format!("/Users/you/{name}")
+    } else {
+        format!("/home/you/{name}")
+    }
 }
 
 fn repos_folder(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
@@ -511,7 +518,7 @@ fn host_rows(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx: &mut 
             .flex()
             .gap(px(8.))
             .child(crate::ui::anchor("host-add-box", input_box("host-add-box", added, false, window, cx)))
-            .child(div().flex().flex_none().w(px(87.)).child(controls::select("setting:host-add-kind", kind, Rc::new(options), None, on_kind, cx)))
+            .child(div().flex().flex_none().child(controls::select_as_button("setting:host-add-kind", kind, Rc::new(options), None, on_kind, cx)))
             .child(crate::ui::anchor("setting:host-add", plain_button("host-add-button", "Add", enabled).when(enabled, |d| {
                 d.on_click(cx.listener(move |this, _, _, cx| {
                     let kind = this.settings_ui.host_kind.clone();

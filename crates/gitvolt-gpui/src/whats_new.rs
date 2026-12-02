@@ -262,7 +262,7 @@ impl GitVolt {
             })
             .collect();
         let m = Modal::new(DIALOG, move |_, _| {
-            let mut notes = div().id("whats-new-notes").flex().flex_col().max_h(px(460.)).min_h(px(60.)).overflow_y_scroll().px(px(12.)).pb(px(8.)).rounded(px(6.)).border_1().border_color(theme::section_border()).bg(theme::app_bg());
+            let mut notes = div().id("whats-new-notes").flex().flex_col().max_h(px(460.)).min_h(px(60.)).overflow_y_scroll().restrict_scroll_to_axis().px(px(12.)).pb(px(8.)).rounded(px(6.)).border_1().border_color(theme::section_border()).bg(theme::app_bg());
             if sections.is_empty() {
                 notes = notes.child(div().py(px(8.)).italic().text_color(theme::text_secondary()).child("No notes for this version."));
             }

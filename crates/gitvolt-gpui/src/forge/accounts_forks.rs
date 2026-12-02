@@ -239,7 +239,7 @@ pub fn section(ui: &ForksUi, modal_id: &'static str, window: &mut Window, cx: &m
                 .id("fork-list")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .overflow_y_scroll().restrict_scroll_to_axis()
                 .track_scroll(&ui.scroll)
                 .children(rows)
                 .when_some(tail, |d, t| d.child(div().min_h(px(28.)).flex().items_center().justify_center().child(t)))

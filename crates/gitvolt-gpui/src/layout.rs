@@ -72,6 +72,8 @@ impl GitVolt {
             }
         }
         crate::metrics::set_density(self.prefs["density"].as_str().unwrap_or("standard"));
+        crate::diff::view::load_saved_prefs(&self.prefs);
+        crate::delimited::load_pick(&self.prefs);
         self.saved_columns = v["columns"].clone();
         for kind in KINDS {
             if let Some(h) = v["sidebarPanels"][kind.key()].as_f64() {

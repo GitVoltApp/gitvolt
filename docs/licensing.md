@@ -44,7 +44,15 @@ are printed separately, each with the packages that use it.
 
 ## The GPUI build (`crates/gitvolt-gpui`, not released)
 
-Nothing of the above is wired up for this build yet, and `just licenses` doesn't look at it. What its notices would be made from: the same `cargo about generate --format json --locked --fail -c about.toml`, with `-m crates/gitvolt-gpui/Cargo.toml`, then `scripts/notices.py rust`; plus Zed's crates, which `about.toml`'s `private = { ignore = true }` leaves out as they aren't published (Apache-2.0, so they need their notice all the same); plus what `crates/gitvolt-gpui/assets/generate.mjs` embeds from the web UI's npm packages (Shiki's grammars and themes, the Lucide icons, the editor font under OFL-1.1), which the UI build's plugin only sees in its own bundle. There's no CEF or Chromium to credit, and no dictionary. `docs/decisions/gpui-rewrite.md` has the last check's result.
+`scripts/licenses-gpui.sh` (`just licenses-gpui`) writes its notices into `target/licenses-gpui`, and its About › Open
+source licenses shows them (from `/usr/share/doc/<package>/`, gzipped or not, or from `target/licenses-gpui` for a build
+run from `target/`): `THIRD-PARTY-NOTICES-rust.txt`, the same `cargo about generate --format json --locked --fail -c
+about.toml` with `-m crates/gitvolt-gpui/Cargo.toml`, plus the unpublished crates `about.toml`'s `private = { ignore = true
+}` leaves out (Zed's GPUI and what it's split into, Apache-2.0), from `cargo metadata` (`scripts/notices.py gpui-rust`,
+which refuses any other license for them); `THIRD-PARTY-NOTICES-assets.txt`, the npm packages
+`crates/gitvolt-gpui/assets/generate.mjs` embeds data from (Shiki's grammars and themes with their NOTICE files, the
+Lucide icons, the editor font under OFL-1.1, the emoji lists) with their license files (`notices.py gpui-assets`); and
+`LICENSE`. There's no CEF or Chromium to credit, and no dictionary. `just licenses` doesn't look at this build.
 
 ## How they're generated
 

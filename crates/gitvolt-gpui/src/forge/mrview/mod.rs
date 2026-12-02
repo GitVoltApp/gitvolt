@@ -393,7 +393,7 @@ pub fn mr_flyout(this: &mut GitVolt, room: f32, window: &mut Window, cx: &mut Co
             .child(tip("Open in browser", crate::ui::anchor("mr-browser", head_btn("mr-browser").on_click(cx.listener(move |v, _, _, _| v.forge_open_url(url.clone()))).child(icon("external-link", 14., theme::text_secondary())))));
     }
     head = head.child(tip("Close (Esc)", crate::ui::anchor("mr-close", head_btn("mr-close").on_click(cx.listener(move |v, _, _, cx| v.forge_close_mr(tab, cx))).child(icon("x", 14., theme::text_secondary())))));
-    let mut body = div().id(ElementId::Name(format!("mr-body:{number}").into())).flex().flex_col().flex_1().min_h_0().overflow_y_scroll().gap(px(12.)).pt(px(12.)).pb(px(12.)).pl(px(12.)).pr(px(12.));
+    let mut body = div().id(ElementId::Name(format!("mr-body:{number}").into())).flex().flex_col().flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().gap(px(12.)).pt(px(12.)).pb(px(12.)).pl(px(12.)).pr(px(12.));
     if let Some(ui) = this.tabs.get(this.active).and_then(|t| t.mr_views.get(&number)) {
         body = body.track_scroll(&ui.scroll);
     }

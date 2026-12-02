@@ -292,6 +292,7 @@ impl GitVolt {
         }
         change(&mut self.profile);
         self.colours_cache.borrow_mut().clear();
+        self.sync_side_prefs(cx);
         let body = crate::write::call("saveProfile", json!({ "profile": self.profile }));
         if !cfg!(test) {
             let api = self.api.clone();
@@ -768,7 +769,7 @@ pub fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut Contex
         .min_h_0()
         .child(heading("Recent"))
         .child(filter_box("open-recent-filter", &filter_el, window, cx))
-        .child(div().id("open-recent-list").flex_1().min_h_0().overflow_y_scroll().children(recent_empty).when(!shown.is_empty(), |d| d.child(div().flex().flex_col().mt(px(8.)).children(recent_rows))));
+        .child(div().id("open-recent-list").flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().children(recent_empty).when(!shown.is_empty(), |d| d.child(div().flex().flex_col().mt(px(8.)).children(recent_rows))));
 
     // Open and Clone.
     let dir_focus = stop(&mut screen.focus, "open-directory".into(), cx);
@@ -999,7 +1000,7 @@ pub fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut Contex
         .when(!folders.is_empty(), |d| d.child(div().mb(px(6.)).child(filter_box("open-repos-filter", &repos_filter, window, cx))))
         .when(!chips.is_empty(), |d| d.child(div().flex().flex_col().flex_none().gap(px(2.)).mb(px(4.)).children(chips)))
         .children(scan_error.map(|e| error_text(format!("Couldn't scan: {e}"))))
-        .child(div().id("open-yours-list").flex_1().min_h_0().overflow_y_scroll().child(body));
+        .child(div().id("open-yours-list").flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().child(body));
 
     div()
         .id("open-screen")

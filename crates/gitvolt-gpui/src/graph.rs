@@ -49,6 +49,12 @@ fn patterned(window: &mut Window, x: Pixels, top: f32, bottom: f32, origin_y: Pi
     }
 }
 
+/// `strokeOf`: a ⋮ row's line in from its tip above is dotted too, as its line on down; the layout draws that one solid.
+pub fn stroke_of(seg: Seg, row: &RowView) -> Seg {
+    let into_fold = row.kind == NodeKind::Collapsed && seg.half == HALF_TOP && seg.to == row.lane && !seg.dashed;
+    Seg { dotted: seg.dotted || into_fold, ..seg }
+}
+
 fn paint_segment(window: &mut Window, seg: Seg, origin: Point<Pixels>, content_y: f32, color: Hsla) {
     let (xa, xb) = (origin.x + px(lane_x(seg.from)), origin.x + px(lane_x(seg.to)));
     let (top, mid, bottom) = (origin.y, origin.y + px(crate::metrics::row_h() / 2.), origin.y + px(crate::metrics::row_h()));
@@ -143,7 +149,7 @@ pub fn paint_row(bounds: Bounds<Pixels>, row: &RowView, ix: usize, g: RowGeometr
     let mask = ContentMask { bounds: Bounds::from_corners(point(origin.x, origin.y), point(origin.x + px(area), origin.y + px(crate::metrics::row_h()))) };
     window.with_content_mask(Some(mask), |window| {
         for seg in &row.segments {
-            paint_segment(window, *seg, origin, content_y, theme::lane(seg.color as usize));
+            paint_segment(window, stroke_of(*seg, row), origin, content_y, theme::lane(seg.color as usize));
         }
     });
     let centre_y = origin.y + px(crate::metrics::row_h() / 2.);
@@ -158,4 +164,24 @@ pub fn paint_row(bounds: Bounds<Pixels>, row: &RowView, ix: usize, g: RowGeometr
         window.paint_quad(fill(shade, linear_gradient(90., linear_color_stop(Hsla::transparent_black(), 0.), linear_color_stop(theme::collapse_strip(), 1.))));
     }
     window.paint_quad(fill(Bounds::from_corners(point(column_end - px(RAIL_W), band_top), point(column_end, band_bottom)), color));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    // Web: draw.test.ts, "a collapsed row draws no node and a dotted lane".
+    #[test]
+    fn a_fold_rows_line_in_from_its_tip_is_dotted_as_its_line_on() {
+        let mut rows = crate::table::preview_rows();
+        let row = &mut rows[2];
+        row.kind = NodeKind::Collapsed;
+        let seg = |from: u16, to: u16, half: u8| Seg { from, to, half, color: 0, dashed: false, dotted: false };
+        assert!(stroke_of(seg(0, 0, HALF_TOP), row).dotted, "in from the tip");
+        assert!(!stroke_of(seg(1, 1, HALF_TOP), row).dotted, "another lane through the row");
+        assert!(!stroke_of(seg(0, 0, HALF_BOTTOM), row).dotted, "on down: the layout's own mark");
+        row.kind = NodeKind::Commit;
+        assert!(!stroke_of(seg(0, 0, HALF_TOP), row).dotted);
+    }
 }

@@ -90,11 +90,16 @@ impl Ui {
 
     /// The width of `text` in the UI font.
     pub(crate) fn measure(&self, text: &str, size: f32, weight: FontWeight) -> f32 {
+        self.advance(text, size, weight).ceil()
+    }
+
+    /// `measure` unrounded: where text set word by word must place each word, as one line of it would.
+    pub(crate) fn advance(&self, text: &str, size: f32, weight: FontWeight) -> f32 {
         self.measurer.as_ref().map_or(text.chars().count() as f32 * size * 0.6, |m| {
             let mut font = self.font.clone().unwrap_or_else(|| gpui::font(".SystemUIFont"));
             font.weight = weight;
             let run = TextRun { len: text.len(), font, color: gpui::black(), background_color: None, underline: None, strikethrough: None };
-            m.shape_line(SharedString::from(text.to_string()), px(size), &[run], None).width.as_f32().ceil()
+            m.shape_line(SharedString::from(text.to_string()), px(size), &[run], None).width.as_f32()
         })
     }
 
@@ -247,6 +252,16 @@ pub(crate) fn set_anchor(key: SharedString, bounds: Bounds<Pixels>, cx: &mut App
 /// last word within a space of the edge went to the next line. A space's room past the edge gives the browser's breaks.
 pub fn hanging(el: Div) -> Div {
     el.mr(px(-3.))
+}
+
+/// Right-aligned text that wraps as a browser's `text-align: right`: GPUI aligns a wrapped line with the space it broke at,
+/// so that line stopped a space short of the edge. Here each word is its own box in a wrapping row, a space apart: boxes
+/// of the words' unrounded advances, as a text box rounded up to the pixel widened every space by up to one.
+pub fn right_aligned(text: &str, size: f32, cx: &App) -> Div {
+    let ui = Ui::get(cx);
+    let space = ui.advance(" ", size, FontWeight::NORMAL);
+    let words = text.split(' ').filter(|w| !w.is_empty()).map(|w| div().flex_none().w(px(ui.advance(w, size, FontWeight::NORMAL))).whitespace_nowrap().child(w.to_string()));
+    div().flex().flex_wrap().justify_end().gap_x(px(space)).text_size(px(size)).children(words)
 }
 
 pub fn overlays(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {

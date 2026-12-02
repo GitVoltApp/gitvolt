@@ -57,15 +57,10 @@ pub struct Spec {
     pub delay_ms: u64,
 }
 
-/// `--motion-base`.
-const FADE_SECS: f32 = 0.15;
-
 struct Shown {
     spec: Spec,
     bounds: Bounds<Pixels>,
     pointer: Point<Pixels>,
-    /// When it first drew: it fades in from there.
-    drawn: Option<std::time::Instant>,
 }
 
 #[derive(Default)]
@@ -113,7 +108,7 @@ pub fn show_at(text: impl Into<SharedString>, bounds: Bounds<Pixels>, placement:
     tips.pending = None;
     tips.generation += 1;
     tips.imperative = true;
-    tips.shown = Some(Shown { spec: Spec { content: Content::Text(text.into()), placement, delay_ms: 0 }, bounds, drawn: None, pointer: bounds.origin });
+    tips.shown = Some(Shown { spec: Spec { content: Content::Text(text.into()), placement, delay_ms: 0 }, bounds, pointer: bounds.origin });
     cx.refresh_windows();
 }
 
@@ -123,7 +118,7 @@ pub fn show_card_at(key: impl Into<SharedString>, build: Build, bounds: Bounds<P
     tips.pending = None;
     tips.generation += 1;
     tips.imperative = true;
-    tips.shown = Some(Shown { spec: Spec { content: Content::Card { key: key.into(), build }, placement, delay_ms: 0 }, bounds, drawn: None, pointer: bounds.origin });
+    tips.shown = Some(Shown { spec: Spec { content: Content::Card { key: key.into(), build }, placement, delay_ms: 0 }, bounds, pointer: bounds.origin });
     cx.refresh_windows();
 }
 
@@ -140,12 +135,12 @@ fn start(spec: Spec, bounds: Bounds<Pixels>, pointer: Point<Pixels>, cx: &mut Ap
     tips.generation += 1;
     if delay == 0 {
         tips.pending = None;
-        tips.shown = Some(Shown { spec, bounds, pointer, drawn: None });
+        tips.shown = Some(Shown { spec, bounds, pointer });
         cx.refresh_windows();
         return;
     }
     let had = tips.shown.take().is_some();
-    tips.pending = Some(Shown { spec, bounds, pointer, drawn: None });
+    tips.pending = Some(Shown { spec, bounds, pointer });
     let generation = tips.generation;
     if had {
         cx.refresh_windows();
@@ -236,15 +231,7 @@ fn anchor_key(c: &Content) -> SharedString {
 }
 
 pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let opacity = {
-        let shown = Ui::get_mut(cx).tips.shown.as_mut()?;
-        let t = shown.drawn.get_or_insert_with(std::time::Instant::now).elapsed().as_secs_f32() / FADE_SECS;
-        if t < 1. && !cfg!(test) {
-            window.request_animation_frame();
-        }
-        // `--motion-base`: ease-in.
-        (t * t).min(1.)
-    };
+    // Whole at once: the web UI's 150 ms ease-in fade read as a delay (maintainer, round 1), so it's gone here.
     let ui = Ui::get(cx);
     let s = ui.tips.shown.as_ref()?;
     let spec = s.spec.clone();
@@ -277,7 +264,6 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                 .line_height(px(LINE_H))
                 .shadow(super::shadow(theme::shadow_tooltip(), 2., 8.))
                 .overflow_hidden()
-                .opacity(opacity)
                 .child(div().w(px(wrap)).child(text));
             Some(el.into_any_element())
         }
@@ -289,7 +275,7 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                 let (left, top) = position(placement, anchor, pointer, w, h, vw, vh);
                 point(px(left), px(top))
             });
-            Some(div().absolute().top_0().left_0().size_full().opacity(opacity).child(placed).into_any_element())
+            Some(div().absolute().top_0().left_0().size_full().child(placed).into_any_element())
         }
     }
 }
@@ -406,13 +392,16 @@ impl Element for Anchor {
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), hitbox: &mut Option<Hitbox>, window: &mut Window, cx: &mut App) {
+        // Before the child's: capture runs in paint order, so a target inside this one (a chip's icon) has the last word and
+        // wins while the pointer's on it, and this one's comes back when it leaves for here (`HoverTooltip`'s one at a time).
+        if let (Some(hitbox), Some(spec)) = (hitbox.take(), self.spec.take()) {
+            window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && hitbox.is_hovered(window) {
+                    Ui::get_mut(cx).tips.candidate = Some((spec.clone(), bounds));
+                }
+            });
+        }
         self.child.paint(window, cx);
-        let (Some(hitbox), Some(spec)) = (hitbox.take(), self.spec.take()) else { return };
-        window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
-            if phase == DispatchPhase::Capture && hitbox.is_hovered(window) {
-                Ui::get_mut(cx).tips.candidate = Some((spec.clone(), bounds));
-            }
-        });
     }
 }
 
@@ -430,6 +419,7 @@ mod tests {
                 .relative()
                 .child(tip("First", div().id("a").w(px(50.)).h(px(20.))))
                 .child(tip("Second", div().id("b").w(px(50.)).h(px(20.))).delay(500))
+                .child(tip("Outer", div().id("c").flex().w(px(100.)).h(px(20.)).child(tip("Inner", div().id("d").ml(px(50.)).w(px(20.)).h(px(20.))))))
                 .children(super::super::overlays(window, cx))
         }
     }
@@ -471,5 +461,16 @@ mod tests {
         assert_eq!(text(&mut cx).as_deref(), Some("Second"));
         cx.simulate_keystrokes("escape");
         assert_eq!(text(&mut cx), None);
+    }
+
+    #[gpui::test]
+    fn one_at_a_time_the_innermost_wins_and_leaving_it_gives_the_outer_back(cx: &mut TestAppContext) {
+        let mut cx = open(cx);
+        cx.simulate_mouse_move(point(px(10.), px(50.)), None, Modifiers::none());
+        assert_eq!(text(&mut cx).as_deref(), Some("Outer"));
+        cx.simulate_mouse_move(point(px(60.), px(50.)), None, Modifiers::none());
+        assert_eq!(text(&mut cx).as_deref(), Some("Inner"), "at once, in the outer's place");
+        cx.simulate_mouse_move(point(px(90.), px(50.)), None, Modifiers::none());
+        assert_eq!(text(&mut cx).as_deref(), Some("Outer"));
     }
 }

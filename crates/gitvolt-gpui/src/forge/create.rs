@@ -1101,7 +1101,7 @@ pub fn create_flyout(this: &mut GitVolt, room: f32, window: &mut Window, cx: &mu
     };
     let head = div().flex().flex_none().items_center().gap(px(6.)).pt(px(8.)).pb(px(8.)).pl(px(12.)).pr(px(8.)).border_b_1().border_color(theme::section_border()).text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text_selected()).child(heading).child(close);
 
-    let mut body = div().id("create-body").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().gap(px(14.)).pt(px(14.)).pb(px(14.)).px(px(14.)).track_scroll(&ui.scroll);
+    let mut body = div().id("create-body").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().gap(px(14.)).pt(px(14.)).pb(px(14.)).px(px(14.)).track_scroll(&ui.scroll);
     let mut foot: Option<AnyElement> = None;
     match (&ui.problem, &c, &d) {
         (Some(p), _, _) => {
@@ -1230,7 +1230,7 @@ fn create_form(this: &mut GitVolt, tab: u32, c: &CreateContext, d: &MrDraft, win
         }))
     });
     let commit_list = commits_open.then(|| {
-        let mut list = div().id("create-commits").flex().flex_col().py(px(4.)).max_h(px(200.)).overflow_y_scroll().border_t_1().border_color(theme::section_border());
+        let mut list = div().id("create-commits").flex().flex_col().py(px(4.)).max_h(px(200.)).overflow_y_scroll().restrict_scroll_to_axis().border_t_1().border_color(theme::section_border());
         for (i, (sha, summary)) in ui.commits.iter().enumerate() {
             let s2 = sha.clone();
             list = list.child(div().id(("create-commit", i)).flex().items_baseline().gap(px(8.)).px(px(12.)).py(px(3.)).text_size(px(12.)).text_color(theme::text_normal()).cursor_pointer().hover(|d| d.bg(theme::hover_row())).child(div().flex_none().font_family(crate::app::MONO_FONT).text_color(theme::text_secondary()).child(sha.chars().take(7).collect::<String>())).child(div().min_w_0().truncate().child(summary.clone())).on_click(cx.listener(move |v, _, _, cx| v.go_to_sha(&s2, cx))));

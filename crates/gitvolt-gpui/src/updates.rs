@@ -354,7 +354,7 @@ impl GitVolt {
                     _ => {}
                 }
             }
-            let mut notes = div().id("update-notes").flex().flex_col().gap(px(8.)).max_h(px(320.)).overflow_y_scroll();
+            let mut notes = div().id("update-notes").flex().flex_col().gap(px(8.)).max_h(px(320.)).overflow_y_scroll().restrict_scroll_to_axis();
             if !sections.iter().any(|(_, v)| v.is_some()) {
                 notes = notes.child(div().italic().text_color(theme::text_secondary()).child("No release notes."));
             } else {

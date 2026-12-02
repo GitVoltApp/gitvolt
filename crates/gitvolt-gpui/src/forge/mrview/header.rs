@@ -263,7 +263,7 @@ fn branch_card(this: &mut GitVolt, tab: u32, kind: ForgeKind, mr: &ForgeMr, deta
     });
     let commit_list = (ui.commits_open).then(|| {
         let commits = if let RangeState::Ready { commits: Some(c), .. } = &ui.stats { c.clone() } else { Vec::new() };
-        let mut list = div().id("mr-commits").flex().flex_col().py(px(4.)).max_h(px(200.)).overflow_y_scroll().border_t_1().border_color(theme::section_border());
+        let mut list = div().id("mr-commits").flex().flex_col().py(px(4.)).max_h(px(200.)).overflow_y_scroll().restrict_scroll_to_axis().border_t_1().border_color(theme::section_border());
         for (i, (sha, summary)) in commits.into_iter().enumerate() {
             let shown = in_graph.as_ref().is_some_and(|g| g.by_sha.contains_key(&sha));
             let short = sha.chars().take(7).collect::<String>();
