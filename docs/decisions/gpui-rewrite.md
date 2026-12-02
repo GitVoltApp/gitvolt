@@ -4,7 +4,55 @@
 `crates/gitvolt-gpui` draws GitVolt's main view natively from the same `gitvolt-core`. It reads, and writes
 through the same `Request`s as the web UI, so hooks, config, credentials and the journal behave the same.
 **The rewrite's goal is the current look, 1:1. The app is ported but for what "Not there yet" and "Differences from the web UI" name, the largest being films (they open in the system's player) and pages (they open in the browser), and it has run on Linux only.**
-The branch is on GitVolt 1.8.1 and main at 3d91c14, with the UI ported up to 1.6.3 and main at de85bd2 (sections below; what 1.7.0 to 1.8.1 added is under "Not there yet").
+The branch is on GitVolt 1.8.1 and main at 334b0eab, with the UI ported up to it (sections below), and the Keyboard Shortcuts panel as main's 05cc2ef.
+
+## GitVolt 1.7.0 to 1.8.1 and main (334b0eab)
+
+What their UI gained beyond de85bd2, `git log de85bd2..334b0eab -- ui/src crates/gitvolt-core/src/api`; the core's half
+of each was already here, the branch building against their core:
+
+- **Ported, stash just some files (`sync/stash.rs`, `wip/rows.rs`):** a WIP file's and folder's menu has "Stash staged
+  changes" / "Stash unstaged changes" after Stage and Discard (`stashPush`'s `paths` and `part`), greyed by a queued
+  commit, an operation in the worktree or a conflicted file under the folder, none on a submodule; "Add … to
+  "<latest stash>"" beside it (`into`), its name cut as `shortStashName`; Ctrl+Alt+Shift+S on the open WIP file
+  (`stash.file`). The undo labels are the core's journal's.
+- **Ported, Merge with a merge commit (`refs/integrate.rs`):** a branch HEAD's could fast-forward to offers
+  Fast-forward and, beside it, Merge (`mergeCommit`, both parents kept); diverged or not loaded, a plain merge. The
+  drop menu reuses the rows.
+- **Ported, window focus rechecks (`app/recheck.rs`):** `recheckRepo` 300 ms after the window gets the focus, a blur
+  first cancelling it, one at a time.
+- **Ported, a closed tab lets go of its repository (`app/lifecycle.rs`):** `holdRepo` by the tab's state id as it
+  opens, `releaseRepo` as it closes or a profile switch clears the strip.
+- **Ported, raw bytes (`diff.rs`'s `Contents`):** `blobBytes`' bytes go to the image, PDF and media views as they
+  came; base64 stays only for `data:` URLs and forge images, which arrive so. The 16 MB question for those files is
+  the core's `tooLarge`, so here too.
+- **Ported, File History closes its walk (`history.rs`):** `fileHistoryClose` when it closes, another file's takes its
+  place or its tab closes. Its list was drawn row by row (GPUI's `List`) and paged by 200 from the walk already.
+- **Ported, the panel edges by keyboard (`sidebar/actions.rs`'s `edge_key`):** a press on the sidebar's or the details
+  panel's edge gives it the keyboard; ←/→ 16 px, Home, End, Enter the default; a press elsewhere takes it back. The
+  details panel's edge is 4 px and blue hovered or keyboard-focused, as `.panel-resizer`.
+- **Ported, the first background fetch waits (`feedback/schedule.rs`):** a just-opened tab's comes 3 s after its first
+  graph lands (`FIRST_FETCH_SETTLE`); it came at once on opening.
+- **Ported, the Keyboard Shortcuts panel (`shortcuts.rs`):** exactly main's exported list (`ui/src/shortcuts/all.json`,
+  `assets/shortcuts.json`), every section and row in its order, keys shown as the bound chords they name. A test
+  holds every row to what's bound here with the same keys; that brought Alt+4 (focus the diff), Ctrl+Shift+V
+  (Source / Rendered or Table) and Shift+↓/↑ stepping changes outside a field. Back and Forward (Alt+←/→, the mouse's
+  buttons) are listed but not bound: the visited-history isn't in this build.
+- **Ported, text:** a forced push says "Force pushed X with lease (rebased locally)".
+- **In the core, so here too:** a rebase's HEAD poll every 40 ms sending `refsUpdated` per pick (each reloads the
+  graph; one during a read reads once more after it, which a test pins); a HEAD move reading only new commits; push
+  to a branch the remote has by name; a CLI commit re-reading status; reads refreshing the index; `merge-tree`
+  conflict prediction; the forge's fewer requests.
+- **Checked, already here:** a click on deleted lines above line 1 copies them (`removed_lines_at` is by row, not by
+  Monaco's zone; a whole-file deletion's test); one tooltip at a time (one `shown`), and the chip stack is a tooltip
+  card here, which takes no pointer, so no other tooltip can cover its rows; main and develop first in the sidebar
+  (`trunk_ranker`).
+- **Doesn't apply:** graph deltas (`since`, `GraphReply`): they cut what crosses the IPC; this build takes the typed
+  payload in process (`Api::graph_payload`), and redraws every frame anyway. Monaco's legacy algorithm and model
+  cache, typing after a save (Monaco's model), hidden tabs' canvases and PDFs, the message pump, the spare renderer,
+  deferred filters and pickers built when opened (React's rendering work).
+- **Not ported:** a Markdown or CSV file shown Rendered still builds its source diff at once, where the web's waits
+  for Source.
 
 ## GitVolt 1.6.3 and main (de85bd2)
 
@@ -187,29 +235,7 @@ Markdown (`src/md/`) is pulldown-cmark into a tree of its own, the web's plugins
 ## Not there yet
 
 By size of the work: spell check, and macOS and Windows checks. In the diff: moved-code detection and code lens. In the forge: comments on a rendered Markdown diff's blocks, and a forge-hosted video in a body (`forgeVideo`, `forgeOpenVideo`).
-In the details panel: "vs 1st parent" on a merge.
-
-**GitVolt 1.7.0 to 1.8.1 (main at 3d91c14):** this build was rebased onto them and builds against their core, so it
-has what the core does on its own: reads refreshing the index, fewer status runs around writes, Pop and Apply keeping
-other files staged, conflict prediction with `git merge-tree`, the forge's
-fewer requests and bounded caches, the background fetch's one connection per remote, the watcher's fixes. What their UI
-gained that isn't here yet:
-
-- **Stash just some files** from a WIP list (a file's or folder's menu, Ctrl+Alt+Shift+S), each part popped back where
-  it was, and **Add … to the latest stash** (`stashPush`'s `paths`, `part` and `into`). Stash here still takes everything.
-- **Merge with a merge commit when a fast-forward would do** (`integrate`'s `mergeCommit` kind): a branch that's only
-  behind still offers only Fast-forward here.
-- **Window focus rechecks** what the watcher missed (`recheckRepo`).
-- **A closed tab lets go of its repository** (`holdRepo`, `releaseRepo`): handles stay until quit here, as before.
-- **Images, PDFs and media as raw bytes:** the core marks those sides `raw` and `blobBytes` reads them; this build
-  reads them so too (`diff::read_contents`) but encodes them to base64 for its views as before, keeping the cost the web lost.
-- **Graph deltas** (`graph`'s `since`, `GraphReply`): this build reads a whole payload each time, typed
-  (`Api::graph_payload`), with no JSON between. A rebase's commits showing as each lands isn't checked here.
-- **File History closes its walk** with its view (`fileHistoryClose`); here the core stops it after a minute idle.
-- **The sidebar's edge by keyboard** (←/→, Home/End), and a click on deleted lines above line 1 copying them.
-
-The rest of their changes are Chromium's or Monaco's (the message pump's backoff, the spare renderer, hidden tabs'
-canvases, Monaco's legacy diff algorithm and its model cache) or the web UI's own rendering work.
+In the details panel: "vs 1st parent" on a merge. In navigation: Back and Forward through the visited MRs, files and commits (Alt+←/→, the mouse's buttons).
 
 The forge's flows ran by script against the harness's fake forge only (GitLab, GitHub, Forgejo), never a real one; by real input against the same fake forge, GitLab only.
 
