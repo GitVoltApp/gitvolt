@@ -442,6 +442,7 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
     let input_entity = cx.entity();
     let rows = diff.rows.clone();
     let body_cell = diff.body.clone();
+    let has_zones = !diff.zones.is_empty();
     let scroll = diff.scroll;
     let (gutter, wrap) = (diff.gutter(), diff.wrap);
     let hscroll = diff.hscroll;
@@ -478,7 +479,11 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
             canvas(
                 move |_, _, _| {},
                 move |bounds, _, window, cx| {
-                    body_cell.set(bounds);
+                    // Review cards are placed by the body's last width: a width that changed under them (a panel opened
+                    // or closed beside, a mode's switch) draws again, so none stays as narrow as the body was.
+                    if body_cell.replace(bounds).size.width != bounds.size.width && has_zones {
+                        window.refresh();
+                    }
                     if let Some(focus) = &editor {
                         caret_cell.set(caret_at.filter(|_| focus.is_focused(window)));
                         window.handle_input(focus, ElementInputHandler::new(bounds, input_entity.clone()), cx);
