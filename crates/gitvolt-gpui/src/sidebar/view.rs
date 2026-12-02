@@ -259,8 +259,15 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
             .right(px(-3.))
             .w(px(6.))
             .cursor(CursorStyle::ResizeLeftRight)
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+            .track_focus(&this.edge_focus[0])
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                if this.edge_key(crate::sidebar::Edge::Sidebar, &e.keystroke, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
+                window.focus(&this.edge_focus[0], cx);
                 if e.click_count == 2 {
                     this.sidebar_w = DEFAULT_SIDEBAR_W;
                     this.save_layout();

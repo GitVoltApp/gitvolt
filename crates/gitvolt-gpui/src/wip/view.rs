@@ -573,6 +573,6 @@ pub(crate) fn wip_panel(v: &GitVolt, tab: &Tab, width: f32, height: f32, window:
         .child(header)
         .child(div().flex().flex_col().flex_1().min_h_0().overflow_hidden().child(view_bar).children(filter_row).children(conflicted).child(split))
         .child(commit_box)
-        .child(crate::details::details_resizer(width, cx))
+        .child(crate::details::details_resizer(width, &v.edge_focus[1], cx))
         .into_any_element()
 }
