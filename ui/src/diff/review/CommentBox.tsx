@@ -4,7 +4,6 @@ import { clearDraft, draftKey, setDraft, useReplyDrafts } from '../../forge/mrvi
 import { addToReview, commentNow, useReview } from '../../forge/review/session';
 import { MarkdownField } from '../../markdown/MarkdownField';
 import { linesBase, MdSuggestionBase } from '../../markdown/suggestion';
-import { registerKeyHints } from '../../shortcuts/hints';
 import { currentOrigin, type Origin } from '../../ui/arm/origin';
 import { confirmAction } from '../../ui/ConfirmDialog';
 import { HoverTooltip } from '../../ui/HoverTooltip';
@@ -127,9 +126,3 @@ export function CommentBox({ tabId, anchor, suggestion, onDone, onCancel, disabl
     </form>
   );
 }
-
-// Shown in the Keyboard Shortcuts panel (Ctrl+/); metadata only.
-registerKeyHints([
-  { id: 'key.reviewAdd', section: 'Merge request', label: 'Add the comment to your review', keys: ['Mod+Enter'], context: '(when writing a comment in the diff)', source: 'diff/review/CommentBox.tsx' },
-  { id: 'key.reviewCancel', section: 'Merge request', label: 'Cancel the comment (arms first when it has text)', keys: ['Esc'], context: '(when writing a comment in the diff)', source: 'diff/review/CommentBox.tsx' },
-]);

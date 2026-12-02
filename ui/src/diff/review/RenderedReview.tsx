@@ -5,7 +5,6 @@ import { shownItem, type PlacedItem } from '../../forge/review/model';
 import { useReview, useReviewMrHead, useReviewPlacements } from '../../forge/review/session';
 import { BlockSlotContext, type BlockSlots, type SrcSides } from '../../markdown/blockSlot';
 import { useRepoView } from '../../repo/store';
-import { registerKeyHints } from '../../shortcuts/hints';
 import { useToast } from '../../ui/toastStore';
 import { setBlockCommenter } from './blockComment';
 import { reviewModeOf, type ReviewModeOf } from './mode';
@@ -203,8 +202,3 @@ export function RenderedReview({ tabId, path, pane, modified, children }: { tabI
     </>
   );
 }
-
-// Shown in the Keyboard Shortcuts panel (Ctrl+/); metadata only.
-registerKeyHints([
-  { id: 'key.renderedReviewCardLeave', section: 'Merge request', label: 'Leave the comment card for the rendered diff', keys: ['Esc'], context: '(on a comment card in the rendered Markdown diff)', source: 'diff/review/RenderedReview.tsx' },
-]);

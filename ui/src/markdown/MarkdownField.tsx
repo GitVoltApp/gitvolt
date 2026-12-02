@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { registerKeyHints } from '../shortcuts/hints';
 import { Markdown } from './lazy';
 import type { MarkdownContext, MdFlavor } from './types';
 import { useCompletion } from './useCompletion';
@@ -133,8 +132,3 @@ function MarkdownMark() {
     </svg>
   );
 }
-
-// Shown in the Keyboard Shortcuts panel (Ctrl+/); metadata only.
-registerKeyHints([
-  { id: 'key.mdPreview', section: 'Markdown', label: 'Switch between Write and Preview', keys: ['Mod+Shift+P'], context: '(when writing a comment or description)', source: 'markdown/MarkdownField.tsx' },
-]);

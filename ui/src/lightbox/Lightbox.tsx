@@ -5,7 +5,6 @@ import { useModalKeys } from '../app/modalKeys';
 import { copyImage } from '../image/copyImage';
 import { centered, clampView, fitScale, nextStepIndex, pixelated, wheelAccumulator, ZOOM_STEPS, zoomAround, type View } from '../image/zoom';
 import { openExternal } from '../markdown/actions';
-import { registerKeyHints } from '../shortcuts/hints';
 import { HoverTooltip } from '../ui/HoverTooltip';
 import { useToast } from '../ui/toastStore';
 import { useLightbox, type LightboxItem } from './store';
@@ -194,12 +193,3 @@ function LightboxView({ item }: { item: LightboxItem }) {
     </div>
   );
 }
-
-registerKeyHints([
-  { id: 'lightbox.zoom', section: 'Image viewer', label: 'Zoom in / out', keys: ['+', '-'], context: '(or the mouse wheel)', source: 'lightbox/Lightbox.tsx' },
-  { id: 'lightbox.fit', section: 'Image viewer', label: 'Fit to the window', keys: ['0'], source: 'lightbox/Lightbox.tsx' },
-  { id: 'lightbox.actual', section: 'Image viewer', label: 'Actual size (100%)', keys: ['1'], source: 'lightbox/Lightbox.tsx' },
-  { id: 'lightbox.pan', section: 'Image viewer', label: 'Pan a zoomed image', keys: ['Left', 'Right', 'Up', 'Down'], context: '(or drag it)', source: 'lightbox/Lightbox.tsx' },
-  { id: 'lightbox.close', section: 'Image viewer', label: 'Close', keys: ['Esc'], source: 'lightbox/Lightbox.tsx' },
-  { id: 'lightbox.open', section: 'Image viewer', label: 'View an image full size', keys: ['Enter'], context: '(when an image in a comment has focus; or click it)', source: 'markdown/MdImage.tsx' },
-]);

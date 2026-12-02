@@ -5,7 +5,6 @@ import type { ForgeDiscussion } from '../../api/gen/ForgeDiscussion';
 import type { ForgeKind } from '../../api/gen/ForgeKind';
 import type { ForgeNote } from '../../api/gen/ForgeNote';
 import { MarkdownField } from '../../markdown/MarkdownField';
-import { registerKeyHints } from '../../shortcuts/hints';
 import { mrRef } from '../labels';
 import { patchForge, useTabForgeField } from '../mrStore';
 import { clearDraft, draftKey, setDraft, useReplyDrafts } from './drafts';
@@ -80,9 +79,3 @@ export function ThreadReply({ tabId, kind, number, d }: { tabId: string; kind: F
   const toggle = d.resolvable ? (d.resolved ? 'unresolve' : 'resolve') : undefined;
   return <div className="mr-thread-foot"><ReplyBox tabId={tabId} number={number} discussion={d.id} toggle={toggle} onDone={() => { clearDraft(draftKey(tabId, number, d.id)); setOpen(false); }} /></div>;
 }
-
-// Shown in the Keyboard Shortcuts panel (Ctrl+/); metadata only.
-registerKeyHints([
-  { id: 'key.mrReply', section: 'Merge request', label: 'Send the comment or reply', keys: ['Mod+Enter'], context: '(when writing a comment)', source: 'forge/mrview/ReplyBox.tsx' },
-  { id: 'key.mrReplyResolve', section: 'Merge request', label: 'Reply and resolve the thread (or unresolve it)', keys: ['Mod+Shift+Enter'], context: '(when replying in a resolvable thread)', source: 'forge/mrview/ReplyBox.tsx' },
-]);

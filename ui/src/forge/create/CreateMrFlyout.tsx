@@ -12,7 +12,6 @@ import { openMenuAt } from '../../menu/menuStore';
 import { pressOpener } from '../../menu/pressDrag';
 import type { MenuRow } from '../../menu/types';
 import { stackBase, stackFor, stacksOf } from '../../stacks/detect';
-import { registerKeyHints } from '../../shortcuts/hints';
 import { openPushUpstream, pushBranch } from '../../sync/push';
 import { confirmAction } from '../../ui/ConfirmDialog';
 import { FlyoutFrame } from '../../ui/flyout/FlyoutFrame';
@@ -404,7 +403,3 @@ export function CreateMrFlyout({ tabId, props: { branch }, close: closeFrame }: 
     </FlyoutFrame>
   );
 }
-
-registerKeyHints([
-  { id: 'key.mrCreate', section: 'Merge request', label: 'Create the merge/pull request', keys: ['Mod+Enter'], context: '(when writing the title or description)', source: 'forge/create/CreateMrFlyout.tsx' },
-]);

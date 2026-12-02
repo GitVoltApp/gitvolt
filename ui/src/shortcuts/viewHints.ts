@@ -2,8 +2,9 @@ import { registerKeyHints, type KeyHint } from './hints';
 
 /**
  * Hints for the view-local keys: handlers in a component's own onKeyDown (they need focus in that
- * view), so no registry sees them. Each hint names its `source` file; `hints.test.ts` fails when a
- * file with a key handler is neither named here (or at a registration site) nor exempt there.
+ * view), so no registry sees them; and those of lazily loaded features, so the panel lists every
+ * key from the start. Each hint names its `source` file; `hints.test.ts` fails when a file with a
+ * key handler is neither named here (or at a registration site) nor exempt there.
  */
 const h = (id: string, section: string, label: string, keys: string[], source: string, context?: string): KeyHint => ({ id, section, label, keys, source, context });
 
@@ -62,4 +63,32 @@ registerKeyHints([
   // Image diff (image/ImageDiff.tsx)
   h('img.swipe', 'Diff', 'Move the swipe handle', ['Left', 'Right'], 'image/ImageDiff.tsx', '(when the swipe handle has focus)'),
   h('diff.save', 'Diff', 'Save the working copy', ['Mod+S'], 'diff/DiffPanel.tsx', '(when editing a file)'),
+  // Declared here, not beside their handlers: those modules load lazily (the Markdown editor, the
+  // MR/PR view and review, the image viewer, the text-size keys), and the panel lists every key
+  // from the start. `source` still names the handler's file.
+  { id: 'key.textSizeIn', section: 'Diff', label: 'Larger text (over code: the code; over rendered Markdown: the reading text; also Ctrl+wheel)', keys: ['Mod+='], source: 'diff/fontZoom.ts' },
+  { id: 'key.textSizeOut', section: 'Diff', label: 'Smaller text (over a file or diff)', keys: ['Mod+-'], source: 'diff/fontZoom.ts' },
+  { id: 'key.textSizeReset', section: 'Diff', label: 'Reset the text size (over a file or diff)', keys: ['Mod+0'], source: 'diff/fontZoom.ts' },
+  { id: 'key.stackCreate', section: 'Merge request', label: 'Create the stack of merge/pull requests', keys: ['Mod+Enter'], context: '(in the Create stack dialog)', source: 'forge/stack/CreateStackDialog.tsx' },
+  { id: 'key.reviewAdd', section: 'Merge request', label: 'Add the comment to your review', keys: ['Mod+Enter'], context: '(when writing a comment in the diff)', source: 'diff/review/CommentBox.tsx' },
+  { id: 'key.reviewCancel', section: 'Merge request', label: 'Cancel the comment (arms first when it has text)', keys: ['Esc'], context: '(when writing a comment in the diff)', source: 'diff/review/CommentBox.tsx' },
+  { id: 'key.reviewDraftSave', section: 'Merge request', label: 'Save the edited pending comment', keys: ['Mod+Enter'], context: '(when editing a pending comment in the diff)', source: 'diff/review/DraftCard.tsx' },
+  { id: 'key.reviewDraftCancel', section: 'Merge request', label: 'Leave the edit', keys: ['Esc'], context: '(when editing a pending comment in the diff)', source: 'diff/review/DraftCard.tsx' },
+  { id: 'key.mrNoteSave', section: 'Merge request', label: 'Save the edited comment', keys: ['Mod+Enter'], context: '(when editing a comment)', source: 'forge/mrview/NoteActions.tsx' },
+  { id: 'key.mrNoteCancel', section: 'Merge request', label: 'Cancel the edit, or close the reaction picker', keys: ['Esc'], context: '(when editing a comment or picking a reaction)', source: 'forge/mrview/NoteActions.tsx' },
+  { id: 'key.mrReply', section: 'Merge request', label: 'Send the comment or reply', keys: ['Mod+Enter'], context: '(when writing a comment)', source: 'forge/mrview/ReplyBox.tsx' },
+  { id: 'key.mrReplyResolve', section: 'Merge request', label: 'Reply and resolve the thread (or unresolve it)', keys: ['Mod+Shift+Enter'], context: '(when replying in a resolvable thread)', source: 'forge/mrview/ReplyBox.tsx' },
+  { id: 'key.reviewCardLeave', section: 'Merge request', label: 'Leave the comment card for the diff', keys: ['Esc'], context: '(on a comment card in the diff)', source: 'diff/review/ActiveReview.tsx' },
+  { id: 'key.reviewIconExpand', section: 'Merge request', label: 'Expand a collapsed thread', keys: ['Enter', 'Space'], context: "(on its avatar in the diff's gutter; F9 goes there)", source: 'diff/monaco/reviewZones.ts' },
+  { id: 'key.reviewIconLeave', section: 'Merge request', label: 'Leave a collapsed thread for the diff', keys: ['Esc'], context: "(on its avatar in the diff's gutter)", source: 'diff/monaco/reviewZones.ts' },
+  { id: 'key.renderedReviewCardLeave', section: 'Merge request', label: 'Leave the comment card for the rendered diff', keys: ['Esc'], context: '(on a comment card in the rendered Markdown diff)', source: 'diff/review/RenderedReview.tsx' },
+  { id: 'key.mrCreate', section: 'Merge request', label: 'Create the merge/pull request', keys: ['Mod+Enter'], context: '(when writing the title or description)', source: 'forge/create/CreateMrFlyout.tsx' },
+  { id: 'key.mrReview', section: 'Merge request', label: 'Submit the review (Comment, Approve or Request changes)', keys: ['Mod+Enter'], context: '(in the review composer)', source: 'forge/mrview/MrActions.tsx' },
+  { id: 'lightbox.zoom', section: 'Image viewer', label: 'Zoom in / out', keys: ['+', '-'], context: '(or the mouse wheel)', source: 'lightbox/Lightbox.tsx' },
+  { id: 'lightbox.fit', section: 'Image viewer', label: 'Fit to the window', keys: ['0'], source: 'lightbox/Lightbox.tsx' },
+  { id: 'lightbox.actual', section: 'Image viewer', label: 'Actual size (100%)', keys: ['1'], source: 'lightbox/Lightbox.tsx' },
+  { id: 'lightbox.pan', section: 'Image viewer', label: 'Pan a zoomed image', keys: ['Left', 'Right', 'Up', 'Down'], context: '(or drag it)', source: 'lightbox/Lightbox.tsx' },
+  { id: 'lightbox.close', section: 'Image viewer', label: 'Close', keys: ['Esc'], source: 'lightbox/Lightbox.tsx' },
+  { id: 'lightbox.open', section: 'Image viewer', label: 'View an image full size', keys: ['Enter'], context: '(when an image in a comment has focus; or click it)', source: 'markdown/MdImage.tsx' },
+  { id: 'key.mdPreview', section: 'Markdown', label: 'Switch between Write and Preview', keys: ['Mod+Shift+P'], context: '(when writing a comment or description)', source: 'markdown/MarkdownField.tsx' },
 ]);

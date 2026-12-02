@@ -8,7 +8,6 @@ import { Markdown } from '../../markdown/lazy';
 import { MR_BODY_MAX_BYTES } from '../../markdown/limits';
 import { MarkdownField } from '../../markdown/MarkdownField';
 import { MdSuggestionBase, positionBase } from '../../markdown/suggestion';
-import { registerKeyHints } from '../../shortcuts/hints';
 import { currentOrigin } from '../../ui/arm/origin';
 import { confirmAction } from '../../ui/ConfirmDialog';
 import { HoverTooltip } from '../../ui/HoverTooltip';
@@ -124,9 +123,3 @@ export function DraftCard({ tabId, draft, outdated, onGone }: { tabId: string; d
     </article>
   );
 }
-
-// Shown in the Keyboard Shortcuts panel (Ctrl+/); metadata only.
-registerKeyHints([
-  { id: 'key.reviewDraftSave', section: 'Merge request', label: 'Save the edited pending comment', keys: ['Mod+Enter'], context: '(when editing a pending comment in the diff)', source: 'diff/review/DraftCard.tsx' },
-  { id: 'key.reviewDraftCancel', section: 'Merge request', label: 'Leave the edit', keys: ['Esc'], context: '(when editing a pending comment in the diff)', source: 'diff/review/DraftCard.tsx' },
-]);

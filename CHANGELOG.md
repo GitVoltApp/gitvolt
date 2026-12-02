@@ -5,6 +5,10 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Changed
+
+- **The Keyboard Shortcuts panel lists every shortcut from the start,** not only after you have opened the Markdown editor, a merge request or a review.
+
 ### Fixed
 
 - **An index refresh no longer wakes the file watcher.** `git status` rewriting the index (in a terminal, or GitVolt's own reads) woke it for an empty pass each time.

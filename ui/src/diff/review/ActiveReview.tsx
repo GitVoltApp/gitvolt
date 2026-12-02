@@ -3,7 +3,6 @@ import { createPortal, flushSync } from 'react-dom';
 import { useLend } from '../../app/lent';
 import { anchorFor, anchorSpan, fromMonacoSide } from '../../forge/review/model';
 import { useReview, useReviewPlacements } from '../../forge/review/session';
-import { registerKeyHints } from '../../shortcuts/hints';
 import { useToast } from '../../ui/toastStore';
 import type { MonacoHost } from '../monaco/host';
 import { ICON_CLASS } from '../monaco/reviewZones';
@@ -166,10 +165,3 @@ export function ActiveReview({ tabId, path, mode }: { tabId: string; path: strin
     </ReviewNewText>
   );
 }
-
-// Shown in the Keyboard Shortcuts panel (Ctrl+/); metadata only.
-registerKeyHints([
-  { id: 'key.reviewCardLeave', section: 'Merge request', label: 'Leave the comment card for the diff', keys: ['Esc'], context: '(on a comment card in the diff)', source: 'diff/review/ActiveReview.tsx' },
-  { id: 'key.reviewIconExpand', section: 'Merge request', label: 'Expand a collapsed thread', keys: ['Enter', 'Space'], context: "(on its avatar in the diff's gutter; F9 goes there)", source: 'diff/monaco/reviewZones.ts' },
-  { id: 'key.reviewIconLeave', section: 'Merge request', label: 'Leave a collapsed thread for the diff', keys: ['Esc'], context: "(on its avatar in the diff's gutter)", source: 'diff/monaco/reviewZones.ts' },
-]);

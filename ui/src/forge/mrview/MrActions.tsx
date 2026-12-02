@@ -15,7 +15,6 @@ import { currentOrigin } from '../../ui/arm/origin';
 import { confirmAction } from '../../ui/ConfirmDialog';
 import { HoverTooltip } from '../../ui/HoverTooltip';
 import { useToast } from '../../ui/toastStore';
-import { registerKeyHints } from '../../shortcuts/hints';
 import { forgeName, mrRef } from '../labels';
 import { useForge } from '../mrStore';
 import { EditMr } from './EditMr';
@@ -280,8 +279,3 @@ export function MrForms({ tabId, kind, mr, detail, actions: a }: { tabId: string
     </PendingReview>
   );
 }
-
-// Shown in the Keyboard Shortcuts panel (Ctrl+/); metadata only.
-registerKeyHints([
-  { id: 'key.mrReview', section: 'Merge request', label: 'Submit the review (Comment, Approve or Request changes)', keys: ['Mod+Enter'], context: '(in the review composer)', source: 'forge/mrview/MrActions.tsx' },
-]);

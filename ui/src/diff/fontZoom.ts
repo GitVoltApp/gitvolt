@@ -1,6 +1,5 @@
 import { useMemo, type CSSProperties } from 'react';
 import { useAppState } from '../app/state';
-import { registerKeyHints } from '../shortcuts/hints';
 import { clampReadingFont, READING_FONT_SIZE } from '../theme/fontSettings';
 import { registerKeys } from '../ui/keyRouter';
 import { useToast } from '../ui/toastStore';
@@ -106,10 +105,3 @@ export function installFontZoom(): () => void {
     window.removeEventListener('wheel', onWheel, { capture: true });
   };
 }
-
-// Shown in the Keyboard Shortcuts panel (Ctrl+/); metadata only.
-registerKeyHints([
-  { id: 'key.textSizeIn', section: 'Diff', label: 'Larger text (over code: the code; over rendered Markdown: the reading text; also Ctrl+wheel)', keys: ['Mod+='], source: 'diff/fontZoom.ts' },
-  { id: 'key.textSizeOut', section: 'Diff', label: 'Smaller text (over a file or diff)', keys: ['Mod+-'], source: 'diff/fontZoom.ts' },
-  { id: 'key.textSizeReset', section: 'Diff', label: 'Reset the text size (over a file or diff)', keys: ['Mod+0'], source: 'diff/fontZoom.ts' },
-]);

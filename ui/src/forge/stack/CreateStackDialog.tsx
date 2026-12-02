@@ -4,7 +4,6 @@ import { api, errorMessage } from '../../api/client';
 import type { StackView } from '../../api/gen/StackView';
 import { isTopModal, useModalKeys } from '../../app/modalKeys';
 import { registerAppSlot } from '../../app/slots';
-import { registerKeyHints } from '../../shortcuts/hints';
 import type { Stack } from '../../stacks/detect';
 import { useKeys } from '../../ui/keyRouter';
 import { useToast } from '../../ui/toastStore';
@@ -113,7 +112,3 @@ function Form({ req }: { req: Req }) {
 }
 
 export const offCreateStackDialog = registerAppSlot('overlay', 'createStack', CreateStackDialog);
-
-registerKeyHints([
-  { id: 'key.stackCreate', section: 'Merge request', label: 'Create the stack of merge/pull requests', keys: ['Mod+Enter'], context: '(in the Create stack dialog)', source: 'forge/stack/CreateStackDialog.tsx' },
-]);
