@@ -368,6 +368,7 @@ fn main() {
                 v.listen(cx);
                 cx.observe_window_activation(window, |this, window, cx| {
                     this.forge_on_focus(window.is_window_active(), cx);
+                    this.recheck_on_focus(window.is_window_active(), cx);
                     if window.is_window_active() {
                         this.lfs_on_focus(cx);
                         this.fetch_on_focus(cx);
