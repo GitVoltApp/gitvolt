@@ -131,6 +131,52 @@ async fn a_growing_file_is_read_at_most_every_stream_interval() {
     assert_eq!(added, Some(30), "the last run counted every line");
 }
 
+/// A file git ignores, appended to every 100 ms in a tracked folder (a container's log): once
+/// its writes keep coming, git is asked once whether it's ignored, and from then on they run
+/// nothing and don't even wake the loop, however long it grows. A `.gitignore` that stops
+/// ignoring it makes its writes count again.
+#[cfg(target_os = "linux")] // exact git-run counts in a time window (inotify's timing)
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ignored_growing_file_runs_no_git_once_asked() {
+    let r = TestRepo::new();
+    fixtures::basic(&r);
+    r.write(".gitignore", "*.log\n");
+    let (api, id, mut rx) = watched(&r).await;
+    let wt = canonical(r.path());
+    file_list(&api, id, &wt, false).await;
+    let log = r.path().join("app.log");
+    let mut text = String::new();
+    let mut grow = async |n: usize| {
+        for _ in 0..n {
+            text.push_str("line\n");
+            std::fs::write(&log, &text).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let m = mark(&api);
+    grow(15).await;
+    tokio::time::sleep(STREAM_INTERVAL).await;
+    assert_eq!(ran_since(&api, m, "check-ignore", None), 1, "{:?}", ran_after(&api, m));
+    assert!(ran_since(&api, m, "status", None) <= 2, "{:?}", ran_after(&api, m));
+    let (m, woken) = (mark(&api), wakeups(&api, id));
+    grow(20).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(ran_after(&api, m), Vec::<String>::new());
+    assert_eq!(wakeups(&api, id), woken, "its writes never reach the loop");
+    while next_change(&mut rx, Duration::from_millis(50)).await.is_some() {}
+    r.write(".gitignore", "*.tmp\n");
+    loop {
+        change_naming(&mut rx, &wt).await;
+        if paths(&file_list(&api, id, &wt, false).await).iter().any(|p| p == "app.log") {
+            break;
+        }
+    }
+    let m = mark(&api);
+    grow(3).await;
+    change_naming(&mut rx, &wt).await;
+    assert!(ran_since(&api, m, "status", None) >= 1, "{:?}", ran_after(&api, m));
+}
+
 /// While one file streams, a save to another file is read at once.
 #[tokio::test(flavor = "multi_thread")]
 async fn another_path_changing_ends_the_stream_back_off() {

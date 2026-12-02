@@ -11,6 +11,9 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Fixed
 
+- **Ignored files that keep growing no longer make GitVolt re-read status (performance).** A log that a
+  container or a dev server appends to, inside a tracked folder but gitignored, re-ran `git status` every
+  few seconds; it's now asked about once and its writes are left alone.
 - **An index refresh no longer wakes the file watcher.** `git status` rewriting the index (in a terminal, or GitVolt's own reads) woke it for an empty pass each time.
 
 ## [1.8.1] - 2026-12-01

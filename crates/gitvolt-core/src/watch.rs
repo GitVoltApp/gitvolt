@@ -30,7 +30,7 @@ use crate::events::EventBus;
 use crate::git::GitCli;
 use crate::snapshot::WipCache;
 use crate::worktree::list_worktrees;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -132,6 +132,16 @@ struct Shared {
     absorbed: std::sync::Mutex<Absorbed>,
     /// The common dir and the worktrees, for `absorb_git` (set at launch, kept by `respec`).
     layout: std::sync::Mutex<(PathBuf, Vec<WatchedWorktree>)>,
+    /// Files `git check-ignore` found ignored while their writes kept coming (`Loop::drop_ignored`):
+    /// their events are dropped as they arrive, before they wake the loop.
+    ignored: std::sync::RwLock<HashSet<PathBuf>>,
+}
+
+impl Shared {
+    /// Whether every path of `ev` is a file found ignored.
+    fn all_ignored(&self, ev: &notify::Event) -> bool {
+        !ev.need_rescan() && !ev.paths.is_empty() && self.ignored.read().is_ok_and(|set| !set.is_empty() && ev.paths.iter().all(|p| set.contains(p)))
+    }
 }
 
 #[derive(Default)]
@@ -213,7 +223,7 @@ impl RepoWatcher {
 
     fn pending(wip: Arc<WipCache>) -> (Self, Handles) {
         static SERIAL: AtomicU64 = AtomicU64::new(0);
-        let shared = Arc::new(Shared { serial: SERIAL.fetch_add(1, Ordering::Relaxed), wakeups: AtomicU64::new(0), degraded: AtomicBool::new(false), lost: AtomicBool::new(false), watches: AtomicUsize::new(0), holds: AtomicUsize::new(0), released: tokio::sync::Notify::new(), absorbed: Default::default(), layout: std::sync::Mutex::new((PathBuf::new(), Vec::new())) });
+        let shared = Arc::new(Shared { serial: SERIAL.fetch_add(1, Ordering::Relaxed), wakeups: AtomicU64::new(0), degraded: AtomicBool::new(false), lost: AtomicBool::new(false), watches: AtomicUsize::new(0), holds: AtomicUsize::new(0), released: tokio::sync::Notify::new(), absorbed: Default::default(), layout: std::sync::Mutex::new((PathBuf::new(), Vec::new())), ignored: Default::default() });
         let stop = CancellationToken::new();
         let (ready_tx, ready) = watch::channel(false);
         let (tx, rx) = mpsc::unbounded_channel();

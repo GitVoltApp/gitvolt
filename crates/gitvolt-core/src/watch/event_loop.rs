@@ -23,6 +23,7 @@ use super::git_state::{changed_kinds, git_state, index_stat, moved_tips, GitStat
 use super::lists::untracked_counts;
 use super::plan::{plan_capped, untracked_dirs, WatchPlan, Watches};
 
+mod ignored;
 mod pacing;
 
 #[derive(Default)]
@@ -51,6 +52,8 @@ struct Batch {
     urgent: BTreeSet<PathBuf>,
     /// Roots whose HEAD changed.
     heads: BTreeSet<PathBuf>,
+    /// A `.gitignore`, `info/exclude` or the config changed: what's ignored may have.
+    excludes: bool,
     /// Per worktree root: when its latest file change arrived.
     arrived: HashMap<PathBuf, Instant>,
     /// Per worktree root: when its latest HEAD or index change arrived.
@@ -111,6 +114,9 @@ impl Batch {
             if *p == linked || p.parent() == Some(linked.as_path()) {
                 self.topology = true;
                 continue;
+            }
+            if p.file_name().is_some_and(|n| n == ".gitignore") || *p == spec.common_dir.join("info").join("exclude") {
+                self.excludes = true;
             }
             if let Some(c) = classify(p, &spec.common_dir, &spec.worktrees) {
                 self.kinds.insert(c.kind);
@@ -173,9 +179,10 @@ pub(super) fn watched_worktrees(list: &[Worktree]) -> Vec<WatchedWorktree> {
 
 /// Sets up inotify for `spec` and spawns the watch loop (blocking; see `RepoWatcher::start`).
 pub(super) fn launch(spec: WatchSpec, cli: GitCli, wip: Arc<WipCache>, bus: EventBus, h: Handles, tuning: Tuning) -> Result<(), GbError> {
-    let (tx, deaf) = (h.tx.clone(), tuning.deaf.clone());
+    let (tx, deaf, shared) = (h.tx.clone(), tuning.deaf.clone(), h.shared.clone());
     let handler = move |res: notify::Result<notify::Event>| match res {
         Ok(_) if deaf.as_ref().is_some_and(|d| d.load(Ordering::SeqCst)) => {}
+        Ok(ev) if shared.all_ignored(&ev) => {}
         Ok(ev) if relevant(&ev) => {
             let _ = tx.send(ev);
         }
@@ -222,6 +229,7 @@ pub(super) fn launch(spec: WatchSpec, cli: GitCli, wip: Arc<WipCache>, bus: Even
         index_stats: HashMap::new(),
         last_rescan: None,
         held_rescan: None,
+        ignore: HashMap::new(),
     };
     tokio::spawn(state.run(h.rx, h.recheck, h.ready));
     Ok(())
@@ -265,6 +273,9 @@ struct Loop {
     last_rescan: Option<Instant>,
     /// A rescan held back until `RESCAN_INTERVAL` after the last one: when, and what lost events.
     held_rescan: Option<(Instant, String)>,
+    /// Per worktree root: files whose writes kept coming, by whether `git check-ignore` found
+    /// them ignored (`drop_ignored`).
+    ignore: HashMap<PathBuf, ignored::Answers>,
     /// `WipCache::now` once the watches were in place: a status read stamped later sees what
     /// changed before the watch, so the first pass may share it.
     armed: u64,
@@ -334,6 +345,7 @@ impl Loop {
             }
             batch.recheck = !replies.is_empty();
             self.drop_refresh_writes(&mut batch);
+            self.drop_ignored(&mut batch).await;
             self.schedule(&mut batch);
             if batch.is_empty() {
                 continue;
