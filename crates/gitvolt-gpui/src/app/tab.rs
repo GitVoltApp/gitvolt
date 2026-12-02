@@ -117,6 +117,8 @@ pub(crate) struct Tab {
     /// The WIP row, once the graph that has it arrives.
     pub(crate) reveal_wip: bool,
     pub(crate) last_fetch: Option<std::time::Instant>,
+    /// When its first graph read landed (or failed): a tab that never fetched waits `FIRST_FETCH_SETTLE` after it.
+    pub(crate) first_graph_at: Option<std::time::Instant>,
     /// "Fetch skipped: authentication required", until a fetch succeeds.
     pub(crate) fetch_skipped: Option<String>,
     pub(crate) column_prefs: ColumnPrefs,
@@ -215,6 +217,7 @@ impl Tab {
             pending: HashMap::new(),
             reveal_wip: false,
             last_fetch: None,
+            first_graph_at: None,
             fetch_skipped: None,
             column_prefs: ColumnPrefs::default(),
             hidden_columns: HashSet::new(),

@@ -180,6 +180,13 @@ impl GitVolt {
             this.update(cx, |this, cx| {
                 let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
                 tab.loading = false;
+                if tab.first_graph_at.is_none() {
+                    tab.first_graph_at = Some(std::time::Instant::now());
+                    if tab.last_fetch.is_none() {
+                        this.fetch_after_settle(repo, cx);
+                    }
+                }
+                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
                 let was_wip = tab.is_wip_selected();
                 match result {
                     Ok(Ok((graph, sections, raw))) => {
