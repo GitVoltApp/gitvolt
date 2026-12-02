@@ -16,21 +16,22 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// Over this many characters (about 8 MB), a file shows its source rather than a table (`TABLE_MAX_CHARS`).
-pub const TABLE_MAX_CHARS: usize = 8 * 1024 * 1024;
-pub const TABLE_TOO_LARGE: &str = "Over 8 MB: the source shows instead of the table";
+const TABLE_MAX_CHARS: usize = 8 * 1024 * 1024;
+const TABLE_TOO_LARGE: &str = "Over 8 MB: the source shows instead of the table";
 /// Over this many columns, the source shows instead: every row draws all its cells.
-pub const MAX_COLUMNS: usize = 500;
-pub const TOO_MANY_COLUMNS: &str = "Over 500 columns: the source shows instead of the table";
+const MAX_COLUMNS: usize = 500;
+const TOO_MANY_COLUMNS: &str = "Over 500 columns: the source shows instead of the table";
 /// Over this many rows a side, Diff View shows the source diff instead of the table diff.
-pub const TABLE_DIFF_MAX_ROWS: usize = 50_000;
-pub const TABLE_DIFF_TOO_LARGE: &str = "Over 50,000 rows: the source diff shows instead";
+const TABLE_DIFF_MAX_ROWS: usize = 50_000;
+const TABLE_DIFF_TOO_LARGE: &str = "Over 50,000 rows: the source diff shows instead";
 /// Lining rows up that takes longer than this gives up, for the source diff.
 const TABLE_DIFF_BUDGET: Duration = Duration::from_millis(750);
-pub const TABLE_DIFF_GAVE_UP: &str = "Too many changes to line up by row: the source diff shows instead";
+const TABLE_DIFF_GAVE_UP: &str = "Too many changes to line up by row: the source diff shows instead";
 /// Why the text-diff tools are off while a table diff shows (`DiffToolbar`'s).
-pub const TABLE_MODE_TIP: &str = "The table diff lines rows up in one column: pick Source for Hunk, Inline or Split";
-pub const TABLE_WHITESPACE_TIP: &str = "The table diff compares cells exactly";
-pub const TABLE_WRAP_TIP: &str = "Table cells stay on one line";
+pub(crate) const TABLE_MODE_TIP: &str =
+    "The table diff lines rows up in one column: pick Source for Hunk, Inline or Split";
+pub(crate) const TABLE_WHITESPACE_TIP: &str = "The table diff compares cells exactly";
+pub(crate) const TABLE_WRAP_TIP: &str = "Table cells stay on one line";
 /// A column's width in characters: at least, at most (a longer cell is cut off with an ellipsis).
 const MIN_CH: f32 = 3.;
 const MAX_CH: f32 = 40.;
@@ -44,17 +45,17 @@ thread_local! {
     static SOURCE_PICKED: Cell<bool> = const { Cell::new(false) };
 }
 
-pub fn source_picked() -> bool {
+pub(crate) fn source_picked() -> bool {
     SOURCE_PICKED.with(Cell::get)
 }
 
 /// From the layout file's `prefs`.
-pub fn load_pick(prefs: &serde_json::Value) {
+pub(crate) fn load_pick(prefs: &serde_json::Value) {
     SOURCE_PICKED.with(|c| c.set(prefs["tableView"] == "source"));
 }
 
 /// A `.csv` or `.tsv` path's delimiter; `None` for any other file.
-pub fn delimiter_of(path: &str) -> Option<u8> {
+pub(crate) fn delimiter_of(path: &str) -> Option<u8> {
     let name = path.rsplit('/').next().unwrap_or(path);
     let (stem, ext) = name.rsplit_once('.')?;
     if stem.is_empty() {
@@ -68,7 +69,7 @@ pub fn delimiter_of(path: &str) -> Option<u8> {
 }
 
 /// A diff's delimiter: the new path's, else the old one's (a rename to or from a table name). File View: the path's.
-pub fn delimiter_for(file: &FileChange, view: ViewKind) -> Option<u8> {
+pub(crate) fn delimiter_for(file: &FileChange, view: ViewKind) -> Option<u8> {
     delimiter_of(&file.path)
         .or_else(|| if view == ViewKind::Diff { file.old_path.as_deref().and_then(delimiter_of) } else { None })
 }
@@ -77,7 +78,7 @@ pub fn delimiter_for(file: &FileChange, view: ViewKind) -> Option<u8> {
 /// CRLF, LF or a lone CR; a leading BOM is dropped; rows may have any number of cells; a quote inside an unquoted field is
 /// text; text after a closing quote joins the field; an unclosed quote runs to the end; a final line break starts no row.
 /// It stops after `max_rows` rows.
-pub fn parse_delimited(text: &str, delimiter: u8, max_rows: usize) -> Vec<Vec<String>> {
+fn parse_delimited(text: &str, delimiter: u8, max_rows: usize) -> Vec<Vec<String>> {
     let b = text.as_bytes();
     let n = b.len();
     let mut rows = Vec::new();
@@ -149,7 +150,7 @@ pub fn parse_delimited(text: &str, delimiter: u8, max_rows: usize) -> Vec<Vec<St
 }
 
 /// A cell that reads as a number: an integer, a decimal, an exponent, a sign, thousands separators, a trailing percent.
-pub fn is_numeric(cell: &str) -> bool {
+fn is_numeric(cell: &str) -> bool {
     static NUMBER: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     NUMBER
         .get_or_init(|| {
@@ -161,13 +162,13 @@ pub fn is_numeric(cell: &str) -> bool {
 
 /// A parsed file: its header (the first row) and the rows under it. `truncated`: more rows than asked for.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Table {
-    pub header: Vec<String>,
-    pub rows: Vec<Vec<String>>,
-    pub truncated: bool,
+pub(crate) struct Table {
+    header: Vec<String>,
+    rows: Vec<Vec<String>>,
+    truncated: bool,
 }
 
-pub fn parse_table(text: &str, delimiter: u8, max_rows: usize) -> Table {
+fn parse_table(text: &str, delimiter: u8, max_rows: usize) -> Table {
     let mut cells = parse_delimited(text, delimiter, max_rows.saturating_add(2));
     let header = if cells.is_empty() { Vec::new() } else { cells.remove(0) };
     let truncated = cells.len() > max_rows;
@@ -175,21 +176,21 @@ pub fn parse_table(text: &str, delimiter: u8, max_rows: usize) -> Table {
     Table { header, rows: cells, truncated }
 }
 
-pub fn column_count<'a>(header: &[String], rows: impl IntoIterator<Item = &'a Vec<String>>) -> usize {
+fn column_count<'a>(header: &[String], rows: impl IntoIterator<Item = &'a Vec<String>>) -> usize {
     rows.into_iter().map(Vec::len).fold(header.len(), usize::max)
 }
 
 /// A cell's text on its one line: each line break is a ↵.
-pub fn display_cell(cell: &str) -> String {
+fn display_cell(cell: &str) -> String {
     cell.replace("\r\n", "↵").replace(['\r', '\n'], "↵")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Column {
+struct Column {
     /// Width in characters of the table's text.
-    pub ch: f32,
+    ch: f32,
     /// Every sampled cell that isn't empty is a number: right-aligned, monospace.
-    pub numeric: bool,
+    numeric: bool,
 }
 
 /// The most cells of a column measured, the longest first (by characters): bounds the work on a wide sample.
@@ -197,15 +198,15 @@ const MEASURED_CELLS: usize = 100;
 
 /// A text's width on its one line, in characters of the table's text (its "0"): `bold` the header, `mono` a numeric
 /// column. One a character without a font (`char_measure`).
-pub type Measure<'a> = &'a dyn Fn(&str, bool, bool) -> f32;
+type Measure<'a> = &'a dyn Fn(&str, bool, bool) -> f32;
 
-pub fn char_measure(text: &str, _: bool, _: bool) -> f32 {
+fn char_measure(text: &str, _: bool, _: bool) -> f32 {
     text.chars().count() as f32
 }
 
 /// Each column's width and alignment from the header and a sample of rows (`measureColumns`): the header and the
 /// longest cells measured, up to a tenth.
-pub fn measure_columns(header: &[String], rows: &[&Vec<String>], measure: Measure) -> Vec<Column> {
+fn measure_columns(header: &[String], rows: &[&Vec<String>], measure: Measure) -> Vec<Column> {
     let some: Vec<&Vec<String>> = if rows.len() <= SAMPLE_ROWS * 2 {
         rows.to_vec()
     } else {
@@ -247,7 +248,7 @@ pub fn measure_columns(header: &[String], rows: &[&Vec<String>], measure: Measur
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RowKind {
+pub(crate) enum RowKind {
     Same,
     Added,
     Removed,
@@ -256,26 +257,26 @@ pub enum RowKind {
 /// One row of the table diff: its 1-based row numbers on each side (the header isn't counted); on a removed row and the
 /// added row it became, which cells differ; `header`: the old header, removed.
 #[derive(Debug, Clone, PartialEq)]
-pub struct DiffRow {
-    pub kind: RowKind,
-    pub cells: Vec<String>,
-    pub old: Option<usize>,
-    pub new: Option<usize>,
-    pub changed: Option<Vec<bool>>,
-    pub header: bool,
+struct DiffRow {
+    kind: RowKind,
+    cells: Vec<String>,
+    old: Option<usize>,
+    new: Option<usize>,
+    changed: Option<Vec<bool>>,
+    header: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct TableDiff {
-    pub header: Vec<String>,
+pub(crate) struct TableDiff {
+    header: Vec<String>,
     /// The header's cells that differ from the old header's; `None` when it didn't change.
-    pub header_changed: Option<Vec<bool>>,
-    pub rows: Vec<DiffRow>,
+    header_changed: Option<Vec<bool>>,
+    rows: Vec<DiffRow>,
     /// Where each change starts: the index in `rows` of each run of changes' first row.
-    pub changes: Vec<usize>,
+    pub(crate) changes: Vec<usize>,
 }
 
-pub fn changed_cells(a: &[String], b: &[String]) -> Vec<bool> {
+fn changed_cells(a: &[String], b: &[String]) -> Vec<bool> {
     (0..a.len().max(b.len()))
         .map(|i| a.get(i).map_or("", String::as_str) != b.get(i).map_or("", String::as_str))
         .collect()
@@ -287,8 +288,8 @@ fn same_row(a: &[String], b: &[String]) -> bool {
     a.len().max(b.len()) >= 2 && a.iter().zip(b).any(|(x, y)| !x.is_empty() && x == y)
 }
 
-/// `diffTables`: `old`'s rows lined up with `new`'s, the header apart. `None` when lining up took over its budget.
-pub fn diff_tables(old: &Table, new: &Table, budget: Duration) -> Option<TableDiff> {
+/// `old`'s rows lined up with `new`'s, the header apart. `None` when lining up took over its budget (web: `diffTables`).
+fn diff_tables(old: &Table, new: &Table, budget: Duration) -> Option<TableDiff> {
     let has_new = !new.header.is_empty() || !new.rows.is_empty();
     let header = if has_new { new.header.clone() } else { old.header.clone() };
     let mut rows = Vec::new();
@@ -388,7 +389,7 @@ fn row_ids<'a>(a: &'a [Vec<String>], b: &'a [Vec<String>]) -> (Vec<usize>, Vec<u
 }
 
 /// File View's table of `text`, or why its source shows instead.
-pub fn file_table(text: &str, delimiter: u8) -> Result<Table, &'static str> {
+fn file_table(text: &str, delimiter: u8) -> Result<Table, &'static str> {
     if text.len() > TABLE_MAX_CHARS {
         return Err(TABLE_TOO_LARGE);
     }
@@ -400,7 +401,7 @@ pub fn file_table(text: &str, delimiter: u8) -> Result<Table, &'static str> {
 }
 
 /// The table diff of two texts, or why the source diff shows instead.
-pub fn table_diff_of(old: &str, new: &str, delimiter: u8) -> Result<TableDiff, &'static str> {
+fn table_diff_of(old: &str, new: &str, delimiter: u8) -> Result<TableDiff, &'static str> {
     if old.len() > TABLE_MAX_CHARS || new.len() > TABLE_MAX_CHARS {
         return Err(TABLE_TOO_LARGE);
     }
@@ -415,25 +416,25 @@ pub fn table_diff_of(old: &str, new: &str, delimiter: u8) -> Result<TableDiff, &
 }
 
 /// What a CSV or TSV body shows: its table, its table diff, or why it's the source.
-pub enum Shown {
+pub(crate) enum Shown {
     File(Table),
     Diff(TableDiff),
     Note(&'static str),
 }
 
 /// The parse of what's shown, kept while the same text and view are (`DiffState::table`).
-pub struct Cached {
+pub(crate) struct Cached {
     key: (usize, ViewKind),
-    pub shown: Rc<Shown>,
+    shown: Rc<Shown>,
     /// Measured in the UI font when first drawn.
     columns: Option<Rc<Vec<Column>>>,
 }
 
-pub type TableCache = RefCell<Option<Cached>>;
+pub(crate) type TableCache = RefCell<Option<Cached>>;
 
 impl DiffState {
     /// The table this file shows, worked out once per text and view. `None`: not a table file, or not loaded as text.
-    pub fn table_shown(&self) -> Option<Rc<Shown>> {
+    pub(crate) fn table_shown(&self) -> Option<Rc<Shown>> {
         let delimiter = delimiter_for(&self.file, self.view)?;
         let data = self.data.as_ref()?;
         let (old, new) = data.raw.clone()?;
@@ -472,7 +473,7 @@ impl DiffState {
     }
 
     /// The table shows in the editor's place: Table picked, and nothing kept it from being one.
-    pub fn shows_table(&self) -> bool {
+    pub(crate) fn shows_table(&self) -> bool {
         !self.table_source && self.table_shown().is_some_and(|s| !matches!(*s, Shown::Note(_)))
     }
 }
@@ -490,7 +491,7 @@ impl GitVolt {
 }
 
 /// `Source | Table`, Markdown's control with its own pick; a file that can't be a table is Source, and Table says why.
-pub fn view_toggle(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyElement {
+pub(crate) fn view_toggle(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyElement {
     let note = diff.table_shown().and_then(|s| if let Shown::Note(n) = *s { Some(n) } else { None });
     let source = diff.table_source || note.is_some();
     let table = segment("table-rendered", "Table", !source, note.is_none())
@@ -513,8 +514,8 @@ fn font_px() -> f32 {
     crate::metrics::editor_font_size()
 }
 
-/// `rowHeight`: one line and its padding.
-pub fn row_h() -> f32 {
+/// One line and its padding (web: `rowHeight`).
+fn row_h() -> f32 {
     (font_px() * 1.75).ceil()
 }
 
@@ -538,7 +539,7 @@ fn gutter_w(gutter: &[usize]) -> f32 {
 
 /// The grid's tracks as CSS lays out `minmax(calc(Nch + 17px), Nfr)` in `width` (the gutter's track fixed): each column
 /// at least its content, and a pane wider than that shared out by the columns' widths. Then whole pixels.
-pub fn track_widths(columns: &[Column], unit: f32, gutter: f32, width: f32) -> Vec<f32> {
+fn track_widths(columns: &[Column], unit: f32, gutter: f32, width: f32) -> Vec<f32> {
     let mins: Vec<f32> = columns.iter().map(|c| c.ch * unit + CELL_PAD).collect();
     let mut flexible: Vec<bool> = vec![true; columns.len()];
     let room = (width - gutter).max(0.);
@@ -639,7 +640,7 @@ fn grid_row(r: &GridRow, columns: &[Column], tracks: &[f32], gutter: &[usize], w
 }
 
 /// The overview ruler's marks (`rulerMarks`), in rows below the header: each change's first row, its rows, and its kind.
-pub fn ruler_marks(d: &TableDiff) -> Vec<(usize, usize, crate::md::ast::Mark)> {
+pub(crate) fn ruler_marks(d: &TableDiff) -> Vec<(usize, usize, crate::md::ast::Mark)> {
     use crate::md::ast::Mark;
     d.changes
         .iter()
@@ -659,18 +660,18 @@ pub fn ruler_marks(d: &TableDiff) -> Vec<(usize, usize, crate::md::ast::Mark)> {
 
 /// The table's scroll and its last step, kept with the diff (`DiffState::table_view`).
 #[derive(Default)]
-pub struct TableView {
-    pub scroll: UniformListScrollHandle,
+pub(crate) struct TableView {
+    scroll: UniformListScrollHandle,
     /// The change the last step went to: the next goes on from there (`stepTarget`).
-    pub stepped: Cell<Option<usize>>,
+    stepped: Cell<Option<usize>>,
     /// It opened at its first change.
-    pub opened: Cell<bool>,
+    opened: Cell<bool>,
 }
 
 impl DiffState {
     /// F7 and Previous/Next change over a table diff: the next run of changes after the last one stepped to (or the
     /// top row in view), wrapping at the ends, centred. `false`: no table diff shows.
-    pub fn step_table(&self, forward: bool) -> bool {
+    pub(crate) fn step_table(&self, forward: bool) -> bool {
         if !self.shows_table() {
             return false;
         }
@@ -777,7 +778,7 @@ type TableParts =
 
 /// The grid: the header row on top, the rows under it with only those in view drawn, sideways all of it scrolling; a
 /// diff's ruler beside it. `width`: the editor's.
-pub fn table_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+pub(crate) fn table_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
     if diff.table_source {
         return None;
     }

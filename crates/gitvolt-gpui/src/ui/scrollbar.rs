@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 /// The lane's width, as `::-webkit-scrollbar`.
-pub const LANE: f32 = 10.;
+pub(crate) const LANE: f32 = 10.;
 const BORDER: f32 = 2.;
 const MIN_THUMB: f32 = 24.;
 /// Chromium's first delay and its repeat, on a held press.
@@ -31,7 +31,7 @@ thread_local! {
 }
 
 /// A thumb's length and place on a track, in the same units as `view` and `max`: `None` when nothing scrolls.
-pub fn thumb(track: f32, view: f32, max: f32, offset: f32) -> Option<(f32, f32)> {
+pub(crate) fn thumb(track: f32, view: f32, max: f32, offset: f32) -> Option<(f32, f32)> {
     if max <= 0.5 || view <= 0. || track <= 0. {
         return None;
     }
@@ -64,15 +64,15 @@ fn read(handle: &ScrollHandle, axis: Axis) -> (f32, f32, f32) {
 }
 
 /// Whether there's anything to scroll, by the last frame's sizes: what a lane takes its room by.
-pub fn shows(handle: &ScrollHandle, axis: Axis) -> bool {
+pub(crate) fn shows(handle: &ScrollHandle, axis: Axis) -> bool {
     read(handle, axis).1 > 0.5
 }
 
-pub fn vertical(id: impl Into<ElementId>, handle: &ScrollHandle) -> AnyElement {
+pub(crate) fn vertical(id: impl Into<ElementId>, handle: &ScrollHandle) -> AnyElement {
     bar(id.into(), handle.clone(), Axis::Vertical)
 }
 
-pub fn horizontal(id: impl Into<ElementId>, handle: &ScrollHandle) -> AnyElement {
+pub(crate) fn horizontal(id: impl Into<ElementId>, handle: &ScrollHandle) -> AnyElement {
     bar(id.into(), handle.clone(), Axis::Horizontal)
 }
 
@@ -222,7 +222,7 @@ fn painted_thumb(handle: ScrollHandle, axis: Axis, dragging: bool) -> impl IntoE
 
 /// `restrict_scroll_to_axis` for a list: GPUI gives a sideways wheel or swipe to the vertical scroll of an element that only
 /// scrolls that way, where a browser scrolls nothing. A `div` has the style method already.
-pub trait OneAxis: InteractiveElement + Sized {
+pub(crate) trait OneAxis: InteractiveElement + Sized {
     fn one_axis(mut self) -> Self {
         self.interactivity().base_style.restrict_scroll_to_axis = Some(true);
         self

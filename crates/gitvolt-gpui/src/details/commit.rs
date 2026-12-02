@@ -1,0 +1,661 @@
+//! The commit at the panel's top: its ids, people, dates, signature and message, and rewording it in place.
+
+use super::files::Files;
+use super::rows::{Origin, file_changes};
+use crate::app::{GitVolt, icon};
+use crate::model::{SHORT_SHA, initials};
+use crate::theme;
+use crate::ui::tooltip::tip;
+use crate::write::call;
+use gitvolt_core::api::Request;
+use gpui::prelude::*;
+use gpui::*;
+use serde_json::{Value, json};
+
+/// What the panel shows for the selected row, read when it's selected.
+pub(crate) struct Commit {
+    pub(super) id: SharedString,
+    pub(super) full_id: SharedString,
+    /// A committer who isn't the author: their row carries the committed date.
+    pub(super) committer: Option<(SharedString, String)>,
+    /// The author's date (unix seconds), when it differs from the committed one.
+    authored: Option<i64>,
+    /// Every parent, whole.
+    pub(crate) parents: Vec<SharedString>,
+    author: SharedString,
+    email: String,
+    /// The committed date, in unix seconds: shown in the date setting's form when drawn (`DateText`).
+    date: i64,
+    pub(super) co_authors: Vec<SharedString>,
+    pub(crate) summary: SharedString,
+    body: Vec<SharedString>,
+    signed: bool,
+    /// What checking its signature said: the status's name and the card's lines.
+    signature: Option<(String, Vec<String>)>,
+}
+
+impl GitVolt {
+    /// Reads the panel for commit `id`.
+    pub(crate) fn read_commit(&mut self, repo: u32, id: String, ix: usize, cx: &mut Context<Self>) {
+        let api = self.api.clone();
+        let read = self.rt.spawn(async move {
+            let details =
+                api.dispatch(Request::CommitDetails { repo: crate::app::core_repo(repo), id: id.clone() }).await?;
+            let message =
+                api.dispatch(Request::CommitMessage { repo: crate::app::core_repo(repo), id: id.clone() }).await?;
+            let files = api
+                .dispatch(Request::FileList {
+                    repo: crate::app::core_repo(repo),
+                    spec: gitvolt_core::diff::DiffSpec::Commit { id: id.clone(), parent: 0 },
+                })
+                .await?;
+            Ok::<_, gitvolt_core::error::GbError>((details, message, files, id))
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok((details, message, files, id))) = read.await else { return };
+            this.update(cx, |this, cx| {
+                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                if tab.selected != Some(ix) && tab.revealed.as_deref() != Some(id.as_str()) {
+                    return;
+                }
+                let commit = commit_of(&details, &message);
+                if commit.signed {
+                    this.check_signature(repo, id.clone(), cx);
+                }
+                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                tab.commit = Some(commit);
+                let count = |k: &str| files[k].as_u64().unwrap_or(0) as u32;
+                let mut list = Files::new(
+                    file_changes(&files, &Origin::Commit { id: id.clone() }),
+                    count("added"),
+                    count("deleted"),
+                );
+                list.commit = Some(id);
+                list.by_status = tab.sort_by_status;
+                let all_files = tab.all_files;
+                this.seed_start_collapsed(&mut list);
+                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                tab.files = Some(list);
+                if all_files {
+                    this.read_tree(repo, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+impl GitVolt {
+    /// The signature's verdict, as `SignatureBadge` asks it once a commit's selected.
+    fn check_signature(&mut self, repo: u32, id: String, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        let api = self.api.clone();
+        let asked = id.clone();
+        let read = self.rt.spawn(async move {
+            api.dispatch(Request::Signature { repo: crate::app::core_repo(repo), id: asked }).await
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = read.await;
+            this.update(cx, |this, cx| {
+                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                let Some(commit) = tab.commit.as_mut().filter(|c| c.full_id.as_ref() == id) else { return };
+                commit.signature = Some(match answer {
+                    Ok(Ok(s)) => {
+                        let line = |k: &str, label: &str| {
+                            s[k].as_str().filter(|v| !v.is_empty()).map(|v| format!("{label}{v}"))
+                        };
+                        let lines = [
+                            line("signer", "Signer: "),
+                            line("key", "Key: "),
+                            (s["fingerprint"] != s["key"]).then(|| line("fingerprint", "Fingerprint: ")).flatten(),
+                            line("trust", "Trust: "),
+                            line("detail", ""),
+                        ];
+                        (s["kind"].as_str().unwrap_or("unknownKey").to_string(), lines.into_iter().flatten().collect())
+                    }
+                    _ => ("error".to_string(), Vec::new()),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+pub(super) fn commit_of(details: &Value, message: &Value) -> Commit {
+    let short = |s: &str| s.chars().take(SHORT_SHA).collect::<String>();
+    let (who, by) = (&details["author"], &details["committer"]);
+    let differs = who["name"] != by["name"] || who["email"] != by["email"];
+    Commit {
+        id: short(details["id"].as_str().unwrap_or_default()).into(),
+        full_id: details["id"].as_str().unwrap_or_default().to_string().into(),
+        committer: differs.then(|| {
+            (
+                by["name"].as_str().unwrap_or_default().to_string().into(),
+                by["email"].as_str().unwrap_or_default().to_string(),
+            )
+        }),
+        authored: (who["time"] != by["time"]).then(|| who["time"].as_i64().unwrap_or(0)),
+        parents: details["parents"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(|p| p.as_str())
+            .map(|p| p.to_string().into())
+            .collect(),
+        author: details["author"]["name"].as_str().unwrap_or_default().to_string().into(),
+        email: details["author"]["email"].as_str().unwrap_or_default().to_string(),
+        date: details["committer"]["time"].as_i64().unwrap_or(0),
+        co_authors: details["coAuthors"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(|c| c["name"].as_str())
+            .map(|n| n.to_string().into())
+            .collect(),
+        summary: message["summary"].as_str().unwrap_or_default().to_string().into(),
+        body: message["body"]
+            .as_str()
+            .unwrap_or_default()
+            .trim()
+            .split('\n')
+            .filter(|_| message["body"].as_str().is_some_and(|b| !b.trim().is_empty()))
+            .map(|l| l.to_string().into())
+            .collect(),
+        signed: details["signed"].as_bool() == Some(true),
+        signature: None,
+    }
+}
+
+/// `personLabel`.
+pub(crate) fn person_label(name: &str, email: &str) -> String {
+    if email.is_empty() { name.to_string() } else { format!("{name} <{email}>") }
+}
+
+pub(crate) fn avatar(name: &SharedString, email: &str, size: f32) -> Div {
+    if let Some(picture) = crate::avatars::image_for(email, name) {
+        return div()
+            .flex_none()
+            .size(px(size))
+            .rounded_full()
+            .overflow_hidden()
+            .bg(theme::avatar_backdrop())
+            .child(img(picture).size(px(size)).rounded_full());
+    }
+    let lane = crate::model::avatar_lane(name, email, 10);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(size))
+        .rounded_full()
+        .bg(theme::lane(lane))
+        .text_color(theme::lane_text(lane))
+        .text_size(px((size * 0.4).round().max(7.)))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(initials(name))
+}
+
+/// A date as the settings have it (exact, or "5 minutes ago" under Show relative dates), the other form on hover (web: `DateText`).
+pub(super) fn date_text(at: i64, prefix: Option<&str>) -> crate::ui::tooltip::Anchor {
+    let (shown, other) = crate::model::date_forms(at);
+    let text = match prefix {
+        Some(p) => format!("{p} {shown}"),
+        None => shown,
+    };
+    tip(other, div().child(text))
+}
+
+/// A shield per verdict, in a box of its own; a bare dim one when it's not signed or not checked yet (web: `SignatureBadge`).
+fn signature_badge(c: &Commit) -> AnyElement {
+    let kind = if !c.signed { "unsigned" } else { c.signature.as_ref().map_or("loading", |s| s.0.as_str()) };
+    let (name, color, title): (&'static str, Hsla, &str) = match kind {
+        "verified" => ("sig-verified", theme::status_added(), "Verified"),
+        "unverified" => ("sig-unverified", theme::status_modified(), "Unverified"),
+        "bad" => ("sig-bad", theme::status_deleted(), "Bad signature"),
+        "expired" => ("sig-expired", theme::status_modified(), "Expired"),
+        "unknownKey" => ("sig-unknownKey", theme::status_modified(), "Unknown key"),
+        "error" => ("sig-error", theme::status_deleted(), "Couldn't check the signature"),
+        "loading" => ("sig-loading", theme::text_disabled(), "Checking signature…"),
+        _ => ("sig-unsigned", theme::text_disabled(), "Not signed"),
+    };
+    let mut text = title.to_string();
+    if let Some((_, lines)) = &c.signature {
+        for l in lines {
+            text.push('\n');
+            text.push_str(l);
+        }
+    }
+    crate::ui::tooltip::tip(text, icon(name, 16., color)).into_any_element()
+}
+
+/// A hash in the commit's bar: white monospace, underlined under the pointer.
+fn hash_button(
+    id: impl Into<ElementId>,
+    hash: &SharedString,
+    tooltip: &'static str,
+    cx: &mut Context<GitVolt>,
+    run: impl Fn(&mut GitVolt, &mut Context<GitVolt>) + 'static,
+) -> AnyElement {
+    let short: String = hash.chars().take(SHORT_SHA).collect();
+    crate::ui::tooltip::tip(
+        tooltip,
+        div()
+            .id(id)
+            .font_family("JetBrains Mono")
+            .text_color(theme::text_selected())
+            .cursor_pointer()
+            .hover(|d| d.underline())
+            .on_click(cx.listener(move |this, _, _, cx| run(this, cx)))
+            .child(short),
+    )
+    .into_any_element()
+}
+
+/// The commit's header and message: the split's share of the panel, the header fixed and only the message scrolling.
+/// `HeadMessageEditor`: the message as two fields in place, Save (Ctrl+Enter) and Cancel (Esc). HEAD's is an amend of the message
+/// only; an older commit's is a reword, an interactive rebase.
+pub(crate) struct MessageEdit {
+    id: String,
+    pub(crate) summary: Entity<crate::ui::input::TextInput>,
+    pub(crate) body: Entity<crate::ui::input::TextInput>,
+    older: bool,
+    upstream: Option<String>,
+    busy: bool,
+}
+
+/// An older commit of HEAD's branch "Edit message" can reword: one parent, under HEAD, and not what the trunk has (web: `rewordableOlder`).
+pub(super) fn rewordable_older(g: &crate::model::GraphView, id: &str) -> bool {
+    let (Some(target), branch) = (g.head_sha.as_deref(), g.head_branch.as_ref()) else { return false };
+    if branch.is_empty() || target == id {
+        return false;
+    }
+    let Some(row) = g.by_sha.get(id).and_then(|i| g.rows.get(*i)) else { return false };
+    if row.parents.len() != 1 || crate::refs::is_ancestor(g, id, target) != Some(true) {
+        return false;
+    }
+    let trunk = ["refs/heads/main", "refs/heads/master", "refs/remotes/origin/main", "refs/remotes/origin/master"]
+        .into_iter()
+        .find_map(|t| crate::stacks::find_base(g, t).map(|f| (t, f)));
+    if let Some((trunk, (at, name))) = trunk
+        && branch != trunk
+        && branch != format!("refs/heads/{name}").as_str()
+        && branch != name.as_str()
+        && let Some(tip) = g.rows.get(at)
+        && crate::refs::is_ancestor(g, id, &tip.id) == Some(true)
+    {
+        return false;
+    }
+    true
+}
+
+impl GitVolt {
+    fn start_message_edit(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let Some(c) = tab.commit.as_ref() else { return };
+        let (id, summary_text, body_text, repo, worktree) = (
+            c.full_id.to_string(),
+            c.summary.to_string(),
+            c.body.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n"),
+            tab.id,
+            tab.wip_worktree().unwrap_or_default().to_string(),
+        );
+        let summary = cx.new(|cx| {
+            let mut i = crate::ui::input::TextInput::new(cx)
+                .claim_escape()
+                .emoji_completion(crate::ui::input::EmojiPick::Glyph);
+            i.set_text(&summary_text, cx);
+            i
+        });
+        let body = cx.new(|cx| {
+            let mut i = crate::ui::input::TextInput::multiline(cx)
+                .placeholder("Description")
+                .claim_escape()
+                .emoji_completion(crate::ui::input::EmojiPick::Glyph);
+            i.set_text(&body_text, cx);
+            i
+        });
+        for input in [&summary, &body] {
+            let first = input == &summary;
+            let (down, repo_) = (body.clone(), repo);
+            cx.subscribe(input, move |this, _, e: &crate::ui::input::InputEvent, cx| match e {
+                crate::ui::input::InputEvent::Escape => {
+                    if let Some(t) = this.tabs.iter_mut().find(|t| t.id == repo_) {
+                        t.message_edit = None;
+                    }
+                    cx.notify();
+                }
+                crate::ui::input::InputEvent::Submit { ctrl: true, .. } => this.save_message_edit(repo_, cx),
+                crate::ui::input::InputEvent::Submit { .. } if first => {
+                    this.focus_next_frame = Some(down.read(cx).focus.clone());
+                    cx.notify();
+                }
+                _ => cx.notify(),
+            })
+            .detach();
+        }
+        let first_focus = summary.read(cx).focus.clone();
+        window.focus(&first_focus, cx);
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        tab.message_edit = Some(MessageEdit { id, summary, body, older, upstream: None, busy: false });
+        if cfg!(test) {
+            return;
+        }
+        let api = self.api.clone();
+        let read = self.rt.spawn(async move {
+            api.dispatch(Request::HeadOnUpstream { repo: crate::app::core_repo(repo), worktree }).await
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(v)) = read.await {
+                this.update(cx, |this, cx| {
+                    if let Some(e) = this.tabs.iter_mut().find(|t| t.id == repo).and_then(|t| t.message_edit.as_mut()) {
+                        e.upstream = v.as_str().map(String::from);
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn save_message_edit(&mut self, repo: u32, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == repo) else { return };
+        let Some(e) = tab.message_edit.as_ref().filter(|e| !e.busy) else { return };
+        let (summary, body) = (e.summary.read(cx).text().trim().to_string(), e.body.read(cx).text().trim().to_string());
+        if summary.is_empty() {
+            return;
+        }
+        let Some(ctx) = tab.wip_ctx() else { return };
+        let message = if body.is_empty() { summary } else { format!("{summary}\n\n{body}") };
+        let (id, older, worktree) = (e.id.clone(), e.older, ctx.worktree.clone());
+        let head = tab.graph.as_ref().and_then(|g| g.head_sha.clone()).unwrap_or_else(|| id.clone());
+        if let Some(e) = self.tabs.iter_mut().find(|t| t.id == repo).and_then(|t| t.message_edit.as_mut()) {
+            e.busy = true;
+        }
+        let w = crate::write::Write::new(&ctx, move |asked| {
+            if older {
+                call("rewordCommit", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "oid": id, "message": message, "expect": { "head": head, "refs": {} }, "confirm": { "autostash": asked.autostash } }))
+            } else {
+                call("editHeadMessage", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "message": message, "expect": { "head": head, "refs": {} } }))
+            }
+        })
+        .on_success(move |this, out, cx| {
+            if let Some(t) = this.tabs.iter_mut().find(|t| t.id == repo) {
+                t.message_edit = None;
+            }
+            this.reload(repo, cx);
+            let oid = out["oid"].as_str().or(out["rewritten"].as_str()).map(|s| s.to_string());
+            if let Some(oid) = oid {
+                this.go_to_commit(oid.into(), cx);
+            }
+        })
+        .on_end(move |this, _, cx| {
+            if let Some(e) = this.tabs.iter_mut().find(|t| t.id == repo).and_then(|t| t.message_edit.as_mut()) {
+                e.busy = false;
+            }
+            cx.notify();
+        });
+        self.write(w, cx);
+    }
+}
+
+fn message_editor(e: &MessageEdit, repo: u32, cx: &mut Context<GitVolt>) -> AnyElement {
+    use crate::ui::controls::{ButtonKind, button};
+    let can = !e.busy && !e.summary.read(cx).text().trim().is_empty();
+    let field = |input: Entity<crate::ui::input::TextInput>| {
+        div()
+            .px(px(8.))
+            .py(px(5.))
+            .bg(theme::app_bg())
+            .border_1()
+            .border_color(theme::section_border())
+            .rounded(px(4.))
+            .child(input)
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .mb(px(8.))
+        .p(px(2.))
+        .child(field(e.summary.clone()))
+        .child(field(e.body.clone()).min_h(px(46.)))
+        .when_some(e.upstream.clone(), |d, u| {
+            d.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme::status_modified())
+                    .child(format!("This commit is on {u}; you'll need to force push.")),
+            )
+        })
+        .when(e.older, |d| {
+            d.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme::status_modified())
+                    .child("Saving rebases the commits above it."),
+            )
+        })
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(6.))
+                .child(crate::ui::anchor(
+                    "message-cancel",
+                    button("message-cancel", "Cancel", ButtonKind::Plain, true).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            if let Some(t) = this.tabs.iter_mut().find(|t| t.id == repo) {
+                                t.message_edit = None;
+                            }
+                            cx.notify();
+                        },
+                    )),
+                ))
+                .child(crate::ui::anchor(
+                    "message-save",
+                    button("message-save", "Save", ButtonKind::Positive, can)
+                        .on_click(cx.listener(move |this, _, _, cx| this.save_message_edit(repo, cx))),
+                )),
+        )
+        .into_any_element()
+}
+
+pub(super) fn commit_view(
+    c: &Commit,
+    height: f32,
+    edit: Option<(&MessageEdit, u32)>,
+    editable: Option<bool>,
+    cx: &mut Context<GitVolt>,
+) -> impl IntoElement + use<> {
+    let parents = c.parents.iter().enumerate().map(|(i, p)| {
+        let sha = p.clone();
+        hash_button(("parent", i), p, "Go to parent commit", cx, move |this, cx| this.go_to_commit(sha.clone(), cx))
+    });
+    let parents: Vec<AnyElement> = parents.collect();
+    let parent_label = match c.parents.len() {
+        0 => None,
+        1 => Some("parent:"),
+        _ => Some("parents:"),
+    };
+    let full = c.full_id.clone();
+    let date_col = |top: Option<i64>, authored: Option<i64>| {
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .ml_auto()
+            .items_end()
+            .text_size(px(12.))
+            .line_height(px(15.6))
+            .text_color(theme::text_normal())
+            .children(top.map(|at| date_text(at, None)))
+            .children(authored.map(|at| {
+                div().text_size(px(11.)).text_color(theme::text_disabled()).child(date_text(at, Some("authored")))
+            }))
+    };
+    let person = |name: &SharedString, email: &str, size: f32| {
+        div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(6.))
+            .child(avatar(name, email, size))
+            .child(div().min_w_0().truncate().text_color(theme::text_selected()).child(name.clone()))
+    };
+    let author = div()
+        .flex()
+        .flex_none()
+        .min_h(px(32.))
+        .items_center()
+        .gap(px(8.))
+        .min_w_0()
+        .child(person(&c.author, &c.email, 28.))
+        .child(date_col(c.committer.is_none().then_some(c.date), c.authored));
+    let committer = c.committer.as_ref().map(|(name, email)| {
+        div()
+            .flex()
+            .flex_none()
+            .min_h(px(32.))
+            .items_center()
+            .gap(px(8.))
+            .min_w_0()
+            .child(person(name, email, 20.))
+            .child(div().text_color(theme::text_disabled()).child("committed"))
+            .child(date_col(Some(c.date), None))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .h(px(height))
+        .min_h(px(72.))
+        .overflow_hidden()
+        .px(px(12.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(px(4.))
+                .mb(px(6.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .h(px(37.))
+                        .mx(px(-12.))
+                        .px(px(12.))
+                        .items_center()
+                        .bg(theme::file_bar_bg())
+                        .border_b_1()
+                        .border_color(theme::section_border())
+                        .gap(px(10.))
+                        .child(div().flex().flex_1().min_w_0().child(signature_badge(c)))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .gap(px(8.))
+                                .text_color(theme::text_secondary())
+                                .child("commit:")
+                                .child(hash_button("commit-sha", &c.id, "Copy full SHA", cx, move |this, cx| {
+                                    this.copy_text(full.to_string(), cx)
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .justify_end()
+                                .gap(px(8.))
+                                .whitespace_nowrap()
+                                .text_color(theme::text_secondary())
+                                .children(parent_label)
+                                .child(div().flex().flex_none().gap(px(6.)).children(parents)),
+                        ),
+                )
+                .child(author)
+                .children(committer)
+                .when(!c.co_authors.is_empty(), |d| {
+                    d.child(div().flex().flex_none().gap(px(6.)).children(c.co_authors.iter().map(|n| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .pr(px(6.))
+                            .pl(px(1.))
+                            .py(px(1.))
+                            .rounded(px(10.))
+                            .bg(theme::panel_bg1())
+                            .child(avatar(n, "", 18.))
+                            .child(n.clone())
+                    })))
+                }),
+        )
+        .map(|d| match edit.filter(|(e, _)| e.id == c.full_id.as_ref()) {
+            Some((e, repo)) => d.child(message_editor(e, repo, cx)),
+            None => d.child(
+                div()
+                    .id("message")
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
+                    .mb(px(8.))
+                    .px(px(10.))
+                    .pt(px(6.))
+                    .pb(px(8.))
+                    .rounded(px(4.))
+                    .bg(theme::app_bg())
+                    // The pencil comes first in the web's box, so the summary keeps its 4 px top margin.
+                    .when_some(editable, |d, older| {
+                        d.pr(px(28.)).child(crate::ui::anchor(
+                            "message-edit",
+                            tip(
+                                if older {
+                                    "Edit the commit message (rebases the commits above it)"
+                                } else {
+                                    "Edit the commit message"
+                                },
+                                div()
+                                    .id("message-edit")
+                                    .absolute()
+                                    .top(px(4.))
+                                    .right(px(4.))
+                                    .flex()
+                                    .size(px(22.))
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(4.))
+                                    .cursor_pointer()
+                                    .hover(|d| d.bg(theme::hover_row()))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.start_message_edit(older, window, cx)
+                                    }))
+                                    .child(icon("pencil", 13., theme::text_secondary())),
+                            ),
+                        ))
+                    })
+                    .child(
+                        div()
+                            .when(editable.is_some(), |d| d.mt(px(4.)))
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::text_selected())
+                            .mb(px(6.))
+                            .child(c.summary.clone()),
+                    )
+                    .children(c.body.iter().map(|l| div().min_h(px(18.2)).child(l.clone()))),
+            ),
+        })
+}

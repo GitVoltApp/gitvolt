@@ -1,0 +1,209 @@
+//! The GPUI element `MdView` renders as: its layout request, prepaint and paint, and the state's teardown.
+
+use super::paint::rq;
+use super::{BAR, MdState, MdView, PaintCx, SlotState};
+use crate::theme;
+use gpui::prelude::*;
+use gpui::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::Ordering;
+
+/// The element: lays out in its prepaint, as tall as its content when it isn't a pane.
+struct MdElement {
+    view: Entity<MdView>,
+    state: Rc<RefCell<MdState>>,
+}
+
+impl IntoElement for MdElement {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for MdElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let pane = self.state.borrow().opts.pane;
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        if pane {
+            style.size.height = relative(1.).into();
+            return (window.request_layout(style, [], cx), ());
+        }
+        let state = self.state.clone();
+        let id = window.request_measured_layout(style, move |known, available, window, _| {
+            let width = known.width.unwrap_or(match available.width {
+                AvailableSpace::Definite(w) => w,
+                _ => px(600.),
+            });
+            let mut st = state.borrow_mut();
+            let b = Bounds::new(point(px(0.), px(0.)), size(width, px(0.)));
+            st.ensure(b, window);
+            size(width, px(st.content_h()))
+        });
+        (id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (more, marks_stale) = {
+            let mut st = self.state.borrow_mut();
+            let more = st.ensure(bounds, window);
+            let settled = st.doc.as_ref().is_some_and(|d| d.measured == d.tops.len());
+            (more, settled)
+        };
+        let _ = marks_stale;
+        let diagrams = {
+            let mut st = self.state.borrow_mut();
+            let ready = st.doc.as_ref().is_some_and(|d| d.width > 0.);
+            ready && std::mem::take(&mut st.mermaid_waits)
+        };
+        if diagrams {
+            self.view.update(cx, |v, cx| v.draw_mermaid(0, cx));
+        }
+        let want = !self.state.borrow().pending_load.is_empty();
+        if want {
+            self.view.update(cx, |v, cx| v.load_images(cx));
+        }
+        if more {
+            // The rest's heights, a slice a frame, until they're known: it ends by itself.
+            let view = self.view.clone();
+            window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let st = self.state.borrow();
+        let Some(d) = st.doc.as_ref() else { return };
+        let (left, _) = st.column(bounds.size.width.as_f32());
+        let origin_x = bounds.origin.x.as_f32() + left;
+        let origin_y = bounds.origin.y.as_f32() + st.pad_top() - st.scroll;
+        let mask =
+            if st.opts.pane { bounds.intersect(&window.content_mask().bounds) } else { window.content_mask().bounds };
+        let band = (mask.origin.y.as_f32() - 8., (mask.origin.y + mask.size.height).as_f32() + 8.);
+        let pc = PaintCx {
+            st: &st,
+            d,
+            band,
+            origin: bounds.origin,
+            selection: st.selection.map(|(a, b)| (a.min(b), a.max(b))).filter(|(a, b)| a != b),
+            editor_fg: theme::editor().foreground,
+        };
+        let _ = pc.origin;
+        window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+            if d.tops.is_empty() {
+                return;
+            }
+            let first = MdState::top_at(d, band.0 - origin_y);
+            for i in first..d.tops.len() {
+                let y = origin_y + d.offsets[i];
+                if y > band.1 {
+                    break;
+                }
+                if let Some(laid) = d.tops[i].laid.as_ref() {
+                    pc.paint_node(&d.built.tops[i], laid, origin_x, y, window, cx);
+                }
+            }
+            if st.opts.pane && !st.opts.ruled && st.max_scroll() > 0. {
+                let (h, total) = (st.view_h, st.max_scroll() + st.view_h);
+                let thumb = (h * h / total.max(1.)).max(24.);
+                let top = (h - thumb) * (st.scroll / st.max_scroll().max(1.));
+                let x = (bounds.origin.x + bounds.size.width).as_f32() - BAR + 2.;
+                rq(
+                    window,
+                    x,
+                    bounds.origin.y.as_f32() + top + 2.,
+                    BAR - 4.,
+                    thumb - 4.,
+                    3.,
+                    if st.bar_hover { theme::scroll_thumb_hover() } else { theme::scroll_thumb() },
+                );
+            }
+            if bounds.contains(&window.mouse_position()) {
+                window.set_window_cursor_style(st.cursor);
+            }
+        });
+    }
+}
+
+impl Render for MdView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A theme switch: the code's colours again, by the new editor theme.
+        let stale = {
+            let mut st = self.state.borrow_mut();
+            let stale = st.theme_version != theme::version();
+            st.theme_version = theme::version();
+            stale
+        };
+        if stale {
+            self.colour(cx);
+            self.draw_mermaid(0, cx);
+        }
+        let (pane, inset) = (self.state.borrow().opts.pane, self.state.borrow().opts.inset.is_some());
+        div()
+            .id("md-view")
+            .key_context("Markdown")
+            .track_focus(&self.focus)
+            .relative()
+            .w_full()
+            .when(pane, |d| d.h_full().flex_1().min_h_0().min_w_0().overflow_hidden())
+            .when(pane && !inset, |d| d.bg(theme::app_bg()))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right))
+            .on_mouse_move(cx.listener(Self::on_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_up))
+            .on_scroll(cx.listener(Self::on_wheel))
+            .on_key_down(cx.listener(Self::on_key))
+            .child(MdElement { view: cx.entity(), state: self.state.clone() })
+    }
+}
+
+impl Drop for MdState {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(d) = self.doc.as_ref() {
+            let mut retired = self.retired.borrow_mut();
+            for s in &d.slots {
+                if let SlotState::Shown { image, thumb, .. } = &s.state {
+                    retired.push(image.clone());
+                    retired.extend(thumb.clone());
+                }
+            }
+        }
+    }
+}

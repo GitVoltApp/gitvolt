@@ -1,0 +1,255 @@
+use super::commit::commit_of;
+use super::rows::{list_rows, listed_files};
+use super::*;
+use crate::app::{GitVolt, KeyArea};
+use gpui::*;
+use serde_json::Value;
+use std::collections::HashSet;
+use std::prelude::v1::test;
+
+#[test]
+fn view_all_merges_the_tree_keeping_the_changed_and_filters_by_path() {
+    let changed = [change("b/x.rs")];
+    let tree = ["a.txt".to_string(), "b/x.rs".to_string(), "b/y.rs".to_string()];
+    let all = listed_files(&changed, Some((&tree, "c1")), "", false);
+    assert_eq!(
+        all.iter().map(|f| (f.path.as_ref(), f.status)).collect::<Vec<_>>(),
+        [("a.txt", UNCHANGED), ("b/x.rs", 'M'), ("b/y.rs", UNCHANGED)]
+    );
+    assert_eq!(all[0].new["commit"].as_str(), Some("c1"));
+    assert_eq!(all[0].old["kind"].as_str(), Some("absent"));
+    let some = listed_files(&changed, Some((&tree, "c1")), "y", false);
+    assert_eq!(some.len(), 1);
+    assert_eq!(some[0].path.as_ref(), "b/y.rs");
+}
+
+#[test]
+fn sorting_by_status_keeps_the_unchanged_last() {
+    let mut a = change("a");
+    a.status = 'D';
+    let mut b = change("b");
+    b.status = 'A';
+    let order = listed_files(&[a, b, change("c")], Some((&["d".to_string()], "c1")), "", true);
+    assert_eq!(order.iter().map(|f| f.path.as_ref()).collect::<Vec<_>>(), ["b", "c", "a", "d"]);
+}
+
+fn files(paths: &[&str]) -> Files {
+    Files::new(paths.iter().map(|p| change(p)).collect(), 0, 0)
+}
+
+#[test]
+fn the_arrows_walk_the_files_into_collapsed_folders_and_wrap() {
+    let mut f = files(&["a/one", "a/two", "z"]);
+    assert_eq!(f.step_file(true), Some(0), "no cursor: the first");
+    assert_eq!(f.step_file(false), Some(2), "or the last");
+    f.cursor = Some(Cursor::File(1));
+    assert_eq!(f.step_file(true), Some(2));
+    f.cursor = Some(Cursor::File(2));
+    assert_eq!(f.step_file(true), Some(0), "past the end it wraps");
+    f.toggle_folder("a");
+    assert_eq!(f.rows.len(), 2);
+    f.cursor = Some(Cursor::File(2));
+    assert_eq!(f.step_file(false), Some(1), "into the collapsed folder");
+    f.reveal(1);
+    assert!(f.collapsed.is_empty(), "which opens");
+    // From a folder: its first file if it's open, past it if it's collapsed.
+    f.cursor = Some(Cursor::Folder("a".into()));
+    assert_eq!(f.step_file(true), Some(0));
+    f.toggle_folder("a");
+    assert_eq!(f.step_file(true), Some(2));
+}
+
+#[test]
+fn the_filter_keeps_the_cursor_on_its_file() {
+    let mut f = files(&["a", "b", "c"]);
+    f.cursor = Some(Cursor::File(2));
+    f.filter = "c".into();
+    f.rebuild();
+    assert_eq!(f.changes.len(), 1);
+    assert_eq!(f.cursor, Some(Cursor::File(0)));
+    f.filter = "a".into();
+    f.rebuild();
+    assert_eq!(f.cursor, None, "filtered out");
+}
+
+#[test]
+fn the_changed_file_jumps_skip_the_unchanged_and_wrap() {
+    let mut f = files(&["a", "c"]);
+    f.commit = Some("c1".into());
+    f.tree = Some(vec!["a".into(), "b".into(), "c".into()]);
+    f.rebuild();
+    f.cursor = Some(Cursor::File(0));
+    assert_eq!(f.jump_changed(true), Some(2), "past b");
+    f.cursor = Some(Cursor::File(2));
+    assert_eq!(f.jump_changed(true), Some(0), "wrapping");
+    assert_eq!(f.jump_changed(false), Some(0));
+    f.cursor = None;
+    assert_eq!(f.jump_changed(false), Some(2));
+}
+
+#[gpui::test]
+fn view_all_shows_the_filter_row_and_typing_narrows_the_list(cx: &mut TestAppContext) {
+    let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
+    window
+        .update(&mut cx, |v, _, cx| {
+            let tab = &mut v.tabs[0];
+            tab.selected = Some(0);
+            let mut list = files(&["src/a.rs"]);
+            list.commit = Some("c1".into());
+            tab.files = Some(list);
+            v.toggle_all_files(cx);
+            assert!(v.tabs[0].all_files);
+            let list = v.tabs[0].files.as_mut().unwrap();
+            list.tree = Some(vec!["README".into(), "src/a.rs".into(), "src/b.rs".into()]);
+            list.rebuild();
+            v.tabs[0].keys = KeyArea::Files;
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    window.update(&mut cx, |v, window, cx| window.focus(&v.tabs[0].file_filter.read(cx).focus.clone(), cx)).unwrap();
+    cx.run_until_parked();
+    window.read_with(&cx, |v, _| assert_eq!(v.tabs[0].files.as_ref().unwrap().changes.len(), 3)).unwrap();
+    cx.simulate_input("b");
+    cx.run_until_parked();
+    window
+        .read_with(&cx, |v, _| {
+            let f = v.tabs[0].files.as_ref().unwrap();
+            assert_eq!(f.filter, "b");
+            assert_eq!(f.changes.iter().map(|c| c.path.as_ref()).collect::<Vec<_>>(), ["src/b.rs"]);
+        })
+        .unwrap();
+    // Esc clears it first; empty, the app's Esc goes on.
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    window
+        .read_with(&cx, |v, _| {
+            let f = v.tabs[0].files.as_ref().unwrap();
+            assert_eq!(f.filter, "");
+            assert_eq!(f.changes.len(), 3);
+        })
+        .unwrap();
+    // Off: the filter and the tree go.
+    window.update(&mut cx, |v, _, cx| v.toggle_all_files(cx)).unwrap();
+    window.read_with(&cx, |v, _| assert_eq!(v.tabs[0].files.as_ref().unwrap().changes.len(), 1)).unwrap();
+}
+
+#[gpui::test]
+fn the_keyboard_moves_in_the_file_list_after_a_click_there(cx: &mut TestAppContext) {
+    let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
+    window
+        .update(&mut cx, |v, _, cx| {
+            let tab = &mut v.tabs[0];
+            tab.selected = Some(0);
+            tab.files = Some(files(&["a/one", "a/two", "z"]));
+            tab.keys = KeyArea::Files;
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let open = |window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext| {
+        window.read_with(cx, |v, _| v.tabs[0].diff.as_ref().map(|d| d.file.path.to_string())).unwrap()
+    };
+    cx.simulate_keystrokes("down");
+    assert_eq!(open(&window, &mut cx).as_deref(), Some("a/one"));
+    cx.simulate_keystrokes("down down");
+    assert_eq!(open(&window, &mut cx).as_deref(), Some("z"));
+    cx.simulate_keystrokes("home");
+    assert_eq!(open(&window, &mut cx).as_deref(), Some("a/one"));
+    cx.simulate_keystrokes("end");
+    assert_eq!(open(&window, &mut cx).as_deref(), Some("z"));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(open(&window, &mut cx), None, "enter on the open file closes it");
+}
+
+#[test]
+fn a_commit_lists_every_parent_whole() {
+    let c = commit_of(
+        &serde_json::json!({ "id": "abcdef123", "parents": ["111111111", "222222222"], "author": { "name": "A" }, "committer": { "time": 0 } }),
+        &serde_json::json!({ "summary": "s" }),
+    );
+    assert_eq!(c.parents, [SharedString::from("111111111"), SharedString::from("222222222")]);
+    assert_eq!(c.id.as_ref(), "abcdef");
+}
+
+fn change(path: &str) -> FileChange {
+    FileChange {
+        path: path.to_string().into(),
+        old_path: None,
+        status: 'M',
+        additions: Some(1),
+        deletions: None,
+        old: Value::Null,
+        new: Value::Null,
+        conflict: None,
+        origin: Origin::Commit { id: "c".into() },
+    }
+}
+
+fn shown(rows: &[ListRow]) -> Vec<(String, u8)> {
+    rows.iter()
+        .map(|r| match r {
+            ListRow::Folder { name, depth, .. } => (format!("{name}/"), *depth),
+            ListRow::File { name, depth, .. } => (name.to_string(), *depth),
+        })
+        .collect()
+}
+
+#[test]
+fn the_tree_puts_folders_first_and_merges_a_folder_of_one_folder() {
+    let files = [
+        change("z.txt"),
+        change("crates/app/caps/default.json"),
+        change("crates/core/src/a.rs"),
+        change("crates/core/b.rs"),
+    ];
+    let rows = list_rows(&files, ListMode::Tree, &HashSet::new());
+    assert_eq!(
+        shown(&rows),
+        [
+            ("crates/".to_string(), 0),
+            ("app/caps/".to_string(), 1),
+            ("default.json".to_string(), 2),
+            ("core/".to_string(), 1),
+            ("src/".to_string(), 2),
+            ("a.rs".to_string(), 3),
+            ("b.rs".to_string(), 2),
+            ("z.txt".to_string(), 0),
+        ]
+    );
+}
+
+#[test]
+fn a_collapsed_folder_hides_what_is_under_it() {
+    let files = [change("a/b/c.txt"), change("d.txt")];
+    let closed = HashSet::from(["a/b".to_string()]);
+    assert_eq!(shown(&list_rows(&files, ListMode::Tree, &closed)), [("a/b/".to_string(), 0), ("d.txt".to_string(), 0)]);
+    assert_eq!(all_folders(&files), closed);
+}
+
+#[test]
+fn the_path_list_keeps_the_order_and_names_each_dir() {
+    let rows = list_rows(&[change("b/x.rs"), change("a.rs")], ListMode::Path, &HashSet::new());
+    assert_eq!(rows[0], ListRow::File { index: 0, name: "x.rs".into(), dir: "b".into(), depth: 0 });
+    assert_eq!(rows[1], ListRow::File { index: 1, name: "a.rs".into(), dir: "".into(), depth: 0 });
+}
+
+#[test]
+fn a_file_list_reads_the_camel_case_payload() {
+    let list = file_changes(
+        &serde_json::json!({"files": [{"path": "a", "oldPath": "b", "status": "R100", "additions": 2, "old": {"kind": "absent"}}]}),
+        &Origin::Commit { id: "c".into() },
+    );
+    assert_eq!(
+        (list[0].status, list[0].old_path.as_deref(), list[0].additions, list[0].deletions),
+        ('R', Some("b"), Some(2), None)
+    );
+}
+
+#[test]
+fn each_status_has_its_glyph_and_colour() {
+    assert_eq!(status_icon('A').0, "status-added");
+    assert_eq!(status_icon('C').0, "status-added");
+    assert_eq!(status_icon('T').0, "status-modified");
+    assert_eq!(status_icon('U').0, "status-conflicted");
+}

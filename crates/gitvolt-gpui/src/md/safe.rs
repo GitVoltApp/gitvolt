@@ -8,25 +8,25 @@ use super::frontmatter;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Dom {
+pub(crate) enum Dom {
     Text(String),
     El(El),
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct El {
-    pub tag: String,
-    pub attrs: Vec<(String, String)>,
-    pub kids: Vec<Dom>,
-    pub special: Option<Box<Special>>,
+pub(crate) struct El {
+    pub(crate) tag: String,
+    pub(crate) attrs: Vec<(String, String)>,
+    pub(crate) kids: Vec<Dom>,
+    pub(crate) special: Option<Box<Special>>,
 }
 
 impl El {
-    pub fn attr(&self, name: &str) -> Option<&str> {
+    pub(crate) fn attr(&self, name: &str) -> Option<&str> {
         self.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
     }
 
-    pub fn has(&self, name: &str) -> bool {
+    pub(crate) fn has(&self, name: &str) -> bool {
         self.attrs.iter().any(|(k, _)| k == name)
     }
 
@@ -37,7 +37,7 @@ impl El {
 
 /// What the app puts on the tree.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Special {
+pub(crate) enum Special {
     Reference(RefNode),
     /// A fenced block, as `MdCode`, `MdMermaid` or `MdSuggestion` shows it. `marks`, `words`: a changed block's.
     Code {
@@ -350,7 +350,7 @@ fn decode_entities(s: &str) -> String {
 
 /// Past this many open elements, what opens is the last one's sibling, as Chromium's parser does past 512. What walks
 /// the tree recurses, and a crafted file can open a million; what's real doesn't come near it.
-pub const MAX_DEPTH: usize = 100;
+const MAX_DEPTH: usize = 100;
 /// A tag's attributes past this are dropped: a tag with a million of them mustn't cost the square of it.
 const MAX_ATTRS: usize = 64;
 
@@ -362,7 +362,7 @@ fn find_ci(haystack: &str, needle: &str) -> Option<usize> {
 
 /// The stack of open elements, as the HTML parser keeps it, with its simpler rules: no reconstruction of misnested
 /// formatting (the adoption agency), and only text fostered out of a table.
-pub struct Builder {
+struct Builder {
     stack: Vec<El>,
     /// How deep the element it fills is already.
     base: usize,
@@ -469,7 +469,7 @@ impl Builder {
     }
 
     /// `false`: a table's part with no table: the parser ignores the tag.
-    pub fn open(&mut self, tag: &str, attrs: Vec<(String, String)>) -> bool {
+    fn open(&mut self, tag: &str, attrs: Vec<(String, String)>) -> bool {
         if matches!(tag, "td" | "th" | "tr" | "tbody" | "thead" | "tfoot" | "caption") && !self.inside("table") {
             return false;
         }
@@ -481,7 +481,7 @@ impl Builder {
         true
     }
 
-    pub fn close(&mut self, tag: &str) {
+    fn close(&mut self, tag: &str) {
         if tag == "p" && self.scoped_p().is_none() {
             self.open("p", Vec::new());
         }
@@ -490,7 +490,7 @@ impl Builder {
         }
     }
 
-    pub fn void(&mut self, tag: &str, attrs: Vec<(String, String)>) {
+    fn void(&mut self, tag: &str, attrs: Vec<(String, String)>) {
         self.close_implied(tag);
         self.stack.last_mut().expect("the root").kids.push(Dom::El(El {
             tag: tag.to_string(),
@@ -499,11 +499,11 @@ impl Builder {
         }));
     }
 
-    pub fn element(&mut self, el: El) {
+    fn element(&mut self, el: El) {
         self.stack.last_mut().expect("the root").kids.push(Dom::El(el));
     }
 
-    pub fn text(&mut self, s: &str) {
+    pub(crate) fn text(&mut self, s: &str) {
         if s.is_empty() {
             return;
         }
@@ -527,7 +527,7 @@ impl Builder {
     }
 
     /// Raw HTML, a fragment at a time: what it opens stays open for what follows, as with rehype-raw.
-    pub fn raw(&mut self, html: &str) {
+    pub(crate) fn raw(&mut self, html: &str) {
         let b = html.as_bytes();
         let mut i = 0;
         let mut text_from = 0;
@@ -588,7 +588,7 @@ impl Builder {
         flush(self, text_from, html.len());
     }
 
-    pub fn finish(mut self) -> Vec<Dom> {
+    fn finish(mut self) -> Vec<Dom> {
         self.pop_to(1);
         self.stack.pop().map(|r| r.kids).unwrap_or_default()
     }
@@ -959,7 +959,7 @@ fn safe_lang(l: &str) -> bool {
 }
 
 /// GitHub's `suggestion`, GitLab's `suggestion:-N+M`.
-pub fn suggestion_lang(l: &str) -> bool {
+pub(crate) fn suggestion_lang(l: &str) -> bool {
     if l == "suggestion" {
         return true;
     }
@@ -1150,7 +1150,7 @@ fn heading_text(el: &El) -> String {
     s
 }
 
-/// `rehypeHeadingIds`: a heading written as raw HTML gets GitHub's slug too, never one a Markdown heading has.
+/// A heading written as raw HTML gets GitHub's slug too, never one a Markdown heading has (web: `rehypeHeadingIds`).
 fn raw_heading_ids(kids: &mut [Dom], slugger: &mut Slugger, take_only: bool) {
     for k in kids {
         if let Dom::El(el) = k {
@@ -1169,7 +1169,7 @@ fn raw_heading_ids(kids: &mut [Dom], slugger: &mut Slugger, take_only: bool) {
 }
 
 /// `nodes` as the sanitized tree.
-pub fn to_dom(nodes: &[Node]) -> Vec<Dom> {
+pub(crate) fn to_dom(nodes: &[Node]) -> Vec<Dom> {
     let mut defs = HashMap::new();
     collect_notes(nodes, &mut defs);
     let mut notes = Notes { defs, calls: Vec::new() };

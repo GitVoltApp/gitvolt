@@ -17,29 +17,29 @@ use gpui::*;
 use serde_json::{Value, json};
 
 /// Hunk and line buttons while the working copy has unsaved edits.
-pub const SAVE_FIRST: &str = "Save first";
-pub const HUNK_ROW_H: f32 = 24.;
+const SAVE_FIRST: &str = "Save first";
+pub(crate) const HUNK_ROW_H: f32 = 24.;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Hunk {
-    pub old_start: u32,
-    pub old_lines: u32,
-    pub new_start: u32,
-    pub new_lines: u32,
-    pub del: Vec<u32>,
-    pub add: Vec<u32>,
+pub(crate) struct Hunk {
+    old_start: u32,
+    old_lines: u32,
+    new_start: u32,
+    new_lines: u32,
+    del: Vec<u32>,
+    add: Vec<u32>,
 }
 
 /// What the core says of the shown file's hunks.
 #[derive(Debug, Clone, PartialEq)]
-pub struct WipHunks {
-    pub base: Value,
-    pub hunks: Vec<Hunk>,
-    pub refused: Option<String>,
+pub(crate) struct WipHunks {
+    base: Value,
+    pub(crate) hunks: Vec<Hunk>,
+    pub(crate) refused: Option<String>,
 }
 
 impl WipHunks {
-    pub fn of(v: &Value) -> Self {
+    pub(crate) fn of(v: &Value) -> Self {
         let nums = |a: &Value| {
             a.as_array().map_or(Vec::new(), |l| l.iter().filter_map(|n| n.as_u64().map(|n| n as u32)).collect())
         };
@@ -65,7 +65,7 @@ impl WipHunks {
 }
 
 /// 1-based, inclusive, as the core takes them.
-pub fn to_ranges(lines: &[u32]) -> Vec<(u32, u32)> {
+fn to_ranges(lines: &[u32]) -> Vec<(u32, u32)> {
     let mut sorted = lines.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
@@ -83,16 +83,16 @@ fn ranges_json(lines: &[u32]) -> Value {
     Value::Array(to_ranges(lines).into_iter().map(|(start, end)| json!({ "start": start, "end": end })).collect())
 }
 
-pub fn lines_selection(old: &[u32], new: &[u32]) -> Value {
+fn lines_selection(old: &[u32], new: &[u32]) -> Value {
     json!({ "kind": "lines", "old": ranges_json(old), "new": ranges_json(new) })
 }
 
-pub fn hunk_selection(i: usize) -> Value {
+fn hunk_selection(i: usize) -> Value {
     json!({ "kind": "hunks", "hunks": [i] })
 }
 
 /// The hunk whose range on a side holds `line` (its context lines included).
-pub fn hunk_at(hunks: &[Hunk], old_side: bool, line: u32) -> Option<usize> {
+fn hunk_at(hunks: &[Hunk], old_side: bool, line: u32) -> Option<usize> {
     hunks.iter().position(|h| {
         let (start, n) = if old_side { (h.old_start, h.old_lines) } else { (h.new_start, h.new_lines) };
         if n == 0 { line == start } else { line >= start && line < start + n }
@@ -101,7 +101,7 @@ pub fn hunk_at(hunks: &[Hunk], old_side: bool, line: u32) -> Option<usize> {
 
 /// Ctrl+Shift+D's selection: the changed lines selected, else the hunk the cursor is in. A pure deletion's
 /// hunk is numbered by the line before it, and Next change puts the cursor on the line after it.
-pub fn at_cursor(hunks: &[Hunk], selected: (&[u32], &[u32]), cursor: Option<(bool, u32)>) -> Option<Value> {
+fn at_cursor(hunks: &[Hunk], selected: (&[u32], &[u32]), cursor: Option<(bool, u32)>) -> Option<Value> {
     if !selected.0.is_empty() || !selected.1.is_empty() {
         return Some(lines_selection(selected.0, selected.1));
     }
@@ -113,18 +113,18 @@ pub fn at_cursor(hunks: &[Hunk], selected: (&[u32], &[u32]), cursor: Option<(boo
 }
 
 /// git's header for a hunk.
-pub fn hunk_header(h: &Hunk) -> String {
+fn hunk_header(h: &Hunk) -> String {
     format!("@@ -{},{} +{},{} @@", h.old_start, h.old_lines, h.new_start, h.new_lines)
 }
 
 /// A header row's place: after this 1-based new-side line (0: the top). An empty range is numbered by the
 /// line before it.
-pub fn zone_after(h: &Hunk) -> u32 {
+fn zone_after(h: &Hunk) -> u32 {
     if h.new_lines == 0 { h.new_start } else { h.new_start.saturating_sub(1) }
 }
 
 /// Hunk mode's rows: a header above each hunk.
-pub fn with_headers(rows: Vec<Row>, hunks: &[Hunk]) -> Vec<Row> {
+pub(crate) fn with_headers(rows: Vec<Row>, hunks: &[Hunk]) -> Vec<Row> {
     let mut places: Vec<(usize, usize)> = hunks
         .iter()
         .enumerate()
@@ -159,7 +159,7 @@ pub fn with_headers(rows: Vec<Row>, hunks: &[Hunk]) -> Vec<Row> {
 }
 
 /// The changed lines rows `from..=to` show, by side, 1-based. `side`: only that side (a split's selection).
-pub fn changed_in_rows(
+pub(crate) fn changed_in_rows(
     rows: &[Row],
     from: usize,
     to: usize,
@@ -202,7 +202,7 @@ fn reason_of(diff: &DiffState) -> Option<&'static str> {
 
 impl GitVolt {
     /// Stages, unstages or discards a selection of the open file, behind the base it was shown with.
-    pub fn run_patch(&mut self, selection: Value, discard: bool, cx: &mut Context<Self>) {
+    fn run_patch(&mut self, selection: Value, discard: bool, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(diff) = tab.diff.as_ref() else { return };
         let (Some(h), Origin::Wip { worktree, staged }) = (diff.hunks.as_ref(), &diff.file.origin) else { return };
@@ -225,7 +225,7 @@ impl GitVolt {
     }
 
     /// Ctrl+Shift+D: the selected lines, else the hunk at the cursor.
-    pub fn stage_at_cursor(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn stage_at_cursor(&mut self, cx: &mut Context<Self>) {
         let Some(diff) = self.tabs.get(self.active).and_then(|t| t.diff.as_ref()) else { return };
         if let Some(why) = reason_of(diff) {
             return self.show_toast(why, cx);
@@ -244,7 +244,7 @@ impl GitVolt {
 
     /// The right-click's rows: for the changed lines the selection covers (else the clicked line), Stage,
     /// Discard or Unstage; then the clicked line's hunk.
-    pub fn staging_menu_rows(&self, row: usize, old_side: bool, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn staging_menu_rows(&self, row: usize, old_side: bool, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(diff) = self.tabs.get(self.active).and_then(|t| t.diff.as_ref()) else { return Vec::new() };
         let (Some(h), Origin::Wip { staged, .. }) = (diff.hunks.as_ref(), &diff.file.origin) else { return Vec::new() };
         if h.hunks.is_empty() || diff.view != super::view::ViewKind::Diff {
@@ -346,7 +346,7 @@ impl GitVolt {
     }
 
     /// The selection settled: what its write will take (the no-newline tie included).
-    pub fn read_selection_counts(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn read_selection_counts(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let repo = tab.id;
         let Some(diff) = tab.diff.as_mut() else { return };
@@ -448,7 +448,7 @@ fn small_button(
 }
 
 /// What floats over the text: the visible header rows, the hovered line's button, the selection's bar.
-pub fn overlays(diff: &DiffState, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
+pub(crate) fn overlays(diff: &DiffState, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
     let Some(h) = diff.hunks.as_ref() else { return Vec::new() };
     let Origin::Wip { staged, .. } = &diff.file.origin else { return Vec::new() };
     if h.hunks.is_empty()

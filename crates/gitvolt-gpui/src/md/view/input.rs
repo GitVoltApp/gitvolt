@@ -1,0 +1,449 @@
+//! The mouse and the keyboard: press, drag-select and release, the wheel, focus keys, and the link's context menu.
+
+use super::hit::Hit;
+use super::{BAR, Doc, Drag, Focus, MdEvent, MdState, MdView, SlotState};
+use crate::md::boxes::{BoxKind, BoxNode, Item, LinkSrc};
+use crate::md::links::{ImageSource, LinkTarget, MdContext, browser_url_for, link_tooltip};
+use crate::ui::menu::MenuRow;
+use crate::ui::{menu, tooltip};
+use gpui::prelude::*;
+use gpui::*;
+
+impl MdView {
+    pub(super) fn on_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        let hit = {
+            let st = self.state.borrow();
+            let (bx, by) = (st.bounds.origin.x, st.bounds.origin.y);
+            let _ = by;
+            let w = st.bounds.size.width.as_f32();
+            let x = (e.position.x - bx).as_f32();
+            if st.opts.pane && !st.opts.ruled && x >= w - BAR && st.max_scroll() > 0. {
+                drop(st);
+                self.pane_bar_press(e.position.y, cx);
+                return;
+            }
+            st.hit(e.position)
+        };
+        let mut st = self.state.borrow_mut();
+        st.press_hit = Some(hit.clone());
+        st.press_at = e.position;
+        st.focused = None;
+        if let Some((id, scroll, track, content)) = hit.bar {
+            let ratio = (content - track).max(1.) / (track - (track * track / content.max(1.)).max(24.)).max(1.);
+            st.drag = Drag::Bar { id, start_x: e.position.x.as_f32(), start: scroll, ratio };
+            st.press_hit = None;
+            drop(st);
+            cx.notify();
+            return;
+        }
+        if hit.copy.is_some() || hit.load {
+            drop(st);
+            cx.notify();
+            return;
+        }
+        if let Some(at) = hit.offset {
+            let stream_len = st.doc.as_ref().map_or(0, |d| d.built.stream.len());
+            let selection = match e.click_count {
+                2 => st.doc.as_ref().map(|d| MdState::word_at(&d.built.stream, at)),
+                n if n >= 3 => st.doc.as_ref().map(|d| {
+                    let s = &d.built.stream;
+                    let from = s[..at.min(stream_len)].rfind('\n').map_or(0, |k| k + 1);
+                    let to = s[at.min(stream_len)..].find('\n').map_or(stream_len, |k| at + k);
+                    (from, to)
+                }),
+                _ if e.modifiers.shift => Some((st.selection.map_or(at, |s| s.0), at)),
+                _ => Some((at, at)),
+            };
+            st.selection = selection;
+            st.drag = Drag::Text;
+        } else {
+            st.selection = None;
+        }
+        drop(st);
+        cx.notify();
+    }
+
+    fn pane_bar_press(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        let mut st = self.state.borrow_mut();
+        let (h, total) = (st.view_h, st.max_scroll() + st.view_h);
+        let thumb = (h * h / total.max(1.)).max(24.);
+        let top = (h - thumb) * (st.scroll / st.max_scroll().max(1.));
+        let at = (y - st.bounds.origin.y).as_f32();
+        let grab = if at >= top && at < top + thumb { at - top } else { thumb / 2. };
+        st.drag = Drag::Pane { grab };
+        let share = ((at - grab) / (h - thumb).max(1.)).clamp(0., 1.);
+        st.scroll = share * st.max_scroll();
+        drop(st);
+        cx.notify();
+    }
+
+    pub(super) fn on_up(&mut self, e: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let (hit, moved, collapsed) = {
+            let mut st = self.state.borrow_mut();
+            st.drag = Drag::None;
+            let moved = (e.position.x - st.press_at.x).abs() > px(3.) || (e.position.y - st.press_at.y).abs() > px(3.);
+            let collapsed = st.selection.is_none_or(|(a, b)| a == b);
+            (st.press_hit.take(), moved, collapsed)
+        };
+        let Some(hit) = hit else {
+            cx.notify();
+            return;
+        };
+        if moved || !collapsed {
+            cx.notify();
+            return;
+        }
+        if let Some(index) = hit.copy {
+            self.copy_code(index, cx);
+        } else if hit.load {
+            if let Some(slot) = hit.slot {
+                let mut st = self.state.borrow_mut();
+                let url = st.doc.as_ref().and_then(|d| d.slots.get(slot as usize)).and_then(|s| match &s.source {
+                    ImageSource::Remote { url, .. } | ImageSource::Forge { url } => Some(url.clone()),
+                    _ => None,
+                });
+                if let Some(u) = url {
+                    st.consented.push(u);
+                }
+                drop(st);
+                self.set_slot(slot, SlotState::Loading, cx);
+                self.load_image(slot, true, cx);
+            }
+        } else if let Some(link) = hit.link {
+            self.activate(link, e.modifiers, cx);
+        } else if let Some(slot) = hit.slot {
+            self.open_slot(slot, e.modifiers, window, cx);
+        } else if let Some(id) = hit.summary {
+            self.toggle_details(id, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn on_move(&mut self, e: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let mut st = self.state.borrow_mut();
+        let pressed = e.pressed_button == Some(MouseButton::Left);
+        match st.drag {
+            Drag::Text if pressed => {
+                let (b, y) = (st.bounds, e.position.y);
+                if st.opts.pane {
+                    let above = (b.origin.y - y).as_f32();
+                    let below = (y - b.origin.y - b.size.height).as_f32();
+                    if above > 0. {
+                        st.scroll_by(-above.min(54.));
+                    } else if below > 0. {
+                        st.scroll_by(below.min(54.));
+                    }
+                }
+                if let Some(at) = st.hit(e.position).offset
+                    && let Some(sel) = st.selection.as_mut()
+                {
+                    sel.1 = at;
+                }
+                drop(st);
+                cx.notify();
+                return;
+            }
+            Drag::Pane { grab } if pressed => {
+                let at = (e.position.y - st.bounds.origin.y).as_f32();
+                let (h, total) = (st.view_h, st.max_scroll() + st.view_h);
+                let thumb = (h * h / total.max(1.)).max(24.);
+                let share = ((at - grab) / (h - thumb).max(1.)).clamp(0., 1.);
+                st.scroll = share * st.max_scroll();
+                drop(st);
+                cx.notify();
+                return;
+            }
+            Drag::Bar { id, start_x, start, ratio } if pressed => {
+                st.hscroll.insert(id, (start + (e.position.x.as_f32() - start_x) * ratio).max(0.));
+                drop(st);
+                cx.notify();
+                return;
+            }
+            _ => {}
+        }
+        let inside = st.bounds.contains(&e.position);
+        let hit = if inside { st.hit(e.position) } else { Hit::default() };
+        let (link, code, copy, load) = (
+            hit.link.filter(|l| {
+                st.doc.as_ref().is_some_and(|d| d.targets.get(*l as usize).is_some_and(|t| *t != LinkTarget::Inert))
+            }),
+            hit.code,
+            hit.copy,
+            hit.load.then_some(hit.slot).flatten(),
+        );
+        let changed = link != st.hover_link || code != st.hover_code || copy != st.hover_copy || load != st.hover_load;
+        let link_changed = link != st.hover_link;
+        st.hover_link = link;
+        st.hover_code = code;
+        st.hover_copy = copy;
+        st.hover_load = load;
+        st.cursor = if link.is_some() || copy.is_some() || load.is_some() || hit.summary.is_some() {
+            CursorStyle::PointingHand
+        } else if hit.slot.is_some() {
+            CursorStyle::Arrow
+        } else if hit.text {
+            CursorStyle::IBeam
+        } else {
+            CursorStyle::Arrow
+        };
+        let tip = link.and_then(|l| {
+            let d = st.doc.as_ref()?;
+            let old = matches!(
+                d.built.links.get(l as usize)?,
+                LinkSrc::Href { old_side: true, .. } | LinkSrc::Ref { old_side: true, .. }
+            );
+            link_tooltip(&st.opts.env, st.link_env_side(old), d.targets.get(l as usize)?)
+        });
+        let broken = hit
+            .slot
+            .and_then(|s| st.doc.as_ref()?.slots.get(s as usize))
+            .and_then(|s| if let SlotState::Broken { why } = &s.state { Some(why.clone()) } else { None });
+        let mention = link.and_then(|l| match st.doc.as_ref()?.built.links.get(l as usize)? {
+            LinkSrc::Ref { node, .. } => node.user.clone().zip(st.opts.env.users.clone()),
+            _ => None,
+        });
+        let core = (st.api.clone(), st.rt.clone());
+        drop(st);
+        if link_changed && let Some((user, env)) = mention {
+            crate::forge::card::show_user_card(
+                env,
+                user,
+                Bounds::new(e.position, size(px(1.), px(14.))),
+                core.0,
+                core.1,
+                cx,
+            );
+        } else if link_changed {
+            match tip {
+                Some(text) => tooltip::show_at(
+                    text,
+                    Bounds::new(e.position, size(px(1.), px(14.))),
+                    tooltip::Placement::Below,
+                    cx,
+                ),
+                None => tooltip::hide(cx),
+            }
+        }
+        if let Some(why) = broken {
+            tooltip::show_at(why, Bounds::new(e.position, size(px(1.), px(14.))), tooltip::Placement::Below, cx);
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn on_wheel(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if e.modifiers.control {
+            cx.emit(MdEvent::Zoom(if e.delta.pixel_delta(window.line_height()).y.as_f32() > 0. { 1 } else { -1 }));
+            cx.stop_propagation();
+            return;
+        }
+        let delta = e.delta.pixel_delta(window.line_height());
+        let (dx, dy) = (delta.x, delta.y);
+        let mut st = self.state.borrow_mut();
+        if dx.as_f32() != 0.
+            && let Some(block) = st.hit(e.position).hblock
+        {
+            let now = st.hscroll.get(&block.0).copied().unwrap_or(0.);
+            st.hscroll.insert(block.0, (now - dx.as_f32()).clamp(0., block.1));
+            drop(st);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if st.opts.pane {
+            st.scroll_by(-dy.as_f32());
+            drop(st);
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
+    /// Tab and Shift+Tab, among what's focusable; Enter or Space on it.
+    fn move_focus(&mut self, back: bool, cx: &mut Context<Self>) -> bool {
+        let mut st = self.state.borrow_mut();
+        let Some(d) = st.doc.as_ref() else { return false };
+        if d.focusables.is_empty() {
+            return false;
+        }
+        let at = st.focused.and_then(|f| d.focusables.iter().position(|(x, _)| *x == f));
+        let next = match (at, back) {
+            (None, false) => 0,
+            (None, true) => d.focusables.len() - 1,
+            (Some(i), false) if i + 1 < d.focusables.len() => i + 1,
+            (Some(i), true) if i > 0 => i - 1,
+            _ => {
+                st.focused = None;
+                drop(st);
+                cx.notify();
+                return false;
+            }
+        };
+        let (f, offset) = d.focusables[next];
+        st.focused = Some(f);
+        if let Some(d) = st.doc.as_ref()
+            && let Some((_, y)) = MdState::y_of_offset(d, offset)
+        {
+            let (scroll, h, pad) = (st.scroll, st.view_h, st.pad_top());
+            if y + pad < scroll || y + pad + 40. > scroll + h {
+                st.scroll = (y + pad - h / 3.).clamp(0., st.max_scroll());
+            }
+        }
+        drop(st);
+        cx.notify();
+        true
+    }
+
+    fn activate_focused(&mut self, modifiers: Modifiers, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let f = self.state.borrow().focused;
+        match f {
+            Some(Focus::Link(l)) => self.activate(l, modifiers, cx),
+            Some(Focus::Image(s)) => self.open_slot(s, modifiers, window, cx),
+            Some(Focus::Summary(id)) => self.toggle_details(id, cx),
+            Some(Focus::Copy(i)) => self.copy_code(i, cx),
+            None => return false,
+        }
+        true
+    }
+
+    pub(super) fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        let plain = !k.modifiers.control && !k.modifiers.alt && !k.modifiers.platform;
+        match k.key.as_str() {
+            "tab" if plain => {
+                if self.move_focus(k.modifiers.shift, cx) {
+                    cx.stop_propagation();
+                }
+            }
+            "enter" | "space" if plain && !k.modifiers.shift => {
+                if self.activate_focused(k.modifiers, window, cx) {
+                    cx.stop_propagation();
+                }
+            }
+            "home" | "end" if plain && self.state.borrow().opts.pane => {
+                let mut st = self.state.borrow_mut();
+                st.scroll = if k.key == "home" { 0. } else { st.max_scroll() };
+                drop(st);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn on_right(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let entity = cx.entity();
+        let (hit, selected) = {
+            let st = self.state.borrow();
+            (st.hit(e.position), st.selected_text())
+        };
+        let mut rows = Vec::new();
+        if let Some(l) = hit.link {
+            rows = self.link_menu(l, &hit, cx);
+        }
+        if let Some(text) = selected {
+            if !rows.is_empty() {
+                rows.push(MenuRow::Separator);
+            }
+            rows.push(MenuRow::action("md.copySelection", "Copy", "copy", "Copy the selected text", move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            }));
+        }
+        let _ = entity;
+        if !rows.is_empty() {
+            menu::open_context(rows, e.position, window, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    /// The `link` menu (`linkMenu.ts`).
+    fn link_menu(&self, link: u32, hit: &Hit, cx: &mut Context<Self>) -> Vec<MenuRow> {
+        let entity = cx.entity();
+        let st = self.state.borrow();
+        let Some(d) = st.doc.as_ref() else { return Vec::new() };
+        let Some(target) = d.targets.get(link as usize).cloned() else { return Vec::new() };
+        let src = d.built.links.get(link as usize);
+        let old = matches!(src, Some(LinkSrc::Href { old_side: true, .. } | LinkSrc::Ref { old_side: true, .. }));
+        let ctx = st.link_env_side(old).clone();
+        let in_app = match &target {
+            LinkTarget::Mr { .. } => true,
+            LinkTarget::Commit { web_url, .. } => web_url.is_none(),
+            LinkTarget::File { .. } => matches!(ctx, MdContext::File { .. }),
+            _ => false,
+        };
+        let mut open = Vec::new();
+        if in_app {
+            let icon = match &target {
+                LinkTarget::Commit { .. } => "git-commit-horizontal",
+                LinkTarget::File { .. } => "file-text",
+                _ => "git-pull-request",
+            };
+            let tip = link_tooltip(&st.opts.env, &ctx, &target).unwrap_or_else(|| "Open in GitVolt".into());
+            let e = entity.clone();
+            open.push(MenuRow::action("link.openInApp", "Open in GitVolt", icon, tip, move |_, cx| {
+                e.update(cx, |v, cx| v.activate(link, Modifiers::default(), cx));
+            }));
+        }
+        let url = browser_url_for(&st.opts.env, &ctx, &target);
+        if let Some(u) = url.clone() {
+            let e = entity.clone();
+            let u2 = u.clone();
+            open.push(MenuRow::action("link.openInBrowser", "Open in browser", "globe", u, move |_, cx| {
+                let u = u2.clone();
+                e.update(cx, |v, cx| v.open_external(u, cx));
+            }));
+        }
+        let href = match src {
+            Some(LinkSrc::Href { href, .. }) => href.trim().to_string(),
+            _ => String::new(),
+        };
+        let link_text = url.or(Some(href).filter(|h| !h.is_empty()));
+        let shown = hit.offset.map_or(String::new(), |at| link_text_at(d, link, at));
+        let mut copy = Vec::new();
+        if let Some(l) = link_text {
+            let tip = format!("Copy {l}");
+            copy.push(MenuRow::action("link.copyLink", "Copy link", "link-2", tip, move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(l.clone()));
+                crate::ui::toast::show("Copied", cx);
+            }));
+        }
+        let tip = format!("Copy “{shown}”");
+        copy.push(MenuRow::action("link.copyText", "Copy text", "copy", tip, move |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(shown.clone()));
+            crate::ui::toast::show("Copied", cx);
+        }));
+        menu::grouped(vec![open, copy])
+    }
+}
+
+/// A link's whole text: its items, around where it was pressed.
+fn link_text_at(d: &Doc, link: u32, at: usize) -> String {
+    fn walk(n: &BoxNode, link: u32, stream: &str, out: &mut String) {
+        match &n.kind {
+            BoxKind::Inline(ib) => {
+                for it in &ib.items {
+                    if let Item::Text { range, style } = it
+                        && style.link == Some(link)
+                    {
+                        out.push_str(&stream[range.clone()]);
+                    }
+                }
+            }
+            BoxKind::Flow(k) => k.iter().for_each(|x| walk(x, link, stream, out)),
+            BoxKind::Details { summary, body, .. } => {
+                walk(summary, link, stream, out);
+                body.iter().for_each(|x| walk(x, link, stream, out));
+            }
+            BoxKind::Table(t) => t.rows.iter().flat_map(|r| &r.cells).for_each(|c| walk(&c.content, link, stream, out)),
+            BoxKind::Columns { cols, .. } => cols.iter().for_each(|x| walk(x, link, stream, out)),
+            _ => {}
+        }
+    }
+    let i = d.built.tops.partition_point(|t| t.start <= at).saturating_sub(1);
+    let mut out = String::new();
+    if let Some(t) = d.built.tops.get(i) {
+        walk(t, link, &d.built.stream, &mut out);
+    }
+    out
+}

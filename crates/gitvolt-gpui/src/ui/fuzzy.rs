@@ -7,7 +7,7 @@ const BACKTRACK_LIMIT: usize = 200;
 
 /// `fuzzysort.prepare`: what a target needs for every query.
 #[derive(Debug, Clone)]
-pub struct Target {
+pub(crate) struct Target {
     lower: Vec<u16>,
     next: Vec<usize>,
     beginnings: usize,
@@ -49,7 +49,7 @@ fn codes(text: &str) -> (Vec<u16>, Vec<u16>) {
 }
 
 impl Target {
-    pub fn new(text: &str) -> Self {
+    pub(crate) fn new(text: &str) -> Self {
         let (original, lower) = codes(text);
         let mut next = Vec::with_capacity(original.len());
         let (mut was_upper, mut was_alnum, mut fill, mut count) = (false, false, 0, 0);
@@ -224,14 +224,14 @@ fn algorithm(search: &[u16], t: &Target, next: &[usize]) -> Option<(f64, Vec<usi
     Some((calculate(&matches, tlen, strict, t.beginnings, is_substring, substring_start, substring_end), matches))
 }
 
-pub struct Query {
+struct Query {
     lower: Vec<u16>,
     parts: Vec<Vec<u16>>,
     has_space: bool,
 }
 
 impl Query {
-    pub fn new(text: &str) -> Self {
+    pub(crate) fn new(text: &str) -> Self {
         let trimmed = text.trim();
         let (_, lower) = codes(trimmed);
         let has_space = lower.contains(&32);
@@ -248,8 +248,8 @@ impl Query {
     }
 }
 
-/// `algorithmSpaces`: every part in turn, a consecutive part's end counting as a beginning for the
-/// next, and the whole query with its spaces when the target has them and that scores better.
+/// Every part in turn, a consecutive part's end counting as a beginning for the
+/// next, and the whole query with its spaces when the target has them and that scores better (web: `algorithmSpaces`).
 fn spaces(q: &Query, t: &Target) -> Option<f64> {
     let mut next = t.next.clone();
     let (mut score, mut previous_first) = (0f64, 0usize);
@@ -284,12 +284,12 @@ fn spaces(q: &Query, t: &Target) -> Option<f64> {
 }
 
 /// The raw score of `t` for `q`, or none.
-pub fn score(q: &Query, t: &Target) -> Option<f64> {
+fn score(q: &Query, t: &Target) -> Option<f64> {
     if q.has_space { spaces(q, t) } else { algorithm(&q.lower, t, &t.next).map(|r| r.0) }
 }
 
 /// The library's `normalizeScore`.
-pub fn normalize(value: f64) -> f64 {
+fn normalize(value: f64) -> f64 {
     if value == -INF {
         0.
     } else if value > 1. {
@@ -301,7 +301,12 @@ pub fn normalize(value: f64) -> f64 {
 
 /// `fuzzysort.go`: the indexes of `targets` that match, best first, at most `limit`, above `threshold`
 /// (normalized). Equal scores keep no particular order in the library; here, the targets' order.
-pub fn go<'a>(query: &str, targets: impl Iterator<Item = &'a Target>, limit: usize, threshold: f64) -> Vec<usize> {
+pub(crate) fn go<'a>(
+    query: &str,
+    targets: impl Iterator<Item = &'a Target>,
+    limit: usize,
+    threshold: f64,
+) -> Vec<usize> {
     let q = Query::new(query);
     let mut out: Vec<(f64, usize)> = targets
         .enumerate()

@@ -1,4 +1,4 @@
-//! `MdMermaid`: a diagram drawn by `mermaid-rs-renderer`, in the `worker` process, and shown as a picture, so nothing in it
+//! A Mermaid diagram (`ui/src/markdown/MdMermaid.tsx`), drawn by `mermaid-rs-renderer`, in the `worker` process, and shown as a picture, so nothing in it
 //! can run or load. The layout and style are that crate's, not mermaid.js's. Until it's drawn the source shows; on an
 //! error it stays, with the error under it, as the web's.
 
@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// A document's diagrams past this show their source. The web draws what's near the view; this draws them all, in turn.
-pub const MAX_DIAGRAMS: usize = 256;
+pub(crate) const MAX_DIAGRAMS: usize = 256;
 /// A picture's pixels, as a page's canvas.
 const MAX_PIXELS: f32 = 16_777_216.;
 /// How far a small diagram is scaled up to its column, as the web's `<img>`.
@@ -17,23 +17,23 @@ const MAX_SCALE: f32 = 4.;
 const HEAD: usize = 4096;
 
 #[derive(Clone)]
-pub struct Drawn {
-    pub image: Arc<RenderImage>,
-    pub w: f32,
-    pub h: f32,
+pub(crate) struct Drawn {
+    pub(crate) image: Arc<RenderImage>,
+    pub(crate) w: f32,
+    pub(crate) h: f32,
 }
 
 /// One document's worker. One diagram that took too long or too much means the file's hostile or past drawing: it's
 /// killed, and the rest stay as their source rather than each taking as long again.
 #[derive(Default)]
-pub struct Diagrams {
+pub(crate) struct Diagrams {
     worker: Mutex<Option<Worker>>,
     gave_up: AtomicBool,
 }
 
 impl Diagrams {
     /// Off the UI thread. `Err`: what the error line says.
-    pub fn draw(&self, source: &str, dark: bool, width: f32, svg: &SvgRenderer) -> Result<Drawn, String> {
+    pub(crate) fn draw(&self, source: &str, dark: bool, width: f32, svg: &SvgRenderer) -> Result<Drawn, String> {
         if self.gave_up.load(Ordering::Relaxed) {
             return Err("an earlier diagram took too long".to_string());
         }
@@ -58,7 +58,7 @@ impl Diagrams {
 }
 
 /// The scale for its column: never past a canvas. `None`: a diagram too large at any useful size.
-pub fn fit_scale(w: f32, h: f32, column: f32) -> Option<f32> {
+fn fit_scale(w: f32, h: f32, column: f32) -> Option<f32> {
     if !(w > 0. && h > 0. && w.is_finite() && h.is_finite()) {
         return None;
     }
@@ -70,7 +70,7 @@ pub fn fit_scale(w: f32, h: f32, column: f32) -> Option<f32> {
 }
 
 /// The root's `viewBox`: its size, by what's written, before anything allocates for it.
-pub fn svg_size(svg: &str) -> Option<(f32, f32)> {
+fn svg_size(svg: &str) -> Option<(f32, f32)> {
     let mut end = svg.len().min(HEAD);
     while !svg.is_char_boundary(end) {
         end -= 1;

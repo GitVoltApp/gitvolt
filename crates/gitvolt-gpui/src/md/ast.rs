@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum Flavor {
+pub(crate) enum Flavor {
     #[default]
     Github,
     Gitlab,
@@ -17,15 +17,15 @@ pub enum Flavor {
 
 /// Where a node came from: bytes and 1-based lines of the source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Pos {
-    pub start: usize,
-    pub end: usize,
-    pub line_start: u32,
-    pub line_end: u32,
+pub(crate) struct Pos {
+    start: usize,
+    end: usize,
+    line_start: u32,
+    line_end: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Align {
+pub(crate) enum Align {
     None,
     Left,
     Center,
@@ -33,14 +33,14 @@ pub enum Align {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mark {
+pub(crate) enum Mark {
     Added,
     Removed,
     Changed,
 }
 
 impl Mark {
-    pub fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Mark::Added => "Added",
             Mark::Removed => "Removed",
@@ -51,19 +51,19 @@ impl Mark {
 
 /// A reference the `references` plugin found (`MdReferenceNode`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RefNode {
-    pub kind: RefKind,
+pub(crate) struct RefNode {
+    pub(crate) kind: RefKind,
     /// `owner/repo` or `group/sub/project` when written; `None`: this project.
-    pub project: Option<String>,
-    pub number: Option<u64>,
-    pub sha: Option<String>,
-    pub user: Option<String>,
+    pub(crate) project: Option<String>,
+    pub(crate) number: Option<u64>,
+    pub(crate) sha: Option<String>,
+    pub(crate) user: Option<String>,
     /// The text as written: what the link shows.
-    pub value: String,
+    pub(crate) value: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RefKind {
+pub(crate) enum RefKind {
     Issue,
     Mr,
     Commit,
@@ -71,7 +71,7 @@ pub enum RefKind {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Kind {
+pub(crate) enum Kind {
     Root,
     Paragraph,
     Heading {
@@ -143,59 +143,59 @@ pub enum Kind {
 
 /// `node.data`: what the plugins and the diff put on a node.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Data {
+pub(crate) struct Data {
     /// A heading's slug.
-    pub id: Option<String>,
+    pub(crate) id: Option<String>,
     /// An image's GitLab attributes.
-    pub width: Option<u32>,
-    pub height: Option<u32>,
-    pub frontmatter: Option<frontmatter::Lang>,
+    pub(crate) width: Option<u32>,
+    pub(crate) height: Option<u32>,
+    pub(crate) frontmatter: Option<frontmatter::Lang>,
     /// `gbDiff`, on a list item or a table row.
-    pub diff: Option<Mark>,
-    /// `gbValue`: an ordered item's number.
-    pub value: Option<u64>,
-    pub old_value: Option<u64>,
-    pub old_checked: Option<Option<bool>>,
+    pub(crate) diff: Option<Mark>,
+    /// An ordered item's number (web: `gbValue`).
+    pub(crate) value: Option<u64>,
+    pub(crate) old_value: Option<u64>,
+    pub(crate) old_checked: Option<Option<bool>>,
     /// `gbLines`, `gbWords` on code.
-    pub lines: Option<String>,
-    pub words: Option<String>,
-    /// `gbEmpty`: a table row the other side has.
-    pub empty: bool,
+    pub(crate) lines: Option<String>,
+    pub(crate) words: Option<String>,
+    /// A table row the other side has (web: `gbEmpty`).
+    pub(crate) empty: bool,
     /// A tight list's item: its paragraph shows without one.
-    pub tight: bool,
+    pub(crate) tight: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Node {
-    pub kind: Kind,
-    pub children: Vec<Node>,
-    pub pos: Option<Pos>,
-    pub data: Option<Box<Data>>,
+pub(crate) struct Node {
+    pub(crate) kind: Kind,
+    pub(crate) children: Vec<Node>,
+    pub(crate) pos: Option<Pos>,
+    pub(crate) data: Option<Box<Data>>,
 }
 
 impl Node {
-    pub fn new(kind: Kind) -> Self {
+    pub(crate) fn new(kind: Kind) -> Self {
         Self { kind, children: Vec::new(), pos: None, data: None }
     }
 
-    pub fn with(kind: Kind, children: Vec<Node>) -> Self {
+    pub(crate) fn with(kind: Kind, children: Vec<Node>) -> Self {
         Self { kind, children, pos: None, data: None }
     }
 
-    pub fn text(s: impl Into<String>) -> Self {
+    pub(crate) fn text(s: impl Into<String>) -> Self {
         Self::new(Kind::Text(s.into()))
     }
 
-    pub fn data_mut(&mut self) -> &mut Data {
+    pub(crate) fn data_mut(&mut self) -> &mut Data {
         self.data.get_or_insert_with(Default::default)
     }
 
-    pub fn data(&self) -> Option<&Data> {
+    pub(crate) fn data(&self) -> Option<&Data> {
         self.data.as_deref()
     }
 
-    /// `textOf`: what it says, blocks run together.
-    pub fn text_of(&self) -> String {
+    /// What it says, blocks run together (web: `textOf`).
+    pub(crate) fn text_of(&self) -> String {
         let mut out = String::new();
         self.push_text(&mut out);
         out
@@ -218,10 +218,10 @@ impl Node {
 /// The parsed document: its tree, and its link definitions, by normalized label. `too_large`: it ran past what a body
 /// may cost (`MAX_EVENTS`, `PARSE_BUDGET`), and shows as written.
 #[derive(Debug, Clone, Default)]
-pub struct Parsed {
-    pub root: Vec<Node>,
-    pub links: HashMap<String, (String, Option<String>)>,
-    pub too_large: bool,
+pub(crate) struct Parsed {
+    pub(crate) root: Vec<Node>,
+    pub(crate) links: HashMap<String, (String, Option<String>)>,
+    pub(crate) too_large: bool,
 }
 
 /// A repository's file is untrusted: these keep what it can cost in proportion, whatever it says.
@@ -236,7 +236,7 @@ const PARSE_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 const MAX_REFERENCE_BYTES: usize = 32 << 20;
 
 /// A label as a definition matches it: case folded, spaces collapsed.
-pub fn normalize_label(s: &str) -> String {
+fn normalize_label(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
@@ -334,7 +334,7 @@ fn to_align(a: &Alignment) -> Align {
 }
 
 /// `text`'s tree. `frontmatter`: a leading YAML or TOML block is a table; only a file has one.
-pub fn parse(text: &str, flavor: Flavor, with_frontmatter: bool) -> Parsed {
+pub(crate) fn parse(text: &str, flavor: Flavor, with_frontmatter: bool) -> Parsed {
     let (matter, rest, base) = if with_frontmatter { frontmatter::split(text) } else { (None, text, 0) };
     let base_line = text[..base].bytes().filter(|b| *b == b'\n').count() as u32;
     let opts =
@@ -547,7 +547,7 @@ fn tight_paragraphs(nodes: &mut [Node]) {
 }
 
 /// Tokens (runs without ASCII whitespace) longer than this aren't autolinked (`autolinkGuard.ts`).
-pub const MAX_AUTOLINK_TOKEN: usize = 1024;
+const MAX_AUTOLINK_TOKEN: usize = 1024;
 
 fn has_long_token(s: &str) -> bool {
     s.split([' ', '\t', '\n', '\r']).any(|t| t.len() > MAX_AUTOLINK_TOKEN)
@@ -586,7 +586,7 @@ fn transform(nodes: &mut Vec<Node>, flavor: Flavor, in_link: bool) {
     *nodes = out;
 }
 
-/// `remarkImageAttrs`: GitLab's `![a](b.png){width=900 height=575}`.
+/// GitLab's `![a](b.png){width=900 height=575}` (web: `remarkImageAttrs`).
 fn image_attrs(kids: &mut Vec<Node>) {
     let mut i = 0;
     let mut emptied = false;
@@ -622,7 +622,7 @@ fn image_attrs(kids: &mut Vec<Node>) {
 }
 
 /// How many bytes an attribute list at `t`'s start takes, and the size it gives.
-pub fn parse_image_attrs(t: &str) -> Option<(usize, Option<u32>, Option<u32>)> {
+fn parse_image_attrs(t: &str) -> Option<(usize, Option<u32>, Option<u32>)> {
     let b = t.as_bytes();
     if b.first() != Some(&b'{') {
         return None;
@@ -707,7 +707,7 @@ fn correct_domain(domain: &str) -> bool {
     !bad(parts[parts.len() - 1]) && !bad(parts[parts.len() - 2])
 }
 
-/// `splitUrl`: the URL, and what's left of its trailing punctuation.
+/// The URL, and what's left of its trailing punctuation (web: `splitUrl`).
 fn split_url(url: &str) -> (String, String) {
     let is_trail = |c: char| "!\"&'),.:;<>?]}".contains(c);
     let keep = url.trim_end_matches(is_trail).len();
@@ -733,7 +733,7 @@ fn link_node(url: String, shown: String) -> Node {
 }
 
 /// GFM's literal autolinks: `http://`, `https://` and `www.`, then emails.
-pub fn autolinks(s: &str) -> Vec<Node> {
+fn autolinks(s: &str) -> Vec<Node> {
     if !s.contains("://") && !s.contains('@') && !s.to_ascii_lowercase().contains("www.") {
         return vec![Node::text(s)];
     }
@@ -844,7 +844,7 @@ fn autolink_emails(s: &str) -> Vec<Node> {
     out
 }
 
-/// `remarkEmoji`: `:shortcode:` to the emoji; an unknown one stays as text.
+/// `:shortcode:` to the emoji; an unknown one stays as text (web: `remarkEmoji`).
 fn emoji(n: Node) -> Vec<Node> {
     let Kind::Text(s) = &n.kind else { return vec![n] };
     if !s.contains(':') {
@@ -973,12 +973,12 @@ fn references(list: Vec<Node>, flavor: Flavor) -> Vec<Node> {
 
 /// `github-slugger`: the slugs of a document, unique.
 #[derive(Default)]
-pub struct Slugger {
+pub(crate) struct Slugger {
     seen: HashMap<String, u32>,
 }
 
 impl Slugger {
-    pub fn slug(&mut self, value: &str) -> String {
+    pub(crate) fn slug(&mut self, value: &str) -> String {
         let original: String = value
             .to_lowercase()
             .chars()
@@ -1003,7 +1003,7 @@ impl Slugger {
     }
 
     /// An id already taken.
-    pub fn take(&mut self, id: &str) {
+    pub(crate) fn take(&mut self, id: &str) {
         self.seen.entry(id.to_string()).or_insert(0);
     }
 }

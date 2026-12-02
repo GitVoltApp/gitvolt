@@ -1,4 +1,4 @@
-//! `search.ts`: every whitespace-separated word must occur, case- and accent-insensitive, in a setting's label,
+//! The settings' search (`ui/src/settings/search.ts`): every whitespace-separated word must occur, case- and accent-insensitive, in a setting's label,
 //! description or keywords.
 
 use std::ops::Range;
@@ -19,21 +19,21 @@ fn fold_char(c: char) -> String {
     base.to_string()
 }
 
-pub fn fold(s: &str) -> String {
+fn fold(s: &str) -> String {
     s.chars().map(fold_char).collect()
 }
 
-pub fn words(query: &str) -> Vec<String> {
+pub(crate) fn words(query: &str) -> Vec<String> {
     fold(query).split_whitespace().map(str::to_string).collect()
 }
 
-pub fn matches(words: &[String], label: &str, description: &str, keywords: &str) -> bool {
+pub(crate) fn matches(words: &[String], label: &str, description: &str, keywords: &str) -> bool {
     let hay = fold(&format!("{label}\n{description}\n{keywords}"));
     !words.is_empty() && words.iter().all(|w| hay.contains(w.as_str()))
 }
 
 /// Each word's places in `text`, as byte ranges of `text`, merged.
-pub fn highlights(text: &str, words: &[String]) -> Vec<Range<usize>> {
+pub(crate) fn highlights(text: &str, words: &[String]) -> Vec<Range<usize>> {
     let mut folded = String::new();
     let mut at: Vec<(usize, usize)> = Vec::new();
     for (i, ch) in text.char_indices() {

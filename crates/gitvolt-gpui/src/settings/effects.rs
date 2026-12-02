@@ -1,25 +1,26 @@
 //! What each setting does once it's set: the rows only store a value, this makes it take effect.
 
 use crate::app::GitVolt;
+use crate::settings::object_at;
 use gitvolt_core::api::Request;
 use gpui::*;
 use serde_json::{Value, json};
 
 impl GitVolt {
     /// The shown tab's graph again.
-    pub fn reload_active(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reload_active(&mut self, cx: &mut Context<Self>) {
         if let Some(repo) = self.tabs.get(self.active).filter(|t| !t.is_open_tab()).map(|t| t.id) {
             self.reload(repo, cx);
         }
     }
 
-    pub fn send_debug_logging(&mut self, _: &mut Context<Self>) {
+    pub(super) fn send_debug_logging(&mut self, _: &mut Context<Self>) {
         let debug = self.settings["debugLogging"] == true;
         let api = self.api.clone();
         self.rt.spawn(async move { api.dispatch(Request::SetDebugLogging { debug }).await });
     }
 
-    pub fn open_logs_folder(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_logs_folder(&mut self, cx: &mut Context<Self>) {
         let api = self.api.clone();
         let done = self.rt.spawn(async move { api.dispatch(Request::OpenLogsFolder).await });
         cx.spawn(async move |this, cx| {
@@ -30,8 +31,8 @@ impl GitVolt {
         .detach();
     }
 
-    /// `gitIdentity`: on showing the page, when the tab or the extra config changes.
-    pub fn read_git_identity(&mut self, cx: &mut Context<Self>) {
+    /// On showing the page, when the tab or the extra config changes (web: `gitIdentity`).
+    pub(super) fn read_git_identity(&mut self, cx: &mut Context<Self>) {
         if cfg!(test) {
             return;
         }
@@ -65,7 +66,7 @@ impl GitVolt {
     }
 
     /// The openers when no tab has them (Settings over the Open screen).
-    pub fn read_settings_openers(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn read_settings_openers(&mut self, cx: &mut Context<Self>) {
         if cfg!(test) || self.settings_openers.is_some() {
             return;
         }
@@ -85,7 +86,7 @@ impl GitVolt {
     }
 
     /// The list again: a Custom entry joins or leaves it.
-    pub fn refresh_openers(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_openers(&mut self, cx: &mut Context<Self>) {
         let repos: Vec<u32> = self.tabs.iter().filter(|t| !t.is_open_tab()).map(|t| t.id).collect();
         for repo in repos {
             self.list_openers(repo, cx);
@@ -93,7 +94,7 @@ impl GitVolt {
     }
 
     /// `EditorPicker`'s check: only a template that passes is saved; the draft stays in the field meanwhile.
-    pub fn validate_editor_template(
+    pub(super) fn validate_editor_template(
         &mut self,
         def: &'static crate::settings::pages::Def,
         text: &str,
@@ -150,14 +151,11 @@ impl GitVolt {
         .detach();
     }
 
-    pub fn set_host_kind(&mut self, host: &str, kind: &str, cx: &mut Context<Self>) {
+    pub(super) fn set_host_kind(&mut self, host: &str, kind: &str, cx: &mut Context<Self>) {
         let (host, kind) = (host.to_string(), kind.to_string());
         self.update_profile(
             move |p| {
-                if !p["hostOverrides"].is_object() {
-                    p["hostOverrides"] = json!({});
-                }
-                let o = p["hostOverrides"].as_object_mut().expect("just made");
+                let o = object_at(&mut p["hostOverrides"]);
                 if kind.is_empty() {
                     o.remove(&host);
                 } else {
@@ -169,7 +167,7 @@ impl GitVolt {
     }
 
     /// How wide the page's content is: for what lays itself out by columns.
-    pub fn settings_body_width(&self) -> f32 {
+    pub(super) fn settings_body_width(&self) -> f32 {
         let vw = self.window_width;
         let dialog = crate::settings::frame::SETTINGS_W.min(vw - 48.);
         let lane = if crate::ui::scrollbar::shows(&self.settings_ui.scroll, Axis::Vertical) {
@@ -181,7 +179,7 @@ impl GitVolt {
     }
 
     /// What depends on the settings, compared with what's applied: nothing runs for an unrelated setting.
-    pub fn sync_effects(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_effects(&mut self, cx: &mut Context<Self>) {
         self.apply_reading_settings(cx);
         let s = &self.settings;
         let ui = crate::settings::fonts::ui_family(s["uiFontFamily"].as_str().unwrap_or_default(), &self.base_font);
@@ -234,7 +232,7 @@ impl GitVolt {
     }
 
     /// Ctrl+=, Ctrl+- and Ctrl+0: over an open file its text size, else the app's zoom.
-    pub fn zoom_key(&mut self, dir: i32, cx: &mut Context<Self>) {
+    pub(crate) fn zoom_key(&mut self, dir: i32, cx: &mut Context<Self>) {
         let over_file =
             self.tabs.get(self.active).is_some_and(|t| t.diff.is_some() && t.keys == crate::app::KeyArea::Diff);
         if over_file && self.shown_md().is_some() {
@@ -251,7 +249,7 @@ impl GitVolt {
         self.set_zoom(crate::zoom::next_zoom(crate::zoom::percent(), dir), cx);
     }
 
-    pub fn set_zoom(&mut self, percent: u32, cx: &mut Context<Self>) {
+    pub(crate) fn set_zoom(&mut self, percent: u32, cx: &mut Context<Self>) {
         self.prefs["zoom"] = json!(percent);
         self.save_layout();
         // Not from inside the window's own update: it relays out as a resize does.
@@ -263,7 +261,7 @@ impl GitVolt {
     }
 
     /// The advance a line wraps by, of the font that's set: measured with a window to hand.
-    pub fn measure_editor_font(&mut self, window: &Window) {
+    pub(crate) fn measure_editor_font(&mut self, window: &Window) {
         if !self.editor_font_dirty {
             return;
         }

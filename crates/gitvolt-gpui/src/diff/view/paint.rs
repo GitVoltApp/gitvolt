@@ -1,0 +1,732 @@
+//! The text's element (`text_area`) and how it paints: numbers, signs, coloured text, inline changes, folds and Split.
+
+use super::data::{DiffData, Highlight, ViewKind};
+use super::layout::Layout;
+use super::mouse::{content_width, on_mouse_down, on_mouse_move, on_text_menu, selection_settled};
+use super::state::{DiffState, Drag, MONACO_WHEEL, Selection, TextPos};
+use super::{COLOUR_CHUNK, FOLD_W, FONT, SCROLLBAR_W, SIGN_W, SPLIT_LEFT_MARGIN, edit_keys_of, message};
+use crate::app::GitVolt;
+use crate::diff::model::{Line, Row, RowKind};
+use crate::diff::textmate::{FONT_BOLD, FONT_ITALIC, FONT_UNDERLINE, Span};
+use crate::theme;
+use gpui::prelude::*;
+use gpui::*;
+use std::cell::Cell;
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// Monaco's line number column: five characters' room, a pixel over.
+pub(crate) fn num_w() -> f32 {
+    (crate::metrics::advance() * 5.).floor()
+}
+
+pub(crate) fn mono() -> Font {
+    let style = crate::metrics::editor_style();
+    let family =
+        crate::settings::fonts::families_of(&style.family).into_iter().next().unwrap_or_else(|| FONT.to_string());
+    Font {
+        family: family.into(),
+        features: if style.ligatures { FontFeatures::default() } else { FontFeatures::disable_ligatures() },
+        fallbacks: Some(FontFallbacks::from_fonts(vec![FONT.into(), "Noto Sans Mono".into(), "monospace".into()])),
+        weight: FontWeight::NORMAL,
+        style: FontStyle::Normal,
+    }
+}
+
+fn run(len: usize, base: &Font, color: Hsla, flags: u8) -> TextRun {
+    let font = Font {
+        weight: if flags & FONT_BOLD != 0 { FontWeight::BOLD } else { FontWeight::NORMAL },
+        style: if flags & FONT_ITALIC != 0 { FontStyle::Italic } else { FontStyle::Normal },
+        ..base.clone()
+    };
+    let underline = (flags & FONT_UNDERLINE != 0).then(|| UnderlineStyle { thickness: px(1.), ..Default::default() });
+    TextRun { len, font, color, background_color: None, underline, strikethrough: None }
+}
+
+pub(crate) fn runs(text: &str, spans: &[Span], base: &Font) -> Vec<TextRun> {
+    let text_color = theme::editor().foreground;
+    let mut out = Vec::with_capacity(spans.len() + 1);
+    let mut at = 0usize;
+    for s in spans {
+        let (start, end) = ((s.start as usize).min(text.len()), (s.end as usize).min(text.len()));
+        if start > at {
+            out.push(run(start - at, base, text_color, 0));
+        }
+        if end > start {
+            out.push(run(end - start, base, crate::theme::c(s.color), s.font));
+        }
+        at = at.max(end);
+    }
+    if at < text.len() {
+        out.push(run(text.len() - at, base, text_color, 0));
+    }
+    out
+}
+
+/// What every row of a frame shares.
+struct Painter {
+    data: Arc<DiffData>,
+    highlight: Arc<Highlight>,
+    view: ViewKind,
+    split: bool,
+    hscroll: f32,
+    selection: Option<Selection>,
+    cursor: usize,
+    font: Font,
+    layout: Rc<Layout>,
+    /// File View: the chevrons show while the pointer's over the gutter, a folded one always.
+    fold_hover: bool,
+    folded: HashSet<u32>,
+    fold_ends: Rc<Vec<Option<u32>>>,
+    hover: Option<usize>,
+    /// Find's marks, and the one it's on.
+    found: Rc<Vec<crate::find::TextMatch>>,
+    found_at: Option<usize>,
+    /// The editor's caret, while it has the keyboard.
+    caret: Rc<Cell<Option<TextPos>>>,
+}
+
+fn shape(line: &Line, spans: &[Span], font: &Font, window: &Window) -> ShapedLine {
+    window.text_system().shape_line(
+        line.text.clone(),
+        px(crate::metrics::editor_font_size()),
+        &runs(&line.text, spans, font),
+        None,
+    )
+}
+
+/// A visual line: bytes `from..to` of a line that wraps.
+pub(super) fn shape_part(
+    text: &str,
+    from: usize,
+    to: usize,
+    spans: &[Span],
+    font: &Font,
+    window: &Window,
+) -> ShapedLine {
+    let part = &text[from..to];
+    let clipped: Vec<Span> = spans
+        .iter()
+        .filter(|s| (s.start as usize) < to && (s.end as usize) > from)
+        .map(|s| Span {
+            start: (s.start as usize).saturating_sub(from) as u32,
+            end: ((s.end as usize).min(to) - from) as u32,
+            ..*s
+        })
+        .collect();
+    window.text_system().shape_line(
+        part.to_string().into(),
+        px(crate::metrics::editor_font_size()),
+        &runs(part, &clipped, font),
+        None,
+    )
+}
+
+fn paint_number(n: u32, right: Pixels, y: Pixels, color: Hsla, p: &Painter, window: &mut Window, cx: &mut App) {
+    let text: SharedString = (n + 1).to_string().into();
+    let line = window.text_system().shape_line(
+        text.clone(),
+        px(crate::metrics::editor_font_size()),
+        &[TextRun {
+            len: text.len(),
+            font: p.font.clone(),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        }],
+        None,
+    );
+    line.paint(point(right - line.width, y), px(crate::metrics::line_h()), TextAlign::Left, None, window, cx).ok();
+}
+
+/// How far into the sign's column its nine-pixel glyph starts: where Monaco's codicon sits, about centred between the
+/// number's last pixel and the margin's edge (measured against CEF 1.8.1 at 125 %: 1 px left it two device pixels short).
+const SIGN_INSET: f32 = 3.;
+
+fn paint_sign(glyph: &'static str, x: Pixels, y: Pixels, color: Hsla, _: &Painter, window: &mut Window, _: &mut App) {
+    // Monaco's diff glyphs: strokes of a pixel, nine across, centred in the sign's column (its codicon's box), at
+    // `.insert-sign`'s opacity.
+    // A stroke is one device pixel, whatever the zoom: one of 1.2 snapped to one or two pixels row by row.
+    let color = Hsla { a: color.a * 0.7, ..color };
+    let hair = px(1. / window.scale_factor());
+    let (left, mid) = (x + px(SIGN_INSET), y + px((crate::metrics::line_h() / 2.).floor()));
+    window.paint_quad(fill(Bounds::new(point(left, mid), size(px(9.), hair)), color));
+    if glyph == "+" {
+        window.paint_quad(fill(Bounds::new(point(left + px(4.), mid - px(4.)), size(hair, px(9.))), color));
+    }
+}
+
+/// One pane's text from `x`, clipped to `clip`: each visual line with its guides, word marks and
+/// selection under it.
+#[allow(clippy::too_many_arguments)]
+fn paint_text(
+    ix: usize,
+    n: u32,
+    line: &Line,
+    spans: &[Span],
+    old_side: bool,
+    mark: Hsla,
+    x: Pixels,
+    y: Pixels,
+    clip: Bounds<Pixels>,
+    p: &Painter,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let breaks = p.layout.breaks(old_side, n);
+    let text = line.text.as_ref();
+    let indent = text.bytes().take_while(|b| *b == b' ').count() as f32 * crate::metrics::advance();
+    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+        for part in 0..=breaks.len() {
+            let from = if part == 0 { 0 } else { breaks[part - 1] as usize };
+            let to = breaks.get(part).map_or(text.len(), |b| *b as usize);
+            let y = y + px(part as f32 * crate::metrics::line_h());
+            let start = x - px(p.hscroll) + if part == 0 { px(0.) } else { px(indent) };
+            let shaped = if breaks.is_empty() {
+                shape(line, spans, &p.font, window)
+            } else {
+                shape_part(text, from, to, spans, &p.font, window)
+            };
+            for level in 1..=line.guides {
+                let gx = x - px(p.hscroll)
+                    + px(crate::metrics::advance() * ((usize::from(level) - 1) * crate::metrics::tab_size()) as f32);
+                window.paint_quad(fill(
+                    Bounds::new(point(gx, y), size(px(1.), px(crate::metrics::line_h()))),
+                    theme::editor().indent_guide,
+                ));
+            }
+            for &(a, b) in line.marks.iter().filter(|_| p.view != ViewKind::File) {
+                let (a, b) = ((a as usize).max(from), (b as usize).min(to));
+                if b > a {
+                    let (l, r) = (shaped.x_for_index(a - from), shaped.x_for_index(b - from));
+                    window.paint_quad(fill(
+                        Bounds::from_corners(point(start + l, y), point(start + r, y + px(crate::metrics::line_h()))),
+                        mark,
+                    ));
+                }
+            }
+            if let Some(a) =
+                line.to_end.filter(|_| p.view != ViewKind::File).map(|a| (a as usize).max(from)).filter(|a| *a <= to)
+            {
+                // Inline, Monaco draws a removed line in a zone of its own, whose tint ends with the text.
+                let left = if a == 0 { x - px(p.hscroll) } else { start + shaped.x_for_index(a - from) };
+                let right = if old_side && !p.split { start + shaped.x_for_index(to - from) } else { clip.right() };
+                if right > left {
+                    window.paint_quad(fill(
+                        Bounds::from_corners(point(left, y), point(right, y + px(crate::metrics::line_h()))),
+                        mark,
+                    ));
+                }
+            }
+            let mode = crate::metrics::whitespace_mode();
+            if mode > 0 {
+                let (dots, arrows) = crate::diff::model::whitespace_marks(
+                    text,
+                    &line.tab_starts,
+                    from,
+                    to,
+                    mode,
+                    crate::metrics::tab_size(),
+                );
+                let c = theme::editor().whitespace;
+                for i in dots {
+                    let cx_ = start + shaped.x_for_index(i - from) + px(crate::metrics::advance() / 2. - 1.);
+                    window.paint_quad(fill(
+                        Bounds::new(point(cx_, y + px(crate::metrics::line_h() / 2. - 1.)), size(px(2.), px(2.))),
+                        c,
+                    ));
+                }
+                for i in arrows {
+                    let at = start + shaped.x_for_index(i - from);
+                    let arrow = window.text_system().shape_line(
+                        "→".into(),
+                        px(crate::metrics::editor_font_size()),
+                        &[TextRun {
+                            len: "→".len(),
+                            font: p.font.clone(),
+                            color: c,
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        }],
+                        None,
+                    );
+                    arrow.paint(point(at, y), px(crate::metrics::line_h()), TextAlign::Left, None, window, cx).ok();
+                }
+            }
+            // Monaco's colours for a match and the current one.
+            let first = p.found.partition_point(|m| m.row < ix);
+            for (k, m) in p.found.iter().enumerate().skip(first).take_while(|(_, m)| m.row == ix) {
+                if m.old_side == old_side || !p.split {
+                    let (a, b) = (m.from.max(from), m.to.min(to));
+                    if b > a {
+                        let (l, r) = (shaped.x_for_index(a - from), shaped.x_for_index(b - from));
+                        let color = if p.found_at == Some(k) {
+                            theme::editor().find_match
+                        } else {
+                            theme::editor().find_highlight
+                        };
+                        window.paint_quad(fill(
+                            Bounds::from_corners(
+                                point(start + l, y),
+                                point(start + r, y + px(crate::metrics::line_h())),
+                            ),
+                            color,
+                        ));
+                    }
+                }
+            }
+            if let Some(sel) = p.selection.filter(|s| !p.split || s.old_side == old_side) {
+                let (a, b) = sel.range();
+                if a.row <= ix && ix <= b.row {
+                    let l = if ix == a.row { a.byte.clamp(from, to) } else { from };
+                    let last = part == breaks.len();
+                    let r = if ix == b.row { b.byte.clamp(from, to) } else { to };
+                    let (lx, mut rx) = (shaped.x_for_index(l - from), shaped.x_for_index(r - from));
+                    // A selected line's end shows, as a sliver past its text.
+                    if ix != b.row && last {
+                        rx += px(crate::metrics::advance());
+                    }
+                    if rx > lx {
+                        window.paint_quad(fill(
+                            Bounds::from_corners(
+                                point(start + lx, y),
+                                point(start + rx, y + px(crate::metrics::line_h())),
+                            ),
+                            theme::selection_bg(),
+                        ));
+                    }
+                }
+            }
+            if to > from {
+                shaped.paint(point(start, y), px(crate::metrics::line_h()), TextAlign::Left, None, window, cx).ok();
+            }
+            if !old_side
+                && let Some(at) =
+                    p.caret.get().filter(|c| c.row == ix && c.byte >= from && (c.byte < to || part == breaks.len()))
+            {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(start + shaped.x_for_index(at.byte - from), y),
+                        size(px(2.), px(crate::metrics::line_h())),
+                    ),
+                    theme::editor().cursor,
+                ));
+            }
+        }
+    });
+}
+
+pub(super) fn spans_of(pieces: &[Arc<Vec<Vec<Span>>>], n: u32) -> &[Span] {
+    let n = n as usize;
+    pieces.get(n / COLOUR_CHUNK).and_then(|p| p.get(n % COLOUR_CHUNK)).map_or(&[], Vec::as_slice)
+}
+
+/// Monaco's current line in a diff: 2 px above and below it, across the text.
+fn paint_current_line(left: Pixels, right: Pixels, y: Pixels, window: &mut Window) {
+    let Some(border) = theme::editor().line_highlight_border else { return };
+    let h = px(crate::metrics::line_h());
+    for at in [y, y + h - px(2.)] {
+        window.paint_quad(fill(Bounds::from_corners(point(left, at), point(right, at + px(2.))), border));
+    }
+}
+
+fn paint_inline(b: Bounds<Pixels>, ix: usize, r: &Row, p: &Painter, window: &mut Window, cx: &mut App) {
+    let y = b.origin.y;
+    let bottom = y + b.size.height;
+    let num = if ix == p.cursor && r.kind != RowKind::Removed {
+        theme::editor().line_number_active
+    } else {
+        theme::editor().line_number
+    };
+    let (old_right, new_right) = (b.origin.x + px(num_w() - 1.), b.origin.x + px(2. * num_w() - 1.));
+    let sign_x = b.origin.x + px(2. * num_w());
+    let text_x = sign_x + px(SIGN_W);
+    let clip = Bounds::from_corners(point(text_x, y), point(b.origin.x + b.size.width, bottom));
+    let hl = &p.highlight;
+    match r.kind {
+        RowKind::Removed => {
+            window.paint_quad(fill(b, theme::diff_removed_line()));
+            if let Some(n) = r.old {
+                paint_number(n, old_right, y, num, p, window, cx);
+                paint_sign("−", sign_x, y, theme::status_deleted(), p, window, cx);
+                paint_text(
+                    ix,
+                    n,
+                    &p.data.old.lines[n as usize],
+                    spans_of(&hl.old, n),
+                    true,
+                    theme::diff_removed_text(),
+                    text_x,
+                    y,
+                    clip,
+                    p,
+                    window,
+                    cx,
+                );
+            }
+        }
+        RowKind::Added => {
+            // Monaco's old numbers' strip, an editor behind the new one's, keeps the removed tint beside an added line.
+            window.paint_quad(fill(
+                Bounds::from_corners(b.origin, point(b.origin.x + px(num_w()), bottom)),
+                theme::diff_removed_line(),
+            ));
+            window.paint_quad(fill(
+                Bounds::from_corners(point(b.origin.x + px(num_w()), y), point(b.origin.x + b.size.width, bottom)),
+                theme::diff_inserted_line(),
+            ));
+            if ix == p.cursor {
+                paint_current_line(text_x, b.origin.x + b.size.width, y, window);
+            }
+            if let Some(n) = r.new {
+                paint_number(n, new_right, y, num, p, window, cx);
+                paint_sign("+", sign_x, y, theme::status_added(), p, window, cx);
+                paint_text(
+                    ix,
+                    n,
+                    &p.data.new.lines[n as usize],
+                    spans_of(&hl.new, n),
+                    false,
+                    theme::diff_inserted_text(),
+                    text_x,
+                    y,
+                    clip,
+                    p,
+                    window,
+                    cx,
+                );
+            }
+        }
+        _ if p.view == ViewKind::File => {
+            let right = b.origin.x + px(num_w() - 1.);
+            let at = b.origin.x + px(num_w() + FOLD_W);
+            let clip = Bounds::from_corners(point(at, y), point(b.origin.x + b.size.width, bottom));
+            // Monaco's current line.
+            if ix == p.cursor
+                && let Some(band) = theme::editor().line_highlight
+            {
+                window.paint_quad(fill(clip, band));
+            }
+            let (n, old_side) = match (r.new, r.old) {
+                (Some(n), _) => (n, false),
+                (None, Some(n)) => (n, true),
+                _ => return,
+            };
+            paint_number(n, right, y, num, p, window, cx);
+            let folded = p.folded.contains(&n);
+            if folded || (p.fold_hover && p.fold_ends.get(n as usize).copied().flatten().is_some()) {
+                let chevron = Bounds::new(point(b.origin.x + px(num_w() + 6.), y + px(2.)), size(px(14.), px(14.)));
+                window
+                    .paint_svg(
+                        chevron,
+                        if folded { "icons/chevron-right.svg" } else { "icons/chevron-down.svg" }.into(),
+                        None,
+                        TransformationMatrix::unit(),
+                        theme::editor().fold_icon,
+                        cx,
+                    )
+                    .ok();
+            }
+            let (line, spans, mark) = if old_side {
+                (&p.data.old.lines[n as usize], spans_of(&hl.old, n), theme::diff_removed_text())
+            } else {
+                (&p.data.new.lines[n as usize], spans_of(&hl.new, n), theme::diff_inserted_text())
+            };
+            paint_text(ix, n, line, spans, old_side, mark, at, y, clip, p, window, cx);
+            if folded {
+                let x = at - px(p.hscroll) + px(line.text.chars().count() as f32 * crate::metrics::advance() + 6.);
+                window.paint_quad(quad(
+                    Bounds::new(point(x, y + px(3.)), size(px(22.), px(12.))),
+                    px(2.),
+                    theme::control_hover_bg(),
+                    px(0.),
+                    transparent_black(),
+                    BorderStyle::default(),
+                ));
+            }
+        }
+        _ => {
+            if ix == p.cursor {
+                paint_current_line(text_x, b.origin.x + b.size.width, y, window);
+            }
+            if let Some(n) = r.old {
+                paint_number(n, old_right, y, num, p, window, cx);
+            }
+            if let Some(n) = r.new {
+                paint_number(n, new_right, y, num, p, window, cx);
+                paint_text(
+                    ix,
+                    n,
+                    &p.data.new.lines[n as usize],
+                    spans_of(&hl.new, n),
+                    false,
+                    theme::diff_inserted_text(),
+                    text_x,
+                    y,
+                    clip,
+                    p,
+                    window,
+                    cx,
+                );
+            }
+        }
+    }
+}
+
+/// A hunk mode region's row: in the gutter what opens it, at the text how many lines it holds.
+fn paint_hidden(b: Bounds<Pixels>, ix: usize, count: u32, p: &Painter, window: &mut Window, cx: &mut App) {
+    // Monaco's unchanged region has no ground of its own: a shadow fades in from its top and bottom, 3 px.
+    for (i, alpha) in [0.15, 0.08, 0.04].into_iter().enumerate() {
+        let shade = Hsla { a: alpha, ..black() };
+        window.paint_quad(fill(
+            Bounds::new(point(b.origin.x, b.origin.y + px(i as f32)), size(b.size.width, px(1.))),
+            shade,
+        ));
+        window.paint_quad(fill(
+            Bounds::new(point(b.origin.x, b.origin.y + b.size.height - px(i as f32 + 1.)), size(b.size.width, px(1.))),
+            shade,
+        ));
+    }
+    let hovered = p.hover == Some(ix);
+    if hovered {
+        window.set_window_cursor_style(CursorStyle::PointingHand);
+    }
+    let color = if hovered { theme::text_selected() } else { theme::text_normal() };
+    let icon_at = Bounds::new(point(b.origin.x + px(2. * num_w() - 16.), b.origin.y + px(5.)), size(px(14.), px(14.)));
+    window.paint_svg(icon_at, "icons/chevrons-up-down.svg".into(), None, TransformationMatrix::unit(), color, cx).ok();
+    let text: SharedString = format!("{count} hidden lines").into();
+    let run = TextRun {
+        len: text.len(),
+        font: window.text_style().font(),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window.text_system().shape_line(text, px(12.), &[run], None);
+    line.paint(
+        point(b.origin.x + px(2. * num_w() + SIGN_W), b.origin.y),
+        b.size.height,
+        TextAlign::Left,
+        None,
+        window,
+        cx,
+    )
+    .ok();
+}
+
+fn paint_split(b: Bounds<Pixels>, ix: usize, r: &Row, p: &Painter, window: &mut Window, cx: &mut App) {
+    let y = b.origin.y;
+    let height = b.size.height;
+    let half = b.size.width / 2.;
+    let hl = &p.highlight;
+    let change = r.kind == RowKind::Change;
+    let pane = |left: Pixels, n: Option<u32>, old_side: bool, window: &mut Window, cx: &mut App| {
+        let area = Bounds::new(point(left, y), size(half, height));
+        let margin = if old_side { SPLIT_LEFT_MARGIN } else { 0. };
+        let text_at = px(margin + num_w() + SIGN_W);
+        let Some(n) = n else {
+            let hatch = Bounds::from_corners(point(left + text_at, y), area.bottom_right());
+            window.paint_quad(fill(hatch, pattern_slash(theme::diff_diagonal(), 2., 6.)));
+            return;
+        };
+        if change {
+            window.paint_quad(fill(
+                area,
+                if old_side { theme::diff_removed_line() } else { theme::diff_inserted_line() },
+            ));
+        }
+        if ix == p.cursor && !old_side {
+            paint_current_line(left + text_at, area.right(), y, window);
+        }
+        let (side, spans, mark) = if old_side {
+            (&p.data.old, spans_of(&hl.old, n), theme::diff_removed_text())
+        } else {
+            (&p.data.new, spans_of(&hl.new, n), theme::diff_inserted_text())
+        };
+        paint_number(
+            n,
+            left + px(margin + num_w() - 1.),
+            y,
+            if ix == p.cursor && !old_side { theme::editor().line_number_active } else { theme::editor().line_number },
+            p,
+            window,
+            cx,
+        );
+        if change {
+            let (glyph, color) = if old_side { ("−", theme::status_deleted()) } else { ("+", theme::status_added()) };
+            paint_sign(glyph, left + px(margin + num_w()), y, color, p, window, cx);
+        }
+        let text_x = left + px(margin + num_w() + SIGN_W);
+        let clip = Bounds::from_corners(point(text_x, y), point(left + half, y + height));
+        paint_text(ix, n, &side.lines[n as usize], spans, old_side, mark, text_x, y, clip, p, window, cx);
+    };
+    pane(b.origin.x, r.old, true, window, cx);
+    pane(b.origin.x + half, r.new, false, window, cx);
+    window.paint_quad(fill(Bounds::new(point(b.origin.x + half, y), size(px(1.), height)), theme::section_border()));
+}
+
+pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyElement {
+    let Some(data) = diff.data.clone() else {
+        return message(diff, cx).into_any_element();
+    };
+    let mut staging = crate::forge::review::zones::range_marks(diff);
+    staging.extend(crate::forge::review::zones::drag_marks(diff));
+    staging.extend(crate::diff::staging::overlays(diff, cx));
+    staging.extend(crate::forge::review::zones::overlays(diff, cx));
+    let split = diff.split();
+    let hover_row = diff
+        .hover
+        .and_then(|(r, _)| matches!(diff.rows.get(r).map(|x| x.kind), Some(RowKind::Hidden { .. })).then_some(r));
+    let p = Painter {
+        found: diff.found.clone(),
+        found_at: diff.found_at,
+        data: data.clone(),
+        highlight: diff.highlight.clone(),
+        view: diff.view,
+        split,
+        hscroll: if diff.wrap { 0. } else { diff.hscroll },
+        selection: diff.selection,
+        cursor: diff.cursor,
+        font: mono(),
+        layout: diff.layout.clone(),
+        fold_hover: diff.hover.is_some_and(|h| h.1),
+        folded: diff.folded.clone(),
+        fold_ends: diff.fold_ends.clone(),
+        hover: hover_row,
+        caret: Rc::new(Cell::new(None)),
+    };
+    let caret_cell = p.caret.clone();
+    let sticky = diff.sticky_rows();
+    let caret_at = diff.caret;
+    let editor = diff.edit.as_ref().map(|e| e.focus.clone());
+    let input_entity = cx.entity();
+    let rows = diff.rows.clone();
+    let body_cell = diff.body.clone();
+    let scroll = diff.scroll;
+    let (gutter, wrap) = (diff.gutter(), diff.wrap);
+    let hscroll = diff.hscroll;
+    let entity = cx.entity().downgrade();
+    let body = div().id("diff-body");
+    let body = match diff.edit.as_ref() {
+        Some(e) => edit_keys_of(body.track_focus(&e.focus), cx),
+        None => body,
+    };
+    body.relative()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_hidden()
+        .cursor(CursorStyle::IBeam)
+        .on_mouse_down(MouseButton::Left, cx.listener(on_mouse_down))
+        .on_mouse_down(MouseButton::Right, cx.listener(on_text_menu))
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                // X's primary selection, at the place pressed, as Monaco's.
+                if !this.tabs.get(this.active).and_then(|t| t.diff.as_ref()).is_some_and(|d| d.edit.is_some()) {
+                    return;
+                }
+                on_mouse_down(this, e, window, cx);
+                this.with_diff_quiet(|d| d.drag = Drag::None);
+                if let Some(text) = cx.read_from_primary().and_then(|i| i.text()) {
+                    this.paste_text(&text, cx);
+                }
+            }),
+        )
+        .on_mouse_move(cx.listener(on_mouse_move))
+        .on_mouse_up(MouseButton::Left, cx.listener(selection_settled))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(selection_settled))
+        .child(
+            canvas(
+                move |_, _, _| {},
+                move |bounds, _, window, cx| {
+                    body_cell.set(bounds);
+                    if let Some(focus) = &editor {
+                        caret_cell.set(caret_at.filter(|_| focus.is_focused(window)));
+                        window.handle_input(focus, ElementInputHandler::new(bounds, input_entity.clone()), cx);
+                    }
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                        if !rows.is_empty() {
+                            let first = p.layout.row_at(scroll);
+                            for ix in first..rows.len() {
+                                let (top, end) = (p.layout.offsets[ix], p.layout.offsets[ix + 1]);
+                                if top - scroll >= bounds.size.height.as_f32() {
+                                    break;
+                                }
+                                let b = Bounds::new(
+                                    point(bounds.origin.x, bounds.origin.y + px(top - scroll)),
+                                    size(bounds.size.width, px(end - top)),
+                                );
+                                match rows[ix].kind {
+                                    RowKind::Hidden { count, .. } => paint_hidden(b, ix, count, &p, window, cx),
+                                    RowKind::HunkHeader { .. } | RowKind::Zone { .. } => {}
+                                    _ if p.split => paint_split(b, ix, &rows[ix], &p, window, cx),
+                                    _ => paint_inline(b, ix, &rows[ix], &p, window, cx),
+                                }
+                            }
+                            let h = crate::metrics::line_h();
+                            for (k, ix) in sticky.iter().enumerate() {
+                                let b = Bounds::new(
+                                    point(bounds.origin.x, bounds.origin.y + px(k as f32 * h)),
+                                    size(bounds.size.width, px(h)),
+                                );
+                                window.paint_quad(fill(b, theme::app_bg()));
+                                paint_inline(b, *ix, &rows[*ix], &p, window, cx);
+                            }
+                            if !sticky.is_empty() {
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        point(bounds.origin.x, bounds.origin.y + px(sticky.len() as f32 * h)),
+                                        size(bounds.size.width, px(1.)),
+                                    ),
+                                    theme::section_border(),
+                                ));
+                            }
+                        }
+                    });
+                    let pane = if p.split { bounds.size.width.as_f32() / 2. } else { bounds.size.width.as_f32() };
+                    let content = content_width(&p.data);
+                    let max_h = (content - (pane - gutter)).max(0.);
+                    // As Monaco's: only while the pointer is over the text, or it's scrolled.
+                    if !wrap && max_h > 0. && (hscroll > 0. || bounds.contains(&window.mouse_position())) {
+                        let track = pane - gutter;
+                        let thumb = (track * (track / content)).max(24.);
+                        let x = bounds.origin.x + px(gutter + (track - thumb) * (hscroll / max_h));
+                        window.paint_quad(fill(
+                            Bounds::new(
+                                point(x, bounds.origin.y + bounds.size.height - px(SCROLLBAR_W)),
+                                size(px(thumb), px(SCROLLBAR_W)),
+                            ),
+                            theme::scroll_thumb(),
+                        ));
+                    }
+                    let entity = entity.clone();
+                    window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
+                        if phase != DispatchPhase::Capture || !bounds.contains(&e.position) {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        let delta = e.delta.pixel_delta(window.line_height());
+                        let (dx, dy) = (delta.x * MONACO_WHEEL, delta.y * MONACO_WHEEL);
+                        entity
+                            .update(cx, |this, cx| {
+                                this.with_diff(cx, |d| {
+                                    d.scroll_by(-dy.as_f32());
+                                    if !d.wrap {
+                                        d.hscroll = (d.hscroll - dx.as_f32()).clamp(0., max_h);
+                                    }
+                                });
+                            })
+                            .ok();
+                    });
+                },
+            )
+            .size_full(),
+        )
+        .children(staging)
+        .into_any_element()
+}

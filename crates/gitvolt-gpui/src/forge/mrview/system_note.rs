@@ -4,13 +4,13 @@
 //! body's cap and the token limits, so no input costs more than linear time.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NoteCommit {
-    pub sha: String,
-    pub subject: String,
+pub(crate) struct NoteCommit {
+    pub(crate) sha: String,
+    pub(crate) subject: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NotePart {
+pub(crate) enum NotePart {
     Text(String),
     Code(String),
     Link { text: String, url: String },
@@ -20,7 +20,7 @@ pub enum NotePart {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SystemKind {
+pub(crate) enum SystemKind {
     Commits,
     Edit,
     Title,
@@ -38,13 +38,13 @@ pub enum SystemKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SystemNote {
-    pub kind: SystemKind,
-    pub parts: Vec<NotePart>,
+pub(crate) struct SystemNote {
+    pub(crate) kind: SystemKind,
+    pub(crate) parts: Vec<NotePart>,
 }
 
 const MAX_BODY: usize = 20_000;
-pub const MAX_COMMITS: usize = 50;
+const MAX_COMMITS: usize = 50;
 
 fn floor_boundary(s: &str, mut at: usize) -> usize {
     at = at.min(s.len());
@@ -55,7 +55,7 @@ fn floor_boundary(s: &str, mut at: usize) -> usize {
 }
 
 /// The HTML entities in text about to be shown as plain text (once, never nested).
-pub fn decode_entities(s: &str) -> String {
+fn decode_entities(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find('&') {
@@ -113,7 +113,7 @@ fn origin(url: &str) -> Option<&str> {
 
 /// An http(s) URL, or a `/path` resolved against the MR's web URL and staying on its origin; anything else: `None`. Backslashes, control
 /// characters and whitespace are refused: a URL parser treats a backslash as `/` and drops tabs and newlines.
-pub fn safe_url(raw: &str, base: &str) -> Option<String> {
+fn safe_url(raw: &str, base: &str) -> Option<String> {
     let url = decode_entities(raw.trim());
     if url.chars().any(|c| c == '\\' || c.is_whitespace() || c.is_control()) {
         return None;
@@ -127,7 +127,7 @@ pub fn safe_url(raw: &str, base: &str) -> Option<String> {
     None
 }
 
-pub fn classify(text: &str) -> SystemKind {
+fn classify(text: &str) -> SystemKind {
     let t = text.trim().to_lowercase();
     let added_commits = t.strip_prefix("added ").is_some_and(|r| {
         let digits = r.chars().take_while(char::is_ascii_digit).count();
@@ -253,7 +253,7 @@ fn title_change(body: &str) -> Option<(String, String)> {
     Some((unmark(a), unmark(b)))
 }
 
-pub fn parse_system_note(raw: &str, base: &str) -> SystemNote {
+pub(crate) fn parse_system_note(raw: &str, base: &str) -> SystemNote {
     let body = &raw[..floor_boundary(raw, MAX_BODY)];
     if let Some((old, new)) = title_change(body) {
         return SystemNote {

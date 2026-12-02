@@ -11,23 +11,23 @@ use gitvolt_core::forge::types::{
 use gpui::*;
 use std::time::Duration;
 
-pub const DETAIL_MAX_AGE_MS: i64 = 60_000;
+pub(crate) const DETAIL_MAX_AGE_MS: i64 = 60_000;
 /// A tab's `activate` polls fully at most this often, whichever poller asks.
-pub const ACTIVATE_GAP_MS: i64 = 30_000;
-pub const FAST_POLL_MS: u64 = 20_000;
-pub const FAST_POLL_MAX_MS: u64 = 120_000;
-pub const MIN_POLL_MS: u64 = 60_000;
+const ACTIVATE_GAP_MS: i64 = 30_000;
+const FAST_POLL_MS: u64 = 20_000;
+const FAST_POLL_MAX_MS: u64 = 120_000;
+const MIN_POLL_MS: u64 = 60_000;
 /// A window focus polls again only once the last full poll is at least this old (or a tick was skipped meanwhile).
-pub const FOCUS_GAP_MS: i64 = 10_000;
-pub const JITTER: f64 = 0.2;
-pub const MAX_BACKOFF_MS: u64 = 15 * 60_000;
+const FOCUS_GAP_MS: i64 = 10_000;
+const JITTER: f64 = 0.2;
+const MAX_BACKOFF_MS: u64 = 15 * 60_000;
 /// Requests one poll costs, about: what a low rate-limit budget is spread over.
-pub const POLL_COST: u64 = 3;
-pub const LOW_BUDGET: f64 = 0.1;
-pub const AFTER_PUSH_POLLS_MS: [u64; 2] = [5_000, 15_000];
+const POLL_COST: u64 = 3;
+const LOW_BUDGET: f64 = 0.1;
+const AFTER_PUSH_POLLS_MS: [u64; 2] = [5_000, 15_000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reason {
+enum Reason {
     Activate,
     Timer,
     Focus,
@@ -36,24 +36,24 @@ pub enum Reason {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Outcome {
-    pub running_pipeline: bool,
+struct Outcome {
+    running_pipeline: bool,
     /// A server's interval, a rate limit's pacing or the failure backoff, in ms: a floor.
-    pub server_interval_ms: Option<u64>,
-    pub pipeline_key: Option<String>,
-    pub failed: bool,
+    server_interval_ms: Option<u64>,
+    pipeline_key: Option<String>,
+    failed: bool,
 }
 
-pub fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-pub fn fast_poll_ms(streak: u32) -> u64 {
+fn fast_poll_ms(streak: u32) -> u64 {
     FAST_POLL_MAX_MS.min(FAST_POLL_MS.saturating_mul(1u64 << streak.min(16)))
 }
 
-/// `nextPollDelay`: `None`: the fetch interval is off, so there are no timed polls (focus, activation and writes still poll).
-pub fn next_poll_delay(fetch_ms: u64, last: Option<&Outcome>, streak: u32) -> Option<u64> {
+/// `None`: the fetch interval is off, so there are no timed polls (focus, activation and writes still poll) (web: `nextPollDelay`).
+fn next_poll_delay(fetch_ms: u64, last: Option<&Outcome>, streak: u32) -> Option<u64> {
     if fetch_ms == 0 {
         return None;
     }
@@ -62,16 +62,16 @@ pub fn next_poll_delay(fetch_ms: u64, last: Option<&Outcome>, streak: u32) -> Op
     Some(base.max(last.and_then(|o| o.server_interval_ms).unwrap_or(0)))
 }
 
-/// `backoffMs`: the wait after `failures` failed polls in a row.
-pub fn backoff_ms(fetch_ms: u64, failures: u32) -> u64 {
+/// The wait after `failures` failed polls in a row (web: `backoffMs`).
+fn backoff_ms(fetch_ms: u64, failures: u32) -> u64 {
     if failures == 0 {
         return 0;
     }
     MAX_BACKOFF_MS.min(fetch_ms.max(60_000).saturating_mul(1u64 << (failures - 1).min(16)))
 }
 
-/// `ratePacing`: `(floor, limited until)`, ms. Under `LOW_BUDGET` the polls left are spread until the reset.
-pub fn rate_pacing(rl: Option<&RateLimitState>, now: i64) -> (u64, Option<i64>) {
+/// `(floor, limited until)`, ms. Under `LOW_BUDGET` the polls left are spread until the reset (web: `ratePacing`).
+fn rate_pacing(rl: Option<&RateLimitState>, now: i64) -> (u64, Option<i64>) {
     let Some(rl) = rl else { return (0, None) };
     if let Some(until) = rl.limited_until.map(|u| u * 1000).filter(|u| *u > now) {
         return ((until - now) as u64, Some(until));
@@ -97,8 +97,8 @@ fn hurried(m: &ForgeMr) -> bool {
     m.pipeline.as_ref().is_some_and(|p| p.status == PipelineStatus::Running) || m.state == MrState::Merging
 }
 
-/// `runningShown`: the visible MRs/PRs whose pipeline runs: the open one's, and the list's while its section is expanded.
-pub fn running_shown(f: &store::TabForge, list_shown: bool) -> Vec<String> {
+/// The visible MRs/PRs whose pipeline runs: the open one's, and the list's while its section is expanded (web: `runningShown`).
+pub(crate) fn running_shown(f: &store::TabForge, list_shown: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut add = |m: &ForgeMr| {
         if hurried(m) {
@@ -120,24 +120,24 @@ pub fn running_shown(f: &store::TabForge, list_shown: bool) -> Vec<String> {
 
 /// One tab's poller: `createForgePoller`, its decisions pure so a test can run them without a clock.
 #[derive(Debug, Default)]
-pub struct PollerState {
-    pub running: bool,
-    pub queued: Option<Reason>,
-    pub missed: bool,
-    pub last: Option<Outcome>,
-    pub last_full: Option<i64>,
-    pub failures: u32,
-    pub streak: u32,
-    pub focused: bool,
+struct PollerState {
+    running: bool,
+    queued: Option<Reason>,
+    missed: bool,
+    last: Option<Outcome>,
+    last_full: Option<i64>,
+    failures: u32,
+    streak: u32,
+    focused: bool,
 }
 
 impl PollerState {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { focused: true, ..Default::default() }
     }
 
     /// Whether to run `reason` now; else it's queued (a full poll beats a fast one).
-    pub fn begin(&mut self, reason: Reason, now: i64) -> bool {
+    fn begin(&mut self, reason: Reason, now: i64) -> bool {
         if self.running {
             self.queued = Some(match self.queued {
                 None | Some(Reason::Fast) => reason,
@@ -155,7 +155,7 @@ impl PollerState {
     }
 
     /// A poll ended. The queued reason to run next, if any.
-    pub fn finished(&mut self, outcome: Option<Outcome>) -> Option<Reason> {
+    fn finished(&mut self, outcome: Option<Outcome>) -> Option<Reason> {
         self.running = false;
         match outcome {
             Some(o) => {
@@ -179,7 +179,7 @@ impl PollerState {
     }
 
     /// The wait until the next timed poll.
-    pub fn delay(&self, fetch_ms: u64, random: f64) -> Option<u64> {
+    fn delay(&self, fetch_ms: u64, random: f64) -> Option<u64> {
         let base = next_poll_delay(fetch_ms, self.last.as_ref(), self.streak)?;
         let backoff = self.failures > 0 || self.last.as_ref().is_some_and(|o| o.failed);
         let d = base.max(backoff_ms(fetch_ms, self.failures));
@@ -187,7 +187,7 @@ impl PollerState {
     }
 
     /// A timer ran out. What to poll, or nothing: a tick while the window's away is skipped, and made up on its return.
-    pub fn tick(&mut self, hidden: bool, fetch_ms: u64, now: i64) -> Option<Reason> {
+    fn tick(&mut self, hidden: bool, fetch_ms: u64, now: i64) -> Option<Reason> {
         if hidden || !self.focused {
             self.missed = true;
             return None;
@@ -196,19 +196,19 @@ impl PollerState {
     }
 
     /// The window's focus changed: whether to poll.
-    pub fn on_focus(&mut self, focused: bool, now: i64) -> bool {
+    fn on_focus(&mut self, focused: bool, now: i64) -> bool {
         self.focused = focused;
         focused && (self.missed || self.last_full.is_none_or(|l| now - l >= FOCUS_GAP_MS))
     }
 }
 
-pub struct Poller {
-    pub tab: u32,
-    pub fetch_ms: u64,
-    pub state: PollerState,
-    pub epoch: u64,
-    pub timer: Option<Task<()>>,
-    pub pushes: Vec<Task<()>>,
+pub(crate) struct Poller {
+    tab: u32,
+    fetch_ms: u64,
+    state: PollerState,
+    epoch: u64,
+    timer: Option<Task<()>>,
+    pushes: Vec<Task<()>>,
 }
 
 fn fetch_interval_ms(v: &GitVolt) -> u64 {
@@ -240,7 +240,7 @@ fn notify(this: &WeakEntity<GitVolt>, cx: &mut AsyncApp, tab: u32) {
 impl GitVolt {
     /// Only the shown tab's poller is live: a background tab never polls, and showing one polls at once. Called from the frame:
     /// cheap, and it does nothing unless the tab or the interval changed.
-    pub fn forge_sync_poller(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn forge_sync_poller(&mut self, cx: &mut Context<Self>) {
         if let Some(t) = self.tabs.get(self.active) {
             super::card::set_chip_forge(t, &self.profile["hostOverrides"]);
         }
@@ -293,7 +293,7 @@ impl GitVolt {
         }
     }
 
-    pub fn forge_run(&mut self, reason: Reason, cx: &mut Context<Self>) {
+    fn forge_run(&mut self, reason: Reason, cx: &mut Context<Self>) {
         if cfg!(test) {
             return;
         }
@@ -350,7 +350,7 @@ impl GitVolt {
     }
 
     /// The window got the focus back, or lost it.
-    pub fn forge_on_focus(&mut self, focused: bool, cx: &mut Context<Self>) {
+    pub(crate) fn forge_on_focus(&mut self, focused: bool, cx: &mut Context<Self>) {
         let Some(p) = self.forge_poller.as_mut() else { return };
         if p.state.on_focus(focused, now_ms()) {
             self.forge_run(Reason::Focus, cx);
@@ -358,21 +358,21 @@ impl GitVolt {
     }
 
     /// After a GitVolt forge write: reads under way are dropped when they land, and the tab polls at once.
-    pub fn forge_written(&mut self, tab: u32, cx: &mut Context<Self>) {
+    pub(crate) fn forge_written(&mut self, tab: u32, cx: &mut Context<Self>) {
         if let Some(f) = tab_forge(self, tab) {
             f.write_epoch += 1;
         }
         self.forge_after_write(tab, cx);
     }
 
-    pub fn forge_after_write(&mut self, tab: u32, cx: &mut Context<Self>) {
+    pub(crate) fn forge_after_write(&mut self, tab: u32, cx: &mut Context<Self>) {
         if self.forge_poller.as_ref().is_some_and(|p| p.tab == tab) {
             self.forge_run(Reason::Write, cx);
         }
     }
 
     /// After a branch push: the forge starts its pipeline a moment after the push lands, so the tab polls now and shortly after.
-    pub fn forge_branch_pushed(&mut self, tab: u32, cx: &mut Context<Self>) {
+    pub(crate) fn forge_branch_pushed(&mut self, tab: u32, cx: &mut Context<Self>) {
         self.forge_after_write(tab, cx);
         let Some(p) = self.forge_poller.as_mut().filter(|p| p.tab == tab) else { return };
         p.pushes = AFTER_PUSH_POLLS_MS
@@ -388,7 +388,7 @@ impl GitVolt {
     }
 
     /// An account was added or removed: every tab's next poll asks the forges again, and the shown one polls at once.
-    pub fn forge_accounts_changed(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn forge_accounts_changed(&mut self, cx: &mut Context<Self>) {
         super::search::clear_cache();
         for t in &mut self.tabs {
             t.forge.activated_at = None;
@@ -402,7 +402,7 @@ impl GitVolt {
     }
 
     /// The list for the filter chosen now. An answer for a filter no longer chosen is dropped.
-    pub fn forge_refresh_list(&mut self, tab: u32, cx: &mut Context<Self>) {
+    pub(crate) fn forge_refresh_list(&mut self, tab: u32, cx: &mut Context<Self>) {
         let Some(f) = tab_forge(self, tab) else { return };
         if f.kind.is_none() {
             return;
@@ -464,22 +464,22 @@ impl GitVolt {
         cx.notify();
     }
 
-    pub fn forge_refresh_list_now(&mut self, tab: u32, cx: &mut Context<Self>) {
+    pub(crate) fn forge_refresh_list_now(&mut self, tab: u32, cx: &mut Context<Self>) {
         self.forge_refresh_now(tab, Refreshing::List, cx);
     }
 
-    pub fn forge_refresh_mr_now(&mut self, tab: u32, number: u64, cx: &mut Context<Self>) {
+    pub(crate) fn forge_refresh_mr_now(&mut self, tab: u32, number: u64, cx: &mut Context<Self>) {
         self.forge_refresh_now(tab, Refreshing::Mr(number), cx);
     }
 
     /// An MR/PR's detail and discussion, now (the view opening). A failure is recorded for the view.
-    pub fn forge_refresh_mr(&mut self, tab: u32, number: u64, cx: &mut Context<Self>) {
+    pub(crate) fn forge_refresh_mr(&mut self, tab: u32, number: u64, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
         cx.spawn(async move |_, cx| refresh_mr(&weak, tab, number, cx).await).detach();
     }
 
     /// A hover card's detail: unless one younger than `DETAIL_MAX_AGE_MS` is loaded; one request at a time.
-    pub fn forge_load_detail(&mut self, tab: u32, number: u64, cx: &mut Context<Self>) {
+    pub(crate) fn forge_load_detail(&mut self, tab: u32, number: u64, cx: &mut Context<Self>) {
         let Some(f) = tab_forge(self, tab) else { return };
         if f.loading.contains(&number) || f.fresh_at.get(&number).is_some_and(|at| now_ms() - at < DETAIL_MAX_AGE_MS) {
             return;

@@ -1,0 +1,231 @@
+//! A repository tab's state (`ui/src/tabs/*`): what's open, selected and loaded in it.
+
+use super::{GRAPH_LIMIT, GitVolt, KeyArea};
+use crate::details::{Commit, Files};
+use crate::diff::view::DiffState;
+use crate::history::FileHistory;
+use crate::model::{Col, ColumnPrefs, GraphView};
+use crate::open_in::OpenIn;
+use crate::sidebar::SideState;
+use crate::ui::input::{InputEvent, TextInput};
+use gpui::prelude::*;
+use gpui::*;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+/// How `open_with` opens a path.
+pub(crate) struct OpenAs {
+    pub(crate) path: String,
+    /// The Open tab the repository takes the place of.
+    pub(crate) in_tab: Option<u32>,
+    /// A tab of its own, even with one on that worktree already.
+    pub(crate) new_tab: bool,
+    pub(crate) alias: Option<String>,
+    pub(crate) at: Option<usize>,
+    pub(crate) activate: bool,
+}
+
+type AfterReload = Box<dyn FnOnce(&mut GitVolt, &mut Context<GitVolt>)>;
+
+pub(crate) struct Tab {
+    pub(crate) id: u32,
+    pub(crate) name: SharedString,
+    /// Rename's display name, kept in the profile; `name` shows it.
+    pub(crate) alias: Option<String>,
+    pub(crate) repo_name: SharedString,
+    /// The profile's id for this tab.
+    pub(crate) state_id: String,
+    /// The worktree this tab shows, as the core's answer to opening it names it.
+    pub(crate) worktree: String,
+    /// The repository's main path: what the profile's settings for it go by.
+    pub(crate) repo_path: String,
+    /// What's unfolded this session under its preset, until it switches.
+    pub(crate) expanded: Vec<String>,
+    /// The reveal panel open, and the hover that may open one.
+    pub(crate) reveal: Option<crate::presets::Reveal>,
+    pub(crate) reveal_hover: u64,
+    pub(crate) reveal_over: bool,
+    /// A hidden commit selected in a reveal panel: the details panel shows it, no row does.
+    pub(crate) revealed: Option<String>,
+    pub(crate) graph: Option<Rc<GraphView>>,
+    pub(crate) side: SideState,
+    /// Each MR/PR view's own state, by number: it outlives closing the view.
+    pub(crate) mr_views: HashMap<u64, crate::forge::mrview::MrUi>,
+    /// What waits for the next reload to land.
+    /// The Create MR/PR flyout, while it's open.
+    pub(crate) create: Option<crate::forge::create::CreateUi>,
+    pub(crate) after_reload: Vec<AfterReload>,
+    /// The tab's forge state, in memory.
+    pub(crate) forge: crate::forge::store::TabForge,
+    pub(crate) selected: Option<usize>,
+    pub(crate) commit: Option<Commit>,
+    pub(crate) message_edit: Option<crate::details::MessageEdit>,
+    pub(crate) files: Option<Files>,
+    pub(crate) diff: Option<DiffState>,
+    /// The merge tool, while `diff` is a conflicted file.
+    pub(crate) merge: Option<crate::merge::MergeTool>,
+    /// The interactive rebase's session: its view stands in the graph's place.
+    pub(crate) rebase: Option<crate::irebase::RebaseSession>,
+    /// File History in the diff's and the graph's place; `diff` then is the file it shows.
+    pub(crate) history: Option<FileHistory>,
+    pub(crate) keys: KeyArea,
+    /// The file list's View all files and its sort by status hold from commit to commit.
+    pub(crate) all_files: bool,
+    pub(crate) sort_by_status: bool,
+    pub(crate) open_in: OpenIn,
+    /// The sidebar stays open beside a file (it folds to its strip by default).
+    pub(crate) sidebar_open: bool,
+    /// "View all files"' filter.
+    pub(crate) file_filter: Entity<TextInput>,
+    /// An image's zoom, while a number's being typed.
+    pub(crate) zoom_input: Entity<TextInput>,
+    pub(crate) list: UniformListScrollHandle,
+    /// A compare in the details panel: from and to, as its bar names them.
+    /// Create file…'s inline input, on top of the list it was asked from.
+    pub(crate) create_file: Option<crate::manage::CreateFile>,
+    /// A file just made: it opens in File View once the WIP lists hold it.
+    pub(crate) open_after_wip: Option<String>,
+    /// The inline editor open on a row of the graph.
+    pub(crate) row_editor: Option<crate::inline::RowEditor>,
+    /// An Open tab's screen: it has no repository, and `id` isn't one.
+    pub(crate) open_screen: Option<Box<crate::open::OpenScreen>>,
+    /// A restored tab whose repository could not be opened: its path, which stays in the profile.
+    pub(crate) unopened: Option<String>,
+    pub(crate) compare: Option<crate::selection::Compare>,
+    /// A compare's or multi-selection's rows; `selected` is then the keyboard's row among them.
+    pub(crate) picks: crate::selection::Picks,
+    pub(crate) find: crate::find::FindState,
+    /// The WIP panel's own state.
+    pub(crate) wip: crate::wip::WipUi,
+    /// The WIP rows' draft boxes, by worktree.
+    pub(crate) row_drafts: HashMap<String, Entity<TextInput>>,
+    /// The journal's paused operation, as of the last look: what the operation's status names.
+    pub(crate) paused: Option<gitvolt_core::journal::PausedInfo>,
+    /// Each stop selects the WIP row once; a paused entry that ended outside GitVolt settles once.
+    pub(super) stops_shown: HashSet<String>,
+    pub(super) settled: HashSet<u64>,
+    /// `repoInfo`, as the core says it: the remotes' URLs, the worktrees' submodule support.
+    pub(crate) info: serde_json::Value,
+    /// The sidebar's read, as the core says it: what the writes go by.
+    pub(crate) sidebar: Rc<serde_json::Value>,
+    /// Writes queued or running that move HEAD: `(id, branch, commit)`, folded into what's shown.
+    pub(crate) head_moves: Vec<(u64, Option<Option<String>>, Option<String>)>,
+    /// Actions queued or running: the same one on the same target isn't started twice.
+    pub(crate) in_flight: HashSet<String>,
+    /// What a ref is being put through: its chip and row show a spinner meanwhile.
+    pub(crate) pending: HashMap<String, &'static str>,
+    /// The WIP row, once the graph that has it arrives.
+    pub(crate) reveal_wip: bool,
+    pub(crate) last_fetch: Option<std::time::Instant>,
+    /// "Fetch skipped: authentication required", until a fetch succeeds.
+    pub(crate) fetch_skipped: Option<String>,
+    pub(crate) column_prefs: ColumnPrefs,
+    pub(crate) hidden_columns: HashSet<Col>,
+    /// The rows of the branch whose chip the pointer rests on; the others dim.
+    pub(crate) branch_keep: Option<Rc<HashSet<usize>>>,
+    pub(crate) branch_hover: u64,
+    /// The commit whose dimmed branch chip the pointer's hover shows.
+    pub(crate) hover_chip: Option<SharedString>,
+    /// How deep the graph reads, past `GRAPH_LIMIT` once a jump or Load older asked for more.
+    pub(crate) limit: u32,
+    /// What to select once the graph that's loading holds it.
+    pub(crate) select_after_load: Option<String>,
+    pub(crate) error: Option<SharedString>,
+    /// A reload is on its way; a change meanwhile asks for one more after it.
+    pub(crate) loading: bool,
+    pub(super) again: bool,
+}
+
+impl Tab {
+    pub(crate) fn new(id: u32, name: SharedString, cx: &mut Context<GitVolt>) -> Self {
+        let file_filter = cx.new(|cx| TextInput::new(cx).placeholder("Filter files").claim_escape_with_text());
+        cx.subscribe(&file_filter, move |this, input, e: &InputEvent, cx| match e {
+            InputEvent::Changed => this.file_filter_changed(id, cx),
+            InputEvent::Escape => {
+                input.update(cx, |input, cx| input.set_text("", cx));
+                this.file_filter_changed(id, cx);
+            }
+            InputEvent::Focused => {
+                if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id) {
+                    tab.keys = KeyArea::Files;
+                }
+            }
+            _ => {}
+        })
+        .detach();
+        let zoom_input = cx.new(|cx| TextInput::new(cx).claim_escape());
+        cx.subscribe(&zoom_input, |this, _, e: &InputEvent, cx| match e {
+            InputEvent::Submit { .. } | InputEvent::Blurred => this.end_zoom_edit(true, cx),
+            InputEvent::Escape => this.end_zoom_edit(false, cx),
+            _ => {}
+        })
+        .detach();
+        Self {
+            id,
+            name,
+            alias: None,
+            repo_name: SharedString::default(),
+            state_id: crate::tabs::new_tab_state_id(),
+            worktree: String::new(),
+            repo_path: String::new(),
+            expanded: Vec::new(),
+            reveal: None,
+            reveal_hover: 0,
+            reveal_over: false,
+            revealed: None,
+            graph: None,
+            side: SideState::new(id, cx),
+            mr_views: HashMap::new(),
+            create: None,
+            after_reload: Vec::new(),
+            forge: Default::default(),
+            selected: None,
+            commit: None,
+            files: None,
+            diff: None,
+            merge: None,
+            rebase: None,
+            history: None,
+            keys: KeyArea::Graph,
+            all_files: false,
+            sort_by_status: false,
+            open_in: OpenIn::default(),
+            sidebar_open: false,
+            file_filter,
+            zoom_input,
+            list: UniformListScrollHandle::new(),
+            create_file: None,
+            open_after_wip: None,
+            row_editor: None,
+            open_screen: None,
+            unopened: None,
+            message_edit: None,
+            compare: None,
+            picks: Default::default(),
+            find: crate::find::FindState::new(id, cx),
+            wip: crate::wip::WipUi::new(id, cx),
+            row_drafts: HashMap::new(),
+            paused: None,
+            stops_shown: HashSet::new(),
+            settled: HashSet::new(),
+            info: serde_json::Value::Null,
+            sidebar: Rc::default(),
+            head_moves: Vec::new(),
+            in_flight: HashSet::new(),
+            pending: HashMap::new(),
+            reveal_wip: false,
+            last_fetch: None,
+            fetch_skipped: None,
+            column_prefs: ColumnPrefs::default(),
+            hidden_columns: HashSet::new(),
+            branch_keep: None,
+            branch_hover: 0,
+            hover_chip: None,
+            limit: GRAPH_LIMIT,
+            select_after_load: None,
+            error: None,
+            loading: false,
+            again: false,
+        }
+    }
+}

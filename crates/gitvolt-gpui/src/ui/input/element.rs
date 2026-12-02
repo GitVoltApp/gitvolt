@@ -1,0 +1,257 @@
+//! A field's GPUI element: shapes and wraps the lines, scrolls to the caret, and paints the selection and caret.
+
+use super::{InputElement, Laid, Prepainted};
+use crate::theme;
+use gpui::prelude::*;
+use gpui::*;
+use std::ops::Range;
+
+impl IntoElement for InputElement {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+/// The visual rows of a shaped line, as index ranges.
+fn rows_of(line: &WrappedLine) -> Vec<Range<usize>> {
+    let mut out = Vec::with_capacity(line.wrap_boundaries.len() + 1);
+    let mut start = 0;
+    for b in line.wrap_boundaries.iter() {
+        let end = line.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix].index;
+        out.push(start..end);
+        start = end;
+    }
+    out.push(start..line.len());
+    out
+}
+
+impl Element for InputElement {
+    type RequestLayoutState = ();
+    type PrepaintState = Prepainted;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let multiline = self.input.read(cx).multiline;
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        style.size.height = if multiline { relative(1.).into() } else { window.line_height().into() };
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Prepainted {
+        let input = self.input.read(cx);
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_h = window.line_height();
+        let empty = input.buffer.text.is_empty();
+        let shown: SharedString = if empty {
+            input.placeholder.clone()
+        } else if input.secret {
+            "*".repeat(input.buffer.text.len()).into()
+        } else {
+            input.buffer.text.clone().into()
+        };
+        let color = if empty {
+            input.placeholder_color.unwrap_or_else(theme::text_disabled)
+        } else {
+            input.text_color.unwrap_or(style.color)
+        };
+        let run = TextRun {
+            len: shown.len(),
+            font: style.font(),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let runs: Vec<TextRun> = match input.buffer.marked.as_ref().filter(|_| !empty) {
+            Some(m) => vec![
+                TextRun { len: m.start, ..run.clone() },
+                TextRun {
+                    len: m.end - m.start,
+                    underline: Some(UnderlineStyle { color: Some(run.color), thickness: px(1.), wavy: false }),
+                    ..run.clone()
+                },
+                TextRun { len: shown.len() - m.end, ..run },
+            ],
+            None => vec![run],
+        };
+        let wrap = input.multiline.then_some(bounds.size.width);
+        let shaped = window.text_system().shape_text(shown.clone(), font_size, &runs, wrap, None).unwrap_or_default();
+        let mut lines = Vec::with_capacity(shaped.len());
+        let (mut start, mut y) = (0, px(0.));
+        for line in shaped {
+            let h = line.size(line_h).height;
+            let len = line.len();
+            lines.push(Laid { start, y, line });
+            start += len + 1;
+            y += h;
+        }
+        let total = y;
+        let locate = |at: usize| -> Point<Pixels> {
+            for l in lines.iter().rev() {
+                if at >= l.start {
+                    let p = l.line.position_for_index(at - l.start, line_h).unwrap_or_default();
+                    return point(p.x, l.y + p.y);
+                }
+            }
+            Point::default()
+        };
+        let caret_at = if empty { Point::default() } else { locate(input.buffer.caret()) };
+        // Keep the caret in view, only when it moved: a wheel over a textarea stays where it went.
+        let mut scroll = input.scroll;
+        let follow = input.follow_caret || input.last_caret != input.buffer.caret();
+        if input.multiline {
+            if follow {
+                if caret_at.y < scroll {
+                    scroll = caret_at.y;
+                } else if caret_at.y + line_h > scroll + bounds.size.height {
+                    scroll = caret_at.y + line_h - bounds.size.height;
+                }
+            }
+            scroll = scroll.clamp(px(0.), (total - bounds.size.height).max(px(0.)));
+        } else {
+            let width = lines.first().map_or(px(0.), |l| l.line.size(line_h).width);
+            if follow {
+                let room = (bounds.size.width - px(1.)).max(px(0.));
+                if caret_at.x < scroll {
+                    scroll = caret_at.x;
+                } else if caret_at.x > scroll + room {
+                    scroll = caret_at.x - room;
+                }
+            }
+            scroll = scroll.clamp(px(0.), (width - bounds.size.width + px(1.)).max(px(0.)));
+        }
+        let shift = if input.multiline { point(px(0.), -scroll) } else { point(-scroll, px(0.)) };
+        let mut selection = Vec::new();
+        let sel = input.buffer.sel.clone();
+        if !sel.is_empty() && !empty {
+            for l in &lines {
+                let line_end = l.start + l.line.len();
+                if sel.end < l.start || sel.start > line_end {
+                    continue;
+                }
+                for (ix, row) in rows_of(&l.line).into_iter().enumerate() {
+                    let (a, b) = (sel.start.max(l.start + row.start), sel.end.min(l.start + row.end));
+                    if a > b || (a == b && !(b == line_end && sel.end > line_end)) {
+                        continue;
+                    }
+                    let x0 = l.line.unwrapped_layout.x_for_index(row.start);
+                    let x_a = l.line.unwrapped_layout.x_for_index(a - l.start) - x0;
+                    let x_b = l.line.unwrapped_layout.x_for_index(b - l.start) - x0;
+                    // A selected line break shows as a sliver, as a browser draws it.
+                    let extra = if sel.end > line_end && b == line_end { px(5.) } else { px(0.) };
+                    let top = l.y + line_h * ix as f32;
+                    selection.push(Bounds::from_corners(
+                        bounds.origin + shift + point(x_a, top),
+                        bounds.origin + shift + point(x_b + extra, top + line_h),
+                    ));
+                }
+            }
+        }
+        let caret = sel.is_empty().then(|| Bounds::new(bounds.origin + shift + caret_at, size(px(1.), line_h)));
+        self.input.update(cx, |i, _| {
+            i.scroll = scroll;
+            i.follow_caret = false;
+            i.last_caret = i.buffer.caret();
+            i.viewport = bounds.size;
+            i.origin = bounds.origin;
+            i.line_h = line_h;
+        });
+        Prepainted { lines, placeholder: empty, selection, caret, scroll, line_h }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        p: &mut Prepainted,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let input = self.input.read(cx);
+        let (focus, multiline, disabled) = (input.focus.clone(), input.multiline, input.disabled);
+        // A press that selects follows the pointer anywhere in the window until it's let go: past the text's edge, the text scrolls.
+        if input.selecting {
+            let (moved, up) = (self.input.clone(), self.input.clone());
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                moved.update(cx, |i, cx| {
+                    if !i.selecting {
+                        return;
+                    }
+                    if e.pressed_button != Some(MouseButton::Left) {
+                        i.selecting = false;
+                        i.drag_pos = None;
+                        return;
+                    }
+                    i.drag_pos = Some(e.position);
+                    i.drag_to(e.position, cx);
+                    if i.past_edge(e.position) {
+                        i.drag_scroll(cx);
+                    }
+                });
+            });
+            window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                    up.update(cx, |i, _| {
+                        i.selecting = false;
+                        i.drag_pos = None;
+                    });
+                }
+            });
+        }
+        window.handle_input(&focus, ElementInputHandler::new(bounds, self.input.clone()), cx);
+        let focused = focus.is_focused(window);
+        let shift = if multiline { point(px(0.), -p.scroll) } else { point(-p.scroll, px(0.)) };
+        let line_h = p.line_h;
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            if focused {
+                for s in &p.selection {
+                    window.paint_quad(fill(*s, theme::selection_bg()));
+                }
+            }
+            for l in &p.lines {
+                let y = bounds.origin.y + shift.y + l.y;
+                if y + l.line.size(line_h).height >= bounds.top() && y <= bounds.bottom() {
+                    l.line.paint(point(bounds.origin.x + shift.x, y), line_h, TextAlign::Left, None, window, cx).ok();
+                }
+            }
+            if focused
+                && !disabled
+                && let Some(c) = p.caret.filter(|_| !self.input.read(cx).blink_off)
+            {
+                window.paint_quad(fill(c, theme::text_selected()));
+            }
+        });
+        let lines = std::mem::take(&mut p.lines);
+        let placeholder = p.placeholder;
+        self.input.update(cx, |i, _| i.laid = if placeholder { Vec::new() } else { lines });
+    }
+}

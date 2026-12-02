@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Curve {
+pub(crate) enum Curve {
     EaseIn,
     EaseOut,
 }
@@ -46,7 +46,7 @@ fn value(e: &Entry, now: Instant) -> Hsla {
 }
 
 /// The colour to draw for `key`, going to `target` over `length` once it changes; `running` is set while one is on its way.
-pub fn colour(key: u64, target: Hsla, length: Duration, curve: Curve, running: &mut bool) -> Hsla {
+pub(crate) fn colour(key: u64, target: Hsla, length: Duration, curve: Curve, running: &mut bool) -> Hsla {
     if cfg!(test) {
         return target;
     }
@@ -75,14 +75,14 @@ thread_local! {
 }
 
 /// A commit's new order: what slid is where it belongs, with no slide back.
-pub fn forget(key: u64) {
+pub(crate) fn forget(key: u64) {
     NUMBERS.with_borrow_mut(|map| {
         map.remove(&key);
     });
 }
 
 /// An offset's slide, as CSS's `transition: transform`, ease-out; what's not asked for lately starts where it's asked.
-pub fn number(key: u64, target: f32, length: Duration, running: &mut bool) -> f32 {
+pub(crate) fn number(key: u64, target: f32, length: Duration, running: &mut bool) -> f32 {
     if cfg!(test) {
         return target;
     }

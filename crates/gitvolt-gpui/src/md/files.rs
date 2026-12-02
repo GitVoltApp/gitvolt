@@ -15,12 +15,12 @@ use gpui::*;
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub const TOO_LARGE_TO_RENDER: &str = "Too large to render";
+const TOO_LARGE_TO_RENDER: &str = "Too large to render";
 /// Why the text-diff tools are off while the rendered diff shows.
-pub const RENDERED_HUNK_TIP: &str =
+pub(crate) const RENDERED_HUNK_TIP: &str =
     "The rendered diff shows the whole document: pick Inline or Split, or Source for Hunk";
-pub const RENDERED_WHITESPACE_TIP: &str = "The rendered diff already ignores whitespace that doesn't show";
-pub const RENDERED_WRAP_TIP: &str = "Rendered text always wraps";
+pub(crate) const RENDERED_WHITESPACE_TIP: &str = "The rendered diff already ignores whitespace that doesn't show";
+pub(crate) const RENDERED_WRAP_TIP: &str = "Rendered text always wraps";
 /// Narrower than this, Split shows as one column (`INLINE_BREAKPOINT_PX`).
 const INLINE_BREAKPOINT: f32 = 600.;
 /// Monaco's width of a diff's overview ruler.
@@ -28,20 +28,20 @@ const RULER_W: f32 = 30.;
 const LANE_W: f32 = 15.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MdPick {
+pub(crate) enum MdPick {
     Rendered,
     Source,
 }
 
-pub struct MdPane {
-    pub view: Entity<MdView>,
-    pub state: Rc<std::cell::RefCell<super::view::MdState>>,
-    pub key: (String, ViewKind, bool, Option<gitvolt_core::forge::ForgeKind>),
-    pub split: bool,
+pub(crate) struct MdPane {
+    pub(crate) view: Entity<MdView>,
+    pub(crate) state: Rc<std::cell::RefCell<super::view::MdState>>,
+    key: (String, ViewKind, bool, Option<gitvolt_core::forge::ForgeKind>),
+    pub(crate) split: bool,
     _events: Subscription,
 }
 
-pub fn is_markdown_path(path: &str) -> bool {
+pub(crate) fn is_markdown_path(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     match name.rsplit_once('.') {
         Some((stem, ext)) => !stem.is_empty() && ["md", "markdown", "mdx"].contains(&ext.to_ascii_lowercase().as_str()),
@@ -50,7 +50,7 @@ pub fn is_markdown_path(path: &str) -> bool {
 }
 
 /// Either side's path: a rename to or from a Markdown name still renders.
-pub fn is_markdown(file: &FileChange) -> bool {
+pub(crate) fn is_markdown(file: &FileChange) -> bool {
     is_markdown_path(&file.path) || file.old_path.as_deref().is_some_and(is_markdown_path)
 }
 
@@ -64,7 +64,7 @@ fn commit_of(side: &serde_json::Value) -> Option<String> {
 }
 
 /// Split shows side by side, unless the pane's too narrow.
-pub fn wants_split(diff: &DiffState) -> bool {
+pub(crate) fn wants_split(diff: &DiffState) -> bool {
     diff.mode == crate::diff::model::Mode::Split
         && diff.view == ViewKind::Diff
         && diff.md_width.is_none_or(|w| w >= INLINE_BREAKPOINT)
@@ -72,7 +72,7 @@ pub fn wants_split(diff: &DiffState) -> bool {
 
 impl DiffState {
     /// The rendered view's on: not while it's too large, an image or a binary.
-    pub fn shows_rendered(&self, cx: &App) -> bool {
+    pub(crate) fn shows_rendered(&self, cx: &App) -> bool {
         self.markdown == MdPick::Rendered
             && is_markdown(&self.file)
             && self.md.as_ref().is_some_and(|m| !m.view.read(cx).too_large())
@@ -84,7 +84,7 @@ impl DiffState {
 
 impl GitVolt {
     /// The tab's rendered view, while it's what shows.
-    pub fn shown_md(&self) -> Option<Entity<MdView>> {
+    pub(crate) fn shown_md(&self) -> Option<Entity<MdView>> {
         let diff = self.tabs.get(self.active)?.diff.as_ref()?;
         (diff.markdown == MdPick::Rendered && diff.hex.is_none() && diff.image.is_none() && diff.notice.is_none())
             .then(|| diff.md.as_ref().map(|m| m.view.clone()))
@@ -101,7 +101,7 @@ impl GitVolt {
     }
 
     /// The open file's rendered view follows what's read and what's picked.
-    pub fn sync_markdown(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_markdown(&mut self, cx: &mut Context<Self>) {
         let (params, reading, measure) = self.reading_params();
         let (api, rt, retired) = (self.api.clone(), self.rt.clone(), self.retired_images.clone());
         let pick_source = self.prefs["markdownView"] == "source";
@@ -199,7 +199,7 @@ impl GitVolt {
     }
 
     /// The settings' reading rows, on what's open.
-    pub fn apply_reading_settings(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn apply_reading_settings(&mut self, cx: &mut Context<Self>) {
         let (params, reading, measure) = self.reading_params();
         for tab in &mut self.tabs {
             if let Some(m) = tab.diff.as_ref().and_then(|d| d.md.as_ref()) {
@@ -231,7 +231,7 @@ impl GitVolt {
     }
 
     /// Ctrl+wheel and Ctrl+= / - / 0 over a rendered pane: the reading size (`nextReadingFont`).
-    pub fn reading_zoom(&mut self, dir: i32, cx: &mut Context<Self>) {
+    pub(crate) fn reading_zoom(&mut self, dir: i32, cx: &mut Context<Self>) {
         let now = self.settings["readingFontSize"].as_f64().unwrap_or(13.);
         let next = if dir == 0 { 13. } else { (now + dir as f64).clamp(8., 32.) };
         if next != now {
@@ -242,7 +242,7 @@ impl GitVolt {
     }
 
     /// `GITVOLT_SHOW`'s and a script's `mdfield`: a field in a dialog, as a comment box has it.
-    pub fn open_field_demo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_field_demo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use super::complete::Person;
         use super::field::{FieldOptions, MarkdownField, PeopleSource};
         let repo = self.tabs.get(self.active).map_or(0, |t| crate::app::core_repo(t.id));
@@ -288,7 +288,7 @@ impl GitVolt {
 }
 
 /// `MarkdownViewToggle`.
-pub fn view_toggle(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyElement {
+pub(crate) fn view_toggle(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyElement {
     let too_large = diff.md.as_ref().is_some_and(|m| m.view.read(cx).too_large());
     let source = diff.markdown == MdPick::Source || too_large;
     let rendered = segment("md-rendered", "Rendered", !source, !too_large)
@@ -304,7 +304,7 @@ pub fn view_toggle(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyElement {
     .into_any_element()
 }
 
-pub fn too_large_banner(diff: &DiffState, cx: &App) -> Option<AnyElement> {
+pub(crate) fn too_large_banner(diff: &DiffState, cx: &App) -> Option<AnyElement> {
     let large = diff.markdown == MdPick::Rendered && diff.md.as_ref().is_some_and(|m| m.view.read(cx).too_large());
     large.then(|| {
         div()
@@ -319,7 +319,7 @@ pub fn too_large_banner(diff: &DiffState, cx: &App) -> Option<AnyElement> {
 }
 
 /// The rendered view in the editor's place, when that's what shows. A diff has its overview ruler.
-pub fn rendered_body(diff: &DiffState, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+pub(crate) fn rendered_body(diff: &DiffState, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
     if !diff.shows_rendered(cx) {
         return None;
     }
@@ -357,8 +357,8 @@ fn mark_tint(m: Mark) -> Hsla {
     }
 }
 
-/// `markRects`: each change at least 2 px, centred on it and kept on the strip; split, removed on the left lane, added on
-/// the right, changed across. The slider's Monaco's `ScrollbarState`. A press moves the view and a drag follows.
+/// Each change at least 2 px, centred on it and kept on the strip; split, removed on the left lane, added on
+/// the right, changed across. The slider's Monaco's `ScrollbarState`. A press moves the view and a drag follows (web: `markRects`).
 fn paint_ruler(
     b: Bounds<Pixels>,
     view: &Entity<MdView>,

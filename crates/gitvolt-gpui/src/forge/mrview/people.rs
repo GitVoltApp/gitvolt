@@ -18,30 +18,30 @@ use gpui::*;
 use std::rc::Rc;
 
 /// An open search: only one at a time.
-pub struct Pop;
+pub(crate) struct Pop;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Role {
+pub(crate) enum Role {
     Reviewers,
     Assignees,
 }
 
 impl Role {
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Role::Reviewers => "reviewers",
             Role::Assignees => "assignees",
         }
     }
 
-    pub fn name_plural(self) -> &'static str {
+    pub(crate) fn name_plural(self) -> &'static str {
         match self {
             Role::Reviewers => "Reviewers",
             Role::Assignees => "Assignees",
         }
     }
 
-    pub fn noun(self) -> &'static str {
+    pub(crate) fn noun(self) -> &'static str {
         match self {
             Role::Reviewers => "reviewer",
             Role::Assignees => "assignee",
@@ -49,19 +49,19 @@ impl Role {
     }
 }
 
-pub fn max_of(limits: Option<&PeopleLimits>, role: Role) -> Option<u32> {
+pub(crate) fn max_of(limits: Option<&PeopleLimits>, role: Role) -> Option<u32> {
     limits.and_then(|l| if role == Role::Reviewers { l.max_reviewers } else { l.max_assignees })
 }
 
 /// The + button's tooltip at the cap.
-pub fn limit_tip(kind: ForgeKind, role: Role, max: u32) -> String {
+pub(crate) fn limit_tip(kind: ForgeKind, role: Role, max: u32) -> String {
     if max == 1 {
         return format!("This project allows one {}", role.noun());
     }
     format!("{} allows up to {max} {}s", if kind == ForgeKind::GitHub { "GitHub" } else { "This project" }, role.noun())
 }
 
-pub fn people_of(d: &mut ForgeMrDetail, role: Role) -> &mut Vec<ForgeUser> {
+fn people_of(d: &mut ForgeMrDetail, role: Role) -> &mut Vec<ForgeUser> {
     if role == Role::Reviewers { &mut d.reviewers } else { &mut d.assignees }
 }
 
@@ -93,9 +93,9 @@ impl GitVolt {
         );
     }
 
-    /// `changeMrPeople`: shown at once in the detail, then sent; a refusal puts it back and a toast says why. No confirm: it's undone the same way.
+    /// Shown at once in the detail, then sent; a refusal puts it back and a toast says why. No confirm: it's undone the same way (web: `changeMrPeople`).
     #[allow(clippy::too_many_arguments)]
-    pub fn mr_change_people(
+    pub(super) fn mr_change_people(
         &mut self,
         tab: u32,
         kind: ForgeKind,
@@ -199,7 +199,7 @@ impl GitVolt {
 }
 
 /// A person's chip.
-pub fn person_chip(user: &ForgeUser, label: &str, remove: Option<AnyElement>) -> Div {
+pub(crate) fn person_chip(user: &ForgeUser, label: &str, remove: Option<AnyElement>) -> Div {
     div()
         .flex()
         .flex_none()
@@ -219,7 +219,7 @@ pub fn person_chip(user: &ForgeUser, label: &str, remove: Option<AnyElement>) ->
 }
 
 /// A label's pill, in the forge's colour with the text that reads on it.
-pub fn label_pill(label: &str, color: Option<&str>, remove: Option<AnyElement>) -> Div {
+pub(crate) fn label_pill(label: &str, color: Option<&str>, remove: Option<AnyElement>) -> Div {
     let bg = color.and_then(search::colour_of);
     let fg = color.and_then(chip_text_is_black).map(|black| if black { gpui::black() } else { gpui::white() });
     div()
@@ -240,7 +240,7 @@ pub fn label_pill(label: &str, color: Option<&str>, remove: Option<AnyElement>) 
         .children(remove)
 }
 
-pub fn rm_button(
+pub(crate) fn rm_button(
     key: String,
     name: &str,
     run: impl Fn(&mut GitVolt, &mut Context<GitVolt>) + 'static,
@@ -348,7 +348,7 @@ fn add_button(
 }
 
 /// The three cards. `editLabels`: the Labels card's pencil opens the Edit form with its picker open.
-pub fn people_cards(
+pub(super) fn people_cards(
     this: &mut GitVolt,
     tab: u32,
     kind: ForgeKind,

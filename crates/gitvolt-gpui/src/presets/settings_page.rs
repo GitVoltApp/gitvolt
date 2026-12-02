@@ -3,6 +3,7 @@
 
 use super::{ALL_ID, CUSTOM_ID, PresetEntry, current_preset, preset_colour, preset_list};
 use crate::app::{GitVolt, icon};
+use crate::settings::array_at;
 use crate::settings::frame::input_box;
 use crate::settings::pages::Def;
 use crate::settings::themes::{parse_share, to_share, unique_name};
@@ -30,15 +31,15 @@ const MATCHERS: [(&str, &str); 8] = [
 ];
 
 #[derive(Default)]
-pub struct PageState {
-    pub selected: Option<String>,
-    pub preview: Option<(String, Value)>,
-    pub asked: String,
+pub(crate) struct PageState {
+    selected: Option<String>,
+    preview: Option<(String, Value)>,
+    asked: String,
     /// A row or rule being dragged.
-    pub drag: Option<(&'static str, usize)>,
+    pub(crate) drag: Option<(&'static str, usize)>,
 }
 
-pub fn defs() -> Vec<Def> {
+pub(crate) fn defs() -> Vec<Def> {
     vec![Def {
         id: "branchPresets",
         label: "Branch presets",
@@ -71,7 +72,7 @@ fn home_of(settings: &Value, repo: &Value, id: &str) -> Option<&'static str> {
 }
 
 /// `parsePresetJson`, the fields it checks.
-pub fn parse_preset(text: &str) -> Option<Value> {
+fn parse_preset(text: &str) -> Option<Value> {
     let (b, _) = parse_share(text, "branch-preset", 1)?;
     let name = b.get("name")?.as_str()?.trim().to_string();
     let color = b.get("color")?.as_str()?;
@@ -95,7 +96,7 @@ pub fn parse_preset(text: &str) -> Option<Value> {
 }
 
 /// `presetToJson`.
-pub fn preset_to_json(p: &Value) -> String {
+fn preset_to_json(p: &Value) -> String {
     to_share(
         "branch-preset",
         1,
@@ -140,7 +141,7 @@ impl GitVolt {
         preset_list(&self.settings, &self.repo_doc()).iter().map(|e| e.name().to_string()).collect()
     }
 
-    /// `updatePreset`: where it lives; renaming or moving Custom makes it a regular preset.
+    /// Where it lives; renaming or moving Custom makes it a regular preset (web: `updatePreset`).
     fn preset_edit(&mut self, id: &str, change: impl FnOnce(&mut Value), cx: &mut Context<Self>) {
         let (mut settings, mut repo) = (self.settings.clone(), self.repo_doc());
         match home_of(&settings, &repo, id) {
@@ -215,7 +216,7 @@ impl GitVolt {
         }
     }
 
-    /// `newPreset`: for all repositories, in the cycle, showing everything until it gets rules.
+    /// For all repositories, in the cycle, showing everything until it gets rules (web: `newPreset`).
     fn preset_new(&mut self, cx: &mut Context<Self>) {
         let mut settings = self.settings.clone();
         let used: Vec<String> = settings["branchPresets"]
@@ -250,7 +251,7 @@ impl GitVolt {
         self.presets_apply(settings, repo, cx);
     }
 
-    /// `deletePreset`: with the open repository's picks for it; a repository on it falls back to All.
+    /// With the open repository's picks for it; a repository on it falls back to All (web: `deletePreset`).
     fn preset_delete(&mut self, id: &str, cx: &mut Context<Self>) {
         let (mut settings, mut repo) = (self.settings.clone(), self.repo_doc());
         let home = home_of(&settings, &repo, id);
@@ -280,7 +281,7 @@ impl GitVolt {
     }
 
     /// `importInto`.
-    pub fn paste_preset(&mut self, text: &str, cx: &mut Context<Self>) {
+    pub(crate) fn paste_preset(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(mut p) = parse_preset(text) else {
             toast::show("That isn't a GitVolt branch preset", cx);
             return;
@@ -379,17 +380,11 @@ impl GitVolt {
 }
 
 fn push_all(settings: &mut Value, p: Value) {
-    if !settings["branchPresets"].is_array() {
-        settings["branchPresets"] = json!([]);
-    }
-    settings["branchPresets"].as_array_mut().expect("just made").push(p);
+    array_at(&mut settings["branchPresets"]).push(p);
 }
 
 fn push_to(repo: &mut Value, p: Value) {
-    if !repo["branchPresets"].is_array() {
-        repo["branchPresets"] = json!([]);
-    }
-    repo["branchPresets"].as_array_mut().expect("just made").push(p);
+    array_at(&mut repo["branchPresets"]).push(p);
 }
 
 fn link(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
@@ -799,7 +794,7 @@ fn list_row(
     .into_any_element()
 }
 
-pub fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
+pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
     let repo = this.repo_doc();
     let has_repo = repo.is_object();
     let entries = preset_list(&this.settings, &repo);
@@ -1070,12 +1065,7 @@ pub fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) 
                 v.preset_edit(
                     &id,
                     |p| {
-                        if !p["rules"].is_array() {
-                            p["rules"] = json!([]);
-                        }
-                        p["rules"]
-                            .as_array_mut()
-                            .expect("just made")
+                        array_at(&mut p["rules"])
                             .push(json!({ "action": "hide", "matcher": { "kind": "nameMatches", "patterns": "" } }));
                     },
                     cx,
@@ -1361,7 +1351,7 @@ impl GitVolt {
     }
 
     /// "Edit presets…": Settings › Branch presets, on the shown tab's current preset.
-    pub fn open_presets_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_presets_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let repo = self.repo_doc();
         let list = preset_list(&self.settings, &repo);
         self.settings_ui.presets.selected = Some(current_preset(&list, &repo).id().to_string());

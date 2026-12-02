@@ -15,53 +15,53 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-pub const DEBOUNCE: Duration = Duration::from_millis(50);
-pub const PATH_MIN_CHARS: usize = 2;
+const DEBOUNCE: Duration = Duration::from_millis(50);
+const PATH_MIN_CHARS: usize = 2;
 const BOX_W: f32 = 380.;
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct OlderHit {
-    pub id: String,
-    pub summary: String,
-    pub author: String,
-    pub time: i64,
+struct OlderHit {
+    id: String,
+    summary: String,
+    author: String,
+    time: i64,
 }
 
 /// A match in the open file: its row, side, and bytes in the line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextMatch {
-    pub row: usize,
-    pub old_side: bool,
-    pub from: usize,
-    pub to: usize,
+pub(crate) struct TextMatch {
+    pub(crate) row: usize,
+    pub(crate) old_side: bool,
+    pub(crate) from: usize,
+    pub(crate) to: usize,
 }
 
-pub struct FindState {
-    pub open: bool,
-    pub input: Entity<TextInput>,
-    pub query: String,
+pub(crate) struct FindState {
+    pub(crate) open: bool,
+    input: Entity<TextInput>,
+    pub(crate) query: String,
     /// Matching commits and their rows, in graph order.
-    pub matches: Vec<String>,
-    pub rows: Vec<usize>,
+    matches: Vec<String>,
+    rows: Vec<usize>,
     /// The current match, and with it the selected row.
-    pub index: Option<usize>,
-    pub path_pending: bool,
+    index: Option<usize>,
+    path_pending: bool,
     /// "Search older history"'s hits, once asked.
-    pub older: Option<Vec<OlderHit>>,
-    pub older_loading: bool,
-    pub message: Option<SharedString>,
+    older: Option<Vec<OlderHit>>,
+    older_loading: bool,
+    message: Option<SharedString>,
     /// The rows that stay bright; `None` dims nothing.
-    pub keep: Option<Rc<HashSet<usize>>>,
+    pub(crate) keep: Option<Rc<HashSet<usize>>>,
     /// Bumped by each query: an answer for an older one is dropped.
     seq: u64,
     /// The open file's matches, and the current one.
-    pub text_matches: Rc<Vec<TextMatch>>,
-    pub text_index: Option<usize>,
-    pub flags: FindFlags,
+    pub(crate) text_matches: Rc<Vec<TextMatch>>,
+    pub(crate) text_index: Option<usize>,
+    flags: FindFlags,
 }
 
 impl FindState {
-    pub fn new(repo: u32, cx: &mut Context<GitVolt>) -> Self {
+    pub(crate) fn new(repo: u32, cx: &mut Context<GitVolt>) -> Self {
         let input = cx.new(|cx| TextInput::new(cx).placeholder("Message, SHA or path").claim_escape().claim_arrows());
         cx.subscribe(&input, move |this, _, e: &InputEvent, cx| match e {
             InputEvent::Changed => this.find_changed(repo, cx),
@@ -107,7 +107,7 @@ impl FindState {
     }
 
     /// `3 / 12`, `0 / 0`, or nothing without a query.
-    pub fn counter(&self) -> String {
+    fn counter(&self) -> String {
         if !self.text_matches.is_empty() {
             return format!("{} / {}", self.text_index.map_or(0, |i| i + 1), self.text_matches.len());
         }
@@ -120,7 +120,7 @@ impl FindState {
 }
 
 /// `ids` in graph order, with their rows.
-pub fn ordered(ids: &[String], by_sha: &HashMap<String, usize>) -> (Vec<String>, Vec<usize>) {
+fn ordered(ids: &[String], by_sha: &HashMap<String, usize>) -> (Vec<String>, Vec<usize>) {
     let mut found: Vec<(usize, &String)> = ids.iter().filter_map(|id| by_sha.get(id).map(|r| (*r, id))).collect();
     found.sort_by_key(|f| f.0);
     found.dedup_by_key(|f| f.0);
@@ -130,21 +130,21 @@ pub fn ordered(ids: &[String], by_sha: &HashMap<String, usize>) -> (Vec<String>,
 /// Case-insensitive matches of `query` in `text`, as byte ranges.
 /// Monaco's toggles.
 #[derive(Clone, Copy, Default, PartialEq)]
-pub struct FindFlags {
-    pub case: bool,
-    pub word: bool,
-    pub regex: bool,
-    pub selection: bool,
+pub(crate) struct FindFlags {
+    case: bool,
+    word: bool,
+    regex: bool,
+    pub(crate) selection: bool,
 }
 
 /// What finds in a line, by the toggles: a bad pattern finds nothing.
-pub enum Matcher {
+pub(crate) enum Matcher {
     Plain(String),
     Pattern(Option<regex::Regex>),
 }
 
 impl Matcher {
-    pub fn new(query: &str, flags: FindFlags) -> Self {
+    pub(crate) fn new(query: &str, flags: FindFlags) -> Self {
         if !flags.case && !flags.word && !flags.regex {
             return Self::Plain(query.to_string());
         }
@@ -153,7 +153,7 @@ impl Matcher {
         Self::Pattern(regex::RegexBuilder::new(&body).case_insensitive(!flags.case).size_limit(1 << 20).build().ok())
     }
 
-    pub fn in_line(&self, text: &str) -> Vec<(usize, usize)> {
+    pub(crate) fn in_line(&self, text: &str) -> Vec<(usize, usize)> {
         match self {
             Self::Plain(q) => find_in_line(text, q),
             Self::Pattern(Some(re)) => {
@@ -164,7 +164,7 @@ impl Matcher {
     }
 }
 
-pub fn find_in_line(text: &str, query: &str) -> Vec<(usize, usize)> {
+fn find_in_line(text: &str, query: &str) -> Vec<(usize, usize)> {
     if query.is_empty() {
         return Vec::new();
     }
@@ -185,7 +185,7 @@ fn is_full_hash(q: &str) -> bool {
 
 impl GitVolt {
     /// Ctrl+F: the box takes the keyboard, its text selected, in the file when one's open.
-    pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         tab.find.open = true;
         let input = tab.find.input.clone();
@@ -199,7 +199,7 @@ impl GitVolt {
     }
 
     /// Closes and clears: the dimming goes with the query.
-    pub fn close_find(&mut self, cx: &mut Context<Self>) {
+    fn close_find(&mut self, cx: &mut Context<Self>) {
         let focus = self.focus.clone();
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         tab.find.clear();
@@ -337,7 +337,7 @@ impl GitVolt {
     }
 
     /// Next or previous match; in a file, the next mark.
-    pub fn step_find(&mut self, by: i64, cx: &mut Context<Self>) {
+    fn step_find(&mut self, by: i64, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         if !tab.find.text_matches.is_empty() {
             let n = tab.find.text_matches.len() as i64;
@@ -364,7 +364,7 @@ impl GitVolt {
     }
 
     /// Marks the query in the open file, from the middle of what's on screen.
-    pub fn find_in_file(&mut self, cx: &mut Context<Self>) {
+    fn find_in_file(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let Some(diff) = tab.diff.as_mut() else { return };
         let matches = diff.find_text(tab.find.query.trim(), tab.find.flags);
@@ -494,7 +494,7 @@ fn toggle_find(this: &mut GitVolt, which: char, cx: &mut Context<GitVolt>) {
 }
 
 /// Monaco's find widget, over an open file: `right` is what's beside the text at the editor's right, its minimap or ruler.
-pub fn editor_find(find: &FindState, right: f32, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
+pub(crate) fn editor_find(find: &FindState, right: f32, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
     let light = theme::light_now();
     let (bg, border, sash, input_bg, fg, focus) = if light {
         (rgb(0xf3f3f3), rgb(0xc8c8c8), rgb(0xc8c8c8), rgb(0xffffff), rgb(0x424242), rgb(0x0090f1))
@@ -679,7 +679,7 @@ pub fn editor_find(find: &FindState, right: f32, window: &Window, cx: &mut Conte
         .into_any_element()
 }
 
-pub fn find_box(find: &FindState, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
+pub(crate) fn find_box(find: &FindState, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
     let focused = find.input.read(cx).is_focused(window);
     let counter = find.counter();
     let any = !find.matches.is_empty() || !find.text_matches.is_empty();
@@ -817,7 +817,7 @@ pub fn find_box(find: &FindState, window: &Window, cx: &mut Context<GitVolt>) ->
 }
 
 impl GitVolt {
-    pub fn focus_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.side.keys = None;
@@ -828,7 +828,7 @@ impl GitVolt {
         cx.notify();
     }
 
-    pub fn focus_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.side.keys = None;
@@ -837,7 +837,7 @@ impl GitVolt {
         cx.notify();
     }
 
-    pub fn set_find_text(&mut self, q: &str, cx: &mut Context<Self>) {
+    pub(crate) fn set_find_text(&mut self, q: &str, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let (input, id) = (tab.find.input.clone(), tab.id);
         input.update(cx, |i, cx| i.set_text(q, cx));

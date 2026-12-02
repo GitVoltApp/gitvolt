@@ -12,27 +12,27 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Scope {
+pub(crate) enum Scope {
     App,
     Profile,
     Repo,
 }
 
-pub type BodyFn = fn(&mut GitVolt, &mut Window, &mut Context<GitVolt>) -> Vec<AnyElement>;
-pub type ControlFn = fn(&mut GitVolt, &'static Def, &mut Window, &mut Context<GitVolt>) -> AnyElement;
-pub type After = fn(&mut GitVolt, &mut Context<GitVolt>);
+type BodyFn = fn(&mut GitVolt, &mut Window, &mut Context<GitVolt>) -> Vec<AnyElement>;
+type ControlFn = fn(&mut GitVolt, &'static Def, &mut Window, &mut Context<GitVolt>) -> AnyElement;
+type After = fn(&mut GitVolt, &mut Context<GitVolt>);
 
-pub struct Page {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub scope: Scope,
-    pub icon: &'static str,
-    pub summary: fn(&GitVolt) -> String,
-    pub body: Option<BodyFn>,
+pub(crate) struct Page {
+    pub(crate) id: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) scope: Scope,
+    pub(crate) icon: &'static str,
+    pub(crate) summary: fn(&GitVolt) -> String,
+    pub(crate) body: Option<BodyFn>,
 }
 
 /// A setting's value where it's stored, its default, and what a change has to do.
-pub enum Binding {
+pub(crate) enum Binding {
     None,
     App(&'static str, fn() -> Value, Option<After>),
     Profile(&'static str, fn() -> Value),
@@ -48,22 +48,22 @@ pub enum Binding {
 }
 
 #[derive(Clone, Copy)]
-pub struct NumberSpec {
-    pub get: fn(&GitVolt) -> f64,
-    pub set: fn(&mut GitVolt, f64, &mut Context<GitVolt>),
-    pub min: f64,
-    pub max: f64,
-    pub step: f64,
+pub(crate) struct NumberSpec {
+    pub(crate) get: fn(&GitVolt) -> f64,
+    pub(crate) set: fn(&mut GitVolt, f64, &mut Context<GitVolt>),
+    pub(crate) min: f64,
+    max: f64,
+    step: f64,
     /// The value an empty box stands for.
-    pub blank: Option<f64>,
+    blank: Option<f64>,
     /// Where + from the empty box starts.
-    pub blank_start: Option<fn(&GitVolt) -> f64>,
-    pub decimals: u8,
-    pub placeholder: &'static str,
+    pub(crate) blank_start: Option<fn(&GitVolt) -> f64>,
+    decimals: u8,
+    pub(crate) placeholder: &'static str,
 }
 
 impl NumberSpec {
-    pub fn shown(&self, v: f64) -> String {
+    pub(crate) fn shown(&self, v: f64) -> String {
         if Some(v) == self.blank {
             return String::new();
         }
@@ -87,7 +87,7 @@ impl NumberSpec {
     }
 
     /// What's typed, applied on Enter or blur; `None`: it isn't a number, so it snaps back.
-    pub fn committed(&self, text: &str, _now: f64) -> Option<f64> {
+    pub(crate) fn committed(&self, text: &str, _now: f64) -> Option<f64> {
         let t = text.trim();
         if t.is_empty() {
             return self.blank;
@@ -96,7 +96,7 @@ impl NumberSpec {
         Some(if Some(n) == self.blank { n } else { self.clamp(n) })
     }
 
-    pub fn stepped(&self, typed: &str, now: f64, dir: f64, times: f64, start: f64) -> f64 {
+    pub(crate) fn stepped(&self, typed: &str, now: f64, dir: f64, times: f64, start: f64) -> f64 {
         let t = typed.trim();
         let from: Option<f64> = if t.is_empty() {
             if self.blank.is_some() { None } else { Some(now) }
@@ -113,7 +113,7 @@ impl NumberSpec {
         self.clamp(self.round(from + dir * self.step * times))
     }
 
-    pub fn at_limit(&self, dir: f64, now: f64) -> bool {
+    pub(crate) fn at_limit(&self, dir: f64, now: f64) -> bool {
         let is_blank = Some(now) == self.blank;
         if dir > 0. {
             !is_blank && now >= self.max
@@ -125,7 +125,7 @@ impl NumberSpec {
     }
 }
 
-pub enum Ctl {
+pub(crate) enum Ctl {
     Switch,
     Select(fn(&GitVolt) -> Vec<(Value, String)>),
     Number(NumberSpec),
@@ -133,18 +133,18 @@ pub enum Ctl {
     OpenPage,
 }
 
-pub struct Def {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub page: &'static str,
-    pub group: &'static str,
-    pub keywords: &'static str,
-    pub description: String,
-    pub control: Ctl,
-    pub binding: Binding,
+pub(crate) struct Def {
+    pub(crate) id: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) page: &'static str,
+    pub(crate) group: &'static str,
+    pub(crate) keywords: &'static str,
+    pub(crate) description: String,
+    pub(crate) control: Ctl,
+    pub(crate) binding: Binding,
 }
 
-pub fn lower_first(s: &str) -> String {
+pub(crate) fn lower_first(s: &str) -> String {
     let mut c = s.chars();
     c.next().map_or(String::new(), |f| f.to_lowercase().chain(c).collect())
 }
@@ -176,7 +176,7 @@ fn fixed(text: &'static str) -> fn(&GitVolt) -> String {
 }
 
 /// In nav order within each scope.
-pub fn pages() -> &'static [Page] {
+pub(crate) fn pages() -> &'static [Page] {
     static PAGES: OnceLock<Vec<Page>> = OnceLock::new();
     PAGES.get_or_init(|| {
         vec![
@@ -307,7 +307,7 @@ pub fn pages() -> &'static [Page] {
     })
 }
 
-pub fn page(id: &str) -> Option<&'static Page> {
+pub(crate) fn page(id: &str) -> Option<&'static Page> {
     pages().iter().find(|p| p.id == id)
 }
 
@@ -321,12 +321,12 @@ macro_rules! num_field {
     };
 }
 
-pub fn defs() -> &'static [Def] {
+pub(crate) fn defs() -> &'static [Def] {
     static DEFS: OnceLock<Vec<Def>> = OnceLock::new();
     DEFS.get_or_init(build_defs)
 }
 
-pub fn def(id: &str) -> Option<&'static Def> {
+pub(crate) fn def(id: &str) -> Option<&'static Def> {
     defs().iter().find(|d| d.id == id)
 }
 
@@ -999,8 +999,8 @@ fn set_title_bar(this: &mut GitVolt, choice: &str, cx: &mut Context<GitVolt>) {
     );
 }
 
-/// `TitleBarControl`: Separate, Combined or System, and under it Restart GitVolt once the choice isn't what the window was built with. That line keeps
-/// its space while hidden, so nothing moves. In an X11 session it's System, fixed, and the same line says why.
+/// Separate, Combined or System, and under it Restart GitVolt once the choice isn't what the window was built with. That line keeps
+/// its space while hidden, so nothing moves. In an X11 session it's System, fixed, and the same line says why (web: `TitleBarControl`).
 fn title_bar_control(
     this: &mut GitVolt,
     def: &'static Def,
@@ -1122,7 +1122,7 @@ fn extra_gitconfig(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx:
 
 /// `examplePath`.
 /// `examplePath`: a placeholder under a made-up home, as the web's (`/home/you/…`), not the user's own.
-pub fn example_path(name: &str) -> String {
+fn example_path(name: &str) -> String {
     if cfg!(windows) {
         format!("C:\\Users\\you\\{}", name.replace('/', "\\"))
     } else if cfg!(target_os = "macos") {
@@ -1506,7 +1506,7 @@ fn target_remote(this: &mut GitVolt, def: &'static Def, _: &mut Window, cx: &mut
         .into_any_element()
 }
 
-/// `ForgeAccountControl`: which account this repository uses on its forge host (a private and a work one, say).
+/// Which account this repository uses on its forge host (a private and a work one, say) (web: `ForgeAccountControl`).
 fn forge_account_control(
     this: &mut GitVolt,
     def: &'static Def,
@@ -1538,8 +1538,8 @@ fn forge_account_control(
         .into_any_element()
 }
 
-/// `useShown`: whether a setting's row is on its page now. A search finds it all the same.
-pub fn on_its_page(this: &GitVolt, def: &Def) -> bool {
+/// Whether a setting's row is on its page now. A search finds it all the same (web: `useShown`).
+pub(crate) fn on_its_page(this: &GitVolt, def: &Def) -> bool {
     def.id != "forgeAccount"
         || crate::forge::accounts::forge_account_shown(this.repo_accounts_seen(), bound(this, &def.binding).as_str())
 }

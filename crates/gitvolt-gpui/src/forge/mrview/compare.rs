@@ -15,7 +15,7 @@ fn short(sha: &str) -> &str {
 }
 
 impl GitVolt {
-    pub fn mr_compare(
+    pub(crate) fn mr_compare(
         &mut self,
         tab: u32,
         kind: ForgeKind,
@@ -120,7 +120,7 @@ impl GitVolt {
         );
     }
 
-    pub fn mr_comparing(&mut self, tab: u32, number: u64, on: bool) {
+    pub(crate) fn mr_comparing(&mut self, tab: u32, number: u64, on: bool) {
         if let Some(ui) = self.mr_ui(tab, number) {
             ui.comparing = on;
         }
@@ -259,7 +259,7 @@ impl GitVolt {
     }
 
     /// The hold on a head Compare fetched ends: its ref goes, and the graph stops drawing commits no branch holds.
-    pub fn mr_release_compare_ref(&mut self, tab: u32, cx: &mut Context<Self>) {
+    pub(super) fn mr_release_compare_ref(&mut self, tab: u32, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
         if t.forge.compare_ref.take().is_none() {
             return;
@@ -275,7 +275,7 @@ impl GitVolt {
     }
 
     /// The tab's compare moved on: what a fetched head's hold watches.
-    pub fn mr_compare_watch(&mut self, tab: u32, cx: &mut Context<Self>) {
+    pub(crate) fn mr_compare_watch(&mut self, tab: u32, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
         let Some((_, head, shown)) = t.forge.compare_ref.clone() else { return };
         let comparing = t.compare.as_ref().is_some_and(|c| c.from == head || c.to.sha() == Some(head.as_str()));

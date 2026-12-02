@@ -1,0 +1,911 @@
+//! The window's bars (`ui/src/{tabs,toolbar,statusbar}/*`): tab bar, toolbar with its split buttons, status bar, resize edges.
+
+use super::tab::Tab;
+use super::{GitVolt, RESIZE, STATUS_H, TAB_H, TOOLBAR_H, core_repo};
+use crate::model::WipCounts;
+use crate::sidebar::SectionKind;
+use crate::theme;
+use crate::ui::menu::{self, MenuRow, OpenOptions};
+use crate::ui::tooltip::tip;
+use gpui::prelude::*;
+use gpui::*;
+use std::rc::Rc;
+
+pub(crate) fn icon(name: &'static str, size_px: f32, color: Hsla) -> Svg {
+    svg().path(SharedString::from(format!("icons/{name}.svg"))).flex_none().size(px(size_px)).text_color(color)
+}
+
+/// ☰, on the title bar or, with the desktop's or under Combined, in the tab bar.
+pub(crate) fn hamburger(width: f32, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+    tip(
+        "Menu",
+        crate::ui::anchor(
+            "hamburger",
+            div()
+                .id("hamburger")
+                .cursor_pointer()
+                .flex()
+                .flex_none()
+                .w(px(width))
+                .h_full()
+                .items_center()
+                .justify_center()
+                .hover(|d| d.bg(theme::hover_row()))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        let weak = cx.weak_entity();
+                        let rows = crate::commands::hamburger_rows(&weak, this, cx);
+                        menu::open_below(
+                            "hamburger",
+                            rows,
+                            OpenOptions { label: Some("Menu".into()), ..Default::default() },
+                            window,
+                            cx,
+                        );
+                    }),
+                )
+                .child(icon("menu", 16., theme::text_secondary())),
+        ),
+    )
+}
+
+/// What an element's own mouse-move can't see: a press that's moved out of it, or out of the window.
+pub(super) fn text_drag_listener(cx: &mut Context<GitVolt>) -> impl IntoElement {
+    let this = cx.weak_entity();
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let this = this.clone();
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                this.update(cx, |this, cx| {
+                    this.window_press_moved(e, window);
+                    if e.pressed_button == Some(MouseButton::Left) {
+                        this.text_drag_moved(e, window, cx);
+                    }
+                })
+                .ok();
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+/// `TabBar`. Under Combined it's the title bar: the empty space before ☰, ☰, the tabs, an empty space that always moves the window (the strip
+/// scrolls before it would cover it), the bell, Settings, the profile, the window buttons.
+pub(super) fn tab_bar(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> impl IntoElement {
+    let tabs = crate::tabs::strip::strip(this, window, cx);
+    let chrome = this.chrome;
+    let width = chrome.bar_button_w();
+    let bar_button = |id: &'static str, name: &'static str| {
+        div()
+            .id(id)
+            .role(Role::Button)
+            .cursor_pointer()
+            .aria_label(id)
+            .flex()
+            .flex_none()
+            .w(px(width))
+            .h_full()
+            .items_center()
+            .justify_center()
+            .hover(|d| d.bg(theme::hover_row()))
+            .child(icon(name, 16., theme::text_secondary()))
+    };
+    let lead = chrome.lead_space(window.is_maximized(), window.is_fullscreen()).then(|| {
+        crate::ui::anchor(
+            "tab-bar-drag-lead",
+            crate::chrome::drag_space(div().id("tab-bar-drag-lead"), cx).flex_none().w(px(15.)).h_full(),
+        )
+    });
+    let open = crate::chrome::drag_or_click(
+        bar_button("open", "folder-plus"),
+        |this, _, cx| {
+            this.open_blank_tab(cx);
+        },
+        cx,
+    );
+    let settings = crate::chrome::drag_or_click(
+        bar_button("settings", "settings"),
+        |this, window, cx| this.show_settings(None, window, cx),
+        cx,
+    );
+    let buttons = chrome.compact.then(|| crate::chrome::window_buttons(window, cx));
+    div()
+        .flex()
+        .flex_none()
+        .h(px(TAB_H))
+        .bg(theme::tab_bar_bg())
+        .border_b_1()
+        .border_color(theme::section_border())
+        .children(lead)
+        .when(!chrome.custom || chrome.compact, |d| d.child(hamburger(width, cx)))
+        .child(tip(
+            format!("Open repository ({})", crate::commands::display_chord("Mod+O")),
+            crate::ui::anchor("tb-open", open),
+        ))
+        .child(tabs)
+        .when(chrome.compact, |d| {
+            d.child(crate::ui::anchor(
+                "tab-bar-drag",
+                crate::chrome::drag_space(div().id("tab-bar-drag"), cx).flex_none().w(px(48.)).h_full(),
+            ))
+        })
+        .child(crate::feedback::bell(this, width, cx))
+        .child(tip(
+            format!("Settings ({})", crate::commands::display_chord("Mod+,")),
+            crate::ui::anchor("tb-settings", settings),
+        ))
+        .child(tip(
+            "Switch profile",
+            crate::ui::anchor(
+                "profile-switcher",
+                div()
+                    .id("profile-switcher")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(12.))
+                    .h_full()
+                    .cursor_pointer()
+                    .when(menu::is_open_on("profile-switcher", cx), |d| d.bg(theme::hover_row()))
+                    .hover(|d| d.bg(theme::hover_row()))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
+                            let weak = cx.weak_entity();
+                            let rows = this.profile_rows(&weak);
+                            let initial =
+                                this.profile["id"].as_str().map(|id| SharedString::from(format!("profile.{id}")));
+                            menu::open_below(
+                                "profile-switcher",
+                                rows,
+                                OpenOptions { label: Some("Switch profile".into()), initial, ..Default::default() },
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+                    .child(div().size(px(7.)).rounded_full().bg(crate::profiles::profile_color(this)))
+                    .child(this.profile["name"].as_str().unwrap_or_default().trim().to_string()),
+            ),
+        ))
+        .children(buttons)
+}
+
+/// How long holding a split button's main part takes to open its menu.
+const LONG_PRESS: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// What a toolbar's action button says and does.
+struct TbAction {
+    id: &'static str,
+    glyph: &'static str,
+    label: SharedString,
+    tooltip: SharedString,
+    off: bool,
+    busy: bool,
+    queued: bool,
+    /// Its ▾, when it's a split button: holding the button opens that menu.
+    caret: Option<(&'static str, &'static str)>,
+    run: fn(&mut GitVolt, &mut Window, &mut Context<GitVolt>),
+}
+
+fn tb_action(a: TbAction, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+    let TbAction { id, glyph, label, tooltip, off, busy, queued, caret, run } = a;
+    let color = if off { theme::text_disabled() } else { theme::text_normal() };
+    let (icon_el, spin): (Option<Svg>, Option<AnyElement>) = if busy {
+        (
+            None,
+            Some(
+                crate::commit_box::spinner(ElementId::Name(format!("{id}-spin").into()), 16., color).into_any_element(),
+            ),
+        )
+    } else {
+        (Some(icon(glyph, 16., color)), None)
+    };
+    let button = div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(2.))
+        .min_w(px(44.))
+        .h(px(38.))
+        .px(px(6.))
+        .when(caret.is_some(), |d| d.pr(px(4.)).rounded_l(px(4.)))
+        .when(caret.is_none(), |d| d.rounded(px(4.)))
+        .text_size(px(11.))
+        .text_color(color)
+        .when(!off && !busy, |d| {
+            d.cursor_pointer().hover(|d| d.bg(theme::hover_row()).text_color(theme::text_selected()))
+        })
+        .children(icon_el)
+        .children(spin)
+        .child(label)
+        .when(queued, |d| {
+            d.child(div().absolute().top(px(4.)).right(px(4.)).size(px(6.)).rounded_full().bg(theme::blue()))
+        })
+        .when_some(caret, |d, (caret_id, caption)| {
+            d.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.hold = Some((id, false));
+                    let timer = cx.background_executor().timer(LONG_PRESS);
+                    cx.spawn(async move |this, cx| {
+                        timer.await;
+                        let Some(this) = this.upgrade() else { return };
+                        let window =
+                            this.read_with(cx, |v, _| if v.hold == Some((id, false)) { v.window } else { None });
+                        let Some(window) = window else { return };
+                        window
+                            .update(cx, |_, window, cx| {
+                                this.update(cx, |v, cx| {
+                                    v.hold = Some((id, true));
+                                    open_caret_menu(caret_id, caption, window, cx, v);
+                                });
+                            })
+                            .ok();
+                    })
+                    .detach();
+                }),
+            )
+        })
+        .on_click(cx.listener(move |this, _, window, cx| {
+            let held = this.hold.take().is_some_and(|h| h.1);
+            if !held && !off && !busy {
+                run(this, window, cx);
+            }
+        }));
+    tip(tooltip, crate::ui::anchor(id, button))
+}
+
+/// A toolbar's button (`.tb-btn`): its icon over its caption.
+fn tb_button(id: &'static str, name: &'static str, label: &'static str, enabled: bool) -> Stateful<Div> {
+    let color = if enabled { theme::text_normal() } else { theme::text_disabled() };
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(2.))
+        .min_w(px(44.))
+        .h(px(38.))
+        .px(px(6.))
+        .rounded(px(4.))
+        .text_size(px(11.))
+        .text_color(color)
+        .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(theme::hover_row()).text_color(theme::text_selected())))
+        .child(icon(name, 16., color))
+        .child(label)
+}
+
+/// Opens a split button's menu under its ▾.
+fn open_caret_menu(id: &'static str, label: &str, window: &mut Window, cx: &mut Context<GitVolt>, this: &mut GitVolt) {
+    let weak = cx.weak_entity();
+    let rows = match id {
+        "tb-undo-caret" => return this.open_undo_menu(window, cx),
+        "tb-sync-caret" => crate::sync::sync_menu_rows(this.sync_mode, &weak),
+        _ => crate::sync::push_menu_rows(this, &weak),
+    };
+    menu::open_below(
+        id,
+        rows,
+        OpenOptions { label: Some(format!("{label} options").into()), ..Default::default() },
+        window,
+        cx,
+    );
+}
+
+/// A split button's ▾, its own hover and tooltip; a press opens its menu.
+fn tb_caret(id: &'static str, label: &'static str, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+    let open = menu::is_open_on(id, cx);
+    tip(
+        format!("{label} options"),
+        crate::ui::anchor(
+            id,
+            div()
+                .id(id)
+                .flex()
+                .flex_none()
+                .w(px(14.))
+                .h(px(38.))
+                .items_center()
+                .justify_center()
+                .rounded(px(3.))
+                .cursor_pointer()
+                .when(open, |d| d.bg(theme::hover_row()))
+                .hover(|d| d.bg(theme::hover_row()))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        open_caret_menu(id, label, window, cx, this);
+                    }),
+                )
+                .child(icon("chevron-down", 11., theme::text_secondary())),
+        ),
+    )
+}
+
+fn repo_menu(this: &GitVolt, weak: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    let Some(tab) = this.tabs.get(this.active) else { return Vec::new() };
+    let mut rows = Vec::new();
+    let worktrees =
+        tab.side.sections.iter().find(|s| s.kind == SectionKind::Worktrees).map_or(&[][..], |s| &s.items[..]);
+    for w in worktrees {
+        if let crate::sidebar::ItemKind::Worktree { path, branch, is_current, .. } = &w.kind {
+            let label = format!("{path} · {}", branch.as_deref().unwrap_or("detached"));
+            let (w, p) = (weak.clone(), path.clone());
+            rows.push(MenuRow::action(
+                format!("repo.worktree:{path}"),
+                label,
+                if *is_current { "check" } else { "" },
+                if *is_current { "This tab's worktree" } else { "Switch this tab to this worktree" },
+                move |_, cx| {
+                    let p = p.clone();
+                    w.update(cx, |v, cx| v.switch_worktree(p, cx)).ok();
+                },
+            ));
+        }
+    }
+    rows
+}
+
+/// The toolbar's branch picker: the local branches, by name or by the newest tip.
+pub(super) fn branch_items(this: &GitVolt) -> Vec<crate::ui::picker::PickItem> {
+    let Some(tab) = this.tabs.get(this.active) else { return Vec::new() };
+    let current = tab.head_branch();
+    let mut locals = tab.locals();
+    let by_name = |a: &str, b: &str| a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b));
+    if this.branch_order_recent {
+        locals.sort_by(|a, b| b.tip_time.cmp(&a.tip_time).then_with(|| by_name(&a.name, &b.name)));
+    } else {
+        locals.sort_by(|a, b| by_name(&a.name, &b.name));
+    }
+    locals
+        .into_iter()
+        .map(|b| {
+            let on = current.as_deref() == Some(b.name.as_str());
+            let detail =
+                (b.ahead > 0 || b.behind > 0).then(|| SharedString::from(format!("{}↑ {}↓", b.ahead, b.behind)));
+            crate::ui::picker::PickItem {
+                id: b.name.clone().into(),
+                label: b.name.into(),
+                detail,
+                icon: Some(if on { "check" } else { "git-branch" }),
+                current: on,
+                tooltip: None,
+            }
+        })
+        .collect()
+}
+
+fn branch_toggle(this: &GitVolt, weak: &WeakEntity<GitVolt>) -> crate::ui::picker::PickToggle {
+    let w = weak.clone();
+    let recent = this.branch_order_recent;
+    crate::ui::picker::PickToggle {
+        icon: if recent { "clock" } else { "arrow-down-az" },
+        label: if recent {
+            "Most recent first: switch to A–Z".into()
+        } else {
+            "Sorted A–Z: switch to most recent first".into()
+        },
+        run: Rc::new(move |_, cx| {
+            let w2 = w.clone();
+            w.update(cx, |v, cx| {
+                v.branch_order_recent = !v.branch_order_recent;
+                v.save_layout();
+                crate::ui::picker::set_items(branch_items(v), Some(branch_toggle(v, &w2)), cx);
+            })
+            .ok();
+        }),
+    }
+}
+
+fn open_branch_picker(this: &GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) {
+    let weak = cx.weak_entity();
+    let items = branch_items(this);
+    let toggle = branch_toggle(this, &weak);
+    crate::ui::picker::open_below(
+        "toolbar.branch",
+        items,
+        "Check out a local branch",
+        Some(toggle),
+        move |item, _, cx| {
+            let name = item.id.clone();
+            if item.current {
+                return;
+            }
+            weak.update(cx, |v, cx| v.checkout_local(&name, cx)).ok();
+        },
+        window,
+        cx,
+    );
+}
+
+pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoElement {
+    let tab = this.tabs.get(this.active);
+    let field = |id: &'static str,
+                 caption: &'static str,
+                 value: SharedString,
+                 branch: bool,
+                 rows: fn(&GitVolt, &WeakEntity<GitVolt>) -> Vec<MenuRow>,
+                 cx: &mut Context<GitVolt>| {
+        let label = format!("{}: {value}", if branch { "Branch" } else { "Repository" });
+        let open = menu::is_open_on(id, cx) || crate::ui::picker::is_open_on(id, cx);
+        crate::ui::anchor(
+            id,
+            div()
+                .id(id)
+                .flex()
+                .flex_col()
+                .justify_center()
+                .px(px(10.))
+                .min_w_0()
+                .rounded(px(4.))
+                .cursor_pointer()
+                .when(open, |d| d.bg(theme::hover_row()))
+                .hover(|d| d.bg(theme::hover_row()))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        if branch {
+                            return open_branch_picker(this, window, cx);
+                        }
+                        let weak = cx.weak_entity();
+                        let list = rows(this, &weak);
+                        menu::open_below(
+                            id,
+                            list,
+                            OpenOptions { label: Some(label.clone().into()), ..Default::default() },
+                            window,
+                            cx,
+                        );
+                    }),
+                )
+                .child(
+                    div()
+                        .font_features(crate::glyphs::spacing(0.05))
+                        .text_size(px(10.))
+                        .text_color(theme::text_secondary())
+                        .child(caption),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text_selected())
+                        .when(branch, |d| d.child(icon("git-branch", 12., theme::text_selected())))
+                        .child(value)
+                        .when(branch, |d| d.child(icon("chevron-down", 13., theme::text_selected()))),
+                ),
+        )
+    };
+    let tip_of = |id: &str| crate::commands::get(id).map_or(SharedString::default(), |c| c.full_tooltip());
+    let head = tab.and_then(Tab::head_branch);
+    let branch: SharedString = match (&head, tab.and_then(Tab::head_sha)) {
+        (Some(b), _) => b.clone().into(),
+        (None, Some(sha)) => format!("HEAD ({})", sha.chars().take(7).collect::<String>()).into(),
+        _ => tab.and_then(|t| t.graph.as_ref()).map(|g| g.head_branch.clone()).unwrap_or_default(),
+    };
+    let repo_name = tab.map(|t| t.name.clone()).unwrap_or_default();
+    let changes = tab
+        .and_then(|t| t.graph.as_ref())
+        .and_then(|g| g.rows.first())
+        .and_then(|r| r.wip.as_ref())
+        .map_or(0, WipCounts::files);
+    use gitvolt_core::events::OpKind;
+    let local = tab.and_then(|t| head.as_ref().and_then(|h| t.local_branch(h)));
+    let journal = tab.and_then(|t| this.ops.journal(t.id, &t.worktree));
+    let (undo_tip, undo_off) = crate::sync::undo_view(journal, true, &crate::commands::display_chord("Mod+Z"));
+    let (redo_tip, redo_off) = crate::sync::undo_view(journal, false, &crate::commands::display_chord("Mod+Shift+Z"));
+    let repo = tab.map(|t| t.id).unwrap_or_default();
+    let queued = |kind: OpKind| this.ops.queued_kind(repo, kind);
+    let sync = crate::sync::sync_view(this.sync_mode, local.as_ref(), head.as_deref());
+    let in_flight = |key: String| tab.is_some_and(|t| t.in_flight.contains(&key));
+    let sync_running = this.ops.ops.values().any(|o| {
+        o.repo == Some(core_repo(repo))
+            && ((o.kind == OpKind::Fetch && (o.interactive || o.shown)) || o.kind == OpKind::Pull)
+    });
+    let sync_busy =
+        in_flight("fetch|".into()) || in_flight(format!("pull|{}", head.as_deref().unwrap_or(""))) || sync_running;
+    let sync_tip: SharedString = if in_flight("fetch|".into()) && this.sync_mode == crate::sync::SyncMode::FetchAll {
+        "Fetching…".into()
+    } else if sync_busy && this.sync_mode != crate::sync::SyncMode::FetchAll && head.is_some() {
+        format!("Pulling {}…", head.as_deref().unwrap_or_default()).into()
+    } else {
+        sync.tooltip.clone().into()
+    };
+    let (push_tip, push_off) =
+        crate::sync::push_view(local.as_ref(), head.as_deref(), &tab.map_or("origin".to_string(), Tab::default_remote));
+    let push_busy = local.as_ref().is_some_and(|b| in_flight(format!("push|{}", b.full_name)));
+    let push_tip: SharedString = if push_busy {
+        format!("Pushing {}…", local.as_ref().map_or("", |b| b.name.as_str())).into()
+    } else {
+        push_tip.into()
+    };
+    let dirty = tab.is_some_and(|t| {
+        t.graph.as_ref().is_some_and(|g| g.rows.iter().any(|r| r.worktree.as_deref() == Some(t.worktree.as_str())))
+    });
+    let newest = tab.and_then(|t| t.sidebar["stashes"].as_array().and_then(|s| s.first().cloned()));
+    let pop_tip: SharedString = newest
+        .as_ref()
+        .map_or("No stashes".to_string(), |s| format!("Pop \"{}\"", s["message"].as_str().unwrap_or_default()))
+        .into();
+    let has_head = tab.and_then(Tab::head_sha).is_some();
+    let undo = tb_action(
+        TbAction {
+            id: "tb-undo",
+            glyph: "undo-2",
+            label: "Undo".into(),
+            tooltip: undo_tip.into(),
+            off: undo_off,
+            busy: false,
+            queued: queued(OpKind::Undo),
+            caret: Some(("tb-undo-caret", "Undo")),
+            run: |v, _, cx| {
+                if let Some(ctx) = v.tabs.get(v.active).map(Tab::write_target) {
+                    v.undo(ctx, crate::ui::arm::Origin::control("tb-undo"), cx);
+                }
+            },
+        },
+        cx,
+    );
+    let redo = tb_action(
+        TbAction {
+            id: "tb-redo",
+            glyph: "redo-2",
+            label: "Redo".into(),
+            tooltip: redo_tip.into(),
+            off: redo_off,
+            busy: false,
+            queued: queued(OpKind::Redo),
+            caret: None,
+            run: |v, _, cx| {
+                if let Some(ctx) = v.tabs.get(v.active).map(Tab::write_target) {
+                    v.redo(ctx, crate::ui::arm::Origin::control("tb-redo"), cx);
+                }
+            },
+        },
+        cx,
+    );
+    let sync_button = tb_action(
+        TbAction {
+            id: "tb-sync",
+            glyph: if this.sync_mode == crate::sync::SyncMode::FetchAll { "download" } else { "arrow-down-to-line" },
+            label: sync.label.clone().into(),
+            tooltip: sync_tip,
+            off: sync.disabled,
+            busy: sync_busy,
+            queued: queued(OpKind::Fetch) || queued(OpKind::Pull),
+            caret: Some(("tb-sync-caret", "Fetch")),
+            run: |v, _, cx| v.sync_default(cx),
+        },
+        cx,
+    );
+    let push = tb_action(
+        TbAction {
+            id: "tb-push",
+            glyph: "upload",
+            label: "Push".into(),
+            tooltip: push_tip,
+            off: push_off,
+            busy: push_busy,
+            queued: queued(OpKind::Push),
+            caret: Some(("tb-push-caret", "Push")),
+            run: |v, _, cx| v.push_head(crate::ui::arm::Origin::control("tb-push"), cx),
+        },
+        cx,
+    );
+    let branch_button = tb_action(
+        TbAction {
+            id: "tb-branch",
+            glyph: "git-branch-plus",
+            label: "Branch".into(),
+            tooltip: tip_of("branch.create"),
+            off: !has_head,
+            busy: false,
+            queued: false,
+            caret: None,
+            run: |v, window, cx| {
+                crate::commands::invoke("branch.create", v, window, cx);
+            },
+        },
+        cx,
+    );
+    let stash = tb_action(
+        TbAction {
+            id: "tb-stash",
+            glyph: "archive",
+            label: "Stash".into(),
+            tooltip: if dirty {
+                "Stash every change, named from the WIP message".into()
+            } else {
+                "No changes to stash".into()
+            },
+            off: !dirty,
+            busy: false,
+            queued: queued(OpKind::Stash),
+            caret: None,
+            run: |v, window, cx| {
+                crate::commands::invoke("stash.push", v, window, cx);
+            },
+        },
+        cx,
+    );
+    let pop = tb_action(
+        TbAction {
+            id: "tb-pop",
+            glyph: "archive-restore",
+            label: "Pop".into(),
+            tooltip: pop_tip,
+            off: newest.is_none(),
+            busy: false,
+            queued: false,
+            caret: None,
+            run: |v, window, cx| {
+                crate::commands::invoke("stash.pop", v, window, cx);
+            },
+        },
+        cx,
+    );
+    div()
+        .flex()
+        .flex_none()
+        .h(px(TOOLBAR_H))
+        .items_stretch()
+        .px(px(8.))
+        .bg(theme::action_bar_bg())
+        .border_b_1()
+        .border_color(theme::section_border())
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(4.))
+                .child(field("toolbar.repo", "REPOSITORY", repo_name, false, repo_menu, cx))
+                .child(tip("Check out a local branch", field("toolbar.branch", "BRANCH", branch, true, repo_menu, cx)))
+                .children(crate::forge::review::zones::review_chip(this, cx)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(12.))
+                .child(div().flex().flex_none().items_center().child(undo).child(tb_caret("tb-undo-caret", "Undo", cx)))
+                .child(redo)
+                .child(div().flex().flex_none().items_center().child(sync_button).child(tb_caret(
+                    "tb-sync-caret",
+                    "Fetch",
+                    cx,
+                )))
+                .child(div().flex().flex_none().items_center().child(push).child(tb_caret("tb-push-caret", "Push", cx)))
+                .child(branch_button)
+                .child(stash)
+                .child(pop),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .justify_end()
+                .items_center()
+                .gap(px(12.))
+                .when(changes > 0, |d| {
+                    let pressed = tab.is_some_and(Tab::is_wip_selected);
+                    let color = if pressed { theme::text_selected() } else { theme::orange() };
+                    d.child(tip(
+                        tip_of("view.goToWip"),
+                        div()
+                            .id("tb-wip")
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(2.))
+                            .min_w(px(44.))
+                            .h(px(38.))
+                            // 6 px, less the border: the web's is a shadow, and takes no room.
+                            .px(px(5.))
+                            .rounded(px(4.))
+                            .text_size(px(11.))
+                            .text_color(color)
+                            .bg(theme::mix(theme::orange(), if pressed { 0.3 } else { 0.14 }, transparent_black()))
+                            .border_1()
+                            .border_color(theme::mix(
+                                theme::orange(),
+                                if pressed { 0.6 } else { 0.4 },
+                                transparent_black(),
+                            ))
+                            .cursor_pointer()
+                            .when(!pressed, |d| {
+                                d.hover(|d| d.bg(theme::mix(theme::orange(), 0.24, transparent_black())))
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                crate::commands::invoke("view.goToWip", this, window, cx);
+                            }))
+                            .child(icon("file-pen", 16., color))
+                            .child(format!("{changes} change{}", if changes == 1 { "" } else { "s" })),
+                    ))
+                })
+                .child(tip(
+                    tip_of("edit.palette"),
+                    tb_button("tb-actions", "command", "Actions", true).on_click(cx.listener(|this, _, window, cx| {
+                        crate::commands::invoke("edit.palette", this, window, cx);
+                    })),
+                ))
+                .child(tip(
+                    tip_of("edit.find"),
+                    tb_button("tb-search", "search", "Search", true).on_click(cx.listener(|this, _, window, cx| {
+                        crate::commands::invoke("edit.find", this, window, cx);
+                    })),
+                )),
+        )
+}
+
+pub(super) fn status_bar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+    let items = crate::feedback::status_items(this, cx);
+    div()
+        .flex()
+        .flex_none()
+        .h(px(STATUS_H))
+        .items_center()
+        .px(px(12.))
+        .gap(px(12.))
+        .bg(theme::toolbar_bg())
+        .border_t_1()
+        .border_color(theme::section_border())
+        .text_size(px(11.))
+        .text_color(theme::text_secondary())
+        .child(tip(
+            format!("Zoom ({} / {})", crate::commands::display_chord("Mod+="), crate::commands::display_chord("Mod+-")),
+            crate::ui::anchor(
+                "status-zoom",
+                div()
+                    .id("status-zoom")
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, window, cx| {
+                            cx.stop_propagation();
+                            let weak = cx.weak_entity();
+                            let now = crate::zoom::percent();
+                            let rows: Vec<MenuRow> = crate::zoom::ZOOM_STEPS
+                                .iter()
+                                .map(|p| {
+                                    let (w, p) = (weak.clone(), *p);
+                                    MenuRow::action(
+                                        format!("zoom.{p}"),
+                                        format!("{p}%"),
+                                        if p == now { "check" } else { "" },
+                                        format!("Zoom to {p}%"),
+                                        move |_, cx| {
+                                            w.update(cx, |v, cx| v.set_zoom(p, cx)).ok();
+                                        },
+                                    )
+                                })
+                                .collect();
+                            menu::open_below(
+                                "status-zoom",
+                                rows,
+                                OpenOptions {
+                                    label: Some("Zoom".into()),
+                                    initial: Some(format!("zoom.{now}").into()),
+                                    ..Default::default()
+                                },
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+                    .child(format!("{}%", crate::zoom::percent())),
+            ),
+        ))
+        .children(items)
+        .child(div().flex_1())
+        .children(crate::updates::update_pill(this, cx))
+        .child(tip(
+            format!("Keyboard shortcuts ({})", crate::commands::display_chord("Mod+/")),
+            crate::ui::anchor(
+                "status-shortcuts",
+                div()
+                    .id("status-shortcuts")
+                    .flex()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| this.open_shortcuts(window, cx)))
+                    .child(icon("keyboard", 13., theme::text_secondary())),
+            ),
+        ))
+        .when(!this.git_version.is_empty(), |d| d.child(format!("git {}", this.git_version)))
+        .child(concat!("GitVolt ", env!("CARGO_PKG_VERSION")))
+}
+
+/// The edges that take a resize: none in a maximized or fullscreen window, and none where it's tiled, as a window manager's own frame.
+pub(super) fn resizable_edges(tiling: Tiling, maximized: bool, fullscreen: bool) -> Tiling {
+    if maximized || fullscreen {
+        return Tiling { top: true, left: true, right: true, bottom: true };
+    }
+    tiling
+}
+
+pub(super) fn resize_handles(window: &Window) -> Option<impl IntoElement + use<>> {
+    let Decorations::Client { tiling } = window.window_decorations() else { return None };
+    let tiled = resizable_edges(tiling, window.is_maximized(), window.is_fullscreen());
+    let edge = |id: &'static str, edge: ResizeEdge, cursor: CursorStyle| {
+        div()
+            .id(id)
+            .absolute()
+            .occlude()
+            .cursor(cursor)
+            .on_mouse_down(MouseButton::Left, move |_, window, _| window.start_window_resize(edge))
+    };
+    let w = px(RESIZE);
+    Some(
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .when(!tiled.top, |d| {
+                d.child(edge("r-top", ResizeEdge::Top, CursorStyle::ResizeUpDown).top_0().left_0().right_0().h(w))
+            })
+            .when(!tiled.bottom, |d| {
+                d.child(
+                    edge("r-bottom", ResizeEdge::Bottom, CursorStyle::ResizeUpDown).bottom_0().left_0().right_0().h(w),
+                )
+            })
+            .when(!tiled.left, |d| {
+                d.child(edge("r-left", ResizeEdge::Left, CursorStyle::ResizeLeftRight).top_0().bottom_0().left_0().w(w))
+            })
+            .when(!tiled.right, |d| {
+                d.child(
+                    edge("r-right", ResizeEdge::Right, CursorStyle::ResizeLeftRight).top_0().bottom_0().right_0().w(w),
+                )
+            })
+            .when(!tiled.top && !tiled.left, |d| {
+                d.child(edge("r-tl", ResizeEdge::TopLeft, CursorStyle::ResizeUpLeftDownRight).top_0().left_0().size(w))
+            })
+            .when(!tiled.top && !tiled.right, |d| {
+                d.child(
+                    edge("r-tr", ResizeEdge::TopRight, CursorStyle::ResizeUpRightDownLeft).top_0().right_0().size(w),
+                )
+            })
+            .when(!tiled.bottom && !tiled.left, |d| {
+                d.child(
+                    edge("r-bl", ResizeEdge::BottomLeft, CursorStyle::ResizeUpRightDownLeft)
+                        .bottom_0()
+                        .left_0()
+                        .size(w),
+                )
+            })
+            .when(!tiled.bottom && !tiled.right, |d| {
+                d.child(
+                    edge("r-br", ResizeEdge::BottomRight, CursorStyle::ResizeUpLeftDownRight)
+                        .bottom_0()
+                        .right_0()
+                        .size(w),
+                )
+            }),
+    )
+}

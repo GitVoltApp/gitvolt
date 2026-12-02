@@ -1,0 +1,385 @@
+use super::data::{Read, contents, mode_key, mode_of, wants_hex};
+use super::*;
+use crate::details::FileChange;
+use crate::diff::hex::HexData;
+use crate::diff::textmate::Span;
+use std::collections::HashSet;
+use std::prelude::v1::test;
+use std::sync::Arc;
+
+fn same_data(got: &DiffData, want: &DiffData, what: &str) {
+    assert_eq!(got.ops, want.ops, "{what}: ops");
+    assert_eq!(got.widest, want.widest, "{what}: widest");
+    for (side, (g, w)) in [("old", (&got.old, &want.old)), ("new", (&got.new, &want.new))] {
+        assert_eq!(g.lines.len(), w.lines.len(), "{what}: {side}'s lines");
+        for (i, (a, b)) in g.lines.iter().zip(&w.lines).enumerate() {
+            let line = |l: &Line| (l.text.clone(), l.marks.clone(), l.to_end, l.guides, l.tab_starts.clone());
+            assert_eq!(line(a), line(b), "{what}: {side} line {i}");
+        }
+    }
+}
+
+#[test]
+fn a_keystrokes_rebuild_is_what_a_whole_build_makes() {
+    let old =
+        "fn main() {\n\tlet a = 1;\n\n    \n    if a > 0 {\r\n        go(a);\n    }\n}\n\nmod rest {\n    // more\n}\n";
+    // Each: replace `range` of the text so far with `with`, a range past the end clamped to it.
+    let edits: &[(std::ops::Range<usize>, &str)] = &[
+        (0..0, "x"),
+        (14..15, ""),
+        (20..20, "\n"),
+        (5..30, ""),
+        (6..6, "\n\n    \n"),
+        (1000..1000, "tail\n"),
+        (0..3, "pub fn"),
+        (9..10, "\t"),
+        (30..45, "one\ntwo\n\nthree"),
+        (2..2, "\r\n"),
+        (0..1000, "all of it\n"),
+        (0..0, "    \n\n"),
+    ];
+    for ignore_whitespace in [false, true] {
+        let mut text = old.replace("let a = 1;", "let a = 2;");
+        let mut data = DiffData::build(Some(old), Some(&text), ignore_whitespace, "UTF-8".into(), false);
+        for (n, (range, with)) in edits.iter().enumerate() {
+            let before = text.clone();
+            let (start, end) = (range.start.min(text.len()), range.end.min(text.len()));
+            text.replace_range(start..end, with);
+            data = data.rebuild(Some(old), &before, &text, ignore_whitespace);
+            let whole = DiffData::build(Some(old), Some(&text), ignore_whitespace, "UTF-8".into(), false);
+            same_data(
+                &data,
+                &whole,
+                &format!("edit {n} {:?}, ignoring whitespace {ignore_whitespace}", (start..end, with)),
+            );
+        }
+    }
+}
+
+fn change() -> FileChange {
+    FileChange {
+        path: "a.rs".into(),
+        old_path: None,
+        status: 'M',
+        additions: None,
+        deletions: None,
+        old: Value::Null,
+        new: Value::Null,
+        conflict: None,
+        origin: crate::details::Origin::Commit { id: "c".into() },
+    }
+}
+
+fn state(old: &str, new: &str) -> DiffState {
+    let mut d = DiffState::new(change());
+    d.set_data(Arc::new(DiffData::build(Some(old), Some(new), false, "UTF-8".into(), false)));
+    d
+}
+
+#[test]
+fn runs_cover_the_whole_line_with_the_default_colour_in_the_gaps() {
+    let font = mono();
+    let spans = [Span { start: 2, end: 4, color: 0x123456, font: 0 }];
+    let r = runs("abcdef", &spans, &font);
+    assert_eq!(r.iter().map(|x| x.len).collect::<Vec<_>>(), [2, 2, 2]);
+    assert_eq!(runs("abc", &[], &font).iter().map(|x| x.len).sum::<usize>(), 3);
+}
+
+#[test]
+fn a_selection_copies_its_lines_from_the_shown_side() {
+    let mut d = state("one\ntwo\nthree", "one\nTWO\nthree");
+    // Rows: one, two (removed), TWO (added), three.
+    d.selection =
+        Some(Selection { anchor: TextPos { row: 2, byte: 1 }, head: TextPos { row: 3, byte: 2 }, old_side: false });
+    assert_eq!(d.selected_text().as_deref(), Some("WO\nth"));
+    d.selection =
+        Some(Selection { anchor: TextPos { row: 3, byte: 2 }, head: TextPos { row: 2, byte: 1 }, old_side: false });
+    assert_eq!(d.selected_text().as_deref(), Some("WO\nth"), "backwards too");
+    d.selection =
+        Some(Selection { anchor: TextPos { row: 1, byte: 0 }, head: TextPos { row: 1, byte: 0 }, old_side: false });
+    assert_eq!(d.selected_text(), None, "nothing selected");
+}
+
+#[test]
+fn inline_copies_skip_removed_lines_unless_only_they_are_selected() {
+    let mut d = state("one\ntwo\nthree\nfour", "one\nTWO\nfour");
+    // Rows: one, two (removed), three (removed), TWO (added), four.
+    d.selection =
+        Some(Selection { anchor: TextPos { row: 0, byte: 1 }, head: TextPos { row: 4, byte: 2 }, old_side: false });
+    assert_eq!(d.selected_text().as_deref(), Some("ne\nTWO\nfo"), "the new side's code, as Monaco copies it");
+    d.selection =
+        Some(Selection { anchor: TextPos { row: 1, byte: 1 }, head: TextPos { row: 3, byte: 2 }, old_side: false });
+    assert_eq!(
+        d.selected_text().as_deref(),
+        Some("TW"),
+        "from inside removed lines: no line break before the first kept one"
+    );
+    d.selection =
+        Some(Selection { anchor: TextPos { row: 1, byte: 1 }, head: TextPos { row: 2, byte: 3 }, old_side: false });
+    assert_eq!(d.selected_text().as_deref(), Some("wo\nthr"), "within removed lines, those");
+    d.mode = Mode::Hunk;
+    d.relayout();
+    d.selection =
+        Some(Selection { anchor: TextPos { row: 0, byte: 0 }, head: TextPos { row: 4, byte: 4 }, old_side: false });
+    assert_eq!(d.selected_text().as_deref(), Some("one\nTWO\nfour"), "Hunk too");
+}
+
+#[test]
+fn a_click_on_removed_lines_copies_the_line_or_with_shift_the_block() {
+    let mut d = state("one\ntwo\nthree\nfour", "one\nTWO\nfour");
+    assert_eq!(d.removed_lines_at(2, false), Some(vec!["three".to_string()]));
+    assert_eq!(d.removed_lines_at(1, true), Some(vec!["two".to_string(), "three".to_string()]));
+    assert_eq!(d.removed_lines_at(3, false), None, "an added line");
+    // The whole file deleted: its block starts at the first row.
+    let gone = state("a\nb", "");
+    assert_eq!(gone.removed_lines_at(0, true), Some(vec!["a".to_string(), "b".to_string()]));
+    d.mode = Mode::Split;
+    d.relayout();
+    assert_eq!(d.removed_lines_at(1, false), None, "Split selects its old side as text");
+}
+
+#[test]
+fn the_next_diff_with_none_open_takes_the_last_mode_wrap_and_whitespace() {
+    load_saved_prefs(&serde_json::json!({ "diffMode": "split", "ignoreWhitespace": true, "wordWrap": true }));
+    let d = DiffState::carrying(change(), None);
+    assert_eq!((d.mode, d.ignore_whitespace, d.wrap), (Mode::Split, true, true));
+    let mut open = DiffState::carrying(change(), None);
+    open.mode = Mode::Hunk;
+    let next = DiffState::carrying(change(), Some(&open));
+    assert_eq!(next.mode, Mode::Hunk, "with one open, its prefs carry");
+    load_saved_prefs(&serde_json::json!({ "diffMode": "bogus" }));
+    assert_eq!(DiffState::carrying(change(), None).mode, Mode::Split, "an unknown mode keeps the last");
+    assert_eq!(mode_of(mode_key(Mode::Hunk)), Some(Mode::Hunk));
+    load_saved_prefs(&serde_json::json!({ "diffMode": "inline", "ignoreWhitespace": false, "wordWrap": false }));
+}
+
+#[test]
+fn split_copies_from_the_side_it_started_on() {
+    let mut d = state("one\ntwo", "one\nTWO");
+    d.mode = Mode::Split;
+    d.relayout();
+    d.selection =
+        Some(Selection { anchor: TextPos { row: 1, byte: 0 }, head: TextPos { row: 1, byte: 3 }, old_side: true });
+    assert_eq!(d.selected_text().as_deref(), Some("two"));
+}
+
+fn long_pair() -> (String, String) {
+    let old: Vec<String> = (0..400).map(|i| format!("line {i}")).collect();
+    let mut new = old.clone();
+    new[100] = "changed 100".into();
+    new[300] = "changed 300".into();
+    (old.join("\n"), new.join("\n"))
+}
+
+/// The e2e's `ledger.php`: Monaco's two editors drifted apart on a file opened again. Here both sides are one list of rows with one scroll.
+#[test]
+fn split_opens_a_file_again_with_both_sides_at_its_first_change() {
+    let old: Vec<String> = (0..2800).map(|i| format!("line {i}")).collect();
+    let mut new = old.clone();
+    new.insert(1654, "inserted one".into());
+    new.insert(1655, "inserted two".into());
+    let (old, new) = (old.join("\n"), new.join("\n"));
+    for _ in 0..2 {
+        let mut d = state(&old, &new);
+        d.mode = Mode::Split;
+        d.relayout();
+        d.reveal_first = true;
+        d.ensure_layout(800., 600.);
+        assert!(d.scroll > 0., "at the change, not the top");
+        let top = &d.rows[d.layout.row_at(d.scroll)];
+        let (top_old, top_new) = (top.old.unwrap(), top.new.unwrap());
+        assert_eq!(top_old, top_new, "above the insertions the two sides show the same line at the top");
+        assert!(top_new > 1600, "{top_new}");
+        let change = d.rows[d.changes[0]].new.unwrap();
+        assert!(
+            d.rows[d.layout.row_at(d.scroll + 300.)].new.is_some_and(|n| n.abs_diff(change) <= 1),
+            "the change in the middle"
+        );
+    }
+}
+
+#[test]
+fn a_change_of_mode_keeps_the_line_at_the_viewports_centre() {
+    let (old, new) = long_pair();
+    let mut d = state(&old, &new);
+    d.ensure_layout(800., 600.);
+    // The user's place, somewhere that's no change's: into the hidden lines Hunk leaves out.
+    d.scroll = d.layout.offsets[200];
+    let y = d.scroll + 300.;
+    let line = d.rows[d.layout.row_at(y)].new;
+    d.set_mode(Mode::Split);
+    d.ensure_layout(800., 600.);
+    assert_eq!(d.rows[d.layout.row_at(d.scroll + 300.)].new, line, "the same line in Split");
+    d.set_mode(Mode::Hunk);
+    d.ensure_layout(800., 600.);
+    assert!(d.scroll < d.layout.max_scroll(), "not the empty end of a shorter view");
+    let shown = d.rows[d.layout.row_at(d.scroll + 300.)].new;
+    assert!(shown.is_some_and(|n| n >= line.unwrap_or(0)), "the first line shown after it, not the end: {shown:?}");
+}
+
+#[test]
+fn a_change_of_mode_shows_the_opens_first_change_while_its_still_there() {
+    let (old, new) = long_pair();
+    let mut d = state(&old, &new);
+    d.reveal_first = true;
+    d.ensure_layout(800., 600.);
+    let first = d.first_change_at;
+    assert_eq!(first, Some(d.scroll));
+    d.set_mode(Mode::Hunk);
+    d.ensure_layout(800., 600.);
+    let at = d.changes.first().map_or(-1., |c| d.layout.offsets[*c]);
+    assert!(at >= d.scroll && at < d.scroll + 600., "the change is in view: at {at}, scrolled {}", d.scroll);
+}
+
+#[test]
+fn a_change_of_mode_at_the_top_stays_at_the_top() {
+    let (old, new) = long_pair();
+    let mut d = state(&old, &new);
+    d.ensure_layout(800., 600.);
+    d.scroll = 0.;
+    d.set_mode(Mode::Split);
+    d.ensure_layout(800., 600.);
+    assert_eq!(d.scroll, 0.);
+}
+
+#[test]
+fn stepping_changes_wraps_around() {
+    let mut d = state("a\nb\nc\nd\ne\nf\ng\nh\ni\nj", "A\nb\nc\nd\ne\nf\ng\nh\ni\nJ");
+    assert_eq!(d.changes, [0, 10]);
+    assert_eq!(d.step_change(true, 0), Some(10));
+    assert_eq!(d.step_change(true, 10), Some(0), "past the last");
+    assert_eq!(d.step_change(false, 5), Some(0));
+    assert_eq!(d.step_change(false, 0), Some(10), "before the first");
+}
+
+#[test]
+fn file_view_lists_the_new_side_and_has_no_changes() {
+    let mut d = state("a\nb", "a\nc\nd");
+    d.view = ViewKind::File;
+    d.relayout();
+    assert_eq!(d.rows.len(), 3);
+    assert!(d.changes.is_empty());
+}
+
+#[test]
+fn an_added_file_has_no_old_side() {
+    let data = DiffData::build(None, Some("x\ny"), false, "UTF-8".into(), false);
+    assert!(!data.has_old);
+    assert_eq!(rows(&data.ops, Mode::Inline, &HashSet::new()).iter().filter(|r| r.kind == RowKind::Added).count(), 2);
+}
+
+#[test]
+fn a_hidden_row_is_taller_and_wrapped_rows_take_their_lines() {
+    let old: String = (0..30).map(|i| format!("l{i}\n")).collect();
+    let new = old.replace("l15\n", "changed\n");
+    let mut d = state(&old, &new);
+    d.mode = Mode::Hunk;
+    d.relayout();
+    d.ensure_layout(600., 200.);
+    let hidden = d.rows.iter().position(|r| matches!(r.kind, RowKind::Hidden { .. })).unwrap();
+    assert_eq!(hidden, 0);
+    assert_eq!(
+        (d.layout.offsets[0], d.layout.offsets[1], d.layout.offsets[2]),
+        (0., HIDDEN_H, HIDDEN_H + crate::metrics::line_h())
+    );
+    assert_eq!((d.layout.row_at(0.), d.layout.row_at(HIDDEN_H - 1.), d.layout.row_at(HIDDEN_H)), (0, 0, 1));
+
+    let long = "word ".repeat(100);
+    let mut d = state(&format!("a\n{long}\nb"), &format!("a\n{long}\nb"));
+    d.ensure_layout(600., 200.);
+    assert_eq!(d.layout.content(), 3. * crate::metrics::line_h());
+    d.wrap = true;
+    d.ensure_layout(600., 200.);
+    let lines = 1 + d.layout.breaks(false, 1).len();
+    assert!(lines > 1);
+    assert_eq!(d.layout.content(), (2 + lines) as f32 * crate::metrics::line_h());
+    assert_eq!(d.layout.row_at(crate::metrics::line_h() * 2.), 1, "a continuation belongs to its row");
+}
+
+#[test]
+fn a_diff_opens_with_its_first_change_centred_and_scroll_stays_in_range() {
+    let old: String = (0..100).map(|i| format!("l{i}\n")).collect();
+    let new = old.replace("l50\n", "changed\n");
+    let mut d = state(&old, &new);
+    d.ensure_layout(600., 180.);
+    assert_eq!(d.scroll, 50. * crate::metrics::line_h() - 90. + crate::metrics::line_h() / 2., "row 50 in the middle");
+    d.scroll_by(-1e6);
+    assert_eq!(d.scroll, 0.);
+    d.scroll_by(1e6);
+    assert_eq!(d.scroll, d.layout.content() - crate::metrics::line_h(), "the last line can reach the top");
+}
+
+#[test]
+fn folding_a_line_in_file_view_takes_out_what_is_under_it() {
+    let mut d = state("x", "a {\n    b\n    c\n}");
+    d.view = ViewKind::File;
+    d.relayout();
+    assert_eq!(d.rows.len(), 4);
+    d.folded.insert(0);
+    d.relayout();
+    assert_eq!(d.rows.iter().filter_map(|r| r.new).collect::<Vec<_>>(), [0, 3]);
+}
+
+#[test]
+fn a_double_click_takes_the_word_under_it() {
+    assert_eq!(word_at("let some_name = 1", 6), (4, 13));
+    assert_eq!(word_at("a b", 1), (0, 1));
+    assert_eq!(word_at("", 0), (0, 0));
+}
+
+#[test]
+fn a_hex_view_lays_out_by_width_and_opens_on_its_first_change_when_that_is_further_down() {
+    let bytes = |at: Option<usize>| serde_json::json!({ "size": 2048, "shown": 2048, "dump": (0..128).map(|r| format!("{:08x}  {}\n", r * 16, (0..16).map(|j| format!("{:02x}{}", if Some(r * 16 + j) == at { 1 } else { 0 }, if j == 7 { "  " } else { " " })).collect::<String>())).collect::<String>() });
+    let data =
+        Arc::new(HexData::of(&serde_json::json!({ "old": bytes(None), "new": bytes(Some(1000)), "cap": 262_144 })));
+    let mut d = DiffState::new(change());
+    d.set_hex(data);
+    d.ensure_layout(1128., 600.);
+    let hex = d.hex.as_ref().unwrap();
+    assert_eq!((hex.per, hex.rows(false)), (8, 256), "too narrow for 16 a row beside each other");
+    assert_eq!(d.changes, [125]);
+    assert_eq!(d.scroll, 122. * crate::metrics::line_h(), "three rows above the change");
+    // Wider: the same byte stays at the top.
+    d.ensure_layout(1400., 600.);
+    assert_eq!(d.hex.as_ref().unwrap().per, 16);
+    assert_eq!(d.scroll, 61. * crate::metrics::line_h());
+    // One side in File View, with nothing to step through.
+    d.view = ViewKind::File;
+    d.relayout();
+    d.ensure_layout(1400., 600.);
+    assert!(d.changes.is_empty());
+}
+
+struct NoAssets;
+
+impl AssetSource for NoAssets {
+    fn load(&self, _: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        Ok(None)
+    }
+
+    fn list(&self, _: &str) -> Result<Vec<SharedString>> {
+        Ok(Vec::new())
+    }
+}
+
+fn cx_free_svg_renderer() -> SvgRenderer {
+    SvgRenderer::new(Arc::new(NoAssets))
+}
+
+#[test]
+fn what_a_sides_read_says_decides_what_shows() {
+    let svg = cx_free_svg_renderer();
+    let notice = |v: Value| match contents("a.rs", false, &v, false, false, &svg) {
+        Read::Notice(n) => Some(n),
+        Read::Text(..) | Read::Binary(_) => None,
+    };
+    assert_eq!(notice(serde_json::json!({"tooLarge": true})), Some(Notice::TooLarge));
+    assert!(wants_hex(&serde_json::json!({"new": {"binary": true}}), false));
+    assert!(!wants_hex(&serde_json::json!({"new": {"binary": true}, "image": true}), false), "an image shows as one");
+    assert!(
+        wants_hex(&serde_json::json!({"new": {"binary": true}, "image": true}), true),
+        "but as hex in File History's File"
+    );
+    assert!(!wants_hex(&serde_json::json!({"new": {"binary": true}, "tooLarge": true}), false));
+    assert_eq!(notice(serde_json::json!({"old": {"text": "a"}, "new": {"text": "b", "encoding": "UTF-8"}})), None);
+}

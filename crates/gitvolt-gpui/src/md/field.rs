@@ -22,28 +22,28 @@ const LINE: f32 = 12.5 * 1.55;
 /// `@username` for a tab with a forge: the MR/PR's own people first, then what the forge's search finds. The forge views
 /// give one; without it, only `:emoji:` completes.
 #[derive(Clone)]
-pub struct PeopleSource {
-    pub participants: Vec<Person>,
-    pub search: Option<PeopleSearch>,
-    pub avatar: Option<PersonAvatar>,
+pub(crate) struct PeopleSource {
+    pub(crate) participants: Vec<Person>,
+    pub(crate) search: Option<PeopleSearch>,
+    pub(crate) avatar: Option<PersonAvatar>,
 }
 
-pub type PeopleSearch = Rc<dyn Fn(String, &mut App) -> Task<Vec<Person>>>;
-pub type PersonAvatar = Rc<dyn Fn(&Person, f32) -> AnyElement>;
+pub(crate) type PeopleSearch = Rc<dyn Fn(String, &mut App) -> Task<Vec<Person>>>;
+pub(super) type PersonAvatar = Rc<dyn Fn(&Person, f32) -> AnyElement>;
 
-pub struct FieldOptions {
-    pub md: MdOptions,
+pub(crate) struct FieldOptions {
+    pub(crate) md: MdOptions,
     /// Its accessible name, and what its preview says it is.
-    pub label: SharedString,
-    pub placeholder: SharedString,
-    pub rows: u32,
+    pub(crate) label: SharedString,
+    pub(crate) placeholder: SharedString,
+    pub(crate) rows: u32,
     /// Preview grows to its content, up to 60% of the window, in the textarea's place: a review comment's box.
-    pub grow_preview: bool,
-    pub people: Option<PeopleSource>,
+    pub(crate) grow_preview: bool,
+    pub(crate) people: Option<PeopleSource>,
 }
 
 #[derive(Debug, Clone)]
-pub enum FieldEvent {
+pub(crate) enum FieldEvent {
     Changed,
     /// Ctrl+Enter, from the textarea or the preview.
     Submit,
@@ -51,7 +51,7 @@ pub enum FieldEvent {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Mode {
+pub(crate) enum Mode {
     Write,
     Preview,
 }
@@ -75,14 +75,14 @@ impl Hit {
     }
 }
 
-pub type Toolbar = Rc<dyn Fn(&mut App) -> AnyElement>;
+type Toolbar = Rc<dyn Fn(&mut App) -> AnyElement>;
 
-pub struct MarkdownField {
+pub(crate) struct MarkdownField {
     toolbar: Option<Toolbar>,
-    pub input: Entity<TextInput>,
+    pub(crate) input: Entity<TextInput>,
     preview: Entity<MdView>,
     preview_focus: FocusHandle,
-    pub mode: Mode,
+    pub(crate) mode: Mode,
     shown: String,
     label: SharedString,
     rows: u32,
@@ -104,7 +104,7 @@ pub struct MarkdownField {
 impl EventEmitter<FieldEvent> for MarkdownField {}
 
 impl MarkdownField {
-    pub fn new(
+    pub(crate) fn new(
         mut opts: FieldOptions,
         api: Arc<Api>,
         rt: tokio::runtime::Handle,
@@ -146,26 +146,26 @@ impl MarkdownField {
         }
     }
 
-    pub fn text(&self, cx: &App) -> String {
+    pub(crate) fn text(&self, cx: &App) -> String {
         self.input.read(cx).text().to_string()
     }
 
-    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+    pub(crate) fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.input.update(cx, |i, cx| i.set_text(text, cx));
         cx.notify();
     }
 
     /// What sits at the end of the tabs' row: a template's picker.
-    pub fn set_toolbar(&mut self, build: Toolbar) {
+    pub(crate) fn set_toolbar(&mut self, build: Toolbar) {
         self.toolbar = Some(build);
     }
 
-    pub fn set_disabled(&mut self, on: bool, cx: &mut Context<Self>) {
+    pub(crate) fn set_disabled(&mut self, on: bool, cx: &mut Context<Self>) {
         self.disabled = on;
         self.input.update(cx, |i, cx| i.set_disabled(on, cx));
     }
 
-    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+    pub(crate) fn focus(&self, window: &mut Window, cx: &mut App) {
         let h = self.input.read(cx).focus.clone();
         window.focus(&h, cx);
     }
@@ -218,7 +218,7 @@ impl MarkdownField {
     }
 
     /// Switches: Preview keeps the textarea's text and caret; its text goes in at once, later typing after a pause.
-    pub fn show(&mut self, next: Mode, window: &mut Window, cx: &mut Context<Self>) {
+    fn show(&mut self, next: Mode, window: &mut Window, cx: &mut Context<Self>) {
         if next == self.mode {
             return;
         }

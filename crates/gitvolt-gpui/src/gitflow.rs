@@ -17,9 +17,9 @@ use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-pub const KINDS: [&str; 3] = ["feature", "release", "hotfix"];
+const KINDS: [&str; 3] = ["feature", "release", "hotfix"];
 
-pub fn kind_label(kind: &str) -> &'static str {
+fn kind_label(kind: &str) -> &'static str {
     match kind {
         "feature" => "Feature",
         "release" => "Release",
@@ -29,17 +29,17 @@ pub fn kind_label(kind: &str) -> &'static str {
 
 /// `GitflowConfig`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Flow {
-    pub master: String,
-    pub develop: String,
-    pub feature: String,
-    pub release: String,
-    pub hotfix: String,
-    pub version_tag: String,
+pub(crate) struct Flow {
+    pub(crate) master: String,
+    pub(crate) develop: String,
+    feature: String,
+    release: String,
+    hotfix: String,
+    version_tag: String,
 }
 
 impl Flow {
-    pub fn of(v: &Value) -> Option<Self> {
+    pub(crate) fn of(v: &Value) -> Option<Self> {
         let s = |k: &str| v[k].as_str().map(str::to_string);
         Some(Self {
             master: s("master")?,
@@ -51,11 +51,11 @@ impl Flow {
         })
     }
 
-    pub fn json(&self) -> Value {
+    fn json(&self) -> Value {
         json!({ "master": self.master, "develop": self.develop, "feature": self.feature, "release": self.release, "hotfix": self.hotfix, "versionTag": self.version_tag })
     }
 
-    pub fn prefix(&self, kind: &str) -> &str {
+    fn prefix(&self, kind: &str) -> &str {
         match kind {
             "feature" => &self.feature,
             "release" => &self.release,
@@ -64,19 +64,19 @@ impl Flow {
     }
 
     /// `classify`: a branch's kind and what follows its prefix (a release's version).
-    pub fn classify(&self, name: &str) -> Option<(&'static str, String)> {
+    pub(crate) fn classify(&self, name: &str) -> Option<(&'static str, String)> {
         KINDS
             .iter()
             .find_map(|k| name.strip_prefix(self.prefix(k)).filter(|r| !r.is_empty()).map(|r| (*k, r.to_string())))
     }
 
     /// Where a new branch of `kind` starts: a hotfix from production, the others from development.
-    pub fn base(&self, kind: &str) -> &str {
+    fn base(&self, kind: &str) -> &str {
         if kind == "hotfix" { &self.master } else { &self.develop }
     }
 
     /// The branches Finish merges into, in order.
-    pub fn targets(&self, kind: &str) -> Vec<String> {
+    fn targets(&self, kind: &str) -> Vec<String> {
         if kind == "feature" { vec![self.develop.clone()] } else { vec![self.master.clone(), self.develop.clone()] }
     }
 
@@ -109,17 +109,17 @@ fn version_of(rest: &str) -> Option<&str> {
     (numbers && suffix_ok).then_some(v)
 }
 
-/// `suggestedTag`: the version a release or hotfix is named after, after the version tag prefix; `""` when its name isn't
-/// a version; a feature has none.
-pub fn suggested_tag(f: &Flow, kind: &str, rest: &str) -> Option<String> {
+/// The version a release or hotfix is named after, after the version tag prefix; `""` when its name isn't
+/// a version; a feature has none (web: `suggestedTag`).
+fn suggested_tag(f: &Flow, kind: &str, rest: &str) -> Option<String> {
     if kind == "feature" {
         return None;
     }
     Some(version_of(rest).map_or(String::new(), |v| format!("{}{v}", f.version_tag)))
 }
 
-/// `defaultConfig`: `git flow init`'s defaults, with the production branch the repository has.
-pub fn default_config(locals: &[String]) -> Flow {
+/// `git flow init`'s defaults, with the production branch the repository has (web: `defaultConfig`).
+fn default_config(locals: &[String]) -> Flow {
     let master = ["main", "master"].iter().find(|b| locals.iter().any(|l| l == *b)).map_or("main", |b| *b);
     Flow {
         master: master.into(),
@@ -131,8 +131,8 @@ pub fn default_config(locals: &[String]) -> Flow {
     }
 }
 
-/// `configError`: why the settings can't be used, as the core's check says.
-pub fn config_error(c: &Flow) -> Option<String> {
+/// Why the settings can't be used, as the core's check says (web: `configError`).
+fn config_error(c: &Flow) -> Option<String> {
     for (what, name) in [("production", &c.master), ("development", &c.develop)] {
         if let Some(why) = branch_name_error(name) {
             return Some(format!("The {what} branch: {why}"));
@@ -164,8 +164,8 @@ pub fn config_error(c: &Flow) -> Option<String> {
     None
 }
 
-/// `startNameError`: what the core would refuse, said of the name typed; the prefix shows beside the box.
-pub fn start_name_error(c: &Flow, kind: &str, name: &str, taken: &dyn Fn(&str) -> bool) -> Option<String> {
+/// What the core would refuse, said of the name typed; the prefix shows beside the box (web: `startNameError`).
+fn start_name_error(c: &Flow, kind: &str, name: &str, taken: &dyn Fn(&str) -> bool) -> Option<String> {
     if name.is_empty() {
         return Some(if kind == "feature" {
             "Enter a feature name".to_string()
@@ -197,8 +197,8 @@ fn list(names: &[String]) -> String {
     }
 }
 
-/// `finishedText`: what a finish did, in one sentence.
-pub fn finished_text(branch: &str, out: &Value) -> String {
+/// What a finish did, in one sentence (web: `finishedText`).
+fn finished_text(branch: &str, out: &Value) -> String {
     let merged: Vec<String> = out["merged"]
         .as_array()
         .map_or(Vec::new(), |m| m.iter().filter_map(|s| s.as_str().map(str::to_string)).collect());
@@ -225,12 +225,12 @@ pub fn finished_text(branch: &str, out: &Value) -> String {
 
 impl Tab {
     /// The tab's git flow settings, once it's set up.
-    pub fn flow(&self) -> Option<Flow> {
+    pub(crate) fn flow(&self) -> Option<Flow> {
         Flow::of(&self.sidebar["gitflow"])
     }
 
     /// The checked-out branch, when it's one of git flow's.
-    pub fn head_flow_branch(&self) -> Option<String> {
+    pub(crate) fn head_flow_branch(&self) -> Option<String> {
         let flow = self.flow()?;
         let head = self.head_branch()?;
         flow.classify(&head).map(|_| head)
@@ -238,7 +238,7 @@ impl Tab {
 }
 
 /// A field, its focus ring by whether it has the keyboard.
-pub fn labelled(label: impl Into<SharedString>, input: &Entity<TextInput>, window: &Window, cx: &App) -> Div {
+pub(crate) fn labelled(label: impl Into<SharedString>, input: &Entity<TextInput>, window: &Window, cx: &App) -> Div {
     let on = input.read(cx).is_focused(window);
     div().flex().flex_col().gap(px(4.)).min_w_0().child(label.into()).child(
         div()
@@ -272,7 +272,7 @@ fn field_input(text: &str, placeholder: Option<&'static str>, cx: &mut App) -> E
 
 impl GitVolt {
     /// Init's suggestion before it's set up, the current settings after.
-    pub fn open_gitflow_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_gitflow_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         const ID: &str = "gitflow-init";
         const LABELS: [&str; 6] = [
             "Production branch",
@@ -400,7 +400,7 @@ impl GitVolt {
         modal::open(m, window, cx);
     }
 
-    pub fn init_gitflow(&mut self, ctx: WriteCtx, config: Flow, editing: bool, cx: &mut Context<Self>) {
+    fn init_gitflow(&mut self, ctx: WriteCtx, config: Flow, editing: bool, cx: &mut Context<Self>) {
         let (repo, worktree) = (ctx.repo, ctx.worktree.clone());
         let w = Write::new(&ctx, move |_| {
             call(
@@ -416,7 +416,7 @@ impl GitVolt {
     }
 
     /// `Start a feature`: an ordinary create-and-checkout at its base branch's tip.
-    pub fn open_gitflow_start(&mut self, kind: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_gitflow_start(&mut self, kind: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         const ID: &str = "gitflow-start";
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(flow) = tab.flow() else { return };
@@ -585,7 +585,7 @@ impl GitVolt {
     }
 
     /// Finish's options: the tag a release or hotfix gets, its message, whether the branch goes.
-    pub fn open_gitflow_finish(&mut self, branch: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_gitflow_finish(&mut self, branch: String, window: &mut Window, cx: &mut Context<Self>) {
         const ID: &str = "gitflow-finish";
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(flow) = tab.flow() else { return };
@@ -784,7 +784,7 @@ impl GitVolt {
     }
 
     /// One write. A merge that would conflict is left for the user to make; Finish again then does what's left.
-    pub fn finish_gitflow(
+    fn finish_gitflow(
         &mut self,
         ctx: WriteCtx,
         branch: String,
@@ -869,7 +869,7 @@ impl GitVolt {
     }
 
     /// `Finish feature x…`, in a branch's menu.
-    pub fn gitflow_finish_row(&self, name: &str, this: &WeakEntity<GitVolt>) -> Option<MenuRow> {
+    pub(crate) fn gitflow_finish_row(&self, name: &str, this: &WeakEntity<GitVolt>) -> Option<MenuRow> {
         let tab = self.tabs.get(self.active)?;
         let flow = tab.flow()?;
         let (kind, rest) = flow.classify(name)?;

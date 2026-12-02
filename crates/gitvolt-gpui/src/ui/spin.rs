@@ -51,7 +51,7 @@ thread_local! {
 }
 
 /// The app's view is painting anew.
-pub fn begin_frame() {
+pub(crate) fn begin_frame() {
     PAINTED.with_borrow_mut(|p| {
         p.spins.clear();
         p.covers.clear();
@@ -60,13 +60,13 @@ pub fn begin_frame() {
 }
 
 /// A turning icon of `size_px`, in the place it would stand.
-pub fn spinner(name: &'static str, size_px: f32, color: Hsla) -> impl IntoElement + use<> {
+pub(crate) fn spinner(name: &'static str, size_px: f32, color: Hsla) -> impl IntoElement + use<> {
     turning(name, size_px, color, false)
 }
 
 /// `spinner` for work on the forge, not in GitVolt (a pipeline, a merge): it stands still while the window is in the
 /// background.
-pub fn forge_spinner(name: &'static str, size_px: f32, color: Hsla) -> impl IntoElement + use<> {
+pub(crate) fn forge_spinner(name: &'static str, size_px: f32, color: Hsla) -> impl IntoElement + use<> {
     turning(name, size_px, color, true)
 }
 
@@ -94,7 +94,7 @@ fn turning(name: &'static str, size_px: f32, color: Hsla, forge: bool) -> impl I
 }
 
 /// As the first child of something that floats: what turns under its box isn't drawn. Absolute, so it takes no room.
-pub fn cover() -> impl IntoElement + use<> {
+pub(crate) fn cover() -> impl IntoElement + use<> {
     canvas(
         |_, _, _| {},
         |bounds, _, _, _| {
@@ -129,10 +129,10 @@ fn background(active: bool, now: Instant) -> bool {
 }
 
 /// Draws what turns, over the app's cached scene.
-pub struct SpinLayer;
+pub(crate) struct SpinLayer;
 
 impl SpinLayer {
-    pub fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
+    pub(crate) fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         // Back in front: what stood still turns again.
         let layer = cx.new(|cx| {
             cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();

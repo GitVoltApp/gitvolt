@@ -1,7 +1,10 @@
 //! The tab strip's state: the profile's `tabs`, `activeTab`, `closedTabs`, `tabGroups` and `savedGroups`
-//! (`ui/src/app/tabs.ts`, `tabGroups.ts`), restored at the start and saved as they change; tab groups' chips and menu.
+//! (`ui/src/app/tabs.ts`, `tabGroups.ts`), restored at the start and saved as they change; tab groups' chips and menu. The strip itself is `strip`.
+
+pub(crate) mod strip;
 
 use crate::app::{GitVolt, OpenAs, icon};
+use crate::settings::array_at;
 use crate::theme;
 use crate::ui::input::{InputEvent, TextInput};
 use crate::ui::menu::{MenuRow, Variant};
@@ -14,15 +17,15 @@ use std::rc::Rc;
 
 /// `MAX_CLOSED` and what `closedTabs` holds.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ClosedTab {
-    pub path: String,
-    pub alias: Option<String>,
-    pub index: usize,
+pub(crate) struct ClosedTab {
+    pub(crate) path: String,
+    pub(crate) alias: Option<String>,
+    pub(crate) index: usize,
 }
 
-pub const GROUP_COLORS: [&str; 9] = ["blue", "purple", "cyan", "orange", "yellow", "pink", "green", "gray", "red"];
+const GROUP_COLORS: [&str; 9] = ["blue", "purple", "cyan", "orange", "yellow", "pink", "green", "gray", "red"];
 
-pub fn new_tab_state_id() -> String {
+pub(crate) fn new_tab_state_id() -> String {
     crate::settings::themes::new_custom_id().replace("custom-", "tab-")
         + &format!("{:x}", crate::format::now() as u64 ^ next())
 }
@@ -33,13 +36,13 @@ fn next() -> u64 {
     N.fetch_add(1, Ordering::Relaxed)
 }
 
-/// `colorLabel`: a group with no name goes by its colour.
-pub fn color_label(c: &str) -> String {
+/// A group with no name goes by its colour (web: `colorLabel`).
+fn color_label(c: &str) -> String {
     let mut s = c.chars();
     s.next().map_or(String::new(), |f| f.to_uppercase().chain(s).collect())
 }
 
-pub fn group_label(g: &Value) -> String {
+fn group_label(g: &Value) -> String {
     let name = g["name"].as_str().unwrap_or_default();
     if name.is_empty() {
         format!("{} group", color_label(g["color"].as_str().unwrap_or("gray")))
@@ -50,7 +53,7 @@ pub fn group_label(g: &Value) -> String {
 
 /// `normalizeGroups`, on the tabs' ids in strip order: groups list only open tabs, in strip order, each in at most one;
 /// empty ones go. Whether anything changed.
-pub fn normalize_groups(groups: &mut Vec<Value>, order: &[String]) {
+fn normalize_groups(groups: &mut Vec<Value>, order: &[String]) {
     let mut taken: Vec<String> = Vec::new();
     groups.retain_mut(|g| {
         let want: Vec<String> = g["tabs"]
@@ -64,7 +67,7 @@ pub fn normalize_groups(groups: &mut Vec<Value>, order: &[String]) {
 }
 
 /// Contiguity: each group's tabs, all at its first tab's place.
-pub fn contiguous(order: &[String], groups: &[Value]) -> Vec<String> {
+fn contiguous(order: &[String], groups: &[Value]) -> Vec<String> {
     let group_of =
         |id: &str| groups.iter().position(|g| g["tabs"].as_array().is_some_and(|t| t.iter().any(|x| x == id)));
     let mut out: Vec<String> = Vec::new();
@@ -87,11 +90,11 @@ impl GitVolt {
         self.profile["tabGroups"].as_array().cloned().unwrap_or_default()
     }
 
-    pub fn group_of_tab(&self, state_id: &str) -> Option<Value> {
+    fn group_of_tab(&self, state_id: &str) -> Option<Value> {
         self.groups().into_iter().find(|g| g["tabs"].as_array().is_some_and(|t| t.iter().any(|x| x == state_id)))
     }
 
-    pub fn next_group_color(&self) -> &'static str {
+    fn next_group_color(&self) -> &'static str {
         let groups = self.groups();
         GROUP_COLORS
             .iter()
@@ -101,7 +104,7 @@ impl GitVolt {
     }
 
     /// What the profile says of the tabs: saved as they change, so a restart finds them.
-    pub fn save_tabs(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn save_tabs(&mut self, cx: &mut Context<Self>) {
         if self.profile.is_null() || self.restoring_tabs {
             return;
         }
@@ -137,7 +140,7 @@ impl GitVolt {
     }
 
     /// The profile's tabs, in their order, each opened anew; one that can't be is left out.
-    pub fn restore_tabs(&mut self, extra: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn restore_tabs(&mut self, extra: Option<String>, cx: &mut Context<Self>) {
         let list = self.profile["tabs"].as_array().cloned().unwrap_or_default();
         let active = self.profile["activeTab"].as_str().map(str::to_string);
         self.closed_tabs = self.profile["closedTabs"].as_array().map_or(Vec::new(), |l| {
@@ -251,8 +254,8 @@ impl GitVolt {
         .detach();
     }
 
-    /// `switchProfile`: every tab closes, asking first where there's unsaved work; the other profile's come up.
-    pub fn switch_profile(&mut self, id: String, cx: &mut Context<Self>) {
+    /// Every tab closes, asking first where there's unsaved work; the other profile's come up (web: `switchProfile`).
+    fn switch_profile(&mut self, id: String, cx: &mut Context<Self>) {
         if self.ask_unsaved(
             {
                 let id = id.clone();
@@ -300,7 +303,7 @@ impl GitVolt {
         cx.notify();
     }
 
-    pub fn create_profile(&mut self, name: String, color: String, cx: &mut Context<Self>) {
+    fn create_profile(&mut self, name: String, color: String, cx: &mut Context<Self>) {
         let api = self.api.clone();
         let read =
             self.rt.spawn(async move { api.dispatch(gitvolt_core::api::Request::CreateProfile { name, color }).await });
@@ -322,7 +325,7 @@ impl GitVolt {
         .detach();
     }
 
-    pub fn delete_profile(&mut self, id: String, cx: &mut Context<Self>) {
+    fn delete_profile(&mut self, id: String, cx: &mut Context<Self>) {
         let api = self.api.clone();
         let read = self.rt.spawn(async move { api.dispatch(gitvolt_core::api::Request::DeleteProfile { id }).await });
         cx.spawn(async move |this, cx| {
@@ -341,7 +344,7 @@ impl GitVolt {
     }
 
     /// The switcher's menu: each profile, New, Edit, Delete.
-    pub fn profile_rows(&self, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn profile_rows(&self, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let current = self.profile["id"].as_str().unwrap_or_default().to_string();
         let list = self.profiles.as_array().cloned().unwrap_or_default();
         let label = |p: &Value| {
@@ -418,7 +421,7 @@ impl GitVolt {
     }
 
     /// New profile… / Edit profile….
-    pub fn open_profile_dialog(&mut self, new: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_profile_dialog(&mut self, new: bool, window: &mut Window, cx: &mut Context<Self>) {
         const ID: &str = "profile-dialog";
         const COLORS: [&str; 8] =
             ["#4d88ff", "#2ece9d", "#f2ca33", "#f25d2e", "#d90171", "#8e00c2", "#15a0bf", "#7bd938"];
@@ -551,7 +554,7 @@ impl GitVolt {
         }
     }
 
-    pub fn edit_groups(&mut self, change: impl FnOnce(&mut Vec<Value>), cx: &mut Context<Self>) {
+    fn edit_groups(&mut self, change: impl FnOnce(&mut Vec<Value>), cx: &mut Context<Self>) {
         let mut groups = self.groups();
         change(&mut groups);
         self.profile["tabGroups"] = json!(groups);
@@ -559,7 +562,7 @@ impl GitVolt {
         cx.notify();
     }
 
-    pub fn tab_new_group(&mut self, state_id: String, cx: &mut Context<Self>) {
+    fn tab_new_group(&mut self, state_id: String, cx: &mut Context<Self>) {
         let color = self.next_group_color();
         let id = new_tab_state_id().replace("tab-", "group-");
         self.edit_groups(
@@ -575,7 +578,7 @@ impl GitVolt {
         );
     }
 
-    pub fn tab_add_to_group(&mut self, state_id: String, group: String, cx: &mut Context<Self>) {
+    fn tab_add_to_group(&mut self, state_id: String, group: String, cx: &mut Context<Self>) {
         self.edit_groups(
             move |g| {
                 for x in g.iter_mut() {
@@ -593,7 +596,7 @@ impl GitVolt {
         );
     }
 
-    pub fn tab_remove_from_group(&mut self, state_id: String, cx: &mut Context<Self>) {
+    fn tab_remove_from_group(&mut self, state_id: String, cx: &mut Context<Self>) {
         self.edit_groups(
             move |g| {
                 for x in g.iter_mut() {
@@ -607,7 +610,7 @@ impl GitVolt {
     }
 
     /// What the tab's menu shows of groups.
-    pub fn tab_group_rows(&self, ix: usize, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn tab_group_rows(&self, ix: usize, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(ix) else { return Vec::new() };
         let state = tab.state_id.clone();
         let own = self.group_of_tab(&state);
@@ -668,7 +671,7 @@ impl GitVolt {
     }
 
     /// The tab bar's menu's saved groups.
-    pub fn saved_group_rows(&self, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn saved_group_rows(&self, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let saved = self.profile["savedGroups"].as_array().cloned().unwrap_or_default();
         if saved.is_empty() {
             return Vec::new();
@@ -773,8 +776,8 @@ impl GitVolt {
         self.tabs.iter().enumerate().filter(|(_, t)| ids.contains(&t.state_id)).map(|(i, _)| i).collect()
     }
 
-    /// `saveAndCloseGroup`: kept in the tab bar's menu.
-    pub fn save_and_close_group(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// Kept in the tab bar's menu (web: `saveAndCloseGroup`).
+    fn save_and_close_group(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(g) = self.groups().into_iter().find(|g| g["id"] == id) else { return };
         let tabs: Vec<Value> = self
             .group_id_tabs(id)
@@ -786,23 +789,20 @@ impl GitVolt {
         let saved = json!({ "id": g["id"], "name": g["name"], "color": g["color"], "tabs": tabs });
         self.update_profile(
             move |p| {
-                if !p["savedGroups"].is_array() {
-                    p["savedGroups"] = json!([]);
-                }
-                p["savedGroups"].as_array_mut().expect("just made").push(saved);
+                array_at(&mut p["savedGroups"]).push(saved);
             },
             cx,
         );
         self.close_group_tabs(id, cx);
     }
 
-    pub fn close_group_tabs(&mut self, id: &str, cx: &mut Context<Self>) {
+    fn close_group_tabs(&mut self, id: &str, cx: &mut Context<Self>) {
         for i in self.group_id_tabs(id).into_iter().rev() {
             self.close_tab(i, cx);
         }
     }
 
-    pub fn ungroup(&mut self, id: &str, cx: &mut Context<Self>) {
+    fn ungroup(&mut self, id: &str, cx: &mut Context<Self>) {
         let id = id.to_string();
         self.edit_groups(move |g| g.retain(|x| x["id"] != id.as_str()), cx);
     }
@@ -841,12 +841,12 @@ impl GitVolt {
     }
 
     /// A tab just opened: a saved group that's reopening takes it.
-    pub fn take_into_pending_group(&mut self, state_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn take_into_pending_group(&mut self, state_id: &str, cx: &mut Context<Self>) {
         let Some((mut g, left)) = self.pending_group.take() else { return };
         let id = g["id"].as_str().unwrap_or_default().to_string();
         let mut groups = self.groups();
         match groups.iter_mut().find(|x| x["id"] == id.as_str()) {
-            Some(x) => x["tabs"].as_array_mut().expect("a group's tabs").push(json!(state_id)),
+            Some(x) => array_at(&mut x["tabs"]).push(json!(state_id)),
             None => {
                 g["tabs"] = json!([state_id]);
                 groups.push(g.clone());
@@ -860,7 +860,7 @@ impl GitVolt {
     }
 
     /// `GroupMenu.tsx`: its name and colour, then New tab in group, Save and close group, Ungroup tabs and Delete group.
-    pub fn open_group_menu(&mut self, id: String, anchor: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_group_menu(&mut self, id: String, anchor: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         const ID: &str = "tab-group-menu";
         let Some(g) = self.groups().into_iter().find(|g| g["id"] == id.as_str()) else { return };
         let name = cx.new(|cx| {
@@ -1035,14 +1035,14 @@ impl GitVolt {
     }
 }
 
-pub struct Opened {
-    pub id: u32,
-    pub name: String,
-    pub worktree: String,
-    pub path: String,
+pub(crate) struct Opened {
+    pub(crate) id: u32,
+    pub(crate) name: String,
+    pub(crate) worktree: String,
+    pub(crate) path: String,
 }
 
-pub async fn open_one(api: &gitvolt_core::api::Api, path: String) -> Result<Opened, gitvolt_core::error::GbError> {
+async fn open_one(api: &gitvolt_core::api::Api, path: String) -> Result<Opened, gitvolt_core::error::GbError> {
     let v = api.dispatch(gitvolt_core::api::Request::OpenRepo { path }).await?;
     let id = v["id"].as_u64().unwrap_or(0) as u32;
     api.dispatch(gitvolt_core::api::Request::WatchRepo { repo: id }).await?;

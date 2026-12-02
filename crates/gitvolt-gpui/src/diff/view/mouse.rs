@@ -1,0 +1,339 @@
+//! The text under the pointer, and the mouse on the text: press, drag-select, the context menu and the drag's auto-scroll.
+
+use super::data::{DiffData, ViewKind, row_line};
+use super::paint::{mono, num_w, shape_part};
+use super::state::{DiffState, Drag, Selection, TextPos};
+use super::{FOLD_W, SCROLLBAR_W, SIGN_W};
+use crate::app::{GitVolt, KeyArea};
+use crate::diff::model::RowKind;
+use gpui::prelude::*;
+use gpui::*;
+
+/// The text position under the pointer: its row, the byte of its visual line, and the side.
+fn pos_at(diff: &DiffState, position: Point<Pixels>, window: &Window) -> Option<(TextPos, bool)> {
+    let (data, b) = (diff.data.as_ref()?, diff.body.get());
+    let y = (position.y - b.origin.y).as_f32() + diff.scroll;
+    let row = diff.layout.row_at(y.max(0.));
+    let r = diff.rows.get(row)?;
+    let split = diff.split();
+    let (old_side, gutter) = if split {
+        let half = b.size.width / 2.;
+        let left = position.x < b.origin.x + half;
+        (left, if left { px(diff.gutter()) } else { half + px(num_w() + SIGN_W) })
+    } else {
+        (r.new.is_none(), px(diff.gutter()))
+    };
+    let x = (position.x - b.origin.x - gutter + px(diff.hscroll)).max(px(0.));
+    let Some(line) = row_line(data, r, split, old_side) else { return Some((TextPos { row, byte: 0 }, old_side)) };
+    let n = if old_side { r.old } else { r.new }.or(r.old).unwrap_or(0);
+    let breaks = diff.layout.breaks(old_side, n);
+    let text = line.text.as_ref();
+    let part = (((y - diff.layout.offsets[row]) / crate::metrics::line_h()).max(0.) as usize).min(breaks.len());
+    let from = if part == 0 { 0 } else { breaks[part - 1] as usize };
+    let to = breaks.get(part).map_or(text.len(), |b| *b as usize);
+    let indent =
+        if part == 0 { 0. } else { text.bytes().take_while(|b| *b == b' ').count() as f32 * crate::metrics::advance() };
+    let shaped = shape_part(text, from, to, &[], &mono(), window);
+    Some((TextPos { row, byte: from + shaped.closest_index_for_x((x - px(indent)).max(px(0.))) }, old_side))
+}
+
+pub(crate) fn word_at(text: &str, byte: usize) -> (usize, usize) {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let byte = byte.min(text.len());
+    let start = text[..byte].char_indices().rev().take_while(|(_, c)| is_word(*c)).last().map_or(byte, |(i, _)| i);
+    let end = text[byte..].char_indices().find(|(_, c)| !is_word(*c)).map_or(text.len(), |(i, _)| byte + i);
+    (start, end)
+}
+
+/// The widest line in px, as far as a pane scrolls sideways.
+pub(super) fn content_width(data: &DiffData) -> f32 {
+    data.widest as f32 * crate::metrics::advance()
+}
+
+pub(super) fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<GitVolt>) {
+    let Some(tab) = this.tabs.get_mut(this.active) else { return };
+    tab.keys = KeyArea::Diff;
+    let Some(diff) = tab.diff.as_mut() else { return };
+    diff.removed_press = None;
+    let Some(data) = diff.data.clone() else { return };
+    let b = diff.body.get();
+    let y = (e.position.y - b.origin.y).as_f32() + diff.scroll;
+    let x = (e.position.x - b.origin.x).as_f32();
+    let row = diff.layout.row_at(y.max(0.));
+    // The horizontal scrollbar, along the bottom.
+    let (pane, gutter) = (if diff.split() { b.size.width.as_f32() / 2. } else { b.size.width.as_f32() }, diff.gutter());
+    let max_h = (content_width(&data) - (pane - gutter)).max(0.);
+    if max_h > 0.
+        && !diff.wrap
+        && (e.position.y - b.origin.y).as_f32() >= b.size.height.as_f32() - SCROLLBAR_W
+        && x >= gutter
+    {
+        diff.hscroll = ((x - gutter) / (pane - gutter)).clamp(0., 1.) * max_h;
+        diff.drag = Drag::Horizontal;
+        cx.notify();
+        return;
+    }
+    // A press on a pinned line goes to it.
+    let pinned = ((e.position.y - b.origin.y).as_f32() / crate::metrics::line_h()) as usize;
+    if let Some(ix) = diff.sticky_rows().get(pinned).copied() {
+        diff.scroll = diff.layout.offsets.get(ix).copied().unwrap_or(0.).clamp(0., diff.layout.max_scroll());
+        cx.notify();
+        return;
+    }
+    let Some(r) = diff.rows.get(row).copied() else { return };
+    if y >= diff.layout.content() {
+        return;
+    }
+    if let RowKind::Hidden { region, .. } = r.kind {
+        diff.expanded.insert(region);
+        diff.relayout();
+        cx.notify();
+        return;
+    }
+    if matches!(r.kind, RowKind::HunkHeader { .. } | RowKind::Zone { .. }) {
+        return;
+    }
+    if diff.view == ViewKind::File && (num_w()..num_w() + FOLD_W).contains(&x) {
+        let n = r.new.or(r.old).unwrap_or(0);
+        if diff.fold_ends.get(n as usize).copied().flatten().is_some() {
+            if !diff.folded.remove(&n) {
+                diff.folded.insert(n);
+            }
+            diff.relayout();
+            cx.notify();
+        }
+        return;
+    }
+    // The "−" of a removed line in Inline or Hunk: Monaco's menu there, the block's lines or this one.
+    if !diff.split()
+        && r.kind == RowKind::Removed
+        && e.click_count == 1
+        && (2. * num_w()..2. * num_w() + SIGN_W).contains(&x)
+    {
+        let (Some(block), Some(one)) = (diff.removed_lines_at(row, true), diff.removed_lines_at(row, false)) else {
+            return;
+        };
+        let copy = |lines: Vec<String>| {
+            move |_: &mut Window, cx: &mut App| cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")))
+        };
+        let n = r.old.map_or(0, |i| i + 1);
+        let rows = vec![
+            crate::ui::menu::MenuRow::action("diff.copyChangedLines", "Copy changed lines", "copy", "", copy(block)),
+            crate::ui::menu::MenuRow::action(
+                "diff.copyChangedLine",
+                format!("Copy changed line ({n})"),
+                "copy",
+                "",
+                copy(one),
+            ),
+        ];
+        crate::ui::menu::open_context(rows, e.position, window, cx);
+        return;
+    }
+    let Some((at, old_side)) = pos_at(diff, e.position, window) else { return };
+    let line = row_line(&data, &r, diff.split(), old_side);
+    let removed_press = !diff.split();
+    let selection = match (e.click_count, line) {
+        (2, Some(line)) => {
+            let (a, b) = word_at(&line.text, at.byte);
+            Selection { anchor: TextPos { row: at.row, byte: a }, head: TextPos { row: at.row, byte: b }, old_side }
+        }
+        (n, Some(line)) if n >= 3 => Selection {
+            anchor: TextPos { row: at.row, byte: 0 },
+            head: TextPos { row: at.row, byte: line.text.len() },
+            old_side,
+        },
+        // Shift on a removed line copies its block (on release) rather than extending the selection.
+        _ if e.modifiers.shift && !(removed_press && r.kind == RowKind::Removed) => {
+            diff.selection.map_or(Selection { anchor: at, head: at, old_side }, |s| Selection { head: at, ..s })
+        }
+        _ => Selection { anchor: at, head: at, old_side },
+    };
+    diff.removed_press =
+        (removed_press && e.click_count == 1 && r.kind == RowKind::Removed).then_some((at.row, e.modifiers.shift));
+    diff.selection = Some(selection);
+    diff.cursor = at.row;
+    diff.drag = Drag::Text;
+    let editing = diff.edit.is_some() && !old_side;
+    if editing {
+        this.edit_press(at, e.modifiers.shift, e.click_count, window, cx);
+    }
+    cx.notify();
+}
+
+/// A right-click on the text: a press inside a selection keeps it; elsewhere, the caret goes there.
+pub(super) fn on_text_menu(this: &mut GitVolt, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<GitVolt>) {
+    let Some(diff) = this.tabs.get_mut(this.active).and_then(|t| t.diff.as_mut()) else { return };
+    let Some((at, old_side)) = pos_at(diff, e.position, window) else { return };
+    let line_of = |row: usize, diff: &DiffState| diff.rows.get(row).and_then(|r| r.new.or(r.old)).map_or(1, |n| n + 1);
+    let (from, to) = match diff.selection.map(|s| s.range()) {
+        Some((a, b)) if a != b && a.row <= at.row && at.row <= b.row => (line_of(a.row, diff), line_of(b.row, diff)),
+        _ => {
+            let n = line_of(at.row, diff);
+            (n, n)
+        }
+    };
+    let (file, text) = (diff.file.clone(), diff.selected_text());
+    let weak = cx.weak_entity();
+    let staging = this.staging_menu_rows(at.row, old_side, &weak);
+    let rows =
+        crate::ui::menu::grouped(vec![staging, this.diff_text_rows(&file, text, (from.min(to), from.max(to)), &weak)]);
+    crate::ui::menu::open_context(rows, e.position, window, cx);
+}
+
+pub(super) fn on_mouse_move(this: &mut GitVolt, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<GitVolt>) {
+    if this.review_drag_move(e, cx) {
+        return;
+    }
+    let Some(diff) = this.tabs.get_mut(this.active).and_then(|t| t.diff.as_mut()) else { return };
+    let b = diff.body.get();
+    let inside = b.contains(&e.position);
+    let pressed = e.pressed_button == Some(MouseButton::Left);
+    match diff.drag {
+        Drag::Text if pressed => {
+            // Past the top or the bottom, the text comes to the pointer.
+            let above = (b.origin.y - e.position.y).as_f32();
+            let below = (e.position.y - b.origin.y - b.size.height).as_f32();
+            if above > 0. {
+                diff.scroll_by(-above.min(crate::metrics::line_h() * 3.));
+            } else if below > 0. {
+                diff.scroll_by(below.min(crate::metrics::line_h() * 3.));
+            }
+            if let Some((at, _)) = pos_at(diff, e.position, window) {
+                // A press in an editor leaves no selection until the head moves: only the caret.
+                if let Some(sel) = diff.selection.as_mut() {
+                    sel.head = at;
+                }
+                diff.cursor = at.row;
+                if diff.edit.is_some() {
+                    this.edit_drag(at, cx);
+                }
+                cx.notify();
+            }
+        }
+        Drag::Horizontal if pressed => {
+            let Some(data) = diff.data.clone() else { return };
+            let (pane, gutter) =
+                (if diff.split() { b.size.width.as_f32() / 2. } else { b.size.width.as_f32() }, diff.gutter());
+            let x = (e.position.x - b.origin.x).as_f32();
+            diff.hscroll =
+                ((x - gutter) / (pane - gutter)).clamp(0., 1.) * (content_width(&data) - (pane - gutter)).max(0.);
+            cx.notify();
+        }
+        _ => {
+            let x = (e.position.x - b.origin.x).as_f32();
+            let row = diff.layout.row_at((e.position.y - b.origin.y).as_f32() + diff.scroll);
+            let hover = inside.then_some((row, x < diff.gutter()));
+            // Only what hovering changes: a hidden row, and whether the chevrons show.
+            let shows = |h: Option<(usize, bool)>, d: &DiffState| {
+                h.map(|(r, g)| {
+                    (
+                        if d.hunks.is_some() || matches!(d.rows.get(r).map(|x| x.kind), Some(RowKind::Hidden { .. })) {
+                            Some(r)
+                        } else {
+                            None
+                        },
+                        g && d.view == ViewKind::File,
+                    )
+                })
+            };
+            let changed = shows(hover, diff) != shows(diff.hover, diff)
+                || (diff.review.is_some() && hover.map(|h| h.0) != diff.hover.map(|h| h.0));
+            diff.hover = hover;
+            if changed {
+                cx.notify();
+            }
+        }
+    }
+}
+
+impl GitVolt {
+    /// Where a selection's drag is going on, if one is: the text's box.
+    fn text_drag_bounds(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        if let Some(view) = self.shown_md() {
+            let view = view.read(cx);
+            let st = view.state.borrow();
+            return st.text_dragging().then(|| st.view_bounds());
+        }
+        let tab = self.tabs.get(self.active)?;
+        if let Some(m) = tab.merge_shown() {
+            let i = (0..m.editor_count()).find(|i| m.view(*i).drag == crate::merge::PaneDrag::Text)?;
+            return Some(m.view(i).body.get());
+        }
+        tab.diff.as_ref().filter(|d| d.drag == Drag::Text).map(|d| d.body.get())
+    }
+
+    fn text_drag_step(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.shown_md() {
+            view.update(cx, |m, cx| m.on_move(e, window, cx));
+        } else if self.tabs.get(self.active).is_some_and(|t| t.merge_shown().is_some()) {
+            self.merge_drag(e, window, cx);
+        } else {
+            on_mouse_move(self, e, window, cx);
+        }
+    }
+
+    /// A press moved. A selection's drag that's left the text goes on, wherever the pointer is, even out of the window; past
+    /// the top or the bottom the text keeps coming while the pointer rests there, as Monaco's and Chromium's do.
+    pub(crate) fn text_drag_moved(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(bounds) = self.text_drag_bounds(cx) else {
+            self.text_drag_at = None;
+            return;
+        };
+        if bounds.contains(&e.position) {
+            self.text_drag_at = None;
+            return;
+        }
+        self.text_drag_step(e, window, cx);
+        if self.text_drag_at.replace(e.position).is_some() {
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(50)).await;
+                let more = this.update_in(cx, |this, window, cx| {
+                    let Some(position) = this.text_drag_at else { return false };
+                    if this.text_drag_bounds(cx).is_none() {
+                        this.text_drag_at = None;
+                        return false;
+                    }
+                    this.text_drag_step(
+                        &MouseMoveEvent {
+                            position,
+                            pressed_button: Some(MouseButton::Left),
+                            modifiers: Modifiers::default(),
+                        },
+                        window,
+                        cx,
+                    );
+                    true
+                });
+                if !matches!(more, Ok(true)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+}
+
+/// The press ended: what a selection covers is known.
+pub(super) fn selection_settled(this: &mut GitVolt, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<GitVolt>) {
+    let dragging = this.tabs.get(this.active).and_then(|t| t.diff.as_ref()).is_some_and(|d| d.drag == Drag::Text);
+    this.with_diff_quiet(|d| d.drag = Drag::None);
+    // A click on a removed line (no drag: the selection's empty) copies it; with Shift, its block.
+    let press = this.tabs.get_mut(this.active).and_then(|t| t.diff.as_mut()).and_then(|d| {
+        let press = d.removed_press.take()?;
+        let empty = d.selection.is_none_or(|s| s.anchor == s.head);
+        (empty || press.1).then(|| d.removed_lines_at(press.0, press.1)).flatten()
+    });
+    if let Some(lines) = press {
+        let n = lines.len();
+        cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+        this.show_toast(format!("Copied {n} line{}", if n == 1 { "" } else { "s" }), cx);
+    }
+    if dragging {
+        this.read_selection_counts(cx);
+        cx.notify();
+    }
+}

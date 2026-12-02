@@ -1,7 +1,7 @@
-//! Arm in place (`AGENTS.md`, `ui/arm/*`): the first click arms the control, its label saying what a
-//! second click does (in red if destructive), drawn over its own space so nothing moves; the second
-//! click runs it. A click anywhere else, Esc, the control going away or another control arming
-//! cancels. There is no timer.
+//! Arm in place (`ui/src/ui/arm/*`), how every destructive or irreversible action confirms: the first
+//! click arms the control, its label saying what a second click does (in red if destructive), drawn
+//! over its own space so nothing moves; the second click runs it. A click anywhere else, Esc, the
+//! control going away or another control arming cancels. There is no timer.
 //!
 //! ```ignore
 //! ui::anchor("toolbar.discard", button.on_click(|_, window, cx| {
@@ -21,27 +21,27 @@ use std::time::{Duration, Instant};
 
 /// A confirm must be a new gesture, this long after arming: a double click's second press never
 /// confirms. A minimum, not a timer; the armed state doesn't expire.
-pub const CLICK_SETTLE: Duration = Duration::from_millis(200);
-pub const KEY_SETTLE: Duration = Duration::from_millis(350);
+pub(crate) const CLICK_SETTLE: Duration = Duration::from_millis(200);
+pub(crate) const KEY_SETTLE: Duration = Duration::from_millis(350);
 
 /// The anchors an armed label stays inside (`bounds`).
 const BOUNDS: &str = "arm-bounds:";
 
 /// A container an armed label inside it doesn't grow out of, as the web's nearest scroll box
 /// (`grow.ts`'s `armBounds`): a panel's body.
-pub fn bounds(key: &str, child: impl IntoElement) -> super::tooltip::Anchor {
+pub(crate) fn bounds(key: &str, child: impl IntoElement) -> super::tooltip::Anchor {
     super::anchor(format!("{BOUNDS}{key}"), child)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tone {
+pub(crate) enum Tone {
     Danger,
     Positive,
     Warn,
 }
 
 impl Tone {
-    pub fn color(self) -> Hsla {
+    pub(crate) fn color(self) -> Hsla {
         match self {
             Tone::Danger => theme::red(),
             Tone::Positive => theme::green(),
@@ -51,30 +51,30 @@ impl Tone {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ArmOption {
-    pub label: SharedString,
-    pub checked: bool,
-    pub detail: Option<SharedString>,
-    pub note: Option<SharedString>,
+pub(crate) struct ArmOption {
+    pub(crate) label: SharedString,
+    pub(crate) checked: bool,
+    pub(crate) detail: Option<SharedString>,
+    pub(crate) note: Option<SharedString>,
 }
 
 /// One confirmation: `arm` is the armed control's label; `title`, `body`, `confirm_label` the
 /// popover's, when there's no control to arm.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ArmRequest {
-    pub arm: SharedString,
-    pub tone: Tone,
-    pub caption: Option<SharedString>,
-    pub title: SharedString,
-    pub body: SharedString,
-    pub confirm_label: SharedString,
-    pub option: Option<ArmOption>,
+pub(crate) struct ArmRequest {
+    pub(crate) arm: SharedString,
+    pub(crate) tone: Tone,
+    pub(crate) caption: Option<SharedString>,
+    pub(crate) title: SharedString,
+    pub(crate) body: SharedString,
+    pub(crate) confirm_label: SharedString,
+    pub(crate) option: Option<ArmOption>,
     /// An icon button's own icon: the armed label keeps it.
-    pub icon: Option<&'static str>,
+    pub(crate) icon: Option<&'static str>,
 }
 
 impl ArmRequest {
-    pub fn new(
+    pub(crate) fn new(
         tone: Tone,
         arm: impl Into<SharedString>,
         title: impl Into<SharedString>,
@@ -92,12 +92,12 @@ impl ArmRequest {
         }
     }
 
-    pub fn icon(mut self, name: &'static str) -> Self {
+    pub(crate) fn icon(mut self, name: &'static str) -> Self {
         self.icon = Some(name);
         self
     }
 
-    pub fn danger(
+    pub(crate) fn danger(
         arm: impl Into<SharedString>,
         title: impl Into<SharedString>,
         confirm_label: impl Into<SharedString>,
@@ -107,14 +107,14 @@ impl ArmRequest {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ArmAnswer {
-    pub ok: bool,
-    pub checked: bool,
+pub(crate) struct ArmAnswer {
+    pub(crate) ok: bool,
+    pub(crate) checked: bool,
 }
 
 /// What a confirmation arms.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Origin {
+pub(crate) enum Origin {
     /// A control under `ui::anchor(key, ..)`. `cover`: another anchor whose box the overlay covers
     /// (a row's buttons); `grow_right`: which side a long label grows to first.
     Control { key: SharedString, cover: Option<SharedString>, grow_right: Option<bool> },
@@ -125,32 +125,32 @@ pub enum Origin {
 }
 
 impl Origin {
-    pub fn control(key: impl Into<SharedString>) -> Self {
+    pub(crate) fn control(key: impl Into<SharedString>) -> Self {
         Origin::Control { key: key.into(), cover: None, grow_right: None }
     }
 
     /// The row when a menu is running one; else nothing.
-    pub fn current(cx: &App) -> Self {
+    pub(crate) fn current(cx: &App) -> Self {
         if Ui::get(cx).arm.running_row { Origin::MenuRow } else { Origin::None }
     }
 }
 
-pub struct Armed {
-    pub req: ArmRequest,
-    pub origin: Origin,
-    pub at: Instant,
-    pub checked: bool,
+pub(crate) struct Armed {
+    pub(crate) req: ArmRequest,
+    pub(crate) origin: Origin,
+    at: Instant,
+    pub(crate) checked: bool,
     /// The overlay's box, while it's drawn.
-    pub(crate) overlay: Option<Bounds<Pixels>>,
+    overlay: Option<Bounds<Pixels>>,
     then: Option<Then>,
 }
 
 /// What a confirm answers to.
-pub type Then = Box<dyn FnOnce(ArmAnswer, &mut Window, &mut App)>;
+pub(crate) type Then = Box<dyn FnOnce(ArmAnswer, &mut Window, &mut App)>;
 
 #[derive(Default)]
-pub struct ArmState {
-    pub armed: Option<Armed>,
+pub(crate) struct ArmState {
+    pub(crate) armed: Option<Armed>,
     /// A menu is running a row: `Origin::current` is that row.
     pub(crate) running_row: bool,
     /// The running row's action asks later: its menu stays open meanwhile.
@@ -159,7 +159,7 @@ pub struct ArmState {
 
 /// Arms `origin`; `then` answers on the second click (`ok`) or once it's disarmed (`!ok`). Only one
 /// control is armed app-wide: an armed one answers `!ok` first. With no control, asks in a popover.
-pub fn request(
+pub(crate) fn request(
     req: ArmRequest,
     origin: Origin,
     then: impl FnOnce(ArmAnswer, &mut Window, &mut App) + 'static,
@@ -186,7 +186,7 @@ pub fn request(
 
 /// For a menu row's action that may ask after an `await`: the menu stays open until `release_row`, so
 /// the question can arm the row. What it returns goes to `release_row`.
-pub fn hold_row(cx: &mut App) -> Option<u64> {
+pub(crate) fn hold_row(cx: &mut App) -> Option<u64> {
     let ui = Ui::get_mut(cx);
     if !ui.arm.running_row {
         return None;
@@ -196,7 +196,7 @@ pub fn hold_row(cx: &mut App) -> Option<u64> {
 }
 
 /// The hold's over: the menu closes unless the row armed meanwhile.
-pub fn release_row(hold: Option<u64>, window: &mut Window, cx: &mut App) {
+pub(crate) fn release_row(hold: Option<u64>, window: &mut Window, cx: &mut App) {
     if let Some(seq) = hold {
         super::menu::unhold(seq, cx);
     }
@@ -221,7 +221,7 @@ fn answer(ok: bool, window: &mut Window, cx: &mut App) {
 }
 
 /// The armed control's second click: a fresh press, past the settle guard. Whether it confirmed.
-pub fn confirm_click(window: &mut Window, cx: &mut App) -> bool {
+pub(crate) fn confirm_click(window: &mut Window, cx: &mut App) -> bool {
     let ui = Ui::get(cx);
     let Some(a) = ui.arm.armed.as_ref() else { return false };
     let fresh = ui.last_press.is_some_and(|p| p.duration_since(a.at) >= CLICK_SETTLE);
@@ -232,7 +232,7 @@ pub fn confirm_click(window: &mut Window, cx: &mut App) -> bool {
 }
 
 /// The armed control's Enter or Space: past the longer settle, so a held key's repeats never confirm.
-pub fn confirm_key(window: &mut Window, cx: &mut App) -> bool {
+pub(crate) fn confirm_key(window: &mut Window, cx: &mut App) -> bool {
     let Some(a) = Ui::get(cx).arm.armed.as_ref() else { return false };
     let fresh = a.at.elapsed() >= KEY_SETTLE;
     if fresh {
@@ -242,23 +242,23 @@ pub fn confirm_key(window: &mut Window, cx: &mut App) -> bool {
 }
 
 /// Cancels what's armed; its action does nothing.
-pub fn disarm(window: &mut Window, cx: &mut App) {
+pub(crate) fn disarm(window: &mut Window, cx: &mut App) {
     answer(false, window, cx);
 }
 
-pub fn set_option(checked: bool, cx: &mut App) {
+pub(crate) fn set_option(checked: bool, cx: &mut App) {
     if let Some(a) = Ui::get_mut(cx).arm.armed.as_mut() {
         a.checked = checked;
         cx.refresh_windows();
     }
 }
 
-pub fn is_armed(cx: &App) -> bool {
+pub(crate) fn is_armed(cx: &App) -> bool {
     Ui::get(cx).arm.armed.is_some()
 }
 
 /// The key of the control that's armed, if one is.
-pub fn armed_control(cx: &App) -> Option<SharedString> {
+pub(crate) fn armed_control(cx: &App) -> Option<SharedString> {
     match &Ui::get(cx).arm.armed.as_ref()?.origin {
         Origin::Control { key, .. } => Some(key.clone()),
         _ => None,
@@ -266,7 +266,7 @@ pub fn armed_control(cx: &App) -> Option<SharedString> {
 }
 
 /// Where the armed label is drawn, while it is: for the real-input flows.
-pub fn overlay(cx: &App) -> Option<Bounds<Pixels>> {
+pub(crate) fn overlay(cx: &App) -> Option<Bounds<Pixels>> {
     Ui::get(cx).arm.armed.as_ref()?.overlay
 }
 
@@ -274,7 +274,7 @@ pub(super) fn is_armed_in_place(cx: &App) -> bool {
     Ui::get(cx).arm.armed.as_ref().is_some_and(|a| matches!(a.origin, Origin::Control { .. }))
 }
 
-pub fn armed_on_row(cx: &App) -> bool {
+pub(crate) fn armed_on_row(cx: &App) -> bool {
     Ui::get(cx).arm.armed.as_ref().is_some_and(|a| a.origin == Origin::MenuRow)
 }
 
@@ -394,7 +394,7 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 
 /// For a test: a press now, so a confirm counts as fresh.
 #[cfg(test)]
-pub fn age_for_test(cx: &mut App) {
+pub(crate) fn age_for_test(cx: &mut App) {
     if let Some(a) = Ui::get_mut(cx).arm.armed.as_mut() {
         a.at -= Duration::from_secs(1);
     }

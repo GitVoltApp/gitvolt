@@ -26,12 +26,12 @@ const FOCUS_RECHECK: Duration = Duration::from_secs(60);
 
 /// `lfsStatus`' answer.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct LfsStatus {
-    pub used: bool,
-    pub version: Option<String>,
-    pub install_url: String,
-    pub patterns: Vec<String>,
-    pub filter: bool,
+pub(crate) struct LfsStatus {
+    pub(crate) used: bool,
+    pub(crate) version: Option<String>,
+    install_url: String,
+    patterns: Vec<String>,
+    filter: bool,
 }
 
 fn status_of(v: &Value) -> LfsStatus {
@@ -47,11 +47,11 @@ fn status_of(v: &Value) -> LfsStatus {
 }
 
 #[derive(Default)]
-pub struct Lfs {
-    pub status: HashMap<u32, LfsStatus>,
+pub(crate) struct Lfs {
+    pub(crate) status: HashMap<u32, LfsStatus>,
     failed: HashSet<u32>,
     loading: HashSet<u32>,
-    pub tracked: HashMap<(u32, String), HashMap<String, bool>>,
+    tracked: HashMap<(u32, String), HashMap<String, bool>>,
     queued: HashMap<(u32, String), HashSet<String>>,
     flushing: bool,
     refresh_seq: HashMap<u32, u64>,
@@ -61,14 +61,14 @@ pub struct Lfs {
 
 /// An LFS side of a diff whose file isn't downloaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LfsSide {
-    pub oid: String,
-    pub size: u64,
-    pub pointer: String,
+pub(crate) struct LfsSide {
+    oid: String,
+    size: u64,
+    pointer: String,
 }
 
-/// `lfsMissing`: the diff's LFS sides whose real file isn't downloaded, old first.
-pub fn lfs_missing(v: &Value) -> Vec<LfsSide> {
+/// The diff's LFS sides whose real file isn't downloaded, old first (web: `lfsMissing`).
+pub(crate) fn lfs_missing(v: &Value) -> Vec<LfsSide> {
     ["old", "new"]
         .iter()
         .filter_map(|s| v[*s]["lfs"].as_object())
@@ -81,8 +81,8 @@ pub fn lfs_missing(v: &Value) -> Vec<LfsSide> {
         .collect()
 }
 
-/// `extPattern`: `*.<ext>` for a file with an extension git-lfs can track as a pattern.
-pub fn ext_pattern(path: &str) -> Option<String> {
+/// `*.<ext>` for a file with an extension git-lfs can track as a pattern (web: `extPattern`).
+fn ext_pattern(path: &str) -> Option<String> {
     let name = path.rsplit('/').next().unwrap_or(path);
     let dot = name.rfind('.')?;
     if dot == 0 || dot + 1 == name.len() {
@@ -98,7 +98,7 @@ fn is_commit(c: &str) -> bool {
 
 impl GitVolt {
     /// Reads repo `repo`'s status, once (`force`: again). A failure leaves it unknown, so nothing about LFS shows.
-    pub fn load_lfs(&mut self, repo: u32, force: bool, recheck: bool, cx: &mut Context<Self>) {
+    pub(crate) fn load_lfs(&mut self, repo: u32, force: bool, recheck: bool, cx: &mut Context<Self>) {
         if cfg!(test)
             || (self.lfs.loading.contains(&repo) && !force)
             || (!force && (self.lfs.status.contains_key(&repo) || self.lfs.failed.contains(&repo)))
@@ -183,7 +183,7 @@ impl GitVolt {
     }
 
     /// A file row's mark: `None` in a repository without LFS; `Some(false)` keeps its space until it's known to be LFS.
-    pub fn lfs_mark(&mut self, path: &str, cx: &mut Context<Self>) -> Option<bool> {
+    pub(crate) fn lfs_mark(&mut self, path: &str, cx: &mut Context<Self>) -> Option<bool> {
         let tab = self.tabs.get(self.active)?;
         let (repo, worktree) = (tab.id, tab.write_target().worktree);
         if !self.lfs.status.get(&repo).is_some_and(|s| s.used) {
@@ -197,7 +197,7 @@ impl GitVolt {
     }
 
     /// Status and every known path, read again. `recheck`: git-lfs's version too.
-    pub fn refresh_lfs(&mut self, repo: u32, recheck: bool, cx: &mut Context<Self>) {
+    fn refresh_lfs(&mut self, repo: u32, recheck: bool, cx: &mut Context<Self>) {
         let keys: Vec<(u32, String)> = self.lfs.tracked.keys().filter(|k| k.0 == repo).cloned().collect();
         for key in keys {
             let paths: Vec<String> = self.lfs.tracked[&key].keys().cloned().collect();
@@ -230,7 +230,7 @@ impl GitVolt {
     }
 
     /// A repository that uses LFS changed on disk, or an LFS, pull or checkout write finished.
-    pub fn lfs_on_event(&mut self, e: &AppEvent, cx: &mut Context<Self>) {
+    pub(crate) fn lfs_on_event(&mut self, e: &AppEvent, cx: &mut Context<Self>) {
         match e {
             AppEvent::RepoChanged { repo, .. } if self.lfs.status.get(repo).is_some_and(|s| s.used) => {
                 self.refresh_lfs_soon(*repo, false, cx)
@@ -247,7 +247,7 @@ impl GitVolt {
 
     /// git-lfs may have been installed meanwhile: on the window's focus, at most once a minute, the repositories that use
     /// LFS but were read without it are read again. One asks git; the core keeps the answer for the rest.
-    pub fn lfs_on_focus(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn lfs_on_focus(&mut self, cx: &mut Context<Self>) {
         if self.lfs.last_focus.is_some_and(|t| t.elapsed() < FOCUS_RECHECK) {
             return;
         }
@@ -270,7 +270,7 @@ impl GitVolt {
     }
 
     /// `git lfs pull` or `git lfs fetch` for the tab, a queued write with Activity output.
-    pub fn lfs_transfer(&mut self, pull: bool, cx: &mut Context<Self>) {
+    pub(crate) fn lfs_transfer(&mut self, pull: bool, cx: &mut Context<Self>) {
         let Some(ctx) = self.tabs.get(self.active).map(|t| t.write_target()) else { return };
         let (repo, worktree) = (ctx.repo, ctx.worktree.clone());
         let w = Write::new(&ctx, move |_| {
@@ -295,7 +295,7 @@ impl GitVolt {
     }
 
     /// Track or stop tracking `pattern`: `.gitattributes` changes, a WIP change to commit, undoable.
-    pub fn lfs_set_tracked(&mut self, ctx: WriteCtx, pattern: String, track: bool, cx: &mut Context<Self>) {
+    fn lfs_set_tracked(&mut self, ctx: WriteCtx, pattern: String, track: bool, cx: &mut Context<Self>) {
         let (repo, worktree, p) = (ctx.repo, ctx.worktree.clone(), pattern.clone());
         let w = Write::new(&ctx, move |_| call(if track { "lfsTrack" } else { "lfsUntrack" }, json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "pattern": p }))).on_success(move |this, _, cx| {
             let set_up = this.lfs.status.get(&repo).is_none_or(|s| s.filter);
@@ -312,7 +312,7 @@ impl GitVolt {
     }
 
     /// A file row's Track `*.<ext>` with LFS (git-lfs installed), or Stop tracking for a file LFS stores.
-    pub fn lfs_rows(&self, file: &FileChange, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn lfs_rows(&self, file: &FileChange, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let ctx = tab.write_target();
         let Some(pattern) = ext_pattern(&file.path) else { return Vec::new() };
@@ -354,14 +354,14 @@ impl GitVolt {
         }]
     }
 
-    pub fn open_install_url(&mut self, repo: u32, cx: &mut Context<Self>) {
+    fn open_install_url(&mut self, repo: u32, cx: &mut Context<Self>) {
         let Some(url) = self.lfs.status.get(&repo).map(|s| s.install_url.clone()) else { return };
         cx.open_url(&url);
     }
 
     /// Download: fetches that file at the diff's commits (checks it out where the working tree has it as a pointer), then
     /// the view reads it again.
-    pub fn lfs_download(&mut self, cx: &mut Context<Self>) {
+    fn lfs_download(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let ctx = tab.write_target();
         let Some(diff) = tab.diff.as_mut() else { return };
@@ -396,8 +396,8 @@ impl GitVolt {
     }
 }
 
-/// `LfsMark`: a file row's mark; every row of a repository that uses LFS keeps its space.
-pub fn lfs_mark_element(on: bool) -> AnyElement {
+/// A file row's mark; every row of a repository that uses LFS keeps its space (web: `LfsMark`).
+pub(crate) fn lfs_mark_element(on: bool) -> AnyElement {
     let mark = div()
         .flex_none()
         .px(px(4.))
@@ -413,8 +413,8 @@ pub fn lfs_mark_element(on: bool) -> AnyElement {
     if on { tip("Stored with Git LFS", mark).into_any_element() } else { mark.invisible().into_any_element() }
 }
 
-/// `LfsNotice`: the status bar's warning for a repository that uses LFS without git-lfs installed.
-pub fn lfs_notice(v: &GitVolt, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+/// The status bar's warning for a repository that uses LFS without git-lfs installed (web: `LfsNotice`).
+pub(crate) fn lfs_notice(v: &GitVolt, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
     let repo = v.tabs.get(v.active).map(|t| t.id)?;
     v.lfs.status.get(&repo).filter(|s| s.used && s.version.is_none())?;
     Some(
@@ -441,7 +441,7 @@ pub fn lfs_notice(v: &GitVolt, cx: &mut Context<GitVolt>) -> Option<AnyElement> 
 
 /// `LfsPlaceholder`, in place of a diff or a file whose LFS file isn't downloaded. The pointer text is never shown as if it
 /// were the file.
-pub fn lfs_placeholder(
+pub(crate) fn lfs_placeholder(
     missing: &[LfsSide],
     pointer: bool,
     busy: bool,

@@ -5,10 +5,10 @@ use super::emoji::{self, Entry};
 use std::io::Read;
 use std::sync::OnceLock;
 
-pub const MAX_HITS: usize = 8;
+pub(crate) const MAX_HITS: usize = 8;
 
 /// The emoji popup lists this many (it scrolls): all the gitmojis (74 today) for a bare `:`.
-pub const EMOJI_MAX: usize = 100;
+const EMOJI_MAX: usize = 100;
 
 /// gemoji has no popularity order, so the everyday ones are named here and sort first.
 const COMMON: [&str; 20] = [
@@ -35,10 +35,10 @@ const COMMON: [&str; 20] = [
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Trigger {
+pub(crate) struct Trigger {
     /// Where the `:` or `@` is.
-    pub start: usize,
-    pub query: String,
+    pub(crate) start: usize,
+    pub(crate) query: String,
 }
 
 fn in_fence(before: &str) -> bool {
@@ -55,7 +55,7 @@ fn in_fence(before: &str) -> bool {
 }
 
 /// Whether what's at `start` is inside fenced code or an inline code span.
-pub fn in_code(before: &str, start: usize) -> bool {
+fn in_code(before: &str, start: usize) -> bool {
     if in_fence(before) {
         return true;
     }
@@ -74,7 +74,7 @@ fn opens(c: Option<char>) -> bool {
 
 /// The shortcode being typed before `caret`: the colon starts the text or follows whitespace or an opening bracket (so
 /// not `http://`, `12:30` or `a:b`), the caret is after it or after word characters following it, and it's not in code.
-pub fn find_trigger(text: &str, caret: usize) -> Option<Trigger> {
+pub(crate) fn find_trigger(text: &str, caret: usize) -> Option<Trigger> {
     let before = text.get(..caret)?;
     let tail = after_last(before, |c| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '-')));
     if !before[..tail].ends_with(':') {
@@ -89,7 +89,7 @@ pub fn find_trigger(text: &str, caret: usize) -> Option<Trigger> {
 
 /// The `@handle` being typed before `caret`: the @ starts the text or follows whitespace or an opening bracket (so not
 /// an email's `a@b`), and isn't in code. The query may be empty: a bare @ lists the MR's people.
-pub fn find_mention(text: &str, caret: usize) -> Option<Trigger> {
+pub(crate) fn find_mention(text: &str, caret: usize) -> Option<Trigger> {
     let before = text.get(..caret)?;
     let tail = after_last(before, |c| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')));
     if !before[..tail].ends_with('@') {
@@ -104,22 +104,22 @@ pub fn find_mention(text: &str, caret: usize) -> Option<Trigger> {
 
 /// `description`: a gitmoji's meaning.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EmojiHit {
-    pub emoji: String,
-    pub name: String,
-    pub description: Option<String>,
+pub(crate) struct EmojiHit {
+    pub(crate) emoji: String,
+    pub(crate) name: String,
+    pub(crate) description: Option<String>,
 }
 
 /// A gitmoji (gitmoji.dev): `code` without its colons, as typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Gitmoji {
-    pub emoji: String,
-    pub code: String,
-    pub description: String,
+struct Gitmoji {
+    emoji: String,
+    code: String,
+    description: String,
 }
 
 /// The gitmojis, embedded as `assets/gitmojis.json.gz` (`generate.mjs`): read once, on the first `:`.
-pub fn gitmojis() -> &'static [Gitmoji] {
+fn gitmojis() -> &'static [Gitmoji] {
     static LIST: OnceLock<Vec<Gitmoji>> = OnceLock::new();
     LIST.get_or_init(|| {
         let mut json = String::new();
@@ -134,7 +134,7 @@ pub fn gitmojis() -> &'static [Gitmoji] {
     })
 }
 
-/// `rankGitmojis`: the gitmojis whose code starts with `query`, in gitmoji's own order.
+/// The gitmojis whose code starts with `query`, in gitmoji's own order (web: `rankGitmojis`).
 fn rank_gitmojis<'a>(list: &'a [Gitmoji], query: &str) -> impl Iterator<Item = &'a Gitmoji> {
     list.iter().filter(move |g| g.code.starts_with(query))
 }
@@ -144,9 +144,9 @@ fn bare(emoji: &str) -> String {
     emoji.replace('\u{fe0f}', "")
 }
 
-/// `rankHits`: up to `limit` hits, the gitmojis whose code starts with the query (with their meaning) first, then
-/// `rank_emoji`'s, less the emojis already listed.
-pub fn rank_hits(gitmojis: &[Gitmoji], emojis: &[Entry], query: &str, limit: usize) -> Vec<EmojiHit> {
+/// Up to `limit` hits, the gitmojis whose code starts with the query (with their meaning) first, then
+/// `rank_emoji`'s, less the emojis already listed (web: `rankHits`).
+fn rank_hits(gitmojis: &[Gitmoji], emojis: &[Entry], query: &str, limit: usize) -> Vec<EmojiHit> {
     let q = query.to_lowercase();
     let first: Vec<EmojiHit> = rank_gitmojis(gitmojis, &q)
         .map(|g| EmojiHit { emoji: g.emoji.clone(), name: g.code.clone(), description: Some(g.description.clone()) })
@@ -157,13 +157,13 @@ pub fn rank_hits(gitmojis: &[Gitmoji], emojis: &[Entry], query: &str, limit: usi
 }
 
 /// `rank_hits` on the embedded lists: what a `:` offers.
-pub fn emoji_hits(query: &str) -> Vec<EmojiHit> {
+pub(crate) fn emoji_hits(query: &str) -> Vec<EmojiHit> {
     rank_hits(gitmojis(), emoji::list(), query, EMOJI_MAX)
 }
 
 /// Names starting with the query, then those containing it, each group with the common ones first and otherwise in
 /// gemoji's order.
-pub fn rank_emoji(query: &str, limit: usize) -> Vec<EmojiHit> {
+pub(crate) fn rank_emoji(query: &str, limit: usize) -> Vec<EmojiHit> {
     rank_emoji_in(emoji::list(), query, limit)
 }
 
@@ -196,20 +196,20 @@ fn rank_emoji_in(list: &[Entry], query: &str, limit: usize) -> Vec<EmojiHit> {
 }
 
 /// `text` with the typed trigger and query replaced by `token`, and the caret after it.
-pub fn insert_token(text: &str, caret: usize, trigger: &Trigger, token: &str) -> (String, usize) {
+pub(crate) fn insert_token(text: &str, caret: usize, trigger: &Trigger, token: &str) -> (String, usize) {
     (format!("{}{token}{}", &text[..trigger.start], &text[caret..]), trigger.start + token.len())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Person {
-    pub id: u64,
-    pub username: String,
-    pub name: String,
+pub(crate) struct Person {
+    pub(crate) id: u64,
+    pub(crate) username: String,
+    pub(crate) name: String,
 }
 
 /// The people who match `query`, by username or display name: prefix matches, then substrings, each group in the order
 /// given. Everyone for an empty query.
-pub fn rank_people(users: &[Person], query: &str) -> Vec<Person> {
+pub(crate) fn rank_people(users: &[Person], query: &str) -> Vec<Person> {
     let q = query.to_lowercase();
     if q.is_empty() {
         return users.to_vec();
@@ -231,7 +231,7 @@ pub fn rank_people(users: &[Person], query: &str) -> Vec<Person> {
 }
 
 /// `first` then `more` without repeats, up to `limit`.
-pub fn merge_people(first: &[Person], more: &[Person], limit: usize) -> Vec<Person> {
+pub(crate) fn merge_people(first: &[Person], more: &[Person], limit: usize) -> Vec<Person> {
     let mut seen = std::collections::HashSet::new();
     first.iter().chain(more).filter(|u| seen.insert(u.id)).take(limit).cloned().collect()
 }

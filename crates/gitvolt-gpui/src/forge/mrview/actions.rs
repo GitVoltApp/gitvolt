@@ -26,20 +26,20 @@ const GITLAB_CHANGES_NOTE: &str = "Posts your comment and withdraws your approva
 const FORGEJO_CHANGES_NOTE: &str = "Forgejo needs a message to request changes";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Busy {
+pub(crate) enum Busy {
     Approve,
     CheckingOut,
 }
 
 #[derive(Debug, Clone)]
-pub struct PeopleWrite {
-    pub number: u64,
-    pub edit: MrEdit,
-    pub failure: String,
-    pub role: super::people::Role,
-    pub before: Vec<gitvolt_core::forge::types::ForgeUser>,
-    pub who_id: u64,
-    pub adding: bool,
+pub(crate) struct PeopleWrite {
+    pub(super) number: u64,
+    pub(super) edit: MrEdit,
+    pub(super) failure: String,
+    pub(super) role: super::people::Role,
+    pub(super) before: Vec<gitvolt_core::forge::types::ForgeUser>,
+    pub(super) who_id: u64,
+    pub(super) adding: bool,
 }
 
 const MODES: [(&str, &str, &str); 3] = [
@@ -49,25 +49,25 @@ const MODES: [(&str, &str, &str); 3] = [
 ];
 
 #[derive(Default)]
-pub struct ReviewUi {
-    pub event: Option<&'static str>,
-    pub input: Option<Entity<TextInput>>,
-    pub busy: bool,
-    pub partial: Option<String>,
-    pub sent: Option<Sent>,
+pub(crate) struct ReviewUi {
+    event: Option<&'static str>,
+    pub(crate) input: Option<Entity<TextInput>>,
+    pub(crate) busy: bool,
+    partial: Option<String>,
+    sent: Option<Sent>,
 }
 
-pub struct EditUi {
-    pub title: Entity<TextInput>,
-    pub description: Entity<MarkdownField>,
-    pub labels: Vec<String>,
-    pub colors: std::collections::HashMap<String, Option<String>>,
-    pub busy: bool,
-    pub open_labels: bool,
+pub(crate) struct EditUi {
+    title: Entity<TextInput>,
+    description: Entity<MarkdownField>,
+    labels: Vec<String>,
+    colors: std::collections::HashMap<String, Option<String>>,
+    busy: bool,
+    open_labels: bool,
 }
 
 /// What a review that went in says (the toast): `published`, the pending comments it sent with it. `fallback`: a GitLab with no Changes requested state took it as a comment and a withdrawn approval.
-pub fn review_said(event: &str, r: &str, fallback: bool, published: Option<u32>) -> String {
+fn review_said(event: &str, r: &str, fallback: bool, published: Option<u32>) -> String {
     let sent =
         published.filter(|p| *p > 0).map(|p| if p == 1 { "1 comment".to_string() } else { format!("{p} comments") });
     if event == "comment" {
@@ -86,7 +86,7 @@ pub fn review_said(event: &str, r: &str, fallback: bool, published: Option<u32>)
     if sent.is_some() { format!("{and}requested changes on {r}") } else { format!("Requested changes on {r}") }
 }
 
-pub fn partial_text(kind: ForgeKind, published: u32, error: &str) -> String {
+fn partial_text(kind: ForgeKind, published: u32, error: &str) -> String {
     let went = match published {
         0 => "Your pending review was published".to_string(),
         1 => "Your comment was published".to_string(),
@@ -163,7 +163,12 @@ impl GitVolt {
         cx.notify();
     }
 
-    pub fn mr_composer(&mut self, tab: u32, number: u64, cx: &mut Context<Self>) -> (Entity<TextInput>, &'static str) {
+    pub(crate) fn mr_composer(
+        &mut self,
+        tab: u32,
+        number: u64,
+        cx: &mut Context<Self>,
+    ) -> (Entity<TextInput>, &'static str) {
         let existing = self.mr_ui(tab, number).and_then(|u| u.review.input.clone());
         let input = existing.unwrap_or_else(|| {
             let i = cx.new(TextInput::multiline);
@@ -265,7 +270,14 @@ impl GitVolt {
         );
     }
 
-    pub fn mr_open_edit(&mut self, tab: u32, number: u64, labels: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn mr_open_edit(
+        &mut self,
+        tab: u32,
+        number: u64,
+        labels: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
         let Some(kind) = t.forge.kind else { return };
         let Some(mr) = t.forge.details.get(&number).map(|d| &d.mr).or_else(|| t.forge.known_mr(number)).cloned() else {
@@ -408,7 +420,7 @@ impl GitVolt {
     }
 
     /// Ctrl+Shift+A, Ctrl+Shift+M and Ctrl+Alt+U: while the button would take a click. Read by the command table.
-    pub fn mr_lend_merge(&mut self, tab: u32, number: u64, merge: bool, update: bool) {
+    pub(super) fn mr_lend_merge(&mut self, tab: u32, number: u64, merge: bool, update: bool) {
         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) {
             t.forge.lent_merge = merge.then_some(number);
             t.forge.lent_update = update.then_some(number);
@@ -416,7 +428,7 @@ impl GitVolt {
     }
 
     /// The commands' way into the open view.
-    pub fn mr_key(&mut self, which: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn mr_key(&mut self, which: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.get(self.active) else { return };
         let tab = t.id;
         let Some(number) = t.forge.open_mr else { return };
@@ -467,7 +479,7 @@ impl GitVolt {
 }
 
 /// Check out, Edit and the ⋯ menu, at the right end of the status line.
-pub fn status_actions(
+pub(super) fn status_actions(
     this: &mut GitVolt,
     tab: u32,
     kind: ForgeKind,
@@ -596,7 +608,7 @@ pub fn status_actions(
 }
 
 /// Approve and Review…: small icon buttons at the top right of the APPROVALS box, for open and draft MRs/PRs.
-pub fn review_buttons(
+pub(super) fn review_buttons(
     this: &mut GitVolt,
     tab: u32,
     kind: ForgeKind,
@@ -682,7 +694,7 @@ pub fn review_buttons(
 }
 
 /// The Edit form, or the review composer in its pending review panel, under the header.
-pub fn mr_forms(
+pub(super) fn mr_forms(
     this: &mut GitVolt,
     tab: u32,
     kind: ForgeKind,
@@ -834,7 +846,7 @@ fn t_discussions(this: &GitVolt, tab: u32, number: u64) -> Vec<gitvolt_core::for
     this.tabs.iter().find(|t| t.id == tab).and_then(|t| t.forge.discussions.get(&number).cloned()).unwrap_or_default()
 }
 
-pub fn review_composer(
+pub(crate) fn review_composer(
     this: &mut GitVolt,
     tab: u32,
     kind: ForgeKind,

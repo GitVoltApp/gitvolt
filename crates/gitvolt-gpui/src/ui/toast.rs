@@ -10,28 +10,28 @@ use gpui::prelude::*;
 use gpui::*;
 use std::time::{Duration, Instant};
 
-pub const TOAST: Duration = Duration::from_millis(4000);
-pub const LONG_TOAST: Duration = Duration::from_millis(8000);
+const TOAST: Duration = Duration::from_millis(4000);
+const LONG_TOAST: Duration = Duration::from_millis(8000);
 /// Below the title bar, tabs and toolbar, where a top toast sits.
 const TOP: f32 = 30. + 34. + 44. + 8.;
 
 #[derive(Clone)]
-pub struct ToastAction {
-    pub label: SharedString,
-    pub run: super::Action,
+pub(crate) struct ToastAction {
+    pub(crate) label: SharedString,
+    pub(crate) run: super::Action,
 }
 
 #[derive(Clone, Default)]
-pub struct Options {
-    pub actions: Vec<ToastAction>,
-    pub sticky: bool,
-    pub warning: bool,
-    pub error: bool,
-    pub detail: Option<SharedString>,
+pub(crate) struct Options {
+    pub(crate) actions: Vec<ToastAction>,
+    pub(crate) sticky: bool,
+    pub(crate) warning: bool,
+    pub(crate) error: bool,
+    pub(crate) detail: Option<SharedString>,
 }
 
 /// The one duration policy: no caller passes a duration.
-pub fn duration(o: &Options) -> Option<Duration> {
+fn duration(o: &Options) -> Option<Duration> {
     if o.sticky {
         None
     } else if o.error || o.warning || !o.actions.is_empty() {
@@ -42,25 +42,25 @@ pub fn duration(o: &Options) -> Option<Duration> {
 }
 
 #[derive(Default)]
-pub struct ToastState {
-    pub message: Option<SharedString>,
-    pub options: Options,
+pub(crate) struct ToastState {
+    message: Option<SharedString>,
+    options: Options,
     generation: u64,
     left: Option<Duration>,
     started: Option<Instant>,
     held: bool,
 }
 
-pub fn show(message: impl Into<SharedString>, cx: &mut App) {
+pub(crate) fn show(message: impl Into<SharedString>, cx: &mut App) {
     show_with(message, Options::default(), cx);
 }
 
 /// A toast that says something failed.
-pub fn show_error(message: impl Into<SharedString>, cx: &mut App) {
+pub(crate) fn show_error(message: impl Into<SharedString>, cx: &mut App) {
     show_with(message, Options { error: true, ..Default::default() }, cx);
 }
 
-pub fn show_with(message: impl Into<SharedString>, options: Options, cx: &mut App) {
+pub(crate) fn show_with(message: impl Into<SharedString>, options: Options, cx: &mut App) {
     let left = duration(&options);
     let t = &mut Ui::get_mut(cx).toast;
     t.message = Some(message.into());
@@ -89,7 +89,7 @@ fn run_timer(left: Option<Duration>, cx: &mut App) {
     .detach();
 }
 
-pub fn dismiss(cx: &mut App) {
+fn dismiss(cx: &mut App) {
     let t = &mut Ui::get_mut(cx).toast;
     t.generation += 1;
     t.left = None;
@@ -125,7 +125,7 @@ fn hold(hovered: bool, cx: &mut App) {
     }
 }
 
-pub fn message(cx: &App) -> Option<SharedString> {
+pub(crate) fn message(cx: &App) -> Option<SharedString> {
     Ui::get(cx).toast.message.clone()
 }
 

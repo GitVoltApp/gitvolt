@@ -25,7 +25,7 @@ fn key(email: &str) -> String {
 }
 
 /// The picture for `email`, if it's here; the first ask queues it for the next frame.
-pub fn image_for(email: &str, name: &str) -> Option<Arc<RenderImage>> {
+pub(crate) fn image_for(email: &str, name: &str) -> Option<Arc<RenderImage>> {
     let k = key(email);
     if k.is_empty() {
         return None;
@@ -46,7 +46,7 @@ pub fn image_for(email: &str, name: &str) -> Option<Arc<RenderImage>> {
 
 /// A forge user's or project owner's picture by the address the forge gave; asked of the core once. The core fetches it only from
 /// an account's own host or its forge's avatar host, and not at all with the setting off.
-pub fn image_for_url(url: &str) -> Option<Arc<RenderImage>> {
+pub(crate) fn image_for_url(url: &str) -> Option<Arc<RenderImage>> {
     let k = format!("url:{url}");
     STORE.with(|s| {
         let mut s = s.borrow_mut();
@@ -78,12 +78,12 @@ fn decode(base64_text: &str) -> Option<image::RgbaImage> {
 impl GitVolt {
     /// What the frame before asked for.
     /// `resetAvatars`: a setting changed what the core answers, so everyone's asked again.
-    pub fn reset_avatars(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reset_avatars(&mut self, cx: &mut Context<Self>) {
         STORE.with(|s| s.borrow_mut().clear());
         cx.notify();
     }
 
-    pub fn fetch_avatars(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn fetch_avatars(&mut self, cx: &mut Context<Self>) {
         let wanted = WANTED.with(|w| std::mem::take(&mut *w.borrow_mut()));
         if wanted.is_empty() || cfg!(test) {
             return;

@@ -11,8 +11,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
-pub const ROW_BYTES: usize = 16;
-pub const NARROW_ROW_BYTES: usize = 8;
+const ROW_BYTES: usize = 16;
+const NARROW_ROW_BYTES: usize = 8;
 /// The core's dump rows (`hex_lines`) are always 16 bytes.
 const DUMP_ROW_BYTES: usize = 16;
 /// Monaco's cell here, whose advance for this font and size it rounds to whole pixels.
@@ -29,12 +29,12 @@ const CONTEXT_ROWS: usize = 3;
 const RULER_MARKS: usize = 400;
 
 /// The column of byte `j`'s first digit in a hex row: `48 65 6c 6c  6f 20 …`.
-pub fn hex_col(j: usize, per: usize) -> usize {
+fn hex_col(j: usize, per: usize) -> usize {
     3 * j + usize::from(j >= per / 2)
 }
 
 /// The bytes a core dump covers (`hexdump -C` lines): its first `shown`.
-pub fn dump_bytes(dump: &str, shown: usize) -> Vec<u8> {
+fn dump_bytes(dump: &str, shown: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(shown);
     for line in dump.split('\n') {
         for j in 0..DUMP_ROW_BYTES.min(shown.saturating_sub(out.len())) {
@@ -51,7 +51,7 @@ pub fn dump_bytes(dump: &str, shown: usize) -> Vec<u8> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunKind {
+enum RunKind {
     Changed,
     Added,
     Removed,
@@ -59,14 +59,14 @@ pub enum RunKind {
 
 /// A run of differing bytes `start..end`: on both sides, or only on one, past the other's end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ByteRun {
-    pub start: usize,
-    pub end: usize,
-    pub kind: RunKind,
+pub(crate) struct ByteRun {
+    start: usize,
+    end: usize,
+    kind: RunKind,
 }
 
 /// Byte i against byte i: the runs where the sides differ.
-pub fn byte_runs(old: &[u8], new: &[u8]) -> Vec<ByteRun> {
+fn byte_runs(old: &[u8], new: &[u8]) -> Vec<ByteRun> {
     let mut runs = Vec::new();
     let common = old.len().min(new.len());
     let mut i = 0;
@@ -91,7 +91,7 @@ pub fn byte_runs(old: &[u8], new: &[u8]) -> Vec<ByteRun> {
 }
 
 /// The changes, as blocks of adjacent changed rows, 0-based and inclusive.
-pub fn changed_rows(runs: &[ByteRun], per: usize) -> Vec<(usize, usize)> {
+pub(crate) fn changed_rows(runs: &[ByteRun], per: usize) -> Vec<(usize, usize)> {
     let mut blocks: Vec<(usize, usize)> = Vec::new();
     for r in runs {
         let (first, last) = (r.start / per, (r.end - 1) / per);
@@ -105,7 +105,7 @@ pub fn changed_rows(runs: &[ByteRun], per: usize) -> Vec<(usize, usize)> {
 
 /// The runs that overlap bytes `start..end`, clipped to them. 256 KB of alternating changes is 131,072
 /// runs, too many to walk per frame.
-pub fn runs_in(runs: &[ByteRun], start: usize, end: usize) -> impl Iterator<Item = ByteRun> + '_ {
+fn runs_in(runs: &[ByteRun], start: usize, end: usize) -> impl Iterator<Item = ByteRun> + '_ {
     let from = runs.partition_point(|r| r.end <= start);
     runs[from..].iter().take_while(move |r| r.start < end).map(move |r| ByteRun {
         start: r.start.max(start),
@@ -115,7 +115,7 @@ pub fn runs_in(runs: &[ByteRun], start: usize, end: usize) -> impl Iterator<Item
 }
 
 /// `blocks` with those at most `gap` rows apart merged: the bar's marks.
-pub fn merge_blocks(blocks: &[(usize, usize)], gap: usize) -> Vec<(usize, usize)> {
+fn merge_blocks(blocks: &[(usize, usize)], gap: usize) -> Vec<(usize, usize)> {
     let mut out: Vec<(usize, usize)> = Vec::new();
     for b in blocks {
         match out.last_mut() {
@@ -127,7 +127,7 @@ pub fn merge_blocks(blocks: &[(usize, usize)], gap: usize) -> Vec<(usize, usize)
 }
 
 /// The row Next (or Previous) change goes to from `row`, wrapping around.
-pub fn step_change(blocks: &[(usize, usize)], row: usize, forward: bool) -> Option<usize> {
+fn step_change(blocks: &[(usize, usize)], row: usize, forward: bool) -> Option<usize> {
     let found = if forward {
         blocks.iter().find(|b| b.0 > row).or(blocks.first())
     } else {
@@ -142,7 +142,7 @@ fn decimal(x: f64) -> String {
 }
 
 /// "1 byte", "6 bytes", "1.2 KB", "256 KB", "4.2 MB".
-pub fn format_size(n: u64) -> String {
+fn format_size(n: u64) -> String {
     if n < 1024 {
         return if n == 1 { "1 byte".into() } else { format!("{n} bytes") };
     }
@@ -152,9 +152,9 @@ pub fn format_size(n: u64) -> String {
     format!("{} MB", decimal(n as f64 / (1024. * 1024.)))
 }
 
-pub struct HexSide {
-    pub size: u64,
-    pub bytes: Vec<u8>,
+pub(crate) struct HexSide {
+    size: u64,
+    bytes: Vec<u8>,
 }
 
 impl HexSide {
@@ -170,15 +170,15 @@ impl HexSide {
 }
 
 /// Both sides' dumps, parsed off the UI thread.
-pub struct HexData {
-    pub old: Option<HexSide>,
-    pub new: Option<HexSide>,
-    pub cap: u64,
-    pub runs: Vec<ByteRun>,
+pub(crate) struct HexData {
+    old: Option<HexSide>,
+    new: Option<HexSide>,
+    cap: u64,
+    pub(crate) runs: Vec<ByteRun>,
 }
 
 impl HexData {
-    pub fn of(v: &serde_json::Value) -> Self {
+    pub(crate) fn of(v: &serde_json::Value) -> Self {
         let (old, new) = (HexSide::of(&v["old"]), HexSide::of(&v["new"]));
         let runs = match (&old, &new) {
             (Some(a), Some(b)) => byte_runs(&a.bytes, &b.bytes),
@@ -194,7 +194,7 @@ impl HexData {
     }
 
     /// What a view shows, each with whether it's the old side. File View: one side's bytes.
-    pub fn sides(&self, file: bool) -> Vec<(&HexSide, bool)> {
+    pub(crate) fn sides(&self, file: bool) -> Vec<(&HexSide, bool)> {
         if file {
             return self
                 .new
@@ -209,7 +209,7 @@ impl HexData {
 
     /// The file bar's text: "Binary · 6 bytes (added)"; File View: the shown revision's size only.
     /// `None` for a side with no size at all.
-    pub fn summary(&self, file: bool) -> Vec<String> {
+    pub(crate) fn summary(&self, file: bool) -> Vec<String> {
         if file {
             return vec![format_size(self.new.as_ref().or(self.old.as_ref()).map_or(0, |s| s.size))];
         }
@@ -222,7 +222,7 @@ impl HexData {
     }
 
     /// When a shown dump stops short of its side: "Showing the first 256 KB of 4.2 MB".
-    pub fn capped_note(&self, file: bool) -> Option<String> {
+    pub(crate) fn capped_note(&self, file: bool) -> Option<String> {
         let over: Vec<u64> = self.sides(file).iter().filter(|(s, _)| s.capped()).map(|(s, _)| s.size).collect();
         match over.as_slice() {
             [] => None,
@@ -233,37 +233,37 @@ impl HexData {
 }
 
 /// A shown hex view: the dumps, and how they're laid out at this width.
-pub struct HexView {
-    pub data: Arc<HexData>,
-    pub per: usize,
-    pub blocks: Rc<Vec<(usize, usize)>>,
+pub(crate) struct HexView {
+    pub(crate) data: Arc<HexData>,
+    pub(crate) per: usize,
+    pub(crate) blocks: Rc<Vec<(usize, usize)>>,
 }
 
 impl HexView {
-    pub fn new(data: Arc<HexData>) -> Self {
+    pub(crate) fn new(data: Arc<HexData>) -> Self {
         Self { data, per: ROW_BYTES, blocks: Rc::new(Vec::new()) }
     }
 
-    pub fn rows(&self, file: bool) -> usize {
+    pub(crate) fn rows(&self, file: bool) -> usize {
         self.data.sides(file).iter().map(|(s, _)| s.bytes.len().div_ceil(self.per)).max().unwrap_or(0).max(1)
     }
 }
 
 /// A hex pane's and a text pane's widths at `per` bytes a row.
-pub fn pane_widths(per: usize) -> (f32, f32) {
+fn pane_widths(per: usize) -> (f32, f32) {
     let hex = (HEX_LEFT + (per * 3) as f32 * CELL + PANE_PAD).ceil();
     let text = (TEXT_LEFT + per as f32 * CELL + PANE_PAD).ceil() + 1.;
     (hex, text)
 }
 
 /// 16 bytes a row when every side fits at that width, with its divider and the bar; else 8.
-pub fn choose_per(sides: usize, room: f32) -> usize {
+pub(crate) fn choose_per(sides: usize, room: f32) -> usize {
     let (hex, text) = pane_widths(ROW_BYTES);
     if sides as f32 * (hex + text + 1.) + RULER_W <= room { ROW_BYTES } else { NARROW_ROW_BYTES }
 }
 
 /// Row `row`'s offset, 8 hex digits.
-pub fn offset_label(row: usize, per: usize) -> String {
+fn offset_label(row: usize, per: usize) -> String {
     format!("{:08x}", row * per)
 }
 
@@ -422,7 +422,7 @@ fn bar(diff: &DiffState, view: &HexView, file: bool, cx: &mut Context<GitVolt>) 
     )
 }
 
-pub fn hex_body(diff: &DiffState, view: &HexView, cx: &mut Context<GitVolt>) -> AnyElement {
+pub(crate) fn hex_body(diff: &DiffState, view: &HexView, cx: &mut Context<GitVolt>) -> AnyElement {
     let file = diff.view == super::view::ViewKind::File;
     let (data, per, blocks, scroll, cursor) =
         (view.data.clone(), view.per, view.blocks.clone(), diff.scroll, diff.cursor);
@@ -484,12 +484,12 @@ pub fn hex_body(diff: &DiffState, view: &HexView, cx: &mut Context<GitVolt>) -> 
 }
 
 /// Where a shown hex view moves on Next or Previous change: `Some(row)` to put the cursor on.
-pub fn step(view: &HexView, cursor: usize, forward: bool) -> Option<usize> {
+pub(crate) fn step(view: &HexView, cursor: usize, forward: bool) -> Option<usize> {
     step_change(&view.blocks, cursor, forward)
 }
 
 /// The scroll that puts `row` under its context.
-pub fn top_of(row: usize) -> f32 {
+pub(crate) fn top_of(row: usize) -> f32 {
     row.saturating_sub(CONTEXT_ROWS) as f32 * crate::metrics::line_h()
 }
 

@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// `defaultSubmodulePath`: where git puts a submodule of `url`: the URL's last part, without `.git`.
-pub fn default_submodule_path(url: &str) -> String {
+/// Where git puts a submodule of `url`: the URL's last part, without `.git` (web: `defaultSubmodulePath`).
+fn default_submodule_path(url: &str) -> String {
     let s = url.trim().trim_end_matches(['/', '\\']);
     let last = s.rsplit(['/', '\\', ':']).next().unwrap_or_default();
     if last.len() >= 4 && last[last.len() - 4..].eq_ignore_ascii_case(".git") {
@@ -32,7 +32,7 @@ pub fn default_submodule_path(url: &str) -> String {
 }
 
 /// `submodulePathError`.
-pub fn submodule_path_error(path: &str) -> Option<&'static str> {
+fn submodule_path_error(path: &str) -> Option<&'static str> {
     if path.is_empty() {
         return Some("Enter a path for the submodule");
     }
@@ -43,15 +43,15 @@ pub fn submodule_path_error(path: &str) -> Option<&'static str> {
     path.split(['/', '\\']).any(|p| p == ".." || p == ".git").then_some("A path inside the repository")
 }
 
-/// `unmappedReason`: why git's submodule commands can't run in a worktree.
-pub fn unmapped_reason(unmapped: &[String]) -> Option<String> {
+/// Why git's submodule commands can't run in a worktree (web: `unmappedReason`).
+fn unmapped_reason(unmapped: &[String]) -> Option<String> {
     let (first, rest) = unmapped.split_first()?;
     let which = if rest.is_empty() { format!("{first} has") } else { format!("{first} and {} more have", rest.len()) };
     Some(format!("{which} no entry in .gitmodules: git's submodule commands can't run in this worktree"))
 }
 
 /// `SUBMODULE_STATUS_TEXT`.
-pub fn status_text(status: &str) -> &'static str {
+fn status_text(status: &str) -> &'static str {
     match status {
         "current" => "checked out",
         "newCommits" => "new commits",
@@ -60,8 +60,8 @@ pub fn status_text(status: &str) -> &'static str {
     }
 }
 
-/// `submoduleCardState`: a card's last line.
-pub fn card_state(status: &str) -> &'static str {
+/// A card's last line (web: `submoduleCardState`).
+pub(crate) fn card_state(status: &str) -> &'static str {
     match status {
         "current" => "At the recorded commit · double-click to open",
         "newCommits" => "Checked out at another commit than the one recorded · double-click to open",
@@ -72,7 +72,7 @@ pub fn card_state(status: &str) -> &'static str {
 
 impl GitVolt {
     /// What the core says of the tab's worktree; read when a tab opens or its repo changes.
-    pub fn read_repo_info(&mut self, repo: u32, cx: &mut Context<Self>) {
+    pub(crate) fn read_repo_info(&mut self, repo: u32, cx: &mut Context<Self>) {
         if cfg!(test) {
             return;
         }
@@ -99,7 +99,7 @@ impl GitVolt {
         (!v.is_null()).then(|| v.clone())
     }
 
-    pub fn uses_submodules(&self) -> bool {
+    pub(crate) fn uses_submodules(&self) -> bool {
         self.support().is_some()
     }
 
@@ -120,7 +120,7 @@ impl GitVolt {
     }
 
     /// `git submodule update --init --recursive`, of `path` only when given: a network command, with its op's feedback.
-    pub fn update_submodule(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+    fn update_submodule(&mut self, path: Option<String>, cx: &mut Context<Self>) {
         let Some(ctx) = self.tabs.get(self.active).map(|t| t.write_target()) else { return };
         let (repo, worktree, p) = (ctx.repo, ctx.worktree.clone(), path.clone());
         let w = Write::new(&ctx, move |asked| {
@@ -150,12 +150,12 @@ impl GitVolt {
         }
     }
 
-    pub fn palette_submodule_update(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn palette_submodule_update(&mut self, cx: &mut Context<Self>) {
         self.run_in_worktree(|v, cx| v.update_submodule(None, cx), cx);
     }
 
     /// `git submodule sync --recursive`: `.gitmodules`' URLs into the config.
-    pub fn palette_submodule_sync(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn palette_submodule_sync(&mut self, cx: &mut Context<Self>) {
         self.run_in_worktree(
             |v, cx| {
                 let Some(ctx) = v.tabs.get(v.active).map(|t| t.write_target()) else { return };
@@ -171,7 +171,7 @@ impl GitVolt {
     }
 
     /// "Submodules: Open in a tab…": the palette lists them (`git submodule status`).
-    pub fn palette_submodule_open(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn palette_submodule_open(&mut self, cx: &mut Context<Self>) {
         self.run_in_worktree(
             |v, cx| {
                 let Some(ctx) = v.tabs.get(v.active).map(|t| t.write_target()) else { return };
@@ -248,7 +248,7 @@ impl GitVolt {
     }
 
     /// Opens the submodule as a repository tab; one with nothing checked out says so instead.
-    pub fn open_submodule(&mut self, worktree: String, path: String, cx: &mut Context<Self>) {
+    fn open_submodule(&mut self, worktree: String, path: String, cx: &mut Context<Self>) {
         let dir = format!("{}/{path}", worktree.trim_end_matches('/'));
         let api = self.api.clone();
         let d = dir.clone();
@@ -268,7 +268,7 @@ impl GitVolt {
     }
 
     /// A double click on a Submodules row, and Enter: open it, or initialise one that has nothing checked out yet.
-    pub fn activate_submodule(&mut self, path: String, status: &str, cx: &mut Context<Self>) {
+    pub(crate) fn activate_submodule(&mut self, path: String, status: &str, cx: &mut Context<Self>) {
         let Some(ctx) = self.tabs.get(self.active).map(|t| t.write_target()) else { return };
         if status != "uninitialized" {
             return self.open_submodule(ctx.worktree, path, cx);
@@ -280,7 +280,7 @@ impl GitVolt {
     }
 
     /// Remove submodule: asked first, in place; `git rm` takes out its checkout, gitlink and `.gitmodules` entry, staged.
-    pub fn remove_submodule(&mut self, path: String, origin: Origin, window: &mut Window, cx: &mut Context<Self>) {
+    fn remove_submodule(&mut self, path: String, origin: Origin, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ctx) = self.tabs.get(self.active).map(|t| t.write_target()) else { return };
         let mut req = ArmRequest::danger(
             format!("Click again to remove {path}"),
@@ -319,7 +319,7 @@ impl GitVolt {
     }
 
     /// A Submodules panel row's menu.
-    pub fn sidebar_submodule_rows(&self, path: &str, status: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn sidebar_submodule_rows(&self, path: &str, status: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let worktree = tab.write_target().worktree;
         let blocked = self.submodule_blocked();
@@ -398,7 +398,7 @@ impl GitVolt {
     }
 
     /// A file row's menu for a gitlink: Open in a tab; in a working-tree list, Update this submodule.
-    pub fn file_submodule_rows(&self, file: &FileChange, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn file_submodule_rows(&self, file: &FileChange, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         if !file.is_submodule() || file.status == 'D' {
             return Vec::new();
         }
@@ -438,7 +438,7 @@ impl GitVolt {
     }
 
     /// Add submodule: the URL, a path that follows it until edited, a branch.
-    pub fn open_add_submodule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_add_submodule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         const ID: &str = "add-submodule";
         let Some(ctx) = self.tabs.get(self.active).map(|t| t.write_target()) else { return };
         let url = cx.new(|cx| TextInput::new(cx).placeholder("https://git.example.com/group/library.git"));

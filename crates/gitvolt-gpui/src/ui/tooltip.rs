@@ -20,7 +20,7 @@ const PAD_Y: f32 = 5.;
 const MAX_W: f32 = 320.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum Placement {
+pub(crate) enum Placement {
     #[default]
     Below,
     Right,
@@ -32,10 +32,10 @@ pub enum Placement {
     BesideAt(f32),
 }
 
-pub type Build = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+pub(crate) type Build = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 #[derive(Clone)]
-pub enum Content {
+enum Content {
     Text(SharedString),
     Card { key: SharedString, build: Build },
 }
@@ -51,10 +51,10 @@ impl Content {
 }
 
 #[derive(Clone)]
-pub struct Spec {
-    pub content: Content,
-    pub placement: Placement,
-    pub delay_ms: u64,
+struct Spec {
+    content: Content,
+    placement: Placement,
+    delay_ms: u64,
 }
 
 struct Shown {
@@ -64,7 +64,7 @@ struct Shown {
 }
 
 #[derive(Default)]
-pub struct Tips {
+pub(crate) struct Tips {
     shown: Option<Shown>,
     /// Waiting out its delay.
     pending: Option<Shown>,
@@ -78,11 +78,11 @@ pub struct Tips {
 }
 
 impl Tips {
-    pub fn shown(&self) -> bool {
+    pub(crate) fn shown(&self) -> bool {
         self.shown.is_some()
     }
 
-    pub fn text(&self) -> Option<SharedString> {
+    pub(crate) fn text(&self) -> Option<SharedString> {
         match &self.shown.as_ref()?.spec.content {
             Content::Text(t) => Some(t.clone()),
             Content::Card { key, .. } => Some(key.clone()),
@@ -91,7 +91,7 @@ impl Tips {
 }
 
 /// Hides it now.
-pub fn hide(cx: &mut App) {
+pub(crate) fn hide(cx: &mut App) {
     let tips = &mut Ui::get_mut(cx).tips;
     let had = tips.shown.take().is_some();
     tips.pending = None;
@@ -103,7 +103,7 @@ pub fn hide(cx: &mut App) {
 }
 
 /// Shows `text` beside `bounds` from code: a menu row's tooltip, a canvas-drawn target.
-pub fn show_at(text: impl Into<SharedString>, bounds: Bounds<Pixels>, placement: Placement, cx: &mut App) {
+pub(crate) fn show_at(text: impl Into<SharedString>, bounds: Bounds<Pixels>, placement: Placement, cx: &mut App) {
     let tips = &mut Ui::get_mut(cx).tips;
     tips.pending = None;
     tips.generation += 1;
@@ -117,7 +117,7 @@ pub fn show_at(text: impl Into<SharedString>, bounds: Bounds<Pixels>, placement:
 }
 
 /// `show_at` for a card: `key` tells one from another, and `build` makes it each frame.
-pub fn show_card_at(
+pub(crate) fn show_card_at(
     key: impl Into<SharedString>,
     build: Build,
     bounds: Bounds<Pixels>,
@@ -137,7 +137,7 @@ pub fn show_card_at(
 }
 
 /// `show_at` after `delay_ms`, unless something else happens first; a canvas-drawn target's.
-pub fn show_at_after(spec: Spec, bounds: Bounds<Pixels>, pointer: Point<Pixels>, cx: &mut App) {
+fn show_at_after(spec: Spec, bounds: Bounds<Pixels>, pointer: Point<Pixels>, cx: &mut App) {
     let tips = &mut Ui::get_mut(cx).tips;
     tips.imperative = true;
     start(spec, bounds, pointer, cx);
@@ -322,29 +322,29 @@ fn position(placement: Placement, a: Rect, pointer: Point<Pixels>, w: f32, h: f3
 
 /// Wraps an element: records where it is, under a name (`Ui::anchor`) and, with a tooltip, offers it
 /// while the pointer's on it. Takes the child's layout as its own.
-pub struct Anchor {
+pub(crate) struct Anchor {
     child: AnyElement,
     key: Option<SharedString>,
     spec: Option<Spec>,
 }
 
 /// `text` at once under `child`, flipped above when it doesn't fit.
-pub fn tip(text: impl Into<SharedString>, child: impl IntoElement) -> Anchor {
+pub(crate) fn tip(text: impl Into<SharedString>, child: impl IntoElement) -> Anchor {
     Anchor::new(child).tip(text)
 }
 
 impl Anchor {
-    pub fn new(child: impl IntoElement) -> Self {
+    pub(crate) fn new(child: impl IntoElement) -> Self {
         Self { child: child.into_any_element(), key: None, spec: None }
     }
 
     /// Named for `Ui::anchor`.
-    pub fn key(mut self, key: impl Into<SharedString>) -> Self {
+    pub(crate) fn key(mut self, key: impl Into<SharedString>) -> Self {
         self.key = Some(key.into());
         self
     }
 
-    pub fn tip(mut self, text: impl Into<SharedString>) -> Self {
+    pub(crate) fn tip(mut self, text: impl Into<SharedString>) -> Self {
         let text = text.into();
         self.spec = (!text.is_empty()).then_some(Spec {
             content: Content::Text(text),
@@ -354,7 +354,7 @@ impl Anchor {
         self
     }
 
-    pub fn card(
+    pub(crate) fn card(
         mut self,
         key: impl Into<SharedString>,
         build: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
@@ -367,14 +367,14 @@ impl Anchor {
         self
     }
 
-    pub fn delay(mut self, ms: u64) -> Self {
+    pub(crate) fn delay(mut self, ms: u64) -> Self {
         if let Some(s) = self.spec.as_mut() {
             s.delay_ms = ms;
         }
         self
     }
 
-    pub fn placement(mut self, placement: Placement) -> Self {
+    pub(crate) fn placement(mut self, placement: Placement) -> Self {
         if let Some(s) = self.spec.as_mut() {
             s.placement = placement;
         }

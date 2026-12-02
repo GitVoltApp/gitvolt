@@ -12,21 +12,21 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-pub fn c(hex: u32) -> Hsla {
+pub(crate) fn c(hex: u32) -> Hsla {
     rgb(hex).into()
 }
 
-pub fn a(hex: u32) -> Hsla {
+pub(crate) fn a(hex: u32) -> Hsla {
     rgba(hex).into()
 }
 
 /// A CSS colour as the theme files write it: bytes and an alpha.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Col {
-    pub r: u8,
-    pub g: u8,
-    pub b: u8,
-    pub a: f32,
+pub(crate) struct Col {
+    pub(crate) r: u8,
+    pub(crate) g: u8,
+    pub(crate) b: u8,
+    pub(crate) a: f32,
 }
 
 fn round2(n: f32) -> f32 {
@@ -34,12 +34,12 @@ fn round2(n: f32) -> f32 {
 }
 
 impl Col {
-    pub const fn opaque(r: u8, g: u8, b: u8) -> Self {
+    pub(crate) const fn opaque(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b, a: 1. }
     }
 
     /// `colour.ts` `parseColour`: `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()` and `rgba()`, numbers in range.
-    pub fn parse(css: &str) -> Option<Self> {
+    pub(crate) fn parse(css: &str) -> Option<Self> {
         let s = css.trim();
         if let Some(h) = s.strip_prefix('#') {
             if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -85,8 +85,8 @@ impl Col {
         Some(Self { r: byte(parts[0])?, g: byte(parts[1])?, b: byte(parts[2])?, a: alpha })
     }
 
-    /// `formatColour`: `#rrggbb` when opaque, else `rgba(r, g, b, a)`.
-    pub fn css(self) -> String {
+    /// `#rrggbb` when opaque, else `rgba(r, g, b, a)` (web: `formatColour`).
+    pub(crate) fn css(self) -> String {
         if self.a >= 1. {
             format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
         } else {
@@ -94,19 +94,19 @@ impl Col {
         }
     }
 
-    pub fn hsla(self) -> Hsla {
+    pub(crate) fn hsla(self) -> Hsla {
         Rgba { r: self.r as f32 / 255., g: self.g as f32 / 255., b: self.b as f32 / 255., a: self.a }.into()
     }
 
-    pub fn at(self, a: f32) -> Self {
+    pub(crate) fn at(self, a: f32) -> Self {
         Self { a, ..self }
     }
 
-    pub fn hex(self) -> u32 {
+    fn hex(self) -> u32 {
         ((self.r as u32) << 16) | ((self.g as u32) << 8) | self.b as u32
     }
 
-    pub fn of_hex(hex: u32) -> Self {
+    pub(crate) fn of_hex(hex: u32) -> Self {
         Self::opaque((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
     }
 
@@ -128,7 +128,7 @@ impl Col {
     }
 
     /// `contrast.ts` `contrastRatio`: this colour, composited if translucent, over the opaque `bg`.
-    pub fn contrast(self, bg: Col) -> f32 {
+    pub(crate) fn contrast(self, bg: Col) -> f32 {
         let (x, y) = (Self::luminance(self.over(bg)), Self::luminance([bg.r as f32, bg.g as f32, bg.b as f32]));
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
     }
@@ -138,10 +138,10 @@ macro_rules! tokens {
     ($($name:ident = $css:literal),* $(,)?) => {
         /// Every colour token, as the views draw with them.
         #[derive(Clone, Copy)]
-        pub struct Tokens { $(pub $name: Hsla),* }
+        struct Tokens { $(pub(crate) $name: Hsla),* }
 
         /// The CSS names, in `themes.ts`'s order.
-        pub const TOKEN_NAMES: &[&str] = &[$($css),*];
+        pub(crate) const TOKEN_NAMES: &[&str] = &[$($css),*];
 
         impl Tokens {
             fn of(colors: &HashMap<String, Col>) -> Self {
@@ -150,7 +150,7 @@ macro_rules! tokens {
             }
         }
 
-        $(#[inline] pub fn $name() -> Hsla { CURRENT.with_borrow(|p| p.tokens.$name) })*
+        $(#[inline] pub(crate) fn $name() -> Hsla { CURRENT.with_borrow(|p| p.tokens.$name) })*
     };
 }
 
@@ -213,7 +213,7 @@ const CORE_TOKENS: &[&str] = &[
     "wip-input-placeholder",
 ];
 
-pub const THEME_IDS: [&str; 10] = [
+const THEME_IDS: [&str; 10] = [
     "default-dark",
     "light",
     "monokai",
@@ -225,29 +225,29 @@ pub const THEME_IDS: [&str; 10] = [
     "github-dark",
     "nord",
 ];
-pub const DEFAULT_THEME_ID: &str = "default-dark";
+pub(crate) const DEFAULT_THEME_ID: &str = "default-dark";
 
-pub fn is_theme_id(id: &str) -> bool {
+pub(crate) fn is_theme_id(id: &str) -> bool {
     THEME_IDS.contains(&id)
 }
 
 /// `custom.ts` `isCustomThemeId`.
-pub fn is_custom_theme_id(id: &str) -> bool {
+fn is_custom_theme_id(id: &str) -> bool {
     id.strip_prefix("custom-")
         .is_some_and(|h| h.len() == 8 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
 /// `ThemeDef`: a built-in, or a custom theme resolved.
 #[derive(Clone, Debug)]
-pub struct ThemeDef {
-    pub id: String,
-    pub base: Option<String>,
-    pub label: String,
-    pub light: bool,
-    pub editor_theme: String,
-    pub colors: HashMap<String, Col>,
-    pub graph: Vec<Col>,
-    pub lane_text: Option<Col>,
+pub(crate) struct ThemeDef {
+    pub(crate) id: String,
+    pub(crate) base: Option<String>,
+    pub(crate) label: String,
+    pub(crate) light: bool,
+    pub(crate) editor_theme: String,
+    pub(crate) colors: HashMap<String, Col>,
+    pub(crate) graph: Vec<Col>,
+    lane_text: Option<Col>,
 }
 
 fn parse_builtin(v: &Value) -> ThemeDef {
@@ -266,7 +266,7 @@ fn parse_builtin(v: &Value) -> ThemeDef {
     }
 }
 
-pub fn builtins() -> &'static [ThemeDef] {
+pub(crate) fn builtins() -> &'static [ThemeDef] {
     static THEMES: OnceLock<Vec<ThemeDef>> = OnceLock::new();
     THEMES.get_or_init(|| {
         let v: Value = serde_json::from_str(include_str!("../assets/themes.json")).expect("the embedded themes parse");
@@ -274,7 +274,7 @@ pub fn builtins() -> &'static [ThemeDef] {
     })
 }
 
-pub fn builtin(id: &str) -> Option<&'static ThemeDef> {
+pub(crate) fn builtin(id: &str) -> Option<&'static ThemeDef> {
     builtins().iter().find(|t| t.id == id)
 }
 
@@ -293,7 +293,7 @@ fn is_light(c: Col) -> bool {
     c.contrast(BLACK) > c.contrast(WHITE)
 }
 
-/// `stepUntil`: `hex` taken toward black (`dark`) or white, in 2% steps, until `reads` says it reads.
+/// `hex` taken toward black (`dark`) or white, in 2% steps, until `reads` says it reads (web: `stepUntil`).
 fn step_until(from: Col, dark: bool, reads: impl Fn(Col) -> bool) -> Col {
     let to = if dark { 0. } else { 255. };
     // `for (t = 0; t <= 1; t += 0.02)`, in doubles as JavaScript adds them.
@@ -352,7 +352,7 @@ const GROUP_LIGHT: [(&str, u32); 10] = [
 ];
 
 /// `themes.ts` `derive`: the derived tokens, from the core ones.
-pub fn derive(core: &HashMap<String, Col>, light: bool) -> HashMap<String, Col> {
+fn derive(core: &HashMap<String, Col>, light: bool) -> HashMap<String, Col> {
     let get = |t: &str| core.get(t).copied().unwrap_or(BLACK);
     let (fg, blue, green, red, orange, yellow) =
         (get("text-selected"), get("blue"), get("green"), get("red"), get("orange"), get("yellow"));
@@ -436,7 +436,7 @@ fn valid_colour(v: &Value) -> Option<Col> {
 }
 
 /// `custom.ts` `customThemeDef`, from a `CustomTheme` as the settings hold it.
-pub fn custom_theme_def(ct: &Value) -> ThemeDef {
+pub(crate) fn custom_theme_def(ct: &Value) -> ThemeDef {
     let base = ct["base"].as_str().and_then(builtin).unwrap_or_else(default_def);
     let mut set: HashMap<String, Col> = HashMap::new();
     if let Some(colors) = ct["colors"].as_object() {
@@ -482,7 +482,7 @@ pub fn custom_theme_def(ct: &Value) -> ThemeDef {
 }
 
 /// `custom.ts` `themeDef`: a built-in, else that custom theme, else Default Dark.
-pub fn theme_def(id: &str, customs: &Value) -> ThemeDef {
+pub(crate) fn theme_def(id: &str, customs: &Value) -> ThemeDef {
     if let Some(t) = builtin(id) {
         return t.clone();
     }
@@ -494,37 +494,37 @@ pub fn theme_def(id: &str, customs: &Value) -> ThemeDef {
 
 /// `store.ts`'s `ThemePatch`: unsaved colours shown over the theme while a picker drags.
 #[derive(Clone, Default, PartialEq)]
-pub struct ThemePatch {
-    pub colors: Vec<(String, Col)>,
-    pub graph: Option<Vec<Col>>,
+pub(crate) struct ThemePatch {
+    pub(crate) colors: Vec<(String, Col)>,
+    pub(crate) graph: Option<Vec<Col>>,
 }
 
 /// The colours Monaco draws an editor with: its theme's own, or Monaco's defaults for its kind.
 #[derive(Clone, Copy)]
-pub struct EditorColors {
-    pub foreground: Hsla,
-    pub line_number: Hsla,
-    pub line_number_active: Hsla,
-    pub indent_guide: Hsla,
-    pub whitespace: Hsla,
-    pub cursor: Hsla,
-    pub find_match: Hsla,
-    pub find_highlight: Hsla,
-    pub fold_icon: Hsla,
-    pub line_highlight: Option<Hsla>,
-    pub line_highlight_border: Option<Hsla>,
+pub(crate) struct EditorColors {
+    pub(crate) foreground: Hsla,
+    pub(crate) line_number: Hsla,
+    pub(crate) line_number_active: Hsla,
+    pub(crate) indent_guide: Hsla,
+    pub(crate) whitespace: Hsla,
+    pub(crate) cursor: Hsla,
+    pub(crate) find_match: Hsla,
+    pub(crate) find_highlight: Hsla,
+    pub(crate) fold_icon: Hsla,
+    pub(crate) line_highlight: Option<Hsla>,
+    pub(crate) line_highlight_border: Option<Hsla>,
 }
 
 /// What's drawn with now.
 #[derive(Clone)]
-pub struct Palette {
-    pub tokens: Tokens,
-    pub lanes: [Hsla; 10],
-    pub lane_text: [Hsla; 10],
-    pub editor: EditorColors,
-    pub light: bool,
+struct Palette {
+    tokens: Tokens,
+    lanes: [Hsla; 10],
+    lane_text: [Hsla; 10],
+    editor: EditorColors,
+    light: bool,
     /// Bumped on each change: what's built from colours (a file row's tint) goes by it.
-    pub version: u64,
+    version: u64,
 }
 
 impl Palette {
@@ -588,7 +588,7 @@ fn with_patch(def: &ThemeDef, patch: &ThemePatch) -> ThemeDef {
 }
 
 /// Applies `def`; the caller refreshes the windows. The same theme again does nothing and says so.
-pub fn apply(def: ThemeDef) -> bool {
+pub(crate) fn apply(def: ThemeDef) -> bool {
     let same = APPLIED.with_borrow(|(d, p)| {
         p.is_none() && d.id == def.id && d.colors == def.colors && d.graph == def.graph && d.label == def.label
     });
@@ -601,7 +601,7 @@ pub fn apply(def: ThemeDef) -> bool {
 }
 
 /// `store.ts` `preview`: shows `patch` over the applied theme without saving it; `None` goes back.
-pub fn preview(patch: Option<ThemePatch>) {
+pub(crate) fn preview(patch: Option<ThemePatch>) {
     let def = APPLIED.with_borrow(|(d, _)| d.clone());
     match &patch {
         Some(p) => show(&with_patch(&def, p)),
@@ -610,60 +610,60 @@ pub fn preview(patch: Option<ThemePatch>) {
     APPLIED.with_borrow_mut(|a| a.1 = patch);
 }
 
-pub fn applied() -> Rc<ThemeDef> {
+pub(crate) fn applied() -> Rc<ThemeDef> {
     APPLIED.with_borrow(|(d, _)| d.clone())
 }
 
-pub fn version() -> u64 {
+pub(crate) fn version() -> u64 {
     CURRENT.with_borrow(|p| p.version)
 }
 
-pub fn is_light_theme() -> bool {
+fn is_light_theme() -> bool {
     CURRENT.with_borrow(|p| p.light)
 }
 
-pub fn light_now() -> bool {
+pub(crate) fn light_now() -> bool {
     CURRENT.with_borrow(|p| p.light)
 }
 
-pub fn editor() -> EditorColors {
+pub(crate) fn editor() -> EditorColors {
     CURRENT.with_borrow(|p| p.editor)
 }
 
 /// `at(c.green, '99')`: the overview ruler's marks.
-pub fn ruler_added() -> Hsla {
+pub(crate) fn ruler_added() -> Hsla {
     Hsla { a: 0x99 as f32 / 255., ..green() }
 }
 
-pub fn ruler_removed() -> Hsla {
+pub(crate) fn ruler_removed() -> Hsla {
     Hsla { a: 0x99 as f32 / 255., ..red() }
 }
 
 /// `--yellow` at 18%: a banner.
-pub fn yellow_banner() -> Hsla {
+pub(crate) fn yellow_banner() -> Hsla {
     Hsla { a: 0.18, ..yellow() }
 }
 
 /// `--blue` at 35%: the filter's matched substring.
-pub fn filter_match() -> Hsla {
+pub(crate) fn filter_match() -> Hsla {
     Hsla { a: 0.35, ..blue() }
 }
 
 /// Chromium's range input, by `color-scheme` (the web UI leaves it unstyled).
-pub fn range_fill() -> Hsla {
+pub(crate) fn range_fill() -> Hsla {
     if is_light_theme() { c(0x0075ff) } else { c(0x99c8ff) }
 }
 
-pub fn range_track() -> Hsla {
+pub(crate) fn range_track() -> Hsla {
     if is_light_theme() { c(0xefefef) } else { c(0x3b3b3b) }
 }
 
-pub fn range_border() -> Hsla {
+pub(crate) fn range_border() -> Hsla {
     if is_light_theme() { c(0xb2b2b2) } else { c(0x858585) }
 }
 
 /// `--tg-<name>`: a tab group's and a preset's colours; a name outside the palette is gray.
-pub fn tag_group(name: &str) -> Hsla {
+pub(crate) fn tag_group(name: &str) -> Hsla {
     match name {
         "blue" => tg_blue(),
         "purple" => tg_purple(),
@@ -678,7 +678,7 @@ pub fn tag_group(name: &str) -> Hsla {
 }
 
 /// `color-mix(in srgb, a share, b)`: `share` of `a`, the rest of `b`, alpha mixed too.
-pub fn mix(a: Hsla, share: f32, b: Hsla) -> Hsla {
+pub(crate) fn mix(a: Hsla, share: f32, b: Hsla) -> Hsla {
     let (x, y) = (a.to_rgb(), b.to_rgb());
     let (ax, ay) = (x.a * share, y.a * (1. - share));
     let alpha = ax + ay;
@@ -690,23 +690,23 @@ pub fn mix(a: Hsla, share: f32, b: Hsla) -> Hsla {
 }
 
 /// `top`, with its alpha, painted over `below`: an opaque stand-in for a translucent background.
-pub fn over(top: Hsla, below: Hsla) -> Hsla {
+pub(crate) fn over(top: Hsla, below: Hsla) -> Hsla {
     mix(Hsla { a: 1., ..top }, top.a, below)
 }
 
 /// Lane colours 0-9 (`--graph-0`..`--graph-9`).
 #[inline]
-pub fn lane(i: usize) -> Hsla {
+pub(crate) fn lane(i: usize) -> Hsla {
     CURRENT.with_borrow(|p| p.lanes[i % 10])
 }
 
-pub fn lane_alpha(i: usize, alpha: f32) -> Hsla {
+pub(crate) fn lane_alpha(i: usize, alpha: f32) -> Hsla {
     Hsla { a: alpha, ..lane(i) }
 }
 
 /// The text on a lane colour (`apply.ts` `resolveColors`): the theme's, or per lane whichever contrasts more.
 #[inline]
-pub fn lane_text(i: usize) -> Hsla {
+pub(crate) fn lane_text(i: usize) -> Hsla {
     CURRENT.with_borrow(|p| p.lane_text[i % 10])
 }
 

@@ -1,0 +1,487 @@
+//! What a preset hides, shown on demand: the reveal panel under a folded row, and the hidden list of a commit's branches and tags.
+
+use super::{REVEAL_HOVER_MS, Reveal, hidden_text, panel_box, reveal_below};
+use crate::app::{GitVolt, Tab, icon};
+use crate::model::{Ghost, graph_rows};
+use crate::theme;
+use crate::ui::modal;
+use crate::ui::scrollbar::OneAxis;
+use gitvolt_core::api::Request;
+use gpui::prelude::*;
+use gpui::*;
+use std::rc::Rc;
+use std::time::Duration;
+
+impl GitVolt {
+    /// `fetchReveal` and open: the panel's rows from the core.
+    pub(crate) fn open_reveal(&mut self, ix: usize, pinned: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let Some(g) = tab.graph.clone() else { return };
+        let Some(row) = g.rows.get(ix) else { return };
+        let (key, count, fold) = match (&row.collapsed, &row.fold) {
+            (Some(c), _) => (c.key.clone(), c.count, false),
+            (_, Some(f)) => (f.key.clone(), f.count, true),
+            _ => return,
+        };
+        if let Some(r) = tab.reveal.as_ref().filter(|r| r.key == key) {
+            if pinned && !r.pinned {
+                if let Some(r) = self.tabs.get_mut(self.active).and_then(|t| t.reveal.as_mut()) {
+                    r.pinned = true;
+                }
+                cx.notify();
+            }
+            return;
+        }
+        let handle = tab.list.0.borrow().base_handle.clone();
+        let (top, view_h) = (-handle.offset().y.as_f32(), handle.bounds().size.height.as_f32());
+        let row_top = ix as f32 * crate::metrics::row_h();
+        let below = reveal_below(row_top, top, crate::metrics::row_h(), count as f32, fold);
+        let _ = view_h;
+        let repo = tab.id;
+        let limit = tab.limit;
+        let (view, pin) = self.graph_options(repo);
+        let Some(view) = view else { return };
+        if cfg!(test) {
+            return;
+        }
+        let api = self.api.clone();
+        let asked = key.clone();
+        let read = self.rt.spawn(async move {
+            api.dispatch(Request::GraphReveal {
+                repo: crate::app::core_repo(repo),
+                limit: Some(limit),
+                pin,
+                active: None,
+                view,
+                key: asked,
+                below,
+            })
+            .await
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(v)) = read.await else { return };
+            if v.is_null() {
+                return;
+            }
+            let Ok(payload) = serde_json::from_value::<gitvolt_graph::RevealPayload>(v) else { return };
+            this.update(cx, |this, cx| {
+                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                tab.reveal = Some(Reveal {
+                    key,
+                    row: ix,
+                    below,
+                    pinned,
+                    branch: payload.branch.clone(),
+                    count: payload.count,
+                    rows: Rc::new(graph_rows(&payload.rows)),
+                    tags: payload.tags.iter().map(|t| (t.row, t.text.clone())).collect(),
+                    list: UniformListScrollHandle::new(),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn close_reveal(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return false };
+        tab.reveal_hover = tab.reveal_hover.wrapping_add(1);
+        if tab.reveal.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    /// The pointer on a ⋮ or folded row: after a rest its panel opens, if Settings' hover-open is on (the default). Leaving
+    /// closes one that isn't pinned.
+    pub(crate) fn hover_reveal(&mut self, ix: usize, entered: bool, cx: &mut Context<Self>) {
+        if self.settings["collapseHoverOpen"] == false {
+            return;
+        }
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        tab.reveal_hover = tab.reveal_hover.wrapping_add(1);
+        let (generation, repo) = (tab.reveal_hover, tab.id);
+        if !entered {
+            return;
+        }
+        let timer = cx.background_executor().timer(Duration::from_millis(REVEAL_HOVER_MS));
+        cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| {
+                if this.tabs.get(this.active).is_some_and(|t| t.id == repo && t.reveal_hover == generation) {
+                    this.open_reveal(ix, false, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The pointer left a ⋮ row or its panel: an unpinned panel closes, unless it went from one to the other.
+    pub(crate) fn leave_reveal(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let (repo, generation) = (tab.id, tab.reveal_hover);
+        let timer = cx.background_executor().timer(Duration::from_millis(120));
+        cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| {
+                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                if tab.reveal_hover == generation && !tab.reveal_over && tab.reveal.as_ref().is_some_and(|r| !r.pinned)
+                {
+                    tab.reveal = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A reveal panel's row: selected in the graph if it shows there, else in the details panel alone.
+    fn select_revealed(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        if let Some(i) = tab.graph.as_ref().and_then(|g| g.by_sha.get(&id).copied()) {
+            tab.revealed = None;
+            return self.select(i, cx);
+        }
+        let repo = tab.id;
+        tab.selected = None;
+        tab.picks = Default::default();
+        tab.compare = None;
+        tab.revealed = Some(id.clone());
+        tab.commit = None;
+        tab.files = None;
+        cx.notify();
+        self.read_commit(repo, id, usize::MAX, cx);
+    }
+
+    /// The hidden list: which branches or tags fork here, each its chip, tip and Show; which preset hides them, Show all.
+    pub(crate) fn open_ghosts(
+        &mut self,
+        ghosts: Vec<Ghost>,
+        at: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const ID: &str = "ghost-pop";
+        let name = self.preset_state().map_or(String::new(), |(_, c)| c.name().to_string());
+        let now = crate::format::now();
+        let weak = cx.weak_entity();
+        let m = modal::Modal::new(ID, move |_, _| {
+            let title = hidden_text(&ghosts).1;
+            let (w, all) = (weak.clone(), ghosts.clone());
+            let button = |id: SharedString, label: &'static str| {
+                div()
+                    .id(id)
+                    .flex_none()
+                    .px(px(8.))
+                    .py(px(2.))
+                    .border_1()
+                    .border_color(theme::section_border())
+                    .rounded(px(4.))
+                    .text_size(px(12.))
+                    .text_color(theme::text_normal())
+                    .cursor_pointer()
+                    .hover(|d| d.bg(theme::hover_row()).text_color(theme::text_selected()))
+                    .child(label)
+            };
+            let rows = ghosts.iter().map(|g| {
+                let lane = g.color as usize;
+                let (w, branch, tag) = (weak.clone(), g.branch.clone(), g.tag);
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .py(px(4.))
+                    .hover(|d| d.bg(theme::hover_row()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(3.))
+                            .max_w(px(110.))
+                            .px(px(6.))
+                            .py(px(1.))
+                            .border_1()
+                            .border_color(theme::lane(lane))
+                            .rounded(px(3.))
+                            .text_color(theme::text_selected())
+                            .when(tag, |d| d.child(icon("tag", 11., theme::text_selected())))
+                            .child(div().truncate().child(g.branch.clone())),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().child(g.summary.clone()))
+                            .child(div().truncate().text_size(px(11.)).text_color(theme::text_secondary()).child(
+                                format!("{} · {}", g.author_name, crate::format::relative_time(g.author_time, now)),
+                            )),
+                    )
+                    .child(button(format!("ghost-show:{}", g.branch).into(), "Show").on_click(move |_, window, cx| {
+                        modal::close(ID, window, cx);
+                        let b = branch.clone();
+                        w.update(cx, |v, cx| if tag { v.pick_tag(b, true, cx) } else { v.pick_branch(b, true, cx) })
+                            .ok();
+                    }))
+            });
+            div()
+                .flex()
+                .flex_col()
+                .w(px(340.))
+                .py(px(4.))
+                .bg(theme::panel_bg1())
+                .border_1()
+                .border_color(theme::section_border())
+                .rounded(px(6.))
+                .shadow(crate::ui::shadow(theme::shadow_popup(), 6., 20.))
+                .text_color(theme::text_normal())
+                .child(
+                    div()
+                        .px(px(10.))
+                        .pt(px(4.))
+                        .pb(px(6.))
+                        .text_size(px(12.))
+                        .text_color(theme::text_secondary())
+                        .child(title),
+                )
+                .children(rows)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .mt(px(4.))
+                        .px(px(10.))
+                        .pt(px(6.))
+                        .pb(px(2.))
+                        .border_t_1()
+                        .border_color(theme::section_border())
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(theme::text_secondary())
+                                .child(format!("Hidden by “{name}”")),
+                        )
+                        .child(button("ghost-show-all".into(), "Show all").on_click(move |_, window, cx| {
+                            modal::close(ID, window, cx);
+                            let list = all.clone();
+                            w.update(cx, |v, cx| v.show_ghosts(list, cx)).ok();
+                        })),
+                )
+                .into_any_element()
+        })
+        .unframed()
+        .width(340.)
+        .anchored(Some(at));
+        modal::open(m, window, cx);
+    }
+}
+
+/// A reveal panel over the graph: its rows drawn as the graph's, its title on the side away from the row.
+pub(crate) fn reveal_panel(
+    tab: &Tab,
+    r: &Reveal,
+    cols: crate::model::Columns,
+    view_h: f32,
+    selected: Option<&str>,
+    cx: &mut Context<GitVolt>,
+) -> AnyElement {
+    use crate::graph::{RowGeometry, paint_row};
+    use crate::model::Col;
+    let handle = tab.list.0.borrow().base_handle.clone();
+    let offset = handle.offset().y.as_f32();
+    let (view_top, row_top) = (-offset, r.row as f32 * crate::metrics::row_h());
+    let (top, height) =
+        panel_box(r.below, row_top, view_top, view_top + view_h, crate::metrics::row_h(), r.rows.len() as f32);
+    let list_h = height - crate::metrics::row_h();
+    let fold = r.key.starts_with("fold:");
+    let word = if r.count == 1 { "commit" } else { "commits" };
+    let what = if fold { format!("{} {word} merged", r.count) } else { format!("{} hidden {word}", r.count) };
+    let key = r.key.clone();
+    let below = r.below;
+    let title = div()
+        .flex()
+        .flex_none()
+        .h(px(crate::metrics::row_h()))
+        .items_center()
+        .gap(px(6.))
+        .px(px(crate::metrics::cell_pad()))
+        .bg(theme::panel_bg1())
+        .whitespace_nowrap()
+        .child(
+            div()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::text_selected())
+                .child(r.branch.clone()),
+        )
+        .child(div().text_color(theme::text_secondary()).child(format!("· {what}")))
+        .child(crate::ui::anchor(
+            "reveal-expand",
+            div()
+                .id("reveal-expand")
+                .ml_auto()
+                .px(px(4.))
+                .rounded(px(3.))
+                .text_color(theme::blue())
+                .cursor_pointer()
+                .hover(|d| d.underline())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let k = key.clone();
+                    this.expand_view(&k, cx);
+                }))
+                .child("Expand in graph"),
+        ));
+    let rows = r.rows.clone();
+    let tags = r.tags.clone();
+    let selected = selected.map(str::to_string);
+    let hidden = tab.hidden_columns.clone();
+    let list = uniform_list(
+        "reveal-list",
+        rows.len(),
+        cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
+            let rows = rows.clone();
+            range
+                .map(|ix| {
+                    let row = &rows[ix];
+                    let on = selected.as_deref() == Some(row.id.as_ref());
+                    let geometry = RowGeometry {
+                        chips_end: 0.,
+                        graph_x: if hidden.contains(&Col::Labels) { 0. } else { cols.labels },
+                        graph_w: cols.graph,
+                        clipped: cols.clipped,
+                        selected: on,
+                        head: false,
+                    };
+                    let painter = rows.clone();
+                    let cell = |w: f32, color: Hsla, text: SharedString| {
+                        div()
+                            .flex()
+                            .flex_none()
+                            .w(px(w))
+                            .h(px(crate::metrics::row_h()))
+                            .items_center()
+                            .px(px(crate::metrics::cell_pad()))
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_color(if on { theme::text_selected() } else { color })
+                            .when(on, |d| d.bg(theme::selected_row()))
+                            .child(div().truncate().child(text))
+                    };
+                    let id = row.id.to_string();
+                    let badges = tags.iter().filter(|t| t.0 as usize == ix).map(|t| {
+                        div()
+                            .flex_none()
+                            .ml(px(6.))
+                            .px(px(5.))
+                            .border_1()
+                            .border_color(theme::section_border())
+                            .rounded(px(3.))
+                            .text_size(px(10.))
+                            .line_height(px(14.))
+                            .child(t.1.clone())
+                    });
+                    div()
+                        .id(("reveal-row", ix))
+                        .relative()
+                        .flex()
+                        .w_full()
+                        .h(px(crate::metrics::row_h()))
+                        .hover(|d| d.bg(theme::hover_row()))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.select_revealed(id.clone(), cx);
+                            }),
+                        )
+                        .child(
+                            canvas(
+                                |_, _, _| {},
+                                move |bounds, _, window, cx| {
+                                    paint_row(bounds, &painter[ix], ix, geometry, None, window, cx)
+                                },
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                        )
+                        .when(!hidden.contains(&Col::Labels), |d| d.child(div().flex_none().w(px(cols.labels))))
+                        .child(div().flex_none().w(px(cols.graph)))
+                        .child(cell(cols.message, theme::text_normal(), row.summary.clone()).children(badges))
+                        .when(!hidden.contains(&Col::Author), |d| {
+                            d.child(cell(cols.author, theme::text_disabled(), row.author.clone()))
+                        })
+                        .when(!hidden.contains(&Col::Date), |d| {
+                            d.child(cell(cols.date, theme::text_disabled(), row.date.clone()))
+                        })
+                        .when(!hidden.contains(&Col::Sha), |d| {
+                            d.child(
+                                cell(cols.sha, theme::text_disabled(), row.sha.clone())
+                                    .font_family("JetBrains Mono")
+                                    .px(px(6.)),
+                            )
+                        })
+                        .child(div().flex_1().h(px(crate::metrics::row_h())).when(on, |d| d.bg(theme::selected_row())))
+                        .into_any_element()
+                })
+                .collect()
+        }),
+    )
+    .track_scroll(&r.list)
+    .one_axis()
+    .h(px(list_h));
+    deferred(
+        div()
+            .id("reveal-panel")
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(top + offset))
+            .h(px(height))
+            .flex()
+            .flex_col()
+            .occlude()
+            .bg(theme::panel_bg())
+            .shadow(vec![
+                BoxShadow {
+                    color: theme::section_border(),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(1.),
+                    inset: false,
+                },
+                BoxShadow {
+                    color: theme::shadow_popup(),
+                    offset: point(px(0.), px(8.)),
+                    blur_radius: px(24.),
+                    spread_radius: px(0.),
+                    inset: false,
+                },
+            ])
+            .on_hover(cx.listener(|this, entered: &bool, _, cx| {
+                if let Some(tab) = this.tabs.get_mut(this.active) {
+                    tab.reveal_over = *entered;
+                }
+                if !*entered {
+                    this.leave_reveal(cx);
+                }
+            }))
+            .when(below, |d| d.flex_col_reverse())
+            .child(title)
+            .child(list),
+    )
+    .with_priority(2)
+    .into_any_element()
+}

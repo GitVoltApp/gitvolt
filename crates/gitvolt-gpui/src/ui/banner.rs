@@ -6,21 +6,21 @@ use gpui::prelude::*;
 use gpui::*;
 
 #[derive(Clone)]
-pub struct BannerAction {
-    pub label: SharedString,
-    pub run: super::Action,
+pub(crate) struct BannerAction {
+    pub(crate) label: SharedString,
+    pub(crate) run: super::Action,
 }
 
 #[derive(Clone)]
-pub struct Banner {
-    pub id: SharedString,
-    pub text: SharedString,
+pub(crate) struct Banner {
+    pub(crate) id: SharedString,
+    pub(crate) text: SharedString,
     /// `--orange` (autostash), `--blue` (recovery).
-    pub accent: Hsla,
-    pub actions: Vec<BannerAction>,
+    pub(crate) accent: Hsla,
+    pub(crate) actions: Vec<BannerAction>,
 }
 
-pub fn banners(list: &[Banner]) -> Option<AnyElement> {
+pub(crate) fn banners(list: &[Banner]) -> Option<AnyElement> {
     if list.is_empty() {
         return None;
     }

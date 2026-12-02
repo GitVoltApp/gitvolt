@@ -1,0 +1,287 @@
+use super::*;
+use crate::ui::arm::Tone;
+use crate::write::call;
+use crate::write::testing::{Fixture, git};
+use serde_json::{Value, json};
+use std::prelude::v1::test;
+
+#[test]
+fn names_are_checked_as_git_does() {
+    assert_eq!(branch_name_error("feature/x"), None);
+    assert_eq!(branch_name_error("").as_deref(), Some("Enter a branch name"));
+    assert_eq!(branch_name_error("a b").as_deref(), Some("A branch name can't contain spaces or ~ ^ : ? * [ \\"));
+    assert_eq!(branch_name_error("a..b").as_deref(), Some("A branch name can't contain .."));
+    assert_eq!(
+        branch_name_error("x/.y").as_deref(),
+        Some("No part of a branch name can start with . or end with .lock")
+    );
+    assert_eq!(tag_name_error("-x").as_deref(), Some("A tag name can't start with -"));
+}
+
+#[tokio::test]
+async fn create_checkout_rename_and_delete_a_branch() {
+    let f = Fixture::new().await;
+    let (repo, wt) = (f.repo, f.worktree.clone());
+    let head = f.git(&["rev-parse", "HEAD"]);
+    f.ok(call("createBranch", json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "name": "feature/x", "start": head, "startRef": "refs/heads/main", "checkout": true, "expect": { "head": null, "refs": { "refs/heads/feature/x": null } }, "confirmAutostash": false }))).await;
+    assert_eq!(f.git(&["branch", "--show-current"]), "feature/x");
+    f.ok(call("checkout", json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "target": { "kind": "branch", "name": "main" }, "onDiverged": null, "expect": { "head": head, "refs": { "refs/heads/main": head } }, "confirmAutostash": false }))).await;
+    assert_eq!(f.git(&["branch", "--show-current"]), "main");
+    f.ok(call("checkout", json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "target": { "kind": "detached", "oid": head }, "onDiverged": null, "expect": { "head": head, "refs": {} }, "confirmAutostash": false }))).await;
+    assert_eq!(f.git(&["branch", "--show-current"]), "");
+    f.ok(call("checkout", json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "target": { "kind": "branch", "name": "main" }, "onDiverged": null, "expect": { "head": head, "refs": {} }, "confirmAutostash": false }))).await;
+    f.ok(call("renameBranch", json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "from": "feature/x", "to": "feature/y", "expect": { "head": null, "refs": { "refs/heads/feature/x": head, "refs/heads/feature/y": null } } }))).await;
+    assert!(f.git(&["branch"]).contains("feature/y"));
+    // Unmerged: the core says so first, and force takes it, and undo brings it back.
+    f.git(&["checkout", "-q", "feature/y"]);
+    f.write("n.txt", "n\n");
+    f.git(&["add", "."]);
+    f.git(&["commit", "-qm", "Unmerged"]);
+    f.git(&["checkout", "-q", "main"]);
+    let tip = f.git(&["rev-parse", "feature/y"]);
+    let del = |force: bool| {
+        call(
+            "deleteBranch",
+            json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "branch": "feature/y", "local": true, "remote": null, "force": force, "expect": { "head": null, "refs": { "refs/heads/feature/y": tip } } }),
+        )
+    };
+    let asked = f.ok(del(false)).await;
+    assert_eq!(asked["outcome"]["status"], "unmerged");
+    assert!(f.git(&["branch"]).contains("feature/y"), "nothing ran");
+    let r = f.ok(del(true)).await;
+    assert!(!f.git(&["branch"]).contains("feature/y"));
+    let entry = r["journal"]["undo"]["entry"].as_u64().unwrap();
+    f.ok(call("undo", json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "entry": entry, "confirm": null, "confirmAutostash": false, "withoutIndex": false, "confirmDiscard": false }))).await;
+    assert!(f.git(&["branch"]).contains("feature/y"));
+}
+
+#[tokio::test]
+async fn checking_out_over_conflicting_changes_asks_about_the_autostash() {
+    let f = Fixture::new().await;
+    let (repo, wt) = (f.repo, f.worktree.clone());
+    f.git(&["checkout", "-q", "-b", "other"]);
+    f.write("a.txt", "other's\n");
+    f.git(&["commit", "-qam", "Other"]);
+    f.git(&["checkout", "-q", "main"]);
+    f.write("a.txt", "mine\n");
+    let (head, tip) = (f.git(&["rev-parse", "HEAD"]), f.git(&["rev-parse", "other"]));
+    let body = |confirm: bool| {
+        call(
+            "checkout",
+            json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "target": { "kind": "branch", "name": "other" }, "onDiverged": null, "expect": { "head": head, "refs": { "refs/heads/other": tip } }, "confirmAutostash": confirm }),
+        )
+    };
+    let e = f.send(body(false)).await.unwrap_err();
+    let q = crate::write::question(&e, Default::default()).expect("the clean-restore question");
+    assert_eq!(q.flag, crate::write::Flag::Autostash);
+    f.ok(body(true)).await;
+    assert_eq!(f.git(&["branch", "--show-current"]), "other");
+    assert!(!f.git(&["stash", "list"]).is_empty(), "the changes are in a stash");
+}
+
+#[tokio::test]
+async fn reset_soft_mixed_and_hard_with_its_question() {
+    let f = Fixture::new().await;
+    let (repo, wt) = (f.repo, f.worktree.clone());
+    let (top, base) = (f.git(&["rev-parse", "HEAD"]), f.git(&["rev-parse", "HEAD~1"]));
+    let body = |to: &str, mode: &str, head: &str, discard: bool| {
+        call(
+            "reset",
+            json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "to": to, "mode": mode, "expect": { "head": head, "refs": {} }, "discard": discard }),
+        )
+    };
+    f.ok(body(&base, "soft", &top, false)).await;
+    assert!(f.git(&["status", "--porcelain"]).starts_with('M'), "soft keeps it staged");
+    f.ok(body(&top, "mixed", &base, false)).await;
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), top);
+    f.write("a.txt", "dirty\n");
+    let e = f.send(body(&base, "hard", &top, false)).await.unwrap_err();
+    let q = crate::write::question(&e, Default::default()).expect("the reset question");
+    assert_eq!(q.req.tone, Tone::Danger);
+    assert!(q.req.arm.contains("discard changes"), "{}", q.req.arm);
+    f.ok(body(&base, "hard", &top, true)).await;
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), base);
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
+}
+
+#[tokio::test]
+async fn merge_rebase_fast_forward_and_the_preview() {
+    let f = Fixture::new().await;
+    let (repo, wt) = (f.repo, f.worktree.clone());
+    f.git(&["checkout", "-q", "-b", "side"]);
+    f.write("s.txt", "s\n");
+    f.git(&["add", "."]);
+    f.git(&["commit", "-qm", "Side"]);
+    f.git(&["checkout", "-q", "main"]);
+    // Behind: Fast-forward main to side.
+    let p = f
+        .ok(call(
+            "integratePreview",
+            json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "kind": "merge", "target": "side" }),
+        ))
+        .await;
+    assert_eq!(p["conflicts"].as_array().map(Vec::len), Some(0));
+    let body = |kind: &str, target: &str, ff: bool| {
+        let mut params = json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "kind": kind, "target": target, "confirm": { "autostash": false } });
+        if ff {
+            params["ffOnly"] = json!(true);
+        }
+        call("integrate", params)
+    };
+    let r = f.ok(body("merge", "side", true)).await;
+    assert_eq!(r["outcome"]["status"], "done");
+    assert_eq!(f.git(&["log", "-1", "--format=%s"]), "Side");
+    // Merge makes a merge commit once they've diverged.
+    f.git(&["checkout", "-q", "-b", "two", "HEAD~1"]);
+    f.write("t.txt", "t\n");
+    f.git(&["add", "."]);
+    f.git(&["commit", "-qm", "Two"]);
+    f.git(&["checkout", "-q", "main"]);
+    f.ok(body("merge", "two", false)).await;
+    assert_eq!(f.git(&["log", "-1", "--format=%p"]).split(' ').count(), 2);
+    // Rebase replays.
+    f.git(&["checkout", "-q", "-b", "three", "HEAD~2"]);
+    f.write("u.txt", "u\n");
+    f.git(&["add", "."]);
+    f.git(&["commit", "-qm", "Three"]);
+    f.ok(body("rebase", "main", false)).await;
+    assert_eq!(f.git(&["log", "-1", "--format=%s"]), "Three");
+    assert_eq!(f.git(&["merge-base", "--is-ancestor", "main", "HEAD"]), "");
+    // Fast-forward another branch in place.
+    f.git(&["checkout", "-q", "main"]);
+    f.git(&["branch", "behind", "HEAD~1"]);
+    let main = f.git(&["rev-parse", "HEAD"]);
+    f.ok(call("fastForward", json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "branch": "behind", "to": "main", "expect": { "head": null, "refs": {} } }))).await;
+    assert_eq!(f.git(&["rev-parse", "behind"]), main);
+}
+
+#[tokio::test]
+async fn a_merge_that_conflicts_stops_and_abort_puts_it_back() {
+    let f = Fixture::new().await;
+    let (repo, wt) = (f.repo, f.worktree.clone());
+    f.git(&["checkout", "-q", "-b", "side"]);
+    f.write("a.txt", "side\n");
+    f.git(&["commit", "-qam", "Side"]);
+    f.git(&["checkout", "-q", "main"]);
+    f.write("a.txt", "main\n");
+    f.git(&["commit", "-qam", "Main"]);
+    let head = f.git(&["rev-parse", "HEAD"]);
+    let p = f
+        .ok(call(
+            "integratePreview",
+            json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "kind": "merge", "target": "side" }),
+        ))
+        .await;
+    assert_eq!(p["conflicts"].as_array().map(Vec::len), Some(1));
+    let r = f.ok(call("integrate", json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "kind": "merge", "target": "side", "confirm": { "autostash": false } }))).await;
+    assert_eq!(r["outcome"]["status"], "stopped");
+    assert!(f.git(&["status", "--porcelain"]).contains("UU a.txt"));
+    f.ok(call("mergeAbort", json!({ "repo": crate::app::core_repo(repo), "worktree": wt }))).await;
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
+}
+
+#[tokio::test]
+async fn cherry_pick_revert_and_no_commit() {
+    let f = Fixture::new().await;
+    let (repo, wt) = (f.repo, f.worktree.clone());
+    f.git(&["checkout", "-q", "-b", "side", "HEAD~1"]);
+    f.write("s.txt", "s\n");
+    f.git(&["add", "."]);
+    f.git(&["commit", "-qm", "Side"]);
+    let pick = f.git(&["rev-parse", "HEAD"]);
+    f.git(&["checkout", "-q", "main"]);
+    let head = f.git(&["rev-parse", "HEAD"]);
+    let body = |method: &str, oid: &str, no_commit: bool, head: &str| {
+        call(
+            method,
+            json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "oids": [oid], "noCommit": no_commit, "expect": { "head": head, "refs": {} }, "confirm": { "autostash": false } }),
+        )
+    };
+    let r = f.ok(body("cherryPick", &pick, false, &head)).await;
+    assert_eq!(r["outcome"]["status"], "done");
+    assert_eq!(f.git(&["log", "-1", "--format=%s"]), "Side");
+    let head = f.git(&["rev-parse", "HEAD"]);
+    f.ok(body("revert", &head, false, &head)).await;
+    assert!(f.git(&["log", "-1", "--format=%s"]).starts_with("Revert"));
+    let head = f.git(&["rev-parse", "HEAD"]);
+    let r = f.ok(body("cherryPick", &pick, true, &head)).await;
+    assert_eq!(r["outcome"]["committed"], false);
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), head, "without committing");
+    assert!(f.git(&["status", "--porcelain"]).contains("A  s.txt"));
+}
+
+#[tokio::test]
+async fn tags_create_annotated_delete_and_push() {
+    let f = Fixture::new().await;
+    let bare = f.bare_origin();
+    let (repo, wt) = (f.repo, f.worktree.clone());
+    let head = f.git(&["rev-parse", "HEAD"]);
+    let make = |name: &str, message: Value| {
+        call(
+            "createTag",
+            json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "name": name, "target": head, "message": message }),
+        )
+    };
+    f.ok(make("v1", Value::Null)).await;
+    f.ok(make("v2", json!("A message"))).await;
+    assert_eq!(f.git(&["cat-file", "-t", "v1"]), "commit");
+    assert_eq!(f.git(&["cat-file", "-t", "v2"]), "tag");
+    f.ok(call(
+        "pushTags",
+        json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "remote": "origin", "tag": "v1" }),
+    ))
+    .await;
+    assert!(git(&bare, &["tag"]).contains("v1"));
+    f.ok(call(
+        "pushTags",
+        json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "remote": "origin", "tag": null }),
+    ))
+    .await;
+    assert!(git(&bare, &["tag"]).contains("v2"));
+    f.ok(call(
+        "deleteTag",
+        json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "name": "v1", "local": true, "remote": "origin" }),
+    ))
+    .await;
+    assert!(!f.git(&["tag"]).contains("v1"));
+    assert!(!git(&bare, &["tag"]).contains("v1"));
+}
+
+#[tokio::test]
+async fn set_upstream_and_a_remote_delete_with_its_lease() {
+    let f = Fixture::new().await;
+    let bare = f.bare_origin();
+    let (repo, wt) = (f.repo, f.worktree.clone());
+    f.git(&["branch", "x"]);
+    f.git(&["push", "-q", "origin", "x"]);
+    f.ok(call("setUpstream", json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "branch": "x", "upstream": { "remote": "origin", "branch": "x" } }))).await;
+    assert_eq!(f.git(&["rev-parse", "--abbrev-ref", "x@{u}"]), "origin/x");
+    f.ok(call(
+        "setUpstream",
+        json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "branch": "x", "upstream": null }),
+    ))
+    .await;
+    assert!(!f.git(&["config", "--list"]).contains("branch.x.merge"));
+    let tracking = f.git(&["rev-parse", "origin/x"]);
+    f.ok(call("deleteBranch", json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "branch": "x", "local": false, "remote": { "remote": "origin", "branch": "x", "lease": tracking }, "force": false, "expect": { "head": null, "refs": {} } }))).await;
+    assert!(!git(&bare, &["branch"]).contains('x'));
+}
+
+#[tokio::test]
+async fn a_file_restores_from_a_commit_and_asks_over_its_own_changes() {
+    let f = Fixture::new().await;
+    let (repo, wt) = (f.repo, f.worktree.clone());
+    let old = f.git(&["rev-parse", "HEAD~1"]);
+    f.write("b.txt", "dirty\n");
+    let body = |confirm: bool| {
+        call(
+            "restoreFile",
+            json!({ "repo": crate::app::core_repo(repo), "worktree": wt, "sha": old, "path": "b.txt", "confirm": confirm }),
+        )
+    };
+    let e = f.send(body(false)).await.unwrap_err();
+    assert!(crate::write::question(&e, Default::default()).is_some_and(|q| q.flag == crate::write::Flag::Discard));
+    f.ok(body(true)).await;
+    assert_eq!(f.read("b.txt"), "b\n");
+}

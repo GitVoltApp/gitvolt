@@ -1,4 +1,4 @@
-//! `ui/RefPicker.tsx`: a small searchable list anchored under a button: the toolbar's branch picker, Set upstream, the
+//! A small searchable list anchored under a button (`ui/src/ui/RefPicker.tsx`): the toolbar's branch picker, Set upstream, the
 //! graph header's pin. Typing filters by substring; ↑, ↓ move, Enter picks, Esc closes, a press outside closes it. Opened
 //! by a press: a release on an item picks it. While it's open it owns the keyboard, as a menu does.
 
@@ -19,37 +19,37 @@ const ROW_H: f32 = 24.;
 const HEAD_H: f32 = 30.2 + 12.;
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct PickItem {
-    pub id: SharedString,
-    pub label: SharedString,
-    pub detail: Option<SharedString>,
-    pub icon: Option<&'static str>,
-    pub current: bool,
-    pub tooltip: Option<SharedString>,
+pub(crate) struct PickItem {
+    pub(crate) id: SharedString,
+    pub(crate) label: SharedString,
+    pub(crate) detail: Option<SharedString>,
+    pub(crate) icon: Option<&'static str>,
+    pub(crate) current: bool,
+    pub(crate) tooltip: Option<SharedString>,
 }
 
 type OnPick = Rc<dyn Fn(&PickItem, &mut Window, &mut App)>;
 
 /// The toggle right of the search box (the branch picker's alphabetical or recent).
 #[derive(Clone)]
-pub struct PickToggle {
-    pub icon: &'static str,
-    pub label: SharedString,
-    pub run: super::Action,
+pub(crate) struct PickToggle {
+    pub(crate) icon: &'static str,
+    pub(crate) label: SharedString,
+    pub(crate) run: super::Action,
 }
 
-pub struct PickRequest {
+pub(crate) struct PickRequest {
     /// What opened it: a press on it closes it, and it doesn't reopen.
-    pub key: Option<SharedString>,
+    pub(crate) key: Option<SharedString>,
     /// The box it opens under.
-    pub anchor: Bounds<Pixels>,
-    pub items: Vec<PickItem>,
-    pub placeholder: SharedString,
-    pub toggle: Option<PickToggle>,
-    pub on_pick: OnPick,
+    pub(crate) anchor: Bounds<Pixels>,
+    pub(crate) items: Vec<PickItem>,
+    pub(crate) placeholder: SharedString,
+    pub(crate) toggle: Option<PickToggle>,
+    pub(crate) on_pick: OnPick,
 }
 
-pub struct Picker {
+pub(crate) struct Picker {
     key: Option<SharedString>,
     anchor: Bounds<Pixels>,
     items: Rc<Vec<PickItem>>,
@@ -65,7 +65,7 @@ pub struct Picker {
 }
 
 /// `shown`: the items whose label holds the query.
-pub fn filtered(items: &[PickItem], query: &str) -> Vec<usize> {
+fn filtered(items: &[PickItem], query: &str) -> Vec<usize> {
     let q = query.trim().to_lowercase();
     (0..items.len()).filter(|i| q.is_empty() || items[*i].label.to_lowercase().contains(&q)).collect()
 }
@@ -75,7 +75,7 @@ fn current_of(items: &[PickItem], shown: &[usize]) -> usize {
 }
 
 /// Opens it. A press on `key`'s control that closed it swallows this.
-pub fn open(req: PickRequest, window: &mut Window, cx: &mut App) {
+pub(crate) fn open(req: PickRequest, window: &mut Window, cx: &mut App) {
     if let (Some(k), Some(sw)) = (&req.key, &Ui::get(cx).swallow_anchor)
         && k == sw
     {
@@ -142,7 +142,7 @@ pub fn open(req: PickRequest, window: &mut Window, cx: &mut App) {
 }
 
 /// Opens it under a control marked with `ui::anchor(key, ..)`, or at (`fallback`).
-pub fn open_below(
+pub(crate) fn open_below(
     key: impl Into<SharedString>,
     items: Vec<PickItem>,
     placeholder: impl Into<SharedString>,
@@ -168,16 +168,16 @@ pub fn open_below(
     );
 }
 
-pub fn is_open(cx: &App) -> bool {
+fn is_open(cx: &App) -> bool {
     Ui::get(cx).picker.is_some()
 }
 
-pub fn is_open_on(key: &str, cx: &App) -> bool {
+pub(crate) fn is_open_on(key: &str, cx: &App) -> bool {
     Ui::get(cx).picker.as_ref().is_some_and(|p| p.key.as_deref() == Some(key))
 }
 
 /// For the toggle: the items anew, the cursor back on the current one.
-pub fn set_items(items: Vec<PickItem>, toggle: Option<PickToggle>, cx: &mut App) {
+pub(crate) fn set_items(items: Vec<PickItem>, toggle: Option<PickToggle>, cx: &mut App) {
     let Some(q) = Ui::get(cx).picker.as_ref().map(|p| p.input.read(cx).text().to_string()) else { return };
     if let Some(p) = Ui::get_mut(cx).picker.as_mut() {
         let shown = filtered(&items, &q);
@@ -190,7 +190,7 @@ pub fn set_items(items: Vec<PickItem>, toggle: Option<PickToggle>, cx: &mut App)
     cx.refresh_windows();
 }
 
-pub fn close(window: &mut Window, cx: &mut App) {
+fn close(window: &mut Window, cx: &mut App) {
     let Some(p) = Ui::get_mut(cx).picker.take() else { return };
     if let Some(back) = p.return_to {
         window.focus(&back, cx);
@@ -213,7 +213,7 @@ fn pick_cursor(window: &mut Window, cx: &mut App) {
 }
 
 /// For a script: where an item's row is, and the picker's items as text.
-pub fn row_point(text: &str, cx: &App) -> Option<Point<Pixels>> {
+pub(crate) fn row_point(text: &str, cx: &App) -> Option<Point<Pixels>> {
     let p = Ui::get(cx).picker.as_ref()?;
     let row = p.shown.iter().position(|i| p.items[*i].label.contains(text))?;
     let top = p.bounds.origin.y.as_f32() + HEAD_H + row as f32 * ROW_H + ROW_H / 2.;
@@ -221,12 +221,12 @@ pub fn row_point(text: &str, cx: &App) -> Option<Point<Pixels>> {
 }
 
 /// For the real-input flows: the rows shown and the point to press.
-pub fn rows_at(cx: &App) -> Vec<serde_json::Value> {
+pub(crate) fn rows_at(cx: &App) -> Vec<serde_json::Value> {
     let Some(p) = Ui::get(cx).picker.as_ref() else { return Vec::new() };
     p.shown.iter().enumerate().map(|(row, i)| serde_json::json!({ "label": p.items[*i].label.to_string(), "x": p.bounds.origin.x.as_f32() + 40., "y": p.bounds.origin.y.as_f32() + HEAD_H + row as f32 * ROW_H + ROW_H / 2. })).collect()
 }
 
-pub fn shown(cx: &App) -> Vec<String> {
+pub(crate) fn shown(cx: &App) -> Vec<String> {
     Ui::get(cx).picker.as_ref().map_or(Vec::new(), |p| p.shown.iter().map(|i| p.items[*i].label.to_string()).collect())
 }
 

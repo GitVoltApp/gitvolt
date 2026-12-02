@@ -9,7 +9,7 @@ const UNITS: [(&str, &str, f64); 6] = [
     ("minute", "m", 60.),
 ];
 
-pub fn now() -> f64 {
+pub(crate) fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64()
 }
 
@@ -35,7 +35,7 @@ fn relative(n: i64, unit: &str) -> String {
 }
 
 /// "3 days ago" from unix seconds.
-pub fn relative_time(unix_seconds: i64, now: f64) -> String {
+pub(crate) fn relative_time(unix_seconds: i64, now: f64) -> String {
     let diff = unix_seconds as f64 - now;
     for (unit, _, secs) in UNITS {
         if diff.abs() >= secs {
@@ -47,7 +47,7 @@ pub fn relative_time(unix_seconds: i64, now: f64) -> String {
 
 /// The compact form, for narrow columns: "now", "5m", "3h", "2d", "3w", "9mo", "2y" (a time ahead of
 /// `now`, clock skew, reads as its distance).
-pub fn compact_relative_time(unix_seconds: i64, now: f64) -> String {
+pub(crate) fn compact_relative_time(unix_seconds: i64, now: f64) -> String {
     let diff = (now - unix_seconds as f64).abs();
     for (_, short, secs) in UNITS {
         if diff >= secs {
@@ -59,7 +59,7 @@ pub fn compact_relative_time(unix_seconds: i64, now: f64) -> String {
 
 /// "512 B", "106.7 KB", "4.2 MB"; "—" with no size.
 /// A relative date's tooltip: the precise date and time in the user's format, with the time zone.
-pub fn date_with_zone(unix_seconds: i64, _format: &str) -> String {
+pub(crate) fn date_with_zone(unix_seconds: i64, _format: &str) -> String {
     use chrono::TimeZone;
     let date = crate::model::format_date(unix_seconds);
     match chrono::Local.timestamp_opt(unix_seconds, 0).single() {
@@ -68,7 +68,7 @@ pub fn date_with_zone(unix_seconds: i64, _format: &str) -> String {
     }
 }
 
-pub fn format_bytes(n: Option<u64>) -> String {
+pub(crate) fn format_bytes(n: Option<u64>) -> String {
     match n {
         None => "—".into(),
         Some(n) if n < 1024 => format!("{n} B"),

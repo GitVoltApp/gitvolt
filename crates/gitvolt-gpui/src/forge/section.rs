@@ -21,7 +21,7 @@ const FILTERS: [(MrFilter, &str, &str, &str); 3] = [
     (MrFilter::All, "all", "All", "Show every open one"),
 ];
 
-pub fn state_colour(s: MrState) -> Hsla {
+pub(super) fn state_colour(s: MrState) -> Hsla {
     match s {
         MrState::Open => theme::green(),
         MrState::Draft => theme::text_secondary(),
@@ -31,7 +31,7 @@ pub fn state_colour(s: MrState) -> Hsla {
     }
 }
 
-pub fn state_glyph(s: MrState) -> &'static str {
+fn state_glyph(s: MrState) -> &'static str {
     match s {
         MrState::Open => "git-pull-request",
         MrState::Draft => "git-pull-request-draft",
@@ -47,14 +47,14 @@ fn turning(name: &'static str, size: f32, color: Hsla, _key: impl Into<ElementId
 }
 
 /// The badge's icon: one per state, coloured by it. A merge under way turns, for the moments it lasts.
-pub fn state_icon(s: MrState, size: f32) -> AnyElement {
+pub(crate) fn state_icon(s: MrState, size: f32) -> AnyElement {
     if s == MrState::Merging {
         return turning("loader-circle", size, state_colour(s), SharedString::from(format!("mr-merging-{size}")));
     }
     icon(state_glyph(s), size, state_colour(s)).into_any_element()
 }
 
-pub fn state_icon_coloured(s: MrState, size: f32, color: Hsla) -> AnyElement {
+pub(super) fn state_icon_coloured(s: MrState, size: f32, color: Hsla) -> AnyElement {
     if s == MrState::Merging {
         return turning("loader-circle", size, color, SharedString::from(format!("mr-merging-c-{size}")));
     }
@@ -63,7 +63,7 @@ pub fn state_icon_coloured(s: MrState, size: f32, color: Hsla) -> AnyElement {
 
 /// A running pipeline's icon turns: it's something working, not an idle animation. It runs on the forge, so it stands
 /// still while the window is in the background.
-pub fn pipeline_icon(p: &ForgePipeline, size: f32) -> AnyElement {
+pub(super) fn pipeline_icon(p: &ForgePipeline, size: f32) -> AnyElement {
     let (glyph, color) = match p.status {
         PipelineStatus::Pending => ("circle-dashed", theme::yellow()),
         PipelineStatus::Running => ("loader-circle", theme::blue()),
@@ -79,7 +79,7 @@ pub fn pipeline_icon(p: &ForgePipeline, size: f32) -> AnyElement {
 }
 
 /// A remote's forge by its host, with the profile's override.
-pub fn remote_kinds(tab: &Tab, overrides: &serde_json::Value) -> HashMap<String, ForgeKind> {
+pub(crate) fn remote_kinds(tab: &Tab, overrides: &serde_json::Value) -> HashMap<String, ForgeKind> {
     let mut out = HashMap::new();
     for r in tab.info["remotes"].as_array().into_iter().flatten() {
         let Some(name) = r["name"].as_str() else { continue };
@@ -92,8 +92,8 @@ pub fn remote_kinds(tab: &Tab, overrides: &serde_json::Value) -> HashMap<String,
     out
 }
 
-/// `RemoteIcon`: the project owner's picture once it's loaded, else the forge's mark, else a cloud.
-pub fn remote_icon(_remote: &str, kind: Option<ForgeKind>, owner: Option<&str>, size: f32) -> AnyElement {
+/// The project owner's picture once it's loaded, else the forge's mark, else a cloud (web: `RemoteIcon`).
+pub(crate) fn remote_icon(_remote: &str, kind: Option<ForgeKind>, owner: Option<&str>, size: f32) -> AnyElement {
     if let (Some(url), Some(_)) = (owner, kind)
         && let Some(picture) = crate::avatars::image_for_url(url)
     {
@@ -112,7 +112,7 @@ pub fn remote_icon(_remote: &str, kind: Option<ForgeKind>, owner: Option<&str>, 
 }
 
 /// The dim "main" chip on the remote whose forge project the repo's MRs/PRs target.
-pub fn main_chip(remote: &str, kind: Option<ForgeKind>, chosen: bool) -> impl IntoElement + use<> {
+pub(crate) fn main_chip(remote: &str, kind: Option<ForgeKind>, chosen: bool) -> impl IntoElement + use<> {
     let noun =
         if matches!(kind, Some(ForgeKind::GitHub | ForgeKind::Forgejo)) { "pull requests" } else { "merge requests" };
     let text = if chosen {
@@ -138,7 +138,7 @@ pub fn main_chip(remote: &str, kind: Option<ForgeKind>, chosen: bool) -> impl In
 }
 
 /// A dim warning after a remote's name: why its forge project couldn't be loaded.
-pub fn lookup_warning(why: &str) -> impl IntoElement + use<> {
+pub(crate) fn lookup_warning(why: &str) -> impl IntoElement + use<> {
     tip(
         format!("Not on the forge: {why}"),
         div().flex().flex_none().opacity(0.7).child(icon("triangle-alert", 13., theme::orange())),
@@ -147,7 +147,7 @@ pub fn lookup_warning(why: &str) -> impl IntoElement + use<> {
 
 /// What a row carries at its end: a Local row's badge; an MR/PR row's pipeline, only when it needs a look (the hover card says the
 /// rest), and its mark when it's set to merge by itself.
-pub fn row_trailing(
+pub(crate) fn row_trailing(
     kind: &ItemKind,
     tab: u32,
     forge: Option<ForgeKind>,
@@ -201,7 +201,7 @@ fn head_button(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
 }
 
 /// The section header's stale note, refresh and filter.
-pub fn head_actions(tab: &Tab, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
+pub(crate) fn head_actions(tab: &Tab, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
     let Some(kind) = tab.forge.kind else { return Vec::new() };
     let mut out = Vec::new();
     if let Some(text) = stale_text(&tab.forge, now_ms()) {

@@ -88,7 +88,7 @@ fn by_name(name: &str) -> Option<&'static str> {
 }
 
 /// A fence's language: Shiki's id or alias.
-pub fn by_fence(name: &str) -> Option<&'static str> {
+pub(crate) fn by_fence(name: &str) -> Option<&'static str> {
     by_name(&name.to_ascii_lowercase())
 }
 
@@ -105,7 +105,7 @@ fn interpreter(first_line: &str) -> Option<&str> {
 }
 
 /// The grammar for `path`, whose first line is `first_line`; `None` is plain text.
-pub fn detect(path: &str, first_line: &str) -> Option<&'static str> {
+fn detect(path: &str, first_line: &str) -> Option<&'static str> {
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
     if let Some(found) = table(FILENAMES, &name) {
         return Some(found);
@@ -123,7 +123,7 @@ pub fn detect(path: &str, first_line: &str) -> Option<&'static str> {
 }
 
 /// `detect`, or plain text above the highlighting limit (1 MiB or 20k lines).
-pub fn highlight_language(path: &str, text: &str) -> Option<&'static str> {
+pub(crate) fn highlight_language(path: &str, text: &str) -> Option<&'static str> {
     if text.len() > HIGHLIGHT_MAX_BYTES || text.bytes().filter(|b| *b == b'\n').count() > HIGHLIGHT_MAX_LINES {
         return None;
     }

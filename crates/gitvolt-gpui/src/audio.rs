@@ -1,4 +1,4 @@
-//! A repository's sounds, played in the diff (the web's `<audio controls>`): one at a time, on a thread of its own that
+//! A repository's sounds, played in the diff (the web's `<audio controls>`, `ui/src/media/MediaDiff.tsx`): one at a time, on a thread of its own that
 //! holds the system's default output (cpal on ALSA, through rodio) and decodes with Symphonia (WAV, FLAC, MP3, Ogg
 //! Vorbis). The output opens on the first Play and stays; nothing runs while nothing plays. The UI reads `state()` and
 //! redraws while a sound plays (`GitVolt::follow_audio`), and only then.
@@ -8,16 +8,16 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// Which sound: the bytes' address and the side, so another file's or side's Play starts its own.
-pub type SoundId = (usize, usize);
+pub(crate) type SoundId = (usize, usize);
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct State {
-    pub id: Option<SoundId>,
-    pub playing: bool,
-    pub pos: Duration,
-    pub total: Option<Duration>,
+pub(crate) struct State {
+    pub(crate) id: Option<SoundId>,
+    pub(crate) playing: bool,
+    pub(crate) pos: Duration,
+    pub(crate) total: Option<Duration>,
     /// Why the last Play didn't (no output device, a format Symphonia doesn't read).
-    pub error: Option<String>,
+    pub(crate) error: Option<String>,
 }
 
 enum Cmd {
@@ -45,7 +45,7 @@ fn audio() -> &'static Audio {
     })
 }
 
-pub fn state() -> State {
+pub(crate) fn state() -> State {
     AUDIO.get().and_then(|a| a.state.lock().ok().map(|s| s.clone())).unwrap_or_default()
 }
 
@@ -54,7 +54,7 @@ fn send(cmd: Cmd) {
 }
 
 /// Plays `bytes` from the start, or carries on with it if it's the one paused.
-pub fn play(id: SoundId, bytes: Arc<Vec<u8>>) {
+pub(crate) fn play(id: SoundId, bytes: Arc<Vec<u8>>) {
     let s = state();
     if s.id == Some(id) && !s.playing && s.error.is_none() && s.total.is_none_or(|t| s.pos < t) {
         return send(Cmd::Resume);
@@ -62,18 +62,18 @@ pub fn play(id: SoundId, bytes: Arc<Vec<u8>>) {
     send(Cmd::Play { id, bytes });
 }
 
-pub fn pause() {
+pub(crate) fn pause() {
     send(Cmd::Pause);
 }
 
 /// Stops what plays, when the file it's from goes.
-pub fn stop() {
+pub(crate) fn stop() {
     if AUDIO.get().is_some() {
         send(Cmd::Stop);
     }
 }
 
-pub fn seek(to: Duration) {
+pub(crate) fn seek(to: Duration) {
     send(Cmd::Seek(to));
 }
 
@@ -192,7 +192,7 @@ thread_local! {
 
 impl crate::app::GitVolt {
     /// Redraws a few times a second while a sound plays, for its time and bar; stops once it's paused or done.
-    pub fn follow_audio(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn follow_audio(&mut self, cx: &mut gpui::Context<Self>) {
         cx.notify();
         if FOLLOWING.with(|f| f.replace(true)) {
             return;
@@ -212,7 +212,7 @@ impl crate::app::GitVolt {
 }
 
 /// `m:ss`, as a player's time.
-pub fn clock(d: Duration) -> String {
+pub(crate) fn clock(d: Duration) -> String {
     let s = d.as_secs();
     format!("{}:{:02}", s / 60, s % 60)
 }

@@ -15,16 +15,16 @@ use std::sync::Arc;
 /// How far an arrow key pans, in screen px.
 const PAN_STEP: f32 = 50.;
 
-pub struct Item {
-    pub image: Arc<RenderImage>,
-    pub w: f32,
-    pub h: f32,
-    pub browser_url: Option<String>,
-    pub api: Arc<Api>,
-    pub rt: tokio::runtime::Handle,
+pub(crate) struct Item {
+    pub(crate) image: Arc<RenderImage>,
+    pub(crate) w: f32,
+    pub(crate) h: f32,
+    pub(crate) browser_url: Option<String>,
+    pub(crate) api: Arc<Api>,
+    pub(crate) rt: tokio::runtime::Handle,
 }
 
-pub struct State {
+pub(crate) struct State {
     item: Item,
     view: View,
     focus: FocusHandle,
@@ -42,7 +42,7 @@ fn box_size(window: &Window) -> (f32, f32) {
 }
 
 /// Opens at 100%, or fitted when that's smaller.
-pub fn open(item: Item, window: &mut Window, cx: &mut App) {
+pub(crate) fn open(item: Item, window: &mut Window, cx: &mut App) {
     crate::ui::tooltip::hide(cx);
     let focus = cx.focus_handle();
     let (bw, bh) = box_size(window);
@@ -62,7 +62,7 @@ pub fn open(item: Item, window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
-pub fn close(window: &mut Window, cx: &mut App) {
+fn close(window: &mut Window, cx: &mut App) {
     if let Some(s) = Ui::get_mut(cx).lightbox.take() {
         if let Some(back) = s.return_to {
             window.focus(&back, cx);
@@ -215,7 +215,7 @@ fn icon_button(
 }
 
 /// The viewer, while it's open.
-pub fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+pub(crate) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let (image, view, w, h, focus, has_url, pannable) = {
         let (bw, bh) = box_size(window);
         let s = Ui::get_mut(cx).lightbox.as_mut()?;
@@ -350,6 +350,6 @@ pub fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 }
 
 /// For a script: its zoom, while it's open.
-pub fn shown_percent(cx: &App) -> Option<u32> {
+pub(crate) fn shown_percent(cx: &App) -> Option<u32> {
     Ui::get(cx).lightbox.as_ref().map(|s| (s.view.scale * 100.).round() as u32)
 }

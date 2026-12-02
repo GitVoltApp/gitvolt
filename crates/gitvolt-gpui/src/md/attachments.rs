@@ -1,4 +1,4 @@
-//! `attachments.ts`: GitHub's `user-attachments` URLs, for the signed ones the full body has. Never one inside code.
+//! GitHub's `user-attachments` URLs (`ui/src/markdown/attachments.ts`), for the signed ones the full body has. Never one inside code.
 
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -110,7 +110,7 @@ fn in_ranges(ranges: &[(usize, usize)], at: usize) -> bool {
 
 /// `body` with each `user-attachments` URL replaced by its signed URL from `body_html`: by the asset id it carries, else
 /// in document order. Unchanged without a match.
-pub fn signed_attachments(body: &str, body_html: Option<&str>) -> String {
+pub(crate) fn signed_attachments(body: &str, body_html: Option<&str>) -> String {
     let Some(html) = body_html.filter(|h| !h.is_empty() && body.contains("/user-attachments/assets/")) else {
         return body.to_string();
     };

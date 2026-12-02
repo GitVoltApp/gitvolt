@@ -10,7 +10,7 @@ use similar::DiffOp;
 use std::ops::Range;
 
 /// Monaco's switch to Myers: both sides' lines together.
-pub const DP_MAX_LINES: usize = 1700;
+pub(super) const DP_MAX_LINES: usize = 1700;
 
 /// A change: lines `a` of the old side became lines `b` of the new.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,15 +27,15 @@ impl Change {
 }
 
 /// The two sides: `keys` decide equality (trimmed when whitespace is ignored); `raw` are the lines as they are.
-pub struct Sides<'a> {
-    pub keys_a: &'a [&'a str],
-    pub keys_b: &'a [&'a str],
-    pub raw_a: &'a [&'a str],
-    pub raw_b: &'a [&'a str],
+pub(super) struct Sides<'a> {
+    pub(crate) keys_a: &'a [&'a str],
+    pub(crate) keys_b: &'a [&'a str],
+    pub(crate) raw_a: &'a [&'a str],
+    pub(crate) raw_b: &'a [&'a str],
 }
 
 /// The line ops of two small sides, Monaco's way.
-pub fn monaco_ops(s: &Sides) -> Vec<DiffOp> {
+pub(super) fn monaco_ops(s: &Sides) -> Vec<DiffOp> {
     let changes = weighted_lcs(s);
     let changes = join_by_shifting(s, changes);
     let changes = join_by_shifting(s, changes);
@@ -110,8 +110,8 @@ fn weighted_lcs(s: &Sides) -> Vec<Change> {
     out
 }
 
-/// `joinSequenceDiffsByShifting`: a lone insertion or deletion moved left as far as its lines repeat, joined to the
-/// change before when it reaches it; then right, joined to the one after.
+/// A lone insertion or deletion moved left as far as its lines repeat, joined to the
+/// change before when it reaches it; then right, joined to the one after (web: `joinSequenceDiffsByShifting`).
 fn join_by_shifting(s: &Sides, changes: Vec<Change>) -> Vec<Change> {
     if changes.is_empty() {
         return changes;
@@ -181,8 +181,8 @@ fn boundary(lines: &[&str], at: usize) -> i64 {
     1000 - (before + after) as i64
 }
 
-/// `shiftSequenceDiffs`: each lone insertion (or deletion) slid, within its repeats and its neighbours, to the place
-/// whose edges score best.
+/// Each lone insertion (or deletion) slid, within its repeats and its neighbours, to the place
+/// whose edges score best (web: `shiftSequenceDiffs`).
 fn shift_to_boundaries(s: &Sides, mut changes: Vec<Change>) -> Vec<Change> {
     for i in 0..changes.len() {
         let valid_a = i.checked_sub(1).map_or(0, |p| changes[p].a.end + 1)

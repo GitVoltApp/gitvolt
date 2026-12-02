@@ -6,7 +6,7 @@ use gitvolt_core::api::Request;
 use gpui::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Target {
+enum Target {
     /// `loose`: all digits or all letters; not found, it's ignored.
     Commit {
         sha: String,
@@ -79,7 +79,7 @@ fn path_of(s: &str) -> Option<Target> {
 }
 
 /// `classify`: what the clipboard's first line names.
-pub fn classify(text: &str) -> Target {
+fn classify(text: &str) -> Target {
     if text.len() > 4096 {
         return Target::None;
     }
@@ -117,12 +117,12 @@ pub fn classify(text: &str) -> Target {
 }
 
 impl GitVolt {
-    pub fn go_to_clipboard(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn go_to_clipboard(&mut self, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return };
         self.go_to_text(&text, cx);
     }
 
-    pub fn go_to_text(&mut self, text: &str, cx: &mut Context<Self>) {
+    pub(crate) fn go_to_text(&mut self, text: &str, cx: &mut Context<Self>) {
         match classify(text) {
             Target::None => {}
             Target::Forge(t) => self.go_to_forge(t, cx),
@@ -239,7 +239,7 @@ impl GitVolt {
     }
 
     /// Opens a file of the working tree, in its File View.
-    pub fn open_worktree_file(&mut self, path: &str, cx: &mut Context<Self>) {
+    pub(crate) fn open_worktree_file(&mut self, path: &str, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let file = crate::details::file_in_worktree(path, &tab.worktree);
         tab.history = None;

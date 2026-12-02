@@ -16,7 +16,7 @@ use gpui::*;
 use serde_json::{Value, json};
 
 /// A remote branch's tip, as the sidebar has it.
-pub fn remote_tip(t: &Tab, remote: &str, branch: &str) -> Option<String> {
+pub(crate) fn remote_tip(t: &Tab, remote: &str, branch: &str) -> Option<String> {
     t.sidebar["remotes"].as_array()?.iter().find(|g| g["name"].as_str() == Some(remote))?["branches"]
         .as_array()?
         .iter()
@@ -29,7 +29,7 @@ pub fn remote_tip(t: &Tab, remote: &str, branch: &str) -> Option<String> {
 }
 
 /// `.mr-button`.
-pub fn mr_button(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
+pub(crate) fn mr_button(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -49,7 +49,7 @@ pub fn mr_button(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
 }
 
 /// `.mr-button.primary`.
-pub fn mr_primary(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
+pub(crate) fn mr_primary(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
     // The web's disabled primary stays blue: `.mr-button.primary`'s colours outrank `:disabled`'s.
     mr_button(id, enabled)
         .bg(theme::button_primary())
@@ -59,7 +59,7 @@ pub fn mr_primary(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
 }
 
 /// `.card-btn`.
-pub fn card_btn(id: impl Into<ElementId>) -> Stateful<Div> {
+pub(crate) fn card_btn(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -77,7 +77,7 @@ pub fn card_btn(id: impl Into<ElementId>) -> Stateful<Div> {
 }
 
 /// `.mr-fact`: a card's box.
-pub fn fact(id: &'static str) -> Stateful<Div> {
+pub(crate) fn fact(id: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -95,7 +95,7 @@ pub fn fact(id: &'static str) -> Stateful<Div> {
 }
 
 /// A card's uppercase name.
-pub fn fact_k(text: &str) -> Div {
+pub(crate) fn fact_k(text: &str) -> Div {
     div()
         .flex_1()
         .min_w_0()
@@ -115,7 +115,7 @@ fn fact_v(color: Hsla) -> Div {
 impl GitVolt {
     /// What the branch brings: local reads only (`mergeBase`, then the compare's file list; the commits come from the loaded graph). Read
     /// again when the tip, the base or the tab's commits change.
-    pub fn mr_recount(&mut self, tab: u32, number: u64, cx: &mut Context<Self>) {
+    pub(crate) fn mr_recount(&mut self, tab: u32, number: u64, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
         let Some(mr) = t.forge.details.get(&number).map(|d| &d.mr).or_else(|| t.forge.known_mr(number)) else { return };
         let open = matches!(mr.state, MrState::Open | MrState::Draft);
@@ -189,9 +189,9 @@ impl GitVolt {
 
 const MAX_WALK: usize = 1000;
 
-/// `commitsBetween`: the commits `tip` has that `base` hasn't (git's `base..tip`, what the forge lists), oldest first, so a branch
-/// that merged its target in still lists its own; `None` when that range leaves what's loaded or passes `MAX_WALK` commits.
-pub fn commits_between<'a>(
+/// The commits `tip` has that `base` hasn't (git's `base..tip`, what the forge lists), oldest first, so a branch
+/// that merged its target in still lists its own; `None` when that range leaves what's loaded or passes `MAX_WALK` commits (web: `commitsBetween`).
+pub(crate) fn commits_between<'a>(
     rows: impl Iterator<Item = (&'a str, &'a str, &'a [String])>,
     tip: &str,
     base: &str,
@@ -233,7 +233,7 @@ pub fn commits_between<'a>(
 }
 
 /// `BranchFlow`, without Create's parts (`create.rs` draws its own ends).
-pub fn flow_ends(from: (String, String), into: (String, String)) -> Div {
+fn flow_ends(from: (String, String), into: (String, String)) -> Div {
     let end = |caption: &'static str, name: String, sub: String| {
         div()
             .flex()
@@ -508,7 +508,7 @@ fn card_grid(width: f32, cards: Vec<AnyElement>) -> Div {
     col
 }
 
-pub fn mr_header(
+pub(crate) fn mr_header(
     this: &mut GitVolt,
     tab: u32,
     kind: ForgeKind,
@@ -611,7 +611,7 @@ pub fn mr_header(
 
 impl GitVolt {
     /// The view's content width, what the header's grid goes by.
-    pub fn mr_body_width(&self, window: &Window) -> f32 {
+    fn mr_body_width(&self, window: &Window) -> f32 {
         let room = (self.window_width.max(window.viewport_size().width.as_f32()) - self.sidebar_w).max(0.);
         let w = match self.mr_dock_width(room) {
             Some(w) => w,
@@ -622,7 +622,7 @@ impl GitVolt {
 }
 
 /// `Value` of what the core's compare lists.
-pub type _Unused = Value;
+type _Unused = Value;
 
 #[cfg(test)]
 mod tests {

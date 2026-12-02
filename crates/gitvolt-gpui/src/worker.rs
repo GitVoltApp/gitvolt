@@ -12,14 +12,14 @@ const ARG: &str = "--render-worker";
 /// The worker's address space, in bytes: room for a big page's canvas and what it holds of the document.
 const MEMORY_LIMIT: u64 = 3 << 30;
 /// The longest a page or a diagram may take.
-pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const DIAGRAM_TIMEOUT: Duration = Duration::from_secs(10);
 /// A diagram's SVG past this isn't a picture anyone reads, and it'd be parsed in the app.
 const MAX_SVG_BYTES: usize = 32 << 20;
-/// `maxCanvasPixels`: the most pixels a page's canvas gets.
-pub const MAX_CANVAS_PIXELS: f64 = 16_777_216.;
+/// The most pixels a page's canvas gets (web: `maxCanvasPixels`).
+const MAX_CANVAS_PIXELS: f64 = 16_777_216.;
 /// Mermaid's `maxTextSize`: a diagram's source past this isn't drawn.
-pub const MAX_DIAGRAM_BYTES: usize = 50_000;
+const MAX_DIAGRAM_BYTES: usize = 50_000;
 
 const OP_OPEN_PDF: u8 = 1;
 const OP_RENDER_PAGE: u8 = 2;
@@ -46,15 +46,15 @@ fn read_frame(r: &mut impl Read) -> std::io::Result<(u8, Vec<u8>)> {
 }
 
 /// One page's image.
-pub struct PageImage {
-    pub w: u32,
-    pub h: u32,
+pub(crate) struct PageImage {
+    pub(crate) w: u32,
+    pub(crate) h: u32,
     /// RGBA, on the paper's white.
-    pub rgba: Vec<u8>,
+    pub(crate) rgba: Vec<u8>,
 }
 
 /// The running worker. Each call blocks until its answer: call it off the UI thread, one at a time.
-pub struct Worker {
+pub(crate) struct Worker {
     child: std::sync::Arc<std::sync::Mutex<Child>>,
     stdin: ChildStdin,
     stdout: ChildStdout,
@@ -62,14 +62,14 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn spawn() -> std::io::Result<Self> {
+    pub(crate) fn spawn() -> std::io::Result<Self> {
         let mut command = Command::new(std::env::current_exe()?);
         command.arg(ARG);
         Self::of(command)
     }
 
     /// It past a request's end: killed, or fell over.
-    pub fn is_dead(&self) -> bool {
+    pub(crate) fn is_dead(&self) -> bool {
         self.dead
     }
 
@@ -105,7 +105,7 @@ impl Worker {
     }
 
     /// Opens a PDF: each page's size in points. `Err`: why it can't be.
-    pub fn open_pdf(&mut self, bytes: &[u8]) -> Result<Vec<(f32, f32)>, String> {
+    pub(crate) fn open_pdf(&mut self, bytes: &[u8]) -> Result<Vec<(f32, f32)>, String> {
         let answer = self.call(OP_OPEN_PDF, bytes, REQUEST_TIMEOUT)?;
         Ok(answer
             .as_chunks::<8>()
@@ -115,7 +115,7 @@ impl Worker {
             .collect())
     }
 
-    pub fn render_page(&mut self, page: u32, scale: f32) -> Result<PageImage, String> {
+    pub(crate) fn render_page(&mut self, page: u32, scale: f32) -> Result<PageImage, String> {
         let mut req = page.to_le_bytes().to_vec();
         req.extend_from_slice(&scale.to_le_bytes());
         let answer = self.call(OP_RENDER_PAGE, &req, REQUEST_TIMEOUT)?;
@@ -128,7 +128,7 @@ impl Worker {
     }
 
     /// A diagram's SVG.
-    pub fn mermaid(&mut self, source: &str, dark: bool) -> Result<String, String> {
+    pub(crate) fn mermaid(&mut self, source: &str, dark: bool) -> Result<String, String> {
         if source.len() > MAX_DIAGRAM_BYTES {
             return Err("it's too long to draw".to_string());
         }
@@ -155,13 +155,10 @@ impl Drop for Worker {
 
 #[cfg(unix)]
 fn limit_memory() {
-    let limit = libc::rlimit { rlim_cur: MEMORY_LIMIT, rlim_max: MEMORY_LIMIT };
-    // SAFETY: setrlimit reads the struct it's given; no core dump, and an address space it can't pass.
-    unsafe {
-        libc::setrlimit(libc::RLIMIT_AS, &limit);
-        let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-        libc::setrlimit(libc::RLIMIT_CORE, &none);
-    }
+    use rustix::process::{Resource, Rlimit, setrlimit};
+    // An address space it can't pass, and no core dump.
+    setrlimit(Resource::As, Rlimit { current: Some(MEMORY_LIMIT), maximum: Some(MEMORY_LIMIT) }).ok();
+    setrlimit(Resource::Core, Rlimit { current: Some(0), maximum: Some(0) }).ok();
 }
 
 #[cfg(not(unix))]
@@ -169,7 +166,7 @@ fn limit_memory() {}
 
 /// fontconfig's pattern for a standard font's PostScript name (`Helvetica-BoldOblique`: `Helvetica:bold:italic`), as
 /// Chromium asks fontconfig for the family pdf.js names on the canvas; `None` for Symbol and Dingbats, which keep hayro's.
-pub fn system_pattern(postscript: &str) -> Option<String> {
+fn system_pattern(postscript: &str) -> Option<String> {
     let (family, style) = postscript.split_once('-').unwrap_or((postscript, ""));
     let family = match family {
         "Helvetica" | "Courier" => family,
@@ -281,7 +278,7 @@ fn serve(op: u8, payload: Vec<u8>, pdf: &mut Option<hayro::hayro_syntax::Pdf>) -
 }
 
 /// In `main`, first thing: `true` when this process is a worker, and has done its work.
-pub fn run_if_worker() -> bool {
+pub(crate) fn run_if_worker() -> bool {
     if std::env::args().nth(1).as_deref() != Some(ARG) {
         return false;
     }
@@ -315,7 +312,7 @@ mod tests {
     }
 
     /// A PDF of one blue square, by hand.
-    pub fn small_pdf() -> Vec<u8> {
+    fn small_pdf() -> Vec<u8> {
         let objs = [
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",

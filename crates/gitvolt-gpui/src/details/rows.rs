@@ -1,0 +1,263 @@
+//! A commit's or worktree's changed files and the rows they list as: by path, or as a folder tree.
+
+use crate::theme;
+use gpui::*;
+use serde_json::Value;
+use std::collections::{BTreeMap, HashSet};
+
+/// A changed file of a commit or a worktree.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FileChange {
+    pub(crate) path: SharedString,
+    pub(crate) old_path: Option<String>,
+    pub(crate) status: char,
+    pub(crate) additions: Option<u32>,
+    pub(crate) deletions: Option<u32>,
+    pub(crate) old: Value,
+    pub(crate) new: Value,
+    pub(crate) origin: Origin,
+    /// An unmerged WIP path's conflict kind.
+    pub(crate) conflict: Option<String>,
+}
+
+/// The list a file came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Origin {
+    Commit { id: String },
+    Wip { worktree: String, staged: bool },
+}
+
+impl FileChange {
+    /// A submodule's own changes are discarded inside it.
+    pub(crate) fn is_submodule(&self) -> bool {
+        self.old["kind"] == "submodule" || self.new["kind"] == "submodule"
+    }
+}
+
+pub(crate) fn file_changes(v: &Value, origin: &Origin) -> Vec<FileChange> {
+    v["files"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|f| FileChange {
+            path: f["path"].as_str().unwrap_or_default().to_string().into(),
+            old_path: f["oldPath"].as_str().map(str::to_string),
+            status: f["status"].as_str().and_then(|s| s.chars().next()).unwrap_or('M'),
+            additions: f["additions"].as_u64().map(|n| n as u32),
+            deletions: f["deletions"].as_u64().map(|n| n as u32),
+            old: f["old"].clone(),
+            new: f["new"].clone(),
+            origin: origin.clone(),
+            conflict: f["conflict"].as_str().map(str::to_string),
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListMode {
+    Path,
+    Tree,
+}
+
+/// A row of the file list.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ListRow {
+    /// `key`: what its collapsed state and the cursor go by, `path` but for a WIP section's own.
+    Folder {
+        key: SharedString,
+        path: SharedString,
+        name: SharedString,
+        depth: u8,
+        collapsed: bool,
+    },
+    File {
+        index: usize,
+        name: SharedString,
+        dir: SharedString,
+        depth: u8,
+    },
+}
+
+#[derive(Default)]
+struct Node {
+    folders: BTreeMap<String, Node>,
+    files: Vec<usize>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_rows(
+    node: &Node,
+    prefix: &str,
+    depth: u8,
+    files: &[FileChange],
+    collapsed: &HashSet<String>,
+    scope: &str,
+    offset: usize,
+    out: &mut Vec<ListRow>,
+) {
+    for (name, child) in &node.folders {
+        // A folder whose only child is a folder merges into one row (`a/b/c`), as the web's file tree does.
+        let (mut name, mut child) = (name.clone(), child);
+        while child.files.is_empty() && child.folders.len() == 1 {
+            let (next, grand) = child.folders.iter().next().expect("len is 1");
+            name = format!("{name}/{next}");
+            child = grand;
+        }
+        let path = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+        let key = folder_key(scope, &path);
+        let closed = collapsed.contains(&key);
+        out.push(ListRow::Folder {
+            key: key.into(),
+            path: path.clone().into(),
+            name: name.into(),
+            depth,
+            collapsed: closed,
+        });
+        if !closed {
+            add_rows(child, &path, depth + 1, files, collapsed, scope, offset, out);
+        }
+    }
+    for &index in &node.files {
+        let name = files[index].path.rsplit('/').next().unwrap_or_default().to_string();
+        out.push(ListRow::File { index: index + offset, name: name.into(), dir: SharedString::default(), depth });
+    }
+}
+
+/// A folder's key: two WIP sections can both have a `src`, each with its own collapsed state.
+fn folder_key(scope: &str, path: &str) -> String {
+    if scope.is_empty() { path.to_string() } else { format!("{scope}\0{path}") }
+}
+
+/// What a folder's key says of its path.
+pub(super) fn folder_path(key: &str) -> &str {
+    key.rsplit('\0').next().unwrap_or(key)
+}
+
+pub(super) fn list_rows(files: &[FileChange], mode: ListMode, collapsed: &HashSet<String>) -> Vec<ListRow> {
+    list_rows_in(files, mode, collapsed, "", 0)
+}
+
+/// The rows of `files`; their indexes count from `offset`, in the whole list a section is part of.
+pub(crate) fn list_rows_in(
+    files: &[FileChange],
+    mode: ListMode,
+    collapsed: &HashSet<String>,
+    scope: &str,
+    offset: usize,
+) -> Vec<ListRow> {
+    if mode == ListMode::Path {
+        return files
+            .iter()
+            .enumerate()
+            .map(|(index, f)| {
+                let (dir, name) = f.path.rsplit_once('/').unwrap_or(("", &f.path));
+                ListRow::File {
+                    index: index + offset,
+                    name: name.to_string().into(),
+                    dir: dir.to_string().into(),
+                    depth: 0,
+                }
+            })
+            .collect();
+    }
+    let mut root = Node::default();
+    for (i, f) in files.iter().enumerate() {
+        let mut parts: Vec<&str> = f.path.split('/').collect();
+        parts.pop();
+        let mut node = &mut root;
+        for p in parts {
+            node = node.folders.entry(p.to_string()).or_default();
+        }
+        node.files.push(i);
+    }
+    let mut out = Vec::new();
+    add_rows(&root, "", 0, files, collapsed, scope, offset, &mut out);
+    out
+}
+
+pub(crate) fn all_folders(files: &[FileChange]) -> HashSet<String> {
+    list_rows(files, ListMode::Tree, &HashSet::new())
+        .into_iter()
+        .filter_map(|r| match r {
+            ListRow::Folder { key, .. } => Some(key.to_string()),
+            ListRow::File { .. } => None,
+        })
+        .collect()
+}
+
+pub(crate) fn status_icon(status: char) -> (&'static str, Hsla) {
+    match status {
+        'A' | 'C' => ("status-added", theme::status_added()),
+        'D' => ("status-deleted", theme::status_deleted()),
+        'R' => ("status-renamed", theme::blue()),
+        'U' | 'X' => ("status-conflicted", theme::status_conflicted()),
+        _ => ("status-modified", theme::status_modified()),
+    }
+}
+
+/// A file only "View all files" lists: it has nothing to diff against.
+pub(crate) const UNCHANGED: char = ' ';
+
+const STATUS_ORDER: &str = "AMTRCDUX";
+
+/// An unchanged file of commit `id`, as File View opens it.
+fn unchanged_file(path: &str, id: &str) -> FileChange {
+    FileChange {
+        path: path.to_string().into(),
+        old_path: None,
+        status: UNCHANGED,
+        additions: None,
+        deletions: None,
+        old: serde_json::json!({ "kind": "absent" }),
+        new: serde_json::json!({ "kind": "atCommit", "commit": id }),
+        conflict: None,
+        origin: Origin::Commit { id: id.to_string() },
+    }
+}
+
+/// A file as it is at a commit, opened by name (the palette's `/`).
+pub(crate) fn file_at_commit(path: &str, id: &str) -> FileChange {
+    unchanged_file(path, id)
+}
+
+/// A file of the working tree, opened by name (a pasted path).
+pub(crate) fn file_in_worktree(path: &str, worktree: &str) -> FileChange {
+    FileChange {
+        path: path.to_string().into(),
+        old_path: None,
+        status: UNCHANGED,
+        additions: None,
+        deletions: None,
+        old: serde_json::json!({ "kind": "absent" }),
+        new: serde_json::json!({ "kind": "worktree", "worktree": worktree }),
+        conflict: None,
+        origin: Origin::Wip { worktree: worktree.to_string(), staged: false },
+    }
+}
+
+/// What's listed: the changed files and, with `tree`, the others; narrowed by `query` (lower case).
+/// Path mode can sort by status, then path, the unchanged last.
+pub(super) fn listed_files(
+    changed: &[FileChange],
+    tree: Option<(&[String], &str)>,
+    query: &str,
+    by_status: bool,
+) -> Vec<FileChange> {
+    let mut all: Vec<FileChange> = changed.to_vec();
+    if let Some((paths, id)) = tree {
+        all.extend(
+            paths
+                .iter()
+                .filter(|p| !changed.iter().any(|c| c.path.as_ref() == p.as_str()))
+                .map(|p| unchanged_file(p, id)),
+        );
+    }
+    if !query.is_empty() {
+        all.retain(|f| f.path.to_lowercase().contains(query));
+    }
+    let rank = |f: &FileChange| if by_status { STATUS_ORDER.find(f.status).unwrap_or(STATUS_ORDER.len()) } else { 0 };
+    if tree.is_some() || by_status {
+        all.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.path.cmp(&b.path)));
+    }
+    all
+}
