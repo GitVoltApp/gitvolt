@@ -155,7 +155,8 @@ fn chip_element(this: &GitVolt, g: &Value, cx: &mut Context<GitVolt>) -> AnyElem
                     .rounded_br(px(11.))
                     .rounded_bl(px(11.))
                     .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    // The web's 600 is drawn heavier, dark on the colour, than GPUI draws a 600: bold reads the same.
+                    .font_weight(FontWeight::BOLD)
                     .when(!collapsed, |d| d.bg(color).text_color(theme::tg_ink()))
                     .when(collapsed, |d| d.text_color(color))
                     .when(!name.is_empty(), |d| d.child(div().min_w_0().truncate().child(name))),
