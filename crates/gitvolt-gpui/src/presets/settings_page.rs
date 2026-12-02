@@ -333,7 +333,8 @@ fn link(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
 }
 
 fn hint(text: &str) -> Div {
-    div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(theme::text_secondary()).child(text.to_string())
+    // It can narrow to its line and wrap there, as the web's span does in a wrapping row.
+    div().min_w_0().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(theme::text_secondary()).child(text.to_string())
 }
 
 fn section_head(title: &str, note: Option<&str>) -> Div {
@@ -395,7 +396,7 @@ fn rule_row(this: &mut GitVolt, pid: &str, i: usize, rule: &Value, count: Option
             let s2 = s2.clone();
             weak.update(cx, |v, cx| s2(v, next, cx)).ok();
         });
-        what = what.child(div().flex().flex_none().w(px(190.)).child(controls::select(format!("rule-kind:{n}"), kind.clone(), Rc::new(options), None, on_change, cx)));
+        what = what.child(controls::select_fit(format!("rule-kind:{n}"), kind.clone(), Rc::new(options), None, on_change, cx));
     }
     match kind.as_str() {
         "checkedOut" => what = what.child(hint("in any worktree; always shown, even when a rule hides it")),
@@ -450,7 +451,7 @@ fn rule_row(this: &mut GitVolt, pid: &str, i: usize, rule: &Value, count: Option
                     weak.update(cx, |v, cx| s3(v, next, cx)).ok();
                 });
                 let options: Vec<(String, SharedString, Option<SharedString>)> = vec![("me".to_string(), "me".into(), None), ("person".to_string(), "someone".into(), None)];
-                what = what.child(div().flex().flex_none().w(px(100.)).child(controls::select(format!("rule-who:{n}"), if person { "person" } else { "me" }.to_string(), Rc::new(options), None, on_change, cx)));
+                what = what.child(controls::select_fit(format!("rule-who:{n}"), if person { "person" } else { "me" }.to_string(), Rc::new(options), None, on_change, cx));
                 if person {
                     let (s3, r3) = (set.clone(), rule.clone());
                     let input = this.settings_field(&format!("rule-person:{pid}:{i}"), &who, "name or email", Rc::new(move |v, text, cx| {
@@ -483,7 +484,13 @@ fn rule_row(this: &mut GitVolt, pid: &str, i: usize, rule: &Value, count: Option
             .flex()
             .items_center()
             .gap(px(8.))
+            // `.bp-rule`'s min-height is its content's (content-box), its padding and border on top.
+            .min_h(px(if i > 0 { 39. } else { 38. }))
+            .pl(px(4.))
+            .pr(px(8.))
             .py(px(4.))
+            .bg(theme::panel_bg())
+            .when(i > 0, |d| d.border_t_1().border_color(theme::section_border()))
             .child(grip)
             .child(div().flex_none().w(px(14.)).text_size(px(12.)).text_color(theme::text_secondary()).child(n.to_string()))
             .child(action)
@@ -597,7 +604,7 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
                 v.preset_edit(&id, move |p| p["name"] = json!(name), cx);
             }
         }), None, window, cx);
-        div().flex().w(px(220.)).child(input_box("bp-name", input, false, window, cx).h(px(26.))).into_any_element()
+        div().flex().w_full().child(input_box("bp-name", input, false, window, cx).h(px(26.))).into_any_element()
     };
     let scope_el: AnyElement = if read_only {
         div().h(px(26.)).flex().items_center().text_color(theme::text_secondary()).child("Built in, everywhere").into_any_element()
@@ -637,7 +644,7 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
         rule_list = rule_list.child(rule_row(this, &pid, i, r, counts.as_ref().and_then(|c| c[i].as_u64()), read_only, window, cx));
     }
     let id3 = pid.clone();
-    rule_list = rule_list.child(div().flex().items_center().gap(px(8.)).min_h(px(30.)).pl(px(4.)).pr(px(8.)).py(px(4.)).when(!rules.is_empty(), |d| d.border_t_1().border_color(theme::section_border())).child(div().flex_none().size(px(20.))).child(div().flex_none().w(px(14.))).child(action_choice("rule:else".into(), p["otherwise"].as_str().unwrap_or("show"), read_only, Rc::new(move |v, a, cx| {
+    rule_list = rule_list.child(div().flex().items_center().gap(px(8.)).min_h(px(if rules.is_empty() { 38. } else { 39. })).pl(px(4.)).pr(px(8.)).py(px(4.)).when(!rules.is_empty(), |d| d.border_t_1().border_color(theme::section_border())).child(div().flex_none().size(px(20.))).child(div().flex_none().w(px(14.))).child(action_choice("rule:else".into(), p["otherwise"].as_str().unwrap_or("show"), read_only, Rc::new(move |v, a, cx| {
         let (id, a) = (id3.clone(), a.to_string());
         v.preset_edit(&id, move |p| p["otherwise"] = json!(a), cx);
     }), cx)).child(div().flex_1().min_w_0().child("Everything else")).child(div().flex_none().min_w(px(66.)).flex().justify_end().text_size(px(12.)).text_color(theme::text_secondary()).child(count_text(counts.as_ref().and_then(|c| c[rules.len()].as_u64())))).child(div().flex_none().size(px(20.))));
