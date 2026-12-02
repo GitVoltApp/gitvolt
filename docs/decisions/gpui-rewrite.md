@@ -386,9 +386,9 @@ binary links on Linux is under an allowed license, checked by `cargo about gener
 
 Every Zed crate comes from the `gitvolt/v1.27.0` branch of the
 [GitVoltApp/zed](https://github.com/GitVoltApp/zed/tree/gitvolt/v1.27.0) fork, at
-[`5008f10`](https://github.com/GitVoltApp/zed/commit/5008f109c413dfc41ef355624c4f74afe733ca26), one revision for all of
+[`f00b1be`](https://github.com/GitVoltApp/zed/commit/f00b1bea2d8ab4ffaa222a40910422779163a1da), one revision for all of
 them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of any. The branch is Zed's `v1.27.0`
-(`c84af5b`) and four commits, each written to go upstream as it is:
+(`c84af5b`) and five commits, each written to go upstream as it is:
 
 - [`3801717`](https://github.com/GitVoltApp/zed/commit/3801717360afd9e1a4b243cec4bacf92e2ed69f3) `gpui`: layout at
   1/64 device px. GPUI rounds every authored length and measured text box to whole device pixels before layout, then
@@ -413,6 +413,11 @@ them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of an
   move of branch chips' names only. Measured at a real 120 % against CEF 1.8.1 (`gpui-verify-4`, `rows` and
   `R7-commit`), it moved none of the text sampled (graph rows, sidebar, file list, details), which already sat on
   Chromium's device rows; without the nudge, chip names now end on Chromium's row where the nudge had them one higher.
+- [`f00b1be`](https://github.com/GitVoltApp/zed/commit/f00b1bea2d8ab4ffaa222a40910422779163a1da) `gpui_wgpu`: text
+  presentation stays text. With the system's colour emoji font after every chain, a character that is emoji only with
+  U+FE0F after it (↔, ☹, ™, a digit) went to it when the primary lacked it: the graph header's "dev ↔ origin/dev"
+  drew a colour arrow. Such a grapheme now takes a font of the chain that isn't a colour one, else cosmic-text's own
+  fallback, as a browser does; emoji presentation still goes to the colour font.
   What still differs by a device pixel is where each app snaps a row at a fractional position (33.6 device px apart:
   Chromium steps 33, 34, 34, 33, 34…, GPUI 34, 33, 34…), both ways, so some rows' text is a pixel off either side.
 
