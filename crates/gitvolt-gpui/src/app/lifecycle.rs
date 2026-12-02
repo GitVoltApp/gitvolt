@@ -326,6 +326,9 @@ impl GitVolt {
             return;
         }
         let tab = self.tabs.remove(ix);
+        if let Some(h) = tab.history.as_ref() {
+            self.close_history_walk(tab.id, h);
+        }
         if !tab.is_open_tab() {
             self.release_repo(tab.state_id.clone());
             self.closed_tabs.push(crate::tabs::ClosedTab { path: tab.worktree.clone(), alias: tab.alias.clone(), index: ix });
@@ -379,6 +382,22 @@ struct SendSections(Vec<Section>);
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    /// A rebase's HEAD poll sends `refsUpdated` as each pick lands (the core's `head_ticker`): one that comes while
+    /// the graph is being read reads it again once that read lands, so the last pick always shows.
+    #[gpui::test]
+    fn a_head_move_during_a_read_reads_the_graph_again(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 0);
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.tabs[0].loading = true;
+                for _ in 0..3 {
+                    v.on_event(gitvolt_core::events::AppEvent::RefsUpdated { repo: 1 }, cx);
+                }
+                assert!(v.tabs[0].again, "one more read, not three");
+            })
+            .unwrap();
+    }
 
     #[gpui::test]
     fn a_closed_tab_lets_go_of_its_repository(cx: &mut TestAppContext) {
