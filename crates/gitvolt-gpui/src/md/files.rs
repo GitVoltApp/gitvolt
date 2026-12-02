@@ -288,8 +288,7 @@ pub(crate) fn rendered_body(diff: &DiffState, cx: &mut Context<GitVolt>) -> Opti
     if diff.view == ViewKind::File {
         return Some(div().flex().flex_1().min_w_0().min_h_0().child(view).into_any_element());
     }
-    let (split, st) = (pane.split, view.read(cx).state.clone());
-    let marks = st.borrow().change_marks();
+    let split = pane.split;
     let rule_view = view.clone();
     Some(
         div()
@@ -301,7 +300,7 @@ pub(crate) fn rendered_body(diff: &DiffState, cx: &mut Context<GitVolt>) -> Opti
             .child(view)
             .child(div().id("md-ruler").absolute().top_0().bottom_0().right_0().w(px(RULER_W)).child(canvas(
                 |_, _, _| {},
-                move |b, _, window, cx| paint_ruler(b, &rule_view, &marks, split, window, cx),
+                move |b, _, window, cx| paint_ruler(b, &rule_view, split, window, cx),
             )
             .size_full()))
             .into_any_element(),
@@ -318,18 +317,20 @@ fn mark_tint(m: Mark) -> Hsla {
 
 /// Each change at least 2 px, centred on it and kept on the strip; split, removed on the left lane, added on
 /// the right, changed across. The slider's Monaco's `ScrollbarState`. A press moves the view and a drag follows (web: `markRects`).
-fn paint_ruler(b: Bounds<Pixels>, view: &Entity<MdView>, marks: &[(f32, f32, Mark)], split: bool, window: &mut Window, cx: &mut App) {
+/// The marks are read here, after the view's prepaint has laid it out: read while rendering, a document laid out in its first
+/// frame left the strip empty until something else drew again.
+fn paint_ruler(b: Bounds<Pixels>, view: &Entity<MdView>, split: bool, window: &mut Window, cx: &mut App) {
     let st = view.read(cx).state.clone();
-    let (content, visible, scroll, max) = {
+    let (content, visible, scroll, max, marks) = {
         let s = st.borrow();
-        (s.total_height().max(s.view_height()), s.view_height(), s.scroll, s.max_scroll())
+        (s.total_height().max(s.view_height()), s.view_height(), s.scroll, s.max_scroll(), s.change_marks())
     };
     let strip = b.size.height.as_f32();
     if content <= 0. || strip <= 0. {
         return;
     }
     let ratio = strip / content;
-    for (top, h, kind) in marks {
+    for (top, h, kind) in marks.iter() {
         let (y1, y2) = ((top * ratio).floor(), ((top + h) * ratio).floor());
         let half = ((y2 - y1) / 2.).max(1.);
         let centre = ((y1 + y2) / 2.).max(half).min(strip - half);

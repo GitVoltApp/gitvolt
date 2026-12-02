@@ -129,6 +129,18 @@ fn a_table_takes_its_contents_width_up_to_the_measure() {
 }
 
 #[test]
+fn the_front_matter_fills_a_room_of_a_fraction_without_scrolling() {
+    for w in [300., 300.3, 300.5, 300.7, 517.6] {
+        let b = build(&to_dom(&parse("---\ntitle: Gallery release notes\nversion: 1\n---\n\n# Gallery\n", Flavor::Github, true).root), Params { font_px: 13., line_height: 1.55, editor_code: true }, None);
+        let l: Vec<Laid> = b.tops.iter().map(|t| layout_box(t, w, &b.stream, &mut Fake)).collect();
+        let LaidKind::Table(t) = &l[0].kind else { panic!("{:?}", l[0].kind) };
+        assert!(!t.overflow, "at {w}");
+        let right = t.rows[0].boxes.last().map(|(x, cw)| x + cw).unwrap();
+        assert!(right <= w && right >= w - 1.5, "at {w}: the values end at {right}");
+    }
+}
+
+#[test]
 fn colspans_cannot_multiply_a_table_into_billions_of_columns() {
     let row = "<td colspan=1000>x</td>".repeat(50_000);
     let (_, l) = tops(&format!("<table><tr>{row}</tr><tr><td>a</td></tr></table>"), 700.);

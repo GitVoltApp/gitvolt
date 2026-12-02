@@ -600,6 +600,14 @@ fn layout_table(t: &TableBox, avail: f32, stream: &str, s: &mut dyn Shaper) -> (
         widths = min.iter().zip(&max).map(|(a, b)| a + (b - a) * k).collect();
     }
     widths = whole_columns(&widths, room, t.full || sum_max <= room);
+    if t.full {
+        // Rounded up, the values' column could end a pixel past a room of a fraction (a split pane at 120 %), and scroll:
+        // `width: 100%` never does for that. It gives the pixel back, down to its least.
+        let over = widths.iter().sum::<f32>() - room.floor();
+        if let (true, Some(last), Some(least)) = (over > 0., widths.last_mut(), min.last()) {
+            *last = (*last - over).max(least.ceil());
+        }
+    }
     let total: f32 = widths.iter().sum::<f32>() + 1.;
     let mut y = 0.;
     let caption = t.caption.as_ref().map(|c| {
