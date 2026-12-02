@@ -227,9 +227,10 @@ pub(crate) fn reply_box(
         .child(row)
 }
 
-/// A suggestion's Apply. Greyed, with why, where it wouldn't land; a line that's moved since says so on the click.
+/// A suggestion's Apply, at the end of its block's header (web: `ApplySuggestionButton`, `.md-suggestion-apply`). Greyed,
+/// with why, where it wouldn't land; a line that's moved since says so on the click.
 #[allow(clippy::too_many_arguments)]
-fn apply_buttons(
+fn apply_heads(
     this: &GitVolt,
     tab: u32,
     kind: ForgeKind,
@@ -239,31 +240,41 @@ fn apply_buttons(
     position: Option<&gitvolt_core::forge::types::DiffPosition>,
     id: &str,
     cx: &mut Context<GitVolt>,
-) -> Vec<AnyElement> {
+) -> Option<crate::md::view::HeadFn> {
     let (Some(base), Some(pos), Some(t)) = (base, position, this.tabs.iter().find(|t| t.id == tab)) else {
-        return Vec::new();
+        return None;
     };
-    let Some(mr) = t.forge.known_mr(number).cloned() else { return Vec::new() };
+    let mr = t.forge.known_mr(number).cloned()?;
     let head = t.forge.details.get(&number).and_then(|d| d.mr.head_sha.clone()).or(mr.head_sha.clone());
     let gate = crate::forge::review::apply::apply_gate(t, kind, &mr, head.as_deref(), &pos.path, Some(pos));
-    let found = crate::forge::review::apply::suggestions_of(text);
-    let several = found.len() > 1;
-    found
+    let tip_text: SharedString =
+        gate.as_ref().err().cloned().unwrap_or_else(|| format!("Apply it to {} in the working copy", pos.path)).into();
+    let on = gate.is_ok();
+    // Each suggestion's: where it starts, what it replaces and what it puts in.
+    let found: Vec<_> = crate::forge::review::apply::suggestions_of(text)
         .into_iter()
-        .enumerate()
-        .filter_map(|(i, (lang, suggested))| {
-            let replaced = base.replaced(&lang)?;
-            let from = base.start(&lang);
-            let key = format!("mr-apply:{id}:{i}");
-            let on = gate.is_ok();
-            let label = if several { format!("Apply suggestion {}", i + 1) } else { "Apply suggestion".to_string() };
-            let tip_text =
-                gate.as_ref().err().cloned().unwrap_or_else(|| format!("Apply it to {} in the working copy", pos.path));
-            let (m, path, position) = (mr.clone(), pos.path.clone(), pos.clone());
-            let btn = crate::forge::mrview::header::mr_button(ElementId::Name(key.clone().into()), on)
-                .child(label)
-                .when(on, |d| {
-                    d.on_click(cx.listener(move |v, _, _, cx| {
+        .map(|(lang, suggested)| Some((base.start(&lang), base.replaced(&lang)?, suggested)))
+        .collect();
+    let (w, id, path, position) = (cx.weak_entity(), id.to_string(), pos.path.clone(), pos.clone());
+    Some(std::rc::Rc::new(move |i: usize, _: &mut Window, _: &mut App| {
+        let (from, replaced, suggested) = found.get(i)?.clone()?;
+        let key = format!("mr-apply:{id}:{i}");
+        let (w, m, path, position) = (w.clone(), mr.clone(), path.clone(), position.clone());
+        let btn = div()
+            .id(ElementId::Name(key.clone().into()))
+            .px(px(8.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(theme::section_border())
+            .bg(theme::control_bg())
+            .text_size(px(11.))
+            .line_height(px(16.))
+            .whitespace_nowrap()
+            .text_color(if on { theme::text_normal() } else { theme::text_disabled() })
+            .when(on, |d| {
+                d.cursor_pointer().hover(|d| d.bg(theme::control_hover_bg())).on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    w.update(cx, |v, cx| {
                         v.mr_apply_suggestion(
                             tab,
                             kind,
@@ -275,11 +286,13 @@ fn apply_buttons(
                             Some(position.clone()),
                             cx,
                         )
-                    }))
-                });
-            Some(div().flex().mt(px(4.)).child(tip(tip_text, crate::ui::anchor(key, btn))).into_any_element())
-        })
-        .collect()
+                    })
+                    .ok();
+                })
+            })
+            .child("Apply");
+        Some(tip(tip_text.clone(), crate::ui::anchor(key, btn)).into_any_element())
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -592,9 +605,12 @@ fn note_view(
             let position = d.notes.iter().find_map(|x| x.position.clone());
             let base =
                 crate::forge::review::apply::snippet_base(crate::forge::mrview::flavor_of(kind), position.as_ref());
-            let applies = apply_buttons(this, tab, kind, number, &text, base.as_ref(), position.as_ref(), &n.id, cx);
+            let heads = apply_heads(this, tab, kind, number, &text, base.as_ref(), position.as_ref(), &n.id, cx);
             match this.mr_body_on(tab, number, &n.id, &text, base, cx) {
-                Some(view) => div().flex().flex_col().child(view).children(applies).into_any_element(),
+                Some(view) => {
+                    view.update(cx, |v, _| v.set_heads(heads));
+                    div().flex().flex_col().child(view).into_any_element()
+                }
                 None => div().into_any_element(),
             }
         }

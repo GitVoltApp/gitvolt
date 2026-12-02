@@ -1,6 +1,6 @@
 //! A repository's sounds, played in the diff (the web's `<audio controls>`, `ui/src/media/MediaDiff.tsx`): one at a time, on a thread of its own that
 //! holds the system's default output (cpal on ALSA, through rodio) and decodes with Symphonia (WAV, FLAC, MP3, Ogg
-//! Vorbis). The output opens on the first Play and stays; nothing runs while nothing plays. The UI reads `state()` and
+//! Vorbis). The output is open only while a sound plays, and for `GRACE` after: nothing runs while nothing plays. The UI reads `state()` and
 //! redraws while a sound plays (`GitVolt::follow_audio`), and only then.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -124,46 +124,109 @@ pub(crate) fn length(bytes: &Arc<Vec<u8>>) -> Option<Duration> {
     rodio::Decoder::try_from(std::io::Cursor::new(SharedBytes(bytes.clone()))).ok()?.total_duration()
 }
 
+/// How long the output stays open once nothing plays (paused, or played to its end): a Play soon after starts at
+/// once, and an idle app holds no output (cpal's thread and the sound server's wake hundreds of times a second while
+/// one is open, playing silence).
+const GRACE: Duration = Duration::from_secs(3);
+
+/// The system's sound output while it's open: a mixer the players join.
+trait Output {
+    fn mixer(&self) -> &rodio::mixer::Mixer;
+}
+
+impl Output for rodio::MixerDeviceSink {
+    fn mixer(&self) -> &rodio::mixer::Mixer {
+        rodio::MixerDeviceSink::mixer(self)
+    }
+}
+
+fn open_default() -> Result<rodio::MixerDeviceSink, String> {
+    let mut s = rodio::DeviceSinkBuilder::open_default_sink().map_err(|e| e.to_string())?;
+    s.log_on_drop(false);
+    Ok(s)
+}
+
 fn run(recv: Receiver<Cmd>, state: Arc<Mutex<State>>) {
-    let mut sink: Option<rodio::MixerDeviceSink> = None;
+    run_with(recv, state, open_default, GRACE);
+}
+
+/// The audio thread: the output opens for a Play (or a Resume) and closes `grace` after the sound stops, its place
+/// kept; a Resume then opens it again and starts there. A seek with no output open only moves the place.
+fn run_with<O: Output>(
+    recv: Receiver<Cmd>,
+    state: Arc<Mutex<State>>,
+    open: impl Fn() -> Result<O, String>,
+    grace: Duration,
+) {
+    let mut output: Option<O> = None;
     let mut player: Option<rodio::Player> = None;
+    // The sound loaded (or parked with the output closed), to start again where it was.
+    let mut loaded: Option<(SoundId, Arc<Vec<u8>>)> = None;
     let mut controls = Controls::default();
     let set = |f: &dyn Fn(&mut State)| {
         if let Ok(mut s) = state.lock() {
             f(&mut s);
         }
     };
+    let get = || state.lock().map(|s| s.clone()).unwrap_or_default();
     let level = |p: &rodio::Player, c: &Controls| {
         p.set_volume(if c.muted { 0. } else { c.volume });
         p.set_speed(c.speed);
     };
     loop {
-        // Quiet while nothing plays: it waits for the next command.
         let playing = player.as_ref().is_some_and(|p| !p.is_paused() && !p.empty());
-        let cmd = if playing {
-            match recv.recv_timeout(Duration::from_millis(100)) {
+        // Quiet while nothing plays: it waits for the next command, after closing the output once the grace is up.
+        let wait = if playing {
+            Some(Duration::from_millis(100))
+        } else if output.is_some() {
+            Some(grace)
+        } else {
+            None
+        };
+        let cmd = match wait {
+            Some(t) => match recv.recv_timeout(t) {
                 Ok(c) => Some(c),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
                 Err(_) => return,
-            }
-        } else {
-            match recv.recv() {
+            },
+            None => match recv.recv() {
                 Ok(c) => Some(c),
                 Err(_) => return,
-            }
+            },
         };
-        // What to load, and where to start it paused: a Play, or a seek in a sound not loaded (or played to its end).
+        if cmd.is_none() && !playing && output.is_some() {
+            if let Some(p) = player.take() {
+                let ended = p.empty();
+                let pos = p.get_pos();
+                p.stop();
+                if !ended {
+                    set(&|st| st.pos = st.total.map_or(pos, |t| pos.min(t)));
+                }
+            }
+            output = None;
+            continue;
+        }
+        // What to load and play, and where to start.
         let load = match cmd {
             Some(Cmd::Play { id, bytes }) => Some((id, bytes, None)),
             Some(Cmd::Seek { id, bytes, at }) => {
-                let loaded =
-                    player.as_ref().is_some_and(|p| !p.empty()) && state.lock().is_ok_and(|s| s.id == Some(id));
+                let current = get().id == Some(id);
                 match &player {
-                    Some(p) if loaded => {
+                    Some(p) if current && !p.empty() => {
                         p.try_seek(at).ok();
                         None
                     }
-                    _ => Some((id, bytes, Some(at))),
+                    // No output open: only the place moves, and the next Resume starts there.
+                    _ => {
+                        let total = if current { get().total } else { length(&bytes) };
+                        if let Some(p) = player.take() {
+                            p.stop();
+                        }
+                        loaded = Some((id, bytes));
+                        let pos = total.map_or(at, |t| at.min(t));
+                        set(&|st| *st = State { id: Some(id), pos, total, ..State::default() });
+                        None
+                    }
                 }
             }
             Some(Cmd::Pause) => {
@@ -172,16 +235,19 @@ fn run(recv: Receiver<Cmd>, state: Arc<Mutex<State>>) {
                 }
                 None
             }
-            Some(Cmd::Resume) => {
-                if let Some(p) = &player {
+            Some(Cmd::Resume) => match &player {
+                Some(p) => {
                     p.play();
+                    None
                 }
-                None
-            }
+                None => loaded.clone().map(|(id, bytes)| (id, bytes, Some(get().pos))),
+            },
             Some(Cmd::Stop) => {
                 if let Some(p) = player.take() {
                     p.stop();
                 }
+                output = None;
+                loaded = None;
                 set(&|st| *st = State::default());
                 continue;
             }
@@ -194,16 +260,14 @@ fn run(recv: Receiver<Cmd>, state: Arc<Mutex<State>>) {
             }
             None => None,
         };
-        if let Some((id, bytes, cue)) = load {
+        if let Some((id, bytes, at)) = load {
             if let Some(p) = player.take() {
                 p.stop();
             }
-            if sink.is_none() {
-                match rodio::DeviceSinkBuilder::open_default_sink() {
-                    Ok(mut s) => {
-                        s.log_on_drop(false);
-                        sink = Some(s);
-                    }
+            loaded = Some((id, bytes.clone()));
+            if output.is_none() {
+                match open() {
+                    Ok(o) => output = Some(o),
                     Err(e) => {
                         set(&|st| {
                             *st =
@@ -213,23 +277,20 @@ fn run(recv: Receiver<Cmd>, state: Arc<Mutex<State>>) {
                     }
                 }
             }
-            let Some(out) = sink.as_ref() else { continue };
+            let Some(out) = output.as_ref() else { continue };
             match rodio::Decoder::try_from(std::io::Cursor::new(SharedBytes(bytes))) {
                 Ok(source) => {
                     use rodio::Source;
                     let total = source.total_duration();
                     let p = rodio::Player::connect_new(out.mixer());
                     level(&p, &controls);
-                    if cue.is_some() {
-                        p.pause();
-                    }
                     p.append(source);
-                    if let Some(at) = cue {
+                    if let Some(at) = at.filter(|at| !at.is_zero()) {
                         p.try_seek(at).ok();
                     }
-                    let pos = cue.map_or(Duration::ZERO, |at| total.map_or(at, |t| at.min(t)));
+                    let pos = at.map_or(Duration::ZERO, |at| total.map_or(at, |t| at.min(t)));
                     player = Some(p);
-                    set(&|st| *st = State { id: Some(id), playing: cue.is_none(), pos, total, ..State::default() });
+                    set(&|st| *st = State { id: Some(id), playing: true, pos, total, ..State::default() });
                 }
                 Err(e) => set(&|st| {
                     *st = State {
@@ -303,11 +364,29 @@ mod tests {
         assert_eq!(clock(Duration::ZERO), "0:00");
     }
 
-    /// A WAV the fixtures make (`scripts/gen-fixture-media.sh`'s kind): Symphonia reads its length, as the player shows it.
-    #[test]
-    fn a_wav_decodes_with_its_length() {
+    /// An output that's pulled as a device would, counting how many are open.
+    struct FakeOutput {
+        mixer: rodio::mixer::Mixer,
+        live: Arc<std::sync::atomic::AtomicUsize>,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Output for FakeOutput {
+        fn mixer(&self) -> &rodio::mixer::Mixer {
+            &self.mixer
+        }
+    }
+
+    impl Drop for FakeOutput {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            self.live.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    fn wav(ms: u32) -> Vec<u8> {
         let rate = 8000u32;
-        let samples = rate as usize / 2;
+        let samples = (rate * ms / 1000) as usize;
         let mut wav = Vec::new();
         wav.extend_from_slice(b"RIFF");
         wav.extend_from_slice(&(36 + samples as u32 * 2).to_le_bytes());
@@ -322,6 +401,76 @@ mod tests {
         wav.extend_from_slice(b"data");
         wav.extend_from_slice(&(samples as u32 * 2).to_le_bytes());
         wav.extend(std::iter::repeat_n(0u8, samples * 2));
+        wav
+    }
+
+    fn until(what: &str, f: impl Fn() -> bool) {
+        let t = std::time::Instant::now();
+        while !f() {
+            assert!(t.elapsed() < Duration::from_secs(5), "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The output is open only while a sound plays and for the grace after: paused, the output closes with the place
+    /// kept; a seek then only moves the place, and Resume opens the output again and plays from there.
+    #[test]
+    fn the_output_closes_once_nothing_plays_and_opens_again_to_play() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let live = Arc::new(AtomicUsize::new(0));
+        let opened = Arc::new(AtomicUsize::new(0));
+        let (send, recv) = channel();
+        let state = Arc::new(Mutex::new(State::default()));
+        let (l, o, st) = (live.clone(), opened.clone(), state.clone());
+        std::thread::spawn(move || {
+            let open = move || {
+                let (mixer, mut source) =
+                    rodio::mixer::mixer(std::num::NonZero::new(1).unwrap(), std::num::NonZero::new(8000).unwrap());
+                let stop = Arc::new(AtomicBool::new(false));
+                let done = stop.clone();
+                // The device: 8000 samples a second, in 10 ms steps.
+                std::thread::spawn(move || {
+                    while !done.load(Ordering::SeqCst) {
+                        for _ in 0..80 {
+                            source.next();
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                });
+                l.fetch_add(1, Ordering::SeqCst);
+                o.fetch_add(1, Ordering::SeqCst);
+                Ok(FakeOutput { mixer, live: l.clone(), stop })
+            };
+            run_with(recv, st, open, Duration::from_millis(200));
+        });
+        let now = || state.lock().unwrap().clone();
+        let id = (1, 0);
+        let bytes = Arc::new(wav(10_000));
+        assert_eq!(live.load(Ordering::SeqCst), 0, "nothing open before a Play");
+        send.send(Cmd::Play { id, bytes: bytes.clone() }).unwrap();
+        until("playing", || now().playing && live.load(Ordering::SeqCst) == 1);
+        until("some way in", || now().pos >= Duration::from_millis(100));
+        send.send(Cmd::Pause).unwrap();
+        until("paused", || !now().playing);
+        until("the output closed after the grace", || live.load(Ordering::SeqCst) == 0);
+        let kept = now();
+        assert_eq!(kept.id, Some(id));
+        assert!(kept.pos >= Duration::from_millis(100), "{:?}", kept.pos);
+        send.send(Cmd::Seek { id, bytes: bytes.clone(), at: Duration::from_secs(4) }).unwrap();
+        until("moved", || now().pos == Duration::from_secs(4));
+        assert_eq!(live.load(Ordering::SeqCst), 0, "a seek opens nothing");
+        send.send(Cmd::Resume).unwrap();
+        until("playing again", || now().playing && live.load(Ordering::SeqCst) == 1);
+        until("from the place", || now().pos > Duration::from_secs(4));
+        assert_eq!(opened.load(Ordering::SeqCst), 2);
+        send.send(Cmd::Stop).unwrap();
+        until("stopped", || live.load(Ordering::SeqCst) == 0 && now().id.is_none());
+    }
+
+    /// A WAV the fixtures make (`scripts/gen-fixture-media.sh`'s kind): Symphonia reads its length, as the player shows it.
+    #[test]
+    fn a_wav_decodes_with_its_length() {
+        let wav = wav(500);
         use rodio::Source;
         let d = rodio::Decoder::try_from(std::io::Cursor::new(SharedBytes(Arc::new(wav)))).unwrap();
         assert_eq!(d.total_duration(), Some(Duration::from_millis(500)));

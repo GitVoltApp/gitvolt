@@ -235,6 +235,8 @@ pub(crate) struct MdState {
     /// Back/Forward's scroll for a document shown again: held while it's laid out, then let go.
     pub(crate) pending_scroll: Option<f32>,
     bar_hover: bool,
+    /// Each suggestion block's place as the last render put its header's control: left, top, width.
+    pub(super) heads_at: Vec<Option<(f32, f32, f32)>>,
     /// The change marks, for the ruler: top, height, kind.
     marks: Rc<Vec<(f32, f32, Mark)>>,
     consented: Vec<String>,
@@ -250,7 +252,13 @@ pub(crate) struct MdState {
 pub(crate) struct MdView {
     pub(crate) state: Rc<RefCell<MdState>>,
     focus: FocusHandle,
+    /// What goes in each suggestion's header, from its owner (a published comment's Apply).
+    heads: Option<HeadFn>,
 }
+
+/// Builds what goes at the end of a suggestion's header (web: `MdSuggestionApply`), by the suggestion's place among the
+/// body's, or nothing.
+pub(crate) type HeadFn = Rc<dyn Fn(usize, &mut Window, &mut App) -> Option<AnyElement>>;
 
 impl EventEmitter<MdEvent> for MdView {}
 
@@ -385,6 +393,7 @@ impl MdView {
             reveal_first_change: false,
             pending_scroll: None,
             bar_hover: false,
+            heads_at: Vec::new(),
             marks: Rc::default(),
             consented: Vec::new(),
             pending_load: Vec::new(),
@@ -394,7 +403,12 @@ impl MdView {
             ruler_drag: false,
             ruler_grab: 0.5,
         };
-        Self { state: Rc::new(RefCell::new(state)), focus: cx.focus_handle() }
+        Self { state: Rc::new(RefCell::new(state)), focus: cx.focus_handle(), heads: None }
+    }
+
+    /// What its suggestions' headers end with.
+    pub(crate) fn set_heads(&mut self, heads: Option<HeadFn>) {
+        self.heads = heads;
     }
 
     /// What it shows now. `None` from `too_large` afterwards: the owner shows Source.

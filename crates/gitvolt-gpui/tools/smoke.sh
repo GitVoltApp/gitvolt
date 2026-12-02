@@ -153,7 +153,7 @@ run() {
   # No fetches, update checks or avatars from anywhere.
   echo '{"version":2,"gravatar":false,"updateCheck":false,"fetchIntervalSecs":0,"forgeAvatars":false}' >"$dirs/config/gitvolt-gpui/settings.json"
   if [ -n "$windows" ]; then
-    taker="powershell -NoProfile -ExecutionPolicy Bypass -File $(native "$here/smoke-shot.ps1")"
+    taker="powershell -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $(native "$here/smoke-shot.ps1")"
   else
     taker=$here/smoke-shot.sh
   fi

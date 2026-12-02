@@ -337,6 +337,24 @@ impl GitVolt {
         }
     }
 
+    /// A pasted path's file, as the web's `runGoto`: in the working tree when this worktree has changes (its WIP row), else
+    /// at its HEAD commit, that commit's details beside it; at `line` if one was given.
+    pub(crate) fn open_pasted_file(&mut self, path: &str, line: Option<u32>, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let commit = pasted_file_commit(tab.graph.as_deref(), &tab.worktree);
+        let place = Place::File {
+            path: path.to_string(),
+            commit,
+            rendered: crate::md::files::is_markdown_path(path) && self.md_rendered_pick(),
+            scroll: 0.,
+        };
+        if self.restore_place(&place, cx)
+            && let Some(line) = line
+        {
+            self.with_diff(cx, |d| d.pending_line = Some(line.saturating_sub(1)));
+        }
+    }
+
     /// The MR/PR view, which would cover what a place shows, closed.
     fn close_mr_view(&mut self, tab: u32, cx: &mut Context<Self>) {
         if self.tabs.iter().any(|t| t.id == tab && t.forge.open_mr.is_some()) {
@@ -372,12 +390,99 @@ impl GitVolt {
     }
 }
 
+/// What a pasted path opens its file at: `worktree` when `worktree` has a WIP row (its changes), else its HEAD commit
+/// when the graph holds it (web: `filesOf`).
+fn pasted_file_commit(g: Option<&crate::model::GraphView>, worktree: &str) -> String {
+    let Some(g) = g else { return "worktree".into() };
+    if g.rows.iter().any(|r| r.worktree.as_deref() == Some(worktree)) {
+        return "worktree".into();
+    }
+    g.worktrees
+        .iter()
+        .find(|w| w.path == worktree)
+        .and_then(|w| w.head.clone())
+        .or_else(|| g.head_sha.clone())
+        .filter(|h| g.by_sha.contains_key(h))
+        .unwrap_or_else(|| "worktree".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::prelude::v1::test;
 
     const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    /// A pasted path opens at HEAD when the worktree is clean, in the working tree when it has changes or HEAD isn't loaded.
+    #[test]
+    fn a_pasted_file_opens_at_head_unless_the_worktree_has_changes() {
+        use crate::model::{GraphView, RowView};
+        use gitvolt_graph::NodeKind;
+        let row = |id: &str, worktree: Option<&str>| RowView {
+            id: id.to_string().into(),
+            kind: NodeKind::Commit,
+            lane: 0,
+            color: 0,
+            segments: Vec::new(),
+            summary: SharedString::default(),
+            author: SharedString::default(),
+            date: SharedString::default(),
+            time: 0,
+            sha: id.to_string().into(),
+            initials: SharedString::default(),
+            avatar: 0,
+            chips: Vec::new(),
+            worktree: worktree.map(str::to_string),
+            email: String::new(),
+            parents: Vec::new(),
+            stash_branch: None,
+            mr_refs: Vec::new(),
+            body: SharedString::default(),
+            wip: None,
+            collapsed: None,
+            fold: None,
+            ghosts: Vec::new(),
+        };
+        let graph = |rows: Vec<RowView>, head: &str| {
+            let by_sha = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.worktree.is_none())
+                .map(|(i, r)| (r.id.to_string(), i))
+                .collect();
+            let wt = gitvolt_graph::GraphWorktree {
+                path: "/w".into(),
+                branch: None,
+                head: Some(head.into()),
+                is_main: true,
+                locked: false,
+                in_progress: None,
+            };
+            GraphView {
+                rows,
+                max_lanes: 1,
+                head_row: None,
+                head_branch: SharedString::default(),
+                truncated: false,
+                by_sha,
+                head_sha: Some(head.into()),
+                worktrees: vec![wt],
+                in_progress: Default::default(),
+                membership: Vec::new(),
+                pinned_refs: Vec::new(),
+                view: None,
+                fork: None,
+            }
+        };
+        assert_eq!(pasted_file_commit(Some(&graph(vec![row(A, None)], A)), "/w"), A);
+        assert_eq!(pasted_file_commit(Some(&graph(vec![row("wip", Some("/w")), row(A, None)], A)), "/w"), "worktree");
+        assert_eq!(
+            pasted_file_commit(Some(&graph(vec![row(A, None)], "b")), "/w"),
+            "worktree",
+            "HEAD not in the loaded history"
+        );
+        assert_eq!(pasted_file_commit(None, "/w"), "worktree");
+    }
     fn mr(number: u64) -> Place {
         Place::Mr { number, scroll: 0. }
     }

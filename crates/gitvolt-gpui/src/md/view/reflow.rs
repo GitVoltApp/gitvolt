@@ -2,8 +2,9 @@
 
 use super::focus::{slots_of, walk_focus};
 use super::{BAR, Doc, Focus, MEASURE_SLICE_MS, MdState, PANE_PAD_TOP, Slot, SlotState, Top, WinShaper, estimate};
-use crate::md::boxes::{Built, LinkSrc};
+use crate::md::boxes::{BoxKind, BoxNode, Built, LinkSrc};
 use crate::md::layout::layout_box;
+use crate::md::layout::{Laid, LaidKind};
 use crate::md::links::{LinkTarget, MdContext, resolve_image, target_of_href, target_of_reference};
 use gpui::*;
 use std::collections::HashMap;
@@ -310,5 +311,36 @@ impl MdState {
 
     fn pending_images(&mut self, wanted: Vec<u32>) {
         self.pending_load.extend(wanted);
+    }
+}
+
+impl MdState {
+    /// Each suggestion block's box, as laid out now, from the element's top-left: left, top, width (`None` for one not
+    /// laid out yet).
+    pub(super) fn suggestion_boxes(&self) -> Vec<Option<(f32, f32, f32)>> {
+        let Some(d) = self.doc.as_ref().filter(|d| !d.built.suggestions.is_empty()) else { return Vec::new() };
+        fn find(node: &BoxNode, laid: &Laid, x: f32, y: f32, ids: &[u32], out: &mut [Option<(f32, f32, f32)>]) {
+            if let Some(k) = ids.iter().position(|id| *id == node.id) {
+                out[k] = Some((x, y, laid.w));
+                return;
+            }
+            match (&node.kind, &laid.kind) {
+                (BoxKind::Flow(kids), LaidKind::Flow(p)) | (BoxKind::Columns { cols: kids, .. }, LaidKind::Flow(p)) => {
+                    for (k, pl) in kids.iter().zip(p) {
+                        find(k, &pl.laid, x + pl.x, y + pl.y, ids, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = vec![None; d.built.suggestions.len()];
+        let (left, _) = self.column(self.bounds.size.width.as_f32());
+        let top = self.pad_top() - self.scroll;
+        for (i, node) in d.built.tops.iter().enumerate() {
+            if let (Some(laid), Some(at)) = (d.tops.get(i).and_then(|t| t.laid.as_ref()), d.offsets.get(i)) {
+                find(node, laid, left, top + at, &d.built.suggestions, &mut out);
+            }
+        }
+        out
     }
 }

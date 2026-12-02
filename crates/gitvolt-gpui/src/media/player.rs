@@ -369,7 +369,8 @@ pub(super) fn audio_player(i: usize, side: &MediaSide, cx: &mut Context<GitVolt>
                     .bg(panel)
                     .text_color(fg)
                     .text_size(px(14.))
-                    .child(toggle)
+                    // Anchored, so a script can press it (`clickon media-play-new`).
+                    .child(crate::ui::anchor(if i == 0 { "media-play-old" } else { "media-play-new" }, toggle))
                     .child(div().flex_none().ml(px(6.)).mr(px(16.)).whitespace_nowrap().child(time))
                     .child(seek)
                     .child(div().w(px(16.)).flex_none())

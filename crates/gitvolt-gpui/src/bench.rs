@@ -474,11 +474,17 @@ async fn script(v: &Entity<GitVolt>, file: &str, cx: &mut AsyncWindowContext) {
                 let taker = std::env::var("GITVOLT_SHOT_CMD").unwrap_or_default();
                 let mut words = taker.split_whitespace();
                 let program = words.next().unwrap_or("crates/gitvolt-gpui/tools/winshot.sh");
-                let status = std::process::Command::new(program)
-                    .args(words)
-                    .arg(std::process::id().to_string())
-                    .arg(&rest)
-                    .status();
+                let mut cmd = std::process::Command::new(program);
+                cmd.args(words).arg(std::process::id().to_string()).arg(&rest);
+                // A console program (PowerShell) started from this GUI process would get a console window of its own,
+                // over the window it's to take.
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    cmd.creation_flags(CREATE_NO_WINDOW);
+                }
+                let status = cmd.status();
                 if let Err(e) = status {
                     eprintln!("No screenshot: {e}");
                 }

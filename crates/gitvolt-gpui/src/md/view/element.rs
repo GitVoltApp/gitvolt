@@ -84,7 +84,12 @@ impl Element for MdElement {
         if want {
             self.view.update(cx, |v, cx| v.load_images(cx));
         }
-        if more {
+        // A suggestion's header control goes where its block is laid out: once the layout moves one, render again.
+        let moved = {
+            let st = self.state.borrow();
+            st.doc.as_ref().is_some_and(|d| !d.built.suggestions.is_empty()) && st.suggestion_boxes() != st.heads_at
+        };
+        if more || moved {
             // The rest's heights, a slice a frame, until they're known: it ends by itself.
             let view = self.view.clone();
             window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
@@ -155,7 +160,7 @@ impl Element for MdElement {
 }
 
 impl Render for MdView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A theme switch: the code's colours again, by the new editor theme.
         let stale = {
             let mut st = self.state.borrow_mut();
@@ -184,6 +189,35 @@ impl Render for MdView {
             .on_scroll(cx.listener(Self::on_wheel))
             .on_key_down(cx.listener(Self::on_key))
             .child(MdElement { view: cx.entity(), state: self.state.clone() })
+            .children(self.heads(window, cx))
+    }
+}
+
+impl MdView {
+    /// Each suggestion's header control, at the end of its caption (`.md-suggestion > figcaption`'s 3 px 8 px padding,
+    /// `.md-suggestion-apply`'s -2 px margins), where the last layout put the block; a press on it starts no selection.
+    fn heads(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let at = self.state.borrow().suggestion_boxes();
+        self.state.borrow_mut().heads_at = at.clone();
+        let Some(f) = self.heads.clone() else { return Vec::new() };
+        at.iter()
+            .enumerate()
+            .filter_map(|(i, b)| {
+                let (x, y, w) = (*b)?;
+                let el = f(i, window, cx)?;
+                Some(
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px(y + 2.))
+                        .w(px((w - 9.).max(0.)))
+                        .flex()
+                        .justify_end()
+                        .child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(el))
+                        .into_any_element(),
+                )
+            })
+            .collect()
     }
 }
 

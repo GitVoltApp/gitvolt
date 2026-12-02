@@ -21,6 +21,21 @@ of each was already here, the branch building against their core:
   drop menu reuses the rows.
 - **Ported, window focus rechecks (`app/recheck.rs`):** `recheckRepo` 300 ms after the window gets the focus, a blur
   first cancelling it, one at a time.
+- **Checked, from the Windows and macOS runs, as the web's:** the toolbar's labels under Keyboard Shortcuts are covered
+  by the panel, not gone: it's 80 % of the window's height, centred (`.sc-modal`'s `80vh`), so with the separate title
+  bar its top edge lands on the labels' row, as the web's would at that size. The spinner on `!5` is its running
+  pipeline (the fake forge's fixture), the web's `LoaderCircle`. The old numbers' red strip beside added lines is
+  Monaco's too (`gpui-verify-6/D-inline`). Ctrl+Alt+R opens Submit review under the review chip, as the web's
+  (`ReviewChip`'s `review.submit`); in round 4's pair the web's MR view showed behind it because its Esc had closed the
+  file first.
+- **Fixed, idle work behind an ignored file (the core's watcher, so the CEF app too):** a session left alone took about
+  1.3 % of a core in this build's own threads, and its `git status` children another 11 % (the CEF app beside it the
+  same): a log a container appends to, in a tracked folder whose `.gitignore` ignores it, called for a status every 2 s
+  (5 s in a worktree the tab doesn't show) for as long as it grew, about 13 events a second waking the tokio workers.
+  Now a file whose writes keep coming is asked about once (`git check-ignore`), and an ignored one's events are dropped
+  as they arrive (`watch/event_loop/ignored.rs`). In the verify container, a log appended to every 100 ms: 14 `git
+  status` in 30 s before, none after; the tokio workers' context switches 1,445 → 1,141 (the inotify read itself still
+  wakes them, once an event). The sound output's own threads: see Sounds and films.
 - **Ported, a closed tab lets go of its repository (`app/lifecycle.rs`):** `holdRepo` by the tab's state id as it
   opens, `releaseRepo` as it closes or a profile switch clears the strip.
 - **Ported, raw bytes (`diff.rs`'s `Contents`):** `blobBytes`' bytes go to the image, PDF and media views as they
@@ -233,7 +248,7 @@ Markdown (`src/md/`) is pulldown-cmark into a tree of its own, the web's plugins
 
 - **PDF (`src/pdf.rs`):** pages, Fit width and the slider's ladder, Ctrl+wheel and a double click for 100%, the keys Ctrl+= Ctrl+- Ctrl+0 (the Keyboard Shortcuts panel lists them), Page N, Hex, Old and New side by side in step page by page, only the pages near the view drawn, each page within pdf.js's 16 megapixels. On generated files (embedded fonts, a gradient, a clip, dashes, a JPEG, half alpha, Multiply, rotated, landscape and small pages, an owner-password file, 300 pages) `hayro` matched pdf.js to the eye in every image compared.
 - **Mermaid (`src/md/mermaid.rs`):** `mermaid-rs-renderer` drew all eight kinds tried (flowchart, sequence, class, state, ER, gantt, pie, gitGraph) correctly, in the web's dark or default colours. It's drawn from a picture of its SVG, so nothing in it can run or load; a label can't add markup (a test pins it). A `.mmd` file shows its source, as the web's.
-- **Sounds and films (`src/media.rs`, `src/audio.rs`):** a sound plays in the pane (rodio on cpal and ALSA, Symphonia's decoders: WAV, FLAC, MP3, Ogg Vorbis), one at a time, with Play/Pause, its time and a bar that seeks; the output opens on the first Play, and nothing runs while nothing plays. A film has no decoder here (no permissive pure-Rust VP8, VP9 or AV1; libvpx or dav1d would be system libraries to bundle): Play in the system player opens that side (a read-only copy of a stored version) in the default app. Each pane keeps what the header holds (a WAV's or FLAC's length, rate and channels; an MP4's or QuickTime's length, picture size and codec), Open in and Show hex.
+- **Sounds and films (`src/media.rs`, `src/audio.rs`):** a sound plays in the pane (rodio on cpal and ALSA, Symphonia's decoders: WAV, FLAC, MP3, Ogg Vorbis), one at a time, with Play/Pause, its time and a bar that seeks; the output is open only while a sound plays and for 3 s after (`GRACE`), so nothing runs while nothing plays: paused that long, it closes with its place kept, and Resume opens it again there; a seek meanwhile only moves the place. It stayed open after the first Play before, and cpal's ALSA thread and PipeWire's data loop woke hundreds of times a second, playing silence, for as long as the app ran. A film has no decoder here (no permissive pure-Rust VP8, VP9 or AV1; libvpx or dav1d would be system libraries to bundle): Play in the system player opens that side (a read-only copy of a stored version) in the default app. Each pane keeps what the header holds (a WAV's or FLAC's length, rate and channels; an MP4's or QuickTime's length, picture size and codec), Open in and Show hex.
 - **CSV and TSV (`src/delimited.rs`):** `Source | Table`, its own pick kept app-wide; File View's table and Diff View's table diff (rows lined up, a changed row's cells marked, the old header shown removed), the web's limits (8 MB, 500 columns, a diff's 50,000 rows and 750 ms) with the reason in Table's tooltip. Every row one line, only those in view drawn.
 - **Pages (HTML):** this build doesn't draw them: a bar over an HTML file's source has Open old in browser and Open new in browser, each side opened in the system's default app (a stored version as a read-only copy, as Open in… does). A stored side's copy takes along the files the page uses by relative URL (`page_export.rs`: stylesheets, scripts, images with `srcset`, media, CSS's `url()` and `@import`, a stylesheet's own too), read from that side's revision and written at their paths beside it, by the web view's rules and limits (`htmlAssets.ts`: 32 files, 8 MB); never a URL with a scheme, a root path or one above the repository. A working-tree side opens in place, among its files. Embedding a renderer (a system webview through wry in a child window, Blitz, or CEF in a pane) was looked at and deferred: the source and the browser cover it for now.
 - **Fonts (`src/media.rs`):** the sample and Basic Latin's grid are drawn from the file's own outlines (`ttf-parser`) as one picture, never added to the app's fonts, so a repository's font can't change the app's text, and they can't collide with its families. TTF, OTF and WOFF (each table unpacked within a bound).
@@ -320,11 +335,11 @@ Known, in the area that's there:
 - **Markdown field:** no resize handle on the textarea; compared against the web's styles and markup injected into a CEF page, as a forge view needs a forge.
 - **The forge (`src/forge`):** every view here was compared with the web UI in Playwright's Chromium (the engine the e2e runs on, at the same viewport) on the e2e bundle against the fake forge, by `tools/forgeref.mjs`, not with the CEF build, which can't be pointed at one. Headless hides its scrollbars. Compared by image: Accounts (add, connected), the sidebar's section and badges, the MR/PR view on GitLab, Submit review and the cards, Add remote's forks, Create on GitHub. Not compared: Create stack MRs, the Stack panel, the reaction picker's search, GitHub's and Forgejo's MR/PR views (looked at, no reference beside them). None against a real forge.
   - Rendered bodies are `crate::md`'s, with its differences above. The text gutter of a commented diff is 98 px wide against Monaco's 116; a card is a block over a blank row of the scroller, not a Monaco zone. Comments on a rendered Markdown diff's blocks aren't here: its source view takes them.
-  - A suggestion's Apply is a row under the note, not in the suggestion's caption, and lines that moved since say so on the click, not by greying it first. In a pending comment's preview a suggestion shows only what it adds.
+  - A suggestion's Apply is at the end of its caption, as the web's, laid over the rendered body where the body's layout put the block (`MdView::set_heads`); lines that moved since say so on the click, not by greying it first. In a pending comment's preview a suggestion shows only what it adds.
   - Tab in a flyout and on review cards walks the controls in view by a ring, and Enter or Space presses the one it's on, instead of moving real focus; PageUp and PageDown scroll, so what's out of view is a page away. A flyout's scrollbar is a thumb that shows where you are; the wheel moves it, a drag doesn't.
   - A people cap learned from a refusal (`learnLimit`) isn't kept for the session: the project's limits are read as on the web, and the refusal is the toast. Create's Template asking to replace edited text says so in a toast, and choosing it again replaces it. Create stack MRs is a modal, as the web's. Push stack's server warnings inside the after-merge flow show in its own toast only for that moment.
   - An MR/PR card's long title wraps beside its state chip, where the web's runs on under it.
-  - Keyring: this build keeps forge tokens under the service `gitvolt-gpui` in the system keyring, and never touches the app's `gitvolt` entries. Only `GITVOLT_TEST_FORGE` or a scripted run takes the file store, in its own data folder.
+  - Keyring: this build keeps forge tokens under the service `gitvolt-gpui` in the system keyring, and never touches the app's `gitvolt` entries. Only `GITVOLT_TEST_FORGE` or a scripted run takes the file store, in its own data folder. A token that did land in a file is told what secures it on that system: Windows Credential Manager, the macOS login keychain, or a Secret Service on Linux; the web gives Linux's advice everywhere.
 - **Lightbox:** no video; above 100% it's smooth rather than pixelated; a wheel notch steps once, whatever its size.
 - **Mermaid:** side by side with CEF the web's diagrams fill the column too, so the size is as there; a small diagram is scaled more here, as the crate lays it out narrower (a box 308 px wide with a larger label against the web's 373). The layout and shapes are that crate's, not mermaid.js's: rounded corners, no glow, thicker arrows, different spacing, DejaVu or the system's font rather than `trebuchet ms`. It's more forgiving: a sequence line with no target draws where mermaid.js says it's an error. The picture is drawn once at the column's width, up to 4×, so a pane widened later keeps its width; each diagram is drawn in turn from the top rather than as it comes near the view, the first after about 700 ms (the worker's fonts). One diagram's timeout gives up on the rest of that file, which stay as source. The error line doesn't wrap, and isn't selectable.
 - **PDF:** no text layer, so no selecting, copying or finding in a page. No form widgets or annotations but what `hayro` draws, and encrypted files with a user password say so, as the web's. After switching from Diff to File View the web's Fit width stays at 100% until a resize (a measure that comes too soon there); here it fits at once. A page that fails stays blank paper, as there, but a worker that's died fails its whole side, with the error.
@@ -383,16 +398,16 @@ Known, in the area that's there:
 [zed-industries/zed#66275](https://github.com/zed-industries/zed/issues/66275) advises: crates.io's
 0.2.2 is a year behind. Both are Apache-2.0. Zed's `editor`, `multi_buffer`, `language`, `markdown`
 and `ui` are GPL, so GitVolt can't use them; the diff editor has to be its own. `image` (MIT/Apache) was
-already in the lockfile through gpui. The revision is Zed's `v1.27.0` commit plus four patches of GitVolt's, see below. Every crate the
+already in the lockfile through gpui. The revision is Zed's `v1.27.0` commit plus six patches of GitVolt's, see below. Every crate the
 binary links on Linux is under an allowed license, checked by `cargo about generate --offline --locked --fail -c about.toml -m crates/gitvolt-gpui/Cargo.toml` (cargo-about 0.9.2, under `target/bench/work/tools`), the first time that's been run on this crate: nothing refused, on 593 crates: 537 MIT, 19 Unicode-3.0, 16 Apache-2.0, 10 BSD-3-Clause, 6 ISC, 3 Zlib, 2 CC0-1.0, 2 MPL-2.0 (`option-ext`, `uluru`: the allow-list's weak, file-level copyleft), 1 BSD-2-Clause, 1 CDLA-Permissive-2.0. No copyleft is chosen: the only GPL in an expression is `self_cell`'s `Apache-2.0 OR GPL-2.0-only`, used as Apache-2.0. `about.toml`'s `private = { ignore = true }` leaves out what isn't published, so Zed's crates (`gpui_*`, `collections`, `refineable`, `scheduler`, `sum_tree`, `http_client`, all Apache-2.0 by `cargo metadata`) aren't in that list and need adding by hand or by a config of this build's own. A release of this build isn't wired up; `docs/licensing.md` says what its notices would be made from.
 
 ### Zed, patched
 
 Every Zed crate comes from the `gitvolt/v1.27.0` branch of the
 [GitVoltApp/zed](https://github.com/GitVoltApp/zed/tree/gitvolt/v1.27.0) fork, at
-[`f00b1be`](https://github.com/GitVoltApp/zed/commit/f00b1bea2d8ab4ffaa222a40910422779163a1da), one revision for all of
+[`ee2b07e`](https://github.com/GitVoltApp/zed/commit/ee2b07e263a214b10f1850722b3240c085382daf), one revision for all of
 them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of any. The branch is Zed's `v1.27.0`
-(`c84af5b`) and five commits, each written to go upstream as it is:
+(`c84af5b`) and six commits, each written to go upstream as it is:
 
 - [`3801717`](https://github.com/GitVoltApp/zed/commit/3801717360afd9e1a4b243cec4bacf92e2ed69f3) `gpui`: layout at
   1/64 device px. GPUI rounds every authored length and measured text box to whole device pixels before layout, then
@@ -424,12 +439,24 @@ them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of an
   fallback, as a browser does; emoji presentation still goes to the colour font.
   What still differs by a device pixel is where each app snaps a row at a fractional position (33.6 device px apart:
   Chromium steps 33, 34, 34, 33, 34…, GPUI 34, 33, 34…), both ways, so some rows' text is a pixel off either side.
+- [`ee2b07e`](https://github.com/GitVoltApp/zed/commit/ee2b07e263a214b10f1850722b3240c085382daf) `gpui_linux`: an
+  idle X11 window's refresh loop stops. The X11 refresh timer ticked at the display's rate for as long as a window was
+  visible, waking the main thread about 65 times a second with nothing to draw; after a few ticks that asked for no
+  frame it now parks, as Wayland's frame loop does, and `schedule_frame` wakes it. Measured in the verify container
+  (Xvfb, the `churn` fixture, 30 s idle): see "Fixed, idle work behind an ignored file" above.
 
 To move to a newer Zed: rebase the branch (or a new `gitvolt/<tag>` one) onto the tag, push it, and point every Zed
 entry in `crates/gitvolt-gpui/Cargo.toml` at the new commit. A patch that Zed has taken upstream drops out of the
 rebase; once both have, point back at `zed-industries/zed`. Zed's crates aren't published, so `about.toml`'s `private
 = { ignore = true }` leaves them out wherever they come from; `scripts/licenses-gpui.sh` adds them back from `cargo
 metadata` (Apache-2.0, the fork's root `LICENSE-APACHE`).
+
+Zed has announced a standalone GPUI repository, [zed-industries/gpui](https://github.com/zed-industries/gpui) (homepage
+gpui.rs). On 2026-11-23 it was reset to a README saying "See you in a few weeks"; the code is still in the Zed
+monorepo, and crates.io's `gpui` is 0.2.2. When it lands, the fork moves to it: a `gitvolt/<tag>` branch on that
+repository's tag with these patch commits rebased onto it (their paths change with the move), every Zed entry in
+`crates/gitvolt-gpui/Cargo.toml` pointed there, and `scripts/licenses-gpui.sh` checked against its crates. Upstream
+pull requests for the patches go to that repository then, not to `zed-industries/zed`.
 
 `assets/generate.mjs` makes what's embedded from the web UI's npm packages, so both draw the same:
 252 grammars (1.9 MB gzipped: the 233 `ui/src/diff/shikiLanguages.ts` keeps for their licenses, and the

@@ -15,7 +15,41 @@ mod view;
 
 pub(crate) use view::body;
 
-const FILE_WARNING: &str = "Stored in a file, not the system keyring: install or start a Secret Service (GNOME Keyring, KWallet), then restart GitVolt to secure it.";
+/// A token kept in a file, and what secures it on this system: the web UI gives Linux's advice everywhere.
+const FILE_WARNING: &str = file_warning(Os::this());
+
+#[derive(Clone, Copy)]
+enum Os {
+    Windows,
+    Mac,
+    Linux,
+}
+
+impl Os {
+    const fn this() -> Self {
+        if cfg!(windows) {
+            Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::Mac
+        } else {
+            Os::Linux
+        }
+    }
+}
+
+const fn file_warning(os: Os) -> &'static str {
+    match os {
+        Os::Windows => {
+            "Stored in a file, not the system keyring: Windows Credential Manager couldn't be reached. Restart GitVolt to secure it."
+        }
+        Os::Mac => {
+            "Stored in a file, not the system keyring: the login keychain couldn't be reached. Unlock it in Keychain Access, then restart GitVolt to secure it."
+        }
+        Os::Linux => {
+            "Stored in a file, not the system keyring: install or start a Secret Service (GNOME Keyring, KWallet), then restart GitVolt to secure it."
+        }
+    }
+}
 const KINDS: [(ForgeKind, &str); 3] =
     [(ForgeKind::GitLab, "GitLab"), (ForgeKind::GitHub, "GitHub"), (ForgeKind::Forgejo, "Forgejo")];
 const CLASSIC_HELP: &str = "Opens GitHub's classic token page with the repo and read:org scopes selected. Classic tokens don't expire unless you set a date.";
@@ -253,6 +287,16 @@ struct Suggestion {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn a_token_in_a_file_gets_this_systems_advice() {
+        assert!(file_warning(Os::Windows).contains("Credential Manager"));
+        assert!(file_warning(Os::Mac).contains("Keychain"));
+        assert!(file_warning(Os::Linux).contains("Secret Service"));
+        for os in [Os::Windows, Os::Mac] {
+            assert!(!file_warning(os).contains("Secret Service"));
+        }
+    }
 
     #[test]
     fn a_host_is_asked_only_when_it_looks_settled() {

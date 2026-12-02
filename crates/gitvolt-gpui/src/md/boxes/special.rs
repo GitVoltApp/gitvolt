@@ -261,6 +261,7 @@ impl Build {
         n.margin.bottom = 8.;
         n.border = Edges::new(1., 1., 1., 1.);
         n.radius = 6.;
+        self.out.suggestions.push(n.id);
         self.sep(2);
         vec![n]
     }

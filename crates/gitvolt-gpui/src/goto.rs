@@ -217,12 +217,7 @@ impl GitVolt {
                 _ => None,
             };
             this.update(cx, |this, cx| match kind.as_deref() {
-                Some("file") => {
-                    this.open_worktree_file(&rel, cx);
-                    if let Some(line) = line {
-                        this.with_diff(cx, |d| d.pending_line = Some(line.saturating_sub(1)));
-                    }
-                }
+                Some("file") => this.open_pasted_file(&rel, line, cx),
                 Some(_) => this.show_toast(format!("{rel} is a folder"), cx),
                 None => {
                     if let Some(tip) = ref_name.as_ref().and_then(|r| this.ref_tip(r)) {

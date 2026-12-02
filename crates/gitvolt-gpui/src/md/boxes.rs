@@ -342,6 +342,8 @@ pub(super) struct Built {
     pub(super) anchors: HashMap<String, usize>,
     /// The fenced blocks, as colouring asks for them: language, stream range.
     pub(super) codes: Vec<(String, Range<usize>)>,
+    /// The suggestion blocks' boxes, in document order: their owner's Apply goes in each one's header.
+    pub(super) suggestions: Vec<u32>,
     next_id: u32,
 }
 
