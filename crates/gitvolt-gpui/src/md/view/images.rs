@@ -101,7 +101,7 @@ impl MdView {
             ImageSource::Data { url } => {
                 let job = rt.spawn_blocking(move || {
                     let b64 = url.split_once(',').map(|x| x.1).unwrap_or_default().split_whitespace().collect::<String>();
-                    crate::diff::image::decode_raster(&b64)
+                    crate::diff::image::decode_raster_base64(&b64)
                 });
                 self.finish_image(slot, generation, job, cx);
             }
@@ -110,12 +110,12 @@ impl MdView {
                 let side = if commit == "worktree" { serde_json::json!({ "kind": "worktree", "worktree": worktree }) } else { serde_json::json!({ "kind": "atCommit", "commit": commit }) };
                 let job = rt.spawn(async move {
                     let (Ok(old), Ok(new)) = (serde_json::from_value(serde_json::json!({ "kind": "absent" })), serde_json::from_value(side)) else { return Err("the repository isn't available here".to_string()) };
-                    let v = crate::diff::read_contents(&api, repo, path.clone(), old, new, false, None).await.map_err(|e| e.message)?;
-                    let known = v["image"].as_bool() == Some(true) || path.to_ascii_lowercase().ends_with(".svg");
-                    if !known || v["tooLarge"].as_bool() == Some(true) {
+                    let c = crate::diff::read_contents(&api, repo, path.clone(), old, new, false, None).await.map_err(|e| e.message)?;
+                    let known = c.v["image"].as_bool() == Some(true) || path.to_ascii_lowercase().ends_with(".svg");
+                    if !known || c.v["tooLarge"].as_bool() == Some(true) {
                         return Err("not found in the repository".to_string());
                     }
-                    tokio::task::spawn_blocking(move || match crate::diff::image::decode_side(&v["new"], &svg) {
+                    tokio::task::spawn_blocking(move || match crate::diff::image::decode_side(&c.v["new"], c.new.as_deref().map(Vec::as_slice), &svg) {
                         crate::diff::image::Side::Image { decoded, .. } => Ok(decoded),
                         crate::diff::image::Side::None => Err("not found in the repository".to_string()),
                         crate::diff::image::Side::Failed { .. } => Err("the image didn't decode".to_string()),
@@ -146,7 +146,7 @@ impl MdView {
                     match v["kind"].as_str() {
                         Some("found") => {
                             let b64 = v["base64"].as_str().unwrap_or_default().to_string();
-                            tokio::task::spawn_blocking(move || crate::diff::image::decode_raster(&b64).map(Ok).unwrap_or(Err("the image didn't decode".to_string()))).await.map_err(|e| e.to_string())?.map(FetchedImage::Image)
+                            tokio::task::spawn_blocking(move || crate::diff::image::decode_raster_base64(&b64).map(Ok).unwrap_or(Err("the image didn't decode".to_string()))).await.map_err(|e| e.to_string())?.map(FetchedImage::Image)
                         }
                         Some("ask") => Ok(FetchedImage::Ask(v["host"].as_str().unwrap_or_default().to_string())),
                         Some("expired") => Err("its link expired".to_string()),

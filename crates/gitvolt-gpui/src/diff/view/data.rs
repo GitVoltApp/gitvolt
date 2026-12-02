@@ -2,6 +2,7 @@
 
 use super::SAVED_PREFS;
 use super::state::{Binary, Notice};
+use crate::diff::Contents;
 use crate::diff::image::decode_side;
 use crate::diff::language::highlight_language;
 use crate::diff::model::{Line, Mode, Row, RowKind, Side, clear_marks, line_ops, mark_words, split_lines};
@@ -155,34 +156,39 @@ pub(super) enum Read {
     Notice(Notice),
 }
 
-/// A binary that isn't shown as an image: its hex dump. An image too, in File History's File. Media
-/// and PDFs, which this build can't show yet, fall here as well.
-pub(super) fn wants_hex(v: &Value, history_file: bool) -> bool {
+/// A binary that isn't shown as an image: its hex dump. An image too, in File History's File.
+pub(super) fn wants_hex(c: &Contents, history_file: bool) -> bool {
+    let v = &c.v;
     let binary = |s: &Value| s["binary"].as_bool() == Some(true);
     let any = binary(&v["old"]) || binary(&v["new"]);
-    any && v["tooLarge"].as_bool() != Some(true) && (v["image"].as_bool() != Some(true) || history_file) && (history_file || !shows_pdf(v))
+    any && v["tooLarge"].as_bool() != Some(true) && (v["image"].as_bool() != Some(true) || history_file) && (history_file || !shows_pdf(c))
+}
+
+/// Each side there with its bytes, as `diffContents` marked it raw and `blobBytes` read it.
+fn with_bytes(c: &Contents, binary: bool) -> bool {
+    ["old", "new"].iter().all(|k| !c.v[*k].is_object() || ((!binary || c.v[*k]["binary"].as_bool() == Some(true)) && c.bytes(k).is_some()))
 }
 
 /// The core's `pdf` flag, and every side there with its bytes (web: `isPdf`).
-fn shows_pdf(v: &Value) -> bool {
-    let with_bytes = |s: &Value| !s.is_object() || s["base64"].as_str().is_some();
-    v["pdf"].as_bool() == Some(true) && v["tooLarge"].as_bool() != Some(true) && (v["old"].is_object() || v["new"].is_object()) && with_bytes(&v["old"]) && with_bytes(&v["new"])
+fn shows_pdf(c: &Contents) -> bool {
+    let v = &c.v;
+    v["pdf"].as_bool() == Some(true) && v["tooLarge"].as_bool() != Some(true) && (v["old"].is_object() || v["new"].is_object()) && with_bytes(c, false)
 }
 
 /// A media path, loaded, and each side there binary with its bytes (web: `showsMedia`).
-pub(super) fn shows_media(v: &Value) -> bool {
-    let with_bytes = |s: &Value| !s.is_object() || (s["binary"].as_bool() == Some(true) && s["base64"].as_str().is_some());
-    v["media"].as_bool() == Some(true) && v["tooLarge"].as_bool() != Some(true) && (v["old"].is_object() || v["new"].is_object()) && with_bytes(&v["old"]) && with_bytes(&v["new"])
+pub(super) fn shows_media(c: &Contents) -> bool {
+    let v = &c.v;
+    v["media"].as_bool() == Some(true) && v["tooLarge"].as_bool() != Some(true) && (v["old"].is_object() || v["new"].is_object()) && with_bytes(c, true)
 }
 
-fn side_bytes(s: &Value) -> Option<(Arc<Vec<u8>>, u64)> {
-    use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(s["base64"].as_str()?).ok()?;
-    let size = s["size"].as_u64().unwrap_or(bytes.len() as u64);
-    Some((Arc::new(bytes), size))
+fn side_bytes(c: &Contents, key: &str) -> Option<(Arc<Vec<u8>>, u64)> {
+    let bytes = c.bytes(key)?.clone();
+    let size = c.v[key]["size"].as_u64().unwrap_or(bytes.len() as u64);
+    Some((bytes, size))
 }
 
-pub(super) fn contents(path: &str, old_path_markdown: bool, v: &Value, ignore_whitespace: bool, history_file: bool, svg: &SvgRenderer) -> Read {
+pub(super) fn contents(path: &str, old_path_markdown: bool, c: &Contents, ignore_whitespace: bool, history_file: bool, svg: &SvgRenderer) -> Read {
+    let v = &c.v;
     if v["tooLarge"].as_bool() == Some(true) {
         return Read::Notice(Notice::TooLarge);
     }
@@ -191,18 +197,19 @@ pub(super) fn contents(path: &str, old_path_markdown: bool, v: &Value, ignore_wh
         return Read::Notice(Notice::Lfs(missing));
     }
     let binary = |s: &Value| s["binary"].as_bool() == Some(true);
-    if shows_pdf(v) && !history_file {
+    if shows_pdf(c) && !history_file {
         let encoding = v["new"]["encoding"].as_str().or(v["old"]["encoding"].as_str()).unwrap_or_default().to_string().into();
-        return Read::Binary(Binary::Pdf { old: side_bytes(&v["old"]), new: side_bytes(&v["new"]), binary: binary(&v["old"]) || binary(&v["new"]), encoding });
+        return Read::Binary(Binary::Pdf { old: side_bytes(c, "old"), new: side_bytes(c, "new"), binary: binary(&v["old"]) || binary(&v["new"]), encoding });
     }
-    if shows_media(v) && !history_file
+    if shows_media(c) && !history_file
         && let Some((kind, mime)) = crate::media::media_of(path)
     {
-        let side = |s: &Value| side_bytes(s).map(|(b, size)| crate::media::MediaSide::of(&b, size, kind, mime));
-        return Read::Binary(Binary::Media(Box::new((side(&v["old"]), side(&v["new"])))));
+        let side = |k: &str| side_bytes(c, k).map(|(b, size)| crate::media::MediaSide::of(&b, size, kind, mime));
+        return Read::Binary(Binary::Media(Box::new((side("old"), side("new")))));
     }
+    let image_side = |k: &str| decode_side(&v[k], c.bytes(k).map(|b| b.as_slice()), svg);
     if v["image"].as_bool() == Some(true) && (binary(&v["old"]) || binary(&v["new"])) {
-        return Read::Binary(Binary::Image { old: decode_side(&v["old"], svg), new: decode_side(&v["new"], svg), svg: None });
+        return Read::Binary(Binary::Image { old: image_side("old"), new: image_side("new"), svg: None });
     }
     let (old, new) = (blob_text(&v["old"]), blob_text(&v["new"]));
     let encoding = v["new"]["encoding"].as_str().or(v["old"]["encoding"].as_str()).unwrap_or_default().to_string();
@@ -215,7 +222,7 @@ pub(super) fn contents(path: &str, old_path_markdown: bool, v: &Value, ignore_wh
     let texts = Texts { path: path.to_string(), old, new };
     // An SVG is an image with its text behind the Source toggle; File History's File shows it as text.
     if path.to_lowercase().ends_with(".svg") && !history_file {
-        return Read::Binary(Binary::Image { old: decode_side(&v["old"], svg), new: decode_side(&v["new"], svg), svg: Some((data, texts)) });
+        return Read::Binary(Binary::Image { old: image_side("old"), new: image_side("new"), svg: Some((data, texts)) });
     }
     Read::Text(data, texts)
 }

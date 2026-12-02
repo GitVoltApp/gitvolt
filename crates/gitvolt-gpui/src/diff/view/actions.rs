@@ -86,17 +86,18 @@ impl GitVolt {
         let read = self.rt.spawn(async move {
             let (old, new) = (serde_json::from_value(old_side.clone()), serde_json::from_value(new_side.clone()));
             let (Ok(old), Ok(new)) = (old, new) else { return Err(GbError::other("This file's sides can't be read")) };
-            let v = crate::diff::read_contents(&api, crate::app::core_repo(repo), file.path.to_string(), old, new, force, file.old_path.clone()).await?;
+            let c = crate::diff::read_contents(&api, crate::app::core_repo(repo), file.path.to_string(), old, new, force, file.old_path.clone()).await?;
+            let v = &c.v;
             let path = file.path.to_string();
             let old_md = file.old_path.as_deref().is_some_and(crate::md::files::is_markdown_path);
-            let editable = crate::diff::edit::is_editable(&file, &new_side, &v).then(|| (v["new"]["text"].as_str().unwrap_or_default().to_string(), v["old"]["text"].as_str().map(str::to_string), v["new"]["hash"].as_str().unwrap_or_default().to_string(), new_side["worktree"].as_str().unwrap_or_default().to_string()));
+            let editable = crate::diff::edit::is_editable(&file, &new_side, v).then(|| (v["new"]["text"].as_str().unwrap_or_default().to_string(), v["old"]["text"].as_str().map(str::to_string), v["new"]["hash"].as_str().unwrap_or_default().to_string(), new_side["worktree"].as_str().unwrap_or_default().to_string()));
             // A WIP diff's hunks, so its header rows are laid out with it.
             let wip_hunks = match &file.origin {
                 crate::details::Origin::Wip { worktree, staged } if file.status != UNCHANGED && file.status != 'U' => api.dispatch(Request::WipHunks { repo: crate::app::core_repo(repo), worktree: worktree.clone(), path: path.clone(), staged: *staged }).await.ok().map(|h| crate::diff::staging::WipHunks::of(&h)),
                 _ => None,
             };
             // A binary's dumps load with its contents, so it's ready to show as a text file is.
-            let hex = if wants_hex(&v, history_file) && !(shows_media(&v) && crate::media::media_of(&path).is_some() && !history_file) {
+            let hex = if wants_hex(&c, history_file) && !(shows_media(&c) && crate::media::media_of(&path).is_some() && !history_file) {
                 let (Ok(old), Ok(new)) = (serde_json::from_value(old_side), serde_json::from_value(new_side)) else { return Err(GbError::other("This file's sides can't be read")) };
                 Some(api.dispatch(Request::HexDump { repo: crate::app::core_repo(repo), path: path.clone(), old, new }).await?)
             } else {
@@ -104,7 +105,7 @@ impl GitVolt {
             };
             tokio::task::spawn_blocking(move || match hex {
                 Some(hex) => (Read::Binary(Binary::Hex(Arc::new(HexData::of(&hex)))), wip_hunks, editable),
-                None => (contents(&path, old_md, &v, ignore, history_file, &svg), wip_hunks, editable),
+                None => (contents(&path, old_md, &c, ignore, history_file, &svg), wip_hunks, editable),
             })
             .await
             .map_err(|e| GbError::other(e.to_string()))

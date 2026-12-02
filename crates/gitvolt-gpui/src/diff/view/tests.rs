@@ -1,6 +1,7 @@
 use super::*;
 use super::data::{Read, contents, mode_key, mode_of, wants_hex};
 use crate::details::FileChange;
+use crate::diff::Contents;
 use crate::diff::hex::HexData;
 use crate::diff::textmate::Span;
 use std::collections::HashSet;
@@ -333,16 +334,27 @@ fn cx_free_svg_renderer() -> SvgRenderer {
 }
 
 #[test]
+fn a_raw_side_reaches_its_view_as_the_bytes_blob_bytes_read() {
+    let svg = cx_free_svg_renderer();
+    let c = Contents { v: serde_json::json!({"pdf": true, "new": {"binary": true, "raw": true, "size": 4}}), old: None, new: Some(Arc::new(b"%PDF".to_vec())) };
+    match contents("a.pdf", false, &c, false, false, &svg) {
+        Read::Binary(crate::diff::view::state::Binary::Pdf { old: None, new: Some((bytes, 4)), .. }) => assert_eq!(bytes.as_slice(), b"%PDF"),
+        _ => panic!("a PDF with its bytes shows as one"),
+    }
+    assert!(wants_hex(&Contents::json(serde_json::json!({"pdf": true, "new": {"binary": true, "raw": true}})), false), "a PDF whose bytes didn't come is its hex");
+}
+
+#[test]
 fn what_a_sides_read_says_decides_what_shows() {
     let svg = cx_free_svg_renderer();
-    let notice = |v: Value| match contents("a.rs", false, &v, false, false, &svg) {
+    let notice = |v: Value| match contents("a.rs", false, &Contents::json(v), false, false, &svg) {
         Read::Notice(n) => Some(n),
         Read::Text(..) | Read::Binary(_) => None,
     };
     assert_eq!(notice(serde_json::json!({"tooLarge": true})), Some(Notice::TooLarge));
-    assert!(wants_hex(&serde_json::json!({"new": {"binary": true}}), false));
-    assert!(!wants_hex(&serde_json::json!({"new": {"binary": true}, "image": true}), false), "an image shows as one");
-    assert!(wants_hex(&serde_json::json!({"new": {"binary": true}, "image": true}), true), "but as hex in File History's File");
-    assert!(!wants_hex(&serde_json::json!({"new": {"binary": true}, "tooLarge": true}), false));
+    assert!(wants_hex(&Contents::json(serde_json::json!({"new": {"binary": true}})), false));
+    assert!(!wants_hex(&Contents::json(serde_json::json!({"new": {"binary": true}, "image": true})), false), "an image shows as one");
+    assert!(wants_hex(&Contents::json(serde_json::json!({"new": {"binary": true}, "image": true})), true), "but as hex in File History's File");
+    assert!(!wants_hex(&Contents::json(serde_json::json!({"new": {"binary": true}, "tooLarge": true})), false));
     assert_eq!(notice(serde_json::json!({"old": {"text": "a"}, "new": {"text": "b", "encoding": "UTF-8"}})), None);
 }

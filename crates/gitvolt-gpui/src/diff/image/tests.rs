@@ -13,7 +13,7 @@ fn png(w: u32, h: u32) -> String {
 }
 
 fn side(w: u32, h: u32) -> Side {
-    Side::Image { decoded: Arc::new(decode_raster(&png(w, h)).unwrap()), size: 100 }
+    Side::Image { decoded: Arc::new(decode_raster_base64(&png(w, h)).unwrap()), size: 100 }
 }
 
 fn view(old: Side, new: Side) -> ImageView {
@@ -190,8 +190,8 @@ fn a_wheel_adds_up_until_its_a_step() {
 
 #[test]
 fn an_undecodable_side_says_so_and_a_decoded_one_is_bgra() {
-    assert!(decode_raster("not base64!").is_none());
-    let d = decode_raster(&png(2, 3)).unwrap();
+    assert!(decode_raster_base64("not base64!").is_none());
+    let d = decode_raster_base64(&png(2, 3)).unwrap();
     assert_eq!((d.w, d.h), (2., 3.));
     assert_eq!(&d.image.as_bytes(0).unwrap()[..4], [30, 20, 10, 255]);
 }

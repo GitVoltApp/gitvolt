@@ -19,7 +19,7 @@ mod pixels;
 mod state;
 
 pub(crate) use geometry::{View, centered, clamp_view, fit_scale, nearest_step_index, next_step_index, zoom_around};
-pub(crate) use pixels::{Decoded, Side, decode_raster, decode_side, render_image};
+pub(crate) use pixels::{Decoded, Side, decode_raster_base64, decode_side, render_image};
 pub(crate) use state::{Background, ImageView, Mode};
 use geometry::Rect;
 use state::ImageDrag;
