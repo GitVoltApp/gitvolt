@@ -32,15 +32,33 @@ pub(crate) fn families_of(list: &str) -> Vec<String> {
     list.split(',').map(|f| f.trim().trim_matches(['"', '\'']).to_string()).filter(|f| !f.is_empty()).collect()
 }
 
-/// What `system-ui` and other generic names are here: fontconfig says, but for `system-ui`, which is the desktop's UI font
-/// (`system_ui`).
+/// What `system-ui` and other generic names are here: fontconfig says on Linux, Chromium's defaults elsewhere, but for
+/// `system-ui`, which is the desktop's UI font (`system_ui`).
 fn resolve_generic(name: &str) -> Option<String> {
     if name == "system-ui" {
         return system_ui();
     }
+    generic_family(name)
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn generic_family(name: &str) -> Option<String> {
     fc_match(name)
 }
 
+/// Chromium's default families for the generic names (its Settings › Appearance › Fonts).
+#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+fn generic_family(name: &str) -> Option<String> {
+    let (sans, serif, mono) = if cfg!(windows) { ("Arial", "Times New Roman", "Consolas") } else { ("Helvetica", "Times", "Courier") };
+    match name {
+        "sans-serif" | "ui-sans-serif" => Some(sans.into()),
+        "serif" => Some(serif.into()),
+        "monospace" | "ui-monospace" => Some(mono.into()),
+        _ => None,
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn fc_match(name: &str) -> Option<String> {
     let o = std::process::Command::new("fc-match").args(["-f", "%{family[0]}", name]).output().ok()?;
     (o.status.success() && !o.stdout.is_empty()).then(|| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -48,22 +66,29 @@ fn fc_match(name: &str) -> Option<String> {
 
 /// `system-ui` as Chromium has it on Linux: the family of GTK's `gtk-font-name` (GNOME's `font-name` setting, or
 /// `settings.ini` elsewhere, as KDE writes it), and fontconfig's `system-ui` only without one. Fontconfig alone gave Noto
-/// Sans where the web UI drew Ubuntu, 4% narrower.
+/// Sans where the web UI drew Ubuntu, 4% narrower. `None` on Windows and macOS: GPUI's `.SystemUIFont` is the system's
+/// there (Windows' icon-title font, Segoe UI by default; macOS' San Francisco), as Chromium's `system-ui`.
 pub(crate) fn system_ui() -> Option<String> {
-    let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("KDE"));
-    let gsettings = || {
-        let o = std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.interface", "font-name"]).output().ok()?;
-        o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().trim_matches('\'').to_string())
-    };
-    let ini = || {
-        let home = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".config")))?;
-        let text = std::fs::read_to_string(home.join("gtk-3.0/settings.ini")).ok()?;
-        text.lines().find_map(|l| l.trim().strip_prefix("gtk-font-name")?.trim_start().strip_prefix('=').map(|v| v.trim().trim_matches('"').to_string()))
-    };
-    let gtk = if kde { ini().or_else(gsettings) } else { gsettings().or_else(ini) };
-    gtk.as_deref().and_then(pango_family).or_else(|| fc_match("system-ui"))
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    {
+        let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("KDE"));
+        let gsettings = || {
+            let o = std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.interface", "font-name"]).output().ok()?;
+            o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().trim_matches('\'').to_string())
+        };
+        let ini = || {
+            let home = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".config")))?;
+            let text = std::fs::read_to_string(home.join("gtk-3.0/settings.ini")).ok()?;
+            text.lines().find_map(|l| l.trim().strip_prefix("gtk-font-name")?.trim_start().strip_prefix('=').map(|v| v.trim().trim_matches('"').to_string()))
+        };
+        let gtk = if kde { ini().or_else(gsettings) } else { gsettings().or_else(ini) };
+        gtk.as_deref().and_then(pango_family).or_else(|| fc_match("system-ui"))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    None
 }
 
+#[cfg(any(target_os = "linux", target_os = "freebsd", test))]
 /// A Pango font description's family (`Ubuntu Light 11`: `Ubuntu`): the size, then the style words, come off the end.
 fn pango_family(desc: &str) -> Option<String> {
     const STYLES: &[&str] = &[
@@ -574,6 +599,15 @@ mod tests {
         assert_eq!(single_family("\"Fira Code\"").as_deref(), Some("Fira Code"));
         assert_eq!(single_family("Inter, sans-serif"), None);
         assert_eq!(families_of("\"Inter\", 'Noto Sans', sans-serif"), ["Inter", "Noto Sans", "sans-serif"]);
+    }
+
+    #[test]
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    fn system_ui_is_gpuis_and_the_generic_names_chromiums() {
+        assert_eq!(ui_family("system-ui, sans-serif", ".SystemUIFont").as_ref(), ".SystemUIFont");
+        assert_eq!(ui_family("sans-serif", ".SystemUIFont").as_ref(), if cfg!(windows) { "Arial" } else { "Helvetica" });
+        assert_eq!(ui_family("monospace", ".SystemUIFont").as_ref(), if cfg!(windows) { "Consolas" } else { "Courier" });
+        assert_eq!(ui_family("Inter", ".SystemUIFont").as_ref(), "Inter");
     }
 }
 

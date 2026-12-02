@@ -79,7 +79,8 @@ pub(super) fn tab_bar(this: &mut GitVolt, window: &mut Window, cx: &mut Context<
         this.open_blank_tab(cx);
     }, cx);
     let settings = crate::chrome::drag_or_click(bar_button("settings", "settings"), |this, window, cx| this.show_settings(None, window, cx), cx);
-    let buttons = chrome.compact.then(|| crate::chrome::window_buttons(window, cx));
+    let buttons = chrome.compact.then(|| crate::chrome::window_buttons(window, cx)).flatten();
+    let lights = if chrome.compact { crate::chrome::lights_slot("tab-bar-lights", chrome, window, cx) } else { None };
     div()
         .flex()
         .flex_none()
@@ -87,6 +88,7 @@ pub(super) fn tab_bar(this: &mut GitVolt, window: &mut Window, cx: &mut Context<
         .bg(theme::tab_bar_bg())
         .border_b_1()
         .border_color(theme::section_border())
+        .children(lights)
         .children(lead)
         .when(!chrome.custom || chrome.compact, |d| d.child(hamburger(width, cx)))
         .child(tip(format!("Open repository ({})", crate::commands::display_chord("Mod+O")), crate::ui::anchor("tb-open", open)))

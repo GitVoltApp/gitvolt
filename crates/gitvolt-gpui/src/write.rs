@@ -571,7 +571,8 @@ pub(crate) mod testing {
         let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("the workspace");
         let root = workspace.join("target/bench/work/tmp/gpui-tests").join(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         std::fs::create_dir_all(&root).expect("a scratch folder");
-        root.canonicalize().expect("canonical")
+        // The core's: std's gives Windows' `\\?\` form, which git reads as a host name.
+        gitvolt_core::platform::fs::canonicalize(&root).expect("canonical")
     }
 
     impl Fixture {

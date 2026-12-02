@@ -388,7 +388,7 @@ impl GitVolt {
             self.merge_selected_text().or_else(|| self.tabs.get(self.active).and_then(|t| t.diff.as_ref()).and_then(DiffState::selected_text))
         };
         if let Some(text) = text.filter(|t| !t.is_empty() && self.last_primary.as_ref() != Some(t)) {
-            cx.write_to_primary(ClipboardItem::new_string(text.clone()));
+            crate::ui::write_primary(text.clone(), cx);
             self.last_primary = Some(text);
         }
     }

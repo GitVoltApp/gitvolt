@@ -159,7 +159,7 @@ fn editor(s: Snapshot, cx: &mut Context<GitVolt>) -> AnyElement {
         }
         this.merge_press(index, e, window, cx);
         this.end_merge_drag();
-        if let Some(text) = cx.read_from_primary().and_then(|i| i.text()) {
+        if let Some(text) = crate::ui::read_primary(cx) {
             this.merge_paste(&text, cx);
         }
     }))

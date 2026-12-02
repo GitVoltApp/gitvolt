@@ -538,13 +538,13 @@ mod tests {
     fn the_shortcut_toggles_it_and_esc_closes_it(cx: &mut TestAppContext) {
         let (_window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 3);
         cx.run_until_parked();
-        cx.simulate_keystrokes("ctrl-p");
+        cx.simulate_keystrokes("secondary-p");
         cx.run_until_parked();
         assert!(cx.update(|_, cx| modal::is_open(ID, cx)));
-        cx.simulate_keystrokes("ctrl-p");
+        cx.simulate_keystrokes("secondary-p");
         cx.run_until_parked();
         assert!(cx.update(|_, cx| !modal::is_open(ID, cx)));
-        cx.simulate_keystrokes("ctrl-p");
+        cx.simulate_keystrokes("secondary-p");
         cx.run_until_parked();
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();

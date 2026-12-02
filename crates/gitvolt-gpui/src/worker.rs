@@ -148,6 +148,7 @@ impl Drop for Worker {
 
 // The child's side.
 
+/// macOS takes the address-space limit but doesn't enforce it: there the worker is bounded by its timeout alone.
 #[cfg(unix)]
 fn limit_memory() {
     use rustix::process::{Resource, Rlimit, setrlimit};
@@ -156,7 +157,32 @@ fn limit_memory() {
     setrlimit(Resource::Core, Rlimit { current: Some(0), maximum: Some(0) }).ok();
 }
 
-#[cfg(not(unix))]
+/// Windows has no address-space limit: a job of the worker's own caps the memory it commits. The job lasts as long as the
+/// process; when it can't be had, the worker is bounded by its timeout alone.
+#[cfg(windows)]
+fn limit_memory() {
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    use windows::core::PCWSTR;
+    // No crash dialog on a fault, as no core dump on Unix.
+    let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+    info.ProcessMemoryLimit = MEMORY_LIMIT as usize;
+    let size = std::mem::size_of_val(&info) as u32;
+    // SAFETY: an unnamed job with the default security, checked; the limits struct is the size given and outlives the call
+    // that reads it.
+    unsafe {
+        let Ok(job) = CreateJobObjectW(None, PCWSTR::null()) else { return };
+        if SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const info).cast(), size).is_ok() {
+            AssignProcessToJobObject(job, GetCurrentProcess()).ok();
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn limit_memory() {}
 
 /// fontconfig's pattern for a standard font's PostScript name (`Helvetica-BoldOblique`: `Helvetica:bold:italic`), as
@@ -194,14 +220,25 @@ fn resolve_font(query: &hayro::hayro_interpret::font::FontQuery) -> Option<(hayr
         let mut cache = SYSTEM.get_or_init(Mutex::default).lock().ok()?;
         cache
             .entry(pattern.clone())
-            .or_insert_with(|| {
-                let o = std::process::Command::new("fc-match").args(["-f", "%{file}", &pattern]).output().ok()?;
-                let bytes = std::fs::read(String::from_utf8_lossy(&o.stdout).trim()).ok().filter(|b| b.len() < 32 << 20)?;
-                Some(std::sync::Arc::new(bytes) as hayro::hayro_interpret::font::FontData)
-            })
+            .or_insert_with(|| system_font(&pattern).map(|bytes| std::sync::Arc::new(bytes) as hayro::hayro_interpret::font::FontData))
             .clone()
     });
     Some(found.map_or_else(|| standard.get_font_data(), |data| (data, 0)))
+}
+
+/// fontconfig's file for `pattern`. Windows and macOS have no fontconfig: there the PDF keeps hayro's fonts, which
+/// have the standard ones' metrics.
+fn system_font(pattern: &str) -> Option<Vec<u8>> {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    {
+        let o = std::process::Command::new("fc-match").args(["-f", "%{file}", pattern]).output().ok()?;
+        std::fs::read(String::from_utf8_lossy(&o.stdout).trim()).ok().filter(|b| b.len() < 32 << 20)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    {
+        let _ = pattern;
+        None
+    }
 }
 
 /// A page's pixels at `scale`, kept under what a canvas gets.
@@ -354,11 +391,22 @@ mod tests {
         }
     }
 
+    /// A shell running `script`: `sh` on Unix, PowerShell on Windows.
+    fn shell(unix: &str, windows: &str) -> Command {
+        if cfg!(windows) {
+            let mut command = Command::new("powershell");
+            command.args(["-NoProfile", "-NonInteractive", "-Command", windows]);
+            command
+        } else {
+            let mut command = Command::new("sh");
+            command.args(["-c", unix]);
+            command
+        }
+    }
+
     #[test]
-    #[cfg(unix)]
     fn a_worker_that_hangs_is_killed_and_says_so() {
-        let mut command = Command::new("sh");
-        command.args(["-c", "exec sleep 60"]);
+        let command = shell("exec sleep 60", "Start-Sleep 60");
         let mut w = Worker::of(command).unwrap();
         let start = std::time::Instant::now();
         assert!(w.call(OP_MERMAID, b"x", Duration::from_millis(200)).is_err());
@@ -367,13 +415,33 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
     fn a_worker_that_falls_over_says_so() {
-        let mut command = Command::new("sh");
-        command.args(["-c", "exit 3"]);
+        let command = shell("exit 3", "exit 3");
         let mut w = Worker::of(command).unwrap();
         assert!(w.call(OP_MERMAID, b"x", Duration::from_secs(5)).is_err());
         assert!(w.is_dead());
+    }
+
+    /// The worker's side of the next test, in a process of its own: under the limit, more than it can't be had.
+    #[test]
+    fn more_than_the_limit_cant_be_had_in_the_child() {
+        if std::env::var_os("GITVOLT_TEST_WORKER_LIMIT").is_none() {
+            return;
+        }
+        limit_memory();
+        assert!(Vec::<u8>::new().try_reserve_exact(MEMORY_LIMIT as usize + (1 << 30)).is_err(), "it got past its limit");
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", windows))]
+    fn a_worker_cant_take_more_than_its_memory_limit() {
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "worker::tests::more_than_the_limit_cant_be_had_in_the_child", "--nocapture"])
+            .env("GITVOLT_TEST_WORKER_LIMIT", "1")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.contains("1 passed"), "{text}{}", String::from_utf8_lossy(&out.stderr));
     }
 
     #[test]

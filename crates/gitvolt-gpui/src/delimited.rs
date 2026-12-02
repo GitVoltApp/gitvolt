@@ -569,8 +569,11 @@ fn grid_row(r: &GridRow, columns: &[Column], tracks: &[f32], gutter: &[usize], w
         .into_any_element()
 }
 
+/// A run of changed rows on the ruler: its first row, how many, and how they changed.
+pub(crate) type RulerMark = (usize, usize, crate::md::ast::Mark);
+
 /// The overview ruler's marks (`rulerMarks`), in rows below the header: each change's first row, its rows, and its kind.
-pub(crate) fn ruler_marks(d: &TableDiff) -> Vec<(usize, usize, crate::md::ast::Mark)> {
+pub(crate) fn ruler_marks(d: &TableDiff) -> Vec<RulerMark> {
     use crate::md::ast::Mark;
     d.changes
         .iter()
@@ -623,7 +626,7 @@ impl DiffState {
 
 /// The ruler beside a table diff (`RulerFrame`): its changes' marks over the rows' height, the view's slider, a press
 /// that goes there.
-fn table_ruler(marks: Vec<(usize, usize, crate::md::ast::Mark)>, rows: usize, scroll: UniformListScrollHandle) -> AnyElement {
+fn table_ruler(marks: Vec<RulerMark>, rows: usize, scroll: UniformListScrollHandle) -> AnyElement {
     let rh = row_h();
     div()
         .absolute()
@@ -678,7 +681,7 @@ fn table_ruler(marks: Vec<(usize, usize, crate::md::ast::Mark)>, rows: usize, sc
 }
 
 /// A table's header, its changed header cells, its row count, its gutters' digits and its ruler's marks.
-type TableParts = (Vec<String>, Option<Vec<bool>>, usize, Vec<usize>, Option<Vec<(usize, usize, crate::md::ast::Mark)>>);
+type TableParts = (Vec<String>, Option<Vec<bool>>, usize, Vec<usize>, Option<Vec<RulerMark>>);
 
 /// The grid: the header row on top, the rows under it with only those in view drawn, sideways all of it scrolling; a
 /// diff's ruler beside it. `width`: the editor's.

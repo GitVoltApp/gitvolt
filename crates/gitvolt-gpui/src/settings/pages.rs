@@ -368,8 +368,7 @@ fn extra_gitconfig(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx:
     input_box("input-extraGitconfig", input, false, window, cx).into_any_element()
 }
 
-/// `examplePath`.
-/// `examplePath`: a placeholder under a made-up home, as the web's (`/home/you/…`), not the user's own.
+/// A placeholder under a made-up home, as the web's (`/home/you/…`), not the user's own (web: `examplePath`).
 fn example_path(name: &str) -> String {
     if cfg!(windows) {
         format!("C:\\Users\\you\\{}", name.replace('/', "\\"))

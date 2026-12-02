@@ -111,7 +111,7 @@ fn the_keys_walk_the_rows_set_their_actions_and_esc_cancels(cx: &mut TestAppCont
     assert_eq!(read(&window, &mut vcx).unwrap().0.len(), 2, "a range");
     vcx.simulate_keystrokes("down ctrl-up");
     assert_eq!(read(&window, &mut vcx).unwrap().2, ["c", "a", "b1"], "the selected one moved a place");
-    vcx.simulate_keystrokes("ctrl-z");
+    vcx.simulate_keystrokes("secondary-z");
     assert_eq!(read(&window, &mut vcx).unwrap().2, ["c", "b1", "a"], "the plan's undo");
     // An edited plan arms its Cancel first; a press of Esc again disarms it.
     vcx.simulate_keystrokes("escape");

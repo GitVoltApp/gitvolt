@@ -552,9 +552,18 @@ fn hover_card(item: &SideItem, tab: u32, push: &PushCache, this: &WeakEntity<Git
     card.into_any_element()
 }
 
+/// `tildePath`: `path` with the home folder written `~`, as a shell shows it. Windows paths stay whole: `~` isn't how
+/// Explorer or cmd write them.
 pub(crate) fn tilde(path: &str) -> String {
-    match std::env::var("HOME") {
-        Ok(home) if !home.is_empty() && path.starts_with(&home) => format!("~{}", &path[home.len()..]),
+    tilde_in(path, gitvolt_core::paths::home_dir().as_deref().and_then(std::path::Path::to_str))
+}
+
+pub(super) fn tilde_in(path: &str, home: Option<&str>) -> String {
+    let windows = path.starts_with(r"\\") || (path.as_bytes().get(1) == Some(&b':') && path.as_bytes()[0].is_ascii_alphabetic());
+    let Some(home) = home.map(|h| h.trim_end_matches('/')).filter(|h| !h.is_empty() && !windows) else { return path.to_string() };
+    match path.strip_prefix(home) {
+        Some("" | "/") => "~".to_string(),
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
         _ => path.to_string(),
     }
 }

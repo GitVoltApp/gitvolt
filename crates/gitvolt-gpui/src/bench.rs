@@ -536,7 +536,7 @@ pub(crate) fn start_debug_pipe(view: Entity<GitVolt>, window: &mut Window, cx: &
                         "selected": x.selected_text(), "cursor": x.cursor, "wrap": x.wrap, "dirty": x.editing_dirty(), "drag": format!("{:?}", x.drag),
                     })).into();
                     d["clipboard"] = cx.read_from_clipboard().and_then(|c| c.text()).into();
-                    d["primary"] = cx.read_from_primary().and_then(|c| c.text()).into();
+                    d["primary"] = crate::ui::read_primary(cx).into();
                     d
                 });
                 if let Ok(d) = answer {

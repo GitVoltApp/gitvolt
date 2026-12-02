@@ -367,7 +367,7 @@ impl TextInput {
     fn moved(&mut self, cx: &mut Context<Self>) {
         self.follow_caret = true;
         if !self.buffer.sel.is_empty() {
-            cx.write_to_primary(ClipboardItem::new_string(self.buffer.selected().to_string()));
+            crate::ui::write_primary(self.buffer.selected().to_string(), cx);
         }
         cx.notify();
     }

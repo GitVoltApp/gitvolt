@@ -108,7 +108,7 @@ impl TextInput {
         window.focus(&self.focus, cx);
         let at = self.index_at(e.position);
         self.buffer.move_to(at);
-        if let Some(text) = cx.read_from_primary().and_then(|i| i.text()) {
+        if let Some(text) = crate::ui::read_primary(cx) {
             self.edit(None, &text, EditKind::Other, cx);
             self.pasted = Some(self.buffer.version());
         }
