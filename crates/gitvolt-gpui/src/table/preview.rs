@@ -26,6 +26,7 @@ pub(crate) fn preview_rows() -> Vec<RowView> {
         tag: false,
         remotes: if remote { vec![("origin".to_string(), format!("refs/remotes/origin/{name}"))] } else { Vec::new() },
         worktree: None,
+        mismatch: None,
     };
     let row = |n: usize, kind: NodeKind, lane: u16, segments: Vec<Seg>, summary: &str, author: &str, chips: Vec<Chip>| {
         let email = format!("{}@example.com", author.split(' ').next().unwrap_or_default().to_lowercase());

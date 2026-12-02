@@ -71,7 +71,8 @@ impl SectionKind {
 /// What a row is, with what its menu and card need.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ItemKind {
-    Local { full: String, is_head: bool, upstream: Option<String>, ahead: u32, behind: u32, gone: bool, summary: String, author: String },
+    /// `mismatch`: the upstream's short name when its branch name isn't this one's (`origin/develop`), often a mistake.
+    Local { full: String, is_head: bool, upstream: Option<String>, mismatch: Option<String>, ahead: u32, behind: u32, gone: bool, summary: String, author: String },
     Remote { remote: String, full: String, summary: String, author: String },
     Worktree { path: String, branch: Option<String>, head: Option<String>, is_main: bool, is_current: bool },
     Stash { index: u32, message: String },
@@ -198,7 +199,7 @@ pub(crate) fn sections_of(v: &Value, worktree: &str, view: Option<&Value>) -> Ve
             name: text(b, "name"),
             target: opt(b, "target"),
             time: b["tipTime"].as_i64().unwrap_or(0),
-            kind: ItemKind::Local { full: text(b, "fullName"), is_head: b["isHead"].as_bool() == Some(true), upstream: opt(b, "upstream"), ahead: n(b, "ahead"), behind: n(b, "behind"), gone: b["gone"].as_bool() == Some(true), summary: text(b, "summary"), author: text(b, "author") },
+            kind: ItemKind::Local { full: text(b, "fullName"), is_head: b["isHead"].as_bool() == Some(true), upstream: opt(b, "upstream"), mismatch: opt(b, "upstreamMismatch"), ahead: n(b, "ahead"), behind: n(b, "behind"), gone: b["gone"].as_bool() == Some(true), summary: text(b, "summary"), author: text(b, "author") },
         })
         .collect();
     let mut remotes = Vec::new();

@@ -400,6 +400,11 @@ fn side_row(row: &FlatRow, i: usize, kind: SectionKind, on_key: bool, sidebar_ri
                 }
                 _ => div().flex_1().min_w_0().truncate().child(label.clone()),
             };
+            // An upstream with another branch name, before the name (`UpstreamWarning`).
+            let warn = match &item.kind {
+                ItemKind::Local { mismatch: Some(upstream), .. } => Some(upstream_warning(&item.name, upstream, 13.)),
+                _ => None,
+            };
             let ab = match &item.kind {
                 ItemKind::Local { ahead, behind, .. } if *ahead > 0 || *behind > 0 => Some(
                     div()
@@ -465,6 +470,7 @@ fn side_row(row: &FlatRow, i: usize, kind: SectionKind, on_key: bool, sidebar_ri
                 }))
                 .when(hidden, |d| d.text_color(theme::text_disabled()))
                 .child(glyph)
+                .children(warn)
                 .child(label_el)
                 .children(ab)
                 .children(trailing)
@@ -474,6 +480,11 @@ fn side_row(row: &FlatRow, i: usize, kind: SectionKind, on_key: bool, sidebar_ri
             Anchor::new(body).key(format!("side:{key}")).card(format!("side:{key}"), move |_, cx| hover_card(&hover_item, tab_id, &card_push, &card_this, cx)).placement(Placement::BesideAt(sidebar_right)).into_any_element()
         }
     }
+}
+
+/// The warning on a local branch whose upstream has another branch name (`branches/UpstreamWarning.tsx`), its tooltip at once.
+pub(crate) fn upstream_warning(branch: &str, upstream: &str, size: f32) -> AnyElement {
+    tip(format!("Tracks {upstream}, not a branch named {branch}. That's often a mistake."), div().flex().flex_none().child(icon("triangle-alert", size, theme::orange()))).into_any_element()
 }
 
 /// `sidebar/HoverCard.tsx`: shows at once; only "Last push" waits on the core.

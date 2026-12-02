@@ -184,7 +184,7 @@ impl GitVolt {
                 let row = item.target.as_ref().and_then(|t| self.tabs.get(self.active)?.graph.as_ref()?.by_sha.get(t).copied());
                 let Some(row) = row else { return vec![menu::MenuRow::pending("sidebar.showInGraph", "Show in graph", "git-graph").disabled("Not in the loaded history")] };
                 let chip = self.tabs.get(self.active).and_then(|t| t.graph.as_ref()).and_then(|g| g.rows[row].chips.iter().find(|c| c.name.as_ref() == item.name.as_str() || c.name.as_ref() == item.full_name()).cloned());
-                let fallback = crate::model::Chip { name: item.full_name().into(), head: matches!(item.kind, ItemKind::Local { is_head: true, .. }), local: matches!(item.kind, ItemKind::Local { .. }), remote: matches!(item.kind, ItemKind::Remote { .. }), tag: false, remotes: Vec::new() , worktree: None };
+                let fallback = crate::model::Chip { name: item.full_name().into(), head: matches!(item.kind, ItemKind::Local { is_head: true, .. }), local: matches!(item.kind, ItemKind::Local { .. }), remote: matches!(item.kind, ItemKind::Remote { .. }), tag: false, remotes: Vec::new(), worktree: None, mismatch: None };
                 let mut rows = self.commit_rows(row, Some(chip.as_ref().unwrap_or(&fallback)), this);
                 rows.push(menu::MenuRow::Separator);
                 let (weak, sha) = (this.clone(), item.target.clone().unwrap_or_default());
