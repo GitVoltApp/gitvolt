@@ -2025,7 +2025,7 @@ fn drafts_file() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    Some(gitvolt_core::paths::data_base().join("gitvolt-gpui").join("drafts.json"))
+    Some(gitvolt_core::paths::data_base().join(crate::APP_DIR).join("drafts.json"))
 }
 
 fn drafts_json(drafts: &std::collections::HashMap<String, Draft>) -> Value {

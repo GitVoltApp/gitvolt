@@ -22,7 +22,7 @@ fn file() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    Some(gitvolt_core::paths::cache_base()?.join("gitvolt-gpui").join("layout.json"))
+    Some(gitvolt_core::paths::cache_base()?.join(crate::APP_DIR).join("layout.json"))
 }
 
 fn col_key(c: Col) -> &'static str {

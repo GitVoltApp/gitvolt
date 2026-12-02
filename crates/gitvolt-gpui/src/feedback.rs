@@ -62,7 +62,7 @@ pub fn write_text(o: &crate::ops::OpInfo) -> String {
     if o.kind == OpKind::Commit { "Committing…".to_string() } else { format!("{}…", capitalized(&o.label)) }
 }
 
-/// §6.4 and §5.1's words.
+/// A journal banner's words (an interrupted op, a refused autostash, a recovery), as the web's.
 pub fn banner_text(b: &journal::Banner) -> String {
     let stash = b.stash_message.as_deref().unwrap_or_default();
     match b.kind {

@@ -40,6 +40,7 @@ const ALLOWED: [string, string][] = [
   ['ui/src/planningRefs.test.ts', ''],
   ['crates/gitvolt-core/src/graph/tests.rs', 'lane L is the node'], // a graph lane
   ['ui/src/demo/engine/writeSeam.ts', "Symbol('phase 3')"], // a symbol's description
+  ['crates/gitvolt-gpui/src/md/safe.rs', '("sect", "§")'], // HTML's &sect; entity
 ];
 
 const repo = join(__dirname, '../..');

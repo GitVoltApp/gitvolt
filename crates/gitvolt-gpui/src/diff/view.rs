@@ -1006,16 +1006,16 @@ impl GitVolt {
         let read = self.rt.spawn(async move {
             let (old, new) = (serde_json::from_value(old_side.clone()), serde_json::from_value(new_side.clone()));
             let (Ok(old), Ok(new)) = (old, new) else { return Err(GbError::other("This file's sides can't be read")) };
-            let v = api
-                .dispatch(Request::DiffContents {
-                    repo: crate::app::core_repo(repo),
-                    path: file.path.to_string(),
-                    old,
-                    new,
-                    force,
-                    old_path: file.old_path.clone(),
-                })
-                .await?;
+            let v = super::read_contents(
+                &api,
+                crate::app::core_repo(repo),
+                file.path.to_string(),
+                old,
+                new,
+                force,
+                file.old_path.clone(),
+            )
+            .await?;
             let path = file.path.to_string();
             let old_md = file.old_path.as_deref().is_some_and(crate::md::files::is_markdown_path);
             let editable = super::edit::is_editable(&file, &new_side, &v).then(|| {
