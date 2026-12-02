@@ -91,7 +91,10 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
     let heights = layout_panels((body_h - FILTER_H - 5.).max(0.), &specs);
     let targets = divider_targets(&specs);
     let sidebar_right = width + 6.;
-    let mut stack = div().flex().flex_col().flex_1().min_h_0().overflow_hidden();
+    let mut stack = div().relative().flex().flex_col().flex_1().min_h_0().overflow_hidden();
+    // The dividers go over every panel (`.sb-divider`'s z-index): where one meets a header or a row, a press there drags.
+    let mut dividers = Vec::new();
+    let mut bottom = 0.;
     for (p, panel) in panels.iter().enumerate() {
         let kind = panel.kind;
         let height = heights[p];
@@ -210,16 +213,18 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                 section = section.child(div().flex().flex_1().min_h_0().child(list).children(lane));
             }
         }
+        bottom += height;
         if let Some(j) = targets[p] {
             let (up_h, low_h) = (heights[p], heights[j]);
-            section = section.child(
+            dividers.push(
                 div()
                     .id(("side-divider", p))
                     .absolute()
                     .left_0()
                     .right_0()
-                    .bottom(px(-3.))
+                    .top(px(bottom - 3.))
                     .h(px(6.))
+                    .block_mouse_except_scroll()
                     .cursor(CursorStyle::ResizeUpDown)
                     .hover(|d| d.bg(Hsla { a: 0.5, ..theme::blue() }))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -244,7 +249,7 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
         }
         stack = stack.child(section);
     }
-    bar = bar.child(stack);
+    bar = bar.child(stack.children(dividers));
     bar.child(
         div()
             .id("side-resize")
