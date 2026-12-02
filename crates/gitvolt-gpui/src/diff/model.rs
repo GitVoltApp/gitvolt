@@ -2,7 +2,7 @@
 //! them, and the rows each mode draws.
 
 use super::textmate::Span;
-use gpui::SharedString;
+use gpui::{Rgba, SharedString};
 use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -31,6 +31,8 @@ pub(crate) struct Line {
     pub(super) to_end: Option<u32>,
     /// Indent guides, in tab stops; a blank line takes its neighbours'.
     pub(crate) guides: u16,
+    /// The colours a swatch shows before (`swatch`): where each starts, and its value.
+    pub(crate) swatches: Vec<(u32, Rgba)>,
 }
 
 impl Line {
@@ -63,7 +65,8 @@ impl Line {
         };
         let indent = text.bytes().take_while(|b| *b == b' ').count();
         let blank = indent == text.len();
-        Self { text: text.into(), tabs, tab_starts, marks: Vec::new(), to_end: None, guides: if blank { u16::MAX } else { (indent / crate::metrics::tab_size()) as u16 } }
+        let swatches = crate::diff::swatch::swatches(&text);
+        Self { text: text.into(), tabs, tab_starts, marks: Vec::new(), to_end: None, guides: if blank { u16::MAX } else { (indent / crate::metrics::tab_size()) as u16 }, swatches }
     }
 
     /// A byte of `text` → the raw line's: inside a tab's spaces, the tab.
@@ -106,6 +109,12 @@ impl Side {
             parts.into_iter().map(Line::new).collect()
         });
         blank_guides(&mut lines, 0, 0);
+        // Monaco stops at its limit, from the top.
+        let mut left = crate::diff::swatch::LIMIT;
+        for l in &mut lines {
+            l.swatches.truncate(left);
+            left -= l.swatches.len();
+        }
         Self { lines }
     }
 

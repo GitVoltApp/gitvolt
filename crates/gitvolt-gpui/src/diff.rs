@@ -6,6 +6,7 @@ pub(crate) mod language;
 mod lines;
 mod languages;
 pub(crate) mod model;
+pub(crate) mod swatch;
 pub(crate) mod textmate;
 pub(crate) mod view;
 mod staging;

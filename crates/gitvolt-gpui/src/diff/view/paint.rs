@@ -110,6 +110,61 @@ fn paint_sign(glyph: &'static str, x: Pixels, y: Pixels, color: Hsla, _: &Painte
     }
 }
 
+/// A visual line's colour swatches (`crate::diff::swatch`): each one's byte and colour. Each pushes what follows it right by
+/// `gap` (Monaco's injected text before the value).
+pub(super) struct Inlays {
+    at: Vec<(usize, Rgba)>,
+    gap: Pixels,
+}
+
+impl Inlays {
+    /// `zone`: a removed line Inline or in Hunk, which Monaco draws in a view zone, without the model's decorations.
+    pub(super) fn of(line: &Line, from: usize, to: usize, zone: bool) -> Self {
+        let at = line.swatches.iter().filter(|_| !zone).map(|&(b, c)| (b as usize, c)).filter(|(b, _)| *b >= from && *b < to).collect();
+        Self { at, gap: px(crate::metrics::editor_font_size() * (crate::diff::swatch::INNER_EM + 2. * crate::diff::swatch::MARGIN_EM)) }
+    }
+
+    /// How far right byte `i` starts: the swatches at or before it.
+    fn lead(&self, i: usize) -> Pixels {
+        self.gap * self.at.iter().filter(|(b, _)| *b <= i).count() as f32
+    }
+
+    /// How far right a range ending at byte `i` ends: the swatches before it.
+    fn trail(&self, i: usize) -> Pixels {
+        self.gap * self.at.iter().filter(|(b, _)| *b < i).count() as f32
+    }
+
+    /// `x` across the drawn line as across its text alone (`shaped`, from byte `from`): a point on a swatch is the value's
+    /// start.
+    pub(super) fn text_x(&self, shaped: &ShapedLine, from: usize, x: Pixels) -> Pixels {
+        let mut shift = px(0.);
+        for &(b, _) in &self.at {
+            let left = shaped.x_for_index(b - from) + shift;
+            if x < left {
+                break;
+            }
+            if x < left + self.gap {
+                return shaped.x_for_index(b - from);
+            }
+            shift += self.gap;
+        }
+        x - shift
+    }
+
+    /// Monaco's `.colorpicker-color-decoration`: 0.8 em square, a 0.1 em border (#eee on a dark theme, black on a light
+    /// one), 0.2 em into its slot and standing on the baseline (measured against CEF 1.8.1).
+    fn paint(&self, shaped: &ShapedLine, from: usize, start: Pixels, y: Pixels, window: &mut Window) {
+        let em = crate::metrics::editor_font_size();
+        let baseline = y + (px(crate::metrics::line_h()) - shaped.ascent - shaped.descent) / 2. + shaped.ascent;
+        let border = if theme::app_bg().l < 0.5 { rgb(0xeeeeee) } else { rgb(0x000000) };
+        let side = px(em * crate::diff::swatch::INNER_EM);
+        for (k, &(b, colour)) in self.at.iter().enumerate() {
+            let left = start + shaped.x_for_index(b - from) + self.gap * k as f32 + px(em * crate::diff::swatch::MARGIN_EM);
+            window.paint_quad(fill(Bounds::new(point(left, baseline - side), size(side, side)), colour).border_widths(px(em * 0.1)).border_color(border));
+        }
+    }
+}
+
 /// One pane's text from `x`, clipped to `clip`: each visual line with its guides, word marks and
 /// selection under it.
 #[allow(clippy::too_many_arguments)]
@@ -124,6 +179,10 @@ fn paint_text(ix: usize, n: u32, line: &Line, spans: &[Span], old_side: bool, ma
             let y = y + px(part as f32 * crate::metrics::line_h());
             let start = x - px(p.hscroll) + if part == 0 { px(0.) } else { px(indent) };
             let shaped = if breaks.is_empty() { shape(line, spans, &p.font, window) } else { shape_part(text, from, to, spans, &p.font, window) };
+            // Where byte `i` starts, and where a range ending at it ends, past the swatches before it.
+            let inlays = Inlays::of(line, from, to, old_side && !p.split && p.view != ViewKind::File);
+            let xs = |i: usize| shaped.x_for_index(i - from) + inlays.lead(i);
+            let xe = |i: usize| shaped.x_for_index(i - from) + inlays.trail(i);
             for level in 1..=line.guides {
                 let gx = x - px(p.hscroll) + px(crate::metrics::advance() * ((usize::from(level) - 1) * crate::metrics::tab_size()) as f32);
                 window.paint_quad(fill(Bounds::new(point(gx, y), size(px(1.), px(crate::metrics::line_h()))), theme::editor().indent_guide));
@@ -131,14 +190,14 @@ fn paint_text(ix: usize, n: u32, line: &Line, spans: &[Span], old_side: bool, ma
             for &(a, b) in line.marks.iter().filter(|_| p.view != ViewKind::File) {
                 let (a, b) = ((a as usize).max(from), (b as usize).min(to));
                 if b > a {
-                    let (l, r) = (shaped.x_for_index(a - from), shaped.x_for_index(b - from));
+                    let (l, r) = (xs(a), xe(b));
                     window.paint_quad(fill(Bounds::from_corners(point(start + l, y), point(start + r, y + px(crate::metrics::line_h()))), mark));
                 }
             }
             if let Some(a) = line.to_end.filter(|_| p.view != ViewKind::File).map(|a| (a as usize).max(from)).filter(|a| *a <= to) {
                 // Inline, Monaco draws a removed line in a zone of its own, whose tint ends with the text.
-                let left = if a == 0 { x - px(p.hscroll) } else { start + shaped.x_for_index(a - from) };
-                let right = if old_side && !p.split { start + shaped.x_for_index(to - from) } else { clip.right() };
+                let left = if a == 0 { x - px(p.hscroll) } else { start + xs(a) };
+                let right = if old_side && !p.split { start + xe(to) } else { clip.right() };
                 if right > left {
                     window.paint_quad(fill(Bounds::from_corners(point(left, y), point(right, y + px(crate::metrics::line_h()))), mark));
                 }
@@ -148,11 +207,11 @@ fn paint_text(ix: usize, n: u32, line: &Line, spans: &[Span], old_side: bool, ma
                 let (dots, arrows) = crate::diff::model::whitespace_marks(text, &line.tab_starts, from, to, mode, crate::metrics::tab_size());
                 let c = theme::editor().whitespace;
                 for i in dots {
-                    let cx_ = start + shaped.x_for_index(i - from) + px(crate::metrics::advance() / 2. - 1.);
+                    let cx_ = start + xs(i) + px(crate::metrics::advance() / 2. - 1.);
                     window.paint_quad(fill(Bounds::new(point(cx_, y + px(crate::metrics::line_h() / 2. - 1.)), size(px(2.), px(2.))), c));
                 }
                 for i in arrows {
-                    let at = start + shaped.x_for_index(i - from);
+                    let at = start + xs(i);
                     let arrow = window.text_system().shape_line("→".into(), px(crate::metrics::editor_font_size()), &[TextRun { len: "→".len(), font: p.font.clone(), color: c, background_color: None, underline: None, strikethrough: None }], None);
                     arrow.paint(point(at, y), px(crate::metrics::line_h()), TextAlign::Left, None, window, cx).ok();
                 }
@@ -163,7 +222,7 @@ fn paint_text(ix: usize, n: u32, line: &Line, spans: &[Span], old_side: bool, ma
                 if m.old_side == old_side || !p.split {
                     let (a, b) = (m.from.max(from), m.to.min(to));
                     if b > a {
-                        let (l, r) = (shaped.x_for_index(a - from), shaped.x_for_index(b - from));
+                        let (l, r) = (xs(a), xe(b));
                         let color = if p.found_at == Some(k) { theme::editor().find_match } else { theme::editor().find_highlight };
                         window.paint_quad(fill(Bounds::from_corners(point(start + l, y), point(start + r, y + px(crate::metrics::line_h()))), color));
                     }
@@ -175,7 +234,7 @@ fn paint_text(ix: usize, n: u32, line: &Line, spans: &[Span], old_side: bool, ma
                     let l = if ix == a.row { a.byte.clamp(from, to) } else { from };
                     let last = part == breaks.len();
                     let r = if ix == b.row { b.byte.clamp(from, to) } else { to };
-                    let (lx, mut rx) = (shaped.x_for_index(l - from), shaped.x_for_index(r - from));
+                    let (lx, mut rx) = (xs(l), xe(r));
                     // A selected line's end shows, as a sliver past its text.
                     if ix != b.row && last {
                         rx += px(crate::metrics::advance());
@@ -185,13 +244,21 @@ fn paint_text(ix: usize, n: u32, line: &Line, spans: &[Span], old_side: bool, ma
                     }
                 }
             }
-            if to > from {
+            if to > from && inlays.at.is_empty() {
                 shaped.paint(point(start, y), px(crate::metrics::line_h()), TextAlign::Left, None, window, cx).ok();
+            } else if to > from {
+                // In pieces between the swatches, each where the whole line has it, pushed past the swatches before it.
+                inlays.paint(&shaped, from, start, y, window);
+                let cuts: Vec<usize> = std::iter::once(from).chain(inlays.at.iter().map(|s| s.0)).chain(std::iter::once(to)).collect();
+                for w in cuts.windows(2).filter(|w| w[1] > w[0]) {
+                    let piece = shape_part(text, w[0], w[1], spans, &p.font, window);
+                    piece.paint(point(start + xs(w[0]), y), px(crate::metrics::line_h()), TextAlign::Left, None, window, cx).ok();
+                }
             }
             if !old_side
                 && let Some(at) = p.caret.get().filter(|c| c.row == ix && c.byte >= from && (c.byte < to || part == breaks.len()))
             {
-                window.paint_quad(fill(Bounds::new(point(start + shaped.x_for_index(at.byte - from), y), size(px(2.), px(crate::metrics::line_h()))), theme::editor().cursor));
+                window.paint_quad(fill(Bounds::new(point(start + xs(at.byte), y), size(px(2.), px(crate::metrics::line_h()))), theme::editor().cursor));
             }
         }
     });
