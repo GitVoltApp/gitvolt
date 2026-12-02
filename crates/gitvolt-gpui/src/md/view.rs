@@ -414,7 +414,7 @@ impl MdView {
     }
 
     /// The reading size or the line height changed: its boxes anew, what it scrolled to where it was.
-    pub(super) fn set_params(&mut self, params: Params, reading_font: Option<String>, measure_ch: Option<f32>, cx: &mut Context<Self>) {
+    pub(crate) fn set_params(&mut self, params: Params, reading_font: Option<String>, measure_ch: Option<f32>, cx: &mut Context<Self>) {
         let mut st = self.state.borrow_mut();
         if st.opts.params == params && st.opts.reading_font == reading_font && st.opts.measure_ch == measure_ch {
             return;

@@ -9,7 +9,6 @@ use crate::forge::mrview::{flavor_of, link_env};
 use crate::forge::review::{anchor_for, anchor_span, place_review};
 use crate::forge::text::forge_name;
 use crate::md::field::{FieldEvent, FieldOptions, MarkdownField};
-use crate::md::view::MdOptions;
 use crate::ui::arm::{self, ArmRequest, Origin};
 use gitvolt_core::forge::types::{DiffSide, ForgeDiscussion, ReviewAnchor};
 use gpui::prelude::*;
@@ -25,7 +24,7 @@ impl GitVolt {
         }
         let kind = t.forge.kind?;
         let number = t.forge.review.as_ref()?.number;
-        let md = MdOptions::for_comment(core_repo(tab), link_env(t), flavor_of(kind), Default::default());
+        let md = self.comment_md(core_repo(tab), link_env(t), flavor_of(kind));
         let people = self.mr_people_source(tab, number);
         let opts = FieldOptions { md, label: label.into(), placeholder: placeholder.into(), rows: 4, grow_preview: grow, people: Some(people) };
         let (api, rt, retired) = (self.api.clone(), self.rt.clone(), self.retired_images.clone());

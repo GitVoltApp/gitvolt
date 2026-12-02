@@ -16,7 +16,7 @@ use super::text::{mr_name, mr_ref};
 use crate::app::{GitVolt, Tab, core_repo, icon};
 use crate::md::field::{FieldEvent, FieldOptions, MarkdownField, PeopleSource};
 use crate::md::links::{LinkEnv, Project};
-use crate::md::view::{Content, MdEvent, MdOptions, MdView};
+use crate::md::view::{Content, MdEvent, MdView};
 use crate::theme;
 use crate::ui::tooltip::tip;
 use gitvolt_core::forge::types::{ForgeMrDetail, ForgeMr};
@@ -101,6 +101,13 @@ pub(crate) struct MrUi {
 impl Default for MrUi {
     fn default() -> Self {
         Self { mode: Mode::None, busy: None, scroll: ScrollHandle::new(), tab: ActivityTab::Activity, comment: None, replies: HashMap::new(), reply_open: HashSet::new(), reply_busy: None, note_edit: HashMap::new(), note_busy: None, bodies: HashMap::new(), folds: HashMap::new(), reaction_picker: None, stats: RangeState::Loading, stats_for: None, commits_open: false, comparing: false, rechecking: false, missed: false, review: Default::default(), edit: None, merge: Default::default(), picker: None }
+    }
+}
+
+impl MrUi {
+    /// Its rendered description and notes, for a change of the reading settings.
+    pub(crate) fn bodies(&self) -> impl Iterator<Item = &Entity<MdView>> {
+        self.bodies.values().map(|(_, view)| view)
     }
 }
 
@@ -203,7 +210,7 @@ impl GitVolt {
             FieldKey::Reply(_) => ("Reply", "Write a reply"),
             FieldKey::NoteEdit(_) => ("Edit comment", ""),
         };
-        let md = MdOptions::for_comment(core_repo(tab), link_env(t), flavor_of(kind), Default::default());
+        let md = self.comment_md(core_repo(tab), link_env(t), flavor_of(kind));
         let people = self.mr_people_source(tab, number);
         let opts = FieldOptions { md, label: label.into(), placeholder: placeholder.into(), rows: 4, grow_preview: false, people: Some(people) };
         let (api, rt, retired) = (self.api.clone(), self.rt.clone(), self.retired_images.clone());
@@ -275,7 +282,7 @@ impl GitVolt {
             return Some(view.clone());
         }
         let kind = t.forge.kind?;
-        let mut opts = MdOptions::for_comment(core_repo(tab), link_env(t), flavor_of(kind), Default::default());
+        let mut opts = self.comment_md(core_repo(tab), link_env(t), flavor_of(kind));
         opts.base = base;
         let (api, rt, retired) = (self.api.clone(), self.rt.clone(), self.retired_images.clone());
         let content: Arc<str> = Arc::from(text);
@@ -385,7 +392,7 @@ pub(crate) fn mr_flyout(this: &mut GitVolt, room: f32, window: &mut Window, cx: 
                 .children(mr.as_ref().map(|m| div().mt(px(2.)).flex_none().child(state_icon(m.state, 14.))))
                 .child(div().flex_1().min_w_0().child(format!("{r} {}", crate::md::emoji::emojify(&title)))),
         );
-    head = head.child(tip(dock_tip, crate::ui::anchor("mr-dock", head_btn("mr-dock").when(dockable || docked, |d| d.on_click(cx.listener(|v, _, _, cx| v.mr_toggle_dock(cx)))).child(icon(if docked { "arrow-right-to-line" } else { "arrow-left-to-line" }, 14., theme::text_secondary())))));
+    head = head.child(tip(dock_tip, crate::ui::anchor("mr-dock", head_btn("mr-dock").when(dockable || docked, |d| d.on_click(cx.listener(|v, _, _, cx| v.mr_toggle_dock(cx)))).child(icon(if docked { "arrow-right-from-line" } else { "arrow-left-to-line" }, 14., theme::text_secondary())))));
     if let Some(url) = web_url {
         let refresh_icon: AnyElement = if refreshing { spin("refresh-cw", "mr-refreshing").into_any_element() } else { icon("refresh-cw", 14., theme::text_secondary()).into_any_element() };
         head = head

@@ -393,6 +393,10 @@ impl GitVolt {
     }
 }
 
+/// `.mr-merge-update` and `.mr-merge-opts`: a 38 px min-height of their content (`content-box`), their 8 px padding and
+/// top border on it.
+const MERGE_ROW_MIN_H: f32 = 38. + 16. + 1.;
+
 pub(crate) fn merge_box(this: &mut GitVolt, tab: u32, kind: ForgeKind, listed: &ForgeMr, detail: Option<&ForgeMrDetail>, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
     let mr = detail.map_or(listed, |d| &d.mr);
     let number = mr.number;
@@ -528,6 +532,8 @@ pub(crate) fn merge_box(this: &mut GitVolt, tab: u32, kind: ForgeKind, listed: &
     {
         title_row = title_row.child(div().child("by")).child(forge_avatar(by, 16.)).child(div().font_weight(FontWeight::BOLD).text_color(theme::text_selected()).child(by.name.clone()));
     }
+    // `.mr-merge-top`: the icon beside the title's line (both as tall as the icon), the reason under the title, the buttons
+    // centred on both lines.
     let top = div()
         .flex()
         .items_center()
@@ -535,8 +541,16 @@ pub(crate) fn merge_box(this: &mut GitVolt, tab: u32, kind: ForgeKind, listed: &
         .px(px(12.))
         .py(px(10.))
         .bg(theme::panel_bg1())
-        .child(div().flex().flex_none().size(px(22.)).items_center().justify_center().rounded_full().bg(theme::mix(tone_color, 0.18, transparent_black())).child(dot_icon))
-        .child(div().flex().flex_col().flex_1().min_w_0().child(title_row).child(div().min_h(px(17.)).text_size(px(12.)).text_color(note_color).child(note.unwrap_or_default())))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_start()
+                .gap(px(10.))
+                .child(div().flex().flex_none().size(px(22.)).items_center().justify_center().rounded_full().bg(theme::mix(tone_color, 0.18, transparent_black())).child(dot_icon))
+                .child(div().flex().flex_col().flex_1().min_w_0().child(div().flex().items_center().min_h(px(22.)).child(title_row)).child(div().min_h(px(17.)).text_size(px(12.)).text_color(note_color).child(note.unwrap_or_default()))),
+        )
         // Merge alone arms, as the web's button does: the chevron stays beside its label.
         .child(crate::ui::anchor("mr-merge-buttons", div().flex().flex_none().items_stretch().child(crate::ui::anchor("mr-merge-act", go)).when(pick, |d| d.child(pick_divider(ready.then(theme::green)))).children(chevron)));
     let mut section = div().id("mr-merge").flex().flex_col().flex_none().rounded(px(8.)).border_1().border_color(theme::section_border()).overflow_hidden().child(top);
@@ -553,7 +567,12 @@ pub(crate) fn merge_box(this: &mut GitVolt, tab: u32, kind: ForgeKind, listed: &
         let (label, busy_label, tip_text) = update_label(kind, updating.unwrap_or(main), &mr.target_branch).unwrap_or_default();
         let m_up = mr.clone();
         let enabled = updating.is_none() && busy.is_none();
-        let btn = mr_primary("mr-update", enabled).when(!others.is_empty(), |d| d.rounded_r(px(0.))).child(if updating.is_some() { busy_label.to_string() } else { label }).when(enabled, |d| d.on_click(cx.listener(move |v, _, _, cx| v.merge_update(tab, kind, &m_up, main, settled, cx))));
+        // Every way's label and the busy one in one cell (`.mr-merge-update-label`): as wide as the widest, whichever shows.
+        let shown = if updating.is_some() { busy_label.to_string() } else { label };
+        let mut widths: Vec<String> = offered.iter().filter_map(|k| update_label(kind, *k, &mr.target_branch)).flat_map(|(l, busy, _)| [l, busy.to_string()]).collect();
+        widths.retain(|w| *w != shown);
+        let cell = div().flex().flex_col().items_center().child(shown).children(widths.into_iter().map(|w| div().h_0().overflow_hidden().invisible().child(w)));
+        let btn = mr_primary("mr-update", enabled).when(!others.is_empty(), |d| d.rounded_r(px(0.))).child(cell).when(enabled, |d| d.on_click(cx.listener(move |v, _, _, cx| v.merge_update(tab, kind, &m_up, main, settled, cx))));
         let btn: AnyElement = if updating.is_none() { tip(tip_text, btn).into_any_element() } else { btn.into_any_element() };
         let has_more = !others.is_empty();
         let more = has_more.then(|| {
@@ -572,10 +591,10 @@ pub(crate) fn merge_box(this: &mut GitVolt, tab: u32, kind: ForgeKind, listed: &
                 menu::open_below(key, rows, Default::default(), window, cx);
             })))
         });
-        section = section.child(div().flex().flex_wrap().items_center().gap_x(px(12.)).gap_y(px(4.)).px(px(12.)).py(px(8.)).min_h(px(38.)).border_t_1().border_color(theme::section_border()).child(div().flex_1().min_w(px(200.)).text_size(px(12.)).child(note)).child(div().flex().ml_auto().items_stretch().child(btn).when(has_more, |d| d.child(pick_divider(Some(theme::button_primary())))).children(more)));
+        section = section.child(div().flex().flex_wrap().items_center().gap_x(px(12.)).gap_y(px(4.)).px(px(12.)).py(px(8.)).min_h(px(MERGE_ROW_MIN_H)).border_t_1().border_color(theme::section_border()).child(div().flex_1().min_w(px(200.)).text_size(px(12.)).child(note)).child(div().flex().ml_auto().items_stretch().child(btn).when(has_more, |d| d.child(pick_divider(Some(theme::button_primary())))).children(more)));
     }
     if live && auto.is_none() && (kind == ForgeKind::GitLab || settings.as_ref().is_some_and(|s| s.delete_source_branch)) {
-        let mut opts = div().flex().flex_wrap().items_center().gap(px(16.)).px(px(12.)).py(px(8.)).min_h(px(38.)).border_t_1().border_color(theme::section_border());
+        let mut opts = div().flex().flex_wrap().items_center().gap(px(16.)).px(px(12.)).py(px(8.)).min_h(px(MERGE_ROW_MIN_H)).border_t_1().border_color(theme::section_border());
         if kind == ForgeKind::GitLab {
             let loaded = settings.is_some();
             let w1 = cx.weak_entity();

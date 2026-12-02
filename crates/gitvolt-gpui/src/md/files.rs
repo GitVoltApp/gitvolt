@@ -164,11 +164,29 @@ impl GitVolt {
     /// The settings' reading rows, on what's open.
     pub(crate) fn apply_reading_settings(&mut self, cx: &mut Context<Self>) {
         let (params, reading, measure) = self.reading_params();
+        let (comment, comment_font) = self.comment_reading();
         for tab in &mut self.tabs {
             if let Some(m) = tab.diff.as_ref().and_then(|d| d.md.as_ref()) {
                 m.view.update(cx, |v, cx| v.set_params(params, reading.clone(), measure, cx));
             }
+            for body in tab.mr_views.values().flat_map(|u| u.bodies()) {
+                body.update(cx, |v, cx| v.set_params(comment, comment_font.clone(), None, cx));
+            }
         }
+    }
+
+    /// An MR/PR's bodies and a comment box's preview (`.md` outside a pane): the reading font, its size less 1, its line
+    /// height (markdown.css).
+    fn comment_reading(&self) -> (Params, Option<String>) {
+        let (p, reading, _) = self.reading_params();
+        (Params { font_px: (p.font_px - 1.).max(8.), line_height: p.line_height, editor_code: false }, reading)
+    }
+
+    pub(crate) fn comment_md(&self, repo: u32, env: LinkEnv, flavor: Flavor) -> MdOptions {
+        let (params, font) = self.comment_reading();
+        let mut opts = MdOptions::for_comment(repo, env, flavor, params);
+        opts.reading_font = font;
+        opts
     }
 
     fn on_md_event(&mut self, e: &MdEvent, cx: &mut Context<Self>) {

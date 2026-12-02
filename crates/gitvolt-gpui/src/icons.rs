@@ -67,6 +67,7 @@ pub(crate) fn load(path: &str) -> Option<&'static [u8]> {
         "icons/pencil.svg" => include_bytes!("../assets/icons/pencil.svg"),
         "icons/square-x.svg" => include_bytes!("../assets/icons/square-x.svg"),
         "icons/arrow-right-to-line.svg" => include_bytes!("../assets/icons/arrow-right-to-line.svg"),
+        "icons/arrow-right-from-line.svg" => include_bytes!("../assets/icons/arrow-right-from-line.svg"),
         "icons/arrow-left-to-line.svg" => include_bytes!("../assets/icons/arrow-left-to-line.svg"),
         "icons/rotate-ccw.svg" => include_bytes!("../assets/icons/rotate-ccw.svg"),
         "icons/copy-plus.svg" => include_bytes!("../assets/icons/copy-plus.svg"),

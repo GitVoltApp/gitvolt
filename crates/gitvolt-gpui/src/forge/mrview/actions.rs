@@ -8,7 +8,6 @@ use crate::forge::review::{self, Sent, is_pending, pending_text, retry_note, ret
 use crate::forge::search::{self, SearchOption, Source};
 use crate::forge::text::{forge_name, mr_ref};
 use crate::md::field::{FieldEvent, FieldOptions, MarkdownField};
-use crate::md::view::MdOptions;
 use crate::theme;
 use crate::ui::arm::{self, ArmRequest, Origin, Tone};
 use crate::ui::input::{InputEvent, TextInput};
@@ -240,7 +239,7 @@ impl GitVolt {
         let Some(mr) = t.forge.details.get(&number).map(|d| &d.mr).or_else(|| t.forge.known_mr(number)).cloned() else { return };
         let description = t.forge.details.get(&number).map(|d| d.description.clone()).unwrap_or_default();
         let has_detail = t.forge.details.contains_key(&number);
-        let md = MdOptions::for_comment(core_repo(tab), super::link_env(t), super::flavor_of(kind), Default::default());
+        let md = self.comment_md(core_repo(tab), super::link_env(t), super::flavor_of(kind));
         let people = self.mr_people_source(tab, number);
         let opts = FieldOptions { md, label: "Description".into(), placeholder: "".into(), rows: 10, grow_preview: false, people: Some(people) };
         let (api, rt, retired) = (self.api.clone(), self.rt.clone(), self.retired_images.clone());
