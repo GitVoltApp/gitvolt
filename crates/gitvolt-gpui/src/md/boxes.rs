@@ -182,8 +182,8 @@ pub(super) enum BoxKind {
     Table(TableBox),
     Rule,
     Details { summary: Box<BoxNode>, body: Vec<BoxNode>, open: bool },
-    /// A split row's or a changed diagram's two columns.
-    Columns { cols: Vec<BoxNode>, gap: f32 },
+    /// A split row's (`split`) or a changed diagram's two columns.
+    Columns { cols: Vec<BoxNode>, gap: f32, split: bool },
     /// A block only the other side has: hatched.
     Hatch,
     /// A note under a mermaid block and the like: nothing to lay out but its text.

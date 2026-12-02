@@ -511,7 +511,7 @@ fn intrinsic(node: &BoxNode, stream: &str, s: &mut dyn Shaper) -> (f32, f32) {
             let (_, min, max) = table_columns(t, stream, s);
             (min.iter().sum::<f32>() + 1., max.iter().sum::<f32>() + 1.)
         }
-        BoxKind::Columns { cols, gap } => {
+        BoxKind::Columns { cols, gap, .. } => {
             let list: Vec<(f32, f32)> = cols.iter().map(|k| intrinsic(k, stream, s)).collect();
             (list.iter().map(|x| x.0).sum::<f32>() + gap, list.iter().map(|x| x.1).sum::<f32>() + gap)
         }
@@ -695,7 +695,7 @@ pub(super) fn layout_box(node: &BoxNode, avail: f32, stream: &str, s: &mut dyn S
             let list: Vec<&BoxNode> = if *open { std::iter::once(&**summary).chain(body.iter()).collect() } else { vec![&**summary] };
             flow(list.into_iter(), &mut laid, node, content_w, inner_x, pad_top, pad_bottom, stream, s);
         }
-        BoxKind::Columns { cols, gap } => {
+        BoxKind::Columns { cols, gap, .. } => {
             let n = cols.len().max(1) as f32;
             let col_w = ((content_w - gap * (n - 1.)) / n).max(0.);
             let mut placed = Vec::with_capacity(cols.len());
@@ -757,5 +757,6 @@ fn flow<'a>(kids: impl Iterator<Item = &'a BoxNode>, laid: &mut Laid, node: &Box
     laid.kind = LaidKind::Flow(placed);
 }
 
+// Its measuring stand-in lays out the rendered view's tests too.
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

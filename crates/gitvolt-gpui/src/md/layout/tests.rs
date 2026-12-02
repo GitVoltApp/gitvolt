@@ -5,7 +5,7 @@ use super::*;
 use std::prelude::v1::test;
 
 /// Every character `0.5 em` wide, on a font with an ascent of 14 and a descent of 4 at 13 px.
-struct Fake;
+pub(in crate::md) struct Fake;
 
 impl Shaper for Fake {
     fn shape(&mut self, text: &str, style: &TextStyle) -> Shaped {

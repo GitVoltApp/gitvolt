@@ -17,8 +17,14 @@ impl MdState {
         self.view_h
     }
 
+    /// The change marks in the pane's content, its top padding in (`total_height`'s), as the ruler maps them: top, height,
+    /// kind.
     pub(crate) fn change_marks(&self) -> Rc<Vec<(f32, f32, Mark)>> {
-        self.marks.clone()
+        let pad = self.pad_top();
+        if pad == 0. {
+            return self.marks.clone();
+        }
+        Rc::new(self.marks.iter().map(|&(top, h, m)| (top + pad, h, m)).collect())
     }
 
     /// The pane's content height, what a ruler maps its marks against.
@@ -125,6 +131,12 @@ impl MdState {
     /// The change marks, top-level: a rendered diff's stepper and ruler go by them.
     pub(super) fn collect_marks(node: &BoxNode, laid: &Laid, y: f32, out: &mut Vec<(f32, f32, Mark)>) {
         if let Some(m) = node.mark {
+            if let (BoxKind::Columns { cols, split: true, .. }, LaidKind::Flow(p)) = (&node.kind, &laid.kind)
+                && let Some(inner) = Self::split_row_marks(cols, p, y)
+            {
+                out.extend(inner);
+                return;
+            }
             out.push((y, laid.h.max(1.), m));
             return;
         }
@@ -144,6 +156,26 @@ impl MdState {
             (BoxKind::Columns { cols, .. }, LaidKind::Flow(p)) => cols.iter().zip(p).for_each(|(k, pl)| Self::collect_marks(k, &pl.laid, y + pl.y, out)),
             _ => {}
         }
+    }
+
+    /// A split row's own changes (web: `rowTargets`): a row that holds a container whose rows or items carry their own
+    /// marks (a table, a list) gives those, the new side's then the old side's removed ones; `None` when the row itself is
+    /// the change (a marked block in it, or one side only).
+    fn split_row_marks(cols: &[BoxNode], placed: &[Placed], y: f32) -> Option<Vec<(f32, f32, Mark)>> {
+        let [old, neu] = cols else { return None };
+        let whole = |cell: &BoxNode| match &cell.kind {
+            BoxKind::Flow(kids) => kids.is_empty() || kids.iter().any(|k| k.mark.is_some()),
+            _ => true,
+        };
+        if whole(old) || whole(neu) || placed.len() < 2 {
+            return None;
+        }
+        let mut inner = Vec::new();
+        Self::collect_marks(neu, &placed[1].laid, y + placed[1].y, &mut inner);
+        let mut removed = Vec::new();
+        Self::collect_marks(old, &placed[0].laid, y + placed[0].y, &mut removed);
+        inner.extend(removed.into_iter().filter(|m| m.2 == Mark::Removed));
+        (!inner.is_empty()).then_some(inner)
     }
 
     /// A change centred, or its top in view when it's taller than the pane (web: `revealTop`).
@@ -170,5 +202,44 @@ impl MdState {
         };
         self.scroll = Self::reveal_top(marks[i].0 + pad, marks[i].1, self.view_h).clamp(0., self.max_scroll());
         self.last_step = Some((i, self.scroll));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::md::ast::Flavor;
+    use crate::md::boxes::{Params, build};
+    use crate::md::layout::layout_box;
+    use crate::md::layout::tests::Fake;
+    use std::prelude::v1::test;
+
+    /// The ruler's marks of a split diff of `old` to `new`, and each top block's height.
+    fn split_marks(old: &str, new: &str) -> (Vec<(f32, f32, Mark)>, Vec<f32>) {
+        let root = crate::md::diff::split_tree(crate::md::diff::diff_markdown(old, new, Flavor::Github).root);
+        let b = build(&crate::md::safe::to_dom(&root), Params { font_px: 13., line_height: 1.55, editor_code: true }, None);
+        let mut marks = Vec::new();
+        let mut heights = Vec::new();
+        for top in &b.tops {
+            let laid = layout_box(top, 800., &b.stream, &mut Fake);
+            MdState::collect_marks(top, &laid, 0., &mut marks);
+            heights.push(laid.h);
+        }
+        (marks, heights)
+    }
+
+    #[test]
+    fn a_split_table_marks_only_its_changed_rows() {
+        let (marks, heights) = split_marks("| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n| 5 | 6 |\n", "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 9 |\n| 5 | 6 |\n");
+        assert_eq!(marks.len(), 1, "{marks:?}");
+        assert_eq!(marks[0].2, Mark::Changed);
+        assert!(marks[0].0 > 0. && marks[0].1 < heights[0] / 3., "the row, not the table: {marks:?} in {heights:?}");
+    }
+
+    #[test]
+    fn a_split_paragraph_is_its_row() {
+        let (marks, heights) = split_marks("Alpha beta.\n", "Alpha gamma.\n");
+        assert_eq!(marks.len(), 1);
+        assert_eq!((marks[0].0, marks[0].1), (0., heights[0]));
     }
 }
