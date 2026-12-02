@@ -405,7 +405,7 @@ impl GitVolt {
                 let full = v["id"].as_str().unwrap_or(&sha).to_string();
                 this.forge_close_mr(repo, cx);
                 if this.in_graph(&full) {
-                    return this.go_to_sha(&full, cx);
+                    return this.go_to_sha_place(&full, cx);
                 }
                 if let Some(limit) = v["limit"].as_u64() {
                     return this.load_deep(repo, limit as u32, Some(full), cx);

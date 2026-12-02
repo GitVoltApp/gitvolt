@@ -1,0 +1,416 @@
+//! Back and Forward (`ui/src/nav/`): one history per repository tab, a list of places (at most `MAX_PLACES`) and a
+//! cursor. A place is an MR/PR's view, a file in File View, a commit jumped to, or File History. Alt+←/→, the mouse's
+//! side buttons and the palette's Go back / Go forward step through it; the place being left keeps its scroll (its
+//! `capture`), and one that can't be shown any more says why, is dropped, and the step goes on past it.
+
+use crate::app::GitVolt;
+use crate::diff::view::ViewKind;
+use crate::details::Origin;
+use gpui::*;
+
+pub(crate) const MAX_PLACES: usize = 50;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Place {
+    Mr { number: u64, scroll: f32 },
+    /// `commit`: a full id, or `worktree` for the working-tree file; `rendered`: a Markdown file's view.
+    File { path: String, commit: String, rendered: bool, scroll: f32 },
+    Commit { sha: String },
+    /// File History (Blame on or off) of `path` from `rev` (`None`: `worktree`'s HEAD).
+    History { path: String, rev: Option<String>, worktree: String, blame: bool },
+}
+
+impl Place {
+    /// Its identity: two arrivals with the same key are the same place (`placeKey`).
+    pub(crate) fn key(&self) -> String {
+        match self {
+            Place::Mr { number, .. } => format!("mr:{number}"),
+            Place::File { path, commit, .. } => format!("file:{commit}:{path}"),
+            Place::Commit { sha } => format!("commit:{sha}"),
+            Place::History { path, rev, worktree, .. } => format!("history:{worktree}:{}:{path}", rev.as_deref().unwrap_or("HEAD")),
+        }
+    }
+
+    fn same_kind(&self, other: &Place) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+}
+
+/// What the open file was when last looked at: whether a new arrival in File View is one (`watch` in `repoPlaces.ts`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Seen {
+    key: String,
+    file_view: bool,
+    list: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct NavHistory {
+    pub(crate) places: Vec<Place>,
+    /// The current place; `None` with none.
+    pub(crate) cursor: Option<usize>,
+    pub(crate) seen: Option<Seen>,
+}
+
+impl NavHistory {
+    fn current(&self) -> Option<&Place> {
+        self.cursor.and_then(|c| self.places.get(c))
+    }
+}
+
+/// `h` after arriving at `place` (`arrive`). The place already current: as it is. Otherwise the forward entries go;
+/// `replace` swaps the current place when it's of the same kind (stepping through a list), else it adds one. The oldest
+/// go past `MAX_PLACES`.
+pub(crate) fn arrive(h: &NavHistory, place: Place, replace: bool) -> NavHistory {
+    let cur = h.current();
+    if cur.is_some_and(|c| c.key() == place.key()) {
+        return h.clone();
+    }
+    let mut kept: Vec<Place> = h.cursor.map_or(Vec::new(), |c| h.places[..=c].to_vec());
+    match (replace, cur) {
+        (true, Some(c)) if c.same_kind(&place) => *kept.last_mut().expect("the current place") = place,
+        _ => kept.push(place),
+    }
+    let places = kept.split_off(kept.len().saturating_sub(MAX_PLACES));
+    NavHistory { cursor: Some(places.len() - 1), places, seen: h.seen.clone() }
+}
+
+/// The cursor a place back (`-1`) or forward (`1`); `None` at that end.
+pub(crate) fn step(h: &NavHistory, dir: i8) -> Option<NavHistory> {
+    let to = h.cursor? as i64 + i64::from(dir);
+    (to >= 0 && (to as usize) < h.places.len()).then(|| NavHistory { cursor: Some(to as usize), ..h.clone() })
+}
+
+/// Without place `i`, which a step in `dir` reached and found gone: the cursor goes back on the place the step came
+/// from, so the next step in `dir` goes past `i` (`dropAt`).
+pub(crate) fn drop_at(h: &NavHistory, i: usize, dir: i8) -> NavHistory {
+    let mut places = h.places.clone();
+    if i < places.len() {
+        places.remove(i);
+    }
+    let cursor = if dir < 0 { i as i64 } else { i as i64 - 1 };
+    let cursor = (!places.is_empty()).then(|| cursor.clamp(0, places.len() as i64 - 1) as usize);
+    NavHistory { places, cursor, seen: h.seen.clone() }
+}
+
+/// The commit a File View shows its file at: `worktree` for the working-tree file, the commit for one at a commit; `None`
+/// for a deleted file (`fileCommitOf`).
+fn file_commit(tab: &crate::app::Tab, d: &crate::diff::view::DiffState) -> Option<String> {
+    match d.file.new["kind"].as_str() {
+        Some("worktree") => return Some("worktree".into()),
+        Some("atCommit") => return d.file.new["commit"].as_str().map(str::to_string),
+        Some("absent") => return None,
+        _ => {}
+    }
+    match &d.file.origin {
+        Origin::Wip { .. } => Some("worktree".into()),
+        Origin::Commit { id } if !id.is_empty() => Some(id.clone()),
+        Origin::Commit { .. } => match &tab.compare.as_ref()?.to {
+            crate::selection::CompareTo::Commit(to) => Some(to.clone()),
+            crate::selection::CompareTo::Worktree(_) => Some("worktree".into()),
+        },
+    }
+}
+
+impl GitVolt {
+    fn md_rendered_pick(&self) -> bool {
+        self.prefs["markdownView"] != "source"
+    }
+
+    /// The open file's place, when it's in File View.
+    fn open_file_place(&self, tab: &crate::app::Tab) -> Option<Place> {
+        let d = tab.diff.as_ref().filter(|d| d.view == ViewKind::File)?;
+        let commit = file_commit(tab, d)?;
+        let rendered = crate::md::files::is_markdown(&d.file) && self.md_rendered_pick();
+        Some(Place::File { path: d.file.path.to_string(), commit, rendered, scroll: 0. })
+    }
+
+    /// `place` as it is now, when it's what shows: its scroll, its view, its Blame (`capture`).
+    fn captured(&self, place: &Place) -> Place {
+        let Some(tab) = self.tabs.get(self.active) else { return place.clone() };
+        match place {
+            Place::Mr { number, .. } if tab.forge.open_mr == Some(*number) => {
+                let scroll = tab.mr_views.get(number).map_or(0., |u| -u.scroll.offset().y.as_f32());
+                Place::Mr { number: *number, scroll }
+            }
+            Place::File { .. } => match (self.open_file_place(tab), tab.diff.as_ref()) {
+                (Some(Place::File { path, commit, rendered, .. }), Some(d)) if Place::File { path: path.clone(), commit: commit.clone(), rendered, scroll: 0. }.key() == place.key() => {
+                    let shown_md = d.md.as_ref().filter(|_| rendered).map(|m| m.state.borrow().scroll);
+                    Place::File { path, commit, rendered, scroll: shown_md.unwrap_or(d.scroll) }
+                }
+                _ => place.clone(),
+            },
+            Place::History { path, rev, worktree, .. } => match tab.history.as_ref().filter(|h| h.shows(path, rev.as_deref(), worktree)) {
+                Some(h) => Place::History { path: path.clone(), rev: rev.clone(), worktree: worktree.clone(), blame: h.blame_on() },
+                None => place.clone(),
+            },
+            _ => place.clone(),
+        }
+    }
+
+    fn with_nav(&mut self, f: impl FnOnce(&NavHistory) -> NavHistory) {
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.nav = f(&tab.nav);
+        }
+    }
+
+    /// An arrival at `place` in the active tab: the place being left keeps its scroll first (`recordPlace`).
+    pub(crate) fn record_place(&mut self, place: Place, replace: bool) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let Some(cur) = tab.nav.current().cloned() else { return self.with_nav(|h| arrive(h, place, replace)) };
+        if cur.key() == place.key() {
+            return;
+        }
+        let now = self.captured(&cur);
+        self.with_nav(|h| {
+            let mut h = h.clone();
+            if let Some(c) = h.cursor {
+                h.places[c] = now;
+            }
+            arrive(&h, place, replace)
+        });
+    }
+
+    /// Each frame, as the web's store subscription: a file newly in File View is a place, from anywhere (the file list, a
+    /// menu, the palette, a link); another file of the same list while one's in File View (stepping through "View all
+    /// files") replaces it. Diff View adds none, nor does a file while File History is open: it's the place.
+    pub(crate) fn nav_watch(&mut self) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let now = tab.diff.as_ref().map(|d| Seen {
+            key: format!("{:?}|{}|{}", d.file.origin, d.file.path, d.file.new),
+            file_view: d.view == ViewKind::File,
+            list: format!("{:?}|{:?}", d.file.origin, tab.compare.as_ref().map(|c| (&c.from, format!("{:?}", c.to)))),
+        });
+        if now == tab.nav.seen {
+            return;
+        }
+        let prev = tab.nav.seen.clone();
+        let place = now.as_ref().filter(|n| n.file_view && tab.history.is_none() && !prev.as_ref().is_some_and(|p| p.key == n.key && p.file_view)).and_then(|_| self.open_file_place(tab));
+        let stepping = matches!((&prev, &now), (Some(p), Some(n)) if p.file_view && p.list == n.list);
+        if let Some(place) = place {
+            self.record_place(place, stepping);
+        }
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.nav.seen = now;
+        }
+    }
+
+    /// A file opened by name (a pasted path, a link, the palette): a place of its own, recorded before it opens, never
+    /// in the place of the one open (web: `openFileAt`'s `record`).
+    pub(crate) fn record_file_place(&mut self, path: &str, commit: &str) {
+        let rendered = crate::md::files::is_markdown_path(path) && self.md_rendered_pick();
+        self.record_place(Place::File { path: path.to_string(), commit: commit.to_string(), rendered, scroll: 0. }, false);
+    }
+
+    /// A commit jumped to (a pasted id, a SHA link, an MR/PR's commit row): a place, recorded before the jump.
+    pub(crate) fn go_to_sha_place(&mut self, sha: &str, cx: &mut Context<Self>) {
+        if self.in_graph(sha) {
+            self.record_place(Place::Commit { sha: sha.to_string() }, false);
+        }
+        self.go_to_sha(sha, cx);
+    }
+
+    /// A side button's Back or Forward, in a repository's tab, while no menu or dialog is open.
+    pub(crate) fn nav_button(&mut self, dir: i8, cx: &mut Context<Self>) {
+        let open = crate::ui::menu::is_open(cx) || !crate::ui::modal::ids(cx).is_empty();
+        if !open && self.tabs.get(self.active).is_some_and(|t| !t.is_open_tab()) {
+            self.nav_go(dir, cx);
+        }
+    }
+
+    /// Go back (`-1`) or forward (`1`) in the active tab: the next place that can still be shown.
+    pub(crate) fn nav_go(&mut self, dir: i8, cx: &mut Context<Self>) {
+        if self.ask_unsaved(move |v, cx| v.nav_go(dir, cx), cx) {
+            return;
+        }
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let Some(cur) = tab.nav.current().cloned() else { return };
+        let now = self.captured(&cur);
+        self.with_nav(|h| {
+            let mut h = h.clone();
+            if let Some(c) = h.cursor {
+                h.places[c] = now;
+            }
+            h
+        });
+        loop {
+            let Some(next) = self.tabs.get(self.active).and_then(|t| step(&t.nav, dir)) else { return };
+            let at = next.cursor.expect("a step lands on a place");
+            let place = next.places[at].clone();
+            self.with_nav(|_| next);
+            if self.restore_place(&place, cx) {
+                // What the restore opened is the current place: watching it adds nothing.
+                self.nav_watch();
+                return cx.notify();
+            }
+            self.with_nav(|h| drop_at(h, at, dir));
+        }
+    }
+
+    /// Shows `place` again; `false` when it can't be, having said why.
+    fn restore_place(&mut self, place: &Place, cx: &mut Context<Self>) -> bool {
+        let Some(tab_id) = self.tabs.get(self.active).map(|t| t.id) else { return false };
+        let short = |s: &str| s.chars().take(7).collect::<String>();
+        match place {
+            Place::Mr { number, scroll } => {
+                if self.tabs.get(self.active).and_then(|t| t.forge.kind).is_none() {
+                    self.show_toast(format!("Couldn't load !{number}"), cx);
+                    return false;
+                }
+                self.forge_open_mr(tab_id, *number, cx);
+                if let Some(ui) = self.tabs.get(self.active).and_then(|t| t.mr_views.get(number)) {
+                    ui.scroll.set_offset(point(px(0.), px(-scroll)));
+                }
+                true
+            }
+            Place::Commit { sha } => {
+                if !self.in_graph(sha) {
+                    self.show_toast(format!("{} isn't in the loaded history", short(sha)), cx);
+                    return false;
+                }
+                self.close_mr_view(tab_id, cx);
+                self.go_to_sha(sha, cx);
+                true
+            }
+            Place::File { path, commit, rendered, scroll } => {
+                if commit != "worktree" && !self.in_graph(commit) {
+                    self.show_toast(format!("{} isn't in the loaded history", short(commit)), cx);
+                    return false;
+                }
+                if crate::md::files::is_markdown_path(path) && self.md_rendered_pick() != *rendered {
+                    self.prefs["markdownView"] = serde_json::json!(if *rendered { "rendered" } else { "source" });
+                    self.save_layout();
+                }
+                self.close_mr_view(tab_id, cx);
+                self.show_file_commit(commit, cx);
+                let Some(tab) = self.tabs.get_mut(self.active) else { return false };
+                tab.history = None;
+                match commit.as_str() {
+                    "worktree" => self.open_worktree_file(path, cx),
+                    sha => self.open_path_at(path, sha, false, cx),
+                }
+                if let Some(d) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut()) {
+                    d.restore_scroll(*scroll, *rendered);
+                }
+                true
+            }
+            Place::History { path, rev, worktree, blame } => {
+                self.close_mr_view(tab_id, cx);
+                self.open_history_at(path, rev.clone(), worktree, *blame, cx);
+                true
+            }
+        }
+    }
+
+    /// The MR/PR view, which would cover what a place shows, closed.
+    fn close_mr_view(&mut self, tab: u32, cx: &mut Context<Self>) {
+        if self.tabs.iter().any(|t| t.id == tab && t.forge.open_mr.is_some()) {
+            self.forge_close_mr(tab, cx);
+        }
+    }
+
+    /// Selects `commit`'s row (or the worktree's WIP row) unless the selection already shows its files.
+    fn show_file_commit(&mut self, commit: &str, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let Some(g) = tab.graph.as_ref() else { return };
+        let shows = match commit {
+            "worktree" => tab.selected.and_then(|i| g.rows.get(i)).is_some_and(|r| r.worktree.is_some()),
+            sha => tab.selected.and_then(|i| g.rows.get(i)).is_some_and(|r| r.sha.as_ref() == sha) || tab.compare.as_ref().is_some_and(|c| matches!(&c.to, crate::selection::CompareTo::Commit(to) if to == sha)),
+        };
+        if shows {
+            return;
+        }
+        let worktree = tab.worktree.clone();
+        let row = match commit {
+            "worktree" => g.rows.iter().position(|r| r.worktree.as_deref() == Some(worktree.as_str())),
+            sha => g.by_sha.get(sha).copied(),
+        };
+        if let Some(row) = row {
+            self.select(row, cx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    fn mr(number: u64) -> Place {
+        Place::Mr { number, scroll: 0. }
+    }
+    fn file(path: &str) -> Place {
+        Place::File { path: path.into(), commit: A.into(), rendered: true, scroll: 0. }
+    }
+    fn commit(sha: &str) -> Place {
+        Place::Commit { sha: sha.into() }
+    }
+    fn keys(h: &NavHistory) -> Vec<String> {
+        h.places.iter().map(Place::key).collect()
+    }
+    fn chain(places: Vec<Place>) -> NavHistory {
+        places.into_iter().fold(NavHistory::default(), |h, p| arrive(&h, p, false))
+    }
+
+    #[test]
+    fn a_push_appends_the_place_and_moves_the_cursor_onto_it() {
+        let h = chain(vec![mr(12), file("README.md")]);
+        assert_eq!(keys(&h), ["mr:12", &format!("file:{A}:README.md")]);
+        assert_eq!(h.cursor, Some(1));
+    }
+
+    #[test]
+    fn arriving_at_the_place_already_current_changes_nothing() {
+        let h = chain(vec![Place::Mr { number: 12, scroll: 300. }]);
+        assert_eq!(arrive(&h, mr(12), false), h);
+    }
+
+    #[test]
+    fn going_somewhere_new_after_back_drops_the_forward_entries() {
+        let h = chain(vec![mr(1), mr(2), mr(3)]);
+        let back = step(&step(&h, -1).unwrap(), -1).unwrap();
+        assert_eq!(keys(&arrive(&back, commit("c1"), false)), ["mr:1", "commit:c1"]);
+    }
+
+    #[test]
+    fn it_keeps_at_most_max_places_dropping_the_oldest() {
+        let h = chain((1..=MAX_PLACES as u64 + 5).map(mr).collect());
+        assert_eq!(h.places.len(), MAX_PLACES);
+        assert_eq!(h.places[0].key(), "mr:6");
+        assert_eq!(h.cursor, Some(MAX_PLACES - 1));
+    }
+
+    #[test]
+    fn replace_swaps_the_current_place_for_one_of_the_same_kind_and_pushes_otherwise() {
+        let h = chain(vec![file("a.md"), mr(12)]);
+        assert_eq!(keys(&arrive(&h, mr(5), true)), [&format!("file:{A}:a.md"), "mr:5"]);
+        assert_eq!(keys(&arrive(&h, commit("c1"), true)), [&format!("file:{A}:a.md"), "mr:12", "commit:c1"]);
+        assert_eq!(keys(&arrive(&NavHistory::default(), mr(5), true)), ["mr:5"]);
+    }
+
+    #[test]
+    fn step_stops_at_either_end() {
+        let h = chain(vec![mr(1), mr(2)]);
+        assert!(step(&h, 1).is_none());
+        assert_eq!(step(&h, -1).unwrap().cursor, Some(0));
+        assert!(step(&step(&h, -1).unwrap(), -1).is_none());
+        assert!(step(&NavHistory::default(), -1).is_none());
+    }
+
+    #[test]
+    fn drop_at_removes_a_place_and_leaves_the_cursor_on_the_one_the_step_came_from() {
+        let h = NavHistory { places: vec![mr(1), mr(2), mr(3)], cursor: Some(1), seen: None };
+        // Back from !3 to !2, and !2 is gone: the cursor is on !3, now at index 1.
+        assert_eq!(drop_at(&h, 1, -1), NavHistory { places: vec![mr(1), mr(3)], cursor: Some(1), seen: None });
+        // Forward from !1 to !2, and !2 is gone: the cursor is on !1.
+        assert_eq!(drop_at(&h, 1, 1), NavHistory { places: vec![mr(1), mr(3)], cursor: Some(0), seen: None });
+        assert_eq!(drop_at(&NavHistory { places: vec![mr(1)], cursor: Some(0), seen: None }, 0, -1).cursor, None);
+    }
+
+    #[test]
+    fn a_places_identity_is_its_key() {
+        assert_eq!(Place::History { path: "a.rs".into(), rev: None, worktree: "/w".into(), blame: true }.key(), "history:/w:HEAD:a.rs");
+        assert_eq!(Place::File { path: "a.md".into(), commit: "worktree".into(), rendered: false, scroll: 9. }.key(), "file:worktree:a.md");
+    }
+}

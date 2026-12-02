@@ -136,11 +136,21 @@ pub(crate) fn flavor_of(kind: ForgeKind) -> crate::md::ast::Flavor {
 impl GitVolt {
     /// The tab's view of this MR/PR, on top. Already open on it: left as it is (web: `openMrView`).
     pub(crate) fn forge_open_mr(&mut self, tab: u32, number: u64, cx: &mut Context<Self>) {
+        self.forge_open_mr_as(tab, number, false, cx);
+    }
+
+    /// `forge_open_mr`, a Back/Forward place recorded first (the view being left keeps its scroll); `replace` (the
+    /// sidebar list's arrow keys) swaps the current MR/PR place instead of adding one.
+    pub(crate) fn forge_open_mr_as(&mut self, tab: u32, number: u64, replace: bool, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
         if t.forge.open_mr == Some(number) {
             cx.notify();
             return;
         }
+        if self.tabs.get(self.active).is_some_and(|t| t.id == tab) {
+            self.record_place(crate::nav::Place::Mr { number, scroll: 0. }, replace);
+        }
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
         if let Some(old) = t.forge.open_mr.take()
             && let Some(ui) = t.mr_views.get_mut(&old)
         {
@@ -306,7 +316,7 @@ impl GitVolt {
                     self.open_path_at(path, commit, false, cx);
                 }
             }
-            MdEvent::ShowCommit { sha } => self.go_to_commit(sha.clone().into(), cx),
+            MdEvent::ShowCommit { sha } => self.go_to_sha_place(sha, cx),
             MdEvent::OpenMr { number, .. } => self.forge_open_mr(tab, *number, cx),
             MdEvent::TooLarge => cx.notify(),
             MdEvent::Zoom(_) => {}

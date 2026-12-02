@@ -379,6 +379,7 @@ impl Render for GitVolt {
         }
         crate::zoom::frame_start();
         crate::ui::begin_frame(window, cx);
+        self.nav_watch();
         self.forge_sync_poller(cx);
         self.measure_editor_font(window);
         self.window = Some(window.window_handle());
@@ -569,6 +570,9 @@ impl Render for GitVolt {
                     });
                 }
             }))
+            // The mouse's side buttons: Back and Forward, not while a menu or a dialog is open (web: `nav/input.ts`).
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|this, _, _, cx| this.nav_button(-1, cx)))
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|this, _, _, cx| this.nav_button(1, cx)))
 .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| {
                 this.end_merge_drag();
                 this.end_split_drag();

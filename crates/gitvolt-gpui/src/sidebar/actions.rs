@@ -136,7 +136,7 @@ impl GitVolt {
             _ => None,
         };
         if let Some(n) = next_mr {
-            self.forge_open_mr(tab_id, n, cx);
+            self.forge_open_mr_as(tab_id, n, true, cx);
         }
         cx.notify();
         true

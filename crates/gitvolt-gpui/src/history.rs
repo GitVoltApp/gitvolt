@@ -159,6 +159,15 @@ pub(crate) struct FileHistory {
 }
 
 impl FileHistory {
+    /// Whether it's the history of `path` from `rev` in `worktree`: a Back/Forward place.
+    pub(crate) fn shows(&self, path: &str, rev: Option<&str>, worktree: &str) -> bool {
+        self.path.as_ref() == path && self.rev.as_deref() == rev && self.worktree == worktree
+    }
+
+    pub(crate) fn blame_on(&self) -> bool {
+        self.blame_on
+    }
+
     pub(crate) fn new(start: HistoryStart, blame_on: bool, view: HistoryView, saved: Option<DiffState>) -> Self {
         Self {
             path: start.path.into(),
@@ -255,6 +264,10 @@ impl GitVolt {
             return;
         }
         let view = if diff.view == ViewKind::Diff { HistoryView::Changes } else { HistoryView::File };
+        let place = crate::nav::Place::History { path: start.path.clone(), rev: start.rev.clone(), worktree: start.worktree.clone(), blame };
+        // Recorded first: the place being left keeps what it was.
+        self.record_place(place, false);
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let saved = tab.diff.take();
         tab.history = Some(FileHistory::new(start, blame, view, saved));
         tab.keys = KeyArea::History;
@@ -283,6 +296,10 @@ impl GitVolt {
         let Some(start) = history_start(&file, parents, &tab.worktree) else { return false };
         let same = open.path.as_ref() == start.path && open.rev == start.rev && open.worktree == start.worktree;
         if !same {
+            let place = crate::nav::Place::History { path: start.path.clone(), rev: start.rev.clone(), worktree: start.worktree.clone(), blame: open.blame_on };
+            self.record_place(place, false);
+            let Some(tab) = self.tabs.get_mut(self.active) else { return false };
+            let Some(open) = tab.history.as_ref() else { return false };
             let saved = DiffState::carrying(file, tab.diff.as_ref().or(open.saved.as_ref()));
             let mut next = FileHistory::new(start, open.blame_on, open.view, Some(saved));
             next.list_w = open.list_w;
@@ -295,6 +312,31 @@ impl GitVolt {
         }
         cx.notify();
         true
+    }
+
+    /// File History of `path` from `rev` in `worktree`, Blame on or off: Back/Forward's place shown again. Open on it
+    /// already, only its Blame follows.
+    pub(crate) fn open_history_at(&mut self, path: &str, rev: Option<String>, worktree: &str, blame: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        if let Some(open) = tab.history.as_mut().filter(|h| h.shows(path, rev.as_deref(), worktree)) {
+            open.blame_on = blame;
+            return cx.notify();
+        }
+        let start = HistoryStart { path: path.to_string(), rev, worktree: worktree.to_string() };
+        let view = if tab.diff.as_ref().is_some_and(|d| d.view == ViewKind::Diff) { HistoryView::Changes } else { HistoryView::File };
+        let (repo, saved) = (tab.id, tab.history.as_mut().and_then(|h| h.saved.take()).or_else(|| tab.diff.take()));
+        let mut next = FileHistory::new(start, blame, view, saved);
+        if let Some(was) = tab.history.as_ref() {
+            next.list_w = was.list_w;
+            next.generation = was.generation + 1;
+        }
+        tab.keys = KeyArea::History;
+        tab.sidebar_open = false;
+        if let Some(was) = tab.history.replace(next) {
+            self.close_history_walk(repo, &was);
+        }
+        self.load_history(cx);
+        cx.notify();
     }
 
     pub(crate) fn close_history(&mut self, cx: &mut Context<Self>) {

@@ -193,6 +193,8 @@ pub(crate) struct DiffState {
     pub(crate) md_anchor: Option<String>,
     /// How wide the body last was.
     pub(crate) md_width: Option<f32>,
+    /// Back/Forward's scroll for the rendered view once it's made.
+    pub(crate) md_scroll: Option<f32>,
 }
 
 /// Which bar `toolbar` draws.
@@ -272,6 +274,7 @@ impl DiffState {
             md: None,
             md_anchor: None,
             md_width: None,
+            md_scroll: None,
         }
     }
 
@@ -309,6 +312,16 @@ impl DiffState {
     /// The next read is the same file again: it stays where it is.
     pub(crate) fn keep_scroll(&mut self) {
         self.restored = true;
+    }
+
+    /// A Back/Forward place shown again: where it was read, in its rendered view or its source.
+    pub(crate) fn restore_scroll(&mut self, scroll: f32, rendered: bool) {
+        if rendered {
+            self.md_scroll = Some(scroll);
+        } else {
+            self.scroll = scroll;
+            self.restored = true;
+        }
     }
 
     /// A binary is shown, not lines: it has no blame.

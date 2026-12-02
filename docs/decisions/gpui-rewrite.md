@@ -36,8 +36,12 @@ of each was already here, the branch building against their core:
 - **Ported, the Keyboard Shortcuts panel (`shortcuts.rs`):** exactly main's exported list (`ui/src/shortcuts/all.json`,
   `assets/shortcuts.json`), every section and row in its order, keys shown as the bound chords they name. A test
   holds every row to what's bound here with the same keys; that brought Alt+4 (focus the diff), Ctrl+Shift+V
-  (Source / Rendered or Table) and Shift+↓/↑ stepping changes outside a field. Back and Forward (Alt+←/→, the mouse's
-  buttons) are listed but not bound: the visited-history isn't in this build.
+  (Source / Rendered or Table) and Shift+↓/↑ stepping changes outside a field. Every row is bound.
+- **Ported, Back and Forward (`nav.rs`, `ui/src/nav/`):** one history per tab of the MRs/PRs, files in File View,
+  commits jumped to (a pasted id, a SHA link, an MR/PR's commit row) and File Histories visited, at most 50; a file of
+  the same list in File View and the sidebar's arrow keys through MRs/PRs replace the current place. Alt+←/→, the
+  mouse's side buttons (not while a menu or a dialog is open) and the palette's Go back / Go forward step through it;
+  the place left keeps its scroll, its Markdown view and its Blame, and one that can't be shown says so and is passed.
 - **Ported, text:** a forced push says "Force pushed X with lease (rebased locally)".
 - **In the core, so here too:** a rebase's HEAD poll every 40 ms sending `refsUpdated` per pick (each reloads the
   graph; one during a read reads once more after it, which a test pins); a HEAD move reading only new commits; push
@@ -237,7 +241,7 @@ Markdown (`src/md/`) is pulldown-cmark into a tree of its own, the web's plugins
 ## Not there yet
 
 By size of the work: spell check, and macOS and Windows checks. In the diff: moved-code detection and code lens. In the forge: comments on a rendered Markdown diff's blocks, and a forge-hosted video in a body (`forgeVideo`, `forgeOpenVideo`).
-In the details panel: "vs 1st parent" on a merge. In navigation: Back and Forward through the visited MRs, files and commits (Alt+←/→, the mouse's buttons).
+In the details panel: "vs 1st parent" on a merge.
 
 The forge's flows ran by script against the harness's fake forge only (GitLab, GitHub, Forgejo), never a real one; by real input against the same fake forge, GitLab only.
 

@@ -148,10 +148,14 @@ impl GitVolt {
             diff.md = Some(MdPane { view, state, key, split, _events: events });
         }
         let anchor = diff.md_anchor.take();
+        let restore = diff.md_scroll.take();
         if let Some(m) = diff.md.as_ref() {
-            let reveal = !file_view && !keep;
+            let reveal = !file_view && !keep && restore.is_none();
             m.view.update(cx, |v, cx| {
                 v.state.borrow_mut().reveal_first_change = reveal;
+                if restore.is_some() {
+                    v.state.borrow_mut().pending_scroll = restore;
+                }
                 v.set_content(content, keep, cx);
                 if let Some(a) = anchor {
                     v.go_to_anchor(&a, cx);
@@ -201,7 +205,7 @@ impl GitVolt {
                     diff.md_anchor = anchor.clone();
                 }
             }
-            MdEvent::ShowCommit { sha } => self.go_to_commit(sha.clone().into(), cx),
+            MdEvent::ShowCommit { sha } => self.go_to_sha_place(sha, cx),
             MdEvent::OpenMr { number, web_url } => self.forge_open_or_browse(*number, web_url.clone(), cx),
             MdEvent::TooLarge => cx.notify(),
             MdEvent::Zoom(dir) => {

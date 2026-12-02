@@ -68,6 +68,8 @@ pub(crate) struct Tab {
     pub(crate) rebase: Option<crate::irebase::RebaseSession>,
     /// File History in the diff's and the graph's place; `diff` then is the file it shows.
     pub(crate) history: Option<FileHistory>,
+    /// Back and Forward's places in this tab.
+    pub(crate) nav: crate::nav::NavHistory,
     pub(crate) keys: KeyArea,
     /// The file list's View all files and its sort by status hold from commit to commit.
     pub(crate) all_files: bool,
@@ -178,6 +180,7 @@ impl Tab {
             graph: None,
             side: SideState::new(id, cx),
             mr_views: HashMap::new(),
+            nav: Default::default(),
             create: None,
             after_reload: Vec::new(),
             forge: Default::default(),

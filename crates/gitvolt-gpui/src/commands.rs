@@ -165,7 +165,9 @@ pub(crate) fn combo_of(k: &Keystroke) -> Option<String> {
     if primary.is_none() {
         let digit = key.len() == 1 && key.as_bytes()[0].is_ascii_digit();
         let function = key.starts_with('F') && key.len() > 1;
-        if !function && !(m.alt && digit) && !(m.alt && key == "Space") {
+        // Alt+← / Alt+→: Back and Forward.
+        let arrow = m.alt && !m.shift && (key == "Left" || key == "Right");
+        if !function && !(m.alt && digit) && !(m.alt && key == "Space") && !arrow {
             return None;
         }
     }
@@ -264,8 +266,9 @@ fn all() -> Vec<Command> {
         Command::new("view.goToWip", "Go to working directory changes", View, "file-pen", "Show the working directory changes", &["Mod+Shift+G"]).when(has_wip).run(|v, _, cx| v.go_to_wip(cx)),
         Command::new("view.toggleSidebar", "Toggle sidebar", View, "panel-left", "Switch the sidebar between full and icon strip", &["Mod+B"]).when(has_tab).run(|v, _, cx| v.toggle_sidebar(cx)),
         Command::new("view.theme", "Theme…", View, "palette", "Choose the colour theme", &[]).run(|v, window, cx| v.show_settings(Some("theme"), window, cx)),
-        Command::new("nav.back", "Go back", View, "arrow-left", "Back to the previous MR/PR, file or commit you visited", &[]),
-        Command::new("nav.forward", "Go forward", View, "arrow-right", "Forward to the next MR/PR, file or commit you visited", &[]),
+        // "Mouse back" and "Mouse forward" are names for the panel: the side buttons are `app.rs`'s.
+        Command::new("nav.back", "Go back", View, "arrow-left", "Back to the previous MR/PR, file or commit you visited", &["Alt+Left", "Mouse back"]).yields().when(has_repo).run(|v, _, cx| v.nav_go(-1, cx)),
+        Command::new("nav.forward", "Go forward", View, "arrow-right", "Forward to the next MR/PR, file or commit you visited", &["Alt+Right", "Mouse forward"]).yields().when(has_repo).run(|v, _, cx| v.nav_go(1, cx)),
         Command::new("presets.next", "Next branch preset", View, "git-fork", "Switch the graph to the next branch preset in the cycle", &["Mod+Alt+G"]).when(has_repo).run(|v, _, cx| v.cycle_preset(cx)),
         Command::new("presets.choose", "Choose branch preset…", View, "git-fork", "List every branch preset, at the button beside the sidebar filter", &["Mod+Alt+Shift+G"]).when(has_repo).run(|v, window, cx| v.open_preset_menu(window, cx)),
         Command::new("view.focusSidebar", "Focus the sidebar", View, "panel-left", "Put the keyboard in the sidebar", &["Alt+1"]).when(has_tab).hidden().run(|v, window, cx| v.focus_sidebar(window, cx)),
@@ -581,6 +584,10 @@ mod tests {
         assert_eq!(combo_of(&key("f7")).as_deref(), Some("F7"));
         assert_eq!(combo_of(&key("shift-f8")).as_deref(), Some("Shift+F8"));
         assert_eq!(combo_of(&key("alt-1")).as_deref(), Some("Alt+1"));
+        assert_eq!(combo_of(&key("alt-left")).as_deref(), Some("Alt+Left"));
+        assert_eq!(combo_of(&key("alt-right")).as_deref(), Some("Alt+Right"));
+        assert_eq!(combo_of(&key("left")), None);
+        assert_eq!(combo_of(&key("alt-shift-left")), None);
         // Ctrl+Shift+digit as a platform gives it: the character, no Shift. US, then German.
         let typed = |c: &str| Keystroke { modifiers: Modifiers::control(), key: c.into(), key_char: Some(c.into()) };
         for (c, combo) in [("!", "Ctrl+Shift+1"), ("@", "Ctrl+Shift+2"), ("#", "Ctrl+Shift+3"), ("\"", "Ctrl+Shift+2"), ("section", "Ctrl+Shift+3")] {

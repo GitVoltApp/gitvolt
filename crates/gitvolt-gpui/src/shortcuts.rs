@@ -288,10 +288,7 @@ mod tests {
     use std::prelude::v1::test;
 
     /// The CEF rows this build has no binding for yet, and why.
-    const NOT_BOUND: &[(&str, &str)] = &[
-        ("nav.back", "Back and Forward through the visited MRs, files and commits aren't in this build yet"),
-        ("nav.forward", "Back and Forward through the visited MRs, files and commits aren't in this build yet"),
-    ];
+    const NOT_BOUND: &[(&str, &str)] = &[];
 
     #[test]
     fn the_panel_is_the_cef_panels_list_in_its_order() {

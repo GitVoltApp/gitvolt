@@ -263,6 +263,12 @@ impl MdState {
                 self.reveal_first_change = false;
             }
         }
+        if let Some(y) = self.pending_scroll {
+            self.scroll = y.clamp(0., self.max_scroll().max(0.));
+            if self.doc.as_ref().is_some_and(|d| d.measured == d.tops.len()) {
+                self.pending_scroll = None;
+            }
+        }
         if let Some(id) = self.pending_anchor.clone()
             && self.scroll_to_anchor(&id, bounds, window)
         {

@@ -280,7 +280,7 @@ fn branch_card(this: &mut GitVolt, tab: u32, kind: ForgeKind, mr: &ForgeMr, deta
             let short = sha.chars().take(7).collect::<String>();
             let body = div().flex().items_baseline().gap(px(8.)).w_full().px(px(12.)).py(px(3.)).text_size(px(12.)).text_color(if shown { theme::text_normal() } else { theme::text_secondary() }).child(div().flex_none().font_family(crate::app::MONO_FONT).text_size(px(11.)).text_color(theme::text_disabled()).child(short.clone())).child(div().min_w_0().truncate().child(summary));
             list = list.child(if shown {
-                tip(format!("Show {short} in the graph"), body.id(("mr-commit", i)).cursor_pointer().hover(|d| d.bg(theme::hover_row())).on_click(cx.listener(move |v, _, _, cx| v.go_to_sha(&sha, cx)))).into_any_element()
+                tip(format!("Show {short} in the graph"), body.id(("mr-commit", i)).cursor_pointer().hover(|d| d.bg(theme::hover_row())).on_click(cx.listener(move |v, _, _, cx| v.go_to_sha_place(&sha, cx)))).into_any_element()
             } else {
                 tip("Not in the graph yet: fetch first", body).into_any_element()
             });

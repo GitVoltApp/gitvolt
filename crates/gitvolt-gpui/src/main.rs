@@ -40,6 +40,7 @@ mod menus;
 mod metrics;
 mod merge;
 mod model;
+mod nav;
 mod open;
 mod open_in;
 mod page_export;
