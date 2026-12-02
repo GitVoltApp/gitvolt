@@ -1,0 +1,200 @@
+//! The tab strip (`ui/src/tabs/`: `TabBar.tsx`, `useTabDrag.ts`, `tabGroups.ts`): a drag previews the strip a release would give, the others
+//! sliding aside over 150 ms; a tab goes into a group, out of one, or onto another to make one; a group moves by its chip. The
+//! strip scrolls under the wheel; a chip's rest shows its tabs; Rename is the inline field.
+//!
+//! What's pure here works on `Strip`, the tabs' ids and their groups, as the profile holds them.
+
+use crate::ui::input::TextInput;
+use gpui::*;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+mod drop;
+mod model;
+mod actions;
+mod view;
+
+pub(crate) use view::strip;
+use drop::{DragBox, TabDrop};
+use model::Strip;
+
+const ONTO_EDGE: f32 = 0.3;
+const ZONE: f32 = 0.4;
+const ZONE_MAX: f32 = 44.;
+const HYSTERESIS: f32 = 10.;
+const THRESHOLD: f32 = 4.;
+const SLIDE: Duration = Duration::from_millis(150);
+/// `GROUP_LIST_DELAY_MS`, the strip's hover delay.
+const LIST_DELAY: Duration = Duration::from_millis(400);
+const LEAVE_GRACE: Duration = Duration::from_millis(120);
+
+/// What a release at some offset gives.
+#[derive(Clone, Debug)]
+struct Preview {
+    order: Vec<String>,
+    color: Option<String>,
+    onto: Option<String>,
+    result: Option<Strip>,
+}
+
+#[derive(Clone)]
+enum Plan {
+    Tab { id: String, boxes: Vec<DragBox>, from: usize, entries: Vec<(Option<String>, Option<String>)> },
+    Group { id: String, firsts: Vec<(String, String)>, from: usize, lefts: Vec<f32>, widths: Vec<f32> },
+}
+
+struct Slide {
+    from: f32,
+    to: f32,
+    start: Instant,
+}
+
+impl Slide {
+    fn now(&self, at: Instant) -> f32 {
+        let t = (at - self.start).as_secs_f32() / SLIDE.as_secs_f32();
+        if t >= 1. {
+            return self.to;
+        }
+        // CSS's ease-out, near enough.
+        let e = 1. - (1. - t) * (1. - t);
+        self.from + (self.to - self.from) * e
+    }
+    fn running(&self, at: Instant) -> bool {
+        at - self.start < SLIDE
+    }
+}
+
+struct StripDrag {
+    key: String,
+    moving: Vec<String>,
+    press_x: f32,
+    active: bool,
+    dx: f32,
+    range: (f32, f32),
+    strip: Strip,
+    plan: Option<Plan>,
+    lefts: HashMap<String, f32>,
+    widths: HashMap<String, f32>,
+    start: f32,
+    held: Option<TabDrop>,
+    preview: Option<Preview>,
+    slides: HashMap<String, Slide>,
+    /// Released: what's lifted slides to its slot, then the strip takes `result`.
+    settle: Option<(Slide, Option<Strip>)>,
+    /// The tab's id, when it's the tab that was pressed: a click activates it.
+    click: Option<usize>,
+}
+
+#[derive(Default)]
+pub(crate) struct StripState {
+    drag: Option<StripDrag>,
+    handle: ScrollHandle,
+    /// The tab being renamed, by its id, and its field.
+    renaming: Option<(u32, Entity<TextInput>)>,
+    /// The chip whose list of tabs shows.
+    list: Option<String>,
+    list_gen: u64,
+    revealed: Option<u32>,
+    /// Each tab's width when last drawn whole, by its state id: a collapse slides it from there.
+    widths: HashMap<String, f32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::drop::{Kind, tab_drop_at};
+    use super::model::Place;
+    use super::view::edge_fades;
+    use serde_json::json;
+    use std::prelude::v1::test;
+
+    fn tab(g: Option<&str>, left: f32) -> DragBox {
+        DragBox { kind: Kind::Tab(g.map(String::from)), left, width: 100. }
+    }
+
+    #[test]
+    fn a_tab_passes_another_past_its_far_edge_and_drops_onto_its_middle() {
+        let items = [tab(None, 0.), tab(None, 100.), tab(None, 200.)];
+        assert_eq!(tab_drop_at(&items, 0, 10., None), TabDrop::Gap { gap: 0, group: None });
+        // Its leading edge at 40 is in the next one's middle.
+        assert_eq!(tab_drop_at(&items, 0, 40., None), TabDrop::Onto(1));
+        assert_eq!(tab_drop_at(&items, 0, 80., None), TabDrop::Gap { gap: 1, group: None });
+        assert_eq!(tab_drop_at(&items, 2, -80., None), TabDrop::Gap { gap: 1, group: None });
+    }
+
+    #[test]
+    fn a_tab_goes_into_a_group_past_its_chip_and_out_past_its_edge() {
+        let chip = DragBox { kind: Kind::Chip("g".into()), left: 100., width: 34. };
+        let items = [tab(None, 0.), chip, tab(Some("g"), 134.), tab(Some("g"), 234.)];
+        let into = tab_drop_at(&items, 0, 45., None);
+        assert_eq!(into, TabDrop::Gap { gap: 1, group: Some("g".into()) });
+        // From inside: past the chip's far side it's out.
+        assert_eq!(tab_drop_at(&items, 2, -50., None), TabDrop::Gap { gap: 1, group: None });
+    }
+
+    #[test]
+    fn a_zone_is_held_past_its_edge() {
+        let items = [tab(None, 0.), tab(None, 100.)];
+        let held = TabDrop::Onto(1);
+        // 28 is before the onto zone's start, but within hysteresis of it.
+        assert_eq!(tab_drop_at(&items, 0, 28., Some(&held)), held);
+        assert_eq!(tab_drop_at(&items, 0, 15., Some(&held)), TabDrop::Gap { gap: 0, group: None });
+    }
+
+    fn strip() -> Strip {
+        Strip { tabs: vec!["a".into(), "b".into(), "c".into(), "d".into()], groups: vec![json!({ "id": "g", "name": "", "color": "blue", "collapsed": false, "tabs": ["b", "c"] })] }
+    }
+
+    #[test]
+    fn placing_a_tab_leaves_and_joins_as_one_change() {
+        let q = strip().place_tab("a", Some(&Place::After("b".into())), Some("g"));
+        assert_eq!(q.tabs, ["b", "a", "c", "d"]);
+        assert_eq!(q.groups[0]["tabs"], json!(["b", "a", "c"]));
+        let q = strip().place_tab("c", Some(&Place::After("d".into())), None);
+        assert_eq!(q.tabs, ["a", "b", "d", "c"]);
+        assert_eq!(q.groups[0]["tabs"], json!(["b"]));
+    }
+
+    #[test]
+    fn a_group_of_one_that_empties_goes() {
+        let s = Strip { tabs: vec!["a".into(), "b".into()], groups: vec![json!({ "id": "g", "name": "", "color": "blue", "collapsed": false, "tabs": ["a"] })] };
+        assert_eq!(s.place_tab("a", None, None).groups.len(), 0);
+    }
+
+    #[test]
+    fn dropping_onto_a_tab_makes_a_group_or_joins_its() {
+        let q = strip().group_onto("a", "d", "new", "red");
+        assert_eq!(q.tabs, ["b", "c", "a", "d"]);
+        assert_eq!(q.groups[1]["tabs"], json!(["a", "d"]));
+        let q = strip().group_onto("d", "c", "new", "red");
+        assert_eq!(q.groups.len(), 1);
+        assert_eq!(q.groups[0]["tabs"], json!(["b", "c", "d"]));
+    }
+
+    #[test]
+    fn a_group_moves_whole_past_others() {
+        let q = strip().move_group("g", &Place::After("d".into()));
+        assert_eq!(q.tabs, ["a", "d", "b", "c"]);
+        let q = strip().move_group("g", &Place::Before("a".into()));
+        assert_eq!(q.tabs, ["b", "c", "a", "d"]);
+    }
+
+    #[test]
+    fn a_collapsed_groups_tabs_are_left_out_but_the_active_one() {
+        let mut s = strip();
+        s.groups[0]["collapsed"] = json!(true);
+        assert_eq!(s.items(Some("c")), ["tab:a", "chip:g", "tab:c", "tab:d"]);
+        assert_eq!(s.items(Some("a")), ["tab:a", "chip:g", "tab:d"]);
+        // Laid out, they're there, hidden: their width slides to and from none.
+        let hidden = |k: &str| (k.to_string(), k == "tab:b" || k == "tab:c");
+        assert_eq!(s.laid_out(Some("a")), ["tab:a", "chip:g", "tab:b", "tab:c", "tab:d"].map(hidden));
+    }
+
+    #[test]
+    fn an_edge_fades_with_tabs_past_it() {
+        assert_eq!(edge_fades(0., 0.), (false, false), "all of them fit");
+        assert_eq!(edge_fades(0., 300.), (false, true));
+        assert_eq!(edge_fades(120., 300.), (true, true));
+        assert_eq!(edge_fades(300., 300.), (true, false));
+    }
+}

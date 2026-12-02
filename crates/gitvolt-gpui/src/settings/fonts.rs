@@ -15,8 +15,8 @@ use std::rc::Rc;
 const MIXED_SCRIPTS: &str = "Café, naïve, Straße, Tiếng Việt, Ελληνικά, Кириллица, 日本語";
 const CODE_SAMPLE: [&str; 6] = ["// Café, naïve, Straße, Tiếng Việt, Ελληνικά, Кириллица, 日本語", "function scale(values: number[], factor = 1.5): number[] {", "  const label = \"The quick brown fox 0O 1lI\"; // -> label", "  if (values.length >= 10 && factor !== 0) return values;", "  return values.map((v) => (v === 42 ? v : v * factor));", "}"];
 
-/// `singleFamily`: the one family a setting names, unquoted; `None` for a list.
-pub fn single_family(s: &str) -> Option<String> {
+/// The one family a setting names, unquoted; `None` for a list (web: `singleFamily`).
+fn single_family(s: &str) -> Option<String> {
     let t = s.trim();
     if t.is_empty() {
         return None;
@@ -28,7 +28,7 @@ pub fn single_family(s: &str) -> Option<String> {
 }
 
 /// The first family of a setting's text, for a font that takes one family and its fallbacks.
-pub fn families_of(list: &str) -> Vec<String> {
+pub(crate) fn families_of(list: &str) -> Vec<String> {
     list.split(',').map(|f| f.trim().trim_matches(['"', '\'']).to_string()).filter(|f| !f.is_empty()).collect()
 }
 
@@ -49,7 +49,7 @@ fn fc_match(name: &str) -> Option<String> {
 /// `system-ui` as Chromium has it on Linux: the family of GTK's `gtk-font-name` (GNOME's `font-name` setting, or
 /// `settings.ini` elsewhere, as KDE writes it), and fontconfig's `system-ui` only without one. Fontconfig alone gave Noto
 /// Sans where the web UI drew Ubuntu, 4% narrower.
-pub fn system_ui() -> Option<String> {
+pub(crate) fn system_ui() -> Option<String> {
     let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("KDE"));
     let gsettings = || {
         let o = std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.interface", "font-name"]).output().ok()?;
@@ -65,7 +65,7 @@ pub fn system_ui() -> Option<String> {
 }
 
 /// A Pango font description's family (`Ubuntu Light 11`: `Ubuntu`): the size, then the style words, come off the end.
-pub fn pango_family(desc: &str) -> Option<String> {
+fn pango_family(desc: &str) -> Option<String> {
     const STYLES: &[&str] = &[
         "normal", "roman", "regular", "book", "oblique", "italic", "small-caps", "thin", "ultra-light", "extra-light", "light", "semi-light", "demi-light",
         "medium", "semi-bold", "demi-bold", "bold", "ultra-bold", "extra-bold", "heavy", "black", "ultra-black", "extra-black", "ultra-condensed",
@@ -84,7 +84,7 @@ pub fn pango_family(desc: &str) -> Option<String> {
 }
 
 /// The UI font a setting gives: its first family, generic names resolved; empty is the platform's.
-pub fn ui_family(setting: &str, default: &str) -> SharedString {
+pub(crate) fn ui_family(setting: &str, default: &str) -> SharedString {
     let Some(first) = families_of(setting).into_iter().next() else { return default.to_string().into() };
     let generic = ["system-ui", "sans-serif", "serif", "monospace", "ui-monospace", "ui-sans-serif"];
     if generic.contains(&first.as_str()) {
@@ -101,27 +101,27 @@ fn role_of(id: &str) -> (&'static str, &'static str, bool, &'static str) {
     }
 }
 
-/// `installedName`: `value`'s family as the list spells it, if it's there.
+/// `value`'s family as the list spells it, if it's there (web: `installedName`).
 fn installed_name(value: &str, list: &[Value]) -> Option<String> {
     let one = single_family(value)?;
     list.iter().filter_map(|f| f["name"].as_str()).find(|n| n.eq_ignore_ascii_case(&one)).map(str::to_string)
 }
 
 #[derive(Clone, PartialEq)]
-pub enum Item {
+pub(crate) enum Item {
     Default,
     /// A bundled or set font not in the list, or an installed one.
     Family(String),
     Custom,
 }
 
-pub struct FontPicker {
-    pub role: &'static str,
-    pub all: bool,
-    pub query: Entity<TextInput>,
-    pub cursor: usize,
-    pub scroll: UniformListScrollHandle,
-    pub return_to: Option<FocusHandle>,
+pub(crate) struct FontPicker {
+    role: &'static str,
+    all: bool,
+    query: Entity<TextInput>,
+    cursor: usize,
+    scroll: UniformListScrollHandle,
+    return_to: Option<FocusHandle>,
     _sub: Subscription,
 }
 
@@ -156,8 +156,8 @@ fn items_for(this: &GitVolt, role: &str, all: bool, q: &str) -> Vec<Item> {
 }
 
 impl GitVolt {
-    /// `loadFontFamilies`: the list, once a picker is on screen; reading every font's header isn't for the start.
-    pub fn load_fonts(&mut self, refresh: bool, cx: &mut Context<Self>) {
+    /// The list, once a picker is on screen; reading every font's header isn't for the start (web: `loadFontFamilies`).
+    fn load_fonts(&mut self, refresh: bool, cx: &mut Context<Self>) {
         if cfg!(test) || self.settings_ui.fonts_loading || (self.settings_ui.fonts.is_some() && !refresh) {
             return;
         }
@@ -271,7 +271,7 @@ fn is_current(item: &Item, value: &str, list: &[Value]) -> bool {
 }
 
 /// The control: the picker's button, and the box for a hand-written list.
-pub fn font_control(this: &mut GitVolt, def: &'static Def, window: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
+pub(crate) fn font_control(this: &mut GitVolt, def: &'static Def, window: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
     let role = def.id;
     let value = this.settings[role].as_str().unwrap_or_default().to_string();
     let list = this.settings_ui.fonts.clone().unwrap_or_default();
@@ -387,7 +387,7 @@ fn preview_panel(this: &GitVolt, role: &str, window: &Window, cx: &App) -> AnyEl
 /// A font row's parts: the label's column takes the preview, the control's its picker.
 /// `placeList`: the list at its button's width, under it, else above it, wherever all of it fits without covering the preview; with room
 /// for neither, the larger side that keeps clear, scrolling more rows. `(left, top, rows' height)`.
-pub fn place_list(anchor: (f32, f32, f32, f32), chrome: f32, rows: f32, row: f32, avoid: Option<(f32, f32, f32, f32)>, bounds: (f32, f32, f32, f32)) -> (f32, f32, f32) {
+fn place_list(anchor: (f32, f32, f32, f32), chrome: f32, rows: f32, row: f32, avoid: Option<(f32, f32, f32, f32)>, bounds: (f32, f32, f32, f32)) -> (f32, f32, f32) {
     const EDGE: f32 = 8.;
     const GAP: f32 = 4.;
     let width = anchor.2 - anchor.0;
@@ -408,7 +408,7 @@ pub fn place_list(anchor: (f32, f32, f32, f32), chrome: f32, rows: f32, row: f32
     if ok_above && (!ok_below || room_above > room_below) { above(fit(room_above)) } else { below(fit(room_below)) }
 }
 
-pub fn font_row_parts(this: &mut GitVolt, def: &'static Def, text: Div, control: AnyElement, window: &mut Window, cx: &mut Context<GitVolt>) -> (Div, AnyElement, AnyElement) {
+pub(crate) fn font_row_parts(this: &mut GitVolt, def: &'static Def, text: Div, control: AnyElement, window: &mut Window, cx: &mut Context<GitVolt>) -> (Div, AnyElement, AnyElement) {
     (text, crate::ui::anchor(format!("font-preview:{}", def.id), div().child(preview_panel(this, def.id, window, cx))).into_any_element(), control)
 }
 
@@ -418,7 +418,7 @@ fn code_sample_spans() -> Vec<Vec<crate::diff::textmate::Span>> {
 }
 
 /// The open list, beside the preview.
-pub fn font_picker_overlay(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+pub(crate) fn font_picker_overlay(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
     let p = this.settings_ui.font_picker.as_ref()?;
     let (role, all, query, cursor, scroll) = (p.role, p.all, p.query.clone(), p.cursor, p.scroll.clone());
     let q = query.read(cx).text().to_string();

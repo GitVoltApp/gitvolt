@@ -16,42 +16,42 @@ use serde_json::json;
 use std::time::{Duration, Instant};
 
 /// A write past this says so, with Cancel.
-pub const STILL_WORKING: Duration = Duration::from_secs(30);
+pub(crate) const STILL_WORKING: Duration = Duration::from_secs(30);
 const LINE_H: f32 = 18.2;
 
 /// What the box shows for an operation in progress (`conflicts/inProgress.ts`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Operation {
-    pub kind: OpName,
-    pub title: String,
-    pub detail: Option<String>,
-    pub hint: String,
-    pub conflicted: u32,
+pub(crate) struct Operation {
+    pub(crate) kind: OpName,
+    pub(crate) title: String,
+    pub(crate) detail: Option<String>,
+    pub(crate) hint: String,
+    conflicted: u32,
     /// The primary button; `None`: GitVolt has no control for it.
-    pub primary: Option<String>,
-    pub skip: bool,
+    pub(crate) primary: Option<String>,
+    skip: bool,
     /// The message git keeps for it.
-    pub message: String,
-    pub stop: String,
+    pub(crate) message: String,
+    pub(crate) stop: String,
     /// A rebase's stopped commit: its message fills the box when git wrote none.
-    pub stopped_at: Option<String>,
+    pub(crate) stopped_at: Option<String>,
     /// At an interactive rebase's Edit stop: the commit git made there.
-    pub edit_stop: Option<String>,
+    edit_stop: Option<String>,
     /// An Edit stop of a rebase started outside GitVolt: the core refuses Commit there.
-    pub edit_elsewhere: bool,
+    edit_elsewhere: bool,
     /// GitVolt's Edit stop is "about to commit": HEAD went back to the commit's parent, this one, its changes
     /// staged, its message the box's.
-    pub edit_base: Option<String>,
+    edit_base: Option<String>,
     /// At that stop: the paths the commit adds, and whether the index differs from the commit.
-    pub edit_added: Vec<String>,
-    pub edit_changed: bool,
+    edit_added: Vec<String>,
+    edit_changed: bool,
     /// GitVolt's own interactive rebase: its Abort keeps the work done at the stop that can't be had again.
-    pub keeps_work: bool,
-    pub caution: Option<String>,
+    keeps_work: bool,
+    caution: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OpName {
+pub(crate) enum OpName {
     Merge,
     Rebase,
     CherryPick,
@@ -60,7 +60,7 @@ pub enum OpName {
 }
 
 impl Operation {
-    pub fn is_merge(&self) -> bool {
+    pub(crate) fn is_merge(&self) -> bool {
         self.kind == OpName::Merge
     }
 
@@ -84,7 +84,7 @@ fn branch_of(name: &str) -> &str {
 }
 
 /// The branch a merge's default message names.
-pub fn merged_name(message: &str) -> Option<String> {
+pub(crate) fn merged_name(message: &str) -> Option<String> {
     let rest = message.strip_prefix("Merge ")?;
     let rest = rest.strip_prefix("remote-tracking ").unwrap_or(rest).strip_prefix("branch '")?;
     Some(rest.split('\'').next()?.to_string())
@@ -101,14 +101,14 @@ fn without_comments(message: &str) -> String {
 }
 
 /// "Amending in a terminal" at the "about to commit" stop: HEAD is the commit's parent there.
-pub const AMEND_IN_TERMINAL: &str = "Amending in a terminal here would fold this commit into its parent.";
-pub const COMMIT_OR_DISCARD: &str = "Commit or discard your changes first";
+const AMEND_IN_TERMINAL: &str = "Amending in a terminal here would fold this commit into its parent.";
+const COMMIT_OR_DISCARD: &str = "Commit or discard your changes first";
 
-pub fn not_staged(file: &str) -> String {
+fn not_staged(file: &str) -> String {
     format!("{file} from this commit isn't staged. Stage it, or discard it, then Continue.")
 }
 
-pub fn operation_view(p: &InProgress, paused: Option<&PausedInfo>, branch: Option<&str>, subject_of: &dyn Fn(&str) -> Option<String>, name_at: &dyn Fn(&str) -> Option<String>) -> Operation {
+pub(crate) fn operation_view(p: &InProgress, paused: Option<&PausedInfo>, branch: Option<&str>, subject_of: &dyn Fn(&str) -> Option<String>, name_at: &dyn Fn(&str) -> Option<String>) -> Operation {
     let at = |sha: &str, verb: &str| match subject_of(sha) {
         Some(subject) => format!("{verb} {} {subject}", short(sha)),
         None => format!("{verb} {}", short(sha)),
@@ -213,7 +213,7 @@ pub fn operation_view(p: &InProgress, paused: Option<&PausedInfo>, branch: Optio
 
 impl Tab {
     /// The selected WIP worktree's operation in progress.
-    pub fn operation(&self) -> Option<Operation> {
+    pub(crate) fn operation(&self) -> Option<Operation> {
         let worktree = self.wip_worktree()?;
         let g = self.graph.as_ref()?;
         let p = g.in_progress.get(worktree)?;
@@ -227,7 +227,7 @@ impl Tab {
     }
 
     /// Who the box belongs to, at an Edit stop as elsewhere.
-    pub fn box_state(&self) -> BoxState {
+    pub(crate) fn box_state(&self) -> BoxState {
         let operation = self.operation();
         let op = operation.clone().filter(|o| !o.is_merge());
         let head = self.wip_worktree().and_then(|w| self.wip_head(w));
@@ -245,33 +245,33 @@ impl Tab {
 
 /// `CommitBox`'s reading of the operation in progress.
 #[derive(Debug, Clone, PartialEq)]
-pub struct BoxState {
-    pub operation: Option<Operation>,
+pub(crate) struct BoxState {
+    pub(crate) operation: Option<Operation>,
     /// The operation whose message and primary button the box is: not at an Edit stop that commits normally.
-    pub box_op: Option<Operation>,
-    pub edit_staged: bool,
-    pub edit_moved: bool,
-    pub head_left: bool,
-    pub made_commits: bool,
+    pub(crate) box_op: Option<Operation>,
+    pub(crate) edit_staged: bool,
+    pub(crate) edit_moved: bool,
+    head_left: bool,
+    made_commits: bool,
     /// The operation owns the box: an amend ends.
-    pub owns: bool,
+    pub(crate) owns: bool,
 }
 
 impl BoxState {
     /// The box holds the stop's message, not the WIP draft.
-    pub fn op_box(&self) -> bool {
+    pub(crate) fn op_box(&self) -> bool {
         self.box_op.is_some() || self.edit_staged
     }
 }
 
 /// Abort's arm-in-place confirm: what it throws away, or keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeptWork {
+enum KeptWork {
     Commits,
     Work,
 }
 
-pub fn abort_confirm(op: &Operation, name: &str, resolved: usize, kept: Option<KeptWork>) -> (String, String) {
+fn abort_confirm(op: &Operation, name: &str, resolved: usize, kept: Option<KeptWork>) -> (String, String) {
     let back = format!("The branch goes back to how it was before the {name}.");
     let rebase = op.kind == OpName::Rebase;
     if rebase && op.edit_stop.is_some() && kept == Some(KeptWork::Commits) {
@@ -291,7 +291,7 @@ pub fn abort_confirm(op: &Operation, name: &str, resolved: usize, kept: Option<K
 }
 
 /// What Abort keeps: commits made at the stop, else changes there; both, or not knowing which, is "your work".
-pub fn kept_work(state: &BoxState, op: &Operation, staged: usize, unstaged: usize, conflicted: usize, tracked_left: usize) -> Option<KeptWork> {
+fn kept_work(state: &BoxState, op: &Operation, staged: usize, unstaged: usize, conflicted: usize, tracked_left: usize) -> Option<KeptWork> {
     op.edit_stop.as_ref()?;
     if state.edit_staged {
         let left = tracked_left + conflicted > 0 || op.edit_changed;
@@ -309,7 +309,7 @@ pub fn kept_work(state: &BoxState, op: &Operation, staged: usize, unstaged: usiz
 
 /// A rebase, cherry-pick or revert's primary button. An unedited or emptied box sends no message: git
 /// commits with its own. A description with no summary would be lost, so it waits for one.
-pub fn continue_button(op: &Operation, summary: &str, description: &str) -> crate::wip::CommitView {
+pub(crate) fn continue_button(op: &Operation, summary: &str, description: &str) -> crate::wip::CommitView {
     let reason = if op.primary.is_none() {
         Some(op.hint.clone())
     } else if op.conflicted > 0 {
@@ -355,12 +355,12 @@ fn danger(id: impl Into<ElementId>, label: impl Into<SharedString>, blocked: boo
 }
 
 /// `.spin`: turns only while the write it stands for runs.
-pub fn spinner(_id: impl Into<ElementId>, size_px: f32, color: Hsla) -> impl IntoElement {
+pub(crate) fn spinner(_id: impl Into<ElementId>, size_px: f32, color: Hsla) -> impl IntoElement {
     crate::ui::spin::spinner("loader-circle", size_px, color)
 }
 
 /// How many rows the description shows: its text's, within what the panel's height allows.
-pub fn description_rows(text: &str, chars_per_line: usize, panel_h: f32) -> usize {
+fn description_rows(text: &str, chars_per_line: usize, panel_h: f32) -> usize {
     let (min, max) = if panel_h <= 480. {
         (1, 2)
     } else if panel_h <= 640. {
@@ -373,8 +373,8 @@ pub fn description_rows(text: &str, chars_per_line: usize, panel_h: f32) -> usiz
     lines.clamp(min, max)
 }
 
-/// `ForkTrunkNotice`: above the Commit button, in a fork, while the worktree is on a trunk branch: Create branch…, or Dismiss,
-/// remembered for the repository.
+/// Above the Commit button, in a fork, while the worktree is on a trunk branch: Create branch…, or Dismiss,
+/// remembered for the repository (web: `ForkTrunkNotice`).
 fn fork_trunk_notice(v: &GitVolt, tab: &Tab, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
     let g = tab.graph.as_ref()?;
     let fork = g.fork.as_ref()?;
@@ -421,7 +421,7 @@ fn fork_trunk_notice(v: &GitVolt, tab: &Tab, cx: &mut Context<GitVolt>) -> Optio
     )
 }
 
-pub fn commit_box(v: &GitVolt, tab: &Tab, panel_h: f32, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
+pub(crate) fn commit_box(v: &GitVolt, tab: &Tab, panel_h: f32, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
     let view = commit_view_of(tab, cx);
     let state = tab.box_state();
     let operation = state.operation.clone();
@@ -654,7 +654,7 @@ fn operation_actions(tab: &Tab, op: &Operation, state: &BoxState, blocked: bool,
 
 impl GitVolt {
     /// Skip, Abort or Continue of the box's operation.
-    pub fn operation_control(&mut self, kind: OpName, action: &'static str, message: Option<String>, origin: Origin, cx: &mut Context<Self>) {
+    pub(crate) fn operation_control(&mut self, kind: OpName, action: &'static str, message: Option<String>, origin: Origin, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let Some(worktree) = tab.wip_worktree().map(str::to_string) else { return };
         if tab.wip.committing {
@@ -697,13 +697,13 @@ impl GitVolt {
     }
 
     /// Asks the core to stop an operation.
-    pub fn cancel_op(&mut self, op: u64, cx: &mut Context<Self>) {
+    pub(crate) fn cancel_op(&mut self, op: u64, cx: &mut Context<Self>) {
         let body = call("cancelOp", json!({ "op": op }));
         self.fire(body, cx);
     }
 
     /// A request whose answer is the events it brings.
-    pub fn fire(&mut self, body: serde_json::Value, _: &mut Context<Self>) {
+    pub(crate) fn fire(&mut self, body: serde_json::Value, _: &mut Context<Self>) {
         if cfg!(test) {
             self.sent.borrow_mut().push(body);
             return;

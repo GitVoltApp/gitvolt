@@ -10,7 +10,6 @@ use crate::ui::modal::{self, Modal};
 use crate::ui::tooltip::tip;
 use gpui::prelude::*;
 use gpui::*;
-use std::rc::Rc;
 
 struct H {
     id: &'static str,
@@ -121,17 +120,17 @@ const HINTS: &[H] = &[
 ];
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Row {
-    pub id: String,
-    pub label: String,
-    pub keys: Vec<String>,
-    pub context: String,
+struct Row {
+    id: String,
+    label: String,
+    keys: Vec<String>,
+    context: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Section {
-    pub title: String,
-    pub rows: Vec<Row>,
+pub(crate) struct Section {
+    title: String,
+    rows: Vec<Row>,
 }
 
 const ORDER: [&str; 10] = ["Repo actions", "Navigation", "Edit and search", "Staging", "Commit message", "Diff", "File history", "Merge request", "Rebase editor", "Help"];
@@ -145,8 +144,8 @@ fn section_of(group: Group) -> &'static str {
     }
 }
 
-/// `shortcutSections`: every real binding, usable now or not: the panel is the reference.
-pub fn sections() -> Vec<Section> {
+/// Every real binding, usable now or not: the panel is the reference (web: `shortcutSections`).
+fn sections() -> Vec<Section> {
     let mut by: Vec<(String, Vec<Row>)> = Vec::new();
     let mut add = |section: &str, row: Row| match by.iter_mut().find(|s| s.0 == section) {
         Some(s) => s.1.push(row),
@@ -197,8 +196,8 @@ pub fn sections() -> Vec<Section> {
     by.into_iter().map(|(title, rows)| Section { title, rows }).collect()
 }
 
-/// `filterSections`: rows whose section, label, context or keys contain every word.
-pub fn filter(all: &[Section], q: &str) -> Vec<Section> {
+/// Rows whose section, label, context or keys contain every word (web: `filterSections`).
+fn filter(all: &[Section], q: &str) -> Vec<Section> {
     let q = q.to_lowercase();
     let words: Vec<&str> = q.split_whitespace().collect();
     if words.is_empty() {
@@ -241,7 +240,7 @@ fn list_view(input: &Entity<TextInput>, window: &Window, cx: &App) -> AnyElement
 
 impl GitVolt {
     /// Ctrl+/: the panel, or closes it.
-    pub fn open_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         const ID: &str = "shortcuts";
         if modal::is_open(ID, cx) {
             return modal::close(ID, window, cx);
@@ -283,7 +282,7 @@ impl GitVolt {
 }
 
 /// Settings › Keyboard's body: the same list, scrolling with the page.
-pub fn settings_body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
+pub(crate) fn settings_body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
     let input = this.settings_ui.keyboard_filter.get_or_insert_with(|| {
         let input = cx.new(|cx| TextInput::new(cx).placeholder("Filter shortcuts"));
         cx.subscribe(&input, |_, _, _: &crate::ui::input::InputEvent, cx| cx.notify()).detach();
@@ -292,9 +291,6 @@ pub fn settings_body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<G
     let list = list_view(&input, window, cx);
     vec![div().mt(px(16.)).flex().flex_col().child(list).into_any_element()]
 }
-
-#[allow(dead_code)]
-fn _keep(_: Rc<()>) {}
 
 #[cfg(test)]
 mod tests {

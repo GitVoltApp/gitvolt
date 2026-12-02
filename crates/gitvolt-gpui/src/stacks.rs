@@ -20,24 +20,24 @@ const HEADS: &str = "refs/heads/";
 const TRUNKS: [&str; 3] = ["main", "master", "trunk"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Stack {
+pub(crate) struct Stack {
     /// Short names, bottom (next to the base) → top. Two or more.
-    pub branches: Vec<String>,
+    pub(crate) branches: Vec<String>,
     /// The full ref it sits on.
-    pub base: String,
+    pub(crate) base: String,
     /// Local branches built on a member that aren't on this straight path: a rebase leaves them on the old commits.
-    pub left_behind: Vec<String>,
+    pub(crate) left_behind: Vec<String>,
     /// The loaded graph cuts through this stack.
-    pub partial: bool,
+    pub(crate) partial: bool,
 }
 
 /// `shortRef`.
-pub fn short_ref(r: &str) -> String {
+pub(crate) fn short_ref(r: &str) -> String {
     r.trim_start_matches("refs/heads/").trim_start_matches("refs/remotes/").to_string()
 }
 
 /// `joinNames`.
-pub fn join_names(names: &[String]) -> String {
+pub(crate) fn join_names(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
@@ -49,8 +49,8 @@ fn labels(g: &GraphView) -> impl Iterator<Item = (usize, &Chip)> {
     g.rows.iter().enumerate().flat_map(|(i, r)| r.chips.iter().map(move |c| (i, c)))
 }
 
-/// `findBase`: the base's row, and its branch name (`main` for `origin/main`).
-pub fn find_base(g: &GraphView, base: &str) -> Option<(usize, String)> {
+/// The base's row, and its branch name (`main` for `origin/main`) (web: `findBase`).
+pub(crate) fn find_base(g: &GraphView, base: &str) -> Option<(usize, String)> {
     for (row, c) in labels(g) {
         if c.local && format!("{HEADS}{}", c.name) == base {
             return Some((row, base[HEADS.len()..].to_string()));
@@ -62,9 +62,9 @@ pub fn find_base(g: &GraphView, base: &str) -> Option<(usize, String)> {
     None
 }
 
-/// `detectStacks`: every stack on `base` in the loaded graph: one per straight path, newest top first. Linear: rows come
-/// children before parents.
-pub fn detect_stacks(g: &GraphView, base: &str) -> Vec<Stack> {
+/// Every stack on `base` in the loaded graph: one per straight path, newest top first. Linear: rows come
+/// children before parents (web: `detectStacks`).
+pub(crate) fn detect_stacks(g: &GraphView, base: &str) -> Vec<Stack> {
     let Some((base_row, base_name)) = find_base(g, base) else { return Vec::new() };
     let n = g.rows.len();
     let mut in_base = vec![false; n];
@@ -159,15 +159,15 @@ pub fn detect_stacks(g: &GraphView, base: &str) -> Vec<Stack> {
     stacks
 }
 
-/// `stackFor`: the stack a branch's menu acts on: at or below a fork, the one topped by the checked-out branch, else the
-/// newest top's.
-pub fn stack_for<'a>(stacks: &'a [Stack], branch: &str, head: Option<&str>) -> Option<&'a Stack> {
+/// The stack a branch's menu acts on: at or below a fork, the one topped by the checked-out branch, else the
+/// newest top's (web: `stackFor`).
+pub(crate) fn stack_for<'a>(stacks: &'a [Stack], branch: &str, head: Option<&str>) -> Option<&'a Stack> {
     let through: Vec<&Stack> = stacks.iter().filter(|s| s.branches.iter().any(|b| b == branch)).collect();
     through.iter().find(|s| s.branches.last().map(String::as_str) == head).copied().or(through.first().copied())
 }
 
-/// `stackBase`: a remote's default branch, origin first; else `<remote>/main|master|trunk`; else a local trunk.
-pub fn stack_base(g: &GraphView, remotes: &[(String, Option<String>)]) -> Option<String> {
+/// A remote's default branch, origin first; else `<remote>/main|master|trunk`; else a local trunk (web: `stackBase`).
+pub(crate) fn stack_base(g: &GraphView, remotes: &[(String, Option<String>)]) -> Option<String> {
     let mut present = HashSet::new();
     let mut names: Vec<String> = remotes.iter().map(|r| r.0.clone()).collect();
     for (_, c) in labels(g) {
@@ -201,15 +201,15 @@ pub fn stack_base(g: &GraphView, remotes: &[(String, Option<String>)]) -> Option
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum StepResult {
+enum StepResult {
     Pushed,
     Forced,
     Published,
     UpToDate,
 }
 
-/// `pushSummary`: the one toast for a Push stack.
-pub fn push_summary(steps: &[(String, StepResult)], failed: Option<(&str, bool, &str)>, rest: &[String], remote: &str) -> (String, Option<String>, bool) {
+/// The one toast for a Push stack (web: `pushSummary`).
+fn push_summary(steps: &[(String, StepResult)], failed: Option<(&str, bool, &str)>, rest: &[String], remote: &str) -> (String, Option<String>, bool) {
     let of = |k: StepResult| steps.iter().filter(|s| s.1 == k).map(|s| s.0.clone()).collect::<Vec<_>>();
     let sent: Vec<String> = steps.iter().filter(|s| s.1 != StepResult::UpToDate).map(|s| s.0.clone()).collect();
     if let Some((name, cancelled, message)) = failed {
@@ -238,30 +238,30 @@ pub fn push_summary(steps: &[(String, StepResult)], failed: Option<(&str, bool, 
     (format!("Pushed {}{tail}", join_names(&sent)), None, false)
 }
 
-/// `stackPlan`: Rebase stack as an interactive rebase: every row Pick, but rows already in the base: Drop; a lower member
-/// whose tip row, or a row below it, is still replayed moves with its row; the rest stay.
+/// Rebase stack as an interactive rebase: every row Pick, but rows already in the base: Drop; a lower member
+/// whose tip row, or a row below it, is still replayed moves with its row; the rest stay (web: `stackPlan`).
 #[cfg(test)]
-pub fn stack_plan(stack: &Stack, plan: &Value) -> Value {
+fn stack_plan(stack: &Stack, plan: &Value) -> Value {
     stack_plan_dropping(stack, plan, None)
 }
 
 /// A merged bottom's commits to drop: every row at or below `from`; `branch` names it in the confirm.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Drop {
-    pub from: Vec<String>,
-    pub branch: String,
+pub(crate) struct Drop {
+    pub(crate) from: Vec<String>,
+    pub(crate) branch: String,
 }
 
-/// `dropCut`: the plan row of the first drop candidate it holds; rows are newest first.
-pub fn drop_cut(plan: &Value, drop: Option<&Drop>) -> Option<usize> {
+/// The plan row of the first drop candidate it holds; rows are newest first (web: `dropCut`).
+fn drop_cut(plan: &Value, drop: Option<&Drop>) -> Option<usize> {
     let rows = plan["rows"].as_array()?;
     drop?.from.iter().find_map(|oid| rows.iter().position(|r| r["oid"].as_str() == Some(oid.as_str())))
 }
 
-pub type AfterRebase = Rc<dyn Fn(&mut GitVolt, &str, &mut Context<GitVolt>)>;
-pub type AfterPush = Rc<dyn Fn(&mut GitVolt, bool, &mut Context<GitVolt>)>;
+pub(crate) type AfterRebase = Rc<dyn Fn(&mut GitVolt, &str, &mut Context<GitVolt>)>;
+pub(crate) type AfterPush = Rc<dyn Fn(&mut GitVolt, bool, &mut Context<GitVolt>)>;
 
-pub fn stack_plan_dropping(stack: &Stack, plan: &Value, drop: Option<&Drop>) -> Value {
+fn stack_plan_dropping(stack: &Stack, plan: &Value, drop: Option<&Drop>) -> Value {
     let rows = plan["rows"].as_array().cloned().unwrap_or_default();
     let index: HashMap<&str, usize> = rows.iter().enumerate().map(|(i, r)| (r["oid"].as_str().unwrap_or_default(), i)).collect();
     let cut = drop_cut(plan, drop);
@@ -285,8 +285,8 @@ fn commits_word(n: usize) -> String {
     format!("{n} {}", if n == 1 { "commit" } else { "commits" })
 }
 
-/// `rebaseConfirm`: the armed row's label and caption: what moves, what conflicts, what stays behind.
-pub fn rebase_confirm(stack: &Stack, req: &Value, conflicting: usize) -> (String, Option<String>, bool) {
+/// The armed row's label and caption: what moves, what conflicts, what stays behind (web: `rebaseConfirm`).
+fn rebase_confirm(stack: &Stack, req: &Value, conflicting: usize) -> (String, Option<String>, bool) {
     let base = short_ref(&stack.base);
     let chips = req["chips"].as_array().map_or(&[][..], Vec::as_slice);
     let kind_of = |b: &str| chips.iter().find(|c| c["branch"] == b).map(|c| c["at"]["kind"].as_str().unwrap_or_default().to_string());
@@ -320,19 +320,19 @@ pub fn rebase_confirm(stack: &Stack, req: &Value, conflicting: usize) -> (String
 
 impl Tab {
     /// Its stack base, as the graph's and the remotes' branches say.
-    pub fn graph_stack_base(&self) -> Option<String> {
+    pub(crate) fn graph_stack_base(&self) -> Option<String> {
         let g = self.graph.as_ref()?;
         let remotes: Vec<(String, Option<String>)> = self.sidebar["remotes"].as_array().map_or(Vec::new(), |r| r.iter().map(|x| (x["name"].as_str().unwrap_or_default().to_string(), x["defaultBranch"].as_str().map(str::to_string))).collect());
         stack_base(g, &remotes)
     }
 
-    pub fn all_stacks(&self) -> Vec<Stack> {
+    pub(crate) fn all_stacks(&self) -> Vec<Stack> {
         let Some((g, base)) = self.graph.as_ref().zip(self.graph_stack_base()) else { return Vec::new() };
         detect_stacks(g, &base)
     }
 
     /// The stacks of the loaded graph, on its base.
-    pub fn stack_of(&self, branch: &str) -> Option<Stack> {
+    pub(crate) fn stack_of(&self, branch: &str) -> Option<Stack> {
         let g = self.graph.as_ref()?;
         let remotes: Vec<(String, Option<String>)> = self.sidebar["remotes"].as_array().map_or(Vec::new(), |r| r.iter().map(|x| (x["name"].as_str().unwrap_or_default().to_string(), x["defaultBranch"].as_str().map(str::to_string))).collect());
         let base = stack_base(g, &remotes)?;
@@ -344,7 +344,7 @@ impl Tab {
 
 impl GitVolt {
     /// "Push stack" on a member's chip: stacked, the repository has a remote, a member has something to push.
-    pub fn push_stack_row(&self, name: &str, this: &WeakEntity<GitVolt>) -> Option<MenuRow> {
+    pub(crate) fn push_stack_row(&self, name: &str, this: &WeakEntity<GitVolt>) -> Option<MenuRow> {
         let tab = self.tabs.get(self.active)?;
         let stack = tab.stack_of(name)?;
         if tab.remote_groups().is_empty() {
@@ -370,14 +370,14 @@ impl GitVolt {
         )
     }
 
-    /// `pushStack`: each member's Push, bottom first; the first failure stops it, and one toast says which pushed.
-    /// `push_stack`, and `after` once it's reported: whether it failed.
-    pub fn push_stack_then(&mut self, stack: Stack, after: AfterPush, cx: &mut Context<Self>) {
+    /// Each member's Push, bottom first; the first failure stops it, and one toast says which pushed.
+    /// `push_stack`, and `after` once it's reported: whether it failed (web: `pushStack`).
+    pub(crate) fn push_stack_then(&mut self, stack: Stack, after: AfterPush, cx: &mut Context<Self>) {
         self.after_stack_push = Some(after);
         self.push_stack(stack, cx);
     }
 
-    pub fn push_stack(&mut self, stack: Stack, cx: &mut Context<Self>) {
+    fn push_stack(&mut self, stack: Stack, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let ctx = tab.write_target();
         let names: Vec<String> = tab.remote_groups().into_iter().map(|g| g.0).collect();
@@ -451,7 +451,7 @@ impl GitVolt {
 
     /// "Rebase stack onto <base>" on any member's chip: hidden when it already sits on the base; greyed during another
     /// operation, while a member is checked out elsewhere, or while HEAD isn't the top.
-    pub fn rebase_stack_row(&self, name: &str, this: &WeakEntity<GitVolt>) -> Option<MenuRow> {
+    pub(crate) fn rebase_stack_row(&self, name: &str, this: &WeakEntity<GitVolt>) -> Option<MenuRow> {
         let tab = self.tabs.get(self.active)?;
         let g = tab.graph.as_ref()?;
         let stack = tab.stack_of(name)?;
@@ -484,14 +484,14 @@ impl GitVolt {
         )
     }
 
-    /// `rebaseStack`: the plan, the refusals, the confirm; then one interactive rebase moving every member, one Undo for all.
-    pub fn rebase_stack(&mut self, stack: Stack, origin: Origin, hold: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+    /// The plan, the refusals, the confirm; then one interactive rebase moving every member, one Undo for all (web: `rebaseStack`).
+    fn rebase_stack(&mut self, stack: Stack, origin: Origin, hold: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
         self.rebase_stack_then(stack, origin, hold, None, None, window, cx);
     }
 
     /// With a merged bottom's rows to drop, and `then` told how it ended: done, upToDate, cancelled, editor, stopped, failed.
     #[allow(clippy::too_many_arguments)]
-    pub fn rebase_stack_then(&mut self, stack: Stack, origin: Origin, hold: Option<u64>, drop: Option<Drop>, then: Option<AfterRebase>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn rebase_stack_then(&mut self, stack: Stack, origin: Origin, hold: Option<u64>, drop: Option<Drop>, then: Option<AfterRebase>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let ctx = tab.write_target();
         let (repo, worktree) = (ctx.repo, ctx.worktree.clone());

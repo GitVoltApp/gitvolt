@@ -15,16 +15,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const DEBOUNCE: Duration = Duration::from_millis(200);
-pub const STALE: Duration = Duration::from_secs(5 * 60);
-pub const POP_W: f32 = 280.;
+const STALE: Duration = Duration::from_secs(5 * 60);
+const POP_W: f32 = 280.;
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct SearchOption {
-    pub key: String,
-    pub label: String,
-    pub detail: Option<String>,
-    pub color: Option<String>,
-    pub user: Option<ForgeUser>,
+pub(super) struct SearchOption {
+    pub(super) key: String,
+    pub(super) label: String,
+    detail: Option<String>,
+    pub(super) color: Option<String>,
+    pub(super) user: Option<ForgeUser>,
 }
 
 thread_local! {
@@ -32,7 +32,7 @@ thread_local! {
 }
 
 /// When a forge account changes, the project may resolve differently.
-pub fn clear_cache() {
+pub(super) fn clear_cache() {
     CACHE.with(|c| c.borrow_mut().clear());
 }
 
@@ -42,7 +42,7 @@ fn peek(key: &str) -> Option<(Vec<SearchOption>, bool)> {
 
 /// What a search asks: people or labels of a remote's project.
 #[derive(Clone)]
-pub enum Source {
+pub(super) enum Source {
     People { repo: u32, remote: String },
     /// GitHub lists up to 3 pages of 100 labels, GitLab one page of 50: a list under that is whole, and filtered here.
     Labels { repo: u32, remote: String, limit: usize },
@@ -109,9 +109,9 @@ impl Source {
     }
 }
 
-pub type OnPick = Rc<dyn Fn(&SearchOption, &mut App)>;
+type OnPick = Rc<dyn Fn(&SearchOption, &mut App)>;
 
-pub struct SearchPop {
+struct SearchPop {
     input: Entity<TextInput>,
     source: Source,
     api: Arc<Api>,
@@ -226,7 +226,7 @@ impl Render for SearchPop {
 }
 
 /// `#rrggbb` as a colour.
-pub fn colour_of(s: &str) -> Option<Hsla> {
+pub(super) fn colour_of(s: &str) -> Option<Hsla> {
     let hex = s.trim().trim_start_matches('#');
     if hex.len() != 6 {
         return None;
@@ -237,7 +237,7 @@ pub fn colour_of(s: &str) -> Option<Hsla> {
 
 /// Opens the search under `anchor`: `compact`: its right edge at the button's. `taken`: what's chosen already.
 #[allow(clippy::too_many_arguments)]
-pub fn open(id: SharedString, label: SharedString, anchor: Bounds<Pixels>, compact: bool, source: Source, taken: Vec<String>, api: Arc<Api>, rt: tokio::runtime::Handle, on_pick: OnPick, window: &mut Window, cx: &mut App) {
+pub(super) fn open(id: SharedString, label: SharedString, anchor: Bounds<Pixels>, compact: bool, source: Source, taken: Vec<String>, api: Arc<Api>, rt: tokio::runtime::Handle, on_pick: OnPick, window: &mut Window, cx: &mut App) {
     let input = cx.new(|cx| TextInput::new(cx).placeholder(label.clone()).claim_arrows().enter_submits());
     let focus = input.read(cx).focus.clone();
     let closing = id.clone();

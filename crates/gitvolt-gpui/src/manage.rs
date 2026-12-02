@@ -1,6 +1,6 @@
 //! The writes that manage more than a branch: remotes (add, remove, Copy URL), worktrees (create, remove,
-//! switch), Create file, and a submodule's update. All through `Write`, as the web UI's `remotes/`,
-//! `worktrees/`, `files/createFile.ts` and `submodules/commands.ts`.
+//! switch), Create file, and a submodule's update. All through `Write`, as the web UI's `ui/src/remotes/`,
+//! `ui/src/worktrees/`, `ui/src/files/createFile.ts` and `ui/src/submodules/commands.ts`.
 
 use crate::app::GitVolt;
 use crate::refs::branch_name_error;
@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// `createFilePathError`: `None` when it can be used.
-pub fn file_path_error(v: &str) -> Option<&'static str> {
+/// `None` when it can be used (web: `createFilePathError`).
+fn file_path_error(v: &str) -> Option<&'static str> {
     if v.trim().is_empty() {
         return Some("Enter a file name");
     }
@@ -45,8 +45,8 @@ pub fn file_path_error(v: &str) -> Option<&'static str> {
     None
 }
 
-/// `removeRemoteText`: what removing `name` costs, from the sidebar's payload.
-pub fn remove_remote_text(name: &str, sidebar: &Value) -> String {
+/// What removing `name` costs, from the sidebar's payload (web: `removeRemoteText`).
+fn remove_remote_text(name: &str, sidebar: &Value) -> String {
     let plural = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
     let groups = sidebar["remotes"].as_array().map_or(&[][..], Vec::as_slice);
     let branches = groups.iter().find(|g| g["name"] == name).and_then(|g| g["branches"].as_array()).map_or(0, Vec::len);
@@ -64,16 +64,16 @@ pub fn remove_remote_text(name: &str, sidebar: &Value) -> String {
     parts.join(" ")
 }
 
-/// `remoteNameError`: what a branch's name may be, no more.
-pub fn remote_name_error(name: &str, taken: &[String]) -> Option<String> {
+/// What a branch's name may be, no more (web: `remoteNameError`).
+fn remote_name_error(name: &str, taken: &[String]) -> Option<String> {
     if let Some(e) = branch_name_error(name) {
         return Some(e.replace("branch", "remote"));
     }
     taken.iter().any(|t| t == name).then(|| format!("A remote named {name} already exists"))
 }
 
-/// `remoteUrlError`: empty, option-like, or with whitespace or control characters.
-pub fn remote_url_error(url: &str) -> Option<String> {
+/// Empty, option-like, or with whitespace or control characters (web: `remoteUrlError`).
+fn remote_url_error(url: &str) -> Option<String> {
     if url.is_empty() {
         return Some("Enter the remote's URL".to_string());
     }
@@ -83,8 +83,8 @@ pub fn remote_url_error(url: &str) -> Option<String> {
     url.chars().any(|c| c.is_whitespace() || c.is_control()).then(|| "A remote URL can't contain spaces or control characters".to_string())
 }
 
-/// `parseRemoteUrl`: host and project path, of an https, ssh or scp-style URL; a local one has none.
-pub fn parse_remote_url(url: &str) -> Option<(String, String)> {
+/// Host and project path, of an https, ssh or scp-style URL; a local one has none (web: `parseRemoteUrl`).
+fn parse_remote_url(url: &str) -> Option<(String, String)> {
     let u = url.trim();
     let (host, path) = if let Some(at) = u.find("://") {
         if u[..at].eq_ignore_ascii_case("file") {
@@ -108,8 +108,8 @@ pub fn parse_remote_url(url: &str) -> Option<(String, String)> {
     (!host.is_empty() && !path.is_empty()).then_some((host, path))
 }
 
-/// `freeRemoteName`: `base` as a remote name (lowercase, unsafe characters as `-`), or `base-2`, `base-3`… when taken.
-pub fn free_remote_name(base: &str, taken: &[String]) -> String {
+/// `base` as a remote name (lowercase, unsafe characters as `-`), or `base-2`, `base-3`… when taken (web: `freeRemoteName`).
+fn free_remote_name(base: &str, taken: &[String]) -> String {
     let mut clean = String::new();
     for c in base.to_lowercase().chars() {
         if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
@@ -129,14 +129,14 @@ pub fn free_remote_name(base: &str, taken: &[String]) -> String {
 type Suggest = Rc<dyn Fn(&str, &mut App)>;
 
 /// The inline "new file path" input on top of a file list.
-pub struct CreateFile {
-    pub section: Option<crate::wip::Which>,
-    pub input: Entity<TextInput>,
-    pub busy: bool,
+pub(crate) struct CreateFile {
+    pub(crate) section: Option<crate::wip::Which>,
+    input: Entity<TextInput>,
+    busy: bool,
 }
 
-/// `CreateFileInput`: validated live; Enter creates, Esc cancels, and leaving it empty cancels too.
-pub fn create_file_input(c: &CreateFile, cx: &App) -> Div {
+/// Validated live; Enter creates, Esc cancels, and leaving it empty cancels too (web: `CreateFileInput`).
+pub(crate) fn create_file_input(c: &CreateFile, cx: &App) -> Div {
     let text = c.input.read(cx).text();
     let error = if text.is_empty() { None } else { file_path_error(text) };
     let border = if error.is_some() { theme::red() } else { theme::blue() };
@@ -153,7 +153,7 @@ pub fn create_file_input(c: &CreateFile, cx: &App) -> Div {
 }
 
 /// A worktree's path as the row shows it: relative to the main one's parent when it's beside it.
-pub fn worktree_shown(main: &str, path: &str) -> String {
+pub(crate) fn worktree_shown(main: &str, path: &str) -> String {
     let parent = main.rsplit_once('/').map_or("", |p| p.0);
     match path.strip_prefix(parent).and_then(|p| p.strip_prefix('/')) {
         Some(rest) if !parent.is_empty() => format!("../{rest}"),
@@ -165,7 +165,7 @@ impl GitVolt {
     /// The Remote panel's +: the name and URL, then a fetch of it.
     /// Add remote: the URL, what it's on, a name that follows its owner until it's edited. No forks list: that's the
     /// forge layer's, not here yet.
-    pub fn open_add_remote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_add_remote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         const ID: &str = "add-remote";
         let Some(tab) = self.tabs.get(self.active) else { return };
         let ctx = tab.write_target();
@@ -242,7 +242,7 @@ impl GitVolt {
                         .child(controls::tabbable(controls::button("form-cancel", "Cancel", ButtonKind::Plain, true).on_click(move |_, window, cx| modal::close(ID, window, cx)), &stops[0], move |window, cx| modal::close(ID, window, cx)))
                         .child(controls::tabbable(controls::button("form-ok", "Add remote", ButtonKind::Primary, error.is_none()).when(error.is_none(), |d| d.on_click(move |_, window, cx| send1(window, cx))), &stops[1], move |window, cx| send2(window, cx))),
                 )
-                .when_some(forks_ui.as_ref(), |d, f| d.child(crate::forge::accounts_forks::section(f, ID, window, cx)))
+                .when_some(forks_ui.as_ref(), |d, f| d.child(crate::forge::accounts::forks::section(f, ID, window, cx)))
                 .into_any_element()
         })
         .width(520.)
@@ -251,7 +251,7 @@ impl GitVolt {
         modal::open(m, window, cx);
     }
 
-    pub fn add_remote(&mut self, ctx: WriteCtx, name: String, url: String, cx: &mut Context<Self>) {
+    fn add_remote(&mut self, ctx: WriteCtx, name: String, url: String, cx: &mut Context<Self>) {
         let (repo, worktree, n) = (ctx.repo, ctx.worktree.clone(), name.clone());
         let w = Write::new(&ctx, move |_| call("addRemote", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "name": n, "url": url }))).on_success(move |this, _, cx| {
             toast::show(format!("Added remote {name}"), cx);
@@ -261,7 +261,7 @@ impl GitVolt {
     }
 
     /// Asked first, in place; journaled, so Undo puts it back.
-    pub fn remove_remote(&mut self, name: String, origin: Origin, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn remove_remote(&mut self, name: String, origin: Origin, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let ctx = tab.write_target();
         let body = remove_remote_text(&name, &tab.sidebar);
@@ -288,7 +288,7 @@ impl GitVolt {
     }
 
     /// Copy URL: the redacted one the core reports.
-    pub fn copy_remote_url(&mut self, name: String, cx: &mut Context<Self>) {
+    pub(crate) fn copy_remote_url(&mut self, name: String, cx: &mut Context<Self>) {
         let Some(repo) = self.tabs.get(self.active).map(|t| t.id) else { return };
         if cfg!(test) {
             return;
@@ -310,7 +310,7 @@ impl GitVolt {
 
     /// Create file…: a dialog. The core makes it empty, its folders too, and Undo removes it.
     /// The palette's Create file…: a dialog, a keyboard-started action.
-    pub fn open_create_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_create_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let ctx = tab.write_target();
         let validate: modal::Validate = Rc::new(|v| file_path_error(v).map(str::to_string));
@@ -329,7 +329,7 @@ impl GitVolt {
     }
 
     /// Create file… from a file list: the inline input on top of that list. `prefill`: a folder's path.
-    pub fn open_create_file_inline(&mut self, section: Option<crate::wip::Which>, prefill: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn open_create_file_inline(&mut self, section: Option<crate::wip::Which>, prefill: Option<String>, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let repo = tab.id;
         let input = cx.new(|cx| {
@@ -354,7 +354,7 @@ impl GitVolt {
         cx.notify();
     }
 
-    pub fn close_create_file(&mut self, repo: u32, cx: &mut Context<Self>) {
+    fn close_create_file(&mut self, repo: u32, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo)
             && tab.create_file.take().is_some()
         {
@@ -377,7 +377,7 @@ impl GitVolt {
 
     /// Makes `path` in the worktree (journaled: Undo removes it), then opens it in File View, to be typed into.
     /// `inline`: the input that asked stays, with the name, if the core refuses it.
-    pub fn create_file(&mut self, ctx: WriteCtx, path: String, inline: Option<u32>, cx: &mut Context<Self>) {
+    fn create_file(&mut self, ctx: WriteCtx, path: String, inline: Option<u32>, cx: &mut Context<Self>) {
         let (repo, worktree, p) = (ctx.repo, ctx.worktree.clone(), path.clone());
         let w = Write::new(&ctx, move |_| call("createWorktreeFile", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "path": p })))
             .on_success(move |this, _, cx| {
@@ -399,7 +399,7 @@ impl GitVolt {
     }
 
     /// Create worktree: the branch, a directory that follows it until it's edited, Browse…, and Open in a new tab.
-    pub fn open_create_worktree(&mut self, branch: Value, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_create_worktree(&mut self, branch: Value, window: &mut Window, cx: &mut Context<Self>) {
         const ID: &str = "create-worktree";
         let Some(tab) = self.tabs.get(self.active) else { return };
         let ctx = tab.write_target();
@@ -573,7 +573,7 @@ impl GitVolt {
     }
 
     /// `open`: the new worktree shows at once. One tab per repository here: it's this tab that goes to it.
-    pub fn add_worktree(&mut self, ctx: WriteCtx, path: String, branch: Value, open: bool, cx: &mut Context<Self>) {
+    fn add_worktree(&mut self, ctx: WriteCtx, path: String, branch: Value, open: bool, cx: &mut Context<Self>) {
         let (repo, worktree, p) = (ctx.repo, ctx.worktree.clone(), path.clone());
         let w = Write::new(&ctx, move |_| call("worktreeAdd", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "path": p, "branch": branch }))).on_success(move |this, out, cx| {
             let made = out["path"].as_str().map_or_else(|| path.clone(), str::to_string);
@@ -588,7 +588,7 @@ impl GitVolt {
     }
 
     /// Always asked: it isn't undoable. A dirty one asks once more before `force`.
-    pub fn remove_worktree(&mut self, path: String, branch: Option<String>, with_branch: bool, origin: Origin, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn remove_worktree(&mut self, path: String, branch: Option<String>, with_branch: bool, origin: Origin, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(main) = tab.graph.as_ref().and_then(|g| g.worktrees.iter().find(|w| w.is_main).map(|w| w.path.clone())) else { return };
         let shown = worktree_shown(&main, &path);
@@ -670,7 +670,7 @@ impl GitVolt {
     }
 
     /// Switch worktree…: the palette's picker of the others.
-    pub fn choose_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn choose_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(g) = tab.graph.clone() else { return };
         let main = g.worktrees.iter().find(|w| w.is_main).map_or(String::new(), |w| w.path.clone());
@@ -698,7 +698,7 @@ impl GitVolt {
 
     /// Switch to: this tab's worktree becomes `path` (its WIP, commit box and Undo).
     /// `setActiveWorktree`: what the tab's HEAD, WIP panel, commit box, staging and Undo are about.
-    pub fn switch_worktree(&mut self, path: String, cx: &mut Context<Self>) {
+    pub(crate) fn switch_worktree(&mut self, path: String, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         if tab.worktree == path {
             return;

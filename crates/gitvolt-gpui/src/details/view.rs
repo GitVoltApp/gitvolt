@@ -1,0 +1,509 @@
+//! The details panel's views: the commit/files split, the file list with its filter, the segmented
+//! controls, and the panel's resizer.
+
+use crate::app::{GitVolt, KeyArea, Tab, icon};
+use crate::ui::input::TextInput;
+use crate::theme;
+use gpui::prelude::*;
+use gpui::*;
+use crate::ui::scrollbar::OneAxis;
+use std::ops::Range;
+use std::rc::Rc;
+use super::{DETAILS_W, TREE_BASE, TREE_LEVEL};
+use super::rows::{FileChange, ListMode, ListRow, status_icon, UNCHANGED};
+use super::files::{Cursor, Files};
+use super::commit::{commit_view, rewordable_older};
+
+pub(crate) fn segmented(items: Vec<AnyElement>) -> Div {
+    div().flex().flex_none().border_1().border_color(theme::section_border()).rounded(px(4.)).overflow_hidden().children(items)
+}
+
+pub(crate) fn segment_with_icon(id: impl Into<ElementId>, glyph: &'static str, label: &'static str, on: bool) -> Stateful<Div> {
+    segment_base(id, on, true).child(icon(glyph, 12., if on { theme::text_selected() } else { theme::text_secondary() })).child(label)
+}
+
+pub(crate) fn segment(id: impl Into<ElementId>, label: &'static str, on: bool, enabled: bool) -> Stateful<Div> {
+    segment_base(id, on, enabled).child(label)
+}
+
+fn segment_base(id: impl Into<ElementId>, on: bool, enabled: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .px(px(8.))
+        .py(px(2.))
+        .when(on, |d| d.bg(theme::selected_row()).text_color(theme::text_selected()))
+        .when(!on, |d| d.text_color(theme::text_secondary()))
+        .when(!on && enabled, |d| d.hover(|d| d.text_color(theme::text_selected())))
+        .when(enabled, |d| d.cursor_pointer())
+        .when(!enabled, |d| d.opacity(0.4))
+}
+
+/// The line between the commit and its files, which moves.
+fn split_resizer(panel_h: f32, header: f32, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+    div().relative().flex_none().h(px(1.)).bg(theme::section_border()).child(
+        div()
+            .id("details-split")
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(-2.))
+            .h(px(5.))
+            .cursor(CursorStyle::ResizeUpDown)
+            .hover(|d| d.bg(theme::blue()))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                if e.click_count == 2 {
+                    this.details_split = SPLIT_DEFAULT;
+                    this.save_layout();
+                    return cx.notify();
+                }
+                this.split_drag = Some(SplitDrag { y: e.position.y.as_f32(), ratio: this.details_split, panel_h, header });
+            })),
+    )
+}
+
+/// The commit's share of the panel, dragged: the top keeps its header and a couple of message lines, the files 160 px.
+pub(crate) const SPLIT_DEFAULT: f32 = 0.25;
+
+fn split_bounds(panel: f32, header: f32) -> (f32, f32) {
+    if panel <= 0. {
+        return (0.1, 0.75);
+    }
+    let hi = (1. - 160. / panel).min(0.75);
+    let lo = ((header + 56.) / panel).max(0.1);
+    (lo.min(hi), hi)
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SplitDrag {
+    y: f32,
+    ratio: f32,
+    panel_h: f32,
+    header: f32,
+}
+
+impl GitVolt {
+    pub(crate) fn on_split_drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(d) = self.split_drag else { return };
+        if e.pressed_button != Some(MouseButton::Left) {
+            return self.end_split_drag();
+        }
+        let (lo, hi) = split_bounds(d.panel_h, d.header);
+        self.details_split = (d.ratio + (e.position.y.as_f32() - d.y) / d.panel_h).clamp(lo, hi);
+        cx.notify();
+    }
+
+    pub(crate) fn end_split_drag(&mut self) {
+        if self.split_drag.take().is_some() {
+            self.save_layout();
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn files_view(files: &Files, creating: Option<&crate::manage::CreateFile>, input: &Entity<TextInput>, selected: Option<&FileChange>, all_files: bool, keys_here: bool, panel_w: f32, window: &Window, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+    let (mut added, mut changed, mut gone, mut renamed) = (0, 0, 0, 0);
+    for f in files.changed.iter() {
+        match status_icon(f.status).0 {
+            "status-added" => added += 1,
+            "status-deleted" => gone += 1,
+            "status-renamed" => renamed += 1,
+            _ => changed += 1,
+        }
+    }
+    let count = |name: &'static str, n: usize, color: Hsla| (n > 0).then(|| div().flex().items_center().gap(px(4.)).child(icon(name, 14., color)).child(n.to_string()));
+    let summary = div()
+        .flex()
+        .flex_none()
+        .h(px(30.))
+        .items_center()
+        .gap(px(8.))
+        .px(px(12.))
+        .text_color(theme::text_secondary())
+        .children(count("status-modified", changed, theme::status_modified()))
+        .children(count("status-added", added, theme::status_added()))
+        .children(count("status-deleted", gone, theme::status_deleted()))
+        .children(count("status-renamed", renamed, theme::blue()))
+        .child(div().flex_1())
+        .child(div().flex().flex_none().gap(px(4.)).child(div().text_color(theme::status_added()).child(format!("+{}", files.added))).child(div().text_color(theme::status_deleted()).child(format!("−{}", files.deleted))));
+    let mode = files.mode;
+    let all_on = all_files && files.commit.is_some();
+    let lead_button = |id: &'static str, glyph: &'static str, label: &'static str, on: bool| {
+        div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .pl(px(5.))
+            .pr(px(8.))
+            .py(px(2.))
+            .border_1()
+            .border_color(theme::section_border())
+            .rounded(px(4.))
+            .text_color(if on { theme::text_selected() } else { theme::text_secondary() })
+            .when(on, |d| d.bg(theme::selected_row()))
+            .cursor_pointer()
+            .hover(|d| d.text_color(theme::text_selected()))
+            .child(icon(glyph, 12., if on { theme::text_selected() } else { theme::text_secondary() }))
+            .child(label)
+    };
+    let start = match mode {
+        ListMode::Tree => {
+            let expanded = files.collapsed.is_empty();
+            let has_folders = files.rows.iter().any(|r| matches!(r, ListRow::Folder { .. }));
+            lead_button("collapse-all", if expanded { "chevrons-down-up" } else { "chevrons-up-down" }, if expanded { "Collapse all" } else { "Expand all" }, false).when(!has_folders, |d| d.opacity(0.4)).when(has_folders, |d| d.on_click(cx.listener(|this, _, _, cx| this.with_files(cx, Files::toggle_all))))
+        }
+        ListMode::Path => lead_button("sort-status", "arrow-down-wide-narrow", "Sort by status", files.by_status).on_click(cx.listener(|this, _, _, cx| {
+            if let Some(tab) = this.tabs.get_mut(this.active) {
+                tab.sort_by_status = !tab.sort_by_status;
+                let on = tab.sort_by_status;
+                this.with_files(cx, |f| {
+                    f.by_status = on;
+                    f.rebuild();
+                });
+            }
+        })),
+    };
+    let tools = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .px(px(12.))
+        .pb(px(6.))
+        .child(div().flex().flex_1().min_w_0().child(start))
+        .child(segmented(vec![
+            segment_with_icon("list-path", "list", "Path", mode == ListMode::Path)
+                .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Path))))
+                .into_any_element(),
+            segment_with_icon("list-tree", "list-tree", "Tree", mode == ListMode::Tree)
+                .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Tree))))
+                .into_any_element(),
+        ]))
+        .child(div().flex().flex_1().min_w_0().justify_end().when(files.commit.is_some(), |d| d.child(lead_button("view-all", "folder-open", "View all files", all_on).on_click(cx.listener(|this, _, _, cx| this.toggle_all_files(cx))))));
+    let filter_row = all_on.then(|| filter_row(files, input, window, cx));
+    let tree_error = files.tree_error.clone().filter(|_| all_on).map(|e| {
+        div().flex().flex_none().gap(px(6.)).px(px(12.)).pb(px(6.)).text_color(theme::text_secondary()).child(format!("Couldn't list all files: {e}")).child(div().id("tree-retry").cursor_pointer().text_color(theme::blue()).child("Retry").on_click(cx.listener(|this, _, _, cx| {
+            let Some(repo) = this.tabs.get(this.active).map(|t| t.id) else { return };
+            this.read_tree(repo, cx);
+        })))
+    });
+    let query = if all_on { files.filter.trim().to_lowercase() } else { String::new() };
+    let view = ListView { rows: files.rows.clone(), changes: files.changes.clone(), cursor: files.cursor.clone(), keys_here, selected: selected.cloned(), query, panel_w, section: None };
+    let list = file_list("file-list", view, &files.list, cx);
+    let creating = creating.map(|c| crate::manage::create_file_input(c, cx));
+    div()
+        .id("files-body")
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .on_mouse_down(MouseButton::Right, cx.listener(|_, e: &MouseDownEvent, window, cx| {
+            let weak = cx.weak_entity();
+            let rows = vec![crate::menus::create_file_row(None, None, &weak)];
+            crate::ui::menu::open_context(rows, e.position, window, cx);
+        }))
+        .child(summary)
+        .child(tools)
+        .children(filter_row)
+        .children(tree_error)
+        .children(creating)
+        // Chromium's lane beside the rows, as the sidebar's: the web's list scrolls with one.
+        .child(div().flex().flex_1().min_h_0().child(list).child(crate::ui::scrollbar::vertical("file-list-bar", &files.list.0.borrow().base_handle)))
+}
+
+/// What a file list shows: all of it, or a WIP section's part of it.
+pub(crate) struct ListView {
+    pub(crate) rows: Rc<Vec<ListRow>>,
+    pub(crate) changes: Rc<Vec<FileChange>>,
+    pub(crate) cursor: Option<Cursor>,
+    pub(crate) keys_here: bool,
+    /// The open file.
+    pub(crate) selected: Option<FileChange>,
+    /// The filter, marked in the names.
+    pub(crate) query: String,
+    pub(crate) panel_w: f32,
+    /// The WIP section it is, for its rows' actions.
+    pub(crate) section: Option<crate::wip::Which>,
+}
+
+/// The rows: whichever are in view, each with what its hover and right-click do.
+pub(crate) fn file_list(id: &'static str, view: ListView, handle: &UniformListScrollHandle, cx: &mut Context<GitVolt>) -> UniformList {
+    let ListView { rows, changes, cursor, keys_here: on_keys, selected, query, panel_w, section } = view;
+    let count = rows.len();
+    uniform_list(
+        id,
+        count,
+        cx.processor(move |this, range: Range<usize>, window, cx| {
+            let left_of = window.viewport_size().width.as_f32() - panel_w;
+            range
+                .map(|i| {
+                    let base = div().id(i).relative().flex().cursor_pointer().w_full().h(px(crate::metrics::file_row_h())).items_center().gap(px(6.)).pr(px(8.));
+                    let full_path: SharedString = match &rows[i] {
+                        ListRow::Folder { path, .. } => path.clone(),
+                        ListRow::File { index, .. } => changes[*index].path.clone(),
+                    };
+                    let group: SharedString = format!("{id}-{i}").into();
+                    let row = match &rows[i] {
+                        ListRow::Folder { key, path, name, depth, collapsed } => {
+                            let on = on_keys && cursor.as_ref() == Some(&Cursor::Folder(key.clone()));
+                            let cursor_key = key.clone();
+                            let menu_path = path.clone();
+                            let actions = section.and_then(|w| crate::wip::row_actions(this, w, &rows[i], &changes, &group, on, panel_w, cx));
+                            base.group(group.clone())
+                                .pl(px(TREE_BASE + f32::from(*depth) * TREE_LEVEL))
+                                .when(on, |d| d.bg(theme::selected_row()))
+                                .when(!on, |d| d.hover(|d| d.bg(theme::hover_row())))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(tab) = this.tabs.get_mut(this.active) {
+                                        tab.keys = KeyArea::Files;
+                                    }
+                                    this.with_files(cx, |f| {
+                                        f.cursor = Some(Cursor::Folder(cursor_key.clone()));
+                                        f.toggle_folder(&cursor_key);
+                                    });
+                                }))
+                                .on_mouse_down(MouseButton::Right, cx.listener({
+                                    let path = menu_path.clone();
+                                    move |this, e: &MouseDownEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        let weak = cx.weak_entity();
+                                        let rows = this.file_folder_rows(&path, section, &weak);
+                                        crate::ui::menu::open_context_for(format!("folder:{path}"), rows, e.position, window, cx);
+                                    }
+                                }))
+                                .when_some(this.colours().and_then(|m| m.folder_tint(&menu_path)), |d, t| d.bg(t))
+                                .when(crate::ui::menu::is_target(&format!("folder:{menu_path}"), cx), |d| d.child(crate::ui::outline()))
+                                .child(icon(if *collapsed { "chevron-right" } else { "chevron-down" }, 14., theme::text_secondary()))
+                                .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                                .children(actions)
+                        }
+                        ListRow::File { index, name, dir, depth } => {
+                            let change = &changes[*index];
+                            let (glyph, color) = status_icon(change.status);
+                            let on = selected.as_ref().is_some_and(|s| s.path == change.path && (section.is_none() || s.origin == change.origin)) && cursor.as_ref().is_none_or(|c| !matches!(c, Cursor::File(i) if changes[*i].path == change.path && *i != *index && section.is_none()));
+                            let index = *index;
+                            let unchanged = change.status == UNCHANGED;
+                            let stat = |text: String, c: Hsla| div().text_size(px(11.)).text_color(c).child(text);
+                            let actions = section.and_then(|w| crate::wip::row_actions(this, w, &rows[i], &changes, &group, on, panel_w, cx));
+                            let tint = this.colours().and_then(|m| m.file_tint(&change.path));
+                            base.group(group.clone())
+                                .pl(px(TREE_BASE + f32::from(*depth) * TREE_LEVEL))
+                                .when_some(tint.filter(|_| !on), |d, t| d.bg(t))
+                                .when(on, |d| d.bg(theme::selected_row()).text_color(theme::text_selected()))
+                                .when(!on, |d| d.hover(|d| d.bg(theme::hover_row())))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(tab) = this.tabs.get_mut(this.active) {
+                                        tab.keys = KeyArea::Files;
+                                    }
+                                    this.with_files(cx, |f| f.cursor = Some(Cursor::File(index)));
+                                    // The open file's row closes it, as a toggle; the row keeps the cursor.
+                                    if this.file_is_open(index) {
+                                        this.close_file(cx);
+                                        if let Some(tab) = this.tabs.get_mut(this.active).filter(|t| t.diff.is_none()) {
+                                            tab.keys = KeyArea::Files;
+                                            if let Some(files) = tab.files.as_mut() {
+                                                files.cursor = Some(Cursor::File(index));
+                                            }
+                                        }
+                                    } else {
+                                        this.open_file(index, cx);
+                                    }
+                                }))
+                                .on_mouse_down(MouseButton::Right, cx.listener({
+                                    let file = change.clone();
+                                    move |this, e: &MouseDownEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        let weak = cx.weak_entity();
+                                        let rows = this.file_rows(&file, &weak);
+                                        crate::ui::menu::open_context_for(format!("file:{}", file.path), rows, e.position, window, cx);
+                                    }
+                                }))
+                                .when(crate::ui::menu::is_target(&format!("file:{}", change.path), cx), |d| d.child(crate::ui::outline()))
+                                .child(if unchanged { div().flex_none().size(px(14.)).into_any_element() } else { icon(glyph, 14., color).into_any_element() })
+                                .when(!dir.is_empty(), |d| d.child(div().flex().flex_none().max_w(relative(0.6)).overflow_hidden().text_color(theme::text_secondary()).children(marked(dir, &query)).child("/")))
+                                .child(div().flex().flex_initial().min_w_0().overflow_hidden().when(unchanged && !on, |d| d.text_color(theme::text_secondary())).children(marked(name, &query)))
+                                .children(this.lfs_mark(&change.path, cx).map(crate::lfs::lfs_mark_element))
+                                .child(div().flex_1())
+                                .children(crate::forge::review::zones::row_badge(this, &change.path, cx))
+                                .when_some(change.conflict.as_deref().map(crate::wip::conflict_label), |d, label| d.child(div().flex_none().ml_auto().text_size(px(11.)).text_color(theme::status_conflicted()).child(label)))
+                                .when(!unchanged && actions.is_none() && change.conflict.is_none(), |d| {
+                                    d.child(
+                                        div()
+                                            .flex()
+                                            .flex_none()
+                                            .gap(px(4.))
+                                            .when(!on, |d| d.invisible().group_hover(group.clone(), |d| d.visible()))
+                                            .when(change.additions.is_none(), |d| d.child(stat("binary".to_string(), theme::text_normal())))
+                                            .when_some(change.additions, |d, n| d.child(stat(format!("+{n}"), theme::status_added())).child(stat(format!("−{}", change.deletions.unwrap_or(0)), theme::status_deleted()))),
+                                    )
+                                })
+                                .children(actions)
+                        }
+                    };
+                    crate::ui::tooltip::Anchor::new(row).tip(full_path).placement(crate::ui::tooltip::Placement::LeftOf(left_of))
+                })
+                .collect()
+        }),
+    )
+    .track_scroll(handle)
+    .one_axis()
+    .flex_1()
+    .min_h_0()
+}
+
+/// Bits of `text`, the filter's match marked.
+fn marked(text: &SharedString, query: &str) -> Vec<AnyElement> {
+    let found = if query.is_empty() { None } else { text.to_lowercase().find(query).filter(|i| text.is_char_boundary(*i) && text.is_char_boundary(i + query.len())) };
+    let piece = |t: &str| div().flex_none().whitespace_nowrap().child(t.to_string());
+    let Some(at) = found else { return vec![div().min_w_0().truncate().child(text.clone()).into_any_element()] };
+    let (before, rest) = text.split_at(at);
+    let (hit, after) = rest.split_at(query.len());
+    vec![piece(before).into_any_element(), piece(hit).rounded(px(2.)).bg(theme::filter_match()).into_any_element(), piece(after).into_any_element()]
+}
+
+/// "View all files"' filter row: a path filter with its clear button, and the changed-file jumps.
+fn filter_row(files: &Files, input: &Entity<TextInput>, window: &Window, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+    let empty = files.filter.is_empty();
+    let focused = input.read(cx).is_focused(window);
+    let can_step = files.rows.iter().any(|r| matches!(r, ListRow::File { index, .. } if files.changes[*index].status != UNCHANGED));
+    let step = |id: &'static str, glyph: &'static str, down: bool, cx: &mut Context<GitVolt>| {
+        div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .size(px(22.))
+            .items_center()
+            .justify_center()
+            .rounded(px(3.))
+            .when(!can_step, |d| d.opacity(0.4))
+            .when(can_step, |d| {
+                d.cursor_pointer().hover(|d| d.bg(theme::hover_row())).on_click(cx.listener(move |this, _, _, cx| {
+                    let to = this.tabs.get(this.active).and_then(|t| t.files.as_ref()).and_then(|f| f.jump_changed(down));
+                    if let Some(index) = to {
+                        this.move_to_file(index, cx);
+                    }
+                }))
+            })
+            .child(icon(glyph, 13., theme::text_secondary()))
+    };
+    let clear_input = input.clone();
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.))
+        .px(px(12.))
+        .pb(px(6.))
+        .child(
+            div()
+                .id("files-filter")
+                .relative()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .h(px(26.))
+                .items_center()
+                .pl(px(8.))
+                .pr(px(24.))
+                .border_1()
+                .border_color(if focused { theme::blue() } else { theme::section_border() })
+                .rounded(px(4.))
+                .bg(theme::app_bg())
+                .text_color(theme::text_selected())
+                .child(input.clone())
+                .when(!empty, |d| {
+                    d.child(
+                        div()
+                            .id("files-filter-clear")
+                            .absolute()
+                            .right(px(4.))
+                            .flex()
+                            .size(px(16.))
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(3.))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(theme::hover_row()))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                clear_input.update(cx, |input, cx| input.set_text("", cx));
+                                let Some(repo) = this.tabs.get(this.active).map(|t| t.id) else { return };
+                                this.file_filter_changed(repo, cx);
+                            }))
+                            .child(icon("x", 12., theme::text_secondary())),
+                    )
+                }),
+        )
+        .child(div().flex().flex_none().gap(px(2.)).child(step("files-prev", "arrow-up", false, cx)).child(step("files-next", "arrow-down", true, cx)))
+}
+
+pub(crate) fn details_panel(v: &GitVolt, tab: &Tab, width: f32, height: f32, window: &Window, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+    if tab.selected.is_none() && tab.compare.is_none() && tab.picks.rows.is_empty() && tab.revealed.is_none() {
+        return None;
+    }
+    // A ⋮ row is no commit: there's nothing to show of it.
+    if tab.compare.is_none() && tab.picks.rows.is_empty() && tab.revealed.is_none() && tab.files.is_none() && tab.commit.is_none() && tab.selected.and_then(|i| tab.graph.as_ref()?.rows.get(i)).is_some_and(|r| r.kind == gitvolt_graph::NodeKind::Collapsed) {
+        return None;
+    }
+    let selected = tab.diff.as_ref().map(|d| d.file.clone());
+    if tab.is_wip_selected() {
+        return Some(crate::wip::wip_panel(v, tab, width, height, window, cx));
+    }
+    let files = tab.files.as_ref().map(|f| files_view(f, tab.create_file.as_ref().filter(|c| c.section.is_none()), &tab.file_filter, selected.as_ref(), tab.all_files, tab.keys == KeyArea::Files, width, window, cx));
+    // `.commit-header`'s offsetHeight, as the web measures it: its 6 px margin below isn't in it.
+    let header = 37. + 4. + 32. + if tab.commit.as_ref().is_some_and(|c| c.committer.is_some()) { 36. } else { 0. } + if tab.commit.as_ref().is_some_and(|c| !c.co_authors.is_empty()) { 26. } else { 0. };
+    let (lo, hi) = split_bounds(height, header);
+    let commit_h = (v.details_split.clamp(lo, hi) * height).round();
+    let editable = tab.commit.as_ref().zip(tab.graph.as_ref()).and_then(|(c, g)| if g.head_sha.as_deref() == Some(c.full_id.as_ref()) { Some(false) } else { rewordable_older(g, &c.full_id).then_some(true) });
+    let commit = tab.commit.as_ref().filter(|_| tab.compare.is_none()).map(|c| commit_view(c, commit_h, tab.message_edit.as_ref().map(|e| (e, tab.id)), editable, cx));
+    let split = tab.commit.as_ref().filter(|_| tab.compare.is_none()).map(|_| split_resizer(height, header, cx));
+    let compare = tab.compare.as_ref().map(|c| crate::selection::compare_header(tab, c, cx));
+    let multi = tab.multi_ids().map(|rows| crate::selection::multi_summary(tab, rows, cx));
+    Some(
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(width + 1.))
+            .h_full()
+            .min_h_0()
+            .bg(theme::panel_bg())
+            .border_l_1()
+            .border_color(theme::section_border())
+            .children(compare)
+            .children(commit)
+            .children(split)
+            .children(multi)
+            .children(files)
+            .child(details_resizer(width, cx))
+            .into_any_element(),
+    )
+}
+
+/// The panel's resizer, on its left edge.
+pub(crate) fn details_resizer(width: f32, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+    div()
+        .id("details-resize")
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(-3.))
+        .w(px(6.))
+        .cursor(CursorStyle::ResizeLeftRight)
+        .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            if e.click_count == 2 {
+                this.details_w = DETAILS_W;
+                this.save_layout();
+                cx.notify();
+                return;
+            }
+            this.side_drag = crate::sidebar::SideDrag::Details { x: e.position.x.as_f32(), w: width };
+        }))
+}

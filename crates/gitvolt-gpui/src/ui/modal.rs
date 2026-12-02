@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 actions!(modal, [CloseModal, FocusNext, FocusPrev]);
 
-pub fn bind_keys(cx: &mut App) {
+pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", CloseModal, Some("Modal")),
         KeyBinding::new("tab", FocusNext, Some("Modal")),
@@ -28,17 +28,17 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-pub type Build = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+type Build = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
-pub struct Modal {
-    pub id: SharedString,
-    pub width: f32,
+pub(crate) struct Modal {
+    id: SharedString,
+    width: f32,
     /// Its box's whole style: `false` for one that draws its own (the palette).
-    pub framed: bool,
+    framed: bool,
     /// How far down the window it sits, for one that's not centred (the palette's 12vh).
-    pub top: Option<f32>,
+    top: Option<f32>,
     /// Dropped from where its action started, in the anchored-popover family: no shade behind it, a press outside cancels.
-    pub anchored: Option<super::place::Rect>,
+    pub(crate) anchored: Option<super::place::Rect>,
     build: Build,
     on_close: Option<super::Action>,
     focus: Option<FocusHandle>,
@@ -46,55 +46,55 @@ pub struct Modal {
     trap: Option<FocusHandle>,
     return_to: Option<FocusHandle>,
     /// The chord that opened it closes it (the palette's Ctrl+P).
-    pub toggle: Option<String>,
+    toggle: Option<String>,
     /// Keeps what the dialog's entities need alive for as long as it's open.
-    pub keep: Vec<Subscription>,
+    pub(crate) keep: Vec<Subscription>,
 }
 
 impl Modal {
-    pub fn new(id: impl Into<SharedString>, build: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> Self {
+    pub(crate) fn new(id: impl Into<SharedString>, build: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> Self {
         Self { id: id.into(), width: 420., framed: true, top: None, anchored: None, build: Rc::new(build), on_close: None, focus: None, trap: None, return_to: None, toggle: None, keep: Vec::new() }
     }
 
-    pub fn width(mut self, width: f32) -> Self {
+    pub(crate) fn width(mut self, width: f32) -> Self {
         self.width = width;
         self
     }
 
-    pub fn unframed(mut self) -> Self {
+    pub(crate) fn unframed(mut self) -> Self {
         self.framed = false;
         self
     }
 
-    pub fn anchored(mut self, anchor: Option<Bounds<Pixels>>) -> Self {
+    pub(crate) fn anchored(mut self, anchor: Option<Bounds<Pixels>>) -> Self {
         self.anchored = Some(anchor.map_or(super::place::Rect::at(0., 0.), super::place::Rect::of));
         self
     }
 
-    pub fn top(mut self, top: f32) -> Self {
+    pub(crate) fn top(mut self, top: f32) -> Self {
         self.top = Some(top);
         self
     }
 
-    pub fn toggle(mut self, chord: String) -> Self {
+    pub(crate) fn toggle(mut self, chord: String) -> Self {
         self.toggle = Some(chord);
         self
     }
 
-    pub fn on_close(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+    pub(crate) fn on_close(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_close = Some(Rc::new(f));
         self
     }
 
     /// Where the keyboard goes when it opens: a field of the dialog.
-    pub fn focus(mut self, handle: FocusHandle) -> Self {
+    pub(crate) fn focus(mut self, handle: FocusHandle) -> Self {
         self.focus = Some(handle);
         self
     }
 }
 
 /// Opens it on top.
-pub fn open(mut modal: Modal, window: &mut Window, cx: &mut App) {
+pub(crate) fn open(mut modal: Modal, window: &mut Window, cx: &mut App) {
     super::menu::close(window, cx);
     super::tooltip::hide(cx);
     modal.return_to = window.focused(cx);
@@ -106,7 +106,7 @@ pub fn open(mut modal: Modal, window: &mut Window, cx: &mut App) {
 }
 
 /// Closes the one with `id`, wherever in the stack.
-pub fn close(id: &str, window: &mut Window, cx: &mut App) {
+pub(crate) fn close(id: &str, window: &mut Window, cx: &mut App) {
     let ui = Ui::get_mut(cx);
     let Some(at) = ui.modals.iter().rposition(|m| m.id.as_ref() == id) else { return };
     let modal = ui.modals.remove(at);
@@ -136,11 +136,11 @@ pub(super) fn toggle_key(combo: &str, window: &mut Window, cx: &mut App) -> bool
 }
 
 /// For the real-input flows: what's open, bottom first.
-pub fn ids(cx: &App) -> Vec<String> {
+pub(crate) fn ids(cx: &App) -> Vec<String> {
     Ui::get(cx).modals.iter().map(|m| m.id.to_string()).collect()
 }
 
-pub fn is_open(id: &str, cx: &App) -> bool {
+pub(crate) fn is_open(id: &str, cx: &App) -> bool {
     Ui::get(cx).modals.iter().any(|m| m.id.as_ref() == id)
 }
 
@@ -227,7 +227,7 @@ pub(super) fn elements(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
 
 /// A dialog's title (`.modal h2`).
 /// Tab inside a dialog: the window's tab stops hold what's behind it too, which a dialog traps out, as the web's.
-pub fn step_focus(root: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
+pub(crate) fn step_focus(root: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
     for _ in 0..256 {
         if back {
             window.focus_prev(cx);
@@ -241,40 +241,40 @@ pub fn step_focus(root: &FocusHandle, back: bool, window: &mut Window, cx: &mut 
     window.focus(root, cx);
 }
 
-pub fn title(text: impl Into<SharedString>) -> Div {
+pub(crate) fn title(text: impl Into<SharedString>) -> Div {
     div().flex().items_center().gap(px(8.)).mb(px(9.)).text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text_selected()).child(text.into())
 }
 
 /// `.modal-actions`.
-pub fn actions_row() -> Div {
+pub(crate) fn actions_row() -> Div {
     div().flex().justify_end().gap(px(8.))
 }
 
-pub type Validate = Rc<dyn Fn(&str) -> Option<String>>;
+pub(crate) type Validate = Rc<dyn Fn(&str) -> Option<String>>;
 type OnAnswer = Rc<dyn Fn(Option<PromptAnswer>, &mut Window, &mut App)>;
 
 /// A one-field question.
 #[derive(Clone, Default)]
-pub struct PromptRequest {
-    pub title: SharedString,
-    pub label: SharedString,
-    pub initial: String,
-    pub confirm_label: SharedString,
+pub(crate) struct PromptRequest {
+    pub(crate) title: SharedString,
+    pub(crate) label: SharedString,
+    pub(crate) initial: String,
+    pub(crate) confirm_label: SharedString,
     /// Live: why the value can't be used.
-    pub validate: Option<Validate>,
+    pub(crate) validate: Option<Validate>,
     /// The confirm stays disabled while the value equals `initial`.
-    pub require_change: bool,
-    pub checkbox: Option<(SharedString, bool)>,
+    pub(crate) require_change: bool,
+    pub(crate) checkbox: Option<(SharedString, bool)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PromptAnswer {
-    pub value: String,
-    pub checked: bool,
+pub(crate) struct PromptAnswer {
+    pub(crate) value: String,
+    pub(crate) checked: bool,
 }
 
 /// Asks; `None` on Cancel, Esc or a backdrop click.
-pub fn prompt(req: PromptRequest, then: impl Fn(Option<PromptAnswer>, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+pub(crate) fn prompt(req: PromptRequest, then: impl Fn(Option<PromptAnswer>, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
     const ID: &str = "prompt";
     let then: OnAnswer = Rc::new(then);
     let input = cx.new(|cx| {

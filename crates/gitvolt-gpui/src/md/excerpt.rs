@@ -1,4 +1,4 @@
-//! `excerpt.ts`: a comment's plain-text excerpt, for a folded card's one line.
+//! A comment's plain-text excerpt, for a folded card's one line (`ui/src/markdown/excerpt.ts`).
 
 use std::sync::OnceLock;
 
@@ -61,7 +61,7 @@ fn delimiter_row(line: &str) -> bool {
 }
 
 /// Its blocks' text, without fences or markup, joined; a suggestion reads "Suggested change".
-pub fn plain_excerpt(body: &str) -> String {
+fn plain_excerpt(body: &str) -> String {
     let cut = body.char_indices().nth(READ_CHARS).map_or(body.len(), |x| x.0);
     let mut blocks: Vec<String> = Vec::new();
     let mut para: Vec<String> = Vec::new();

@@ -23,8 +23,8 @@ fn file_section(file: &FileChange) -> Option<crate::wip::Which> {
     }
 }
 
-/// `commitsOf`: the commit a file's version is in, and the commit whose branch its forge link goes by. A deleted file's
-/// version is in the parent; a working tree's isn't committed, and its branch is its HEAD's.
+/// The commit a file's version is in, and the commit whose branch its forge link goes by. A deleted file's
+/// version is in the parent; a working tree's isn't committed, and its branch is its HEAD's (web: `commitsOf`).
 fn file_commits(file: &FileChange, tab: Option<&crate::app::Tab>) -> (Option<String>, Option<String>) {
     let g = tab.and_then(|t| t.graph.as_ref());
     match &file.origin {
@@ -60,7 +60,7 @@ fn copier(this: &WeakEntity<GitVolt>, text: String) -> impl Fn(&mut Window, &mut
 }
 
 /// A file list's Create file…: the inline input on top of that list. `prefill`: a folder's path.
-pub fn create_file_row(section: Option<crate::wip::Which>, prefill: Option<String>, this: &WeakEntity<GitVolt>) -> MenuRow {
+pub(crate) fn create_file_row(section: Option<crate::wip::Which>, prefill: Option<String>, this: &WeakEntity<GitVolt>) -> MenuRow {
     let weak = this.clone();
     MenuRow::action("files.createFile", "Create file…", "file-plus", "Create a new, empty file in the working tree (you can undo this)", move |_, cx| {
         let prefill = prefill.clone();
@@ -91,13 +91,13 @@ fn show_in_graph(sha: Option<&str>, loaded: bool, this: &WeakEntity<GitVolt>) ->
 }
 
 /// The branch a commit's menu is about: the clicked chip, else its primary one.
-pub fn primary_chip(row: &RowView) -> Option<&Chip> {
+fn primary_chip(row: &RowView) -> Option<&Chip> {
     row.chips.iter().find(|c| c.head).or_else(|| row.chips.iter().find(|c| !c.tag))
 }
 
 impl GitVolt {
     /// A commit's menu (a graph row, a branch chip, a sidebar branch).
-    pub fn commit_rows(&self, row_ix: usize, chip: Option<&Chip>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn commit_rows(&self, row_ix: usize, chip: Option<&Chip>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let Some(graph) = tab.graph.as_ref() else { return Vec::new() };
         let Some(row) = graph.rows.get(row_ix) else { return Vec::new() };
@@ -327,7 +327,7 @@ impl GitVolt {
     }
 
     /// A stash's Apply, Pop and Delete.
-    pub fn stash_action_rows(&self, sha: &str, message: Option<&str>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    fn stash_action_rows(&self, sha: &str, message: Option<&str>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let ctx = tab.write_target();
         let apply = |pop: bool| {
@@ -350,7 +350,7 @@ impl GitVolt {
     }
 
     /// A tag's menu.
-    pub fn tag_rows(&self, name: &str, sha: Option<&str>, in_sidebar: bool, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn tag_rows(&self, name: &str, sha: Option<&str>, in_sidebar: bool, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let loaded = sha.is_some_and(|s| self.in_graph(s));
         let remotes: Vec<String> = self.tabs.get(self.active).map_or(Vec::new(), |t| t.remote_groups().into_iter().map(|g| g.0).collect());
         let remote = remotes.iter().find(|r| *r == "origin").or(remotes.first()).cloned();
@@ -405,7 +405,7 @@ impl GitVolt {
         ])
     }
 
-    pub fn in_graph(&self, sha: &str) -> bool {
+    pub(crate) fn in_graph(&self, sha: &str) -> bool {
         self.tabs.get(self.active).and_then(|t| t.graph.as_ref()).is_some_and(|g| g.by_sha.contains_key(sha))
     }
 
@@ -425,7 +425,7 @@ impl GitVolt {
         }))
     }
 
-    pub fn worktree_rows(&self, path: &str, branch: Option<&str>, head: Option<&str>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn worktree_rows(&self, path: &str, branch: Option<&str>, head: Option<&str>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let mut copy = vec![MenuRow::action("sidebar.copyPath", "Copy path", "copy", format!("Copy \"{path}\""), copier(this, path.to_string()))];
         if let Some(b) = branch {
             copy.push(MenuRow::action("sidebar.copyBranch", "Copy branch name", "git-branch", format!("Copy \"{b}\""), copier(this, b.to_string())));
@@ -458,7 +458,7 @@ impl GitVolt {
 
     /// `Remove worktree | Worktree | With branch |`: the variant also deletes its local branch (none when detached). Never
     /// the main worktree's; greyed for a locked one.
-    pub fn remove_worktree_rows(&self, id: &'static str, path: &str, branch: Option<&str>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    fn remove_worktree_rows(&self, id: &'static str, path: &str, branch: Option<&str>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let Some(g) = tab.graph.as_ref() else { return Vec::new() };
         let main = g.worktrees.iter().find(|w| w.is_main).map_or(String::new(), |w| w.path.clone());
@@ -494,7 +494,7 @@ impl GitVolt {
     }
 
     /// A stash in the sidebar.
-    pub fn stash_rows(&self, sha: &str, message: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn stash_rows(&self, sha: &str, message: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         grouped(vec![
             self.stash_action_rows(sha, Some(message), this),
             vec![copy_sha_row("sidebar.copySha", sha, this), MenuRow::action("sidebar.copyStash", "Copy message", "message-square", "Copy the stash's message", copier(this, message.to_string()))],
@@ -503,7 +503,7 @@ impl GitVolt {
     }
 
     /// A remote's folder in the sidebar.
-    pub fn remote_rows(&self, name: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn remote_rows(&self, name: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         grouped(vec![
             vec![{
                 let (weak, r) = (this.clone(), name.to_string());
@@ -531,7 +531,7 @@ impl GitVolt {
     }
 
     /// A tab.
-    pub fn tab_rows(&self, ix: usize, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn tab_rows(&self, ix: usize, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(ix) else { return Vec::new() };
         let only = self.tabs.len() == 1;
         let last = ix + 1 == self.tabs.len();
@@ -575,7 +575,7 @@ impl GitVolt {
     }
 
     /// The tab bar's empty space.
-    pub fn tabbar_rows(&self, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn tabbar_rows(&self, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let (a, b, c) = (this.clone(), this.clone(), this.clone());
         let last = self.closed_tabs.last();
         let reopen_label = last.map_or("Reopen closed tab".to_string(), |l| format!("Reopen {}", l.alias.clone().unwrap_or_else(|| l.path.rsplit('/').next().unwrap_or_default().to_string())));
@@ -605,7 +605,7 @@ impl GitVolt {
     }
 
     /// A file of the file list (or a diff's).
-    pub fn file_rows(&self, file: &FileChange, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn file_rows(&self, file: &FileChange, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let path = file.path.to_string();
         let abs = format!("{}/{path}", tab.worktree.trim_end_matches('/'));
@@ -673,7 +673,7 @@ impl GitVolt {
     }
 
     /// A folder of the file list.
-    pub fn file_folder_rows(&self, path: &str, section: Option<crate::wip::Which>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn file_folder_rows(&self, path: &str, section: Option<crate::wip::Which>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let abs = format!("{}/{path}", tab.worktree.trim_end_matches('/'));
         let (weak, folder) = (this.clone(), abs.clone());
@@ -698,7 +698,7 @@ impl GitVolt {
     }
 
     /// The diff's text.
-    pub fn diff_text_rows(&self, file: &FileChange, selection: Option<String>, lines: (u32, u32), this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn diff_text_rows(&self, file: &FileChange, selection: Option<String>, lines: (u32, u32), this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let path = file.path.to_string();
         let location = if lines.1 != lines.0 { format!("{path}:{}-{}", lines.0, lines.1) } else { format!("{path}:{}", lines.0) };

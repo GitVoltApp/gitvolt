@@ -4,35 +4,35 @@
 use gitvolt_core::forge::types::{ForgeMr, ForgePipeline, MrState, PipelineStatus, ReviewDecision, ReviewState, ReviewSummary};
 use gitvolt_core::forge::ForgeKind;
 
-pub fn forge_name(k: ForgeKind) -> &'static str {
+pub(crate) fn forge_name(k: ForgeKind) -> &'static str {
     k.name()
 }
 
-pub fn mr_noun(k: ForgeKind) -> &'static str {
+pub(crate) fn mr_noun(k: ForgeKind) -> &'static str {
     if k == ForgeKind::GitLab { "MR" } else { "PR" }
 }
 
-pub fn mr_ref(k: ForgeKind, n: u64) -> String {
+pub(crate) fn mr_ref(k: ForgeKind, n: u64) -> String {
     format!("{}{n}", if k == ForgeKind::GitLab { '!' } else { '#' })
 }
 
-pub fn mr_section_label(k: ForgeKind) -> &'static str {
+pub(crate) fn mr_section_label(k: ForgeKind) -> &'static str {
     if k == ForgeKind::GitLab { "Merge requests" } else { "Pull requests" }
 }
 
-pub fn mr_name(k: ForgeKind) -> &'static str {
+pub(crate) fn mr_name(k: ForgeKind) -> &'static str {
     if k == ForgeKind::GitLab { "Merge request" } else { "Pull request" }
 }
 
-pub fn pipeline_noun(k: ForgeKind) -> &'static str {
+fn pipeline_noun(k: ForgeKind) -> &'static str {
     if k == ForgeKind::GitLab { "Pipeline" } else { "Checks" }
 }
 
-pub fn mr_long_noun(k: ForgeKind) -> &'static str {
+pub(crate) fn mr_long_noun(k: ForgeKind) -> &'static str {
     if k == ForgeKind::GitLab { "merge request" } else { "pull request" }
 }
 
-pub fn state_label(s: MrState) -> &'static str {
+pub(crate) fn state_label(s: MrState) -> &'static str {
     match s {
         MrState::Open => "Open",
         MrState::Draft => "Draft",
@@ -54,7 +54,7 @@ fn pipeline_word_of(s: PipelineStatus) -> &'static str {
     }
 }
 
-pub fn pipeline_text(k: ForgeKind, p: Option<&ForgePipeline>) -> String {
+pub(crate) fn pipeline_text(k: ForgeKind, p: Option<&ForgePipeline>) -> String {
     match p {
         Some(p) => format!("{} {}", pipeline_noun(k), pipeline_word_of(p.status)),
         None => format!("No {}", pipeline_noun(k).to_lowercase()),
@@ -62,7 +62,7 @@ pub fn pipeline_text(k: ForgeKind, p: Option<&ForgePipeline>) -> String {
 }
 
 /// A pipeline's one word for the header's fact tile.
-pub fn pipeline_word(p: Option<&ForgePipeline>) -> String {
+pub(crate) fn pipeline_word(p: Option<&ForgePipeline>) -> String {
     let Some(p) = p else { return "None".to_string() };
     let w = pipeline_word_of(p.status);
     let mut c = w.chars();
@@ -73,7 +73,7 @@ fn names(r: &ReviewSummary, state: ReviewState) -> String {
     r.reviews.iter().filter(|x| x.state == state).map(|x| x.user.name.as_str()).collect::<Vec<_>>().join(", ")
 }
 
-pub fn review_text(r: &ReviewSummary) -> String {
+pub(crate) fn review_text(r: &ReviewSummary) -> String {
     let count = r.approvals_required.filter(|n| *n > 0).map(|n| format!("{} of {n} approval{}", r.approvals, if n == 1 { "" } else { "s" }));
     match r.decision {
         ReviewDecision::ChangesRequested => {
@@ -104,25 +104,25 @@ pub fn review_text(r: &ReviewSummary) -> String {
 }
 
 /// A project path's owner: its namespace (`group/sub`), or a GitHub login.
-pub fn owner_of(path: &str) -> &str {
+pub(crate) fn owner_of(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |x| x.0)
 }
 
 /// The two sides of `dev → main`; from a fork, `alice:fix → main`.
-pub fn branches_parts(mr: &ForgeMr) -> (String, String) {
+pub(crate) fn branches_parts(mr: &ForgeMr) -> (String, String) {
     let fork = !mr.source_project.is_empty() && mr.source_project != mr.target_project;
     (if fork { format!("{}:{}", owner_of(&mr.source_project), mr.source_branch) } else { mr.source_branch.clone() }, mr.target_branch.clone())
 }
 
 /// The host a typed `input` names, as the core's `normalize_host` reads it.
-pub fn bare_host(input: &str) -> String {
+pub(crate) fn bare_host(input: &str) -> String {
     let s = input.trim();
     let rest = s.split_once("://").map_or(s, |x| x.1);
     rest.split(['/', '?', '#']).next().unwrap_or_default().to_lowercase()
 }
 
 /// A host's forge by its name: `"gitlab" | "github" | "forgejo" | "generic"`, the core's `host_kind`.
-pub fn detect_host_kind(host: &str) -> &'static str {
+pub(crate) fn detect_host_kind(host: &str) -> &'static str {
     let h = host.to_lowercase();
     if h == "github.com" || h.ends_with(".github.com") {
         return "github";
@@ -138,11 +138,11 @@ pub fn detect_host_kind(host: &str) -> &'static str {
 }
 
 /// The profile's override for a host (hosts compare case-insensitively), else what was detected.
-pub fn effective_kind<'a>(host: &str, detected: &'a str, overrides: &'a serde_json::Value) -> &'a str {
+pub(crate) fn effective_kind<'a>(host: &str, detected: &'a str, overrides: &'a serde_json::Value) -> &'a str {
     overrides[host].as_str().or_else(|| overrides[host.to_lowercase().as_str()].as_str()).unwrap_or(detected)
 }
 
-pub fn kind_of(s: &str) -> Option<ForgeKind> {
+pub(crate) fn kind_of(s: &str) -> Option<ForgeKind> {
     match s {
         "gitlab" => Some(ForgeKind::GitLab),
         "github" => Some(ForgeKind::GitHub),
@@ -151,8 +151,8 @@ pub fn kind_of(s: &str) -> Option<ForgeKind> {
     }
 }
 
-/// `chipText`: black or white, whichever reads better on `#rrggbb` (WCAG relative luminance, as GitHub picks it).
-pub fn chip_text_is_black(color: &str) -> Option<bool> {
+/// Black or white, whichever reads better on `#rrggbb` (WCAG relative luminance, as GitHub picks it) (web: `chipText`).
+pub(crate) fn chip_text_is_black(color: &str) -> Option<bool> {
     let hex = color.trim().trim_start_matches('#');
     if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -165,7 +165,7 @@ pub fn chip_text_is_black(color: &str) -> Option<bool> {
 }
 
 /// A host's forge mark icon.
-pub fn mark_icon(k: ForgeKind) -> &'static str {
+pub(crate) fn mark_icon(k: ForgeKind) -> &'static str {
     match k {
         ForgeKind::GitLab => "mark-gitlab",
         ForgeKind::GitHub => "mark-github",

@@ -1,6 +1,6 @@
-//! The sizes a drag sets, remembered: the sidebar's width and panels, the details panel's width and
-//! the graph's columns. The web UI keeps them in the profile; until this build has profiles they're a
-//! small file in its own cache folder.
+//! The sizes a drag sets, remembered (`ui/src/app/state.ts`): the sidebar's width and panels, the details panel's width
+//! and a repository's graph columns go into the profile, as the web UI's do; what the web keeps in localStorage (the zoom,
+//! the details and WIP splits, the Open screen's order) is a small file in this build's cache folder.
 
 use crate::app::{GitVolt, Tab};
 use crate::model::{Col, ColumnPrefs, HIDEABLE};
@@ -29,19 +29,19 @@ fn col_key(c: Col) -> &'static str {
 }
 
 /// The zoom the last run left: before the first window, as the web UI's localStorage.
-pub fn saved_zoom() -> Option<u64> {
+pub(crate) fn saved_zoom() -> Option<u64> {
     let v: Value = serde_json::from_slice(&std::fs::read(file()?).ok()?).ok()?;
     v["prefs"]["zoom"].as_u64()
 }
 
 impl GitVolt {
     /// What the last run left, once at the start.
-    pub fn load_layout(&mut self) {
+    pub(crate) fn load_layout(&mut self) {
         let Some(v) = file().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return };
         self.apply_layout(&v);
     }
 
-    pub fn apply_layout(&mut self, v: &Value) {
+    fn apply_layout(&mut self, v: &Value) {
         if let Some(w) = v["sidebarWidth"].as_f64() {
             self.sidebar_w = (w as f32).clamp(crate::sidebar::MIN_W, crate::sidebar::MAX_W);
         }
@@ -82,7 +82,7 @@ impl GitVolt {
         }
     }
 
-    pub fn layout_json(&self) -> Value {
+    fn layout_json(&self) -> Value {
         let panels: serde_json::Map<String, Value> = self.side_weights.iter().map(|(k, h)| (k.key().to_string(), json!(h))).collect();
         let mut columns = self.saved_columns.as_object().cloned().unwrap_or_default();
         for tab in &self.tabs {
@@ -94,7 +94,7 @@ impl GitVolt {
     }
 
     /// What the profile keeps of the sizes (`sidebarWidth`, `sidebarNarrow`, `sidebarPanels`, `rightPanelWidth`).
-    pub fn apply_profile_layout(&mut self) {
+    pub(crate) fn apply_profile_layout(&mut self) {
         let p = &self.profile;
         if let Some(w) = p["sidebarWidth"].as_f64().filter(|w| *w > 0.) {
             self.sidebar_w = (w as f32).clamp(crate::sidebar::MIN_W, crate::sidebar::MAX_W);
@@ -152,7 +152,7 @@ impl GitVolt {
     }
 
     /// A repository's columns, as they were left.
-    pub fn restore_columns(&self, tab: &mut Tab) {
+    pub(crate) fn restore_columns(&self, tab: &mut Tab) {
         let saved = &self.profile["repos"][&tab.repo_path];
         if saved["columns"].is_object() {
             let v = &saved["columns"];
@@ -181,7 +181,7 @@ impl GitVolt {
     }
 
     /// At a drag's end; off the UI thread's way, it's one small write.
-    pub fn save_layout(&mut self) {
+    pub(crate) fn save_layout(&mut self) {
         self.save_profile_layout();
         let Some(path) = file() else { return };
         let text = self.layout_json().to_string();

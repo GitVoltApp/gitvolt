@@ -13,21 +13,21 @@ use std::time::Instant;
 
 /// One answer. `danger`: it arms in place before it goes.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Choice {
-    pub id: SharedString,
-    pub label: SharedString,
-    pub primary: bool,
-    pub danger: bool,
-    pub arm: Option<SharedString>,
-    pub disabled: bool,
+pub(crate) struct Choice {
+    pub(crate) id: SharedString,
+    pub(crate) label: SharedString,
+    pub(crate) primary: bool,
+    pub(crate) danger: bool,
+    pub(crate) arm: Option<SharedString>,
+    pub(crate) disabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct ChoiceRequest {
-    pub title: SharedString,
-    pub body: Option<SharedString>,
-    pub note: Option<SharedString>,
-    pub choices: Vec<Choice>,
+pub(crate) struct ChoiceRequest {
+    pub(crate) title: SharedString,
+    pub(crate) body: Option<SharedString>,
+    pub(crate) note: Option<SharedString>,
+    pub(crate) choices: Vec<Choice>,
 }
 
 type Shown = (SharedString, Option<SharedString>, Option<SharedString>, Option<Tone>, Option<ArmOption>, bool, bool);
@@ -38,7 +38,7 @@ enum Kind {
     Choice { req: ChoiceRequest, then: Option<ThenChoice> },
 }
 
-pub struct Popover {
+pub(crate) struct Popover {
     kind: Kind,
     anchor: Option<Rect>,
     at: Instant,
@@ -70,7 +70,7 @@ fn buttons(p: &Popover) -> Vec<(SharedString, SharedString, ButtonKind, bool)> {
     }
 }
 
-pub fn confirm(req: ArmRequest, hints: bool, anchor: Option<Bounds<Pixels>>, then: impl FnOnce(ArmAnswer, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+pub(crate) fn confirm(req: ArmRequest, hints: bool, anchor: Option<Bounds<Pixels>>, then: impl FnOnce(ArmAnswer, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
     finish(None, window, cx);
     let checked = req.option.as_ref().is_some_and(|o| o.checked);
     // The risky answer isn't where the keyboard starts: Enter on it would be one key away from harm.
@@ -82,7 +82,7 @@ pub fn confirm(req: ArmRequest, hints: bool, anchor: Option<Bounds<Pixels>>, the
 
 /// Asks. `choices` go safe first: the safe one takes the keyboard, so Enter goes; `then` gets the
 /// chosen id, or `None`.
-pub fn ask_choice(req: ChoiceRequest, anchor: Option<Bounds<Pixels>>, then: impl FnOnce(Option<SharedString>, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+pub(crate) fn ask_choice(req: ChoiceRequest, anchor: Option<Bounds<Pixels>>, then: impl FnOnce(Option<SharedString>, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
     finish(None, window, cx);
     super::arm::disarm(window, cx);
     let safe = req.choices.iter().position(|c| c.primary && !c.disabled).or_else(|| req.choices.iter().position(|c| !c.disabled && !c.danger));
@@ -317,12 +317,12 @@ fn hint_key(text: &'static str) -> Div {
 }
 
 #[cfg(test)]
-pub fn is_open(cx: &App) -> bool {
+pub(crate) fn is_open(cx: &App) -> bool {
     Ui::get(cx).popover.is_some()
 }
 
 #[cfg(test)]
-pub fn age_for_test(cx: &mut App) {
+pub(crate) fn age_for_test(cx: &mut App) {
     if let Some(p) = Ui::get_mut(cx).popover.as_mut() {
         p.at -= std::time::Duration::from_secs(1);
     }

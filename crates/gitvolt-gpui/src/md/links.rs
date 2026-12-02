@@ -5,7 +5,7 @@ use super::ast::{RefKind, RefNode};
 use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ForgeKind {
+pub(crate) enum ForgeKind {
     Gitlab,
     Github,
     Forgejo,
@@ -13,7 +13,7 @@ pub enum ForgeKind {
 
 /// `commit`: a commit id, or `worktree`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MdContext {
+pub(crate) enum MdContext {
     /// An MR/PR view: its tab, by the core's repository id.
     Forge { repo: u32 },
     /// A file's rendered view.
@@ -21,7 +21,7 @@ pub enum MdContext {
 }
 
 impl MdContext {
-    pub fn repo(&self) -> u32 {
+    pub(crate) fn repo(&self) -> u32 {
         match self {
             MdContext::Forge { repo } | MdContext::File { repo, .. } => *repo,
         }
@@ -29,26 +29,26 @@ impl MdContext {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Project {
-    pub path: String,
+pub(crate) struct Project {
+    pub(crate) path: String,
     /// Without a trailing `/`.
-    pub web_url: String,
-    pub host: String,
-    pub default_branch: Option<String>,
-    pub id: Option<u64>,
+    pub(crate) web_url: String,
+    pub(crate) host: String,
+    pub(crate) default_branch: Option<String>,
+    pub(crate) id: Option<u64>,
 }
 
 /// The full id of a loaded commit from its prefix.
-pub type FullSha = Rc<dyn Fn(&str) -> Option<String>>;
+type FullSha = Rc<dyn Fn(&str) -> Option<String>>;
 
 /// What resolving needs (`LinkEnv`): the tab's forge, and the commits it has loaded.
 #[derive(Clone, Default)]
-pub struct LinkEnv {
-    pub kind: Option<ForgeKind>,
-    pub project: Option<Project>,
-    pub full_sha: Option<FullSha>,
+pub(crate) struct LinkEnv {
+    pub(crate) kind: Option<ForgeKind>,
+    pub(crate) project: Option<Project>,
+    pub(crate) full_sha: Option<FullSha>,
     /// The repository and remote `@user`'s card is looked up on.
-    pub users: Option<(u32, String)>,
+    pub(crate) users: Option<(u32, String)>,
 }
 
 impl LinkEnv {
@@ -59,7 +59,7 @@ impl LinkEnv {
 
 /// What a link does on a plain click.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LinkTarget {
+pub(crate) enum LinkTarget {
     Mr { number: u64, web_url: String },
     Commit { sha: String, web_url: Option<String> },
     File { path: String, commit: String, anchor: Option<String> },
@@ -69,7 +69,7 @@ pub enum LinkTarget {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ImageSource {
+pub(crate) enum ImageSource {
     Forge { url: String },
     Remote { url: String, host: String },
     Repo { path: String, commit: String },
@@ -77,9 +77,9 @@ pub enum ImageSource {
     None,
 }
 
-/// `resolveRepoPath`: `href` relative to `from_file`, a normalized path from the repository's root, percent-decoded
-/// here, once. `None`: it climbs above the root, names nothing, or a segment doesn't decode or decodes to a separator.
-pub fn resolve_repo_path(from_file: &str, href: &str) -> Option<String> {
+/// `href` relative to `from_file`, a normalized path from the repository's root, percent-decoded
+/// here, once. `None`: it climbs above the root, names nothing, or a segment doesn't decode or decodes to a separator (web: `resolveRepoPath`).
+fn resolve_repo_path(from_file: &str, href: &str) -> Option<String> {
     let path = href.split('?').next().unwrap_or("");
     if path.is_empty() {
         return None;
@@ -109,8 +109,8 @@ pub fn resolve_repo_path(from_file: &str, href: &str) -> Option<String> {
     (!out.is_empty()).then(|| out.join("/"))
 }
 
-/// `decodeURIComponent`: `None` for a malformed escape or what isn't UTF-8.
-pub fn percent_decode(s: &str) -> Option<String> {
+/// `None` for a malformed escape or what isn't UTF-8 (web: `decodeURIComponent`).
+fn percent_decode(s: &str) -> Option<String> {
     if !s.contains('%') {
         return Some(s.to_string());
     }
@@ -164,7 +164,7 @@ fn dash(kind: ForgeKind) -> &'static str {
 }
 
 /// `https://github.com` for `https://github.com/o/r`; a GitLab instance may live under a path.
-pub fn web_root(p: &Project) -> String {
+fn web_root(p: &Project) -> String {
     let tail = format!("/{}", p.path);
     if p.web_url.to_ascii_lowercase().ends_with(&tail.to_ascii_lowercase()) {
         p.web_url[..p.web_url.len() - tail.len()].to_string()
@@ -207,7 +207,7 @@ fn blob_url(kind: ForgeKind, web: &str, branch: &str, path: &str) -> String {
 }
 
 /// `encodeURIComponent`.
-pub fn encode_component(s: &str) -> String {
+fn encode_component(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')') {
@@ -219,7 +219,7 @@ pub fn encode_component(s: &str) -> String {
     out
 }
 
-pub fn target_of_reference(env: &LinkEnv, node: &RefNode) -> LinkTarget {
+pub(crate) fn target_of_reference(env: &LinkEnv, node: &RefNode) -> LinkTarget {
     let (Some(kind), Some(p)) = (env.kind, env.project.as_ref()) else {
         if node.kind == RefKind::Commit
             && let Some(full) = node.sha.as_deref().and_then(|s| env.sha(s))
@@ -302,7 +302,7 @@ fn forge_target(env: &LinkEnv, url: &str) -> Option<LinkTarget> {
     }
 }
 
-pub fn target_of_href(env: &LinkEnv, ctx: &MdContext, href: &str) -> LinkTarget {
+pub(crate) fn target_of_href(env: &LinkEnv, ctx: &MdContext, href: &str) -> LinkTarget {
     let raw = href.trim();
     if raw.is_empty() {
         return LinkTarget::Inert;
@@ -336,7 +336,7 @@ pub fn target_of_href(env: &LinkEnv, ctx: &MdContext, href: &str) -> LinkTarget 
 }
 
 /// Ctrl+click's URL: the forge page when there is one, else the external URL.
-pub fn browser_url_for(env: &LinkEnv, ctx: &MdContext, target: &LinkTarget) -> Option<String> {
+pub(crate) fn browser_url_for(env: &LinkEnv, ctx: &MdContext, target: &LinkTarget) -> Option<String> {
     match target {
         LinkTarget::Mr { web_url, .. } => Some(web_url.clone()),
         LinkTarget::Commit { sha, web_url } => web_url.clone().or_else(|| Some(commit_url(env.kind?, &env.project.as_ref()?.web_url, sha))),
@@ -354,7 +354,7 @@ pub fn browser_url_for(env: &LinkEnv, ctx: &MdContext, target: &LinkTarget) -> O
 }
 
 /// The hover tooltip: the full target first.
-pub fn link_tooltip(env: &LinkEnv, ctx: &MdContext, target: &LinkTarget) -> Option<String> {
+pub(crate) fn link_tooltip(env: &LinkEnv, ctx: &MdContext, target: &LinkTarget) -> Option<String> {
     match target {
         LinkTarget::Mr { number, .. } => Some(format!("Open {} in GitVolt", mr_ref(env.kind.unwrap_or(ForgeKind::Gitlab), *number))),
         LinkTarget::Commit { sha, web_url } => Some(web_url.clone().unwrap_or_else(|| format!("Select {} in the graph", &sha[..sha.len().min(7)]))),
@@ -373,7 +373,7 @@ fn mr_ref(kind: ForgeKind, n: u64) -> String {
 
 const GITHUB_IMAGE_HOSTS: [&str; 4] = ["user-images.githubusercontent.com", "private-user-images.githubusercontent.com", "raw.githubusercontent.com", "avatars.githubusercontent.com"];
 
-pub fn data_image(s: &str) -> bool {
+pub(crate) fn data_image(s: &str) -> bool {
     let lower = s.to_ascii_lowercase();
     ["png", "gif", "jpeg", "webp"].iter().any(|k| {
         let head = format!("data:image/{k};base64,");
@@ -387,7 +387,7 @@ fn host_of(url: &str) -> Option<String> {
     (!auth.contains('@') && !auth.is_empty()).then(|| auth.to_ascii_lowercase())
 }
 
-/// `forgeImageHost`: never on Forgejo, whose images load on a click like any host's.
+/// Never on Forgejo, whose images load on a click like any host's (web: `forgeImageHost`).
 fn forge_image_host(kind: Option<ForgeKind>, p: &Project, host: &str) -> bool {
     if kind == Some(ForgeKind::Forgejo) {
         return false;
@@ -399,7 +399,7 @@ fn forge_image_host(kind: Option<ForgeKind>, p: &Project, host: &str) -> bool {
 }
 
 /// `resolveImage`.
-pub fn resolve_image(env: &LinkEnv, ctx: &MdContext, src: &str) -> ImageSource {
+pub(crate) fn resolve_image(env: &LinkEnv, ctx: &MdContext, src: &str) -> ImageSource {
     let s = src.trim();
     if s.is_empty() {
         return ImageSource::None;
@@ -449,8 +449,8 @@ pub fn resolve_image(env: &LinkEnv, ctx: &MdContext, src: &str) -> ImageSource {
     ImageSource::None
 }
 
-/// `isVideoSrc`: the extensions GitLab renders an image link to as a video.
-pub fn is_video_src(src: &str) -> bool {
+/// The extensions GitLab renders an image link to as a video (web: `isVideoSrc`).
+pub(crate) fn is_video_src(src: &str) -> bool {
     let path = src.trim().split(['?', '#']).next().unwrap_or("");
     let lower = path.to_ascii_lowercase();
     [".mp4", ".m4v", ".mov", ".webm", ".ogv"].iter().any(|e| lower.ends_with(e))

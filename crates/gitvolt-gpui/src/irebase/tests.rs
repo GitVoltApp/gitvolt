@@ -1,0 +1,177 @@
+use super::*;
+use crate::app::GitVolt;
+use crate::write::call;
+use serde_json::json;
+use crate::write::testing::Fixture;
+use std::prelude::v1::test;
+
+#[test]
+fn a_prediction_reads_its_conflicts_or_why_there_are_none() {
+    let v = prediction_view(&json!({ "rows": [{ "oid": "a", "conflicts": ["x.txt"] }, { "oid": "b", "conflicts": [] }], "off": null }));
+    assert_eq!(v.by_row.get("a").map(Vec::len), Some(1));
+    assert!(!v.by_row.contains_key("b"));
+    assert_eq!(prediction_view(&json!({ "rows": [], "off": "Superseded" })).note.as_deref(), Some("Superseded"));
+}
+
+/// A fixture: five commits on `main` above `Second`.
+async fn fixture() -> (Fixture, String) {
+    let f = Fixture::new().await;
+    let base = f.git(&["rev-parse", "HEAD"]);
+    for i in 1..=5 {
+        f.write(&format!("f{i}.txt"), &format!("{i}\n"));
+        f.git(&["add", "."]);
+        f.git(&["commit", "-qm", &format!("Commit {i}")]);
+    }
+    (f, base)
+}
+
+fn subjects(f: &Fixture) -> Vec<String> {
+    f.git(&["log", "--format=%s", "-6"]).lines().map(str::to_string).collect()
+}
+
+#[tokio::test]
+async fn a_plan_goes_through_the_core_as_the_editor_says() {
+    let (f, base) = fixture().await;
+    let plan = f.ok(call("rebasePlan", json!({ "repo": crate::app::core_repo(f.repo), "worktree": f.worktree, "branch": "main", "base": base }))).await;
+    let mut s = from_plan(&plan, None);
+    let oid = |s: &EditorState, sub: &str| s.rows.iter().find(|r| r.summary == sub).unwrap().oid.clone();
+    assert_eq!(s.rows.len(), 5);
+    // Reorder, squash, reword, drop.
+    let (c5, c4, c3, c2) = (oid(&s, "Commit 5"), oid(&s, "Commit 4"), oid(&s, "Commit 3"), oid(&s, "Commit 2"));
+    move_rows(&mut s, std::slice::from_ref(&c5), 2);
+    set_actions(&mut s, std::slice::from_ref(&c2), RowAction::Drop);
+    set_actions(&mut s, std::slice::from_ref(&c3), RowAction::Reword);
+    edit_message(&mut s, &c3, "Reworded three");
+    set_actions(&mut s, std::slice::from_ref(&c4), RowAction::Squash);
+    let (rows, chips) = to_request(&s);
+    let body = call("interactiveRebase", json!({ "repo": crate::app::core_repo(f.repo), "worktree": f.worktree, "branch": s.branch, "base": s.base.name, "expect": s.expect, "rows": rows, "chips": chips, "confirm": { "autostash": false } }));
+    let out = f.ok(body).await;
+    assert_eq!(out["outcome"]["status"], "done");
+    assert_eq!(subjects(&f), ["Reworded three", "Commit 5", "Commit 1", "Second", "Base"]);
+    let body = f.git(&["log", "-1", "--format=%B", "HEAD"]);
+    assert!(body.starts_with("Reworded three"), "{body}");
+    assert!(!f.path.join("f2.txt").exists(), "the dropped commit's file went");
+    assert!(f.path.join("f4.txt").exists(), "the squashed one's stayed");
+}
+
+#[tokio::test]
+async fn an_edit_stop_is_about_to_commit_and_continue_goes_on() {
+    let (f, base) = fixture().await;
+    let plan = f.ok(call("rebasePlan", json!({ "repo": crate::app::core_repo(f.repo), "worktree": f.worktree, "branch": "main", "base": base }))).await;
+    let mut s = from_plan(&plan, None);
+    let c3 = s.rows.iter().find(|r| r.summary == "Commit 3").unwrap().oid.clone();
+    set_actions(&mut s, std::slice::from_ref(&c3), RowAction::Edit);
+    let (rows, chips) = to_request(&s);
+    let out = f.ok(call("interactiveRebase", json!({ "repo": crate::app::core_repo(f.repo), "worktree": f.worktree, "branch": s.branch, "base": s.base.name, "expect": s.expect, "rows": rows, "chips": chips, "confirm": { "autostash": false } }))).await;
+    assert_eq!(out["outcome"]["status"], "stopped");
+    let graph = f.api.graph_payload(f.repo, Some(100), None, None, None, None).await.unwrap();
+    let progress = serde_json::to_value(&graph).unwrap()["inProgress"][&f.worktree].clone();
+    let op = progress.clone();
+    assert_eq!(op["kind"], "rebase");
+    assert!(op["editBase"].is_string(), "GitVolt's stop has HEAD on the parent: {op}");
+    assert_eq!(f.git(&["diff", "--cached", "--name-only"]), "f3.txt", "its changes staged");
+    let out = f.ok(call("rebaseControl", json!({ "repo": crate::app::core_repo(f.repo), "worktree": f.worktree, "action": "continue", "message": null }))).await;
+    assert_eq!(out["outcome"]["status"], "done");
+    assert_eq!(subjects(&f)[..3], ["Commit 5", "Commit 4", "Commit 3"]);
+}
+
+fn open_plan(window: &WindowHandle<GitVolt>, vcx: &mut VisualTestContext) {
+    window
+        .update(vcx, |v, _, cx| {
+            let row = |o: &str| json!({ "oid": o, "summary": o, "message": format!("{o}\n"), "authorName": "x", "authorEmail": "x@example.com" });
+            let plan = json!({ "branch": "main", "base": "t", "baseOid": "b", "baseSummary": "B", "baseChips": [], "merges": 0, "rows": [row("c"), row("b1"), row("a")], "chips": [], "branches": [], "expect": {} });
+            let ctx = WriteCtx { repo: 1, worktree: "/w".into() };
+            v.show_rebase_plan(1, ctx, OpenRebase { branch: "main".into(), base: "t".into(), preset: None }, &plan, cx);
+        })
+        .unwrap();
+    vcx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_keys_walk_the_rows_set_their_actions_and_esc_cancels(cx: &mut TestAppContext) {
+    let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+    open_plan(&window, &mut vcx);
+    let read = |window: &WindowHandle<GitVolt>, vcx: &mut VisualTestContext| window.read_with(vcx, |v, _| v.tabs[0].rebase.as_ref().map(|s| (s.state.selected.clone(), s.state.rows.iter().map(|r| r.action).collect::<Vec<_>>(), s.state.rows.iter().map(|r| r.oid.clone()).collect::<Vec<_>>()))).unwrap();
+    vcx.simulate_keystrokes("down");
+    assert_eq!(read(&window, &mut vcx).unwrap().0, ["c"]);
+    vcx.simulate_keystrokes("down d");
+    let (sel, actions, _) = read(&window, &mut vcx).unwrap();
+    assert_eq!(sel, ["a"], "the key moved on");
+    assert_eq!(actions[1], RowAction::Drop);
+    vcx.simulate_keystrokes("d");
+    let (sel, actions, _) = read(&window, &mut vcx).unwrap();
+    assert_eq!(sel, ["a"], "the last row stays");
+    assert_eq!(actions[2], RowAction::Drop);
+    vcx.simulate_keystrokes("up shift-up p");
+    let (sel, actions, _) = read(&window, &mut vcx).unwrap();
+    assert_eq!(sel, ["a"], "several rows: the one after the last selected");
+    assert_eq!(actions[..2], [RowAction::Pick, RowAction::Pick]);
+    vcx.simulate_keystrokes("up");
+    vcx.simulate_keystrokes("shift-up");
+    assert_eq!(read(&window, &mut vcx).unwrap().0.len(), 2, "a range");
+    vcx.simulate_keystrokes("down ctrl-up");
+    assert_eq!(read(&window, &mut vcx).unwrap().2, ["c", "a", "b1"], "the selected one moved a place");
+    vcx.simulate_keystrokes("ctrl-z");
+    assert_eq!(read(&window, &mut vcx).unwrap().2, ["c", "b1", "a"], "the plan's undo");
+    // An edited plan arms its Cancel first; a press of Esc again disarms it.
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(read(&window, &mut vcx).is_some(), "still open");
+    assert!(vcx.update(|_, cx| crate::ui::arm::is_armed(cx)));
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!vcx.update(|_, cx| crate::ui::arm::is_armed(cx)));
+    // Reset, then Esc closes at once.
+    window.update(&mut vcx, |v, _, cx| v.with_rebase(cx, |s, _| s.edit(reset))).unwrap();
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(read(&window, &mut vcx).is_none());
+}
+
+#[gpui::test]
+fn a_drag_past_the_threshold_moves_and_a_press_without_one_selects(cx: &mut TestAppContext) {
+    let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+    open_plan(&window, &mut vcx);
+    window
+        .update(&mut vcx, |v, _, cx| {
+            let s = v.tabs[0].rebase.as_mut().unwrap();
+            s.row_drag = Some(RowDrag { from: 0, group: vec![0], oids: vec!["c".into()], home: 0, to: 0, dy: 0., heights: vec![30., 30., 30.], start: point(px(0.), px(0.)), active: false, oid: "c".into(), shift: false, ctrl: false });
+            v.end_rebase_drag(cx);
+            assert_eq!(v.tabs[0].rebase.as_ref().unwrap().state.selected, ["c"], "a click");
+            let s = v.tabs[0].rebase.as_mut().unwrap();
+            s.row_drag = Some(RowDrag { from: 0, group: vec![0], oids: vec!["c".into()], home: 0, to: 0, dy: 0., heights: vec![30., 30., 30.], start: point(px(0.), px(0.)), active: false, oid: "c".into(), shift: false, ctrl: false });
+            let e = MouseMoveEvent { position: point(px(0.), px(2.)), pressed_button: Some(MouseButton::Left), modifiers: Modifiers::default() };
+            v.on_rebase_drag(&e, cx);
+            assert!(!v.tabs[0].rebase.as_ref().unwrap().row_drag.as_ref().unwrap().active, "under the threshold");
+            let e = MouseMoveEvent { position: point(px(0.), px(40.)), ..e };
+            v.on_rebase_drag(&e, cx);
+            v.end_rebase_drag(cx);
+            let oids: Vec<String> = v.tabs[0].rebase.as_ref().unwrap().state.rows.iter().map(|r| r.oid.clone()).collect();
+            assert_eq!(oids, ["b1", "c", "a"]);
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn undo_and_redo_walk_the_plan_and_the_selection_stays(cx: &mut TestAppContext) {
+    let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+    window
+        .update(&mut vcx, |v, _, cx| {
+            let plan = json!({ "branch": "main", "base": "t", "baseOid": "b", "baseSummary": "B", "baseChips": [], "merges": 0, "rows": [{ "oid": "a", "summary": "A", "message": "A\n", "authorName": "x", "authorEmail": "x@example.com" }], "chips": [], "branches": [], "expect": {} });
+            let ctx = WriteCtx { repo: 1, worktree: "/w".into() };
+            v.show_rebase_plan(1, ctx, OpenRebase { branch: "main".into(), base: "t".into(), preset: None }, &plan, cx);
+            let s = v.tabs[0].rebase.as_mut().unwrap();
+            s.state.selected = vec!["a".into()];
+            s.edit(|st| set_actions(st, &["a".to_string()], RowAction::Drop));
+            assert_eq!(s.past.len(), 1);
+            assert!(s.step(true));
+            assert_eq!(s.state.rows[0].action, RowAction::Pick);
+            assert_eq!(s.state.selected, ["a"]);
+            assert!(s.step(false));
+            assert_eq!(s.state.rows[0].action, RowAction::Drop);
+            s.editing = Some("a".into());
+            assert!(!s.step(true), "a message editor holds it");
+        })
+        .unwrap();
+}

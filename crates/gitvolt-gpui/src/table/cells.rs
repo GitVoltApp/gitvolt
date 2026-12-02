@@ -1,0 +1,179 @@
+//! The table's cells: the header's, the WIP row's, a commit's message and sha, and Load older commits.
+
+use crate::app::{GitVolt, icon};
+use crate::model::*;
+use crate::theme;
+use crate::ui::tooltip::tip;
+use gpui::prelude::*;
+use gpui::*;
+use super::{HeadContext, ColumnDrag, MessageCache, with_commas, SHA_PAD, WIP_DRAFT_H};
+
+fn status_count(glyph: &'static str, color: Hsla, n: u32) -> Option<Div> {
+    (n > 0).then(|| div().flex().flex_none().items_center().gap(px(2.)).text_size(px(11.)).text_color(theme::text_secondary()).child(icon(glyph, 12., color)).child(n.to_string()))
+}
+
+/// The WIP row's message: its draft box, the worktree's name, and the counts.
+pub(super) fn wip_cell(draft: Option<&Entity<crate::ui::input::TextInput>>, w: &WipCounts, width: f32, focused: bool) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .w(px(width))
+        .h(px(crate::metrics::row_h()))
+        .items_center()
+        .gap(px(8.))
+        .px(px(crate::metrics::cell_pad()))
+        .overflow_hidden()
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .w(px(116.))
+                .h(px(WIP_DRAFT_H))
+                .items_center()
+                .px(px(8.))
+                .bg(theme::wip_input_bg())
+                .border_1()
+                .border_color(if focused { theme::blue() } else { theme::wip_input_border() })
+                .rounded(px(4.))
+                .text_color(theme::text_normal())
+                .children(draft.cloned()),
+        )
+        .when_some(w.name.clone(), |d, n| d.child(div().min_w_0().truncate().text_color(theme::text_secondary()).child(n)))
+        .children(status_count("status-modified", theme::status_modified(), w.modified))
+        .children(status_count("status-added", theme::status_added(), w.added))
+        .children(status_count("status-deleted", theme::status_deleted(), w.deleted))
+        .children(status_count("status-renamed", theme::blue(), w.renamed))
+        .children(status_count("status-conflicted", theme::status_conflicted(), w.conflicted))
+}
+
+pub(super) fn head_cell(col: Col, width: f32, title: &'static str, name: &'static str, glyph: &'static str, head: &HeadContext, cx: &mut Context<GitVolt>) -> Stateful<Div> {
+    let start = head.clone();
+    let resizer = div()
+        .id(("col-resizer", col as usize))
+        .group("col-resizer")
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right(px(-4.))
+        .w(px(8.))
+        .cursor(CursorStyle::ResizeLeftRight)
+        .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            if e.click_count == 2 {
+                return this.reset_column(col, cx);
+            }
+            let Some(tab) = this.tabs.get(this.active) else { return };
+            this.column_drag = Some(ColumnDrag { col, x: e.position.x.as_f32(), start: start.cols, prefs: tab.column_prefs.clone(), available: start.available, graph_max: start.graph_max });
+        }))
+        .child(div().absolute().top(px(4.)).bottom(px(4.)).left(px(3.)).w(px(2.)).hover(|d| d.bg(theme::blue())));
+    let label: AnyElement = if is_collapsed(col, width) { tip(name, icon(glyph, 13., theme::text_secondary())).into_any_element() } else { div().min_w_0().truncate().child(title).into_any_element() };
+    div().id(("col-head", col as usize)).relative().flex().flex_none().w(px(width)).h_full().items_center().px(px(if col == Col::Sha { SHA_PAD } else { crate::metrics::cell_pad() })).child(label).child(resizer)
+}
+
+/// The Message cell: the summary, and after it what's dimmed (a stash's branch, a fold's and a hidden branch's marks, a body's
+/// first line), cut off first. `all_dim`: a ⋮ row's text.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn message_cell(width: f32, selected: bool, filter: bool, branch: bool, summary: SharedString, marks: Vec<AnyElement>, body: Option<SharedString>, dim: Hsla, all_dim: bool, group: SharedString, eased: &dyn Fn(u64, Hsla) -> Hsla) -> Div {
+    let color = if all_dim { dim } else if filter { theme::text_row_dimmed() } else if branch { theme::text_row_dimmed_branch() } else if selected { theme::text_selected() } else { theme::text_normal() };
+    let (color, dim) = (eased(1, color), eased(2, dim));
+    div()
+        .h(px(crate::metrics::row_h()))
+        .flex()
+        .flex_none()
+        .w(px(width))
+        .items_center()
+        .px(px(crate::metrics::cell_pad()))
+        .min_w_0()
+        .overflow_hidden()
+        .text_color(color)
+        .when(selected, |d| d.bg(theme::selected_row()))
+        .when(!selected, |d| d.group_hover(group, |d| d.bg(theme::hover_row())))
+        .child(div().flex_none().max_w_full().truncate().child(summary))
+        .children(marks)
+        .children(body.map(|t| div().flex_1().min_w_0().ml(px(10.)).truncate().text_color(dim).child(t)))
+}
+
+/// The SHA cell: the hash, which copies itself; a press on it doesn't select the row.
+pub(super) fn sha_cell(width: f32, row: &RowView, color: Hsla, selected: bool, group: SharedString, cx: &mut Context<GitVolt>) -> Div {
+    let id = row.id.to_string();
+    let base = div().font_family("JetBrains Mono").h(px(crate::metrics::row_h())).flex().flex_none().w(px(width)).items_center().px(px(SHA_PAD)).min_w_0().overflow_hidden().when(selected, |d| d.bg(theme::selected_row())).when(!selected, |d| d.group_hover(group, |d| d.bg(theme::hover_row())));
+    if row.sha.is_empty() {
+        return base;
+    }
+    let button = div().id(SharedString::from(format!("sha-{id}"))).cursor_pointer().text_color(color).hover(|d| d.text_color(theme::text_selected()).underline()).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, _, _, cx| this.copy_text(id.clone(), cx))).child(row.sha.clone());
+    base.child(tip("Copy full SHA", button))
+}
+
+/// The row after the last of a truncated graph: loads the next step.
+pub(super) fn load_older_row(repo: u32, loaded: u32, loading: bool, cx: &mut Context<GitVolt>) -> AnyElement {
+    let hint = if loading { "Loading…".to_string() } else { format!("{} more", with_commas(crate::app::GRAPH_LIMIT)) };
+    div()
+        .id("load-older")
+        .flex()
+        .h(px(crate::metrics::row_h()))
+        .items_center()
+        .gap(px(12.))
+        .px(px(12.))
+        .whitespace_nowrap()
+        .text_color(theme::text_secondary())
+        .child(
+            div()
+                .id("load-older-btn")
+                .flex()
+                .gap(px(8.))
+                .px(px(8.))
+                .py(px(1.))
+                .rounded(px(4.))
+                .text_color(if loading { theme::text_disabled() } else { theme::text_selected() })
+                .when(!loading, |d| {
+                    d.cursor_pointer().hover(|d| d.bg(theme::hover_row())).on_click(cx.listener(move |this, _, _, cx| {
+                        let limit = this.tabs.iter().find(|t| t.id == repo).map_or(crate::app::GRAPH_LIMIT, |t| t.limit) + crate::app::GRAPH_LIMIT;
+                        this.load_deep(repo, limit, None, cx);
+                    }))
+                })
+                .child("Load older commits")
+                .child(div().text_color(theme::text_secondary()).child(hint)),
+        )
+        .child(format!("{} commits loaded", with_commas(loaded)))
+        .into_any_element()
+}
+
+/// The whole message, once it's read; the summary meanwhile.
+pub(super) fn message_card(id: &str, summary: &SharedString, cache: &MessageCache, this: &WeakEntity<GitVolt>, cx: &mut App) -> AnyElement {
+    let known = cache.borrow().get(id).cloned();
+    let text = match known {
+        Some(Some(t)) => t,
+        Some(None) => summary.clone(),
+        None => {
+            cache.borrow_mut().insert(id.to_string(), None);
+            let (this, id) = (this.clone(), id.to_string());
+            cx.defer(move |cx| {
+                this.update(cx, |v, cx| v.read_message(id, cx)).ok();
+            });
+            summary.clone()
+        }
+    };
+    // `.hover-tooltip.msg-tooltip`: as wide as the message, up to 600 by 400; the summary semibold, the body under it.
+    let (summary, body) = match text.split_once("\n\n") {
+        Some((s, b)) => (SharedString::from(s.to_string()), Some(SharedString::from(b.to_string()))),
+        None => (text, None),
+    };
+    div()
+        .flex_none()
+        .max_w(px(600.))
+        .max_h(px(400.))
+        .overflow_hidden()
+        .px(px(8.))
+        .py(px(5.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(theme::section_border())
+        .bg(theme::panel_bg1())
+        .text_color(theme::text_selected())
+        .text_size(px(12.))
+        .line_height(px(16.8))
+        .shadow(crate::ui::shadow(theme::shadow_tooltip(), 2., 8.))
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(summary))
+        .children(body.map(|b| div().mt(px(8.)).text_color(theme::text_normal()).child(b)))
+        .into_any_element()
+}

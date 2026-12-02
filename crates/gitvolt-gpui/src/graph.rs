@@ -13,15 +13,15 @@ const SHADE_W: f32 = 12.;
 const DOT_EVERY: f32 = 2. * LINE_W;
 
 #[derive(Clone, Copy)]
-pub struct RowGeometry {
+pub(crate) struct RowGeometry {
     /// Where the row's chips end, from the row's left.
-    pub chips_end: f32,
+    pub(crate) chips_end: f32,
     /// Where the graph column starts, from the row's left.
-    pub graph_x: f32,
-    pub graph_w: f32,
-    pub clipped: bool,
-    pub selected: bool,
-    pub head: bool,
+    pub(crate) graph_x: f32,
+    pub(crate) graph_w: f32,
+    pub(crate) clipped: bool,
+    pub(crate) selected: bool,
+    pub(crate) head: bool,
 }
 
 fn vline(window: &mut Window, x: Pixels, top: Pixels, bottom: Pixels, color: Hsla) {
@@ -49,8 +49,8 @@ fn patterned(window: &mut Window, x: Pixels, top: f32, bottom: f32, origin_y: Pi
     }
 }
 
-/// `strokeOf`: a ⋮ row's line in from its tip above is dotted too, as its line on down; the layout draws that one solid.
-pub fn stroke_of(seg: Seg, row: &RowView) -> Seg {
+/// A ⋮ row's line in from its tip above is dotted too, as its line on down; the layout draws that one solid (web: `strokeOf`).
+pub(crate) fn stroke_of(seg: Seg, row: &RowView) -> Seg {
     let into_fold = row.kind == NodeKind::Collapsed && seg.half == HALF_TOP && seg.to == row.lane && !seg.dashed;
     Seg { dotted: seg.dotted || into_fold, ..seg }
 }
@@ -127,7 +127,7 @@ fn paint_node(window: &mut Window, cx: &mut App, row: &RowView, c: Point<Pixels>
 
 /// Paints row `row` (index `ix`) in `bounds`, the whole row: the labels column's connector, the
 /// graph column's band, lines, node and rail. The cells' text goes on top, as elements.
-pub fn paint_row(bounds: Bounds<Pixels>, row: &RowView, ix: usize, g: RowGeometry, picture: Option<Arc<RenderImage>>, window: &mut Window, cx: &mut App) {
+pub(crate) fn paint_row(bounds: Bounds<Pixels>, row: &RowView, ix: usize, g: RowGeometry, picture: Option<Arc<RenderImage>>, window: &mut Window, cx: &mut App) {
     let color = theme::lane(row.color as usize);
     let origin = point(bounds.origin.x + px(g.graph_x), bounds.origin.y);
     let column_end = origin.x + px(g.graph_w);

@@ -1,0 +1,350 @@
+//! Opening, reloading and closing tabs (`ui/src/tabs/*`, `ui/src/open/*`).
+
+use crate::model::{GraphView, graph_view};
+use crate::sidebar::{Section, sections_of};
+use gitvolt_core::api::Request;
+use gpui::prelude::*;
+use gpui::*;
+use std::rc::Rc;
+use super::{CORE_BITS, core_repo, GitVolt};
+use super::tab::{OpenAs, Tab};
+
+impl GitVolt {
+    /// The tabs on one of the core's repositories.
+    pub(super) fn tabs_on(&self, repo: u32) -> Vec<u32> {
+        self.tabs.iter().filter(|t| !t.is_open_tab() && core_repo(t.id) == repo).map(|t| t.id).collect()
+    }
+
+    /// A tab id free on `repo`: the first tab is plainly the repository's id.
+    fn free_tab_id(&self, repo: u32) -> u32 {
+        (0..).map(|n| repo | (n << CORE_BITS)).find(|id| !self.tabs.iter().any(|t| t.id == *id)).unwrap_or(repo)
+    }
+
+    /// Opens a path; an active Open tab takes it (a fresh start opens the folder in its only tab).
+    pub(crate) fn open(&mut self, path: String, cx: &mut Context<Self>) {
+        let here = self.tabs.get(self.active).filter(|t| t.is_open_tab()).map(|t| t.id);
+        self.open_in(path, here, cx);
+    }
+
+    /// `in_tab`: the Open tab the repository takes the place of.
+    pub(crate) fn open_in(&mut self, path: String, in_tab: Option<u32>, cx: &mut Context<Self>) {
+        self.open_as(OpenAs { path, in_tab, new_tab: false, alias: None, at: None, activate: true }, cx);
+    }
+
+    /// "Open in a new tab": a second tab on the same repository, whichever worktree this path is.
+    fn open_new_tab(&mut self, path: String, cx: &mut Context<Self>) {
+        self.open_as(OpenAs { path, in_tab: None, new_tab: true, alias: None, at: None, activate: true }, cx);
+    }
+
+    /// The tab already showing it, else one of its own on the same repository (web: `openWorktreeTab`).
+    pub(crate) fn open_worktree_tab(&mut self, path: String, cx: &mut Context<Self>) {
+        if let Some(i) = self.tabs.iter().position(|t| !t.is_open_tab() && t.worktree == path) {
+            self.active = i;
+            self.save_tabs(cx);
+            cx.notify();
+            return;
+        }
+        self.open_new_tab(path, cx);
+    }
+
+    pub(crate) fn open_as(&mut self, how: OpenAs, cx: &mut Context<Self>) {
+        let OpenAs { path, in_tab, new_tab, alias, at: place, activate } = how;
+        let asked = path.clone();
+        let api = self.api.clone();
+        let opened = self.rt.spawn(async move {
+            let v = api.dispatch(Request::OpenRepo { path }).await?;
+            let id = v["id"].as_u64().unwrap_or(0) as u32;
+            api.dispatch(Request::WatchRepo { repo: crate::app::core_repo(id) }).await?;
+            Ok::<_, gitvolt_core::error::GbError>((id, v["name"].as_str().unwrap_or_default().to_string(), v["worktree"].as_str().unwrap_or_default().to_string(), v["path"].as_str().unwrap_or_default().to_string()))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = opened.await;
+            this.update(cx, |this, cx| match result {
+                Ok(Ok((id, name, worktree, repo_path))) => {
+                    crate::bench::mark("repo_open");
+                    this.note_recent(&repo_path, &name);
+                    let spot = in_tab.and_then(|t| this.tabs.iter().position(|x| x.id == t));
+                    // Already showing that worktree: there it goes, unless a tab of its own was asked for.
+                    let already = this.tabs.iter().position(|t| core_repo(t.id) == id && !t.is_open_tab() && t.worktree == worktree).filter(|_| !new_tab);
+                    if let Some(i) = already {
+                        if activate {
+                            this.active = i;
+                        }
+                        if let Some(s) = spot {
+                            let on = this.tabs[i].id;
+                            this.tabs.remove(s);
+                            this.active = this.tabs.iter().position(|t| t.id == on).unwrap_or(0);
+                        }
+                    } else {
+                        let opened = crate::tabs::Opened { id, name: name.clone(), worktree: worktree.clone(), path: repo_path.clone() };
+                        match spot {
+                            Some(s) => {
+                                let state = this.tabs[s].state_id.clone();
+                                this.tabs.remove(s);
+                                this.add_opened_tab(opened, alias.clone(), Some(state), s, cx);
+                                if activate {
+                                    this.active = s;
+                                }
+                            }
+                            None => {
+                                let at = place.unwrap_or(if this.tabs.is_empty() { 0 } else { (this.active + 1).min(this.tabs.len()) }).min(this.tabs.len());
+                                let state = this.add_opened_tab(opened, alias.clone(), None, at, cx);
+                                if activate {
+                                    this.active = at;
+                                }
+                                this.take_into_pending_group(&state, cx);
+                            }
+                        }
+                    }
+                    this.save_tabs(cx);
+                    cx.notify();
+                }
+                Ok(Err(e)) => this.open_failed(in_tab, &asked, e.message, cx),
+                Err(e) => this.open_failed(in_tab, &asked, e.to_string(), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A tab on what the core opened, at `at`; its state id, given or new.
+    pub(crate) fn add_opened_tab(&mut self, o: crate::tabs::Opened, alias: Option<String>, state_id: Option<String>, at: usize, cx: &mut Context<Self>) -> String {
+        let id = self.free_tab_id(o.id);
+        let mut tab = Tab::new(id, alias.clone().unwrap_or_else(|| o.name.clone()).into(), cx);
+        tab.alias = alias;
+        tab.repo_name = o.name.into();
+        tab.worktree = o.worktree.clone();
+        tab.repo_path = o.path;
+        if let Some(s) = state_id {
+            tab.state_id = s;
+        }
+        let state = tab.state_id.clone();
+        self.restore_columns(&mut tab);
+        self.tabs.insert(at.min(self.tabs.len()), tab);
+        self.load_lfs(id, false, false, cx);
+        self.read_repo_info(id, cx);
+        self.list_openers(id, cx);
+        self.load_journal(id, o.worktree, cx);
+        self.reload(id, cx);
+        state
+    }
+
+    /// Reads the tab's graph and sidebar, parsed and formatted off the UI thread.
+    pub(crate) fn reload(&mut self, repo: u32, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        if tab.loading {
+            tab.again = true;
+            return;
+        }
+        tab.loading = true;
+        let api = self.api.clone();
+        let worktree = tab.worktree.clone();
+        let limit = tab.limit;
+        let (view, pin) = self.graph_options(repo);
+        let read = self.rt.spawn(async move {
+            // The tab's own worktree: its HEAD, labels and row-0 WIP, as `withActive` and the core's `active` have them.
+            let graph = api.graph_payload(core_repo(repo), Some(limit), pin, None, (!worktree.is_empty()).then(|| worktree.clone()), view).await?;
+            let mut sidebar = api.dispatch(Request::Sidebar { repo: crate::app::core_repo(repo) }).await?;
+            crate::sidebar::with_active_sidebar(&mut sidebar, &worktree);
+            let view_json = graph.view.as_ref().and_then(|v| serde_json::to_value(v).ok());
+            let sections = SendSections(sections_of(&sidebar, &worktree, view_json.as_ref()));
+            Ok::<_, gitvolt_core::error::GbError>((SendGraph(graph_view(&graph)), sections, sidebar))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = read.await;
+            this.update(cx, |this, cx| {
+                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                tab.loading = false;
+                let was_wip = tab.is_wip_selected();
+                match result {
+                    Ok(Ok((graph, sections, raw))) => {
+                        tab.sidebar = Rc::new(raw);
+                        // The selection follows its commit across a reload.
+                        // What's on screen stays where it was: the selected commit if it shows, else the top row.
+                        if let Some(old) = tab.graph.as_ref() {
+                            let handle = tab.list.0.borrow().base_handle.clone();
+                            let (top, view) = (-handle.offset().y.as_f32(), handle.bounds().size.height.as_f32());
+                            let on_screen = tab.selected.filter(|i| (*i as f32 + 1.) * crate::metrics::row_h() > top && (*i as f32) * crate::metrics::row_h() < top + view);
+                            let anchor = on_screen.or(Some((top / crate::metrics::row_h()).floor() as usize));
+                            if let Some(a) = anchor
+                                && let Some(id) = old.rows.get(a).map(|r| r.id.clone())
+                                && let Some(now) = graph.0.by_sha.get(id.as_ref())
+                                && *now != a
+                            {
+                                let to = (top + (*now as f32 - a as f32) * crate::metrics::row_h()).max(0.);
+                                handle.set_offset(point(handle.offset().x, px(-to)));
+                            }
+                        }
+                        let selected = tab.selected.and_then(|i| tab.graph.as_ref()?.rows.get(i)).map(|r| r.id.to_string());
+                        tab.selected = selected.and_then(|id| graph.0.by_sha.get(&id).copied());
+                        let before: Vec<SharedString> = if tab.picks.rows.is_empty() { Vec::new() } else { tab.graph.as_ref().map_or(Vec::new(), |g| g.rows.iter().map(|r| r.id.clone()).collect()) };
+                        tab.graph = Some(Rc::new(graph.0));
+                        // Its rows are laid out on the old graph's lanes.
+                        tab.reveal = None;
+                        crate::bench::mark("graph_read");
+                        tab.side.sections = sections.0;
+                        tab.side.adopt_prefs(&this.profile["repos"][tab.repo_path.as_str()]);
+                        tab.sync_mr_section(cx);
+                        tab.side.relist(cx);
+                        tab.error = None;
+                        this.sync_row_drafts(repo, cx);
+                        this.sync_paused(repo);
+                        this.check_amend(repo, cx);
+                        this.after_stop(repo, cx);
+                        this.remap_picks(repo, &before, cx);
+                    }
+                    Ok(Err(e)) => tab.error = Some(e.message.into()),
+                    Err(e) => tab.error = Some(e.to_string().into()),
+                }
+                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                // A WIP row that's gone (the last change committed) leaves the panel with it; a commit
+                // that's gone (undone) too.
+                if (was_wip && !tab.is_wip_selected()) || (tab.selected.is_none() && tab.compare.is_none() && tab.picks.rows.is_empty() && tab.revealed.is_none()) {
+                    tab.selected = None;
+                    tab.commit = None;
+                    tab.files = None;
+                }
+                let again = std::mem::take(&mut tab.again);
+                let pending = tab.select_after_load.take_if(|sha| tab.graph.as_ref().is_some_and(|g| g.by_sha.contains_key(sha.as_str())));
+                let wip_row = std::mem::take(&mut tab.reveal_wip).then(|| tab.graph.as_ref().and_then(|g| g.rows.iter().position(|r| r.worktree.as_deref() == Some(tab.worktree.as_str())))).flatten();
+                if again {
+                    this.reload(repo, cx);
+                }
+                if let Some(row) = wip_row {
+                    this.select(row, cx);
+                }
+                if let Some(sha) = pending {
+                    this.go_to_sha(&sha, cx);
+                }
+                let waiting = this.tabs.iter_mut().find(|t| t.id == repo).map_or(Vec::new(), |t| std::mem::take(&mut t.after_reload));
+                for f in waiting {
+                    f(this, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The journal's pause, where the operation's status reads it.
+    pub(super) fn sync_paused(&mut self, repo: u32) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == repo) else { return };
+        let worktree = tab.wip_worktree().unwrap_or(tab.worktree.as_str()).to_string();
+        let paused = self.ops.journal(repo, &worktree).and_then(|j| j.paused.clone());
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) {
+            tab.paused = paused;
+        }
+    }
+
+    /// `ConflictBanner`'s watcher, per reload of the tab's worktree: an operation that ended outside GitVolt with its
+    /// journal entry paused settles once; a new stop selects the WIP row, which holds the operation. It waits while
+    /// a merge, rebase or pull of the repo runs: those states are transient.
+    fn after_stop(&mut self, repo: u32, cx: &mut Context<Self>) {
+        if self.integrating(repo) {
+            return;
+        }
+        let Some(tab) = self.tabs.iter().find(|t| t.id == repo) else { return };
+        let worktree = tab.worktree.clone();
+        let Some(g) = tab.graph.clone() else { return };
+        let progress = g.in_progress.get(&worktree);
+        if progress.is_none() {
+            let Some(entry) = self.ops.journal(repo, &worktree).and_then(|j| j.paused.as_ref()).map(|p| p.entry) else { return };
+            let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+            if tab.settled.insert(entry) {
+                let ctx = crate::write::WriteCtx { repo, worktree: worktree.clone() };
+                let w = crate::write::Write::new(&ctx, move |_| crate::write::call("settlePaused", serde_json::json!({ "repo": crate::app::core_repo(repo), "worktree": worktree }))).on_end(move |this, ok, _| {
+                    if !ok && let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) {
+                        tab.settled.remove(&entry);
+                    }
+                });
+                self.write(w, cx);
+            }
+            return;
+        }
+        let Some(p) = progress else { return };
+        let stop = crate::commit_box::operation_view(p, None, None, &|_| None, &|_| None).stop;
+        let is_active = self.tabs.get(self.active).is_some_and(|t| t.id == repo);
+        let Some(wip_row) = g.rows.iter().position(|r| r.worktree.as_deref() == Some(worktree.as_str())) else { return };
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        if !is_active || tab.stops_shown.contains(&stop) {
+            return;
+        }
+        tab.stops_shown.insert(stop);
+        // Already there with a file open (a click beat it): leave the view alone.
+        if tab.selected == Some(wip_row) && tab.diff.is_some() {
+            return;
+        }
+        if tab.selected != Some(wip_row) {
+            self.select(wip_row, cx);
+        }
+    }
+
+    /// Reads a deeper window; `select` once it holds that commit.
+    pub(crate) fn load_deep(&mut self, repo: u32, limit: u32, select: Option<String>, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        tab.limit = tab.limit.max(limit);
+        tab.select_after_load = select;
+        self.reload(repo, cx);
+    }
+
+    pub(crate) fn close_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix >= self.tabs.len() {
+            return;
+        }
+        // A hidden tab's unsaved merge is shown, to be asked about.
+        if ix != self.active && self.tabs[ix].merge_dirty() {
+            self.active = ix;
+            cx.notify();
+        }
+        if ix == self.active && self.ask_unsaved(move |v, cx| v.close_tab(ix, cx), cx) {
+            return;
+        }
+        let tab = self.tabs.remove(ix);
+        if !tab.is_open_tab() {
+            self.closed_tabs.push(crate::tabs::ClosedTab { path: tab.worktree.clone(), alias: tab.alias.clone(), index: ix });
+            if self.closed_tabs.len() > 20 {
+                self.closed_tabs.remove(0);
+            }
+            // The last tab on it stops watching.
+            if !self.tabs.iter().any(|t| core_repo(t.id) == core_repo(tab.id) && !t.is_open_tab()) {
+                let api = self.api.clone();
+                self.rt.spawn(async move { api.dispatch(Request::UnwatchRepo { repo: crate::app::core_repo(tab.id) }).await });
+            }
+        }
+        self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        // With no tab open, the Open Repository screen.
+        if self.tabs.is_empty() {
+            self.open_blank_tab(cx);
+        }
+        self.save_tabs(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn close_other_tabs(&mut self, ix: usize, cx: &mut Context<Self>) {
+        for i in (0..self.tabs.len()).rev() {
+            if i != ix {
+                self.close_tab(i, cx);
+            }
+        }
+        self.active = 0;
+    }
+
+    pub(crate) fn close_tabs_right(&mut self, ix: usize, cx: &mut Context<Self>) {
+        for i in (ix + 1..self.tabs.len()).rev() {
+            self.close_tab(i, cx);
+        }
+    }
+
+    pub(crate) fn reopen_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(c) = self.closed_tabs.pop() {
+            let at = Some(c.index);
+            self.open_as(OpenAs { path: c.path, in_tab: None, new_tab: true, alias: c.alias, at, activate: true }, cx);
+        }
+    }
+}
+
+/// Built on a worker, moved to the UI thread once.
+struct SendGraph(GraphView);
+
+struct SendSections(Vec<Section>);

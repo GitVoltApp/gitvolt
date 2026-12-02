@@ -6,10 +6,10 @@ use gitvolt_core::forge::ForgeKind;
 
 /// A remote resolved down to what forge URLs need.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProjectRemote {
-    pub host: String,
-    pub path: String,
-    pub kind: ForgeKind,
+pub(crate) struct ProjectRemote {
+    pub(crate) host: String,
+    pub(crate) path: String,
+    pub(crate) kind: ForgeKind,
 }
 
 /// `encodeURIComponent` per `/`-separated segment: a branch or path with `#` or spaces can't break the URL.
@@ -33,7 +33,7 @@ fn base(r: &ProjectRemote, project: Option<&str>) -> String {
 }
 
 /// A file's page with an optional line anchor: GitLab's range has one `L`, GitHub's and Forgejo's two.
-pub fn file_url(r: &ProjectRemote, at: &str, file: &str, lines: Option<(u32, u32)>) -> String {
+pub(crate) fn file_url(r: &ProjectRemote, at: &str, file: &str, lines: Option<(u32, u32)>) -> String {
     let (at_enc, f) = (encode_segments(at), encode_segments(file));
     let url = match r.kind {
         ForgeKind::GitLab => format!("{}/-/blob/{at_enc}/{f}", base(r, None)),
@@ -49,11 +49,11 @@ pub fn file_url(r: &ProjectRemote, at: &str, file: &str, lines: Option<(u32, u32
     format!("{url}#L{a}{end}")
 }
 
-pub fn repo_url(r: &ProjectRemote) -> String {
+pub(crate) fn repo_url(r: &ProjectRemote) -> String {
     base(r, None)
 }
 
-pub fn branch_url(r: &ProjectRemote, branch: &str) -> String {
+pub(crate) fn branch_url(r: &ProjectRemote, branch: &str) -> String {
     let enc = encode_segments(branch);
     match r.kind {
         ForgeKind::Forgejo => format!("{}/src/branch/{enc}", base(r, None)),
@@ -62,14 +62,14 @@ pub fn branch_url(r: &ProjectRemote, branch: &str) -> String {
     }
 }
 
-pub fn commit_url(r: &ProjectRemote, sha: &str) -> String {
+pub(crate) fn commit_url(r: &ProjectRemote, sha: &str) -> String {
     match r.kind {
         ForgeKind::GitLab => format!("{}/-/commit/{sha}", base(r, None)),
         _ => format!("{}/commit/{sha}", base(r, None)),
     }
 }
 
-pub fn merge_request_url(r: &ProjectRemote, project: Option<&str>, n: u64) -> String {
+pub(crate) fn merge_request_url(r: &ProjectRemote, project: Option<&str>, n: u64) -> String {
     let b = base(r, project);
     match r.kind {
         ForgeKind::Forgejo => format!("{b}/pulls/{n}"),
@@ -80,7 +80,7 @@ pub fn merge_request_url(r: &ProjectRemote, project: Option<&str>, n: u64) -> St
 
 /// The commit message's `Open !n`: a whole reference label (`!42`, `group/sub/project!7`, `#12`), when it's an MR/PR on
 /// this forge kind: GitLab's `!`, GitHub's and Forgejo's `#`. Its label and URL.
-pub fn mr_ref_url(label: &str, r: &ProjectRemote) -> Option<String> {
+pub(crate) fn mr_ref_url(label: &str, r: &ProjectRemote) -> Option<String> {
     let at = label.find(['!', '#'])?;
     let project = (at > 0).then(|| &label[..at]);
     let n: u64 = label[at + 1..].parse().ok()?;
@@ -89,7 +89,7 @@ pub fn mr_ref_url(label: &str, r: &ProjectRemote) -> Option<String> {
 
 /// `env.forge`: the remote the forge links point at. `remote` names one, else the first that parses; remotes arrive
 /// `origin` first. No forge kind for its host: no links.
-pub fn project_remote(tab: &Tab, overrides: &serde_json::Value, remote: Option<&str>) -> Option<ProjectRemote> {
+pub(crate) fn project_remote(tab: &Tab, overrides: &serde_json::Value, remote: Option<&str>) -> Option<ProjectRemote> {
     let list = tab.info["remotes"].as_array()?;
     let r = list.iter().filter(|r| remote.is_none_or(|n| r["name"].as_str() == Some(n))).find(|r| r["host"].as_str().is_some() && r["path"].as_str().is_some())?;
     let host = r["host"].as_str()?;
@@ -98,9 +98,9 @@ pub fn project_remote(tab: &Tab, overrides: &serde_json::Value, remote: Option<&
     Some(ProjectRemote { host: host.to_string(), path: r["path"].as_str()?.to_string(), kind })
 }
 
-/// `upstreamOf`: `(remote, branch)` of the branch `sha` is on: the branches whose tip it is (HEAD's first), else the
-/// branch it belongs to. A local one's is its configured upstream; a remote-tracking one is its own.
-pub fn upstream_of(tab: &Tab, sha: &str) -> Option<(String, String)> {
+/// `(remote, branch)` of the branch `sha` is on: the branches whose tip it is (HEAD's first), else the
+/// branch it belongs to. A local one's is its configured upstream; a remote-tracking one is its own (web: `upstreamOf`).
+pub(crate) fn upstream_of(tab: &Tab, sha: &str) -> Option<(String, String)> {
     let g = tab.graph.as_ref()?;
     let i = g.rows.iter().position(|r| r.id.as_ref() == sha)?;
     let split = |full: &str, remote: &str| full.strip_prefix(&format!("refs/remotes/{remote}/")).map(|b| (remote.to_string(), b.to_string()));

@@ -1,0 +1,395 @@
+//! The presets' handlers on `GitVolt`: pick a preset, show or hide branches, tags and folders, the expand keys, the preset menu and the pin picker.
+
+use super::{ALL_ID, Picks, PresetEntry, branch_state, cannot_hide, current_preset, edit_picks, expand_key, folder_edit, folder_pick_hides, next_in_cycle, no_repo, pick_one, preset_colour, preset_list, strs, unit_name, view_spec_of};
+use crate::app::GitVolt;
+use crate::model::{Chip, Ghost};
+use crate::ui::menu::{self, MenuRow, OpenOptions};
+use gpui::prelude::*;
+use gpui::*;
+use serde_json::{Value, json};
+
+impl GitVolt {
+    pub(super) fn preset_state(&self) -> Option<(Vec<PresetEntry>, PresetEntry)> {
+        let tab = self.tabs.get(self.active).filter(|t| !t.is_open_tab())?;
+        let repo = tab.repo_settings(&self.profile);
+        let list = preset_list(&self.settings, repo);
+        let cur = current_preset(&list, repo).clone();
+        Some((list, cur))
+    }
+
+    /// What the tab's next graph read carries, and its pin.
+    pub(crate) fn graph_options(&self, repo: u32) -> (Option<gitvolt_graph::ViewSpec>, Option<gitvolt_core::settings::PinSetting>) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == repo) else { return (None, None) };
+        if self.profile.is_null() {
+            return (None, None);
+        }
+        let rs = tab.repo_settings(&self.profile);
+        let list = preset_list(&self.settings, rs);
+        let spec = view_spec_of(current_preset(&list, rs), rs, &tab.expanded, &self.settings["collapsePlacement"]);
+        let view = spec.and_then(|s| serde_json::from_value(s).map_err(|e| eprintln!("A preset that can't be read: {e}")).ok());
+        let pin = rs.get("pin").filter(|p| !p.is_null()).and_then(|p| serde_json::from_value(p.clone()).ok());
+        (view, pin)
+    }
+
+    /// Changes this tab's repository's settings in the profile, and saves.
+    pub(crate) fn update_repo(&mut self, path: &str, change: impl FnOnce(&mut Value), cx: &mut Context<Self>) {
+        let path = path.to_string();
+        self.update_profile(
+            move |p| {
+                if !p["repos"].is_object() {
+                    p["repos"] = json!({});
+                }
+                if !p["repos"][&path].is_object() {
+                    p["repos"][&path] = no_repo();
+                }
+                change(&mut p["repos"][&path]);
+            },
+            cx,
+        );
+    }
+
+    /// Makes `id` the repository's current preset and reloads; the tab's expansions go.
+    fn set_preset(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        let (repo, path) = (tab.id, tab.repo_path.clone());
+        tab.expanded.clear();
+        tab.reveal = None;
+        let id = id.to_string();
+        self.update_repo(
+            &path,
+            move |rs| {
+                if id == ALL_ID {
+                    rs.as_object_mut().map(|m| m.remove("branchPreset"));
+                } else {
+                    rs["branchPreset"] = json!(id);
+                }
+            },
+            cx,
+        );
+        self.reload(repo, cx);
+    }
+
+    /// The button's click: the next ticked preset.
+    pub(crate) fn cycle_preset(&mut self, cx: &mut Context<Self>) {
+        let Some((list, cur)) = self.preset_state() else { return };
+        if let Some(next) = next_in_cycle(&list, cur.id()) {
+            let id = next.id().to_string();
+            self.set_preset(&id, cx);
+        }
+    }
+
+    fn edit_current_picks(&mut self, tags: bool, drop: Option<String>, edit: impl FnOnce(&Picks) -> Picks, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        let (repo, path) = (tab.id, tab.repo_path.clone());
+        if let Some(d) = &drop {
+            tab.expanded.retain(|k| k != d && !(d.ends_with('/') && k.starts_with(d.as_str())));
+        }
+        let settings = self.settings.clone();
+        self.update_repo(
+            &path,
+            move |rs| {
+                let next = edit_picks(&settings, rs, tags, edit);
+                *rs = next;
+            },
+            cx,
+        );
+        self.reload(repo, cx);
+    }
+
+    pub(super) fn pick_branch(&mut self, name: String, show: bool, cx: &mut Context<Self>) {
+        let drop = (!show).then(|| format!("branch:{name}"));
+        self.edit_current_picks(false, drop, move |p| pick_one(p, &name, show), cx);
+    }
+
+    pub(super) fn pick_tag(&mut self, name: String, show: bool, cx: &mut Context<Self>) {
+        let drop = (!show).then(|| format!("tag:{name}"));
+        self.edit_current_picks(true, drop, move |p| pick_one(p, &name, show), cx);
+    }
+
+    pub(crate) fn pick_view_folder(&mut self, folder: String, tags: bool, show: bool, cx: &mut Context<Self>) {
+        let what = if tags { "tag" } else { "branch" };
+        let drop = (!show).then(|| format!("{what}:{folder}"));
+        self.edit_current_picks(tags, drop, move |p| folder_edit(p, &folder, show), cx);
+    }
+
+    /// The hidden list's Show all: one save, one reload (web: `showBranches`).
+    pub(super) fn show_ghosts(&mut self, ghosts: Vec<Ghost>, cx: &mut Context<Self>) {
+        let (branches, tags): (Vec<Ghost>, Vec<Ghost>) = ghosts.into_iter().partition(|g| !g.tag);
+        let settings = self.settings.clone();
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let (repo, path) = (tab.id, tab.repo_path.clone());
+        self.update_repo(
+            &path,
+            move |rs| {
+                for g in &branches {
+                    *rs = edit_picks(&settings, rs, false, |p| pick_one(p, &g.branch, true));
+                }
+                for g in &tags {
+                    *rs = edit_picks(&settings, rs, true, |p| pick_one(p, &g.branch, true));
+                }
+            },
+            cx,
+        );
+        self.reload(repo, cx);
+    }
+
+    /// `toggleBranch`, and Alt+click: hides it when it's shown, collapsed or folded; shows it when hidden.
+    fn toggle_branch(&mut self, name: String, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let Some(g) = tab.graph.as_ref() else { return };
+        let view = g.view.as_ref();
+        if branch_state(view, &name).as_deref() == Some("hidden") {
+            return self.pick_branch(name, true, cx);
+        }
+        if cannot_hide(view, &name, tab.head_branch().as_deref(), &g.pinned_refs).is_none() {
+            self.pick_branch(name, false, cx);
+        }
+    }
+
+    fn toggle_tag(&mut self, name: String, cx: &mut Context<Self>) {
+        let hidden = self.tabs.get(self.active).and_then(|t| t.graph.as_ref()).and_then(|g| g.view.as_ref()).is_some_and(|v| strs(&v["hiddenTags"]).contains(&name));
+        self.pick_tag(name, hidden, cx);
+    }
+
+    /// Alt+click on a chip: its tag, or its branch.
+    pub(crate) fn alt_click_chip(&mut self, c: &Chip, cx: &mut Context<Self>) {
+        if c.tag {
+            self.toggle_tag(c.name.to_string(), cx);
+        } else if let Some(n) = unit_name(c) {
+            self.toggle_branch(n, cx);
+        }
+    }
+
+    /// Unfolds `key` until the tab switches presets, or Collapse folds it again.
+    pub(super) fn expand_view(&mut self, key: &str, cx: &mut Context<Self>) {
+        let k = expand_key(key);
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        if !tab.expanded.contains(&k) {
+            tab.expanded.push(k);
+            let repo = tab.id;
+            tab.reveal = None;
+            self.reload(repo, cx);
+        }
+    }
+
+    fn collapse_view(&mut self, key: &str, cx: &mut Context<Self>) {
+        let k = expand_key(key);
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        let before = tab.expanded.len();
+        tab.expanded.retain(|x| *x != k);
+        if tab.expanded.len() != before {
+            let repo = tab.id;
+            self.reload(repo, cx);
+        }
+    }
+
+    /// The commit menu's View rows: Hide or Show branch, Collapse branch, Fold merged branch.
+    pub(crate) fn preset_branch_rows(&self, sha: &str, chip: Option<&Chip>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+        let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
+        let Some(g) = tab.graph.as_ref() else { return Vec::new() };
+        let mut rows = Vec::new();
+        if let Some(name) = chip.and_then(unit_name) {
+            let view = g.view.as_ref();
+            let (w, n) = (this.clone(), name.clone());
+            if branch_state(view, &name).as_deref() == Some("hidden") {
+                rows.push(MenuRow::action("presets.showBranch", "Show branch", "eye", format!("Show {name} in the graph again"), move |_, cx| {
+                    let n = n.clone();
+                    w.update(cx, |v, cx| v.pick_branch(n, true, cx)).ok();
+                }));
+            } else {
+                let why = cannot_hide(view, &name, tab.head_branch().as_deref(), &g.pinned_refs);
+                rows.push(
+                    MenuRow::action("presets.hideBranch", "Hide branch", "eye-off", why.map_or_else(|| format!("Hide {name}'s commits from the graph"), str::to_string), move |_, cx| {
+                        let n = n.clone();
+                        w.update(cx, |v, cx| v.pick_branch(n, false, cx)).ok();
+                    })
+                    .disabled_if(why),
+                );
+            }
+            if tab.expanded.contains(&format!("branch:{name}")) {
+                let (w, k) = (this.clone(), format!("branch:{name}"));
+                rows.push(MenuRow::action("presets.collapseBranch", "Collapse branch", "chevrons-down-up", format!("Show {name} as the branch preset has it again"), move |_, cx| {
+                    let k = k.clone();
+                    w.update(cx, |v, cx| v.collapse_view(&k, cx)).ok();
+                }));
+            }
+        }
+        let fold = format!("fold:{sha}");
+        if tab.expanded.contains(&fold) {
+            let w = this.clone();
+            rows.push(MenuRow::action("presets.foldMerge", "Fold merged branch", "fold-vertical", "Fold the branch this commit merged back into it", move |_, cx| {
+                let k = fold.clone();
+                w.update(cx, |v, cx| v.collapse_view(&k, cx)).ok();
+            }));
+        }
+        rows
+    }
+
+    /// A tag's Hide or Show.
+    pub(crate) fn preset_tag_row(&self, name: &str, this: &WeakEntity<GitVolt>) -> MenuRow {
+        let hidden = self.tabs.get(self.active).and_then(|t| t.graph.as_ref()).and_then(|g| g.view.as_ref()).is_some_and(|v| strs(&v["hiddenTags"]).iter().any(|t| t == name));
+        let (w, n) = (this.clone(), name.to_string());
+        let run = move |_: &mut Window, cx: &mut App| {
+            let n = n.clone();
+            w.update(cx, |v, cx| v.pick_tag(n, hidden, cx)).ok();
+        };
+        if hidden { MenuRow::action("presets.showTag", "Show tag", "eye", format!("Show {name} in the graph again"), run) } else { MenuRow::action("presets.hideTag", "Hide tag", "eye-off", format!("Hide {name}'s label from the graph, and the commits only it keeps"), run) }
+    }
+
+    /// A sidebar folder's Hide or Show. `hidden`: it looks hidden.
+    pub(crate) fn preset_folder_row(&self, folder: &str, tags: bool, hidden: bool, this: &WeakEntity<GitVolt>) -> MenuRow {
+        let (what, all) = if tags { ("tag", "tags") } else { ("branch", "branches") };
+        let (w, f) = (this.clone(), folder.to_string());
+        let run = move |_: &mut Window, cx: &mut App| {
+            let f = f.clone();
+            w.update(cx, |v, cx| v.pick_view_folder(f, tags, hidden, cx)).ok();
+        };
+        if hidden { MenuRow::action("presets.showFolder", "Show folder", "eye", format!("Show the {all} under {folder} in the graph again"), run) } else { MenuRow::action("presets.hideFolder", "Hide folder", "eye-off", format!("Hide every {what} under {folder} from the graph, also those created later"), run) }
+    }
+
+    /// `hidden` of a folder: its folder pick, or every branch or tag under it, hides.
+    pub(crate) fn folder_looks_hidden(&self, kind: crate::sidebar::SectionKind, folder: &str) -> bool {
+        use crate::sidebar::SectionKind;
+        let Some(tab) = self.tabs.get(self.active) else { return false };
+        let rs = tab.repo_settings(&self.profile);
+        let list = preset_list(&self.settings, rs);
+        let picks = &rs["branchPicks"][current_preset(&list, rs).id()];
+        let tags = kind == SectionKind::Tags;
+        let (s, h) = if tags { ("shownTags", "hiddenTags") } else { ("shown", "hidden") };
+        if folder_pick_hides(&Picks { shown: strs(&picks[s]), hidden: strs(&picks[h]) }, folder) {
+            return true;
+        }
+        let Some(section) = tab.side.sections.iter().find(|x| x.kind == kind) else { return false };
+        let under: Vec<_> = section.items.iter().filter(|i| i.name.starts_with(folder)).collect();
+        !under.is_empty() && under.iter().all(|i| i.state.as_deref() == Some("hidden"))
+    }
+
+    /// The sidebar's eye, and H: hides or shows a branch or a tag. `None`: it can't be hidden.
+    pub(crate) fn side_item_toggle(&self, item: &crate::sidebar::SideItem) -> Option<bool> {
+        use crate::sidebar::ItemKind;
+        let tab = self.tabs.get(self.active)?;
+        let g = tab.graph.as_ref()?;
+        match &item.kind {
+            ItemKind::Tag { .. } => Some(item.state.as_deref() == Some("hidden")),
+            ItemKind::Local { .. } | ItemKind::Remote { .. } => {
+                let hidden = item.state.as_deref() == Some("hidden");
+                if !hidden && cannot_hide(g.view.as_ref(), &item.name, tab.head_branch().as_deref(), &g.pinned_refs).is_some() {
+                    return None;
+                }
+                Some(hidden)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn toggle_side_item(&mut self, item: &crate::sidebar::SideItem, cx: &mut Context<Self>) {
+        use crate::sidebar::ItemKind;
+        let Some(hidden) = self.side_item_toggle(item) else { return };
+        match item.kind {
+            ItemKind::Tag { .. } => self.pick_tag(item.name.clone(), hidden, cx),
+            _ => self.pick_branch(item.name.clone(), hidden, cx),
+        }
+    }
+
+    /// The ▾ menu: every preset by group, its colour and name, a check on the current one.
+    pub(crate) fn open_preset_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((list, cur)) = self.preset_state() else { return };
+        let weak = cx.weak_entity();
+        let mut rows: Vec<MenuRow> = Vec::new();
+        for (group, label) in [("builtin", "Built in"), ("all", "All repositories"), ("repo", "This repository")] {
+            let entries: Vec<&PresetEntry> = list.iter().filter(|e| e.group == group).collect();
+            if entries.is_empty() {
+                continue;
+            }
+            if !rows.is_empty() {
+                rows.push(MenuRow::Separator);
+            }
+            rows.push(MenuRow::header(format!("presets.group.{group}"), label));
+            for e in entries {
+                let (id, name) = (e.id().to_string(), e.name().to_string());
+                let on = e.id() == cur.id();
+                let tooltip = if on { format!("The graph shows \"{name}\"") } else { format!("Show the graph as \"{name}\"") };
+                let (w, i) = (weak.clone(), id.clone());
+                rows.push(
+                    MenuRow::action(format!("preset.{id}"), name, if on { "check" } else { "" }, tooltip, move |_, cx| {
+                        let i = i.clone();
+                        w.update(cx, |v, cx| v.set_preset(&i, cx)).ok();
+                    })
+                    .swatch(preset_colour(e.preset["color"].as_str().unwrap_or("gray"))),
+                );
+            }
+        }
+        rows.push(MenuRow::Separator);
+        let w = weak.clone();
+        rows.push(MenuRow::action("presets.edit", "Edit presets…", "settings-2", "Settings › Branch presets", move |window, cx| {
+            w.update(cx, |v, cx| v.open_presets_page(window, cx)).ok();
+        }));
+        menu::open_below("preset-caret", rows, OpenOptions { label: Some("Branch presets".into()), ..Default::default() }, window, cx);
+    }
+
+    /// The Graph header's pin picker: Default, None and every branch. Picking stores the repository's pin and reloads.
+    pub(crate) fn open_pin_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        const AUTO: &str = "\u{0}auto";
+        const OFF: &str = "\u{0}off";
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let Some(g) = tab.graph.as_ref() else { return };
+        let (repo, path) = (tab.id, tab.repo_path.clone());
+        let setting = tab.repo_settings(&self.profile)["pin"].clone();
+        let kind = setting["kind"].as_str().unwrap_or("auto").to_string();
+        let current = if kind == "ref" { setting["name"].as_str().unwrap_or_default().to_string() } else if kind == "off" { OFF.to_string() } else { AUTO.to_string() };
+        let short = |r: &str| crate::stacks::short_ref(r);
+        let pair_label = |refs: &[String]| refs.iter().map(|r| short(r)).collect::<Vec<_>>().join(" ↔ ");
+        let locals = tab.locals();
+        let tip_of = |r: &str, branch: Option<&str>| {
+            let pair: Vec<String> = if let Some(l) = locals.iter().find(|b| b.full_name == r) {
+                match l.upstream.as_ref().filter(|_| !l.gone) {
+                    Some(u) => vec![r.to_string(), u.clone()],
+                    None => vec![r.to_string()],
+                }
+            } else {
+                let mut tracking: Vec<&crate::sync::LocalBranch> = locals.iter().filter(|b| b.upstream.as_deref() == Some(r)).collect();
+                tracking.sort_by_key(|b| (Some(b.name.as_str()) != branch, b.name.to_lowercase()));
+                tracking.first().map_or(vec![r.to_string()], |t| vec![t.full_name.clone(), r.to_string()])
+            };
+            if pair.len() > 1 { format!("Pin {}: both stay at the left", pair_label(&pair)) } else { format!("Pin {} as the trunk", short(r)) }
+        };
+        let mut branches: Vec<crate::ui::picker::PickItem> = locals.iter().map(|b| crate::ui::picker::PickItem { id: b.full_name.clone().into(), label: b.name.clone().into(), detail: Some("local".into()), icon: Some("git-branch"), current: false, tooltip: Some(tip_of(&b.full_name, None).into()) }).collect();
+        for (remote, list) in tab.remote_groups() {
+            for (name, full, _) in list {
+                branches.push(crate::ui::picker::PickItem { id: full.clone().into(), label: format!("{remote}/{name}").into(), detail: Some("remote".into()), icon: Some("git-branch"), current: false, tooltip: Some(tip_of(&full, Some(&name)).into()) });
+            }
+        }
+        branches.sort_by_key(|b| b.label.to_lowercase());
+        let auto_detail = (kind == "auto" && !g.pinned_refs.is_empty()).then(|| SharedString::from(pair_label(&g.pinned_refs)));
+        let mut items = vec![
+            crate::ui::picker::PickItem { id: AUTO.into(), label: "Default".into(), detail: auto_detail, icon: Some("rotate-ccw"), current: false, tooltip: Some("The repository's default branch on origin, else main or master".into()) },
+            crate::ui::picker::PickItem { id: OFF.into(), label: "None".into(), detail: None, icon: Some("pin-off"), current: false, tooltip: Some("No trunk: every branch lays out freely".into()) },
+        ];
+        items.extend(branches);
+        for i in &mut items {
+            i.current = i.id.as_ref() == current;
+        }
+        let weak = cx.weak_entity();
+        crate::ui::picker::open_below(
+            "graph-pin",
+            items,
+            "Pin a branch as trunk",
+            None,
+            move |item, _, cx| {
+                let pin = match item.id.as_ref() {
+                    AUTO => json!({ "kind": "auto" }),
+                    OFF => json!({ "kind": "off" }),
+                    id => json!({ "kind": "ref", "name": id }),
+                };
+                let path = path.clone();
+                weak.update(cx, |v, cx| {
+                    v.update_repo(&path, move |rs| rs["pin"] = pin, cx);
+                    v.reload(repo, cx);
+                })
+                .ok();
+            },
+            window,
+            cx,
+        );
+    }
+}

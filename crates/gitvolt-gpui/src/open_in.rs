@@ -15,14 +15,14 @@ const MENU_W: f32 = 220.;
 
 /// One entry, as the core's `ListOpenersFor` lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Opener {
-    pub id: String,
-    pub name: String,
+pub(crate) struct Opener {
+    pub(crate) id: String,
+    pub(crate) name: String,
     /// `editor`, `fileManager`, `chooser` or `defaultApp`.
-    pub kind: String,
+    pub(crate) kind: String,
 }
 
-pub fn openers_of(v: &Value) -> Vec<Opener> {
+pub(crate) fn openers_of(v: &Value) -> Vec<Opener> {
     v.as_array()
         .map_or(&[][..], Vec::as_slice)
         .iter()
@@ -35,12 +35,12 @@ pub fn openers_of(v: &Value) -> Vec<Opener> {
 
 /// The last used, else VS Code, else the first editor, else the file manager, else "Other…". Never
 /// the default app: it stays a menu row, since what it does depends on the file.
-pub fn default_opener<'a>(list: &'a [Opener], last: Option<&str>) -> Option<&'a Opener> {
+fn default_opener<'a>(list: &'a [Opener], last: Option<&str>) -> Option<&'a Opener> {
     let usable = || list.iter().filter(|o| o.kind != "defaultApp");
     usable().find(|o| Some(o.id.as_str()) == last).or_else(|| usable().find(|o| o.id == "vscode")).or_else(|| usable().find(|o| o.kind == "editor")).or_else(|| usable().find(|o| o.kind == "fileManager")).or_else(|| usable().next())
 }
 
-pub fn is_html(path: &str) -> bool {
+pub(crate) fn is_html(path: &str) -> bool {
     let lower = path.to_lowercase();
     [".html", ".htm", ".xhtml"].iter().any(|e| lower.ends_with(e))
 }
@@ -53,12 +53,12 @@ const PROGRAM_EXTENSIONS: [&str; 41] = [
 ];
 
 /// Whether the OS would run `path` as a program, by its name (trailing dots and spaces dropped).
-pub fn runs_as_program(path: &str) -> bool {
+fn runs_as_program(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or_default().trim_end_matches(['.', ' ']);
     name.rsplit_once('.').is_some_and(|(_, ext)| PROGRAM_EXTENSIONS.contains(&ext.to_lowercase().as_str()))
 }
 
-pub fn opener_label(o: &Opener, path: &str) -> String {
+pub(crate) fn opener_label(o: &Opener, path: &str) -> String {
     match o.kind.as_str() {
         "defaultApp" if is_html(path) => "Open in browser".into(),
         "defaultApp" => "Open in default app".into(),
@@ -68,7 +68,7 @@ pub fn opener_label(o: &Opener, path: &str) -> String {
     }
 }
 
-pub fn opener_icon(o: &Opener, path: &str) -> &'static str {
+pub(crate) fn opener_icon(o: &Opener, path: &str) -> &'static str {
     match o.kind.as_str() {
         "defaultApp" if is_html(path) => "globe",
         "defaultApp" => "mouse-pointer-click",
@@ -84,7 +84,7 @@ fn is_submodule(f: &FileChange) -> bool {
 }
 
 /// The menu's rows, in the core's order, with a separator before what isn't an editor.
-pub fn menu_rows(list: &[Opener], file: &FileChange) -> Vec<Option<Opener>> {
+pub(crate) fn menu_rows(list: &[Opener], file: &FileChange) -> Vec<Option<Opener>> {
     let shown: Vec<&Opener> = list.iter().filter(|o| !(is_submodule(file) && o.kind == "defaultApp")).collect();
     let first_other = shown.iter().position(|o| o.kind != "editor").unwrap_or(0);
     let mut rows = Vec::with_capacity(shown.len() + 1);
@@ -97,7 +97,7 @@ pub fn menu_rows(list: &[Opener], file: &FileChange) -> Vec<Option<Opener>> {
     rows
 }
 
-pub fn row_disabled(o: &Opener, path: &str) -> bool {
+pub(crate) fn row_disabled(o: &Opener, path: &str) -> bool {
     o.kind == "defaultApp" && runs_as_program(path)
 }
 
@@ -107,7 +107,7 @@ fn stored(side: &Value) -> bool {
 
 /// The version it opens: in a WIP list the working-tree file, which is what gets edited, or if it's
 /// gone the list's stored one; elsewhere the version shown, the new side or a deleted file's old one.
-pub fn open_request(repo: u32, tab_worktree: &str, file: &FileChange, opener: &str) -> Result<Request, serde_json::Error> {
+fn open_request(repo: u32, tab_worktree: &str, file: &FileChange, opener: &str) -> Result<Request, serde_json::Error> {
     let (worktree, source, fallback) = match &file.origin {
         Origin::Wip { worktree, .. } => (worktree.clone(), serde_json::json!({ "kind": "worktree", "worktree": worktree }), [&file.new, &file.old].into_iter().find(|s| stored(s)).cloned()),
         Origin::Commit { .. } => {
@@ -129,7 +129,7 @@ pub fn open_request(repo: u32, tab_worktree: &str, file: &FileChange, opener: &s
 /// One side of a diff, for "Open old/new in browser" or "Play in the system player": the version shown on that side (a
 /// WIP list's new side is the working-tree file), opened by `opener` (the system's default app), a stored version as a
 /// read-only copy in the open cache, as Open in… does. `None`: that side has no file.
-pub fn side_request(repo: u32, tab_worktree: &str, file: &FileChange, opener: &str, old: bool) -> Option<Result<Request, serde_json::Error>> {
+fn side_request(repo: u32, tab_worktree: &str, file: &FileChange, opener: &str, old: bool) -> Option<Result<Request, serde_json::Error>> {
     let side = if old { &file.old } else { &file.new };
     if side.is_null() || side["kind"].as_str() == Some("absent") {
         return None;
@@ -147,22 +147,22 @@ pub fn side_request(repo: u32, tab_worktree: &str, file: &FileChange, opener: &s
 
 /// The opener a side opens in its own app with (a page in the browser, a film in the player): the system's default
 /// app, else its Open With chooser (the web's).
-pub fn browser_opener(list: &[Opener]) -> Option<&Opener> {
+fn browser_opener(list: &[Opener]) -> Option<&Opener> {
     list.iter().find(|o| o.kind == "defaultApp").or_else(|| list.iter().find(|o| o.kind == "chooser"))
 }
 
 /// A tab's button: its openers, once listed, and its menu.
 #[derive(Default)]
-pub struct OpenIn {
-    pub openers: Option<Rc<Vec<Opener>>>,
+pub(crate) struct OpenIn {
+    pub(crate) openers: Option<Rc<Vec<Opener>>>,
     /// The menu is open, on this row.
-    pub menu: Option<usize>,
-    pub toggle: Rc<Cell<Bounds<Pixels>>>,
+    pub(crate) menu: Option<usize>,
+    toggle: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl GitVolt {
     /// `configuredOpenerId`, else the last used: the repository's own editor over the profile's.
-    pub fn default_opener_id(&self) -> Option<String> {
+    pub(crate) fn default_opener_id(&self) -> Option<String> {
         let path = self.tabs.get(self.active).map(|t| t.repo_path.as_str());
         let repo = path.map(|p| &self.profile["repos"][p]["editor"]).filter(|c| !c.is_null());
         let choice = repo.unwrap_or(&self.profile["editor"]);
@@ -174,7 +174,7 @@ impl GitVolt {
     }
 
     /// Asks the core for the openers: when a tab opens, and again as its menu opens.
-    pub fn list_openers(&mut self, repo: u32, cx: &mut Context<Self>) {
+    pub(crate) fn list_openers(&mut self, repo: u32, cx: &mut Context<Self>) {
         if cfg!(test) {
             return;
         }
@@ -194,7 +194,7 @@ impl GitVolt {
     }
 
     /// Opens the open file with `opener`, remembered as the default (not the default app).
-    pub fn open_with(&mut self, opener: Opener, cx: &mut Context<Self>) {
+    fn open_with(&mut self, opener: Opener, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         tab.open_in.menu = None;
         let Some(file) = tab.diff.as_ref().map(|d| d.file.clone()) else { return };
@@ -203,7 +203,7 @@ impl GitVolt {
 
     /// One side in the system's default app (`side_request`): "Open old/new in browser" on an HTML diff, a page this build
     /// doesn't draw; "Play in the system player" on a film, which it can't play.
-    pub fn open_side_in_default_app(&mut self, old: bool, cx: &mut Context<Self>) {
+    pub(crate) fn open_side_in_default_app(&mut self, old: bool, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(file) = tab.diff.as_ref().map(|d| d.file.clone()) else { return };
         let Some(opener) = tab.open_in.openers.as_deref().and_then(|l| browser_opener(l)).cloned() else {
@@ -233,7 +233,7 @@ impl GitVolt {
     }
 
     /// Opens `file`, of the active tab's lists, with `opener`.
-    pub fn open_file_with(&mut self, opener: Opener, file: FileChange, cx: &mut Context<Self>) {
+    pub(crate) fn open_file_with(&mut self, opener: Opener, file: FileChange, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         if opener.kind != "defaultApp" {
             self.last_opener = Some(opener.id.clone());
@@ -268,7 +268,7 @@ impl GitVolt {
     }
 
     /// The toggle, or ↓ on it: the menu opens on the default opener. Pressed again it closes.
-    pub fn toggle_open_in(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_open_in(&mut self, cx: &mut Context<Self>) {
         let Some((rows, _)) = self.open_in_menu_rows() else { return };
         let last = self.default_opener_id();
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
@@ -283,7 +283,7 @@ impl GitVolt {
     }
 
     /// ↑ / ↓ while the menu's open, past the separator.
-    pub fn step_open_in(&mut self, down: bool, cx: &mut Context<Self>) {
+    pub(crate) fn step_open_in(&mut self, down: bool, cx: &mut Context<Self>) {
         let Some((rows, path)) = self.open_in_menu_rows() else { return };
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let Some(at) = tab.open_in.menu else { return };
@@ -300,7 +300,7 @@ impl GitVolt {
     }
 
     /// Enter on the menu's row. Whether a menu was open.
-    pub fn activate_open_in(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn activate_open_in(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(at) = self.tabs.get(self.active).and_then(|t| t.open_in.menu) else { return false };
         if let Some((rows, path)) = self.open_in_menu_rows()
             && let Some(Some(o)) = rows.get(at)
@@ -311,7 +311,7 @@ impl GitVolt {
         true
     }
 
-    pub fn close_open_in(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn close_open_in(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(tab) = self.tabs.get_mut(self.active) else { return false };
         let open = tab.open_in.menu.take().is_some();
         if open {
@@ -323,7 +323,7 @@ impl GitVolt {
 
 /// The split button: "Open in <default>" and the toggle of its menu. Nothing until the openers are
 /// listed, or when none were found.
-pub fn open_in_button(tab: &Tab, last: Option<&str>, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+pub(crate) fn open_in_button(tab: &Tab, last: Option<&str>, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
     let list = tab.open_in.openers.clone()?;
     let current = default_opener(&list, last)?.clone();
     let file = &tab.diff.as_ref()?.file;
@@ -362,7 +362,7 @@ pub fn open_in_button(tab: &Tab, last: Option<&str>, cx: &mut Context<GitVolt>) 
 }
 
 /// The menu, on top of everything, under its toggle.
-pub fn open_in_menu(tab: &Tab, cx: &mut Context<GitVolt>) -> Option<impl IntoElement + use<>> {
+pub(crate) fn open_in_menu(tab: &Tab, cx: &mut Context<GitVolt>) -> Option<impl IntoElement + use<>> {
     let at = tab.open_in.menu?;
     let list = tab.open_in.openers.clone()?;
     let file = &tab.diff.as_ref()?.file;

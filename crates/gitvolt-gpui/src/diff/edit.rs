@@ -15,23 +15,23 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub struct EditState {
-    pub buffer: Buffer,
+pub(crate) struct EditState {
+    pub(crate) buffer: Buffer,
     /// The loaded bytes' hash: a save goes through only if the file still has it.
-    pub base: String,
+    base: String,
     /// The text as loaded: what it's dirty against.
-    pub loaded: String,
+    loaded: String,
     /// The file ends its lines with CRLF: a save writes them so. As Monaco, one kind per file.
-    pub crlf: bool,
-    pub old_text: Option<String>,
-    pub focus: FocusHandle,
-    pub worktree: String,
+    crlf: bool,
+    old_text: Option<String>,
+    pub(crate) focus: FocusHandle,
+    worktree: String,
     /// Each line's start in the buffer.
-    pub starts: Vec<usize>,
+    starts: Vec<usize>,
     /// The column Up and Down keep.
-    pub want_col: Option<usize>,
+    pub(crate) want_col: Option<usize>,
     /// Colours follow typing after a breath.
-    pub recolour: u64,
+    recolour: u64,
     /// The diff `after_edit` last built and the text it built it of: the next keystroke's starts from them. Weak, so its
     /// address can't go to another diff while this is kept.
     built: Option<(std::sync::Weak<DiffData>, String)>,
@@ -44,7 +44,7 @@ fn line_starts(text: &str) -> Vec<usize> {
 }
 
 impl EditState {
-    pub fn new(text: &str, old_text: Option<String>, base: String, worktree: String, cx: &mut App) -> Self {
+    pub(crate) fn new(text: &str, old_text: Option<String>, base: String, worktree: String, cx: &mut App) -> Self {
         let crlf = text.contains("\r\n") && text.matches("\r\n").count() * 2 >= text.matches('\n').count();
         let mut buffer = Buffer::new(true);
         buffer.set(text);
@@ -54,34 +54,34 @@ impl EditState {
         Self { buffer, base, loaded, crlf, old_text, focus: cx.focus_handle(), worktree, starts, want_col: None, recolour: 0, built: None }
     }
 
-    pub fn dirty(&self) -> bool {
+    pub(crate) fn dirty(&self) -> bool {
         self.buffer.text != self.loaded
     }
 
     /// The text changed: where its lines start.
-    pub fn refresh_lines(&mut self) {
+    pub(crate) fn refresh_lines(&mut self) {
         self.starts = line_starts(&self.buffer.text);
     }
 
     /// What a save writes.
-    pub fn text_to_save(&self) -> String {
+    pub(crate) fn text_to_save(&self) -> String {
         if self.crlf { self.buffer.text.replace('\n', "\r\n") } else { self.buffer.text.clone() }
     }
 
     /// A buffer offset as its line and column.
-    pub fn line_col(&self, at: usize) -> (usize, usize) {
+    pub(crate) fn line_col(&self, at: usize) -> (usize, usize) {
         let n = self.starts.partition_point(|s| *s <= at).saturating_sub(1);
         (n, at - self.starts[n])
     }
 
-    pub fn line_range(&self, n: usize) -> Range<usize> {
+    pub(crate) fn line_range(&self, n: usize) -> Range<usize> {
         let start = self.starts[n];
         let end = self.starts.get(n + 1).map_or(self.buffer.text.len(), |s| s - 1);
         start..end
     }
 
     /// The offset on line `n` nearest column `col`, on a character's boundary.
-    pub fn at_line(&self, n: usize, col: usize) -> usize {
+    pub(crate) fn at_line(&self, n: usize, col: usize) -> usize {
         let r = self.line_range(n);
         let mut at = (r.start + col).min(r.end);
         while !self.buffer.text.is_char_boundary(at) {
@@ -91,7 +91,7 @@ impl EditState {
     }
 
     /// Reloaded: the text is what's on disk now, the caret stays near.
-    pub fn reload(&mut self, text: &str, base: String, old_text: Option<String>) {
+    pub(crate) fn reload(&mut self, text: &str, base: String, old_text: Option<String>) {
         let at = self.buffer.caret();
         let same = {
             let mut b = Buffer::new(true);
@@ -118,7 +118,7 @@ impl EditState {
 
 /// `Worktree file` targets: File View of a WIP file, unstaged or staged, shows its working-tree file. A
 /// staged one loads it as its new side, its staged version as the old one.
-pub fn sides_for(file: &crate::details::FileChange, view: ViewKind) -> (Value, Value) {
+pub(crate) fn sides_for(file: &crate::details::FileChange, view: ViewKind) -> (Value, Value) {
     if view == ViewKind::File
         && let Origin::Wip { worktree, .. } = &file.origin
         && file.new["kind"] != "worktree"
@@ -133,7 +133,7 @@ pub fn sides_for(file: &crate::details::FileChange, view: ViewKind) -> (Value, V
 
 /// A WIP diff whose new side is the working-tree file, as loaded text: binaries, large files, images,
 /// deletions and conflicted files stay read-only, and so does a file shown in its clean form.
-pub fn is_editable(file: &crate::details::FileChange, new_side: &Value, contents: &Value) -> bool {
+pub(crate) fn is_editable(file: &crate::details::FileChange, new_side: &Value, contents: &Value) -> bool {
     matches!(file.origin, Origin::Wip { .. }) && new_side["kind"] == "worktree" && file.status != 'U' && file.status != 'X' && contents["tooLarge"].as_bool() != Some(true) && contents["image"].as_bool() != Some(true) && contents["new"].is_object() && contents["new"]["binary"].as_bool() != Some(true) && contents["new"]["text"].is_string() && contents["new"]["filtered"].as_bool() != Some(true)
 }
 
@@ -163,7 +163,7 @@ impl DiffState {
     }
 
     /// The buffer's selection, as the painter draws it; the caret's row in view.
-    pub fn show_caret(&mut self) {
+    fn show_caret(&mut self) {
         self.sync_selection();
         self.reveal_caret = true;
         self.layout_again();
@@ -198,7 +198,7 @@ impl DiffState {
         Some(super::view::TextPos { row, byte: line.display(col as u32) as usize })
     }
 
-    pub fn sync_selection(&mut self) {
+    pub(crate) fn sync_selection(&mut self) {
         let Some(edit) = self.edit.as_ref() else { return };
         let (caret, other) = if edit.buffer.reversed { (edit.buffer.sel.start, edit.buffer.sel.end) } else { (edit.buffer.sel.end, edit.buffer.sel.start) };
         let (Some(head), Some(anchor)) = (self.pos_of(caret), self.pos_of(other)) else { return };
@@ -208,7 +208,7 @@ impl DiffState {
     }
 
     /// The buffer offset of a place in the shown text; `None` on what isn't the new side.
-    pub fn offset_of(&self, pos: super::view::TextPos) -> Option<usize> {
+    pub(crate) fn offset_of(&self, pos: super::view::TextPos) -> Option<usize> {
         let edit = self.edit.as_ref()?;
         let n = self.rows.get(pos.row)?.new? as usize;
         let line = self.data.as_ref()?.new.lines.get(n)?;
@@ -288,7 +288,7 @@ impl GitVolt {
         });
     }
 
-    pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
+    pub(crate) fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.insert(text, EditKind::Other, cx);
     }
 
@@ -347,7 +347,7 @@ impl GitVolt {
     }
 
     /// A new theme's colours for what's being typed.
-    pub fn recolour_after_edit(&mut self, repo: u32, cx: &mut Context<Self>) {
+    pub(crate) fn recolour_after_edit(&mut self, repo: u32, cx: &mut Context<Self>) {
         let Some(diff) = self.tabs.iter_mut().find(|t| t.id == repo).and_then(|t| t.diff.as_mut()) else { return };
         let (Some(edit), Some(data)) = (diff.edit.as_ref(), diff.data.clone()) else { return };
         let texts = super::view::Texts::new_side(diff.file.path.to_string(), edit.buffer.text.clone());
@@ -358,7 +358,7 @@ impl GitVolt {
     }
 
     /// A press in the text: the caret goes there, and the keyboard's the editor's.
-    pub fn edit_press(&mut self, at: super::view::TextPos, extend: bool, unit: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn edit_press(&mut self, at: super::view::TextPos, extend: bool, unit: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(diff) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut()) else { return };
         let Some(offset) = diff.offset_of(at) else { return };
         let Some(edit) = diff.edit.as_mut() else { return };
@@ -382,7 +382,7 @@ impl GitVolt {
     }
 
     /// The press drags: the selection's head follows.
-    pub fn edit_drag(&mut self, at: super::view::TextPos, cx: &mut Context<Self>) {
+    pub(crate) fn edit_drag(&mut self, at: super::view::TextPos, cx: &mut Context<Self>) {
         let Some(diff) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut()) else { return };
         let Some(offset) = diff.offset_of(at) else { return };
         let Some(edit) = diff.edit.as_mut() else { return };
@@ -392,7 +392,7 @@ impl GitVolt {
     }
 
     /// Ctrl+S: behind the loaded base. A `Stale` save keeps the text and asks.
-    pub fn save_working_copy(&mut self, then: Option<crate::write::After>, cx: &mut Context<Self>) {
+    pub(crate) fn save_working_copy(&mut self, then: Option<crate::write::After>, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let repo = tab.id;
         let Some(diff) = tab.diff.as_ref() else { return };
@@ -506,7 +506,7 @@ impl GitVolt {
     }
 
     /// Unsaved typing goes.
-    pub fn discard_edits(&mut self) {
+    fn discard_edits(&mut self) {
         if let Some(diff) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut())
             && let Some(edit) = diff.edit.as_mut()
         {
@@ -519,7 +519,7 @@ impl GitVolt {
     }
 
     /// Runs `f` with the window, once what's running now is done.
-    pub fn with_window(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Window, &mut App) + 'static) {
+    pub(crate) fn with_window(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Window, &mut App) + 'static) {
         let Some(window) = self.window else { return };
         cx.defer(move |cx| {
             window.update(cx, |_, window, cx| f(window, cx)).ok();
@@ -527,7 +527,7 @@ impl GitVolt {
     }
 
     /// The window's closing (`installWindowCloseGuard`): unsaved edits in any tab ask first; `false` keeps it open.
-    pub fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
         if self.any_unsaved() {
             self.confirm_discard_unsaved(
                 None,
@@ -544,7 +544,7 @@ impl GitVolt {
     }
 
     /// Closes it, once nothing's left to ask.
-    pub fn close_window(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close_window(&mut self, cx: &mut Context<Self>) {
         if self.may_close(cx) {
             self.with_window(cx, |window, _| window.remove_window());
         }
@@ -552,7 +552,7 @@ impl GitVolt {
 
     /// Leaving the file with unsaved edits asks [Save] [Discard edits] [Cancel]; `go` runs once it's settled.
     /// Whether it asked: the caller stops there.
-    pub fn ask_unsaved(&mut self, go: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn ask_unsaved(&mut self, go: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> bool {
         if self.tabs.get(self.active).is_some_and(crate::app::Tab::merge_dirty) {
             self.ask_unsaved_merge(Rc::new(go), cx);
             return true;
@@ -616,13 +616,13 @@ impl GitVolt {
     }
 
     /// Tab: as the line's indent is made, a tab or four spaces.
-    pub fn edit_tab(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn edit_tab(&mut self, cx: &mut Context<Self>) {
         let tabs = self.active_buffer().is_some_and(|b| b.text.lines().any(|l| l.starts_with('\t')));
         self.insert(if tabs { "\t" } else { "    " }, EditKind::Other, cx);
     }
 
     /// The editor's key bindings: the text field's, while its keyboard is on the diff's text.
-    pub fn edit_keys_static(el: Stateful<Div>, cx: &mut Context<GitVolt>) -> Stateful<Div> {
+    pub(crate) fn edit_keys_static(el: Stateful<Div>, cx: &mut Context<GitVolt>) -> Stateful<Div> {
         use input::*;
         el.key_context("TextInput")
             .on_action(cx.listener(|this, _: &Backspace, _, cx| this.delete(cx, Buffer::prev_grapheme)))

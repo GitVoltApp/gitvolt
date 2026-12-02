@@ -1,5 +1,5 @@
-//! GitVolt on GPUI: the same core, drawn natively instead of in Chromium. A work in progress beside
-//! `gitvolt-app`, with its data kept apart from it (`gitvolt-gpui` folders) until the switch.
+//! GitVolt on GPUI: the same core, drawn natively instead of in Chromium. It runs beside `gitvolt-app`, with its data
+//! kept apart from it, in `gitvolt-gpui` folders.
 //!
 //! `gitvolt-gpui [path]`, or `GITVOLT_OPEN=<path>`, opens a repository.
 #![recursion_limit = "256"]
@@ -54,7 +54,6 @@ mod stacks;
 mod submodules;
 mod sync;
 mod table;
-mod tabstrip;
 mod tabs;
 mod theme;
 mod ui;
@@ -120,7 +119,7 @@ fn ui_font() -> SharedString {
     settings::fonts::system_ui().map_or(".SystemUIFont".into(), SharedString::from)
 }
 
-/// This build's folder in the user's data, config and cache folders, apart from the CEF app's until the switch; also its
+/// This build's folder in the user's data, config and cache folders, apart from the CEF app's; also its
 /// window's app id (Wayland's app_id, X11's WM_CLASS), its keyring service and, by its config folder, its single
 /// instance. `GITVOLT_PREVIEW_ID` set when it's compiled (the side-by-side preview package) makes all of them
 /// `gitvolt-gpui-preview`, so that build shares nothing with this one either.

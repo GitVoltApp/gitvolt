@@ -16,21 +16,21 @@ use std::sync::{Arc, Mutex};
 
 /// A page's size in PDF points, at zoom 1.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PageSize {
-    pub w: f32,
-    pub h: f32,
+pub(crate) struct PageSize {
+    w: f32,
+    h: f32,
 }
 
 /// The gap between pages, and the column's padding around them.
-pub const PAGE_GAP: f32 = 12.;
+const PAGE_GAP: f32 = 12.;
 /// How far past the pane's edges pages are drawn ahead of the scroll.
-pub const DRAW_AHEAD: f32 = 800.;
+const DRAW_AHEAD: f32 = 800.;
 /// The pane's right padding: with its scrollbar's gutter, the overview ruler's room.
-pub const PANE_PAD: f32 = 20.;
+const PANE_PAD: f32 = 20.;
 const GUTTER: f32 = 10.;
-pub const TOOLBAR_H: f32 = 33.;
+pub(crate) const TOOLBAR_H: f32 = 33.;
 
-pub fn page_tops(sizes: &[PageSize], scale: f32) -> Vec<f32> {
+fn page_tops(sizes: &[PageSize], scale: f32) -> Vec<f32> {
     let mut tops = Vec::with_capacity(sizes.len());
     let mut y = PAGE_GAP;
     for s in sizes {
@@ -40,22 +40,22 @@ pub fn page_tops(sizes: &[PageSize], scale: f32) -> Vec<f32> {
     tops
 }
 
-pub fn column_height(sizes: &[PageSize], scale: f32) -> f32 {
+fn column_height(sizes: &[PageSize], scale: f32) -> f32 {
     sizes.iter().fold(PAGE_GAP, |y, s| y + (s.h * scale).round() + PAGE_GAP)
 }
 
 /// The page at `y` down the column: the last one starting at or above it.
-pub fn page_at(tops: &[f32], y: f32) -> usize {
+fn page_at(tops: &[f32], y: f32) -> usize {
     tops.partition_point(|t| *t <= y).saturating_sub(1)
 }
 
 /// The page the reader's on: the one at the pane's top third.
-pub fn current_page(tops: &[f32], scroll: f32, pane_h: f32) -> usize {
+fn current_page(tops: &[f32], scroll: f32, pane_h: f32) -> usize {
     if tops.is_empty() { 0 } else { page_at(tops, scroll + pane_h / 3.) }
 }
 
 /// Where the other side scrolls so its page n lines up with this side's, at the same point down the page.
-pub fn synced_scroll_top(from: &[PageSize], from_scale: f32, to: &[PageSize], to_scale: f32, scroll: f32) -> f32 {
+fn synced_scroll_top(from: &[PageSize], from_scale: f32, to: &[PageSize], to_scale: f32, scroll: f32) -> f32 {
     if from.is_empty() || to.is_empty() {
         return 0.;
     }
@@ -70,7 +70,7 @@ pub fn synced_scroll_top(from: &[PageSize], from_scale: f32, to: &[PageSize], to
 }
 
 /// The pages within `DRAW_AHEAD` of the pane's view.
-pub fn visible_pages(sizes: &[PageSize], scale: f32, scroll: f32, pane_h: f32) -> Vec<usize> {
+pub(crate) fn visible_pages(sizes: &[PageSize], scale: f32, scroll: f32, pane_h: f32) -> Vec<usize> {
     let tops = page_tops(sizes, scale);
     let (from, to) = (scroll - DRAW_AHEAD, scroll + pane_h + DRAW_AHEAD);
     let mut out = Vec::new();
@@ -85,7 +85,7 @@ pub fn visible_pages(sizes: &[PageSize], scale: f32, scroll: f32, pane_h: f32) -
 }
 
 /// The zoom that fits the widest page, within the ladder's ends.
-pub fn fit_width_scale(sizes: &[PageSize], pane_w: f32) -> f32 {
+fn fit_width_scale(sizes: &[PageSize], pane_w: f32) -> f32 {
     let widest = sizes.iter().fold(0_f32, |a, s| a.max(s.w));
     if widest <= 0. || pane_w <= 0. {
         return 1.;
@@ -99,7 +99,7 @@ enum Doc {
     Ready { sizes: Vec<PageSize>, worker: Arc<Mutex<Worker>> },
 }
 
-pub struct Side {
+pub(crate) struct Side {
     doc: Doc,
     size: u64,
     /// Drawn pages: the page, the scale it was drawn at, and the picture.
@@ -128,22 +128,22 @@ enum PdfDrag {
     Bar { old: bool, x: f32, start: f32, ratio: f32 },
 }
 
-pub struct PdfView {
-    pub old: Option<Side>,
-    pub new: Option<Side>,
+pub(crate) struct PdfView {
+    old: Option<Side>,
+    new: Option<Side>,
     /// File View: the one version, the new side's if there is one.
-    pub file: bool,
+    pub(crate) file: bool,
     /// What the core calls the file: a PDF of plain text can be blamed, and says its encoding.
-    pub binary: bool,
-    pub encoding: SharedString,
+    pub(crate) binary: bool,
+    pub(crate) encoding: SharedString,
     /// `None`: Fit width.
-    pub fixed: Option<f32>,
-    pub source_on: bool,
+    fixed: Option<f32>,
+    pub(crate) source_on: bool,
     pane_w: f32,
     pane_h: f32,
     /// The window's device pixels per pixel: pages are drawn at the zoom times this, a pixel of the page a pixel of the
     /// screen (pdf.js' `outputScale`), and painted on whole device pixels.
-    pub dpr: f32,
+    pub(crate) dpr: f32,
     page: usize,
     wheel: f32,
     drag: PdfDrag,
@@ -174,12 +174,12 @@ fn pages_text(n: Option<usize>) -> String {
 }
 
 impl PdfView {
-    pub fn new(old: Option<u64>, new: Option<u64>, file: bool, retired: Rc<RefCell<Vec<Arc<RenderImage>>>>) -> Self {
+    pub(crate) fn new(old: Option<u64>, new: Option<u64>, file: bool, retired: Rc<RefCell<Vec<Arc<RenderImage>>>>) -> Self {
         let side = |s: u64| Side { doc: Doc::Loading, size: s, pages: HashMap::new(), busy: false, failed: HashSet::new(), scroll: 0., hscroll: 0. };
         Self { old: old.map(side), new: new.map(side), file, binary: true, encoding: SharedString::default(), fixed: None, source_on: false, pane_w: 0., pane_h: 0., dpr: 1., page: 0, wheel: 0., drag: PdfDrag::None, bounds: Rc::default(), slider_at: Rc::default(), retired }
     }
 
-    pub fn both(&self) -> bool {
+    pub(crate) fn both(&self) -> bool {
         self.side(true).is_some() && self.side(false).is_some()
     }
 
@@ -204,7 +204,7 @@ impl PdfView {
         self.shown().flat_map(|s| s.sizes().iter().copied()).collect()
     }
 
-    pub fn scale(&self) -> f32 {
+    fn scale(&self) -> f32 {
         self.fixed.unwrap_or_else(|| fit_width_scale(&self.all_sizes(), self.pane_w - PANE_PAD - GUTTER))
     }
 
@@ -229,7 +229,7 @@ impl PdfView {
     }
 
     /// Between File View and Diff View: the fit changes with the sides shown.
-    pub fn set_file(&mut self, file: bool) {
+    pub(crate) fn set_file(&mut self, file: bool) {
         if self.file != file {
             let was = self.scale();
             self.file = file;
@@ -247,7 +247,7 @@ impl PdfView {
     }
 
     /// The pane the user scrolls leads; the other follows, at the same page.
-    pub fn scroll_lead(&mut self, old: bool, y: f32) {
+    fn scroll_lead(&mut self, old: bool, y: f32) {
         let scale = self.scale();
         let y = y.clamp(0., self.max_scroll(old, scale));
         let Some(from) = self.side(old).map(|s| s.sizes().to_vec()) else { return };
@@ -265,18 +265,18 @@ impl PdfView {
         }
     }
 
-    pub fn scroll_by(&mut self, dy: f32) {
+    pub(crate) fn scroll_by(&mut self, dy: f32) {
         let lead = self.new.is_none();
         let now = self.side(lead).map_or(0., |s| s.scroll);
         self.scroll_lead(lead, now + dy);
     }
 
-    pub fn view_height(&self) -> f32 {
+    pub(crate) fn view_height(&self) -> f32 {
         self.pane_h
     }
 
     /// What a script checks.
-    pub fn dump(&self) -> serde_json::Value {
+    pub(crate) fn dump(&self) -> serde_json::Value {
         let side = |s: Option<&Side>| {
             s.map(|s| {
                 let mut drawn: Vec<usize> = s.pages.keys().copied().collect();
@@ -288,12 +288,12 @@ impl PdfView {
         serde_json::json!({ "scale": self.scale(), "fit": self.fixed.is_none(), "page": self.page, "meta": self.meta().2, "hex": self.source_on, "old": side(self.old.as_ref()), "new": side(self.new.as_ref()) })
     }
 
-    pub fn pane_size(&self) -> (f32, f32) {
+    pub(crate) fn pane_size(&self) -> (f32, f32) {
         (self.pane_w, self.pane_h)
     }
 
     /// A zoom keeps the page being read where it is.
-    pub fn set_fixed(&mut self, fixed: Option<f32>) {
+    fn set_fixed(&mut self, fixed: Option<f32>) {
         let was = self.scale();
         self.fixed = fixed;
         let now = self.scale();
@@ -313,7 +313,7 @@ impl PdfView {
         }
     }
 
-    pub fn resize(&mut self, w: f32, h: f32) {
+    pub(crate) fn resize(&mut self, w: f32, h: f32) {
         if self.pane_w == w && self.pane_h == h {
             return;
         }
@@ -344,7 +344,7 @@ impl GitVolt {
     }
 
     /// Reads the sides' bytes into workers of their own, and their pages' sizes.
-    pub fn open_pdf_sides(&mut self, old: Option<Arc<Vec<u8>>>, new: Option<Arc<Vec<u8>>>, generation: u64, cx: &mut Context<Self>) {
+    pub(crate) fn open_pdf_sides(&mut self, old: Option<Arc<Vec<u8>>>, new: Option<Arc<Vec<u8>>>, generation: u64, cx: &mut Context<Self>) {
         let repo = self.tabs.get(self.active).map_or(0, |t| t.id);
         for (is_old, bytes) in [(true, old), (false, new)] {
             let Some(bytes) = bytes else { continue };
@@ -380,7 +380,7 @@ impl GitVolt {
     }
 
     /// The next page near each side's view that isn't drawn at this zoom, one at a time a side. Pages far off go.
-    pub fn draw_pdf_pages(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn draw_pdf_pages(&mut self, cx: &mut Context<Self>) {
         let repo = self.tabs.get(self.active).map_or(0, |t| t.id);
         let rt = self.rt.clone();
         let Some(diff) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut()) else { return };
@@ -449,7 +449,7 @@ impl GitVolt {
     }
 
     /// Larger and Smaller text, over a PDF: its zoom, a step of the ladder. 0: Fit width. `false`: no PDF's shown.
-    pub fn pdf_zoom(&mut self, dir: i32, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn pdf_zoom(&mut self, dir: i32, cx: &mut Context<Self>) -> bool {
         let shown = self.tabs.get(self.active).and_then(|t| t.diff.as_ref()).and_then(|d| d.pdf.as_ref()).is_some_and(|p| !p.source_on);
         if shown {
             self.with_pdf(cx, |p| {
@@ -461,7 +461,7 @@ impl GitVolt {
     }
 
     /// Hex, on a PDF or on audio, video or a font.
-    pub fn toggle_rich_hex(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_rich_hex(&mut self, cx: &mut Context<Self>) {
         let mut load = false;
         self.with_diff(cx, |d| {
             let on = if let Some(p) = d.pdf.as_mut() {
@@ -482,7 +482,7 @@ impl GitVolt {
         self.draw_pdf_pages(cx);
     }
 
-    pub fn pdf_scroll_to(&mut self, y: f32, cx: &mut Context<Self>) {
+    pub(crate) fn pdf_scroll_to(&mut self, y: f32, cx: &mut Context<Self>) {
         self.with_pdf(cx, |p| {
             let lead = p.new.is_none();
             p.scroll_lead(lead, y);
@@ -499,7 +499,7 @@ impl GitVolt {
 /// Where a drawn page's picture goes on its paper `at`: at its own size in device pixels when that's the paper's, within
 /// rounding (no scaling, so no blur), else stretched to the paper (a page drawn smaller, past the canvas limit, or one
 /// still from another zoom).
-pub fn page_rect(at: Bounds<Pixels>, image: Size<DevicePixels>, dpr: f32) -> Bounds<Pixels> {
+fn page_rect(at: Bounds<Pixels>, image: Size<DevicePixels>, dpr: f32) -> Bounds<Pixels> {
     let (w, h) = (image.width.0 as f32 / dpr, image.height.0 as f32 / dpr);
     if (w - at.size.width.as_f32()).abs() <= 1.5 && (h - at.size.height.as_f32()).abs() <= 1.5 {
         Bounds::new(at.origin, size(px(w), px(h)))
@@ -776,7 +776,7 @@ fn toolbar(pdf: &PdfView, cx: &mut Context<GitVolt>) -> AnyElement {
 }
 
 /// A PDF, in the diff panel's body.
-pub fn pdf_body(pdf: &PdfView, source: Option<AnyElement>, cx: &mut Context<GitVolt>) -> AnyElement {
+pub(crate) fn pdf_body(pdf: &PdfView, source: Option<AnyElement>, cx: &mut Context<GitVolt>) -> AnyElement {
     let both = pdf.both();
     let head = toolbar(pdf, cx);
     let stage: AnyElement = match source {

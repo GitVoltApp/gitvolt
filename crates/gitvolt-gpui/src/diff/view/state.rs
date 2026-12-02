@@ -1,0 +1,342 @@
+//! The open file of a tab (`DiffState`) and the small types it holds: notices, the selection, the drag.
+
+use super::data::{DiffData, Highlight, Texts, ViewKind};
+use super::layout::Layout;
+use super::paint::num_w;
+use super::{FOLD_W, SAVED_PREFS, SIGN_W, SPLIT_LEFT_MARGIN};
+use crate::details::{FileChange, UNCHANGED};
+use crate::diff::hex::{HexData, HexView};
+use crate::diff::image::{Background, ImageView, Side as ImageSide};
+use crate::diff::model::{Mode, Row};
+use gpui::*;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// What shows instead of text.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Notice {
+    Loading,
+    Failed(SharedString),
+    TooLarge,
+    /// File History: the row's commit deleted the file.
+    Deleted,
+    /// An LFS file that isn't downloaded: its sides.
+    Lfs(Vec<crate::lfs::LfsSide>),
+}
+
+pub(super) enum Binary {
+    Hex(Arc<HexData>),
+    /// A raster image, or an SVG with its text's diff for its Source toggle.
+    Image { old: ImageSide, new: ImageSide, svg: Option<(Arc<DiffData>, Texts)> },
+    /// A PDF's bytes and sizes, by side.
+    Pdf { old: Option<(Arc<Vec<u8>>, u64)>, new: Option<(Arc<Vec<u8>>, u64)>, binary: bool, encoding: SharedString },
+    /// Audio, video or a font, by side.
+    Media(Box<(Option<crate::media::MediaSide>, Option<crate::media::MediaSide>)>),
+}
+
+/// A position in the text: a row, and a byte of what it shows on `new` (or the old side).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct TextPos {
+    pub(crate) row: usize,
+    pub(crate) byte: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Selection {
+    pub(crate) anchor: TextPos,
+    pub(crate) head: TextPos,
+    /// Which side, in Split; otherwise each row's own.
+    pub(crate) old_side: bool,
+}
+
+impl Selection {
+    pub(crate) fn range(&self) -> (TextPos, TextPos) {
+        if self.anchor <= self.head { (self.anchor, self.head) } else { (self.head, self.anchor) }
+    }
+}
+
+/// What a change of mode or a toggle keeps in place (`scrollAnchor.ts`): the first change the open showed, the top or the bottom
+/// when it's scrolled to one, or the line at the viewport's centre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum ScrollAnchor {
+    First,
+    Top,
+    Bottom,
+    Line { new: Option<u32>, old: Option<u32>, fraction: f32 },
+}
+
+/// Monaco's own step: 50 px a notch, where the page's is 53 (`zoom::wheel_delta`).
+pub(crate) const MONACO_WHEEL: f32 = 50. / 53.;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Drag {
+    None,
+    Text,
+    Ruler,
+    Horizontal,
+}
+
+/// The open file of a tab.
+/// What review mode's gutter and the frame need of the session.
+pub(crate) struct ReviewState {
+    pub(crate) old: std::collections::HashSet<u32>,
+    pub(crate) new: std::collections::HashSet<u32>,
+    pub(crate) icons: HashMap<(bool, u32), Vec<gitvolt_core::forge::types::ForgeDiscussion>>,
+    /// Where a folded thread's range starts, by its icon.
+    pub(crate) icon_starts: HashMap<(bool, u32), u32>,
+    pub(crate) banner: Option<String>,
+    pub(crate) tab: u32,
+}
+
+pub(crate) struct DiffState {
+    /// The place `set_mode` and the toggles keep (`setDiffPrefs`), until the next layout.
+    pub(super) pending_anchor: Option<ScrollAnchor>,
+    /// Where the open's reveal of the first change left it: while it's still there, a change of mode reveals it again.
+    pub(super) first_change_at: Option<f32>,
+    /// Review mode: its cards' places among the rows, what they measured, and the elements built for this frame.
+    pub(crate) zones: Vec<crate::forge::review::zones::ZoneSlot>,
+    pub(crate) zone_heights: Rc<std::cell::RefCell<HashMap<String, f32>>>,
+    pub(crate) zone_elements: Rc<std::cell::RefCell<Vec<(String, AnyElement)>>>,
+    pub(crate) review: Option<ReviewState>,
+    pub(crate) review_drag: Option<(bool, u32, u32)>,
+    /// A folded thread's icon under the pointer: its side and line, whose range shows.
+    pub(crate) review_icon_hover: Option<(bool, u32)>,
+    pub(super) ruler_hover: bool,
+    /// The strip that's held (`Drag::Ruler`), the slider's point the press took, and whether it's the minimap's.
+    pub(super) strip_held: Option<(Bounds<Pixels>, f32, bool)>,
+    pub(crate) file: FileChange,
+    pub(crate) view: ViewKind,
+    pub(crate) mode: Mode,
+    pub(crate) ignore_whitespace: bool,
+    pub(crate) notice: Option<Notice>,
+    /// An LFS file's Show pointer, and its Download running.
+    pub(crate) lfs_pointer: bool,
+    pub(crate) lfs_busy: bool,
+    pub(super) lfs_no_git: bool,
+    pub(crate) data: Option<Arc<DiffData>>,
+    pub(super) highlight: Arc<Highlight>,
+    /// The first colours arrived, or there are none to come.
+    pub(crate) coloured: bool,
+    /// Tells the colouring under way to stop: this file closed, or is being read again.
+    pub(crate) stop_colours: Arc<AtomicBool>,
+    pub(crate) rows: Rc<Vec<Row>>,
+    pub(crate) expanded: HashSet<u32>,
+    pub(crate) changes: Vec<usize>,
+    pub(super) ruler: Rc<Vec<(usize, usize, bool)>>,
+    pub(crate) scroll: f32,
+    pub(crate) layout: Rc<Layout>,
+    pub(crate) wrap: bool,
+    /// File View's folded lines, and where each line's fold ends.
+    pub(crate) folded: HashSet<u32>,
+    pub(crate) fold_ends: Rc<Vec<Option<u32>>>,
+    /// Scroll to the first change once the rows' layout is known.
+    pub(super) reveal_first: bool,
+    /// The row under the pointer, and whether it's over the gutter: what hovering shows.
+    pub(crate) hover: Option<(usize, bool)>,
+    pub(crate) hscroll: f32,
+    pub(crate) selection: Option<Selection>,
+    /// A press on a removed line in Inline or Hunk, and whether Shift was down: its release copies the line, or the block.
+    pub(super) removed_press: Option<(usize, bool)>,
+    /// A CSV or TSV file shows its source, not its table (`delimited`); and its table, worked out once per text.
+    pub(crate) table_source: bool,
+    pub(crate) table: crate::delimited::TableCache,
+    pub(crate) table_view: crate::delimited::TableView,
+    /// A line to go to, once the file's there (a pasted `path:12`).
+    pub(crate) pending_line: Option<u32>,
+    /// The pointer's over File View's minimap: its slider shows.
+    pub(super) minimap_hover: bool,
+    /// Find's marks in the file, and the one it's on.
+    pub(crate) found: Rc<Vec<crate::find::TextMatch>>,
+    pub(crate) found_at: Option<usize>,
+    pub(crate) cursor: usize,
+    pub(crate) drag: Drag,
+    /// The text area, as last painted, for the mouse.
+    pub(crate) body: Rc<Cell<Bounds<Pixels>>>,
+    /// A newer read replaces what an older one was going to show.
+    pub(crate) generation: u64,
+    /// File History's File: an image shows as hex there, as any binary.
+    pub(crate) history_file: bool,
+    /// A binary's hex view.
+    pub(crate) hex: Option<HexView>,
+    /// An image's diff.
+    pub(crate) image: Option<ImageView>,
+    /// A PDF's pages.
+    pub(crate) pdf: Option<crate::pdf::PdfView>,
+    /// Audio, video or a font.
+    pub(crate) media: Option<crate::media::MediaView>,
+    /// The picks that hold from image to image, and "Match sizes" per file for the session.
+    pub(crate) background: Background,
+    pub(crate) match_picks: Rc<std::cell::RefCell<HashMap<String, bool>>>,
+    /// Coming back from File History: the same file, where it was.
+    pub(super) restored: bool,
+    /// A WIP file's hunks, read with its text.
+    pub(crate) hunks: Option<crate::diff::staging::WipHunks>,
+    /// The selection's bar: what its Stage and Discard take.
+    pub(crate) bar_counts: Option<(usize, usize)>,
+    /// A commit of the worktree is queued: staging waits.
+    pub(crate) commit_held: bool,
+    /// The working copy, when this file's new side can be edited.
+    pub(crate) edit: Option<crate::diff::edit::EditState>,
+    /// Where the editor's caret is drawn.
+    pub(crate) caret: Option<TextPos>,
+    /// Bring the caret into view at the next layout.
+    pub(crate) reveal_caret: bool,
+    /// A Markdown file: its view switch and what shows it.
+    pub(crate) markdown: crate::md::files::MdPick,
+    pub(crate) md: Option<crate::md::files::MdPane>,
+    /// A heading to go to, once the rendered view has it.
+    pub(crate) md_anchor: Option<String>,
+    /// How wide the body last was.
+    pub(crate) md_width: Option<f32>,
+}
+
+/// Which bar `toolbar` draws.
+pub(crate) enum ToolbarKind {
+    /// The diff panel's; whether the file has a history to show.
+    Panel { has_history: bool, open_in: Option<AnyElement>, staging: Option<AnyElement> },
+    /// File History's: its `File | Changes` in File View / Diff View's place, and no Blame or History.
+    History(AnyElement),
+}
+
+impl DiffState {
+    pub(crate) fn new(file: FileChange) -> Self {
+        Self {
+            file,
+            lfs_pointer: false,
+            lfs_busy: false,
+            lfs_no_git: false,
+            view: ViewKind::Diff,
+            mode: Mode::Inline,
+            ignore_whitespace: false,
+            notice: Some(Notice::Loading),
+            data: None,
+            highlight: Arc::default(),
+            coloured: false,
+            stop_colours: Arc::default(),
+            rows: Rc::new(Vec::new()),
+            expanded: HashSet::new(),
+            changes: Vec::new(),
+            ruler: Rc::new(Vec::new()),
+            scroll: 0.,
+            layout: Rc::new(Layout::default()),
+            wrap: false,
+            folded: HashSet::new(),
+            fold_ends: Rc::new(Vec::new()),
+            reveal_first: false,
+            pending_anchor: None,
+            first_change_at: None,
+            hover: None,
+            hscroll: 0.,
+            selection: None,
+            removed_press: None,
+            table_source: crate::delimited::source_picked(),
+            table: Default::default(),
+            table_view: Default::default(),
+            zones: Vec::new(),
+            zone_heights: Default::default(),
+            zone_elements: Default::default(),
+            review: None,
+            review_drag: None,
+            review_icon_hover: None,
+            pending_line: None,
+            found: Rc::new(Vec::new()),
+            found_at: None,
+            minimap_hover: false,
+            ruler_hover: false,
+            strip_held: None,
+            cursor: 0,
+            drag: Drag::None,
+            body: Rc::new(Cell::new(Bounds::default())),
+            generation: 0,
+            history_file: false,
+            hex: None,
+            image: None,
+            pdf: None,
+            media: None,
+            background: Background::Checker,
+            match_picks: Rc::default(),
+            restored: false,
+            hunks: None,
+            bar_counts: None,
+            commit_held: false,
+            edit: None,
+            caret: None,
+            reveal_caret: false,
+            markdown: crate::md::files::MdPick::Rendered,
+            md: None,
+            md_anchor: None,
+            md_width: None,
+        }
+    }
+
+    /// A file opened from another: the view's choices carry from file to file.
+    pub(crate) fn carrying(file: FileChange, from: Option<&DiffState>) -> Self {
+        let unchanged = file.status == UNCHANGED;
+        let mut state = Self::new(file);
+        if let Some(d) = from {
+            // An unchanged file only has File View; the next one's as it was.
+            state.view = if d.file.status == UNCHANGED { ViewKind::Diff } else { d.view };
+            state.take_prefs(d);
+            state.generation = d.generation + 1;
+        } else {
+            // The first diff since one closed: the last pick, app-wide (the web's `diffPrefs`).
+            (state.mode, state.ignore_whitespace, state.wrap) = SAVED_PREFS.with(Cell::get);
+        }
+        if unchanged {
+            state.view = ViewKind::File;
+        }
+        state
+    }
+
+    /// What's the web UI's global prefs.
+    pub(crate) fn take_prefs(&mut self, from: &DiffState) {
+        (self.mode, self.ignore_whitespace, self.wrap, self.background, self.markdown) = (from.mode, from.ignore_whitespace, from.wrap, from.background, from.markdown);
+        self.table_source = from.table_source;
+        self.match_picks = from.match_picks.clone();
+    }
+
+    /// There's typing in it that's not saved.
+    pub(crate) fn editing_dirty(&self) -> bool {
+        self.edit.as_ref().is_some_and(crate::diff::edit::EditState::dirty)
+    }
+
+    /// The next read is the same file again: it stays where it is.
+    pub(crate) fn keep_scroll(&mut self) {
+        self.restored = true;
+    }
+
+    /// A binary is shown, not lines: it has no blame.
+    pub(crate) fn shows_binary(&self) -> bool {
+        self.hex.is_some() || self.image.as_ref().is_some_and(|i| !i.svg) || self.pdf.as_ref().is_some_and(|p| p.binary) || self.media.is_some()
+    }
+
+    pub(super) fn split(&self) -> bool {
+        self.mode == Mode::Split && self.view == ViewKind::Diff
+    }
+
+    /// The text's left edge in the body, the left pane's in a split.
+    pub(super) fn gutter(&self) -> f32 {
+        match (self.view, self.split()) {
+            (ViewKind::File, _) => num_w() + FOLD_W,
+            (_, true) => SPLIT_LEFT_MARGIN + num_w() + SIGN_W,
+            (_, false) => 2. * num_w() + SIGN_W,
+        }
+    }
+
+    pub(crate) fn split_shown(&self) -> bool {
+        self.split()
+    }
+
+    pub(crate) fn gutter_w(&self) -> f32 {
+        self.gutter()
+    }
+}
+
+impl Drop for DiffState {
+    fn drop(&mut self) {
+        self.stop_colours.store(true, Ordering::Relaxed);
+    }
+}

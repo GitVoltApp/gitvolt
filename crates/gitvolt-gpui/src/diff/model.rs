@@ -18,19 +18,19 @@ const LINE_DIFF_LIMIT: Duration = Duration::from_secs(3);
 const WORD_DIFF_LIMIT: Duration = Duration::from_millis(200);
 
 /// One line as drawn: tabs expanded. Spans and marks are byte offsets into `text`.
-pub struct Line {
-    pub text: SharedString,
+pub(crate) struct Line {
+    pub(crate) text: SharedString,
     /// What a tab-free line can skip: (raw byte, display byte) where the mapping changes.
     tabs: Vec<(u32, u32)>,
     /// Where each tab's spaces start, for showing whitespace.
-    pub tab_starts: Vec<u32>,
+    pub(super) tab_starts: Vec<u32>,
     /// The words changed in this line.
-    pub marks: Vec<(u32, u32)>,
+    pub(super) marks: Vec<(u32, u32)>,
     /// A change that goes on past this line's end, from this column: Monaco tints on to the row's end. A line added or removed
     /// whole is one from its start.
-    pub to_end: Option<u32>,
+    pub(super) to_end: Option<u32>,
     /// Indent guides, in tab stops; a blank line takes its neighbours'.
-    pub guides: u16,
+    pub(crate) guides: u16,
 }
 
 impl Line {
@@ -67,7 +67,7 @@ impl Line {
     }
 
     /// A byte of `text` → the raw line's: inside a tab's spaces, the tab.
-    pub fn raw(&self, display: u32) -> u32 {
+    pub(crate) fn raw(&self, display: u32) -> u32 {
         let (mut r0, mut d0) = (0, 0);
         for &(r, d) in &self.tabs {
             if d > display {
@@ -80,7 +80,7 @@ impl Line {
     }
 
     /// A byte of the raw line → a byte of `text`.
-    pub fn display(&self, raw: u32) -> u32 {
+    pub(crate) fn display(&self, raw: u32) -> u32 {
         let (mut from, mut to) = (0, 0);
         for &(r, d) in &self.tabs {
             if r > raw {
@@ -92,12 +92,12 @@ impl Line {
     }
 }
 
-pub struct Side {
-    pub lines: Vec<Line>,
+pub(crate) struct Side {
+    pub(crate) lines: Vec<Line>,
 }
 
 impl Side {
-    pub fn new(text: Option<&str>) -> Self {
+    pub(crate) fn new(text: Option<&str>) -> Self {
         let mut lines: Vec<Line> = text.map_or_else(Vec::new, |t| {
             let mut parts: Vec<&str> = t.split('\n').collect();
             if t.is_empty() {
@@ -111,7 +111,7 @@ impl Side {
 
     /// Lines `from..to` swapped for `raw`'s, made anew, and the blank lines around them given their guides again: what
     /// `new` makes of the text with that change, without making the rest.
-    pub fn splice(&mut self, from: usize, to: usize, raw: &[&str]) {
+    pub(super) fn splice(&mut self, from: usize, to: usize, raw: &[&str]) {
         self.lines.splice(from..to, raw.iter().map(|l| Line::new(l)));
         let (mut start, mut stop) = (from, from + raw.len());
         while start > 0 && is_blank(&self.lines[start - 1]) {
@@ -128,24 +128,24 @@ impl Side {
     }
 
     /// Colours of the raw text's lines from line `first` on, in display offsets.
-    pub fn mapped_spans(&self, first: usize, highlighted: Vec<Vec<Span>>) -> Vec<Vec<Span>> {
+    pub(crate) fn mapped_spans(&self, first: usize, highlighted: Vec<Vec<Span>>) -> Vec<Vec<Span>> {
         self.lines[first..].iter().zip(highlighted).map(|(line, spans)| spans.into_iter().map(|s| Span { start: line.display(s.start), end: line.display(s.end), ..s }).filter(|s| s.end > s.start).collect()).collect()
     }
 
-    pub fn len(&self) -> u32 {
+    pub(crate) fn len(&self) -> u32 {
         self.lines.len() as u32
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
+pub(crate) enum Mode {
     Hunk,
     Inline,
     Split,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RowKind {
+pub(crate) enum RowKind {
     Same,
     Removed,
     Added,
@@ -160,10 +160,10 @@ pub enum RowKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Row {
-    pub old: Option<u32>,
-    pub new: Option<u32>,
-    pub kind: RowKind,
+pub(crate) struct Row {
+    pub(crate) old: Option<u32>,
+    pub(crate) new: Option<u32>,
+    pub(crate) kind: RowKind,
 }
 
 fn is_blank(line: &Line) -> bool {
@@ -192,7 +192,7 @@ fn blank_guides(lines: &mut [Line], before: u16, after: u16) {
 }
 
 /// What `mark_words` set for `ops`, cleared: the marks and tints of every changed line.
-pub fn clear_marks(ops: &[DiffOp], old: &mut Side, new: &mut Side) {
+pub(super) fn clear_marks(ops: &[DiffOp], old: &mut Side, new: &mut Side) {
     for op in ops.iter().filter(|op| !matches!(op, DiffOp::Equal { .. })) {
         for line in old.lines[op.old_range()].iter_mut().chain(&mut new.lines[op.new_range()]) {
             line.marks.clear();
@@ -207,7 +207,7 @@ fn keys<'a>(side: &[&'a str], ignore_whitespace: bool) -> Vec<&'a str> {
     side.iter().map(|l| if ignore_whitespace { l.trim() } else { l.strip_suffix('\r').unwrap_or(l) }).collect()
 }
 
-pub fn split_lines(text: Option<&str>) -> Vec<&str> {
+pub(super) fn split_lines(text: Option<&str>) -> Vec<&str> {
     match text {
         Some("") | None => Vec::new(),
         Some(t) => t.split('\n').collect(),
@@ -215,7 +215,7 @@ pub fn split_lines(text: Option<&str>) -> Vec<&str> {
 }
 
 /// How the lines line up: Monaco's way for a small file (`super::lines`, so the rows are the web's), Myers past it.
-pub fn line_ops(old: &[&str], new: &[&str], ignore_whitespace: bool) -> Vec<DiffOp> {
+pub(super) fn line_ops(old: &[&str], new: &[&str], ignore_whitespace: bool) -> Vec<DiffOp> {
     let (a, b) = (keys(old, ignore_whitespace), keys(new, ignore_whitespace));
     if a.len() + b.len() < super::lines::DP_MAX_LINES {
         let raw_a: Vec<&str> = old.iter().map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
@@ -280,7 +280,7 @@ fn shift_left(text: &str, (mut start, mut end): (usize, usize)) -> (usize, usize
 }
 
 /// The byte ranges that differ between `old` and `new`, on each side.
-pub fn word_changes(old: &str, new: &str) -> (Ranges, Ranges) {
+fn word_changes(old: &str, new: &str) -> (Ranges, Ranges) {
     if old.len() + new.len() > MAX_WORD_DIFF_BYTES {
         return (Vec::new(), Vec::new());
     }
@@ -316,7 +316,7 @@ pub fn word_changes(old: &str, new: &str) -> (Ranges, Ranges) {
 
 /// The word marks of every replaced block: line by line when its sides have as many lines,
 /// else over the whole block's text. A block with lines on one side only is changed whole.
-pub fn mark_words(ops: &[DiffOp], old_raw: &[&str], new_raw: &[&str], old: &mut Side, new: &mut Side) {
+pub(super) fn mark_words(ops: &[DiffOp], old_raw: &[&str], new_raw: &[&str], old: &mut Side, new: &mut Side) {
     for op in ops {
         match *op {
             DiffOp::Delete { old_index, old_len, .. } => old.lines[old_index..old_index + old_len].iter_mut().for_each(|l| l.to_end = Some(0)),
@@ -424,7 +424,7 @@ fn spread_marks(joined: &str, marks: &[(usize, usize)], side: &mut Side, first: 
 }
 
 /// The rows of `mode`. `expanded`: the hunk mode regions the user opened.
-pub fn rows(ops: &[DiffOp], mode: Mode, expanded: &HashSet<u32>) -> Vec<Row> {
+pub(super) fn rows(ops: &[DiffOp], mode: Mode, expanded: &HashSet<u32>) -> Vec<Row> {
     let mut out = Vec::new();
     let same = |out: &mut Vec<Row>, o: usize, n: usize, len: usize| {
         for i in 0..len {
@@ -476,7 +476,7 @@ pub fn rows(ops: &[DiffOp], mode: Mode, expanded: &HashSet<u32>) -> Vec<Row> {
 
 /// File View's rows: the new side alone (or the old one, for a deleted file), without the lines
 /// inside a folded range. `ends`: `fold_ends` of that side.
-pub fn file_rows(new: &Side, old: &Side, folded: &HashSet<u32>, ends: &[Option<u32>]) -> Vec<Row> {
+pub(super) fn file_rows(new: &Side, old: &Side, folded: &HashSet<u32>, ends: &[Option<u32>]) -> Vec<Row> {
     let side_new = new.len() > 0;
     let count = if side_new { new.len() } else { old.len() };
     let mut out = Vec::with_capacity(count as usize);
@@ -493,7 +493,7 @@ pub fn file_rows(new: &Side, old: &Side, folded: &HashSet<u32>, ends: &[Option<u
 
 /// Where each line's fold ends, by indentation (Monaco's without a language service): a line opens
 /// one when the next text is indented deeper, and it runs to the last line deeper than it.
-pub fn fold_ends(side: &Side) -> Vec<Option<u32>> {
+pub(super) fn fold_ends(side: &Side) -> Vec<Option<u32>> {
     let mut ends = vec![None; side.lines.len()];
     let mut below: Vec<(usize, u32)> = Vec::new();
     for (i, line) in side.lines.iter().enumerate().rev() {
@@ -516,7 +516,7 @@ pub fn fold_ends(side: &Side) -> Vec<Option<u32>> {
 /// Where `text` breaks to fit `columns`, as Monaco's simple wrapping: after a space or closing
 /// punctuation or before an opening one where it can, anywhere else when it must. The bytes each
 /// continuation starts at; `indent` columns of them are taken by its indentation.
-pub fn wrap_points(text: &str, columns: usize, indent: usize) -> Vec<u32> {
+pub(super) fn wrap_points(text: &str, columns: usize, indent: usize) -> Vec<u32> {
     let mut out = Vec::new();
     if columns == 0 {
         return out;
@@ -544,12 +544,12 @@ pub fn wrap_points(text: &str, columns: usize, indent: usize) -> Vec<u32> {
     out
 }
 
-pub fn is_change(kind: RowKind) -> bool {
+fn is_change(kind: RowKind) -> bool {
     matches!(kind, RowKind::Removed | RowKind::Added | RowKind::Change)
 }
 
 /// Where each block of changed rows starts: what F7 steps through.
-pub fn change_starts(rows: &[Row]) -> Vec<usize> {
+pub(super) fn change_starts(rows: &[Row]) -> Vec<usize> {
     let mut out = Vec::new();
     let mut in_change = false;
     for (i, r) in rows.iter().enumerate() {
@@ -564,14 +564,14 @@ pub fn change_starts(rows: &[Row]) -> Vec<usize> {
 
 /// A viewport's slider on a strip (`mdRuler.ts`'s `Slider`).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Slider {
-    pub top: f32,
-    pub height: f32,
-    pub ratio: f32,
+pub(crate) struct Slider {
+    pub(crate) top: f32,
+    pub(crate) height: f32,
+    ratio: f32,
 }
 
 /// `sliderOf`, Monaco's `ScrollbarState`: proportional, at least 20 px; `None` when nothing scrolls.
-pub fn slider_of(visible: f32, content: f32, scroll: f32, strip: f32) -> Option<Slider> {
+pub(crate) fn slider_of(visible: f32, content: f32, scroll: f32, strip: f32) -> Option<Slider> {
     if content <= visible || content <= 0. {
         return None;
     }
@@ -580,8 +580,8 @@ pub fn slider_of(visible: f32, content: f32, scroll: f32, strip: f32) -> Option<
     Some(Slider { top: (scroll * ratio).round(), height, ratio })
 }
 
-/// `scrollTopAt`: the scroll that puts the slider's point `at` (a share of its height) on `y`.
-pub fn scroll_top_at(y: f32, visible: f32, content: f32, strip: f32, at: f32) -> f32 {
+/// The scroll that puts the slider's point `at` (a share of its height) on `y` (web: `scrollTopAt`).
+pub(crate) fn scroll_top_at(y: f32, visible: f32, content: f32, strip: f32, at: f32) -> f32 {
     match slider_of(visible, content, 0., strip) {
         Some(s) if s.ratio > 0. => ((y - s.height * at) / s.ratio).clamp(0., content - visible),
         _ => 0.,
@@ -590,7 +590,7 @@ pub fn scroll_top_at(y: f32, visible: f32, content: f32, strip: f32, at: f32) ->
 
 /// `MinimapLayout.create` for a proportional map at a pixel ratio of 1: a slider of the view's lines at the map's line height,
 /// moving from the top to the map's last place as the view goes from the file's start to its end.
-pub fn minimap_slider(scroll: f32, line_h: f32, map_line: f32, strip: f32, visible: f32, content: f32) -> Slider {
+pub(super) fn minimap_slider(scroll: f32, line_h: f32, map_line: f32, strip: f32, visible: f32, content: f32) -> Slider {
     let lines = visible / line_h;
     let height = (lines * map_line).floor();
     // Scrolling past the last line: the map shows the file's lines and the view's, less the one that stays.
@@ -604,19 +604,19 @@ pub fn minimap_slider(scroll: f32, line_h: f32, map_line: f32, strip: f32, visib
 
 /// What a press at `y` holds: the slider's point it's on, which then stays under the pointer (the view doesn't move), or off
 /// the slider its middle, which centres the view there (`sliderPointAt`, and Monaco's scrollbar).
-pub fn slider_grab(y: f32, visible: f32, content: f32, scroll: f32, strip: f32) -> f32 {
+pub(crate) fn slider_grab(y: f32, visible: f32, content: f32, scroll: f32, strip: f32) -> f32 {
     let Some(s) = slider_of(visible, content, scroll, strip) else { return 0.5 };
     let exact = scroll * s.ratio;
     if y >= exact && y < exact + s.height && s.height > 0. { (y - exact) / s.height } else { 0.5 }
 }
 
 /// The scroll that keeps the slider's point `at` on `y`.
-pub fn scroll_held(s: &Slider, y: f32, at: f32, max: f32) -> f32 {
+pub(super) fn scroll_held(s: &Slider, y: f32, at: f32, max: f32) -> f32 {
     if s.ratio > 0. { ((y - s.height * at) / s.ratio).clamp(0., max) } else { 0. }
 }
 
 /// `markRects`' rows on the strip: at least 2 px, centred on the change and kept on the strip: (top, height).
-pub fn mark_span(top: f32, height: f32, ratio: f32, strip: f32) -> (f32, f32) {
+pub(super) fn mark_span(top: f32, height: f32, ratio: f32, strip: f32) -> (f32, f32) {
     let (y1, y2) = ((top * ratio).floor(), ((top + height) * ratio).floor());
     let centre = (y1 + y2) / 2.;
     let half = (y2 - centre).max(1.);
@@ -624,7 +624,7 @@ pub fn mark_span(top: f32, height: f32, ratio: f32, strip: f32) -> (f32, f32) {
 }
 
 /// The overview ruler's blocks: (first row, rows, removed?), runs of one colour.
-pub fn ruler_marks(rows: &[Row]) -> Vec<(usize, usize, bool)> {
+pub(super) fn ruler_marks(rows: &[Row]) -> Vec<(usize, usize, bool)> {
     let mut out: Vec<(usize, usize, bool)> = Vec::new();
     let mut add = |i: usize, removed: bool| match out.iter_mut().rev().find(|m| m.2 == removed) {
         Some(m) if m.0 + m.1 == i => m.1 += 1,
@@ -648,9 +648,9 @@ pub fn ruler_marks(rows: &[Row]) -> Vec<(usize, usize, bool)> {
     out
 }
 
-/// `renderWhitespace`: where in `text`, within `from..to`, a space's dot goes, and a tab's arrow. `mode` 1 is Monaco's
-/// `boundary`: single spaces between words stay plain.
-pub fn whitespace_marks(text: &str, tab_starts: &[u32], from: usize, to: usize, mode: u8, tab: usize) -> (Vec<usize>, Vec<usize>) {
+/// Where in `text`, within `from..to`, a space's dot goes, and a tab's arrow. `mode` 1 is Monaco's
+/// `boundary`: single spaces between words stay plain (web: `renderWhitespace`).
+pub(super) fn whitespace_marks(text: &str, tab_starts: &[u32], from: usize, to: usize, mode: u8, tab: usize) -> (Vec<usize>, Vec<usize>) {
     let b = text.as_bytes();
     let in_tab = |i: usize| tab_starts.iter().any(|s| (*s as usize) <= i && i < *s as usize + tab);
     let mut dots = Vec::new();
@@ -667,217 +667,4 @@ pub fn whitespace_marks(text: &str, tab_starts: &[u32], from: usize, to: usize, 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn whitespace_shows_by_its_mode() {
-        let (dots, _) = whitespace_marks("  a b  ", &[], 0, 7, 1, 4);
-        assert_eq!(dots, [0, 1, 5, 6], "at boundaries: not the single one between words");
-        let (dots, _) = whitespace_marks("  a b  ", &[], 0, 7, 2, 4);
-        assert_eq!(dots, [0, 1, 3, 5, 6]);
-        let (dots, tabs) = whitespace_marks("    a", &[0], 0, 5, 2, 4);
-        assert_eq!((dots, tabs), (vec![], vec![0]), "a tab's spaces are its arrow");
-    }
-
-    fn ops(a: &str, b: &str) -> Vec<DiffOp> {
-        line_ops(&split_lines(Some(a)), &split_lines(Some(b)), false)
-    }
-
-    #[test]
-    fn inline_rows_put_a_changes_removed_lines_before_its_added_ones() {
-        let r = rows(&ops("a\nb\nc", "a\nB\nc"), Mode::Inline, &HashSet::new());
-        assert_eq!(r.iter().map(|x| (x.old, x.new, x.kind)).collect::<Vec<_>>(), [
-            (Some(0), Some(0), RowKind::Same),
-            (Some(1), None, RowKind::Removed),
-            (None, Some(1), RowKind::Added),
-            (Some(2), Some(2), RowKind::Same),
-        ]);
-    }
-
-    #[test]
-    fn split_rows_pair_a_change_and_fill_the_shorter_side() {
-        let r = rows(&ops("a\nb\nz", "a\nB\nC\nz"), Mode::Split, &HashSet::new());
-        assert_eq!(r.iter().map(|x| (x.old, x.new)).collect::<Vec<_>>(), [(Some(0), Some(0)), (Some(1), Some(1)), (None, Some(2)), (Some(2), Some(3))]);
-        assert_eq!(r[2].kind, RowKind::Change);
-    }
-
-    #[test]
-    fn hunk_mode_folds_all_but_three_lines_around_a_change_until_opened() {
-        let old: String = (0..30).map(|i| format!("l{i}\n")).collect();
-        let new = old.replace("l15\n", "changed\n");
-        let d = ops(&old, &new);
-        let folded = rows(&d, Mode::Hunk, &HashSet::new());
-        let hidden: Vec<(usize, u32)> = folded.iter().enumerate().filter_map(|(i, r)| match r.kind {
-            RowKind::Hidden { count, .. } => Some((i, count)),
-            _ => None,
-        }).collect();
-        // Start of file to 3 above; 3 below to the end, and the final empty line.
-        assert_eq!(hidden.iter().map(|h| h.1).collect::<Vec<_>>(), [12, 12]);
-        assert_eq!(folded.iter().filter(|r| !matches!(r.kind, RowKind::Hidden { .. })).filter_map(|r| r.old).count(), 7, "3 + the removed line + 3");
-        let RowKind::Hidden { region, .. } = folded[hidden[0].0].kind else { unreachable!() };
-        let opened = rows(&d, Mode::Hunk, &HashSet::from([region]));
-        assert_eq!(opened.iter().filter(|r| matches!(r.kind, RowKind::Hidden { .. })).count(), 1);
-    }
-
-    #[test]
-    fn a_short_unchanged_run_isnt_folded() {
-        let d = ops("a\nb\nc\nd\ne\nf\ng\nh\ni", "A\nb\nc\nd\ne\nf\ng\nh\nI");
-        assert!(!rows(&d, Mode::Hunk, &HashSet::new()).iter().any(|r| matches!(r.kind, RowKind::Hidden { .. })), "7 lines: 3 + 3 + 1, under the minimum of 3 to hide");
-    }
-
-    #[test]
-    fn whitespace_at_a_lines_ends_can_be_ignored() {
-        let (a, b) = (split_lines(Some("  x\ny")), split_lines(Some("x  \ny")));
-        assert!(line_ops(&a, &b, true).iter().all(|o| matches!(o, DiffOp::Equal { .. })));
-        assert!(line_ops(&a, &b, false).iter().any(|o| !matches!(o, DiffOp::Equal { .. })));
-    }
-
-    #[test]
-    fn a_change_marks_the_words_that_differ() {
-        let (l, r) = word_changes("let count = 1;", "let total = 1 + 2;");
-        assert_eq!((l.as_slice(), r.as_slice()), (&[(4, 9)][..], &[(4, 9), (13, 17)][..]));
-    }
-
-    #[test]
-    fn a_block_of_unequal_length_spreads_its_marks_over_its_lines() {
-        let (old_raw, new_raw) = (vec!["one two"], vec!["one", "two three"]);
-        let d = vec![DiffOp::Replace { old_index: 0, old_len: 1, new_index: 0, new_len: 2 }];
-        let (mut old, mut new) = (Side::new(Some("one two")), Side::new(Some("one\ntwo three")));
-        mark_words(&d, &old_raw, &new_raw, &mut old, &mut new);
-        assert!(!old.lines[0].marks.is_empty());
-        assert_eq!(new.lines[1].marks.last().map(|m| m.1), Some(9), "through the line's end, within it");
-        assert!(new.lines[0].marks.iter().all(|m| m.1 <= 3));
-    }
-
-    #[test]
-    fn tabs_expand_to_their_stops_and_offsets_follow() {
-        let l = Line::new("a\tb\tc");
-        assert_eq!(l.text.as_ref(), "a   b   c");
-        assert_eq!((l.display(0), l.display(2), l.display(4)), (0, 4, 8));
-        assert_eq!(Line::new("\r").text.as_ref(), "");
-    }
-
-    #[test]
-    fn a_blank_line_takes_the_lesser_guides_around_it() {
-        let side = Side::new(Some("a\n        b\n\n    c\n\nd"));
-        assert_eq!(side.lines.iter().map(|l| l.guides).collect::<Vec<_>>(), [0, 2, 1, 1, 0, 0]);
-    }
-
-    #[test]
-    fn an_insertion_takes_the_earliest_of_its_equally_good_places() {
-        let (left, right) = word_changes("if visited[rank] then", "if rank == nil or visited[rank] then");
-        assert!(left.is_empty(), "nothing of the old line changed");
-        assert_eq!(&"if rank == nil or visited[rank] then"[right[0].0..right[0].1], " rank == nil or");
-    }
-
-    #[test]
-    fn a_line_added_or_removed_whole_tints_to_its_end_and_a_paired_one_only_its_words() {
-        let (old_raw, new_raw) = (["keep", "gone", "a b"], ["keep", "a c", "new"]);
-        let ops = [DiffOp::Equal { old_index: 0, new_index: 0, len: 1 }, DiffOp::Delete { old_index: 1, old_len: 1, new_index: 1 }, DiffOp::Replace { old_index: 2, old_len: 1, new_index: 1, new_len: 1 }, DiffOp::Insert { old_index: 3, new_index: 2, new_len: 1 }];
-        let mut old = Side::new(Some(&old_raw.join("\n")));
-        let mut new = Side::new(Some(&new_raw.join("\n")));
-        mark_words(&ops, &old_raw, &new_raw, &mut old, &mut new);
-        assert_eq!(old.lines[1].to_end, Some(0));
-        assert_eq!(new.lines[2].to_end, Some(0));
-        assert_eq!(old.lines[2].to_end, None);
-        assert_eq!(new.lines[1].to_end, None);
-        assert!(!new.lines[1].marks.is_empty());
-    }
-
-    #[test]
-    fn a_block_of_unequal_sides_pairs_its_lines_by_their_words_and_the_rest_are_whole() {
-        let pairs = align_lines(&["local function step30(rank)", "    local v31 = 31"], &["    replaced_a = 1", "    replaced_b = 2", "    replaced_c = 3"]);
-        assert_eq!(pairs, Some(vec![(1, 2)]), "the later line of the equally good ones");
-        let huge = vec!["x"; 60];
-        assert_eq!(align_lines(&huge, &huge[..59]), None);
-    }
-
-    #[test]
-    fn a_change_across_lines_tints_to_the_end_of_each_but_the_last() {
-        let (a, b) = ("x", "one\ntwo\nthree");
-        let (_, r) = word_changes(a, b);
-        let mut new = Side::new(Some(b));
-        spread_marks(b, &r, &mut new, 0);
-        assert_eq!(new.lines[0].to_end, Some(0));
-        assert_eq!(new.lines[1].to_end, Some(0));
-        assert_eq!(new.lines[2].to_end, None);
-    }
-
-    #[test]
-    fn a_minimaps_slider_moves_slower_than_the_file_and_ends_at_its_end() {
-        let s = minimap_slider(0., 18., 2., 700., 700., 18_000.);
-        assert_eq!(s.height, (2. * 700f32 / 18.).floor());
-        assert_eq!(s.top, 0.);
-        let max = 18_000. - 700.;
-        let end = minimap_slider(max, 18., 2., 700., 700., 18_000.);
-        assert!((end.top - (700. - s.height)).abs() < 1., "the slider's at the strip's end at the file's end: {}", end.top);
-    }
-
-    #[test]
-    fn a_held_slider_stays_under_the_pointer_and_a_press_off_it_centres() {
-        let (visible, content, strip) = (400., 1000., 400.);
-        let s = slider_of(visible, content, 300., strip).unwrap();
-        assert_eq!((s.top, s.height), (120., 160.), "proportional");
-        let y = 150.;
-        let at = slider_grab(y, visible, content, 300., strip);
-        assert!(at > 0. && at < 1.);
-        assert!((scroll_top_at(y, visible, content, strip, at) - 300.).abs() < 0.5, "holding it doesn't move the view");
-        assert_eq!(slider_grab(380., visible, content, 300., strip), 0.5);
-        assert_eq!(scroll_top_at(10_000., visible, content, strip, 0.5), content - visible, "past the end");
-        assert_eq!(scroll_top_at(-10_000., visible, content, strip, 0.5), 0., "before the start");
-    }
-
-    #[test]
-    fn a_long_files_slider_keeps_its_least_size_and_a_short_one_has_none() {
-        assert_eq!(slider_of(400., 100_000., 0., 400.).unwrap().height, 20.);
-        assert_eq!(slider_of(400., 300., 0., 400.), None);
-        assert_eq!(slider_grab(5., 400., 300., 0., 400.), 0.5);
-    }
-
-    #[test]
-    fn a_short_change_still_shows_on_the_strip_and_stays_on_it() {
-        assert_eq!(mark_span(100., 1., 0.1, 400.), (9., 2.));
-        assert_eq!(mark_span(0., 1., 0.1, 400.), (0., 2.), "at the top");
-        assert_eq!(mark_span(3999., 1., 0.1, 400.), (398., 2.), "at the end");
-    }
-
-    #[test]
-    fn changes_step_by_block_and_the_ruler_has_one_mark_per_run_and_colour() {
-        let r = rows(&ops("a\nb\nc\nd", "a\nB\nc\nD\nE"), Mode::Inline, &HashSet::new());
-        assert_eq!(change_starts(&r), [1, 4]);
-        assert_eq!(ruler_marks(&r), [(1, 1, true), (2, 1, false), (4, 1, true), (5, 2, false)]);
-    }
-
-    #[test]
-    fn a_fold_runs_over_what_is_indented_deeper() {
-        let side = Side::new(Some("a {\n    b {\n        c\n\n        d\n    }\n\n    e\n}\nf"));
-        assert_eq!(fold_ends(&side), [Some(7), Some(4), None, None, None, None, None, None, None, None]);
-        let open = rows_of_file(&side, &HashSet::new());
-        assert_eq!(open.len(), 10);
-        assert_eq!(rows_of_file(&side, &HashSet::from([1])).iter().filter_map(|r| r.new).collect::<Vec<_>>(), [0, 1, 5, 6, 7, 8, 9]);
-        assert_eq!(rows_of_file(&side, &HashSet::from([0])).iter().filter_map(|r| r.new).collect::<Vec<_>>(), [0, 8, 9]);
-    }
-
-    fn rows_of_file(side: &Side, folded: &HashSet<u32>) -> Vec<Row> {
-        file_rows(side, &Side::new(None), folded, &fold_ends(side))
-    }
-
-    #[test]
-    fn wrapping_prefers_a_space_or_punctuation_and_keeps_the_indent() {
-        assert_eq!(wrap_points("short", 10, 0), Vec::<u32>::new());
-        assert_eq!(wrap_points("aaaa bbbb cccc", 10, 0), [10], "after the space that fits");
-        assert_eq!(wrap_points("aaaaaaaaaaaaaaa", 10, 0), [10], "anywhere when it must");
-        assert_eq!(wrap_points("aaaaaaaaaaaaaaaaaaaaaaaaa", 10, 0), [10, 20]);
-        assert_eq!(wrap_points("foo(bar, baz)", 6, 0), [3, 9], "before the opening one, after the comma");
-        assert_eq!(wrap_points("    aaaaaaaaaaaaaaaa", 10, 4), [10, 16], "continuations have the indent's fewer columns");
-        assert_eq!(wrap_points("語語語", 4, 0), [6], "a wide character takes two columns");
-    }
-
-    #[test]
-    fn file_view_shows_the_new_side_or_a_deleted_files_old_one() {
-        let (a, b) = (Side::new(Some("x\ny")), Side::new(None));
-        assert_eq!(file_rows(&a, &b, &HashSet::new(), &[])[1], Row { old: None, new: Some(1), kind: RowKind::Same });
-        assert_eq!(file_rows(&b, &a, &HashSet::new(), &[])[1], Row { old: Some(1), new: None, kind: RowKind::Same });
-    }
-}
+mod tests;

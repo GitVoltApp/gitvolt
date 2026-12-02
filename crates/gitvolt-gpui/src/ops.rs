@@ -10,11 +10,11 @@ use gitvolt_core::write::types::{QueueStatePayload, StagingUndoState};
 use std::collections::HashMap;
 use std::time::Instant;
 
-pub const OUTPUT_CAP: usize = 64 * 1024;
+const OUTPUT_CAP: usize = 64 * 1024;
 const TRUNCATED: &str = "… output truncated at 64 KB";
 
-/// `progressPhase`: a git progress update's phase (`Counting objects:  12% (3/24)`, also after `remote: `): what's before the
-/// first `:` that whitespace, up to three digits and `% (` follow.
+/// A git progress update's phase (`Counting objects:  12% (3/24)`, also after `remote: `): what's before the
+/// first `:` that whitespace, up to three digits and `% (` follow (web: `progressPhase`).
 fn progress_phase(line: &str) -> Option<&str> {
     line.match_indices(':').map(|(i, _)| i).find(|&i| {
         let rest = &line[i + 1..];
@@ -24,76 +24,76 @@ fn progress_phase(line: &str) -> Option<&str> {
     })
     .map(|i| &line[..i])
 }
-pub const MAX_ERRORS: usize = 100;
-pub const MAX_ACTIVITY: usize = 200;
+const MAX_ERRORS: usize = 100;
+const MAX_ACTIVITY: usize = 200;
 
 /// A running operation, from `opStarted` until `opFinished`. `interactive`: the user started it.
 /// `shown`: a user's Fetch found this background fetch running and waits on it instead.
 #[derive(Debug, Clone)]
-pub struct OpInfo {
-    pub op: u64,
-    pub kind: OpKind,
-    pub repo: Option<u32>,
-    pub label: String,
-    pub percent: Option<u8>,
+pub(crate) struct OpInfo {
+    pub(crate) op: u64,
+    pub(crate) kind: OpKind,
+    pub(crate) repo: Option<u32>,
+    pub(crate) label: String,
+    pub(crate) percent: Option<u8>,
     /// What git says it's doing: a clone's progress names it.
-    pub phase: Option<String>,
-    pub interactive: bool,
-    pub shown: bool,
-    pub started: Instant,
-    pub stash: Option<(StashStep, String, Instant)>,
-    pub step: Option<ProgressStep>,
+    pub(crate) phase: Option<String>,
+    pub(crate) interactive: bool,
+    pub(crate) shown: bool,
+    pub(crate) started: Instant,
+    pub(crate) stash: Option<(StashStep, String, Instant)>,
+    pub(crate) step: Option<ProgressStep>,
 }
 
 /// A credential prompt waiting for the user, from `authWaiting` until `authResolved`.
 #[derive(Debug, Clone, PartialEq)]
-pub struct AuthPrompt {
-    pub prompt: u64,
-    pub op: u64,
-    pub repo: Option<u32>,
-    pub text: String,
-    pub secret: bool,
-    pub ssh: Option<SshOffer>,
+pub(crate) struct AuthPrompt {
+    pub(crate) prompt: u64,
+    pub(crate) op: u64,
+    repo: Option<u32>,
+    pub(crate) text: String,
+    pub(crate) secret: bool,
+    pub(crate) ssh: Option<SshOffer>,
 }
 
 /// One finished operation, for the activity log.
 #[derive(Debug, Clone)]
-pub struct ActivityEntry {
-    pub op: u64,
-    pub kind: OpKind,
-    pub label: String,
-    pub background: bool,
-    pub duration_ms: u64,
-    pub outcome: OpOutcome,
-    pub message: Option<String>,
-    pub command: Option<String>,
-    pub output: Vec<String>,
-    pub remote: Vec<RemoteLine>,
+pub(crate) struct ActivityEntry {
+    pub(crate) op: u64,
+    pub(crate) kind: OpKind,
+    pub(crate) label: String,
+    pub(crate) background: bool,
+    pub(crate) duration_ms: u64,
+    pub(crate) outcome: OpOutcome,
+    pub(crate) message: Option<String>,
+    pub(crate) command: Option<String>,
+    pub(crate) output: Vec<String>,
+    pub(crate) remote: Vec<RemoteLine>,
 }
 
 #[derive(Debug, Clone)]
-pub struct BgError {
-    pub message: String,
+pub(crate) struct BgError {
+    pub(crate) message: String,
 }
 
 #[derive(Default)]
-pub struct Ops {
-    pub ops: HashMap<u64, OpInfo>,
-    pub prompts: Vec<AuthPrompt>,
+pub(crate) struct Ops {
+    pub(crate) ops: HashMap<u64, OpInfo>,
+    pub(crate) prompts: Vec<AuthPrompt>,
     /// Newest first.
-    pub errors: Vec<BgError>,
-    pub unread: usize,
+    pub(crate) errors: Vec<BgError>,
+    pub(crate) unread: usize,
     /// Newest first.
-    pub activity: Vec<ActivityEntry>,
+    pub(crate) activity: Vec<ActivityEntry>,
     outputs: HashMap<u64, (Vec<String>, usize)>,
     remotes: HashMap<u64, Vec<RemoteLine>>,
-    pub queues: HashMap<u32, QueueStatePayload>,
-    pub journals: HashMap<(u32, String), JournalState>,
-    pub staging: HashMap<(u32, String), StagingUndoState>,
+    pub(crate) queues: HashMap<u32, QueueStatePayload>,
+    pub(crate) journals: HashMap<(u32, String), JournalState>,
+    pub(crate) staging: HashMap<(u32, String), StagingUndoState>,
 }
 
 impl Ops {
-    pub fn apply(&mut self, e: &AppEvent) {
+    pub(crate) fn apply(&mut self, e: &AppEvent) {
         match e {
             AppEvent::OpStarted { op, kind, repo, label, interactive } => {
                 self.ops.insert(*op, OpInfo { op: *op, kind: *kind, repo: *repo, label: label.clone(), phase: None, percent: None, interactive: *interactive, shown: false, started: Instant::now(), stash: None, step: None });
@@ -167,44 +167,44 @@ impl Ops {
         }
     }
 
-    pub fn push_error(&mut self, message: String) {
+    pub(crate) fn push_error(&mut self, message: String) {
         self.errors.insert(0, BgError { message });
         self.errors.truncate(MAX_ERRORS);
         self.unread += 1;
     }
 
-    pub fn journal(&self, repo: u32, worktree: &str) -> Option<&JournalState> {
+    pub(crate) fn journal(&self, repo: u32, worktree: &str) -> Option<&JournalState> {
         let repo = crate::app::core_repo(repo);
         self.journals.get(&(repo, worktree.to_string()))
     }
 
-    pub fn staging(&self, repo: u32, worktree: &str) -> Option<&StagingUndoState> {
+    pub(crate) fn staging(&self, repo: u32, worktree: &str) -> Option<&StagingUndoState> {
         let repo = crate::app::core_repo(repo);
         self.staging.get(&(repo, worktree.to_string()))
     }
 
     /// The user's running write (not a fetch or clone).
-    pub fn user_write(&self) -> Option<&OpInfo> {
+    pub(crate) fn user_write(&self) -> Option<&OpInfo> {
         self.ops.values().filter(|o| o.interactive && o.kind != OpKind::Fetch && o.kind != OpKind::Clone).min_by_key(|o| o.op)
     }
 
     /// The user's running fetch, or the background one a user's Fetch waits on.
-    pub fn user_fetch(&self) -> Option<&OpInfo> {
+    pub(crate) fn user_fetch(&self) -> Option<&OpInfo> {
         self.ops.values().filter(|o| o.kind == OpKind::Fetch && (o.interactive || o.shown)).min_by_key(|o| o.op)
     }
 
-    pub fn clone_op(&self) -> Option<&OpInfo> {
+    pub(crate) fn clone_op(&self) -> Option<&OpInfo> {
         self.ops.values().filter(|o| o.kind == OpKind::Clone).min_by_key(|o| o.op)
     }
 
-    pub fn show_op(&mut self, op: u64) {
+    pub(crate) fn show_op(&mut self, op: u64) {
         if let Some(o) = self.ops.get_mut(&op) {
             o.shown = true;
         }
     }
 
     /// An op of `kind` waits in `repo`'s queue.
-    pub fn queued_kind(&self, repo: u32, kind: OpKind) -> bool {
+    pub(crate) fn queued_kind(&self, repo: u32, kind: OpKind) -> bool {
         let repo = crate::app::core_repo(repo);
         self.queues.get(&repo).is_some_and(|q| q.queued.iter().any(|i| i.kind == kind))
     }
@@ -212,7 +212,7 @@ impl Ops {
 
 /// `Running: push dev`; with others waiting it names them (`Push dev · Rebase and 2 more waiting`);
 /// after a failure `Stopped: push dev failed · 2 not run`.
-pub fn chip_text(q: &QueueStatePayload) -> String {
+pub(crate) fn chip_text(q: &QueueStatePayload) -> String {
     let n = q.queued.len();
     if let Some(s) = &q.stopped {
         return format!("Stopped: {} failed · {n} not run", s.label);
@@ -226,7 +226,7 @@ pub fn chip_text(q: &QueueStatePayload) -> String {
 }
 
 /// The chip's tooltip: with several waiting, every one in order.
-pub fn chip_title(q: &QueueStatePayload) -> String {
+pub(crate) fn chip_title(q: &QueueStatePayload) -> String {
     let base = "The action queue: what runs now and what's next";
     if q.queued.len() > 1 { format!("{base}. Waiting: {}", q.queued.iter().map(|i| i.label.as_str()).collect::<Vec<_>>().join(", ")) } else { base.into() }
 }
@@ -236,12 +236,12 @@ fn cap(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
-pub fn queue_idle(q: Option<&QueueStatePayload>) -> bool {
+pub(crate) fn queue_idle(q: Option<&QueueStatePayload>) -> bool {
     q.is_none_or(|q| q.running.is_none() && q.queued.is_empty() && q.stopped.is_none())
 }
 
 /// A rebase's counter.
-pub fn rebase_status(o: &OpInfo) -> Option<String> {
+pub(crate) fn rebase_status(o: &OpInfo) -> Option<String> {
     if o.kind != OpKind::Rebase && o.kind != OpKind::Pull {
         return None;
     }

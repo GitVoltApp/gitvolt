@@ -14,7 +14,7 @@ use gpui::*;
 use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Group {
+pub(crate) enum Group {
     File,
     Edit,
     View,
@@ -22,24 +22,24 @@ pub enum Group {
     Help,
 }
 
-pub type Run = fn(&mut GitVolt, &mut Window, &mut Context<GitVolt>);
-pub type When = fn(&GitVolt, &App) -> bool;
+type Run = fn(&mut GitVolt, &mut Window, &mut Context<GitVolt>);
+type When = fn(&GitVolt, &App) -> bool;
 
 #[derive(Clone)]
-pub struct Command {
-    pub id: &'static str,
-    pub label: SharedString,
-    pub group: Group,
-    pub icon: &'static str,
-    pub tooltip: SharedString,
+pub(crate) struct Command {
+    pub(crate) id: &'static str,
+    pub(crate) label: SharedString,
+    pub(crate) group: Group,
+    icon: &'static str,
+    tooltip: SharedString,
     /// `Mod+Shift+T`; the first is what menus show.
-    pub shortcuts: Vec<String>,
-    pub when: Option<When>,
+    pub(crate) shortcuts: Vec<String>,
+    when: Option<When>,
     /// Left out of the hamburger, still in the palette and on its keys.
-    pub menu: bool,
+    menu: bool,
     /// Its keys are the field's while one has the keyboard (Ctrl+V).
-    pub yields_to_typing: bool,
-    pub run: Option<Run>,
+    yields_to_typing: bool,
+    pub(crate) run: Option<Run>,
 }
 
 impl Command {
@@ -67,17 +67,17 @@ impl Command {
         self
     }
 
-    pub fn usable(&self, v: &GitVolt, cx: &App) -> bool {
+    pub(crate) fn usable(&self, v: &GitVolt, cx: &App) -> bool {
         self.run.is_some() && self.when.is_none_or(|w| w(v, cx))
     }
 
     /// The first chord, as menus show it.
-    pub fn chord(&self) -> Option<SharedString> {
+    pub(crate) fn chord(&self) -> Option<SharedString> {
         self.shortcuts.first().map(|s| display_chord(s).into())
     }
 
     /// `tooltip (chord)`, as a toolbar button's.
-    pub fn full_tooltip(&self) -> SharedString {
+    pub(crate) fn full_tooltip(&self) -> SharedString {
         match self.chord() {
             Some(c) => format!("{} ({c})", self.tooltip).into(),
             None => self.tooltip.clone(),
@@ -86,7 +86,7 @@ impl Command {
 }
 
 /// `Mod` for the platform's primary modifier.
-pub fn resolve_chord(chord: &str) -> String {
+pub(crate) fn resolve_chord(chord: &str) -> String {
     match chord.strip_prefix("Mod+") {
         Some(rest) => format!("{}+{rest}", if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" }),
         None => chord.to_string(),
@@ -94,12 +94,12 @@ pub fn resolve_chord(chord: &str) -> String {
 }
 
 /// A chord as menus and tooltips show it.
-pub fn display_chord(chord: &str) -> String {
+pub(crate) fn display_chord(chord: &str) -> String {
     resolve_chord(chord)
 }
 
-/// `comboOf`: the name a key press goes by; `None` for a bare key.
-pub fn combo_of(k: &Keystroke) -> Option<String> {
+/// The name a key press goes by; `None` for a bare key (web: `comboOf`).
+pub(crate) fn combo_of(k: &Keystroke) -> Option<String> {
     let m = &k.modifiers;
     if m.platform && (m.control || !cfg!(target_os = "macos")) {
         return None;
@@ -180,7 +180,7 @@ fn has_wip(v: &GitVolt, _: &App) -> bool {
 }
 
 /// Every action, in the order the web UI registers them.
-pub fn all() -> Vec<Command> {
+fn all() -> Vec<Command> {
     use Group::*;
     let mut out = vec![
         Command::new("file.openRepo", "Open repository…", File, "folder-plus", "Open the Open Repository screen in a new tab", &["Mod+O"]).run(|v, _, cx| {
@@ -361,16 +361,16 @@ thread_local! {
     static TABLE: Rc<Vec<Command>> = Rc::new(all());
 }
 
-pub fn table() -> Rc<Vec<Command>> {
+pub(crate) fn table() -> Rc<Vec<Command>> {
     TABLE.with(Rc::clone)
 }
 
-pub fn get(id: &str) -> Option<Command> {
+pub(crate) fn get(id: &str) -> Option<Command> {
     table().iter().find(|c| c.id == id).cloned()
 }
 
 /// Runs `id` if it's usable.
-pub fn invoke(id: &str, v: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> bool {
+pub(crate) fn invoke(id: &str, v: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> bool {
     let Some(c) = get(id).filter(|c| c.usable(v, cx)) else { return false };
     v.log_action(c.id, &c.label);
     if let Some(run) = c.run {
@@ -380,7 +380,7 @@ pub fn invoke(id: &str, v: &mut GitVolt, window: &mut Window, cx: &mut Context<G
 }
 
 /// A row for a menu: its action through the view. Disabled while it isn't ported, or isn't usable.
-pub fn row(c: &Command, this: &WeakEntity<GitVolt>, usable: bool) -> MenuRow {
+fn row(c: &Command, this: &WeakEntity<GitVolt>, usable: bool) -> MenuRow {
     let (run, weak, id, label) = (c.run, this.clone(), c.id, c.label.clone());
     let row = MenuRow::action(c.id, c.label.clone(), c.icon, c.tooltip.clone(), move |window, cx| {
         if let Some(run) = run {
@@ -400,7 +400,7 @@ pub fn row(c: &Command, this: &WeakEntity<GitVolt>, usable: bool) -> MenuRow {
 }
 
 /// The app menu: File, Edit, View, Repository, Help; Quit last, after a separator.
-pub fn hamburger_rows(this: &WeakEntity<GitVolt>, v: &GitVolt, cx: &App) -> Vec<MenuRow> {
+pub(crate) fn hamburger_rows(this: &WeakEntity<GitVolt>, v: &GitVolt, cx: &App) -> Vec<MenuRow> {
     let list = table();
     [
         (Group::File, "File", "file-text", "Repositories, tabs and settings"),
@@ -431,7 +431,7 @@ pub fn hamburger_rows(this: &WeakEntity<GitVolt>, v: &GitVolt, cx: &App) -> Vec<
 
 impl GitVolt {
     /// The app layer of the key router: a chord that names a usable command runs it.
-    pub fn app_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn app_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if k.key == "escape" && !k.modifiers.modified() && self.cancel_drag(cx) {
             return true;
         }
@@ -453,24 +453,24 @@ impl GitVolt {
     }
 
     /// Copies, and says so.
-    pub fn copy_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+    pub(crate) fn copy_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
         toast::show("Copied to the clipboard", cx);
     }
 
-    pub fn copy_repo_path(&mut self, cx: &mut Context<Self>) {
+    fn copy_repo_path(&mut self, cx: &mut Context<Self>) {
         if let Some(path) = self.tabs.get(self.active).map(|t| t.worktree.clone()) {
             self.copy_text(path, cx);
         }
     }
 
     /// Opens the tab's worktree in the file manager.
-    pub fn open_repo_folder(&mut self, cx: &mut Context<Self>) {
+    fn open_repo_folder(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.tabs.get(self.active).map(|t| t.worktree.clone()) else { return };
         self.open_folder(path, cx);
     }
 
-    pub fn open_folder(&mut self, path: String, cx: &mut Context<Self>) {
+    pub(crate) fn open_folder(&mut self, path: String, cx: &mut Context<Self>) {
         if cfg!(test) {
             return;
         }
@@ -491,7 +491,7 @@ impl GitVolt {
         .detach();
     }
 
-    pub fn step_tab(&mut self, by: i64, cx: &mut Context<Self>) {
+    fn step_tab(&mut self, by: i64, cx: &mut Context<Self>) {
         let n = self.tabs.len() as i64;
         if n > 0 {
             self.active = (self.active as i64 + by).rem_euclid(n) as usize;
@@ -500,7 +500,7 @@ impl GitVolt {
         }
     }
 
-    pub fn go_to_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
+    pub(crate) fn go_to_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
         if ix < self.tabs.len() {
             self.active = ix;
             self.save_tabs(cx);
@@ -508,7 +508,7 @@ impl GitVolt {
         }
     }
 
-    pub fn close_file_or_history(&mut self, cx: &mut Context<Self>) {
+    fn close_file_or_history(&mut self, cx: &mut Context<Self>) {
         if self.tabs.get(self.active).is_some_and(|t| t.history.is_some()) {
             self.close_history(cx);
         } else {
@@ -516,7 +516,7 @@ impl GitVolt {
         }
     }
 
-    pub fn go_to_wip(&mut self, cx: &mut Context<Self>) {
+    fn go_to_wip(&mut self, cx: &mut Context<Self>) {
         self.select(0, cx);
     }
 }

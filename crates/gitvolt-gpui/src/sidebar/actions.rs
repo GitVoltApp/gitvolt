@@ -1,0 +1,310 @@
+//! The sidebar's handlers: relisting, focus, keys, jumps, row menus, drags and the last-push read.
+
+use crate::app::GitVolt;
+use crate::ui::menu;
+use gitvolt_core::api::Request;
+use gpui::prelude::*;
+use gpui::*;
+use serde_json::Value;
+use super::{MAX_W, MIN_W};
+use super::model::{FlatRow, ItemKind, Panel, PanelSpec, SectionKind, SideItem, resize_pair, section_key};
+use super::state::SideDrag;
+
+impl GitVolt {
+    /// The forge said something about the tab's list or its target.
+    pub(crate) fn forge_list_changed(&mut self, repo: u32, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) {
+            tab.sync_mr_section(cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn relist_sidebar(&mut self, repo: u32, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) {
+            tab.side.relist(cx);
+            cx.notify();
+        }
+    }
+
+    /// Esc or ↓ in the filter: the keyboard goes to the first open panel.
+    pub(super) fn focus_sidebar_body(&mut self, repo: u32, cx: &mut Context<Self>) {
+        let focus = self.focus.clone();
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) {
+            tab.side.keys = tab.side.panels.iter().find(|p| !p.collapsed).map(|p| p.kind);
+        }
+        self.focus_next_frame = Some(focus);
+        cx.notify();
+    }
+
+    pub(crate) fn focus_sidebar_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_narrow = false;
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        tab.sidebar_open = true;
+        let input = tab.side.filter.clone();
+        input.update(cx, |i, cx| i.select_all_text(cx));
+        window.focus(&input.read(cx).focus.clone(), cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        let open_file = self.tabs.get(self.active).is_some_and(|t| t.diff.is_some() || t.history.is_some());
+        if open_file {
+            if let Some(tab) = self.tabs.get_mut(self.active) {
+                tab.sidebar_open = !tab.sidebar_open;
+            }
+        } else {
+            self.sidebar_narrow = !self.sidebar_narrow;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn focus_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_narrow = false;
+        window.focus(&self.focus, cx);
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.sidebar_open = true;
+            tab.side.keys = tab.side.panels.iter().find(|p| !p.collapsed).map(|p| p.kind);
+        }
+        cx.notify();
+    }
+
+    /// A key while the sidebar has the keyboard. Whether it took it.
+    pub(crate) fn sidebar_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if k.modifiers.modified() {
+            return false;
+        }
+        let Some(tab) = self.tabs.get_mut(self.active) else { return false };
+        let tab_id = tab.id;
+        let Some(kind) = tab.side.keys else { return false };
+        let Some(panel) = tab.side.panels.iter().find(|p| p.kind == kind).cloned() else { return false };
+        let count = panel.rows.len();
+        let cursor = tab.side.cursor.get(&kind).copied().unwrap_or(0).min(count.saturating_sub(1));
+        let page = 8;
+        let to = match k.key.as_str() {
+            "down" => cursor + 1,
+            "up" => cursor.saturating_sub(1),
+            "home" => 0,
+            "end" => count.saturating_sub(1),
+            "pagedown" => cursor + page,
+            "pageup" => cursor.saturating_sub(page),
+            "enter" | "space" => {
+                match panel.rows.get(cursor) {
+                    Some(FlatRow::Item { item, .. }) => {
+                        if let ItemKind::Mr { mr, .. } = &item.kind {
+                            let n = mr.number;
+                            self.forge_open_mr(tab_id, n, cx);
+                            return true;
+                        }
+                        let target = item.target.clone();
+                        self.jump_to(target, cx);
+                    }
+                    Some(FlatRow::Folder { key, .. }) => {
+                        let key = key.clone();
+                        tab.side.toggle(key, cx);
+                        self.save_side_prefs(&[], cx);
+                    }
+                    None => {}
+                }
+                return true;
+            }
+            "left" | "right" => {
+                if let Some(FlatRow::Folder { key, collapsed, .. }) = panel.rows.get(cursor)
+                    && *collapsed == (k.key == "right")
+                {
+                    let key = key.clone();
+                    tab.side.toggle(key, cx);
+                    self.save_side_prefs(&[], cx);
+                }
+                return true;
+            }
+            "tab" | "escape" => {
+                tab.side.keys = None;
+                cx.notify();
+                return k.key == "escape";
+            }
+            _ => return false,
+        };
+        let to = to.min(count.saturating_sub(1));
+        tab.side.cursor.insert(kind, to);
+        tab.side.scroll_of(kind).scroll_to_item(to, ScrollStrategy::Nearest);
+        // The list's arrow keys swap the view's MR/PR.
+        let next_mr = match panel.rows.get(to) {
+            Some(FlatRow::Item { item, .. }) if to != cursor => match &item.kind {
+                ItemKind::Mr { mr, .. } => Some(mr.number),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(n) = next_mr {
+            self.forge_open_mr(tab_id, n, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// A row's commit, selected; or says it's not there.
+    pub(crate) fn jump_to(&mut self, target: Option<String>, cx: &mut Context<Self>) {
+        match target {
+            Some(sha) => self.go_to_sha(&sha, cx),
+            None => self.show_toast("Not in the loaded history", cx),
+        }
+    }
+
+    /// A row's double-click: a branch is checked out (a checked-out one does nothing), a worktree becomes the tab's active one.
+    pub(super) fn side_double_click(&mut self, item: &SideItem, cx: &mut Context<Self>) {
+        match &item.kind {
+            ItemKind::Local { .. } => self.checkout_local(&item.name, cx),
+            ItemKind::Remote { remote, full, .. } => {
+                let branch = full.trim_start_matches(&format!("refs/remotes/{remote}/")).to_string();
+                self.checkout_remote(remote, &branch, item.target.as_deref().unwrap_or_default(), cx);
+            }
+            ItemKind::Submodule { status, .. } => self.activate_submodule(item.name.clone(), status, cx),
+            ItemKind::Worktree { path, .. } => self.switch_worktree(path.clone(), cx),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn go_to_sha(&mut self, sha: &str, cx: &mut Context<Self>) {
+        let at = self.tabs.get(self.active).and_then(|t| t.graph.as_ref()?.by_sha.get(sha).copied());
+        match at {
+            Some(at) => {
+                if let Some(tab) = self.tabs.get_mut(self.active) {
+                    tab.history = None;
+                    tab.diff = None;
+                }
+                self.select(at, cx);
+            }
+            None => self.show_toast("Not in the loaded history", cx),
+        }
+    }
+
+    pub(super) fn side_item_menu(&self, item: &SideItem, this: &WeakEntity<GitVolt>) -> Vec<menu::MenuRow> {
+        match &item.kind {
+            ItemKind::Local { .. } | ItemKind::Remote { .. } => {
+                let row = item.target.as_ref().and_then(|t| self.tabs.get(self.active)?.graph.as_ref()?.by_sha.get(t).copied());
+                let Some(row) = row else { return vec![menu::MenuRow::pending("sidebar.showInGraph", "Show in graph", "git-graph").disabled("Not in the loaded history")] };
+                let chip = self.tabs.get(self.active).and_then(|t| t.graph.as_ref()).and_then(|g| g.rows[row].chips.iter().find(|c| c.name.as_ref() == item.name.as_str() || c.name.as_ref() == item.full_name()).cloned());
+                let fallback = crate::model::Chip { name: item.full_name().into(), head: matches!(item.kind, ItemKind::Local { is_head: true, .. }), local: matches!(item.kind, ItemKind::Local { .. }), remote: matches!(item.kind, ItemKind::Remote { .. }), tag: false, remotes: Vec::new() , worktree: None };
+                let mut rows = self.commit_rows(row, Some(chip.as_ref().unwrap_or(&fallback)), this);
+                rows.push(menu::MenuRow::Separator);
+                let (weak, sha) = (this.clone(), item.target.clone().unwrap_or_default());
+                rows.push(menu::MenuRow::action("sidebar.showInGraph", "Show in graph", "git-graph", "Select this commit in the graph", move |_, cx| {
+                    let sha = sha.clone();
+                    weak.update(cx, |v, cx| v.go_to_sha(&sha, cx)).ok();
+                }));
+                rows
+            }
+            ItemKind::Worktree { path, branch, head, .. } => self.worktree_rows(path, branch.as_deref(), head.as_deref(), this),
+            ItemKind::Stash { message, .. } => self.stash_rows(item.target.as_deref().unwrap_or_default(), message, this),
+            ItemKind::Tag { .. } => self.tag_rows(&item.name, item.target.as_deref(), true, this),
+            ItemKind::Submodule { status, .. } => self.sidebar_submodule_rows(&item.name, status, this),
+            ItemKind::Mr { mr, forge } => self.mr_rows(mr, *forge, this),
+        }
+    }
+
+    pub(crate) fn on_side_drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if let Some((x, w, docked)) = self.mr_drag {
+            if e.pressed_button != Some(MouseButton::Left) {
+                self.mr_drag = None;
+            } else {
+                let next = (w + e.position.x.as_f32() - x).round().clamp(crate::forge::mrview::FLYOUT_MIN, crate::forge::mrview::FLYOUT_MAX);
+                self.mr_set_width(Some(next), docked, cx);
+            }
+            return;
+        }
+        match self.side_drag {
+            SideDrag::None => {}
+            SideDrag::Details { x, w } => {
+                if e.pressed_button != Some(MouseButton::Left) {
+                    return self.end_side_drag(cx);
+                }
+                self.details_w = (w + x - e.position.x.as_f32()).round().clamp(crate::details::DETAILS_MIN, crate::details::DETAILS_MAX);
+                cx.notify();
+            }
+            SideDrag::WipSplit { y, ratio } => {
+                if e.pressed_button != Some(MouseButton::Left) {
+                    return self.end_side_drag(cx);
+                }
+                let height = crate::ui::Ui::get(cx).anchor("wip-split").map_or(0., |b| b.size.height.as_f32());
+                if height > 0. {
+                    let (lo, hi) = crate::wip::split_bounds(height);
+                    self.wip_ratio = (ratio + (e.position.y.as_f32() - y) / height).clamp(lo, hi);
+                    cx.notify();
+                }
+            }
+            SideDrag::Width { x, w } => {
+                if e.pressed_button != Some(MouseButton::Left) {
+                    return self.end_side_drag(cx);
+                }
+                self.sidebar_w = (w + e.position.x.as_f32() - x).round().clamp(MIN_W, MAX_W);
+                cx.notify();
+            }
+            SideDrag::Divider { y, upper, lower, up_h, low_h } => {
+                if e.pressed_button != Some(MouseButton::Left) {
+                    return self.end_side_drag(cx);
+                }
+                let (u, l) = resize_pair(up_h, low_h, e.position.y.as_f32() - y);
+                if let Some(tab) = self.tabs.get(self.active) {
+                    let (a, b) = (tab.side.panels[upper].kind, tab.side.panels[lower].kind);
+                    self.side_weights.insert(a, u);
+                    self.side_weights.insert(b, l);
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    pub(crate) fn end_side_drag(&mut self, cx: &mut Context<Self>) {
+        if self.side_drag != SideDrag::None {
+            self.side_drag = SideDrag::None;
+            self.save_layout();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn side_specs(&self, panels: &[Panel]) -> Vec<PanelSpec> {
+        panels.iter().map(|p| PanelSpec { collapsed: p.collapsed, weight: self.side_weights.get(&p.kind).copied() }).collect()
+    }
+}
+
+impl GitVolt {
+    /// The strip's chevron or a panel's icon: leaves a file view for the graph, that panel open.
+    pub(super) fn expand_sidebar(&mut self, kind: Option<SectionKind>, cx: &mut Context<Self>) {
+        self.sidebar_narrow = false;
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.sidebar_open = true;
+            if let Some(kind) = kind {
+                tab.side.collapsed.remove(&section_key(kind));
+                tab.side.relist(cx);
+                // On a file, the strip's click goes back to the graph, as the web UI does.
+                tab.history = None;
+                tab.diff = None;
+                self.save_side_prefs(&[], cx);
+            }
+        }
+        cx.notify();
+    }
+}
+
+impl GitVolt {
+    pub(super) fn read_last_push(&mut self, remote_ref: String, cx: &mut Context<Self>) {
+        let Some(repo) = self.tabs.get(self.active).map(|t| t.id) else { return };
+        if cfg!(test) {
+            return;
+        }
+        let (api, r) = (self.api.clone(), remote_ref.clone());
+        let done = self.rt.spawn(async move { api.dispatch(Request::LastPush { repo: crate::app::core_repo(repo), remote_ref: r }).await });
+        cx.spawn(async move |this, cx| {
+            let v = match done.await {
+                Ok(Ok(v)) => v,
+                _ => Value::Null,
+            };
+            this.update(cx, |this, cx| {
+                this.last_pushes.borrow_mut().insert(remote_ref, Some(v));
+                cx.refresh_windows();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}

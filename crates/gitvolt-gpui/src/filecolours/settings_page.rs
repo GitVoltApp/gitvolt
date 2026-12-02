@@ -15,30 +15,30 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 
 #[derive(Default)]
-pub struct PageState {
-    pub open: Option<String>,
+pub(crate) struct PageState {
+    open: Option<String>,
     /// `(scope id, pattern index or None for a new one)`: the chip being edited.
-    pub chip: Option<(String, Option<usize>)>,
+    chip: Option<(String, Option<usize>)>,
     /// A scope being dragged: `(index, moved)`.
-    pub drag: Option<(usize, bool)>,
+    pub(crate) drag: Option<(usize, bool)>,
     /// The worktree's tracked files, and the worktree they're of.
-    pub repo_files: Option<(String, Rc<Vec<String>>)>,
-    pub loading_files: bool,
+    repo_files: Option<(String, Rc<Vec<String>>)>,
+    loading_files: bool,
     /// The file list's "Colour …": the strip at the page's top.
-    pub add: Option<AddStrip>,
+    add: Option<AddStrip>,
 }
 
 /// `AddStrip`: the pattern, editable, the scope it goes to, what the menu's row said.
-pub struct AddStrip {
-    pub dir: String,
-    pub pattern: Entity<crate::ui::input::TextInput>,
-    pub target: usize,
-    pub via: String,
+struct AddStrip {
+    dir: String,
+    pub(crate) pattern: Entity<crate::ui::input::TextInput>,
+    target: usize,
+    via: String,
 }
 
 const STARTERS: [(&str, &str, &[&str], bool); 3] = [("Tests", "green", &["**/tests/**", "**/test/**", "**/__tests__/**", "*.test.*", "*.spec.*", "*_test.*", "*.snap"], false), ("Generated", "gray", &["**/generated/**", "*.generated.*", "*.pb.*", "*.min.js", "*.lock", "package-lock.json"], true), ("Docs", "blue", &["docs/**", "*.md", "*.rst", "*.adoc"], false)];
 
-pub fn defs() -> Vec<Def> {
+pub(crate) fn defs() -> Vec<Def> {
     Vec::new()
 }
 
@@ -48,13 +48,13 @@ fn new_scope_id() -> String {
 }
 
 /// `scopesToJson`.
-pub fn scopes_to_json(scopes: &[Value]) -> String {
+fn scopes_to_json(scopes: &[Value]) -> String {
     let list: Vec<Value> = scopes.iter().map(|s| json!({ "name": s["name"], "tint": s["tint"], "patterns": s["patterns"], "startCollapsed": s["startCollapsed"] })).collect();
     to_share("file-colours", 1, &[("scopes", json!(list))])
 }
 
-/// `parseScopesJson`: `None` for not JSON, another kind, a newer version, no scopes array, or too big.
-pub fn parse_scopes(text: &str) -> Option<Vec<Value>> {
+/// `None` for not JSON, another kind, a newer version, no scopes array, or too big (web: `parseScopesJson`).
+fn parse_scopes(text: &str) -> Option<Vec<Value>> {
     let (body, _) = parse_share(text, "file-colours", 1)?;
     let list = body.get("scopes")?.as_array()?;
     if list.len() > 200 {
@@ -73,8 +73,8 @@ pub fn parse_scopes(text: &str) -> Option<Vec<Value>> {
     Some(out)
 }
 
-/// `appendScopes`: new ids; a taken name takes a suffix.
-pub fn append_scopes(scopes: &[Value], incoming: &[Value]) -> Vec<Value> {
+/// New ids; a taken name takes a suffix (web: `appendScopes`).
+fn append_scopes(scopes: &[Value], incoming: &[Value]) -> Vec<Value> {
     let mut out = scopes.to_vec();
     for s in incoming {
         let taken: Vec<String> = out.iter().filter_map(|x| x["name"].as_str().map(str::to_string)).collect();
@@ -86,8 +86,8 @@ pub fn append_scopes(scopes: &[Value], incoming: &[Value]) -> Vec<Value> {
     out
 }
 
-/// `repoLabel`: the repository's folder name.
-pub fn repo_label(common_dir: &str) -> String {
+/// The repository's folder name (web: `repoLabel`).
+fn repo_label(common_dir: &str) -> String {
     let mut parts: Vec<&str> = common_dir.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
     let mut last = parts.pop().unwrap_or_default();
     if last == ".git" {
@@ -103,7 +103,7 @@ fn plural(n: usize) -> String {
 
 impl GitVolt {
     /// "Colour …" from a file list's menu: the page, with its strip.
-    pub fn request_colour_pattern(&mut self, pattern: String, via: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn request_colour_pattern(&mut self, pattern: String, via: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dir) = self.scopes_dir() else { return };
         let input = cx.new(|cx| {
             let mut i = crate::ui::input::TextInput::new(cx).claim_escape();
@@ -155,8 +155,8 @@ impl GitVolt {
         self.set_scopes(list, cx);
     }
 
-    /// `pasteScopes`: appends the scopes in `text`; anything else only says so.
-    pub fn paste_file_colours(&mut self, text: &str, cx: &mut Context<Self>) {
+    /// Appends the scopes in `text`; anything else only says so (web: `pasteScopes`).
+    pub(crate) fn paste_file_colours(&mut self, text: &str, cx: &mut Context<Self>) {
         match parse_scopes(text) {
             Some(incoming) if !incoming.is_empty() => {
                 let n = incoming.len();
@@ -472,7 +472,7 @@ fn add_strip(this: &mut GitVolt, dir: &str, scopes: &[Value], window: &Window, c
     Some(div().flex().flex_col().gap(px(6.)).px(px(10.)).py(px(8.)).bg(theme::panel_bg()).border_1().border_color(theme::blue()).rounded(px(6.)).child(row).children(warn).child(div().text_size(px(11.)).text_color(theme::text_secondary()).child(format!("From the file list: {via}"))).into_any_element())
 }
 
-pub fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
+pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
     let Some(dir) = this.scopes_dir() else {
         return vec![div().mt(px(16.)).text_color(theme::text_secondary()).child("Open a repository to set its file colours.").into_any_element()];
     };

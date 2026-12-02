@@ -21,7 +21,7 @@ const PICKER_SHOWN: usize = 50;
 const THRESHOLD: f64 = 0.3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PaletteGroup {
+pub(crate) enum PaletteGroup {
     Action,
     Ref,
     File,
@@ -45,8 +45,8 @@ impl PaletteGroup {
     }
 }
 
-/// `parseQuery`: a prefix narrows it to a group.
-pub fn parse_query(q: &str) -> (Option<PaletteGroup>, &str) {
+/// A prefix narrows it to a group (web: `parseQuery`).
+fn parse_query(q: &str) -> (Option<PaletteGroup>, &str) {
     let group = match q.chars().next() {
         Some('>') => Some(PaletteGroup::Action),
         Some('@') => Some(PaletteGroup::Ref),
@@ -58,13 +58,13 @@ pub fn parse_query(q: &str) -> (Option<PaletteGroup>, &str) {
 }
 
 #[derive(Clone)]
-pub struct Entry {
-    pub group: PaletteGroup,
-    pub label: SharedString,
-    pub detail: Option<SharedString>,
-    pub run: Action,
+pub(crate) struct Entry {
+    pub(crate) group: PaletteGroup,
+    pub(crate) label: SharedString,
+    pub(crate) detail: Option<SharedString>,
+    pub(crate) run: Action,
     /// Shift+Enter.
-    pub alt: Option<Action>,
+    pub(crate) alt: Option<Action>,
 }
 
 struct Prepared {
@@ -83,7 +83,7 @@ impl Prepared {
         self.entries.extend(more);
     }
 
-    /// `searchPalette`: by group, then by score; `perGroup` each, or 50 of the one a prefix names.
+    /// By group, then by score; `perGroup` each, or 50 of the one a prefix names (web: `searchPalette`).
     fn search(&self, query: &str, per_group: usize) -> Vec<usize> {
         let (group, text) = parse_query(query);
         let limit = if group.is_some() { 50 } else { per_group };
@@ -100,7 +100,7 @@ impl Prepared {
         out
     }
 
-    /// `searchChoices`: a picker's matches, every one, best first; no prefixes.
+    /// A picker's matches, every one, best first; no prefixes (web: `searchChoices`).
     fn search_choices(&self, query: &str) -> Vec<usize> {
         let text = query.trim();
         if text.is_empty() {
@@ -135,12 +135,11 @@ impl PaletteState {
     }
 }
 
-/// A picker for an action to open: only `entries`, under `title`. The writes' pickers will use it.
-#[allow(dead_code)]
-pub struct Choices {
-    pub title: SharedString,
-    pub placeholder: SharedString,
-    pub entries: Vec<Entry>,
+/// A picker for an action to open: only `entries`, under `title` (Open submodule, say).
+pub(crate) struct Choices {
+    pub(crate) title: SharedString,
+    pub(crate) placeholder: SharedString,
+    pub(crate) entries: Vec<Entry>,
 }
 
 fn run_entry(state: &Rc<RefCell<PaletteState>>, index: usize, alt: bool, window: &mut Window, cx: &mut App) {
@@ -319,7 +318,7 @@ impl GitVolt {
     }
 
     /// Opens a file as it is at a commit, in its File View.
-    pub fn open_path_at(&mut self, path: &str, sha: &str, history: bool, cx: &mut Context<Self>) {
+    pub(crate) fn open_path_at(&mut self, path: &str, sha: &str, history: bool, cx: &mut Context<Self>) {
         let file = crate::details::file_at_commit(path, sha);
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.history = None;
@@ -337,7 +336,7 @@ impl GitVolt {
     }
 
     /// Ctrl+P, and the toolbar's Actions: pressed again, it closes.
-    pub fn open_palette(&mut self, prefix: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_palette(&mut self, prefix: &str, window: &mut Window, cx: &mut Context<Self>) {
         if modal::is_open(ID, cx) {
             return modal::close(ID, window, cx);
         }
@@ -350,8 +349,7 @@ impl GitVolt {
     }
 
     /// A picker an action opens: only its entries, searched as the palette searches.
-    #[allow(dead_code)]
-    pub fn choose(&mut self, choices: Choices, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn choose(&mut self, choices: Choices, window: &mut Window, cx: &mut Context<Self>) {
         modal::close(ID, window, cx);
         self.open_palette_with(Prepared::new(choices.entries), "", Some(choices.title), choices.placeholder, window, cx);
     }

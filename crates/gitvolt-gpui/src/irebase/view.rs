@@ -640,7 +640,7 @@ fn title_chip(name: &str, lane: Hsla) -> Div {
 }
 
 /// The editor, in the graph's place.
-pub fn rebase_panel(tab: &Tab, width: f32, window: &Window, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+pub(crate) fn rebase_panel(tab: &Tab, width: f32, window: &Window, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
     let s = tab.rebase_shown()?;
     let state = &s.state;
     let g = grouping(&state.rows);
@@ -777,7 +777,7 @@ fn start_button(blocked: bool, cx: &mut Context<GitVolt>) -> impl IntoElement + 
 }
 
 /// The chip being dragged, under the pointer.
-pub fn chip_ghost(tab: &Tab) -> Option<AnyElement> {
+pub(crate) fn chip_ghost(tab: &Tab) -> Option<AnyElement> {
     let s = tab.rebase_shown()?;
     let d = s.chip_drag.as_ref().filter(|d| d.active)?;
     let lane = lane_or(s.chip_color(&d.branch), 0);

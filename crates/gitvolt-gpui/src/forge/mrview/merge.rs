@@ -18,7 +18,7 @@ use gpui::*;
 use serde_json::json;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MergeMode {
+pub(crate) enum MergeMode {
     Merge,
     Auto,
     Cancel,
@@ -26,16 +26,16 @@ pub enum MergeMode {
 }
 
 #[derive(Default)]
-pub struct MergeUi {
-    pub method: Option<MergeMethod>,
-    pub squash: Option<bool>,
-    pub del: Option<bool>,
-    pub busy: Option<MergeMode>,
-    pub update_busy: Option<BranchUpdate>,
-    pub update_error: Option<String>,
+pub(crate) struct MergeUi {
+    method: Option<MergeMethod>,
+    squash: Option<bool>,
+    del: Option<bool>,
+    busy: Option<MergeMode>,
+    update_busy: Option<BranchUpdate>,
+    update_error: Option<String>,
 }
 
-pub fn method_label(kind: ForgeKind, m: MergeMethod) -> &'static str {
+fn method_label(kind: ForgeKind, m: MergeMethod) -> &'static str {
     if kind == ForgeKind::Forgejo {
         match m {
             MergeMethod::Merge => "Create merge commit",
@@ -77,7 +77,7 @@ fn method_tip(m: MergeMethod) -> &'static str {
 }
 
 /// An update's button label, what it says while it runs, and its tooltip, as each forge's merge box names it.
-pub fn update_label(kind: ForgeKind, how: BranchUpdate, target: &str) -> Option<(String, &'static str, String)> {
+fn update_label(kind: ForgeKind, how: BranchUpdate, target: &str) -> Option<(String, &'static str, String)> {
     Some(match (kind, how) {
         (ForgeKind::GitLab, BranchUpdate::Rebase) => ("Rebase".into(), "Rebasing…", "GitLab rebases the source branch onto the target, then runs its pipeline".into()),
         (ForgeKind::GitLab, BranchUpdate::RebaseSkipCi) => ("Rebase without pipeline".into(), "Rebasing…", "GitLab rebases the source branch onto the target, without running a pipeline".into()),
@@ -89,8 +89,8 @@ pub fn update_label(kind: ForgeKind, how: BranchUpdate, target: &str) -> Option<
     })
 }
 
-/// `defaultUpdate`: the way last chosen here, when the forge offers it; else on GitHub and Forgejo a rebase when the repository allows rebase merges, else a merge; on GitLab, Rebase.
-pub fn default_update(kind: ForgeKind, kinds: &[BranchUpdate], saved: Option<BranchUpdate>, methods: &[MergeMethod]) -> Option<BranchUpdate> {
+/// The way last chosen here, when the forge offers it; else on GitHub and Forgejo a rebase when the repository allows rebase merges, else a merge; on GitLab, Rebase (web: `defaultUpdate`).
+pub(crate) fn default_update(kind: ForgeKind, kinds: &[BranchUpdate], saved: Option<BranchUpdate>, methods: &[MergeMethod]) -> Option<BranchUpdate> {
     if let Some(s) = saved.filter(|s| kinds.contains(s)) {
         return Some(s);
     }
@@ -99,7 +99,7 @@ pub fn default_update(kind: ForgeKind, kinds: &[BranchUpdate], saved: Option<Bra
 }
 
 /// Why Merge is disabled; `None`: it isn't.
-pub fn merge_block(kind: ForgeKind, detail: Option<&ForgeMrDetail>) -> Option<String> {
+fn merge_block(kind: ForgeKind, detail: Option<&ForgeMrDetail>) -> Option<String> {
     let Some(d) = detail else { return Some("Loading…".into()) };
     match &d.merge_status {
         MergeStatus::Checking => Some(format!("{} is still checking whether it can merge", forge_name(kind))),
@@ -119,7 +119,7 @@ fn hard_block(s: &str) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MergeTone {
+enum MergeTone {
     Ready,
     Wait,
     Bad,
@@ -127,7 +127,7 @@ pub enum MergeTone {
 
 /// The icon's colour, the bold title and the line under it (`statusOf`); `by`: who set auto-merge, drawn after the title.
 #[allow(clippy::too_many_arguments)]
-pub fn status_of(kind: ForgeKind, mr: &ForgeMr, mode: MergeMode, blocked: Option<&str>, detail: Option<&ForgeMrDetail>, loaded: bool) -> (MergeTone, String, Option<String>) {
+fn status_of(kind: ForgeKind, mr: &ForgeMr, mode: MergeMode, blocked: Option<&str>, detail: Option<&ForgeMrDetail>, loaded: bool) -> (MergeTone, String, Option<String>) {
     let failed_text = if kind == ForgeKind::GitLab { "The pipeline failed" } else { "Some checks were not successful" };
     let failed = mr.pipeline.as_ref().is_some_and(|p| p.status == PipelineStatus::Failed);
     let checking = detail.is_none_or(|d| matches!(d.merge_status, MergeStatus::Checking));
@@ -215,7 +215,7 @@ fn update_name(u: BranchUpdate) -> &'static str {
 
 impl GitVolt {
     /// The target project's merge settings, asked once per repository and remote for the session; a failure is asked again after the next poll.
-    pub fn merge_load_settings(&mut self, tab: u32, cx: &mut Context<Self>) {
+    pub(crate) fn merge_load_settings(&mut self, tab: u32, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
         let Some(remote) = t.forge.remote.clone() else { return };
         let polled = t.forge.updated_at;
@@ -255,7 +255,7 @@ impl GitVolt {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn merge_run(&mut self, tab: u32, kind: ForgeKind, mr: &ForgeMr, detail: Option<&ForgeMrDetail>, mode: MergeMode, origin: Origin, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn merge_run(&mut self, tab: u32, kind: ForgeKind, mr: &ForgeMr, detail: Option<&ForgeMrDetail>, mode: MergeMode, origin: Origin, window: &mut Window, cx: &mut Context<Self>) {
         let number = mr.number;
         let r = mr_ref(kind, number);
         let target = mr.target_branch.clone();
@@ -336,7 +336,7 @@ impl GitVolt {
     }
 
     /// Not destructive (the forge keeps the old head in the MR's versions): no arming. The way clicked becomes the repository's main way.
-    pub fn merge_update(&mut self, tab: u32, kind: ForgeKind, mr: &ForgeMr, how: BranchUpdate, settled: bool, cx: &mut Context<Self>) {
+    pub(crate) fn merge_update(&mut self, tab: u32, kind: ForgeKind, mr: &ForgeMr, how: BranchUpdate, settled: bool, cx: &mut Context<Self>) {
         let number = mr.number;
         let r = mr_ref(kind, number);
         let target = mr.target_branch.clone();
@@ -393,7 +393,7 @@ impl GitVolt {
     }
 }
 
-pub fn merge_box(this: &mut GitVolt, tab: u32, kind: ForgeKind, listed: &ForgeMr, detail: Option<&ForgeMrDetail>, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+pub(crate) fn merge_box(this: &mut GitVolt, tab: u32, kind: ForgeKind, listed: &ForgeMr, detail: Option<&ForgeMrDetail>, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
     let mr = detail.map_or(listed, |d| &d.mr);
     let number = mr.number;
     let live = matches!(mr.state, MrState::Open | MrState::Draft);

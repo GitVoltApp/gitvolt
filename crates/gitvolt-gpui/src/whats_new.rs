@@ -15,30 +15,30 @@ const DIALOG: &str = "whats-new";
 
 /// A released section of CHANGELOG.md.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Entry {
-    pub version: String,
+struct Entry {
+    version: String,
     /// `YYYY-MM-DD`, or empty when the heading has none.
-    pub date: String,
+    date: String,
     /// The section's Markdown, without its heading or surrounding blank lines.
-    pub body: String,
+    body: String,
 }
 
 /// The notes What's new shows: after `since` up to `version`; `since` none: `version`'s alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Range {
-    pub version: String,
-    pub since: Option<String>,
+pub(crate) struct Range {
+    pub(crate) version: String,
+    pub(crate) since: Option<String>,
 }
 
 /// This session's What's new.
 #[derive(Default)]
-pub struct WhatsNew {
+pub(crate) struct WhatsNew {
     /// "Updated to GitVolt …" in the bell, until cleared: this session's update.
-    pub notice: Option<Range>,
+    pub(crate) notice: Option<Range>,
     /// The notice hasn't been seen in the bell yet: it counts in the bell's badge.
-    pub unread: bool,
+    pub(crate) unread: bool,
     /// The version this session updated from, kept when the notice is cleared (Help › What's new).
-    pub updated_from: Option<String>,
+    updated_from: Option<String>,
     checked: bool,
 }
 
@@ -86,7 +86,7 @@ fn parse_version(s: &str) -> Option<Version> {
 }
 
 /// SemVer order of two versions; none when either isn't a version.
-pub fn compare_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+fn compare_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     use std::cmp::Ordering;
     let (x, y) = (parse_version(a)?, parse_version(b)?);
     let core = x.core.cmp(&y.core);
@@ -113,7 +113,7 @@ pub fn compare_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
 
 /// The released sections (`## [1.6.1] - 2026-11-12`), in file order: `[Unreleased]` and any heading that isn't a version
 /// are skipped, and a section ends at the next `## ` heading.
-pub fn parse_changelog(text: &str) -> Vec<Entry> {
+fn parse_changelog(text: &str) -> Vec<Entry> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut out = Vec::new();
     let mut current: Option<(String, String, Vec<&str>)> = None;
@@ -150,7 +150,7 @@ pub fn parse_changelog(text: &str) -> Vec<Entry> {
 
 /// The notes for `current`, newest first: every version after `since` up to `current`, or `current`'s alone with no `since`.
 /// Versions newer than `current` are left out.
-pub fn notes_between<'a>(entries: &'a [Entry], since: Option<&str>, current: &str) -> Vec<&'a Entry> {
+fn notes_between<'a>(entries: &'a [Entry], since: Option<&str>, current: &str) -> Vec<&'a Entry> {
     use std::cmp::Ordering;
     let mut picked: Vec<&Entry> = entries
         .iter()
@@ -170,7 +170,7 @@ pub fn notes_between<'a>(entries: &'a [Entry], since: Option<&str>, current: &st
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LastRun {
+enum LastRun {
     Updated,
     Store,
     Same,
@@ -178,7 +178,7 @@ pub enum LastRun {
 
 /// What a start of `current` makes of the version that last ran: `Updated` only for a newer version; a first run (or
 /// settings from before the setting) and a downgrade only store `current`; the same version (build metadata aside) nothing.
-pub fn last_run_change(last: Option<&str>, current: &str) -> LastRun {
+fn last_run_change(last: Option<&str>, current: &str) -> LastRun {
     let Some(last) = last else { return LastRun::Store };
     let c = compare_versions(current, last);
     if last == current || c == Some(std::cmp::Ordering::Equal) {
@@ -211,14 +211,14 @@ fn demoted(body: &str) -> String {
     body.split('\n').map(|l| if l.starts_with("### ") { format!("#{l}") } else { l.to_string() }).collect::<Vec<_>>().join("\n")
 }
 
-pub fn current_version() -> &'static str {
+fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
 impl GitVolt {
-    /// `checkLastRun`: once per session, after the settings loaded. An update since the last run puts an unread "Updated to
-    /// GitVolt …" in the bell, and the running version becomes the last-run one.
-    pub fn check_last_run(&mut self, cx: &mut Context<Self>) {
+    /// Once per session, after the settings loaded. An update since the last run puts an unread "Updated to
+    /// GitVolt …" in the bell, and the running version becomes the last-run one (web: `checkLastRun`).
+    pub(crate) fn check_last_run(&mut self, cx: &mut Context<Self>) {
         if self.whats_new.checked {
             return;
         }
@@ -238,13 +238,13 @@ impl GitVolt {
     }
 
     /// Help › What's new: this version's notes, every version since the last one when this session updated.
-    pub fn show_whats_new_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_whats_new_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let range = Range { version: current_version().to_string(), since: self.whats_new.updated_from.clone() };
         self.open_whats_new(range, window, cx);
     }
 
     /// The What's new panel: the notes for `range`, newest first, each under its version's heading.
-    pub fn open_whats_new(&mut self, range: Range, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_whats_new(&mut self, range: Range, window: &mut Window, cx: &mut Context<Self>) {
         let entries = notes_between(changelog(), range.since.as_deref(), &range.version);
         let sections: Vec<(String, Entity<MdView>)> = entries
             .iter()

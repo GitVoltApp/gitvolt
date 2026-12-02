@@ -22,7 +22,7 @@ fn bare_path(p: &str) -> String {
 }
 
 /// The repository's remote on the MR's source project, if it has one.
-pub fn source_remote(t: &Tab, mr: &ForgeMr) -> Option<String> {
+pub(crate) fn source_remote(t: &Tab, mr: &ForgeMr) -> Option<String> {
     if unreadable_source(mr) {
         return None;
     }
@@ -52,7 +52,7 @@ fn remote_tip(t: &Tab, remote: &str, branch: &str) -> Option<String> {
 }
 
 /// The button's label, and why it's disabled.
-pub fn checkout_state(t: &Tab, mr: &ForgeMr) -> (String, Option<String>) {
+pub(crate) fn checkout_state(t: &Tab, mr: &ForgeMr) -> (String, Option<String>) {
     if unreadable_source(mr) {
         return ("Check out".into(), Some("The source project isn't readable".into()));
     }
@@ -70,7 +70,7 @@ pub fn checkout_state(t: &Tab, mr: &ForgeMr) -> (String, Option<String>) {
 }
 
 /// Why the MR's branch can't go into a new worktree, from what's loaded.
-pub fn worktree_blocked(t: &Tab, mr: &ForgeMr) -> Option<String> {
+pub(crate) fn worktree_blocked(t: &Tab, mr: &ForgeMr) -> Option<String> {
     if unreadable_source(mr) {
         return Some("The source project isn't readable".into());
     }
@@ -82,13 +82,13 @@ pub fn worktree_blocked(t: &Tab, mr: &ForgeMr) -> Option<String> {
 
 /// Where the source branch lands locally.
 #[derive(Debug, Clone, PartialEq)]
-pub enum MrBranch {
+enum MrBranch {
     Local { name: String },
     Remote { remote: String, name: String, tip: String },
 }
 
 /// The second half of `resolveMrBranch`: from what the sidebar says now.
-pub fn branch_from_sidebar(t: &Tab, remote: &str, mr: &ForgeMr) -> Option<MrBranch> {
+fn branch_from_sidebar(t: &Tab, remote: &str, mr: &ForgeMr) -> Option<MrBranch> {
     if let Some(l) = tracking_local(t, remote, mr) {
         return Some(MrBranch::Local { name: l["name"].as_str().unwrap_or_default().to_string() });
     }
@@ -106,7 +106,7 @@ pub fn branch_from_sidebar(t: &Tab, remote: &str, mr: &ForgeMr) -> Option<MrBran
 }
 
 /// `base` as a remote name (lowercase, unsafe characters as `-`), or `base-2`, `base-3`… when taken.
-pub fn free_remote_name(base: &str, taken: &[String]) -> String {
+fn free_remote_name(base: &str, taken: &[String]) -> String {
     let mut clean = String::new();
     for c in base.to_lowercase().chars() {
         if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
@@ -124,7 +124,7 @@ pub fn free_remote_name(base: &str, taken: &[String]) -> String {
 }
 
 /// How to reach a fork: over SSH when origin is reached over SSH, else HTTPS.
-pub fn fork_clone_url(origin: Option<&str>, fork: &ForgeProject) -> String {
+fn fork_clone_url(origin: Option<&str>, fork: &ForgeProject) -> String {
     let o = origin.unwrap_or_default().trim();
     let lower = o.to_lowercase();
     let has_scheme = o.split_once("://").is_some_and(|(s, _)| !s.is_empty() && s.starts_with(|c: char| c.is_ascii_alphabetic()) && s.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)));
@@ -133,9 +133,9 @@ pub fn fork_clone_url(origin: Option<&str>, fork: &ForgeProject) -> String {
 }
 
 impl GitVolt {
-    /// `addForkRemote`: `fork` as a remote named after its owner, reached the way origin is, then fetched. A remote already on that
-    /// project is reused. `then` gets its name.
-    pub fn add_fork_remote(&mut self, tab: u32, fork: ForgeProject, cx: &mut Context<Self>, then: impl FnOnce(&mut GitVolt, String, &mut Context<GitVolt>) + 'static) {
+    /// `fork` as a remote named after its owner, reached the way origin is, then fetched. A remote already on that
+    /// project is reused. `then` gets its name (web: `addForkRemote`).
+    pub(crate) fn add_fork_remote(&mut self, tab: u32, fork: ForgeProject, cx: &mut Context<Self>, then: impl FnOnce(&mut GitVolt, String, &mut Context<GitVolt>) + 'static) {
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
         let remotes = t.info["remotes"].as_array().map_or(&[][..], Vec::as_slice);
         let is_project = |r: &Value, host: &str, path: &str| r["host"].as_str().map(host_name).as_deref() == Some(host_name(host).as_str()) && r["path"].as_str().unwrap_or_default().eq_ignore_ascii_case(path);
@@ -169,7 +169,7 @@ impl GitVolt {
         self.write(w, cx);
     }
 
-    /// `resolveMrBranch`: `then` gets the branch, or a toast said why it can't.
+    /// `then` gets the branch, or a toast said why it can't (web: `resolveMrBranch`).
     fn mr_resolve_branch(&mut self, tab: u32, mr: ForgeMr, cx: &mut Context<Self>, then: impl FnOnce(&mut GitVolt, MrBranch, &mut Context<GitVolt>) + 'static) {
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
         if unreadable_source(&mr) {
@@ -220,7 +220,7 @@ impl GitVolt {
         );
     }
 
-    pub fn mr_end_checking(&mut self, tab: u32, number: u64) {
+    fn mr_end_checking(&mut self, tab: u32, number: u64) {
         if let Some(ui) = self.mr_ui(tab, number)
             && ui.busy == Some(super::actions::Busy::CheckingOut)
         {
@@ -229,7 +229,7 @@ impl GitVolt {
     }
 
     /// Check out the MR's source branch; the branch's tip is then selected in the graph.
-    pub fn mr_checkout(&mut self, tab: u32, mr: ForgeMr, cx: &mut Context<Self>) {
+    pub(crate) fn mr_checkout(&mut self, tab: u32, mr: ForgeMr, cx: &mut Context<Self>) {
         let source = mr.source_branch.clone();
         let number = mr.number;
         self.mr_resolve_branch(tab, mr, cx, move |v, b, cx| {
@@ -256,7 +256,7 @@ impl GitVolt {
     }
 
     /// Check out in a new worktree: the Create worktree dialog, pre-filled with that branch.
-    pub fn mr_checkout_in_worktree(&mut self, tab: u32, mr: ForgeMr, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn mr_checkout_in_worktree(&mut self, tab: u32, mr: ForgeMr, _window: &mut Window, cx: &mut Context<Self>) {
         let source = mr.source_branch.clone();
         let head = mr.head_sha.clone().unwrap_or_default();
         self.mr_resolve_branch(tab, mr, cx, move |v, b, cx| {

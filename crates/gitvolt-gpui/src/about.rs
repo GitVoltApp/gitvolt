@@ -44,7 +44,7 @@ fn notice_dirs() -> Vec<PathBuf> {
 }
 
 /// A notice's text: GitVolt's license is built in; the others are read where the package put them.
-pub fn read_notice(name: &str, dirs: &[PathBuf]) -> Option<String> {
+fn read_notice(name: &str, dirs: &[PathBuf]) -> Option<String> {
     if name == "LICENSE" {
         return Some(include_str!("../../../LICENSE").to_string());
     }
@@ -64,13 +64,13 @@ pub fn read_notice(name: &str, dirs: &[PathBuf]) -> Option<String> {
 }
 
 /// What the notices list shows: the ones this build has.
-pub fn available(dirs: &[PathBuf]) -> Vec<&'static (&'static str, &'static str, &'static str)> {
+fn available(dirs: &[PathBuf]) -> Vec<&'static (&'static str, &'static str, &'static str)> {
     NOTICES.iter().filter(|(name, ..)| *name == "LICENSE" || dirs.iter().any(|d| d.join(name).is_file() || d.join(format!("{name}.gz")).is_file())).collect()
 }
 
 /// `UpdateStatus`'s line, from the core's update state: what a check found. This build has no releases to check (`main.rs`'s
 /// `NoReleases`): the preview says why, rather than a button that can only fail.
-pub fn update_line(state: &Value, preview: bool) -> String {
+fn update_line(state: &Value, preview: bool) -> String {
     let version = state["release"]["version"].as_str().unwrap_or_default();
     match state["state"].as_str() {
         Some("checking") => "Checking for updates…".into(),
@@ -94,7 +94,7 @@ fn lines_of(name: &'static str, dirs: &[PathBuf]) -> Rc<Vec<SharedString>> {
 
 impl GitVolt {
     /// About GitVolt: its version, git's, the update line, and the licenses.
-    pub fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let git = self.git_version.clone();
         let update = update_line(&self.update_state, crate::APP_DIR.ends_with("-preview"));
         let weak = cx.weak_entity();

@@ -8,38 +8,38 @@ use gpui::SharedString;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-pub const LINE_W: f32 = 2.;
-pub const RAIL_W: f32 = 2.;
-pub const BAND_ALPHA: f32 = 0.18;
-pub const SELECTED_BAND_ALPHA: f32 = 0.5;
-pub const CONNECTOR_ALPHA: f32 = 0.25;
+pub(crate) const LINE_W: f32 = 2.;
+pub(crate) const RAIL_W: f32 = 2.;
+pub(crate) const BAND_ALPHA: f32 = 0.18;
+pub(crate) const SELECTED_BAND_ALPHA: f32 = 0.5;
+pub(crate) const CONNECTOR_ALPHA: f32 = 0.25;
 const ZONE_GAP: f32 = 3.;
-pub const SHORT_SHA: usize = 6;
+pub(crate) const SHORT_SHA: usize = 6;
 
-pub const LABELS_W: f32 = 200.;
-pub const AUTHOR_W: f32 = 160.;
-pub const DATE_W: f32 = 170.;
-pub const SHA_W: f32 = 60.;
+const LABELS_W: f32 = 200.;
+const AUTHOR_W: f32 = 160.;
+const DATE_W: f32 = 170.;
+const SHA_W: f32 = 60.;
 const MESSAGE_MIN: f32 = 160.;
 const GRAPH_MIN: f32 = 48.;
 
-pub const HALF_TOP: u8 = 0;
+pub(crate) const HALF_TOP: u8 = 0;
 #[cfg(test)]
-pub const HALF_BOTTOM: u8 = 1;
-pub const HALF_FULL: u8 = 2;
+pub(crate) const HALF_BOTTOM: u8 = 1;
+pub(crate) const HALF_FULL: u8 = 2;
 
 /// `graph::Segment::pack` unpacked. Bits: from 0-9, to 10-19, half 20-21, color 22-25, dashed 26, dotted 27.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Seg {
-    pub from: u16,
-    pub to: u16,
-    pub half: u8,
-    pub color: u8,
-    pub dashed: bool,
-    pub dotted: bool,
+pub(crate) struct Seg {
+    pub(crate) from: u16,
+    pub(crate) to: u16,
+    pub(crate) half: u8,
+    pub(crate) color: u8,
+    pub(crate) dashed: bool,
+    pub(crate) dotted: bool,
 }
 
-pub fn decode_segment(p: u32) -> Seg {
+pub(crate) fn decode_segment(p: u32) -> Seg {
     Seg {
         from: (p & 0x3ff) as u16,
         to: ((p >> 10) & 0x3ff) as u16,
@@ -50,13 +50,13 @@ pub fn decode_segment(p: u32) -> Seg {
     }
 }
 
-pub fn lane_x(lane: u16) -> f32 {
+pub(crate) fn lane_x(lane: u16) -> f32 {
     crate::metrics::pad_x() + f32::from(lane) * crate::metrics::lane_w() + crate::metrics::lane_w() / 2.
 }
 
 /// The picks a person's initials avatar: FNV-1a over the UTF-16 of the trimmed, lowercased email
 /// (the name when there's none), as `avatarLane`, so a person has the same colour in both UIs.
-pub fn avatar_lane(name: &str, email: &str, lanes: usize) -> usize {
+pub(crate) fn avatar_lane(name: &str, email: &str, lanes: usize) -> usize {
     let key = email.trim().to_lowercase();
     let text = if key.is_empty() { name } else { &key };
     let mut h: u32 = 2_166_136_261;
@@ -67,7 +67,7 @@ pub fn avatar_lane(name: &str, email: &str, lanes: usize) -> usize {
     h as usize % lanes
 }
 
-pub fn initials(name: &str) -> String {
+pub(crate) fn initials(name: &str) -> String {
     let words: Vec<&str> = name.split_whitespace().collect();
     if words.is_empty() {
         return "?".into();
@@ -76,12 +76,12 @@ pub fn initials(name: &str) -> String {
 }
 
 /// `formatDate`, in the setting's preset, local time.
-pub fn format_date(unix_seconds: i64) -> String {
+pub(crate) fn format_date(unix_seconds: i64) -> String {
     let Some(d) = Local.timestamp_opt(unix_seconds, 0).single() else { return String::new() };
     format_date_parts(d.year(), d.month(), d.day(), d.hour(), d.minute(), crate::metrics::date_format())
 }
 
-pub fn format_date_parts(y: i32, mo: u32, day: u32, hour: u32, mi: u32, preset: u32) -> String {
+fn format_date_parts(y: i32, mo: u32, day: u32, hour: u32, mi: u32, preset: u32) -> String {
     let h12 = format!("{}:{mi:02} {}", if hour.is_multiple_of(12) { 12 } else { hour % 12 }, if hour < 12 { "AM" } else { "PM" });
     match preset {
         1 => format!("{y}-{mo:02}-{day:02} {hour:02}:{mi:02}"),
@@ -94,32 +94,32 @@ pub fn format_date_parts(y: i32, mo: u32, day: u32, hour: u32, mi: u32, preset: 
 
 /// A date as `DateText` shows it, and its other form, for the tooltip: relative under Show relative dates, with the
 /// exact one (and its time zone) on hover; else the exact one, "5 minutes ago" on hover.
-pub fn date_forms(unix_seconds: i64) -> (String, String) {
+pub(crate) fn date_forms(unix_seconds: i64) -> (String, String) {
     let relative = crate::format::relative_time(unix_seconds, crate::format::now());
     if crate::metrics::relative_dates() { (relative, crate::format::date_with_zone(unix_seconds, "")) } else { (format_date(unix_seconds), relative) }
 }
 
 /// What the date column shows: relative under its setting, the exact format on hover.
-pub fn date_cell(unix_seconds: i64) -> String {
+pub(crate) fn date_cell(unix_seconds: i64) -> String {
     if crate::metrics::relative_dates() { crate::format::relative_time(unix_seconds, crate::format::now()) } else { format_date(unix_seconds) }
 }
 
 /// The graph's column widths at `total` px of row, and whether its lanes need more than they get.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Columns {
-    pub labels: f32,
-    pub graph: f32,
-    pub message: f32,
-    pub author: f32,
-    pub date: f32,
-    pub sha: f32,
-    pub total: f32,
-    pub clipped: bool,
+pub(crate) struct Columns {
+    pub(crate) labels: f32,
+    pub(crate) graph: f32,
+    pub(crate) message: f32,
+    pub(crate) author: f32,
+    pub(crate) date: f32,
+    pub(crate) sha: f32,
+    total: f32,
+    pub(crate) clipped: bool,
 }
 
 /// The graph table's columns, left to right (`ui/src/graph/columns.ts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Col {
+pub(crate) enum Col {
     Labels,
     Graph,
     Message,
@@ -128,7 +128,7 @@ pub enum Col {
     Sha,
 }
 
-pub const HIDEABLE: [(Col, &str); 4] = [(Col::Labels, "Branch / Tag"), (Col::Author, "Author"), (Col::Date, "Commit date / time"), (Col::Sha, "SHA")];
+pub(crate) const HIDEABLE: [(Col, &str); 4] = [(Col::Labels, "Branch / Tag"), (Col::Author, "Author"), (Col::Date, "Commit date / time"), (Col::Sha, "SHA")];
 const MIN_LABELS: f32 = 80.;
 const MIN_AUTHOR: f32 = 60.;
 const MIN_DATE: f32 = 90.;
@@ -149,13 +149,13 @@ fn col_min(col: Col) -> f32 {
 
 /// The user's widths. `graph`: `None` fits the lanes; `message`: `None` fills the table.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ColumnPrefs {
-    pub labels: f32,
-    pub graph: Option<f32>,
-    pub author: f32,
-    pub date: f32,
-    pub sha: f32,
-    pub message: Option<f32>,
+pub(crate) struct ColumnPrefs {
+    pub(crate) labels: f32,
+    pub(crate) graph: Option<f32>,
+    pub(crate) author: f32,
+    pub(crate) date: f32,
+    pub(crate) sha: f32,
+    pub(crate) message: Option<f32>,
 }
 
 impl Default for ColumnPrefs {
@@ -164,25 +164,25 @@ impl Default for ColumnPrefs {
     }
 }
 
-/// `isCollapsed`: a column at its minimum shows an icon instead of its title.
-pub fn is_collapsed(col: Col, width: f32) -> bool {
+/// A column at its minimum shows an icon instead of its title (web: `isCollapsed`).
+pub(crate) fn is_collapsed(col: Col, width: f32) -> bool {
     col != Col::Sha && width <= col_min(col)
 }
 
-pub fn lanes_width(max_lanes: u16) -> f32 {
+fn lanes_width(max_lanes: u16) -> f32 {
     crate::metrics::lane_w() * (f32::from(max_lanes) + 1.)
 }
 
-/// `autoGraphWidth`: a graph of one lane still has room for its header's name and the pin.
-pub fn auto_graph_width(max_lanes: u16) -> f32 {
+/// A graph of one lane still has room for its header's name and the pin (web: `autoGraphWidth`).
+pub(crate) fn auto_graph_width(max_lanes: u16) -> f32 {
     lanes_width(max_lanes).max(64.)
 }
 
-/// `allocateColumns`: Branch/Tag, Graph and SHA always get their width; Message fills what's left, and
+/// Branch/Tag, Graph and SHA always get their width; Message fills what's left, and
 /// at its minimum squeezes Author and Date in proportion; a hand-set Message squeezes nothing, and the
 /// table runs past the window. With no hand-set width, the Graph fits its lanes (`GraphView`'s `graphW`): a narrow table
-/// squeezes Author and Date, then scrolls, and never cuts lanes off.
-pub fn allocate_columns(prefs: &ColumnPrefs, available: f32, hidden: &std::collections::HashSet<Col>, max_lanes: u16) -> Columns {
+/// squeezes Author and Date, then scrolls, and never cuts lanes off (web: `allocateColumns`).
+pub(crate) fn allocate_columns(prefs: &ColumnPrefs, available: f32, hidden: &std::collections::HashSet<Col>, max_lanes: u16) -> Columns {
     let off = |c: Col| hidden.contains(&c);
     let labels = if off(Col::Labels) { 0. } else { prefs.labels.max(MIN_LABELS) };
     let sha = if off(Col::Sha) { 0. } else { prefs.sha.clamp(SHA_W, SHA_MAX) };
@@ -223,12 +223,12 @@ pub fn allocate_columns(prefs: &ColumnPrefs, available: f32, hidden: &std::colle
 
 /// The default widths' columns for a table `total` px wide.
 #[cfg(test)]
-pub fn columns(total: f32, max_lanes: u16) -> Columns {
+fn columns(total: f32, max_lanes: u16) -> Columns {
     allocate_columns(&ColumnPrefs::default(), total, &std::collections::HashSet::new(), max_lanes)
 }
 
-/// `handleRange`: how far a column's right edge may go.
-pub fn handle_range(col: Col, w: &Columns, available: f32, graph_max: f32) -> (f32, f32) {
+/// How far a column's right edge may go (web: `handleRange`).
+fn handle_range(col: Col, w: &Columns, available: f32, graph_max: f32) -> (f32, f32) {
     let total_min = MIN_LABELS + GRAPH_MIN + MESSAGE_MIN + MIN_AUTHOR + MIN_DATE + SHA_W;
     match col {
         Col::Labels => (MIN_LABELS, (available - (total_min - MIN_LABELS)).max(MIN_LABELS).max(w.labels)),
@@ -240,8 +240,8 @@ pub fn handle_range(col: Col, w: &Columns, available: f32, graph_max: f32) -> (f
     }
 }
 
-/// `resizeColumn`: the prefs after moving `col`'s edge `dx` px from where a drag started.
-pub fn resize_column(col: Col, start: &Columns, prefs: &ColumnPrefs, dx: f32, available: f32, graph_max: f32) -> ColumnPrefs {
+/// The prefs after moving `col`'s edge `dx` px from where a drag started (web: `resizeColumn`).
+pub(crate) fn resize_column(col: Col, start: &Columns, prefs: &ColumnPrefs, dx: f32, available: f32, graph_max: f32) -> ColumnPrefs {
     let (min, max) = handle_range(col, start, available, graph_max);
     let width_of = |w: f32| (w + dx.round()).max(min).min(max);
     let mut out = prefs.clone();
@@ -281,8 +281,8 @@ pub fn resize_column(col: Col, start: &Columns, prefs: &ColumnPrefs, dx: f32, av
     out
 }
 
-/// `branchRows`: the rows a branch's tip reaches through parents.
-pub fn branch_rows(g: &GraphView, tip: usize) -> std::collections::HashSet<usize> {
+/// The rows a branch's tip reaches through parents (web: `branchRows`).
+pub(crate) fn branch_rows(g: &GraphView, tip: usize) -> std::collections::HashSet<usize> {
     let mut seen = std::collections::HashSet::new();
     let mut stack = vec![tip];
     while let Some(i) = stack.pop() {
@@ -298,14 +298,14 @@ pub fn branch_rows(g: &GraphView, tip: usize) -> std::collections::HashSet<usize
 
 /// The branch a commit belongs to: shown as a dimmed chip on a hovered or selected row that isn't that branch's tip.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Membership {
-    pub name: SharedString,
-    pub color: u8,
-    pub full_ref: String,
+pub(crate) struct Membership {
+    pub(crate) name: SharedString,
+    pub(crate) color: u8,
+    pub(crate) full_ref: String,
 }
 
 /// The branch refs a chip stands for: its local branch and every remote one it carries. A tag or a detached HEAD: none.
-pub fn chip_refs(c: &Chip) -> Vec<String> {
+pub(crate) fn chip_refs(c: &Chip) -> Vec<String> {
     if c.tag {
         return Vec::new();
     }
@@ -317,10 +317,10 @@ pub fn chip_refs(c: &Chip) -> Vec<String> {
     refs
 }
 
-/// `branchMembership`: walks each branch's first parents, in claimant order, claiming what's unclaimed. Order: the
+/// Walks each branch's first parents, in claimant order, claiming what's unclaimed. Order: the
 /// trunk's local branch; the other pinned refs; the other local branches, newest tip first; remote branches with no local
-/// one of that name; the remaining remote ones. Tags and a detached HEAD never claim. A tip isn't a member of its own.
-pub fn branch_membership(rows: &[RowView], pinned_refs: &[String]) -> Vec<Option<Arc<Membership>>> {
+/// one of that name; the remaining remote ones. Tags and a detached HEAD never claim. A tip isn't a member of its own (web: `branchMembership`).
+fn branch_membership(rows: &[RowView], pinned_refs: &[String]) -> Vec<Option<Arc<Membership>>> {
     struct Local { name: SharedString, full: String, tip: usize, head: bool }
     struct Remote { name: String, branch: String, full: String, tip: usize }
     let index: HashMap<&str, usize> = rows.iter().enumerate().map(|(i, r)| (r.id.as_ref(), i)).collect();
@@ -377,9 +377,9 @@ pub fn branch_membership(rows: &[RowView], pinned_refs: &[String]) -> Vec<Option
     claim.into_iter().enumerate().map(|(i, c)| c.and_then(|(tip, m)| (tip != i).then_some(m))).collect()
 }
 
-/// `branchRows`: the rows "in" the branches `refs`: what membership claimed for them, and their tips. Not all reachable
-/// history: a commit a higher-ranked branch claimed isn't in.
-pub fn focus_rows(g: &GraphView, refs: &[String]) -> std::collections::HashSet<usize> {
+/// The rows "in" the branches `refs`: what membership claimed for them, and their tips. Not all reachable
+/// history: a commit a higher-ranked branch claimed isn't in (web: `branchRows`).
+pub(crate) fn focus_rows(g: &GraphView, refs: &[String]) -> std::collections::HashSet<usize> {
     let mut out = std::collections::HashSet::new();
     for (i, row) in g.rows.iter().enumerate() {
         if row.chips.iter().any(|c| chip_refs(c).iter().any(|r| refs.contains(r))) {
@@ -393,149 +393,149 @@ pub fn focus_rows(g: &GraphView, refs: &[String]) -> std::collections::HashSet<u
 }
 
 /// The collapse zone's width: a node, a gap either side and the rail.
-pub fn zone_width() -> f32 {
+pub(crate) fn zone_width() -> f32 {
     (2. * crate::metrics::node_r()).ceil() + 2. * ZONE_GAP + RAIL_W
 }
 
 /// A row's node x in a graph column `width` wide: `None` while its lane is past the lane area
 /// (`clipped`), when it's packed into the zone. As `laneNodeX`, by the lane's centre.
-pub fn node_x(lane: u16, width: f32, clipped: bool) -> Option<f32> {
+pub(crate) fn node_x(lane: u16, width: f32, clipped: bool) -> Option<f32> {
     let x = lane_x(lane);
     (!clipped || x < width - zone_width()).then_some(x)
 }
 
 /// The packed column's centre x: mid-zone, left of the rail.
-pub fn packed_x(width: f32) -> f32 {
+pub(crate) fn packed_x(width: f32) -> f32 {
     width - zone_width() + (zone_width() - RAIL_W) / 2.
 }
 
 /// A branch or tag chip on a row.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Chip {
-    pub name: SharedString,
-    pub head: bool,
-    pub local: bool,
-    pub remote: bool,
-    pub tag: bool,
+pub(crate) struct Chip {
+    pub(crate) name: SharedString,
+    pub(crate) head: bool,
+    pub(crate) local: bool,
+    pub(crate) remote: bool,
+    pub(crate) tag: bool,
     /// Its remote branches: `(remote, full ref)`.
-    pub remotes: Vec<(String, String)>,
+    pub(crate) remotes: Vec<(String, String)>,
     /// The other worktree that has it checked out.
-    pub worktree: Option<SharedString>,
+    pub(crate) worktree: Option<SharedString>,
 }
 
 /// One graph row, ready to draw: nothing here is formatted during a frame.
-pub struct RowView {
-    pub id: SharedString,
-    pub kind: NodeKind,
-    pub lane: u16,
-    pub color: u8,
-    pub segments: Vec<Seg>,
-    pub summary: SharedString,
-    pub author: SharedString,
-    pub date: SharedString,
-    /// `committerTime`: what the date column goes by, under the settings of the moment.
-    pub time: i64,
-    pub sha: SharedString,
-    pub initials: SharedString,
-    pub avatar: usize,
-    pub chips: Vec<Chip>,
+pub(crate) struct RowView {
+    pub(crate) id: SharedString,
+    pub(crate) kind: NodeKind,
+    pub(crate) lane: u16,
+    pub(crate) color: u8,
+    pub(crate) segments: Vec<Seg>,
+    pub(crate) summary: SharedString,
+    pub(crate) author: SharedString,
+    pub(crate) date: SharedString,
+    /// What the date column goes by, under the settings of the moment (web: `committerTime`).
+    pub(crate) time: i64,
+    pub(crate) sha: SharedString,
+    pub(crate) initials: SharedString,
+    pub(crate) avatar: usize,
+    pub(crate) chips: Vec<Chip>,
     /// A WIP row's worktree.
-    pub worktree: Option<String>,
-    pub email: String,
-    pub parents: Vec<String>,
+    pub(crate) worktree: Option<String>,
+    pub(crate) email: String,
+    pub(crate) parents: Vec<String>,
     /// A stash's branch, dimmed after its text.
-    pub stash_branch: Option<SharedString>,
+    pub(crate) stash_branch: Option<SharedString>,
     /// References in its message (`!12`, `group/project#3`): the menu's `Open !12`.
-    pub mr_refs: Vec<String>,
+    pub(crate) mr_refs: Vec<String>,
     /// The first line of its body, dimmed after the summary.
-    pub body: SharedString,
-    pub wip: Option<WipCounts>,
+    pub(crate) body: SharedString,
+    pub(crate) wip: Option<WipCounts>,
     /// A ⋮ row's run, a folded merge's mark, the hidden branches that fork here.
-    pub collapsed: Option<Collapsed>,
-    pub fold: Option<Fold>,
-    pub ghosts: Vec<Ghost>,
+    pub(crate) collapsed: Option<Collapsed>,
+    pub(crate) fold: Option<Fold>,
+    pub(crate) ghosts: Vec<Ghost>,
 }
 
 /// `CollapsedRow`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Collapsed {
-    pub key: String,
-    pub branch: String,
-    pub count: u32,
-    pub authors: u32,
+pub(crate) struct Collapsed {
+    pub(crate) key: String,
+    pub(crate) branch: String,
+    pub(crate) count: u32,
+    pub(crate) authors: u32,
 }
 
 /// `FoldMark`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Fold {
-    pub key: String,
-    pub branch: String,
-    pub count: u32,
+pub(crate) struct Fold {
+    pub(crate) key: String,
+    branch: String,
+    pub(crate) count: u32,
 }
 
 /// `GhostBranch`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Ghost {
-    pub branch: String,
-    pub tag: bool,
-    pub color: u8,
-    pub summary: String,
-    pub author_name: String,
-    pub author_time: i64,
+pub(crate) struct Ghost {
+    pub(crate) branch: String,
+    pub(crate) tag: bool,
+    pub(crate) color: u8,
+    pub(crate) summary: String,
+    pub(crate) author_name: String,
+    pub(crate) author_time: i64,
 }
 
 /// A reveal panel's rows, drawn as the graph's.
-pub fn graph_rows(rows: &[RowPayload]) -> Vec<RowView> {
+pub(crate) fn graph_rows(rows: &[RowPayload]) -> Vec<RowView> {
     rows.iter().map(|r| row_view(r, Vec::new())).collect()
 }
 
 /// A WIP row's change counts, and its worktree's name when it isn't the main one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct WipCounts {
-    pub name: Option<SharedString>,
-    pub modified: u32,
-    pub added: u32,
-    pub deleted: u32,
-    pub renamed: u32,
-    pub conflicted: u32,
+pub(crate) struct WipCounts {
+    pub(crate) name: Option<SharedString>,
+    pub(crate) modified: u32,
+    pub(crate) added: u32,
+    pub(crate) deleted: u32,
+    pub(crate) renamed: u32,
+    pub(crate) conflicted: u32,
 }
 
-/// `wipCountsText`: `✎n +n −n ⚠n`, zeros left out.
-pub fn wip_counts_text(w: &WipCounts) -> String {
+/// `✎n +n −n ⚠n`, zeros left out (web: `wipCountsText`).
+pub(crate) fn wip_counts_text(w: &WipCounts) -> String {
     [(w.modified, '✎'), (w.added, '+'), (w.deleted, '−'), (w.renamed, '➜'), (w.conflicted, '⚠')].iter().filter(|(n, _)| *n > 0).map(|(n, s)| format!("{s}{n}")).collect::<Vec<_>>().join(" ")
 }
 
 impl WipCounts {
-    pub fn files(&self) -> u32 {
+    pub(crate) fn files(&self) -> u32 {
         self.modified + self.added + self.deleted + self.renamed + self.conflicted
     }
 }
 
-pub struct GraphView {
-    pub rows: Vec<RowView>,
-    pub max_lanes: u16,
-    pub head_row: Option<usize>,
-    pub head_branch: SharedString,
+pub(crate) struct GraphView {
+    pub(crate) rows: Vec<RowView>,
+    pub(crate) max_lanes: u16,
+    pub(crate) head_row: Option<usize>,
+    pub(crate) head_branch: SharedString,
     /// More history than this window holds.
-    pub truncated: bool,
-    pub by_sha: HashMap<String, usize>,
+    pub(crate) truncated: bool,
+    pub(crate) by_sha: HashMap<String, usize>,
     /// HEAD's commit.
-    pub head_sha: Option<String>,
+    pub(crate) head_sha: Option<String>,
     /// Each worktree's branch and HEAD.
-    pub worktrees: Vec<gitvolt_graph::GraphWorktree>,
+    pub(crate) worktrees: Vec<gitvolt_graph::GraphWorktree>,
     /// A worktree's merge, rebase or other operation.
-    pub in_progress: std::collections::BTreeMap<String, gitvolt_graph::InProgress>,
+    pub(crate) in_progress: std::collections::BTreeMap<String, gitvolt_graph::InProgress>,
     /// Each row's branch, when it isn't that branch's tip.
-    pub membership: Vec<Option<Arc<Membership>>>,
-    pub pinned_refs: Vec<String>,
+    pub(crate) membership: Vec<Option<Arc<Membership>>>,
+    pub(crate) pinned_refs: Vec<String>,
     /// `ViewPayload`, under a preset; and the fork's facts, as the core says them.
-    pub view: Option<serde_json::Value>,
-    pub fork: Option<serde_json::Value>,
+    pub(crate) view: Option<serde_json::Value>,
+    pub(crate) fork: Option<serde_json::Value>,
 }
 
 impl GraphView {
     /// A worktree's own branch, short.
-    pub fn worktree_branch(&self, worktree: &str) -> Option<SharedString> {
+    pub(crate) fn worktree_branch(&self, worktree: &str) -> Option<SharedString> {
         match self.worktrees.iter().find(|w| w.path == worktree) {
             Some(w) => w.branch.as_deref().map(|b| b.trim_start_matches("refs/heads/").to_string().into()),
             None => (self.head_branch.as_ref() != "detached").then(|| self.head_branch.clone()),
@@ -582,7 +582,7 @@ fn row_view(r: &RowPayload, chips: Vec<Chip>) -> RowView {
     }
 }
 
-pub fn graph_view(g: &GraphPayload) -> GraphView {
+pub(crate) fn graph_view(g: &GraphPayload) -> GraphView {
     let mut chips: HashMap<u32, Vec<Chip>> = HashMap::new();
     let mut head_row = None;
     for l in &g.labels {

@@ -2,9 +2,10 @@
 //! take the first matching scope's tint, a folder's when a scope covers all of it. The scopes live in the profile, by the
 //! repository's common directory. Settings' page isn't here yet: a file's menu adds to a scope through a picker.
 
-pub mod settings_page;
+pub(crate) mod settings_page;
 
 use crate::app::GitVolt;
+use crate::settings::array_at;
 use crate::ui::menu::MenuRow;
 use gpui::prelude::*;
 use gpui::*;
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-pub const TINT_PRESETS: [(&str, u32); 7] = [("green", 0x3fb950), ("blue", 0x4d88ff), ("orange", 0xf0883e), ("violet", 0xa371f7), ("rose", 0xf778ba), ("yellow", 0xd29922), ("gray", 0x8b949e)];
+const TINT_PRESETS: [(&str, u32); 7] = [("green", 0x3fb950), ("blue", 0x4d88ff), ("orange", 0xf0883e), ("violet", 0xa371f7), ("rose", 0xf778ba), ("yellow", 0xd29922), ("gray", 0x8b949e)];
 /// A dark theme's fill strength.
 const TINT_STRENGTH: f32 = 0.1;
 const TINT_STRENGTH_LIGHT: f32 = 0.14;
@@ -32,9 +33,9 @@ enum Tok {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Pattern {
-    pub source: String,
-    pub exclude: bool,
+struct Pattern {
+    source: String,
+    exclude: bool,
     anchored: bool,
     literal_prefix: String,
     toks: Vec<Tok>,
@@ -119,8 +120,8 @@ fn body(p: &[char]) -> Option<Vec<Tok>> {
     Some(out)
 }
 
-/// `compilePattern`: anything that can't compile is `None`.
-pub fn compile(pattern: &str) -> Option<Pattern> {
+/// Anything that can't compile is `None` (web: `compilePattern`).
+fn compile(pattern: &str) -> Option<Pattern> {
     let source = pattern.trim().to_string();
     if source.is_empty() || source.starts_with('#') {
         return None;
@@ -200,7 +201,7 @@ fn walk(t: &[Tok], s: &[char], at: usize, done: &dyn Fn(usize) -> bool) -> bool 
 
 impl Pattern {
     /// Tests a repository-relative file path.
-    pub fn file(&self, path: &str) -> bool {
+    fn file(&self, path: &str) -> bool {
         let s: Vec<char> = path.chars().collect();
         let len = s.len();
         if self.inside {
@@ -213,7 +214,7 @@ impl Pattern {
     }
 
     /// Tests a folder's path: the pattern covers everything below it.
-    pub fn folder(&self, path: &str) -> bool {
+    fn folder(&self, path: &str) -> bool {
         let s: Vec<char> = path.chars().collect();
         let (len, tail) = (s.len(), s.clone());
         walk(&self.toks, &s, 0, &move |at| at == len || tail.get(at) == Some(&'/'))
@@ -229,8 +230,8 @@ impl Pattern {
     }
 }
 
-/// `escapeGlob`: the text matches only itself.
-pub fn escape_glob(literal: &str) -> String {
+/// The text matches only itself (web: `escapeGlob`).
+fn escape_glob(literal: &str) -> String {
     let mut out = String::new();
     for c in literal.chars() {
         if matches!(c, '*' | '?' | '[' | ']' | '\\') {
@@ -244,8 +245,8 @@ pub fn escape_glob(literal: &str) -> String {
     out
 }
 
-/// `typePatternOf`: a file's last extension; a name with none, a dotfile or a trailing dot stands for itself.
-pub fn type_pattern(path: &str) -> (String, String) {
+/// A file's last extension; a name with none, a dotfile or a trailing dot stands for itself (web: `typePatternOf`).
+fn type_pattern(path: &str) -> (String, String) {
     let name = path.rsplit('/').next().unwrap_or(path);
     match name.rfind('.') {
         Some(dot) if dot > 0 && dot + 1 < name.len() => {
@@ -256,14 +257,14 @@ pub fn type_pattern(path: &str) -> (String, String) {
     }
 }
 
-/// `folderPatternOf`: `<dir>/**`, the file's own folder or the folder itself; none for a file at the root.
-pub fn folder_pattern(path: &str, is_folder: bool) -> Option<(String, String)> {
+/// `<dir>/**`, the file's own folder or the folder itself; none for a file at the root (web: `folderPatternOf`).
+fn folder_pattern(path: &str, is_folder: bool) -> Option<(String, String)> {
     let dir = if is_folder { path } else { path.rsplit_once('/').map_or("", |x| x.0) };
     (!dir.is_empty()).then(|| (format!("{}/**", escape_glob(dir)), format!("{dir}/")))
 }
 
-/// `tintHex`: a preset's colour, or a valid `#rrggbb`.
-pub fn tint_hex(tint: &str) -> Option<u32> {
+/// A preset's colour, or a valid `#rrggbb` (web: `tintHex`).
+fn tint_hex(tint: &str) -> Option<u32> {
     if let Some((_, h)) = TINT_PRESETS.iter().find(|(n, _)| *n == tint) {
         return Some(*h);
     }
@@ -271,9 +272,9 @@ pub fn tint_hex(tint: &str) -> Option<u32> {
     u32::from_str_radix(h, 16).ok()
 }
 
-/// `rowTint`: the tint at the theme's strength, lowered until the file names keep 4.5:1 (or no worse than they read), on
-/// the shown theme's ground (`currentGround`).
-pub fn row_tint(tint: &str) -> Option<(u32, f32)> {
+/// The tint at the theme's strength, lowered until the file names keep 4.5:1 (or no worse than they read), on
+/// the shown theme's ground (`currentGround`) (web: `rowTint`).
+fn row_tint(tint: &str) -> Option<(u32, f32)> {
     let hex = tint_hex(tint)?;
     let def = crate::theme::applied();
     let bg = def.colors.get("panel-bg0").copied().filter(|c| c.a >= 1.)?;
@@ -302,15 +303,15 @@ struct Scope {
     fill: Option<Hsla>,
 }
 
-/// `matcherFor`: per path, cached, until the scopes change.
-pub struct Matcher {
+/// Per path, cached, until the scopes change (web: `matcherFor`).
+pub(crate) struct Matcher {
     scopes: Vec<Scope>,
     files: RefCell<HashMap<String, i32>>,
     folders: RefCell<HashMap<String, i32>>,
 }
 
 impl Matcher {
-    pub fn new(scopes: &Value) -> Self {
+    pub(crate) fn new(scopes: &Value) -> Self {
         let list = scopes.as_array().map_or(&[][..], Vec::as_slice);
         let scopes = list
             .iter()
@@ -328,7 +329,7 @@ impl Matcher {
     }
 
     /// The first matching scope's index, -1 for none.
-    pub fn scope_of(&self, path: &str) -> i32 {
+    fn scope_of(&self, path: &str) -> i32 {
         if let Some(h) = self.files.borrow().get(path) {
             return *h;
         }
@@ -338,7 +339,7 @@ impl Matcher {
     }
 
     /// The first scope covering the whole folder, -1 for none.
-    pub fn folder_scope_of(&self, folder: &str) -> i32 {
+    fn folder_scope_of(&self, folder: &str) -> i32 {
         if let Some(h) = self.folders.borrow().get(folder) {
             return *h;
         }
@@ -351,16 +352,16 @@ impl Matcher {
         usize::try_from(i).ok().and_then(|i| self.scopes.get(i)).and_then(|s| s.fill)
     }
 
-    pub fn file_tint(&self, path: &str) -> Option<Hsla> {
+    pub(crate) fn file_tint(&self, path: &str) -> Option<Hsla> {
         self.fill(self.scope_of(path))
     }
 
-    pub fn folder_tint(&self, folder: &str) -> Option<Hsla> {
+    pub(crate) fn folder_tint(&self, folder: &str) -> Option<Hsla> {
         self.fill(self.folder_scope_of(folder))
     }
 
-    /// `startsCollapsed`: the scope's folders a tree starts with closed: not one whose parent is in that scope too.
-    pub fn starts_collapsed(&self, folder: &str, starts: &[bool]) -> bool {
+    /// The scope's folders a tree starts with closed: not one whose parent is in that scope too (web: `startsCollapsed`).
+    fn starts_collapsed(&self, folder: &str, starts: &[bool]) -> bool {
         let Ok(i) = usize::try_from(self.folder_scope_of(folder)) else { return false };
         if !starts.get(i).copied().unwrap_or(false) {
             return false;
@@ -372,16 +373,16 @@ impl Matcher {
     }
 
     /// The winning scope's index and its first positive pattern that matched.
-    pub fn explain(&self, path: &str) -> Option<(usize, String)> {
+    fn explain(&self, path: &str) -> Option<(usize, String)> {
         let i = usize::try_from(self.scope_of(path)).ok()?;
         self.scopes[i].positives.iter().find(|p| p.file(path)).map(|p| (i, p.source.clone()))
     }
 }
 
-/// `nextTint`: the first preset no scope uses, else gray.
+/// The first preset no scope uses, else gray.
 /// `planAdd`: what adding `pattern` to scope `target` would do over `paths`: `shadowed` is the highest scope above it that already
-/// takes some matching path, and `recolours` the other paths whose scope changes if `target` moves just above that one.
-pub fn plan_add(scopes: &[Value], target: usize, pattern: &str, paths: &[String]) -> (Option<usize>, usize) {
+/// takes some matching path, and `recolours` the other paths whose scope changes if `target` moves just above that one (web: `nextTint`).
+fn plan_add(scopes: &[Value], target: usize, pattern: &str, paths: &[String]) -> (Option<usize>, usize) {
     let old = Matcher::new(&json!(scopes));
     let Some(compiled) = compile(pattern) else { return (None, 0) };
     let matching: Vec<&String> = paths.iter().filter(|p| compiled.file(p)).collect();
@@ -412,11 +413,11 @@ pub fn plan_add(scopes: &[Value], target: usize, pattern: &str, paths: &[String]
     (Some(above), recolours)
 }
 
-pub fn next_tint(scopes: &[Value]) -> &'static str {
+fn next_tint(scopes: &[Value]) -> &'static str {
     TINT_PRESETS.iter().map(|p| p.0).find(|n| !scopes.iter().any(|s| s["tint"] == *n)).unwrap_or("gray")
 }
 
-/// `uniqueName`: `name`, else `name (2)`, `name (3)`…
+/// `name`, else `name (2)`, `name (3)`… (web: `uniqueName`)
 fn unique_name(taken: &[Value], name: &str) -> String {
     let free = |n: &str| !taken.iter().any(|s| s["name"] == n);
     if free(name) {
@@ -427,7 +428,7 @@ fn unique_name(taken: &[Value], name: &str) -> String {
 
 impl GitVolt {
     /// The tab's repository's scopes, as a matcher: the same one until the profile changes.
-    pub fn colours(&self) -> Option<std::rc::Rc<Matcher>> {
+    pub(crate) fn colours(&self) -> Option<std::rc::Rc<Matcher>> {
         let tab = self.tabs.get(self.active)?;
         let dir = tab.info["commonDir"].as_str()?;
         let scopes = &self.profile["fileColours"][dir];
@@ -444,7 +445,7 @@ impl GitVolt {
     }
 
     /// A commit's list as it opens: the folders whose scope starts collapsed, closed; the user's toggles go from there.
-    pub fn seed_start_collapsed(&self, files: &mut crate::details::Files) {
+    pub(crate) fn seed_start_collapsed(&self, files: &mut crate::details::Files) {
         let Some(m) = self.colours() else { return };
         let Some(dir) = self.common_dir() else { return };
         let starts: Vec<bool> = self.profile["fileColours"][&dir].as_array().map_or(Vec::new(), |l| l.iter().map(|s| s["startCollapsed"] == true).collect());
@@ -470,17 +471,14 @@ impl GitVolt {
     }
 
     /// Adds `pattern` to a scope, or a new one at the end. Saved in the profile, as the web UI's page does.
-    pub fn add_colour_pattern(&mut self, dir: String, scope: Option<usize>, pattern: String, cx: &mut Context<Self>) {
+    fn add_colour_pattern(&mut self, dir: String, scope: Option<usize>, pattern: String, cx: &mut Context<Self>) {
         self.colours_cache.borrow_mut().clear();
         self.update_profile(
             move |p| {
                 if !p["fileColours"].is_object() {
                     p["fileColours"] = json!({});
                 }
-                if !p["fileColours"][&dir].is_array() {
-                    p["fileColours"][&dir] = json!([]);
-                }
-                let list = p["fileColours"][&dir].as_array_mut().expect("just made");
+                let list = array_at(&mut p["fileColours"][&dir]);
                 match scope.filter(|i| *i < list.len()) {
                     Some(i) => {
                         if let Some(ps) = list[i]["patterns"].as_array_mut()
@@ -509,7 +507,7 @@ impl GitVolt {
     }
 
     /// A file row's `Scope: <name>` and "Colour …".
-    pub fn file_colour_rows(&self, path: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn file_colour_rows(&self, path: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         if self.common_dir().is_none() {
             return Vec::new();
         }
@@ -529,7 +527,7 @@ impl GitVolt {
     }
 
     /// A folder row's.
-    pub fn folder_colour_rows(&self, path: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn folder_colour_rows(&self, path: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         if self.common_dir().is_none() {
             return Vec::new();
         }

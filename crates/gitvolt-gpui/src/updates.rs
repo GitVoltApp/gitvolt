@@ -19,7 +19,7 @@ use std::time::Duration;
 const DIALOG: &str = "update-dialog";
 
 /// `percentOf`.
-pub fn percent_of(s: &Value) -> u32 {
+fn percent_of(s: &Value) -> u32 {
     let (got, total) = (s["received"].as_f64().unwrap_or(0.), s["total"].as_f64().unwrap_or(0.));
     if total > 0. { ((got / total * 100.).round() as u32).min(100) } else { 0 }
 }
@@ -65,7 +65,7 @@ fn release_day(iso: Option<&str>) -> String {
 
 impl GitVolt {
     /// `updateStatus`, once at the start; `updateChanged` keeps it from there.
-    pub fn read_update_state(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn read_update_state(&mut self, cx: &mut Context<Self>) {
         if cfg!(test) {
             return;
         }
@@ -111,7 +111,7 @@ impl GitVolt {
 
     /// Help › Check for updates (`checkAndShow`): About shows the answer; an update it finds, or one already known, opens the update
     /// dialog over it, About closing under it.
-    pub fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_about(window, cx);
         let api = self.api.clone();
         let read = self.rt.spawn(async move { api.dispatch(Request::UpdateCheck).await });
@@ -141,7 +141,7 @@ impl GitVolt {
 
     /// Every unsaved piece of work, by what identifies it (`unsavedKeys`): a tab's edited file, a tab's merge. To tell work that
     /// came later from work the user already agreed to discard.
-    pub fn unsaved_keys(&self) -> HashSet<String> {
+    fn unsaved_keys(&self) -> HashSet<String> {
         let mut keys = HashSet::new();
         for t in &self.tabs {
             if let Some(d) = t.diff.as_ref().filter(|d| d.editing_dirty()) {
@@ -157,7 +157,7 @@ impl GitVolt {
     /// The dialog's one action (`installAndRestart`): downloads the update (unless it already is), installs it and restarts
     /// GitVolt, each step only on the last one's success. Unsaved edits ask first, before anything starts, and again before the
     /// restart only for edits made since. It runs here, not in the dialog, so closing the dialog doesn't stop it.
-    pub fn install_and_restart(&mut self, cx: &mut Context<Self>) {
+    fn install_and_restart(&mut self, cx: &mut Context<Self>) {
         if self.update_running {
             return;
         }
@@ -265,7 +265,7 @@ impl GitVolt {
     /// The update dialog (from the status bar's pill, or a check from Help): the notes of every version since this one, rendered;
     /// the package and its size; and Install and restart, which does what this install takes. A build from source, or a release
     /// without this install's package, only points to the release page.
-    pub fn open_update_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_update_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let release = self.update_state["release"].clone();
         if !release.is_object() {
             return;
@@ -393,7 +393,7 @@ impl GitVolt {
 /// dialog: "Update to 0.3.0" (its notes, and Install and restart); while that runs, a small progress bar, then "Installing
 /// 0.3.0". "Install 0.3.0" and "Restart to update" are left when it stopped short: an install that couldn't run by itself, a
 /// restart that failed.
-pub fn update_pill(this: &GitVolt, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+pub(crate) fn update_pill(this: &GitVolt, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
     let s = &this.update_state;
     let release = s["release"].as_object()?;
     let v = release.get("version")?.as_str()?.to_string();

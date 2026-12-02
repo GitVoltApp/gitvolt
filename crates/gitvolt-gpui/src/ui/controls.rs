@@ -12,7 +12,7 @@ use gpui::*;
 use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ButtonKind {
+pub(crate) enum ButtonKind {
     Plain,
     Primary,
     /// Green outlined, filled on hover.
@@ -24,7 +24,7 @@ pub enum ButtonKind {
 }
 
 /// `.modal-actions button`.
-pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: ButtonKind, enabled: bool) -> Stateful<Div> {
+pub(crate) fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: ButtonKind, enabled: bool) -> Stateful<Div> {
     let label: SharedString = label.into();
     let base = div().id(id).role(Role::Button).aria_label(label.clone()).flex().flex_none().items_center().justify_center().px(px(14.)).py(px(5.)).rounded(px(4.)).border_1().whitespace_nowrap().child(label);
     let base = match kind {
@@ -40,17 +40,17 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Bu
 }
 
 /// `(value, label, tooltip)`s.
-pub type SelectOptions<T> = Rc<Vec<(T, SharedString, Option<SharedString>)>>;
-pub type OnSelect<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
+pub(crate) type SelectOptions<T> = Rc<Vec<(T, SharedString, Option<SharedString>)>>;
+pub(crate) type OnSelect<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 
 /// A dropdown: its options in the app's menu, under the button, the chosen one checked and started
 /// on. Enter or Space and the arrows open it where the owner routes them; a press opens it at once.
-pub fn select<T: Clone + PartialEq + 'static>(key: impl Into<SharedString>, value: T, options: SelectOptions<T>, shown: Option<SharedString>, on_change: OnSelect<T>, cx: &App) -> AnyElement {
+pub(crate) fn select<T: Clone + PartialEq + 'static>(key: impl Into<SharedString>, value: T, options: SelectOptions<T>, shown: Option<SharedString>, on_change: OnSelect<T>, cx: &App) -> AnyElement {
     select_look(key, value, options, shown, on_change, false, cx)
 }
 
 /// `select` beside a button, as Settings › Forge hosts' (`.host-add button` outranks `.select`): the button's ground and padding.
-pub fn select_as_button<T: Clone + PartialEq + 'static>(key: impl Into<SharedString>, value: T, options: SelectOptions<T>, shown: Option<SharedString>, on_change: OnSelect<T>, cx: &App) -> AnyElement {
+pub(crate) fn select_as_button<T: Clone + PartialEq + 'static>(key: impl Into<SharedString>, value: T, options: SelectOptions<T>, shown: Option<SharedString>, on_change: OnSelect<T>, cx: &App) -> AnyElement {
     select_look(key, value, options, shown, on_change, true, cx)
 }
 
@@ -87,7 +87,7 @@ fn select_look<T: Clone + PartialEq + 'static>(key: impl Into<SharedString>, val
 }
 
 /// A select's menu, under the control `key` anchors.
-pub fn open_select<T: Clone + PartialEq + 'static>(key: &SharedString, options: &SelectOptions<T>, chosen: &T, on_change: &OnSelect<T>, window: &mut Window, cx: &mut App) {
+pub(crate) fn open_select<T: Clone + PartialEq + 'static>(key: &SharedString, options: &SelectOptions<T>, chosen: &T, on_change: &OnSelect<T>, window: &mut Window, cx: &mut App) {
                 let rows = options
                     .iter()
                     .enumerate()
@@ -101,7 +101,7 @@ pub fn open_select<T: Clone + PartialEq + 'static>(key: &SharedString, options: 
 }
 
 /// A switch's track and knob (`.switch-track`).
-pub fn switch_track(checked: bool, disabled: bool) -> Div {
+pub(crate) fn switch_track(checked: bool, disabled: bool) -> Div {
     div()
         .relative()
         .flex_none()
@@ -114,7 +114,7 @@ pub fn switch_track(checked: bool, disabled: bool) -> Div {
 }
 
 /// An on/off toggle, with its label and a line under it; a click on either flips it.
-pub fn switch(id: impl Into<ElementId>, checked: bool, label: impl Into<SharedString>, description: Option<SharedString>, disabled: bool, on_change: impl Fn(bool, &mut Window, &mut App) + 'static) -> Stateful<Div> {
+pub(crate) fn switch(id: impl Into<ElementId>, checked: bool, label: impl Into<SharedString>, description: Option<SharedString>, disabled: bool, on_change: impl Fn(bool, &mut Window, &mut App) + 'static) -> Stateful<Div> {
     let track = switch_track(checked, disabled);
     div()
         .id(id)
@@ -138,7 +138,7 @@ pub fn switch(id: impl Into<ElementId>, checked: bool, label: impl Into<SharedSt
 }
 
 /// The box of a checkbox: green with a tick when it's on (`.ctx-arm-box`).
-pub fn check_box(checked: bool, size_px: f32) -> Div {
+pub(crate) fn check_box(checked: bool, size_px: f32) -> Div {
     div()
         .flex()
         .flex_none()
@@ -154,15 +154,15 @@ pub fn check_box(checked: bool, size_px: f32) -> Div {
 }
 
 /// What Chromium draws a native checkbox and radio with, in the colour scheme of the theme.
-pub fn native_accent() -> Hsla {
+fn native_accent() -> Hsla {
     rgb(if theme::light_now() { 0x0075ff } else { 0x99c8ff }).into()
 }
 
-pub fn native_border() -> Hsla {
+fn native_border() -> Hsla {
     rgb(if theme::light_now() { 0x767676 } else { 0x858585 }).into()
 }
 
-pub fn native_ground() -> Hsla {
+fn native_ground() -> Hsla {
     rgb(if theme::light_now() { 0xffffff } else { 0x3b3b3b }).into()
 }
 
@@ -171,12 +171,12 @@ fn native_mark() -> Hsla {
 }
 
 /// A labelled checkbox row (`.modal-check`).
-pub fn check_row(id: impl Into<ElementId>, checked: bool, label: impl Into<SharedString>, on_change: impl Fn(bool, &mut Window, &mut App) + 'static) -> Stateful<Div> {
+pub(crate) fn check_row(id: impl Into<ElementId>, checked: bool, label: impl Into<SharedString>, on_change: impl Fn(bool, &mut Window, &mut App) + 'static) -> Stateful<Div> {
     div().id(id).flex().items_center().gap(px(6.)).cursor_pointer().on_click(move |_, window, cx| on_change(!checked, window, cx)).child(check_box(checked, 13.).mt_0()).child(label.into())
 }
 
 /// A control Tab reaches in a dialog: Enter or Space runs it, and it's outlined while it has the keyboard.
-pub fn tabbable(el: Stateful<Div>, focus: &FocusHandle, run: impl Fn(&mut Window, &mut App) + 'static) -> Stateful<Div> {
+pub(crate) fn tabbable(el: Stateful<Div>, focus: &FocusHandle, run: impl Fn(&mut Window, &mut App) + 'static) -> Stateful<Div> {
     el.track_focus(focus)
         .focus(|s| s.border_color(theme::blue()))
         .on_key_down(move |e: &KeyDownEvent, window, cx| {
@@ -189,7 +189,7 @@ pub fn tabbable(el: Stateful<Div>, focus: &FocusHandle, run: impl Fn(&mut Window
 }
 
 /// A chord as keycaps: `Ctrl+Shift+T` draws three.
-pub fn keycaps(chord: &str) -> Div {
+pub(crate) fn keycaps(chord: &str) -> Div {
     let mut row = div().flex().flex_none().gap(px(3.));
     for key in split_chord(chord) {
         row = row.child(
@@ -215,12 +215,12 @@ pub fn keycaps(chord: &str) -> Div {
 }
 
 /// One keycap holding a whole chord (`.sc-key`).
-pub fn keycap_one(text: &str) -> Div {
+pub(crate) fn keycap_one(text: &str) -> Div {
     div().flex().items_center().justify_center().min_w(px(18.)).px(px(6.)).py(px(3.)).text_size(px(11.)).line_height(px(11.)).border_1().border_b_2().border_color(theme::section_border()).rounded(px(4.)).bg(theme::app_bg()).text_color(theme::text_secondary()).child(text.to_string())
 }
 
 /// `keycaps`: a trailing `+` key stays a key.
-pub fn split_chord(chord: &str) -> Vec<String> {
+fn split_chord(chord: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut rest = chord;
     while let Some(i) = rest[..rest.char_indices().last().map_or(0, |c| c.0)].find('+') {
@@ -235,7 +235,7 @@ pub fn split_chord(chord: &str) -> Vec<String> {
 
 /// A filter box: its field with a clear (×) inside its right edge, there while it has text. The space
 /// for it is always reserved, and the button never takes the focus.
-pub fn clearable(id: impl Into<ElementId>, input: &Entity<TextInput>, on_clear: impl Fn(&mut Window, &mut App) + 'static, window: &Window, cx: &App) -> Stateful<Div> {
+pub(crate) fn clearable(id: impl Into<ElementId>, input: &Entity<TextInput>, on_clear: impl Fn(&mut Window, &mut App) + 'static, window: &Window, cx: &App) -> Stateful<Div> {
     let field = input.read(cx);
     let (empty, focused) = (field.text().is_empty(), field.is_focused(window));
     let handle = field.focus.clone();

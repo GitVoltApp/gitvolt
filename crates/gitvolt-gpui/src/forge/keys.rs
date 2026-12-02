@@ -6,7 +6,7 @@ use crate::theme;
 use gpui::*;
 
 /// In reading order; a control out of view isn't a stop.
-pub fn stops(mut found: Vec<(String, Bounds<Pixels>)>, area: Bounds<Pixels>) -> Vec<String> {
+fn stops(mut found: Vec<(String, Bounds<Pixels>)>, area: Bounds<Pixels>) -> Vec<String> {
     found.retain(|(_, b)| {
         let c = b.center();
         b.size.width > px(0.) && area.contains(&c)
@@ -16,7 +16,7 @@ pub fn stops(mut found: Vec<(String, Bounds<Pixels>)>, area: Bounds<Pixels>) -> 
     found.into_iter().map(|f| f.0).collect()
 }
 
-pub fn step(list: &[String], at: Option<&str>, back: bool) -> Option<String> {
+fn step(list: &[String], at: Option<&str>, back: bool) -> Option<String> {
     let n = list.len();
     if n == 0 {
         return None;
@@ -56,7 +56,7 @@ impl GitVolt {
     }
 
     /// Tab, Enter and Space, when no field has the keys.
-    pub fn flyout_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn flyout_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.flyout_open() && !self.reviewing_in_diff() {
             return false;
         }
@@ -89,7 +89,7 @@ impl GitVolt {
     }
 
     /// Esc: a flyout's first; what it holds open goes before it does.
-    pub fn flyout_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn flyout_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.flyout_open() {
             return false;
         }
@@ -105,7 +105,7 @@ impl GitVolt {
     }
 
     /// The ring on the control Tab is on: over everything, taking no presses.
-    pub fn flyout_ring(&self, cx: &App) -> Option<AnyElement> {
+    pub(crate) fn flyout_ring(&self, cx: &App) -> Option<AnyElement> {
         let key = self.flyout_kb.as_deref().filter(|_| self.flyout_open() || self.reviewing_in_diff())?;
         let b = crate::ui::Ui::get(cx).anchor(key)?;
         Some(deferred(div().absolute().left(b.origin.x - px(2.)).top(b.origin.y - px(2.)).w(b.size.width + px(4.)).h(b.size.height + px(4.)).rounded(px(5.)).border_2().border_color(theme::focus_outline())).with_priority(5).into_any_element())

@@ -16,30 +16,30 @@ use gpui::*;
 use std::rc::Rc;
 
 /// An open search: only one at a time.
-pub struct Pop;
+pub(crate) struct Pop;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Role {
+pub(crate) enum Role {
     Reviewers,
     Assignees,
 }
 
 impl Role {
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Role::Reviewers => "reviewers",
             Role::Assignees => "assignees",
         }
     }
 
-    pub fn name_plural(self) -> &'static str {
+    pub(crate) fn name_plural(self) -> &'static str {
         match self {
             Role::Reviewers => "Reviewers",
             Role::Assignees => "Assignees",
         }
     }
 
-    pub fn noun(self) -> &'static str {
+    pub(crate) fn noun(self) -> &'static str {
         match self {
             Role::Reviewers => "reviewer",
             Role::Assignees => "assignee",
@@ -47,19 +47,19 @@ impl Role {
     }
 }
 
-pub fn max_of(limits: Option<&PeopleLimits>, role: Role) -> Option<u32> {
+pub(crate) fn max_of(limits: Option<&PeopleLimits>, role: Role) -> Option<u32> {
     limits.and_then(|l| if role == Role::Reviewers { l.max_reviewers } else { l.max_assignees })
 }
 
 /// The + button's tooltip at the cap.
-pub fn limit_tip(kind: ForgeKind, role: Role, max: u32) -> String {
+pub(crate) fn limit_tip(kind: ForgeKind, role: Role, max: u32) -> String {
     if max == 1 {
         return format!("This project allows one {}", role.noun());
     }
     format!("{} allows up to {max} {}s", if kind == ForgeKind::GitHub { "GitHub" } else { "This project" }, role.noun())
 }
 
-pub fn people_of(d: &mut ForgeMrDetail, role: Role) -> &mut Vec<ForgeUser> {
+fn people_of(d: &mut ForgeMrDetail, role: Role) -> &mut Vec<ForgeUser> {
     if role == Role::Reviewers { &mut d.reviewers } else { &mut d.assignees }
 }
 
@@ -84,9 +84,9 @@ impl GitVolt {
         });
     }
 
-    /// `changeMrPeople`: shown at once in the detail, then sent; a refusal puts it back and a toast says why. No confirm: it's undone the same way.
+    /// Shown at once in the detail, then sent; a refusal puts it back and a toast says why. No confirm: it's undone the same way (web: `changeMrPeople`).
     #[allow(clippy::too_many_arguments)]
-    pub fn mr_change_people(&mut self, tab: u32, kind: ForgeKind, number: u64, role: Role, add: Option<ForgeUser>, remove: Option<ForgeUser>, replace: Vec<ForgeUser>, cx: &mut Context<Self>) {
+    pub(super) fn mr_change_people(&mut self, tab: u32, kind: ForgeKind, number: u64, role: Role, add: Option<ForgeUser>, remove: Option<ForgeUser>, replace: Vec<ForgeUser>, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
         let Some(d) = t.forge.details.get_mut(&number) else { return };
         let list = people_of(d, role);
@@ -149,18 +149,18 @@ impl GitVolt {
 }
 
 /// A person's chip.
-pub fn person_chip(user: &ForgeUser, label: &str, remove: Option<AnyElement>) -> Div {
+pub(crate) fn person_chip(user: &ForgeUser, label: &str, remove: Option<AnyElement>) -> Div {
     div().flex().flex_none().items_center().gap(px(5.)).h(px(24.)).max_w_full().pl(px(3.)).pr(px(if remove.is_some() { 4. } else { 8. })).rounded(px(12.)).bg(theme::control_bg()).text_size(px(12.)).text_color(theme::text_normal()).child(forge_avatar(user, 18.)).child(div().min_w_0().truncate().child(label.to_string())).children(remove)
 }
 
 /// A label's pill, in the forge's colour with the text that reads on it.
-pub fn label_pill(label: &str, color: Option<&str>, remove: Option<AnyElement>) -> Div {
+pub(crate) fn label_pill(label: &str, color: Option<&str>, remove: Option<AnyElement>) -> Div {
     let bg = color.and_then(search::colour_of);
     let fg = color.and_then(chip_text_is_black).map(|black| if black { gpui::black() } else { gpui::white() });
     div().flex().flex_none().items_center().gap(px(4.)).h(px(22.)).max_w_full().pl(px(9.)).pr(px(if remove.is_some() { 4. } else { 9. })).rounded(px(11.)).bg(bg.unwrap_or(theme::control_bg())).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(fg.unwrap_or(theme::text_normal())).child(crate::md::emoji::emojify(label)).children(remove)
 }
 
-pub fn rm_button(key: String, name: &str, run: impl Fn(&mut GitVolt, &mut Context<GitVolt>) + 'static, cx: &mut Context<GitVolt>) -> AnyElement {
+pub(crate) fn rm_button(key: String, name: &str, run: impl Fn(&mut GitVolt, &mut Context<GitVolt>) + 'static, cx: &mut Context<GitVolt>) -> AnyElement {
     crate::ui::anchor(key.clone(), div().id(ElementId::Name(key.into())).flex().flex_none().size(px(16.)).items_center().justify_center().rounded_full().cursor_pointer().hover(|d| d.bg(theme::control_hover_bg())).child(icon("x", 11., theme::text_disabled())).on_click(cx.listener(move |v, _, _, cx| {
         cx.stop_propagation();
         run(v, cx);
@@ -223,7 +223,7 @@ fn add_button(this: &mut GitVolt, tab: u32, kind: ForgeKind, mr: &ForgeMr, detai
 }
 
 /// The three cards. `editLabels`: the Labels card's pencil opens the Edit form with its picker open.
-pub fn people_cards(this: &mut GitVolt, tab: u32, kind: ForgeKind, mr: &ForgeMr, detail: Option<&ForgeMrDetail>, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
+pub(super) fn people_cards(this: &mut GitVolt, tab: u32, kind: ForgeKind, mr: &ForgeMr, detail: Option<&ForgeMrDetail>, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
     this.mr_load_limits(tab, cx);
     let number = mr.number;
     let live = matches!(mr.state, MrState::Open | MrState::Draft);

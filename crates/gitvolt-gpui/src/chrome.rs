@@ -11,17 +11,17 @@ use gpui::*;
 use serde_json::{Value, json};
 
 /// `dragRegion.ts`'s `DRAG_THRESHOLD`: a click stays a click, and a double click's second press doesn't start a move.
-pub const DRAG_THRESHOLD: f32 = 4.;
+const DRAG_THRESHOLD: f32 = 4.;
 
 /// What the window was built with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WindowChrome {
+pub(crate) struct WindowChrome {
     /// GitVolt draws the title bar, not the system.
-    pub custom: bool,
+    pub(crate) custom: bool,
     /// Combined: no title bar row, the tab bar is the title bar. Only with `custom`.
-    pub compact: bool,
+    pub(crate) compact: bool,
     /// The system's frame whatever the setting says: an X11 session.
-    pub system_only: bool,
+    pub(crate) system_only: bool,
 }
 
 impl Default for WindowChrome {
@@ -33,14 +33,14 @@ impl Default for WindowChrome {
 impl WindowChrome {
     /// `custom_frame_on`, `with_compact` and `system_only` in the app's `chrome.rs`. On Linux, a Wayland session is `WAYLAND_DISPLAY`, or
     /// what the session says it is: this build may run through Xwayland inside one, where `WAYLAND_DISPLAY` is off so that GPUI takes X11.
-    pub fn at_start(system_title_bar: bool, compact_title_bar: bool, wayland_display: Option<&str>, session_type: Option<&str>) -> Self {
+    pub(crate) fn at_start(system_title_bar: bool, compact_title_bar: bool, wayland_display: Option<&str>, session_type: Option<&str>) -> Self {
         let own = !cfg!(target_os = "linux") || wayland_display.is_some_and(|d| !d.is_empty()) || session_type == Some("wayland");
         let custom = own && !system_title_bar;
         Self { custom, compact: custom && compact_title_bar, system_only: !own }
     }
 
-    /// `runningChoice`: the choice the window was built with.
-    pub fn choice(self) -> &'static str {
+    /// The choice the window was built with (web: `runningChoice`).
+    pub(crate) fn choice(self) -> &'static str {
         if !self.custom {
             "system"
         } else if self.compact {
@@ -51,28 +51,28 @@ impl WindowChrome {
     }
 
     /// The title bar row's height.
-    pub fn title_h(self) -> f32 {
+    pub(crate) fn title_h(self) -> f32 {
         if self.custom && !self.compact { TITLE_H } else { 0. }
     }
 
     /// `.tab-bar-btn`'s width: a little narrower where the tab bar is the title bar.
-    pub fn bar_button_w(self) -> f32 {
+    pub(crate) fn bar_button_w(self) -> f32 {
         if self.compact { 28. } else { 34. }
     }
 
     /// `.tab`'s minimum width, its padding and border on top of the CSS's.
-    pub fn tab_min_w(self) -> f32 {
+    pub(crate) fn tab_min_w(self) -> f32 {
         if self.compact { 91. } else { 109. }
     }
 
     /// The space before ☰: gone in full screen and maximized, since nothing's on the left here and the screen's top edge moves the window then.
-    pub fn lead_space(self, maximized: bool, fullscreen: bool) -> bool {
+    pub(crate) fn lead_space(self, maximized: bool, fullscreen: bool) -> bool {
         self.compact && !fullscreen && !maximized
     }
 }
 
-/// `titleBarChoice`: the choice the two stored switches make, System winning.
-pub fn stored_choice(settings: &Value) -> &'static str {
+/// The choice the two stored switches make, System winning (web: `titleBarChoice`).
+pub(crate) fn stored_choice(settings: &Value) -> &'static str {
     if settings["systemTitleBar"] == true {
         "system"
     } else if settings["compactTitleBar"] == true {
@@ -83,27 +83,27 @@ pub fn stored_choice(settings: &Value) -> &'static str {
 }
 
 /// `TitleBarControl`'s `restartShown`: the choice isn't what the window was built with.
-pub fn restart_shown(chrome: WindowChrome, settings: &Value) -> bool {
+pub(crate) fn restart_shown(chrome: WindowChrome, settings: &Value) -> bool {
     !chrome.system_only && stored_choice(settings) != chrome.choice()
 }
 
 /// A press that may become a window move, on the title bar's empty space or a button that also moves the window (`beginWindowDrag`).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct WindowPress {
-    pub at: (f32, f32),
+pub(crate) struct WindowPress {
+    at: (f32, f32),
     /// Still down, and not moved far enough yet.
-    pub waiting: bool,
+    waiting: bool,
     /// It moved the window: its click doesn't run. Cleared by the next press: the window manager may keep this one's release.
-    pub dragged: bool,
+    dragged: bool,
 }
 
 impl WindowPress {
-    pub fn new(at: Point<Pixels>) -> Self {
+    pub(crate) fn new(at: Point<Pixels>) -> Self {
         Self { at: (at.x.as_f32(), at.y.as_f32()), waiting: true, dragged: false }
     }
 
     /// The pointer moved with the button down: whether the window moves now.
-    pub fn moved(&mut self, to: Point<Pixels>) -> bool {
+    fn moved(&mut self, to: Point<Pixels>) -> bool {
         if !self.waiting || (to.x.as_f32() - self.at.0).hypot(to.y.as_f32() - self.at.1) < DRAG_THRESHOLD {
             return false;
         }
@@ -115,17 +115,17 @@ impl WindowPress {
 
 impl GitVolt {
     /// A left press on what can move the window, under GitVolt's own title bar only.
-    pub fn window_press(&mut self, e: &MouseDownEvent) {
+    pub(crate) fn window_press(&mut self, e: &MouseDownEvent) {
         self.window_press = self.chrome.custom.then(|| WindowPress::new(e.position));
     }
 
-    /// `guardClick`: whether this click is the end of a window move, or a click to run.
-    pub fn press_moved_window(&mut self) -> bool {
+    /// Whether this click is the end of a window move, or a click to run (web: `guardClick`).
+    pub(crate) fn press_moved_window(&mut self) -> bool {
         self.window_press.take().is_some_and(|p| p.dragged)
     }
 
     /// Any move of the pointer, wherever it is: the press's button may be up by now, and it may have left what it pressed.
-    pub fn window_press_moved(&mut self, e: &MouseMoveEvent, window: &mut Window) {
+    pub(crate) fn window_press_moved(&mut self, e: &MouseMoveEvent, window: &mut Window) {
         let Some(press) = self.window_press.as_mut() else { return };
         if e.pressed_button != Some(MouseButton::Left) {
             press.waiting = false;
@@ -139,13 +139,13 @@ impl GitVolt {
     }
 
     /// Unsaved edits or an unsaved merge, in any tab (`anyDirty`).
-    pub fn any_unsaved(&self) -> bool {
+    pub(crate) fn any_unsaved(&self) -> bool {
         self.tabs.iter().any(|t| t.diff.as_ref().is_some_and(|d| d.editing_dirty()) || t.merge_dirty())
     }
 
-    /// `confirmDiscardUnsaved`: before GitVolt goes, unsaved edits ask, under `anchor` if it was asked from a control; `go` runs if nothing's
-    /// unsaved or they're to be discarded. Nothing's taken back here: what's left unsaved goes with the process.
-    pub fn confirm_discard_unsaved(&mut self, anchor: Option<&'static str>, go: impl FnOnce(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
+    /// Before GitVolt goes, unsaved edits ask, under `anchor` if it was asked from a control; `go` runs if nothing's
+    /// unsaved or they're to be discarded. Nothing's taken back here: what's left unsaved goes with the process (web: `confirmDiscardUnsaved`).
+    pub(crate) fn confirm_discard_unsaved(&mut self, anchor: Option<&'static str>, go: impl FnOnce(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
         if !self.any_unsaved() {
             return go(self, cx);
         }
@@ -169,7 +169,7 @@ impl GitVolt {
 
     /// Restart GitVolt (Settings › Appearance › Title bar, the update dialog): unsaved edits ask first, the settings, tabs and drafts are saved
     /// before this process goes. The core starts the new process once this one has gone; `req` says which of its two ways.
-    pub fn restart_app(&mut self, req: fn() -> Request, anchor: &'static str, cx: &mut Context<Self>) {
+    pub(crate) fn restart_app(&mut self, req: fn() -> Request, anchor: &'static str, cx: &mut Context<Self>) {
         self.confirm_discard_unsaved(Some(anchor), move |v, cx| v.restart_now(req, cx), cx);
     }
 
@@ -204,9 +204,9 @@ impl GitVolt {
     }
 }
 
-/// `toggleMaximizeOf`: maximise or restore, except that a full screen window leaves full screen instead, since a window
-/// manager won't maximise, restore or move one.
-pub fn toggle_maximize(window: &mut Window) {
+/// Maximise or restore, except that a full screen window leaves full screen instead, since a window
+/// manager won't maximise, restore or move one (web: `toggleMaximizeOf`).
+pub(crate) fn toggle_maximize(window: &mut Window) {
     if leaves_fullscreen(window.is_fullscreen()) {
         window.toggle_fullscreen();
     } else {
@@ -226,7 +226,7 @@ const WHOLE_MONITOR_FILL: f32 = 0.9;
 /// `fit_size`: `size` no larger than the monitor's work area, and never all of the monitor (`covers_monitor`): then
 /// 90 % of it. mutter takes an undecorated X11 window that asks for exactly a monitor's rect for an old app going full
 /// screen; and a size saved while the window filled a monitor with no panel would otherwise come back as all of it.
-pub fn fit_size(size: Size<Pixels>, monitor: Size<Pixels>, work: Size<Pixels>) -> Size<Pixels> {
+pub(crate) fn fit_size(size: Size<Pixels>, monitor: Size<Pixels>, work: Size<Pixels>) -> Size<Pixels> {
     if monitor.width <= px(0.) || monitor.height <= px(0.) {
         return size;
     }
@@ -239,7 +239,7 @@ pub fn fit_size(size: Size<Pixels>, monitor: Size<Pixels>, work: Size<Pixels>) -
 }
 
 /// `titleBarMouse`, on an empty space: dragged, it moves the window; a double click does what a title bar's does, a right click shows the window menu.
-pub fn drag_space(el: Stateful<Div>, cx: &mut Context<GitVolt>) -> Stateful<Div> {
+pub(crate) fn drag_space(el: Stateful<Div>, cx: &mut Context<GitVolt>) -> Stateful<Div> {
     el.on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, _| {
         if e.click_count == 2 {
             this.window_press = None;
@@ -251,8 +251,8 @@ pub fn drag_space(el: Stateful<Div>, cx: &mut Context<GitVolt>) -> Stateful<Div>
     .on_mouse_down(MouseButton::Right, |e, window, _| window.show_window_menu(e.position))
 }
 
-/// `useDragOrClick`: a tab bar's or a window's button that also moves the window: a press that moves first moves it, a press and release in place runs `run`.
-pub fn drag_or_click(el: Stateful<Div>, run: impl Fn(&mut GitVolt, &mut Window, &mut Context<GitVolt>) + 'static, cx: &mut Context<GitVolt>) -> Stateful<Div> {
+/// A tab bar's or a window's button that also moves the window: a press that moves first moves it, a press and release in place runs `run` (web: `useDragOrClick`).
+pub(crate) fn drag_or_click(el: Stateful<Div>, run: impl Fn(&mut GitVolt, &mut Window, &mut Context<GitVolt>) + 'static, cx: &mut Context<GitVolt>) -> Stateful<Div> {
     el.on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
         cx.stop_propagation();
         this.window_press(e);
@@ -268,8 +268,8 @@ fn wm_button(id: &'static str, name: &'static str) -> Stateful<Div> {
     div().id(id).role(Role::Button).aria_label(id).group(id).cursor_pointer().flex().items_center().justify_center().size(px(24.)).rounded_full().bg(theme::control_bg()).hover(|d| d.bg(theme::control_hover_bg())).child(icon(name, 10., theme::text_normal()).group_hover(id, |d| d.text_color(theme::text_selected())))
 }
 
-/// `WindowButtons`: minimise, maximise and close, in the title bar or the tab bar.
-pub fn window_buttons(window: &Window, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+/// Minimise, maximise and close, in the title bar or the tab bar (web: `WindowButtons`).
+pub(crate) fn window_buttons(window: &Window, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
     div()
         .flex()
         .flex_none()
@@ -282,7 +282,7 @@ pub fn window_buttons(window: &Window, cx: &mut Context<GitVolt>) -> impl IntoEl
 }
 
 /// `TitleBar`'s row, under Separate.
-pub fn title_bar(this: &GitVolt, window: &Window, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+pub(crate) fn title_bar(this: &GitVolt, window: &Window, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
     let name = this.tabs.get(this.active).map(|t| format!("{} — {}", crate::APP_NAME, t.name)).unwrap_or_else(|| crate::APP_NAME.into());
     drag_space(div().id("title-bar"), cx)
         .flex()

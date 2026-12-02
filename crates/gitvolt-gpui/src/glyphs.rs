@@ -22,13 +22,13 @@ static GRID: AtomicU32 = AtomicU32::new(1f32.to_bits());
 const LETTER_SPACING: &str = "ltsp";
 
 /// CSS's `letter-spacing` in ems, for `.font_features(..)`; `spacing(0.)` turns an inherited one off.
-pub fn spacing(em: f32) -> FontFeatures {
+pub(crate) fn spacing(em: f32) -> FontFeatures {
     FontFeatures(Arc::new(vec![(LETTER_SPACING.to_string(), (em * 1000.).round() as u32)]))
 }
 
 /// A line's glyphs on the grid, as Blink's: Skia gives HarfBuzz each glyph's own advance rounded, GPOS adds its kerning to
 /// that, and `RoundHarfBuzzBufferPositions` rounds the sum. `own` is a glyph's own advance at this size.
-pub fn round_advances(layout: &mut LineLayout, grid: f32, own: impl Fn(FontId, GlyphId) -> f32, spacing: impl Fn(FontId) -> f32) {
+fn round_advances(layout: &mut LineLayout, grid: f32, own: impl Fn(FontId, GlyphId) -> f32, spacing: impl Fn(FontId) -> f32) {
     let snap = |gap: f32| if grid > 0. { (gap * grid).round() / grid } else { gap };
     let mut at = 0f32;
     // A glyph's place in the shaper's terms, its own advance and its letter spacing.
@@ -59,14 +59,14 @@ pub fn round_advances(layout: &mut LineLayout, grid: f32, own: impl Fn(FontId, G
 /// A hair under: a width on the grid (55 px at 120%: 66 device pixels) went through GPUI's layout as `66 / 1.2`, 54.999996 in
 /// `f32`, and a text given its own width back wrapped its last word or letter ("Close / tab", "UTF- / 8"). Nothing draws
 /// differently for it.
-pub fn below_the_grid(width: f32) -> f32 {
+fn below_the_grid(width: f32) -> f32 {
     if width > 0. { width - WIDTH_SLACK } else { width }
 }
 
 const WIDTH_SLACK: f32 = 0.01;
 
 /// Keeps the grid with the window's scale and zoom; what's been laid out on another is laid out again.
-pub fn follow(window: &Window, cx: &App) {
+pub(crate) fn follow(window: &Window, cx: &App) {
     let real = window.scale_factor() / crate::zoom::percent() as f32 * 100.;
     let grid = if (real - 1.).abs() < 0.001 { crate::zoom::percent() as f32 / 100. } else { 0. };
     if GRID.swap(grid.to_bits(), Relaxed) != grid.to_bits() {
@@ -75,10 +75,10 @@ pub fn follow(window: &Window, cx: &App) {
     }
 }
 
-pub struct Whole(pub Arc<dyn PlatformTextSystem>, pub RwLock<HashMap<FontId, f32>>);
+pub(crate) struct Whole(pub(crate) Arc<dyn PlatformTextSystem>, pub(crate) RwLock<HashMap<FontId, f32>>);
 
 impl Whole {
-    pub fn new(inner: Arc<dyn PlatformTextSystem>) -> Self {
+    pub(crate) fn new(inner: Arc<dyn PlatformTextSystem>) -> Self {
         Self(inner, RwLock::default())
     }
 }

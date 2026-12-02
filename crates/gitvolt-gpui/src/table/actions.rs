@@ -1,0 +1,117 @@
+//! The table's handlers: a chip's branch hover, a message's read, and the columns' drag, reset and menu.
+
+use crate::app::GitVolt;
+use crate::model::*;
+use crate::ui::menu::MenuRow;
+use gitvolt_core::api::Request;
+use gpui::prelude::*;
+use gpui::*;
+use std::rc::Rc;
+use super::BRANCH_FOCUS_DELAY;
+
+impl GitVolt {
+    /// A chip hovered: after a rest, every row outside its branch dims; leaving it undims at once.
+    pub(super) fn hover_branch(&mut self, refs: Option<Vec<String>>, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        tab.branch_hover = tab.branch_hover.wrapping_add(1);
+        let (generation, repo) = (tab.branch_hover, tab.id);
+        let Some(refs) = refs else {
+            if tab.branch_keep.take().is_some() {
+                cx.notify();
+            }
+            return;
+        };
+        let timer = cx.background_executor().timer(BRANCH_FOCUS_DELAY);
+        cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| {
+                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo).filter(|t| t.branch_hover == generation) else { return };
+                let Some(graph) = tab.graph.clone() else { return };
+                tab.branch_keep = Some(Rc::new(focus_rows(&graph, &refs)));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Asks for a row's whole message, for its tooltip.
+    pub(super) fn read_message(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(repo) = self.tabs.get(self.active).map(|t| t.id) else { return };
+        if cfg!(test) {
+            return;
+        }
+        let api = self.api.clone();
+        let at = id.clone();
+        let done = self.rt.spawn(async move { api.dispatch(Request::CommitMessage { repo: crate::app::core_repo(repo), id: at }).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(v)) = done.await else { return };
+            let (summary, body) = (v["summary"].as_str().unwrap_or_default(), v["body"].as_str().unwrap_or_default().trim());
+            let text: SharedString = if body.is_empty() { summary.to_string().into() } else { format!("{summary}\n\n{body}").into() };
+            this.update(cx, |this, cx| {
+                this.messages.borrow_mut().insert(id, Some(text));
+                cx.refresh_windows();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn on_column_drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(drag) = self.column_drag.clone() else { return };
+        if e.pressed_button != Some(MouseButton::Left) {
+            return self.end_column_drag(cx);
+        }
+        let prefs = resize_column(drag.col, &drag.start, &drag.prefs, e.position.x.as_f32() - drag.x, drag.available, drag.graph_max);
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.column_prefs = prefs;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn end_column_drag(&mut self, cx: &mut Context<Self>) {
+        if self.column_drag.take().is_some() {
+            self.save_layout();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn reset_column(&mut self, col: Col, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        let d = ColumnPrefs::default();
+        match col {
+            Col::Labels => tab.column_prefs.labels = d.labels,
+            Col::Graph => tab.column_prefs.graph = None,
+            Col::Message => tab.column_prefs.message = None,
+            Col::Author => tab.column_prefs.author = d.author,
+            Col::Date => tab.column_prefs.date = d.date,
+            Col::Sha => tab.column_prefs.sha = d.sha,
+        }
+        self.save_layout();
+        cx.notify();
+    }
+
+    fn toggle_column(&mut self, col: Col, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        if !tab.hidden_columns.remove(&col) {
+            tab.hidden_columns.insert(col);
+        }
+        self.save_layout();
+        cx.notify();
+    }
+
+    /// `column` menu: every column but Graph and Message can be hidden, per repository.
+    pub(super) fn column_rows(&self, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+        let hidden = self.tabs.get(self.active).map(|t| t.hidden_columns.clone()).unwrap_or_default();
+        HIDEABLE
+            .iter()
+            .map(|(col, name)| {
+                let off = hidden.contains(col);
+                let (col, weak) = (*col, this.clone());
+                MenuRow::action(format!("column.{name}"), format!("{} {name}", if off { "Show" } else { "Hide" }), if off { "eye" } else { "eye-off" }, format!("{} the {name} column for this repository", if off { "Show" } else { "Hide" }), move |_, cx| {
+                    weak.update(cx, |v, cx| v.toggle_column(col, cx)).ok();
+                })
+            })
+            .collect()
+    }
+}

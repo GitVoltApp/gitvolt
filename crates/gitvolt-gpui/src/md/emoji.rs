@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::sync::OnceLock;
 
-pub struct Entry {
-    pub emoji: String,
-    pub names: Vec<String>,
+pub(crate) struct Entry {
+    pub(crate) emoji: String,
+    pub(crate) names: Vec<String>,
 }
 
 struct Table {
@@ -32,7 +32,7 @@ fn table() -> &'static Table {
     })
 }
 
-pub fn list() -> &'static [Entry] {
+pub(crate) fn list() -> &'static [Entry] {
     &table().list
 }
 
@@ -58,7 +58,7 @@ fn lookup(name: &str) -> Option<String> {
 }
 
 /// `text` with each known `:shortcode:` replaced by its emoji.
-pub fn emojify(text: &str) -> String {
+pub(crate) fn emojify(text: &str) -> String {
     let is_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '-');
     let mut out = String::with_capacity(text.len());
     let mut rest = text;

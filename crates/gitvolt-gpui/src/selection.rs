@@ -19,16 +19,16 @@ use std::rc::Rc;
 /// The rows of a compare or a multi-selection, in the order they were picked; a compare's FROM is the first, its TO the
 /// second. Empty for a single selection. `cursor` is the keyboard's row, `anchor` where a Shift range starts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Picks {
-    pub rows: Vec<usize>,
-    pub anchor: Option<usize>,
-    pub cursor: Option<usize>,
+pub(crate) struct Picks {
+    pub(crate) rows: Vec<usize>,
+    anchor: Option<usize>,
+    cursor: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SelectMods {
-    pub ctrl: bool,
-    pub shift: bool,
+pub(crate) struct SelectMods {
+    pub(crate) ctrl: bool,
+    pub(crate) shift: bool,
 }
 
 impl From<Modifiers> for SelectMods {
@@ -39,14 +39,14 @@ impl From<Modifiers> for SelectMods {
 
 /// What a compare has on its TO side.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CompareTo {
+pub(crate) enum CompareTo {
     Commit(String),
     Worktree(String),
 }
 
 impl CompareTo {
     /// The commit it names, unless it's the worktree's files.
-    pub fn sha(&self) -> Option<&str> {
+    pub(crate) fn sha(&self) -> Option<&str> {
         match self {
             CompareTo::Commit(s) => Some(s),
             CompareTo::Worktree(_) => None,
@@ -56,14 +56,14 @@ impl CompareTo {
 
 /// A compare in the details panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Compare {
-    pub from: String,
-    pub to: CompareTo,
+pub(crate) struct Compare {
+    pub(crate) from: String,
+    pub(crate) to: CompareTo,
 }
 
 /// What a press comes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Step {
+enum Step {
     Nothing,
     One(usize),
     Pick { rows: Vec<usize>, anchor: Option<usize>, cursor: usize },
@@ -71,7 +71,7 @@ pub enum Step {
 
 /// What `rows` (pick order) are, by their kinds.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Shape {
+enum Shape {
     One(usize),
     Compare(usize, usize),
     /// A commit's row and a WIP row's, in that order.
@@ -81,7 +81,7 @@ pub enum Shape {
 
 /// `pick`: a ⋮ row never joins. One row is a single selection; two are a compare, a commit with a WIP row against that
 /// working tree, and two WIP rows can't be compared, so the cursor's is selected alone.
-pub fn shape_of(picked: &[usize], cursor: usize, kind: &dyn Fn(usize) -> Option<NodeKind>) -> Shape {
+fn shape_of(picked: &[usize], cursor: usize, kind: &dyn Fn(usize) -> Option<NodeKind>) -> Shape {
     let rows: Vec<usize> = picked.iter().copied().filter(|i| kind(*i) != Some(NodeKind::Collapsed)).collect();
     match rows.as_slice() {
         [] => Shape::One(cursor),
@@ -99,8 +99,8 @@ pub fn shape_of(picked: &[usize], cursor: usize, kind: &dyn Fn(usize) -> Option<
     }
 }
 
-/// `selectRow`: from the selection as it is, what a press on `index` with `mods` does.
-pub fn step(selected: Option<usize>, picks: &Picks, kind: &dyn Fn(usize) -> Option<NodeKind>, index: usize, mods: SelectMods) -> Step {
+/// From the selection as it is, what a press on `index` with `mods` does (web: `selectRow`).
+fn step(selected: Option<usize>, picks: &Picks, kind: &dyn Fn(usize) -> Option<NodeKind>, index: usize, mods: SelectMods) -> Step {
     let Some(here) = kind(index) else { return Step::Nothing };
     if here == NodeKind::Collapsed && !mods.shift {
         return Step::One(index);
@@ -141,14 +141,14 @@ pub fn step(selected: Option<usize>, picks: &Picks, kind: &dyn Fn(usize) -> Opti
 
 /// `CommitRef`: one selected commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommitRef {
-    pub oid: String,
-    pub summary: String,
-    pub merge: bool,
+pub(crate) struct CommitRef {
+    pub(crate) oid: String,
+    pub(crate) summary: String,
+    pub(crate) merge: bool,
 }
 
 /// The rows a selection's menu goes by: commits only (no WIP, no stash), newest first.
-pub fn commit_refs(rows: &[usize], all: &[RowView]) -> Vec<CommitRef> {
+fn commit_refs(rows: &[usize], all: &[RowView]) -> Vec<CommitRef> {
     let mut sorted = rows.to_vec();
     sorted.sort_unstable();
     sorted
@@ -161,12 +161,12 @@ pub fn commit_refs(rows: &[usize], all: &[RowView]) -> Vec<CommitRef> {
 
 impl Tab {
     /// The selected rows as a set, for painting.
-    pub fn picked(&self) -> Rc<std::collections::HashSet<usize>> {
+    pub(crate) fn picked(&self) -> Rc<std::collections::HashSet<usize>> {
         Rc::new(self.picks.rows.iter().copied().collect())
     }
 
     /// A multi-selection's commits, newest first: more than a compare holds.
-    pub fn multi_ids(&self) -> Option<Vec<usize>> {
+    pub(crate) fn multi_ids(&self) -> Option<Vec<usize>> {
         if self.picks.rows.len() < 3 {
             return None;
         }
@@ -176,20 +176,20 @@ impl Tab {
     }
 
     /// The selected commits, however many: a single commit's, a compare's two, a multi-selection's.
-    pub fn selected_commits(&self) -> Vec<CommitRef> {
+    fn selected_commits(&self) -> Vec<CommitRef> {
         let Some(g) = self.graph.as_ref() else { return Vec::new() };
         if self.picks.rows.is_empty() { commit_refs(&self.selected.into_iter().collect::<Vec<_>>(), &g.rows) } else { commit_refs(&self.picks.rows, &g.rows) }
     }
 
     /// Whether the row belongs to a selection of two or more commits: its right-click is the selection's.
-    pub fn in_commit_selection(&self, row: usize) -> bool {
+    fn in_commit_selection(&self, row: usize) -> bool {
         self.picks.rows.contains(&row) && self.selected_commits().len() >= 2
     }
 }
 
 impl GitVolt {
     /// A press on a graph row, or a keyboard move with `mods`.
-    pub fn select_row(&mut self, index: usize, mods: SelectMods, cx: &mut Context<Self>) {
+    pub(crate) fn select_row(&mut self, index: usize, mods: SelectMods, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(g) = tab.graph.clone() else { return };
         let kind = |i: usize| g.rows.get(i).map(|r| r.kind);
@@ -203,7 +203,7 @@ impl GitVolt {
     }
 
     /// The graph's own keys: Home, End, → and Enter on the first changed file, the menu key and Shift+F10 on the row.
-    pub fn graph_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn graph_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(tab) = self.tabs.get(self.active) else { return false };
         if tab.keys != KeyArea::Graph || tab.diff.is_some() || tab.history.is_some() || tab.rebase_shown().is_some() {
             return false;
@@ -253,7 +253,7 @@ impl GitVolt {
     }
 
     /// The commit under the pointer shows its branch's dimmed chip. Nothing re-renders crossing rows without one.
-    pub fn hover_row(&mut self, ix: usize, entered: bool, cx: &mut Context<Self>) {
+    pub(crate) fn hover_row(&mut self, ix: usize, entered: bool, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let Some(g) = tab.graph.as_ref() else { return };
         let Some(row) = g.rows.get(ix) else { return };
@@ -279,7 +279,7 @@ impl GitVolt {
 
     /// A right-click on a row: in a selection of two or more commits, the selection's menu (the row's own when none of
     /// its rows applies); elsewhere its commit's. A ⋮ row has none.
-    pub fn row_menu(&self, ix: usize, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn row_menu(&self, ix: usize, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         if tab.graph.as_ref().and_then(|g| g.rows.get(ix)).is_some_and(|r| r.kind == NodeKind::Collapsed) {
             return Vec::new();
@@ -294,7 +294,7 @@ impl GitVolt {
     }
 
     /// A double click on a row: another worktree's WIP row becomes the active one.
-    pub fn double_click_row(&mut self, ix: usize, cx: &mut Context<Self>) {
+    pub(crate) fn double_click_row(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(row) = tab.graph.as_ref().and_then(|g| g.rows.get(ix)) else { return };
         if row.kind == NodeKind::Wip
@@ -305,7 +305,7 @@ impl GitVolt {
     }
 
     /// `pick`: the rows, shown as selected, and what they come to.
-    pub fn pick(&mut self, rows: Vec<usize>, anchor: Option<usize>, cursor: usize, cx: &mut Context<Self>) {
+    fn pick(&mut self, rows: Vec<usize>, anchor: Option<usize>, cursor: usize, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(g) = tab.graph.clone() else { return };
         let again = rows.clone();
@@ -345,7 +345,7 @@ impl GitVolt {
 
     /// Selects `picks` and reads the compare. `reopen`: the file open before a swap, which moves to the same file in the
     /// reversed list, or closes.
-    pub fn start_compare(&mut self, compare: Compare, picks: Picks, reopen: Option<(String, Option<String>)>, cx: &mut Context<Self>) {
+    fn start_compare(&mut self, compare: Compare, picks: Picks, reopen: Option<(String, Option<String>)>, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let repo = tab.id;
         if let Some(c) = picks.cursor {
@@ -409,7 +409,7 @@ impl GitVolt {
     }
 
     /// `from` → `to` in the details panel; Esc or the × leaves it.
-    pub fn compare_commits(&mut self, from: String, to: String, cx: &mut Context<Self>) {
+    pub(crate) fn compare_commits(&mut self, from: String, to: String, cx: &mut Context<Self>) {
         let Some(g) = self.tabs.get(self.active).and_then(|t| t.graph.clone()) else { return };
         let (i, j) = (g.by_sha.get(&from).copied(), g.by_sha.get(&to).copied());
         if let (Some(i), Some(j)) = (i, j) {
@@ -419,7 +419,7 @@ impl GitVolt {
     }
 
     /// A commit against the open worktree's files on disk; its WIP row, if it has one, is selected too.
-    pub fn compare_with_worktree(&mut self, from: String, cx: &mut Context<Self>) {
+    pub(crate) fn compare_with_worktree(&mut self, from: String, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let worktree = tab.worktree.clone();
         let commit = tab.graph.as_ref().and_then(|g| g.by_sha.get(&from).copied());
@@ -429,7 +429,7 @@ impl GitVolt {
     }
 
     /// Reverses a two-commit compare, keeping the open file if the reversed list has it.
-    pub fn swap_compare(&mut self, cx: &mut Context<Self>) {
+    fn swap_compare(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(Compare { from, to: CompareTo::Commit(to) }) = tab.compare.clone() else { return };
         let reopen = tab.diff.as_ref().map(|d| (d.file.path.to_string(), d.file.old_path.as_ref().map(|p| p.to_string())));
@@ -439,7 +439,7 @@ impl GitVolt {
     }
 
     /// Leaves a compare or multi-selection for its anchor row alone. False: there was none to leave.
-    pub fn exit_compare(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn exit_compare(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(tab) = self.tabs.get_mut(self.active) else { return false };
         if tab.compare.is_none() && tab.picks.rows.is_empty() {
             return false;
@@ -466,7 +466,7 @@ impl GitVolt {
 
     /// A new graph: the picked rows follow their commits; those gone leave, so two left are a compare and one a single
     /// selection. `before`: the old rows' ids.
-    pub fn remap_picks(&mut self, repo: u32, before: &[SharedString], cx: &mut Context<Self>) {
+    pub(crate) fn remap_picks(&mut self, repo: u32, before: &[SharedString], cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
         if tab.picks.rows.is_empty() {
             return;
@@ -499,14 +499,14 @@ impl GitVolt {
     }
 
     /// A right-click in a selection of two or more commits: its own rows.
-    pub fn selection_rows(&self, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    fn selection_rows(&self, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let commits = tab.selected_commits();
         grouped(vec![self.squash_rows(&commits, this), self.pick_rows(&commits, this), self.selection_from_here_rows(&commits, this)])
     }
 
-    /// `pickRows`: Cherry-pick and Revert for `commits`, newest first.
-    pub fn pick_rows(&self, commits: &[CommitRef], this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    /// Cherry-pick and Revert for `commits`, newest first (web: `pickRows`).
+    pub(crate) fn pick_rows(&self, commits: &[CommitRef], this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         if commits.is_empty() || commits.iter().any(|c| c.merge) {
             return Vec::new();
@@ -600,8 +600,8 @@ fn compare_worktree(row: Option<&RowView>) -> AnyElement {
         .into_any_element()
 }
 
-/// `CompareHeader`: the bar `Comparing a1b2c3 → e4f5g6 [⇄] [×]`, then the two sides.
-pub fn compare_header(tab: &Tab, c: &Compare, cx: &mut Context<GitVolt>) -> AnyElement {
+/// The bar `Comparing a1b2c3 → e4f5g6 [⇄] [×]`, then the two sides (web: `CompareHeader`).
+pub(crate) fn compare_header(tab: &Tab, c: &Compare, cx: &mut Context<GitVolt>) -> AnyElement {
     let g = tab.graph.as_deref();
     let row_of = |id: &str| g.and_then(|g| g.by_sha.get(id).and_then(|i| g.rows.get(*i)));
     let code = |t: String| div().flex_none().font_family("JetBrains Mono").text_color(theme::text_selected()).child(t);
@@ -645,8 +645,8 @@ pub fn compare_header(tab: &Tab, c: &Compare, cx: &mut Context<GitVolt>) -> AnyE
         .into_any_element()
 }
 
-/// `MultiSummary`: three or more selected rows: the bar, then one row per commit, newest first. No diff and no file list.
-pub fn multi_summary(tab: &Tab, rows: Vec<usize>, cx: &mut Context<GitVolt>) -> AnyElement {
+/// Three or more selected rows: the bar, then one row per commit, newest first. No diff and no file list (web: `MultiSummary`).
+pub(crate) fn multi_summary(tab: &Tab, rows: Vec<usize>, cx: &mut Context<GitVolt>) -> AnyElement {
     const ROW_H: f32 = 30.;
     let Some(g) = tab.graph.clone() else { return div().into_any_element() };
     let count = rows.len();

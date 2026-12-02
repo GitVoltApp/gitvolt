@@ -12,15 +12,15 @@ use std::cell::RefCell;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// When the startup's phases were reached (`GITVOLT_T0`'s clock), for the report.
-pub static PHASES: std::sync::Mutex<Vec<(&str, u128)>> = std::sync::Mutex::new(Vec::new());
+static PHASES: std::sync::Mutex<Vec<(&str, u128)>> = std::sync::Mutex::new(Vec::new());
 
-pub fn mark(phase: &'static str) {
+pub(crate) fn mark(phase: &'static str) {
     if let Ok(mut p) = PHASES.lock() {
         p.push((phase, now_ms()));
     }
 }
 
-pub fn now_ms() -> u128 {
+fn now_ms() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()
 }
 
@@ -154,7 +154,7 @@ impl GitVolt {
     /// `GITVOLT_SHOW`'s parts for what floats, for screenshots: `menu<row>` a row's context menu,
     /// `sub<i>` the open menu's i-th row's submenu, `hamburger`, `filter=<text>`, `tip=<text>`,
     /// `toast=<text>`, `palette=<query>`, `find=<query>`, `prompt`, `confirm`, `armed`, `narrow`.
-    pub fn show_ui(&mut self, part: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_ui(&mut self, part: &str, window: &mut Window, cx: &mut Context<Self>) {
         use crate::ui::{arm, menu, modal, popover, toast, tooltip};
         let weak = cx.weak_entity();
         if let Some(row) = part.strip_prefix("menu").and_then(|n| n.parse::<usize>().ok()) {
@@ -377,13 +377,13 @@ async fn script(v: &Entity<GitVolt>, file: &str, cx: &mut AsyncWindowContext) {
 impl GitVolt {
     /// What a script checks: the toast, the selection, what's open, what's going on.
     /// For a script: where the graph's row with this summary is, while it's scrolled to the top.
-    pub fn row_point(&self, text: &str) -> Option<Point<Pixels>> {
+    fn row_point(&self, text: &str) -> Option<Point<Pixels>> {
         let g = self.tabs.get(self.active)?.graph.as_ref()?;
         let i = g.rows.iter().position(|r| r.summary.contains(text) || r.collapsed.as_ref().is_some_and(|c| format!("more commits on {}", c.branch).contains(text)))?;
         Some(point(px(650.), px(133. + 28. * i as f32 + 14.)))
     }
 
-    pub fn dump(&self, cx: &App) -> String {
+    fn dump(&self, cx: &App) -> String {
         let tab = self.tabs.get(self.active);
         let sections = tab.and_then(|t| t.files.as_ref()).filter(|f| f.wip.is_some()).map(|f| {
             use crate::wip::Which;
@@ -480,7 +480,7 @@ impl GitVolt {
 /// `GITVOLT_DEBUG_PIPE=<fifo>`: for the real-input flows (`tools/flows/`), which have no script inside the app. Each line
 /// written to the fifo answers with what's on screen in `<fifo>.out`: `dump`, the anchors, the menu's rows and where the
 /// window is. A thread blocked on the fifo, so it costs nothing while it's quiet; without the variable, nothing runs.
-pub fn start_debug_pipe(view: Entity<GitVolt>, window: &mut Window, cx: &mut App) {
+pub(crate) fn start_debug_pipe(view: Entity<GitVolt>, window: &mut Window, cx: &mut App) {
     use futures::StreamExt;
     let Some(fifo) = std::env::var_os("GITVOLT_DEBUG_PIPE").map(std::path::PathBuf::from) else { return };
     crate::zoom::trace_input();
@@ -551,7 +551,7 @@ pub fn start_debug_pipe(view: Entity<GitVolt>, window: &mut Window, cx: &mut App
 }
 
 /// The same run as the CEF build's: settle 5 s, idle 20 s, scroll 16 px per frame for 8 s.
-pub fn start(view: Entity<GitVolt>, window: &mut Window, cx: &mut App) {
+pub(crate) fn start(view: Entity<GitVolt>, window: &mut Window, cx: &mut App) {
     const STEP: f32 = 16.;
     let t0: u128 = std::env::var("GITVOLT_T0").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
     let state = Rc::new(RefCell::new(State::default()));

@@ -11,12 +11,12 @@ use gitvolt_core::forge::types::{DiffPosition, ForgeMr};
 use gpui::*;
 use serde_json::{Value, json};
 
-pub const ALREADY_APPLIED: &str = "Already applied";
-pub const LINES_CHANGED: &str = "The lines changed since; apply it by hand";
-pub const OLDER_VERSION: &str = "This comment is on an older version of the file";
+const ALREADY_APPLIED: &str = "Already applied";
+const LINES_CHANGED: &str = "The lines changed since; apply it by hand";
+const OLDER_VERSION: &str = "This comment is on an older version of the file";
 
 /// A note's suggestions: each fence's language and its lines. Bounded: nobody writes more in one comment.
-pub fn suggestions_of(text: &str) -> Vec<(String, Vec<String>)> {
+pub(crate) fn suggestions_of(text: &str) -> Vec<(String, Vec<String>)> {
     const MAX: usize = 20;
     let mut out = Vec::new();
     let mut open: Option<(char, usize, String, Vec<String>)> = None;
@@ -45,8 +45,8 @@ pub fn suggestions_of(text: &str) -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// `snippetBase`: what a note's suggestion replaces, from its snippet's new-side lines. A note on a removed line has none.
-pub fn snippet_base(flavor: Flavor, pos: Option<&DiffPosition>) -> Option<SuggestionBase> {
+/// What a note's suggestion replaces, from its snippet's new-side lines. A note on a removed line has none (web: `snippetBase`).
+pub(crate) fn snippet_base(flavor: Flavor, pos: Option<&DiffPosition>) -> Option<SuggestionBase> {
     let pos = pos?;
     let line = pos.line?;
     let raw: Vec<&str> = pos.snippet.as_deref()?.split('\n').collect();
@@ -86,9 +86,9 @@ fn lines_of(text: &str) -> Vec<(&str, &str)> {
     out
 }
 
-/// `applyCheck`: why it can't go into `text` at line `from`. The suggested lines found there say it's in, unless the replaced ones
-/// are too and the suggestion is the shorter (it takes lines off their end).
-pub fn apply_check(text: &str, from: u32, replaced: &[String], suggested: &[String]) -> Option<&'static str> {
+/// Why it can't go into `text` at line `from`. The suggested lines found there say it's in, unless the replaced ones
+/// are too and the suggestion is the shorter (it takes lines off their end) (web: `applyCheck`).
+fn apply_check(text: &str, from: u32, replaced: &[String], suggested: &[String]) -> Option<&'static str> {
     let lines: Vec<&str> = lines_of(text).into_iter().map(|l| l.0).collect();
     let at = |n: usize| -> Vec<&str> { if from >= 1 { lines.iter().skip(from as usize - 1).take(n).copied().collect() } else { Vec::new() } };
     let want: Vec<&str> = replaced.iter().map(|l| l.trim_end_matches('\r')).collect();
@@ -104,8 +104,8 @@ pub fn apply_check(text: &str, from: u32, replaced: &[String], suggested: &[Stri
     (!has_old).then_some(LINES_CHANGED)
 }
 
-/// `replaceLines`: in the file's line endings, and a file without a final newline stays without one.
-pub fn replace_lines(text: &str, from: u32, count: usize, new_lines: &[String]) -> Option<String> {
+/// In the file's line endings, and a file without a final newline stays without one (web: `replaceLines`).
+fn replace_lines(text: &str, from: u32, count: usize, new_lines: &[String]) -> Option<String> {
     let all = lines_of(text);
     let (from, to) = (from as usize, from as usize + count - 1);
     if from < 1 || count < 1 || to > all.len() {
@@ -126,8 +126,8 @@ pub fn replace_lines(text: &str, from: u32, count: usize, new_lines: &[String]) 
     Some(out.iter().map(|(b, e)| format!("{b}{e}")).collect())
 }
 
-/// `applyGate`: why it can't run against what the tab has checked out, or where it writes and what it expects there.
-pub fn apply_gate(t: &Tab, kind: ForgeKind, mr: &ForgeMr, head_sha: Option<&str>, path: &str, position: Option<&DiffPosition>) -> Result<(WriteCtx, Value), String> {
+/// Why it can't run against what the tab has checked out, or where it writes and what it expects there (web: `applyGate`).
+pub(crate) fn apply_gate(t: &Tab, kind: ForgeKind, mr: &ForgeMr, head_sha: Option<&str>, path: &str, position: Option<&DiffPosition>) -> Result<(WriteCtx, Value), String> {
     if position.is_some_and(|p| p.outdated || p.head_sha.as_deref().is_some_and(|h| !h.is_empty() && Some(h) != head_sha)) {
         return Err(OLDER_VERSION.to_string());
     }
@@ -152,7 +152,7 @@ pub fn apply_gate(t: &Tab, kind: ForgeKind, mr: &ForgeMr, head_sha: Option<&str>
 
 impl GitVolt {
     #[allow(clippy::too_many_arguments)]
-    pub fn mr_apply_suggestion(&mut self, tab: u32, kind: ForgeKind, mr: ForgeMr, path: String, from: u32, replaced: Vec<String>, suggested: Vec<String>, position: Option<DiffPosition>, cx: &mut Context<Self>) {
+    pub(crate) fn mr_apply_suggestion(&mut self, tab: u32, kind: ForgeKind, mr: ForgeMr, path: String, from: u32, replaced: Vec<String>, suggested: Vec<String>, position: Option<DiffPosition>, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
         let head = t.forge.details.get(&mr.number).and_then(|d| d.mr.head_sha.clone()).or(mr.head_sha.clone());
         let (ctx, expect) = match apply_gate(t, kind, &mr, head.as_deref(), &path, position.as_ref()) {

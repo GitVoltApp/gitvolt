@@ -7,47 +7,47 @@ use super::boxes::*;
 use gpui::{FontId, GlyphId};
 
 /// Chromium's `LayoutUnit`: sizes floor to a 64th of a pixel.
-pub fn lu(x: f32) -> f32 {
+pub(super) fn lu(x: f32) -> f32 {
     (x * 64.).floor() / 64.
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct Glyph {
-    pub id: GlyphId,
-    pub font: FontId,
+pub(super) struct Glyph {
+    pub(super) id: GlyphId,
+    pub(super) font: FontId,
     /// Its byte in the shaped text.
-    pub index: u32,
-    pub x: f32,
-    pub emoji: bool,
+    pub(super) index: u32,
+    pub(super) x: f32,
+    pub(super) emoji: bool,
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct Shaped {
-    pub glyphs: Vec<Glyph>,
-    pub width: f32,
+pub(super) struct Shaped {
+    pub(super) glyphs: Vec<Glyph>,
+    pub(super) width: f32,
 }
 
 impl Shaped {
-    pub fn x_at_byte(&self, byte: usize) -> f32 {
+    pub(super) fn x_at_byte(&self, byte: usize) -> f32 {
         let i = self.glyphs.partition_point(|g| (g.index as usize) < byte);
         self.glyphs.get(i).map_or(self.width, |g| g.x)
     }
 
-    pub fn glyph_at_byte(&self, byte: usize) -> usize {
+    fn glyph_at_byte(&self, byte: usize) -> usize {
         self.glyphs.partition_point(|g| (g.index as usize) < byte)
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FontM {
-    pub ascent: f32,
-    pub descent: f32,
-    pub gap: f32,
-    pub x_height: f32,
+pub(super) struct FontM {
+    pub(super) ascent: f32,
+    pub(super) descent: f32,
+    pub(super) gap: f32,
+    pub(super) x_height: f32,
 }
 
 /// What layout needs of the text system: `view.rs` has the window's, a test a fake.
-pub trait Shaper {
+pub(super) trait Shaper {
     fn shape(&mut self, text: &str, style: &TextStyle) -> Shaped;
     fn metrics(&mut self, style: &TextStyle) -> FontM;
     /// An image's size, once it's decoded; what its box shows otherwise.
@@ -59,73 +59,73 @@ pub trait Shaper {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum ImageState {
+pub(super) enum ImageState {
     /// What it reserves while it loads, fails or waits: the box's room, by what it says.
     Boxed { w: f32, h: f32 },
     Shown { w: f32, h: f32 },
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct Frag {
-    pub item: u32,
+pub(super) struct Frag {
+    pub(super) item: u32,
     /// The glyphs it shows, of its item.
-    pub from: u32,
-    pub to: u32,
-    pub x: f32,
-    pub w: f32,
+    pub(super) from: u32,
+    pub(super) to: u32,
+    pub(super) x: f32,
+    pub(super) w: f32,
     /// A box item's height and how far its top is above the baseline.
-    pub above: f32,
-    pub h: f32,
+    pub(super) above: f32,
+    pub(super) h: f32,
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct Line {
-    pub y: f32,
-    pub h: f32,
-    pub baseline: f32,
-    pub x: f32,
-    pub w: f32,
-    pub frags: Vec<Frag>,
+pub(super) struct Line {
+    pub(super) y: f32,
+    pub(super) h: f32,
+    pub(super) baseline: f32,
+    pub(super) x: f32,
+    w: f32,
+    pub(super) frags: Vec<Frag>,
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct LaidInline {
-    pub shaped: Vec<Shaped>,
-    pub lines: Vec<Line>,
+pub(super) struct LaidInline {
+    pub(super) shaped: Vec<Shaped>,
+    pub(super) lines: Vec<Line>,
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct LaidCode {
-    pub lines: Vec<Shaped>,
-    pub line_h: f32,
-    pub baseline: f32,
-    pub width: f32,
+pub(super) struct LaidCode {
+    pub(super) lines: Vec<Shaped>,
+    pub(super) line_h: f32,
+    pub(super) baseline: f32,
+    pub(super) width: f32,
     /// Room for its scrollbar, when it scrolls.
-    pub overflow: bool,
-    pub view_w: f32,
+    pub(super) overflow: bool,
+    view_w: f32,
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct LaidRow {
-    pub y: f32,
-    pub h: f32,
-    pub cells: Vec<Placed>,
+pub(super) struct LaidRow {
+    pub(super) y: f32,
+    pub(super) h: f32,
+    pub(super) cells: Vec<Placed>,
     /// Each cell's x and width.
-    pub boxes: Vec<(f32, f32)>,
+    pub(super) boxes: Vec<(f32, f32)>,
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct LaidTable {
-    pub caption: Option<Box<Placed>>,
-    pub rows: Vec<LaidRow>,
-    pub width: f32,
-    pub top: f32,
-    pub overflow: bool,
-    pub view_w: f32,
+pub(super) struct LaidTable {
+    pub(super) caption: Option<Box<Placed>>,
+    pub(super) rows: Vec<LaidRow>,
+    pub(super) width: f32,
+    pub(super) top: f32,
+    pub(super) overflow: bool,
+    pub(super) view_w: f32,
 }
 
 #[derive(Debug, Clone, Default)]
-pub enum LaidKind {
+pub(super) enum LaidKind {
     #[default]
     Empty,
     Flow(Vec<Placed>),
@@ -136,19 +136,19 @@ pub enum LaidKind {
 
 /// A box at a width: its size, and the margins that collapse out of it.
 #[derive(Debug, Clone, Default)]
-pub struct Laid {
-    pub w: f32,
-    pub h: f32,
-    pub mt: f32,
-    pub mb: f32,
-    pub kind: LaidKind,
+pub(super) struct Laid {
+    pub(super) w: f32,
+    pub(super) h: f32,
+    pub(super) mt: f32,
+    pub(super) mb: f32,
+    pub(super) kind: LaidKind,
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct Placed {
-    pub x: f32,
-    pub y: f32,
-    pub laid: Laid,
+pub(super) struct Placed {
+    pub(super) x: f32,
+    pub(super) y: f32,
+    pub(super) laid: Laid,
 }
 
 /// Collapsing margins: the largest positive and the most negative.
@@ -163,7 +163,7 @@ fn collapse(a: f32, b: f32) -> f32 {
 }
 
 /// Above and below the baseline, with half-leading: `FontHeight::AddLeading`'s rounding.
-pub fn text_box(style: &TextStyle, m: FontM) -> (f32, f32) {
+pub(super) fn text_box(style: &TextStyle, m: FontM) -> (f32, f32) {
     let lh = match style.line {
         LineH::Num(k) => lu(style.size * k),
         LineH::Normal => m.ascent + m.descent + m.gap,
@@ -233,7 +233,7 @@ fn box_size(item: &Item, shaped: &Shaped, s: &mut dyn Shaper, stream: &str, max_
 }
 
 /// `ib`'s lines at `width`. `nowrap`: one line, however long.
-pub fn layout_inline(ib: &InlineBlock, width: f32, stream: &str, s: &mut dyn Shaper) -> LaidInline {
+pub(super) fn layout_inline(ib: &InlineBlock, width: f32, stream: &str, s: &mut dyn Shaper) -> LaidInline {
     let n = ib.items.len();
     let mut shaped: Vec<Shaped> = Vec::with_capacity(n);
     let mut para = String::new();
@@ -456,7 +456,7 @@ pub fn layout_inline(ib: &InlineBlock, width: f32, stream: &str, s: &mut dyn Sha
 }
 
 /// The least and the most an inline block can take.
-pub fn inline_widths(ib: &InlineBlock, stream: &str, s: &mut dyn Shaper) -> (f32, f32) {
+pub(super) fn inline_widths(ib: &InlineBlock, stream: &str, s: &mut dyn Shaper) -> (f32, f32) {
     let laid = layout_inline(ib, f32::MAX / 4., stream, s);
     let max = laid.lines.iter().map(|l| l.w).fold(0., f32::max);
     if ib.nowrap {
@@ -521,7 +521,7 @@ fn intrinsic(node: &BoxNode, stream: &str, s: &mut dyn Shaper) -> (f32, f32) {
 }
 
 /// The most columns a table has: past it, a row's cells are left out. `colspan` multiplies a cell into up to a thousand.
-pub const MAX_COLUMNS: usize = 1024;
+const MAX_COLUMNS: usize = 1024;
 
 /// Each column's least and most, a cell's half borders in them.
 fn table_columns(t: &TableBox, stream: &str, s: &mut dyn Shaper) -> (usize, Vec<f32>, Vec<f32>) {
@@ -660,7 +660,7 @@ fn layout_code(c: &CodeBox, view_w: f32, stream: &str, s: &mut dyn Shaper) -> La
 }
 
 /// `node` at `avail`: its margins and collapsing with its first and last children.
-pub fn layout_box(node: &BoxNode, avail: f32, stream: &str, s: &mut dyn Shaper) -> Laid {
+pub(super) fn layout_box(node: &BoxNode, avail: f32, stream: &str, s: &mut dyn Shaper) -> Laid {
     let w = (avail - node.margin.left - node.margin.right).max(0.);
     let (pad_x, pad_top, pad_bottom) = (node.padding.left + node.padding.right + node.border.left + node.border.right, node.padding.top + node.border.top, node.padding.bottom + node.border.bottom);
     let content_w = (w - pad_x).max(0.);
@@ -758,196 +758,4 @@ fn flow<'a>(kids: impl Iterator<Item = &'a BoxNode>, laid: &mut Laid, node: &Box
 }
 
 #[cfg(test)]
-pub mod tests {
-    use super::super::ast::{Flavor, parse};
-    use super::super::boxes::{Params, build};
-    use super::super::safe::to_dom;
-    use super::*;
-    use std::prelude::v1::test;
-
-    /// Every character `0.5 em` wide, on a font with an ascent of 14 and a descent of 4 at 13 px.
-    pub struct Fake;
-
-    impl Shaper for Fake {
-        fn shape(&mut self, text: &str, style: &TextStyle) -> Shaped {
-            let adv = (style.size * 0.5).round();
-            let glyphs: Vec<Glyph> = text.char_indices().enumerate().map(|(i, (b, _))| Glyph { id: GlyphId(0), font: FontId(0), index: b as u32, x: i as f32 * adv, emoji: false }).collect();
-            let width = glyphs.len() as f32 * adv;
-            Shaped { glyphs, width }
-        }
-        fn metrics(&mut self, style: &TextStyle) -> FontM {
-            FontM { ascent: (style.size * 14. / 13.).round(), descent: (style.size * 4. / 13.).round(), gap: 0., x_height: (style.size / 2.).round() }
-        }
-        fn image(&mut self, _: u32) -> ImageState {
-            ImageState::Shown { w: 100., h: 50. }
-        }
-    }
-
-    #[test]
-    fn a_column_with_room_is_never_a_fraction_short_of_its_widest_cell() {
-        // "East room" measured 85.7 with its padding: rounded down to 85, it wrapped.
-        assert_eq!(whole_columns(&[85.7, 140.2], 400., true), [86., 141.]);
-        // No room for it: down, the rest to the last, as before.
-        assert_eq!(whole_columns(&[85.7, 140.2], 226., true), [85., 141.]);
-        assert_eq!(whole_columns(&[60.5, 90.5], 151., false), [60., 91.]);
-    }
-
-    #[test]
-    fn glyphs_land_on_device_pixels_at_any_scale() {
-        let at_125 = super::super::view::device_snap(1.25);
-        // 7.3 and 14.6 apart: on 1.25's grid, 7.2 and 14.4, not 7 and 15.
-        assert_eq!([at_125(7.3), at_125(14.6)], [7.2, 14.4]);
-        assert_eq!(super::super::view::device_snap(1.)(7.6), 8.);
-    }
-
-    pub fn built(md: &str) -> Built {
-        build(&to_dom(&parse(md, Flavor::Github, false).root), Params { font_px: 13., line_height: 1.55, editor_code: true }, None)
-    }
-
-    fn tops(md: &str, w: f32) -> (Built, Vec<Laid>) {
-        let b = built(md);
-        let laid = b.tops.iter().map(|t| layout_box(t, w, &b.stream, &mut Fake)).collect();
-        (b, laid)
-    }
-
-    fn lines(l: &Laid) -> &LaidInline {
-        match &l.kind {
-            LaidKind::Inline(i) => i,
-            other => panic!("not inline: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn a_paragraph_breaks_where_it_may_and_keeps_its_line_height() {
-        let (_, l) = tops("aaaa bbbb cccc dddd", 7. * 10.);
-        let i = lines(&l[0]);
-        assert_eq!(i.lines.len(), 2, "ten characters a line");
-        assert_eq!(l[0].h, 2. * lu(13. * 1.55));
-        assert_eq!(i.lines[0].baseline, 14. + 1., "ascent and half the leading, floored");
-    }
-
-    #[test]
-    fn a_word_too_long_for_the_line_breaks_at_a_character() {
-        let (_, l) = tops(&"x".repeat(25), 70.);
-        assert_eq!(lines(&l[0]).lines.len(), 3);
-    }
-
-    #[test]
-    fn margins_collapse_between_siblings_and_through_parents() {
-        let (b, l) = tops("para\n\n## head\n\n> quote\n\nend", 700.);
-        // A heading's top of 16 beats a paragraph's bottom of 10.
-        assert_eq!(b.tops[1].margin.top, 16.);
-        assert_eq!(l[1].mt, 16.);
-        // A quote takes its last paragraph's 10, not 20.
-        assert_eq!(l[2].mb, 10.);
-        assert_eq!(l[0].mb, 10.);
-    }
-
-    #[test]
-    fn the_first_and_the_last_blocks_lose_their_outer_margins() {
-        let (b, _) = tops("## a\n\nb", 700.);
-        assert_eq!(b.tops[0].margin.top, 0.);
-        assert_eq!(b.tops[1].margin.bottom, 0.);
-    }
-
-    #[test]
-    fn a_tight_item_has_no_paragraph_and_a_nested_list_a_margin() {
-        let (b, l) = tops("- one\n- two\n  - three\n", 700.);
-        let BoxKind::Flow(items) = &b.tops[0].kind else { panic!() };
-        assert_eq!(items[1].margin.top, 2.);
-        assert!(matches!(items[0].marker, Some(Marker::Bullet(MarkerKind::Disc))));
-        let LaidKind::Flow(p) = &l[0].kind else { panic!() };
-        assert_eq!(p[0].x, 26., "2em of 13 px");
-        assert_eq!(p[1].y - p[0].y, lu(13. * 1.55) + 2.);
-    }
-
-    #[test]
-    fn inline_code_has_its_padding_and_sub_and_sup_leave_the_line_alone() {
-        let (_, l) = tops("a `b` c<sup>2</sup>", 700.);
-        let i = lines(&l[0]);
-        assert_eq!(l[0].h, lu(13. * 1.55), "the line's as tall as the strut");
-        assert!(i.lines[0].frags.iter().any(|f| f.w > 4. && f.w < 5.), "0.35em");
-    }
-
-    #[test]
-    fn a_table_takes_its_contents_width_up_to_the_measure() {
-        let (b, l) = tops("| a | b |\n|---|---|\n| long cell | x |\n", 700.);
-        let LaidKind::Table(t) = &l[0].kind else { panic!() };
-        assert_eq!(t.rows.len(), 2);
-        assert_eq!(t.rows[0].boxes[0].1, 9. * 7. + 20. + 1., "max content, padding, half borders");
-        assert_eq!(t.width, 84. + 28. + 1.);
-        let BoxKind::Table(tb) = &b.tops[0].kind else { panic!() };
-        assert_eq!(tb.rows[1].bg, None, "the first row of tbody isn't shaded");
-        assert!(!t.overflow);
-        // Narrower than its contents: the columns give up what they can.
-        let (_, l) = tops("| a | b |\n|---|---|\n| one two three four five six | x |\n", 150.);
-        let LaidKind::Table(t) = &l[0].kind else { panic!() };
-        assert!(t.width <= 150.);
-        assert!(t.rows[1].h > 30., "the long cell wraps");
-        let (_, l) = tops(&format!("| a |\n|---|\n| {} |\n", "x".repeat(50)), 100.);
-        let LaidKind::Table(t) = &l[0].kind else { panic!() };
-        assert!(t.overflow, "a word it can't break scrolls");
-    }
-
-    #[test]
-    fn colspans_cannot_multiply_a_table_into_billions_of_columns() {
-        let row = "<td colspan=1000>x</td>".repeat(50_000);
-        let (_, l) = tops(&format!("<table><tr>{row}</tr><tr><td>a</td></tr></table>"), 700.);
-        let LaidKind::Table(t) = &l[0].kind else { panic!() };
-        assert_eq!(t.rows.len(), 2);
-        assert!(t.rows[0].boxes.len() <= MAX_COLUMNS);
-    }
-
-    #[test]
-    fn tables_in_tables_with_spans_cost_their_size_not_two_to_their_depth() {
-        let s = "<table><tr><td colspan=2>".repeat(40) + "x";
-        let started = std::time::Instant::now();
-        let (_, l) = tops(&s, 700.);
-        assert!(!l.is_empty());
-        assert!(started.elapsed().as_secs() < 30);
-    }
-
-    #[test]
-    fn the_deepest_tree_lets_boxes_and_layout_finish_on_a_small_stack() {
-        std::thread::Builder::new()
-            .stack_size(1 << 21)
-            .spawn(|| {
-                for s in ["<div>".repeat(5_000) + "x", "<details open>".repeat(5_000) + "x", "<blockquote>".repeat(5_000) + "x", "> ".repeat(5_000) + "x", "- ".repeat(5_000) + "x", "<ul><li>".repeat(5_000) + "x", "<table><tr><td>".repeat(5_000) + "x"] {
-                    let (_, l) = tops(&s, 700.);
-                    assert!(!l.is_empty(), "{}", &s[..8]);
-                }
-            })
-            .unwrap()
-            .join()
-            .unwrap();
-    }
-
-    #[test]
-    fn a_long_code_line_scrolls_and_takes_a_scrollbars_room() {
-        let (_, l) = tops(&format!("```\n{}\n```\n", "x".repeat(200)), 300.);
-        let LaidKind::Code(c) = &l[0].kind else { panic!() };
-        assert!(c.overflow);
-        assert_eq!(l[0].h, c.line_h + 16. + 10.);
-    }
-
-    #[test]
-    fn an_empty_html_block_takes_no_room_and_an_anchor_stays() {
-        let (b, l) = tops("before\n\n<a name=\"here\"></a>\n\nafter", 700.);
-        // Its paragraph holds nothing, so its margins collapse through it, as in the browser.
-        assert_eq!(l[1].h, 0.);
-        assert!(b.anchors.contains_key("user-content-here"));
-    }
-
-    #[test]
-    fn a_closed_details_shows_only_its_summary() {
-        let (_, closed) = tops("<details><summary>S</summary>\n\nbody\n\n</details>", 700.);
-        let (_, open) = tops("<details open><summary>S</summary>\n\nbody\n\n</details>", 700.);
-        assert!(open[0].h > closed[0].h);
-    }
-
-    #[test]
-    fn the_stream_holds_the_text_in_order_for_a_selection() {
-        let b = built("# T\n\na **b** c\n\n- x\n- y\n\n| h |\n|---|\n| d |\n");
-        assert_eq!(b.stream, "T\n\na b c\n\nx\ny\nh\nd\n\n");
-    }
-}
+mod tests;

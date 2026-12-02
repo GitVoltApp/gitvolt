@@ -7,7 +7,7 @@ use yaml_rust2::parser::{Event, MarkedEventReceiver, Parser};
 use yaml_rust2::scanner::{Marker, TScalarStyle};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lang {
+pub(crate) enum Lang {
     Yaml,
     Toml,
 }
@@ -21,13 +21,13 @@ impl Lang {
     }
 }
 
-pub struct Block {
-    pub lang: Lang,
-    pub value: String,
+pub(crate) struct Block {
+    lang: Lang,
+    value: String,
 }
 
 /// The block at `text`'s very start, what follows it, and where that begins.
-pub fn split(text: &str) -> (Option<Block>, &str, usize) {
+pub(crate) fn split(text: &str) -> (Option<Block>, &str, usize) {
     let fence = match text.get(..3) {
         Some("---") => "---",
         Some("+++") => "+++",
@@ -57,7 +57,7 @@ pub fn split(text: &str) -> (Option<Block>, &str, usize) {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Value {
+enum Value {
     Null,
     Text(String),
     List(Vec<Value>),
@@ -259,7 +259,7 @@ fn flow_text(s: &str) -> String {
 }
 
 /// A list or a map as its YAML, flow style, as `stringify` with `collectionStyle: 'flow'` writes it.
-pub fn flow(v: &Value) -> String {
+fn flow(v: &Value) -> String {
     match v {
         Value::Null => "null".into(),
         Value::Text(s) => flow_text(s),
@@ -282,7 +282,7 @@ fn cell_of(v: &Value) -> Vec<Node> {
 }
 
 /// What the block shows as.
-pub fn nodes(block: &Block) -> Vec<Node> {
+pub(crate) fn nodes(block: &Block) -> Vec<Node> {
     let entries = match block.lang {
         Lang::Yaml => yaml_entries(&block.value),
         Lang::Toml => toml_entries(&block.value),

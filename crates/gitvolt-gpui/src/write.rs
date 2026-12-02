@@ -18,22 +18,22 @@ use std::rc::Rc;
 
 /// Where a write runs: the repo and the worktree (canonical, as the core says it).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WriteCtx {
-    pub repo: u32,
-    pub worktree: String,
+pub(crate) struct WriteCtx {
+    pub(crate) repo: u32,
+    pub(crate) worktree: String,
 }
 
 /// The questions a write's request has had answered "yes"; each is asked at most once.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Asked {
-    pub autostash: bool,
-    pub without_index: bool,
-    pub discard: bool,
-    pub markers: bool,
+pub(crate) struct Asked {
+    pub(crate) autostash: bool,
+    pub(crate) without_index: bool,
+    pub(crate) discard: bool,
+    pub(crate) markers: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Flag {
+pub(crate) enum Flag {
     Autostash,
     WithoutIndex,
     Discard,
@@ -52,69 +52,69 @@ impl Flag {
     }
 }
 
-pub type Send = Rc<dyn Fn(Asked) -> Value>;
-pub type OnSuccess = Rc<dyn Fn(&mut GitVolt, &Value, &mut Context<GitVolt>)>;
-pub type OnHandle = Rc<dyn Fn(&mut GitVolt, &GbError, &mut Context<GitVolt>) -> bool>;
-pub type OnEnd = Rc<dyn Fn(&mut GitVolt, bool, &mut Context<GitVolt>)>;
+type Send = Rc<dyn Fn(Asked) -> Value>;
+type OnSuccess = Rc<dyn Fn(&mut GitVolt, &Value, &mut Context<GitVolt>)>;
+type OnHandle = Rc<dyn Fn(&mut GitVolt, &GbError, &mut Context<GitVolt>) -> bool>;
+type OnEnd = Rc<dyn Fn(&mut GitVolt, bool, &mut Context<GitVolt>)>;
 /// What runs after something, in the view.
-pub type After = Rc<dyn Fn(&mut GitVolt, &mut Context<GitVolt>)>;
+pub(crate) type After = Rc<dyn Fn(&mut GitVolt, &mut Context<GitVolt>)>;
 
-pub struct Write {
-    pub ctx: WriteCtx,
-    pub send: Send,
-    pub origin: Origin,
-    pub on_success: Option<OnSuccess>,
-    pub handle: Option<OnHandle>,
-    pub on_end: Option<OnEnd>,
+pub(crate) struct Write {
+    ctx: WriteCtx,
+    send: Send,
+    origin: Origin,
+    on_success: Option<OnSuccess>,
+    handle: Option<OnHandle>,
+    on_end: Option<OnEnd>,
 }
 
 impl Write {
-    pub fn new(ctx: &WriteCtx, send: impl Fn(Asked) -> Value + 'static) -> Self {
+    pub(crate) fn new(ctx: &WriteCtx, send: impl Fn(Asked) -> Value + 'static) -> Self {
         Self { ctx: ctx.clone(), send: Rc::new(send), origin: Origin::None, on_success: None, handle: None, on_end: None }
     }
 
     /// Its questions arm this control.
-    pub fn origin(mut self, origin: Origin) -> Self {
+    pub(crate) fn origin(mut self, origin: Origin) -> Self {
         self.origin = origin;
         self
     }
 
-    pub fn on_success(mut self, f: impl Fn(&mut GitVolt, &Value, &mut Context<GitVolt>) + 'static) -> Self {
+    pub(crate) fn on_success(mut self, f: impl Fn(&mut GitVolt, &Value, &mut Context<GitVolt>) + 'static) -> Self {
         self.on_success = Some(Rc::new(f));
         self
     }
 
     /// A failure the caller has its own answer for: whether it took it.
-    pub fn handle(mut self, f: impl Fn(&mut GitVolt, &GbError, &mut Context<GitVolt>) -> bool + 'static) -> Self {
+    pub(crate) fn handle(mut self, f: impl Fn(&mut GitVolt, &GbError, &mut Context<GitVolt>) -> bool + 'static) -> Self {
         self.handle = Some(Rc::new(f));
         self
     }
 
     /// Once it's over, however it ended; whether it succeeded.
-    pub fn on_end(mut self, f: impl Fn(&mut GitVolt, bool, &mut Context<GitVolt>) + 'static) -> Self {
+    pub(crate) fn on_end(mut self, f: impl Fn(&mut GitVolt, bool, &mut Context<GitVolt>) + 'static) -> Self {
         self.on_end = Some(Rc::new(f));
         self
     }
 }
 
 /// A request, as `client.ts` sends it.
-pub fn call(method: &str, params: Value) -> Value {
+pub(crate) fn call(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })
 }
 
-pub fn request_of(call: Value) -> Result<Request, GbError> {
+pub(crate) fn request_of(call: Value) -> Result<Request, GbError> {
     serde_json::from_value(call).map_err(|e| GbError::other(format!("A request that can't be sent: {e}")))
 }
 
 /// A confirmation's words for a failure that's a question.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Question {
-    pub req: ArmRequest,
-    pub flag: Flag,
+pub(crate) struct Question {
+    pub(crate) req: ArmRequest,
+    pub(crate) flag: Flag,
 }
 
 /// The question a failure asks, answered by sending again with its flag set; `None`: not one.
-pub fn question(err: &GbError, asked: Asked) -> Option<Question> {
+pub(crate) fn question(err: &GbError, asked: Asked) -> Option<Question> {
     let q = |tone, title: String, body: String, confirm: &str, arm: String, caption: Option<String>, flag| {
         let mut req = ArmRequest::new(tone, arm, title, confirm.to_string());
         req.body = body.into();
@@ -153,7 +153,7 @@ pub fn question(err: &GbError, asked: Asked) -> Option<Question> {
 }
 
 /// The remotes a cancelled op's prompt switched to SSH.
-pub fn ssh_switches(err: &GbError) -> Option<Vec<SshOffer>> {
+pub(crate) fn ssh_switches(err: &GbError) -> Option<Vec<SshOffer>> {
     if err.kind != GbErrorKind::Cancelled {
         return None;
     }
@@ -164,7 +164,7 @@ pub fn ssh_switches(err: &GbError) -> Option<Vec<SshOffer>> {
 }
 
 /// Title and message for a notice, or `None` for what never notifies (a cancel).
-pub fn describe_error(err: &GbError) -> Option<(String, String)> {
+pub(crate) fn describe_error(err: &GbError) -> Option<(String, String)> {
     let title = match err.kind {
         GbErrorKind::Cancelled => return None,
         GbErrorKind::AuthFailed => "Authentication failed",
@@ -209,7 +209,7 @@ fn in_the_way(message: &str) -> String {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Slot {
+enum Slot {
     Retry,
     Refresh,
     RemoveLock,
@@ -217,7 +217,7 @@ pub enum Slot {
 }
 
 /// The kind's suggested action, in the toast's first link.
-pub fn slots(kind: GbErrorKind) -> &'static [Slot] {
+fn slots(kind: GbErrorKind) -> &'static [Slot] {
     match kind {
         GbErrorKind::AuthFailed | GbErrorKind::HookFailed | GbErrorKind::Network => &[Slot::Retry],
         GbErrorKind::NonFastForward | GbErrorKind::Conflict | GbErrorKind::DirtyWorktree | GbErrorKind::RefMoved | GbErrorKind::Stale => &[Slot::Refresh],
@@ -229,7 +229,7 @@ pub fn slots(kind: GbErrorKind) -> &'static [Slot] {
 
 impl GitVolt {
     /// Sends a write.
-    pub fn write(&mut self, w: Write, cx: &mut Context<Self>) {
+    pub(crate) fn write(&mut self, w: Write, cx: &mut Context<Self>) {
         self.attempt(Rc::new(w), Asked::default(), Vec::new(), cx);
     }
 
@@ -251,7 +251,7 @@ impl GitVolt {
 
     /// For a test: answers the oldest write sent.
     #[cfg(test)]
-    pub fn answer_write(&mut self, answer: Result<Value, GbError>, cx: &mut Context<Self>) {
+    pub(crate) fn answer_write(&mut self, answer: Result<Value, GbError>, cx: &mut Context<Self>) {
         let (w, asked, switched) = self.unanswered.remove(0);
         self.answered(w, asked, switched, answer, cx);
     }
@@ -342,7 +342,7 @@ impl GitVolt {
     }
 
     /// A user's action failed: the toast, with the kind's suggested link, then Details.
-    pub fn toast_error(&mut self, err: &GbError, repo: Option<u32>, retry: Option<crate::ui::Action>, refresh: Option<crate::ui::Action>, cx: &mut Context<Self>) {
+    pub(crate) fn toast_error(&mut self, err: &GbError, repo: Option<u32>, retry: Option<crate::ui::Action>, refresh: Option<crate::ui::Action>, cx: &mut Context<Self>) {
         let Some((title, message)) = describe_error(err) else { return };
         let this = cx.weak_entity();
         let mut first = None;
@@ -426,7 +426,7 @@ impl GitVolt {
 
     /// A write's answer: the journal, the staging log and the fresh WIP lists at once, so the UI never
     /// waits on the file watcher.
-    pub fn apply_result(&mut self, ctx: &WriteCtx, v: &Value, cx: &mut Context<Self>) {
+    fn apply_result(&mut self, ctx: &WriteCtx, v: &Value, cx: &mut Context<Self>) {
         if let Ok(j) = serde_json::from_value(v["journal"].clone()) {
             self.ops.journals.insert((crate::app::core_repo(ctx.repo), ctx.worktree.clone()), j);
         }
@@ -440,7 +440,7 @@ impl GitVolt {
     }
 
     /// Asks the core for a worktree's journal, for Undo, Redo and the banners.
-    pub fn load_journal(&mut self, repo: u32, worktree: String, cx: &mut Context<Self>) {
+    pub(crate) fn load_journal(&mut self, repo: u32, worktree: String, cx: &mut Context<Self>) {
         if cfg!(test) {
             return;
         }
@@ -462,12 +462,12 @@ impl GitVolt {
     }
 
     /// Refresh: reads what the view shows again.
-    pub fn refresh_repo(&mut self, repo: u32, cx: &mut Context<Self>) {
+    fn refresh_repo(&mut self, repo: u32, cx: &mut Context<Self>) {
         self.reload(repo, cx);
     }
 
     /// Points each remote at its SSH URL, one write each, then `then`.
-    pub fn switch_to_ssh(&mut self, ctx: &WriteCtx, remotes: Vec<SshOffer>, then: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
+    pub(crate) fn switch_to_ssh(&mut self, ctx: &WriteCtx, remotes: Vec<SshOffer>, then: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
         let then: crate::write::After = Rc::new(then);
         self.switch_next(ctx.clone(), Rc::new(remotes), 0, then, cx);
     }
@@ -484,7 +484,7 @@ impl GitVolt {
     }
 
     /// The run after the switch failed or was cancelled: says the remote now uses SSH, with Switch back.
-    pub fn toast_after_switch(&mut self, ctx: &WriteCtx, remotes: Vec<SshOffer>, err: &GbError, title: Option<&str>, cx: &mut Context<Self>) {
+    pub(crate) fn toast_after_switch(&mut self, ctx: &WriteCtx, remotes: Vec<SshOffer>, err: &GbError, title: Option<&str>, cx: &mut Context<Self>) {
         let names = remotes.iter().map(|r| r.remote.as_str()).collect::<Vec<_>>().join(", ");
         let this = cx.weak_entity();
         let back = ToastAction {
@@ -525,14 +525,14 @@ impl GitVolt {
     }
 
     /// What a write from the active tab targets.
-    pub fn write_ctx(&self) -> Option<WriteCtx> {
+    pub(crate) fn write_ctx(&self) -> Option<WriteCtx> {
         let tab = self.tabs.get(self.active)?;
         Some(WriteCtx { repo: tab.id, worktree: tab.worktree.clone() })
     }
 }
 
 /// The lock's path inside the repository.
-pub fn lock_label(path: &str) -> String {
+fn lock_label(path: &str) -> String {
     path.rfind("/.git/").map_or("index.lock".to_string(), |at| path[at + 1..].to_string())
 }
 
@@ -540,7 +540,7 @@ pub fn lock_label(path: &str) -> String {
 /// names and no access to the user's git config, and an `Api` over it. Plain `#[tokio::test]`s: GPUI's
 /// scheduler can't await the runtime.
 #[cfg(test)]
-pub mod testing {
+pub(crate) mod testing {
     use gitvolt_core::api::{Api, Request};
     use gitvolt_core::git::GitCli;
     use gitvolt_core::log::CommandLog;
@@ -553,15 +553,15 @@ pub mod testing {
 
     static NEXT: AtomicU32 = AtomicU32::new(0);
 
-    pub struct Fixture {
-        pub root: PathBuf,
-        pub path: PathBuf,
-        pub api: Arc<Api>,
-        pub repo: u32,
-        pub worktree: String,
+    pub(crate) struct Fixture {
+        pub(crate) root: PathBuf,
+        pub(crate) path: PathBuf,
+        pub(crate) api: Arc<Api>,
+        pub(crate) repo: u32,
+        pub(crate) worktree: String,
     }
 
-    pub fn git(dir: &Path, args: &[&str]) -> String {
+    pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
         let out = Command::new("git").args(args).current_dir(dir).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").output().expect("git runs");
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim_end().to_string()
@@ -576,7 +576,7 @@ pub mod testing {
 
     impl Fixture {
         /// A repository with two commits on `main`: `a.txt` (ten lines) and `b.txt`.
-        pub async fn new() -> Self {
+        pub(crate) async fn new() -> Self {
             let root = scratch();
             let path = root.join("work");
             std::fs::create_dir_all(&path).expect("a repo folder");
@@ -599,11 +599,11 @@ pub mod testing {
             Self { root, path, api, repo, worktree }
         }
 
-        pub fn git(&self, args: &[&str]) -> String {
+        pub(crate) fn git(&self, args: &[&str]) -> String {
             git(&self.path, args)
         }
 
-        pub fn write(&self, file: &str, text: &str) {
+        pub(crate) fn write(&self, file: &str, text: &str) {
             let at = self.path.join(file);
             if let Some(dir) = at.parent() {
                 std::fs::create_dir_all(dir).expect("a folder");
@@ -611,22 +611,22 @@ pub mod testing {
             std::fs::write(at, text).expect("a file");
         }
 
-        pub fn read(&self, file: &str) -> String {
+        pub(crate) fn read(&self, file: &str) -> String {
             std::fs::read_to_string(self.path.join(file)).expect("a file")
         }
 
         /// Sends what the UI would, as it would.
-        pub async fn send(&self, body: Value) -> Result<Value, gitvolt_core::error::GbError> {
+        pub(crate) async fn send(&self, body: Value) -> Result<Value, gitvolt_core::error::GbError> {
             self.api.dispatch(super::request_of(body)?).await
         }
 
-        pub async fn ok(&self, body: Value) -> Value {
+        pub(crate) async fn ok(&self, body: Value) -> Value {
             let what = body.to_string();
             self.send(body).await.unwrap_or_else(|e| panic!("{what}: {}", e.message))
         }
 
         /// A bare repository under the fixture as `origin`, `main` pushed.
-        pub fn bare_origin(&self) -> PathBuf {
+        pub(crate) fn bare_origin(&self) -> PathBuf {
             let bare = self.root.join("origin.git");
             std::fs::create_dir_all(&bare).expect("a folder");
             git(&bare, &["init", "-q", "--bare", "-b", "main"]);

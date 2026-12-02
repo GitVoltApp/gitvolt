@@ -1,0 +1,278 @@
+//! Laying out what's near the view: adopting a prepared body, the column, and the chunks laid out as the view moves.
+
+use super::focus::{slots_of, walk_focus};
+use super::{BAR, Doc, Focus, MEASURE_SLICE_MS, MdState, PANE_PAD_TOP, Slot, SlotState, Top, WinShaper, estimate};
+use crate::md::boxes::{Built, LinkSrc};
+use crate::md::layout::layout_box;
+use crate::md::links::{LinkTarget, MdContext, resolve_image, target_of_href, target_of_reference};
+use gpui::*;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+impl MdState {
+    pub(super) fn link_env_side(&self, old_side: bool) -> &MdContext {
+        if old_side { self.opts.old_ctx.as_ref().unwrap_or(&self.opts.ctx) } else { &self.opts.ctx }
+    }
+
+    pub(super) fn adopt(&mut self, built: Built) {
+        let env = self.opts.env.clone();
+        let targets: Vec<LinkTarget> = built
+            .links
+            .iter()
+            .map(|l| match l {
+                LinkSrc::Href { href, old_side, .. } => target_of_href(&env, self.link_env_side(*old_side), href),
+                LinkSrc::Ref { node, .. } => target_of_reference(&env, node),
+            })
+            .collect();
+        let mut tops_of = Vec::new();
+        for (i, t) in built.tops.iter().enumerate() {
+            slots_of(t, i, &mut tops_of);
+        }
+        let mut slots: Vec<Slot> = built
+            .images
+            .iter()
+            .map(|src| {
+                let source = resolve_image(&env, self.link_env_side(src.old_side), &src.src);
+                Slot { src: src.clone(), source, state: SlotState::Loading, asked: false, top: 0 }
+            })
+            .collect();
+        for (slot, top) in tops_of {
+            if let Some(s) = slots.get_mut(slot as usize) {
+                s.top = top;
+            }
+        }
+        let mut focusables = Vec::new();
+        for t in &built.tops {
+            walk_focus(t, &mut focusables);
+        }
+        focusables.retain(|(f, _)| !matches!(f, Focus::Link(l) if targets.get(*l as usize) == Some(&LinkTarget::Inert)) && !matches!(f, Focus::Image(s) if slots.get(*s as usize).is_some_and(|s| s.src.mermaid)));
+        let tops = built.tops.iter().map(|_| Top { laid: None, h: 0., mt: 0., mb: 0., measured: false, marks: Vec::new() }).collect();
+        let colours = vec![None; built.codes.len()];
+        self.doc = Some(Doc { built, targets, slots, tops, offsets: Vec::new(), width: -1., colours, measured: 0, focusables });
+        self.selection = None;
+        self.hover_link = None;
+        self.focused = None;
+        self.hscroll.clear();
+    }
+
+    pub(super) fn content_h(&self) -> f32 {
+        self.doc.as_ref().and_then(|d| d.offsets.last().copied()).unwrap_or(0.)
+    }
+
+    /// The column's left and its width, in a pane `w` wide.
+    pub(super) fn column(&self, w: f32) -> (f32, f32) {
+        if !self.opts.pane {
+            return (0., w);
+        }
+        if let Some((x, _)) = self.opts.inset {
+            return (x, (w - 2. * x).max(0.));
+        }
+        let room = if self.opts.ruled { (w - 24. - 54.).max(0.) } else { (w - 48. - BAR).max(0.) };
+        let ch = (self.opts.params.font_px * 0.5).round();
+        let measure = match (self.opts.split, self.opts.measure_ch) {
+            (true, Some(n)) => 2. * n * ch + 24.,
+            (true, None) => 1784.,
+            (false, Some(n)) => n * ch,
+            (false, None) => 880.,
+        };
+        let cw = room.min(measure);
+        (24. + (room - cw) / 2., cw)
+    }
+
+    pub(super) fn pad_top(&self) -> f32 {
+        match (self.opts.pane, self.opts.inset) {
+            (true, Some((_, y))) => y,
+            (true, None) => PANE_PAD_TOP,
+            _ => 0.,
+        }
+    }
+
+    pub(crate) fn max_scroll(&self) -> f32 {
+        (self.content_h() + 2. * self.pad_top() - self.view_h).max(0.)
+    }
+
+    pub(super) fn top_at(d: &Doc, y: f32) -> usize {
+        d.offsets.partition_point(|o| *o <= y).saturating_sub(1).min(d.tops.len().saturating_sub(1))
+    }
+
+    /// Where each block lies: the margins between them collapse, as they do in a flow.
+    fn reflow(d: &mut Doc) {
+        let mut y = 0.;
+        let mut pending: f32 = 0.;
+        d.offsets.clear();
+        let mut first = true;
+        for t in &d.tops {
+            // An empty block's margins collapse through it.
+            if t.h == 0. {
+                d.offsets.push(y + pending.max(t.mt));
+                pending = pending.max(t.mt).max(t.mb);
+                continue;
+            }
+            y += if first { t.mt.max(pending) } else { pending.max(t.mt) };
+            first = false;
+            d.offsets.push(y);
+            y += t.h;
+            pending = t.mb;
+        }
+        d.offsets.push(y + if d.tops.is_empty() { 0. } else { pending.max(0.) });
+    }
+
+    /// Lays out what's near the view, and, up to a slice of time, what isn't yet. `true`: there's more for the next frame.
+    pub(super) fn ensure(&mut self, bounds: Bounds<Pixels>, window: &mut Window) -> bool {
+        self.bounds = bounds;
+        let (_, cw) = self.column(bounds.size.width.as_f32());
+        self.view_h = bounds.size.height.as_f32();
+        let pane = self.opts.pane;
+        let (pad_top, view_h) = (self.pad_top(), self.view_h);
+        let Some(d) = self.doc.as_mut() else { return false };
+        let stream = std::mem::take(&mut d.built.stream);
+        if d.width != cw {
+            d.width = cw;
+            d.measured = 0;
+            for (t, node) in d.tops.iter_mut().zip(&d.built.tops) {
+                t.laid = None;
+                t.measured = false;
+                t.h = estimate(node, cw, &stream);
+                t.mt = node.margin.top;
+                t.mb = node.margin.bottom;
+            }
+            Self::reflow(d);
+        }
+        let code_font = {
+            let mut f = crate::diff::view::mono();
+            if !self.opts.params.editor_code {
+                f.family = "Noto Sans Mono".into();
+            }
+            f
+        };
+        let base = window.text_style().font();
+        let sys = window.text_system().clone();
+        let colours = std::mem::take(&mut d.colours);
+        let mut slots = std::mem::take(&mut d.slots);
+        let mut shaper = WinShaper { sys: &sys, base, reading: self.opts.reading_font.as_deref(), code_font, slots: &mut slots, colours: &colours, wanted: Vec::new(), metrics: HashMap::new(), font_px: self.opts.params.font_px };
+        let mut more = false;
+        let measure_one = |i: usize, d: &mut Doc, s: &mut WinShaper| -> f32 {
+            let laid = layout_box(&d.built.tops[i], cw, &stream, s);
+            let t = &mut d.tops[i];
+            let change = laid.h - t.h;
+            if !t.measured {
+                d.measured += 1;
+            }
+            t.h = laid.h;
+            t.mt = laid.mt;
+            t.mb = laid.mb;
+            t.measured = true;
+            t.marks.clear();
+            MdState::collect_marks(&d.built.tops[i], &laid, 0., &mut t.marks);
+            t.laid = Some(Rc::new(laid));
+            change
+        };
+        if pane {
+            // What's on screen and a screen each way, at their real heights; a block above that changed moves the rest,
+            // and the view moves with it, so nothing on screen jumps.
+            for _ in 0..4 {
+                let (from, to) = {
+                    let top = self.scroll - pad_top;
+                    (Self::top_at(d, top - view_h), Self::top_at(d, top + 2. * view_h))
+                };
+                let mut changed = false;
+                let anchor_block = Self::top_at(d, self.scroll - pad_top);
+                for i in from..=to.min(d.tops.len().saturating_sub(1)) {
+                    if d.tops.is_empty() || d.tops[i].laid.is_some() {
+                        continue;
+                    }
+                    let change = measure_one(i, d, &mut shaper);
+                    if change != 0. {
+                        changed = true;
+                        if i < anchor_block {
+                            self.scroll += change;
+                        }
+                    }
+                }
+                if changed {
+                    Self::reflow(d);
+                } else {
+                    break;
+                }
+            }
+            // A slice of the rest, so the scrollbar comes true.
+            if d.measured < d.tops.len() {
+                let started = std::time::Instant::now();
+                let anchor_block = Self::top_at(d, self.scroll - pad_top);
+                let mut changed = false;
+                for i in 0..d.tops.len() {
+                    if d.tops[i].measured {
+                        continue;
+                    }
+                    let change = measure_one(i, d, &mut shaper);
+                    // Only its height is kept: what's far from the view is laid out again when it's reached.
+                    d.tops[i].laid = None;
+                    changed = true;
+                    if i < anchor_block {
+                        self.scroll += change;
+                    }
+                    if started.elapsed().as_millis() >= MEASURE_SLICE_MS {
+                        break;
+                    }
+                }
+                if changed {
+                    Self::reflow(d);
+                }
+                more = d.measured < d.tops.len();
+            }
+            // What's far from the view lets its glyphs go.
+            let (near_from, near_to) = (Self::top_at(d, self.scroll - pad_top - 3. * view_h), Self::top_at(d, self.scroll - pad_top + 4. * view_h));
+            for (i, t) in d.tops.iter_mut().enumerate() {
+                if (i < near_from || i > near_to) && t.laid.is_some() {
+                    t.laid = None;
+                }
+            }
+        } else {
+            let mut changed = false;
+            for i in 0..d.tops.len() {
+                if d.tops[i].laid.is_none() {
+                    measure_one(i, d, &mut shaper);
+                    changed = true;
+                }
+            }
+            if changed {
+                Self::reflow(d);
+            }
+        }
+        let wanted = std::mem::take(&mut shaper.wanted);
+        drop(shaper);
+        d.colours = colours;
+        d.slots = slots;
+        d.built.stream = stream;
+        let mut marks = Vec::new();
+        for (t, y) in d.tops.iter().zip(&d.offsets) {
+            marks.extend(t.marks.iter().map(|(top, h, m)| (y + top, *h, *m)));
+        }
+        if marks != *self.marks {
+            self.marks = Rc::new(marks);
+        }
+        self.pending_images(wanted);
+        // A file's rendered diff opens at its first change, once it's where it will stay.
+        if self.reveal_first_change
+            && let Some(first) = self.marks.first().copied()
+        {
+            let (fits, pad) = (first.0 + first.1 + 16. + self.pad_top() <= self.view_h, self.pad_top());
+            let settled = self.doc.as_ref().is_some_and(|d| d.measured == d.tops.len());
+            self.scroll = if fits { 0. } else { Self::reveal_top(first.0 + pad, first.1, self.view_h) };
+            if settled {
+                self.reveal_first_change = false;
+            }
+        }
+        if let Some(id) = self.pending_anchor.clone()
+            && self.scroll_to_anchor(&id, bounds, window)
+        {
+            self.pending_anchor = None;
+        }
+        self.scroll = self.scroll.clamp(0., self.max_scroll());
+        more
+    }
+
+    fn pending_images(&mut self, wanted: Vec<u32>) {
+        self.pending_load.extend(wanted);
+    }
+}

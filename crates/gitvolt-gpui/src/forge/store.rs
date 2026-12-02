@@ -10,159 +10,159 @@ use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MrList {
-    pub kind: ForgeKind,
-    pub remote: String,
-    pub project: ForgeProject,
-    pub filter: MrFilter,
-    pub mrs: Vec<ForgeMr>,
-    pub fetched_at: i64,
-    pub poll_interval_secs: Option<u32>,
+pub(crate) struct MrList {
+    kind: ForgeKind,
+    remote: String,
+    project: ForgeProject,
+    pub(crate) filter: MrFilter,
+    pub(crate) mrs: Vec<ForgeMr>,
+    fetched_at: i64,
+    pub(crate) poll_interval_secs: Option<u32>,
     #[serde(default)]
-    pub rate_limit: Option<RateLimitState>,
+    pub(crate) rate_limit: Option<RateLimitState>,
 }
 
 impl MrList {
     /// The same list, whatever it says about when it was read.
-    pub fn same_as(&self, other: &MrList) -> bool {
+    pub(crate) fn same_as(&self, other: &MrList) -> bool {
         self.kind == other.kind && self.remote == other.remote && self.project == other.project && self.filter == other.filter && self.mrs == other.mrs && self.poll_interval_secs == other.poll_interval_secs
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RefMr {
-    pub remote_ref: String,
-    pub mr: ForgeMr,
+pub(crate) struct RefMr {
+    pub(crate) remote_ref: String,
+    pub(crate) mr: ForgeMr,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct BranchMrs {
-    pub kind: ForgeKind,
-    pub remote: String,
-    pub mrs: Vec<RefMr>,
+pub(crate) struct BranchMrs {
+    kind: ForgeKind,
+    remote: String,
+    pub(crate) mrs: Vec<RefMr>,
     #[serde(default)]
-    pub history: Vec<RefMr>,
+    pub(crate) history: Vec<RefMr>,
     #[serde(default)]
-    pub poll_interval_secs: Option<u32>,
+    pub(crate) poll_interval_secs: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CachedMrs {
-    pub kind: ForgeKind,
-    pub remote: String,
-    pub project: ForgeProject,
-    pub list: Option<MrList>,
-    pub badges: Option<BranchMrs>,
-    pub saved_at: i64,
+pub(crate) struct CachedMrs {
+    pub(crate) kind: ForgeKind,
+    pub(crate) remote: String,
+    pub(crate) project: ForgeProject,
+    pub(crate) list: Option<MrList>,
+    pub(crate) badges: Option<BranchMrs>,
+    pub(crate) saved_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RemoteProject {
-    pub remote: String,
-    pub host: Option<String>,
-    pub path: Option<String>,
-    pub account: Option<ForgeKind>,
+pub(crate) struct RemoteProject {
+    pub(crate) remote: String,
+    host: Option<String>,
+    pub(crate) path: Option<String>,
+    pub(crate) account: Option<ForgeKind>,
     /// Which of the host's accounts is used (`ForgeAccount.id`).
-    pub account_id: Option<String>,
-    pub project: Option<ForgeProject>,
-    pub error: Option<String>,
+    pub(crate) account_id: Option<String>,
+    pub(crate) project: Option<ForgeProject>,
+    pub(crate) error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RepoProjects {
-    pub remotes: Vec<RemoteProject>,
-    pub target: Option<String>,
-    pub target_chosen: bool,
+pub(crate) struct RepoProjects {
+    pub(crate) remotes: Vec<RemoteProject>,
+    pub(crate) target: Option<String>,
+    pub(crate) target_chosen: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct Fresh<T> {
-    pub value: T,
+pub(crate) struct Fresh<T> {
+    pub(crate) value: T,
 }
 
 /// What a refresh button is fetching now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Refreshing {
+pub(crate) enum Refreshing {
     List,
     Mr(u64),
 }
 
 /// A file, and where in it: `note_line`.
-pub type NoteAt = (String, Option<(bool, u32, Option<u32>)>);
+type NoteAt = (String, Option<(bool, u32, Option<u32>)>);
 
-pub struct TabForge {
+pub(crate) struct TabForge {
     /// The kind of the account behind the repo's target project; `None`: no MR/PR UI for this repo.
-    pub kind: Option<ForgeKind>,
-    pub remote: Option<String>,
-    pub project: Option<ForgeProject>,
+    pub(crate) kind: Option<ForgeKind>,
+    pub(crate) remote: Option<String>,
+    pub(crate) project: Option<ForgeProject>,
     /// The remotes with a project on the target's host.
-    pub mapped: Vec<String>,
-    pub target: Option<String>,
-    pub target_chosen: bool,
-    pub remote_errors: HashMap<String, String>,
-    pub owner_avatars: HashMap<String, String>,
-    pub me: Option<String>,
+    pub(crate) mapped: Vec<String>,
+    pub(crate) target: Option<String>,
+    pub(crate) target_chosen: bool,
+    pub(crate) remote_errors: HashMap<String, String>,
+    pub(crate) owner_avatars: HashMap<String, String>,
+    pub(crate) me: Option<String>,
     /// The account behind the target project (`ForgeAccount.id`): the repository's chosen one on the host, else the host's default.
-    pub account_id: Option<String>,
+    pub(crate) account_id: Option<String>,
     /// Remote-tracking ref → its MR/PR: the badges.
-    pub by_ref: BTreeMap<String, ForgeMr>,
+    pub(crate) by_ref: BTreeMap<String, ForgeMr>,
     /// Merged or closed ones that badge nothing: a stack's walk reads them.
-    pub history: BTreeMap<String, ForgeMr>,
+    pub(crate) history: BTreeMap<String, ForgeMr>,
     /// Local branch ref → its upstream, as the badges were read.
-    pub upstreams: BTreeMap<String, String>,
-    pub filter: MrFilter,
-    pub filter_read: bool,
-    pub list: Option<MrList>,
-    pub details: HashMap<u64, ForgeMrDetail>,
-    pub detail_errors: HashMap<u64, String>,
-    pub discussions: HashMap<u64, Vec<ForgeDiscussion>>,
+    pub(crate) upstreams: BTreeMap<String, String>,
+    pub(crate) filter: MrFilter,
+    pub(crate) filter_read: bool,
+    pub(crate) list: Option<MrList>,
+    pub(crate) details: HashMap<u64, ForgeMrDetail>,
+    pub(crate) detail_errors: HashMap<u64, String>,
+    pub(crate) discussions: HashMap<u64, Vec<ForgeDiscussion>>,
     /// When a detail was last read or failed, ms: a hover card asks again once it's old.
-    pub fresh_at: HashMap<u64, i64>,
-    pub loading: Vec<u64>,
+    pub(crate) fresh_at: HashMap<u64, i64>,
+    pub(crate) loading: Vec<u64>,
     /// GitVolt's forge writes answered so far: a read that began before one may predate it.
-    pub write_epoch: u64,
-    pub activated_at: Option<i64>,
+    pub(crate) write_epoch: u64,
+    pub(crate) activated_at: Option<i64>,
     /// The next poll asks the forges again (an account was added or removed).
-    pub recheck: bool,
+    pub(crate) recheck: bool,
     /// The MR/PR the tab's view shows.
-    pub open_mr: Option<u64>,
-    pub updated_at: Option<i64>,
-    pub error: Option<String>,
-    pub limited_until: Option<i64>,
-    pub cached_at: Option<i64>,
-    pub failures: u32,
-    pub refreshing: Vec<Refreshing>,
-    pub review: Option<super::review::ReviewSession>,
+    pub(crate) open_mr: Option<u64>,
+    pub(crate) updated_at: Option<i64>,
+    pub(crate) error: Option<String>,
+    pub(crate) limited_until: Option<i64>,
+    pub(crate) cached_at: Option<i64>,
+    pub(crate) failures: u32,
+    pub(crate) refreshing: Vec<Refreshing>,
+    pub(crate) review: Option<super::review::ReviewSession>,
     /// The refs a review's diff was last read for.
-    pub review_refs: Option<String>,
+    pub(crate) review_refs: Option<String>,
     /// A head Compare fetched into a ref of its own: the MR/PR, the head, and whether its compare has shown.
     /// Prompted this session, and running now: merged MRs/PRs' numbers.
-    pub stack_prompted: std::collections::HashSet<u64>,
-    pub stack_running: std::collections::HashSet<u64>,
+    pub(crate) stack_prompted: std::collections::HashSet<u64>,
+    pub(crate) stack_running: std::collections::HashSet<u64>,
     /// The compare last looked at, for `forge_watch_compare`.
-    pub compare_seen: Option<(String, Option<String>)>,
-    pub compare_ref: Option<(u64, String, bool)>,
+    pub(crate) compare_seen: Option<(String, Option<String>)>,
+    pub(crate) compare_ref: Option<(u64, String, bool)>,
     /// The project's merge settings by remote; a failure is asked again after the next poll.
-    pub settings: HashMap<String, gitvolt_core::forge::types::ForgeProjectSettings>,
-    pub settings_asked: HashMap<String, Option<i64>>,
-    pub settings_error: Option<String>,
+    pub(crate) settings: HashMap<String, gitvolt_core::forge::types::ForgeProjectSettings>,
+    pub(crate) settings_asked: HashMap<String, Option<i64>>,
+    pub(crate) settings_error: Option<String>,
     /// Behind its target, as the commits say, by target tip and head: `None`: can't tell.
-    pub behind: HashMap<String, Option<bool>>,
+    pub(crate) behind: HashMap<String, Option<bool>>,
     /// How many reviewers and assignees the target's MRs may have.
-    pub limits: Option<gitvolt_core::forge::types::PeopleLimits>,
-    pub limits_asked: bool,
-    pub people_queue: std::collections::VecDeque<super::mrview::actions::PeopleWrite>,
-    pub people_busy: bool,
+    pub(crate) limits: Option<gitvolt_core::forge::types::PeopleLimits>,
+    pub(crate) limits_asked: bool,
+    pub(crate) people_queue: std::collections::VecDeque<super::mrview::actions::PeopleWrite>,
+    pub(crate) people_busy: bool,
     /// A note's `file:line` asked to open once the compare's files are read.
-    pub note_after_compare: Option<NoteAt>,
-    pub review_ui: super::review::zones::ReviewUi,
-    pub lent_merge: Option<u64>,
-    pub lent_update: Option<u64>,
+    pub(crate) note_after_compare: Option<NoteAt>,
+    pub(crate) review_ui: super::review::zones::ReviewUi,
+    pub(crate) lent_merge: Option<u64>,
+    pub(crate) lent_update: Option<u64>,
 }
 
 impl Default for TabForge {
@@ -172,7 +172,7 @@ impl Default for TabForge {
 }
 
 /// `v`, set if it differs; whether it did.
-pub fn put<T: PartialEq>(at: &mut T, v: T) -> bool {
+pub(crate) fn put<T: PartialEq>(at: &mut T, v: T) -> bool {
     if *at == v {
         false
     } else {
@@ -184,7 +184,7 @@ pub fn put<T: PartialEq>(at: &mut T, v: T) -> bool {
 impl TabForge {
     /// A chip's or a branch's MR/PR: through one of its remote refs (`via` that ref), else through its local branch's
     /// upstream (`via` "local"). The badge takes the place of that ref's icon.
-    pub fn mr_for_chip(&self, c: &Chip) -> Option<(&ForgeMr, String)> {
+    pub(crate) fn mr_for_chip(&self, c: &Chip) -> Option<(&ForgeMr, String)> {
         for (_, full) in &c.remotes {
             if let Some(mr) = self.by_ref.get(full) {
                 return Some((mr, full.clone()));
@@ -201,14 +201,14 @@ impl TabForge {
 
 
     /// An MR/PR by number from what's loaded: its detail, the list, a badge.
-    pub fn known_mr(&self, n: u64) -> Option<&ForgeMr> {
+    pub(crate) fn known_mr(&self, n: u64) -> Option<&ForgeMr> {
         self.details.get(&n).map(|d| &d.mr).or_else(|| self.list.as_ref()?.mrs.iter().find(|m| m.number == n)).or_else(|| self.by_ref.values().find(|m| m.number == n))
     }
 }
 
-/// `upstreamRefsOf`: the local branches' upstreams, newest tip first; first of all, the target branches of open MRs/PRs from
-/// local branches that have no local branch (a stack's merged bottom whose branch was deleted after the merge).
-pub fn upstream_refs_of(sidebar: &Value, f: Option<&TabForge>) -> (Vec<String>, BTreeMap<String, String>) {
+/// The local branches' upstreams, newest tip first; first of all, the target branches of open MRs/PRs from
+/// local branches that have no local branch (a stack's merged bottom whose branch was deleted after the merge) (web: `upstreamRefsOf`).
+pub(crate) fn upstream_refs_of(sidebar: &Value, f: Option<&TabForge>) -> (Vec<String>, BTreeMap<String, String>) {
     let locals = sidebar["locals"].as_array().map_or(&[][..], Vec::as_slice);
     let asked = |l: &Value| l["upstream"].as_str().map(str::to_string).or_else(|| l["pushTarget"].as_str().map(|p| format!("refs/remotes/{p}")));
     let mut with_ref: Vec<(&Value, String)> = locals.iter().filter_map(|l| Some((l, asked(l)?))).collect();
@@ -238,8 +238,8 @@ pub fn upstream_refs_of(sidebar: &Value, f: Option<&TabForge>) -> (Vec<String>, 
     (refs, upstreams)
 }
 
-/// `staleText`: why what's shown may be old; `None` when the last poll worked.
-pub fn stale_text(f: &TabForge, now_ms: i64) -> Option<String> {
+/// Why what's shown may be old; `None` when the last poll worked (web: `staleText`).
+pub(crate) fn stale_text(f: &TabForge, now_ms: i64) -> Option<String> {
     let ago = |ms: i64| crate::format::relative_time(ms / 1000, now_ms as f64 / 1000.);
     let updated = f.updated_at.map_or(String::new(), |u| format!(" Last updated {}", ago(u)));
     if let Some(until) = f.limited_until.filter(|u| *u > now_ms) {
@@ -254,7 +254,7 @@ pub fn stale_text(f: &TabForge, now_ms: i64) -> Option<String> {
 }
 
 /// A section's words when it has no rows.
-pub fn empty_text(kind: ForgeKind, f: &TabForge) -> String {
+pub(crate) fn empty_text(kind: ForgeKind, f: &TabForge) -> String {
     if f.list.is_none() {
         return f.error.as_ref().map_or("Loading…".to_string(), |e| format!("Couldn't load: {e}"));
     }

@@ -1,5 +1,5 @@
-//! The inline editor in a graph row's Branch/Tag cell (`graph/rowEditor.ts`, `branches/BranchNameInput.tsx`,
-//! `tags/TagNameInput.tsx`): Create branch here, the toolbar's Branch and Create tag here. It floats over the chips, which
+//! The inline editor in a graph row's Branch/Tag cell (`ui/src/graph/rowEditor.ts`,
+//! `ui/src/branches/BranchNameInput.tsx`, `ui/src/tags/TagNameInput.tsx`): Create branch here, the toolbar's Branch and Create tag here. It floats over the chips, which
 //! stay, so nothing moves; its hint or error floats under it. Where there's no row to put it in (the commit isn't loaded,
 //! a file's on top, Branch/Tag is hidden), the dialog in `refs.rs` instead.
 
@@ -17,35 +17,35 @@ const EDITOR_MIN_W: f32 = 200.;
 const NOTE_MAX_W: f32 = 420.;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum EditorKind {
+enum EditorKind {
     /// Where the branch starts; the ref a remote-tracking start sets as its upstream.
     Branch { start_ref: Option<String> },
     Tag { annotated: bool, on_message: bool },
 }
 
-pub struct RowEditor {
-    pub row_id: String,
-    pub kind: EditorKind,
-    pub ctx: WriteCtx,
-    pub name: Entity<TextInput>,
-    pub message: Option<Entity<TextInput>>,
-    pub taken: Vec<String>,
+pub(crate) struct RowEditor {
+    pub(crate) row_id: String,
+    kind: EditorKind,
+    ctx: WriteCtx,
+    pub(crate) name: Entity<TextInput>,
+    message: Option<Entity<TextInput>>,
+    taken: Vec<String>,
     /// Started from the WIP panel: the selection goes back to it once the input closes.
-    pub back_to_wip: bool,
+    pub(crate) back_to_wip: bool,
 }
 
 /// `BRANCH_INPUT_HINT`.
-pub fn branch_hint() -> String {
+fn branch_hint() -> String {
     format!("Enter: create and check out · {}: create only · Esc: cancel", crate::commands::display_chord("Mod+Enter"))
 }
 
-pub const TAG_INPUT_HINT: &str = "Enter: create the tag · Esc: cancel";
-pub const TAG_NAME_NEXT_HINT: &str = "Enter: write its message · Esc: cancel";
-pub const TAG_MESSAGE_HINT: &str = "Enter: create the tag · Shift+Enter: new line · Esc: cancel";
+const TAG_INPUT_HINT: &str = "Enter: create the tag · Esc: cancel";
+const TAG_NAME_NEXT_HINT: &str = "Enter: write its message · Esc: cancel";
+const TAG_MESSAGE_HINT: &str = "Enter: create the tag · Shift+Enter: new line · Esc: cancel";
 
 impl RowEditor {
     /// Why the name can't be used; an empty one says nothing.
-    pub fn error(&self, cx: &App) -> Option<String> {
+    pub(crate) fn error(&self, cx: &App) -> Option<String> {
         let v = self.name.read(cx).text();
         if v.is_empty() {
             return None;
@@ -82,7 +82,7 @@ impl GitVolt {
     }
 
     /// Create branch here and the toolbar's Branch. False: no row to put it in.
-    pub fn open_branch_editor(&mut self, sha: &str, start_ref: Option<String>, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn open_branch_editor(&mut self, sha: &str, start_ref: Option<String>, cx: &mut Context<Self>) -> bool {
         if !self.row_for_editor(sha) {
             return false;
         }
@@ -92,7 +92,7 @@ impl GitVolt {
     }
 
     /// Create tag here. False: no row to put it in.
-    pub fn open_tag_editor(&mut self, sha: &str, annotated: bool, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn open_tag_editor(&mut self, sha: &str, annotated: bool, cx: &mut Context<Self>) -> bool {
         if !self.row_for_editor(sha) {
             return false;
         }
@@ -101,7 +101,7 @@ impl GitVolt {
         true
     }
 
-    pub fn close_editor(&mut self, cx: &mut Context<Self>) {
+    fn close_editor(&mut self, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.get_mut(self.active)
             && let Some(ed) = tab.row_editor.take()
         {
@@ -188,7 +188,7 @@ fn note(text: String, error: bool) -> Div {
 }
 
 /// Over the row's chips: in its cell, floated above the rows.
-pub fn editor_element(ed: &RowEditor, labels_w: f32, window: &Window, cx: &App) -> AnyElement {
+pub(crate) fn editor_element(ed: &RowEditor, labels_w: f32, window: &Window, cx: &App) -> AnyElement {
     let width = EDITOR_MIN_W.max(labels_w - 8.);
     let error = ed.error(cx);
     let focused = ed.name.read(cx).is_focused(window);

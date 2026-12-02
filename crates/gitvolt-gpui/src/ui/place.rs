@@ -6,38 +6,38 @@ use gpui::*;
 
 const MENU_M: f32 = 4.;
 /// The gap to the window's edge a card or a tooltip keeps.
-pub const EDGE: f32 = 8.;
-pub const GAP: f32 = 4.;
+pub(crate) const EDGE: f32 = 8.;
+pub(crate) const GAP: f32 = 4.;
 /// Between the pointer's hotspot and a tooltip placed at it.
-pub const POINTER_GAP: f32 = 12.;
+const POINTER_GAP: f32 = 12.;
 const POPOVER_M: f32 = 8.;
 const POPOVER_GAP: f32 = 6.;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Rect {
-    pub left: f32,
-    pub right: f32,
-    pub top: f32,
-    pub bottom: f32,
+pub(crate) struct Rect {
+    pub(crate) left: f32,
+    pub(crate) right: f32,
+    pub(crate) top: f32,
+    pub(crate) bottom: f32,
 }
 
 impl Rect {
-    pub fn of(b: Bounds<Pixels>) -> Self {
+    pub(crate) fn of(b: Bounds<Pixels>) -> Self {
         Self { left: b.left().as_f32(), right: b.right().as_f32(), top: b.top().as_f32(), bottom: b.bottom().as_f32() }
     }
 
-    pub fn at(x: f32, y: f32) -> Self {
+    pub(crate) fn at(x: f32, y: f32) -> Self {
         Self { left: x, right: x, top: y, bottom: y }
     }
 
-    pub fn contains(&self, x: f32, y: f32) -> bool {
+    pub(crate) fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.left && x < self.right && y >= self.top && y < self.bottom
     }
 }
 
 /// The top-left of a menu opened at the pointer: flipped left at the right edge; too tall, it still
 /// opens downward, shifted up just enough. Dropped from a button (`anchor`), it flips by the button.
-pub fn place_menu(x: f32, y: f32, w: f32, h: f32, vw: f32, vh: f32, anchor: Option<Rect>) -> (f32, f32) {
+pub(crate) fn place_menu(x: f32, y: f32, w: f32, h: f32, vw: f32, vh: f32, anchor: Option<Rect>) -> (f32, f32) {
     if let Some(a) = anchor {
         let left = if a.left + w + MENU_M > vw { MENU_M.max(a.right - w) } else { a.left };
         let top = if a.bottom + h + MENU_M > vh { MENU_M.max(a.top - h) } else { a.bottom };
@@ -49,22 +49,22 @@ pub fn place_menu(x: f32, y: f32, w: f32, h: f32, vw: f32, vh: f32, anchor: Opti
 }
 
 /// A submenu beside its row: to the right, else the left; clamped vertically.
-pub fn place_submenu(parent: Rect, w: f32, h: f32, vw: f32, vh: f32) -> (f32, f32) {
+pub(crate) fn place_submenu(parent: Rect, w: f32, h: f32, vw: f32, vh: f32) -> (f32, f32) {
     let left = if parent.right + w + MENU_M > vw { MENU_M.max(parent.left - w) } else { parent.right };
     let top = MENU_M.max(parent.top.min(vh - h - MENU_M));
     (left, top)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CardPlace {
-    pub left: f32,
-    pub top: f32,
-    pub max_height: Option<f32>,
+pub(crate) struct CardPlace {
+    pub(crate) left: f32,
+    pub(crate) top: f32,
+    max_height: Option<f32>,
 }
 
 /// The one placement for every card and tooltip, kept inside the window. Below the anchor when it
 /// fits, else above it, else at the top margin with a max height.
-pub fn place_card(anchor: Rect, w: f32, h: f32, gap: f32, vw: f32, vh: f32) -> CardPlace {
+pub(crate) fn place_card(anchor: Rect, w: f32, h: f32, gap: f32, vw: f32, vh: f32) -> CardPlace {
     let left = EDGE.max(anchor.left.min(vw - EDGE - w));
     let room = vh - 2. * EDGE;
     if h > room {
@@ -78,7 +78,7 @@ pub fn place_card(anchor: Rect, w: f32, h: f32, gap: f32, vw: f32, vh: f32) -> C
 }
 
 /// Beside the anchor with its top on the anchor's, moved up just enough to fit (a hover card).
-pub fn place_card_top(anchor: Rect, w: f32, h: f32, vw: f32, vh: f32) -> CardPlace {
+pub(crate) fn place_card_top(anchor: Rect, w: f32, h: f32, vw: f32, vh: f32) -> CardPlace {
     let left = EDGE.max(anchor.left.min(vw - EDGE - w));
     let room = vh - 2. * EDGE;
     if h > room {
@@ -88,7 +88,7 @@ pub fn place_card_top(anchor: Rect, w: f32, h: f32, vw: f32, vh: f32) -> CardPla
 }
 
 /// Beside `anchor` on `right` or left (flipped when it doesn't fit), at its top: a menu row's tooltip.
-pub fn place_beside(anchor: Rect, w: f32, h: f32, right_side: bool, vw: f32, vh: f32) -> (f32, f32) {
+pub(crate) fn place_beside(anchor: Rect, w: f32, h: f32, right_side: bool, vw: f32, vh: f32) -> (f32, f32) {
     let right = anchor.right + GAP;
     let left = anchor.left - GAP - w;
     let fits_right = right + w <= vw - EDGE;
@@ -98,7 +98,7 @@ pub fn place_beside(anchor: Rect, w: f32, h: f32, right_side: bool, vw: f32, vh:
 }
 
 /// POINTER_GAP right of the cursor, or left of it at the edge; at its height, inside the window.
-pub fn place_at_pointer(x: f32, y: f32, w: f32, h: f32, vw: f32, vh: f32) -> (f32, f32) {
+pub(crate) fn place_at_pointer(x: f32, y: f32, w: f32, h: f32, vw: f32, vh: f32) -> (f32, f32) {
     let mut left = x + POINTER_GAP;
     if left + w > vw - EDGE {
         left = x - POINTER_GAP - w;
@@ -108,7 +108,7 @@ pub fn place_at_pointer(x: f32, y: f32, w: f32, h: f32, vw: f32, vh: f32) -> (f3
 
 /// A popover: under its anchor, left-aligned (above with no room below), on screen; with no anchor,
 /// centred near the top.
-pub fn place_popover(anchor: Option<Rect>, w: f32, h: f32, vw: f32, vh: f32) -> (f32, f32) {
+pub(crate) fn place_popover(anchor: Option<Rect>, w: f32, h: f32, vw: f32, vh: f32) -> (f32, f32) {
     let Some(a) = anchor else { return (POPOVER_M.max(((vw - w) / 2.).round()), 72.) };
     let left = POPOVER_M.max(a.left.min(vw - w - POPOVER_M));
     let mut top = a.bottom + POPOVER_GAP;
@@ -118,14 +118,14 @@ pub fn place_popover(anchor: Option<Rect>, w: f32, h: f32, vw: f32, vh: f32) -> 
     (left, POPOVER_M.max(top.min(vh - h - POPOVER_M)))
 }
 
-/// `popoverRoom`: the most height a popover at `anchor` has, the larger room below it or above.
-pub fn popover_room(anchor: Rect, vh: f32) -> f32 {
+/// The most height a popover at `anchor` has, the larger room below it or above (web: `popoverRoom`).
+pub(crate) fn popover_room(anchor: Rect, vh: f32) -> f32 {
     (vh - POPOVER_M - anchor.bottom - POPOVER_GAP).max(anchor.top - POPOVER_GAP - POPOVER_M)
 }
 
 /// Which way an armed control's label grows, and how wide it may get: toward the side of `bounds`
 /// with room for it, `preferred` first; with room on neither, the roomier one, clipped.
-pub fn arm_placement(control: (f32, f32), bounds: (f32, f32), needed: f32, preferred: Option<bool>) -> (bool, f32) {
+pub(crate) fn arm_placement(control: (f32, f32), bounds: (f32, f32), needed: f32, preferred: Option<bool>) -> (bool, f32) {
     let (room_left, room_right) = (control.1 - bounds.0, bounds.1 - control.0);
     let roomier_right = room_right >= room_left;
     let first_right = preferred.unwrap_or(roomier_right);
@@ -136,7 +136,7 @@ pub fn arm_placement(control: (f32, f32), bounds: (f32, f32), needed: f32, prefe
 
 /// The span an armed label stays inside (`grow.ts`'s `armBounds`): the narrowest container
 /// (`arm::bounds`) the control sits across, else the window, less the edge either way.
-pub fn arm_bounds(control: Rect, containers: impl IntoIterator<Item = Rect>, vw: f32) -> (f32, f32) {
+pub(crate) fn arm_bounds(control: Rect, containers: impl IntoIterator<Item = Rect>, vw: f32) -> (f32, f32) {
     let window = (EDGE, vw - EDGE);
     containers
         .into_iter()
@@ -147,7 +147,7 @@ pub fn arm_bounds(control: Rect, containers: impl IntoIterator<Item = Rect>, vw:
 
 /// A child put where `place` says from its measured size and the window's. Use it as a root child,
 /// so its coordinates are the window's.
-pub struct Placed {
+pub(crate) struct Placed {
     child: AnyElement,
     place: Option<PlaceFn>,
     on_placed: Option<OnPlaced>,
@@ -156,13 +156,13 @@ pub struct Placed {
 type PlaceFn = Box<dyn FnOnce(Size<Pixels>, Size<Pixels>, &App) -> Point<Pixels>>;
 type OnPlaced = Box<dyn FnOnce(Bounds<Pixels>, &mut App)>;
 
-pub fn placed(child: impl IntoElement, place: impl FnOnce(Size<Pixels>, Size<Pixels>, &App) -> Point<Pixels> + 'static) -> Placed {
+pub(crate) fn placed(child: impl IntoElement, place: impl FnOnce(Size<Pixels>, Size<Pixels>, &App) -> Point<Pixels> + 'static) -> Placed {
     Placed { child: child.into_any_element(), place: Some(Box::new(place)), on_placed: None }
 }
 
 impl Placed {
     /// Told the child's window bounds, each frame.
-    pub fn on_placed(mut self, f: impl FnOnce(Bounds<Pixels>, &mut App) + 'static) -> Self {
+    pub(crate) fn on_placed(mut self, f: impl FnOnce(Bounds<Pixels>, &mut App) + 'static) -> Self {
         self.on_placed = Some(Box::new(f));
         self
     }

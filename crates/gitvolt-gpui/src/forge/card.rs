@@ -30,7 +30,7 @@ thread_local! {
     static CHIPS: RefCell<ChipForge> = RefCell::new(ChipForge::default());
 }
 
-pub fn set_chip_forge(tab: &crate::app::Tab, overrides: &serde_json::Value) {
+pub(crate) fn set_chip_forge(tab: &crate::app::Tab, overrides: &serde_json::Value) {
     CHIPS.with(|c| {
         let mut c = c.borrow_mut();
         c.tab = tab.id;
@@ -54,12 +54,12 @@ pub fn set_chip_forge(tab: &crate::app::Tab, overrides: &serde_json::Value) {
     });
 }
 
-pub fn chip_remote_kind(remote: &str) -> Option<ForgeKind> {
+pub(crate) fn chip_remote_kind(remote: &str) -> Option<ForgeKind> {
     CHIPS.with(|c| c.borrow().remote_kinds.get(remote).copied())
 }
 
 /// A chip's MR/PR: through one of its remote refs, else through its local branch's upstream.
-pub fn chip_badge(chip: &crate::model::Chip) -> Option<(u32, ForgeKind, ForgeMr)> {
+pub(crate) fn chip_badge(chip: &crate::model::Chip) -> Option<(u32, ForgeKind, ForgeMr)> {
     if chip.tag {
         return None;
     }
@@ -75,7 +75,7 @@ pub fn chip_badge(chip: &crate::model::Chip) -> Option<(u32, ForgeKind, ForgeMr)
 }
 
 /// A forge user's avatar: the picture the forge links to, else the email's, else initials.
-pub fn forge_avatar(user: &ForgeUser, size: f32) -> Div {
+pub(super) fn forge_avatar(user: &ForgeUser, size: f32) -> Div {
     let url = user.avatar_url.as_deref().map(str::trim).filter(|u| !u.is_empty());
     if let Some(picture) = url.and_then(crate::avatars::image_for_url) {
         return div().flex_none().size(px(size)).rounded_full().overflow_hidden().bg(theme::avatar_backdrop()).child(img(picture).size(px(size)).rounded_full());
@@ -83,8 +83,8 @@ pub fn forge_avatar(user: &ForgeUser, size: f32) -> Div {
     crate::details::avatar(&SharedString::from(user.name.clone()), user.email.as_deref().unwrap_or_default(), size)
 }
 
-/// `MrStateChip`: the state as a coloured chip, icon and word.
-pub fn state_chip(s: MrState, font: f32, pad_x: f32, pad_y: f32) -> Div {
+/// The state as a coloured chip, icon and word (web: `MrStateChip`).
+pub(super) fn state_chip(s: MrState, font: f32, pad_x: f32, pad_y: f32) -> Div {
     let (bg, fg) = match s {
         MrState::Open => (theme::mix(theme::green(), 0.15, transparent_black()), theme::green()),
         MrState::Merged | MrState::Merging => (theme::mix(theme::purple(), 0.15, transparent_black()), theme::purple()),
@@ -101,7 +101,7 @@ fn has_review_news(d: &ForgeMrDetail) -> bool {
 }
 
 /// The card's body: state chip, number and title, the author, the branches, then only what needs a look.
-pub fn mr_card(kind: ForgeKind, mr: &ForgeMr, detail: Option<&ForgeMrDetail>, error: Option<&str>, hint: Option<&str>, extra: Option<AnyElement>) -> Div {
+fn mr_card(kind: ForgeKind, mr: &ForgeMr, detail: Option<&ForgeMrDetail>, error: Option<&str>, hint: Option<&str>, extra: Option<AnyElement>) -> Div {
     let m = detail.map_or(mr, |d| &d.mr);
     let meta = || div().text_size(px(11.)).text_color(theme::text_secondary());
     let (from, to) = branches_parts(m);
@@ -139,7 +139,7 @@ pub fn mr_card(kind: ForgeKind, mr: &ForgeMr, detail: Option<&ForgeMrDetail>, er
 
 /// The hover card, with the MR/PR's detail loaded while it shows. Read inside a card's build: the view may be mid-update, so what
 /// it needs was mirrored into `CardData` before the frame.
-pub fn mr_card_live(tab: u32, kind: ForgeKind, mr: &ForgeMr, hint: Option<&str>, this: &WeakEntity<GitVolt>, cx: &mut App) -> AnyElement {
+pub(crate) fn mr_card_live(tab: u32, kind: ForgeKind, mr: &ForgeMr, hint: Option<&str>, this: &WeakEntity<GitVolt>, cx: &mut App) -> AnyElement {
     let (detail, error) = crate::forge::card::card_data(tab, mr.number, this, cx);
     let stack = crate::forge::stack::stack_line(tab, mr, this, cx);
     mr_card(kind, mr, detail.as_ref(), error.as_deref(), hint, stack).into_any_element()
@@ -147,7 +147,7 @@ pub fn mr_card_live(tab: u32, kind: ForgeKind, mr: &ForgeMr, hint: Option<&str>,
 
 /// What a card reads of the tab, from what the frame copied: a card's built while the view's being updated. It asks for the detail
 /// once the card's up, after the update.
-pub fn card_data(tab: u32, number: u64, this: &WeakEntity<GitVolt>, cx: &mut App) -> (Option<ForgeMrDetail>, Option<String>) {
+fn card_data(tab: u32, number: u64, this: &WeakEntity<GitVolt>, cx: &mut App) -> (Option<ForgeMrDetail>, Option<String>) {
     let (detail, error, fresh) = CHIPS.with(|c| {
         let c = c.borrow();
         (c.details.get(&number).cloned(), c.errors.get(&number).cloned(), c.fresh_at.get(&number).is_some_and(|at| super::poll::now_ms() - at < super::poll::DETAIL_MAX_AGE_MS))
@@ -162,7 +162,7 @@ pub fn card_data(tab: u32, number: u64, this: &WeakEntity<GitVolt>, cx: &mut App
 }
 
 /// The sidebar hover card's MR/PR block.
-pub fn branch_mr_block(tab: u32, upstream: Option<&str>, this: &WeakEntity<GitVolt>, cx: &mut App) -> Option<AnyElement> {
+pub(crate) fn branch_mr_block(tab: u32, upstream: Option<&str>, this: &WeakEntity<GitVolt>, cx: &mut App) -> Option<AnyElement> {
     let (kind, mr) = CHIPS.with(|c| {
         let c = c.borrow();
         Some((c.kind?, c.by_ref.get(upstream?)?.clone()))
@@ -172,7 +172,7 @@ pub fn branch_mr_block(tab: u32, upstream: Option<&str>, this: &WeakEntity<GitVo
 
 /// The badge: a state-coloured icon. A click opens the MR/PR's view and does nothing else (the row isn't selected, a double-click
 /// doesn't check out). With `card`, hovering shows its card.
-pub fn mr_badge(tab: u32, kind: ForgeKind, mr: &ForgeMr, size: f32, card: bool, cx: &mut Context<GitVolt>) -> AnyElement {
+pub(crate) fn mr_badge(tab: u32, kind: ForgeKind, mr: &ForgeMr, size: f32, card: bool, cx: &mut Context<GitVolt>) -> AnyElement {
     let number = mr.number;
     let key = format!("mr-badge:{tab}:{number}");
     let el = div()
@@ -205,7 +205,7 @@ thread_local! {
 }
 const MAX_USERS: usize = 500;
 
-pub fn show_user_card(env: (u32, String), user: String, bounds: Bounds<Pixels>, api: std::sync::Arc<gitvolt_core::api::Api>, rt: tokio::runtime::Handle, cx: &mut App) {
+pub(crate) fn show_user_card(env: (u32, String), user: String, bounds: Bounds<Pixels>, api: std::sync::Arc<gitvolt_core::api::Api>, rt: tokio::runtime::Handle, cx: &mut App) {
     let (repo, remote) = env;
     let key = format!("{repo}\0{remote}\0{}", user.to_lowercase());
     let known = USERS.with_borrow(|u| u.contains_key(&key));

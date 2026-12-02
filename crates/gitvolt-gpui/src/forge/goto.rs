@@ -10,14 +10,14 @@ use gpui::*;
 
 /// A forge page's project: `host[:port]` in lower case, and its path.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProjectRef {
-    pub host: String,
-    pub project: String,
-    pub forge: ForgeKind,
+pub(crate) struct ProjectRef {
+    host: String,
+    project: String,
+    forge: ForgeKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ForgeTarget {
+pub(crate) enum ForgeTarget {
     /// A forge URL (`url`, `at`), or `!12` / `#12` / `group/project!12` (`sigil`).
     Mr { number: u64, url: Option<String>, at: Option<ProjectRef>, project: Option<String>, sigil: Option<char> },
     Commit { sha: String, url: String, at: ProjectRef },
@@ -99,7 +99,7 @@ fn page_of(kind: ForgeKind, rest: &str) -> Option<Page> {
 }
 
 /// What an `http(s)` URL names on a forge; `None` when it's no such page.
-pub fn classify_url(s: &str) -> Option<ForgeTarget> {
+pub(crate) fn classify_url(s: &str) -> Option<ForgeTarget> {
     let scheme_end = s.find("://")?;
     if !matches!(s[..scheme_end].to_ascii_lowercase().as_str(), "http" | "https") {
         return None;
@@ -151,7 +151,7 @@ pub fn classify_url(s: &str) -> Option<ForgeTarget> {
 }
 
 /// `!12`, `#12`, `group/project!12`.
-pub fn classify_short(s: &str) -> Option<ForgeTarget> {
+pub(crate) fn classify_short(s: &str) -> Option<ForgeTarget> {
     let at = s.rfind(['!', '#'])?;
     let digits = &s[at + 1..];
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -166,7 +166,7 @@ pub fn classify_short(s: &str) -> Option<ForgeTarget> {
 }
 
 /// The first split of `parts` whose tail is a tracked file: the ref and the path.
-pub fn split_ref_path(parts: &[String], known: &std::collections::HashSet<&str>) -> Option<(String, String)> {
+fn split_ref_path(parts: &[String], known: &std::collections::HashSet<&str>) -> Option<(String, String)> {
     (1..parts.len()).find_map(|i| {
         let path = parts[i..].join("/");
         known.contains(path.as_str()).then(|| (parts[..i].join("/"), path))
@@ -204,8 +204,8 @@ enum PageKind {
 }
 
 impl GitVolt {
-    /// `matchTab`: the index of the tab whose forge project this exactly is; failing that, by its remotes. A tab not shown yet has
-    /// nothing loaded and isn't looked in. `near`: a tab whose remote was the project, for the message.
+    /// The index of the tab whose forge project this exactly is; failing that, by its remotes. A tab not shown yet has
+    /// nothing loaded and isn't looked in. `near`: a tab whose remote was the project, for the message (web: `matchTab`).
     fn tab_of(&self, at: &ProjectRef, page: PageKind) -> (Option<usize>, Option<usize>) {
         let wanted = format!("{}/{}", at.host, at.project);
         let project_of = |t: &crate::app::Tab| t.forge.project.as_ref().filter(|_| t.forge.kind.is_some()).map(|p| without_scheme(&p.web_url).to_string());
@@ -235,7 +235,7 @@ impl GitVolt {
         }
     }
 
-    pub fn go_to_forge(&mut self, target: ForgeTarget, cx: &mut Context<Self>) {
+    pub(crate) fn go_to_forge(&mut self, target: ForgeTarget, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
         match target {
             ForgeTarget::Mr { number, url, at: Some(at), .. } => {
@@ -331,7 +331,7 @@ impl GitVolt {
     }
 
     /// A Markdown file's `!12`: its view when the forge says it's an MR/PR, else the page (`#n` may be an issue).
-    pub fn forge_open_or_browse(&mut self, number: u64, url: String, cx: &mut Context<Self>) {
+    pub(crate) fn forge_open_or_browse(&mut self, number: u64, url: String, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.get(self.active) else { return };
         let tab = t.id;
         if t.forge.kind.is_none() {

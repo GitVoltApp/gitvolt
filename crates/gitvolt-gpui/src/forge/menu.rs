@@ -10,14 +10,14 @@ use gitvolt_core::forge::types::{ForgeMr, MrState};
 use gitvolt_core::forge::ForgeKind;
 use gpui::*;
 
-pub const NOT_LOCAL: &str = "Not in this repository yet: fetch or check out first";
+const NOT_LOCAL: &str = "Not in this repository yet: fetch or check out first";
 
 fn bare(p: &str) -> String {
     p.trim().trim_end_matches('/').trim_end_matches(".git").to_lowercase()
 }
 
 /// The MR's source project couldn't be read: GitHub's "" (a deleted fork), GitLab's `project <id>`.
-pub fn unreadable_source(mr: &ForgeMr) -> bool {
+pub(super) fn unreadable_source(mr: &ForgeMr) -> bool {
     mr.source_project.is_empty() || mr.source_project.strip_prefix("project ").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
@@ -38,12 +38,12 @@ fn open_run(this: &WeakEntity<GitVolt>, url: String) -> impl Fn(&mut Window, &mu
 
 impl GitVolt {
     /// A link through the core, which opens only `http`, `https` and `mailto`.
-    pub fn forge_open_url(&self, url: String) {
+    pub(super) fn forge_open_url(&self, url: String) {
         let api = self.api.clone();
         self.rt.spawn(async move { api.dispatch(gitvolt_core::api::Request::OpenUrl { url }).await });
     }
 
-    pub fn mr_rows(&self, mr: &ForgeMr, kind: ForgeKind, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn mr_rows(&self, mr: &ForgeMr, kind: ForgeKind, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(t) = self.tabs.get(self.active) else { return Vec::new() };
         let tab = t.id;
         let number = mr.number;
@@ -104,7 +104,7 @@ impl GitVolt {
     }
 
     /// "Open MR !12" on a branch's menu and its last commit's, before the message's own rows, which open the browser.
-    pub fn commit_mr_rows(&self, chips: &[Chip], this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn commit_mr_rows(&self, chips: &[Chip], this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(t) = self.tabs.get(self.active) else { return Vec::new() };
         let Some(kind) = t.forge.kind else { return Vec::new() };
         let tab = t.id;
@@ -130,7 +130,7 @@ impl GitVolt {
     }
 
     /// `Open !12`: an MR/PR named in the commit's message, on the forge, in the browser.
-    pub fn commit_ref_rows(&self, refs: &[String], this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn commit_ref_rows(&self, refs: &[String], this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some((_, f)) = self.forge_of(None) else { return Vec::new() };
         let name = forge_name(f.kind);
         let mut seen: Vec<String> = Vec::new();
@@ -147,7 +147,7 @@ impl GitVolt {
     }
 
     /// `Create merge request…`: a local branch with none open yet.
-    pub fn create_mr_rows(&self, branch: Option<&Chip>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn create_mr_rows(&self, branch: Option<&Chip>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(c) = branch.filter(|c| c.local) else { return Vec::new() };
         let name = c.name.to_string();
         let Some(kind) = self.create_target(Some(&name), Some(c)) else { return Vec::new() };
@@ -160,7 +160,7 @@ impl GitVolt {
     }
 
     /// The commit's `Forge link`, last of the copy group.
-    pub fn commit_forge_row(&self, sha: &str, branch: Option<&Chip>, this: &WeakEntity<GitVolt>) -> Option<MenuRow> {
+    pub(crate) fn commit_forge_row(&self, sha: &str, branch: Option<&Chip>, this: &WeakEntity<GitVolt>) -> Option<MenuRow> {
         let remote_branch = branch.and_then(|b| {
             let mut all: Vec<_> = b.remotes.iter().collect();
             all.sort_by_key(|(r, _)| r != "origin");
@@ -183,13 +183,13 @@ impl GitVolt {
     }
 
     /// A tag's page.
-    pub fn tag_forge_rows(&self, tag: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn tag_forge_rows(&self, tag: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some((_, f)) = self.forge_of(None) else { return Vec::new() };
         vec![simple_row("tag.forgeLink", urls::branch_url(&f, tag), &format!("the tag's page on {}", forge_name(f.kind)), this)]
     }
 
     /// A remote's project page, and "Use as the main remote".
-    pub fn remote_forge_rows(&self, remote: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn remote_forge_rows(&self, remote: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some((t, f)) = self.forge_of(Some(remote)) else { return Vec::new() };
         let mut rows = vec![simple_row("sidebar.forgeLink", urls::repo_url(&f), &format!("the project on {}", forge_name(f.kind)), this)];
         let on = t.forge.target_chosen && t.forge.target.as_deref() == Some(remote);
@@ -216,7 +216,7 @@ impl GitVolt {
     }
 
     /// The file's `Forge link` (the branch's page, a permalink, or Open). `at`: the commit whose branch the link goes by.
-    pub fn file_forge_rows(&self, path: &str, sha: Option<&str>, at: Option<&str>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn file_forge_rows(&self, path: &str, sha: Option<&str>, at: Option<&str>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let up = at.and_then(|a| urls::upstream_of(tab, a));
         let Some((_, f)) = self.forge_of(up.as_ref().map(|u| u.0.as_str())) else { return Vec::new() };
@@ -253,7 +253,7 @@ impl GitVolt {
     }
 
     /// The diff's `Forge link`: the file at the lines. Nothing where no link can be made.
-    pub fn monaco_forge_rows(&self, path: &str, sha: Option<&str>, at: Option<&str>, lines: (u32, u32), this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn monaco_forge_rows(&self, path: &str, sha: Option<&str>, at: Option<&str>, lines: (u32, u32), this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let up = at.and_then(|a| urls::upstream_of(tab, a));
         let Some((_, f)) = self.forge_of(up.as_ref().map(|u| u.0.as_str())) else { return Vec::new() };

@@ -12,10 +12,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Oklch {
-    pub l: f64,
-    pub c: f64,
-    pub h: f64,
+struct Oklch {
+    l: f64,
+    c: f64,
+    h: f64,
 }
 
 fn to_linear(n: u8) -> f64 {
@@ -45,7 +45,7 @@ fn in_gamut(rgb: &[f64; 3]) -> bool {
 }
 
 /// Unrounded, so a round trip is exact. A grey reads chroma 0, hue 0.
-pub fn to_oklch(c: Col) -> Oklch {
+fn to_oklch(c: Col) -> Oklch {
     let (r, g, b) = (to_linear(c.r), to_linear(c.g), to_linear(c.b));
     let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
     let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
@@ -58,7 +58,7 @@ pub fn to_oklch(c: Col) -> Oklch {
 }
 
 /// The most chroma, up to `limit`, sRGB holds at lightness `l` and hue `h`.
-pub fn max_chroma(l: f64, h: f64, limit: f64) -> f64 {
+fn max_chroma(l: f64, h: f64, limit: f64) -> f64 {
     if in_gamut(&linear_of(l, limit, h)) {
         return limit;
     }
@@ -75,14 +75,14 @@ pub fn max_chroma(l: f64, h: f64, limit: f64) -> f64 {
 }
 
 /// An OKLCH as sRGB bytes: outside the gamut it gives up chroma at the same lightness and hue.
-pub fn from_oklch(p: Oklch, a: f32) -> Col {
+fn from_oklch(p: Oklch, a: f32) -> Col {
     let l = p.l.clamp(0., 100.);
     let [r, g, b] = linear_of(l, max_chroma(l, p.h, p.c.max(0.)), p.h);
     Col { r: to_byte(r), g: to_byte(g), b: to_byte(b), a }
 }
 
 /// An OKLCH's bytes, or `None` outside the gamut: the square, pixel by pixel.
-pub fn oklch_pixel(l: f64, c: f64, h: f64) -> Option<[u8; 3]> {
+fn oklch_pixel(l: f64, c: f64, h: f64) -> Option<[u8; 3]> {
     let rgb = linear_of(l, c, h);
     in_gamut(&rgb).then(|| [to_byte(rgb[0]), to_byte(rgb[1]), to_byte(rgb[2])])
 }
@@ -94,7 +94,7 @@ const WIDTH: f32 = 236.;
 const SQUARE_W: f32 = WIDTH - 22.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Slot {
+enum Slot {
     Square,
     Hue,
     Alpha,
@@ -102,14 +102,14 @@ pub enum Slot {
     Chroma,
 }
 
-pub type OnValue = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+type OnValue = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
-pub struct PickerState {
+pub(crate) struct PickerState {
     key: SharedString,
     label: SharedString,
     alpha: bool,
     original: Col,
-    pub cur: Col,
+    cur: Col,
     oklch_tab: bool,
     held: Option<Oklch>,
     hex: Entity<TextInput>,
@@ -153,7 +153,7 @@ fn same_rgb(x: Col, y: Col) -> bool {
 
 /// A swatch's fill over the checkerboard (`.colour-swatch`), that opens the picker on a press.
 #[allow(clippy::too_many_arguments)]
-pub fn swatch(key: impl Into<SharedString>, value: &str, label: impl Into<SharedString>, alpha: bool, size_px: f32, on_preview: OnValue, on_commit: OnValue, on_cancel: Action, cx: &App) -> AnyElement {
+pub(crate) fn swatch(key: impl Into<SharedString>, value: &str, label: impl Into<SharedString>, alpha: bool, size_px: f32, on_preview: OnValue, on_commit: OnValue, on_cancel: Action, cx: &App) -> AnyElement {
     let key: SharedString = key.into();
     let label: SharedString = label.into();
     let open = Ui::get(cx).colour.as_ref().is_some_and(|p| p.key == key);
@@ -206,7 +206,7 @@ fn checker(w: f32, h: f32, cell: f32) -> impl IntoElement {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn open_picker(key: SharedString, value: &str, alpha: bool, label: SharedString, on_preview: OnValue, on_commit: OnValue, on_cancel: Action, window: &mut Window, cx: &mut App) {
+fn open_picker(key: SharedString, value: &str, alpha: bool, label: SharedString, on_preview: OnValue, on_commit: OnValue, on_cancel: Action, window: &mut Window, cx: &mut App) {
     super::tooltip::hide(cx);
     let original = Col::parse(value).unwrap_or(Col::opaque(0, 0, 0));
     let hex = cx.new(|cx| {
@@ -237,7 +237,7 @@ pub fn open_picker(key: SharedString, value: &str, alpha: bool, label: SharedStr
     cx.refresh_windows();
 }
 
-pub fn is_open(cx: &App) -> bool {
+pub(crate) fn is_open(cx: &App) -> bool {
     Ui::get(cx).colour.is_some()
 }
 
@@ -316,13 +316,13 @@ fn take(window: &mut Window, cx: &mut App) -> Option<Box<PickerState>> {
     Some(p)
 }
 
-pub fn commit(window: &mut Window, cx: &mut App) {
+fn commit(window: &mut Window, cx: &mut App) {
     let Some(p) = take(window, cx) else { return };
     let value = p.out(p.cur);
     (p.on_commit)(&value, window, cx);
 }
 
-pub fn cancel(window: &mut Window, cx: &mut App) {
+fn cancel(window: &mut Window, cx: &mut App) {
     let Some(p) = take(window, cx) else { return };
     (p.on_cancel)(window, cx);
 }
