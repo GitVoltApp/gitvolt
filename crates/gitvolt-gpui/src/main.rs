@@ -42,6 +42,7 @@ mod merge;
 mod model;
 mod open;
 mod open_in;
+mod page_export;
 mod ops;
 mod palette;
 mod pdf;
@@ -154,11 +155,11 @@ fn with_openers(api: Api, shell_env: Option<Arc<ShellEnv>>) -> Api {
         Some(chooser) => api.with_chooser(chooser),
         None => api,
     };
-    match gitvolt_core::paths::cache_base() {
+    match (gitvolt_core::paths::cache_base(), page_export::open_cache()) {
         // `GITVOLT_NO_AVATARS`: checks on fixtures ask no one for their fictional authors' pictures.
-        Some(cache) if std::env::var_os("GITVOLT_NO_AVATARS").is_none() => api.with_open_cache(cache.join(APP_DIR).join("open")).with_avatars(Arc::new(Gravatar::new(cache.join(APP_DIR).join("avatars"), DEFAULT_BASE_URL)) as Arc<dyn AvatarProvider>),
-        Some(cache) => api.with_open_cache(cache.join(APP_DIR).join("open")),
-        None => api,
+        (Some(cache), Some(open)) if std::env::var_os("GITVOLT_NO_AVATARS").is_none() => api.with_open_cache(open).with_avatars(Arc::new(Gravatar::new(cache.join(APP_DIR).join("avatars"), DEFAULT_BASE_URL)) as Arc<dyn AvatarProvider>),
+        (_, Some(open)) => api.with_open_cache(open),
+        _ => api,
     }
 }
 

@@ -113,7 +113,7 @@ const MAX_DEPTH: usize = 100;
 const MAX_ATTRS: usize = 64;
 
 /// `haystack`'s first `needle`, whose letters are lower case, in any case: without a copy, however often it's asked.
-fn find_ci(haystack: &str, needle: &str) -> Option<usize> {
+pub(crate) fn find_ci(haystack: &str, needle: &str) -> Option<usize> {
     let (h, n) = (haystack.as_bytes(), needle.as_bytes());
     h.windows(n.len()).position(|w| w.eq_ignore_ascii_case(n))
 }
@@ -331,7 +331,7 @@ impl Builder {
 }
 
 /// A start tag from just after its `<`: its name, attributes, whether it's self-closed, and where it ends.
-fn read_tag(s: &str, from: usize) -> (String, Vec<(String, String)>, bool, usize) {
+pub(crate) fn read_tag(s: &str, from: usize) -> (String, Vec<(String, String)>, bool, usize) {
     let b = s.as_bytes();
     let mut i = from;
     while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'/' && b[i] != b'>' {

@@ -145,6 +145,34 @@ fn side_request(repo: u32, tab_worktree: &str, file: &FileChange, opener: &str, 
     Some(serde_json::from_value(side.clone()).map(|source| Request::OpenIn { repo: crate::app::core_repo(repo), worktree, path, line: None, opener: opener.to_string(), source: Some(source), fallback: None }))
 }
 
+/// The revision a stored side of a page reads its relative files from (web: the side's `PageSource` commit): the commit
+/// it's at; a commit's old side its first parent, a compare's its from; a WIP list's the working tree, as the web's.
+/// `None`: a working-tree side, which opens in place among its files, or a revision this tab can't tell.
+pub(crate) fn page_revision(tab: &Tab, file: &FileChange, old: bool) -> Option<gitvolt_core::payload::BlobSource> {
+    use gitvolt_core::payload::BlobSource;
+    let side = if old { &file.old } else { &file.new };
+    let at = |c: &str| (!c.is_empty()).then(|| BlobSource::AtCommit { commit: c.to_string() });
+    match side["kind"].as_str() {
+        Some("atCommit") => return at(side["commit"].as_str().unwrap_or_default()),
+        Some("object") => {}
+        _ => return None,
+    }
+    match &file.origin {
+        Origin::Wip { worktree, .. } => Some(BlobSource::Worktree { worktree: worktree.clone() }),
+        Origin::Commit { id } if id.is_empty() => match (&tab.compare, old) {
+            (Some(c), true) => at(&c.from),
+            (Some(crate::selection::Compare { to: crate::selection::CompareTo::Commit(to), .. }), false) => at(to),
+            (Some(crate::selection::Compare { to: crate::selection::CompareTo::Worktree(w), .. }), false) => Some(BlobSource::Worktree { worktree: w.clone() }),
+            (None, _) => None,
+        },
+        Origin::Commit { id } if !old => at(id),
+        Origin::Commit { id } => {
+            let from_graph = tab.graph.as_ref().and_then(|g| g.by_sha.get(id.as_str()).and_then(|i| g.rows.get(*i)).and_then(|r| r.parents.first().cloned()));
+            at(&from_graph.or_else(|| tab.commit.as_ref().and_then(|c| c.parents.first()).map(|p| p.to_string()))?)
+        }
+    }
+}
+
 /// The opener a side opens in its own app with (a page in the browser, a film in the player): the system's default
 /// app, else its Open With chooser (the web's).
 fn browser_opener(list: &[Opener]) -> Option<&Opener> {
@@ -217,8 +245,24 @@ impl GitVolt {
         if cfg!(test) {
             return;
         }
+        // A stored page takes the files it uses along, beside its copy (`page_export`).
+        let page = match &request {
+            Request::OpenIn { path, source: Some(source), repo, .. } if is_html(path) => {
+                let key = crate::page_export::copy_key(source);
+                let revision = page_revision(tab, &file, old);
+                key.zip(revision).zip(crate::page_export::open_cache()).map(|((key, revision), cache)| (*repo, path.clone(), source.clone(), revision, cache, key))
+            }
+            _ => None,
+        };
         let api = self.api.clone();
-        let done = self.rt.spawn(async move { api.dispatch(request).await });
+        let done = self.rt.spawn(async move {
+            if let Some((repo, path, source, revision, cache, key)) = page
+                && let Ok(gitvolt_core::api::Reply::Bytes(html)) = api.call(Request::BlobBytes { repo, path: path.clone(), side: source }).await
+            {
+                crate::page_export::export_assets(&api, repo, &path, &String::from_utf8_lossy(&html), &revision, &cache, &key).await;
+            }
+            api.dispatch(request).await
+        });
         cx.spawn(async move |this, cx| {
             let failure = match done.await {
                 Ok(Ok(_)) => None,
