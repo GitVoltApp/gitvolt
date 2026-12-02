@@ -245,6 +245,9 @@ impl GitVolt {
         // Tabs on repositories the next profile doesn't show stop being watched.
         let api = self.api.clone();
         let ids: Vec<u32> = self.tabs.iter().filter(|t| !t.is_open_tab()).map(|t| crate::app::core_repo(t.id)).collect();
+        for t in self.tabs.iter().filter(|t| !t.is_open_tab()) {
+            self.release_repo(t.state_id.clone());
+        }
         self.rt.spawn(async move {
             for repo in ids {
                 api.dispatch(gitvolt_core::api::Request::UnwatchRepo { repo }).await.ok();

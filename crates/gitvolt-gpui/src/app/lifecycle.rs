@@ -16,6 +16,27 @@ impl GitVolt {
     }
 
     /// A tab id free on `repo`: the first tab is plainly the repository's id.
+    /// Tab `holder` (its state id) shows `repo`: the core lets go of a repository no tab holds, with its caches and
+    /// its watcher (`ui/src/app/watch.ts`'s `holdRepo`). A lost hold only keeps the handle until a later one.
+    pub(crate) fn hold_repo(&self, holder: String, repo: u32) {
+        if cfg!(test) {
+            self.sent.borrow_mut().push(crate::write::call("holdRepo", serde_json::json!({ "holder": holder, "repo": repo })));
+            return;
+        }
+        let api = self.api.clone();
+        self.rt.spawn(async move { api.dispatch(Request::HoldRepo { holder, repo }).await });
+    }
+
+    /// Tab `holder` closed: the last tab holding its repository lets go of it (`releaseRepo`).
+    pub(crate) fn release_repo(&self, holder: String) {
+        if cfg!(test) {
+            self.sent.borrow_mut().push(crate::write::call("releaseRepo", serde_json::json!({ "holder": holder })));
+            return;
+        }
+        let api = self.api.clone();
+        self.rt.spawn(async move { api.dispatch(Request::ReleaseRepo { holder }).await });
+    }
+
     fn free_tab_id(&self, repo: u32) -> u32 {
         (0..).map(|n| repo | (n << CORE_BITS)).find(|id| !self.tabs.iter().any(|t| t.id == *id)).unwrap_or(repo)
     }
@@ -72,7 +93,10 @@ impl GitVolt {
                         }
                         if let Some(s) = spot {
                             let on = this.tabs[i].id;
-                            this.tabs.remove(s);
+                            let gone = this.tabs.remove(s);
+                            if !gone.is_open_tab() {
+                                this.release_repo(gone.state_id);
+                            }
                             this.active = this.tabs.iter().position(|t| t.id == on).unwrap_or(0);
                         }
                     } else {
@@ -119,6 +143,7 @@ impl GitVolt {
             tab.state_id = s;
         }
         let state = tab.state_id.clone();
+        self.hold_repo(state.clone(), core_repo(id));
         self.restore_columns(&mut tab);
         self.tabs.insert(at.min(self.tabs.len()), tab);
         self.load_lfs(id, false, false, cx);
@@ -302,6 +327,7 @@ impl GitVolt {
         }
         let tab = self.tabs.remove(ix);
         if !tab.is_open_tab() {
+            self.release_repo(tab.state_id.clone());
             self.closed_tabs.push(crate::tabs::ClosedTab { path: tab.worktree.clone(), alias: tab.alias.clone(), index: ix });
             if self.closed_tabs.len() > 20 {
                 self.closed_tabs.remove(0);
@@ -348,3 +374,22 @@ impl GitVolt {
 struct SendGraph(GraphView);
 
 struct SendSections(Vec<Section>);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[gpui::test]
+    fn a_closed_tab_lets_go_of_its_repository(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 0);
+        let holder = window.read_with(&cx, |v, _| v.tabs[0].state_id.clone()).unwrap();
+        window.update(&mut cx, |v, _, cx| v.close_tab(0, cx)).unwrap();
+        let sent = window.read_with(&cx, |v, _| v.sent.borrow().clone()).unwrap();
+        assert!(sent.contains(&crate::write::call("releaseRepo", serde_json::json!({ "holder": holder }))), "{sent:?}");
+        // The Open tab that takes its place holds nothing, and lets go of nothing when it closes.
+        window.update(&mut cx, |v, _, cx| v.close_tab(0, cx)).unwrap();
+        let releases = window.read_with(&cx, |v, _| v.sent.borrow().iter().filter(|s| s["method"] == "releaseRepo").count()).unwrap();
+        assert_eq!(releases, 1);
+    }
+}
