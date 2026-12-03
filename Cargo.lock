@@ -3184,6 +3184,7 @@ dependencies = [
  "gitvolt-graph",
  "gpui",
  "gpui_platform",
+ "gpui_wgpu",
  "hayro",
  "image",
  "libc",

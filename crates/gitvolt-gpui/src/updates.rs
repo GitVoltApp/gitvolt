@@ -1,7 +1,8 @@
 //! GitVolt's own updates (`ui/src/updates/`): the status bar's pill and the dialog, showing the core's `UpdateState`, and Install
-//! and restart, which downloads, installs and restarts in one go. This build's updater has no source of releases (it isn't what
-//! gets installed yet; `main.rs`'s `NoReleases`), so it never asks any host: the state stays idle, Help › Check for updates says
-//! so, and the views are there for when it is. The updater's there for the restart it can do (`Request::RelaunchApp`).
+//! and restart, which downloads, installs and restarts in one go. Where the releases come from is `release_source`: GitVolt's
+//! GitHub releases for a packaged build, which installs as GitVolt (`main.rs`'s `PACKAGED`), and none otherwise (`main.rs`'s
+//! `NoReleases`): a build from `target/` and the preview never ask any host, and Help › Check for updates says so. The updater's
+//! there for the restart either can do (`Request::RelaunchApp`).
 
 use crate::app::{GitVolt, icon};
 use crate::md::view::{Content, MdOptions, MdView};
@@ -13,10 +14,73 @@ use gpui::prelude::*;
 use gpui::*;
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const DIALOG: &str = "update-dialog";
+
+/// Where this build's updates come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Releases {
+    /// None: a build from `target/`, or the preview, whose packages aren't GitVolt's.
+    None,
+    /// GitVolt's releases on GitHub (core's `RELEASES_REPO`).
+    GitHub,
+    /// A fake GitHub on this machine (`GITVOLT_TEST_FORGE`, the harness's or a test's): its API under `<base>/github`, the
+    /// downloads under `<base>/github-releases`, redirecting to `<base>/github-objects`.
+    Test(String),
+}
+
+/// The release source: a test's fake GitHub when `GITVOLT_TEST_FORGE` names one on this machine; no host at all for any other
+/// value (`off`, a scripted run's); else GitHub when packaged, none otherwise.
+pub(crate) fn release_source(packaged: bool, test_forge: Option<&str>) -> Releases {
+    match test_forge {
+        Some(base) if base.starts_with("http://127.0.0.1:") => Releases::Test(base.trim_end_matches('/').to_string()),
+        Some(_) => Releases::None,
+        None if packaged => Releases::GitHub,
+        None => Releases::None,
+    }
+}
+
+/// Whether a scripted run updates: only from a test's fake GitHub (`scripts/test-gpui-macos-upgrade.sh` clicks through the
+/// `.dmg` update that way, where no input can be sent to the window), never from GitHub itself.
+pub(crate) fn scripted_updates(releases: &Releases) -> bool {
+    matches!(releases, Releases::Test(_))
+}
+
+/// Where a package puts its files beside the binary (`install-kind`, the notices in `licenses/`): the binary's folder (the Linux
+/// packages' `/usr/share/GitVolt`, Windows' install folder), or on macOS the bundle's `Contents/Resources`.
+pub(crate) fn resources_dir(exe: &Path, macos: bool) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    if macos {
+        return Some(dir.parent()?.join("Resources"));
+    }
+    Some(dir.to_path_buf())
+}
+
+/// This build's version as the app shows it (`AppInfo`'s `appVersion`): without a local package build's `+<stamp>.<sha>`.
+pub(crate) fn app_version() -> String {
+    gitvolt_core::updates::version::Version::parse(crate::APP_VERSION)
+        .map_or_else(|| crate::APP_VERSION.to_string(), |v| v.without_build())
+}
+
+/// That stamp (`AppInfo`'s `build`), which About shows after the version.
+pub(crate) fn app_build() -> Option<String> {
+    gitvolt_core::updates::version::Version::parse(crate::APP_VERSION).and_then(|v| v.build().map(str::to_string))
+}
+
+static HAS_RELEASES: AtomicBool = AtomicBool::new(false);
+
+/// Set once at startup (`main.rs`): whether Check for updates can ask anyone.
+pub(crate) fn set_has_releases(yes: bool) {
+    HAS_RELEASES.store(yes, Ordering::Relaxed);
+}
+
+pub(crate) fn has_releases() -> bool {
+    HAS_RELEASES.load(Ordering::Relaxed)
+}
 
 /// `percentOf`.
 fn percent_of(s: &Value) -> u32 {
@@ -233,7 +297,11 @@ impl GitVolt {
                     .update(cx, |v, cx| match answer {
                         Ok(Ok(outcome)) => {
                             let installed = outcome["outcome"] == "installed";
-                            // Windows: the installer took over and GitVolt is quitting. Manual: the dialog shows the command instead.
+                            // Windows: the installer took over, and waits for GitVolt's files: what's open is saved, and it quits.
+                            // Manual: the dialog shows the command instead.
+                            if outcome["outcome"] == "quitting" {
+                                v.quit_for_installer(cx);
+                            }
                             v.update_outcome = outcome;
                             cx.notify();
                             installed
@@ -475,11 +543,7 @@ impl GitVolt {
                         )
                     },
                 ))
-                .child(
-                    div()
-                        .text_color(theme::text_secondary())
-                        .child(format!("You have GitVolt {}.", env!("CARGO_PKG_VERSION"))),
-                )
+                .child(div().text_color(theme::text_secondary()).child(format!("You have GitVolt {}.", app_version())))
                 .child(notes)
                 .when_some(release["asset"].as_object().cloned(), |d, a| {
                     d.child(div().text_size(px(12.)).text_color(theme::text_secondary()).child(format!(
@@ -601,5 +665,44 @@ mod tests {
         assert_eq!(installs("none"), "");
         assert_eq!(release_day(Some("2026-10-19T08:00:00Z")), "Oct 19, 2026");
         assert_eq!(release_day(None), "");
+    }
+
+    #[test]
+    fn only_a_packaged_build_asks_github_and_a_test_only_this_machine() {
+        assert_eq!(release_source(true, None), Releases::GitHub);
+        assert_eq!(release_source(false, None), Releases::None);
+        assert_eq!(
+            release_source(false, Some("http://127.0.0.1:7433/")),
+            Releases::Test("http://127.0.0.1:7433".into())
+        );
+        assert_eq!(release_source(true, Some("http://127.0.0.1:7433")), Releases::Test("http://127.0.0.1:7433".into()));
+        assert_eq!(release_source(true, Some("off")), Releases::None);
+        assert_eq!(release_source(true, Some("https://github.com")), Releases::None);
+    }
+
+    #[test]
+    fn a_script_updates_only_from_a_fake_github_on_this_machine() {
+        assert!(scripted_updates(&release_source(true, Some("http://127.0.0.1:8765"))));
+        assert!(!scripted_updates(&release_source(true, None)), "never GitHub itself");
+        assert!(!scripted_updates(&release_source(true, Some("off"))));
+    }
+
+    #[test]
+    fn the_install_kind_is_read_where_each_package_puts_it() {
+        use gitvolt_core::updates::install::{InstallKind, detect_install_kind};
+        let tmp = std::env::temp_dir().join(format!("gitvolt-gpui-kind-{}", std::process::id()));
+        let linux = tmp.join("usr/share/GitVolt");
+        let mac = tmp.join("GitVolt.app/Contents");
+        std::fs::create_dir_all(&linux).unwrap();
+        std::fs::create_dir_all(mac.join("MacOS")).unwrap();
+        std::fs::create_dir_all(mac.join("Resources")).unwrap();
+        std::fs::write(linux.join("install-kind"), "rpm\n").unwrap();
+        std::fs::write(mac.join("Resources/install-kind"), "dmg\n").unwrap();
+        let kind = |exe: &Path, macos: bool| detect_install_kind(resources_dir(exe, macos).as_deref());
+        assert_eq!(kind(&linux.join("gitvolt"), false), InstallKind::Rpm);
+        assert_eq!(kind(&mac.join("MacOS/GitVolt"), true), InstallKind::Dmg);
+        // A build run from target/: no file, so only the release page.
+        assert_eq!(kind(&tmp.join("target/release/gitvolt-gpui"), false), InstallKind::Unpackaged);
+        std::fs::remove_dir_all(&tmp).ok();
     }
 }

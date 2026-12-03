@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: scripts/package-arch.sh <package.deb> [out-dir]
+# Usage: scripts/package-arch.sh [--gpui] <package.deb> [out-dir]
 #
 # Turns the built (and fix-deb'ed) .deb into an Arch package, GitVolt-<ver>-1-x86_64.pkg.tar.zst,
 # without makepkg (the build machine is Ubuntu). out-dir defaults to target/release/bundle/arch.
@@ -13,10 +13,14 @@
 # Archive order: .PKGINFO, .MTREE, then the payload; GNU tar, every entry root:root with one fixed
 # mtime (the version's +YYYYMMDDHHMM build stamp, or $SOURCE_DATE_EPOCH), zstd -19 (-3 for a local
 # build: scripts/package-compression.sh).
+# --gpui: the GPUI build's .deb (scripts/package-gpui-deb.sh): no chrome-sandbox (there must be none), its own notices,
+# the dictionary only if it has one, and its Recommends as optdepends.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 helper="$here/arch-pkg.py"
-deb=$(realpath "${1:?usage: package-arch.sh <package.deb> [out-dir]}")
+gpui=
+[ "${1:-}" = --gpui ] && { gpui=1; shift; }
+deb=$(realpath "${1:?usage: package-arch.sh [--gpui] <package.deb> [out-dir]}")
 out=${2:-target/release/bundle/arch}
 fail() { echo "package-arch: $*" >&2; exit 1; }
 [ -f "$deb" ] || fail "no such file: $deb"
@@ -30,6 +34,7 @@ epoch=${SOURCE_DATE_EPOCH:-$(python3 "$helper" stamp "$debver" 2>/dev/null || st
 pkgdesc=$(dpkg-deb -f "$deb" Description | head -1)
 mapfile -t depends < <(python3 "$helper" depends "$(dpkg-deb -f "$deb" Depends)")
 [ ${#depends[@]} -gt 0 ] || fail "no dependencies mapped"
+mapfile -t optdepends < <(python3 "$helper" optdepends "$(dpkg-deb -f "$deb" Recommends)" | sed '/^$/d')
 
 # The work dir sits next to the output, not in /tmp (often tmpfs): the payload is ~350 MB.
 work=$(mktemp -d "$out/.work.XXXXXX"); trap 'rm -rf "$work"' EXIT
@@ -51,17 +56,23 @@ mkdir "$work/pkg"
 tar -xpf "$work/data.tar" -C "$work/pkg" --no-same-owner
 [ -e "$work/pkg/.PKGINFO" ] && fail "the .deb's payload has a .PKGINFO"
 sandbox=$(find "$work/pkg" -name chrome-sandbox -type f)
-[ -n "$sandbox" ] || fail "no chrome-sandbox in the payload"
-chmod 4755 "$sandbox" # as the deb ships it; never drop the setuid bit
+if [ -n "$gpui" ]; then
+  [ -z "$sandbox" ] || fail "a chrome-sandbox in the GPUI build's payload"
+  notices=(LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt)
+else
+  [ -n "$sandbox" ] || fail "no chrome-sandbox in the payload"
+  chmod 4755 "$sandbox" # as the deb ships it; never drop the setuid bit
+  notices=(LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-ui.txt CEF-LICENSE.txt CHROMIUM-CREDITS.html.gz DICTIONARY-en-US-LICENSE.txt)
+  # The spell-check dictionary the app copies into Chromium's profile (PRIVACY.md).
+  [ -s "$work/pkg/usr/share/GitVolt/dictionaries/en-US-10-2.bdic" ] ||
+    fail "the .deb has no usr/share/GitVolt/dictionaries/en-US-10-2.bdic (or it's empty)"
+fi
 
 # The license notices (docs/licensing.md) are in the .deb's /usr/share/doc/gitvolt/. Arch looks
 # for license files in /usr/share/licenses/<pkg>/, so that is a symlink to the same directory.
-for f in LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-ui.txt CEF-LICENSE.txt CHROMIUM-CREDITS.html.gz DICTIONARY-en-US-LICENSE.txt; do
+for f in "${notices[@]}"; do
   [ -s "$work/pkg/usr/share/doc/gitvolt/$f" ] || fail "the .deb has no usr/share/doc/gitvolt/$f (or it's empty)"
 done
-# The spell-check dictionary the app copies into Chromium's profile (PRIVACY.md).
-[ -s "$work/pkg/usr/share/GitVolt/dictionaries/en-US-10-2.bdic" ] ||
-  fail "the .deb has no usr/share/GitVolt/dictionaries/en-US-10-2.bdic (or it's empty)"
 # How the package was installed (the update check picks the Arch package by it): `arch`, where
 # the .deb says `deb` (an edited file for arch-pkg.py verify, below).
 [ "$(cat "$work/pkg/usr/share/GitVolt/install-kind" 2>/dev/null)" = deb ] || fail "the .deb has no usr/share/GitVolt/install-kind saying deb"
@@ -99,6 +110,7 @@ size=$(python3 "$helper" size "$work/pkg")
   echo "arch = x86_64"
   printf 'license = %s\n' "${licenses[@]}"
   printf 'depend = %s\n' "${depends[@]}"
+  [ ${#optdepends[@]} -eq 0 ] || printf 'optdepend = %s\n' "${optdepends[@]}"
 } > "$work/pkg/.PKGINFO"
 chmod 644 "$work/pkg/.PKGINFO"
 python3 "$helper" mtree "$work/pkg" "$epoch" "$work/pkg/.MTREE"
@@ -117,8 +129,10 @@ mv "$work/meta.tar" "$work/pkg.tar"
 python3 "$helper" verify "$work/data.tar" "$work/pkg.tar" "${edited[@]}" >/dev/null
 [ "$(tar -tf "$work/pkg.tar" | head -2 | tr '\n' ' ')" = ".PKGINFO .MTREE " ] || fail "the archive doesn't start with .PKGINFO, .MTREE"
 [ "$(tar -xOf "$work/pkg.tar" usr/share/GitVolt/install-kind)" = arch ] || fail "the package's install-kind isn't arch"
-line=$(tar -tvf "$work/pkg.tar" | grep '/chrome-sandbox$') || fail "no chrome-sandbox in the package"
-[[ $line == -rwsr-xr-x\ root/root* ]] || fail "chrome-sandbox is not root:root 4755: $line"
+if [ -z "$gpui" ]; then
+  line=$(tar -tvf "$work/pkg.tar" | grep '/chrome-sandbox$') || fail "no chrome-sandbox in the package"
+  [[ $line == -rwsr-xr-x\ root/root* ]] || fail "chrome-sandbox is not root:root 4755: $line"
+fi
 
 rm -f "$out"/GitVolt-*-x86_64.pkg.tar.zst
 zstd "-$level" -T0 -q --rm "$work/pkg.tar" -o "$out/$name"

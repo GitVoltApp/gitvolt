@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: scripts/package-rpm.sh <package.deb> [out-dir]
+# Usage: scripts/package-rpm.sh [--gpui] <package.deb> [out-dir]
 #
 # Turns the built (and fix-deb'ed) .deb into an RPM for Fedora, RHEL and openSUSE,
 # GitVolt-<version>-1.x86_64.rpm, without rpmbuild (the build machine is Ubuntu). out-dir
@@ -17,10 +17,14 @@
 #   License  = MIT and the licenses of what the package bundles (arch-pkg.py licenses), as SPDX
 # File times are the version's +YYYYMMDDHHMM build stamp, or $SOURCE_DATE_EPOCH; zstd -19 (-3 for a
 # local build: scripts/package-compression.sh).
+# --gpui: the GPUI build's .deb (scripts/package-gpui-deb.sh): no chrome-sandbox (there must be none), its own notices,
+# the dictionary only if it has one; its Recommends and Vulkan driver become the RPM's Recommends (rpm-pkg.py).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 helper="$here/rpm-pkg.py"
-deb=$(realpath "${1:?usage: package-rpm.sh <package.deb> [out-dir]}")
+gpui=
+[ "${1:-}" = --gpui ] && { gpui=1; shift; }
+deb=$(realpath "${1:?usage: package-rpm.sh [--gpui] <package.deb> [out-dir]}")
 out=${2:-target/release/bundle/rpm}
 fail() { echo "package-rpm: $*" >&2; exit 1; }
 [ -f "$deb" ] || fail "no such file: $deb"
@@ -51,17 +55,23 @@ tar -xf "$work"/control.tar.* -C "$work/control"
 # chown, and the package records every file as root:root anyway.
 tar -xpf "$work/data.tar" -C "$work/pkg" --no-same-owner
 sandbox=$(find "$work/pkg" -name chrome-sandbox -type f)
-[ -n "$sandbox" ] || fail "no chrome-sandbox in the payload"
-chmod 4755 "$sandbox" # as the deb ships it; never drop the setuid bit
+if [ -n "$gpui" ]; then
+  [ -z "$sandbox" ] || fail "a chrome-sandbox in the GPUI build's payload"
+  notices=(LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt)
+else
+  [ -n "$sandbox" ] || fail "no chrome-sandbox in the payload"
+  chmod 4755 "$sandbox" # as the deb ships it; never drop the setuid bit
+  notices=(LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-ui.txt CEF-LICENSE.txt CHROMIUM-CREDITS.html.gz DICTIONARY-en-US-LICENSE.txt)
+  # The spell-check dictionary the app copies into Chromium's profile (PRIVACY.md).
+  [ -s "$work/pkg/usr/share/GitVolt/dictionaries/en-US-10-2.bdic" ] ||
+    fail "the .deb has no usr/share/GitVolt/dictionaries/en-US-10-2.bdic (or it's empty)"
+fi
 
 # The license notices (docs/licensing.md) are in the .deb's /usr/share/doc/gitvolt/; Fedora
 # looks in /usr/share/licenses/<pkg>/, so that is a symlink to the same directory.
-for f in LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-ui.txt CEF-LICENSE.txt CHROMIUM-CREDITS.html.gz DICTIONARY-en-US-LICENSE.txt; do
+for f in "${notices[@]}"; do
   [ -s "$work/pkg/usr/share/doc/gitvolt/$f" ] || fail "the .deb has no usr/share/doc/gitvolt/$f (or it's empty)"
 done
-# The spell-check dictionary the app copies into Chromium's profile (PRIVACY.md).
-[ -s "$work/pkg/usr/share/GitVolt/dictionaries/en-US-10-2.bdic" ] ||
-  fail "the .deb has no usr/share/GitVolt/dictionaries/en-US-10-2.bdic (or it's empty)"
 # How the package was installed (the update check picks the RPM by it): `rpm`, where the .deb
 # says `deb` (an edited file for rpm-pkg.py verify, below).
 [ "$(cat "$work/pkg/usr/share/GitVolt/install-kind" 2>/dev/null)" = deb ] || fail "the .deb has no usr/share/GitVolt/install-kind saying deb"

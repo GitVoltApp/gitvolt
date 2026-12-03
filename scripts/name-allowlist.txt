@@ -1,8 +1,8 @@
 # Files that keep the old name on purpose (the rename script skips them): negative tests that the
 # old names are refused, and the docs of the move. Task 12 adds the rest.
-crates/gitvolt-core/src/updates/install.rs
+crates/gitvolt-core/src/updates/install/tests.rs
 crates/gitvolt-core/src/updates/tests.rs
-crates/gitvolt-forge/src/updates.rs
+crates/gitvolt-forge/src/updates/tests.rs
 crates/gitvolt-harness/tests/it/updates.rs
 docs/releasing.md
 PRIVACY.md

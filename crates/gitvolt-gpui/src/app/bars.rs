@@ -840,7 +840,7 @@ pub(super) fn status_bar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl Into
             ),
         ))
         .when(!this.git_version.is_empty(), |d| d.child(format!("git {}", this.git_version)))
-        .child(concat!("GitVolt ", env!("CARGO_PKG_VERSION")))
+        .child(format!("GitVolt {}", crate::updates::app_version()))
 }
 
 /// The edges that take a resize: none in a maximized or fullscreen window, and none where it's tiled, as a window manager's own frame.

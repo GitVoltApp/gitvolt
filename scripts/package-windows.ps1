@@ -25,8 +25,14 @@
 # it in place, e.g. `signtool sign /fd sha256 /tr <timestamp url> /td sha256 /f <cert>`. It then
 # signs GitVolt.exe and GitVolt.dll (the bootstrap only loads a DLL signed with its own
 # certificate once it is signed itself), the NSIS installer and its uninstaller, and the MSI.
+#
+# -Gpui (`just package-gpui-windows`): GitVolt 2.0's installers, from the GPUI build (crates/gitvolt-gpui), in
+# target\release\bundle-gpui\windows\ under the same names. The same two installers (packaging\windows: the NSIS one's
+# install folder and uninstall entry, the MSI's UpgradeCode), so each replaces an installed 1.x of its kind, its CEF files
+# included; the staged folder is only GitVolt.exe (gitvolt-gpui built with GITVOLT_PACKAGED, its icon and version
+# information added, GPUI's own manifest kept) and licenses\ (scripts/licenses-gpui.sh). No CEF, UI build or dictionary.
 [CmdletBinding()]
-param()
+param([switch]$Gpui)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $ProgressPreference = 'SilentlyContinue' # Expand-Archive's progress bar slows it down
@@ -34,8 +40,8 @@ $ProgressPreference = 'SilentlyContinue' # Expand-Archive's progress bar slows i
 $root = Split-Path -Parent $PSScriptRoot
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
 $tools = Join-Path $target 'windows-tools'
-$stage = Join-Path $target 'release\windows\GitVolt'
-$out = Join-Path $target 'release\bundle\windows'
+$stage = Join-Path $target $(if ($Gpui) { 'release\windows-gpui\GitVolt' } else { 'release\windows\GitVolt' })
+$out = Join-Path $target $(if ($Gpui) { 'release\bundle-gpui\windows' } else { 'release\bundle\windows' })
 $conf = Get-Content -Raw (Join-Path $root 'crates\gitvolt-app\tauri.conf.json') | ConvertFrom-Json
 
 function Fail([string]$msg) { throw "package-windows: $msg" }
@@ -160,6 +166,66 @@ $copyright = (Select-String -Path (Join-Path $root 'LICENSE') -Pattern '^Copyrig
 if (-not $copyright) { Fail "no Copyright line in LICENSE" }
 $publisher = $product
 
+# A CARGO_INCREMENTAL=0 from the caller would override the release profile's (Cargo.toml).
+Remove-Item Env:CARGO_INCREMENTAL -ErrorAction SilentlyContinue
+if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '4' }
+$rcedit = Get-Rcedit
+$icon = Join-Path $root 'crates\gitvolt-app\icons\icon.ico'
+$common = @(
+  '--set-file-version', $numeric, '--set-product-version', $numeric,
+  '--set-version-string', 'ProductName', $product,
+  '--set-version-string', 'ProductVersion', $version,
+  '--set-version-string', 'FileVersion', $version,
+  '--set-version-string', 'CompanyName', $publisher,
+  '--set-version-string', 'LegalCopyright', $copyright,
+  '--set-version-string', 'Comments', $conf.bundle.shortDescription
+)
+
+function Invoke-Sign([string]$path) {
+  if (-not $env:GITVOLT_SIGN_COMMAND) { return }
+  Write-Host "signing $path"
+  & cmd.exe /d /c "$env:GITVOLT_SIGN_COMMAND `"$path`""
+  if ($LASTEXITCODE -ne 0) { Fail "GITVOLT_SIGN_COMMAND failed on $path" }
+}
+
+if ($Gpui) {
+  Write-Host "GitVolt $version (Windows $numeric), the GPUI build"
+
+  Step 'license notices (scripts/licenses-gpui.sh)'
+  $usr = Get-GitUsrBin
+  $env:PYTHON = $python
+  # Only for this step: Git's usr\bin also has a link.exe, which must not hide MSVC's from cargo.
+  $path = $env:PATH
+  $env:PATH = "$usr;$env:PATH"
+  Push-Location $root
+  try { Run (Join-Path $usr 'bash.exe') scripts/licenses-gpui.sh } finally { Pop-Location; $env:PATH = $path }
+
+  Step 'gitvolt-gpui, release, as GitVolt itself (GITVOLT_PACKAGED)'
+  $env:GITVOLT_BUILD_VERSION = $version
+  $env:GITVOLT_PACKAGED = '1'
+  Push-Location $root
+  try { Run cargo build --release --locked -p gitvolt-gpui } finally { Pop-Location; Remove-Item Env:GITVOLT_PACKAGED }
+  $exe = Join-Path $target 'release\gitvolt-gpui.exe'
+  if (-not (Test-Path $exe)) { Fail "the build made no $exe" }
+
+  Step "staging $stage"
+  if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+  New-Item -ItemType Directory -Force $stage, (Join-Path $stage 'licenses') | Out-Null
+  Copy-Item $exe (Join-Path $stage 'GitVolt.exe')
+  $licenses = Join-Path $target 'licenses-gpui'
+  foreach ($f in 'LICENSE', 'THIRD-PARTY-NOTICES-rust.txt', 'THIRD-PARTY-NOTICES-assets.txt') {
+    Copy-Item (Join-Path $licenses $f) (Join-Path $stage 'licenses')
+  }
+  Get-ChildItem (Join-Path $stage 'licenses') | ForEach-Object { if ($_.Length -eq 0) { Fail "$($_.FullName) is empty" } }
+
+  # The icon and version information; not the manifest: GPUI's build embeds its own (per-monitor DPI awareness, Common
+  # Controls 6), which GitVolt.exe.manifest, written for CEF's bootstrap, would replace.
+  Step 'resources: icon, version information'
+  Run $rcedit (Join-Path $stage 'GitVolt.exe') @common --set-icon $icon `
+    --set-version-string FileDescription $product `
+    --set-version-string InternalName GitVolt --set-version-string OriginalFilename GitVolt.exe
+  Invoke-Sign (Join-Path $stage 'GitVolt.exe')
+} else {
 # CEF: the version the cef crate in Cargo.lock builds against, in CEF_PATH (cargo tauri's default
 # %LOCALAPPDATA%\tauri-cef), where the cef-dll-sys build script downloads and unpacks it.
 $lock = Get-Content -Raw (Join-Path $root 'Cargo.lock')
@@ -168,10 +234,6 @@ $cefVersion = $Matches[1]
 if (-not $env:CEF_PATH) { $env:CEF_PATH = Join-Path $env:LOCALAPPDATA 'tauri-cef' }
 $cefDir = Join-Path $env:CEF_PATH "$cefVersion\cef_windows_x86_64"
 Write-Host "GitVolt $version (Windows $numeric), CEF $cefVersion"
-
-# A CARGO_INCREMENTAL=0 from the caller would override the release profile's (Cargo.toml).
-Remove-Item Env:CARGO_INCREMENTAL -ErrorAction SilentlyContinue
-if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '4' }
 
 # --- Build --------------------------------------------------------------------------------------
 
@@ -234,17 +296,6 @@ Copy-Item (Join-Path $root 'ui\dist\licenses\THIRD-PARTY-NOTICES-ui.txt') (Join-
 Get-ChildItem (Join-Path $stage 'licenses') | ForEach-Object { if ($_.Length -eq 0) { Fail "$($_.FullName) is empty" } }
 
 Step 'resources: icon, version information, manifest'
-$rcedit = Get-Rcedit
-$icon = Join-Path $root 'crates\gitvolt-app\icons\icon.ico'
-$common = @(
-  '--set-file-version', $numeric, '--set-product-version', $numeric,
-  '--set-version-string', 'ProductName', $product,
-  '--set-version-string', 'ProductVersion', $version,
-  '--set-version-string', 'FileVersion', $version,
-  '--set-version-string', 'CompanyName', $publisher,
-  '--set-version-string', 'LegalCopyright', $copyright,
-  '--set-version-string', 'Comments', $conf.bundle.shortDescription
-)
 Run $rcedit (Join-Path $stage 'GitVolt.exe') @common --set-icon $icon `
   --set-version-string FileDescription $product `
   --set-version-string InternalName GitVolt --set-version-string OriginalFilename GitVolt.exe `
@@ -253,15 +304,10 @@ Run $rcedit (Join-Path $stage 'GitVolt.dll') @common `
   --set-version-string FileDescription "$product application library" `
   --set-version-string InternalName GitVolt --set-version-string OriginalFilename GitVolt.dll
 
-function Invoke-Sign([string]$path) {
-  if (-not $env:GITVOLT_SIGN_COMMAND) { return }
-  Write-Host "signing $path"
-  & cmd.exe /d /c "$env:GITVOLT_SIGN_COMMAND `"$path`""
-  if ($LASTEXITCODE -ne 0) { Fail "GITVOLT_SIGN_COMMAND failed on $path" }
-}
 # The same certificate for both: a signed bootstrap refuses a DLL signed by another.
 Invoke-Sign (Join-Path $stage 'GitVolt.exe')
 Invoke-Sign (Join-Path $stage 'GitVolt.dll')
+}
 
 # --- Installers ---------------------------------------------------------------------------------
 
@@ -272,7 +318,7 @@ $size = ($files | Measure-Object -Sum Length).Sum
 
 Step 'NSIS installer (per user)'
 # The uninstaller removes exactly the files installed, never the whole folder (the user picks it).
-$work = Join-Path $target 'release\windows'
+$work = Split-Path -Parent $stage
 $list = @()
 foreach ($f in $files) { $list += "Delete `"`$INSTDIR\$($f.FullName.Substring($stage.Length + 1))`"" }
 $dirs = Get-ChildItem -Recurse -Directory $stage | Sort-Object { $_.FullName.Length } -Descending

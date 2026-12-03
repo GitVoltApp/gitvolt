@@ -42,17 +42,21 @@ license files. The full text of each license follows its list once; texts that d
 than their copyright lines (a crate that adds its own terms, a header from a copied source file)
 are printed separately, each with the packages that use it.
 
-## The GPUI build (`crates/gitvolt-gpui`, not released)
+## The GPUI build (`crates/gitvolt-gpui`, GitVolt 2.0)
 
-`scripts/licenses-gpui.sh` (`just licenses-gpui`) writes its notices into `target/licenses-gpui`, and its About › Open
-source licenses shows them (from `/usr/share/doc/<package>/`, gzipped or not, or from `target/licenses-gpui` for a build
-run from `target/`): `THIRD-PARTY-NOTICES-rust.txt`, the same `cargo about generate --format json --locked --fail -c
-about.toml` with `-m crates/gitvolt-gpui/Cargo.toml`, plus the unpublished crates `about.toml`'s `private = { ignore = true
+`scripts/licenses-gpui.sh` (`just licenses-gpui`) writes its notices into `target/licenses-gpui`, its packages ship them
+(`just package-gpui`, `package-gpui-windows`, `package-gpui-macos`: docs/releasing.md, "GitVolt 2.0"), and its About ›
+Open source licenses shows them (from `/usr/share/doc/gitvolt/`, `licenses\` beside `GitVolt.exe`,
+`GitVolt.app/Contents/Resources/licenses/`, gzipped or not, or from `target/licenses-gpui` for a build run from
+`target/`): `THIRD-PARTY-NOTICES-rust.txt`, the same `cargo about generate --format json --locked --fail -c about.toml`
+with `-m crates/gitvolt-gpui/Cargo.toml` and this platform's target (as `scripts/licenses.sh` picks it), plus the unpublished crates `about.toml`'s `private = { ignore = true
 }` leaves out (Zed's GPUI and what it's split into, Apache-2.0), from `cargo metadata` (`scripts/notices.py gpui-rust`,
 which refuses any other license for them); `THIRD-PARTY-NOTICES-assets.txt`, the npm packages
 `crates/gitvolt-gpui/assets/generate.mjs` embeds data from (Shiki's grammars and themes with their NOTICE files, the
 Lucide icons, the editor font under OFL-1.1, the emoji lists) with their license files (`notices.py gpui-assets`);
 `DICTIONARY-en-US-LICENSE.txt`, the spell check's dictionary's; and `LICENSE`. There's no CEF or Chromium to credit.
+The Linux packages' copyright file is `scripts/package-meta.py copyright-gpui`'s, and their license list (Arch, RPM) is
+read from these notices' summaries.
 `just licenses` doesn't look at this build.
 
 - **Its spell-check dictionary** is the one the CEF build's `.bdic` is made from, as Hunspell files:

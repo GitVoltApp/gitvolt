@@ -86,3 +86,7 @@ windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gd
 
 [dev-dependencies]
 gpui = { git = "https://github.com/GitVoltApp/zed", rev = "074773c04040d84222bc9c1e206f89eeaad774da", features = ["test-support"] }
+
+# A text system without the system's fonts (`glyphs.rs`'s tests). Already in the lockfile through gpui_platform on Linux.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_wgpu = { git = "https://github.com/GitVoltApp/zed", rev = "074773c04040d84222bc9c1e206f89eeaad774da" }

@@ -294,9 +294,62 @@ licenses:
 
 # The GPUI build's notices (crates/gitvolt-gpui), into target/licenses-gpui: its Rust crates (cargo-about, Zed's
 # unpublished GPUI crates added) and the npm packages it embeds data from. Its About › Open source licenses shows them;
-# the preview package installs them. Fails on a license outside the allow-list in about.toml.
+# its packages install them. Fails on a license outside the allow-list in about.toml.
 licenses-gpui:
     scripts/licenses-gpui.sh
+
+# GitVolt 2.0's Linux packages, from the GPUI build (crates/gitvolt-gpui), in target/release/bundle-gpui/{deb,arch,rpm}/
+# under the CEF app's names, so each upgrades the installed 1.x in place: its notices (`just licenses-gpui`), the release
+# binary built as GitVolt itself (GITVOLT_PACKAGED) with the package's version (versions as in `just package`), the .deb
+# (scripts/package-gpui-deb.sh) and its checks, then the Arch package and the RPM made from it. docs/releasing.md, "GitVolt
+# 2.0 (GPUI)".
+package-gpui:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    scripts/licenses-gpui.sh
+    v="$(scripts/package-version.sh crates/gitvolt-app/tauri.conf.json)"
+    env -u CARGO_INCREMENTAL CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" GITVOLT_PACKAGED=1 GITVOLT_BUILD_VERSION="$v" \
+      cargo build --release --locked -p gitvolt-gpui
+    out=target/release/bundle-gpui
+    scripts/package-gpui-deb.sh target/release/gitvolt-gpui "$v" "$out/deb"
+    deb=("$out"/deb/GitVolt_*_amd64.deb)
+    scripts/check-deb.sh --gpui "${deb[@]}"
+    scripts/package-arch.sh --gpui "${deb[@]}" "$out/arch" & arch=$!
+    scripts/package-rpm.sh --gpui "${deb[@]}" "$out/rpm" & rpm=$!
+    status=0
+    wait "$arch" || status=1
+    wait "$rpm" || status=1
+    exit "$status"
+
+# On Windows: GitVolt 2.0's NSIS installer and MSI from the GPUI build, in target\release\bundle-gpui\windows\, with the
+# CEF app's names, UpgradeCode and install folders (scripts/package-windows.ps1 -Gpui).
+package-gpui-windows:
+    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -Gpui
+
+# On macOS: GitVolt 2.0's .dmg from the GPUI build, target/release/bundle-gpui/dmg/GitVolt_<version>_aarch64.dmg: GitVolt.app
+# (com.gitvolt.desktop, signed as the CEF app's) beside a link to /Applications (scripts/package-macos-gpui.sh).
+package-gpui-macos:
+    scripts/package-macos-gpui.sh
+
+# The GPUI build's Arch package and RPM installed in throwaway containers and checked, as check-arch-pkg and
+# check-rpm-pkg do for the CEF app's, with a headless launch that opens its window (scripts/gpui-launch-check.sh).
+check-gpui-arch-pkg:
+    scripts/check-arch-pkg.sh --gpui target/release/bundle-gpui/arch/GitVolt-*-x86_64.pkg.tar.zst
+
+check-gpui-rpm-pkg:
+    scripts/check-rpm-pkg.sh --gpui target/release/bundle-gpui/rpm/GitVolt-*.x86_64.rpm
+
+# The GPUI build's packages installed over the CEF app's 1.8.1 release in Ubuntu, Fedora and Arch containers: an upgrade
+# in place, nothing of CEF left, the settings kept, the new app started (scripts/test-gpui-upgrade.sh; `deb`, `rpm`
+# or `arch` for one).
+test-gpui-upgrade *args:
+    scripts/test-gpui-upgrade.sh {{args}}
+
+# The GPUI build's .deb updating itself in an Ubuntu container: a fictional newer release from a fake GitHub on
+# 127.0.0.1, found by the automatic check, installed by Install and restart through apt, and the app started again
+# (scripts/test-gpui-update.sh).
+test-gpui-update *args:
+    scripts/test-gpui-update.sh {{args}}
 
 # The Arch package (target/release/bundle/arch/GitVolt-<ver>-1-x86_64.pkg.tar.zst), made from the
 # .deb of `just package` without makepkg: same payload, pacman's .PKGINFO and .MTREE, Depends

@@ -1,5 +1,5 @@
-//! GitVolt on GPUI: the same core, drawn natively instead of in Chromium. It runs beside `gitvolt-app`, with its data
-//! kept apart from it, in `gitvolt-gpui` folders.
+//! GitVolt on GPUI: the same core, drawn natively instead of in Chromium. Run from `target/`, it keeps its data apart from
+//! `gitvolt-app`'s, in `gitvolt-gpui` folders; its packages (`GITVOLT_PACKAGED`) install it as GitVolt itself.
 //!
 //! `gitvolt-gpui [path]`, or `GITVOLT_OPEN=<path>`, opens a repository.
 #![recursion_limit = "256"]
@@ -124,24 +124,39 @@ fn ui_font() -> SharedString {
     settings::fonts::system_ui().map_or(".SystemUIFont".into(), SharedString::from)
 }
 
-/// This build's folder in the user's data, config and cache folders, apart from the CEF app's; also its
-/// window's app id (Wayland's app_id, X11's WM_CLASS), its keyring service and, by its config folder, its single
-/// instance. `GITVOLT_PREVIEW_ID` set when it's compiled (the side-by-side preview package) makes all of them
-/// `gitvolt-gpui-preview`, so that build shares nothing with this one either.
-const APP_DIR: &str = match option_env!("GITVOLT_PREVIEW_ID") {
-    Some(_) => "gitvolt-gpui-preview",
-    None => "gitvolt-gpui",
+/// Built for GitVolt's packages (`GITVOLT_PACKAGED` set when it's compiled: `scripts/package-gpui-deb.sh`, the release
+/// workflow): this build is GitVolt itself, and replaces the CEF app in place, so it takes that app's folders, keyring
+/// service, single instance and window class, and updates itself from GitVolt's releases.
+const PACKAGED: bool = option_env!("GITVOLT_PACKAGED").is_some();
+/// The side-by-side preview package (`GITVOLT_PREVIEW_ID` set when it's compiled).
+const PREVIEW: bool = option_env!("GITVOLT_PREVIEW_ID").is_some();
+const _: () = assert!(!(PACKAGED && PREVIEW), "GITVOLT_PACKAGED and GITVOLT_PREVIEW_ID are two different builds");
+
+/// This build's folder in the user's data, config and cache folders; also its window's app id (Wayland's app_id, X11's
+/// WM_CLASS, which the desktop entry's `StartupWMClass` names), its keyring service and, by its config folder, its single
+/// instance. GitVolt's own (`gitvolt`, `GitVolt` on macOS) when packaged; `gitvolt-gpui-preview` for the
+/// preview, which shares nothing with either; otherwise `gitvolt-gpui`, apart from the installed app's.
+const APP_DIR: &str = if PACKAGED {
+    gitvolt_core::paths::APP_DIR
+} else if PREVIEW {
+    "gitvolt-gpui-preview"
+} else {
+    "gitvolt-gpui"
 };
 
-/// The preview reads and writes GitVolt's own forge tokens (its keyring service, `gitvolt`, and the file beside it when
-/// there's no keyring), so the accounts copied over with the settings work in both; a token changed in one is the
-/// other's too. Everything else of it stays apart.
-const SHARED_TOKENS: bool = option_env!("GITVOLT_PREVIEW_ID").is_some();
+/// GitVolt's own forge tokens (its keyring service, `gitvolt`, and the file beside it when there's no keyring): the
+/// packaged app's, being GitVolt; the preview's too, so the accounts copied over with the settings work in both, a token
+/// changed in one being the other's. Everything else of the preview stays apart.
+const SHARED_TOKENS: bool = PACKAGED || PREVIEW;
 
 /// The title bar's name: the preview build says it is one.
-const APP_NAME: &str = match option_env!("GITVOLT_PREVIEW_ID") {
-    Some(_) => "GitVolt (GPUI preview)",
-    None => "GitVolt",
+const APP_NAME: &str = if PREVIEW { "GitVolt (GPUI preview)" } else { "GitVolt" };
+
+/// This build's version: a package build's stamped one (`GITVOLT_BUILD_VERSION`, `2.0.0+202612031200.d1d4d7d` for a local
+/// one, the plain version for a release), else Cargo.toml's. The update check compares releases with it.
+pub(crate) const APP_VERSION: &str = match option_env!("GITVOLT_BUILD_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
 };
 
 /// "Open in…", as `gitvolt-app`'s `build_api` wires it. Stored versions' copies have a cache folder of
@@ -170,7 +185,7 @@ fn with_openers(api: Api, shell_env: Option<Arc<ShellEnv>>) -> Api {
 
 /// The forge layer. As `gitvolt-app`'s `build_api`, in this build's own folders and keyring service: a profile's id is
 /// the same across builds (`default`), so sharing a service would let this build overwrite the app's tokens. The
-/// preview shares them on purpose (`SHARED_TOKENS`).
+/// packaged app (GitVolt itself) and the preview use GitVolt's on purpose (`SHARED_TOKENS`).
 ///
 /// `GITVOLT_TEST_FORGE=<http://127.0.0.1:port>` (or any scripted run, or `off`) never touches the keyring: tokens go in a
 /// file in the (isolated) data folder, only the fake forge's hosts can be reached, and a link only prints.
@@ -237,7 +252,8 @@ fn with_forge(api: Api, scripted: bool) -> Api {
     }
 }
 
-/// The updater's source here: this build isn't what gets installed yet, so it never asks any host, and Check for updates says so.
+/// The updater's source in a build with no releases (`updates::release_source`): it never asks any host, and Check for updates
+/// says so.
 struct NoReleases;
 
 fn no_releases() -> GbError {
@@ -264,21 +280,39 @@ impl UpdateSource for NoReleases {
     }
 }
 
-/// The updater, for what it can do with no releases: `Request::RelaunchApp`. `restart_app` quits on its answer, from the UI thread, so the runner's
-/// `quit` has nothing to do. A script or a measurement has none: a Restart there says to start it again by hand, and starts nothing.
-fn with_relaunch(api: Api, scripted: bool) -> Api {
-    if scripted {
+/// The updater: GitVolt's releases for a packaged build, with the install kind its package put beside the binary
+/// (`updates::release_source`); none otherwise, for what it can still do: `Request::RelaunchApp`. `restart_app` quits on its
+/// answer, from the UI thread, as the update flow does once a Windows installer starts, so the runner's `quit` has nothing to
+/// do. A script or a measurement has none (a Restart there says to start it again by hand, and starts nothing), but for a
+/// test's fake GitHub on this machine (`updates::scripted_updates`).
+fn with_updates(api: Api, scripted: bool) -> Api {
+    use gitvolt_core::updates::install::detect_install_kind;
+    use gitvolt_forge::updates::GitHubReleases;
+    use updates::Releases;
+    let releases = updates::release_source(PACKAGED, std::env::var("GITVOLT_TEST_FORGE").ok().as_deref());
+    if scripted && !updates::scripted_updates(&releases) {
         return api;
     }
+    let exe = std::env::current_exe().ok();
+    let source: Arc<dyn UpdateSource> = match &releases {
+        Releases::None => Arc::new(NoReleases),
+        Releases::GitHub => Arc::new(GitHubReleases::github()),
+        Releases::Test(base) => Arc::new(GitHubReleases::new(
+            &format!("{base}/github"),
+            &format!("{base}/github-releases"),
+            vec![format!("{base}/github-objects")],
+        )),
+    };
+    let kind = match releases {
+        Releases::None => InstallKind::Unpackaged,
+        _ => detect_install_kind(
+            exe.as_deref().and_then(|e| updates::resources_dir(e, cfg!(target_os = "macos"))).as_deref(),
+        ),
+    };
+    updates::set_has_releases(releases != Releases::None);
     let runner = SystemRunner { hook: Arc::new(|_| {}), quit: Arc::new(|| {}) };
     let dir = gitvolt_core::paths::cache_base().unwrap_or_default().join(APP_DIR).join("updates");
-    api.with_updates(UpdateConfig {
-        source: Arc::new(NoReleases),
-        runner: Arc::new(runner),
-        dir,
-        kind: InstallKind::Unpackaged,
-        exe: std::env::current_exe().ok(),
-    })
+    api.with_updates(UpdateConfig { source, runner: Arc::new(runner), dir, kind, exe })
 }
 
 type Forwarded = std::sync::mpsc::Receiver<Option<String>>;
@@ -329,16 +363,16 @@ fn main() {
     let shell_env = ShellEnv::from_login_shell();
     let cli = GitCli::new(Arc::new(CommandLog::new(1000))).with_shell_env(shell_env.clone());
     let opener_env = cli.shell_env().cloned();
-    let api = Api::new(cli, None)
-        .with_app_version(env!("CARGO_PKG_VERSION"))
-        .with_data_dir(gitvolt_core::paths::data_base().join(APP_DIR));
-    // The profile and the settings (recent repositories, presets, file colours), in a folder of this build's own, never the CEF app's.
+    let api =
+        Api::new(cli, None).with_app_version(APP_VERSION).with_data_dir(gitvolt_core::paths::data_base().join(APP_DIR));
+    // The profile and the settings (recent repositories, presets, file colours): GitVolt's own when packaged, else in a folder of
+    // this build's own, never the CEF app's.
     let store = gitvolt_core::settings::SettingsStore::open(gitvolt_core::paths::config_base().join(APP_DIR));
     let exit_store = store.clone();
     let saved_store = store.clone();
     let saved = store.state();
-    let api = with_relaunch(with_forge(api.with_store(store), scripted), scripted);
-    // This build's log files, in its own cache folder: Settings' Debug logging and Logs folder work on them.
+    let api = with_updates(with_forge(api.with_store(store), scripted), scripted);
+    // This build's log files, in its cache folder (GitVolt's own when packaged): Settings' Debug logging and Logs folder work on them.
     let logging = gitvolt_core::paths::cache_base()
         .and_then(|c| gitvolt_core::logging::init(&c.join(APP_DIR).join("logs"), false, false).ok());
     let (api, _log_guard) = match logging {
@@ -347,6 +381,10 @@ fn main() {
     };
     let api = Arc::new(with_openers(api, opener_env));
     runtime.spawn(shell_env.warm());
+    // The automatic update check (Settings › Updates), as `gitvolt-app` starts it; a build without releases has nothing to ask.
+    if updates::has_releases() {
+        runtime.spawn(api.update_checks());
+    }
     // The per-session askpass socket, before anything can run a network command. Without it the app
     // still runs: a credential prompt then just fails (`GIT_TERMINAL_PROMPT=0`).
     let askpass = std::env::current_exe().and_then(|exe| Ok((gitvolt_core::paths::runtime_dir()?, exe)));

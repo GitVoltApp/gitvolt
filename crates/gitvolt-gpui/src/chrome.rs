@@ -83,17 +83,16 @@ impl WindowChrome {
 /// `.title-bar-lights`).
 const LIGHTS_W: f32 = 78.;
 
-/// The system's title bar. Linux: none, the frame being the window manager's or GitVolt's (`window_decorations`). Windows: hidden under
-/// GitVolt's own, kept for System. macOS: the frame stays (resizable, its traffic lights), the title bar see-through over GitVolt's own,
-/// the lights centred in its row (`traffic_lights` in the app's `chrome.rs`).
+/// The system's title bar. Linux: only the window's title, GitVolt as the CEF app's (`tauri.conf.json`; its page's title
+/// stays in its own title bar), for task bars and the window manager's frame, the frame being its or GitVolt's
+/// (`window_decorations`). Windows: hidden under GitVolt's own, kept for System. macOS: the frame stays
+/// (resizable, its traffic lights), the title bar see-through over GitVolt's own, the lights centred in its row
+/// (`traffic_lights` in the app's `chrome.rs`).
 pub(crate) fn titlebar(chrome: WindowChrome) -> Option<TitlebarOptions> {
-    if cfg!(any(target_os = "linux", target_os = "freebsd")) {
-        return None;
-    }
     let row = if chrome.compact { crate::app::TAB_H } else { TITLE_H };
     Some(TitlebarOptions {
         title: Some(crate::APP_NAME.into()),
-        appears_transparent: chrome.custom,
+        appears_transparent: chrome.custom && !cfg!(any(target_os = "linux", target_os = "freebsd")),
         traffic_light_position: (cfg!(target_os = "macos") && chrome.custom)
             .then(|| point(px(12.), px((row - 14.) / 2.))),
     })
@@ -228,6 +227,17 @@ impl GitVolt {
     }
 
     pub(crate) fn restart_now(&mut self, req: fn() -> Request, cx: &mut Context<Self>) {
+        self.save_and_quit(Some(req), cx);
+    }
+
+    /// A Windows installer started (`InstallOutcome::Quitting`) and waits for GitVolt's files: the settings, tabs and drafts are
+    /// saved, and GitVolt quits. The installer starts the new version.
+    pub(crate) fn quit_for_installer(&mut self, cx: &mut Context<Self>) {
+        self.save_and_quit(None, cx);
+    }
+
+    /// Saves what the next process reads, then sends `req` (which starts it once this one has gone), and quits on its answer.
+    fn save_and_quit(&mut self, req: Option<fn() -> Request>, cx: &mut Context<Self>) {
         self.flush_drafts();
         self.save_layout();
         self.save_tabs(cx);
@@ -236,8 +246,12 @@ impl GitVolt {
             crate::write::call("saveProfile", json!({ "profile": self.profile })),
         );
         if cfg!(test) {
-            let restart = json!({ "method": if matches!(req(), Request::UpdateRestart) { "updateRestart" } else { "relaunchApp" } });
-            self.sent.borrow_mut().extend([settings, profile, restart]);
+            let method = match req.map(|r| r()) {
+                Some(Request::UpdateRestart) => "updateRestart",
+                Some(_) => "relaunchApp",
+                None => "quit",
+            };
+            self.sent.borrow_mut().extend([settings, profile, json!({ "method": method })]);
             return;
         }
         let api = self.api.clone();
@@ -246,13 +260,16 @@ impl GitVolt {
             for body in [settings, profile] {
                 api.dispatch(crate::write::request_of(body)?).await?;
             }
-            api.dispatch(req()).await
+            match req {
+                Some(req) => api.dispatch(req()).await.map(|_| ()),
+                None => Ok(()),
+            }
         });
         cx.spawn(async move |_, cx| {
             let answer = job.await;
             cx.update(|cx| match answer {
                 // The core's started what waits for this process to end.
-                Ok(Ok(_)) => cx.quit(),
+                Ok(Ok(())) => cx.quit(),
                 Ok(Err(e)) => crate::ui::toast::show(e.message, cx),
                 Err(e) => crate::ui::toast::show(e.to_string(), cx),
             })
@@ -450,6 +467,7 @@ pub(crate) fn read_title_clicks() {
 }
 
 /// `gsettings list-recursively`'s lines (`schema key value`): the three clicks, the defaults where one's missing.
+#[cfg(any(target_os = "linux", test))]
 fn gnome_clicks(text: &str) -> TitleClicks {
     let mut c = TitleClicks::default();
     for line in text.lines() {
@@ -665,13 +683,31 @@ pub(crate) fn window_buttons(window: &Window, cx: &mut Context<GitVolt>) -> Opti
     Some(buttons)
 }
 
+/// The title bar's text under Separate, the web's `document.title`: GitVolt and the active tab's repository.
+fn title_text(this: &GitVolt) -> String {
+    let tab = this.tabs.get(this.active);
+    title_of(tab.and_then(|t| tab_title(t.is_open_tab(), &t.repo_name, &t.worktree, &t.repo_path)))
+}
+
+/// A tab's part of the title, the web's `tabLabel` without the alias: a linked worktree's folder, else the repository's
+/// name; none for the Open Repository screen, or a repository not open yet.
+fn tab_title(open_screen: bool, repo_name: &str, worktree: &str, repo_path: &str) -> Option<String> {
+    if open_screen {
+        return None;
+    }
+    if !worktree.is_empty() && worktree != repo_path {
+        return std::path::Path::new(worktree).file_name().map(|f| f.to_string_lossy().into_owned());
+    }
+    (!repo_name.is_empty()).then(|| repo_name.to_string())
+}
+
+fn title_of(tab: Option<String>) -> String {
+    tab.map_or_else(|| crate::APP_NAME.into(), |name| format!("{} — {name}", crate::APP_NAME))
+}
+
 /// `TitleBar`'s row, under Separate.
 pub(crate) fn title_bar(this: &GitVolt, window: &Window, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
-    let name = this
-        .tabs
-        .get(this.active)
-        .map(|t| format!("{} — {}", crate::APP_NAME, t.name))
-        .unwrap_or_else(|| crate::APP_NAME.into());
+    let name = title_text(this);
     div()
         .id("title-bar")
         .flex()
@@ -942,6 +978,19 @@ mod tests {
                 assert!(!crate::ui::Ui::get(cx).popover.is_some(), "nothing unsaved: no question");
             })
             .unwrap();
+    }
+
+    #[test]
+    fn the_title_bar_says_gitvolt_and_the_tabs_repository_as_the_webs() {
+        let name = crate::APP_NAME;
+        assert_eq!(title_of(tab_title(false, "harbor", "/src/harbor", "/src/harbor")), format!("{name} — harbor"));
+        assert_eq!(
+            title_of(tab_title(false, "harbor", "/src/harbor-hotfix", "/src/harbor")),
+            format!("{name} — harbor-hotfix"),
+            "a linked worktree: its folder"
+        );
+        assert_eq!(title_of(tab_title(true, "", "", "")), name, "the Open Repository screen");
+        assert_eq!(title_of(None), name, "no tab");
     }
 
     #[test]

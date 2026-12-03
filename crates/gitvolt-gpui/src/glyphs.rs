@@ -8,6 +8,8 @@
 //! GPUI has no `letter-spacing`, so a font asked for with the feature `ltsp`, its value in thousandths of an em, gets it here:
 //! `spacing(0.04)` on any element. No shaper knows that tag, and it gives the font an id of its own. Text then ends on fractions
 //! of a pixel as Chromium's does, and each glyph is drawn on a whole one, as Skia draws it with no subpixel positioning.
+//!
+//! And a system with none of GPUI's fallback fonts gets the bundled editor font for the last of them, where GPUI would panic.
 
 use anyhow::Result;
 use gpui::*;
@@ -20,6 +22,28 @@ use std::sync::{Arc, RwLock};
 static GRID: AtomicU32 = AtomicU32::new(1f32.to_bits());
 
 const LETTER_SPACING: &str = "ltsp";
+
+/// GPUI's fallbacks for a family it can't find (`TextSystem::new`), in its order. With none of them it panics at the first
+/// text, as on a system with no fonts at all (a bare container, a minimal install).
+const GPUI_FALLBACKS: [&str; 10] = [
+    ".ZedMono",
+    ".ZedSans",
+    "Helvetica",
+    "Segoe UI",
+    "Ubuntu",
+    "Adwaita Sans",
+    "Cantarell",
+    "Noto Sans",
+    "DejaVu Sans",
+    "Arial",
+];
+
+/// The family to give for `family` when the platform can't find it: the bundled editor font for GPUI's last fallback, when
+/// none of the others is there either. Asked once for each face: GPUI keeps a family it was refused as missing.
+fn last_resort(family: &str, found: impl Fn(&str) -> bool) -> Option<&'static str> {
+    let (last, others) = GPUI_FALLBACKS.split_last()?;
+    (family == *last && !others.iter().any(|f| found(f))).then_some(crate::diff::view::FONT)
+}
 
 /// CSS's `letter-spacing` in ems, for `.font_features(..)`; `spacing(0.)` turns an inherited one off.
 pub(crate) fn spacing(em: f32) -> FontFeatures {
@@ -120,7 +144,23 @@ impl PlatformTextSystem for Whole {
         self.0.all_font_names()
     }
     fn font_id(&self, descriptor: &Font) -> Result<FontId> {
-        let id = self.0.font_id(descriptor)?;
+        let id = match self.0.font_id(descriptor) {
+            Ok(id) => id,
+            Err(e) => {
+                let with = |family: &str| Font { family: family.to_string().into(), ..descriptor.clone() };
+                let Some(bundled) = last_resort(&descriptor.family, |f| self.0.font_id(&with(f)).is_ok()) else {
+                    return Err(e);
+                };
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| {
+                    eprintln!(
+                        "None of the UI's fonts is installed ({}): the text is in {bundled}, which GitVolt bundles",
+                        GPUI_FALLBACKS.join(", ")
+                    )
+                });
+                self.0.font_id(&with(bundled))?
+            }
+        };
         if let Some((_, em)) = descriptor.features.tag_value_list().iter().find(|(tag, _)| tag == LETTER_SPACING)
             && let Ok(mut spaced) = self.1.write()
         {
@@ -290,6 +330,27 @@ mod tests {
                 assert!(given >= width, "{device} device px at {zoom}: {given} < {width}");
             }
         }
+    }
+
+    #[test]
+    fn the_bundled_font_stands_in_for_the_last_fallback_only_when_none_is_installed() {
+        assert_eq!(last_resort("Arial", |_| false), Some("JetBrains Mono"));
+        assert_eq!(last_resort("Arial", |f| f == "Ubuntu"), None);
+        assert_eq!(last_resort("Ubuntu", |_| false), None);
+        assert_eq!(last_resort("Some Font", |_| false), None);
+    }
+
+    /// A text system with no fonts but the bundled one: GPUI panicked resolving any family.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn no_installed_fonts_resolve_to_the_bundled_one() {
+        let cosmic = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts("IBM Plex Sans"));
+        let text = TextSystem::new(Arc::new(Whole::new(cosmic)));
+        text.add_fonts(vec![Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Latin-400.ttf"))]).unwrap();
+        let bundled = text.resolve_font(&font(crate::diff::view::FONT));
+        assert_eq!(text.resolve_font(&font("Ubuntu")), bundled);
+        assert_eq!(text.resolve_font(&font(".SystemUIFont")), bundled);
+        assert_eq!(text.resolve_font(&font("Arial").bold()), text.resolve_font(&font(crate::diff::view::FONT).bold()));
     }
 
     #[test]

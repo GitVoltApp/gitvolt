@@ -29,16 +29,22 @@ const NOTICES: [(&str, &str, &str); 4] = [
     ("DICTIONARY-en-US-LICENSE.txt", "Spell-check dictionary", "English (US), from SCOWL"),
 ];
 
-/// Where a notice is: the package's doc folder (beside `/usr/lib/<app>/<app>`, else `/usr/share/doc/<app>`), gzipped or
-/// not, or `target/licenses-gpui` for a build run from `target/<profile>`.
+/// Where a notice is: the package's (a Linux package's doc folder, `/usr/share/doc/<app>` beside the binary's
+/// `/usr/share/<App>/` or `/usr/lib/<app>/`; `licenses` in Windows' install folder or a macOS bundle's `Contents/Resources`),
+/// gzipped or not, or `target/licenses-gpui` for a build run from `target/<profile>`.
 fn notice_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
-        if let Some(prefix) = exe_dir.parent().and_then(Path::parent) {
-            dirs.push(prefix.join("share/doc").join(crate::APP_DIR));
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(res) = crate::updates::resources_dir(&exe, cfg!(target_os = "macos")) {
+            dirs.push(res.join("licenses"));
         }
-        if let Some(target) = exe_dir.parent() {
-            dirs.push(target.join("licenses-gpui"));
+        if let Some(exe_dir) = exe.parent() {
+            if let Some(prefix) = exe_dir.parent().and_then(Path::parent) {
+                dirs.push(prefix.join("share/doc").join(crate::APP_DIR));
+            }
+            if let Some(target) = exe_dir.parent() {
+                dirs.push(target.join("licenses-gpui"));
+            }
         }
     }
     dirs.push(PathBuf::from("/usr/share/doc").join(crate::APP_DIR));
@@ -84,18 +90,34 @@ fn available(dirs: &[PathBuf]) -> Vec<&'static (&'static str, &'static str, &'st
         .collect()
 }
 
-/// `UpdateStatus`'s line, from the core's update state: what a check found. This build has no releases to check (`main.rs`'s
-/// `NoReleases`): the preview says why, rather than a button that can only fail.
-fn update_line(state: &Value, preview: bool) -> String {
+/// `UpdateStatus`'s line, from the core's update state: what a check found. A build with no releases to check (`main.rs`'s
+/// `NoReleases`) says why, rather than offer a button that can only fail.
+fn update_line(state: &Value, releases: bool, preview: bool) -> String {
     let version = state["release"]["version"].as_str().unwrap_or_default();
     match state["state"].as_str() {
         Some("checking") => "Checking for updates…".into(),
         Some("upToDate") => "GitVolt is up to date.".into(),
         Some("installed") if !version.is_empty() => format!("GitVolt {version} is installed: restart to use it."),
         Some("available" | "downloading" | "verifying" | "ready" | "failed") if !version.is_empty() => format!("GitVolt {version} is available."),
+        Some("failed") if releases => format!("Couldn't check for updates: {}", state["message"].as_str().unwrap_or_default()),
+        _ if releases => String::new(),
         _ if preview => "This preview doesn't update itself: GitVolt's updates install GitVolt, not this build. A new preview comes as a package of its own.".into(),
         _ => "Updates aren't available in this build.".into(),
     }
+}
+
+/// About's version line (`About.tsx`): the version, a local package build's stamp, and which build this is when it isn't the
+/// packaged app.
+fn version_line(version: &str, build: Option<&str>) -> String {
+    let build = build.map(|b| format!(" (build {b})")).unwrap_or_default();
+    let which = if crate::PREVIEW {
+        " (GPUI preview)"
+    } else if crate::PACKAGED {
+        ""
+    } else {
+        " (GPUI)"
+    };
+    format!("Version {version}{build}{which}")
 }
 
 struct Shown {
@@ -112,35 +134,43 @@ impl GitVolt {
     /// About GitVolt: its version, git's, the update line, and the licenses.
     pub(crate) fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let git = self.git_version.clone();
-        let update = update_line(&self.update_state, crate::APP_DIR.ends_with("-preview"));
+        let releases = crate::updates::has_releases();
+        let mirror = self.update_mirror.clone();
+        let version = version_line(&crate::updates::app_version(), crate::updates::app_build().as_deref());
         let weak = cx.weak_entity();
         let m = Modal::new(ABOUT, move |_, _| {
-            let (update, weak) = (update.clone(), weak.clone());
+            let weak = weak.clone();
+            let state = mirror.borrow().0.clone();
+            let update = update_line(&state, releases, crate::PREVIEW);
+            let check = weak.clone();
             div()
                 .flex()
                 .flex_col()
                 .gap(px(10.))
                 .child(modal::title("GitVolt"))
-                .child(div().child(format!(
-                    "Version {}{}",
-                    env!("CARGO_PKG_VERSION"),
-                    if crate::APP_DIR.ends_with("-preview") { " (GPUI preview)" } else { " (GPUI)" }
-                )))
+                .child(div().child(version.clone()))
                 .child(div().child(format!("git {git}")))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .gap(px(6.))
-                        .child(div().text_color(theme::text_secondary()).child(update))
+                        .child(div().min_h(px(LINE_H)).text_color(theme::text_secondary()).child(update))
                         .child(
-                            // No release source here (`NoReleases`): the check can only fail, so it's off, and the line says why.
-                            modal::actions_row().child(controls::button(
-                                "about-check",
-                                "Check for updates",
-                                ButtonKind::Plain,
-                                false,
-                            )),
+                            // No release source (`NoReleases`): the check can only fail, so it's off, and the line says why.
+                            modal::actions_row().child(
+                                controls::button(
+                                    "about-check",
+                                    "Check for updates",
+                                    ButtonKind::Plain,
+                                    releases && state["state"] != "checking",
+                                )
+                                .when(releases, |b| {
+                                    b.on_click(move |_, window, cx| {
+                                        check.update(cx, |v, cx| v.check_for_updates(window, cx)).ok();
+                                    })
+                                }),
+                            ),
                         ),
                 )
                 .child(
@@ -289,12 +319,24 @@ mod tests {
 
     #[test]
     fn the_update_line_says_what_this_build_can_do() {
-        assert!(update_line(&Value::Null, true).starts_with("This preview doesn't update itself"));
-        assert_eq!(update_line(&Value::Null, false), "Updates aren't available in this build.");
+        assert!(update_line(&Value::Null, false, true).starts_with("This preview doesn't update itself"));
+        assert_eq!(update_line(&Value::Null, false, false), "Updates aren't available in this build.");
+        assert_eq!(update_line(&Value::Null, true, false), "", "not checked yet: nothing to say");
         assert_eq!(
-            update_line(&serde_json::json!({ "state": "available", "release": { "version": "9.9.9" } }), true),
+            update_line(&serde_json::json!({ "state": "available", "release": { "version": "9.9.9" } }), false, true),
             "GitVolt 9.9.9 is available."
         );
-        assert_eq!(update_line(&serde_json::json!({ "state": "upToDate" }), true), "GitVolt is up to date.");
+        assert_eq!(update_line(&serde_json::json!({ "state": "upToDate" }), true, false), "GitVolt is up to date.");
+        assert_eq!(
+            update_line(&serde_json::json!({ "state": "failed", "message": "offline", "release": null }), true, false),
+            "Couldn't check for updates: offline"
+        );
+    }
+
+    #[test]
+    fn the_version_line_has_a_local_builds_stamp() {
+        let line = version_line("2.0.0", Some("202612031200.d1d4d7d"));
+        assert!(line.starts_with("Version 2.0.0 (build 202612031200.d1d4d7d)"), "{line}");
+        assert!(version_line("2.0.0", None).starts_with("Version 2.0.0"));
     }
 }

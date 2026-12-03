@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Usage: scripts/check-deb.sh <package.deb> — the shippable-package checks.
+# Usage: scripts/check-deb.sh [--gpui] <package.deb> — the shippable-package checks.
+# --gpui: the GPUI build's (scripts/package-gpui-deb.sh): no GTK, no CEF and no chrome-sandbox, its own notices, and the
+# Vulkan and Wayland it loads at run time; the rest (the package's name, the desktop entry, the metainfo, the icons, the
+# install kind) as the CEF app's, which it replaces.
 # Needs dpkg-deb, python3, appstreamcli (appstream) and desktop-file-validate (desktop-file-utils).
 set -euo pipefail
-deb=${1:?usage: check-deb.sh <package.deb>}
+gpui=
+[ "${1:-}" = --gpui ] && { gpui=1; shift; }
+deb=${1:?usage: check-deb.sh [--gpui] <package.deb>}
 fail() { echo "check-deb: FAIL: $*" >&2; exit 1; }
 for tool in appstreamcli desktop-file-validate; do
   command -v "$tool" >/dev/null || fail "$tool isn't installed (sudo apt install appstream desktop-file-utils)"
@@ -10,7 +15,17 @@ done
 deps=$(dpkg-deb -f "$deb" Depends)
 echo "Depends: $deps"
 grep -Eq '(^|, )libgtk-3-0' <<<"$deps" && fail "declares GTK 3 (run scripts/fix-deb.sh)"
-grep -Eq '(^|, )libgtk-4-1' <<<"$deps" || fail "missing libgtk-4-1"
+if [ -n "$gpui" ]; then
+  grep -Eq '(^|, )libgtk-' <<<"$deps" && fail "declares GTK, which the GPUI build doesn't use"
+  for d in libvulkan1 'mesa-vulkan-drivers \| vulkan-icd' libwayland-client0 'libxkbcommon0 ' 'libxkbcommon-x11-0 ' 'fonts-dejavu-core \|'; do
+    grep -Eq "(^|, )$d" <<<"$deps" || fail "missing ${d% } in Depends"
+  done
+  recommends=$(dpkg-deb -f "$deb" Recommends)
+  echo "Recommends: $recommends"
+  grep -Eq '(^|, )libmpv2(,|$)' <<<"$recommends" || fail "doesn't recommend libmpv2 (films in the diff)"
+else
+  grep -Eq '(^|, )libgtk-4-1' <<<"$deps" || fail "missing libgtk-4-1"
+fi
 grep -Eq '(^|, )git \(>= 1:2\.40\)' <<<"$deps" || fail "missing git (>= 1:2.40)"
 # What a software centre shows for a .deb that isn't installed: GNOME Software, Ubuntu's App
 # Center and Discover read only the control fields then, never the package's AppStream file
@@ -23,14 +38,31 @@ done
 [ "$(dpkg-deb -f "$deb" Description | wc -l)" -gt 1 ] || fail "the Description has no long description"
 [ "$(dpkg-deb -f "$deb" Package)" = gitvolt ] || fail "the package isn't named gitvolt: $(dpkg-deb -f "$deb" Package)"
 contents=$(dpkg-deb -c "$deb")
-line=$(grep '/chrome-sandbox$' <<<"$contents") || fail "no chrome-sandbox in the payload"
-[[ $line == -rwsr-xr-x\ root/root* || $line == -rwsr-xr-x\ 0/0* ]] || fail "chrome-sandbox is not root:root 4755: $line"
-# The license notices (docs/licensing.md): GitVolt's license and the third-party notices, and the
-# DEP-5 copyright file that points to them.
-# Plus the spell-check dictionary beside the binary, which the app copies into Chromium's profile
-# (PRIVACY.md: spell check works offline).
-for f in doc/gitvolt/{copyright,LICENSE,THIRD-PARTY-NOTICES-rust.txt,THIRD-PARTY-NOTICES-ui.txt,CEF-LICENSE.txt,CHROMIUM-CREDITS.html.gz,DICTIONARY-en-US-LICENSE.txt} \
-  GitVolt/dictionaries/en-US-10-2.bdic; do
+if [ -n "$gpui" ]; then
+  # Nothing of Chromium's: an upgrade from the CEF app removes all of it.
+  grep -Eq '/(chrome-sandbox|libcef\.so|[^/]*\.pak|icudtl\.dat|v8_context_snapshot\.bin)$' <<<"$contents" &&
+    fail "CEF files in the payload: $(grep -E '/(chrome-sandbox|libcef\.so|[^/]*\.pak)$' <<<"$contents" | head -3)"
+  line=$(grep -E ' (\./)?usr/share/GitVolt/gitvolt$' <<<"$contents") || fail "no /usr/share/GitVolt/gitvolt"
+  [[ $line == -rwxr-xr-x\ root/root* || $line == -rwxr-xr-x\ 0/0* ]] || fail "/usr/share/GitVolt/gitvolt isn't root:root 755: $line"
+  grep -Eq ' (\./)?usr/bin/gitvolt -> \.\./share/GitVolt/gitvolt$' <<<"$contents" || fail "no /usr/bin/gitvolt link to the binary"
+  notices=(doc/gitvolt/{copyright,LICENSE,THIRD-PARTY-NOTICES-rust.txt,THIRD-PARTY-NOTICES-assets.txt})
+  # A dictionary, when the build has one (scripts/package-gpui-deb.sh), with its license.
+  if grep -q 'usr/share/GitVolt/dictionaries/.' <<<"$contents"; then
+    mapfile -t dict < <(grep -oE 'usr/share/doc/gitvolt/DICTIONARY-[^ ]+$' <<<"$contents" | sed 's|^usr/share/||')
+    [ ${#dict[@]} -gt 0 ] || fail "a dictionary without its license (DICTIONARY-*) in /usr/share/doc/gitvolt"
+    notices+=("${dict[@]}")
+  fi
+else
+  line=$(grep '/chrome-sandbox$' <<<"$contents") || fail "no chrome-sandbox in the payload"
+  [[ $line == -rwsr-xr-x\ root/root* || $line == -rwsr-xr-x\ 0/0* ]] || fail "chrome-sandbox is not root:root 4755: $line"
+  # The license notices (docs/licensing.md): GitVolt's license and the third-party notices, and the
+  # DEP-5 copyright file that points to them.
+  # Plus the spell-check dictionary beside the binary, which the app copies into Chromium's profile
+  # (PRIVACY.md: spell check works offline).
+  notices=(doc/gitvolt/{copyright,LICENSE,THIRD-PARTY-NOTICES-rust.txt,THIRD-PARTY-NOTICES-ui.txt,CEF-LICENSE.txt,CHROMIUM-CREDITS.html.gz,DICTIONARY-en-US-LICENSE.txt}
+    GitVolt/dictionaries/en-US-10-2.bdic)
+fi
+for f in "${notices[@]}"; do
   size=$(awk -v p="usr/share/$f" '$1 ~ /^-/ && ($NF == p || $NF == "./" p) { print $3 }' <<<"$contents")
   [ -n "$size" ] || fail "no /usr/share/$f"
   [ "$size" -gt 0 ] || fail "/usr/share/$f is empty"

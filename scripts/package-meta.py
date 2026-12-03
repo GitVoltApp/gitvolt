@@ -10,6 +10,9 @@ Subcommands (errors go to stderr with exit status 2):
                                             screenshot's URL to a release
   copyright <LICENSE> <out>                 /usr/share/doc/gitvolt/copyright in Debian's
                                             machine-readable format (DEP-5), with LICENSE's text
+  copyright-gpui <LICENSE> <out>            the same for the GPUI build's packages: no CEF,
+                                            Chromium or dictionary; its notices are the Rust
+                                            crates' and the bundled assets'
 """
 import re
 import sys
@@ -51,12 +54,37 @@ def metainfo(template, changelog):
     return template.replace("<releases/>", f"<releases>{items}\n  </releases>").replace("@TAG@", f"v{rels[0][0]}")
 
 
-def copyright(license_text):
+def mit(license_text):
+    """LICENSE's copyright holder line and its text as a DEP-5 license paragraph's body."""
     m = re.search(r"^Copyright \(c\) (.+)$", license_text, re.M)
     if not license_text.startswith("MIT License") or not m:
         raise Fail("LICENSE isn't the MIT license with a 'Copyright (c) <year> <holder>' line")
     body = license_text.split(m.group(0), 1)[1].strip("\n")
-    text = "\n".join(f" {line}" if line.strip() else " ." for line in body.split("\n"))
+    return m.group(1), "\n".join(f" {line}" if line.strip() else " ." for line in body.split("\n"))
+
+
+def copyright_gpui(license_text):
+    holder, text = mit(license_text)
+    return f"""Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: GitVolt
+Upstream-Contact: {REPO}/issues
+Source: {REPO}
+Comment: The binary also contains Rust crates (Zed's GPUI among them) and data from npm packages
+ (grammars, editor themes, icons, the editor font, emoji) under their own licenses; each one,
+ with its copyright lines and license text, is listed in THIRD-PARTY-NOTICES-rust.txt and
+ THIRD-PARTY-NOTICES-assets.txt in this directory.
+
+Files: *
+Copyright: {holder}
+License: MIT
+
+License: MIT
+{text}
+"""
+
+
+def copyright(license_text):
+    holder, text = mit(license_text)
     return f"""Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: GitVolt
 Upstream-Contact: {REPO}/issues
@@ -66,7 +94,7 @@ Comment: The binary also contains Rust crates and npm packages under their own l
  THIRD-PARTY-NOTICES-ui.txt in this directory.
 
 Files: *
-Copyright: {m.group(1)}
+Copyright: {holder}
 License: MIT
 
 Files: usr/share/GitVolt/*.so usr/share/GitVolt/*.so.* usr/share/GitVolt/*.pak
@@ -101,6 +129,8 @@ def main(argv):
         write(args[2], metainfo(read(args[0]), read(args[1])))
     elif cmd == "copyright" and len(args) == 2:
         write(args[1], copyright(read(args[0])))
+    elif cmd == "copyright-gpui" and len(args) == 2:
+        write(args[1], copyright_gpui(read(args[0])))
     else:
         raise Fail(__doc__.split("Subcommands")[1])
 

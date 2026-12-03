@@ -107,6 +107,74 @@ No file: a build from source, which is only offered the release page. `just pack
 `just package-windows` and `just package-macos` also bake the stamped version in
 (`GITVOLT_BUILD_VERSION`), which the status bar and the update check use.
 
+## GitVolt 2.0: the GPUI app
+
+From 2.0 the packages carry the native app (`crates/gitvolt-gpui`) instead of the CEF one. They keep
+everything an installed 1.x knows them by, so 1.x's own update installs 2.0 over itself, and so does a
+package manager:
+
+- **The same packages:** `gitvolt` (deb, RPM, Arch), the MSI's UpgradeCode, the NSIS installer's
+  folder and uninstall entry, `GitVolt.app` with the bundle id `com.gitvolt.desktop`; the same asset
+  names (above), the same `install-kind` files.
+- **The same files where 1.x had them:** `/usr/share/GitVolt/gitvolt` with `/usr/bin/gitvolt`,
+  `GitVolt.desktop`, the `com.gitvolt.desktop` icons and metainfo, `/usr/share/doc/gitvolt`;
+  `GitVolt.exe` in the install folder; `GitVolt.app/Contents/MacOS/GitVolt`.
+- **The same user data:** the binary is built with `GITVOLT_PACKAGED=1`, which makes it GitVolt
+  itself: its config, data and cache folders (`~/.config/gitvolt` and so on; `GitVolt` on macOS),
+  the keyring service `gitvolt`, the single-instance lock, the window class `gitvolt`
+  (the desktop entry's `StartupWMClass`) and GitHub's releases for updates. A build from `target/`
+  without it keeps its own `gitvolt-gpui` folders and has no releases; the preview package
+  (`GITVOLT_PREVIEW_ID=1`) has its own too.
+
+The old files go with the upgrade: dpkg, rpm and pacman remove what 2.0 no longer installs
+(Chromium, CEF, the sandbox); the NSIS installer runs 1.x's uninstaller first, as every update does;
+the MSI's major upgrade removes 1.x; the `.dmg` update swaps the whole bundle. Left behind, in the
+user's cache folder: the CEF profile (`cef/`), which nothing reads any more.
+
+**The packages.** Each format has a recipe beside the CEF one, writing to
+`target/release/bundle-gpui/`:
+
+| Recipe | Makes | Script |
+|---|---|---|
+| `just package-gpui` (Linux) | the `.deb`, then the Arch package and the RPM from it | `scripts/package-gpui-deb.sh`, then `check-deb.sh`, `package-arch.sh` and `package-rpm.sh`, each with `--gpui` |
+| `just package-gpui-windows` | the NSIS installer and the MSI | `scripts/package-windows.ps1 -Gpui` |
+| `just package-gpui-macos` | the `.dmg` | `scripts/package-macos-gpui.sh` |
+| `just check-gpui-arch-pkg`, `just check-gpui-rpm-pkg` | Arch and Fedora containers: install, files, notices, a headless start | `check-arch-pkg.sh` and `check-rpm-pkg.sh --gpui`, `scripts/gpui-launch-check.sh` |
+| `just test-gpui-upgrade` | 1.8.1 from its release, then 2.0 over it, in Ubuntu, Fedora and Arch containers | `scripts/test-gpui-upgrade.sh` |
+| `just test-gpui-update` | the app updating itself to a fictional release from a fake GitHub (a `.deb`, Ubuntu container) | `scripts/test-gpui-update.sh`, `scripts/fake-releases.py` |
+
+Versions are as for the CEF packages (`scripts/package-version.sh`; `GITVOLT_RELEASE_VERSION` for a
+release), and baked in with `GITVOLT_BUILD_VERSION`. The notices are the GPUI build's
+(`scripts/licenses-gpui.sh`, this platform's crates): the Rust crates', the bundled assets', and
+GitVolt's license, in `/usr/share/doc/gitvolt`, `licenses\` beside `GitVolt.exe`, and
+`GitVolt.app/Contents/Resources/licenses`, where About › Open source licenses reads them. The `.deb`
+depends on what the binary links (dpkg-shlibdeps), and on what it loads at run time: the Vulkan loader
+and a driver (`mesa-vulkan-drivers | vulkan-icd`; Arch's `vulkan-driver`; the RPM only recommends
+Mesa's), Wayland's client library, and git; it recommends EGL (wgpu's OpenGL fallback) and libmpv
+(films in the diff; Arch's optdepends, the RPM's weak dependencies by soname). The Windows `GitVolt.exe`
+keeps GPUI's own manifest (per-monitor DPI awareness), and gets the icon and version information.
+On macOS the bundle is signed as the CEF app's (the release's self-signed certificate, or ad-hoc),
+with the hardened runtime and `disable-library-validation` (Homebrew's libmpv is signed by someone
+else); its designated requirement must stay the identifier and that certificate, or the login keychain
+stops giving 1.x's forge tokens to 2.0. When the native app gets a spell-check dictionary,
+`crates/gitvolt-gpui/dictionaries/` is installed beside the binary with its license among the notices
+(the scripts take it as it comes).
+
+**Releasing 2.0.** `release.yml` builds one app or the other: the CEF jobs (`build`, `windows`,
+`macos`) or the GPUI ones (`gpui-linux`, `gpui-windows`, `gpui-macos`), which make the same artifacts,
+so the release job is the same. Run workflow has an `app` input (`cef` or `gpui`); a push takes the
+repository variable `GITVOLT_RELEASE_APP` (`cef` when unset). So main keeps releasing 1.8.x as
+before. For 2.0: set `GITVOLT_RELEASE_APP=gpui` (Settings → Secrets and variables → Actions →
+Variables), then release as usual; first, Run workflow with `app=gpui` and no tag for a dry run. A
+dry run also installs its `.dmg` over 1.8.1's on a fresh Mac (`gpui-macos-upgrade`,
+`scripts/test-gpui-macos-upgrade.sh`: 1.8.1 moves a fictional token into the login keychain, then 2.0
+must start under the hardened runtime, read 1.8.1's settings and update itself from a fake GitHub;
+whether the keychain asks before giving it 1.8.1's item is a warning, as it does today (the item is
+tied to 1.8.1's binary: docs/decisions/gpui-rewrite.md). Screenshots, logs and the item's access
+control are in the `gpui-macos-upgrade` artifact). The
+containers cover Linux (`just test-gpui-upgrade`); install the MSI and the NSIS installer over 1.8.1's
+by hand on Windows.
+
 ## The move from GitBoltApp/gitbolt
 
 The project was called GitBolt until 0.7.0, and its repository was `GitBoltApp/gitbolt`. On

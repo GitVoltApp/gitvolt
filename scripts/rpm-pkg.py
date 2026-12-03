@@ -10,7 +10,12 @@ Subcommands (each prints to stdout; errors go to stderr with exit status 2):
   depends <Depends-field>       the Requires that the .deb's Depends adds to the ELF scan's, one
                                 per line: git (>= 1:2.40) -> git-core >= 2.40, libgtk-4-1 ->
                                 libgtk-4.so.1()(64bit). Other lib* names come from the ELF files
-                                (dpkg-shlibdeps found them there), any other name fails
+                                (dpkg-shlibdeps found them there), any other name fails; the
+                                GPUI build's run-time libraries (libvulkan1, libwayland-client0)
+                                by their sonames, and its Vulkan driver alternative as a Recommends
+  recommends <Depends-field> <Recommends-field>
+                                the Recommends (weak dependencies, rpm 4.12 and later): the .deb's
+                                Recommends by soname, and the Vulkan driver alternative
   elfreqs <dir>                 the shared libraries and symbol versions the ELF files under <dir>
                                 need and the payload doesn't bring, as rpm's elfdeps names them:
                                 libnss3.so()(64bit), libc.so.6(GLIBC_2.34)(64bit)
@@ -79,8 +84,24 @@ RPM_EXTRA = {"usr/share/licenses/gitvolt": ("link", 0, 0, "../doc/gitvolt")}
 
 # Debian dependencies that the ELF scan doesn't name: Debian package -> RPM requirement. git is a
 # program, not a library (git-core is its package on Fedora and openSUSE, without git's Perl and
-# GUI parts), and libgtk-4-1 is named by tauri.conf.json.
-DEB_TO_RPM = {"git": "git-core", "libgtk-4-1": "libgtk-4.so.1()(64bit)"}
+# GUI parts), libgtk-4-1 is named by tauri.conf.json, and the GPUI build loads Vulkan and Wayland
+# at run time (dlopen), by these sonames.
+DEB_TO_RPM = {
+    "git": "git-core",
+    "libgtk-4-1": "libgtk-4.so.1()(64bit)",
+    "libvulkan1": "libvulkan.so.1()(64bit)",
+    "libwayland-client0": "libwayland-client.so.0()(64bit)",
+}
+# Alternatives, as a whole: a Vulkan driver, any, and a font GPUI falls back to. No soname names either, and the
+# packages' names differ, so they're only recommended, by Fedora's (openSUSE's come with its Mesa and its desktop).
+ALTERNATIVE_RECOMMENDS = {"mesa-vulkan-drivers | vulkan-icd": "mesa-vulkan-drivers", "fonts-dejavu-core | fonts-noto-core | fonts-ubuntu | fonts-cantarell": "dejavu-sans-fonts"}
+# The GPUI build's Recommends, by soname: EGL (wgpu's OpenGL fallback) and libmpv (films in the diff; Fedora's mpv-libs,
+# openSUSE's libmpv2).
+DEB_TO_RPM_RECOMMENDS = {
+    "libegl1": "libEGL.so.1()(64bit)",
+    "libwayland-egl1": "libwayland-egl.so.1()(64bit)",
+    "libmpv2": "libmpv.so.2()(64bit)",
+}
 
 # rpm's dependency flags
 LESS, GREATER, EQUAL, RPMLIB = 1 << 1, 1 << 2, 1 << 3, 1 << 24
@@ -110,6 +131,8 @@ def depends(field):
         if not item:
             continue
         if "|" in item:
+            if re.sub(r"\s+", " ", item) in ALTERNATIVE_RECOMMENDS:
+                continue  # recommends() has it
             raise Fail(f"alternative dependencies aren't supported: {item!r}; add a rule to scripts/rpm-pkg.py")
         m = re.fullmatch(r"([^\s(]+)\s*(?:\(\s*(<<|<=|=|>=|>>)\s*([^)\s]+)\s*\))?", item)
         if not m:
@@ -127,6 +150,23 @@ def depends(field):
             unknown.append(name)
     if unknown:
         raise Fail("unknown Debian dependencies (add them to DEB_TO_RPM in scripts/rpm-pkg.py): " + ", ".join(unknown))
+    return sorted(out)
+
+
+def recommends(depends_field, recommends_field):
+    alternatives = (re.sub(r"\s+", " ", i.strip()) for i in depends_field.split(","))
+    out = {ALTERNATIVE_RECOMMENDS[a] for a in alternatives if a in ALTERNATIVE_RECOMMENDS}
+    unknown = []
+    for item in recommends_field.split(","):
+        name = re.split(r"[\s(]", item.strip(), maxsplit=1)[0]
+        if not name:
+            continue
+        if name in DEB_TO_RPM_RECOMMENDS:
+            out.add(DEB_TO_RPM_RECOMMENDS[name])
+        else:
+            unknown.append(name)
+    if unknown:
+        raise Fail("unknown Debian recommendations (add them to DEB_TO_RPM_RECOMMENDS in scripts/rpm-pkg.py): " + ", ".join(unknown))
     return sorted(out)
 
 
@@ -383,6 +423,7 @@ def build(control, root, outdir, epoch, license_, level="19"):
     epoch = int(epoch)
 
     reqs = {parse_req(r) for r in depends(fields.get("Depends", "")) + elfreqs(root)}
+    weak = [parse_req(r) for r in recommends(fields.get("Depends", ""), fields.get("Recommends", ""))]
     rpmlib = [("rpmlib(CompressedFileNames)", "3.0.4-1"), ("rpmlib(FileDigests)", "4.6.0-1"),
               ("rpmlib(PayloadFilesHavePrefix)", "4.0-1"), ("rpmlib(PayloadIsZstd)", "5.4.18-1")]
     if "~" in version:
@@ -454,6 +495,11 @@ def build(control, root, outdir, epoch, license_, level="19"):
             (1125, STRING, "zstd"),
             (1126, STRING, str(int(level))),  # the payload flags: its zstd level
             (5011, INT32, [8]),  # file digests: SHA-256
+            *(
+                [(5046, STRING_ARRAY, [r[0] for r in weak]), (5047, STRING_ARRAY, [r[2] for r in weak]), (5048, INT32, [r[1] for r in weak])]
+                if weak
+                else []
+            ),
             (5062, STRING, "utf-8"),
             (5092, STRING_ARRAY, [payload_sha]),
             (5093, INT32, [8]),
@@ -580,6 +626,8 @@ def main(argv):
         print(file_version(args[0]))
     elif cmd == "depends":
         print("\n".join(depends(args[0])))
+    elif cmd == "recommends":
+        print("\n".join(recommends(args[0], args[1])))
     elif cmd == "elfreqs":
         print("\n".join(elfreqs(args[0])))
     elif cmd == "build":

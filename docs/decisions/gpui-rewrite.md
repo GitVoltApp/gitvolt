@@ -229,7 +229,7 @@ every opener, as the app's `Api` wires them.
 ## What writes
 
 `build_api` wires the `Api` as the app does: the login shell's environment, askpass, and a data folder of its
-own (`gitvolt-gpui`, beside the CEF app's, never shared). Requests are built as `ui/src/api/client.ts` builds
+own (`gitvolt-gpui`, beside the CEF app's, never shared), or GitVolt's own in a package build ("Packages and updates"). Requests are built as `ui/src/api/client.ts` builds
 them and go through `src/write.rs`, the port of `runWrite`: a question the core answers with arms where the
 action started and sends again, an error toasts, the answer updates the journal, the staging state and the lists.
 
@@ -320,6 +320,56 @@ Markdown (`src/md/`) is pulldown-cmark into a tree of its own, the web's plugins
 - **Pages (HTML):** this build doesn't draw them: a bar over an HTML file's source has Open old in browser and Open new in browser, each side opened in the system's default app (a stored version as a read-only copy, as Open in… does). A stored side's copy takes along the files the page uses by relative URL (`page_export.rs`: stylesheets, scripts, images with `srcset`, media, CSS's `url()` and `@import`, a stylesheet's own too), read from that side's revision and written at their paths beside it, by the web view's rules and limits (`htmlAssets.ts`: 32 files, 8 MB); never a URL with a scheme, a root path or one above the repository. A working-tree side opens in place, among its files. Embedding a renderer (a system webview through wry in a child window, Blitz, or CEF in a pane) was looked at and deferred: the source and the browser cover it for now.
 - **Fonts (`src/media.rs`):** the sample and Basic Latin's grid are drawn from the file's own outlines (`ttf-parser`) as one picture, never added to the app's fonts, so a repository's font can't change the app's text, and they can't collide with its families. TTF, OTF and WOFF (each table unpacked within a bound).
 
+## Packages and updates (2.0)
+
+This build ships as GitVolt 2.0 in every package the CEF app had, under the same names, so 1.x updates into it and a
+package manager upgrades it in place (`docs/releasing.md`, "GitVolt 2.0"). A build compiled with `GITVOLT_PACKAGED=1` is
+GitVolt itself (`main.rs`): GitVolt's config, data and cache folders, the keyring service `gitvolt`, the single instance
+and the window class `gitvolt`, so the settings, profiles, accounts and tokens of 1.x are simply its own; one from
+`target/` keeps its `gitvolt-gpui` folders and the preview its `gitvolt-gpui-preview` ones. `GITVOLT_BUILD_VERSION`
+stamps the version, as `just package` does for the CEF app.
+
+- **The updater (`updates.rs`, `release_source`):** the packaged build asks GitHub's releases, as the CEF app does, and
+  reads its install kind where each package puts it (beside the binary; `Contents/Resources` in the bundle). The rest
+  is the core's, shared with the CEF app: the asset by install kind, the `SHA256SUMS` check, `pkexec apt|dnf|pacman`,
+  the `.dmg` swap, the Windows installer. `GITVOLT_TEST_FORGE=http://127.0.0.1:<port>` points it at a fake GitHub, in
+  any build. A build from `target/` and the preview keep `NoReleases`. The automatic check runs as the app's
+  (`Api::update_checks`, 10 s after the start, then daily, Settings › Updates), which this build hadn't started. On
+  Windows the installer's start (`quitting`) saves the session and quits, where the app used to stay and the installer
+  waited on it.
+- **About:** Check for updates works there, the line follows the check live, and the version line has a local
+  build's stamp as the web's `(build …)`; the notices are read from `licenses/` on Windows and macOS too.
+- **What's left of 1.x after the upgrade:** its Chromium profile in the cache folder (`cef/`), which nothing reads now.
+- **A font:** with none of GPUI's fallbacks for the UI font installed (DejaVu Sans, Noto Sans, Ubuntu, Cantarell and the
+  like), GPUI panicked at the first text; the CEF app needed no font of its own. Its last fallback (Arial) now resolves to
+  the bundled JetBrains Mono when none of the others is there (`glyphs.rs`, `last_resort`), and the app says so once on
+  stderr: everything is drawn in the editor font, but it starts. A desktop always has one, and the packages still say
+  so: the `.deb` depends on one of them, Arch's on `ttf-font`, the RPM recommends DejaVu.
+- **The window's title:** `GitVolt`, as the CEF app's on every platform (`tauri.conf.json`'s; its page's
+  `document.title`, "GitVolt — repository", only shows in its own title bar, as here under Separate). Linux had none, so a
+  task bar that shows titles showed nothing. Checked against 1.8.1 on Xvfb: `_NET_WM_NAME` "GitVolt" in both, the
+  repository open.
+- **Checked (Linux, in containers):** 1.8.1's `.deb`, RPM and Arch package from its release, then this build's over
+  them (`just test-gpui-upgrade`, Ubuntu 26.04, Fedora 45, Arch): each package manager upgrades `gitvolt` in place, none of
+  1.8.1's 24-26 other paths is left, the 1.8.1 settings and profile are untouched and read (the light theme and a pinned
+  recent repository show), the window opens with WM_CLASS `gitvolt` in GitVolt's own folders. `just check-gpui-arch-pkg`
+  and `check-gpui-rpm-pkg` pass, the `.deb` is 36 MB against CEF's 170 MB. The update itself (`just test-gpui-update`):
+  a fictional 9.9.9 on a fake GitHub, found by the automatic check, the pill, the dialog, Install and restart, apt
+  installing the verified download through `pkexec`, and a new process started.
+- **Checked (Windows, the maintainer's machine):** `package-windows.ps1 -Gpui` builds both installers (31.6 MB and 24.0 MB
+  against CEF's 193 and 172); the NSIS one installed over 1.8.1 per user leaves `GitVolt.exe`, `licenses\`,
+  `install-kind` (nsis) and `uninstall.exe` only, keeps the uninstall entry's place, the Start menu shortcut and Open in
+  GitVolt, and the app starts in GitVolt's own folders; GPUI's own manifest (per-monitor DPI awareness) is kept. 1.8.1's
+  installer over it put 1.8.1 back exactly.
+  The MSI too, once the machine's old 0.2.0 MSI (from before the rename, the same UpgradeCode) was uninstalled: 1.8.1's
+  MSI from its release (per machine, 243 files), then this build's MSI over it (`msiexec /i`, same version 1.8.1.0, so
+  `AllowSameVersionUpgrades`): one GitVolt product under the UpgradeCode afterwards, `Program Files\GitVolt` down to
+  `GitVolt.exe`, `install-kind` (msi) and `licenses\` (no `libcef.dll`), the all-users Start menu shortcut and the
+  machine's Open in GitVolt on the new `GitVolt.exe`; started from an interactive scheduled task it ran from there and
+  wrote only GitVolt's folders (`%APPDATA%\gitvolt`, `%LOCALAPPDATA%\gitvolt\logs`, not `gitvolt-gpui`). Its uninstall
+  took the shortcut, the machine's Open in GitVolt and the folder, and left the per-user NSIS 1.8.1 beside it (its
+  shortcut, its Open in GitVolt) starting as before.
+
 ## Not there yet
 
 By size of the work: checks on macOS and Windows. Neither has been used by hand. Windows 11 has run the release build by script (its views, the fake forge's account, list and a merge request, and films: below) and its title bar by injected input ("Real input"); macOS only CI's build, tests and screenshots. In the diff: moved-code detection and code lens.
@@ -329,6 +379,22 @@ Videos weren't tried on macOS (its libmpv lookup has a unit test only; POSIX sha
 The forge's flows ran by script against the harness's fake forge only (GitLab, GitHub, Forgejo), never a real one; by real input against the same fake forge, GitLab only.
 
 **Not planned:** comments on a rendered Markdown diff's blocks.
+
+The packages (2.0) on macOS: the keychain asks. A dry run of the release workflow (`app=gpui`, no tag) built all three
+GPUI jobs and ran `gpui-macos-upgrade` (`scripts/test-gpui-macos-upgrade.sh`): 1.8.1 from its release moved a fictional
+token into the login keychain, then 2.0's bundle over it started under the hardened runtime with 1.8.1's settings and
+tab, but the keychain asked for the login password ("GitVolt wants to access key "gitvolt"") before giving it 1.8.1's
+item. Both bundles have the same designated requirement (`com.gitvolt.desktop` and the certificate's root), and the
+item's trusted application is that requirement, but it also has a partition list, `cdhash:` 1.8.1's own binary: an app
+signed without a Team ID (the release's self-signed certificate) gets one, so any other binary is asked: a next 1.x as
+well, by the same rule (not tried). Only a Developer ID (a Team ID's `teamid:` partition) would carry tokens over
+silently; until then a user answers with the password, Always Allow, after each update. The rest passed there: no CEF
+left in the bundle, the running process under the hardened runtime, GitVolt's own folders, and the `.dmg` update itself
+(a fictional 9.9.9 from `scripts/fake-releases.py`, driven by a script: a scripted run updates from a fake GitHub on this
+machine only, `updates::scripted_updates`): the pill, the dialog, the download checked against SHA256SUMS, the bundle in
+`/Applications` swapped and a new process started from it. That run's screenshots keep the unanswered keychain dialog
+from the start before (nothing here can answer it). openSUSE wasn't tried (its font and Vulkan driver are only
+recommended, by Fedora's names). 1.x's CEF profile (`cef/` in the cache folder) stays after the upgrade.
 
 ## Real input
 
@@ -412,8 +478,10 @@ Known, in the area that's there:
 - **Text widths:** compared at 120 % app zoom on a 1x screen, a line of UI text is 1-2 % off Chromium's (wider at
   13 px, narrower at 12 px), so a description can wrap a word earlier or later: GPUI places glyphs at their fractional
   advances, and Chromium's placement at that zoom isn't that. Sizes, line heights and boxes are the web's.
-- **About:** the licenses are this build's own (`scripts/licenses-gpui.sh`); Check for updates is off with a line saying
-  why, as this build has no releases to check.
+- **About:** the licenses are this build's own (`scripts/licenses-gpui.sh`), read where each platform's package puts them.
+  A package build checks for updates as the web's About does; a build from `target/` and the preview have no releases, so
+  Check for updates is off there, with a line saying why. The version line names which build it is (GPUI, the preview)
+  unless it's the packaged app.
 - **Title bar:** Linux's wording only: the Windows and macOS descriptions aren't kept, as nothing else of those is run. An X11 session is `WAYLAND_DISPLAY` unset and `XDG_SESSION_TYPE` not `wayland`: this build on Xwayland inside a Wayland session counts as Wayland, as CEF on Xwayland does. A choice's hover has no fade, the chosen fill does. A folder row's hover eye isn't there (Alt+click and the menu are). On Windows the window buttons are Windows 11's (`chrome::caption_button`): 46 px, the bar's height, Segoe Fluent Icons' glyphs (Segoe MDL2 Assets before build 22000), close in its red, each the system's caption button too (`WindowControlArea`), so hovering maximise shows Snap Layouts, which the web's, client area to the system, never did. They have the system's pressed state, which the web's lack (a dimmer fill; close at 90 %, its glyph at 70 %), and as font glyphs they take ClearType's colour fringes where the web's grey SVG lines don't. The title bar's right click shows a copy of the system's window menu (`chrome::win::system_menu`: GPUI's window has no `WS_CAPTION`, so the system neither shows its menu nor tracks it for it), in the system's light menus, where Chromium's is dark. On Linux a middle click's `lower` (GNOME's default) does nothing: GPUI has no way to lower a window, and Wayland no request for it. Where the window manager shows no menu for a right click, nothing shows; the web's falls back to its own Minimize, Maximize and Close.
 - **Accounts:** a restored strip keeps two tabs of one repository, where the web's drops the second (only a hand-edited profile has them).
 - **Writes, dialogs:** Tab reaches a prompt's checkbox and buttons, but no select. An annotated tag's message box has no resize. A clone's progress bar is drawn, not Chromium's. Create worktree's Browse… sits beside its field; the web's is an unstyled grey button a whole row wide, not copied.
@@ -441,7 +509,7 @@ Known, in the area that's there:
 - **Editing:** a plain editor, not Monaco: no multiple cursors, no suggestions, no blink; Up and Down go by logical line,
   and so do Home and End in wrapped text. Colours catch up 120 ms after typing. A press on a removed line doesn't
   move the caret. An inline selection can take removed lines too.
-- **Activity log:** Requests and Actions are plain lists, without the web UI's filters and copy-all; there's no performance overlay. Commands has the web's filter, Hide reads, Failed only, count and Copy all, but is read when the tab opens rather than every second while it's open. This build's log files are in its own cache folder (`gitvolt-gpui/logs`), with Debug logging and Logs folder on them. Actions lists commands, not every menu row a view adds by itself.
+- **Activity log:** Requests and Actions are plain lists, without the web UI's filters and copy-all; there's no performance overlay. Commands has the web's filter, Hide reads, Failed only, count and Copy all, but is read when the tab opens rather than every second while it's open. This build's log files are in its own cache folder (`gitvolt-gpui/logs`; a package build's are GitVolt's, `gitvolt/logs`), with Debug logging and Logs folder on them. Actions lists commands, not every menu row a view adds by itself.
 - **Rendered Markdown:** raw HTML goes through a small parser rather than Chromium's: no adoption agency, only text is fostered out of a table, about 110 named entities, a nesting limit of 100 (Chromium's is 512, and past it they both flatten). `rowspan` is ignored, `ruby` is inline, a picture's `align` doesn't float. Footnotes number across the whole file, where the web's chunks each start again, and no margin breaks at a chunk's end. A checkbox and the disclosure triangle are drawn alike, the focus ring is near; emoji and ↩ come from the system's fonts, a little different in their advances. Positions are within a pixel of Chromium's after a scroll (its scroll snapping), the pane's content 0.19 px off. Find doesn't look in rendered text. `<video>` in Markdown is a box that opens the page or Open in; the `@user` hover card and the flavour by forge come with the forge views. A selection across blocks is by the text's order.
 - **Markdown field:** no resize handle on the textarea; compared against the web's styles and markup injected into a CEF page, as a forge view needs a forge.
 - **The forge (`src/forge`):** every view here was compared with the web UI in Playwright's Chromium (the engine the e2e runs on, at the same viewport) on the e2e bundle against the fake forge, by `tools/forgeref.mjs`, not with the CEF build, which can't be pointed at one. Headless hides its scrollbars. Compared by image: Accounts (add, connected), the sidebar's section and badges, the MR/PR view on GitLab, Submit review and the cards, Add remote's forks, Create on GitHub. Not compared: Create stack MRs, the Stack panel, the reaction picker's search, GitHub's and Forgejo's MR/PR views (looked at, no reference beside them). None against a real forge.
@@ -450,7 +518,7 @@ Known, in the area that's there:
   - Tab in a flyout and on review cards walks the controls in view by a ring, and Enter or Space presses the one it's on, instead of moving real focus; PageUp and PageDown scroll, so what's out of view is a page away. A flyout's scrollbar is a thumb that shows where you are; the wheel moves it, a drag doesn't.
   - A people cap learned from a refusal (`learnLimit`) isn't kept for the session: the project's limits are read as on the web, and the refusal is the toast. Create's Template asking to replace edited text says so in a toast, and choosing it again replaces it. Create stack MRs is a modal, as the web's. Push stack's server warnings inside the after-merge flow show in its own toast only for that moment.
   - An MR/PR card's long title wraps beside its state chip, where the web's runs on under it.
-  - Keyring: this build keeps forge tokens under the service `gitvolt-gpui` in the system keyring, and never touches the app's `gitvolt` entries. Only `GITVOLT_TEST_FORGE` or a scripted run takes the file store, in its own data folder. A token that did land in a file is told what secures it on that system: Windows Credential Manager, the macOS login keychain, or a Secret Service on Linux; the web gives Linux's advice everywhere.
+  - Keyring: this build keeps forge tokens under the service `gitvolt-gpui` in the system keyring, and never touches the app's `gitvolt` entries; the packaged app (GitVolt itself) and the preview use `gitvolt`'s. Only `GITVOLT_TEST_FORGE` or a scripted run takes the file store, in its own data folder. A token that did land in a file is told what secures it on that system: Windows Credential Manager, the macOS login keychain, or a Secret Service on Linux; the web gives Linux's advice everywhere.
 - **Lightbox:** no video; above 100% it's smooth rather than pixelated; a wheel notch steps once, whatever its size.
 - **Mermaid:** side by side with CEF the web's diagrams fill the column too, so the size is as there; a small diagram is scaled more here, as the crate lays it out narrower (a box 308 px wide with a larger label against the web's 373). The layout and shapes are that crate's, not mermaid.js's: rounded corners, no glow, thicker arrows, different spacing, DejaVu or the system's font rather than `trebuchet ms`. It's more forgiving: a sequence line with no target draws where mermaid.js says it's an error. The picture is drawn once at the column's width, up to 4×, so a pane widened later keeps its width; each diagram is drawn in turn from the top rather than as it comes near the view, the first after about 700 ms (the worker's fonts). One diagram's timeout gives up on the rest of that file, which stay as source. The error line doesn't wrap, and isn't selectable.
 - **PDF:** no text layer, so no selecting, copying or finding in a page. No form widgets or annotations but what `hayro` draws, and encrypted files with a user password say so, as the web's. After switching from Diff to File View the web's Fit width stays at 100% until a resize (a measure that comes too soon there); here it fits at once. A page that fails stays blank paper, as there, but a worker that's died fails its whole side, with the error.
@@ -474,7 +542,7 @@ Known, in the area that's there:
   background pick lasts the session. The swipe handle has no "Drag to resize, double-click to reset" title (the web's
   native `title`, which this build has nowhere); the double-click does reset it. As in the web UI, only Ctrl+wheel zooms.
 - **Hex:** the panes don't select or copy, and have no find.
-- **Open in:** the last one used lasts the session; stored versions' copies go in a `gitvolt-gpui` cache folder of their own.
+- **Open in:** the last one used lasts the session; stored versions' copies go in a `gitvolt-gpui` cache folder of their own (GitVolt's in a package build).
 - **File list:** Folder rows have no change counts or guide lines. "Loading all files" is the web's line as it is with reduced motion, still, not
   its sweep: an animation here repaints the whole window at the display's rate while it runs. A folder row's name is
   known to be cut off from the frame before (the box it was laid out in), so its full-path tooltip comes with the next
@@ -534,7 +602,7 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
 0.2.2 is a year behind. Both are Apache-2.0. Zed's `editor`, `multi_buffer`, `language`, `markdown`
 and `ui` are GPL, so GitVolt can't use them; the diff editor has to be its own. `image` (MIT/Apache) was
 already in the lockfile through gpui. `spellbook` (MPL-2.0, unmodified: docs/licensing.md) checks spelling; its `hashbrown` and `foldhash` were in the lockfile, as was `md-5` (through gpui on Linux), which reads the CEF build's custom dictionary's checksum. The revision is Zed's `v1.27.0` commit plus six patches of GitVolt's, see below. Every crate the
-binary links on Linux is under an allowed license, checked by `cargo about generate --offline --locked --fail -c about.toml -m crates/gitvolt-gpui/Cargo.toml` (cargo-about 0.9.2, under `target/bench/work/tools`), the first time that's been run on this crate: nothing refused, on 593 crates: 537 MIT, 19 Unicode-3.0, 16 Apache-2.0, 10 BSD-3-Clause, 6 ISC, 3 Zlib, 2 CC0-1.0, 2 MPL-2.0 (`option-ext`, `uluru`: the allow-list's weak, file-level copyleft), 1 BSD-2-Clause, 1 CDLA-Permissive-2.0. No copyleft is chosen: the only GPL in an expression is `self_cell`'s `Apache-2.0 OR GPL-2.0-only`, used as Apache-2.0. `about.toml`'s `private = { ignore = true }` leaves out what isn't published, so Zed's crates (`gpui_*`, `collections`, `refineable`, `scheduler`, `sum_tree`, `http_client`, all Apache-2.0 by `cargo metadata`) aren't in that list and need adding by hand or by a config of this build's own. A release of this build isn't wired up; `docs/licensing.md` says what its notices would be made from.
+binary links on Linux is under an allowed license, checked by `cargo about generate --offline --locked --fail -c about.toml -m crates/gitvolt-gpui/Cargo.toml` (cargo-about 0.9.2, under `target/bench/work/tools`), the first time that's been run on this crate: nothing refused, on 593 crates: 537 MIT, 19 Unicode-3.0, 16 Apache-2.0, 10 BSD-3-Clause, 6 ISC, 3 Zlib, 2 CC0-1.0, 2 MPL-2.0 (`option-ext`, `uluru`: the allow-list's weak, file-level copyleft), 1 BSD-2-Clause, 1 CDLA-Permissive-2.0. No copyleft is chosen: the only GPL in an expression is `self_cell`'s `Apache-2.0 OR GPL-2.0-only`, used as Apache-2.0. `about.toml`'s `private = { ignore = true }` leaves out what isn't published, so Zed's crates (`gpui_*`, `collections`, `refineable`, `scheduler`, `sum_tree`, `http_client`, all Apache-2.0 by `cargo metadata`) aren't in that list and need adding by hand or by a config of this build's own. Its packages ship `scripts/licenses-gpui.sh`'s notices, made for the platform built on ("Packages and updates").
 
 ### Zed, patched
 

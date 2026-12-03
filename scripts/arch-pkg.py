@@ -8,12 +8,14 @@ Subcommands (each prints to stdout; errors go to stderr with exit status 2):
                                 starts with '.' after it: 0.1.0.alpha.1 would be newer than 0.1.0.
   stamp <deb-version>           the build stamp in the version (+YYYYMMDDHHMM.) as a UTC epoch
   depends <Depends-field>       the Arch dependencies, one per line, sorted and de-duplicated
+  optdepends <Recommends-field> the Arch optional dependencies ("name: why"), one per line
   escape <path>                 a path in mtree's escaping (tests)
   mtree <dir> <epoch> <out.gz>  writes the gzip-compressed .MTREE for everything under <dir>
   size <dir>                    installed size in bytes (apparent size, as makepkg reports it)
   licenses <doc-dir>            the package's licenses (SPDX), one per line: GitVolt's MIT, then
-                                those of the third-party notices' summaries, CEF and Chromium's
-                                BSD-3-Clause and the dictionary's LicenseRef-SCOWL
+                                those of the third-party notices' summaries, and, where the
+                                package has them, CEF and Chromium's BSD-3-Clause and the
+                                dictionary's LicenseRef-SCOWL
   verify <src.tar> <pkg.tar> [edited...]
                                 the package's payload matches the .deb's data member: same
                                 paths, types, modes, sizes and link targets (plus ARCH_EXTRA;
@@ -59,9 +61,22 @@ DEB_TO_ARCH = [
     ("libxext6", ["libxext"]),
     ("libxfixes3", ["libxfixes"]),
     ("libxkbcommon0", ["libxkbcommon"]),
+    ("libxkbcommon-x11-0", ["libxkbcommon-x11"]),
     ("libxrandr2", ["libxrandr"]),
+    ("libvulkan1", ["vulkan-icd-loader"]),
     ("git", ["git"]),
 ]
+
+# Alternatives the GPUI build's .deb names, as a whole: a Vulkan driver, any (Arch's virtual vulkan-driver: Mesa's,
+# NVIDIA's, ...), and a font (Arch's virtual ttf-font, as Firefox's).
+ALTERNATIVES = {"mesa-vulkan-drivers | vulkan-icd": ["vulkan-driver"], "fonts-dejavu-core | fonts-noto-core | fonts-ubuntu | fonts-cantarell": ["ttf-font"]}
+
+# The GPUI build's Recommends: Debian package -> Arch package and what it's for.
+DEB_TO_ARCH_OPT = {
+    "libegl1": ("libglvnd", "EGL, GPUI's renderer where Vulkan isn't there"),
+    "libwayland-egl1": ("wayland", "EGL on Wayland"),
+    "libmpv2": ("mpv", "films in the diff (else they open in the system's player)"),
+}
 
 
 class Fail(Exception):
@@ -92,7 +107,11 @@ def depends(field):
         if not item:
             continue
         if "|" in item:
-            raise Fail(f"alternative dependencies aren't supported: {item!r}; add a rule to scripts/arch-pkg.py")
+            alt = ALTERNATIVES.get(re.sub(r"\s+", " ", item))
+            if alt is None:
+                raise Fail(f"alternative dependencies aren't supported: {item!r}; add a rule to scripts/arch-pkg.py")
+            out.update(alt)
+            continue
         name = re.split(r"[\s(:]", item, maxsplit=1)[0]
         hits = [arch for pat, arch in DEB_TO_ARCH if fnmatch.fnmatchcase(name, pat)]
         if not hits:
@@ -103,6 +122,19 @@ def depends(field):
     if unknown:
         raise Fail("unknown Debian dependencies (add them to DEB_TO_ARCH in scripts/arch-pkg.py): " + ", ".join(unknown))
     return sorted(out)
+
+
+def optdepends(field):
+    out = {}
+    for item in field.split(","):
+        name = re.split(r"[\s(:]", item.strip(), maxsplit=1)[0]
+        if not name:
+            continue
+        if name not in DEB_TO_ARCH_OPT:
+            raise Fail(f"unknown Debian recommendation (add it to DEB_TO_ARCH_OPT in scripts/arch-pkg.py): {name}")
+        arch, why = DEB_TO_ARCH_OPT[name]
+        out.setdefault(arch, why)
+    return [f"{a}: {w}" for a, w in sorted(out.items())]
 
 
 def escape(path):
@@ -193,18 +225,22 @@ def entries(tarpath, skip_meta):
 ARCH_EXTRA = {"usr/share/licenses": ("dir", 0o755, 0, ""), "usr/share/licenses/gitvolt": ("link", 0, 0, "../doc/gitvolt")}
 
 
-# The Rust and UI notices (docs/licensing.md) each start with a summary of the licenses they list.
-NOTICES = ["THIRD-PARTY-NOTICES-rust.txt", "THIRD-PARTY-NOTICES-ui.txt"]
+# The notices (docs/licensing.md) each start with a summary of the licenses they list: the Rust crates' always, then the
+# UI's (the CEF app) or the bundled assets' (the GPUI build).
+NOTICES = ["THIRD-PARTY-NOTICES-rust.txt", "THIRD-PARTY-NOTICES-ui.txt", "THIRD-PARTY-NOTICES-assets.txt"]
 SUMMARY = re.compile(r"^Summary\n-+\n((?:  \S+ +\d+\n)+)", re.M)
-# The rest of the payload's licenses: CEF's (CEF-LICENSE.txt, and Arch's chromium package uses
-# the same for Chromium, whose bundled projects' licenses are in CHROMIUM-CREDITS.html.gz), and
-# the spell-check dictionary's (DICTIONARY-en-US-LICENSE.txt), which SPDX doesn't list.
-OTHER_LICENSES = ["BSD-3-Clause", "LicenseRef-SCOWL"]
+# The rest of the payload's licenses, by the file that says so: CEF's (CEF-LICENSE.txt, and Arch's chromium package uses
+# the same for Chromium, whose bundled projects' licenses are in CHROMIUM-CREDITS.html.gz), and the spell-check
+# dictionary's (DICTIONARY-en-US-LICENSE.txt), which SPDX doesn't list.
+OTHER_LICENSES = {"CEF-LICENSE.txt": "BSD-3-Clause", "DICTIONARY-en-US-LICENSE.txt": "LicenseRef-SCOWL"}
 
 
 def licenses(doc):
-    found = set(OTHER_LICENSES)
-    for name in NOTICES:
+    found = {lic for f, lic in OTHER_LICENSES.items() if os.path.exists(os.path.join(doc, f))}
+    names = [n for n in NOTICES if os.path.exists(os.path.join(doc, n))]
+    if NOTICES[0] not in names or len(names) < 2:
+        raise Fail(f"expected {NOTICES[0]} and the UI's or the assets' notices in {doc}")
+    for name in names:
         try:
             with open(os.path.join(doc, name), encoding="utf-8") as f:
                 m = SUMMARY.search(f.read())
@@ -245,6 +281,8 @@ def main(argv):
         print(stamp(args[0]))
     elif cmd == "depends":
         print("\n".join(depends(args[0])))
+    elif cmd == "optdepends":
+        print("\n".join(optdepends(args[0])))
     elif cmd == "escape":
         print(escape(args[0]))
     elif cmd == "mtree":
