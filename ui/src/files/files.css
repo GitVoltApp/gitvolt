@@ -23,6 +23,12 @@
 .segmented > button[aria-pressed="true"], .toolbar-button[aria-pressed="true"] { background: var(--selected-row); color: var(--text-selected); }
 .parent-picker { align-self: flex-start; margin: 6px 12px 0; }
 .file-list-scroll { position: relative; flex: 1; min-height: 120px; overflow: auto; outline: none; }
+/* The list's box (diff/RulerFrame.tsx) has the list's floor (a WIP section's: one row). View all
+   files: its ruler takes the scrollbar's lane, kept for it whether the list scrolls or not, so a
+   mark never covers a row. */
+.file-list > .ruler-frame { min-height: 120px; }
+.wip-section .file-list > .ruler-frame { min-height: var(--file-row-h); }
+.file-ruler > .ruler-box > .file-list-scroll { scrollbar-gutter: stable; }
 .file-row { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; white-space: nowrap; cursor: pointer; box-sizing: border-box; padding-right: 8px; }
 /* A file colours scope's fill; hover and selection draw over it. */
 .file-row[data-tinted] { background-color: var(--row-tint); }

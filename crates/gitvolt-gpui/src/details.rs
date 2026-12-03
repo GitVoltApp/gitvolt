@@ -4,6 +4,7 @@
 mod commit;
 mod files;
 mod rows;
+mod ruler;
 mod view;
 
 pub(crate) use commit::{Commit, MessageEdit, avatar, person_label};
@@ -12,6 +13,7 @@ pub(crate) use rows::{
     FileChange, ListMode, ListRow, Origin, UNCHANGED, all_folders, file_at_commit, file_changes, file_in_worktree,
     list_rows_in, status_icon,
 };
+pub(crate) use ruler::{FilesRuler, FilesRulerView, files_ruler};
 pub(crate) use view::{
     ListView, PATH_TIP, SPLIT_DEFAULT, SplitDrag, TREE_TIP, details_panel, details_resizer, file_list, segment,
     segment_with_icon, segmented,

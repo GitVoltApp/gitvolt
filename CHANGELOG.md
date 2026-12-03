@@ -5,6 +5,11 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Added
+
+- **View all files shows where the changes are.** Beside the list, in place of its scrollbar, a mark for each
+  changed file in its status colour (a collapsed folder gets one), and the view's place; click it to go there.
+
 ### Changed
 
 - **The Keyboard Shortcuts panel lists every shortcut from the start,** not only after you have opened the Markdown editor, a merge request or a review.

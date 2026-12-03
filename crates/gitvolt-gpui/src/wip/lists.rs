@@ -20,6 +20,8 @@ pub(crate) struct WipSection {
     pub(super) list: UniformListScrollHandle,
     pub(super) added: u32,
     pub(super) deleted: u32,
+    /// "View all files"' ruler (Unstaged).
+    pub(super) ruler: crate::details::FilesRuler,
 }
 
 pub(crate) struct WipList {
@@ -65,6 +67,7 @@ fn empty_sections() -> Vec<WipSection> {
             list: UniformListScrollHandle::new(),
             added: 0,
             deleted: 0,
+            ruler: Default::default(),
         })
         .collect()
 }

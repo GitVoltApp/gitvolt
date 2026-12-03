@@ -30,6 +30,8 @@ import { LfsMark } from '../lfs/LfsMark';
 import { createFileCtx, createFileRow, useCreateFileInput } from './createFile';
 import { CreateFileInput } from './CreateFileInput';
 import { worthPrefetching } from './prefetch';
+import { fileMarks, FILE_RULER_WIDTH, fileRulerColors, fileRulerMarks } from './fileRuler';
+import { RulerFrame } from '../diff/RulerFrame';
 import { preloadFirstDiff } from '../repo/LazyDiffPanel';
 import { tabIdOf } from '../app/tabStores';
 import type { MenuRow } from '../menu/types';
@@ -594,6 +596,11 @@ export function FileList({ list, spec, label, allFilesCommit: commitOf = null, a
     e.preventDefault();
   };
 
+  // View all files' ruler: where the changes are among the rest, worked out when the rows change.
+  const rowsBox = useRef<HTMLDivElement>(null);
+  const markRuns = useMemo(() => (allFiles ? fileMarks(rows) : []), [allFiles, rows]);
+  const rulerMarks = useMemo(() => () => fileRulerMarks(markRuns, rowsBox.current?.offsetTop ?? 0, rowH), [markRuns, rowH]);
+
   const allExpanded = folders.every((p) => !collapsed.has(p));
   const hasChangedRow = useMemo(() => rows.some((r) => r.kind === 'file' && r.change !== null), [rows]);
 
@@ -665,6 +672,7 @@ export function FileList({ list, spec, label, allFilesCommit: commitOf = null, a
           <button type="button" className="inline-retry" onClick={tree.retry}>Retry</button>
         </div>
       )}
+      <RulerFrame pane={scrollRef} active={allFiles} inactiveShown marks={rulerMarks} colors={fileRulerColors} width={FILE_RULER_WIDTH} className={allFiles ? 'file-ruler' : undefined}>
       <div
         ref={scrollRef}
         className="file-list-scroll"
@@ -678,7 +686,7 @@ export function FileList({ list, spec, label, allFilesCommit: commitOf = null, a
         onContextMenu={onEmptyMenu}
       >
         {createWhere && 'ctx' in createWhere && <CreateFileInput ctx={createWhere.ctx} prefill={prefill} />}
-        <div style={{ height: v.getTotalSize(), position: 'relative' }}>
+        <div ref={rowsBox} style={{ height: v.getTotalSize(), position: 'relative' }}>
           {items.map((item) => {
             const row = rows[item.index];
             return (
@@ -702,6 +710,7 @@ export function FileList({ list, spec, label, allFilesCommit: commitOf = null, a
           })}
         </div>
       </div>
+      </RulerFrame>
     </div>
   );
 }

@@ -19,9 +19,10 @@ const WHEEL_LINE_PX = 16;
 
 export type RulerKind = 'added' | 'removed' | 'changed';
 
-/** A change in the pane: its offset and height in the scroll content. */
-export interface RulerMark { top: number; height: number; kind: RulerKind }
-export interface MarkRect { x: number; y: number; w: number; h: number; kind: RulerKind }
+/** A change in the pane: its offset and height in the scroll content. `K`: what colours it (the
+ * file list's: a file status). */
+export interface RulerMark<K extends string = RulerKind> { top: number; height: number; kind: K }
+export interface MarkRect<K extends string = RulerKind> { x: number; y: number; w: number; h: number; kind: K }
 
 /** A change element's `data-diff-mark` as a ruler kind: a diagram pair is one change. */
 export function markKind(mark: string | null | undefined): RulerKind | null {
@@ -31,8 +32,9 @@ export function markKind(mark: string | null | undefined): RulerKind | null {
 
 /** Each mark on a `stripHeight` strip over `contentHeight` px of content (the pane's
  * scrollHeight), as Monaco's overview zones: at least MIN_MARK_PX, centred on the change and
- * kept inside the strip. `split`: removed on the left lane, added on the right, changed across. */
-export function markRects(marks: readonly RulerMark[], contentHeight: number, stripHeight: number, split: boolean): MarkRect[] {
+ * kept inside the strip. `split`: removed on the left lane, added on the right, changed across.
+ * `width`: the strip's, when it isn't the diff's. */
+export function markRects<K extends string>(marks: readonly RulerMark<K>[], contentHeight: number, stripHeight: number, split: boolean, width = RULER_WIDTH): MarkRect<K>[] {
   if (contentHeight <= 0 || stripHeight <= 0) return [];
   const ratio = stripHeight / contentHeight;
   const half = MIN_MARK_PX / 2;
@@ -42,7 +44,7 @@ export function markRects(marks: readonly RulerMark[], contentHeight: number, st
     let centre = (y1 + y2) / 2;
     const h = Math.max(half, y2 - centre);
     centre = Math.min(Math.max(centre, h), stripHeight - h);
-    const lane = !split || kind === 'changed' ? [0, RULER_WIDTH] : kind === 'removed' ? [0, LANE_WIDTH] : [LANE_WIDTH, LANE_WIDTH];
+    const lane = !split || kind === 'changed' ? [0, width] : kind === 'removed' ? [0, LANE_WIDTH] : [LANE_WIDTH, LANE_WIDTH];
     return { x: lane[0]!, y: centre - h, w: lane[1]!, h: 2 * h, kind };
   });
 }
@@ -91,9 +93,10 @@ export interface RulerColors { added: string; removed: string; changed: string }
 export function rulerColors(def: ThemeDef): RulerColors {
   const ed = editorColors(def);
   const added = ed['diffEditorOverview.insertedForeground']!;
+  // In the order they're drawn, the last on top.
   return {
-    added,
-    removed: ed['diffEditorOverview.removedForeground']!,
     changed: `${def.colors['status-modified'].toLowerCase().slice(0, 7)}${added.slice(7)}`,
+    removed: ed['diffEditorOverview.removedForeground']!,
+    added,
   };
 }

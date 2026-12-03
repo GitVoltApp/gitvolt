@@ -6,6 +6,7 @@ use gpui::*;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::prelude::v1::test;
+use std::rc::Rc;
 
 #[test]
 fn view_all_merges_the_tree_keeping_the_changed_and_filters_by_path() {
@@ -348,4 +349,111 @@ fn view_all_keeps_the_list_until_the_tree_is_in_and_says_when_it_is_slow(cx: &mu
     assert!(slow(&mut cx), "the line, once it's taken 150 ms");
     window.update(&mut cx, |v, _, cx| v.toggle_all_files(cx)).unwrap();
     assert!(!slow(&mut cx), "off at once");
+}
+
+fn with_status(path: &str, status: char) -> FileChange {
+    FileChange { status, ..change(path) }
+}
+
+/// The fixture of `fileRuler.test.ts`: six changes among eleven files, narrowed by `query`.
+fn ruler_files_matching(query: &str) -> Vec<FileChange> {
+    let changed = [
+        with_status("src/b.php", 'M'),
+        with_status("src/c.php", 'T'),
+        with_status("a.txt", 'A'),
+        with_status("docs/new.txt", 'R'),
+        with_status("docs/gone.txt", 'D'),
+        with_status("lib/x.c", 'U'),
+    ];
+    let tree: Vec<String> = [
+        "a.txt",
+        "b.txt",
+        "docs/gone.txt",
+        "docs/new.txt",
+        "docs/same.txt",
+        "lib/x.c",
+        "lib/y.c",
+        "src/a.php",
+        "src/b.php",
+        "src/c.php",
+        "z.txt",
+    ]
+    .map(str::to_string)
+    .to_vec();
+    listed_files(&changed, Some((&tree, "c1")), query, false)
+}
+
+fn ruler_files() -> Vec<FileChange> {
+    ruler_files_matching("")
+}
+
+#[test]
+fn the_ruler_marks_each_change_in_its_status_and_joins_neighbours() {
+    use super::ruler::file_marks;
+    let all = ruler_files();
+    let rows = list_rows(&all, ListMode::Path, &HashSet::new());
+    // a.txt b.txt docs/gone docs/new docs/same lib/x lib/y src/a src/b src/c z.txt; M and T both modified.
+    assert_eq!(
+        file_marks(&rows, &all, 0..all.len()),
+        [(0, 1, 'A'), (2, 1, 'D'), (3, 1, 'R'), (5, 1, 'U'), (8, 2, 'M')]
+    );
+    // A filter: only the rows it leaves.
+    // docs/gone.txt docs/new.txt docs/same.txt
+    let some = ruler_files_matching("docs/");
+    let rows = list_rows(&some, ListMode::Path, &HashSet::new());
+    assert_eq!(file_marks(&rows, &some, 0..some.len()), [(0, 1, 'D'), (1, 1, 'R')]);
+    let none = ruler_files_matching("same");
+    assert!(file_marks(&list_rows(&none, ListMode::Path, &HashSet::new()), &none, 0..none.len()).is_empty());
+}
+
+#[test]
+fn a_collapsed_folder_is_one_mark_mixed_is_modified_unless_conflicted() {
+    use super::ruler::file_marks;
+    let all = ruler_files();
+    let collapsed: HashSet<String> = ["src", "lib"].map(str::to_string).into();
+    let rows = list_rows(&all, ListMode::Tree, &collapsed);
+    let at = |name: &str| {
+        rows.iter()
+            .position(|r| match r {
+                ListRow::Folder { name: n, .. } | ListRow::File { name: n, .. } => n.as_ref() == name,
+            })
+            .unwrap()
+    };
+    let marks = file_marks(&rows, &all, 0..all.len());
+    assert!(marks.contains(&(at("src"), 1, 'M')));
+    assert!(marks.contains(&(at("lib"), 1, 'U')));
+    assert!(marks.contains(&(at("gone.txt"), 1, 'D')), "an expanded folder leaves it to its rows");
+    assert!(!marks.iter().any(|m| m.0 == at("docs")));
+    let rows = list_rows(&all, ListMode::Tree, &["docs".to_string()].into());
+    let docs = rows.iter().position(|r| matches!(r, ListRow::Folder { name, .. } if name.as_ref() == "docs")).unwrap();
+    assert!(file_marks(&rows, &all, 0..all.len()).contains(&(docs, 1, 'M')), "deleted and renamed: modified");
+    // A WIP section's folders go by its own files only: lib/y.c alone, not lib/x.c before it.
+    let rows = list_rows_in(&all[6..7], ListMode::Tree, &collapsed, "", 6);
+    assert!(file_marks(&rows, &all, 6..7).is_empty());
+    let rows = list_rows_in(&all[5..7], ListMode::Tree, &collapsed, "", 5);
+    assert_eq!(file_marks(&rows, &all, 5..7), [(0, 1, 'U')]);
+}
+
+#[test]
+fn the_ruler_scales_its_marks_to_the_strip_and_is_worked_out_once_per_rows() {
+    use super::ruler::{cached_pieces, strip_marks};
+    let all = Rc::new(ruler_files());
+    let rows = Rc::new(list_rows(&all, ListMode::Path, &HashSet::new()));
+    // 11 rows of 10 px on a 55 px strip: half. Conflicted is drawn last.
+    let marks = strip_marks(&rows, &all, 0..all.len(), 55., 10.);
+    assert_eq!(
+        marks.iter().map(|m| (m.1, m.2)).collect::<Vec<_>>(),
+        [(40., 10.), (15., 5.), (0., 5.), (10., 5.), (25., 5.)]
+    );
+    assert_eq!(marks.last().unwrap().3, status_icon('U').1);
+    // A list shorter than the strip: the rows where they are.
+    assert_eq!(strip_marks(&rows, &all, 0..all.len(), 500., 10.)[0].1, 80.);
+    let cache = super::FilesRuler::default();
+    let first = cached_pieces(&cache, &rows, &all, 0..all.len(), 300.);
+    assert!(!first.is_empty());
+    assert!(Rc::ptr_eq(&first, &cached_pieces(&cache, &rows, &all, 0..all.len(), 300.)), "a scroll or a frame: kept");
+    let relisted = Rc::new((*rows).clone());
+    assert!(!Rc::ptr_eq(&first, &cached_pieces(&cache, &relisted, &all, 0..all.len(), 300.)), "new rows: again");
+    let again = cached_pieces(&cache, &relisted, &all, 0..all.len(), 300.);
+    assert!(!Rc::ptr_eq(&again, &cached_pieces(&cache, &relisted, &all, 0..all.len(), 200.)), "a new height: again");
 }

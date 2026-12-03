@@ -21,6 +21,11 @@ of each was already here, the branch building against their core:
   drop menu reuses the rows.
 - **Ported, window focus rechecks (`app/recheck.rs`):** `recheckRepo` 300 ms after the window gets the focus, a blur
   first cancelling it, one at a time.
+- **Ported with the web UI's, View all files' ruler (`details/ruler.rs`, `fileRuler.ts`):** a list showing all files (a
+  commit's, the WIP's Unstaged) has the scrollbar's lane always, with a mark where each change is among the rest in its
+  status icon's colour, a collapsed folder one mark (its changes' kind, mixed modified, or conflicted if any is), only
+  the rows the filter leaves; the view's slider, a press that centres there or holds it, a drag, the wheel. Its marks
+  are `ruler_pieces`, cached on the rows: worked out when they change, not as the list scrolls.
 - **Checked, from the Windows and macOS runs, as the web's:** the toolbar's labels under Keyboard Shortcuts are covered
   by the panel, not gone: it's 80 % of the window's height, centred (`.sc-modal`'s `80vh`), so with the separate title
   bar its top edge lands on the labels' row, as the web's would at that size. The spinner on `!5` is its running
@@ -181,7 +186,7 @@ tab bar, file rows and a diff's text, with the web UI's rows and tooltips; Copy,
 Show in graph and the like work, and every row that needs a write or a dialog holds its place, disabled.
 
 The details panel has a commit's ids, every parent as a link, its author and message, and its files, by
-path (with Sort by status) or as a tree, with "View all files" and its filter row, and the arrows and
+path (with Sort by status) or as a tree, with "View all files", its filter row and its ruler, and the arrows and
 Left, Right, Enter, Space, Home, End and the page keys once the list has the keyboard. Up and Down move
 the area last clicked in: the graph, the file list, the history's list or the diff.
 
@@ -432,8 +437,7 @@ Known, in the area that's there:
   native `title`, which this build has nowhere); the double-click does reset it. As in the web UI, only Ctrl+wheel zooms.
 - **Hex:** the panes don't select or copy, and have no find.
 - **Open in:** the last one used lasts the session; stored versions' copies go in a `gitvolt-gpui` cache folder of their own.
-- **File list:** View all files is for commits, not the WIP row (`Request::WorktreeFiles`). Folder rows
-  have no change counts or guide lines. "Loading all files" is the web's line as it is with reduced motion, still, not
+- **File list:** Folder rows have no change counts or guide lines. "Loading all files" is the web's line as it is with reduced motion, still, not
   its sweep: an animation here repaints the whole window at the display's rate while it runs. A folder row's name is
   known to be cut off from the frame before (the box it was laid out in), so its full-path tooltip comes with the next
   pointer move after the panel first draws.

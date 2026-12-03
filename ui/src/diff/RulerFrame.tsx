@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { useTheme } from '../theme/store';
-import { markRects, RULER_WIDTH, rulerColors, sliderOf, type RulerMark } from './mdRuler';
+import type { ThemeDef } from '../theme/themes';
+import { markRects, RULER_WIDTH, rulerColors, sliderOf, type RulerKind, type RulerMark } from './mdRuler';
 import { bindRulerPointer } from './rulerPointer';
 
 const MEASURE_GAP_MS = 100;
@@ -15,15 +16,22 @@ const MEASURE_GAP_MS = 100;
  * hides then (`ruler-ruled`; each pane's CSS leaves the strip its room). The strip spans the pane
  * alone (`ruler-box`), above a horizontal scrollbar: what comes `after` it is outside.
  *
+ * `colors` paints the marks in other colours than the diff's (the file list's statuses), in its
+ * keys' order, on a strip `width` px wide. `inactiveShown`: not `active`, the pane still shows,
+ * with no strip.
+ *
  * Positions are measured once per change (a resize of the pane or of its top-level content, new
  * `marks`, the theme, and with `watchContent` any change inside the pane: a streamed chunk, an
  * image loading), batched in a frame; a scroll only moves the slider.
  */
-export function RulerFrame({ pane, active = true, split = false, marks, watchContent = false, className, children, after }: {
+export function RulerFrame<K extends string = RulerKind>({ pane, active = true, inactiveShown = false, split = false, marks, colors, width = RULER_WIDTH, watchContent = false, className, children, after }: {
   pane: RefObject<HTMLElement | null>;
   active?: boolean;
+  inactiveShown?: boolean;
   split?: boolean;
-  marks?: (pane: HTMLElement) => RulerMark[];
+  marks?: (pane: HTMLElement) => RulerMark<K>[];
+  colors?: (def: ThemeDef) => Record<K, string>;
+  width?: number;
   watchContent?: boolean;
   className?: string;
   children: ReactNode;
@@ -35,6 +43,8 @@ export function RulerFrame({ pane, active = true, split = false, marks, watchCon
   const slider = useRef<HTMLDivElement>(null);
   const marksOf = useRef(marks);
   marksOf.current = marks;
+  const colorsOf = useRef(colors);
+  colorsOf.current = colors;
   const remeasure = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     const el = pane.current;
@@ -42,7 +52,7 @@ export function RulerFrame({ pane, active = true, split = false, marks, watchCon
     const cv = canvas.current;
     const sl = slider.current;
     if (!active || !el || !box || !cv || !sl) return;
-    let list: RulerMark[] = [];
+    let list: RulerMark<K>[] = [];
     let visible = 0;
     let content = 0;
     // The pane's metrics now, not the last measure's: content laid out under a press moves the
@@ -58,14 +68,15 @@ export function RulerFrame({ pane, active = true, split = false, marks, watchCon
       const ctx = cv.getContext('2d');
       if (!ctx) return;
       const dpr = window.devicePixelRatio || 1;
-      cv.width = Math.round(RULER_WIDTH * dpr);
+      cv.width = Math.round(width * dpr);
       cv.height = Math.round(visible * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, RULER_WIDTH, visible);
-      const colors = rulerColors(useTheme.getState().def);
-      const rects = markRects(list, content, visible, split);
-      for (const kind of ['changed', 'removed', 'added'] as const) {
-        ctx.fillStyle = colors[kind];
+      ctx.clearRect(0, 0, width, visible);
+      const def = useTheme.getState().def;
+      const colors = (colorsOf.current?.(def) ?? rulerColors(def)) as Record<string, string>;
+      const rects = markRects(list, content, visible, split, width);
+      for (const kind of Object.keys(colors)) {
+        ctx.fillStyle = colors[kind]!;
         for (const r of rects) if (r.kind === kind) ctx.fillRect(r.x, r.y, r.w, r.h);
       }
     };
@@ -133,15 +144,15 @@ export function RulerFrame({ pane, active = true, split = false, marks, watchCon
       el.removeEventListener('load', changed, true);
       setRuled(false);
     };
-  }, [pane, active, split, watchContent]);
+  }, [pane, active, split, width, watchContent]);
   // New marks (a table diff's rows): measured again, with the same listeners.
   useEffect(() => { remeasure.current?.(); }, [marks]);
   return (
-    <div className={`ruler-frame${active && ruled ? ' ruler-ruled' : ''}${className ? ` ${className}` : ''}`} hidden={!active}>
+    <div className={`ruler-frame${active && ruled ? ' ruler-ruled' : ''}${className ? ` ${className}` : ''}`} hidden={!active && !inactiveShown}>
       <div className="ruler-box">
         {children}
         {active && (
-          <div ref={strip} className="ruler-strip" aria-hidden="true" hidden={!ruled}>
+          <div ref={strip} className="ruler-strip" aria-hidden="true" hidden={!ruled} style={width === RULER_WIDTH ? undefined : { width }}>
             <canvas ref={canvas} />
             <div ref={slider} className="ruler-slider" hidden />
           </div>

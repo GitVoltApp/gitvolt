@@ -44,6 +44,8 @@ pub(crate) struct Files {
     pub(crate) filter: String,
     /// The WIP row's sections; `changes` is then theirs, one after another.
     pub(crate) wip: Option<crate::wip::WipList>,
+    /// "View all files"' ruler.
+    pub(super) ruler: super::FilesRuler,
 }
 
 impl GitVolt {
@@ -110,6 +112,7 @@ impl Files {
             tree_slow: false,
             filter: String::new(),
             wip: None,
+            ruler: Default::default(),
         }
     }
 

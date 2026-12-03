@@ -471,6 +471,8 @@ fn section_view(
         .children(head_actions);
     let body = section.filter(|_| !closed).map(|s| {
         let f = files.expect("a section has its files");
+        // Unstaged lists the worktree's other files too, with View all files: its ruler shows where the changes are.
+        let all_files = which == Which::Unstaged && f.wip.as_ref().is_some_and(|w| w.all_paths.is_some());
         let mode = f.mode;
         let expanded = f.collapsed.is_empty();
         let has_folders = s.rows.iter().any(|r| matches!(r, ListRow::Folder { .. }));
@@ -604,12 +606,17 @@ fn section_view(
                     .filter(|c| c.section == Some(which))
                     .map(|c| crate::manage::create_file_input(c, cx)),
             )
-            .child(
-                div().flex().flex_1().min_h_0().child(list).child(crate::ui::scrollbar::vertical(
-                    ("wip-list-bar", which.index()),
-                    &s.list.0.borrow().base_handle,
-                )),
-            )
+            .child(div().flex().flex_1().min_h_0().child(list).child(if all_files {
+                let view = crate::details::FilesRulerView {
+                    rows: s.rows.clone(),
+                    changes: f.changes.clone(),
+                    section: s.start..s.start + s.count,
+                    cache: s.ruler.clone(),
+                };
+                crate::details::files_ruler(("wip-list-ruler", which.index()), view, &s.list)
+            } else {
+                crate::ui::scrollbar::vertical(("wip-list-bar", which.index()), &s.list.0.borrow().base_handle)
+            }))
     });
     let el = div().flex().flex_col().min_h_0().overflow_hidden().child(head).children(body);
     let el = match (closed, basis, conflicted_h) {
