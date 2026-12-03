@@ -48,12 +48,17 @@ fn patterned(window: &mut Window, x: Pixels, top: f32, bottom: f32, origin_y: Pi
         let r = LINE_W / 2.;
         let span = Bounds::from_corners(point(x - px(r), origin_y), point(x + px(r), origin_y + px(bottom - top)));
         window.with_content_mask(Some(ContentMask { bounds: span }), |window| {
+            // Each dot on whole device pixels, all the same size: at a fractional place antialiasing drew some bigger,
+            // some fainter, and the line seemed to pulse.
+            let scale = window.scale_factor();
+            let snap = |v: f32| (v * scale).round() / scale;
+            let d = (LINE_W * scale).round().max(1.) / scale;
             let mut y = ((top - r) / DOT_EVERY).ceil() * DOT_EVERY;
             while y < bottom + r {
-                let c = origin_y + px(y - top);
+                let c = origin_y.as_f32() + (y - top);
                 window.paint_quad(quad(
-                    Bounds::new(point(x - px(r), c - px(r)), size(px(LINE_W), px(LINE_W))),
-                    px(r),
+                    Bounds::new(point(px(snap(x.as_f32() - d / 2.)), px(snap(c - d / 2.))), size(px(d), px(d))),
+                    px(d / 2.),
                     color,
                     px(0.),
                     transparent_black(),
