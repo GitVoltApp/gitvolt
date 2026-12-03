@@ -205,9 +205,10 @@ Open in browser, below).
 
 ### SVG files
 
-An SVG in the diff, File View or a Markdown file is drawn in the app, with nothing fetched over
-http(s). An `<image>` in it that names a file path is read from disk, and on Windows a
-`\\host\share` path would make Windows contact that host (see [SECURITY.md](SECURITY.md)).
+An SVG in the diff, File View or a Markdown file is drawn in the app from its own text alone, as a
+browser draws an SVG shown as an image: an `<image>` in it may only be a `data:` URI. Nothing is
+fetched over the network and no file is read, so a path to a file on your computer or a
+`\\host\share` path draws nothing (see [SECURITY.md](SECURITY.md)).
 
 ### Links
 
@@ -274,11 +275,12 @@ Manager. A build from source (`target/`) keeps its own `gitvolt-gpui` folders an
 | `~/.cache/gitvolt/logs/` | Log files: daily, the newest 7 kept, at most 50 MB in all, redacted. They contain repository paths, git commands and error messages, and a crash's message and where in the code it happened. |
 | `~/.cache/gitvolt/avatars/`, `forge-avatars/` | Avatar and Markdown image caches, named by SHA-256 hashes. |
 | `~/.cache/gitvolt/updates/` | The downloaded update package, while it waits to be installed (0700). Each download replaces the last. |
-| `~/.cache/gitvolt/open/` | Old file versions written for "Open in…", an HTML page's copy with the files it uses, and videos opened with the default app. |
+| `~/.cache/gitvolt/open/` | Old file versions written for "Open in…", an HTML page's copy with the files it uses, and videos opened with the default app. Copies more than a week old are deleted at startup. |
 | `~/.cache/gitvolt/layout.json` | UI preferences (the zoom, density, the details and WIP splits, the Open screen's order, the file list's and the diff's choices) and unsent new-MR/PR drafts. |
 | `~/.local/share/gitvolt/drafts.json` | Unsent commit messages, one per worktree, and a merge's message set aside. |
 | `~/.config/gitvolt/custom-dictionary.txt`, `dictionary-imports.txt` | The words you add to the spell-check dictionary, and which of 1.x's word lists were already copied in. |
-| `~/.cache/com.gitvolt.desktop/cef/` | Left by 1.x: its Chromium profile (its UI preferences and drafts, its spell-check words, `cef.log`). 2.0 only copies the words you added to its dictionary from it, at startup; once 2.0 has run, delete it. |
+| `~/.config/gitvolt/local-storage-imported` | That 1.x's drafts and UI preferences were copied in (below), so it happens once. |
+| `~/.cache/com.gitvolt.desktop/cef/` | Left by 1.x: its Chromium profile (its UI preferences and drafts, its spell-check words, `cef.log`). 2.0 reads it and never writes to it: once, at its first start, it copies 1.x's unsent commit and new-MR/PR drafts and the UI preferences 2.0 also has (the zoom, density, the diff's and file list's choices, the splits and orders) into `drafts.json` and `layout.json`, without replacing anything already there; and it copies the words you added to the dictionary. Once 2.0 has run, delete it. |
 | `$XDG_RUNTIME_DIR/gitvolt-*` | The askpass and single-instance sockets. Removed when GitVolt exits. |
 | Inside your repositories | Undo snapshots are stored as unreferenced commits in the repository's object store. `git gc` removes them in time. |
 

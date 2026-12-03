@@ -30,7 +30,7 @@ impl MdView {
             self.state.borrow_mut().mermaid_waits = true;
             return;
         }
-        let svg = cx.svg_renderer();
+        let svg = crate::svg::Svg;
         let key = (source.clone(), dark);
         let job = rt.spawn_blocking(move || diagrams.draw(&source, dark, width, &svg));
         cx.spawn(async move |this, cx| {

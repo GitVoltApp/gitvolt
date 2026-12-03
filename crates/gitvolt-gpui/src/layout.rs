@@ -18,7 +18,7 @@ const KINDS: [SectionKind; 7] = [
     SectionKind::Submodules,
 ];
 
-fn file() -> Option<PathBuf> {
+pub(crate) fn file() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }

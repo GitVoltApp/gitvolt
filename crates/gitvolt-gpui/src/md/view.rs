@@ -147,17 +147,17 @@ enum SlotState {
         why: String,
     },
     /// A video playing here, in its worker: its player is laid over the box once mpv knows its size (`sized`).
-    Film {
-        film: Arc<crate::media::mpv::Film>,
+    Video {
+        video: Arc<crate::media::mpv::Video>,
         key: usize,
         sized: bool,
-        video: Arc<videos::Video>,
+        bytes: Arc<videos::VideoBytes>,
     },
     /// A video fetched that can't play here, for want of libmpv (`missing`) or as mpv couldn't: what can be done.
     Unplayable {
         note: String,
         missing: bool,
-        video: Arc<videos::Video>,
+        bytes: Arc<videos::VideoBytes>,
     },
 }
 

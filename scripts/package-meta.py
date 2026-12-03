@@ -8,8 +8,12 @@ Subcommands (errors go to stderr with exit status 2):
                                             first, version and date) and @TAG@ replaced by the
                                             newest one's tag (v<version>), which pins the
                                             screenshot's URL to a release
-  copyright <LICENSE> <out>                 /usr/share/doc/gitvolt/copyright in Debian's
-                                            machine-readable format (DEP-5), with LICENSE's text
+  copyright <LICENSE> <dictionary-license> <out>
+                                            /usr/share/doc/gitvolt/copyright in Debian's
+                                            machine-readable format (DEP-5), with LICENSE's text,
+                                            and the built-in spell-check dictionary's terms (SCOWL's,
+                                            and Chromium's for its words) from
+                                            DICTIONARY-en-US-LICENSE.txt
 """
 import re
 import sys
@@ -60,8 +64,24 @@ def mit(license_text):
     return m.group(1), "\n".join(f" {line}" if line.strip() else " ." for line in body.split("\n"))
 
 
-def copyright(license_text):
+def paragraph(text):
+    return "\n".join(f" {line.rstrip()}" if line.strip() else " ." for line in text.strip("\n").split("\n"))
+
+
+def dictionary(text):
+    """The dictionary's license file's two sets of terms as DEP-5 license paragraphs' bodies: SCOWL's (its README's
+    copyright section) and Chromium's (BSD-3-Clause, for the words it adds)."""
+    m = re.search(r"^COPYRIGHT, SOURCES, and CREDITS:\n(.*?)\n-{20,}\n\nChromium's license[^\n]*\n\n(.*)", text, re.M | re.S)
+    if not m or "Kevin Atkinson" not in m.group(1) or "Redistribution and use" not in m.group(2):
+        raise Fail("the dictionary's license file doesn't have SCOWL's copyright section, then Chromium's license")
+    scowl = m.group(1).split("\nBuild Date:", 1)[0]
+    chromium = "\n".join(re.sub(r"^// ?", "", line) for line in m.group(2).strip("\n").split("\n"))
+    return paragraph(scowl), paragraph(chromium)
+
+
+def copyright(license_text, dictionary_text):
     holder, text = mit(license_text)
+    scowl, chromium = dictionary(dictionary_text)
     return f"""Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: GitVolt
 Upstream-Contact: {REPO}/issues
@@ -75,8 +95,24 @@ Files: *
 Copyright: {holder}
 License: MIT
 
+Files: usr/share/GitVolt/gitvolt
+Copyright: {holder}
+ 2000-2018 Kevin Atkinson, and the others SCOWL's terms name
+ 2015 The Chromium Authors
+License: MIT and SCOWL and BSD-3-Clause
+Comment: The binary has Chromium's en_US spell-check dictionary built in: the en_US Hunspell
+ dictionary derived from SCOWL, under SCOWL's terms, and the words Chromium adds to it, under
+ Chromium's license. DICTIONARY-en-US-LICENSE.txt in this directory has its source and both
+ texts in full.
+
 License: MIT
 {text}
+
+License: SCOWL
+{scowl}
+
+License: BSD-3-Clause
+{chromium}
 """
 
 
@@ -84,8 +120,8 @@ def main(argv):
     cmd, args = (argv[1], argv[2:]) if len(argv) > 1 else ("", [])
     if cmd == "metainfo" and len(args) == 3:
         write(args[2], metainfo(read(args[0]), read(args[1])))
-    elif cmd == "copyright" and len(args) == 2:
-        write(args[1], copyright(read(args[0])))
+    elif cmd == "copyright" and len(args) == 3:
+        write(args[2], copyright(read(args[0]), read(args[1])))
     else:
         raise Fail(__doc__.split("Subcommands")[1])
 

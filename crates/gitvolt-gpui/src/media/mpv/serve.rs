@@ -1,10 +1,10 @@
-//! A film's worker: this same binary with `--film-worker`, a process to each film playing, as `src/worker.rs`'s for
-//! PDFs. Only here is libmpv loaded and a repository's film decoded, its sound played and its frames rendered, so a
-//! crafted film that takes FFmpeg over has this process, not the app: no more memory than its limit, and on Linux no
-//! writing files, no network and no signals out of it (`worker/confine.rs`). The app sends the film and the controls'
+//! A video's worker: this same binary with `--video-worker`, a process to each video playing, as `src/worker.rs`'s for
+//! PDFs. Only here is libmpv loaded and a repository's video decoded, its sound played and its frames rendered, so a
+//! crafted video that takes FFmpeg over has this process, not the app: no more memory than its limit, and on Linux no
+//! writing files, no network and no signals out of it (`worker/confine.rs`). The app sends the video and the controls'
 //! commands over the pipe (`wire.rs`), and reads mpv's properties and frames back, the frames through memory both map
 //! (`frames.rs`). Three threads, as in the app before: one reads the pipe, one sends commands and reads events, one
-//! renders; each sleeps until mpv or the app wakes it, so a paused film's worker costs nothing.
+//! renders; each sleeps until mpv or the app wakes it, so a paused video's worker costs nothing.
 
 use super::frames::{self, Frames};
 use super::wire::{self, Ask, Tell};
@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 
-pub(super) const ARG: &str = "--film-worker";
+pub(super) const ARG: &str = "--video-worker";
 
 /// The pipe to the app, for the threads that tell it things.
 type Out = Arc<Mutex<Box<dyn Write + Send>>>;
@@ -25,7 +25,7 @@ fn tell(out: &Out, t: &Tell) {
     }
 }
 
-/// In `main`, first thing: `true` when this process is a film's worker, and has done.
+/// In `main`, first thing: `true` when this process is a video's worker, and has done.
 pub(crate) fn run_if_worker() -> bool {
     if std::env::args().nth(1).as_deref() != Some(ARG) {
         return false;
@@ -82,7 +82,7 @@ fn saved_path() -> String {
     .join(";")
 }
 
-/// The worker's life: confined, says whether libmpv loads, takes the film, and plays it until the app goes.
+/// The worker's life: confined, says whether libmpv loads, takes the video, and plays it until the app goes.
 pub(super) fn serve() {
     let out: Out = Arc::new(Mutex::new(pipe_out()));
     #[cfg(target_os = "linux")]
@@ -161,7 +161,7 @@ fn play(bytes: Arc<Vec<u8>>, shm: Arc<Frames>, out: Out, input: std::io::Stdin) 
     };
     let renderer = {
         let (wake, out) = (render_wake.clone(), out.clone());
-        std::thread::Builder::new().name("film-render".into()).spawn(move || render_frames(render, wake, shm, out))
+        std::thread::Builder::new().name("video-render".into()).spawn(move || render_frames(render, wake, shm, out))
     };
     let renderer = match renderer {
         Ok(r) => r,
@@ -169,7 +169,7 @@ fn play(bytes: Arc<Vec<u8>>, shm: Arc<Frames>, out: Out, input: std::io::Stdin) 
     };
     {
         let wake = render_wake.clone();
-        std::thread::Builder::new().name("film-asks".into()).spawn(move || read_asks(input, send, wake)).ok();
+        std::thread::Builder::new().name("video-asks".into()).spawn(move || read_asks(input, send, wake)).ok();
     }
     control(ctl, &msgs, &out);
     wake_render(&render_wake, |r| r.quit = true);
@@ -177,7 +177,7 @@ fn play(bytes: Arc<Vec<u8>>, shm: Arc<Frames>, out: Out, input: std::io::Stdin) 
 }
 
 /// The app's asks: sizes and released slots to the render thread, commands to the control thread; the pipe's end
-/// ends the film.
+/// ends the video.
 fn read_asks(mut input: std::io::Stdin, control: Sender<Msg>, render: Wake) {
     while let Ok((op, payload)) = crate::worker::read_frame(&mut input) {
         match wire::ask_of(op, payload) {
@@ -201,12 +201,12 @@ fn read_asks(mut input: std::io::Stdin, control: Sender<Msg>, render: Wake) {
     control.send(Msg::Quit).ok();
 }
 
-/// The control thread: loads the film, then runs commands and passes mpv's events on until the app goes.
+/// The control thread: loads the video, then runs commands and passes mpv's events on until the app goes.
 fn control(mut ctl: ffi::Control, msgs: &Receiver<Msg>, out: &Out) {
     for (id, name, format) in OBSERVED {
         ctl.observe(id, name, format).ok();
     }
-    if let Err(e) = ctl.command(&["loadfile", &format!("{PROTOCOL}://film")]) {
+    if let Err(e) = ctl.command(&["loadfile", &format!("{PROTOCOL}://video")]) {
         tell(out, &Tell::Failed(e));
     }
     let (mut audio, mut ended) = (false, false);

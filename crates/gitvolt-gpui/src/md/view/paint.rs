@@ -309,11 +309,11 @@ impl PaintCx<'_> {
                     });
                 }
             }
-            SlotState::Film { sized: true, .. } => {
+            SlotState::Video { sized: true, .. } => {
                 // Under the player, which is laid over it: `.md-video-el`'s background.
                 q(window, x, y, w, h, theme::app_bg());
             }
-            SlotState::Loading | SlotState::Film { .. } => {
+            SlotState::Loading | SlotState::Video { .. } => {
                 dashed(window, theme::panel_bg1());
                 if s.src.video {
                     let name = video_name(&s.src);

@@ -44,7 +44,7 @@ app=$bundle/macos/GitVolt.app
 dmg=$bundle/dmg/GitVolt_${v}_${arch}.dmg
 identity=${GITVOLT_MACOS_SIGNING_IDENTITY:--}
 bundle_id=$(jq -er .identifier "$conf")
-notices=(LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt)
+notices=(LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt DICTIONARY-en-US-LICENSE.txt)
 
 env -u CARGO_INCREMENTAL CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" GITVOLT_PACKAGED=1 GITVOLT_BUILD_VERSION="$v" \
   cargo build --release --locked -p gitvolt-gpui

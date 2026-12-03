@@ -492,10 +492,15 @@ jobs:
       # `just package-macos` (scripts/package-macos.sh): the notices, the release
       # gitvolt-gpui built as GitVolt, GitVolt.app (signed with that identity, the install-kind
       # marker and the notices in Contents/Resources) and the .dmg, then their checks. Not notarized.
+      # A dry run's image is for the macos-upgrade job alone, whose script drives the app: it's built to read the test
+      # hooks (GITVOLT_TEST_HOOKS, crates/gitvolt-gpui/src/main.rs). A tag's image never is.
       - name: Build the disk image
         env:
           GITVOLT_RELEASE_VERSION: ${{ steps.version.outputs.version }}
-        run: CARGO_BUILD_JOBS=$(sysctl -n hw.ncpu) just package-macos
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          [ -n "$TAG" ] || export GITVOLT_TEST_HOOKS=1
+          CARGO_BUILD_JOBS=$(sysctl -n hw.ncpu) just package-macos
 
       - name: Delete the signing keychain
         if: always()

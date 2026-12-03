@@ -33,6 +33,7 @@ mod irebase;
 mod layout;
 mod lfs;
 mod lightbox;
+mod local_storage;
 mod manage;
 mod md;
 mod media;
@@ -57,6 +58,7 @@ mod sidebar;
 mod spell;
 mod stacks;
 mod submodules;
+mod svg;
 mod sync;
 mod table;
 mod tabs;
@@ -131,6 +133,25 @@ const PACKAGED: bool = option_env!("GITVOLT_PACKAGED").is_some();
 /// The side-by-side preview package (`GITVOLT_PREVIEW_ID` set when it's compiled).
 const PREVIEW: bool = option_env!("GITVOLT_PREVIEW_ID").is_some();
 const _: () = assert!(!(PACKAGED && PREVIEW), "GITVOLT_PACKAGED and GITVOLT_PREVIEW_ID are two different builds");
+
+/// Whether the test and measurement hooks are read from the environment (`hook`): scripted runs (`GITVOLT_SCRIPT`,
+/// `GITVOLT_SHOW`, `GITVOLT_BENCH`), the fake forge (`GITVOLT_TEST_FORGE`), the debug pipe and the rest. A dev or preview
+/// build reads them; a packaged one only when compiled with `GITVOLT_TEST_HOOKS=1` (the release workflow's dry-run disk
+/// image for its upgrade check; `just test-update`'s package), so a release's binaries never do.
+const TEST_HOOKS: bool = hooks_on(PACKAGED, option_env!("GITVOLT_TEST_HOOKS"));
+
+const fn hooks_on(packaged: bool, opt_in: Option<&str>) -> bool {
+    !packaged || matches!(opt_in, Some(v) if v.len() == 1 && v.as_bytes()[0] == b'1')
+}
+
+/// A test hook's value from the environment; `None` in a build that doesn't read them (`TEST_HOOKS`).
+pub(crate) fn hook(key: &str) -> Option<std::ffi::OsString> {
+    if TEST_HOOKS { std::env::var_os(key) } else { None }
+}
+
+pub(crate) fn hook_var(key: &str) -> Option<String> {
+    hook(key).and_then(|v| v.into_string().ok())
+}
 // The core's test-only API (its `testing` feature) is the harness's alone, but a `cargo build --workspace --release` unifies
 // it into this crate too: that build fails here instead of producing an app with it. Debug workspace builds (clippy,
 // tests) are unaffected, and `just package` builds this crate alone.
@@ -180,7 +201,7 @@ fn with_openers(api: Api, shell_env: Option<Arc<ShellEnv>>) -> Api {
     };
     match (gitvolt_core::paths::cache_base(), page_export::open_cache()) {
         // `GITVOLT_NO_AVATARS`: checks on fixtures ask no one for their fictional authors' pictures.
-        (Some(cache), Some(open)) if std::env::var_os("GITVOLT_NO_AVATARS").is_none() => api
+        (Some(cache), Some(open)) if hook("GITVOLT_NO_AVATARS").is_none() => api
             .with_open_cache(open)
             .with_avatars(Arc::new(Gravatar::new(cache.join(APP_DIR).join("avatars"), DEFAULT_BASE_URL))
                 as Arc<dyn AvatarProvider>),
@@ -200,7 +221,7 @@ fn with_forge(api: Api, scripted: bool) -> Api {
     use gitvolt_forge::endpoints::HostEndpoints;
     use gitvolt_forge::tokens::{FileTokenStore, KeyringBackend, SystemTokenStore};
     let data = gitvolt_core::paths::data_base().join(APP_DIR);
-    let test = std::env::var("GITVOLT_TEST_FORGE").ok().or_else(|| scripted.then(|| "off".to_string()));
+    let test = hook_var("GITVOLT_TEST_FORGE").or_else(|| scripted.then(|| "off".to_string()));
     if let Some(base) = test {
         let mut overrides = std::collections::HashMap::new();
         // Only ever this machine's own address.
@@ -295,7 +316,7 @@ fn with_updates(api: Api, scripted: bool) -> Api {
     use gitvolt_core::updates::install::detect_install_kind;
     use gitvolt_forge::updates::GitHubReleases;
     use updates::Releases;
-    let releases = updates::release_source(PACKAGED, std::env::var("GITVOLT_TEST_FORGE").ok().as_deref());
+    let releases = updates::release_source(PACKAGED, hook_var("GITVOLT_TEST_FORGE").as_deref());
     if scripted && !updates::scripted_updates(&releases) {
         return api;
     }
@@ -343,7 +364,7 @@ fn claim_instance(launch: Option<&str>) -> (Option<Arc<gitvolt_core::instance::P
 }
 
 fn main() {
-    if worker::run_if_worker() || media::run_if_film_worker() {
+    if worker::run_if_worker() || media::run_if_video_worker() {
         return;
     }
     // Git and ssh run this binary as their askpass: it asks the running app over its socket, prints
@@ -355,7 +376,7 @@ fn main() {
     let path = std::env::args().nth(1).or_else(|| std::env::var("GITVOLT_OPEN").ok()).filter(|p| !p.is_empty());
     // The single instance, by this build's own config folder: a later launch hands its path over and goes. A script or a
     // measurement is a process of its own.
-    let scripted = ["GITVOLT_BENCH", "GITVOLT_SHOW", "GITVOLT_SCRIPT"].iter().any(|k| std::env::var_os(k).is_some());
+    let scripted = ["GITVOLT_BENCH", "GITVOLT_SHOW", "GITVOLT_SCRIPT"].iter().any(|k| hook(k).is_some());
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a tokio runtime");
     let handle = runtime.handle().clone();
     // Serving later launches registers its socket with the runtime, so it has to be running by then.
@@ -387,6 +408,11 @@ fn main() {
     };
     let api = Arc::new(with_openers(api, opener_env));
     runtime.spawn(shell_env.warm());
+    // Week-old copies of stored versions written for "Open in…", as 1.x dropped them at startup. A later launch that hands
+    // its path over never gets here, and the copies' folder is this build's own.
+    if let Some(open) = page_export::open_cache() {
+        runtime.spawn_blocking(move || gitvolt_core::open_copy::clean(&open, gitvolt_core::open_copy::MAX_AGE));
+    }
     // The automatic update check (Settings › Updates); a build without releases has nothing to ask.
     if updates::has_releases() {
         runtime.spawn(api.update_checks());
@@ -405,6 +431,10 @@ fn main() {
     let exit_api = api.clone();
     let font = ui_font();
     bench::mark("before_platform");
+    // 1.x's drafts and view preferences, from its Chromium profile, before the zoom, layout and drafts are read; once.
+    if !scripted {
+        local_storage::import_once();
+    }
     zoom::set_percent(zoom::parse_zoom(layout::saved_zoom()).unwrap_or(100));
     Application::with_platform(Rc::new(zoom::Zoomed(gpui_platform::current_platform(false)))).with_assets(Assets).run(
         move |cx: &mut App| {
@@ -472,7 +502,7 @@ fn main() {
                 }),
                 app_id: Some(APP_DIR.into()),
                 // Measuring: a window behind another isn't throttled to GPUI's 24 Hz.
-                inactive_frame_interval: std::env::var_os("GITVOLT_BENCH").map(|_| std::time::Duration::ZERO),
+                inactive_frame_interval: hook("GITVOLT_BENCH").map(|_| std::time::Duration::ZERO),
                 ..Default::default()
             };
             let mut forwarded = forwarded.take();
@@ -493,7 +523,7 @@ fn main() {
                         this.recheck_on_focus(window.is_window_active(), cx);
                         if window.is_window_active() {
                             this.lfs_on_focus(cx);
-                            this.films_on_focus(cx);
+                            this.videos_on_focus(cx);
                             this.fetch_on_focus(cx);
                         }
                     })
@@ -546,10 +576,7 @@ fn main() {
                 });
                 let closing = view.clone();
                 window.on_window_should_close(cx, move |_, cx| closing.update(cx, |v, cx| v.may_close(cx)));
-                if std::env::var_os("GITVOLT_BENCH").is_some()
-                    || std::env::var_os("GITVOLT_SHOW").is_some()
-                    || std::env::var_os("GITVOLT_SCRIPT").is_some()
-                {
+                if scripted {
                     bench::start(view.clone(), window, cx);
                 }
                 bench::start_debug_pipe(view.clone(), window, cx);
@@ -580,4 +607,19 @@ fn main() {
         i.close();
     }
     drop(runtime);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn a_packaged_build_reads_no_test_hooks_unless_compiled_to() {
+        assert!(hooks_on(false, None), "dev and preview builds");
+        assert!(!hooks_on(true, None));
+        assert!(!hooks_on(true, Some("")), "a CI variable set empty");
+        assert!(!hooks_on(true, Some("0")));
+        assert!(hooks_on(true, Some("1")));
+    }
 }

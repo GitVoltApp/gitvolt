@@ -508,7 +508,7 @@ pub(super) fn contents(
     ignore_whitespace: bool,
     history_file: bool,
     defer: bool,
-    svg: &SvgRenderer,
+    svg: &crate::svg::Svg,
     unaligned: impl FnOnce(Arc<DiffData>),
 ) -> Read {
     let v = &c.v;

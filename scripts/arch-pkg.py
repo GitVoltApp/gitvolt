@@ -14,7 +14,7 @@ Subcommands (each prints to stdout; errors go to stderr with exit status 2):
   size <dir>                    installed size in bytes (apparent size, as makepkg reports it)
   licenses <doc-dir>            the package's licenses (SPDX), one per line: GitVolt's MIT, then
                                 those of the third-party notices' summaries, and, where the
-                                package has one, the dictionary's LicenseRef-SCOWL
+                                package has it, the dictionary's LicenseRef-SCOWL and BSD-3-Clause
   verify <src.tar> <pkg.tar> [edited...]
                                 the package's payload matches the .deb's data member: same
                                 paths, types, modes, sizes and link targets (plus ARCH_EXTRA;
@@ -67,7 +67,7 @@ ALTERNATIVES = {"mesa-vulkan-drivers | vulkan-icd": ["vulkan-driver"], "fonts-de
 DEB_TO_ARCH_OPT = {
     "libegl1": ("libglvnd", "EGL, GPUI's renderer where Vulkan isn't there"),
     "libwayland-egl1": ("wayland", "EGL on Wayland"),
-    "libmpv2": ("mpv", "films in the diff (else they open in the system's player)"),
+    "libmpv2": ("mpv", "videos in the diff (else they open in the system's player)"),
 }
 
 
@@ -221,13 +221,13 @@ ARCH_EXTRA = {"usr/share/licenses": ("dir", 0o755, 0, ""), "usr/share/licenses/g
 # assets'.
 NOTICES = ["THIRD-PARTY-NOTICES-rust.txt", "THIRD-PARTY-NOTICES-assets.txt"]
 SUMMARY = re.compile(r"^Summary\n-+\n((?:  \S+ +\d+\n)+)", re.M)
-# The rest of the payload's licenses, by the file that says so: the spell-check dictionary's (DICTIONARY-en-US-LICENSE.txt),
-# which SPDX doesn't list.
-OTHER_LICENSES = {"DICTIONARY-en-US-LICENSE.txt": "LicenseRef-SCOWL"}
+# The rest of the payload's licenses, by the file that says so: the built-in spell-check dictionary's
+# (DICTIONARY-en-US-LICENSE.txt): SCOWL's, which SPDX doesn't list, and Chromium's for the words it adds.
+OTHER_LICENSES = {"DICTIONARY-en-US-LICENSE.txt": ["LicenseRef-SCOWL", "BSD-3-Clause"]}
 
 
 def licenses(doc):
-    found = {lic for f, lic in OTHER_LICENSES.items() if os.path.exists(os.path.join(doc, f))}
+    found = {lic for f, lics in OTHER_LICENSES.items() if os.path.exists(os.path.join(doc, f)) for lic in lics}
     names = [n for n in NOTICES if os.path.exists(os.path.join(doc, n))]
     if len(names) < len(NOTICES):
         raise Fail(f"expected {' and '.join(NOTICES)} in {doc}")

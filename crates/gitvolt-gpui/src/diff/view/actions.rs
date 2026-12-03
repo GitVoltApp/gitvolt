@@ -93,7 +93,7 @@ impl GitVolt {
         let file = diff.file.clone();
         let (old_side, new_side) = crate::diff::edit::sides_for(&file, diff.view);
         let api = self.api.clone();
-        let svg = cx.svg_renderer();
+        let svg = crate::svg::Svg;
         let (unaligned_tx, unaligned_rx) = futures::channel::oneshot::channel();
         let read = self.rt.spawn(async move {
             let (old, new) = (serde_json::from_value(old_side.clone()), serde_json::from_value(new_side.clone()));

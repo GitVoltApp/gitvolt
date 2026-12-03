@@ -282,7 +282,7 @@ impl GitVolt {
     }
 }
 
-fn drafts_file() -> Option<PathBuf> {
+pub(crate) fn drafts_file() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
@@ -330,7 +330,7 @@ pub(super) fn asides_of(v: &Value) -> std::collections::HashMap<String, MergeAsi
 }
 
 /// In `drafts.json`, beside the worktrees' drafts: no worktree's path starts so.
-pub(super) const ASIDES_KEY: &str = "#mergeAsides";
+pub(crate) const ASIDES_KEY: &str = "#mergeAsides";
 
 pub(super) fn drafts_of(v: &Value) -> std::collections::HashMap<String, Draft> {
     v.as_object().map_or_else(Default::default, |m| {

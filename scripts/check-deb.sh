@@ -17,7 +17,7 @@ for d in libvulkan1 'mesa-vulkan-drivers \| vulkan-icd' libwayland-client0 'libx
 done
 recommends=$(dpkg-deb -f "$deb" Recommends)
 echo "Recommends: $recommends"
-grep -Eq '(^|, )libmpv2(,|$)' <<<"$recommends" || fail "doesn't recommend libmpv2 (films in the diff)"
+grep -Eq '(^|, )libmpv2(,|$)' <<<"$recommends" || fail "doesn't recommend libmpv2 (videos in the diff)"
 grep -Eq '(^|, )git \(>= 1:2\.40\)' <<<"$deps" || fail "missing git (>= 1:2.40)"
 # What a software centre shows for a .deb that isn't installed: GNOME Software, Ubuntu's App
 # Center and Discover read only the control fields then, never the package's AppStream file
@@ -37,13 +37,8 @@ grep -Eq '/(chrome-sandbox|libcef\.so|[^/]*\.pak|icudtl\.dat|v8_context_snapshot
 line=$(grep -E ' (\./)?usr/share/GitVolt/gitvolt$' <<<"$contents") || fail "no /usr/share/GitVolt/gitvolt"
 [[ $line == -rwxr-xr-x\ root/root* || $line == -rwxr-xr-x\ 0/0* ]] || fail "/usr/share/GitVolt/gitvolt isn't root:root 755: $line"
 grep -Eq ' (\./)?usr/bin/gitvolt -> \.\./share/GitVolt/gitvolt$' <<<"$contents" || fail "no /usr/bin/gitvolt link to the binary"
-notices=(doc/gitvolt/{copyright,LICENSE,THIRD-PARTY-NOTICES-rust.txt,THIRD-PARTY-NOTICES-assets.txt})
-# A dictionary, when the build has one (scripts/package-deb.sh), with its license.
-if grep -q 'usr/share/GitVolt/dictionaries/.' <<<"$contents"; then
-  mapfile -t dict < <(grep -oE 'usr/share/doc/gitvolt/DICTIONARY-[^ ]+$' <<<"$contents" | sed 's|^usr/share/||')
-  [ ${#dict[@]} -gt 0 ] || fail "a dictionary without its license (DICTIONARY-*) in /usr/share/doc/gitvolt"
-  notices+=("${dict[@]}")
-fi
+# With the built-in spell-check dictionary's license (SCOWL's, and Chromium's for its additions).
+notices=(doc/gitvolt/{copyright,LICENSE,THIRD-PARTY-NOTICES-rust.txt,THIRD-PARTY-NOTICES-assets.txt,DICTIONARY-en-US-LICENSE.txt})
 for f in "${notices[@]}"; do
   size=$(awk -v p="usr/share/$f" '$1 ~ /^-/ && ($NF == p || $NF == "./" p) { print $3 }' <<<"$contents")
   [ -n "$size" ] || fail "no /usr/share/$f"

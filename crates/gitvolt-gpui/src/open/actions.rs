@@ -215,7 +215,7 @@ impl GitVolt {
             return then(self, Some(answer), cx);
         }
         // A script never opens a real dialog on whoever's desktop it runs.
-        if std::env::var_os("GITVOLT_SCRIPT").is_some() {
+        if crate::hook("GITVOLT_SCRIPT").is_some() {
             return then(self, None, cx);
         }
         let _ = start;

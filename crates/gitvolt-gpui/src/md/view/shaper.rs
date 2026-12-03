@@ -115,14 +115,14 @@ impl WinShaper<'_> {
                 let w = if alt.is_empty() { 14. } else { 14. + 6. + self.small_width(&alt) };
                 boxed(w + 18., 26_f32.max(24.))
             }
-            SlotState::Film { film, sized: true, .. } => match film.state().size {
+            SlotState::Video { video, sized: true, .. } => match video.state().size {
                 Some(natural) => {
-                    let (w, h) = super::videos::film_size(natural, aw);
+                    let (w, h) = super::videos::video_size(natural, aw);
                     ImageState::Shown { w, h }
                 }
                 None => boxed(240., 24.),
             },
-            SlotState::Film { .. } => boxed(240., 24.),
+            SlotState::Video { .. } => boxed(240., 24.),
             SlotState::Unplayable { note, missing, .. } => {
                 // As wide as its widest row (`.md-img-box` grows to its content): the note, the two buttons, and
                 // without libmpv the advice's sentence (it wraps past its width) and its command row.

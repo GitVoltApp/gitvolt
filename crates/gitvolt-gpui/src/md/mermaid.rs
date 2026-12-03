@@ -2,8 +2,9 @@
 //! can run or load. The layout and style are that crate's, not mermaid.js's. Until it's drawn the source shows; on an
 //! error it stays, with the error under it, as the web's.
 
+use crate::svg::Svg;
 use crate::worker::Worker;
-use gpui::{RenderImage, SvgRenderer};
+use gpui::RenderImage;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -33,7 +34,7 @@ pub(crate) struct Diagrams {
 
 impl Diagrams {
     /// Off the UI thread. `Err`: what the error line says.
-    pub(crate) fn draw(&self, source: &str, dark: bool, width: f32, svg: &SvgRenderer) -> Result<Drawn, String> {
+    pub(crate) fn draw(&self, source: &str, dark: bool, width: f32, svg: &Svg) -> Result<Drawn, String> {
         if self.gave_up.load(Ordering::Relaxed) {
             return Err("an earlier diagram took too long".to_string());
         }
@@ -52,7 +53,7 @@ impl Diagrams {
         };
         let (nw, nh) = svg_size(&text).ok_or("it isn't an SVG")?;
         let scale = fit_scale(nw, nh, width).ok_or("it's too large to draw")?;
-        let image = svg.render_single_frame(text.as_bytes(), scale).map_err(|e| e.to_string())?;
+        let image = svg.render(text.as_bytes(), scale).map_err(|e| e.to_string())?;
         Ok(Drawn { image, w: nw * scale, h: nh * scale })
     }
 }
@@ -62,7 +63,7 @@ fn fit_scale(w: f32, h: f32, column: f32) -> Option<f32> {
     if !(w > 0. && h > 0. && w.is_finite() && h.is_finite()) {
         return None;
     }
-    // `render_single_frame` draws at twice its scale, for smoothness.
+    // `Svg::render` draws at twice its scale, for smoothness.
     let limit = (MAX_PIXELS / (w * h * 4.)).sqrt();
     let wanted = if column > 0. { (column / w).clamp(0.05, MAX_SCALE) } else { 1. };
     let scale = wanted.min(limit);

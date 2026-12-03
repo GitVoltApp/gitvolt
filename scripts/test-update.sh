@@ -2,7 +2,8 @@
 # Usage: scripts/test-update.sh [--out <dir>] [<GitVolt_*_amd64.deb>]   (`just test-update`)
 #
 # The app's own update, end to end, in a throwaway ubuntu:26.04 container (GITVOLT_UPGRADE_DEB_IMAGE; Docker and
-# the network): its .deb (default: target/release/bundle/deb, from `just package`) installed, and a fictional
+# the network): its .deb (default: target/release/bundle/deb, from `GITVOLT_TEST_HOOKS=1 just package`: a packaged
+# build reads GITVOLT_TEST_FORGE only when compiled to, and a release never is) installed, and a fictional
 # release v9.9.9 (the same package as version 9.9.9, and its SHA256SUMS) served by a fake GitHub on 127.0.0.1
 # (scripts/fake-releases.py), which the app asks with GITVOLT_TEST_FORGE set. The app, on Xvfb: the automatic check
 # finds 9.9.9, the status bar's pill opens the update dialog, Install and restart downloads it, checks it against
@@ -80,7 +81,8 @@ echo "window $win at $wx,$wy, ${ww}x$wh"
 
 step "the automatic check finds 9.9.9 (10 s after the start)"
 for _ in $(seq 1 60); do grep -q "releases/download/v9.9.9/SHA256SUMS\|GET /github/repos" /tmp/fake.log && break; sleep 1; done
-grep -q "GET /github/repos/GitVoltApp/gitvolt/releases" /tmp/fake.log || fail "the app never asked for the releases"
+grep -q "GET /github/repos/GitVoltApp/gitvolt/releases" /tmp/fake.log ||
+  fail "the app never asked for the releases (was the .deb built with GITVOLT_TEST_HOOKS=1 just package?)"
 sleep 3
 shot 1-pill
 cat /tmp/fake.log

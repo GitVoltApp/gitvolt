@@ -33,6 +33,10 @@ yaml-rust2 = { version = "0.13", default-features = false }
 # A repository's PDFs and Mermaid diagrams, read and drawn in a process of their own (`src/worker.rs`).
 hayro = "0.9"
 mermaid-rs-renderer = { version = "0.3", default-features = false }
+# A repository's SVGs, drawn with no resource outside the document (`src/svg.rs`). Already in the lockfile through gpui,
+# with the same features.
+resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+usvg = { version = "0.46", default-features = false }
 # A font file's outlines, drawn without adding it to the app's fonts. Already in the lockfile through gpui.
 ttf-parser = "0.25"
 # Where a line of rendered Markdown may break. Already in the lockfile through gpui.
@@ -41,9 +45,9 @@ unicode-linebreak = "0.1"
 onig = { version = "6.5", default-features = false }
 similar = "2.7"
 # A repository's sounds played in the diff (`src/media/audio.rs`): cpal on ALSA, Symphonia's decoders (WAV, FLAC, MP3,
-# Ogg Vorbis), all in-process and permissive (MIT/Apache-2.0, Symphonia MPL-2.0). Films play through an installed libmpv (below).
+# Ogg Vorbis), all in-process and permissive (MIT/Apache-2.0, Symphonia MPL-2.0). Videos play through an installed libmpv (below).
 rodio = { version = "0.23", default-features = false, features = ["playback", "flac", "mp3", "vorbis", "wav"] }
-# The system's libmpv, for films (`src/media/mpv.rs`), opened at run time: no link-time dependency, so the binary
+# The system's libmpv, for videos (`src/media/mpv.rs`), opened at run time: no link-time dependency, so the binary
 # starts without it, and nothing of mpv's is shipped.
 libloading = "0.8"
 # Counting a big file's line breaks after a keystroke. Already in the lockfile through regex.
@@ -63,23 +67,26 @@ ropey = { version = "1.6", default-features = false, features = ["simd"] }
 # The text fields' spell check (`ui/input/spell.rs`): a Hunspell-compatible checker in Rust, with Chromium's en_US
 # dictionary (`assets/dictionaries/`). MPL-2.0, used unmodified (docs/licensing.md).
 spellbook = "0.4"
+# 1.x's Local Storage (its drafts and view preferences), read once from the CEF profile's LevelDB into memory and opened
+# there (`src/local_storage.rs`). MIT. No default features: no disk access of its own.
+rusty-leveldb = { version = "4", default-features = false }
 # The CEF build's custom dictionary's checksum, when its words come over (`spell/custom.rs`). Already in the lockfile through
 # gpui on Linux.
 md-5 = "0.10"
 
 [target.'cfg(unix)'.dependencies]
-# The workers' limits, and the memory a film's worker shares its frames in, without `unsafe` but the mapping. Already in
+# The workers' limits, and the memory a video's worker shares its frames in, without `unsafe` but the mapping. Already in
 # the lockfile through gix and tempfile.
 rustix = { version = "1", features = ["fs", "mm", "process", "shm", "stdio", "thread"] }
 
 # A restored window's place, held on X11 (`chrome::hold_x11_position`). Already in the lockfile through gpui.
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = "0.13"
-# Landlock's system calls, for a film's worker (`src/worker/confine.rs`).
+# Landlock's system calls, for the workers (`src/worker/confine.rs`).
 libc.workspace = true
 
 # GPUI's window trait names its `HWND` (`src/zoom/window.rs` wraps the window); the render worker's memory limit is a job
-# object (`src/worker.rs`), and a film's frames come back in a file mapping (`src/media/mpv/frames.rs`); the title bar
+# object (`src/worker.rs`), and a video's frames come back in a file mapping (`src/media/mpv/frames.rs`); the title bar
 # moves and restores the window, and picks the caption glyphs' font (`src/chrome.rs`).
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }

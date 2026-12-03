@@ -46,7 +46,7 @@ and the next three are under `crates/gitvolt-gpui/` unless they say otherwise.
 - syntax highlighting: the bundled TextMate grammars run on Oniguruma (`onig`), a C library.
 
 **Read in a process of its own.** A PDF, a Mermaid diagram and a video are each read by this same
-binary started as a worker (`--render-worker`, `--film-worker`), one worker to a document. Their
+binary started as a worker (`--render-worker`, `--video-worker`), one worker to a document. Their
 parsers take a repository's bytes and can't be bounded from inside, so a crafted file that
 loops, allocates without end or crashes costs only its worker, and the view says it couldn't be
 drawn (`src/worker.rs`).
@@ -81,13 +81,18 @@ drawn (`src/worker.rs`).
   timeouts alone.
 - No core dump (Unix), no crash dialog (Windows).
 - A request past its time kills it: 20 s for a PDF page, 10 s for a diagram.
+- What it answers is bounded by what the request can need, and a larger answer is refused by its
+  length before anything is read and kills the worker: a PDF page's pixels at most one canvas
+  (16 megapixels, about 68 MB with each side rounded up), whatever the zoom; an opened PDF's page
+  sizes 8 MB; a diagram's SVG 32 MB (`src/worker.rs`). The view then says it couldn't be drawn.
 - It exits when its pipe closes, and goes with the view that holds it.
-- A video's worker on Linux, as far as the kernel has it (`src/worker/confine.rs`): it is killed
-  when the app goes, gains no privileges (`no_new_privs`), and Landlock lets it write no file
-  but under `/dev` (sound and GPU devices), open no TCP connection and bind no port (kernel 6.7
-  on), and signal nothing outside itself (6.12 on). It still reads what you can, and reaches
-  local sockets, the sound server's among them. The PDF and Mermaid worker has the memory limit
-  and the timeouts only.
+- On Linux, either worker, as far as the kernel has it (`src/worker/confine.rs`): it is killed
+  when the app goes (workers are started from one thread that lasts as long as the app, as the
+  kernel ties this to the thread that started them), gains no privileges (`no_new_privs`), and
+  Landlock lets it write no file but under `/dev` (sound and GPU devices), open no TCP
+  connection and bind no port (kernel 6.7 on), and signal nothing outside itself (6.12 on). It
+  still reads what you can, and reaches local sockets, the sound server's among them. On macOS
+  and Windows a worker outlives the app only until it next reads its pipe, which then closes.
 
 ### Rendered Markdown
 
@@ -120,11 +125,13 @@ natively from untrusted text (`crates/gitvolt-gpui/src/md/`).
 
 ### SVG files
 
-An SVG in the diff, File View or a Markdown file is drawn by resvg in the app's process
-(`src/diff/image/pixels.rs`). SVG has no scripts there and nothing is fetched over http(s), but
-resvg's default reads an `<image>` that names a file path from disk: an SVG can show a picture
-from your computer, and on Windows a `\\host\share` path would reach that host. Markdown's own
-raw `<svg>` is removed (above), and a Mermaid diagram's SVG has no `<image>`.
+An SVG in the diff, File View or a Markdown file, a font's samples and a Mermaid diagram's picture
+are drawn by resvg in the app's process (`src/svg.rs`), as a browser draws an SVG shown as an
+image: no scripts, and nothing outside the document. An `<image>` or `<feImage>` may only be a
+`data:` URI (a nested SVG in one is held to the same); a file path, a `file:`, `http(s):` or
+`\\host\share` reference draws nothing and is never opened (tests in `src/svg.rs`). GPUI's own
+SVG renderer, whose usvg default reads file paths, draws only the app's bundled icons. Markdown's
+own raw `<svg>` is removed (above).
 
 ### HTML files
 
@@ -335,14 +342,20 @@ one.
   build of `gitvolt-gpui` with it on fails to compile (a constant assertion in
   `crates/gitvolt-gpui/src/main.rs`). Debug workspace builds, used for tests and lints, are
   unaffected.
-- The app's own scripted runs are in every build, release builds included: `GITVOLT_SCRIPT`,
-  `GITVOLT_SHOW` and `GITVOLT_BENCH` drive the window from a file or a spec, with no input
-  device (`crates/gitvolt-gpui/src/bench.rs`). A scripted run never uses the keyring or a real
-  forge, and updates only from a fake GitHub on this machine. `GITVOLT_TEST_FORGE` points the
-  forge and the updater at a fake one, and takes only `http://127.0.0.1:<port>`.
-  `GITVOLT_DEBUG_PIPE=<fifo>` writes what's on screen to a file beside the fifo each time a line
-  is written to it, in an ordinary run. All of them need control of GitVolt's environment, which
-  is already running code as you.
+- The app's test and measurement hooks are read from the environment only by development and
+  preview builds; a packaged build (`GITVOLT_PACKAGED`, every release) ignores them, unless it
+  was compiled with `GITVOLT_TEST_HOOKS=1`, which only the release workflow's dry-run disk image
+  (for its upgrade check) and a local `just test-update` package are (`TEST_HOOKS` in
+  `crates/gitvolt-gpui/src/main.rs`). They are: `GITVOLT_SCRIPT`, `GITVOLT_SHOW` and
+  `GITVOLT_BENCH` (with `GITVOLT_BENCH_HOLD`, `GITVOLT_T0` and `GITVOLT_SHOT_CMD`), which drive
+  the window from a file or a spec with no input device (`src/bench.rs`), never use the keyring
+  or a real forge, and update only from a fake GitHub on this machine; `GITVOLT_TEST_FORGE`,
+  which points the forge and the updater at a fake one (`http://127.0.0.1:<port>` only);
+  `GITVOLT_DEBUG_PIPE=<fifo>`, which writes what's on screen to a file beside the fifo each time
+  a line is written to it; `GITVOLT_FAKE_UPDATE`, `GITVOLT_NO_AVATARS` and
+  `GITVOLT_NO_BACKGROUND_FETCH`. A packaged build still reads `GITVOLT_OPEN` (a path to open, as
+  its argument), `GITVOLT_MULTI_INSTANCE` (no single-instance guard) and the askpass variables
+  it sets for its own git commands. `GITVOLT_DEV_DIRS` is read by debug builds only.
 - The web UI's test hooks (`window.__gb`) are compiled only into development and e2e builds of
   `ui/`.
 

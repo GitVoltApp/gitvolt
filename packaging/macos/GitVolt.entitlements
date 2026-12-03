@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- GitVolt.app's entitlements under the hardened runtime (scripts/package-macos.sh). Films play through the
+<!-- GitVolt.app's entitlements under the hardened runtime (scripts/package-macos.sh). Videos play through the
      user's own libmpv (Homebrew's), opened with dlopen and signed by someone else: library validation would refuse it. -->
 <plist version="1.0">
 <dict>

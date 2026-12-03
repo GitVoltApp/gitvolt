@@ -132,7 +132,7 @@ bytes into a parser that can't be bounded from the inside:
 - **A PDF or a Mermaid diagram** goes to a worker (`src/worker.rs`): this same binary with
   `--render-worker`, one to a document, as pdf.js has a Web Worker.
 - **A video** plays through the user's own libmpv in a worker of its own (`src/media/mpv/serve.rs`,
-  `--film-worker`), one to each video shown. Only the worker loads libmpv; its frames come back
+  `--video-worker`), one to each video shown. Only the worker loads libmpv; its frames come back
   through memory both processes map (`media/mpv/frames.rs`).
 
 A worker has a memory limit of its own (its address space; a job object's on Windows) and no core

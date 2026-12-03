@@ -474,13 +474,7 @@ impl GitVolt {
                 .find(|p| side.pages.get(p).is_none_or(|(s, _)| *s != scale) && !side.failed.contains(&(*p, bits)));
             let Some(page) = next else { continue };
             side.busy = true;
-            let job = rt.spawn_blocking(move || {
-                let mut worker = worker.lock().map_err(|_| None)?;
-                // Past its time or its memory the worker's gone, and with it the document.
-                let drawn = worker.render_page(page as u32, scale).map_err(|why| worker.is_dead().then_some(why))?;
-                let rgba = image::RgbaImage::from_raw(drawn.w, drawn.h, drawn.rgba).ok_or(None)?;
-                Ok::<_, Option<String>>(render_image(rgba))
-            });
+            let job = rt.spawn_blocking(move || draw_page(&worker, page, scale));
             cx.spawn(async move |this, cx| {
                 let result = job.await;
                 this.update(cx, |this, cx| {
@@ -503,9 +497,7 @@ impl GitVolt {
                                 retired.borrow_mut().push(old);
                             }
                         }
-                        Ok(Err(Some(why))) => {
-                            side.doc = Doc::Error(format!("This PDF couldn't be drawn: {why}").into())
-                        }
+                        Ok(Err(Some(why))) => side.doc = undrawable(&why),
                         // A page that can't be drawn stays blank paper, as the web's.
                         _ => {
                             side.failed.insert((page, bits));
@@ -983,6 +975,19 @@ pub(crate) fn pdf_body(pdf: &PdfView, source: Option<AnyElement>, cx: &mut Conte
     div().flex().flex_col().flex_1().min_w_0().min_h_0().child(head).child(stage).into_any_element()
 }
 
+/// One page, off the UI thread. `Err(Some)`: past its time, its memory or what a page can be, the worker's gone, and
+/// with it the document; `Err(None)`: this page stays blank paper.
+fn draw_page(worker: &Mutex<Worker>, page: usize, scale: f32) -> Result<RenderImage, Option<String>> {
+    let mut worker = worker.lock().map_err(|_| None)?;
+    let drawn = worker.render_page(page as u32, scale).map_err(|why| worker.is_dead().then_some(why))?;
+    let rgba = image::RgbaImage::from_raw(drawn.w, drawn.h, drawn.rgba).ok_or(None)?;
+    Ok(render_image(rgba))
+}
+
+fn undrawable(why: &str) -> Doc {
+    Doc::Error(format!("This PDF couldn't be drawn: {why}").into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1003,6 +1008,18 @@ mod tests {
 
     fn sizes() -> Vec<PageSize> {
         vec![PageSize { w: 100., h: 200. }, PageSize { w: 120., h: 100. }, PageSize { w: 100., h: 300. }]
+    }
+
+    /// A worker answering a page with more than a canvas: the document gives way to the error, not 80 MB.
+    #[test]
+    #[cfg(unix)]
+    fn an_oversized_page_shows_the_error_in_its_place() {
+        let mut sh = std::process::Command::new("sh");
+        sh.args(["-c", r"printf '\000\000\000\000\005\000\000\000\000'; exec sleep 60"]);
+        let worker = Mutex::new(Worker::of(sh).unwrap());
+        let Err(Some(why)) = draw_page(&worker, 0, 1.) else { panic!("drawn") };
+        let Doc::Error(text) = undrawable(&why) else { unreachable!() };
+        assert_eq!(text.as_ref(), "This PDF couldn't be drawn: its answer was too large");
     }
 
     #[test]

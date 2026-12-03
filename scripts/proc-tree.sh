@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sourced by measure-mem.sh / measure-idle.sh. Prints (one per line) every PID that belongs to the running GitVolt: its
-# app process and the workers it starts (PDFs and diagrams, `--render-worker`; films), which are its children.
+# app process and the workers it starts (PDFs and diagrams, `--render-worker`; videos), which are its children.
 # GITVOLT_PID=<app pid> scopes it to that instance; without it, the newest process named gitvolt (a package's) or
 # gitvolt-gpui (a build from target/) that isn't a worker.
 gitvolt_role() {

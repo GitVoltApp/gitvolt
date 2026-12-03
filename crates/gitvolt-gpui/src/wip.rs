@@ -8,7 +8,7 @@ use crate::write::WriteCtx;
 
 mod amend;
 mod commit;
-mod drafts;
+pub(crate) mod drafts;
 mod lists;
 mod rows;
 mod staging;

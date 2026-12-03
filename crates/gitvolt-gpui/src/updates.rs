@@ -137,7 +137,7 @@ impl GitVolt {
         if cfg!(test) {
             return;
         }
-        if let Some(v) = std::env::var_os("GITVOLT_FAKE_UPDATE") {
+        if let Some(v) = crate::hook("GITVOLT_FAKE_UPDATE") {
             // A script's way to the pill and the dialog: nothing's asked of any host. A package install, so the whole flow shows.
             self.install_kind = "deb".into();
             self.update_state = json!({ "state": v.to_string_lossy(), "received": 40, "total": 100, "message": "The package didn't match its checksum", "release": { "version": "9.9.9", "name": "GitVolt 9.9.9", "prerelease": false, "asset": { "name": "gitvolt_9.9.9_amd64.deb", "size": 73400320 }, "notes": [{ "version": "9.9.9", "notes": "A **fictional** release for this check.", "publishedAt": "2026-11-12T10:00:00Z" }, { "version": "9.9.8", "notes": "", "publishedAt": null }] } });

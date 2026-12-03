@@ -9,10 +9,10 @@
 #   /usr/bin/gitvolt                      -> ../share/GitVolt/gitvolt
 #   /usr/share/applications/GitVolt.desktop, the AppStream metainfo and the hicolor icons, named as before
 #   /usr/share/doc/gitvolt/               copyright (DEP-5), LICENSE and the notices (scripts/licenses.sh,
-#                                         target/licenses), which About › Open source licenses reads
-#   /usr/share/GitVolt/dictionaries/      a spell-check dictionary, if crates/gitvolt-gpui/dictionaries has one (none yet)
+#                                         target/licenses: the crates', the assets' and the built-in spell-check
+#                                         dictionary's), which About › Open source licenses reads
 # Depends: what dpkg-shlibdeps finds for the binary, plus what it loads at run time: Vulkan (the loader and a driver,
-# Mesa's or any other), Wayland's client library, a font GPUI falls back to (with none it can't start), and git. Recommends: EGL (GPUI's fallback renderer) and libmpv (films
+# Mesa's or any other), Wayland's client library, a font GPUI falls back to (with none it can't start), and git. Recommends: EGL (GPUI's fallback renderer) and libmpv (videos
 # in the diff; without it they open in the system's player). Compression as scripts/package-compression.sh says.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -23,7 +23,7 @@ version=${2:?usage: package-deb.sh <binary> <version> [out-dir]}
 out=${3:-$root/target/release/bundle/deb}
 [ -x "$bin" ] || fail "no binary at $bin"
 notices=$root/target/licenses
-for n in THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt; do
+for n in THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt DICTIONARY-en-US-LICENSE.txt; do
   [ -s "$notices/$n" ] || fail "no $notices/$n: run scripts/licenses.sh (just licenses)"
 done
 conf=$root/packaging/app.json
@@ -43,17 +43,6 @@ strip --strip-unneeded "$app/gitvolt"
 printf 'deb\n' > "$app/install-kind"
 ln -s ../share/GitVolt/gitvolt "$pkg/usr/bin/gitvolt"
 
-# The spell-check dictionary's hook: none yet (the app has its own, built in). When one lands, it ships beside the
-# binary, as 1.x's did, with its license among the notices (check-deb.sh and the Arch and RPM scripts take it as it comes).
-dicts=$root/crates/gitvolt-gpui/dictionaries
-if [ -d "$dicts" ]; then
-  mkdir -p "$app/dictionaries"
-  find "$dicts" -maxdepth 1 -type f ! -name '*LICENSE*' -exec install -m 0644 {} "$app/dictionaries/" \;
-  for l in "$dicts"/*LICENSE*; do
-    [ -e "$l" ] && install -m 0644 "$l" "$doc/DICTIONARY-$(basename "$l")"
-  done
-fi
-
 # The desktop entry and the icons as 1.x's .deb named them: the entry's Icon is the app id's, and `gitvolt` (the
 # window class) has the same pictures.
 sed -e 's/{{name}}/GitVolt/' -e "s/{{comment}}/$(jq -er .shortDescription "$conf")/" -e 's/{{exec}}/gitvolt/g' \
@@ -70,9 +59,10 @@ install -m 0644 "$icons/source.svg" "$pkg/usr/share/icons/hicolor/scalable/apps/
 install -m 0644 "$icons/source.svg" "$pkg/usr/share/icons/hicolor/scalable/apps/gitvolt.svg"
 python3 "$here/package-meta.py" metainfo "$linux/com.gitvolt.desktop.metainfo.xml.in" "$root/CHANGELOG.md" \
   "$pkg/usr/share/metainfo/com.gitvolt.desktop.metainfo.xml"
-python3 "$here/package-meta.py" copyright "$root/LICENSE" "$doc/copyright"
+python3 "$here/package-meta.py" copyright "$root/LICENSE" "$notices/DICTIONARY-en-US-LICENSE.txt" "$doc/copyright"
 install -m 0644 "$root/LICENSE" "$doc/LICENSE"
-install -m 0644 "$notices/THIRD-PARTY-NOTICES-rust.txt" "$notices/THIRD-PARTY-NOTICES-assets.txt" "$doc/"
+install -m 0644 "$notices/THIRD-PARTY-NOTICES-rust.txt" "$notices/THIRD-PARTY-NOTICES-assets.txt" \
+  "$notices/DICTIONARY-en-US-LICENSE.txt" "$doc/"
 
 # What the binary links (dpkg-shlibdeps, against this machine's packages: the release builds on Ubuntu 24.04).
 mkdir -p "$stage/debian"

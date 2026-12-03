@@ -234,7 +234,7 @@ pub(crate) fn page_revision(tab: &Tab, file: &FileChange, old: bool) -> Option<g
     }
 }
 
-/// The opener a side opens in its own app with (a page in the browser, a film in the player): the system's default
+/// The opener a side opens in its own app with (a page in the browser, a video in the player): the system's default
 /// app, else its Open With chooser (the web's).
 fn browser_opener(list: &[Opener]) -> Option<&Opener> {
     list.iter().find(|o| o.kind == "defaultApp").or_else(|| list.iter().find(|o| o.kind == "chooser"))
@@ -293,7 +293,7 @@ impl GitVolt {
     }
 
     /// One side in the system's default app (`side_request`): "Open old/new in browser" on an HTML diff, a page this build
-    /// doesn't draw; "Play in the system player" on a film, which it can't play.
+    /// doesn't draw; "Play in the system player" on a video, which it can't play.
     pub(crate) fn open_side_in_default_app(&mut self, old: bool, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(file) = tab.diff.as_ref().map(|d| d.file.clone()) else { return };

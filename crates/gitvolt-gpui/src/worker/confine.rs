@@ -1,6 +1,7 @@
-//! Linux: what a film's worker can't do once it's started, beyond its memory limit. Landlock, best effort: a kernel
-//! without it (before 5.13, or with it left out of the LSMs) gets the limit and the rest of this only. Called first
-//! thing, while the process has one thread: Landlock holds the thread that asks and the threads it starts after.
+//! Linux: what a worker (a video's, or the PDF and Mermaid one) can't do once it's started, beyond its memory limit.
+//! Landlock, best effort: a kernel without it (before 5.13, or with it left out of the LSMs) gets the limit and the rest
+//! of this only. Called first thing, while the process has one thread: Landlock holds the thread that asks and the
+//! threads it starts after.
 //!
 //! It may write no file but under `/dev` (the sound and GPU devices, `/dev/shm`), open no TCP connection and bind no
 //! port (kernel 6.7 on), and signal no process outside itself (6.12 on). It still reads what the user can, and reaches

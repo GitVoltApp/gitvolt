@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Usage: scripts/test-macos-upgrade.sh <GitVolt_*_aarch64.dmg> <out dir>   (release.yml's macos-upgrade job)
+# The .dmg must be built with GITVOLT_TEST_HOOKS=1 (a dry run's is): a packaged build otherwise ignores the
+# GITVOLT_SCRIPT, GITVOLT_DEBUG_PIPE and GITVOLT_TEST_FORGE this drives it with.
 #
 # GitVolt 2.0's .dmg installed over 1.8.1 (the Chromium-based app), on a throwaway macOS runner: it installs apps
 # in /Applications, edits /etc/hosts and listens on port 443, so never on a Mac of your own.

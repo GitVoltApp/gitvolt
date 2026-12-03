@@ -49,7 +49,7 @@ step "nothing of 1.x'"'"'s Chromium"
 ls /usr/share/GitVolt
 [ -z "$(find /usr/share/GitVolt -name chrome-sandbox -o -name "libcef*" -o -name "*.pak")" ] || fail "Chromium files in /usr/share/GitVolt"
 step "license notices in /usr/share/licenses/gitvolt"
-notices="LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt"
+notices="LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt DICTIONARY-en-US-LICENSE.txt"
 for f in $notices; do
   [ -s "/usr/share/licenses/gitvolt/$f" ] || fail "no /usr/share/licenses/gitvolt/$f (or it is empty)"
 done

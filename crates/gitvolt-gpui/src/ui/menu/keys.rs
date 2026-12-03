@@ -143,7 +143,7 @@ pub(super) fn watch_window(window: &mut Window, cx: &mut App) {
         return window.defer(cx, close);
     }
     // So does the window losing focus, once that lasts. A scripted run may never have had it.
-    if window.is_window_active() || m.blur_pending || std::env::var_os("GITVOLT_SCRIPT").is_some() {
+    if window.is_window_active() || m.blur_pending || crate::hook("GITVOLT_SCRIPT").is_some() {
         return;
     }
     with_menu(cx, |m| m.blur_pending = true);

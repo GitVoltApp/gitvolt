@@ -37,7 +37,7 @@ printf 'ttf' > "$pkg/usr/share/GitVolt/locales/en-US.txt"
 printf '[Desktop Entry]\n' > "$pkg/usr/share/applications/GitVolt.desktop"
 printf 'png' > "$pkg/usr/share/icons/hicolor/32x32/apps/gitvolt.png"
 ln -s ../share/GitVolt/gitvolt "$pkg/usr/bin/gitvolt"
-notices="LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt"
+notices="LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt DICTIONARY-en-US-LICENSE.txt"
 mkdir -p "$pkg/usr/share/doc/gitvolt"
 for f in $notices; do printf 'notice %s\n' "$f" > "$pkg/usr/share/doc/gitvolt/$f"; done
 printf "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n" > "$pkg/usr/share/doc/gitvolt/copyright"
@@ -87,7 +87,7 @@ info=$(dump)
 stamp=$(date -u -d '2026-10-05 13:25' +%s)
 for kv in 'name gitvolt' 'version 0.1.0~alpha.1+202610051325.ab4dbf9e' 'release 1' 'arch x86_64' \
           'summary A fast desktop Git client' 'description First paragraph.||Second paragraph.' \
-          'url https://gitvolt.example.invalid' 'license MIT AND Apache-2.0 AND ISC AND OFL-1.1' \
+          'url https://gitvolt.example.invalid' 'license MIT AND Apache-2.0 AND BSD-3-Clause AND ISC AND LicenseRef-SCOWL AND OFL-1.1' \
           "buildtime $stamp" 'require git-core 12 2.40' 'require libvulkan.so.1()(64bit) 0 ' 'require libwayland-client.so.0()(64bit) 0 ' \
           'require libc.so.6()(64bit) 0 ' 'require rpmlib(TildeInVersions) 16777226 4.10.0-1' \
           'require rpmlib(PayloadIsZstd) 16777226 5.4.18-1' \

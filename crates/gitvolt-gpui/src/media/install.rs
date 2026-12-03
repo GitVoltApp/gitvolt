@@ -1,7 +1,7 @@
-//! How to get libmpv, said where a film can't play for want of it (as `lfs.rs`'s install link for git-lfs): on Linux by
+//! How to get libmpv, said where a video can't play for want of it (as `lfs.rs`'s install link for git-lfs): on Linux by
 //! the distribution's family (`/etc/os-release`), on macOS by Homebrew, on Windows from mpv's own libmpv download, as
 //! neither Scoop's nor winget's mpv has `libmpv-2.dll`. Installed, it's found by Check again, or as the window comes to
-//! the front while the advice is on screen (`mpv::recheck`); with no film on screen nothing looks for it.
+//! the front while the advice is on screen (`mpv::recheck`); with no video on screen nothing looks for it.
 
 use crate::theme;
 use gpui::prelude::*;
@@ -24,7 +24,7 @@ pub(crate) fn frame_start() {
     FRAME.fetch_add(1, Ordering::Relaxed);
 }
 
-/// The advice was drawn in the last frame (or this one, being drawn): a film's waiting for libmpv on screen.
+/// The advice was drawn in the last frame (or this one, being drawn): a video's waiting for libmpv on screen.
 pub(crate) fn advice_on_screen() -> bool {
     SHOWN.load(Ordering::Relaxed) + 1 >= FRAME.load(Ordering::Relaxed)
 }
@@ -100,7 +100,7 @@ pub(crate) fn advice() -> &'static Advice {
     })
 }
 
-/// Check again: libmpv's looked for now, off the UI thread; found, the window's drawn again and the films waiting for
+/// Check again: libmpv's looked for now, off the UI thread; found, the window's drawn again and the videos waiting for
 /// it start, else a toast says so.
 fn check_again(cx: &mut App) {
     let job = cx.background_executor().spawn(async { crate::media::mpv::recheck_now() });
@@ -117,7 +117,7 @@ fn check_again(cx: &mut App) {
     .detach();
 }
 
-/// The advice as a line under a film's note: its text, the command with Copy or the link, and Check again. `id` keeps
+/// The advice as a line under a video's note: its text, the command with Copy or the link, and Check again. `id` keeps
 /// two apart.
 pub(crate) fn advice_line(id: SharedString) -> AnyElement {
     SHOWN.store(FRAME.load(Ordering::Relaxed), Ordering::Relaxed);

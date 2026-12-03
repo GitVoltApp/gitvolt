@@ -1,5 +1,5 @@
-//! What the app and a film's worker say over its pipes, in `worker.rs`'s frames: the app sends the film, the size it
-//! draws it at and the controls' commands; the worker tells what mpv says (its properties, the film loaded or not),
+//! What the app and a video's worker say over its pipes, in `worker.rs`'s frames: the app sends the video, the size it
+//! draws it at and the controls' commands; the worker tells what mpv says (its properties, the video loaded or not),
 //! where a frame is, and that a command or a size was done. The app doesn't trust what it reads: a message that isn't
 //! one ends the worker.
 
@@ -8,7 +8,7 @@ use super::ffi::Value;
 use std::io::{Read, Write};
 
 /// The worker's first bytes: what came before them (a test harness's line) is skipped.
-pub(super) const MAGIC: &[u8; 8] = b"GVFILM01";
+pub(super) const MAGIC: &[u8; 8] = b"GVVIDEO1";
 /// Past this the app gives up looking for `MAGIC`.
 const MAX_PREAMBLE: usize = 64 << 10;
 /// The longest message the app takes from a worker: none but a failure's words is more than a few bytes.
@@ -18,7 +18,7 @@ const MAX_WORDS: usize = 512;
 /// The app's.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Ask {
-    /// The film, and the shared memory its frames go to: its descriptor (Unix) or handle (Windows) in the worker, and
+    /// The video, and the shared memory its frames go to: its descriptor (Unix) or handle (Windows) in the worker, and
     /// its length.
     Open {
         shm: u64,
@@ -133,7 +133,7 @@ fn cmd_of(kind: u8, arg: f64) -> Option<Cmd> {
     })
 }
 
-/// The film goes as it is, its two fields after it: the worker takes them off the end without copying the film.
+/// The video goes as it is, its two fields after it: the worker takes them off the end without copying the video.
 pub(super) fn send_open(w: &mut impl Write, shm: u64, len: u64, bytes: &[u8]) -> std::io::Result<()> {
     w.write_all(&[OPEN])?;
     w.write_all(&(bytes.len() as u64 + 16).to_le_bytes())?;
@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn every_ask_round_trips() {
-        ask_round_trip(Ask::Open { shm: 7, len: 1 << 26, bytes: b"\x1aE\xdf\xa3 a film".to_vec() });
+        ask_round_trip(Ask::Open { shm: 7, len: 1 << 26, bytes: b"\x1aE\xdf\xa3 a video".to_vec() });
         ask_round_trip(Ask::Open { shm: 0, len: 0, bytes: Vec::new() });
         ask_round_trip(Ask::Size { seq: 3, w: 1600, h: 900 });
         for cmd in [

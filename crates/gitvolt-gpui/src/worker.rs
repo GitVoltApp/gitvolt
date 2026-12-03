@@ -1,8 +1,8 @@
 //! What reads a repository's PDFs and draws its Mermaid: this same binary, in a process of its own, as pdf.js has a Web
 //! Worker. Those parsers take untrusted bytes and aren't ours to bound from the inside: a crafted file that loops or
 //! allocates without end costs only this process, under its own memory limit, and is killed after a time. The app shows
-//! the file couldn't be drawn. One worker to a document; it goes with what holds it. A film's worker
-//! (`media/mpv/serve.rs`) is spawned, framed and limited the same way.
+//! the file couldn't be drawn. One worker to a document; it goes with what holds it. A video's worker
+//! (`media/mpv/serve.rs`) is spawned, framed, limited and confined the same way (`worker/confine.rs` on Linux).
 
 #[cfg(target_os = "linux")]
 mod confine;
@@ -11,7 +11,7 @@ pub(crate) use confine::confine;
 
 use std::io::{Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 const ARG: &str = "--render-worker";
@@ -24,6 +24,12 @@ const DIAGRAM_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_SVG_BYTES: usize = 32 << 20;
 /// The most pixels a page's canvas gets (web: `maxCanvasPixels`).
 const MAX_CANVAS_PIXELS: f64 = 16_777_216.;
+/// The longest side of a page's canvas, at any zoom.
+const MAX_PAGE_SIDE: f32 = 60_000.;
+/// The most a worker's answer to a page can be: its size, then its RGBA, at most a canvas with each side rounded up.
+const MAX_PAGE_REPLY: u64 = 8 + 4 * (MAX_CANVAS_PIXELS as u64 + 2 * (MAX_PAGE_SIDE as u64 + 1));
+/// An opened PDF's answer: 8 bytes a page, for up to a million pages.
+const MAX_OPEN_REPLY: u64 = 8 << 20;
 /// Mermaid's `maxTextSize`: a diagram's source past this isn't drawn.
 const MAX_DIAGRAM_BYTES: usize = 50_000;
 
@@ -66,7 +72,7 @@ pub(crate) struct PageImage {
 
 /// The running worker. Each call blocks until its answer: call it off the UI thread, one at a time.
 pub(crate) struct Worker {
-    child: std::sync::Arc<std::sync::Mutex<Child>>,
+    child: Arc<Mutex<Child>>,
     stdin: ChildStdin,
     stdout: ChildStdout,
     dead: bool,
@@ -89,15 +95,17 @@ impl Worker {
         self.dead
     }
 
-    fn of(mut command: Command) -> std::io::Result<Self> {
-        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    pub(crate) fn of(mut command: Command) -> std::io::Result<Self> {
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let mut child = spawn(command)?;
         let stdin = child.stdin.take().ok_or_else(|| std::io::Error::other("no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| std::io::Error::other("no stdout"))?;
-        Ok(Self { child: std::sync::Arc::new(std::sync::Mutex::new(child)), stdin, stdout, dead: false })
+        Ok(Self { child: Arc::new(Mutex::new(child)), stdin, stdout, dead: false })
     }
 
-    /// A request and its answer, or the worker's end: past the timeout it's killed, and its pipe closing ends the read.
-    fn call(&mut self, op: u8, payload: &[u8], timeout: Duration) -> Result<Vec<u8>, String> {
+    /// A request and its answer of at most `max` bytes, or the worker's end: past the timeout it's killed, and its pipe
+    /// closing ends the read. An answer larger than it can need is a worker that isn't ours any more: killed too.
+    fn call(&mut self, op: u8, payload: &[u8], timeout: Duration, max: u64) -> Result<Vec<u8>, String> {
         let (done, wait) = mpsc::channel::<()>();
         let child = self.child.clone();
         let watchdog = std::thread::spawn(move || {
@@ -107,22 +115,29 @@ impl Worker {
                 let _ = c.kill();
             }
         });
-        let answer = write_frame(&mut self.stdin, op, payload).and_then(|()| read_frame(&mut self.stdout));
+        let answer = write_frame(&mut self.stdin, op, payload).and_then(|()| read_frame_within(&mut self.stdout, max));
         let _ = done.send(());
         let _ = watchdog.join();
         match answer {
             Ok((0, bytes)) => Ok(bytes),
             Ok((_, why)) => Err(String::from_utf8_lossy(&why).to_string()),
-            Err(_) => {
+            Err(e) => {
                 self.dead = true;
-                Err("it took too long or too much memory".to_string())
+                if let Ok(mut c) = self.child.lock() {
+                    let _ = c.kill();
+                }
+                Err(if e.kind() == std::io::ErrorKind::Other {
+                    "its answer was too large".to_string()
+                } else {
+                    "it took too long or too much memory".to_string()
+                })
             }
         }
     }
 
     /// Opens a PDF: each page's size in points. `Err`: why it can't be.
     pub(crate) fn open_pdf(&mut self, bytes: &[u8]) -> Result<Vec<(f32, f32)>, String> {
-        let answer = self.call(OP_OPEN_PDF, bytes, REQUEST_TIMEOUT)?;
+        let answer = self.call(OP_OPEN_PDF, bytes, REQUEST_TIMEOUT, MAX_OPEN_REPLY)?;
         Ok(answer
             .as_chunks::<8>()
             .0
@@ -134,7 +149,7 @@ impl Worker {
     pub(crate) fn render_page(&mut self, page: u32, scale: f32) -> Result<PageImage, String> {
         let mut req = page.to_le_bytes().to_vec();
         req.extend_from_slice(&scale.to_le_bytes());
-        let answer = self.call(OP_RENDER_PAGE, &req, REQUEST_TIMEOUT)?;
+        let answer = self.call(OP_RENDER_PAGE, &req, REQUEST_TIMEOUT, MAX_PAGE_REPLY)?;
         if answer.len() < 8 {
             return Err("no page".to_string());
         }
@@ -150,10 +165,7 @@ impl Worker {
         }
         let mut req = vec![u8::from(dark)];
         req.extend_from_slice(source.as_bytes());
-        let answer = self.call(OP_MERMAID, &req, DIAGRAM_TIMEOUT)?;
-        if answer.len() > MAX_SVG_BYTES {
-            return Err("it's too large to draw".to_string());
-        }
+        let answer = self.call(OP_MERMAID, &req, DIAGRAM_TIMEOUT, MAX_SVG_BYTES as u64)?;
         String::from_utf8(answer).map_err(|_| "it isn't an SVG".to_string())
     }
 }
@@ -165,6 +177,31 @@ impl Drop for Worker {
             let _ = c.wait();
         }
     }
+}
+
+/// Starts a worker. Linux ends a confined worker with the thread that started it (`PR_SET_PDEATHSIG`), and a pool's
+/// threads come and go: there every worker is started from one thread that lasts as long as the app.
+fn spawn(mut command: Command) -> std::io::Result<Child> {
+    #[cfg(target_os = "linux")]
+    {
+        type Ask = (Command, mpsc::Sender<std::io::Result<Child>>);
+        static SPAWNER: std::sync::OnceLock<Option<mpsc::Sender<Ask>>> = std::sync::OnceLock::new();
+        let spawner = SPAWNER.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<Ask>();
+            let thread = std::thread::Builder::new().name("worker-spawn".into()).spawn(move || {
+                for (mut command, reply) in rx {
+                    let _ = reply.send(command.spawn());
+                }
+            });
+            thread.is_ok().then_some(tx)
+        });
+        if let Some(spawner) = spawner {
+            let (reply, answer) = mpsc::channel();
+            spawner.send((command, reply)).map_err(|_| std::io::Error::other("no spawner"))?;
+            return answer.recv().map_err(|_| std::io::Error::other("no spawner"))?;
+        }
+    }
+    command.spawn()
 }
 
 // The child's side.
@@ -276,7 +313,7 @@ fn draw_page(pdf: &hayro::hayro_syntax::Pdf, page: u32, scale: f32) -> Result<Ve
     let (w, h) = p.render_dimensions();
     let area = (w as f64 * scale as f64) * (h as f64 * scale as f64);
     let fit = if area > MAX_CANVAS_PIXELS { (MAX_CANVAS_PIXELS / area).sqrt() as f32 } else { 1. };
-    let scale = (scale * fit).min(60000. / w.max(h).max(1.));
+    let scale = (scale * fit).min(MAX_PAGE_SIDE / w.max(h).max(1.));
     let cache = hayro::RenderCache::new();
     let settings = hayro::hayro_interpret::InterpreterSettings {
         font_resolver: std::sync::Arc::new(resolve_font),
@@ -338,6 +375,9 @@ pub(crate) fn run_if_worker() -> bool {
     if std::env::args().nth(1).as_deref() != Some(ARG) {
         return false;
     }
+    #[cfg(target_os = "linux")]
+    confine();
+    #[cfg(not(target_os = "linux"))]
     limit_memory();
     let (mut input, mut output) = (std::io::stdin().lock(), std::io::stdout().lock());
     let mut pdf = None;
@@ -450,7 +490,7 @@ mod tests {
         let command = shell("exec sleep 60", "Start-Sleep 60");
         let mut w = Worker::of(command).unwrap();
         let start = std::time::Instant::now();
-        assert!(w.call(OP_MERMAID, b"x", Duration::from_millis(200)).is_err());
+        assert!(w.call(OP_MERMAID, b"x", Duration::from_millis(200), 1024).is_err());
         assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
         assert!(w.is_dead());
     }
@@ -459,8 +499,37 @@ mod tests {
     fn a_worker_that_falls_over_says_so() {
         let command = shell("exit 3", "exit 3");
         let mut w = Worker::of(command).unwrap();
-        assert!(w.call(OP_MERMAID, b"x", Duration::from_secs(5)).is_err());
+        assert!(w.call(OP_MERMAID, b"x", Duration::from_secs(5), 1024).is_err());
         assert!(w.is_dead());
+    }
+
+    /// A worker that answers a page with more than a canvas (80 MB, under the old 1 GB bound) and then hangs: refused at
+    /// once by its length, and killed.
+    #[test]
+    #[cfg(unix)]
+    fn a_reply_larger_than_a_page_is_refused_and_the_worker_killed() {
+        const { assert!(MAX_PAGE_REPLY < 80 << 20) };
+        let mut w = Worker::of(shell(r"printf '\000\000\000\000\005\000\000\000\000'; exec sleep 60", "")).unwrap();
+        let start = std::time::Instant::now();
+        let why = w.render_page(0, 1.).err().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+        assert_eq!(why, "its answer was too large");
+        assert!(w.is_dead());
+        let mut child = w.child.lock().unwrap();
+        assert!(child.wait().is_ok_and(|s| !s.success()), "killed");
+    }
+
+    #[test]
+    fn a_page_at_the_largest_canvas_fits_its_reply() {
+        let side = MAX_CANVAS_PIXELS.sqrt() as u64 + 1;
+        assert!(8 + 4 * side * side <= MAX_PAGE_REPLY);
+        // The longest page, as thin as a canvas makes it.
+        const {
+            assert!(
+                8 + 4 * (MAX_PAGE_SIDE as u64 + 1) * (MAX_CANVAS_PIXELS as u64 / MAX_PAGE_SIDE as u64 + 1)
+                    <= MAX_PAGE_REPLY
+            )
+        };
     }
 
     /// The worker's side of the next test, in a process of its own: under the limit, more than it can't be had.

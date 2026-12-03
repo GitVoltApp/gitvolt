@@ -481,7 +481,7 @@ async fn script(v: &Entity<GitVolt>, file: &str, cx: &mut AsyncWindowContext) {
             // its first arguments, split at spaces; the pid and the file follow.
             "shot" => {
                 cx.background_executor().timer(Duration::from_millis(120)).await;
-                let taker = std::env::var("GITVOLT_SHOT_CMD").unwrap_or_default();
+                let taker = crate::hook_var("GITVOLT_SHOT_CMD").unwrap_or_default();
                 let mut words = taker.split_whitespace();
                 let program = words.next().unwrap_or("crates/gitvolt-gpui/tools/winshot.sh");
                 let mut cmd = std::process::Command::new(program);
@@ -649,7 +649,7 @@ impl GitVolt {
 /// window is. A thread blocked on the fifo, so it costs nothing while it's quiet; without the variable, nothing runs.
 pub(crate) fn start_debug_pipe(view: Entity<GitVolt>, window: &mut Window, cx: &mut App) {
     use futures::StreamExt;
-    let Some(fifo) = std::env::var_os("GITVOLT_DEBUG_PIPE").map(std::path::PathBuf::from) else { return };
+    let Some(fifo) = crate::hook("GITVOLT_DEBUG_PIPE").map(std::path::PathBuf::from) else { return };
     crate::zoom::trace_input();
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
     let reading = fifo.clone();
@@ -720,10 +720,10 @@ pub(crate) fn start_debug_pipe(view: Entity<GitVolt>, window: &mut Window, cx: &
 /// The same run as the CEF build's: settle 5 s, idle 20 s, scroll 16 px per frame for 8 s.
 pub(crate) fn start(view: Entity<GitVolt>, window: &mut Window, cx: &mut App) {
     const STEP: f32 = 16.;
-    let t0: u128 = std::env::var("GITVOLT_T0").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let t0: u128 = crate::hook_var("GITVOLT_T0").and_then(|s| s.parse().ok()).unwrap_or(0);
     let state = Rc::new(RefCell::new(State::default()));
     // Where a scrolling frame's time goes.
-    if std::env::var_os("GITVOLT_BENCH").is_some() {
+    if crate::hook("GITVOLT_BENCH").is_some() {
         crate::zoom::trace_input();
     }
     let hooked = state.clone();
@@ -766,22 +766,22 @@ pub(crate) fn start(view: Entity<GitVolt>, window: &mut Window, cx: &mut App) {
             while state.borrow().first_rows_ms == 0 {
                 cx.background_executor().timer(Duration::from_millis(5)).await;
             }
-            let shown = match std::env::var("GITVOLT_SHOW") {
-                Ok(spec) if !spec.is_empty() => Some(show(&v, &spec, cx).await),
+            let shown = match crate::hook_var("GITVOLT_SHOW") {
+                Some(spec) if !spec.is_empty() => Some(show(&v, &spec, cx).await),
                 _ => None,
             };
             // Another file, then the first again: what a grammar already compiled costs.
             let mut later = Vec::new();
-            if std::env::var_os("GITVOLT_BENCH").is_some() && shown.is_some() {
+            if crate::hook("GITVOLT_BENCH").is_some() && shown.is_some() {
                 for file in [1, 0] {
                     timer(cx, 2).await;
                     later.push(reopen(&v, file, cx).await);
                 }
             }
-            if let Ok(file) = std::env::var("GITVOLT_SCRIPT") {
+            if let Some(file) = crate::hook_var("GITVOLT_SCRIPT") {
                 script(&v, &file, cx).await;
             }
-            if std::env::var_os("GITVOLT_BENCH").is_none() {
+            if crate::hook("GITVOLT_BENCH").is_none() {
                 return;
             }
             timer(cx, 5).await;
@@ -790,7 +790,7 @@ pub(crate) fn start(view: Entity<GitVolt>, window: &mut Window, cx: &mut App) {
             timer(cx, 20).await;
             let idle = (cpu_ms() - c0) as f64 / 20_000. * 100.;
             let idle_frames = state.borrow().frames - f0;
-            if std::env::var_os("GITVOLT_BENCH_HOLD").is_some() {
+            if crate::hook("GITVOLT_BENCH_HOLD").is_some() {
                 // Time to read the GPU's memory from outside.
                 timer(cx, 10).await;
             }

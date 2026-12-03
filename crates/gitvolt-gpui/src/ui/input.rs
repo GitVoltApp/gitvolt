@@ -649,7 +649,7 @@ impl TextInput {
         self.blink_seen = now;
         self.blink_off = false;
         self.blink_epoch += 1;
-        if !focused || cfg!(test) || std::env::var_os("GITVOLT_BENCH").is_some() {
+        if !focused || cfg!(test) || crate::hook("GITVOLT_BENCH").is_some() {
             return;
         }
         let epoch = self.blink_epoch;

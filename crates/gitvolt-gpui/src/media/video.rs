@@ -1,10 +1,10 @@
-//! A film's player, as Chromium draws `<video controls>` (the web UI's `VideoPlayer`): the picture at its own size, made
+//! A video's player, as Chromium draws `<video controls>` (the web UI's `VideoPlayer`): the picture at its own size, made
 //! smaller to fit; over its foot, while the pointer's on it or once it has played and is paused, a shade with Play or
 //! Pause, the time as `0:00 / 0:04`, the volume (a click mutes; the pointer on it opens its slider), ⋮ for the playback
 //! speed and, under them, a bar that seeks where it's pressed and as it's dragged. A press on the picture plays or
 //! pauses. Overlaid: showing the controls moves nothing.
 
-use super::mpv::{self, Cmd, Film};
+use super::mpv::{self, Cmd, Video};
 use super::player::{DRAG, SPEEDS, Slider, VOLUME_HOVER, VOLUME_W, bar, pause_icon, play_icon, volume_icon};
 use crate::ui::menu::{self, MenuRow};
 use gpui::prelude::*;
@@ -36,15 +36,15 @@ const SHADE: [(f32, f32); 10] = [
     (97.5, 0.),
 ];
 
-/// A Markdown body's films' keys: the diff's sides are 0 and 1.
+/// A Markdown body's videos' keys: the diff's sides are 0 and 1.
 static NEXT_KEY: AtomicUsize = AtomicUsize::new(2);
 
-/// A key for a film shown elsewhere than a diff's side, its own for the hover, a drag and its elements' ids.
-pub(crate) fn film_key() -> usize {
+/// A key for a video shown elsewhere than a diff's side, its own for the hover, a drag and its elements' ids.
+pub(crate) fn video_key() -> usize {
     NEXT_KEY.fetch_add(1, Ordering::Relaxed)
 }
 
-/// An element's id in film `i`'s player: a diff's sides keep `-old` and `-new`, which scripts press by.
+/// An element's id in video `i`'s player: a diff's sides keep `-old` and `-new`, which scripts press by.
 fn fid(name: &str, i: usize) -> SharedString {
     match i {
         0 => format!("{name}-old"),
@@ -55,7 +55,7 @@ fn fid(name: &str, i: usize) -> SharedString {
 }
 
 thread_local! {
-    /// The film that has the pointer.
+    /// The video that has the pointer.
     static HOVER: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
@@ -95,17 +95,17 @@ fn shade(b: Bounds<Pixels>, window: &mut Window) {
     }
 }
 
-/// Film `i`'s player (a diff's side, or `film_key`'s) in `room`, never larger than the film: an empty box until mpv
+/// Video `i`'s player (a diff's side, or `video_key`'s) in `room`, never larger than the video: an empty box until mpv
 /// knows its size.
-pub(crate) fn film_player(i: usize, film: &Arc<Film>, room: (f32, f32)) -> AnyElement {
-    let size = film.state().size.map_or((0., 0.), |s| mpv::fit(s, room));
-    player_at(i, film, size)
+pub(crate) fn video_player(i: usize, video: &Arc<Video>, room: (f32, f32)) -> AnyElement {
+    let size = video.state().size.map_or((0., 0.), |s| mpv::fit(s, room));
+    player_at(i, video, size)
 }
 
-/// Film `i`'s player at `(w, h)` exactly, as a `<video>` given its width is drawn.
-pub(crate) fn player_at(i: usize, film: &Arc<Film>, (w, h): (f32, f32)) -> AnyElement {
-    let st = film.state();
-    let frame = film.frame();
+/// Video `i`'s player at `(w, h)` exactly, as a `<video>` given its width is drawn.
+pub(crate) fn player_at(i: usize, video: &Arc<Video>, (w, h): (f32, f32)) -> AnyElement {
+    let st = video.state();
+    let frame = video.frame();
     let dragging = DRAG.get().is_some_and(|d| d.0 == i);
     let hovered = HOVER.get() == Some(i);
     let shown = st.loaded && (hovered || dragging || (st.played && st.paused) || VOLUME_HOVER.get() == Some(i));
@@ -114,12 +114,12 @@ pub(crate) fn player_at(i: usize, film: &Arc<Film>, (w, h): (f32, f32)) -> AnyEl
     let pos = if st.ended { st.duration.unwrap_or(st.pos) } else { st.pos };
     let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
     let picture = {
-        let (film, bounds) = (film.clone(), bounds.clone());
+        let (video, bounds) = (video.clone(), bounds.clone());
         canvas(
             move |b, window, _| {
                 bounds.set(b);
                 let scale = window.scale_factor();
-                film.draw_at(
+                video.draw_at(
                     (b.size.width.as_f32() * scale).round() as u32,
                     (b.size.height.as_f32() * scale).round() as u32,
                 );
@@ -134,12 +134,12 @@ pub(crate) fn player_at(i: usize, film: &Arc<Film>, (w, h): (f32, f32)) -> AnyEl
         .size_full()
     };
     let toggle = {
-        let film = film.clone();
-        move |_: &mut Window, _: &mut App| film.send(if playing { Cmd::Pause } else { Cmd::Play })
+        let video = video.clone();
+        move |_: &mut Window, _: &mut App| video.send(if playing { Cmd::Pause } else { Cmd::Play })
     };
     let toggle = Rc::new(toggle);
     let mut player = div()
-        .id(fid("media-film", i))
+        .id(fid("media-video", i))
         .relative()
         .flex_none()
         .w(px(w))
@@ -171,9 +171,9 @@ pub(crate) fn player_at(i: usize, film: &Arc<Film>, (w, h): (f32, f32)) -> AnyEl
     };
     let track = hsla(0., 0., 1., 0.68);
     let seek = {
-        let (film, duration) = (film.clone(), st.duration);
+        let (video, duration) = (video.clone(), st.duration);
         bar(
-            fid("film-seek", i).into(),
+            fid("video-seek", i).into(),
             i,
             Slider::Seek,
             mpv::fraction(pos, st.duration),
@@ -183,7 +183,7 @@ pub(crate) fn player_at(i: usize, film: &Arc<Film>, (w, h): (f32, f32)) -> AnyEl
             BAR_THICK,
             move |f, _, _| {
                 if let Some(at) = mpv::seek_to(f, duration) {
-                    film.send(Cmd::Seek(at));
+                    video.send(Cmd::Seek(at));
                 }
             },
         )
@@ -191,7 +191,7 @@ pub(crate) fn player_at(i: usize, film: &Arc<Film>, (w, h): (f32, f32)) -> AnyEl
     let level = if st.muted { 0. } else { st.level };
     let volume_open = VOLUME_HOVER.get() == Some(i) || DRAG.get().is_some_and(|d| d.0 == i && d.1 == Slider::Volume);
     let volume = div()
-        .id(fid("film-volume", i))
+        .id(fid("video-volume", i))
         .flex()
         .flex_none()
         .items_center()
@@ -200,9 +200,9 @@ pub(crate) fn player_at(i: usize, film: &Arc<Film>, (w, h): (f32, f32)) -> AnyEl
             window.refresh();
         })
         .when(volume_open, |d| {
-            let film = film.clone();
+            let video = video.clone();
             d.child(div().flex().w(px(VOLUME_W)).child(bar(
-                fid("film-volume-bar", i).into(),
+                fid("video-volume-bar", i).into(),
                 i,
                 Slider::Volume,
                 level,
@@ -210,33 +210,33 @@ pub(crate) fn player_at(i: usize, film: &Arc<Film>, (w, h): (f32, f32)) -> AnyEl
                 Hsla { a: track.a * 0.4, ..track },
                 white(),
                 BAR_THICK,
-                move |f, _, _| film.send(Cmd::Level(f)),
+                move |f, _, _| video.send(Cmd::Level(f)),
             )))
         })
-        .child(round_button(fid("film-mute", i), volume_icon(level, st.muted)).on_click({
-            let (film, muted, level) = (film.clone(), st.muted, st.level);
+        .child(round_button(fid("video-mute", i), volume_icon(level, st.muted)).on_click({
+            let (video, muted, level) = (video.clone(), st.muted, st.level);
             move |_, window, _| {
                 if muted && level <= 0. {
-                    film.send(Cmd::Level(1.));
+                    video.send(Cmd::Level(1.));
                 } else {
-                    film.send(Cmd::Mute(!muted));
+                    video.send(Cmd::Mute(!muted));
                 }
                 window.refresh();
             }
         }));
-    let menu_key: SharedString = format!("film-menu-{i}").into();
+    let menu_key: SharedString = format!("video-menu-{i}").into();
     let more = crate::ui::anchor(
         menu_key.clone(),
-        round_button(fid("film-more", i), menu_icon).on_click({
-            let (film, speed) = (film.clone(), st.speed);
+        round_button(fid("video-more", i), menu_icon).on_click({
+            let (video, speed) = (video.clone(), st.speed);
             move |_, window, cx| {
                 let rows = SPEEDS
                     .iter()
                     .map(|&s| {
-                        let film = film.clone();
+                        let video = video.clone();
                         let label = if s == 1. { "Normal".to_string() } else { format!("{s}") };
-                        MenuRow::action(format!("film-speed-{s}"), label, "", "", move |window, _| {
-                            film.send(Cmd::Speed(s));
+                        MenuRow::action(format!("video-speed-{s}"), label, "", "", move |window, _| {
+                            video.send(Cmd::Speed(s));
                             window.refresh();
                         })
                         .radio(speed == s)
@@ -244,7 +244,7 @@ pub(crate) fn player_at(i: usize, film: &Arc<Film>, (w, h): (f32, f32)) -> AnyEl
                     .collect();
                 menu::open_below(
                     menu_key.clone(),
-                    vec![MenuRow::submenu("film-speed", "Playback speed", "gauge", "", rows)],
+                    vec![MenuRow::submenu("video-speed", "Playback speed", "gauge", "", rows)],
                     menu::OpenOptions { narrow: true, ..Default::default() },
                     window,
                     cx,
@@ -253,7 +253,7 @@ pub(crate) fn player_at(i: usize, film: &Arc<Film>, (w, h): (f32, f32)) -> AnyEl
         }),
     );
     let icon: fn(Point<Pixels>, Hsla, &mut Window) = if playing { pause_icon } else { play_icon };
-    let play = round_button(fid("film-play", i), icon).on_click(move |_, window, cx| toggle(window, cx));
+    let play = round_button(fid("video-play", i), icon).on_click(move |_, window, cx| toggle(window, cx));
     let time = format!("{} / {}", mpv::clock(shown_pos), mpv::clock(st.duration.unwrap_or(0.)));
     player = player
         .child(canvas(|_, _, _| {}, |b, _, window, _| shade(b, window)).absolute().size_full())
@@ -268,8 +268,8 @@ pub(crate) fn player_at(i: usize, film: &Arc<Film>, (w, h): (f32, f32)) -> AnyEl
                 .items_center()
                 .text_color(white())
                 .text_size(px(14.))
-                // Anchored, so a script can press it (`clickon film-play-new`).
-                .child(crate::ui::anchor(fid("film-play", i), play))
+                // Anchored, so a script can press it (`clickon video-play-new`).
+                .child(crate::ui::anchor(fid("video-play", i), play))
                 .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(time))
                 .child(volume)
                 .child(more),

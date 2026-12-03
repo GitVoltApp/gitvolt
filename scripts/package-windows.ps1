@@ -203,7 +203,7 @@ if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage, (Join-Path $stage 'licenses') | Out-Null
 Copy-Item $exe (Join-Path $stage 'GitVolt.exe')
 $licenses = Join-Path $target 'licenses'
-foreach ($f in 'LICENSE', 'THIRD-PARTY-NOTICES-rust.txt', 'THIRD-PARTY-NOTICES-assets.txt') {
+foreach ($f in 'LICENSE', 'THIRD-PARTY-NOTICES-rust.txt', 'THIRD-PARTY-NOTICES-assets.txt', 'DICTIONARY-en-US-LICENSE.txt') {
   Copy-Item (Join-Path $licenses $f) (Join-Path $stage 'licenses')
 }
 Get-ChildItem (Join-Path $stage 'licenses') | ForEach-Object { if ($_.Length -eq 0) { Fail "$($_.FullName) is empty" } }

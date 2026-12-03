@@ -173,7 +173,7 @@ impl Render for MdView {
             self.colour(cx);
             self.draw_mermaid(0, cx);
         }
-        self.settle_films(cx);
+        self.settle_videos(cx);
         let (pane, inset) = (self.state.borrow().opts.pane, self.state.borrow().opts.inset.is_some());
         div()
             .id("md-view")
@@ -235,9 +235,9 @@ impl Drop for MdState {
                         retired.push(image.clone());
                         retired.extend(thumb.clone());
                     }
-                    SlotState::Film { film, .. } => {
-                        retired.extend(film.frame());
-                        retired.extend(film.take_retired());
+                    SlotState::Video { video, .. } => {
+                        retired.extend(video.frame());
+                        retired.extend(video.take_retired());
                     }
                     _ => {}
                 }

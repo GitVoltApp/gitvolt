@@ -1,5 +1,5 @@
 //! Audio, video and fonts (`ui/src/media/`), laid out as the image diff is. A sound plays through rodio (`audio.rs`), a
-//! film through libmpv in a worker process when it's here (`mpv.rs`), else in the system's player; either shows what
+//! video through libmpv in a worker process when it's here (`mpv.rs`), else in the system's player; either shows what
 //! its bytes say, with Open in and Show hex. A font is drawn from its own outlines, never added to the app's fonts: a
 //! repository's font can't change what the app's text looks like.
 
@@ -11,16 +11,16 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub(crate) mod film;
 mod font;
 pub(crate) mod install;
 pub(crate) mod mpv;
 mod player;
 pub(crate) mod sniff;
+pub(crate) mod video;
 mod view;
 
 use font::{FontName, FontSample, font_name, font_sample, sfnt_of};
-pub(crate) use mpv::run_if_worker as run_if_film_worker;
+pub(crate) use mpv::run_if_worker as run_if_video_worker;
 pub(crate) use sniff::media_of;
 use sniff::{Kind, describe, video_codec};
 pub(crate) use view::{media_body, unplayable_note};
@@ -60,12 +60,12 @@ pub(crate) struct MediaSide {
     drawing: bool,
     failed: bool,
     theme: u64,
-    /// A sound's or a film's bytes, for its player, and a sound's length.
+    /// A sound's or a video's bytes, for its player, and a sound's length.
     bytes: Option<Arc<Vec<u8>>>,
     length: Option<std::time::Duration>,
-    /// A film's: whether libmpv is here, and its player once the pane shows it.
+    /// A video's: whether libmpv is here, and its player once the pane shows it.
     library: bool,
-    film: Option<Arc<mpv::Film>>,
+    video: Option<Arc<mpv::Video>>,
 }
 
 impl MediaSide {
@@ -89,7 +89,7 @@ impl MediaSide {
             bytes: playable.then(|| shared.clone()),
             length: None,
             library: false,
-            film: None,
+            video: None,
         };
         match kind {
             Kind::Font => match sfnt_of(bytes) {
@@ -105,7 +105,7 @@ impl MediaSide {
                 if kind == Kind::Audio {
                     side.length = side.bytes.as_ref().and_then(crate::audio::length);
                 } else {
-                    // Here, off the UI thread: a film about to show asks a worker whether the library loads.
+                    // Here, off the UI thread: a video about to show asks a worker whether the library loads.
                     side.library = mpv::look();
                 }
             }
@@ -141,17 +141,17 @@ impl Drop for MediaView {
             if let Some(sample) = &s.sample {
                 self.retired.borrow_mut().push(sample.image.clone());
             }
-            retire_film(s, &self.retired);
+            retire_video(s, &self.retired);
         }
     }
 }
 
-/// Stops a side's film (its threads end with it), its frames dropped from the atlas.
-fn retire_film(side: &mut MediaSide, retired: &RefCell<Vec<Arc<RenderImage>>>) {
-    if let Some(film) = side.film.take() {
+/// Stops a side's video (its threads end with it), its frames dropped from the atlas.
+fn retire_video(side: &mut MediaSide, retired: &RefCell<Vec<Arc<RenderImage>>>) {
+    if let Some(video) = side.video.take() {
         let mut r = retired.borrow_mut();
-        r.extend(film.frame());
-        r.extend(film.take_retired());
+        r.extend(video.frame());
+        r.extend(video.take_retired());
     }
 }
 
@@ -226,11 +226,11 @@ impl MediaView {
     pub(crate) fn dump(&self) -> serde_json::Value {
         let side = |s: Option<&MediaSide>| {
             s.map(|s| {
-                let film = s.film.as_ref().map(|f| {
+                let video = s.video.as_ref().map(|f| {
                     let st = f.state();
                     serde_json::json!({ "loaded": st.loaded, "failed": st.failed, "pos": st.pos, "duration": st.duration, "paused": st.paused, "ended": st.ended, "size": st.size, "frame": f.frame().map(|i| { let s = i.size(0); (s.width.0, s.height.0) }) })
                 });
-                serde_json::json!({ "kind": format!("{:?}", s.kind), "codec": s.codec, "info": s.info, "family": s.name.as_ref().map(|n| n.family.clone()), "style": s.name.as_ref().map(|n| n.style.clone()), "sample": s.sample.as_ref().map(|i| (i.w, i.h)), "failed": s.failed, "size": s.size, "library": s.library, "film": film })
+                serde_json::json!({ "kind": format!("{:?}", s.kind), "codec": s.codec, "info": s.info, "family": s.name.as_ref().map(|n| n.family.clone()), "style": s.name.as_ref().map(|n| n.style.clone()), "sample": s.sample.as_ref().map(|i| (i.w, i.h)), "failed": s.failed, "size": s.size, "library": s.library, "video": video })
             })
         };
         serde_json::json!({ "hex": self.source_on, "single": self.single(), "file": self.file, "old": side(self.side(0)), "new": side(self.side(1)) })
@@ -242,7 +242,7 @@ impl GitVolt {
     pub(crate) fn draw_font_samples(&mut self, width: f32, height: f32, cx: &mut Context<Self>) {
         let repo = self.tabs.get(self.active).map_or(0, |t| t.id);
         let rt = self.rt.clone();
-        let svg = cx.svg_renderer();
+        let svg = crate::svg::Svg;
         let Some(diff) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut()) else { return };
         let generation = diff.generation;
         let Some(media) = diff.media.as_mut() else { return };
@@ -260,7 +260,6 @@ impl GitVolt {
             }
             side.drawing = true;
             side.sample_for = at;
-            let svg = svg.clone();
             let job = rt.spawn_blocking(move || font_sample(&sfnt, pane_w, above, height, &color, &svg));
             let _ = both;
             cx.spawn(async move |this, cx| {
@@ -294,9 +293,9 @@ impl GitVolt {
         }
     }
 
-    /// The shown films' players, started when their pane first shows (each on its first frame, paused), stopped when
+    /// The shown videos' players, started when their pane first shows (each on its first frame, paused), stopped when
     /// it no longer does (the hex view, File View's old side); a change in one redraws.
-    pub(crate) fn start_films(&mut self, width: f32, height: f32, cx: &mut Context<Self>) {
+    pub(crate) fn start_videos(&mut self, width: f32, height: f32, cx: &mut Context<Self>) {
         let Some(media) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut()).and_then(|d| d.media.as_mut())
         else {
             return;
@@ -307,18 +306,18 @@ impl GitVolt {
             let shown = !media.source_on && media.side(i).is_some();
             let Some(side) = (if i == 0 { media.old.as_mut() } else { media.new.as_mut() }) else { continue };
             if !shown {
-                retire_film(side, &retired);
+                retire_video(side, &retired);
                 continue;
             }
-            if let Some(film) = &side.film {
-                retired.borrow_mut().extend(film.take_retired());
+            if let Some(video) = &side.video {
+                retired.borrow_mut().extend(video.take_retired());
                 continue;
             }
             let library = side.library || mpv::found();
             let Some(bytes) = side.bytes.clone().filter(|_| side.kind == Kind::Video && library) else { continue };
             side.library = true;
-            let (film, mut changes) = mpv::Film::new(bytes);
-            side.film = Some(Arc::new(film));
+            let (video, mut changes) = mpv::Video::new(bytes);
+            side.video = Some(Arc::new(video));
             cx.spawn(async move |this, cx| {
                 while changes.next().await {
                     if this.update(cx, |_, cx| cx.notify()).is_err() {
@@ -330,30 +329,30 @@ impl GitVolt {
         }
     }
 
-    /// The open file's film that plays here: its new side's, or the one there is.
-    fn film(&self) -> Option<&Arc<mpv::Film>> {
+    /// The open file's video that plays here: its new side's, or the one there is.
+    fn video(&self) -> Option<&Arc<mpv::Video>> {
         let media = self.tabs.get(self.active)?.diff.as_ref()?.media.as_ref().filter(|m| !m.source_on)?;
         [1, 0]
             .into_iter()
-            .find_map(|i| media.side(i).and_then(|s| s.film.as_ref()).filter(|f| f.state().failed.is_none()))
+            .find_map(|i| media.side(i).and_then(|s| s.video.as_ref()).filter(|f| f.state().failed.is_none()))
     }
 
-    pub(crate) fn film_shown(&self) -> bool {
-        self.film().is_some()
+    pub(crate) fn video_shown(&self) -> bool {
+        self.video().is_some()
     }
 
-    pub(crate) fn toggle_film(&mut self, cx: &mut Context<Self>) {
-        if let Some(film) = self.film() {
-            let st = film.state();
-            film.send(if st.paused || st.ended { mpv::Cmd::Play } else { mpv::Cmd::Pause });
+    pub(crate) fn toggle_video(&mut self, cx: &mut Context<Self>) {
+        if let Some(video) = self.video() {
+            let st = video.state();
+            video.send(if st.paused || st.ended { mpv::Cmd::Play } else { mpv::Cmd::Pause });
             cx.notify();
         }
     }
 
     /// libmpv may have been installed meanwhile: as the window comes to the front, and only while its install advice is
-    /// on screen, it's looked for again (`mpv::recheck`, off the UI thread); found, the films waiting for it start as
+    /// on screen, it's looked for again (`mpv::recheck`, off the UI thread); found, the videos waiting for it start as
     /// they're drawn next.
-    pub(crate) fn films_on_focus(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn videos_on_focus(&mut self, cx: &mut Context<Self>) {
         if !install::advice_on_screen() {
             return;
         }

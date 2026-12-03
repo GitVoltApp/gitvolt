@@ -1,4 +1,4 @@
-//! What a sound or a film is, from its extension and its first bytes: WAV, FLAC and MP4 durations, codecs and channels.
+//! What a sound or a video is, from its extension and its first bytes: WAV, FLAC and MP4 durations, codecs and channels.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {

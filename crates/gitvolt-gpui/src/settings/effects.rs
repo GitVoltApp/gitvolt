@@ -241,7 +241,7 @@ impl GitVolt {
         if over_file && self.pdf_zoom(dir, cx) {
             return;
         }
-        // Only text sizes: an image, a hex dump, a film or a font keep the app's zoom (`[data-font-zoom]`).
+        // Only text sizes: an image, a hex dump, a video or a font keep the app's zoom (`[data-font-zoom]`).
         if over_file && self.tabs.get(self.active).and_then(|t| t.diff.as_ref()).is_some_and(|d| d.shows_code_text()) {
             return self.code_zoom(dir, cx);
         }

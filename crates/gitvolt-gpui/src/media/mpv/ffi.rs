@@ -1,7 +1,7 @@
-//! libmpv's C API, the few functions a film needs (`client.h`, `render.h` and `stream_cb.h`, which are ISC-licensed,
+//! libmpv's C API, the few functions a video needs (`client.h`, `render.h` and `stream_cb.h`, which are ISC-licensed,
 //! unlike the library), declared by hand and looked up at run time with `libloading` in the libmpv the system has
-//! installed: no link-time dependency, so the binary starts without it and a film falls back to the system's player.
-//! Only a film's worker loads it (`serve.rs`). All of the player's `unsafe` but the shared memory's is here.
+//! installed: no link-time dependency, so the binary starts without it and a video falls back to the system's player.
+//! Only a video's worker loads it (`serve.rs`). All of the player's `unsafe` but the shared memory's is here.
 //!
 //! mpv's rules for its render API (`render.h`, "Threading") shape the two halves: `Control` (options, commands, events)
 //! and `Render` (frames) each belong to one thread, and the render thread calls nothing but `mpv_render_*`. `Render`

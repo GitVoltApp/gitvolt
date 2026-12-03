@@ -18,7 +18,7 @@ impl GitVolt {
     /// does no work, nor does a minimized window, and between fetches nothing wakes. A change of the interval
     /// starts it anew; a just-opened tab's first fetch waits for its graph and `FIRST_FETCH_SETTLE`, as the web UI's does.
     pub(crate) fn sync_fetch_schedule(&mut self, cx: &mut Context<Self>) {
-        if cfg!(test) || std::env::var_os("GITVOLT_NO_BACKGROUND_FETCH").is_some() || self.settings.is_null() {
+        if cfg!(test) || crate::hook("GITVOLT_NO_BACKGROUND_FETCH").is_some() || self.settings.is_null() {
             return;
         }
         let secs = clamp_fetch_interval(self.settings["fetchIntervalSecs"].as_f64().unwrap_or(60.));

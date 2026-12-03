@@ -1,4 +1,4 @@
-//! The media panes (`ui/src/media/`): a font's samples, a sound's or a film's player with its controls, the panel's body.
+//! The media panes (`ui/src/media/`): a font's samples, a sound's or a video's player with its controls, the panel's body.
 
 use super::sniff::{Kind, video_format};
 use super::{GUTTER, MediaSide, MediaView, PAD, TOOLBAR_H};
@@ -234,7 +234,7 @@ fn d_grab(d: &mut crate::diff::view::DiffState, i: usize, e: &MouseDownEvent) {
     }
 }
 
-/// The note: what Chromium couldn't play says as the web does; a film, that it plays in the system's player.
+/// The note: what Chromium couldn't play says as the web does; a video, that it plays in the system's player.
 pub(crate) fn unplayable_note(side_kind: Kind, mime: &str, codec: Option<&str>) -> String {
     let format = video_format(mime, codec);
     match (side_kind, codec) {
@@ -244,10 +244,10 @@ pub(crate) fn unplayable_note(side_kind: Kind, mime: &str, codec: Option<&str>) 
     }
 }
 
-/// A sound or a film (`PlayerPane`): one that plays here shows its player alone; one that can't (a film without libmpv,
-/// or that libmpv couldn't play) says so, with Open in, the system's player for a film, and Show hex; without libmpv,
+/// A sound or a video (`PlayerPane`): one that plays here shows its player alone; one that can't (a video without libmpv,
+/// or that libmpv couldn't play) says so, with Open in, the system's player for a video, and Show hex; without libmpv,
 /// how to get it. `room` is the
-/// film's: the pane's inside, 32 px less high (`.media-video`'s `max-height`).
+/// video's: the pane's inside, 32 px less high (`.media-video`'s `max-height`).
 fn player_pane(
     i: usize,
     side: &MediaSide,
@@ -261,13 +261,13 @@ fn player_pane(
         && st.unreadable
         && st.id.is_some_and(|id| id.1 == i && side.bytes.as_ref().is_some_and(|b| id.0 == Arc::as_ptr(b) as usize));
     let player = if side.kind == Kind::Audio && !failed { super::player::audio_player(i, side, cx) } else { None };
-    let film = side.kind == Kind::Video;
-    let film_failed = side.film.as_ref().is_some_and(|f| f.state().failed.is_some());
-    let film_player = side
-        .film
+    let video = side.kind == Kind::Video;
+    let video_failed = side.video.as_ref().is_some_and(|f| f.state().failed.is_some());
+    let video_player = side
+        .video
         .as_ref()
-        .filter(|_| film && super::mpv::plays_here(side.library, film_failed))
-        .map(|f| super::film::film_player(i, f, room));
+        .filter(|_| video && super::mpv::plays_here(side.library, video_failed))
+        .map(|f| super::video::video_player(i, f, room));
     let pane = div()
         .flex()
         .flex_col()
@@ -290,10 +290,10 @@ fn player_pane(
                     .child(l.to_uppercase()),
             )
         });
-    if let Some(player) = player.or(film_player) {
+    if let Some(player) = player.or(video_player) {
         return pane.child(player).into_any_element();
     }
-    if film && super::mpv::plays_here(side.library, film_failed) {
+    if video && super::mpv::plays_here(side.library, video_failed) {
         // Its player starts with the next frame.
         return pane.into_any_element();
     }
@@ -316,7 +316,7 @@ fn player_pane(
                     .items_center()
                     .gap(px(8.))
                     .children(open_in)
-                    .when(film, |d| {
+                    .when(video, |d| {
                         d.child(
                             crate::ui::controls::text_button(
                                 if i == 0 { "media-system-player-old" } else { "media-system-player-new" },
@@ -333,7 +333,7 @@ fn player_pane(
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_rich_hex(cx))),
                     ),
             )
-            .when(film && !side.library, |d| {
+            .when(video && !side.library, |d| {
                 d.child(super::install::advice_line(
                     if i == 0 { "media-libmpv-old" } else { "media-libmpv-new" }.into(),
                 ))

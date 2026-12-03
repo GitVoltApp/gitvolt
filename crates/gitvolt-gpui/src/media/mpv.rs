@@ -1,11 +1,11 @@
-//! A film played in its pane by libmpv (`mpv/ffi.rs`), in a worker process of its own (`mpv/serve.rs`): there mpv
+//! A video played in its pane by libmpv (`mpv/ffi.rs`), in a worker process of its own (`mpv/serve.rs`): there mpv
 //! decodes, plays the sound and scales, and its software renderer draws each frame at the size the pane shows it into
 //! memory the app maps too (`mpv/frames.rs`); the pane paints that as an image, so there's no GPU context to share with
-//! GPUI's renderer. The app never loads libmpv. Here, three threads a film, each asleep until the worker or the pane
+//! GPUI's renderer. The app never loads libmpv. Here, three threads a video, each asleep until the worker or the pane
 //! wakes it: one starts the worker and reads what it says, one writes what the pane asks, one watches for a worker
 //! that's stopped answering. libmpv is mpv's library, as the system has it installed: nothing of mpv's is shipped
 //! (docs/decisions/gpui-rewrite.md, "Sounds and videos"). Without one, or when the worker fails, crashes or hangs, a
-//! film opens in the system's player, as before.
+//! video opens in the system's player, as before.
 
 mod ffi;
 mod frames;
@@ -25,7 +25,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use wire::{Ask, Tell};
 
-/// The scheme mpv reads a film's bytes by (`mpv_stream_cb_add_ro`).
+/// The scheme mpv reads a video's bytes by (`mpv_stream_cb_add_ro`).
 const PROTOCOL: &str = "gitvolt";
 
 /// No config, scripts or input of mpv's own, no network, and nothing but the bytes given: no playlist, reference,
@@ -45,7 +45,7 @@ const OPTIONS: &[(&str, &str)] = &[
     ("pause", "yes"),
     ("hwdec", "auto-copy"),
     ("audio-client-name", "GitVolt"),
-    // The sound opens at the first Play: a film shown, not played, holds no output.
+    // The sound opens at the first Play: a video shown, not played, holds no output.
     ("aid", "no"),
     ("sid", "no"),
     ("demuxer", "lavf"),
@@ -124,8 +124,8 @@ pub(super) fn library_paths(os: &str, path: Option<&str>, is_file: impl Fn(&Path
     }
 }
 
-/// How long a worker may take before it's taken as hung, killed, and its film offered to the system's player: to load
-/// the film, to take a command or draw at a new size, and, while it plays, between two messages (its time moves on
+/// How long a worker may take before it's taken as hung, killed, and its video offered to the system's player: to load
+/// the video, to take a command or draw at a new size, and, while it plays, between two messages (its time moves on
 /// many times a second).
 #[derive(Debug, Clone, Copy)]
 struct Patience {
@@ -141,8 +141,8 @@ const PATIENCE: Patience =
 const RECHECK: Duration = Duration::from_secs(3);
 
 /// Whether libmpv is here, as a worker last said. Found, it's kept for the run; not found, it's remembered, and asked
-/// again only while someone's trying to watch a film (one about to show, the window coming to the front with the
-/// advice on screen, its Check again), so installing it makes films play without a restart and an app with no film
+/// again only while someone's trying to watch a video (one about to show, the window coming to the front with the
+/// advice on screen, its Check again), so installing it makes videos play without a restart and an app with no video
 /// on screen never looks.
 #[derive(Default)]
 struct Lookup {
@@ -159,7 +159,7 @@ impl Lookup {
         *self.found.insert(probe())
     }
 
-    /// For a film about to show: looked for the first time, or again if it wasn't found a while ago.
+    /// For a video about to show: looked for the first time, or again if it wasn't found a while ago.
     fn look(&mut self, now: Instant, probe: impl FnOnce() -> bool) -> bool {
         if self.found.is_none() { self.get(now, probe) } else { self.recheck(now, probe) }
     }
@@ -183,7 +183,7 @@ fn ask_worker() -> bool {
     worker_command().is_ok_and(|c| probe(c, PATIENCE.load))
 }
 
-/// Whether libmpv is here, for a film about to show: a worker's asked the first time (the app itself never loads it),
+/// Whether libmpv is here, for a video about to show: a worker's asked the first time (the app itself never loads it),
 /// and again if it wasn't found a few seconds ago or more. Blocks while one is asked: not on the UI thread.
 pub(crate) fn look() -> bool {
     LIBRARY.lock().is_ok_and(|mut l| l.look(Instant::now(), ask_worker))
@@ -252,19 +252,19 @@ fn worker_command() -> std::io::Result<Command> {
     let mut command = Command::new(std::env::current_exe()?);
     command
         .args(["--exact", "media::mpv::tests::the_worker_in_a_child", "--nocapture"])
-        .env("GITVOLT_TEST_FILM_WORKER", "1");
+        .env("GITVOLT_TEST_VIDEO_WORKER", "1");
     Ok(command)
 }
 
-/// Whether a film plays in its pane: libmpv is here and the film didn't fail to load. Otherwise the pane offers the
+/// Whether a video plays in its pane: libmpv is here and the video didn't fail to load. Otherwise the pane offers the
 /// system's player.
 pub(super) fn plays_here(library: bool, failed: bool) -> bool {
     library && !failed
 }
 
-/// What the pane shows of a film.
+/// What the pane shows of a video.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct FilmState {
+pub(crate) struct VideoState {
     pub(crate) loaded: bool,
     /// Why it can't play here.
     pub(crate) failed: Option<String>,
@@ -282,7 +282,7 @@ pub(crate) struct FilmState {
     pub(crate) played: bool,
 }
 
-impl Default for FilmState {
+impl Default for VideoState {
     fn default() -> Self {
         Self {
             loaded: false,
@@ -301,7 +301,7 @@ impl Default for FilmState {
 }
 
 /// An observed property's new value, into the state; whether it changed.
-fn apply(state: &mut FilmState, id: u64, value: ffi::Value) -> bool {
+fn apply(state: &mut VideoState, id: u64, value: ffi::Value) -> bool {
     use ffi::Value::{Double, Flag, Int};
     let was = state.clone();
     match (id, value) {
@@ -345,7 +345,7 @@ pub(super) fn clock(secs: f64) -> String {
     crate::audio::clock(std::time::Duration::from_secs_f64(if secs.is_finite() { secs.max(0.) } else { 0. }))
 }
 
-/// The film's box: its own size, made smaller (never larger) to fit `room`, as `max-width` and `max-height` do.
+/// The video's box: its own size, made smaller (never larger) to fit `room`, as `max-width` and `max-height` do.
 pub(crate) fn fit(natural: (u32, u32), room: (f32, f32)) -> (f32, f32) {
     let (w, h) = (natural.0 as f32, natural.1 as f32);
     if w <= 0. || h <= 0. {
@@ -368,13 +368,13 @@ pub(crate) enum Cmd {
 /// What the app waits for from its worker, and until when.
 #[derive(Default)]
 struct Watch {
-    /// The film loaded, or said it can't be.
+    /// The video loaded, or said it can't be.
     loading: Option<Instant>,
     /// Asks not done yet, by number.
     owed: BTreeMap<u64, Instant>,
     /// Playing: its next message.
     playing: Option<Instant>,
-    /// The film's gone, or its worker has.
+    /// The video's gone, or its worker has.
     closed: bool,
 }
 
@@ -385,7 +385,7 @@ impl Watch {
 }
 
 struct Shared {
-    state: Mutex<FilmState>,
+    state: Mutex<VideoState>,
     frame: Mutex<Option<Arc<RenderImage>>>,
     /// Frames replaced, for the window to drop from its atlas.
     retired: Mutex<Vec<Arc<RenderImage>>>,
@@ -407,7 +407,7 @@ impl Shared {
         }
     }
 
-    fn update(&self, f: impl FnOnce(&mut FilmState) -> bool) {
+    fn update(&self, f: impl FnOnce(&mut VideoState) -> bool) {
         let changed = self.state.lock().is_ok_and(|mut s| f(&mut s));
         if changed {
             self.changed();
@@ -455,20 +455,20 @@ impl Shared {
     }
 }
 
-/// The pane's side of a film's player: what it shows, and what it asks.
-pub(crate) struct Film {
+/// The pane's side of a video's player: what it shows, and what it asks.
+pub(crate) struct Video {
     shared: Arc<Shared>,
     asks: Sender<Ask>,
 }
 
-/// Wakes the pane when its film changed: a new frame, its time, its state.
+/// Wakes the pane when its video changed: a new frame, its time, its state.
 pub(crate) struct Changes {
     recv: futures::channel::mpsc::UnboundedReceiver<()>,
     pending: Arc<AtomicBool>,
 }
 
 impl Changes {
-    /// The next change; `false` once the film's gone.
+    /// The next change; `false` once the video's gone.
     pub(crate) async fn next(&mut self) -> bool {
         use futures::StreamExt;
         let more = self.recv.next().await.is_some();
@@ -477,7 +477,7 @@ impl Changes {
     }
 }
 
-impl Drop for Film {
+impl Drop for Video {
     /// Its worker ends with it: killed, as one that's hung would be.
     fn drop(&mut self) {
         self.shared.watch(|w| w.closed = true);
@@ -485,7 +485,7 @@ impl Drop for Film {
     }
 }
 
-impl Film {
+impl Video {
     /// Starts a player for `bytes`, paused on its first frame.
     pub(crate) fn new(bytes: Arc<Vec<u8>>) -> (Self, Changes) {
         Self::start(worker_command, bytes, PATIENCE)
@@ -509,14 +509,14 @@ impl Film {
         let (asks, queue) = channel();
         let (s, release) = (shared.clone(), asks.clone());
         let started =
-            std::thread::Builder::new().name("film".into()).spawn(move || run(command, bytes, &s, queue, &release));
+            std::thread::Builder::new().name("video".into()).spawn(move || run(command, bytes, &s, queue, &release));
         if let Err(e) = started {
             shared.fail(e.to_string());
         }
         (Self { shared, asks }, Changes { recv, pending })
     }
 
-    pub(crate) fn state(&self) -> FilmState {
+    pub(crate) fn state(&self) -> VideoState {
         self.shared.state.lock().map(|s| s.clone()).unwrap_or_default()
     }
 
@@ -581,7 +581,7 @@ impl Film {
     }
 }
 
-/// The film's thread: starts its worker (from here, as Linux ends a worker with the thread that started it), and reads
+/// The video's thread: starts its worker (from here, as Linux ends a worker with the thread that started it), and reads
 /// what it says until it ends. Ended any other way than by the pane, it fails, and the pane offers the system's player.
 fn run(
     command: fn() -> std::io::Result<Command>,
@@ -641,15 +641,15 @@ fn start_and_read(
     let load = Instant::now() + shared.patience.load;
     shared.watch(|w| w.loading = Some(load));
     let s = shared.clone();
-    std::thread::Builder::new().name("film-watch".into()).spawn(move || watchdog(&s)).map_err(|e| e.to_string())?;
+    std::thread::Builder::new().name("video-watch".into()).spawn(move || watchdog(&s)).map_err(|e| e.to_string())?;
     std::thread::Builder::new()
-        .name("film-asks".into())
+        .name("video-asks".into())
         .spawn(move || write_asks(stdin, shm, &bytes, &asks))
         .map_err(|e| e.to_string())?;
     read_tells(BufReader::new(stdout), &frames, shared, release)
 }
 
-/// The film, then what the pane asks, as it asks it.
+/// The video, then what the pane asks, as it asks it.
 fn write_asks(stdin: ChildStdin, shm: u64, bytes: &[u8], asks: &Receiver<Ask>) {
     let mut w = BufWriter::new(stdin);
     if wire::send_open(&mut w, shm, frames::LEN as u64, bytes).is_err() {
@@ -724,7 +724,7 @@ mod tests {
     use std::prelude::v1::test;
 
     #[test]
-    fn a_films_time_reads_as_a_players() {
+    fn a_videos_time_reads_as_a_players() {
         assert_eq!(clock(0.), "0:00");
         assert_eq!(clock(4.008), "0:04");
         assert_eq!(clock(61.9), "1:01");
@@ -759,7 +759,7 @@ mod tests {
     }
 
     #[test]
-    fn a_film_fits_its_pane_and_never_grows() {
+    fn a_video_fits_its_pane_and_never_grows() {
         assert_eq!(fit((480, 270), (503., 600.)), (480., 270.));
         assert_eq!(fit((480, 270), (240., 600.)), (240., 135.));
         assert_eq!(fit((480, 270), (480., 135.)), (240., 135.));
@@ -814,16 +814,16 @@ mod tests {
         assert!(l.look(t0 + RECHECK * 9, || probe(false)), "kept");
         assert_eq!(asked.get(), 2);
         let mut l = Lookup::default();
-        assert!(!l.look(t0, || probe(false)), "a first film asks");
+        assert!(!l.look(t0, || probe(false)), "a first video asks");
         assert!(!l.look(t0 + Duration::from_secs(1), || probe(true)), "the next, soon after, doesn't");
-        assert!(l.look(t0 + RECHECK, || probe(true)), "a film shown later asks again");
+        assert!(l.look(t0 + RECHECK, || probe(true)), "a video shown later asks again");
         assert_eq!(asked.get(), 4);
     }
 
     #[test]
     fn mpvs_properties_become_what_the_pane_shows() {
         use ffi::Value::*;
-        let mut s = FilmState::default();
+        let mut s = VideoState::default();
         assert!(apply(&mut s, DURATION, Double(4.008)));
         assert!(apply(&mut s, TIME_POS, Double(1.5)));
         assert!(!apply(&mut s, TIME_POS, Double(1.5)), "the same value isn't a change");
@@ -839,7 +839,7 @@ mod tests {
     /// The worker's side of the tests below, in a process of its own (`worker_command`).
     #[test]
     fn the_worker_in_a_child() {
-        if std::env::var_os("GITVOLT_TEST_FILM_WORKER").is_some() {
+        if std::env::var_os("GITVOLT_TEST_VIDEO_WORKER").is_some() {
             serve::serve();
         }
     }
@@ -861,18 +861,18 @@ mod tests {
         Ok(shell("exec sleep 60", "Start-Sleep 60"))
     }
 
-    /// The film's state once `done` says so, or after `secs`.
-    fn wait_for(film: &Film, secs: u64, done: impl Fn(&FilmState) -> bool) -> FilmState {
+    /// The video's state once `done` says so, or after `secs`.
+    fn wait_for(video: &Video, secs: u64, done: impl Fn(&VideoState) -> bool) -> VideoState {
         let deadline = Instant::now() + Duration::from_secs(secs);
-        while !done(&film.state()) && Instant::now() < deadline {
+        while !done(&video.state()) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
-        film.state()
+        video.state()
     }
 
-    fn wait_for_child(film: &Film) {
+    fn wait_for_child(video: &Video) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while film.shared.child.lock().is_ok_and(|c| c.is_none()) && Instant::now() < deadline {
+        while video.shared.child.lock().is_ok_and(|c| c.is_none()) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -884,32 +884,32 @@ mod tests {
     };
 
     #[test]
-    fn a_worker_that_hangs_is_killed_and_the_system_player_takes_its_film() {
+    fn a_worker_that_hangs_is_killed_and_the_system_player_takes_its_video() {
         let start = Instant::now();
-        let (film, _changes) = Film::start(sleeper, Arc::new(b"a film".to_vec()), QUICK);
-        let st = wait_for(&film, 10, |s| s.failed.is_some());
+        let (video, _changes) = Video::start(sleeper, Arc::new(b"a video".to_vec()), QUICK);
+        let st = wait_for(&video, 10, |s| s.failed.is_some());
         assert_eq!(st.failed.as_deref(), Some("it stopped answering"));
         assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
         assert!(!plays_here(true, st.failed.is_some()));
     }
 
     #[test]
-    fn a_worker_that_falls_over_or_is_killed_fails_its_film() {
-        let (film, _changes) = Film::start(|| Ok(shell("exit 3", "exit 3")), Arc::new(Vec::new()), PATIENCE);
-        assert!(wait_for(&film, 10, |s| s.failed.is_some()).failed.is_some());
-        let (film, _changes) = Film::start(sleeper, Arc::new(Vec::new()), PATIENCE);
-        wait_for_child(&film);
-        assert!(film.state().failed.is_none());
-        film.shared.kill();
-        assert!(wait_for(&film, 10, |s| s.failed.is_some()).failed.is_some());
+    fn a_worker_that_falls_over_or_is_killed_fails_its_video() {
+        let (video, _changes) = Video::start(|| Ok(shell("exit 3", "exit 3")), Arc::new(Vec::new()), PATIENCE);
+        assert!(wait_for(&video, 10, |s| s.failed.is_some()).failed.is_some());
+        let (video, _changes) = Video::start(sleeper, Arc::new(Vec::new()), PATIENCE);
+        wait_for_child(&video);
+        assert!(video.state().failed.is_none());
+        video.shared.kill();
+        assert!(wait_for(&video, 10, |s| s.failed.is_some()).failed.is_some());
     }
 
     #[test]
-    fn a_film_closed_ends_its_worker() {
-        let (film, _changes) = Film::start(sleeper, Arc::new(Vec::new()), PATIENCE);
-        wait_for_child(&film);
-        let shared = film.shared.clone();
-        drop(film);
+    fn a_video_closed_ends_its_worker() {
+        let (video, _changes) = Video::start(sleeper, Arc::new(Vec::new()), PATIENCE);
+        wait_for_child(&video);
+        let shared = video.shared.clone();
+        drop(video);
         let deadline = Instant::now() + Duration::from_secs(10);
         while shared.child.lock().is_ok_and(|c| c.is_some()) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
@@ -932,17 +932,17 @@ mod tests {
     #[test]
     fn a_clip_plays_from_memory_and_draws_its_first_frame() {
         let Some(bytes) = clip() else { return };
-        let (film, _changes) = Film::new(bytes);
-        film.draw_at(96, 54);
+        let (video, _changes) = Video::new(bytes);
+        video.draw_at(96, 54);
         let deadline = Instant::now() + Duration::from_secs(20);
-        while film.frame().is_none() && Instant::now() < deadline {
+        while video.frame().is_none() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
-        let state = film.state();
+        let state = video.state();
         assert!(state.failed.is_none(), "{state:?}");
         assert_eq!(state.size, Some((480, 270)));
         assert!(state.duration.is_some_and(|d| (d - 4.).abs() < 0.1), "{state:?}");
-        let frame = film.frame().expect("a first frame");
+        let frame = video.frame().expect("a first frame");
         let size = frame.size(0);
         assert_eq!((size.width.0, size.height.0), (96, 54));
         // testsrc2's left column is a bright stripe; the pixels are opaque BGRA.
@@ -950,31 +950,31 @@ mod tests {
         assert_eq!(px[3], 255);
         assert!(px[..3].iter().any(|c| *c > 100), "{px:?}");
         // A new size draws again.
-        film.draw_at(48, 27);
+        video.draw_at(48, 27);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while film.frame().is_some_and(|f| f.size(0).width.0 != 48) && Instant::now() < deadline {
+        while video.frame().is_some_and(|f| f.size(0).width.0 != 48) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert_eq!(film.frame().unwrap().size(0).width.0, 48);
-        film.send(Cmd::Seek(2.));
-        assert!((wait_for(&film, 10, |s| (s.pos - 2.).abs() <= 0.1).pos - 2.).abs() <= 0.1, "{:?}", film.state());
+        assert_eq!(video.frame().unwrap().size(0).width.0, 48);
+        video.send(Cmd::Seek(2.));
+        assert!((wait_for(&video, 10, |s| (s.pos - 2.).abs() <= 0.1).pos - 2.).abs() <= 0.1, "{:?}", video.state());
         // Played to its end, Play starts it again. Muted: a test makes no sound.
-        film.send(Cmd::Mute(true));
-        film.send(Cmd::Seek(3.8));
-        film.send(Cmd::Play);
-        assert!(wait_for(&film, 10, |s| s.ended).ended, "{:?}", film.state());
-        film.send(Cmd::Play);
-        let st = wait_for(&film, 10, |s| !s.ended && s.pos > 0.1 && s.pos < 3.);
+        video.send(Cmd::Mute(true));
+        video.send(Cmd::Seek(3.8));
+        video.send(Cmd::Play);
+        assert!(wait_for(&video, 10, |s| s.ended).ended, "{:?}", video.state());
+        video.send(Cmd::Play);
+        let st = wait_for(&video, 10, |s| !s.ended && s.pos > 0.1 && s.pos < 3.);
         assert!(!st.ended && st.pos < 3. && st.failed.is_none(), "{st:?}");
-        film.send(Cmd::Pause);
+        video.send(Cmd::Pause);
         #[cfg(target_os = "linux")]
         {
             let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
             assert!(!maps.contains("libmpv"), "libmpv is the worker's alone");
         }
         // Killed, it's the system player's.
-        film.shared.kill();
-        let st = wait_for(&film, 10, |s| s.failed.is_some());
+        video.shared.kill();
+        let st = wait_for(&video, 10, |s| s.failed.is_some());
         assert_eq!(st.failed.as_deref(), Some("the player stopped"));
     }
 
@@ -983,27 +983,27 @@ mod tests {
         if clip().is_none() {
             return;
         }
-        let (film, _changes) = Film::new(Arc::new(b"\x1aE\xdf\xa3 nothing mpv can read".to_vec()));
-        let st = wait_for(&film, 20, |s| s.failed.is_some());
+        let (video, _changes) = Video::new(Arc::new(b"\x1aE\xdf\xa3 nothing mpv can read".to_vec()));
+        let st = wait_for(&video, 20, |s| s.failed.is_some());
         assert!(st.failed.is_some() && !st.loaded, "{st:?}");
     }
 
-    /// A worker stopped mid-film (as one in a decoder's endless loop) is found out by its silence.
+    /// A worker stopped mid-video (as one in a decoder's endless loop) is found out by its silence.
     #[test]
     #[cfg(unix)]
     fn a_playing_worker_that_goes_quiet_is_killed() {
         let Some(bytes) = clip() else { return };
         let patience = Patience { playing: Duration::from_secs(1), ..PATIENCE };
-        let (film, _changes) = Film::start(worker_command, bytes, patience);
-        film.draw_at(96, 54);
-        assert!(wait_for(&film, 20, |s| s.loaded).loaded);
-        film.send(Cmd::Mute(true));
-        film.send(Cmd::Play);
-        assert!(wait_for(&film, 10, |s| s.pos > 0.2).pos > 0.2, "{:?}", film.state());
-        let pid = film.shared.child.lock().unwrap().as_ref().map(rustix::process::Pid::from_child).unwrap();
+        let (video, _changes) = Video::start(worker_command, bytes, patience);
+        video.draw_at(96, 54);
+        assert!(wait_for(&video, 20, |s| s.loaded).loaded);
+        video.send(Cmd::Mute(true));
+        video.send(Cmd::Play);
+        assert!(wait_for(&video, 10, |s| s.pos > 0.2).pos > 0.2, "{:?}", video.state());
+        let pid = video.shared.child.lock().unwrap().as_ref().map(rustix::process::Pid::from_child).unwrap();
         rustix::process::kill_process(pid, rustix::process::Signal::STOP).unwrap();
         let start = Instant::now();
-        let st = wait_for(&film, 10, |s| s.failed.is_some());
+        let st = wait_for(&video, 10, |s| s.failed.is_some());
         assert_eq!(st.failed.as_deref(), Some("it stopped answering"));
         assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
     }

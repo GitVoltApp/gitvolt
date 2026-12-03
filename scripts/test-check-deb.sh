@@ -29,8 +29,9 @@ sed -e 's/{{name}}/GitVolt/; s/{{comment}}/Fast, keyboard-friendly Git client/; 
   "$linux/GitVolt.desktop.in" > "$pkg/usr/share/applications/GitVolt.desktop"
 metainfo="$pkg/usr/share/metainfo/com.gitvolt.desktop.metainfo.xml"
 python3 "$here/package-meta.py" metainfo "$linux/com.gitvolt.desktop.metainfo.xml.in" "$root/CHANGELOG.md" "$metainfo"
-python3 "$here/package-meta.py" copyright "$root/LICENSE" "$pkg/usr/share/doc/gitvolt/copyright"
-notices="LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt"
+python3 "$here/package-meta.py" copyright "$root/LICENSE" "$root/crates/gitvolt-gpui/assets/dictionaries/en-US-LICENSE.txt" \
+  "$pkg/usr/share/doc/gitvolt/copyright"
+notices="LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt DICTIONARY-en-US-LICENSE.txt"
 for f in $notices; do printf 'notice %s\n' "$f" > "$pkg/usr/share/doc/gitvolt/$f"; done
 printf 'deb\n' > "$pkg/usr/share/GitVolt/install-kind"
 newest=$(sed -n 's/.*<release version="\([^"]*\)".*/\1/p' "$metainfo" | head -1)
@@ -64,14 +65,6 @@ for f in $notices copyright; do
   rejects "$f is empty" "an empty $f"
   mv "$work/saved" "$pkg/usr/share/doc/gitvolt/$f"
 done
-# A spell-check dictionary beside the binary needs its license among the notices.
-mkdir -p "$pkg/usr/share/GitVolt/dictionaries"
-printf 'dic' > "$pkg/usr/share/GitVolt/dictionaries/en-US.dic"
-rejects "a dictionary without its license" "a dictionary and no license"
-printf 'notice\n' > "$pkg/usr/share/doc/gitvolt/DICTIONARY-en-US-LICENSE.txt"
-build
-"$here/check-deb.sh" "$work/t.deb" >/dev/null || fail "a package with a dictionary and its license failed"
-rm -r "$pkg/usr/share/GitVolt/dictionaries" "$pkg/usr/share/doc/gitvolt/DICTIONARY-en-US-LICENSE.txt"
 # Nothing of Chromium's, which an upgrade from 1.x removes.
 printf '#!/bin/sh\n' > "$pkg/usr/share/GitVolt/chrome-sandbox"
 rejects "CEF files" "a chrome-sandbox"

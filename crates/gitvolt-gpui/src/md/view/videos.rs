@@ -7,9 +7,9 @@ use super::{MdState, MdView, SlotState};
 use crate::md::boxes::{BoxKind, BoxNode, Item};
 use crate::md::layout::{Laid, LaidKind};
 use crate::md::links::ImageSource;
-use crate::media::film::{film_key, player_at};
-use crate::media::mpv::{self, Film};
+use crate::media::mpv::{self, Video};
 use crate::media::sniff::{Kind, video_codec, video_format};
+use crate::media::video::{player_at, video_key};
 use crate::theme;
 use gitvolt_core::api::Request;
 use gpui::prelude::*;
@@ -23,7 +23,7 @@ const MAX_H: f32 = 480.;
 const KEPT: usize = 6;
 
 /// A video's bytes, as the forge sent them.
-pub(super) struct Video {
+pub(super) struct VideoBytes {
     pub(super) bytes: Arc<Vec<u8>>,
     pub(super) mime: String,
     pub(super) codec: Option<&'static str>,
@@ -33,13 +33,13 @@ type Key = (u32, bool, String);
 
 /// One core request per video for the session, by repository, whether it was allowed, and address; an `expired`
 /// answer or a failure isn't kept.
-static LOADED: Mutex<VecDeque<(Key, Arc<Video>)>> = Mutex::new(VecDeque::new());
+static LOADED: Mutex<VecDeque<(Key, Arc<VideoBytes>)>> = Mutex::new(VecDeque::new());
 
-fn kept(key: &Key) -> Option<Arc<Video>> {
+fn kept(key: &Key) -> Option<Arc<VideoBytes>> {
     LOADED.lock().ok()?.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
 }
 
-fn keep(key: Key, video: Arc<Video>) {
+fn keep(key: Key, video: Arc<VideoBytes>) {
     if let Ok(mut l) = LOADED.lock() {
         l.retain(|(k, _)| *k != key);
         l.push_back((key, video));
@@ -51,7 +51,7 @@ fn keep(key: Key, video: Arc<Video>) {
 
 /// What the core said, made ready off the UI thread.
 pub(super) enum Fetched {
-    Video(Arc<Video>),
+    Video(Arc<VideoBytes>),
     Ask(String),
 }
 
@@ -76,13 +76,13 @@ pub(super) fn next(result: &Result<Fetched, String>, library: bool) -> Next {
 }
 
 /// What a video libmpv couldn't play says (web: `md-video-why`).
-pub(super) fn failed_note(video: &Video) -> String {
+pub(super) fn failed_note(video: &VideoBytes) -> String {
     format!("This video's format ({}) can't play here", video_format(&video.mime, video.codec))
 }
 
 /// Its box: its own size, at `width` if the image says one, no taller than `.md-video-el`'s `max-height` (the column's
 /// width is the layout's to fit).
-pub(super) fn film_size(natural: (u32, u32), width: Option<f32>) -> (f32, f32) {
+pub(super) fn video_size(natural: (u32, u32), width: Option<f32>) -> (f32, f32) {
     let (w, h) = (natural.0 as f32, natural.1 as f32);
     if w <= 0. || h <= 0. {
         return (0., 0.);
@@ -144,7 +144,7 @@ impl MdView {
                                 let bytes = base64::engine::general_purpose::STANDARD
                                     .decode(b64.as_str().unwrap_or_default())
                                     .map_err(|_| "the video didn't load".to_string())?;
-                                Ok::<_, String>(Video { codec: video_codec(&bytes), bytes: Arc::new(bytes), mime })
+                                Ok::<_, String>(VideoBytes { codec: video_codec(&bytes), bytes: Arc::new(bytes), mime })
                             })
                             .await
                             .map_err(|e| e.to_string())??;
@@ -174,9 +174,9 @@ impl MdView {
                     return;
                 }
                 let state = match (next(&fetched, library), fetched) {
-                    (Next::Play, Ok(Fetched::Video(video))) => return this.start_film(slot, video, cx),
+                    (Next::Play, Ok(Fetched::Video(video))) => return this.start_video(slot, video, cx),
                     (Next::Unplayable { note, missing }, Ok(Fetched::Video(video))) => {
-                        SlotState::Unplayable { note, missing, video }
+                        SlotState::Unplayable { note, missing, bytes: video }
                     }
                     (Next::Ask { host }, _) => SlotState::Ask { host },
                     (Next::Broken { why }, _) => SlotState::Broken { why },
@@ -190,9 +190,9 @@ impl MdView {
     }
 
     /// Its player, paused on its first frame; a change in it redraws.
-    fn start_film(&mut self, slot: u32, video: Arc<Video>, cx: &mut Context<Self>) {
-        let (film, mut changes) = Film::new(video.bytes.clone());
-        let state = SlotState::Film { film: Arc::new(film), key: film_key(), sized: false, video };
+    fn start_video(&mut self, slot: u32, fetched: Arc<VideoBytes>, cx: &mut Context<Self>) {
+        let (video, mut changes) = Video::new(fetched.bytes.clone());
+        let state = SlotState::Video { video: Arc::new(video), key: video_key(), sized: false, bytes: fetched };
         self.set_slot(slot, state, cx);
         cx.spawn(async move |this, cx| {
             while changes.next().await {
@@ -204,9 +204,9 @@ impl MdView {
         .detach();
     }
 
-    /// Before a render: a film that's learnt its size takes its room, one mpv couldn't play says so, and one that
-    /// waited for libmpv plays once it's here (`GitVolt::films_on_focus` looks for it again).
-    pub(super) fn settle_films(&mut self, cx: &mut Context<Self>) {
+    /// Before a render: a video that's learnt its size takes its room, one mpv couldn't play says so, and one that
+    /// waited for libmpv plays once it's here (`GitVolt::videos_on_focus` looks for it again).
+    pub(super) fn settle_videos(&mut self, cx: &mut Context<Self>) {
         let mut change: Vec<(u32, Option<SlotState>)> = Vec::new();
         let mut start = Vec::new();
         {
@@ -215,22 +215,22 @@ impl MdView {
             let mut retired = st.retired.borrow_mut();
             for (i, s) in d.slots.iter().enumerate() {
                 match &s.state {
-                    SlotState::Film { film, video, sized, .. } => {
-                        retired.extend(film.take_retired());
-                        let fs = film.state();
+                    SlotState::Video { video, bytes, sized, .. } => {
+                        retired.extend(video.take_retired());
+                        let fs = video.state();
                         if fs.failed.is_some() {
-                            retired.extend(film.frame());
-                            let note = failed_note(video);
+                            retired.extend(video.frame());
+                            let note = failed_note(bytes);
                             change.push((
                                 i as u32,
-                                Some(SlotState::Unplayable { note, missing: false, video: video.clone() }),
+                                Some(SlotState::Unplayable { note, missing: false, bytes: bytes.clone() }),
                             ));
                         } else if fs.size.is_some() && !sized {
                             change.push((i as u32, None));
                         }
                     }
-                    SlotState::Unplayable { missing: true, video, .. } if mpv::found() => {
-                        start.push((i as u32, video.clone()))
+                    SlotState::Unplayable { missing: true, bytes, .. } if mpv::found() => {
+                        start.push((i as u32, bytes.clone()))
                     }
                     _ => {}
                 }
@@ -241,7 +241,7 @@ impl MdView {
                 Some(state) => self.set_slot(slot, state, cx),
                 None => {
                     let mut st = self.state.borrow_mut();
-                    if let Some(SlotState::Film { sized, .. }) =
+                    if let Some(SlotState::Video { sized, .. }) =
                         st.doc.as_mut().and_then(|d| d.slots.get_mut(slot as usize)).map(|s| &mut s.state)
                     {
                         *sized = true;
@@ -252,18 +252,18 @@ impl MdView {
             }
         }
         for (slot, video) in start {
-            self.start_film(slot, video, cx);
+            self.start_video(slot, video, cx);
         }
     }
 
-    /// Space or Enter on a video: its film plays or pauses; one that can't play here opens in the system's player.
+    /// Space or Enter on a video: its video plays or pauses; one that can't play here opens in the system's player.
     pub(super) fn activate_video(&mut self, slot: u32, cx: &mut Context<Self>) -> bool {
         let st = self.state.borrow();
         let Some(s) = st.doc.as_ref().and_then(|d| d.slots.get(slot as usize)) else { return false };
         match &s.state {
-            SlotState::Film { film, .. } => {
-                let fs = film.state();
-                film.send(if fs.paused || fs.ended { mpv::Cmd::Play } else { mpv::Cmd::Pause });
+            SlotState::Video { video, .. } => {
+                let fs = video.state();
+                video.send(if fs.paused || fs.ended { mpv::Cmd::Play } else { mpv::Cmd::Pause });
                 drop(st);
                 cx.notify();
                 true
@@ -320,10 +320,10 @@ impl MdView {
             let Some(s) = d.slots.get(slot as usize) else { continue };
             let el = match &s.state {
                 // Its box, the picture made larger or smaller to fit it (`object-fit: contain`).
-                SlotState::Film { film, key, .. } => {
-                    let Some((nw, nh)) = film.state().size.filter(|s| s.0 > 0 && s.1 > 0) else { continue };
+                SlotState::Video { video, key, .. } => {
+                    let Some((nw, nh)) = video.state().size.filter(|s| s.0 > 0 && s.1 > 0) else { continue };
                     let scale = (w / nw as f32).min(h / nh as f32);
-                    player_at(*key, film, (nw as f32 * scale, nh as f32 * scale))
+                    player_at(*key, video, (nw as f32 * scale, nh as f32 * scale))
                 }
                 SlotState::Unplayable { note, missing, .. } => {
                     let url = match &s.source {
@@ -365,7 +365,7 @@ impl MdView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(matches!(s.state, SlotState::Film { .. }), |d| d.bg(theme::app_bg()))
+                    .when(matches!(s.state, SlotState::Video { .. }), |d| d.bg(theme::app_bg()))
                     .occlude()
                     // Its presses are its own: no selection starts under it.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -386,7 +386,7 @@ impl MdState {
         let over = |slot: u32| {
             d.slots
                 .get(slot as usize)
-                .is_some_and(|s| matches!(s.state, SlotState::Unplayable { .. } | SlotState::Film { sized: true, .. }))
+                .is_some_and(|s| matches!(s.state, SlotState::Unplayable { .. } | SlotState::Video { sized: true, .. }))
         };
         if !d.slots.iter().enumerate().any(|(i, _)| over(i as u32)) {
             return Vec::new();
@@ -444,8 +444,8 @@ mod tests {
     use super::*;
     use std::prelude::v1::test;
 
-    fn video(mime: &str, codec: Option<&'static str>) -> Arc<Video> {
-        Arc::new(Video { bytes: Arc::new(vec![0; 8]), mime: mime.into(), codec })
+    fn video(mime: &str, codec: Option<&'static str>) -> Arc<VideoBytes> {
+        Arc::new(VideoBytes { bytes: Arc::new(vec![0; 8]), mime: mime.into(), codec })
     }
 
     #[test]
@@ -474,10 +474,10 @@ mod tests {
 
     #[test]
     fn a_video_takes_its_own_size_its_width_and_no_more_than_480_high() {
-        assert_eq!(film_size((64, 48), None), (64., 48.));
-        assert_eq!(film_size((640, 360), Some(320.)), (320., 180.));
-        assert_eq!(film_size((1920, 1080), None), (480. * 16. / 9., 480.));
-        assert_eq!(film_size((0, 48), None), (0., 0.));
+        assert_eq!(video_size((64, 48), None), (64., 48.));
+        assert_eq!(video_size((640, 360), Some(320.)), (320., 180.));
+        assert_eq!(video_size((1920, 1080), None), (480. * 16. / 9., 480.));
+        assert_eq!(video_size((0, 48), None), (0., 0.));
     }
 
     #[test]

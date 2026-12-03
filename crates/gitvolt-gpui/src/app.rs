@@ -417,7 +417,7 @@ impl GitVolt {
                     let kind = v["installKind"].as_str().unwrap_or("none").to_string();
                     this.update(cx, |this, cx| {
                         this.git_version = version.into();
-                        if std::env::var_os("GITVOLT_FAKE_UPDATE").is_none() {
+                        if crate::hook("GITVOLT_FAKE_UPDATE").is_none() {
                             this.install_kind = kind;
                         }
                         this.git_problem = None;
@@ -589,7 +589,7 @@ impl Render for GitVolt {
                     if !source_on {
                         self.draw_font_samples(w, h, cx);
                     }
-                    self.start_films(w, h, cx);
+                    self.start_videos(w, h, cx);
                 }
             }
         }

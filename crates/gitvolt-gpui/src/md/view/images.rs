@@ -73,10 +73,10 @@ impl MdView {
             let mut st = self.state.borrow_mut();
             let Some(s) = st.doc.as_mut().and_then(|d| d.slots.get_mut(slot as usize)) else { return };
             let was = std::mem::replace(&mut s.state, state);
-            if let SlotState::Film { film, .. } = was {
+            if let SlotState::Video { video, .. } = was {
                 let mut retired = st.retired.borrow_mut();
-                retired.extend(film.frame());
-                retired.extend(film.take_retired());
+                retired.extend(video.frame());
+                retired.extend(video.take_retired());
             }
         }
         self.relayout_slot(slot);
@@ -132,7 +132,7 @@ impl MdView {
                 self.finish_image(slot, generation, job, cx);
             }
             ImageSource::Repo { path, commit } => {
-                let svg = cx.svg_renderer();
+                let svg = crate::svg::Svg;
                 let side = if commit == "worktree" {
                     serde_json::json!({ "kind": "worktree", "worktree": worktree })
                 } else {

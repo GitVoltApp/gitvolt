@@ -531,25 +531,9 @@ fn a_hex_view_lays_out_by_width_and_opens_on_its_first_change_when_that_is_furth
     assert!(d.changes.is_empty());
 }
 
-struct NoAssets;
-
-impl AssetSource for NoAssets {
-    fn load(&self, _: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
-        Ok(None)
-    }
-
-    fn list(&self, _: &str) -> Result<Vec<SharedString>> {
-        Ok(Vec::new())
-    }
-}
-
-fn cx_free_svg_renderer() -> SvgRenderer {
-    SvgRenderer::new(Arc::new(NoAssets))
-}
-
 #[test]
 fn a_raw_side_reaches_its_view_as_the_bytes_blob_bytes_read() {
-    let svg = cx_free_svg_renderer();
+    let svg = crate::svg::Svg;
     let c = Contents {
         v: serde_json::json!({"pdf": true, "new": {"binary": true, "raw": true, "size": 4}}),
         old: None,
@@ -569,7 +553,7 @@ fn a_raw_side_reaches_its_view_as_the_bytes_blob_bytes_read() {
 
 #[test]
 fn what_a_sides_read_says_decides_what_shows() {
-    let svg = cx_free_svg_renderer();
+    let svg = crate::svg::Svg;
     let notice = |v: Value| match contents("a.rs", false, &Contents::json(v), false, false, false, &svg, |_| {}) {
         Read::Notice(n) => Some(n),
         Read::Text(..) | Read::Binary(_) => None,
@@ -594,7 +578,7 @@ fn what_a_sides_read_says_decides_what_shows() {
 
 #[test]
 fn a_rendered_view_or_a_table_builds_its_source_diff_only_when_asked() {
-    let svg = cx_free_svg_renderer();
+    let svg = crate::svg::Svg;
     let v = serde_json::json!({"old": {"text": "# Gallery\n\nOld line\n"}, "new": {"text": "# Gallery\n\nNew line\nMore\n", "encoding": "UTF-8"}});
     let read = |path: &str, defer: bool| match contents(
         path,
@@ -650,7 +634,7 @@ fn a_rendered_view_or_a_table_builds_its_source_diff_only_when_asked() {
 
 #[test]
 fn an_eol_only_change_names_both_sides_and_code_shows_for_the_zoom_keys() {
-    let svg = cx_free_svg_renderer();
+    let svg = crate::svg::Svg;
     let v = serde_json::json!({"eolOnly": true, "old": {"text": "a\n", "eol": "lf"}, "new": {"text": "a\r\n", "eol": "crlf"}});
     match contents("a.rs", false, &Contents::json(v), false, false, false, &svg, |_| {}) {
         Read::Text(d, _) => assert_eq!(d.eol_only, Some(("LF", "CRLF"))),

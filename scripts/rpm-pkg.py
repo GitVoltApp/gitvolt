@@ -93,7 +93,7 @@ DEB_TO_RPM = {
 # Alternatives, as a whole: a Vulkan driver, any, and a font GPUI falls back to. No soname names either, and the
 # packages' names differ, so they're only recommended, by Fedora's (openSUSE's come with its Mesa and its desktop).
 ALTERNATIVE_RECOMMENDS = {"mesa-vulkan-drivers | vulkan-icd": "mesa-vulkan-drivers", "fonts-dejavu-core | fonts-noto-core | fonts-ubuntu | fonts-cantarell": "dejavu-sans-fonts"}
-# The .deb's Recommends, by soname: EGL (wgpu's OpenGL fallback) and libmpv (films in the diff; Fedora's mpv-libs,
+# The .deb's Recommends, by soname: EGL (wgpu's OpenGL fallback) and libmpv (videos in the diff; Fedora's mpv-libs,
 # openSUSE's libmpv2).
 DEB_TO_RPM_RECOMMENDS = {
     "libegl1": "libEGL.so.1()(64bit)",

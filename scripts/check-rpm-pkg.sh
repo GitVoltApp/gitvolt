@@ -56,7 +56,7 @@ ls /usr/share/GitVolt
 [ -z "$(find /usr/share/GitVolt -name chrome-sandbox -o -name "libcef*" -o -name "*.pak")" ] || fail "Chromium files in /usr/share/GitVolt"
 step "license notices (installed despite tsflags=nodocs)"
 grep -q "^tsflags=nodocs" /etc/dnf/dnf.conf || echo "(this image no longer sets tsflags=nodocs)"
-notices="LICENSE copyright THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt"
+notices="LICENSE copyright THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt DICTIONARY-en-US-LICENSE.txt"
 for f in $notices; do
   [ -s "/usr/share/licenses/gitvolt/$f" ] || fail "no /usr/share/licenses/gitvolt/$f (or it is empty)"
 done

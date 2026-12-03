@@ -508,7 +508,8 @@ from `packaging/app.json`. Once installed, the software centres read
   containers, writes a user's 1.8.1 settings, then installs the packages from `just package` over
   it: the package manager upgrades `gitvolt` in place, nothing of 1.8.1's Chromium is left, the
   settings are kept, and the new app starts on them (`scripts/test-upgrade.sh`).
-- `just test-update` installs the `.deb` in an Ubuntu container and lets the app update itself to a
+- `just test-update` installs the `.deb` (built with `GITVOLT_TEST_HOOKS=1 just package`: only
+  such a packaged build reads the fake GitHub's address) in an Ubuntu container and lets the app update itself to a
   fictional newer release from a fake GitHub on 127.0.0.1 (`scripts/fake-releases.py`): the
   automatic check, the update dialog, Install and restart through apt, and the app started again
   (`scripts/test-update.sh`).

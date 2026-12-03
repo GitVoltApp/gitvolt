@@ -39,11 +39,17 @@ grep -q 'no dated' <<<"$err" || fail "unclear message without releases: $err"
 printf '<component/>\n' > "$work/bad.xml.in"
 meta metainfo "$work/bad.xml.in" "$work/CHANGELOG.md" "$work/x.xml" 2>/dev/null && fail "accepted a template without <releases/>"
 printf 'Apache License\n' > "$work/LICENSE"
-meta copyright "$work/LICENSE" "$work/x" 2>/dev/null && fail "accepted a license that isn't MIT"
+dict=$root/crates/gitvolt-gpui/assets/dictionaries/en-US-LICENSE.txt
+meta copyright "$work/LICENSE" "$dict" "$work/x" 2>/dev/null && fail "accepted a license that isn't MIT"
+printf 'A dictionary\n' > "$work/dict"
+meta copyright "$root/LICENSE" "$work/dict" "$work/x" 2>/dev/null && fail "accepted a dictionary license without SCOWL's terms"
 
 # The real files.
 meta metainfo "$root/packaging/linux/com.gitvolt.desktop.metainfo.xml.in" "$root/CHANGELOG.md" "$work/m.xml"
-meta copyright "$root/LICENSE" "$work/copyright"
+meta copyright "$root/LICENSE" "$dict" "$work/copyright"
+grep -q '^License: MIT and SCOWL and BSD-3-Clause$' "$work/copyright" || fail "the binary's paragraph doesn't name the dictionary's licenses"
+grep -q '^ The English dictionaries come directly from SCOWL' "$work/copyright" || fail "no SCOWL terms"
+grep -q '^ Redistribution and use in source and binary forms' "$work/copyright" || fail "no Chromium terms"
 if command -v appstreamcli >/dev/null; then
   appstreamcli validate --pedantic --no-net "$work/m.xml" >/dev/null || { appstreamcli validate --pedantic --no-net "$work/m.xml"; fail "appstreamcli rejects the metainfo"; }
 else
@@ -54,8 +60,9 @@ if python3 -c 'import debian.copyright' 2>/dev/null; then
 import sys, debian.copyright as c
 cp = c.Copyright(open(sys.argv[1], encoding="utf-8"), strict=True)
 assert cp.header.upstream_name == "GitVolt"
-assert cp.find_files_paragraph("usr/share/GitVolt/gitvolt").license.synopsis == "MIT"
-assert {p.license.synopsis for p in cp.all_license_paragraphs()} == {"MIT"}
+assert cp.find_files_paragraph("usr/share/GitVolt/gitvolt").license.synopsis == "MIT and SCOWL and BSD-3-Clause"
+assert cp.find_files_paragraph("usr/share/doc/gitvolt/LICENSE").license.synopsis == "MIT"
+assert {p.license.synopsis for p in cp.all_license_paragraphs()} == {"MIT", "SCOWL", "BSD-3-Clause"}
 EOF
 else
   echo "test-package-meta: python3-debian not installed; copyright file not parsed"

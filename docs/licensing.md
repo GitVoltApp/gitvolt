@@ -14,15 +14,19 @@ notices of its own ([The web UI and the website demo](#the-web-ui-and-the-websit
 | `LICENSE` | GitVolt's own license |
 | `THIRD-PARTY-NOTICES-rust.txt` | Every crate `gitvolt-gpui` links on the platform it's built for, grouped by license, Zed's unpublished GPUI crates included |
 | `THIRD-PARTY-NOTICES-assets.txt` | The npm packages the app embeds data from (`crates/gitvolt-gpui/assets/generate.mjs`): Shiki's grammars and themes (`tm-grammars` and `tm-themes`, with their `NOTICE` files), the Lucide icons, the editor font (JetBrains Mono, OFL-1.1), the emoji and gitmoji lists; and GitVolt's own grammars that replace Shiki's, with their licenses |
+| `DICTIONARY-en-US-LICENSE.txt` | The built-in spell-check dictionary's source and licenses: SCOWL's, and Chromium's for the words it adds (below) |
 
 - The `.deb` installs them in `/usr/share/doc/gitvolt/`, with a `copyright` file in Debian's
-  machine-readable format (DEP-5, written by `scripts/package-meta.py`): GitVolt is MIT, and its
-  comment points to the two notices files for everything else. The control file has
+  machine-readable format (DEP-5, written by `scripts/package-meta.py`): GitVolt is MIT, its
+  comment points to the two notices files for everything else, and the binary's paragraph adds
+  the built-in dictionary's licenses (SCOWL's, and Chromium's BSD-3-Clause for its words) with
+  their texts. The control file has
   `License: MIT` too, which GNOME Software shows for a `.deb` that isn't installed yet, and the
   AppStream metainfo says `project_license` MIT.
 - The Arch package has the same files, plus `/usr/share/licenses/gitvolt`, a symlink to
-  `/usr/share/doc/gitvolt` (Arch's location for license files). Its `license` lines are MIT and
-  the licenses in the two notices files' summaries (`scripts/arch-pkg.py licenses`).
+  `/usr/share/doc/gitvolt` (Arch's location for license files). Its `license` lines are MIT, the
+  licenses in the two notices files' summaries, and the dictionary's `LicenseRef-SCOWL` and
+  `BSD-3-Clause` (`scripts/arch-pkg.py licenses`).
 - The RPM has the same files and the same `/usr/share/licenses/gitvolt` symlink (Fedora's
   location too). They're `%license` files, so dnf installs them even with `tsflags=nodocs`. Its
   `License` tag is the Arch package's list as one SPDX expression (`MIT AND Apache-2.0 AND …`).

@@ -282,6 +282,7 @@ test-upgrade *args:
 
 # The .deb updating itself in an Ubuntu container: a fictional newer release from a fake GitHub on 127.0.0.1, found by
 # the automatic check, installed by Install and restart through apt, and the app started again (scripts/test-update.sh).
+# Its .deb reads the fake GitHub's address only when built to: `GITVOLT_TEST_HOOKS=1 just package` first.
 test-update *args:
     scripts/test-update.sh {{args}}
 
@@ -341,7 +342,7 @@ lint:
 
 # A smoke check of the two performance budgets that need a live app (idle CPU, memory). Non-gating: it prints numbers
 # next to the budgets and never fails on them. Point GITVOLT_PID at a running instance's app process (open the tabs you
-# want measured first); its workers (PDFs, diagrams, films) count with it. See docs/dev-setup.md.
+# want measured first); its workers (PDFs, diagrams, videos) count with it. See docs/dev-setup.md.
 bench:
     #!/usr/bin/env bash
     set -uo pipefail

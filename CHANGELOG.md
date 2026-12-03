@@ -17,11 +17,24 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 - **GitVolt is a native app.** Its UI is drawn with GPUI instead of in Chromium, and the Chromium-based app is gone.
   The packages keep their names, so 1.x upgrades in place, with its settings, profiles and accounts. They're much
   smaller, with no `chrome-sandbox` and nothing of Chromium's. Videos in diffs need libmpv from your system.
+- **1.x's unsent drafts and view preferences come along.** On its first start 2.0 copies, once, the commit message
+  and new merge request / pull request drafts and the preferences it shares with 1.x (zoom, density, the diff's and
+  file list's choices, the splits, the Open screen's and branch picker's order) from 1.x's Chromium profile, which
+  it only reads.
+- **A PDF or Mermaid diagram is read in a worker as confined as a video's** (on Linux: ended with the app, no new
+  privileges, Landlock), and an answer larger than a page or a diagram can be ends it.
+- **The packages include the spell-check dictionary's license** (SCOWL's, and Chromium's for its words), and their
+  license metadata names it.
+- **A packaged build ignores the test hooks' environment variables** (`GITVOLT_SCRIPT`, `GITVOLT_TEST_FORGE`,
+  `GITVOLT_DEBUG_PIPE` and the rest); development builds still read them.
 - **The Keyboard Shortcuts panel lists every shortcut from the start,** not only after you have opened the Markdown editor, a merge request or a review.
 - **Tags list newest first,** the latest release on top. The sort button still switches to the folder tree.
 
 ### Fixed
 
+- **An SVG can't show a file from your computer.** An `<image>` in a previewed SVG may only be a `data:` URI, as
+  in a browser: a file path, or on Windows a `\\host\share` path, drew that file before.
+- **Week-old "Open in…" copies are deleted at startup again,** as in 1.x.
 - **Ignored files that keep growing no longer make GitVolt re-read status (performance).** A log that a
   container or a dev server appends to, inside a tracked folder but gitignored, re-ran `git status` every
   few seconds; it's now asked about once and its writes are left alone.

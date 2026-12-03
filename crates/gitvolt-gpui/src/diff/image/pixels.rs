@@ -83,7 +83,7 @@ pub(crate) fn decode_raster(bytes: &[u8]) -> Option<Decoded> {
 }
 
 /// One side of a read: its raw bytes for a raster image, its text for an SVG.
-pub(crate) fn decode_side(v: &Value, bytes: Option<&[u8]>, svg: &SvgRenderer) -> Side {
+pub(crate) fn decode_side(v: &Value, bytes: Option<&[u8]>, svg: &crate::svg::Svg) -> Side {
     if !v.is_object() {
         return Side::None;
     }
@@ -91,7 +91,7 @@ pub(crate) fn decode_side(v: &Value, bytes: Option<&[u8]>, svg: &SvgRenderer) ->
     let decoded = if let Some(b) = bytes {
         decode_raster(b)
     } else if let Some(text) = v["text"].as_str() {
-        svg.render_single_frame(text.as_bytes(), 1.).ok().map(|image| {
+        svg.render(text.as_bytes(), 1.).ok().map(|image| {
             let s = image.size(0);
             // It's rendered larger, to stay smooth: its own size is the file's.
             Decoded {

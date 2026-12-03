@@ -281,7 +281,7 @@ pub(super) fn font_sample(
     above: f32,
     view_h: f32,
     color: &Rgba,
-    svg: &SvgRenderer,
+    svg: &crate::svg::Svg,
 ) -> Option<FontSample> {
     let face = ttf_parser::Face::parse(sfnt, 0).ok()?;
     let em = (face.units_per_em() as f32).max(1.);
@@ -325,6 +325,6 @@ pub(super) fn font_sample(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\"><path fill=\"{fill}\" fill-opacity=\"{}\" d=\"{d}\"/></svg>",
         color.a
     );
-    let image = svg.render_single_frame(doc.as_bytes(), 1.).ok()?;
+    let image = svg.render(doc.as_bytes(), 1.).ok()?;
     Some(FontSample { image, w, h, lines, grid, content_w })
 }

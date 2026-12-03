@@ -42,7 +42,7 @@ mkdir -p "$pkg/DEBIAN" "$pkg/usr/share/GitVolt" "$pkg/usr/bin" "$pkg/usr/share/a
 cp /usr/bin/true "$pkg/usr/share/GitVolt/gitvolt"
 printf '[Desktop Entry]\n' > "$pkg/usr/share/applications/Git Volt.desktop"
 ln -s ../share/GitVolt/gitvolt "$pkg/usr/bin/gitvolt"
-notices="LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt"
+notices="LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt DICTIONARY-en-US-LICENSE.txt"
 mkdir -p "$pkg/usr/share/doc/gitvolt"
 for f in $notices; do printf 'notice %s\n' "$f" > "$pkg/usr/share/doc/gitvolt/$f"; done
 printf 'Rust notices\n\nSummary\n-------\n  MIT          40\n  Apache-2.0    2\n  Unicode-3.0   1\n\n\nMIT\n' \
@@ -76,11 +76,11 @@ info=$(tar -xOf "$work/p.tar" .PKGINFO)
 for kv in 'pkgname = gitvolt' 'pkgver = 0.1.0.202610051325.ab4dbf9e-1' 'pkgdesc = A fast desktop Git client' \
           'arch = x86_64' "builddate = $built" \
           'depend = gcc-libs' 'depend = git' 'depend = glibc' 'depend = vulkan-driver' 'depend = vulkan-icd-loader' \
-          'optdepend = libglvnd: EGL, GPUI'"'"'s renderer where Vulkan isn'"'"'t there' 'optdepend = mpv: films in the diff (else they open in the system'"'"'s player)'; do
+          'optdepend = libglvnd: EGL, GPUI'"'"'s renderer where Vulkan isn'"'"'t there' 'optdepend = mpv: videos in the diff (else they open in the system'"'"'s player)'; do
   grep -qxF "$kv" <<<"$info" || fail ".PKGINFO lacks '$kv': $info"
 done
 eq licenses "$(sed -n 's/^license = //p' <<<"$info" | tr '\n' ' ')" \
-  'MIT 0BSD Apache-2.0 OFL-1.1 Unicode-3.0 '
+  'MIT 0BSD Apache-2.0 BSD-3-Clause LicenseRef-SCOWL OFL-1.1 Unicode-3.0 '
 # The metainfo names this package, not the .deb's.
 eq pkgname "$(tar -xOf "$work/p.tar" usr/share/metainfo/com.gitvolt.desktop.metainfo.xml | sed -n 's|.*<pkgname>\(.*\)</pkgname>.*|\1|p')" gitvolt
 mtree=$(tar -xOf "$work/p.tar" .MTREE | gzip -dc)

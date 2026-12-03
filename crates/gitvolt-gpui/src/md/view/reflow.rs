@@ -59,9 +59,9 @@ impl MdState {
         if let Some(old) = self.doc.as_ref() {
             let mut retired = self.retired.borrow_mut();
             for s in &old.slots {
-                if let SlotState::Film { film, .. } = &s.state {
-                    retired.extend(film.frame());
-                    retired.extend(film.take_retired());
+                if let SlotState::Video { video, .. } = &s.state {
+                    retired.extend(video.frame());
+                    retired.extend(video.take_retired());
                 }
             }
         }

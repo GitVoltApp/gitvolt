@@ -1,4 +1,4 @@
-//! A film's frames, from its worker to the app: memory both map, in two slots of a frame each. mpv renders straight
+//! A video's frames, from its worker to the app: memory both map, in two slots of a frame each. mpv renders straight
 //! into a free slot, the worker says which, and the app copies the frame out into its image and frees the slot, so a
 //! frame crosses once, as it did in one process (from mpv's target into the image). Through the pipe it would be copied
 //! twice more, in and out of the kernel, 5.8 MB a frame at 1600×900.  The app makes it, before the worker starts.
@@ -223,7 +223,7 @@ mod unix {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub(super) fn create(len: usize) -> std::io::Result<OwnedFd> {
         use rustix::fs::{MemfdFlags, SealFlags};
-        let fd = rustix::fs::memfd_create("gitvolt-film", MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING)?;
+        let fd = rustix::fs::memfd_create("gitvolt-video", MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING)?;
         rustix::fs::ftruncate(&fd, len as u64)?;
         rustix::fs::fcntl_add_seals(&fd, SealFlags::SHRINK | SealFlags::GROW | SealFlags::SEAL)?;
         Ok(fd)
