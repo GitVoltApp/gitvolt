@@ -244,13 +244,15 @@ pub(super) fn unplayable_note(side_kind: Kind, mime: &str, codec: Option<&str>) 
     }
 }
 
-/// A sound or a film (`PlayerPane`): a sound that plays here shows its player alone; a film, or a sound that can't play,
-/// says so, with Open in, the system's player for a film, and Show hex.
+/// A sound or a film (`PlayerPane`): one that plays here shows its player alone; one that can't (a film without libmpv,
+/// or that libmpv couldn't play) says so, with Open in, the system's player for a film, and Show hex. `room` is the
+/// film's: the pane's inside, 32 px less high (`.media-video`'s `max-height`).
 fn player_pane(
     i: usize,
     side: &MediaSide,
     label: Option<&'static str>,
     open_in: Option<AnyElement>,
+    room: (f32, f32),
     cx: &mut Context<GitVolt>,
 ) -> AnyElement {
     let st = crate::audio::state();
@@ -259,6 +261,12 @@ fn player_pane(
         && st.id.is_some_and(|id| id.1 == i && side.bytes.as_ref().is_some_and(|b| id.0 == Arc::as_ptr(b) as usize));
     let player = if side.kind == Kind::Audio && !failed { super::player::audio_player(i, side, cx) } else { None };
     let film = side.kind == Kind::Video;
+    let film_failed = side.film.as_ref().is_some_and(|f| f.state().failed.is_some());
+    let film_player = side
+        .film
+        .as_ref()
+        .filter(|_| film && super::mpv::plays_here(side.library, film_failed))
+        .map(|f| super::film::film_player(i, f, room));
     let pane = div()
         .flex()
         .flex_col()
@@ -281,8 +289,12 @@ fn player_pane(
                     .child(l.to_uppercase()),
             )
         });
-    if let Some(player) = player {
+    if let Some(player) = player.or(film_player) {
         return pane.child(player).into_any_element();
+    }
+    if film && super::mpv::plays_here(side.library, film_failed) {
+        // Its player starts with the next frame.
+        return pane.into_any_element();
     }
     let note = match st.error.filter(|_| failed) {
         Some(e) => e,
@@ -390,7 +402,8 @@ pub(crate) fn media_body(
                 } else {
                     // Open in opens the new side, or the one side there is.
                     let here = if i == 1 || !both { open_in.take() } else { None };
-                    player_pane(i, side, label(text), here, cx)
+                    let room = (media.pane_w() - 2. * PAD, media.stage.1 - 2. * PAD - 32.);
+                    player_pane(i, side, label(text), here, room, cx)
                 };
                 row = row.child(pane);
             }

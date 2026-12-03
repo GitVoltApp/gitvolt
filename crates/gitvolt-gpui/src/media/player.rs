@@ -18,22 +18,22 @@ const MAX_W: f32 = 480.;
 const H: f32 = 54.;
 const BUTTON: f32 = 32.;
 /// The volume slider's width, open.
-const VOLUME_W: f32 = 52.;
-const SPEEDS: [f32; 8] = [0.25, 0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.];
+pub(super) const VOLUME_W: f32 = 52.;
+pub(super) const SPEEDS: [f32; 8] = [0.25, 0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Slider {
+pub(super) enum Slider {
     Seek,
     Volume,
 }
 
 thread_local! {
     /// The slider a press is dragging: its side, which, and where it's got to (0 to 1).
-    static DRAG: Cell<Option<(usize, Slider, f32)>> = const { Cell::new(None) };
+    pub(super) static DRAG: Cell<Option<(usize, Slider, f32)>> = const { Cell::new(None) };
     /// The slider last pressed: it keeps its knob, as a focused range input does, until a press elsewhere.
     static FOCUS: Cell<Option<(usize, Slider)>> = const { Cell::new(None) };
     /// The side whose volume control has the pointer.
-    static VOLUME_HOVER: Cell<Option<usize>> = const { Cell::new(None) };
+    pub(super) static VOLUME_HOVER: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 /// Chromium's dark or light controls, by the app's theme: the panel, its text and icons, and the bars' track.
@@ -50,10 +50,10 @@ pub(super) fn seek_fraction(x: f32, left: f32, width: f32) -> f32 {
     if width <= 0. { 0. } else { ((x - left) / width).clamp(0., 1.) }
 }
 
-/// A bar: its track, the part up to `frac` in `fill`, a knob while it's hovered, dragged or last pressed. A press on it (or
-/// near: its box is taller than the track) goes there and drags; `apply` gets each fraction.
+/// A bar: its track, `thick` px, the part up to `frac` in `fill`, a knob while it's hovered, dragged or last pressed. A
+/// press on it (or near: its box is taller than the track) goes there and drags; `apply` gets each fraction.
 #[allow(clippy::too_many_arguments)]
-fn bar(
+pub(super) fn bar(
     id: ElementId,
     side: usize,
     which: Slider,
@@ -61,6 +61,7 @@ fn bar(
     fill_colour: Hsla,
     track: Hsla,
     knob: Hsla,
+    thick: f32,
     apply: impl Fn(f32, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let apply = std::rc::Rc::new(apply);
@@ -78,12 +79,13 @@ fn bar(
                 move |b, _, window, _| {
                     let y = b.origin.y + b.size.height / 2.;
                     let (left, w) = (b.origin.x, b.size.width);
+                    let top = y - px(thick / 2.);
                     window.paint_quad(
-                        fill(Bounds::new(point(left, y - px(2.)), size(w, px(4.))), track).corner_radii(px(2.)),
+                        fill(Bounds::new(point(left, top), size(w, px(thick))), track).corner_radii(px(thick / 2.)),
                     );
                     window.paint_quad(
-                        fill(Bounds::new(point(left, y - px(2.)), size(w * shown, px(4.))), fill_colour)
-                            .corner_radii(px(2.)),
+                        fill(Bounds::new(point(left, top), size(w * shown, px(thick))), fill_colour)
+                            .corner_radii(px(thick / 2.)),
                     );
                     if b.contains(&window.mouse_position())
                         || DRAG.get().is_some_and(|d| d.0 == side && d.1 == which)
@@ -176,18 +178,18 @@ fn fill_path(points: &[(f32, f32)], at: Point<Pixels>, colour: Hsla, window: &mu
     }
 }
 
-fn play_icon(c: Point<Pixels>, fg: Hsla, window: &mut Window) {
+pub(super) fn play_icon(c: Point<Pixels>, fg: Hsla, window: &mut Window) {
     fill_path(&[(-4., -6.), (6., 0.), (-4., 6.)], c, fg, window);
 }
 
-fn pause_icon(c: Point<Pixels>, fg: Hsla, window: &mut Window) {
+pub(super) fn pause_icon(c: Point<Pixels>, fg: Hsla, window: &mut Window) {
     for x in [-5., 1.] {
         window.paint_quad(fill(Bounds::new(point(c.x + px(x), c.y - px(6.)), size(px(4.), px(12.))), fg));
     }
 }
 
 /// Chromium's speaker: its body, then waves by the level, or a cross when muted.
-fn volume_icon(level: f32, muted: bool) -> impl Fn(Point<Pixels>, Hsla, &mut Window) + 'static {
+pub(super) fn volume_icon(level: f32, muted: bool) -> impl Fn(Point<Pixels>, Hsla, &mut Window) + 'static {
     move |c, fg, window| {
         fill_path(&[(-8., -3.), (-4., -3.), (1., -7.), (1., 7.), (-4., 3.), (-8., 3.)], c, fg, window);
         let stroke = |pts: &[(f32, f32)], window: &mut Window| {
@@ -221,7 +223,7 @@ fn volume_icon(level: f32, muted: bool) -> impl Fn(Point<Pixels>, Hsla, &mut Win
     }
 }
 
-fn menu_icon(c: Point<Pixels>, fg: Hsla, window: &mut Window) {
+pub(super) fn menu_icon(c: Point<Pixels>, fg: Hsla, window: &mut Window) {
     for y in [-6., 0., 6.] {
         window.paint_quad(
             fill(Bounds::new(point(c.x - px(2.), c.y + px(y - 2.)), size(px(4.), px(4.))), fg).corner_radii(px(2.)),
@@ -273,6 +275,7 @@ pub(super) fn audio_player(i: usize, side: &MediaSide, cx: &mut Context<GitVolt>
             fg,
             track,
             fg,
+            4.,
             move |f, _, cx| {
                 if let Some(t) = total {
                     audio::seek(id, bytes.clone(), t.mul_f32(f));
@@ -301,6 +304,7 @@ pub(super) fn audio_player(i: usize, side: &MediaSide, cx: &mut Context<GitVolt>
                 track,
                 Hsla { a: track.a * 0.4, ..track },
                 fg,
+                4.,
                 |f, _, _| {
                     audio::set_controls(|c| {
                         c.volume = f;

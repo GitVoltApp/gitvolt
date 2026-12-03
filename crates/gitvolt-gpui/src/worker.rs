@@ -1,7 +1,13 @@
 //! What reads a repository's PDFs and draws its Mermaid: this same binary, in a process of its own, as pdf.js has a Web
 //! Worker. Those parsers take untrusted bytes and aren't ours to bound from the inside: a crafted file that loops or
 //! allocates without end costs only this process, under its own memory limit, and is killed after a time. The app shows
-//! the file couldn't be drawn. One worker to a document; it goes with what holds it.
+//! the file couldn't be drawn. One worker to a document; it goes with what holds it. A film's worker
+//! (`media/mpv/serve.rs`) is spawned, framed and limited the same way.
+
+#[cfg(target_os = "linux")]
+mod confine;
+#[cfg(target_os = "linux")]
+pub(crate) use confine::confine;
 
 use std::io::{Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -25,19 +31,24 @@ const OP_OPEN_PDF: u8 = 1;
 const OP_RENDER_PAGE: u8 = 2;
 const OP_MERMAID: u8 = 3;
 
-fn write_frame(w: &mut impl Write, op: u8, payload: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_frame(w: &mut impl Write, op: u8, payload: &[u8]) -> std::io::Result<()> {
     w.write_all(&[op])?;
     w.write_all(&(payload.len() as u64).to_le_bytes())?;
     w.write_all(payload)?;
     w.flush()
 }
 
-fn read_frame(r: &mut impl Read) -> std::io::Result<(u8, Vec<u8>)> {
+pub(crate) fn read_frame(r: &mut impl Read) -> std::io::Result<(u8, Vec<u8>)> {
+    // No frame's larger than a canvas, or the largest file the core loads.
+    read_frame_within(r, 1 << 30)
+}
+
+/// A frame of at most `max` bytes: what the app reads of a worker it doesn't trust to be small.
+pub(crate) fn read_frame_within(r: &mut impl Read, max: u64) -> std::io::Result<(u8, Vec<u8>)> {
     let mut head = [0u8; 9];
     r.read_exact(&mut head)?;
     let len = u64::from_le_bytes(head[1..9].try_into().unwrap_or_default());
-    // No frame's larger than a canvas, or the largest file the core loads.
-    if len > (1 << 30) {
+    if len > max {
         return Err(std::io::Error::other("a frame too large"));
     }
     let mut out = vec![0u8; len as usize];
@@ -61,11 +72,16 @@ pub(crate) struct Worker {
     dead: bool,
 }
 
+/// A worker of this binary, of the kind `arg` names; the caller sets its pipes.
+pub(crate) fn command(arg: &str) -> std::io::Result<Command> {
+    let mut command = Command::new(std::env::current_exe()?);
+    command.arg(arg);
+    Ok(command)
+}
+
 impl Worker {
     pub(crate) fn spawn() -> std::io::Result<Self> {
-        let mut command = Command::new(std::env::current_exe()?);
-        command.arg(ARG);
-        Self::of(command)
+        Self::of(command(ARG)?)
     }
 
     /// It past a request's end: killed, or fell over.
@@ -155,7 +171,7 @@ impl Drop for Worker {
 
 /// macOS takes the address-space limit but doesn't enforce it: there the worker is bounded by its timeout alone.
 #[cfg(unix)]
-fn limit_memory() {
+pub(crate) fn limit_memory() {
     use rustix::process::{Resource, Rlimit, setrlimit};
     // An address space it can't pass, and no core dump.
     setrlimit(Resource::As, Rlimit { current: Some(MEMORY_LIMIT), maximum: Some(MEMORY_LIMIT) }).ok();
@@ -165,7 +181,7 @@ fn limit_memory() {
 /// Windows has no address-space limit: a job of the worker's own caps the memory it commits. The job lasts as long as the
 /// process; when it can't be had, the worker is bounded by its timeout alone.
 #[cfg(windows)]
-fn limit_memory() {
+pub(crate) fn limit_memory() {
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
         JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
@@ -190,7 +206,7 @@ fn limit_memory() {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn limit_memory() {}
+pub(crate) fn limit_memory() {}
 
 /// fontconfig's pattern for a standard font's PostScript name (`Helvetica-BoldOblique`: `Helvetica:bold:italic`), as
 /// Chromium asks fontconfig for the family pdf.js names on the canvas; `None` for Symbol and Dingbats, which keep hayro's.

@@ -302,7 +302,7 @@ fn claim_instance(launch: Option<&str>) -> (Option<Arc<gitvolt_core::instance::P
 }
 
 fn main() {
-    if worker::run_if_worker() {
+    if worker::run_if_worker() || media::run_if_film_worker() {
         return;
     }
     // Git and ssh run this binary as their askpass: it asks the running app over its socket, prints

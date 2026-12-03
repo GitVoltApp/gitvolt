@@ -548,9 +548,9 @@ impl Render for GitVolt {
                     p.resize(pane, h);
                     changed
                 });
-                let font_size = diff.media.as_mut().filter(|m| !m.source_on).map(|m| {
+                let media_size = diff.media.as_mut().map(|m| {
                     m.set_file(file);
-                    (w, h)
+                    (w, h, m.source_on)
                 });
                 // The rendered diff's Split gives way to one column when the pane's narrow.
                 diff.md_width = Some(width);
@@ -561,8 +561,11 @@ impl Render for GitVolt {
                 if pdf_resized {
                     self.draw_pdf_pages(cx);
                 }
-                if let Some((w, h)) = font_size {
-                    self.draw_font_samples(w, h, cx);
+                if let Some((w, h, source_on)) = media_size {
+                    if !source_on {
+                        self.draw_font_samples(w, h, cx);
+                    }
+                    self.start_films(w, h, cx);
                 }
             }
         }

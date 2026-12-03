@@ -3186,6 +3186,8 @@ dependencies = [
  "gpui_platform",
  "hayro",
  "image",
+ "libc",
+ "libloading 0.8.9",
  "memchr",
  "mermaid-rs-renderer",
  "onig",
