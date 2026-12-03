@@ -75,6 +75,9 @@ struct Painter {
     cursor: usize,
     font: Font,
     layout: Rc<Layout>,
+    /// Where the text's first row would be drawn, unsnapped: the hatching's grid, the same for every row (a row's own
+    /// bounds are snapped to device pixels, its offset isn't, so anchoring on them moved the stripes a fraction per row).
+    hatch_top: f32,
     /// File View: the chevrons show while the pointer's over the gutter, a folded one always.
     fold_hover: bool,
     folded: HashSet<u32>,
@@ -622,8 +625,7 @@ fn paint_split(b: Bounds<Pixels>, ix: usize, r: &Row, p: &Painter, window: &mut 
         let text_at = px(margin + num_w() + SIGN_W);
         let Some(n) = n else {
             let hatch = Bounds::from_corners(point(left + text_at, y), area.bottom_right());
-            let top = y - px(p.layout.offsets.get(ix).copied().unwrap_or(0.));
-            crate::ui::paint_hatch(hatch, point(left + text_at, top), window);
+            crate::ui::paint_hatch(hatch, point(left + text_at, px(p.hatch_top)), window);
             return;
         };
         if change {
@@ -690,6 +692,7 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
         cursor: diff.cursor,
         font: mono(),
         layout: diff.layout.clone(),
+        hatch_top: diff.body.get().origin.y.as_f32() - diff.scroll,
         fold_hover: diff.hover.is_some_and(|h| h.1),
         folded: diff.folded.clone(),
         fold_ends: diff.fold_ends.clone(),
