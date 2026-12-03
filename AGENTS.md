@@ -1,7 +1,8 @@
 # Notes for AI coding agents
 
-GitVolt is a desktop Git client: a Rust core (`crates/`), a React UI (`ui/`), and Tauri on the
-Chromium (CEF) runtime. Read these before changing anything substantial:
+GitVolt is a desktop Git client: a Rust core (`crates/`) with two UIs over it, a native one drawn
+with GPUI (`crates/gitvolt-gpui`) and a React one (`ui/`), shipped until 2.0 in Tauri on the Chromium
+(CEF) runtime. Read these before changing anything substantial:
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): how the pieces fit, and where things live.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building, testing, test ground rules, commit style.
@@ -9,6 +10,17 @@ Chromium (CEF) runtime. Read these before changing anything substantial:
 - [SECURITY.md](SECURITY.md) and [PRIVACY.md](PRIVACY.md): the guarantees your change must keep.
 - [docs/licensing.md](docs/licensing.md) and [docs/releasing.md](docs/releasing.md) when you
   touch dependencies or packaging.
+- [docs/decisions/gpui-rewrite.md](docs/decisions/gpui-rewrite.md) before touching the native UI.
+
+## Two UIs, kept in step
+
+- **The native UI becomes the desktop app at 2.0.** The CEF shell (`crates/gitvolt-app`,
+  `vendor/tauri-runtime-cef`) is expected to go then.
+- **The web UI stays.** It is the website's live demo (`ui/src/demo`, `just demo-build`), so it
+  keeps working, and keeps being tested, after the CEF app is gone.
+- **A user-facing change lands in both,** with the same behaviour, text, tooltips and keys, each
+  with its own tests. Where one can't follow the other, say why in the decisions doc: "Differences
+  from the web UI", or "Better than the web UI, on purpose" for a deliberate improvement.
 
 ## Working rules
 
@@ -44,7 +56,8 @@ Chromium (CEF) runtime. Read these before changing anything substantial:
   under an allowed license; copyleft is refused.
 - **Stage files explicitly** (`git add <paths>`), never `git add -A`.
 - **Keep main's history linear.** Squash-merge a branch or round of work into main as one commit
-  with a summary message (`git merge --squash`); no merge commits.
+  with a summary message (`git merge --squash`); no merge commits. The one exception is the native
+  UI's branch (`gpui-rewrite`, PR #25): it lands by fast-forward, keeping its commits.
 
 ## UI conventions
 
