@@ -407,22 +407,22 @@ binary links on Linux is under an allowed license, checked by `cargo about gener
 
 Every Zed crate comes from the `gitvolt/v1.27.0` branch of the
 [GitVoltApp/zed](https://github.com/GitVoltApp/zed/tree/gitvolt/v1.27.0) fork, at
-[`c7c8389`](https://github.com/GitVoltApp/zed/commit/c7c838985d75e94340fd64a9207efaa2e3ea9204), one revision for all of
+[`074773c`](https://github.com/GitVoltApp/zed/commit/074773c04040d84222bc9c1e206f89eeaad774da), one revision for all of
 them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of any. The branch is Zed's `v1.27.0`
 (`c84af5b`) and five commits, each written to go upstream as it is:
 
-- [`3801717`](https://github.com/GitVoltApp/zed/commit/3801717360afd9e1a4b243cec4bacf92e2ed69f3) `gpui`: layout at
+- [`9cd1dd5`](https://github.com/GitVoltApp/zed/commit/9cd1dd55dcb24e194e44e2399bb77884f96e2a84) `gpui`: layout at
   1/64 device px. GPUI rounds every authored length and measured text box to whole device pixels before layout, then
   snaps the edges after it; Chromium lays out in 1/64 px and snaps only the edges. At 120 % a 28 px graph row came out
   34 device px instead of 33.6, so the graph drifted a pixel every few rows. Now lengths are rounded to 1/64 (borders
   keep whole pixels, edges are still snapped), measured leaves round up to 1/64, and `layout_as_root` returns the size
   as laid out, so a uniform list stacks its rows 33.6 apart.
-- [`aa636c1`](https://github.com/GitVoltApp/zed/commit/aa636c1c2444554326e8772100573523b9ab32ac) `gpui_wgpu`: a
+- [`377fef1`](https://github.com/GitVoltApp/zed/commit/377fef17169435a7089a863e1b40d8b4a26d6a72) `gpui_wgpu`: a
   variable font drawn and measured at the weight asked for. The cosmic-text system loaded every face at normal weight
   and drew with no variation coordinates, so Ubuntu as Ubuntu 26.04 ships it (one `[wdth,wght]` file per style) had
   no bold and was lighter than Chromium's. A face with a `wght` axis asked for another weight now gets an instance at
   that weight, shaped, measured and drawn there; static faces are untouched.
-- [`b19c3cd`](https://github.com/GitVoltApp/zed/commit/b19c3cd39c0f65772432923466c6bd1606660932) `gpui_wgpu`: colour
+- [`9055325`](https://github.com/GitVoltApp/zed/commit/90553259a662abf6e9b505dafe2b2c3cc38260df) `gpui_wgpu`: colour
   emoji, as a browser picks the font. A face without Latin letters was dropped when its family loaded, so "Noto Color
   Emoji" never reached a font's fallbacks and cosmic-text's own fallback drew "☹️", "❤️" or "😀" from a black-and-white
   font (DejaVu Sans), and the emoji variation selector was ignored. Such a face now loads (it leads a font only when
@@ -432,7 +432,7 @@ them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of an
   (↔, ☹, ™, a digit) went to it when the primary lacked it: the graph header's "dev ↔ origin/dev" drew a colour arrow.
   Such a grapheme now takes a font of the chain that isn't a colour one, else cosmic-text's own fallback, as a browser
   does; emoji presentation still goes to the colour font.
-- [`f181c3c`](https://github.com/GitVoltApp/zed/commit/f181c3c1a3fc1bcb72165c77bc063a80e714e541) `gpui`: a line's
+- [`a5b11dd`](https://github.com/GitVoltApp/zed/commit/a5b11dd325feb25b63e66dbd76822ab71370134b) `gpui`: a line's
   baseline as Blink places it. `paint_line` centred the unrounded ascent and descent; Blink rounds each to whole
   device pixels and floors the half-leading, from the window's scale factor. It replaced `glyphs::baseline_nudge`, a
   move of branch chips' names only. Measured at a real 120 % against CEF 1.8.1 (`gpui-verify-4`, `rows` and
@@ -440,7 +440,7 @@ them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of an
   Chromium's device rows; without the nudge, chip names now end on Chromium's row where the nudge had them one higher.
   What still differs by a device pixel is where each app snaps a row at a fractional position (33.6 device px apart:
   Chromium steps 33, 34, 34, 33, 34…, GPUI 34, 33, 34…), both ways, so some rows' text is a pixel off either side.
-- [`c7c8389`](https://github.com/GitVoltApp/zed/commit/c7c838985d75e94340fd64a9207efaa2e3ea9204) `gpui_linux`: an
+- [`074773c`](https://github.com/GitVoltApp/zed/commit/074773c04040d84222bc9c1e206f89eeaad774da) `gpui_linux`: an
   idle X11 window's refresh loop stops. The X11 refresh timer ticked at the display's rate for as long as a window was
   visible, waking the main thread about 65 times a second with nothing to draw; after a few ticks that asked for no
   frame it now parks, as Wayland's frame loop does, and `schedule_frame` wakes it. Measured in the verify container
