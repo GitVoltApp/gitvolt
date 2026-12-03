@@ -439,7 +439,11 @@ fn main() {
                     v.load_layout();
                     v.load_drafts();
                     v.listen(cx);
+                    crate::chrome::read_title_clicks();
                     cx.observe_window_activation(window, |this, window, cx| {
+                        if window.is_window_active() {
+                            crate::chrome::read_title_clicks();
+                        }
                         this.forge_on_focus(window.is_window_active(), cx);
                         this.recheck_on_focus(window.is_window_active(), cx);
                         if window.is_window_active() {

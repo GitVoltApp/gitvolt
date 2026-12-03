@@ -327,7 +327,7 @@ impl GitVolt {
         }
     }
 
-    fn set_active_tab(&mut self, i: usize, cx: &mut Context<Self>) {
+    pub(crate) fn set_active_tab(&mut self, i: usize, cx: &mut Context<Self>) {
         if i != self.active {
             self.active = i;
             self.save_tabs(cx);

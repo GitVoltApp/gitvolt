@@ -862,6 +862,7 @@ mod tests {
             remotes: Vec::new(),
             worktree: None,
             mismatch: None,
+            ..Default::default()
         }
     }
 
@@ -951,6 +952,7 @@ mod tests {
             remotes: vec![("origin".into(), "refs/remotes/origin/main".into())],
             worktree: None,
             mismatch: None,
+            ..Default::default()
         };
         let g = graph(vec![row("m", &[], vec![origin])]);
         assert_eq!(

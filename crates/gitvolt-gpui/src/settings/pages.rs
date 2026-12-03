@@ -1028,7 +1028,8 @@ fn title_bar_control(
     if chrome.system_only {
         line = line.child(hint("An X11 session always has the desktop's title bar."));
     } else {
-        line = line.child(hint("Takes effect after a restart.")).child(frame::restart_button(this, restart, cx));
+        line =
+            line.child(hint("Takes effect after a restart.")).child(frame::restart_button(this, restart, window, cx));
     }
     div().flex().flex_none().flex_col().items_end().gap(px(10.)).child(group).child(line).into_any_element()
 }

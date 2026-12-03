@@ -2,7 +2,7 @@
 
 use super::model::{FlatRow, ItemKind, Panel, PanelSpec, SectionKind, SideItem, resize_pair, section_key};
 use super::state::SideDrag;
-use super::{DEFAULT_SIDEBAR_W, Edge, MAX_W, MIN_W};
+use super::{DEFAULT_SIDEBAR_W, Edge, MAX_W, MIN_W, ROW_H};
 use crate::app::GitVolt;
 use crate::ui::menu;
 use gitvolt_core::api::Request;
@@ -60,6 +60,7 @@ impl GitVolt {
 
     pub(crate) fn focus_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sidebar_narrow = false;
+        self.strip_keys_off();
         window.focus(&self.focus, cx);
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.sidebar_open = true;
@@ -68,9 +69,19 @@ impl GitVolt {
         cx.notify();
     }
 
+    /// ↑, ↓ and the page keys are bound to the graph's actions, which GPUI runs before any key listener: while the sidebar
+    /// has the keyboard, they're its.
+    pub(crate) fn sidebar_takes(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.tabs.get(self.active).is_none_or(|t| t.side.keys.is_none()) {
+            return false;
+        }
+        Keystroke::parse(key).is_ok_and(|k| self.sidebar_key(&k, window, cx))
+    }
+
     /// A key while the sidebar has the keyboard. Whether it took it.
-    pub(crate) fn sidebar_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
-        if k.modifiers.modified() {
+    pub(crate) fn sidebar_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let menu_key = crate::menus::is_menu_key(k);
+        if k.modifiers.modified() && !menu_key {
             return false;
         }
         let Some(tab) = self.tabs.get_mut(self.active) else { return false };
@@ -79,7 +90,22 @@ impl GitVolt {
         let Some(panel) = tab.side.panels.iter().find(|p| p.kind == kind).cloned() else { return false };
         let count = panel.rows.len();
         let cursor = tab.side.cursor.get(&kind).copied().unwrap_or(0).min(count.saturating_sub(1));
-        let page = 8;
+        let list = tab.side.scroll_of(kind).0.borrow().base_handle.clone();
+        if menu_key {
+            // The active row's menu, below that row.
+            let Some(row) = panel.rows.get(cursor) else { return true };
+            let weak = cx.weak_entity();
+            let rows = match row {
+                FlatRow::Item { item, .. } => self.side_item_menu(item, &weak),
+                FlatRow::Folder { key, remote, .. } => self.side_folder_menu(kind, key, remote.as_deref(), &weak),
+            };
+            let (bounds, top) = (list.bounds(), list.bounds().top() + list.offset().y);
+            let y = (top + px(ROW_H) * cursor as f32).clamp(bounds.top(), bounds.bottom() - px(ROW_H));
+            let at = Bounds::new(point(bounds.left(), y), size(bounds.size.width, px(ROW_H)));
+            crate::menus::open_for_row(row.key().to_string(), rows, at, px(0.), window, cx);
+            return true;
+        }
+        let page = page_rows(list.bounds().size.height.as_f32());
         let to = match k.key.as_str() {
             "down" => cursor + 1,
             "up" => cursor.saturating_sub(1),
@@ -93,6 +119,12 @@ impl GitVolt {
                         if let ItemKind::Mr { mr, .. } = &item.kind {
                             let n = mr.number;
                             self.forge_open_mr(tab_id, n, cx);
+                            return true;
+                        }
+                        // A submodule has no commit here to go to: Enter opens it, as its double click does.
+                        if let ItemKind::Submodule { .. } = &item.kind {
+                            let item = item.clone();
+                            self.side_double_click(&item, cx);
                             return true;
                         }
                         let target = item.target.clone();
@@ -178,6 +210,24 @@ impl GitVolt {
         }
     }
 
+    /// A folder row's menu: a remote's, or hiding or showing what's under a branch or tag folder.
+    pub(super) fn side_folder_menu(
+        &self,
+        kind: SectionKind,
+        key: &str,
+        remote: Option<&str>,
+        this: &WeakEntity<GitVolt>,
+    ) -> Vec<menu::MenuRow> {
+        match remote {
+            Some(r) => self.remote_rows(r, this),
+            None => {
+                let prefix = super::view::folder_prefix(kind, key);
+                let hidden = self.folder_looks_hidden(kind, &prefix);
+                vec![self.preset_folder_row(&prefix, kind == SectionKind::Tags, hidden, this)]
+            }
+        }
+    }
+
     pub(super) fn side_item_menu(&self, item: &SideItem, this: &WeakEntity<GitVolt>) -> Vec<menu::MenuRow> {
         match &item.kind {
             ItemKind::Local { .. } | ItemKind::Remote { .. } => {
@@ -207,6 +257,7 @@ impl GitVolt {
                     remotes: Vec::new(),
                     worktree: None,
                     mismatch: None,
+                    ..Default::default()
                 };
                 let mut rows = self.commit_rows(row, Some(chip.as_ref().unwrap_or(&fallback)), this);
                 rows.push(menu::MenuRow::Separator);
@@ -340,6 +391,12 @@ impl GitVolt {
             .map(|p| PanelSpec { collapsed: p.collapsed, weight: self.side_weights.get(&p.kind).copied() })
             .collect()
     }
+}
+
+/// PageUp and PageDown's step: the rows a list `height` px tall shows, less one (web: `SidebarPanel`'s `page`).
+pub(super) fn page_rows(height: f32) -> usize {
+    let height = if height > 0. { height } else { 240. };
+    ((height / ROW_H).floor() as usize).saturating_sub(1).max(1)
 }
 
 impl GitVolt {

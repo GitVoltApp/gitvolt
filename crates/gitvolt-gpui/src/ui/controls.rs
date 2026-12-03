@@ -233,16 +233,45 @@ pub(crate) fn switch_track(checked: bool, disabled: bool) -> Div {
         )
 }
 
-/// An on/off toggle, with its label and a line under it; a click on either flips it.
+/// An on/off toggle, with its label and a line under it; a click on either flips it. With `focus`, Tab reaches its track,
+/// where Space and Enter flip it once a press (a held key's repeats don't); a flyout's switch is reached by its own ring
+/// instead, through its anchor.
 pub(crate) fn switch(
     id: impl Into<ElementId>,
     checked: bool,
     label: impl Into<SharedString>,
     description: Option<SharedString>,
     disabled: bool,
+    focus: Option<&FocusHandle>,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let track = switch_track(checked, disabled);
+    let (id, label): (ElementId, SharedString) = (id.into(), label.into());
+    let on_change = Rc::new(on_change);
+    let on_key = on_change.clone();
+    // `.switch:focus-visible`: a 2 px ring 2 px off the track, in a box the track's layout doesn't see.
+    let track = div()
+        .id(ElementId::NamedChild(std::sync::Arc::new(id.clone()), "track".into()))
+        .flex_none()
+        .m(px(-4.))
+        .p(px(2.))
+        .border_2()
+        .border_color(transparent_black())
+        .rounded(px(13.))
+        .role(Role::Switch)
+        .aria_label(label.clone())
+        .when_some(focus.filter(|_| !disabled), |d, focus| {
+            d.track_focus(focus).focus_visible(|s| s.border_color(theme::focus_outline())).on_key_down(
+                move |e: &KeyDownEvent, window, cx| {
+                    if is_press(e) {
+                        cx.stop_propagation();
+                        if !e.is_held {
+                            on_key(!checked, window, cx);
+                        }
+                    }
+                },
+            )
+        })
+        .child(switch_track(checked, disabled));
     div()
         .id(id)
         .flex()
@@ -267,12 +296,18 @@ pub(crate) fn switch(
                     div()
                         .text_size(px(12.5))
                         .text_color(if disabled { theme::text_secondary() } else { theme::text_normal() })
-                        .child(label.into()),
+                        .child(label),
                 )
                 .when_some(description, |d, t| {
                     d.child(div().truncate().text_size(px(11.5)).text_color(theme::text_disabled()).child(t))
                 }),
         )
+}
+
+/// Space or Enter, unmodified: what presses a focused control.
+pub(crate) fn is_press(e: &KeyDownEvent) -> bool {
+    let m = &e.keystroke.modifiers;
+    matches!(e.keystroke.key.as_str(), "enter" | "space") && !m.control && !m.alt && !m.shift && !m.platform
 }
 
 /// The box of a checkbox: green with a tick when it's on (`.ctx-arm-box`).
@@ -326,17 +361,38 @@ pub(crate) fn check_row(
         .child(label.into())
 }
 
-/// A control Tab reaches in a dialog: Enter or Space runs it, and it's outlined while it has the keyboard.
+/// A control Tab reaches in a dialog: Enter or Space runs it, and while the keyboard has it, it wears a dialog button's
+/// `:focus-visible` ring: 1 px of the selected text's colour 2 px off it, which shows on a primary (blue) button too.
+/// Spread shadows draw it (the ring, then the dialog's ground over its inside), so nothing moves.
 pub(crate) fn tabbable(
     el: Stateful<Div>,
     focus: &FocusHandle,
     run: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    el.track_focus(focus).focus(|s| s.border_color(theme::blue())).on_key_down(move |e: &KeyDownEvent, window, cx| {
-        let m = &e.keystroke.modifiers;
-        if matches!(e.keystroke.key.as_str(), "enter" | "space") && !m.control && !m.alt && !m.shift && !m.platform {
+    let spread = |color, by: f32| BoxShadow {
+        color,
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(by),
+        inset: false,
+    };
+    let ring = vec![spread(theme::text_selected(), 2.5), spread(theme::panel_bg(), 1.5)];
+    tabbable_bare(el.focus_visible(move |s| s.shadow(ring.clone())), focus, run)
+}
+
+/// `tabbable` without its ring: the caller draws its own (Settings' `button.primary`, a ring off the button).
+pub(crate) fn tabbable_bare(
+    el: Stateful<Div>,
+    focus: &FocusHandle,
+    run: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    el.track_focus(focus).on_key_down(move |e: &KeyDownEvent, window, cx| {
+        if is_press(e) {
             cx.stop_propagation();
-            run(window, cx);
+            // A button's Space acts on its release, once; Enter repeats, as a browser's.
+            if !(e.is_held && e.keystroke.key == "space") {
+                run(window, cx);
+            }
         }
     })
 }
@@ -487,6 +543,53 @@ mod tests {
             "the chosen one too, as `.segmented > button`"
         );
         assert_eq!(cursor(crate::details::segment("s", "Hunk", false, false)), None);
+    }
+
+    struct Switches {
+        on: Rc<std::cell::Cell<bool>>,
+        focus: FocusHandle,
+    }
+    impl Render for Switches {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            super::super::begin_frame(window, cx);
+            let on = self.on.clone();
+            div().size_full().child(switch("s", self.on.get(), "Squash commits", None, false, Some(&self.focus), {
+                move |v, _, cx| {
+                    on.set(v);
+                    cx.refresh_windows();
+                }
+            }))
+        }
+    }
+
+    #[gpui::test]
+    fn a_switch_takes_tab_and_flips_once_a_press(cx: &mut TestAppContext) {
+        cx.update(super::super::init);
+        let on: Rc<std::cell::Cell<bool>> = Rc::default();
+        let state = on.clone();
+        let window = cx
+            .update(|cx| {
+                cx.open_window(WindowOptions::default(), move |_, cx| {
+                    cx.new(|cx| Switches { on: state, focus: cx.focus_handle().tab_stop(true) })
+                })
+            })
+            .unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("space");
+        assert!(on.get(), "Space flips it");
+        cx.simulate_keystrokes("enter");
+        assert!(!on.get(), "so does Enter");
+        let held = KeyDownEvent {
+            keystroke: Keystroke::parse("space").unwrap(),
+            is_held: true,
+            prefer_character_input: false,
+        };
+        cx.simulate_event(held.clone());
+        cx.simulate_event(held);
+        assert!(!on.get(), "a held key's repeats don't");
     }
 
     struct Rows(f32);

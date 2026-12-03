@@ -302,7 +302,7 @@ impl GitVolt {
             f
         });
         cx.subscribe(&field, move |v, _, e: &FieldEvent, cx| match e {
-            FieldEvent::Submit => v.mr_edit_save(tab, number, cx),
+            FieldEvent::Submit { .. } => v.mr_edit_save(tab, number, cx),
             FieldEvent::Changed => cx.notify(),
             FieldEvent::Blurred => {}
         })

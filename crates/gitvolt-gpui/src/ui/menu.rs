@@ -56,7 +56,7 @@ const PRESS_SLOP: f32 = 4.;
 const CONTEXT_GUARD: Duration = Duration::from_millis(150);
 /// A window blur closes the menu only once it's stayed unfocused this long (a window manager's focus
 /// bounce on a press).
-const BLUR_SETTLE: Duration = Duration::from_millis(150);
+pub(super) const BLUR_SETTLE: Duration = Duration::from_millis(150);
 
 type Run = super::Action;
 type Builder = Rc<dyn Fn(&mut App) -> Vec<MenuRow>>;

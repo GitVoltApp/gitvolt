@@ -109,6 +109,7 @@ impl GitVolt {
             )
             .await?;
             let v = &c.v;
+            let lfs = v["lfs"].as_bool() == Some(true);
             let path = file.path.to_string();
             let old_md = file.old_path.as_deref().is_some_and(crate::md::files::is_markdown_path);
             let editable = crate::diff::edit::is_editable(&file, &new_side, v).then(|| {
@@ -158,6 +159,7 @@ impl GitVolt {
                 }
             })
             .await
+            .map(|(read, hunks, editable)| (read, hunks, editable, lfs))
             .map_err(|e| GbError::other(e.to_string()))
         });
         // A long file's text, while its lines are compared: only on a file that shows nothing yet, and not one coming back to
@@ -195,7 +197,10 @@ impl GitVolt {
                     return;
                 };
                 let (result, hunks, editable) = match result {
-                    Ok(Ok((read, hunks, editable))) => (Ok(Ok(read)), hunks, editable),
+                    Ok(Ok((read, hunks, editable, lfs))) => {
+                        diff.lfs = lfs;
+                        (Ok(Ok(read)), hunks, editable)
+                    }
                     Ok(Err(e)) => (Ok(Err(e)), None, None),
                     Err(e) => (Err(e), None, None),
                 };
@@ -272,7 +277,10 @@ impl GitVolt {
                         diff.hex = None;
                         diff.notice = None;
                     }
-                    Ok(Ok(Read::Notice(n))) => {
+                    Ok(Ok(Read::Notice(mut n))) => {
+                        if let Notice::TooLarge { forced, .. } = &mut n {
+                            *forced = force;
+                        }
                         diff.notice = Some(n);
                         diff.lfs_no_git = no_git;
                     }

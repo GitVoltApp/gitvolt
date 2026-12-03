@@ -20,7 +20,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(crate) enum Notice {
     Loading,
     Failed(SharedString),
-    TooLarge,
+    /// Held back for its size: each side's, and whether a forced read still was (over `FORCED_CEILING`).
+    TooLarge {
+        old: Option<u64>,
+        new: Option<u64>,
+        forced: bool,
+    },
     /// File History: the row's commit deleted the file.
     Deleted,
     /// An LFS file that isn't downloaded: its sides.
@@ -121,6 +126,10 @@ pub(crate) struct DiffState {
     pub(crate) mode: Mode,
     pub(crate) ignore_whitespace: bool,
     pub(crate) notice: Option<Notice>,
+    /// Stored with Git LFS: its lines are its pointer's to git, so it has no blame.
+    pub(crate) lfs: bool,
+    /// A Ctrl+wheel's travel toward the next step of the code size.
+    pub(crate) zoom_travel: f32,
     /// An LFS file's Show pointer, and its Download running.
     pub(crate) lfs_pointer: bool,
     pub(crate) lfs_busy: bool,
@@ -219,6 +228,8 @@ impl DiffState {
     pub(crate) fn new(file: FileChange) -> Self {
         Self {
             file,
+            lfs: false,
+            zoom_travel: 0.,
             lfs_pointer: false,
             lfs_busy: false,
             lfs_no_git: false,
@@ -334,6 +345,16 @@ impl DiffState {
             self.scroll = scroll;
             self.restored = true;
         }
+    }
+
+    /// Code shows, as text or a table, which the zoom keys and Ctrl+wheel size (the web's `[data-font-zoom]` boxes).
+    pub(crate) fn shows_code_text(&self) -> bool {
+        self.data.is_some()
+            && self.notice.as_ref().is_none_or(|n| *n == Notice::Loading)
+            && self.hex.is_none()
+            && self.pdf.is_none()
+            && self.media.is_none()
+            && self.image.as_ref().is_none_or(|i| i.svg && i.source_on)
     }
 
     /// A binary is shown, not lines: it has no blame.

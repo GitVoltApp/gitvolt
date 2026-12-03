@@ -13,6 +13,27 @@ use gpui::prelude::*;
 use gpui::*;
 use std::rc::Rc;
 
+/// The menu key, or Shift+F10, with no Ctrl, Alt or Super: a right-click from the keyboard.
+pub(crate) fn is_menu_key(k: &Keystroke) -> bool {
+    let m = &k.modifiers;
+    !m.control && !m.alt && !m.platform && (k.key == "menu" || (k.key == "f10" && m.shift))
+}
+
+/// The menu key's menu for a list's active row (`row`, its bounds on screen): at the row's left (`indent` in) and
+/// under it, as the web's lists hand `openContextMenu` the row's rect. `target` is the row's key: it's outlined
+/// while the menu's open, as a right-click's is.
+pub(crate) fn open_for_row(
+    target: impl Into<SharedString>,
+    rows: Vec<MenuRow>,
+    row: Bounds<Pixels>,
+    indent: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    crate::ui::tooltip::hide(cx);
+    crate::ui::menu::open_context_for(target, rows, point(row.left() + indent, row.bottom()), window, cx)
+}
+
 /// Which WIP list a file's row is in; a commit's list has none.
 fn file_section(file: &FileChange) -> Option<crate::wip::Which> {
     match &file.origin {
@@ -1209,7 +1230,6 @@ impl GitVolt {
     ) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let abs = format!("{}/{path}", tab.worktree.trim_end_matches('/'));
-        let (weak, folder) = (this.clone(), abs.clone());
         grouped(vec![
             section.map_or(Vec::new(), |which| self.folder_stage_rows(path, which, this)),
             self.folder_colour_rows(path, this),
@@ -1239,18 +1259,51 @@ impl GitVolt {
                     None,
                 ),
             ],
-            vec![MenuRow::action(
-                "folder.openIn",
-                "Open in file manager",
-                "folder-open",
-                "Show the directory in the file manager",
-                move |_, cx| {
-                    let f = folder.clone();
-                    weak.update(cx, |v, cx| v.open_folder(f, cx)).ok();
-                },
-            )],
+            vec![self.folder_open_in(&abs, this)],
             vec![create_file_row(section, Some(format!("{path}/")), this)],
         ])
+    }
+
+    /// A folder's Open in ▸: the file managers only, as only one can show a folder (`openInSubmenuRows`).
+    fn folder_open_in(&self, folder: &str, this: &WeakEntity<GitVolt>) -> MenuRow {
+        let list = self.tabs.get(self.active).and_then(|t| t.open_in.openers.clone());
+        let status = |id: &str, label: &str, glyph: &'static str, why: &str| {
+            MenuRow::action(id.to_string(), label.to_string(), glyph, why.to_string(), |_, _| {})
+                .disabled(why.to_string())
+        };
+        let managers: Vec<_> =
+            list.iter().flat_map(|l| l.iter()).filter(|o| o.kind == "fileManager").cloned().collect();
+        let rows = match list {
+            None => vec![status(
+                "openers.loading",
+                "Looking for editors…",
+                "loader-circle",
+                "Still looking for the installed editors",
+            )],
+            Some(_) if managers.is_empty() => vec![status(
+                "openers.none",
+                "No file manager found",
+                "circle-alert",
+                "No file manager was found on this machine",
+            )],
+            Some(_) => managers
+                .into_iter()
+                .map(|o| {
+                    let (weak, folder, opener) = (this.clone(), folder.to_string(), o.id.clone());
+                    MenuRow::action(
+                        format!("opener.{}", o.id),
+                        crate::open_in::opener_label(&o, folder.as_str()),
+                        "folder-open",
+                        format!("Show the directory in {}", o.name),
+                        move |_, cx| {
+                            let (f, opener) = (folder.clone(), opener.clone());
+                            weak.update(cx, |v, cx| v.open_folder_with(f, opener, cx)).ok();
+                        },
+                    )
+                })
+                .collect(),
+        };
+        MenuRow::submenu("folder.openIn", "Open in", "folder-open", "Show the directory in the file manager", rows)
     }
 
     /// The diff's text.

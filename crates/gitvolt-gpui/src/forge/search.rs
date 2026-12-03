@@ -1,5 +1,5 @@
 //! The + Add search (`create/SearchPicker.tsx`, `pickerCache.ts`, PeopleCard's popover): a box and its matches, debounced; only the newest query's
-//! answer shows. ↑ ↓ move, Enter or a press picks, Esc closes. A floating panel with no shade, its own entity: it's built where the app can't be read.
+//! answer shows. ↑ ↓ move, Enter or a press picks; Esc closes the list, a second Esc the panel. A floating panel with no shade, its own entity: it's built where the app can't be read.
 
 use crate::theme;
 use crate::ui::input::{InputEvent, TextInput};
@@ -154,6 +154,8 @@ struct SearchPop {
     options: Option<Vec<SearchOption>>,
     error: Option<String>,
     cursor: usize,
+    /// The matches are showing: the web's list, open on focus, closed by Esc, open again by ↓ or typing.
+    open: bool,
     seq: u64,
     /// What's chosen already: left out of the matches.
     taken: Rc<RefCell<Vec<String>>>,
@@ -208,6 +210,13 @@ impl SearchPop {
         .detach();
     }
 
+    /// Opens or closes the list; while it's open, Esc is its own.
+    fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.open = open;
+        self.input.update(cx, |i, _| i.set_popup_keys(open));
+        cx.notify();
+    }
+
     fn shown(&self) -> Vec<SearchOption> {
         let taken = self.taken.borrow();
         self.options.iter().flatten().filter(|o| !taken.contains(&o.key)).cloned().collect()
@@ -223,7 +232,7 @@ impl SearchPop {
 
 impl Render for SearchPop {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = self.shown();
+        let shown = if self.open { self.shown() } else { Vec::new() };
         let mut list = div()
             .id("pick-list")
             .flex()
@@ -265,6 +274,7 @@ impl Render for SearchPop {
             ));
         }
         let note = match (&self.options, &self.error) {
+            _ if !self.open => None,
             (_, Some(e)) => Some((e.clone(), theme::red())),
             (Some(_), None) if shown.is_empty() => Some(("No matches".to_string(), theme::text_secondary())),
             (None, None) => Some(("Searching…".to_string(), theme::text_secondary())),
@@ -329,25 +339,42 @@ pub(super) fn open(
         options: None,
         error: None,
         cursor: 0,
+        open: true,
         seq: 0,
         taken: Rc::new(RefCell::new(taken)),
         on_pick,
         id: id.clone(),
     });
     let weak = pop.downgrade();
+    let (handle, esc_id) = (window.window_handle(), id.clone());
     cx.subscribe(&input, move |_, e: &InputEvent, cx| {
         let Some(pop) = weak.upgrade() else { return };
         match e {
             InputEvent::Changed => pop.update(cx, |p, cx| {
                 p.cursor = 0;
+                p.set_open(true, cx);
                 p.go(cx);
             }),
+            // Still searching, there's no list to close: the panel goes, as the web's Esc goes on to it.
+            InputEvent::Escape => {
+                if pop.read(cx).options.is_some() {
+                    pop.update(cx, |p, cx| p.set_open(false, cx));
+                } else {
+                    handle.update(cx, |_, window, cx| modal::close(&esc_id, window, cx)).ok();
+                }
+            }
             InputEvent::Arrow { down, .. } => pop.update(cx, |p, cx| {
+                if *down {
+                    p.set_open(true, cx);
+                }
                 let n = p.shown().len();
                 p.cursor = if *down { (p.cursor + 1).min(n.saturating_sub(1)) } else { p.cursor.saturating_sub(1) };
                 cx.notify();
             }),
             InputEvent::Submit { .. } => pop.update(cx, |p, cx| {
+                if !p.open || p.error.is_some() {
+                    return;
+                }
                 let shown = p.shown();
                 if let Some(o) = shown.get(p.cursor).cloned() {
                     p.pick(&o, cx);
@@ -357,7 +384,10 @@ pub(super) fn open(
         }
     })
     .detach();
-    pop.update(cx, |p, cx| p.go(cx));
+    pop.update(cx, |p, cx| {
+        p.set_open(true, cx);
+        p.go(cx);
+    });
     let x = if compact { (anchor.right().as_f32() - POP_W).max(4.) } else { anchor.left().as_f32() };
     let bounds = Bounds::new(point(px(x), anchor.top()), size(px(POP_W), anchor.size.height));
     let shown = pop.clone();
@@ -369,4 +399,45 @@ pub(super) fn open(
         window,
         cx,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[gpui::test]
+    fn the_first_esc_closes_the_list_the_second_the_panel(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 0);
+        let source = Source::People { repo: 1, remote: "origin".into() };
+        let ada = SearchOption { key: "1".into(), label: "Ada Example".into(), detail: None, color: None, user: None };
+        CACHE.with(|c| c.borrow_mut().insert(source.key(""), (Instant::now(), vec![ada])));
+        window
+            .update(&mut cx, |v, window, cx| {
+                let anchor = Bounds::new(point(px(10.), px(10.)), size(px(40.), px(20.)));
+                let (api, rt) = (v.api.clone(), v.rt.clone());
+                open(
+                    "pick-test".into(),
+                    "Reviewers".into(),
+                    anchor,
+                    false,
+                    source,
+                    Vec::new(),
+                    api,
+                    rt,
+                    Rc::new(|_, _| {}),
+                    window,
+                    cx,
+                );
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let open_now = |cx: &mut VisualTestContext| cx.update(|_, cx| modal::is_open("pick-test", cx));
+        cx.simulate_keystrokes("escape");
+        assert!(open_now(&mut cx), "the list closed; the panel stays");
+        cx.simulate_keystrokes("down escape");
+        assert!(open_now(&mut cx), "↓ opened the list again; Esc closed it");
+        cx.simulate_keystrokes("escape");
+        assert!(!open_now(&mut cx));
+    }
 }

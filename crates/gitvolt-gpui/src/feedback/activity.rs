@@ -4,9 +4,11 @@ use super::{ActionEntry, ActivityOps, ActivityShown, ActivityUi, activity_rows, 
 use crate::app::{GitVolt, icon};
 use crate::theme;
 use crate::ui::controls::{self, ButtonKind, check_row};
+use crate::ui::input::{InputEvent, TextInput};
 use crate::ui::menu::MenuRow;
 use crate::ui::modal::{self, Modal};
 use crate::ui::toast;
+use crate::ui::tooltip::tip;
 use crate::write::call;
 use gitvolt_core::events::OpOutcome;
 use gpui::prelude::*;
@@ -194,6 +196,7 @@ impl GitVolt {
     /// The Debug window, at this command.
     pub(crate) fn open_debug(&mut self, command: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
         self.activity.commands_view = true;
+        self.activity.extra_view = None;
         self.activity.focus_command = command;
         self.activity.focus_op = None;
         self.read_commands(cx);
@@ -211,6 +214,7 @@ impl GitVolt {
     }
 
     fn read_commands(&mut self, cx: &mut Context<Self>) {
+        self.ensure_command_filter(cx);
         if cfg!(test) {
             return;
         }
@@ -221,6 +225,8 @@ impl GitVolt {
                 this.update(cx, |this, cx| {
                     this.activity.commands = v.as_array().cloned().unwrap_or_default();
                     this.activity.commands.reverse();
+                    this.activity.commands_read = true;
+                    this.sync_activity_shown();
                     cx.notify();
                     cx.refresh_windows();
                 })
@@ -255,7 +261,7 @@ impl GitVolt {
     }
 }
 
-fn activity_view(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, _: &mut App) -> AnyElement {
+fn activity_view(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, cx: &mut App) -> AnyElement {
     let height = window.viewport_size().height.as_f32() * 0.8;
     let commands_view = v.activity.commands_view;
     let tab_button = |id: &'static str, label: &'static str, on: bool, go_commands: bool, weak: WeakEntity<GitVolt>| {
@@ -364,7 +370,7 @@ fn activity_view(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, 
     let body = match extra {
         Some("requests") => requests_body(v),
         Some(_) => actions_body(v),
-        None if commands_view => commands_body(v),
+        None if commands_view => commands_body(v, weak, window, cx),
         None => activity_body(v, weak),
     };
     div().flex().flex_col().gap(px(10.)).h(px(height - 32.)).child(head).child(body).into_any_element()
@@ -532,7 +538,296 @@ fn activity_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
     div().flex().flex_col().flex_1().min_h_0().gap(px(8.)).child(toolbar).child(list).into_any_element()
 }
 
-fn commands_body(v: &ActivityShown) -> AnyElement {
+/// git's global options before the subcommand that take a separate value.
+const GLOBAL_WITH_VALUE: [&str; 7] =
+    ["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"];
+
+/// Subcommands that only read: the frequent background ones (status, diff, log, …).
+const READS: [&str; 32] = [
+    "status",
+    "diff",
+    "diff-files",
+    "diff-index",
+    "diff-tree",
+    "log",
+    "show",
+    "rev-parse",
+    "rev-list",
+    "cat-file",
+    "ls-files",
+    "ls-tree",
+    "ls-remote",
+    "for-each-ref",
+    "show-ref",
+    "check-attr",
+    "check-ignore",
+    "merge-base",
+    "merge-tree",
+    "blame",
+    "describe",
+    "name-rev",
+    "grep",
+    "shortlog",
+    "count-objects",
+    "var",
+    "version",
+    "help",
+    "whatchanged",
+    "range-diff",
+    "cherry",
+    "patch-id",
+];
+
+fn command_args(c: &Value) -> Vec<&str> {
+    c["args"].as_array().map_or(Vec::new(), |a| a.iter().filter_map(Value::as_str).collect())
+}
+
+/// No exit code means git was killed (cancel, timeout) or never started: a failure too.
+fn command_failed(c: &Value) -> bool {
+    c["ok"] != true
+}
+
+/// Where the subcommand (`status`, `fetch`, …) is in `args`, past git's global options.
+fn subcommand_of(args: &[&str]) -> Option<usize> {
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i];
+        if GLOBAL_WITH_VALUE.contains(&a) {
+            i += 2;
+            continue;
+        }
+        if !a.starts_with('-') {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Whether a command only read the repository (`CommandLogView.tsx`'s `isReadCommand`): the ambiguous
+/// ones count only in their listing or reading forms.
+fn is_read_command(args: &[&str]) -> bool {
+    let Some(at) = subcommand_of(args) else { return true };
+    let sub = args[at];
+    if READS.contains(&sub) {
+        return true;
+    }
+    let rest = &args[at + 1..];
+    let has = |flags: &[&str]| {
+        rest.iter().any(|a| flags.iter().any(|f| a == f || a.strip_prefix(f).is_some_and(|r| r.starts_with('='))))
+    };
+    let first = rest.first().copied();
+    match sub {
+        "config" => {
+            has(&[
+                "--get",
+                "--get-all",
+                "--get-regexp",
+                "--get-urlmatch",
+                "--list",
+                "-l",
+                "--show-origin",
+                "--show-scope",
+            ]) || matches!(first, Some("get" | "list"))
+        }
+        "stash" => matches!(first, Some("list" | "show")),
+        "worktree" => first == Some("list"),
+        "remote" => matches!(first, None | Some("-v" | "get-url" | "show")),
+        "branch" => {
+            const WRITES: [&str; 14] = [
+                "-d",
+                "-D",
+                "-m",
+                "-M",
+                "-c",
+                "-C",
+                "-f",
+                "-u",
+                "--delete",
+                "--move",
+                "--copy",
+                "--force",
+                "--set-upstream-to",
+                "--unset-upstream",
+            ];
+            rest.is_empty()
+                || has(&["--list", "-l", "--contains", "--merged", "--no-merged", "--show-current"])
+                || rest.iter().all(|a| a.starts_with('-') && !WRITES.contains(a))
+        }
+        "hash-object" => !has(&["-w"]),
+        "symbolic-ref" => rest.iter().filter(|a| !a.starts_with('-')).count() <= 1,
+        _ => false,
+    }
+}
+
+/// The Commands tab's list: `keep` (the command an error points at) stays past Hide reads, and so does a failed read.
+fn filter_commands<'a>(
+    entries: &'a [Value],
+    text: &str,
+    failed_only: bool,
+    hide_reads: bool,
+    keep: Option<u64>,
+) -> Vec<&'a Value> {
+    let needle = text.trim().to_lowercase();
+    entries
+        .iter()
+        .filter(|c| {
+            let failed = command_failed(c);
+            if failed_only && !failed {
+                return false;
+            }
+            let args = command_args(c);
+            if hide_reads && c["id"].as_u64() != keep && !failed && is_read_command(&args) {
+                return false;
+            }
+            needle.is_empty()
+                || format!(
+                    "{}\n{}\n{}",
+                    args.join(" "),
+                    c["cwd"].as_str().unwrap_or_default(),
+                    c["stderr"].as_str().unwrap_or_default()
+                )
+                .to_lowercase()
+                .contains(&needle)
+        })
+        .collect()
+}
+
+/// An argument as it would be typed: quoted unless it's only safe characters.
+fn quote(a: &str) -> String {
+    let safe = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
+    if !a.is_empty() && a.chars().all(safe) { a.to_string() } else { format!("'{}'", a.replace('\'', r"'\''")) }
+}
+
+/// The command as it would be typed (the args are already redacted by the core).
+fn command_line(c: &Value) -> String {
+    format!("$ git {}", command_args(c).into_iter().map(quote).collect::<Vec<_>>().join(" "))
+}
+
+fn exit_text(c: &Value) -> String {
+    c["exitCode"].as_i64().map_or_else(|| "no exit code".to_string(), |n| format!("exit {n}"))
+}
+
+fn seconds(ms: u64) -> String {
+    if ms < 1000 { format!("{ms} ms") } else { format!("{:.1} s", ms as f64 / 1000.) }
+}
+
+/// `activityLog.ts`'s `relativeTime`.
+fn ago(at_ms: i64, now_ms: i64) -> String {
+    let s = ((now_ms - at_ms) as f64 / 1000.).round().max(0.) as i64;
+    match s {
+        0..5 => "just now".into(),
+        5..60 => format!("{s} s ago"),
+        60..3600 => format!("{} min ago", s / 60),
+        3600..86400 => format!("{} h ago", s / 3600),
+        _ => format!("{} d ago", s / 86400),
+    }
+}
+
+fn local_time(ms: i64, format: &str) -> String {
+    use chrono::TimeZone;
+    chrono::Local.timestamp_millis_opt(ms).single().map_or_else(String::new, |d| d.format(format).to_string())
+}
+
+/// One command as plain text, for Copy and Copy all.
+fn command_text(c: &Value, now_ms: i64) -> String {
+    let at = c["startedMs"].as_i64().unwrap_or(0);
+    let head = format!(
+        "#{} · {} ({}) · {} · {} · {}",
+        c["id"].as_u64().unwrap_or(0),
+        local_time(at, "%Y-%m-%d %H:%M:%S"),
+        ago(at, now_ms),
+        exit_text(c),
+        seconds(c["durationMs"].as_u64().unwrap_or(0)),
+        c["cwd"].as_str().unwrap_or_default()
+    );
+    let stderr = c["stderr"].as_str().unwrap_or_default().trim_end();
+    [head, command_line(c), stderr.to_string()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+/// The last part of a folder path (the pill; the whole path is its tooltip).
+fn folder_name(cwd: &str) -> &str {
+    let trimmed = cwd.trim_end_matches(['/', '\\']);
+    trimmed.rsplit(['/', '\\']).next().filter(|s| !s.is_empty()).unwrap_or(cwd)
+}
+
+impl GitVolt {
+    /// The Commands tab's filter box, made once.
+    fn ensure_command_filter(&mut self, cx: &mut Context<Self>) {
+        if self.activity.command_filter.is_some() {
+            return;
+        }
+        let input = cx.new(|cx| TextInput::new(cx).placeholder("Filter: args, dir, stderr").claim_escape_with_text());
+        cx.subscribe(&input, |_, input, e: &InputEvent, cx| match e {
+            InputEvent::Changed => cx.refresh_windows(),
+            InputEvent::Escape => input.update(cx, |i, cx| i.set_text("", cx)),
+            _ => {}
+        })
+        .detach();
+        self.activity.command_filter = Some(input);
+    }
+}
+
+fn commands_body(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, cx: &App) -> AnyElement {
+    let a = &v.activity;
+    let text = a.command_filter.as_ref().map_or(String::new(), |f| f.read(cx).text().to_string());
+    let shown = filter_commands(&a.commands, &text, a.failed_commands, !a.show_reads, a.focus_command);
+    let now = (crate::format::now() * 1000.) as i64;
+    let loading = !a.commands_read && a.commands.is_empty();
+    let check =
+        |id: &'static str, label: &'static str, on: bool, f: fn(&mut ActivityUi, bool), weak: WeakEntity<GitVolt>| {
+            check_row(id, on, label, move |next, _, cx| {
+                weak.update(cx, |v, cx| {
+                    f(&mut v.activity, next);
+                    cx.refresh_windows();
+                })
+                .ok();
+            })
+        };
+    let all_text = shown.iter().map(|c| command_text(c, now)).collect::<Vec<_>>().join("\n\n");
+    let n = shown.len();
+    let filter = a.command_filter.clone().map(|input| {
+        let clear = input.clone();
+        controls::clearable(
+            "commands-filter",
+            &input,
+            move |_, cx| clear.update(cx, |i, cx| i.set_text("", cx)),
+            window,
+            cx,
+        )
+        .flex_none()
+        .flex_shrink(1.)
+        .w(px(320.))
+        .min_w(px(120.))
+    });
+    let toolbar = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(16.))
+        .min_h(px(28.))
+        .children(filter)
+        .child(check("cmd-hide-reads", "Hide reads", !a.show_reads, |a, on| a.show_reads = !on, weak.clone()))
+        .child(check("cmd-failed", "Failed only", a.failed_commands, |a, on| a.failed_commands = on, weak.clone()))
+        .child(
+            div()
+                .flex_1()
+                .text_color(theme::text_secondary())
+                .when(!loading, |d| d.child(format!("{n} of {}", a.commands.len()))),
+        )
+        .child(controls::button("cmd-copy-all", "Copy all", ButtonKind::Plain, n > 0).when(n > 0, |d| {
+            d.on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(all_text.clone()));
+                toast::show("Copied", cx);
+            })
+        }));
+    let missing =
+        a.focus_command.filter(|id| !loading && !a.commands.iter().any(|c| c["id"].as_u64() == Some(*id))).map(|id| {
+            div()
+                .p(px(8.))
+                .text_color(theme::text_secondary())
+                .child(format!("Command #{id} is no longer in the log: it keeps the last 1000."))
+        });
     let mut list = div()
         .id("commands-list")
         .flex()
@@ -543,53 +838,229 @@ fn commands_body(v: &ActivityShown) -> AnyElement {
         .restrict_scroll_to_axis()
         .border_t_1()
         .border_color(theme::section_border());
-    for c in &v.activity.commands {
+    let empty = if loading {
+        Some("Loading…")
+    } else if shown.is_empty() {
+        Some(if a.commands.is_empty() { "No git commands yet" } else { "No command matches" })
+    } else {
+        None
+    };
+    if let Some(t) = empty {
+        list = list.child(div().p(px(8.)).text_color(theme::text_secondary()).child(t));
+    }
+    let mono = || div().font_family(crate::diff::view::FONT).text_size(px(12.));
+    for c in shown {
         let id = c["id"].as_u64().unwrap_or(0);
-        let focused = v.activity.focus_command == Some(id);
-        let failed = c["ok"] == false;
-        let text = c["args"].as_array().map_or_else(
-            || c["command"].as_str().unwrap_or_default().to_string(),
-            |a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" "),
-        );
-        let stderr = c["stderr"].as_str().filter(|s| !s.is_empty() && (focused || failed)).map(str::to_string);
+        let focused = a.focus_command == Some(id);
+        let failed = command_failed(c);
+        let open = (failed || focused) != a.flipped_commands.contains(&id);
+        let line = command_line(c);
+        let cwd = c["cwd"].as_str().unwrap_or_default().to_string();
+        let at = c["startedMs"].as_i64().unwrap_or(0);
+        let copy = command_text(c, now);
+        let group: SharedString = format!("cmd-row-{id}").into();
+        let pill = |t: String, mono_face: bool, bad: bool| {
+            div()
+                .flex_none()
+                .px(px(6.))
+                .rounded(px(8.))
+                .text_size(px(11.))
+                .line_height(px(16.))
+                .bg(theme::control_bg())
+                .text_color(if bad { theme::red() } else { theme::text_secondary() })
+                .when(mono_face, |d| d.font_family(crate::diff::view::FONT))
+                .child(t)
+        };
+        let mut pills = div()
+            .flex()
+            .flex_none()
+            .gap(px(4.))
+            .child(tip(cwd.clone(), pill(folder_name(&cwd).to_string(), true, false)))
+            .child(pill(format!("#{id}"), false, false));
+        if failed {
+            pills = pills.child(pill(exit_text(c), false, true));
+        }
+        let w = weak.clone();
+        let main = div()
+            .id(("command-row", id))
+            .group(group.clone())
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(26.))
+            .pl(px(4.))
+            .pr(px(6.))
+            .cursor_pointer()
+            .hover(|d| d.bg(theme::hover_row()))
+            .when(focused, |d| d.bg(theme::selected_row()))
+            .on_click(move |_, _, cx| {
+                w.update(cx, |v, cx| {
+                    if !v.activity.flipped_commands.remove(&id) {
+                        v.activity.flipped_commands.insert(id);
+                    }
+                    cx.refresh_windows();
+                })
+                .ok();
+            })
+            .child(div().flex().flex_none().size(px(16.)).items_center().justify_center().child(icon(
+                if open { "chevron-down" } else { "chevron-right" },
+                13.,
+                theme::text_secondary(),
+            )))
+            .child(div().flex_none().child(if failed {
+                icon("x", 14., theme::red())
+            } else {
+                icon("check", 14., theme::green())
+            }))
+            .child(tip(
+                format!("{} · {}", local_time(at, "%Y-%m-%d %H:%M:%S"), ago(at, now)),
+                div().flex_none().w(px(64.)).text_color(theme::text_secondary()).child(local_time(at, "%H:%M:%S")),
+            ))
+            .child(tip(
+                line.clone(),
+                mono().flex_1().min_w_0().truncate().text_color(theme::text_normal()).child(line.clone()),
+            ))
+            .child(pills)
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(64.))
+                    .flex()
+                    .justify_end()
+                    .text_color(theme::text_secondary())
+                    .child(seconds(c["durationMs"].as_u64().unwrap_or(0))),
+            )
+            .child(
+                div()
+                    .id(("command-copy", id))
+                    .flex()
+                    .flex_none()
+                    .size(px(22.))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(3.))
+                    .invisible()
+                    .group_hover(group, |d| d.visible())
+                    .hover(|d| d.bg(theme::control_hover_bg()))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                        toast::show("Copied", cx);
+                    })
+                    .child(icon("copy", 13., theme::text_secondary())),
+            );
+        let stderr = c["stderr"].as_str().unwrap_or_default().trim_end().to_string();
+        let detail = open.then(|| {
+            div().pl(px(48.)).pr(px(8.)).pb(px(8.)).child(
+                div()
+                    .mt(px(4.))
+                    .px(px(8.))
+                    .py(px(6.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(theme::section_border())
+                    .bg(theme::app_bg())
+                    .flex()
+                    .flex_col()
+                    .child(mono().text_color(theme::text_selected()).child(line))
+                    .child(mono().text_color(theme::text_normal()).child(format!("{cwd} · {}", exit_text(c))))
+                    .when(!stderr.trim().is_empty(), |d| {
+                        d.child(
+                            mono().text_color(if failed { theme::red() } else { theme::text_normal() }).child(stderr),
+                        )
+                    }),
+            )
+        });
         list = list.child(
             div()
                 .flex()
                 .flex_col()
                 .flex_none()
-                .px(px(6.))
-                .py(px(2.))
-                .when(focused, |d| d.bg(theme::selected_row()))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(8.))
-                        .child(div().size(px(8.)).mt(px(5.)).flex_none().rounded_full().bg(if failed {
-                            theme::red()
-                        } else {
-                            theme::green()
-                        }))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .font_family(crate::diff::view::FONT)
-                                .text_size(px(12.))
-                                .text_color(theme::text_normal())
-                                .child(format!("$ git {text}")),
-                        ),
-                )
-                .when_some(stderr, |d, s| {
-                    d.child(
-                        div()
-                            .pl(px(16.))
-                            .font_family(crate::diff::view::FONT)
-                            .text_size(px(12.))
-                            .text_color(theme::red())
-                            .child(s),
-                    )
-                }),
+                .border_b_1()
+                .border_color(theme::section_border())
+                .when(failed, |d| d.border_l_2().border_color(theme::red()))
+                .child(main)
+                .children(detail),
         );
     }
-    list.into_any_element()
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .gap(px(8.))
+        .child(toolbar)
+        .children(missing)
+        .child(list)
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    fn e(id: u64, args: &[&str], exit: Option<i32>, stderr: &str) -> Value {
+        json!({ "id": id, "args": args, "cwd": "/r", "startedMs": 1_767_225_600_000_i64 + id as i64, "durationMs": id, "exitCode": exit, "ok": exit == Some(0), "stderr": stderr })
+    }
+
+    fn ids(list: Vec<&Value>) -> Vec<u64> {
+        list.into_iter().map(|c| c["id"].as_u64().unwrap()).collect()
+    }
+
+    #[test]
+    fn commands_filter_by_text_across_args_dir_and_stderr_and_by_failure() {
+        let entries = [
+            e(1, &["status"], Some(0), ""),
+            e(2, &["fetch", "--all"], Some(128), "fatal: Authentication failed"),
+            e(3, &["log", "--format=%H %s"], Some(0), ""),
+        ];
+        assert_eq!(ids(filter_commands(&entries, "fetch", false, false, None)), [2]);
+        assert_eq!(ids(filter_commands(&entries, "AUTHENTICATION", false, false, None)), [2]);
+        assert_eq!(ids(filter_commands(&entries, "", true, false, None)), [2]);
+        // No exit code: killed or never started.
+        assert_eq!(filter_commands(&[e(4, &["x"], None, "")], "", true, false, None).len(), 1);
+        assert_eq!(filter_commands(&entries, "", false, false, None).len(), 3);
+    }
+
+    #[test]
+    fn hide_reads_keeps_the_actions_a_failed_read_and_the_command_an_error_points_at() {
+        let log = [
+            e(1, &["status"], Some(0), ""),
+            e(2, &["-c", "core.quotepath=off", "diff", "--stat"], Some(0), ""),
+            e(3, &["commit", "-m", "x"], Some(0), ""),
+            e(4, &["log"], Some(128), "bad"),
+            e(5, &["rev-parse", "HEAD"], Some(0), ""),
+        ];
+        assert_eq!(ids(filter_commands(&log, "", false, true, None)), [3, 4]);
+        assert_eq!(ids(filter_commands(&log, "", false, true, Some(5))), [3, 4, 5]);
+        assert_eq!(filter_commands(&log, "", false, false, None).len(), 5);
+    }
+
+    #[test]
+    fn a_read_is_told_from_an_action_past_gits_global_options() {
+        let args = ["-C", "/r", "-c", "a=b", "--no-optional-locks", "status"];
+        assert_eq!(subcommand_of(&args).map(|i| args[i]), Some("status"));
+        assert!(is_read_command(&["status", "--porcelain=v2"]));
+        assert!(is_read_command(&["config", "--get", "user.name"]));
+        assert!(!is_read_command(&["config", "user.name", "X"]));
+        assert!(is_read_command(&["branch", "--list"]));
+        assert!(!is_read_command(&["branch", "-D", "old"]));
+        assert!(is_read_command(&["stash", "list"]));
+        assert!(!is_read_command(&["stash", "push"]));
+        assert!(is_read_command(&["--version"]));
+        assert!(!is_read_command(&["fetch", "--all"]));
+        assert!(!is_read_command(&["push", "origin", "main"]));
+    }
+
+    #[test]
+    fn a_command_reads_as_it_would_be_typed() {
+        assert_eq!(command_line(&e(3, &["log", "--format=%H %s"], Some(0), "")), "$ git log '--format=%H %s'");
+        assert_eq!(command_line(&e(5, &["commit", "-m", "it's"], Some(0), "")), r"$ git commit -m 'it'\''s'");
+        let text = command_text(&e(2, &["fetch"], Some(128), "fatal: no\n"), 1_767_225_600_000 + 2 + 90_000);
+        assert!(text.starts_with("#2 · "), "{text}");
+        assert!(text.contains("(1 min ago) · exit 128 · 2 ms · /r\n$ git fetch\nfatal: no"), "{text}");
+        assert_eq!(exit_text(&e(1, &["x"], None, "")), "no exit code");
+        assert_eq!(folder_name("/home/someone/repo/"), "repo");
+    }
 }

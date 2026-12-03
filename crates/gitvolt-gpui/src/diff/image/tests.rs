@@ -242,3 +242,14 @@ fn a_crisp_copy_repeats_each_pixel() {
     assert_eq!(crisp_factor(2.5, 100, 100), Some(3));
     assert_eq!(crisp_factor(4., 2000, 100), None, "too large");
 }
+
+#[test]
+fn a_double_click_on_the_swipe_handle_puts_it_back_in_the_middle() {
+    let mut img = view(side(4, 4), side(4, 4));
+    img.set_mode(Mode::Swipe);
+    img.swipe = 20.;
+    img.drag = ImageDrag::Swipe;
+    img.reset_swipe();
+    assert_eq!(img.swipe, MODE_START);
+    assert!(matches!(img.drag, ImageDrag::None));
+}

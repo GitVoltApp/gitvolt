@@ -502,7 +502,7 @@ impl GitVolt {
                 detail: auto_detail,
                 icon: Some("rotate-ccw"),
                 current: false,
-                tooltip: Some("The repository's default branch on origin, else main or master".into()),
+                tooltip: Some(default_tip(g.fork.as_ref()).into()),
             },
             crate::ui::picker::PickItem {
                 id: OFF.into(),
@@ -539,5 +539,57 @@ impl GitVolt {
             window,
             cx,
         );
+    }
+}
+
+/// The core's rule (`snapshot::default_pair`, `snapshot::pin_pair`), as `PinButton.tsx` words it.
+const DEFAULT_TIP: &str = "The local branch that tracks the main remote's default branch (its HEAD), pinned with that remote branch: both stay at the left. The remote branch alone if no local branch tracks it. The main remote is the one the others are forks of, else upstream, else origin. In a fork, the original project's default branch (upstream/main) with your local main, even when main tracks your fork: your fork's own main is never pinned. With no remote: main, master, dev or develop";
+
+/// The pin picker's Default tooltip: the rule, then what makes this repository a fork (`ForkPayload`), as the core knows it.
+fn default_tip(fork: Option<&serde_json::Value>) -> String {
+    let Some(f) = fork.filter(|f| f.is_object()) else { return DEFAULT_TIP.to_string() };
+    let s = |k: &str| f[k].as_str().unwrap_or_default();
+    let short = crate::stacks::short_ref;
+    let how = if s("detectedBy") == "forge" {
+        format!("the forge says {}'s project is a fork of {}'s", s("fork"), s("original"))
+    } else {
+        format!("{} is the original project by convention, {} your fork", s("original"), s("fork"))
+    };
+    let pick = match f["trunk"].as_str() {
+        Some(t) => format!(
+            "{} is pinned{}",
+            short(t),
+            f["forkTrunk"].as_str().map_or(String::new(), |o| format!(", not {}", short(o)))
+        ),
+        None => format!("{} isn't fetched yet, so its default branch can't be pinned", s("original")),
+    };
+    format!("{DEFAULT_TIP}. This repository is a fork ({how}): {pick}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn the_default_tooltip_is_the_rule_then_what_makes_the_repository_a_fork() {
+        assert_eq!(default_tip(None), DEFAULT_TIP);
+        let fork = json!({
+            "fork": "origin", "original": "upstream", "detectedBy": "forge",
+            "trunk": "refs/remotes/upstream/main", "forkTrunk": "refs/remotes/origin/main",
+        });
+        assert_eq!(
+            default_tip(Some(&fork)),
+            format!(
+                "{DEFAULT_TIP}. This repository is a fork (the forge says origin's project is a fork of upstream's): \
+                 upstream/main is pinned, not origin/main"
+            )
+        );
+        let unfetched =
+            json!({ "fork": "origin", "original": "upstream", "detectedBy": "upstreamRemote", "trunk": null });
+        assert!(default_tip(Some(&unfetched)).ends_with(
+            "(upstream is the original project by convention, origin your fork): upstream isn't fetched yet, so its \
+             default branch can't be pinned"
+        ));
     }
 }

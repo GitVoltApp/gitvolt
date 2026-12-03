@@ -241,14 +241,47 @@ impl GitVolt {
         if over_file && self.pdf_zoom(dir, cx) {
             return;
         }
-        if over_file {
-            let now = self.settings["editorFontSize"].as_f64().unwrap_or(13.);
-            let next = if dir == 0 { 13. } else { (now + dir as f64).clamp(8., 32.) };
-            return self.set_settings(move |s| s["editorFontSize"] = json!(next as u32), cx);
+        // Only text sizes: an image, a hex dump, a film or a font keep the app's zoom (`[data-font-zoom]`).
+        if over_file && self.tabs.get(self.active).and_then(|t| t.diff.as_ref()).is_some_and(|d| d.shows_code_text()) {
+            return self.code_zoom(dir, cx);
         }
         self.set_zoom(crate::zoom::next_zoom(crate::zoom::percent(), dir), cx);
     }
 
+    /// Ctrl+wheel and Ctrl+= / - / 0 over a file's or a diff's text, or a table: the code size, 1 px a step in 8-32, 0 back
+    /// to 13 (`nextEditorFont`), said in a toast.
+    pub(crate) fn code_zoom(&mut self, dir: i32, cx: &mut Context<Self>) {
+        let now = self.settings["editorFontSize"].as_f64().unwrap_or(13.);
+        let next = if dir == 0 { 13. } else { (now.clamp(8., 32.) + dir as f64).clamp(8., 32.) };
+        if next != now {
+            self.set_settings(move |s| s["editorFontSize"] = json!(next as u32), cx);
+        }
+        crate::ui::toast::show(format!("Code text {} px", next as u32), cx);
+    }
+
+    /// Ctrl+wheel over the open file's code: a step of its size once the wheel's gone far enough.
+    pub(crate) fn code_wheel(&mut self, dy: f32, lines: bool, cx: &mut Context<Self>) {
+        let Some(d) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut()) else { return };
+        let step = code_wheel_step(&mut d.zoom_travel, dy, lines);
+        if step != 0 {
+            self.code_zoom(step, cx);
+        }
+    }
+}
+
+/// A Ctrl+wheel's travel to a step of the code size: 1 (bigger), -1 or 0 (not yet). A notch is one; a touchpad's pixels add
+/// up to 50 (`WHEEL_STEP_PX`).
+pub(crate) fn code_wheel_step(travel: &mut f32, dy: f32, lines: bool) -> i32 {
+    *travel += if lines { dy.signum() * 50. } else { dy };
+    if travel.abs() < 50. {
+        return 0;
+    }
+    let step = if *travel > 0. { 1 } else { -1 };
+    *travel = 0.;
+    step
+}
+
+impl GitVolt {
     pub(crate) fn set_zoom(&mut self, percent: u32, cx: &mut Context<Self>) {
         self.prefs["zoom"] = json!(percent);
         self.save_layout();
@@ -309,5 +342,21 @@ impl GitVolt {
                 }
             })
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::code_wheel_step;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn a_notch_is_a_step_and_a_touchpads_travel_adds_up_to_one() {
+        let mut travel = 0.;
+        assert_eq!(code_wheel_step(&mut travel, 1., true), 1);
+        assert_eq!(code_wheel_step(&mut travel, -3., true), -1);
+        assert_eq!(code_wheel_step(&mut travel, 30., false), 0);
+        assert_eq!(code_wheel_step(&mut travel, 30., false), 1);
+        assert_eq!(code_wheel_step(&mut travel, -49., false), 0, "it starts over after a step");
     }
 }

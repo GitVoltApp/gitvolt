@@ -805,6 +805,12 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
                         }
                         cx.stop_propagation();
                         let delta = e.delta.pixel_delta(window.line_height());
+                        // Ctrl+wheel sizes the code instead, and doesn't scroll.
+                        if e.modifiers.control {
+                            let lines = matches!(e.delta, ScrollDelta::Lines(_));
+                            entity.update(cx, |this, cx| this.code_wheel(delta.y.as_f32(), lines, cx)).ok();
+                            return;
+                        }
                         let (dx, dy) = (delta.x * MONACO_WHEEL, delta.y * MONACO_WHEEL);
                         entity
                             .update(cx, |this, cx| {

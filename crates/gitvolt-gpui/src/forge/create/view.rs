@@ -483,7 +483,7 @@ pub(crate) fn create_flyout(
                     cx.stop_propagation();
                 }
             }))
-            .child(head)
+            .child(crate::ui::anchor(format!("{}create", crate::ui::toast::FLYOUT_HEAD), head))
             .child(body)
             .when_some(foot, |d, f| {
                 d.child(
@@ -954,28 +954,39 @@ fn create_form(
                     div()
                         .flex()
                         .gap(px(16.))
-                        .child(controls::switch(
+                        .child(flyout_switch(
                             "create-squash",
-                            on_squash,
-                            "Squash commits",
-                            Some(desc_squash.into()),
                             squash.locked || busy,
-                            move |v, _, cx| {
-                                w1.update(cx, |this, cx| this.create_update(tab, cx, move |d| d.squash = Some(v))).ok();
-                            },
+                            controls::switch(
+                                "create-squash",
+                                on_squash,
+                                "Squash commits",
+                                Some(desc_squash.into()),
+                                squash.locked || busy,
+                                None,
+                                move |v, _, cx| {
+                                    w1.update(cx, |this, cx| this.create_update(tab, cx, move |d| d.squash = Some(v)))
+                                        .ok();
+                                },
+                            ),
                         ))
-                        .child(controls::switch(
+                        .child(flyout_switch(
                             "create-delete",
-                            d.delete_source_branch == Some(true),
-                            "Delete the source branch",
-                            Some(format!("On {}, after the merge", d.source_remote).into()),
                             busy,
-                            move |v, _, cx| {
-                                w2.update(cx, |this, cx| {
-                                    this.create_update(tab, cx, move |d| d.delete_source_branch = Some(v))
-                                })
-                                .ok();
-                            },
+                            controls::switch(
+                                "create-delete",
+                                d.delete_source_branch == Some(true),
+                                "Delete the source branch",
+                                Some(format!("On {}, after the merge", d.source_remote).into()),
+                                busy,
+                                None,
+                                move |v, _, cx| {
+                                    w2.update(cx, |this, cx| {
+                                        this.create_update(tab, cx, move |d| d.delete_source_branch = Some(v))
+                                    })
+                                    .ok();
+                                },
+                            ),
                         )),
                 )
                 .into_any_element(),
@@ -1131,4 +1142,12 @@ fn flow_strip(msg: AnyElement, action: Option<AnyElement>) -> AnyElement {
         .child(div().flex_1().min_w_0().child(msg))
         .children(action)
         .into_any_element()
+}
+
+/// A switch in a flyout: an enabled one is a stop of the flyout's Tab ring, by its anchor, so Space and Enter press it.
+pub(crate) fn flyout_switch(key: &'static str, disabled: bool, switch: Stateful<Div>) -> AnyElement {
+    if disabled {
+        return switch.into_any_element();
+    }
+    crate::ui::anchor(key, switch).into_any_element()
 }

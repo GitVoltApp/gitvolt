@@ -191,3 +191,30 @@ fn a_click_places_the_caret_and_a_drag_selects(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(point(px(280.), y), MouseButton::Left, Modifiers::none());
     view.read_with(&cx, |h, cx| assert_eq!(h.input.read(cx).buffer.sel, 0..10));
 }
+
+#[gpui::test]
+fn ctrl_shift_enter_submits_with_shift(cx: &mut TestAppContext) {
+    let (view, mut cx) = host(cx, true);
+    cx.simulate_keystrokes("ctrl-enter ctrl-shift-enter");
+    cx.run_until_parked();
+    let events = view.read_with(&cx, |h, _| h.events.clone());
+    assert!(events.contains(&InputEvent::Submit { shift: false, ctrl: true }));
+    assert!(events.contains(&InputEvent::Submit { shift: true, ctrl: true }), "reply and resolve's key");
+}
+
+#[gpui::test]
+fn a_read_only_field_selects_and_copies_but_takes_no_edit(cx: &mut TestAppContext) {
+    let (view, mut cx) = host(cx, false);
+    view.update(&mut cx, |h, cx| {
+        h.input.update(cx, |i, cx| {
+            i.set_text("1.0", cx);
+            i.set_read_only(true);
+        })
+    });
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("backspace ctrl-z ctrl-a ctrl-x");
+    cx.run_until_parked();
+    view.read_with(&cx, |h, cx| assert_eq!(h.input.read(cx).text(), "1.0"));
+    cx.simulate_keystrokes("ctrl-a ctrl-c");
+    assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("1.0"));
+}

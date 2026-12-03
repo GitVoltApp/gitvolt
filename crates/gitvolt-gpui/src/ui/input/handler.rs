@@ -71,7 +71,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.disabled {
+        if self.disabled || self.read_only {
             return;
         }
         let range = range.map(|r| self.buffer.range_from_utf16(&r));

@@ -174,6 +174,7 @@ impl MdView {
         );
         let changed = link != st.hover_link || code != st.hover_code || copy != st.hover_copy || load != st.hover_load;
         let link_changed = link != st.hover_link;
+        let copy_changed = copy != st.hover_copy;
         st.hover_link = link;
         st.hover_code = code;
         st.hover_copy = copy;
@@ -229,6 +230,18 @@ impl MdView {
                     cx,
                 ),
                 None => tooltip::hide(cx),
+            }
+        }
+        // The code block's Copy, under it (`MdCode.tsx`'s tooltip).
+        if copy_changed {
+            match copy {
+                Some(_) => {
+                    let corner = e.position - point(px(hit.copy_at.0), px(hit.copy_at.1));
+                    let b = Bounds::new(corner, size(px(super::COPY_SIZE), px(super::COPY_SIZE)));
+                    tooltip::show_at("Copy", b, tooltip::Placement::Below, cx);
+                }
+                None if link.is_none() => tooltip::hide(cx),
+                None => {}
             }
         }
         if let Some(why) = broken {

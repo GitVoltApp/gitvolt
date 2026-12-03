@@ -110,7 +110,7 @@ enum Slot {
     Chroma,
 }
 
-type OnValue = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+pub(crate) type OnValue = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 pub(crate) struct PickerState {
     key: SharedString,
@@ -243,7 +243,7 @@ fn checker(w: f32, h: f32, cell: f32) -> impl IntoElement {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn open_picker(
+pub(crate) fn open_picker(
     key: SharedString,
     value: &str,
     alpha: bool,

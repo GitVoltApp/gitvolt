@@ -265,7 +265,7 @@ impl GitVolt {
         cx.notify();
     }
 
-    fn toggle_tab_group(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn toggle_tab_group(&mut self, id: &str, cx: &mut Context<Self>) {
         let id = id.to_string();
         self.edit_groups(
             move |g| {

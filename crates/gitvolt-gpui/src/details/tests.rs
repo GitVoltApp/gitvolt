@@ -253,3 +253,99 @@ fn each_status_has_its_glyph_and_colour() {
     assert_eq!(status_icon('T').0, "status-modified");
     assert_eq!(status_icon('U').0, "status-conflicted");
 }
+
+#[test]
+fn a_rename_marks_what_changed_by_whole_words() {
+    let (old, new) = super::rows::rename_highlight("src/Dspn_3uo.js", "src/DYuKwOSt.js");
+    assert_eq!(old, ["src/", "Dspn_3uo", ".js"].map(String::from));
+    assert_eq!(new, ["src/", "DYuKwOSt", ".js"].map(String::from));
+    let (old, new) = super::rows::rename_highlight("a/x", "a/b/x");
+    assert_eq!(old, ["a/", "", "x"].map(String::from), "a side can be empty");
+    assert_eq!(new, ["a/", "b/", "x"].map(String::from));
+    assert_eq!(super::rows::format_change("shots/a.png", "shots/a.webp").as_deref(), Some("PNG → WebP"));
+    assert_eq!(super::rows::format_change("a.png", "b.PNG"), None);
+    assert_eq!(super::rows::format_change("a.txt", "a.png"), None);
+}
+
+/// A window with the commit's `paths` in its list, the keyboard there, the cursor on `cursor`.
+fn list_window(
+    cx: &mut TestAppContext,
+    list: Files,
+) -> (WindowHandle<GitVolt>, VisualTestContext, tokio::runtime::Runtime) {
+    let (window, mut cx, rt) = crate::app::tests::with_rows(cx, 1);
+    window
+        .update(&mut cx, |v, _, cx| {
+            let tab = &mut v.tabs[0];
+            tab.selected = Some(0);
+            tab.files = Some(list);
+            tab.keys = KeyArea::Files;
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    // Again: what's cut off is measured on the frame before.
+    window.update(&mut cx, |_, _, cx| cx.notify()).unwrap();
+    cx.run_until_parked();
+    (window, cx, rt)
+}
+
+fn tip_text(cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| crate::ui::Ui::get(cx).tips.text().map(|t| t.to_string()))
+}
+
+#[gpui::test]
+fn a_renamed_row_tips_both_paths_and_a_folder_its_path_only_when_cut_off(cx: &mut TestAppContext) {
+    let long = "a_folder_whose_name_is_far_too_long_for_the_panel_to_show_it_whole_at_four_hundred_px";
+    let mut renamed = change("src/new.rs");
+    renamed.old_path = Some("src/old.rs".into());
+    let mut list = Files::new(vec![change(&format!("{long}/f")), change("short/g"), renamed], 0, 0);
+    list.cursor = Some(Cursor::File(2));
+    let (_window, mut cx, _rt) = list_window(cx, list);
+    let at = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor(super::view::MENU_AT)).expect("the cursor's row is drawn");
+    cx.simulate_mouse_move(at.origin + point(px(20.), px(-5.)), None, Modifiers::none());
+    assert_eq!(tip_text(&mut cx).as_deref(), Some("filetip:src/old.rs\0src/new.rs\0"), "a card of both paths");
+    let name = |cx: &mut VisualTestContext, key: &str| {
+        cx.update(|_, cx| crate::ui::Ui::get(cx).anchor(&format!("file-list:name:{key}"))).expect("drawn").center()
+    };
+    let short = name(&mut cx, "short");
+    cx.simulate_mouse_move(short, None, Modifiers::none());
+    assert_eq!(tip_text(&mut cx), None, "a name that fits has none");
+    let cut = name(&mut cx, long);
+    cx.simulate_mouse_move(cut, None, Modifiers::none());
+    assert_eq!(tip_text(&mut cx).as_deref(), Some(long));
+}
+
+#[gpui::test]
+fn the_menu_key_opens_the_cursor_rows_menu(cx: &mut TestAppContext) {
+    let mut list = files(&["a/one", "z"]);
+    list.cursor = Some(Cursor::File(1));
+    let (window, mut cx, _rt) = list_window(cx, list);
+    cx.simulate_keystrokes("shift-f10");
+    window.update(&mut cx, |_, _, cx| assert!(crate::ui::menu::is_target("file:z", cx))).unwrap();
+    cx.simulate_keystrokes("escape");
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.with_files(cx, |f| f.cursor = Some(Cursor::Folder("a".into())));
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.simulate_keystrokes("menu");
+    window.update(&mut cx, |_, _, cx| assert!(crate::ui::menu::is_target("folder:a", cx))).unwrap();
+}
+
+#[gpui::test]
+fn view_all_keeps_the_list_until_the_tree_is_in_and_says_when_it_is_slow(cx: &mut TestAppContext) {
+    let mut list = files(&["src/a.rs"]);
+    list.commit = Some("c1".into());
+    let (window, mut cx, _rt) = list_window(cx, list);
+    window.update(&mut cx, |v, _, cx| v.toggle_all_files(cx)).unwrap();
+    cx.run_until_parked();
+    let slow =
+        |cx: &mut VisualTestContext| window.read_with(cx, |v, _| v.tabs[0].files.as_ref().unwrap().tree_slow).unwrap();
+    assert!(!slow(&mut cx));
+    cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    assert!(slow(&mut cx), "the line, once it's taken 150 ms");
+    window.update(&mut cx, |v, _, cx| v.toggle_all_files(cx)).unwrap();
+    assert!(!slow(&mut cx), "off at once");
+}

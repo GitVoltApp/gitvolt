@@ -697,6 +697,12 @@ pub(crate) fn wip_panel(
             .map_or(0, |w| w.files() as usize)
     });
     let branch: Option<SharedString> = tab.graph.as_ref().and_then(|g| g.worktree_branch(&worktree));
+    // A linked worktree's name, its branch's tooltip.
+    let name = tab
+        .graph
+        .as_ref()
+        .and_then(|g| g.rows.iter().find(|r| r.worktree.as_deref() == Some(worktree.as_str())))
+        .and_then(|r| r.wip.as_ref()?.name.clone());
     let ctx = tab.wip_ctx();
     let in_progress = tab.operation().is_some();
     let weak = cx.weak_entity();
@@ -753,7 +759,8 @@ pub(crate) fn wip_panel(
                 .when(armed, |d| d.opacity(0.3))
                 .child(format!("{count} file {}", if count == 1 { "change" } else { "changes" }))
                 .when_some(branch, |d, b| {
-                    d.child("on").child(
+                    d.child("on").child(tip(
+                        name.map_or(SharedString::default(), |n| format!("Worktree {n}").into()),
                         div()
                             .px(px(6.))
                             .rounded(px(3.))
@@ -761,7 +768,7 @@ pub(crate) fn wip_panel(
                             .text_color(theme::text_selected())
                             .truncate()
                             .child(b),
-                    )
+                    ))
                 }),
         )
         .child(
@@ -833,12 +840,18 @@ pub(crate) fn wip_panel(
             )),
         )
         .child(segmented(vec![
-            segment_with_icon("wip-path", "list", "Path", mode == ListMode::Path)
-                .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Path))))
-                .into_any_element(),
-            segment_with_icon("wip-tree", "list-tree", "Tree", mode == ListMode::Tree)
-                .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Tree))))
-                .into_any_element(),
+            tip(
+                crate::details::PATH_TIP,
+                segment_with_icon("wip-path", "list", "Path", mode == ListMode::Path)
+                    .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Path)))),
+            )
+            .into_any_element(),
+            tip(
+                crate::details::TREE_TIP,
+                segment_with_icon("wip-tree", "list-tree", "Tree", mode == ListMode::Tree)
+                    .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Tree)))),
+            )
+            .into_any_element(),
         ]))
         .child(div().absolute().right(px(12.)).top_0().bottom_0().flex().items_center().children(staging_buttons));
     let filter_row = tab.wip.filter_open.then(|| {

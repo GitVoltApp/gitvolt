@@ -15,6 +15,8 @@ pub(super) struct Hit {
     pub(super) summary: Option<u32>,
     pub(super) code: Option<u32>,
     pub(super) copy: Option<u32>,
+    /// How far into the Copy button, from its corner.
+    pub(super) copy_at: (f32, f32),
     pub(super) bar: Option<(u32, f32, f32, f32)>,
     /// A block under it that scrolls sideways, and how far it can.
     pub(super) hblock: Option<(u32, f32)>,
@@ -118,6 +120,7 @@ impl MdState {
                     && (4. ..4. + COPY_SIZE).contains(&y)
                 {
                     hit.copy = Some(c.index);
+                    hit.copy_at = (x - (view_w - 4. - COPY_SIZE), y - 4.);
                 }
                 let scroll = self.hscroll.get(&node.id).copied().unwrap_or(0.);
                 if l.overflow {

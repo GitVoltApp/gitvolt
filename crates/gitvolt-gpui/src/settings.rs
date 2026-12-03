@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 pub(crate) type Commit = Rc<dyn Fn(&mut GitVolt, &str, &mut Context<GitVolt>)>;
+pub(crate) type Cancel = Rc<dyn Fn(&mut GitVolt, &mut Context<GitVolt>)>;
 
 /// A text box that applies on Enter or blur (`fields.tsx` `TextField`, `NumberField`).
 struct Field {
@@ -26,6 +27,8 @@ struct Field {
     /// Each keystroke's text: a live preview.
     draft: Option<Commit>,
     shown: String,
+    /// A page's own field (`FieldInput`): Esc puts `shown` back, then this.
+    cancel: Option<Cancel>,
 }
 
 /// `useSettingsUi`, with what each page keeps while it's on screen.
@@ -39,6 +42,8 @@ pub(crate) struct SettingsUi {
     float_at: (f32, f32),
     float_drag: Option<(Point<Pixels>, (f32, f32))>,
     float_filter: Option<Entity<TextInput>>,
+    /// The floating editor's own Tab ring: what it holds.
+    float_root: Option<FocusHandle>,
     search: Option<Entity<TextInput>>,
     fields: HashMap<String, Field>,
     pub(crate) focus: Option<FocusHandle>,
@@ -52,6 +57,8 @@ pub(crate) struct SettingsUi {
     hold: u64,
     /// A lane being dragged: its index, and where the pointer is over.
     lane_drag: Option<(usize, bool, Point<Pixels>)>,
+    /// The theme card the arrows are on (the radio group's roving stop), by its theme's id.
+    card_cursor: Option<String>,
     /// `custom-<hex>` counter for a test; a new id's randomness otherwise.
     fonts: Option<Rc<Vec<Value>>>,
     fonts_loading: bool,
@@ -59,6 +66,8 @@ pub(crate) struct SettingsUi {
     font_preview: Option<String>,
     /// The Tab stops of a page's switches and selects.
     stops: HashMap<&'static str, FocusHandle>,
+    /// The Tab stops of a page's own controls, by a key of the page's (a grip, a lane, an option's switch).
+    item_stops: HashMap<String, FocusHandle>,
     font_draft: HashMap<String, String>,
     font_asked: HashSet<String>,
     /// Editor pickers' custom command: what's being typed, its error.
@@ -86,6 +95,7 @@ impl Default for SettingsUi {
             float_at: (0., 0.),
             float_drag: None,
             float_filter: None,
+            float_root: None,
             search: None,
             fields: HashMap::new(),
             focus: None,
@@ -96,11 +106,13 @@ impl Default for SettingsUi {
             float_all: None,
             hold: 0,
             lane_drag: None,
+            card_cursor: None,
             fonts: None,
             fonts_loading: false,
             font_picker: None,
             font_preview: None,
             stops: Default::default(),
+            item_stops: HashMap::new(),
             font_draft: HashMap::new(),
             font_asked: HashSet::new(),
             editor_custom: HashMap::new(),
@@ -252,12 +264,22 @@ impl GitVolt {
                         d(this, &text, cx);
                     }
                 }
+                // Only a reverting field claims it.
+                InputEvent::Escape => {
+                    let Some(f) = this.settings_ui.fields.get(&key) else { return };
+                    let (shown, cancel) = (f.shown.clone(), f.cancel.clone());
+                    input.update(cx, |i, cx| i.set_text(&shown, cx));
+                    if let Some(c) = cancel {
+                        c(this, cx);
+                    }
+                    cx.notify();
+                }
                 _ => {}
             })
             .detach();
             self.settings_ui.fields.insert(
                 id.to_string(),
-                Field { input, commit: commit.clone(), draft: draft.clone(), shown: value.to_string() },
+                Field { input, commit: commit.clone(), draft: draft.clone(), shown: value.to_string(), cancel: None },
             );
         }
         let f = self.settings_ui.fields.get_mut(id).expect("just made");
@@ -269,6 +291,45 @@ impl GitVolt {
             input.update(cx, |i, cx| i.set_text(value, cx));
         }
         input
+    }
+
+    /// `settings_field` as a page's own (`FieldInput`): Esc puts back what it shows and keeps Settings open, then
+    /// `cancel` runs.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn settings_field_reverting(
+        &mut self,
+        id: &str,
+        value: &str,
+        placeholder: &str,
+        commit: Commit,
+        cancel: Option<Cancel>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextInput> {
+        let input = self.settings_field(id, value, placeholder, commit, None, window, cx);
+        let f = self.settings_ui.fields.get_mut(id).expect("just made");
+        if f.cancel.is_none() {
+            input.update(cx, |i, _| i.set_claim_escape());
+        }
+        f.cancel = Some(cancel.unwrap_or_else(|| Rc::new(|_, _| {})));
+        input
+    }
+
+    /// The field shows its value again at the next frame it isn't focused, whatever it was given last.
+    pub(crate) fn settings_forget_shown(&mut self, id: &str) {
+        if let Some(f) = self.settings_ui.fields.get_mut(id) {
+            f.shown = "\0".into();
+        }
+    }
+
+    /// A page's own Tab stop, by its key: the same one each frame.
+    pub(crate) fn settings_stop(&mut self, key: &str, cx: &mut Context<Self>) -> FocusHandle {
+        if let Some(f) = self.settings_ui.item_stops.get(key) {
+            return f.clone();
+        }
+        let f = cx.focus_handle().tab_stop(true);
+        self.settings_ui.item_stops.insert(key.to_string(), f.clone());
+        f
     }
 
     /// Changes the settings, saves them through the core, and applies what changed (web: `setSettings`).
@@ -324,5 +385,53 @@ impl GitVolt {
         for repo in repos {
             self.recolour_file(repo, cx);
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    /// The app of three rows with Settings open on `page`, its settings and profile these.
+    pub(crate) fn open_on(
+        page: &str,
+        settings: Value,
+        profile: Value,
+        cx: &mut TestAppContext,
+    ) -> (WindowHandle<GitVolt>, VisualTestContext, tokio::runtime::Runtime) {
+        let (window, mut cx, runtime) = crate::app::tests::with_rows(cx, 3);
+        let page = page.to_string();
+        window
+            .update(&mut cx, |v, window, cx| {
+                v.settings = settings;
+                v.profile = profile;
+                v.tabs[0].info = json!({ "commonDir": "/fixture/.git" });
+                v.show_settings(None, window, cx);
+                v.settings_ui.page = page;
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        (window, cx, runtime)
+    }
+
+    /// Gives the keyboard to a page's own stop.
+    pub(crate) fn focus_stop(window: &WindowHandle<GitVolt>, key: &str, cx: &mut VisualTestContext) {
+        window
+            .update(cx, |v, window, cx| {
+                let f = v.settings_stop(key, cx);
+                window.focus(&f, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+    }
+
+    pub(crate) fn stop_focused(window: &WindowHandle<GitVolt>, key: &str, cx: &mut VisualTestContext) -> bool {
+        window.update(cx, |v, window, cx| v.settings_stop(key, cx).is_focused(window)).unwrap()
+    }
+
+    /// A field of the page, by its id.
+    pub(crate) fn field(window: &WindowHandle<GitVolt>, id: &str, cx: &mut VisualTestContext) -> Entity<TextInput> {
+        window.read_with(cx, |v, _| v.settings_ui.fields[id].input.clone()).unwrap()
     }
 }

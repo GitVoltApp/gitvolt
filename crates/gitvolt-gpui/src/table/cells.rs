@@ -165,14 +165,7 @@ pub(super) fn message_cell(
 }
 
 /// The SHA cell: the hash, which copies itself; a press on it doesn't select the row.
-pub(super) fn sha_cell(
-    width: f32,
-    row: &RowView,
-    color: Hsla,
-    selected: bool,
-    group: SharedString,
-    cx: &mut Context<GitVolt>,
-) -> Div {
+pub(super) fn sha_cell(width: f32, row: &RowView, color: Hsla, selected: bool, group: SharedString) -> Div {
     let id = row.id.to_string();
     let base = div()
         .font_family("JetBrains Mono")
@@ -195,13 +188,24 @@ pub(super) fn sha_cell(
         .text_color(color)
         .hover(|d| d.text_color(theme::text_selected()).underline())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |this, _, _, cx| this.copy_text(id.clone(), cx)))
+        // `GraphView.tsx`'s `copySha`: "Copied", where the app's other copies say where to.
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(id.clone()));
+            crate::ui::toast::show("Copied", cx);
+        })
         .child(row.sha.clone());
     base.child(tip("Copy full SHA", button))
 }
 
-/// The row after the last of a truncated graph: loads the next step.
-pub(super) fn load_older_row(repo: u32, loaded: u32, loading: bool, cx: &mut Context<GitVolt>) -> AnyElement {
+/// The row after the last of a truncated graph: loads the next step. `focused`: the keyboard's on it (↓ from the last
+/// row), ringed as the web's `:focus-visible`.
+pub(super) fn load_older_row(
+    repo: u32,
+    loaded: u32,
+    loading: bool,
+    focused: bool,
+    cx: &mut Context<GitVolt>,
+) -> AnyElement {
     let hint =
         if loading { "Loading…".to_string() } else { format!("{} more", with_commas(crate::app::GRAPH_LIMIT)) };
     div()
@@ -216,6 +220,7 @@ pub(super) fn load_older_row(repo: u32, loaded: u32, loading: bool, cx: &mut Con
         .child(
             div()
                 .id("load-older-btn")
+                .relative()
                 .flex()
                 .gap(px(8.))
                 .px(px(8.))
@@ -233,7 +238,20 @@ pub(super) fn load_older_row(repo: u32, loaded: u32, loading: bool, cx: &mut Con
                     ))
                 })
                 .child("Load older commits")
-                .child(div().text_color(theme::text_secondary()).child(hint)),
+                .child(div().text_color(theme::text_secondary()).child(hint))
+                .when(focused, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(-3.))
+                            .bottom(px(-3.))
+                            .left(px(-3.))
+                            .right(px(-3.))
+                            .rounded(px(7.))
+                            .border_2()
+                            .border_color(theme::blue()),
+                    )
+                }),
         )
         .child(format!("{} commits loaded", with_commas(loaded)))
         .into_any_element()

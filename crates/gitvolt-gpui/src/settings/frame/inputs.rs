@@ -210,28 +210,33 @@ pub(super) fn switch_control(this: &mut GitVolt, on: bool, def: &'static Def, cx
     let weak = cx.weak_entity();
     crate::ui::anchor(
         format!("setting:{}", def.id),
-        controls::tabbable(
-            div()
-                .id(ElementId::Name(format!("input-{}", def.id).into()))
-                .role(Role::Switch)
-                .aria_label(def.label)
-                .flex()
-                .flex_none()
-                .p(px(3.))
-                .border_1()
-                .border_color(transparent_black())
-                .rounded(px(6.))
-                .cursor_pointer()
-                .hover(|d| d.bg(theme::control_bg()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    set_bound(this, &def.binding, json!(!on), cx);
-                }))
-                .child(controls::switch_track(on, false)),
-            &focus,
-            move |_, cx| {
-                weak.update(cx, |this, cx| set_bound(this, &def.binding, json!(!on), cx)).ok();
-            },
-        ),
+        div()
+            .id(ElementId::Name(format!("input-{}", def.id).into()))
+            .role(Role::Switch)
+            .aria_label(def.label)
+            .flex()
+            .flex_none()
+            .p(px(3.))
+            .border_1()
+            .border_color(transparent_black())
+            .rounded(px(6.))
+            .cursor_pointer()
+            .hover(|d| d.bg(theme::control_bg()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                set_bound(this, &def.binding, json!(!on), cx);
+            }))
+            .child(controls::switch_track(on, false))
+            .track_focus(&focus)
+            .focus(|s| s.border_color(theme::blue()))
+            // One flip a press: a held key's repeats don't (`Switch.tsx`).
+            .on_key_down(move |e: &KeyDownEvent, _, cx| {
+                if controls::is_press(e) {
+                    cx.stop_propagation();
+                    if !e.is_held {
+                        weak.update(cx, |this, cx| set_bound(this, &def.binding, json!(!on), cx)).ok();
+                    }
+                }
+            }),
     )
     .into_any_element()
 }
@@ -388,7 +393,12 @@ pub(crate) fn choice_group(
 }
 
 /// `.setting-control button.primary`: Restart GitVolt. Hidden, it keeps its place and takes no press.
-pub(crate) fn restart_button(this: &mut GitVolt, shown: bool, cx: &mut Context<GitVolt>) -> AnyElement {
+pub(crate) fn restart_button(
+    this: &mut GitVolt,
+    shown: bool,
+    window: &Window,
+    cx: &mut Context<GitVolt>,
+) -> AnyElement {
     let button = theme::button_primary();
     let lit = Rgba::from(button);
     let lit = Rgba { r: (lit.r * 1.1).min(1.), g: (lit.g * 1.1).min(1.), b: (lit.b * 1.1).min(1.), a: lit.a };
@@ -417,8 +427,10 @@ pub(crate) fn restart_button(this: &mut GitVolt, shown: bool, cx: &mut Context<G
         .cursor_pointer()
         .hover(move |d| d.bg(lit).border_color(lit))
         .on_click(cx.listener(|this, _, _, cx| this.restart_app(|| Request::RelaunchApp, ANCHOR, cx)));
-    let el = controls::tabbable(el, &focus, move |_, cx| {
+    let el = controls::tabbable_bare(el, &focus, move |_, cx| {
         weak.update(cx, |this, cx| this.restart_app(|| Request::RelaunchApp, ANCHOR, cx)).ok();
     });
+    // `.setting-control button.primary:focus-visible`: 2 px, a pixel off it.
+    let el = super::focus_ring(el, &focus, 4., window);
     crate::ui::anchor(ANCHOR, el).into_any_element()
 }

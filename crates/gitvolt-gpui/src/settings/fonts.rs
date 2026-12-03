@@ -726,7 +726,10 @@ pub(crate) fn font_picker_overlay(
     let anchor = crate::ui::Ui::get(cx).anchor(&format!("setting:{role}"));
     let vp = window.viewport_size();
     const ROW: f32 = 26.;
-    let chrome = 40. + if monospace { 26. } else { 0. } + 4.;
+    // `.picker-empty` under the list: only "Custom font list…" is left.
+    let empty =
+        (items.len() == 1).then(|| if this.settings_ui.fonts.is_none() { "Listing the fonts…" } else { "No matches" });
+    let chrome = 40. + if monospace { 26. } else { 0. } + 4. + if empty.is_some() { 30. } else { 0. };
     let rows = (items.len() as f32 * ROW).min(312.);
     let width = anchor.map_or(320., |a| a.size.width.as_f32());
     let edges = |b: Bounds<Pixels>| (b.left().as_f32(), b.top().as_f32(), b.right().as_f32(), b.bottom().as_f32());
@@ -893,7 +896,8 @@ pub(crate) fn font_picker_overlay(
                     .child("Show all fonts"),
             )
         })
-        .child(body);
+        .child(body)
+        .children(empty.map(|t| div().px(px(10.)).py(px(6.)).text_color(theme::text_disabled()).child(t)));
     Some(
         div()
             .id("font-layer")

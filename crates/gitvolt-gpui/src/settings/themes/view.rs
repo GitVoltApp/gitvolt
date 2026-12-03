@@ -63,16 +63,15 @@ fn colour_row(
         cx,
     );
     let key = format!("{}colour-value:{token}", if compact { "float-" } else { "" });
+    let field_key = key.clone();
     let input = this.settings_field(
         &key,
         &shown,
         "",
         Rc::new(move |v, text, cx| {
             let Some(typed) = typed_colour(text) else {
-                // Not a colour: back to what it was.
-                if let Some(f) = v.settings_ui.fields.values_mut().find(|f| f.shown == text) {
-                    f.shown = "\0".into();
-                }
+                // Not a colour: back to what it was, once it's left (the next frame sets an unfocused field's text).
+                v.settings_forget_shown(&field_key);
                 cx.notify();
                 return;
             };
@@ -262,42 +261,56 @@ fn colour_list(
     list.into_any_element()
 }
 
-/// Drag one to reorder, click to change it in the picker (web: `LaneColours`).
-fn lane_colours(this: &mut GitVolt, compact: bool, cx: &mut Context<GitVolt>) -> AnyElement {
+/// Drag one to reorder, click to change it in the picker (web: `LaneColours`). Each is a Tab stop: Alt+←/→ moves it, the
+/// keyboard going along, and Enter or Space opens its picker.
+fn lane_colours(this: &mut GitVolt, compact: bool, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
     let (def, _) = this.edited_theme();
     let lanes: Vec<Col> = def.graph.clone();
+    let n = lanes.len();
     let mut row = div().relative().flex().gap(px(if compact { 4. } else { 6. }));
     for (i, c) in lanes.iter().enumerate() {
         let c = *c;
         let graph: Vec<Col> = lanes.clone();
         let weak = cx.weak_entity();
+        let on_preview: colour::OnValue = Rc::new(move |v, _, cx| {
+            if let Some(n) = Col::parse(v) {
+                let mut g = graph.clone();
+                g[i] = n;
+                theme::preview(Some(ThemePatch { colors: Vec::new(), graph: Some(g) }));
+                cx.refresh_windows();
+            }
+        });
+        let on_commit: colour::OnValue = Rc::new(move |v, _, cx| {
+            preview_colour(None, None, cx);
+            let v = v.to_string();
+            weak.update(cx, |this, cx| {
+                if Col::parse(&v) != Some(c) {
+                    this.set_lane_colour(i, &v, cx);
+                }
+            })
+            .ok();
+        });
+        let on_cancel: crate::ui::Action = Rc::new(|_, cx| preview_colour(None, None, cx));
+        let (key, label) = (format!("lane-colour:{i}"), format!("Lane {} colour", i + 1));
         let swatch = colour::swatch(
-            format!("lane-colour:{i}"),
+            key.clone(),
             &c.css(),
-            format!("Lane {} colour", i + 1),
+            label.clone(),
             false,
             if compact { 18. } else { 24. },
-            Rc::new(move |v, _, cx| {
-                if let Some(n) = Col::parse(v) {
-                    let mut g = graph.clone();
-                    g[i] = n;
-                    theme::preview(Some(ThemePatch { colors: Vec::new(), graph: Some(g) }));
-                    cx.refresh_windows();
-                }
-            }),
-            Rc::new(move |v, _, cx| {
-                preview_colour(None, None, cx);
-                let v = v.to_string();
-                weak.update(cx, |this, cx| {
-                    if Col::parse(&v) != Some(c) {
-                        this.set_lane_colour(i, &v, cx);
-                    }
-                })
-                .ok();
-            }),
-            Rc::new(|_, cx| preview_colour(None, None, cx)),
+            on_preview.clone(),
+            on_commit.clone(),
+            on_cancel.clone(),
             cx,
         );
+        let focus = this.settings_stop(&lane_key(compact, i), cx);
+        // `.colour-swatch:focus-visible`: the swatch's own border goes blue.
+        let ring = focus.is_focused(window) && window.last_input_was_keyboard();
+        let swatch = div().relative().flex().child(swatch).when(ring, |d| {
+            d.child(
+                div().absolute().top_0().left_0().size_full().rounded(px(4.)).border_1().border_color(theme::blue()),
+            )
+        });
         let dragging = this.settings_ui.lane_drag.is_some_and(|d| d.0 == i && d.1);
         row = row.child(crate::ui::anchor(
             format!("lane:{i}"),
@@ -319,6 +332,7 @@ fn lane_colours(this: &mut GitVolt, compact: bool, cx: &mut Context<GitVolt>) ->
                 })
                 .when(compact, |d| d.p(px(3.)))
                 .cursor_grab()
+                .track_focus(&focus)
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -326,6 +340,19 @@ fn lane_colours(this: &mut GitVolt, compact: bool, cx: &mut Context<GitVolt>) ->
                         this.settings_ui.lane_drag = Some((i, false, e.position));
                     }),
                 )
+                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+                    if let Some(step) = crate::settings::frame::reorder_step(e, false) {
+                        cx.stop_propagation();
+                        this.step_lane(compact, i, step, n, window, cx);
+                    } else if controls::is_press(e) {
+                        cx.stop_propagation();
+                        if !e.is_held {
+                            let (k, l) = (SharedString::from(key.clone()), SharedString::from(label.clone()));
+                            let (p, m, x) = (on_preview.clone(), on_commit.clone(), on_cancel.clone());
+                            colour::open_picker(k, &c.css(), false, l, p, m, x, window, cx);
+                        }
+                    }
+                }))
                 .child(swatch)
                 .when(!compact, |d| {
                     d.child(
@@ -342,6 +369,44 @@ fn lane_colours(this: &mut GitVolt, compact: bool, cx: &mut Context<GitVolt>) ->
     }
     row.into_any_element()
 }
+
+fn lane_key(compact: bool, i: usize) -> String {
+    format!("lane:{compact}:{i}")
+}
+
+impl GitVolt {
+    /// Alt+←/→ on lane `from`: one place along, the keyboard going with it.
+    fn step_lane(
+        &mut self,
+        compact: bool,
+        from: usize,
+        step: isize,
+        n: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(to) = from.checked_add_signed(step).filter(|t| *t < n) else { return };
+        self.move_lane(from, to, cx);
+        let f = self.settings_stop(&lane_key(compact, to), cx);
+        window.focus(&f, cx);
+    }
+
+    /// The floating editor's own stops have the keyboard: the app's shortcuts leave their keys to them (Alt+← there moves
+    /// the panel or a lane, not back).
+    pub(crate) fn float_has_keys(&self, window: &Window) -> bool {
+        let ui = &self.settings_ui;
+        ui.floating
+            && ui
+                .item_stops
+                .iter()
+                .any(|(k, f)| (k == FLOAT_BAR || k.starts_with("lane:true:")) && f.is_focused(window))
+    }
+}
+
+const FLOAT_BAR: &str = "theme-float-bar";
+pub(super) const EDIT_MODE: &str = "theme-edit-mode";
+/// How far Alt+an arrow moves the floating editor.
+const FLOAT_STEP: f32 = 16.;
 
 /// A card's picture of a theme, in that theme's own colours.
 fn card_preview(def: &ThemeDef) -> Div {
@@ -369,7 +434,21 @@ fn card_preview(def: &ThemeDef) -> Div {
         )
 }
 
-fn theme_cards(this: &mut GitVolt, cx: &mut Context<GitVolt>) -> AnyElement {
+/// Where the theme cards' arrows go from card `at` of `n` (`ThemeCards`): along, not round; Home and End to the ends.
+fn next_card(key: &str, at: usize, n: usize) -> Option<usize> {
+    let last = n.checked_sub(1)?;
+    match key {
+        "right" | "down" => Some((at + 1).min(last)),
+        "left" | "up" => Some(at.saturating_sub(1)),
+        "home" => Some(0),
+        "end" => Some(last),
+        _ => None,
+    }
+}
+
+/// The themes as cards, a radio group (`ThemeCards`): one Tab stop, on the card the arrows were last on, else the chosen
+/// one; the arrows, Home and End move along them, Space or Enter chooses, as a click does.
+fn theme_cards(this: &mut GitVolt, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
     let (current, _) = this.edited_theme();
     let list = customs(this);
     let mut cards: Vec<(ThemeDef, bool)> = theme::builtins().iter().map(|t| (t.clone(), false)).collect();
@@ -378,11 +457,48 @@ fn theme_cards(this: &mut GitVolt, cx: &mut Context<GitVolt>) -> AnyElement {
     // `repeat(auto-fill, minmax(150px, 1fr))`, gap 10.
     let cols = (((width + 10.) / 160.).floor() as usize).max(1);
     let card_w = (width - (cols as f32 - 1.) * 10.) / cols as f32;
-    let mut grid = div().flex().flex_wrap().gap(px(10.));
+    let ids: Rc<Vec<String>> = Rc::new(cards.iter().map(|c| c.0.id.clone()).collect());
+    let roving = this.settings_ui.card_cursor.clone().filter(|r| ids.contains(r)).unwrap_or_else(|| current.id.clone());
+    let at = ids.iter().position(|i| *i == roving).unwrap_or(0);
+    let focus = this.settings_stop("theme-cards", cx);
+    let ring = focus.is_focused(window) && window.last_input_was_keyboard();
+    let keys = {
+        let ids = ids.clone();
+        cx.listener(move |this: &mut GitVolt, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<GitVolt>| {
+            let m = &e.keystroke.modifiers;
+            if m.alt || m.control || m.platform {
+                return;
+            }
+            let key = e.keystroke.key.as_str();
+            if let Some(to) = next_card(key, at, ids.len()) {
+                cx.stop_propagation();
+                this.settings_ui.card_cursor = Some(ids[to].clone());
+                cx.notify();
+            } else if matches!(key, "space" | "enter") {
+                cx.stop_propagation();
+                if !e.is_held {
+                    let id = ids[at].clone();
+                    this.settings_ui.card_cursor = Some(id.clone());
+                    this.set_settings(move |s| s["theme"] = json!(id), cx);
+                }
+            }
+        })
+    };
+    // The grid's the group too; the paste card in it isn't one of its radios, and is a stop of its own.
+    let mut grid = div()
+        .id("theme-cards")
+        .role(Role::RadioGroup)
+        .aria_label("Theme")
+        .track_focus(&focus)
+        .on_key_down(keys)
+        .flex()
+        .flex_wrap()
+        .gap(px(10.));
     for (i, (def, custom)) in cards.into_iter().enumerate() {
         let checked = def.id == current.id;
         let id = def.id.clone();
         let label = def.label.clone();
+        let focused = ring && i == at;
         grid = grid.child(
             div()
                 .relative()
@@ -391,6 +507,8 @@ fn theme_cards(this: &mut GitVolt, cx: &mut Context<GitVolt>) -> AnyElement {
                     format!("theme-card:{}", def.id),
                     div()
                         .id(("theme-card", i))
+                        .role(Role::RadioButton)
+                        .aria_label(label.clone())
                         .flex()
                         .flex_col()
                         .flex_none()
@@ -407,6 +525,7 @@ fn theme_cards(this: &mut GitVolt, cx: &mut Context<GitVolt>) -> AnyElement {
                         .relative()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let id = id.clone();
+                            this.settings_ui.card_cursor = Some(id.clone());
                             this.set_settings(move |s| s["theme"] = json!(id), cx);
                         }))
                         .child(card_preview(&def))
@@ -426,9 +545,9 @@ fn theme_cards(this: &mut GitVolt, cx: &mut Context<GitVolt>) -> AnyElement {
                                     d.child(div().flex_none().text_color(theme::text_secondary()).child("✎"))
                                 }),
                         ),
-                    // The CSS's outline: 2 px, a pixel off the card.
+                    // The CSS's outline: 2 px, a pixel off the card; `:focus-visible`'s over the chosen one's.
                 ))
-                .when(checked, |d| {
+                .when(checked || focused, |d| {
                     d.child(
                         div()
                             .absolute()
@@ -438,42 +557,58 @@ fn theme_cards(this: &mut GitVolt, cx: &mut Context<GitVolt>) -> AnyElement {
                             .bottom(px(-3.))
                             .rounded(px(11.))
                             .border_2()
-                            .border_color(theme::blue()),
+                            .border_color(if focused { theme::focus_outline() } else { theme::blue() }),
                     )
                 }),
         );
     }
+    // A Tab stop of its own, after the group's: Space or Enter pastes.
+    let paste_focus = this.settings_stop("theme-paste", cx);
+    let paste = |this: &mut GitVolt, cx: &mut Context<GitVolt>| {
+        let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+        this.paste_theme(&text, cx);
+    };
     grid.child(crate::ui::anchor(
         "theme-paste",
-        div()
-            .id("theme-paste")
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(card_w))
-            .h(px(98.))
-            .items_center()
-            .justify_center()
-            .gap(px(4.))
-            .rounded(px(8.))
-            .border_1()
-            .border_dashed()
-            .border_color(theme::section_border())
-            .text_color(theme::text_secondary())
-            .cursor_pointer()
-            .hover(|d| d.text_color(theme::text_selected()).border_color(theme::text_secondary()))
-            .on_click(cx.listener(|this, _, _, cx| {
-                let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
-                this.paste_theme(&text, cx);
-            }))
-            .child(icon("clipboard-paste", 16., theme::text_secondary()))
-            .child("Paste a theme")
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(theme::text_disabled())
-                    .child(format!("or {} on this page", crate::commands::display_chord("Mod+V"))),
-            ),
+        crate::settings::frame::focus_ring(
+            div()
+                .id("theme-paste")
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w(px(card_w))
+                .h(px(98.))
+                .items_center()
+                .justify_center()
+                .gap(px(4.))
+                .rounded(px(8.))
+                .border_1()
+                .border_dashed()
+                .border_color(theme::section_border())
+                .text_color(theme::text_secondary())
+                .cursor_pointer()
+                .hover(|d| d.text_color(theme::text_selected()).border_color(theme::text_secondary()))
+                .on_click(cx.listener(move |this, _, _, cx| paste(this, cx)))
+                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                    if controls::is_press(e) {
+                        cx.stop_propagation();
+                        if !e.is_held {
+                            paste(this, cx);
+                        }
+                    }
+                }))
+                .child(icon("clipboard-paste", 16., theme::text_secondary()))
+                .child("Paste a theme")
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme::text_disabled())
+                        .child(format!("or {} on this page", crate::commands::display_chord("Mod+V"))),
+                ),
+            &paste_focus,
+            8.,
+            window,
+        ),
     ))
     .into_any_element()
 }
@@ -500,24 +635,38 @@ fn strip_button(id: &'static str, label: &'static str) -> Stateful<Div> {
 /// Under the cards: for a custom theme, its name and what to do with it; for a built-in, a line and Edit mode.
 fn editing_strip(this: &mut GitVolt, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
     let (def, custom) = this.edited_theme();
+    // A Tab stop: Done gives the keyboard back to it (`data-float-opener`).
+    let opener = this.settings_stop(EDIT_MODE, cx);
+    let weak = cx.weak_entity();
     let edit_mode = crate::ui::anchor(
-        "theme-edit-mode",
-        div()
-            .id("theme-edit-mode")
-            .flex()
-            .flex_none()
-            .items_center()
-            .px(px(12.))
-            .py(px(4.))
-            .rounded(px(4.))
-            .border_1()
-            .border_color(theme::button_primary())
-            .bg(theme::button_primary())
-            .text_color(theme::text_on_accent())
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, window, cx| this.open_floating_editor(window, cx)))
-            .child("Edit mode"),
+        EDIT_MODE,
+        crate::settings::frame::focus_ring(
+            controls::tabbable_bare(
+                div()
+                    .id("theme-edit-mode")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .px(px(12.))
+                    .py(px(4.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(theme::button_primary())
+                    .bg(theme::button_primary())
+                    .text_color(theme::text_on_accent())
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| this.open_floating_editor(window, cx)))
+                    .child("Edit mode"),
+                &opener,
+                move |window, cx| {
+                    weak.update(cx, |this, cx| this.open_floating_editor(window, cx)).ok();
+                },
+            ),
+            &opener,
+            4.,
+            window,
+        ),
     );
     let Some(custom) = custom else {
         return div()
@@ -714,9 +863,9 @@ fn live_preview(cx: &App) -> AnyElement {
 
 /// Settings › Theme's body.
 pub(crate) fn theme_body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
-    let cards = theme_cards(this, cx);
+    let cards = theme_cards(this, window, cx);
     let strip = editing_strip(this, window, cx);
-    let lanes = lane_colours(this, false, cx);
+    let lanes = lane_colours(this, false, window, cx);
     let colours = colour_list(this, "", false, None, window, cx);
     let wide = window.viewport_size().width.as_f32() > 900.;
     vec![
@@ -782,13 +931,52 @@ pub(crate) fn floating_editor(this: &mut GitVolt, window: &mut Window, cx: &mut 
     let q = filter.read(cx).text().to_string();
     let lanes = q.trim().is_empty() || "graph lanes".contains(&q.trim().to_lowercase());
     let extra = lanes.then(|| {
-        let l = lane_colours(this, true, cx);
+        let l = lane_colours(this, true, window, cx);
         div().child(colour_group_title("Graph lanes")).child(l).into_any_element()
     });
     let list = colour_list(this, &q, true, extra, window, cx);
     let h = 560f32.min(viewport.height.as_f32() * 0.8);
+    let bar_focus = this.settings_stop(FLOAT_BAR, cx);
+    let (done_focus, done_weak) = (this.settings_stop("theme-float-done", cx), cx.weak_entity());
+    let root = this.settings_ui.float_root.get_or_insert_with(|| cx.focus_handle()).clone();
+    let bar_ring = bar_focus.is_focused(window) && window.last_input_was_keyboard();
     let bar = div()
         .id("theme-float-bar")
+        .relative()
+        .role(Role::Group)
+        .aria_label(format!("Move the {} editor", def.label))
+        .track_focus(&bar_focus)
+        // Alt+an arrow moves it, while the bar has the keyboard.
+        .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+            let m = &e.keystroke.modifiers;
+            if !m.alt || m.control || m.platform || m.shift {
+                return;
+            }
+            let (dx, dy) = match e.keystroke.key.as_str() {
+                "left" => (-FLOAT_STEP, 0.),
+                "right" => (FLOAT_STEP, 0.),
+                "up" => (0., -FLOAT_STEP),
+                "down" => (0., FLOAT_STEP),
+                _ => return,
+            };
+            cx.stop_propagation();
+            let at = this.settings_ui.float_at;
+            this.settings_ui.float_at = in_window(at.0 + dx, at.1 + dy, window.viewport_size());
+            cx.notify();
+        }))
+        // `.theme-float-bar:focus-visible`: an inset ring.
+        .when(bar_ring, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .rounded_t(px(8.))
+                    .border_2()
+                    .border_color(theme::focus_outline()),
+            )
+        })
         .flex()
         .flex_none()
         .items_center()
@@ -819,21 +1007,33 @@ pub(crate) fn floating_editor(this: &mut GitVolt, window: &mut Window, cx: &mut 
         )
         .child(crate::ui::anchor(
             "theme-float-done",
-            div()
-                .id("theme-float-done")
-                .flex()
-                .flex_none()
-                .px(px(10.))
-                .py(px(3.))
-                .rounded(px(4.))
-                .border_1()
-                .border_color(theme::button_primary())
-                .bg(theme::button_primary())
-                .text_color(theme::text_on_accent())
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|this, _, _, cx| this.floating_done(cx)))
-                .child("Done"),
+            // `.theme-float-done:focus-visible`: a ring off it, as its border is its fill.
+            crate::settings::frame::focus_ring(
+                controls::tabbable_bare(
+                    div()
+                        .id("theme-float-done")
+                        .flex()
+                        .flex_none()
+                        .px(px(10.))
+                        .py(px(3.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(theme::button_primary())
+                        .bg(theme::button_primary())
+                        .text_color(theme::text_on_accent())
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, _, cx| this.floating_done(cx)))
+                        .child("Done"),
+                    &done_focus,
+                    move |_, cx| {
+                        done_weak.update(cx, |this, cx| this.floating_done(cx)).ok();
+                    },
+                ),
+                &done_focus,
+                4.,
+                window,
+            ),
         ));
     let find = {
         let weak = cx.weak_entity();
@@ -868,13 +1068,18 @@ pub(crate) fn floating_editor(this: &mut GitVolt, window: &mut Window, cx: &mut 
         .text_size(px(12.))
         .text_color(theme::text_normal())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-            let k = &e.keystroke;
-            if k.key == "escape" && !k.modifiers.modified() {
-                cx.stop_propagation();
-                this.floating_done(cx);
-            }
-        }))
+        // Its own Tab ring (the bar, Done, the find box, the lanes), as a dialog's; Esc is Done.
+        .key_context("Modal")
+        .track_focus(&root)
+        .on_action({
+            let root = root.clone();
+            move |_: &crate::ui::modal::FocusNext, window, cx| crate::ui::modal::step_focus(&root, false, window, cx)
+        })
+        .on_action({
+            let root = root.clone();
+            move |_: &crate::ui::modal::FocusPrev, window, cx| crate::ui::modal::step_focus(&root, true, window, cx)
+        })
+        .on_action(cx.listener(|this, _: &crate::ui::modal::CloseModal, _, cx| this.floating_done(cx)))
         .child(crate::settings::frame::release_listener(cx))
         .child(bar)
         .child(find)
@@ -891,4 +1096,87 @@ pub(crate) fn floating_editor(this: &mut GitVolt, window: &mut Window, cx: &mut 
                 .child(list),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::test_support::{field, focus_stop, open_on, stop_focused};
+    use std::prelude::v1::test;
+
+    fn chosen(window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext) -> String {
+        window.read_with(cx, |v, _| v.edited_theme().0.id).unwrap()
+    }
+
+    #[test]
+    fn the_cards_arrows_go_along_not_round() {
+        assert_eq!(next_card("right", 2, 3), Some(2));
+        assert_eq!(next_card("down", 0, 3), Some(1));
+        assert_eq!(next_card("left", 0, 3), Some(0));
+        assert_eq!(next_card("end", 0, 3), Some(2));
+        assert_eq!(next_card("home", 2, 3), Some(0));
+        assert_eq!(next_card("a", 0, 3), None);
+    }
+
+    #[gpui::test]
+    fn the_theme_cards_are_one_stop_the_arrows_move_and_enter_or_space_chooses(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = open_on("theme", json!({}), json!({}), cx);
+        let ids: Vec<String> = theme::builtins().iter().map(|t| t.id.clone()).collect();
+        let start = ids.iter().position(|i| *i == chosen(&window, &mut cx)).unwrap();
+        focus_stop(&window, "theme-cards", &mut cx);
+        cx.simulate_keystrokes("right");
+        assert_eq!(chosen(&window, &mut cx), ids[start], "the arrows only move");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(chosen(&window, &mut cx), ids[(start + 1).min(ids.len() - 1)]);
+        cx.simulate_keystrokes("end space");
+        assert_eq!(chosen(&window, &mut cx), *ids.last().unwrap());
+        cx.simulate_keystrokes("home left enter");
+        assert_eq!(chosen(&window, &mut cx), ids[0]);
+    }
+
+    #[gpui::test]
+    fn alt_and_an_arrow_moves_a_lane_and_the_keyboard_goes_along(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = open_on("theme", json!({}), json!({}), cx);
+        let lanes = |cx: &mut VisualTestContext| window.read_with(cx, |v, _| v.edited_theme().0.graph).unwrap();
+        let before = lanes(&mut cx);
+        focus_stop(&window, &lane_key(false, 0), &mut cx);
+        cx.simulate_keystrokes("alt-right");
+        let after = lanes(&mut cx);
+        assert_eq!((after[0], after[1]), (before[1], before[0]));
+        assert!(stop_focused(&window, &lane_key(false, 1), &mut cx), "the keyboard went with it");
+        cx.simulate_keystrokes("alt-left");
+        assert_eq!(lanes(&mut cx), before);
+        cx.simulate_keystrokes("alt-left");
+        assert_eq!(lanes(&mut cx), before, "the first stays first");
+    }
+
+    #[gpui::test]
+    fn the_floating_editor_moves_by_alt_and_an_arrow_and_done_gives_edit_mode_the_keyboard(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = open_on("theme", json!({}), json!({}), cx);
+        window.update(&mut cx, |v, window, cx| v.open_floating_editor(window, cx)).unwrap();
+        cx.run_until_parked();
+        focus_stop(&window, FLOAT_BAR, &mut cx);
+        cx.simulate_keystrokes("alt-left alt-up alt-left");
+        let at = window.read_with(&cx, |v, _| v.settings_ui.float_at).unwrap();
+        assert_eq!(at, (-2. * FLOAT_STEP, -FLOAT_STEP), "moved, not sent back by the app's Alt+←");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!window.read_with(&cx, |v, _| v.settings_ui.floating).unwrap());
+        assert!(stop_focused(&window, EDIT_MODE, &mut cx), "Edit mode has the keyboard back");
+    }
+
+    #[gpui::test]
+    fn a_colour_box_that_isnt_a_colour_goes_back_when_left(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = open_on("theme", json!({}), json!({}), cx);
+        let key = format!("colour-value:{}", CORE_COLOURS[0].1);
+        let input = field(&window, &key, &mut cx);
+        let was = input.read_with(&cx, |i, _| i.text().to_string());
+        window.update(&mut cx, |_, window, cx| window.focus(&input.read(cx).focus.clone(), cx)).unwrap();
+        cx.simulate_input("zz");
+        cx.simulate_keystrokes("enter");
+        assert_ne!(input.read_with(&cx, |i, _| i.text().to_string()), was, "Enter leaves it, marked");
+        window.update(&mut cx, |v, window, cx| window.focus(&v.settings_ui.focus.clone().unwrap(), cx)).unwrap();
+        cx.run_until_parked();
+        assert_eq!(input.read_with(&cx, |i, _| i.text().to_string()), was);
+    }
 }

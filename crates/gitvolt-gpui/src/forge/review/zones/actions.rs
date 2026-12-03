@@ -48,7 +48,7 @@ impl GitVolt {
         let (api, rt, retired) = (self.api.clone(), self.rt.clone(), self.retired_images.clone());
         let field = cx.new(|cx| MarkdownField::new(opts, api, rt, retired, cx));
         cx.subscribe(&field, move |v, _, e: &FieldEvent, cx| match e {
-            FieldEvent::Submit => submit(v, cx),
+            FieldEvent::Submit { .. } => submit(v, cx),
             FieldEvent::Changed => cx.notify(),
             FieldEvent::Blurred => {}
         })

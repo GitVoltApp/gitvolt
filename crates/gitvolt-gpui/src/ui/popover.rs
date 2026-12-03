@@ -11,7 +11,8 @@ use gpui::prelude::*;
 use gpui::*;
 use std::time::Instant;
 
-/// One answer. `danger`: it arms in place before it goes.
+/// One answer. `danger`: it arms in place before it goes. `quiet`: not a way forward (Details), a text link at the end
+/// of the body.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Choice {
     pub(crate) id: SharedString,
@@ -19,6 +20,7 @@ pub(crate) struct Choice {
     pub(crate) primary: bool,
     pub(crate) danger: bool,
     pub(crate) arm: Option<SharedString>,
+    pub(crate) quiet: bool,
     pub(crate) disabled: bool,
 }
 
@@ -49,8 +51,11 @@ pub(crate) struct Popover {
     armed_choice: Option<SharedString>,
 }
 
-/// `(id, label, kind)`s in the row's order: Cancel first, the safe answer last.
-fn buttons(p: &Popover) -> Vec<(SharedString, SharedString, ButtonKind, bool)> {
+/// One of its controls: `(id, label, kind, enabled, link)`.
+type Button = (SharedString, SharedString, ButtonKind, bool, bool);
+
+/// Its controls in the keyboard's order: the body's links, then the row's buttons, Cancel first and the safe answer last.
+fn buttons(p: &Popover) -> Vec<Button> {
     match &p.kind {
         Kind::Confirm { req, .. } => {
             let kind = match req.tone {
@@ -58,15 +63,21 @@ fn buttons(p: &Popover) -> Vec<(SharedString, SharedString, ButtonKind, bool)> {
                 Tone::Positive => ButtonKind::Positive,
             };
             vec![
-                ("cancel".into(), "Cancel".into(), ButtonKind::Quiet, true),
-                ("confirm".into(), req.confirm_label.clone(), kind, true),
+                ("cancel".into(), "Cancel".into(), ButtonKind::Quiet, true, false),
+                ("confirm".into(), req.confirm_label.clone(), kind, true, false),
             ]
         }
         Kind::Choice { req, .. } => {
-            let mut out = vec![("cancel".into(), SharedString::from("Cancel"), ButtonKind::Quiet, true)];
-            for c in req.choices.iter().rev() {
+            let mut out: Vec<Button> = req
+                .choices
+                .iter()
+                .filter(|c| c.quiet)
+                .map(|c| (c.id.clone(), c.label.clone(), ButtonKind::Quiet, !c.disabled, true))
+                .collect();
+            out.push(("cancel".into(), SharedString::from("Cancel"), ButtonKind::Quiet, true, false));
+            for c in req.choices.iter().rev().filter(|c| !c.quiet) {
                 let kind = if c.danger { ButtonKind::Danger } else { ButtonKind::Positive };
-                out.push((c.id.clone(), c.label.clone(), kind, !c.disabled));
+                out.push((c.id.clone(), c.label.clone(), kind, !c.disabled, false));
             }
             out
         }
@@ -108,20 +119,20 @@ pub(crate) fn ask_choice(
 ) {
     finish(None, window, cx);
     super::arm::disarm(window, cx);
-    let safe = req
-        .choices
-        .iter()
-        .position(|c| c.primary && !c.disabled)
-        .or_else(|| req.choices.iter().position(|c| !c.disabled && !c.danger));
-    let focused = safe.map_or(0, |i| req.choices.len() - i);
-    let popover = Popover {
+    let answers = || req.choices.iter().filter(|c| !c.quiet);
+    let safe = answers()
+        .find(|c| c.primary && !c.disabled)
+        .or_else(|| answers().find(|c| !c.disabled && !c.danger))
+        .map_or_else(|| SharedString::from("cancel"), |c| c.id.clone());
+    let mut popover = Popover {
         kind: Kind::Choice { req, then: Some(Box::new(then)) },
         anchor: anchor.map(Rect::of),
         at: Instant::now(),
-        focused,
+        focused: 0,
         bounds: None,
         armed_choice: None,
     };
+    popover.focused = buttons(&popover).iter().position(|b| b.0 == safe).unwrap_or(0);
     Ui::get_mut(cx).popover = Some(popover);
     cx.refresh_windows();
 }
@@ -263,6 +274,7 @@ pub(super) fn element(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
     };
     let go_focus = hints && tone == Some(Tone::Positive);
     let mut row = div().flex().items_center().justify_end().gap(px(6.)).mt(px(2.));
+    let mut links = Vec::new();
     if hints {
         row = row.child(
             div()
@@ -277,8 +289,12 @@ pub(super) fn element(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
                 .child("cancel"),
         );
     }
-    for (i, (id, label, kind, enabled)) in list.into_iter().enumerate() {
+    for (i, (id, label, kind, enabled, link)) in list.into_iter().enumerate() {
         let click_id = id.clone();
+        if link {
+            links.push(choice_link(id, label, enabled, i == focused));
+            continue;
+        }
         let mut b =
             controls::button(ElementId::Name(SharedString::from(format!("popover-{id}"))), label, kind, enabled)
                 .px(px(12.))
@@ -335,7 +351,7 @@ pub(super) fn element(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
         .child(
             div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text_selected()).child(title),
         )
-        .when_some(body, |d, t| d.child(div().text_size(px(12.5)).text_color(theme::text_secondary()).child(t)))
+        .when(body.is_some() || !links.is_empty(), |d| d.child(body_with_links(body, links, cx)))
         .when_some(note, |d, t| d.child(div().mt(px(8.)).child(t)))
         .when_some(option, |d, o| {
             d.child(check_row("popover-option", checked, o.label, |on, _, cx| set_option(on, cx)))
@@ -359,6 +375,46 @@ pub(super) fn element(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
         })
         .into_any_element(),
     )
+}
+
+/// `.choice-link`: a quiet choice, blue text, underlined under the pointer, outlined while the keyboard's on it.
+fn choice_link(id: SharedString, label: SharedString, enabled: bool, focused: bool) -> AnyElement {
+    let click_id = id.clone();
+    super::anchor(
+        format!("popover:{id}"),
+        div()
+            .id(ElementId::Name(SharedString::from(format!("popover-{id}"))))
+            .flex_none()
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .border_1()
+            .m(px(-1.))
+            .border_color(if focused { theme::text_selected() } else { transparent_black() })
+            .text_color(if enabled { theme::blue() } else { theme::text_disabled() })
+            .when(enabled, |d| {
+                d.cursor_pointer()
+                    .hover(|d| d.underline())
+                    .on_click(move |_, window, cx| press(click_id.clone(), false, window, cx))
+            })
+            .child(label),
+    )
+    .into_any_element()
+}
+
+/// The body, its links after its last word, a space apart, on its lines as a paragraph wraps: each word its own box.
+fn body_with_links(body: Option<SharedString>, links: Vec<AnyElement>, cx: &App) -> Div {
+    const SIZE: f32 = 12.5;
+    let space = Ui::get(cx).advance(" ", SIZE, FontWeight::NORMAL);
+    let words =
+        body.iter().flat_map(|b| b.split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>());
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_x(px(space))
+        .text_size(px(SIZE))
+        .text_color(theme::text_secondary())
+        .children(words.map(|w| div().flex_none().whitespace_nowrap().child(w).into_any_element()))
+        .children(links)
 }
 
 fn set_option(on: bool, cx: &mut App) {
@@ -446,6 +502,37 @@ mod tests {
         cx.simulate_keystrokes("escape");
         assert_eq!(got.borrow()[1], None);
         assert!(!cx.update(|_, cx| is_open(cx)));
+    }
+
+    #[gpui::test]
+    fn a_quiet_choice_is_a_link_after_the_body_and_the_keyboard_starts_on_the_safe_one(cx: &mut TestAppContext) {
+        let mut cx = open(cx);
+        let got: Rc<RefCell<Vec<Option<String>>>> = Rc::default();
+        let log = got.clone();
+        let mut req = request();
+        req.body = Some("Pull them in first, or overwrite them.".into());
+        req.choices.push(Choice { id: "details".into(), label: "Details".into(), quiet: true, ..Default::default() });
+        cx.update(|window, cx| {
+            ask_choice(req, None, move |a, _, _| log.borrow_mut().push(a.map(|s| s.to_string())), window, cx)
+        });
+        cx.run_until_parked();
+        let ui = |cx: &mut VisualTestContext, k: &str| cx.update(|_, cx| Ui::get(cx).anchor(k)).expect(k);
+        let (link, cancel) = (ui(&mut cx, "popover:details"), ui(&mut cx, "popover:cancel"));
+        assert!(link.bottom() <= cancel.top(), "the link is in the body, above the buttons: {link:?} {cancel:?}");
+        cx.update(|_, cx| age_for_test(cx));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(*got.borrow(), [Some("rebase".to_string())], "Enter takes the safe answer, not the link");
+        let log = got.clone();
+        let mut req = request();
+        req.choices.push(Choice { id: "details".into(), label: "Details".into(), quiet: true, ..Default::default() });
+        cx.update(|window, cx| {
+            ask_choice(req, None, move |a, _, _| log.borrow_mut().push(a.map(|s| s.to_string())), window, cx)
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| age_for_test(cx));
+        let at = ui(&mut cx, "popover:details").center();
+        cx.simulate_click(at, Modifiers::none());
+        assert_eq!(got.borrow()[1], Some("details".to_string()));
     }
 
     #[gpui::test]

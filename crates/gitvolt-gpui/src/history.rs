@@ -34,6 +34,11 @@ const BLAME_SHARE: f32 = 0.35;
 const BLAME_CACHE: usize = 32;
 const AVATAR_PX: f32 = 16.;
 
+pub(crate) const NO_HISTORY: &str = "No history yet: the file is new";
+pub(crate) const NO_BINARY_BLAME: &str = "Blame isn't available for binary files";
+pub(crate) const NO_LFS_BLAME: &str = "Blame isn't available for files stored with Git LFS";
+const NO_CHANGES_BLAME: &str = "Blame shows on File: pick File to see who last changed each line";
+
 #[derive(Debug, Clone, PartialEq)]
 struct HistoryRow {
     sha: SharedString,
@@ -276,7 +281,17 @@ impl FileHistory {
 
     /// Blame is the file's: off, in place, for a binary and in Changes.
     fn no_blame(&self, diff: Option<&DiffState>) -> bool {
-        self.view == HistoryView::Changes || diff.is_some_and(DiffState::shows_binary)
+        self.no_blame_why(diff).is_some()
+    }
+
+    /// Why Blame is off, as its tooltip says.
+    fn no_blame_why(&self, diff: Option<&DiffState>) -> Option<&'static str> {
+        match diff {
+            Some(d) if d.lfs => Some(NO_LFS_BLAME),
+            Some(d) if d.shows_binary() => Some(NO_BINARY_BLAME),
+            _ if self.view == HistoryView::Changes => Some(NO_CHANGES_BLAME),
+            _ => None,
+        }
     }
 
     /// The strip's width in an editor `width` px wide, while it's reserved: it stays while it loads.

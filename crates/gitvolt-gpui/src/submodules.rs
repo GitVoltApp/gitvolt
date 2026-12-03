@@ -51,7 +51,7 @@ fn unmapped_reason(unmapped: &[String]) -> Option<String> {
 }
 
 /// `SUBMODULE_STATUS_TEXT`.
-fn status_text(status: &str) -> &'static str {
+pub(crate) fn status_text(status: &str) -> &'static str {
     match status {
         "current" => "checked out",
         "newCommits" => "new commits",

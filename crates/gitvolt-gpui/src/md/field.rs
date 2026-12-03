@@ -45,8 +45,10 @@ pub(crate) struct FieldOptions {
 #[derive(Debug, Clone)]
 pub(crate) enum FieldEvent {
     Changed,
-    /// Ctrl+Enter, from the textarea or the preview.
-    Submit,
+    /// Ctrl+Enter, from the textarea or the preview; `shift`: Ctrl+Shift+Enter.
+    Submit {
+        shift: bool,
+    },
     Blurred,
 }
 
@@ -177,7 +179,7 @@ impl MarkdownField {
                 cx.notify();
             }
             InputEvent::Blurred => cx.emit(FieldEvent::Blurred),
-            InputEvent::Submit { ctrl: true, .. } => cx.emit(FieldEvent::Submit),
+            InputEvent::Submit { ctrl: true, shift } => cx.emit(FieldEvent::Submit { shift: *shift }),
             InputEvent::Submit { .. } => self.insert_current(cx),
             InputEvent::Arrow { down, .. } => {
                 let n = self.open_items.borrow().0.len();
@@ -463,9 +465,8 @@ impl Render for MarkdownField {
                 let next = if this.mode == Mode::Write { Mode::Preview } else { Mode::Write };
                 this.show(next, window, cx);
                 cx.stop_propagation();
-            } else if (m.control || m.platform) && !m.shift && !m.alt && k.key == "enter" && this.mode == Mode::Preview
-            {
-                cx.emit(FieldEvent::Submit);
+            } else if (m.control || m.platform) && !m.alt && k.key == "enter" && this.mode == Mode::Preview {
+                cx.emit(FieldEvent::Submit { shift: m.shift });
                 cx.stop_propagation();
             } else if k.key == "tab" && !m.control && !m.alt && !this.open_items.borrow().0.is_empty() {
                 this.insert_current(cx);

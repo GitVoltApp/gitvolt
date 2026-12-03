@@ -164,7 +164,7 @@ impl DiffState {
         let Some(mut edit) = self.edit.take() else { return };
         edit.starts = line_starts(&edit.buffer.text);
         let (encoding, eol_only) =
-            self.data.as_ref().map_or((SharedString::default(), false), |d| (d.encoding.clone(), d.eol_only));
+            self.data.as_ref().map_or((SharedString::default(), None), |d| (d.encoding.clone(), d.eol_only));
         // From the last keystroke's diff when it's still the one shown and nothing else holds it (a colouring may): else whole.
         let previous = match (self.data.take(), edit.built.take()) {
             (Some(d), Some((was, text))) if std::ptr::eq(was.as_ptr(), Arc::as_ptr(&d)) => {
@@ -1023,13 +1023,7 @@ mod tests {
         cx.update(|cx| {
             let mut d = DiffState::new(real_file("x"));
             d.view = ViewKind::Diff;
-            d.set_data(Arc::new(DiffData::build(
-                Some("a\nb\n"),
-                Some("a\nb\n"),
-                false,
-                SharedString::default(),
-                false,
-            )));
+            d.set_data(Arc::new(DiffData::build(Some("a\nb\n"), Some("a\nb\n"), false, SharedString::default(), None)));
             let mut e = EditState::new("a\nb\n", Some("a\nb\n".into()), "h".into(), "/w".into(), cx);
             e.buffer.move_to(2);
             e.buffer.replace(None, "new\n", EditKind::Other);

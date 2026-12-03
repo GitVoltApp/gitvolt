@@ -499,7 +499,7 @@ pub(super) enum OutputTint {
 // ---- The sides' names (`sides.ts`) ----
 
 /// `CONFLICT_SENTENCE`: "Deleted in main (current), modified in feature/x (incoming)".
-pub(super) fn conflict_sentence(kind: &str, current: Option<&str>, incoming: Option<&str>) -> String {
+pub(crate) fn conflict_sentence(kind: &str, current: Option<&str>, incoming: Option<&str>) -> String {
     let c = current.map_or("current".to_string(), |n| format!("{n} (current)"));
     let i = incoming.map_or("incoming".to_string(), |n| format!("{n} (incoming)"));
     match kind {

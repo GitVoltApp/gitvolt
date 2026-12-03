@@ -392,9 +392,121 @@ pub(crate) fn hold_x11_position(_: &dyn raw_window_handle::HasWindowHandle) {
     HOLD_PLACE.set(false);
 }
 
-/// `titleBarMouse`, on an empty space: dragged, it moves the window; a double click does what a title bar's does, a right click shows the window menu.
-/// On Windows the space is the window's caption, and the system moves and maximises (`system_caption`); the menu is
-/// GitVolt's to show. It has nothing that takes a click: a press on it would be the caption's too.
+/// What a double, middle and right click on the title bar do, in GNOME's `action-*-click-titlebar` terms (web: the
+/// `WindowChrome`'s `doubleClick`, `middleClick` and `rightClick`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TitleClicks {
+    pub(crate) double: String,
+    pub(crate) middle: String,
+    pub(crate) right: String,
+}
+
+/// Where the desktop doesn't say (gitvolt-app's `chrome_on`): a double click maximising, a middle click lowering the window
+/// (nothing on Windows) and a right click showing the window menu; on macOS nothing on a middle or right click.
+impl Default for TitleClicks {
+    fn default() -> Self {
+        let (middle, right) = if cfg!(target_os = "macos") {
+            ("none", "none")
+        } else if cfg!(target_os = "windows") {
+            ("none", "menu")
+        } else {
+            ("lower", "menu")
+        };
+        Self { double: "toggle-maximize".into(), middle: middle.into(), right: right.into() }
+    }
+}
+
+static TITLE_CLICKS: std::sync::Mutex<Option<TitleClicks>> = std::sync::Mutex::new(None);
+
+/// The title bar's clicks as last read.
+pub(crate) fn title_clicks() -> TitleClicks {
+    TITLE_CLICKS.lock().ok().and_then(|c| c.clone()).unwrap_or_default()
+}
+
+/// Reads GNOME's title bar settings again, off the UI thread: at the start and whenever the window comes to the front,
+/// so a change in Tweaks applies without a restart. Elsewhere `org.gnome.desktop.wm.preferences` may be installed but
+/// isn't what the window manager reads (gitvolt-app's `is_gnome`).
+pub(crate) fn read_title_clicks() {
+    #[cfg(target_os = "linux")]
+    {
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        if !desktop.split(':').any(|d| d.trim().eq_ignore_ascii_case("gnome")) {
+            return;
+        }
+        std::thread::spawn(|| {
+            let Ok(o) = std::process::Command::new("gsettings")
+                .args(["list-recursively", "org.gnome.desktop.wm.preferences"])
+                .output()
+            else {
+                return;
+            };
+            if o.status.success()
+                && let Ok(mut c) = TITLE_CLICKS.lock()
+            {
+                *c = Some(gnome_clicks(&String::from_utf8_lossy(&o.stdout)));
+            }
+        });
+    }
+}
+
+/// `gsettings list-recursively`'s lines (`schema key value`): the three clicks, the defaults where one's missing.
+fn gnome_clicks(text: &str) -> TitleClicks {
+    let mut c = TitleClicks::default();
+    for line in text.lines() {
+        let mut parts = line.splitn(3, ' ');
+        let (Some(_), Some(key), Some(value)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        let value = value.trim().trim_matches('\'').to_string();
+        match key {
+            "action-double-click-titlebar" => c.double = value,
+            "action-middle-click-titlebar" => c.middle = value,
+            "action-right-click-titlebar" => c.right = value,
+            _ => {}
+        }
+    }
+    c
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TitleAction {
+    Maximize,
+    Minimize,
+    Menu,
+}
+
+/// `runTitleBarAction`: horizontal and vertical maximising count as maximising. `lower` does nothing here (GPUI has no
+/// way to lower a window, and Wayland no request for it), nor do `toggle-shade`, `none` and anything else.
+fn title_action(action: &str) -> Option<TitleAction> {
+    match action {
+        "toggle-maximize" | "toggle-maximize-horizontally" | "toggle-maximize-vertically" => {
+            Some(TitleAction::Maximize)
+        }
+        "minimize" => Some(TitleAction::Minimize),
+        "menu" => Some(TitleAction::Menu),
+        _ => None,
+    }
+}
+
+fn run_title_action(action: &str, at: Point<Pixels>, window: &mut Window) {
+    match title_action(action) {
+        Some(TitleAction::Maximize) => toggle_maximize(window),
+        Some(TitleAction::Minimize) => window.minimize_window(),
+        Some(TitleAction::Menu) => window.show_window_menu(at),
+        None => {}
+    }
+}
+
+/// A double click on the title bar: what the desktop says, on macOS what System Settings says (AppKit reads it).
+pub(crate) fn title_double_click(at: Point<Pixels>, window: &mut Window) {
+    if cfg!(target_os = "macos") {
+        return window.titlebar_double_click();
+    }
+    run_title_action(&title_clicks().double, at, window);
+}
+
+/// `titleBarMouse`, on an empty space: dragged, it moves the window; a double, middle or right click does what the desktop
+/// says a title bar's does (`TitleClicks`). On Windows the space is the window's caption, and the system moves and
+/// maximises (`system_caption`); the menu is GitVolt's to show. It has nothing that takes a click: a press on it would be
+/// the caption's too.
 pub(crate) fn drag_space(el: Stateful<Div>, cx: &mut Context<GitVolt>) -> Stateful<Div> {
     let el = el
         .window_control_area(WindowControlArea::Drag)
@@ -407,18 +519,24 @@ pub(crate) fn drag_space(el: Stateful<Div>, cx: &mut Context<GitVolt>) -> Statef
                 }
                 if e.click_count == 2 {
                     this.window_press = None;
-                    toggle_maximize(window);
+                    title_double_click(e.position, window);
                 } else {
                     this.window_press(e);
                 }
             }),
         )
+        // `onAuxClick`: on the release.
+        .on_mouse_up(MouseButton::Middle, |e, window, _| {
+            if !system_caption(window) {
+                run_title_action(&title_clicks().middle, e.position, window);
+            }
+        })
         .on_mouse_down(MouseButton::Right, |e, window, cx| {
             if system_caption(window) {
                 // Else the system keeps the release, for a menu it doesn't show.
                 cx.stop_propagation();
             } else {
-                window.show_window_menu(e.position);
+                run_title_action(&title_clicks().right, e.position, window);
             }
         });
     #[cfg(target_os = "windows")]
@@ -824,6 +942,21 @@ mod tests {
                 assert!(!crate::ui::Ui::get(cx).popover.is_some(), "nothing unsaved: no question");
             })
             .unwrap();
+    }
+
+    #[test]
+    fn the_title_bar_clicks_follow_gnomes_settings() {
+        let listed = "org.gnome.desktop.wm.preferences action-double-click-titlebar 'minimize'\n\
+                      org.gnome.desktop.wm.preferences action-middle-click-titlebar 'none'\n\
+                      org.gnome.desktop.wm.preferences button-layout 'appmenu:close'\n";
+        let c = gnome_clicks(listed);
+        assert_eq!((c.double.as_str(), c.middle.as_str()), ("minimize", "none"));
+        assert_eq!(c.right, TitleClicks::default().right, "a missing key keeps its default");
+        assert_eq!(title_action(&c.double), Some(TitleAction::Minimize));
+        assert_eq!(title_action("toggle-maximize-vertically"), Some(TitleAction::Maximize));
+        assert_eq!(title_action("menu"), Some(TitleAction::Menu));
+        assert_eq!(title_action("lower"), None);
+        assert_eq!(title_action("toggle-shade"), None);
     }
 
     #[test]

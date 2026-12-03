@@ -334,15 +334,18 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                 let list = uniform_list(
                     ("side-list", p),
                     panel.rows.len(),
-                    cx.processor(move |_, range: Range<usize>, _, cx| {
+                    cx.processor(move |this, range: Range<usize>, _, cx| {
                         let list = &rows[p].rows;
                         range
                             .map(|i| {
+                                // The eye only where hiding does something: not on the trunk or the checked-out branch.
+                                let eye = matches!(&list[i], FlatRow::Item { item, .. } if this.side_item_toggle(item).is_some());
                                 side_row(
                                     &list[i],
                                     i,
                                     kind,
                                     keys_here && cursor == i,
+                                    eye,
                                     sidebar_right,
                                     &weak,
                                     &push,
@@ -444,7 +447,7 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
 }
 
 /// A branch or tag folder's prefix (`deployed-commit/`), what hiding it picks; a remote's name left out.
-fn folder_prefix(kind: SectionKind, key: &str) -> String {
+pub(super) fn folder_prefix(kind: SectionKind, key: &str) -> String {
     let path = key.split_once(':').map_or(key, |x| x.1);
     let path = if kind == SectionKind::Remote { path.split_once('/').map_or("", |x| x.1) } else { path };
     format!("{path}/")
@@ -476,6 +479,7 @@ fn side_row(
     i: usize,
     kind: SectionKind,
     on_key: bool,
+    eye: bool,
     sidebar_right: f32,
     this: &WeakEntity<GitVolt>,
     push: &PushCache,
@@ -524,14 +528,7 @@ fn side_row(
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                        let rows = match &remote {
-                            Some(r) => this.remote_rows(r, &weak),
-                            None => {
-                                let prefix = folder_prefix(kind, &menu_key);
-                                let hidden = this.folder_looks_hidden(kind, &prefix);
-                                vec![this.preset_folder_row(&prefix, kind == SectionKind::Tags, hidden, &weak)]
-                            }
-                        };
+                        let rows = this.side_folder_menu(kind, &menu_key, remote.as_deref(), &weak);
                         menu::open_context_for(menu_key.clone(), rows, e.position, window, cx);
                     }),
                 )
@@ -610,11 +607,7 @@ fn side_row(
                 ItemKind::Mr { mr, .. } => crate::forge::section::state_icon(mr.state, 13.),
             };
             // A branch or tag row's leading icon: an eye-off while the preset hides it; on hover, a button that hides or shows it.
-            let can_eye = !running
-                && matches!(
-                    item.kind,
-                    ItemKind::Local { is_head: false, .. } | ItemKind::Remote { .. } | ItemKind::Tag { .. }
-                );
+            let can_eye = !running && eye;
             let glyph: AnyElement = if can_eye {
                 let rest: AnyElement =
                     if hidden { icon("eye-off", 13., theme::text_disabled()).into_any_element() } else { glyph };
@@ -696,9 +689,12 @@ fn side_row(
                 _ => None,
             };
             let state = match &item.kind {
-                ItemKind::Submodule { status, .. } if status != "current" => Some(status.clone()),
+                ItemKind::Submodule { status, .. } if status != "current" => {
+                    Some(crate::submodules::status_text(status))
+                }
                 _ => None,
             };
+            let submodule = matches!(item.kind, ItemKind::Submodule { .. });
             let mr_number = match &item.kind {
                 ItemKind::Mr { mr, .. } => Some(mr.number),
                 _ => None,
@@ -717,13 +713,29 @@ fn side_row(
                     d.bg(theme::checked_out_row()).text_color(theme::text_selected()).font_weight(FontWeight::SEMIBOLD)
                 })
                 .when(!head, |d| d.hover(|d| d.bg(theme::hover_row())))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
+                    // Alt+click hides or shows a branch or tag, and doesn't select (`altClickBranch`). Here, not on the
+                    // press: a press's stop doesn't keep the click from coming.
+                    if e.modifiers().alt
+                        && matches!(
+                            alt_item.kind,
+                            ItemKind::Local { .. } | ItemKind::Remote { .. } | ItemKind::Tag { .. }
+                        )
+                    {
+                        this.toggle_side_item(&alt_item, cx);
+                        return;
+                    }
                     if let Some(tab) = this.tabs.get_mut(this.active) {
                         tab.side.cursor.insert(kind, i);
                         tab.side.keys = Some(kind);
                     }
                     if let Some(n) = mr_number {
                         this.forge_open_mr(tab_id, n, cx);
+                        return;
+                    }
+                    // A submodule has no commit here to go to: a click only selects it.
+                    if submodule {
+                        cx.notify();
                         return;
                     }
                     this.jump_to(target.clone(), cx);
@@ -745,18 +757,6 @@ fn side_row(
                         crate::ui::tooltip::hide(cx);
                         let rows = this.side_item_menu(&menu_item, &weak);
                         menu::open_context_for(menu_key.clone(), rows, e.position, window, cx);
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener({
-                        let item = alt_item.clone();
-                        move |this, e: &MouseDownEvent, _, cx| {
-                            if e.modifiers.alt {
-                                cx.stop_propagation();
-                                this.toggle_side_item(&item, cx);
-                            }
-                        }
                     }),
                 )
                 .when(hidden, |d| d.text_color(theme::text_disabled()))

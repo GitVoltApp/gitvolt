@@ -220,6 +220,7 @@ pub(crate) fn load(path: &str) -> Option<&'static [u8]> {
         "icons/mark-gitlab.svg" => include_bytes!("../assets/icons/mark-gitlab.svg"),
         "icons/mark-github.svg" => include_bytes!("../assets/icons/mark-github.svg"),
         "icons/mark-forgejo.svg" => include_bytes!("../assets/icons/mark-forgejo.svg"),
+        "icons/tag-filled.svg" => include_bytes!("../assets/icons/tag-filled.svg"),
         _ => return None,
     })
 }

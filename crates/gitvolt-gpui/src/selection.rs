@@ -228,6 +228,12 @@ impl GitVolt {
             return false;
         }
         match k.key.as_str() {
+            "enter" | "space" if tab.older_focus && g.truncated => {
+                let (repo, limit) = (tab.id, tab.limit + crate::app::GRAPH_LIMIT);
+                if !tab.loading {
+                    self.load_deep(repo, limit, None, cx);
+                }
+            }
             "home" if !g.rows.is_empty() => self.select(0, cx),
             "end" if !g.rows.is_empty() => self.select(g.rows.len() - 1, cx),
             "enter" if !m.shift && tab.selected.and_then(|i| g.rows.get(i)).is_some_and(|r| !r.ghosts.is_empty()) => {
@@ -260,24 +266,22 @@ impl GitVolt {
                 }
                 self.open_file(first, cx);
             }
-            "menu" | "f10" if k.key == "menu" || m.shift => {
+            "menu" | "f10" if crate::menus::is_menu_key(k) => {
                 let Some(ix) = tab.selected else { return false };
                 let Some(row) = g.rows.get(ix) else { return false };
                 if matches!(row.kind, NodeKind::Wip | NodeKind::Collapsed) {
                     return false;
                 }
-                let top =
-                    tab.list.0.borrow().base_handle.bounds().origin.y + tab.list.0.borrow().base_handle.offset().y;
+                let (list, offset) =
+                    (tab.list.0.borrow().base_handle.bounds(), tab.list.0.borrow().base_handle.offset().y);
+                let row_h = px(crate::metrics::row_h());
+                let at = Bounds::new(
+                    point(list.origin.x, list.origin.y + offset + row_h * ix as f32),
+                    size(list.size.width, row_h),
+                );
                 let weak = cx.weak_entity();
                 let rows = self.row_menu(ix, &weak);
-                let x = tab.list.0.borrow().base_handle.bounds().origin.x;
-                crate::ui::menu::open_context_for(
-                    format!("row:{ix}"),
-                    rows,
-                    point(x, top + px((ix + 1) as f32 * crate::metrics::row_h())),
-                    window,
-                    cx,
-                );
+                crate::menus::open_for_row(format!("row:{ix}"), rows, at, px(0.), window, cx);
             }
             _ => return false,
         }
@@ -299,6 +303,13 @@ impl GitVolt {
                 self.leave_reveal(cx);
             }
             return;
+        }
+        // Its chip's float covers it: the leave waits for the float to go.
+        if let Some(f) = tab.chip_hover.float.as_mut().filter(|f| f.row == ix && f.id == row.id) {
+            f.row_in = entered;
+            if !entered {
+                return;
+            }
         }
         if !entered && tab.hover_chip.as_ref() != Some(&row.id) {
             return;

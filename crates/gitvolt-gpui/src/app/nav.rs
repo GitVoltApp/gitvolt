@@ -16,6 +16,7 @@ impl GitVolt {
         let Some(row) = tab.graph.as_ref().and_then(|g| g.rows.get(ix)) else { return };
         let (kind, id, worktree) = (row.kind, row.id.to_string(), row.worktree.clone());
         tab.selected = Some(ix);
+        tab.older_focus = false;
         tab.revealed = None;
         tab.compare = None;
         tab.picks = Default::default();
@@ -84,8 +85,40 @@ impl GitVolt {
             KeyArea::History if tab.history.is_some() => self.step_history(down, cx),
             KeyArea::Files if tab.files.is_some() => self.step_files(down, cx),
             _ if self.diff_open() => self.scroll_diff(by as f32, cx),
-            _ => self.move_selection(by, cx),
+            _ => {
+                if !self.older_key(down, cx) {
+                    self.move_selection(by, cx);
+                }
+            }
         }
+    }
+
+    /// ↓ on the last row of a truncated graph takes the keyboard to Load older commits, ↑ there gives it back to the rows,
+    /// the selection as it was. True: the arrow was its.
+    fn older_key(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return false };
+        let Some(g) = tab.graph.as_ref().filter(|g| g.truncated) else {
+            tab.older_focus = false;
+            return false;
+        };
+        if tab.keys != KeyArea::Graph {
+            return false;
+        }
+        let last = g.rows.len().checked_sub(1);
+        if tab.older_focus {
+            if !down {
+                tab.older_focus = false;
+                cx.notify();
+            }
+            return true;
+        }
+        if down && last.is_some() && tab.selected == last {
+            tab.older_focus = true;
+            tab.list.scroll_to_item(g.rows.len(), ScrollStrategy::Nearest);
+            cx.notify();
+            return true;
+        }
+        false
     }
 
     /// Shift+↑ / ↓: the range from the anchor grows, in the graph. False: they're not the graph's (a file or the rebase

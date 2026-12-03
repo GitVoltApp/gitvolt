@@ -14,7 +14,8 @@ use gpui::*;
 fn sha_button(sha: SharedString, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
     let short: String = sha.chars().take(SHORT_SHA).collect();
     let id: SharedString = format!("copy-{sha}").into();
-    div()
+    let copy = format!("Copy {sha}");
+    let button = div()
         .id(id)
         .flex_none()
         .font_family(crate::app::MONO_FONT)
@@ -26,7 +27,8 @@ fn sha_button(sha: SharedString, cx: &mut Context<GitVolt>) -> impl IntoElement 
             cx.stop_propagation();
             cx.write_to_clipboard(ClipboardItem::new_string(sha.to_string()));
             this.show_toast("Copied", cx);
-        }))
+        }));
+    crate::ui::tooltip::tip(copy, button)
 }
 
 fn history_row(r: &HistoryRow, on: bool, cx: &mut Context<GitVolt>) -> AnyElement {
@@ -154,7 +156,8 @@ fn view_switch(view: HistoryView, cx: &mut Context<GitVolt>) -> AnyElement {
 pub(crate) fn history_panel(tab: &Tab, width: f32, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
     let h = tab.history.as_ref()?;
     let diff = tab.diff.as_ref();
-    let no_blame = h.no_blame(diff);
+    let no_blame_why = h.no_blame_why(diff);
+    let no_blame = no_blame_why.is_some();
     let pressed = !no_blame && h.blame_on;
     let list_w = h.list_w;
     let header = div()
@@ -188,7 +191,11 @@ pub(crate) fn history_panel(tab: &Tab, width: f32, cx: &mut Context<GitVolt>) ->
                 .pl(px(4.))
                 .pr(px(8.))
                 .child(crate::ui::tooltip::tip(
-                    if pressed { "Hide who last changed each line" } else { "Show who last changed each line" },
+                    no_blame_why.unwrap_or(if pressed {
+                        "Hide who last changed each line"
+                    } else {
+                        "Show who last changed each line"
+                    }),
                     div()
                         .id("blame-toggle")
                         .px(px(8.))

@@ -292,6 +292,28 @@ pub(super) fn on_press(e: &MouseDownEvent, window: &mut Window, cx: &mut App) {
     disarm(window, cx);
 }
 
+/// The window lost focus: what's armed in place disarms, once that lasts (under GNOME every press in the window bounces
+/// its focus, as the menu's `BLUR_SETTLE` waits out).
+pub(super) fn on_blur(window: &mut Window, cx: &mut App) {
+    let Some(at) = Ui::get(cx).arm.armed.as_ref().filter(|a| matches!(a.origin, Origin::Control { .. })).map(|a| a.at)
+    else {
+        return;
+    };
+    let handle = window.window_handle();
+    let timer = cx.background_executor().timer(super::menu::BLUR_SETTLE);
+    cx.spawn(async move |cx| {
+        timer.await;
+        handle
+            .update(cx, |_, window, cx| {
+                if !window.is_window_active() && Ui::get(cx).arm.armed.as_ref().is_some_and(|a| a.at == at) {
+                    disarm(window, cx);
+                }
+            })
+            .ok();
+    })
+    .detach();
+}
+
 /// The control went away: the thing it would act on changed.
 pub(super) fn check_anchor(window: &mut Window, cx: &mut App) {
     let ui = Ui::get(cx);
@@ -459,6 +481,26 @@ mod tests {
         cx.simulate_click(at, Modifiers::none());
         assert_eq!(*answers.borrow(), [true]);
         assert!(!cx.update(|_, cx| is_armed(cx)));
+    }
+
+    #[gpui::test]
+    fn the_window_losing_focus_disarms_once_that_lasts(cx: &mut TestAppContext) {
+        let (mut cx, answers) = open(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.simulate_click(point(px(10.), px(10.)), Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| is_armed(cx)));
+        // A blur that's back at once (GNOME's press bounce) keeps it.
+        cx.deactivate_window();
+        cx.update(|window, _| window.activate_window());
+        cx.executor().advance_clock(super::super::menu::BLUR_SETTLE * 2);
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| is_armed(cx)), "still armed");
+        cx.deactivate_window();
+        cx.executor().advance_clock(super::super::menu::BLUR_SETTLE * 2);
+        cx.run_until_parked();
+        assert_eq!(*answers.borrow(), [false]);
     }
 
     #[gpui::test]

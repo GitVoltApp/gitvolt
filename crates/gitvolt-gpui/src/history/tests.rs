@@ -86,7 +86,7 @@ fn a_click_on_a_blame_group_picks_its_commit_and_the_toggle_hides_the_strip(cx: 
                 Some("one\ntwo\nthree\nfour"),
                 false,
                 "UTF-8".into(),
-                false,
+                None,
             )));
             let commit = |s: &str| {
                 (

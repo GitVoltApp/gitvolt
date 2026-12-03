@@ -959,6 +959,7 @@ pub(crate) fn merge_box(
                 "Delete source branch",
                 Some("After the merge".into()),
                 !loaded,
+                None,
                 move |on, _, cx| {
                     w1.update(cx, |v, cx| {
                         if let Some(ui) = v.mr_ui(tab, number) {
@@ -980,6 +981,7 @@ pub(crate) fn merge_box(
                 "Squash commits",
                 Some(squash_desc),
                 !loaded || squash_opt == SquashOption::Always,
+                None,
                 move |on, _, cx| {
                     w2.update(cx, |v, cx| {
                         if let Some(ui) = v.mr_ui(tab, number) {
@@ -995,13 +997,19 @@ pub(crate) fn merge_box(
                     .flex()
                     .items_center()
                     .w_full()
-                    .child(div().flex_1().when(!loaded, |d| d.invisible()).child(del_switch))
                     .child(
                         div()
                             .flex_1()
-                            .when(!loaded || squash_opt == SquashOption::Never, |d| d.invisible())
-                            .child(squash_switch),
-                    ),
+                            .when(!loaded, |d| d.invisible())
+                            .child(crate::forge::create::view::flyout_switch("mr-merge-del", !loaded, del_switch)),
+                    )
+                    .child(div().flex_1().when(!loaded || squash_opt == SquashOption::Never, |d| d.invisible()).child(
+                        crate::forge::create::view::flyout_switch(
+                            "mr-merge-squash",
+                            !loaded || matches!(squash_opt, SquashOption::Always | SquashOption::Never),
+                            squash_switch,
+                        ),
+                    )),
             );
         } else {
             opts = opts.child(

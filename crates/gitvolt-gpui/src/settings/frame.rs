@@ -36,6 +36,38 @@ pub(crate) fn plain_button(id: impl Into<ElementId>, label: impl Into<SharedStri
         .child(label.into())
 }
 
+/// A page's own control as a Tab stop (a grip, a lane): it takes the keyboard on a press too, and wears `:focus-visible`'s
+/// ring, 2 px a pixel off it, over its neighbours, while the keyboard has it.
+pub(crate) fn focus_ring(el: Stateful<Div>, focus: &FocusHandle, radius: f32, window: &Window) -> Stateful<Div> {
+    let on = focus.is_focused(window) && window.last_input_was_keyboard();
+    el.relative().track_focus(focus).when(on, |d| {
+        d.child(
+            div()
+                .absolute()
+                .top(px(-3.))
+                .left(px(-3.))
+                .right(px(-3.))
+                .bottom(px(-3.))
+                .rounded(px(radius + 3.))
+                .border_2()
+                .border_color(theme::focus_outline()),
+        )
+    })
+}
+
+/// Alt+↑/↓ (`vertical`) or Alt+←/→ on a list's item: which way it moves (`useSortable`'s keys).
+pub(crate) fn reorder_step(e: &KeyDownEvent, vertical: bool) -> Option<isize> {
+    let m = &e.keystroke.modifiers;
+    if !m.alt || m.control || m.platform {
+        return None;
+    }
+    match (e.keystroke.key.as_str(), vertical) {
+        ("up", true) | ("left", false) => Some(-1),
+        ("down", true) | ("right", false) => Some(1),
+        _ => None,
+    }
+}
+
 pub(crate) fn input_box(
     id: impl Into<ElementId>,
     input: Entity<crate::ui::input::TextInput>,

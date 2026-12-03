@@ -988,8 +988,33 @@ pub(crate) fn table_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>
             .when(ruled, |d| d.pr(px(crate::diff::view::RULER_W)))
             .child(grid)
             .when(ruled, |d| d.child(table_ruler(shown.clone(), count, view.scroll.clone(), view.ruler.clone())))
+            .child(zoom_wheel(cx))
             .into_any_element(),
     )
+}
+
+/// Ctrl+wheel over the table sizes its text, as over the source (`[data-font-zoom]`), and doesn't scroll it.
+fn zoom_wheel(cx: &mut Context<GitVolt>) -> impl IntoElement {
+    let entity = cx.entity().downgrade();
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let entity = entity.clone();
+            window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || !e.modifiers.control || !bounds.contains(&e.position) {
+                    return;
+                }
+                cx.stop_propagation();
+                let lines = matches!(e.delta, ScrollDelta::Lines(_));
+                let dy = e.delta.pixel_delta(window.line_height()).y.as_f32();
+                entity.update(cx, |this, cx| this.code_wheel(dy, lines, cx)).ok();
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 #[cfg(test)]

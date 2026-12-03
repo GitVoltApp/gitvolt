@@ -3,12 +3,13 @@
 
 use super::commit::{commit_view, rewordable_older};
 use super::files::{Cursor, Files};
-use super::rows::{FileChange, ListMode, ListRow, UNCHANGED, status_icon};
+use super::rows::{FileChange, ListMode, ListRow, Origin, UNCHANGED, status_icon};
 use super::{DETAILS_W, TREE_BASE, TREE_LEVEL};
 use crate::app::{GitVolt, KeyArea, Tab, icon};
 use crate::theme;
 use crate::ui::input::TextInput;
 use crate::ui::scrollbar::OneAxis;
+use crate::ui::tooltip::tip;
 use gpui::prelude::*;
 use gpui::*;
 use std::ops::Range;
@@ -54,6 +55,9 @@ fn segment_base(id: impl Into<ElementId>, on: bool, enabled: bool) -> Stateful<D
         .when(enabled, |d| d.cursor_pointer())
         .when(!enabled, |d| d.opacity(0.4))
 }
+
+pub(crate) const PATH_TIP: &str = "Files by path";
+pub(crate) const TREE_TIP: &str = "Files in a folder tree";
 
 /// The line between the commit and its files, which moves.
 fn split_resizer(panel_h: f32, header: f32, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
@@ -153,6 +157,7 @@ fn files_view(
         .gap(px(8.))
         .px(px(12.))
         .text_color(theme::text_secondary())
+        .when(files.changed.is_empty(), |d| d.child("No changes"))
         .children(count("status-modified", changed, theme::status_modified()))
         .children(count("status-added", added, theme::status_added()))
         .children(count("status-deleted", gone, theme::status_deleted()))
@@ -167,7 +172,10 @@ fn files_view(
                 .child(div().text_color(theme::status_deleted()).child(format!("−{}", files.deleted))),
         );
     let mode = files.mode;
-    let all_on = all_files && files.commit.is_some();
+    // The layout switches once the whole tree is here (or its error is): until then the list stays as it was, under a
+    // line once it's slow, so there's never a half-switched list.
+    let all_on = all_files && files.commit.is_some() && (files.tree.is_some() || files.tree_error.is_some());
+    let loading = all_files && files.commit.is_some() && !all_on && files.tree_slow;
     let lead_button = |id: &'static str, glyph: &'static str, label: &'static str, on: bool| {
         div()
             .id(id)
@@ -192,28 +200,38 @@ fn files_view(
         ListMode::Tree => {
             let expanded = files.collapsed.is_empty();
             let has_folders = files.rows.iter().any(|r| matches!(r, ListRow::Folder { .. }));
-            lead_button(
-                "collapse-all",
-                if expanded { "chevrons-down-up" } else { "chevrons-up-down" },
-                if expanded { "Collapse all" } else { "Expand all" },
-                false,
+            tip(
+                if expanded { "Collapse every folder" } else { "Expand every folder" },
+                lead_button(
+                    "collapse-all",
+                    if expanded { "chevrons-down-up" } else { "chevrons-up-down" },
+                    if expanded { "Collapse all" } else { "Expand all" },
+                    false,
+                )
+                .when(!has_folders, |d| d.opacity(0.4))
+                .when(has_folders, |d| {
+                    d.on_click(cx.listener(|this, _, _, cx| this.with_files(cx, Files::toggle_all)))
+                }),
             )
-            .when(!has_folders, |d| d.opacity(0.4))
-            .when(has_folders, |d| d.on_click(cx.listener(|this, _, _, cx| this.with_files(cx, Files::toggle_all))))
         }
-        ListMode::Path => lead_button("sort-status", "arrow-down-wide-narrow", "Sort by status", files.by_status)
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(tab) = this.tabs.get_mut(this.active) {
-                    tab.sort_by_status = !tab.sort_by_status;
-                    let on = tab.sort_by_status;
-                    this.with_files(cx, |f| {
-                        f.by_status = on;
-                        f.rebuild();
-                    });
-                }
-            })),
+        ListMode::Path => tip(
+            "Sort by status, then path",
+            lead_button("sort-status", "arrow-down-wide-narrow", "Sort by status", files.by_status).on_click(
+                cx.listener(|this, _, _, cx| {
+                    if let Some(tab) = this.tabs.get_mut(this.active) {
+                        tab.sort_by_status = !tab.sort_by_status;
+                        let on = tab.sort_by_status;
+                        this.with_files(cx, |f| {
+                            f.by_status = on;
+                            f.rebuild();
+                        });
+                    }
+                }),
+            ),
+        ),
     };
     let tools = div()
+        .relative()
         .flex()
         .flex_none()
         .items_center()
@@ -222,19 +240,31 @@ fn files_view(
         .pb(px(6.))
         .child(div().flex().flex_1().min_w_0().child(start))
         .child(segmented(vec![
-            segment_with_icon("list-path", "list", "Path", mode == ListMode::Path)
-                .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Path))))
-                .into_any_element(),
-            segment_with_icon("list-tree", "list-tree", "Tree", mode == ListMode::Tree)
-                .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Tree))))
-                .into_any_element(),
+            tip(
+                PATH_TIP,
+                segment_with_icon("list-path", "list", "Path", mode == ListMode::Path)
+                    .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Path)))),
+            )
+            .into_any_element(),
+            tip(
+                TREE_TIP,
+                segment_with_icon("list-tree", "list-tree", "Tree", mode == ListMode::Tree)
+                    .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Tree)))),
+            )
+            .into_any_element(),
         ]))
         .child(div().flex().flex_1().min_w_0().justify_end().when(files.commit.is_some(), |d| {
-            d.child(
-                lead_button("view-all", "folder-open", "View all files", all_on)
+            d.child(tip(
+                "Every file of the commit, not only the changed ones",
+                lead_button("view-all", "folder-open", "View all files", all_files)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_all_files(cx))),
-            )
-        }));
+            ))
+        }))
+        // "Loading all files": the web's line as it is with reduced motion, still: a sweep would repaint the window at
+        // the display's rate for as long as it ran.
+        .when(loading, |d| {
+            d.child(div().absolute().left_0().right_0().bottom(px(-1.)).h(px(2.)).bg(theme::blue()).opacity(0.5))
+        });
     let filter_row = all_on.then(|| filter_row(files, input, window, cx));
     let tree_error = files.tree_error.clone().filter(|_| all_on).map(|e| {
         div()
@@ -327,14 +357,18 @@ pub(crate) fn file_list(
             range
                 .map(|i| {
                     let base = div().id(i).relative().flex().cursor_pointer().w_full().h(px(crate::metrics::file_row_h())).items_center().gap(px(6.)).pr(px(8.));
-                    let full_path: SharedString = match &rows[i] {
-                        ListRow::Folder { path, .. } => path.clone(),
-                        ListRow::File { index, .. } => changes[*index].path.clone(),
-                    };
                     let group: SharedString = format!("{id}-{i}").into();
+                    let tipped;
                     let row = match &rows[i] {
                         ListRow::Folder { key, path, name, depth, collapsed } => {
                             let on = on_keys && cursor.as_ref() == Some(&Cursor::Folder(key.clone()));
+                            // Its full path only while its name doesn't fit: the name's box as the last frame laid it out.
+                            let name_key: SharedString = format!("{id}:name:{key}").into();
+                            let cut = crate::ui::Ui::get(cx).anchor(&name_key).is_some_and(|b| {
+                                crate::ui::text_width(name, 13., FontWeight::NORMAL, cx) > b.size.width.as_f32() + 0.5
+                            });
+                            tipped = Tip::Text(if cut { path.clone() } else { SharedString::default() });
+                            let menu_at = cursor.as_ref() == Some(&Cursor::Folder(key.clone()));
                             let cursor_key = key.clone();
                             let menu_path = path.clone();
                             let actions = section.and_then(|w| crate::wip::row_actions(this, w, &rows[i], &changes, &group, on, panel_w, cx));
@@ -363,8 +397,9 @@ pub(crate) fn file_list(
                                 .when_some(this.colours().and_then(|m| m.folder_tint(&menu_path)), |d, t| d.bg(t))
                                 .when(crate::ui::menu::is_target(&format!("folder:{menu_path}"), cx), |d| d.child(crate::ui::outline()))
                                 .child(icon(if *collapsed { "chevron-right" } else { "chevron-down" }, 14., theme::text_secondary()))
-                                .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                                .child(crate::ui::anchor(name_key, div().flex_1().min_w_0().truncate().child(name.clone())))
                                 .children(actions)
+                                .when(menu_at, |d| d.child(menu_anchor(*depth)))
                         }
                         ListRow::File { index, name, dir, depth } => {
                             let change = &changes[*index];
@@ -375,6 +410,17 @@ pub(crate) fn file_list(
                             let stat = |text: String, c: Hsla| div().text_size(px(11.)).text_color(c).child(text);
                             let actions = section.and_then(|w| crate::wip::row_actions(this, w, &rows[i], &changes, &group, on, panel_w, cx));
                             let tint = this.colours().and_then(|m| m.file_tint(&change.path));
+                            let conflict = match (&change.origin, change.conflict.as_deref()) {
+                                (Origin::Wip { worktree, .. }, Some(kind)) => {
+                                    this.tabs.get(this.active).map(|tab| this.conflict_tip(tab, worktree, kind))
+                                }
+                                _ => None,
+                            };
+                            tipped = match (&change.old_path, conflict) {
+                                (None, None) => Tip::Text(change.path.clone()),
+                                (old, conflict) => Tip::Card(change.path.to_string(), old.clone(), conflict),
+                            };
+                            let menu_at = cursor.as_ref() == Some(&Cursor::File(index));
                             base.group(group.clone())
                                 .pl(px(TREE_BASE + f32::from(*depth) * TREE_LEVEL))
                                 .when_some(tint.filter(|_| !on), |d, t| d.bg(t))
@@ -428,9 +474,18 @@ pub(crate) fn file_list(
                                 // After the counts, as the web's `renderActions`.
                                 .children(crate::forge::review::zones::row_badge(this, &change.path, cx))
                                 .children(actions)
+                                .when(menu_at, |d| d.child(menu_anchor(*depth)))
                         }
                     };
-                    crate::ui::tooltip::Anchor::new(row).tip(full_path).placement(crate::ui::tooltip::Placement::LeftOf(left_of))
+                    let anchor = crate::ui::tooltip::Anchor::new(row);
+                    match tipped {
+                        Tip::Text(text) => anchor.tip(text),
+                        Tip::Card(path, old, conflict) => {
+                            let key = format!("filetip:{}\0{path}\0{}", old.as_deref().unwrap_or_default(), conflict.as_deref().unwrap_or_default());
+                            anchor.card(key, move |_, _| path_tip(&path, old.as_deref(), conflict.as_deref()))
+                        }
+                    }
+                    .placement(crate::ui::tooltip::Placement::LeftOf(left_of))
                 })
                 .collect()
         }),
@@ -439,6 +494,79 @@ pub(crate) fn file_list(
     .one_axis()
     .flex_1()
     .min_h_0()
+}
+
+/// A row's tooltip: a path, or a card for a rename or a conflict.
+enum Tip {
+    Text(SharedString),
+    Card(String, Option<String>, Option<String>),
+}
+
+/// Where the menu key opens the cursor row's menu (`showMenu` at the row's indent, under it).
+pub(crate) const MENU_AT: &str = "files-menu-at";
+
+fn menu_anchor(depth: u8) -> impl IntoElement {
+    crate::ui::anchor(MENU_AT, div().absolute().left(px(TREE_BASE + f32::from(depth) * TREE_LEVEL)).bottom_0().size_0())
+}
+
+/// A file row's card (`PathTooltip`, `RenamePaths`, `ConflictTip`): its path, or a rename's old path, ↓ and new path with
+/// what both share dimmed (and an image's change of format under them); a conflict's sides in a sentence below.
+fn path_tip(path: &str, old: Option<&str>, conflict: Option<&str>) -> AnyElement {
+    let line = |parts: [String; 3]| {
+        let [pre, changed, suf] = parts;
+        let text = format!("{pre}{changed}{suf}");
+        // A highlight's colour blends over the line's, so the line is the dim one and what changed is lit.
+        let lit = HighlightStyle { color: Some(theme::text_selected()), ..Default::default() };
+        let changed = pre.len()..pre.len() + changed.len();
+        let lit = (!changed.is_empty()).then_some((changed, lit));
+        div().text_color(theme::text_secondary()).child(StyledText::new(text).with_highlights(lit))
+    };
+    let body = match old {
+        Some(old) => {
+            let (o, n) = super::rows::rename_highlight(old, path);
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(1.))
+                .child(line(o))
+                .child(
+                    div()
+                        .self_center()
+                        .text_size(px(14.))
+                        .line_height(px(15.4))
+                        .text_color(theme::text_secondary())
+                        .child("↓"),
+                )
+                .child(line(n))
+                .children(super::rows::format_change(old, path).map(|f| {
+                    div()
+                        .mt(px(3.))
+                        .text_size(px(11.))
+                        .text_color(theme::text_secondary())
+                        .child(format!("Format changed: {f}"))
+                }))
+        }
+        None => div().child(path.to_string()),
+    };
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .max_w(px(320.))
+        .px(px(8.))
+        .py(px(5.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(theme::section_border())
+        .bg(theme::panel_bg1())
+        .text_color(theme::text_selected())
+        .text_size(px(12.))
+        .line_height(px(16.8))
+        .shadow(crate::ui::shadow(theme::shadow_tooltip(), 2., 8.))
+        .child(body)
+        .children(conflict.map(|c| div().mt(px(3.)).text_color(theme::status_conflicted()).child(c.to_string())))
+        .into_any_element()
 }
 
 /// Bits of `text`, the filter's match marked.
@@ -473,7 +601,8 @@ fn filter_row(
         .iter()
         .any(|r| matches!(r, ListRow::File { index, .. } if files.changes[*index].status != UNCHANGED));
     let step = |id: &'static str, glyph: &'static str, down: bool, cx: &mut Context<GitVolt>| {
-        div()
+        let label = if down { "Next changed file" } else { "Previous changed file" };
+        let button = div()
             .id(id)
             .flex()
             .flex_none()
@@ -491,9 +620,9 @@ fn filter_row(
                     }
                 }))
             })
-            .child(icon(glyph, 13., theme::text_secondary()))
+            .child(icon(glyph, 13., theme::text_secondary()));
+        tip(if can_step { label } else { "" }, button)
     };
-    let clear_input = input.clone();
     div()
         .flex()
         .flex_none()
@@ -533,9 +662,8 @@ fn filter_row(
                             .hover(|d| d.bg(theme::hover_row()))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                clear_input.update(cx, |input, cx| input.set_text("", cx));
                                 let Some(repo) = this.tabs.get(this.active).map(|t| t.id) else { return };
-                                this.file_filter_changed(repo, cx);
+                                this.clear_file_filter(repo, cx);
                             }))
                             .child(icon("x", 12., theme::text_secondary())),
                     )

@@ -511,7 +511,7 @@ impl GitVolt {
                 .child(div().min_h(px(18.)).text_color(theme::red()).children(s.error.clone()))
                 .child(list)
                 .when(has_create, |d| {
-                    d.child(crate::ui::controls::switch("stack-drafts", draft, "Create as drafts", None, false, move |v, _, cx| {
+                    d.child(crate::ui::controls::switch("stack-drafts", draft, "Create as drafts", None, false, Some(&stop_c), move |v, _, cx| {
                         d3.borrow_mut().draft = v;
                         cx.refresh_windows();
                     }))
@@ -533,7 +533,6 @@ impl GitVolt {
                 .into_any_element()
         })
         .width(560.);
-        let _ = stop_c;
         modal::open(m, window, cx);
     }
 

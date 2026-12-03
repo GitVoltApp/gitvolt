@@ -7,6 +7,8 @@ use super::image::{IMAGE_TOOLBAR_H, image_body};
 use super::model::*;
 use crate::app::{GitVolt, KeyArea, Tab, icon};
 use crate::details::{UNCHANGED, segment, segmented, status_icon};
+use crate::format::format_bytes;
+use crate::history::{NO_BINARY_BLAME, NO_HISTORY, NO_LFS_BLAME};
 use crate::theme;
 use gpui::prelude::*;
 use gpui::*;
@@ -53,6 +55,10 @@ pub(crate) const RULER_W: f32 = 30.;
 pub(crate) const SPLIT_LEFT_MARGIN: f32 = 18.;
 const TOOLBAR_H: f32 = 33.;
 const TOOLBAR_NARROW: f32 = 900.;
+/// The core's ceiling for a forced read (`MAX_FORCED_BYTES`): a side over it stays too large.
+const FORCED_CEILING: &str = "64 MB";
+/// The disabled Inline button's tooltip over a binary.
+const BINARY_MODE_TIP: &str = "A binary file always shows side by side: hex and text, old and new";
 pub(crate) const FONT: &str = "JetBrains Mono";
 
 /// How many lines are coloured at a time, and held per entry of `Highlight`.
@@ -96,20 +102,28 @@ fn message(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoElement + us
         .text_color(theme::text_secondary());
     match &diff.notice {
         Some(Notice::Failed(e)) => base.child(format!("Couldn't load this file: {e}")),
-        Some(Notice::TooLarge) => base.child("Large file").child(
-            div()
-                .id("load-anyway")
-                .px(px(8.))
-                .py(px(2.))
-                .rounded(px(4.))
-                .bg(theme::control_bg())
-                .hover(|d| d.bg(theme::control_hover_bg()))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.with_diff(cx, |d| d.notice = Some(Notice::Loading));
-                    this.read_contents(true, cx);
-                }))
-                .child("Load anyway"),
-        ),
+        Some(Notice::TooLarge { old, new, forced }) => {
+            let sizes =
+                super::image::arrowed(vec![format_bytes(*old), format_bytes(*new)]).text_color(theme::text_disabled());
+            if *forced {
+                return base.child(format!("Too large to show — over {FORCED_CEILING} per side")).child(sizes);
+            }
+            base.child("Large file — load anyway?").child(sizes).child(
+                div()
+                    .id("load-anyway")
+                    .px(px(10.))
+                    .py(px(3.))
+                    .rounded(px(4.))
+                    .bg(theme::blue())
+                    .text_color(theme::text_on_accent())
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.with_diff(cx, |d| d.notice = Some(Notice::Loading));
+                        this.read_contents(true, cx);
+                    }))
+                    .child("Load anyway"),
+            )
+        }
         Some(Notice::Deleted) => base.child(format!("{} was deleted in this commit", diff.file.path)),
         Some(Notice::Lfs(_)) => base,
         _ => base,
@@ -227,8 +241,6 @@ pub(crate) fn toolbar(
     cx: &mut Context<GitVolt>,
 ) -> impl IntoElement + use<> {
     use crate::ui::tooltip::tip;
-    let blame_tip = format!("Show who last changed each line of {}", diff.file.path);
-    let history_tip = format!("Show the commits that changed {}", diff.file.path);
     let in_diff = diff.view == ViewKind::Diff;
     let can_diff =
         diff.file.status != UNCHANGED && (diff.file.status != 'A' || diff.data.as_ref().is_none_or(|d| d.has_old));
@@ -268,6 +280,10 @@ pub(crate) fn toolbar(
     let table_now = in_diff && diff.shows_table();
     let mode_button = |id: &'static str, label: &'static str, mode: Mode, cx: &mut Context<GitVolt>| {
         let enabled = in_diff && diff.hex.is_none();
+        // A binary always shows side by side: Inline says so.
+        if diff.hex.is_some() && mode == Mode::Inline {
+            return tip(BINARY_MODE_TIP, segment(id, label, diff.mode == mode, false)).into_any_element();
+        }
         // A table diff lines rows up in one column: no mode is on, and each says why it's off.
         if table_now {
             return tip(crate::delimited::TABLE_MODE_TIP, segment(id, label, false, false)).into_any_element();
@@ -317,6 +333,21 @@ pub(crate) fn toolbar(
         } else {
             !diff.changes.is_empty()
         };
+    let binary = diff.shows_binary();
+    let (blame_tip, history_tip) = match has_history_of(&kind) {
+        false => (NO_HISTORY.to_string(), NO_HISTORY.to_string()),
+        true => (
+            if diff.lfs {
+                NO_LFS_BLAME.to_string()
+            } else if binary {
+                NO_BINARY_BLAME.to_string()
+            } else {
+                format!("Show who last changed each line of {}", diff.file.path)
+            },
+            format!("Show the commits that changed {}", diff.file.path),
+        ),
+    };
+    let can_blame = has_history_of(&kind) && !binary && !diff.lfs;
     let (panel, has_history) = match &kind {
         ToolbarKind::Panel { has_history, .. } => (true, *has_history),
         ToolbarKind::History(_) => (false, false),
@@ -335,7 +366,6 @@ pub(crate) fn toolbar(
     };
     // File View hides what never applies there; File History keeps it in place, off.
     let diff_tools = in_diff || !panel;
-    let binary = diff.shows_binary();
     let hex = diff.hex.is_some();
     // Not for an image, unless it's an SVG's Source, which is a text diff.
     let text_tools = diff.image.as_ref().is_none_or(|i| i.source_on) && diff.pdf.is_none() && diff.media.is_none();
@@ -368,10 +398,9 @@ pub(crate) fn toolbar(
                     d.child(segmented(vec![
                         tip(
                             blame_tip,
-                            segment("blame", "Blame", false, has_history && !binary)
-                                .when(has_history && !binary, |d| {
-                                    d.on_click(cx.listener(|this, _, _, cx| this.open_history(true, cx)))
-                                }),
+                            segment("blame", "Blame", false, can_blame).when(can_blame, |d| {
+                                d.on_click(cx.listener(|this, _, _, cx| this.open_history(true, cx)))
+                            }),
                         )
                         .into_any_element(),
                         tip(
@@ -425,12 +454,13 @@ pub(crate) fn toolbar(
                                 ))
                             })
                             .when(diff_tools && !rendered && !table_now, |d| {
-                                d.child(
+                                d.child(tip(
+                                    if in_diff && !hex { "Ignore leading and trailing whitespace" } else { "" },
                                     icon_button("ignore-ws", "pilcrow", diff.ignore_whitespace, in_diff && !hex)
                                         .when(in_diff && !hex, |d| {
                                             d.on_click(cx.listener(|this, _, _, cx| this.toggle_whitespace(cx)))
                                         }),
-                                )
+                                ))
                             })
                             .when(table_now, |d| {
                                 d.child(tip(
@@ -463,6 +493,10 @@ pub(crate) fn toolbar(
         )
 }
 
+fn has_history_of(kind: &ToolbarKind) -> bool {
+    matches!(kind, ToolbarKind::Panel { has_history: true, .. })
+}
+
 /// The text's body in a panel `width` by `height` px: what `ensure_layout` lays out.
 pub(crate) fn body_size(diff: &DiffState, width: f32, height: f32) -> (f32, f32) {
     // `height`: what's under the panel's header.
@@ -486,7 +520,10 @@ pub(crate) fn body_size(diff: &DiffState, width: f32, height: f32) -> (f32, f32)
         ViewKind::Diff if diff.split() => RULER_W,
         ViewKind::Diff => RULER_W + SCROLLBAR_W,
     };
-    (width - right, height - TOOLBAR_H - if diff.data.as_ref().is_some_and(|d| d.eol_only) { 26. } else { 0. })
+    (
+        width - right,
+        height - TOOLBAR_H - if diff.data.as_ref().is_some_and(|d| d.eol_only.is_some()) { 26. } else { 0. },
+    )
 }
 
 /// The panel for `tab`'s open file, `width` px wide.
@@ -608,7 +645,7 @@ pub(crate) fn diff_body(
 }
 
 fn text_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -> AnyElement {
-    let banner = diff.data.as_ref().is_some_and(|d| d.eol_only);
+    let banner = diff.data.as_ref().and_then(|d| d.eol_only);
     let has_text = diff.data.is_some();
     let file_view = diff.view == ViewKind::File;
     div()
@@ -628,16 +665,21 @@ fn text_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -> AnyElem
                     .child(why),
             )
         })
-        .when(banner, |d| {
+        .when_some(banner, |d, (old, new)| {
             d.child(
                 div()
+                    .flex()
                     .flex_none()
                     .h(px(26.))
+                    .items_center()
+                    .gap(px(4.))
                     .px(px(12.))
                     .py(px(4.))
                     .bg(theme::yellow_banner())
                     .text_color(theme::text_selected())
-                    .child("Only the line endings changed"),
+                    .child(format!("Only line endings changed ({old}"))
+                    .child(icon("arrow-right", 12., theme::text_selected()))
+                    .child(format!("{new})")),
             )
         })
         .children(has_text.then(|| page_bar(diff, cx)).flatten())

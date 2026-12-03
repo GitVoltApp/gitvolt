@@ -42,6 +42,19 @@ pub(crate) enum ViewKind {
     Diff,
 }
 
+/// Only the line endings changed: each side's (`LF`, `CRLF`), for the banner.
+pub(crate) type EolOnly = Option<(&'static str, &'static str)>;
+
+/// A side's line endings as the banner names them (`eolLabel`).
+fn eol_label(side: &Value) -> &'static str {
+    match side["eol"].as_str() {
+        Some("crlf") => "CRLF",
+        Some("lf") => "LF",
+        Some("mixed") => "mixed",
+        _ => "none",
+    }
+}
+
 /// Both sides, how they align, and what only the text decides. Built off the UI thread.
 pub(crate) struct DiffData {
     pub(super) old: Side,
@@ -49,7 +62,7 @@ pub(crate) struct DiffData {
     pub(super) ops: Vec<DiffOp>,
     pub(super) has_old: bool,
     pub(crate) encoding: SharedString,
-    pub(crate) eol_only: bool,
+    pub(crate) eol_only: EolOnly,
     /// The widest line, in characters: how far text can scroll sideways.
     pub(super) widest: usize,
     /// A Markdown file's two texts, for its rendered views.
@@ -94,7 +107,7 @@ impl DiffData {
         new: Option<&str>,
         ignore_whitespace: bool,
         encoding: SharedString,
-        eol_only: bool,
+        eol_only: EolOnly,
     ) -> Self {
         let (old_raw, new_raw) = (split_lines(old), split_lines(new));
         let ops = line_ops(&old_raw, &new_raw, ignore_whitespace);
@@ -123,7 +136,7 @@ impl DiffData {
         new: Option<&str>,
         ignore_whitespace: bool,
         encoding: SharedString,
-        eol_only: bool,
+        eol_only: EolOnly,
         wait: Duration,
         unaligned: impl FnOnce(Self),
     ) -> Self {
@@ -173,7 +186,7 @@ impl DiffData {
 
     /// The texts of a Markdown file shown Rendered or a CSV shown as a table, with no lines, alignment or colours: the source
     /// diff under it is built the first time Source shows (web: `TextDiff`'s `defer`).
-    fn waiting(old: Option<&str>, new: Option<&str>, encoding: SharedString, eol_only: bool) -> Self {
+    fn waiting(old: Option<&str>, new: Option<&str>, encoding: SharedString, eol_only: EolOnly) -> Self {
         Self {
             old: Side::new(None),
             new: Side::new(None),
@@ -334,7 +347,8 @@ pub(super) fn contents(
 ) -> Read {
     let v = &c.v;
     if v["tooLarge"].as_bool() == Some(true) {
-        return Read::Notice(Notice::TooLarge);
+        let size = |k: &str| v[k]["size"].as_u64();
+        return Read::Notice(Notice::TooLarge { old: size("old"), new: size("new"), forced: false });
     }
     let missing = crate::lfs::lfs_missing(v);
     if !missing.is_empty() {
@@ -364,7 +378,7 @@ pub(super) fn contents(
     }
     let (old, new) = (blob_text(&v["old"]), blob_text(&v["new"]));
     let encoding = v["new"]["encoding"].as_str().or(v["old"]["encoding"].as_str()).unwrap_or_default().to_string();
-    let eol_only = v["eolOnly"].as_bool() == Some(true);
+    let eol_only = (v["eolOnly"].as_bool() == Some(true)).then(|| (eol_label(&v["old"]), eol_label(&v["new"])));
     // A Markdown file's rendered view and a CSV's or TSV's table read the texts as they are.
     let rendered =
         crate::md::files::is_markdown_path(path) || old_path_markdown || crate::delimited::delimiter_of(path).is_some();

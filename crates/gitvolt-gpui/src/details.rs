@@ -13,8 +13,8 @@ pub(crate) use rows::{
     list_rows_in, status_icon,
 };
 pub(crate) use view::{
-    ListView, SPLIT_DEFAULT, SplitDrag, details_panel, details_resizer, file_list, segment, segment_with_icon,
-    segmented,
+    ListView, PATH_TIP, SPLIT_DEFAULT, SplitDrag, TREE_TIP, details_panel, details_resizer, file_list, segment,
+    segment_with_icon, segmented,
 };
 
 pub(crate) const DETAILS_W: f32 = 400.;

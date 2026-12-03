@@ -41,13 +41,13 @@ fn a_keystrokes_rebuild_is_what_a_whole_build_makes() {
     ];
     for ignore_whitespace in [false, true] {
         let mut text = old.replace("let a = 1;", "let a = 2;");
-        let mut data = DiffData::build(Some(old), Some(&text), ignore_whitespace, "UTF-8".into(), false);
+        let mut data = DiffData::build(Some(old), Some(&text), ignore_whitespace, "UTF-8".into(), None);
         for (n, (range, with)) in edits.iter().enumerate() {
             let before = text.clone();
             let (start, end) = (range.start.min(text.len()), range.end.min(text.len()));
             text.replace_range(start..end, with);
             data = data.rebuild(Some(old), &before, &text, ignore_whitespace);
-            let whole = DiffData::build(Some(old), Some(&text), ignore_whitespace, "UTF-8".into(), false);
+            let whole = DiffData::build(Some(old), Some(&text), ignore_whitespace, "UTF-8".into(), None);
             same_data(
                 &data,
                 &whole,
@@ -63,10 +63,10 @@ fn a_slow_diff_shows_its_text_first_then_what_build_makes() {
     let new = old.replace("line 1", "LINE 1");
     let mut early = None;
     let built =
-        DiffData::build_showing(Some(&old), Some(&new), false, "UTF-8".into(), false, std::time::Duration::ZERO, |d| {
+        DiffData::build_showing(Some(&old), Some(&new), false, "UTF-8".into(), None, std::time::Duration::ZERO, |d| {
             early = Some(d)
         });
-    same_data(&built, &DiffData::build(Some(&old), Some(&new), false, "UTF-8".into(), false), "aligned");
+    same_data(&built, &DiffData::build(Some(&old), Some(&new), false, "UTF-8".into(), None), "aligned");
     assert!(!built.unaligned);
     let early = early.expect("no time to wait: the text first");
     assert!(early.unaligned && early.ops.is_empty());
@@ -86,7 +86,7 @@ fn a_slow_diff_shows_its_text_first_then_what_build_makes() {
         Some("a\nc"),
         false,
         "UTF-8".into(),
-        false,
+        None,
         std::time::Duration::from_secs(5),
         |_| called = true,
     );
@@ -109,7 +109,7 @@ fn change() -> FileChange {
 
 fn state(old: &str, new: &str) -> DiffState {
     let mut d = DiffState::new(change());
-    d.set_data(Arc::new(DiffData::build(Some(old), Some(new), false, "UTF-8".into(), false)));
+    d.set_data(Arc::new(DiffData::build(Some(old), Some(new), false, "UTF-8".into(), None)));
     d
 }
 
@@ -321,7 +321,7 @@ fn file_view_lists_the_new_side_and_has_no_changes() {
 
 #[test]
 fn an_added_file_has_no_old_side() {
-    let data = DiffData::build(None, Some("x\ny"), false, "UTF-8".into(), false);
+    let data = DiffData::build(None, Some("x\ny"), false, "UTF-8".into(), None);
     assert!(!data.has_old);
     assert_eq!(rows(&data.ops, Mode::Inline, &HashSet::new()).iter().filter(|r| r.kind == RowKind::Added).count(), 2);
 }
@@ -451,7 +451,11 @@ fn what_a_sides_read_says_decides_what_shows() {
         Read::Notice(n) => Some(n),
         Read::Text(..) | Read::Binary(_) => None,
     };
-    assert_eq!(notice(serde_json::json!({"tooLarge": true})), Some(Notice::TooLarge));
+    assert_eq!(
+        notice(serde_json::json!({"tooLarge": true, "old": {"size": 9_000_000}, "new": {"size": 70_000_000}})),
+        Some(Notice::TooLarge { old: Some(9_000_000), new: Some(70_000_000), forced: false }),
+        "with each side's size, for the prompt"
+    );
     assert!(wants_hex(&Contents::json(serde_json::json!({"new": {"binary": true}})), false));
     assert!(
         !wants_hex(&Contents::json(serde_json::json!({"new": {"binary": true}, "image": true})), false),
@@ -519,4 +523,18 @@ fn a_rendered_view_or_a_table_builds_its_source_diff_only_when_asked() {
     // Anything else is built at once.
     let (rs, _) = read("src/main.rs", true);
     assert!(rs.waiting.is_none() && !rs.ops.is_empty());
+}
+
+#[test]
+fn an_eol_only_change_names_both_sides_and_code_shows_for_the_zoom_keys() {
+    let svg = cx_free_svg_renderer();
+    let v = serde_json::json!({"eolOnly": true, "old": {"text": "a\n", "eol": "lf"}, "new": {"text": "a\r\n", "eol": "crlf"}});
+    match contents("a.rs", false, &Contents::json(v), false, false, false, &svg, |_| {}) {
+        Read::Text(d, _) => assert_eq!(d.eol_only, Some(("LF", "CRLF"))),
+        _ => panic!("a text"),
+    }
+    let mut d = state("a\n", "b\n");
+    assert!(d.shows_code_text());
+    d.notice = Some(Notice::TooLarge { old: Some(1), new: Some(2), forced: true });
+    assert!(!d.shows_code_text(), "the large-file note isn't code: the app zooms");
 }

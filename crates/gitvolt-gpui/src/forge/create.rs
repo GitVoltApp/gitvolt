@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 mod actions;
 mod draft;
-mod view;
+pub(crate) mod view;
 
 use draft::{MrDraft, Route, create_blocked, pushed_as, source_branch_of, unpushed_count};
 pub(crate) use view::create_flyout;

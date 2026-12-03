@@ -100,6 +100,8 @@ pub(crate) struct GitVolt {
     pub(crate) update_mirror: Rc<std::cell::RefCell<(serde_json::Value, bool, serde_json::Value, String)>>,
     /// Git can't be run, or is too old: nothing works, and this says why (`GitTooOldScreen`).
     pub(crate) git_problem: Option<(bool, SharedString)>,
+    /// Retry's check is running: the screen stays, its button off (`GitTooOldScreen`'s `busy`).
+    pub(crate) git_retrying: bool,
     /// `ProfileMeta[]`: the switcher's list.
     pub(crate) profiles: serde_json::Value,
     /// The profile's tabs are coming up: nothing saves over them meanwhile.
@@ -254,6 +256,7 @@ impl GitVolt {
             settings_openers: None,
             update_state: serde_json::Value::Null,
             git_problem: None,
+            git_retrying: false,
             profiles: serde_json::json!([]),
             restoring_tabs: false,
             start_path: None,
@@ -337,20 +340,40 @@ impl GitVolt {
     }
 
     /// `gitCheck.ts`'s retry.
-    pub(crate) fn listen_app_info(&mut self, cx: &mut Context<Self>) {
+    /// The git screen's Retry (`gitCheck.ts`'s `retry`): the screen stays until the check says git's fine, then every tab
+    /// reads its repository again, as the web UI's reload does.
+    pub(crate) fn retry_git(&mut self, cx: &mut Context<Self>) {
+        if self.git_retrying {
+            return;
+        }
+        self.git_retrying = true;
+        cx.notify();
         let api = self.api.clone();
         let info = self.rt.spawn(async move { api.dispatch(Request::AppInfo).await });
         cx.spawn(async move |this, cx| {
-            if let Ok(Err(e)) = info.await
-                && crate::feedback::blocks_git(&e)
-            {
-                let too_old = format!("{:?}", e.kind) == "GitTooOld";
-                this.update(cx, |this, cx| {
-                    this.git_problem = Some((too_old, e.message.clone().into()));
-                    cx.notify();
-                })
-                .ok();
-            }
+            let info = info.await;
+            this.update(cx, |this, cx| {
+                this.git_retrying = false;
+                match info {
+                    Ok(Ok(v)) => {
+                        this.git_version = v["gitVersion"].as_str().unwrap_or_default().to_string().into();
+                        if this.git_problem.take().is_some() {
+                            let repos: Vec<u32> = this.tabs.iter().map(|t| t.id).collect();
+                            for repo in repos {
+                                this.reload(repo, cx);
+                            }
+                        }
+                    }
+                    Ok(Err(e)) if crate::feedback::blocks_git(&e) => {
+                        let too_old = format!("{:?}", e.kind) == "GitTooOld";
+                        this.git_problem = Some((too_old, e.message.clone().into()));
+                    }
+                    // Anything else says nothing about git: the screen stays as it was.
+                    _ => {}
+                }
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
     }
@@ -657,18 +680,40 @@ impl Render for GitVolt {
             // A press anywhere takes the keyboard from a panel edge (one on the edge gives it back), as a click
             // elsewhere blurs it in the web UI: a press on a row may stop before the window's own focus.
             .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                // A press elsewhere takes the keyboard from the strip and the sidebar; a tab's, a chip's or a row's own click
+                // gives it back.
+                this.strip_keys_off();
+                if let Some(tab) = this.tabs.get_mut(this.active) {
+                    tab.side.keys = None;
+                }
                 if this.edge_focus.iter().any(|h| h.is_focused(window)) {
                     window.focus(&this.focus, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.arrow(true, cx)))
-            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.arrow(false, cx)))
+            .on_action(cx.listener(|this, _: &SelectNext, window, cx| {
+                if !this.sidebar_takes("down", window, cx) {
+                    this.arrow(true, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectPrevious, window, cx| {
+                if !this.sidebar_takes("up", window, cx) {
+                    this.arrow(false, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ExtendNext, window, cx| this.shift_arrow(true, window, cx)))
             .on_action(cx.listener(|this, _: &ExtendPrevious, window, cx| this.shift_arrow(false, window, cx)))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy_selection(cx)))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
-            .on_action(cx.listener(|this, _: &PageDown, window, cx| this.page(true, window, cx)))
-            .on_action(cx.listener(|this, _: &PageUp, window, cx| this.page(false, window, cx)))
+            .on_action(cx.listener(|this, _: &PageDown, window, cx| {
+                if !this.sidebar_takes("pagedown", window, cx) {
+                    this.page(true, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PageUp, window, cx| {
+                if !this.sidebar_takes("pageup", window, cx) {
+                    this.page(false, window, cx);
+                }
+            }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
                 // A field's characters are its own.
@@ -679,9 +724,10 @@ impl Render for GitVolt {
                     cx.stop_propagation();
                     return;
                 }
-                if (k.key == "enter" && this.activate_open_in(cx))
-                    || this.sidebar_key(k, cx)
-                    || this.file_list_key(k, cx)
+                if this.strip_key(k, window, cx)
+                    || (k.key == "enter" && this.activate_open_in(cx))
+                    || this.sidebar_key(k, window, cx)
+                    || this.file_list_key(k, window, cx)
                     || this.graph_key(k, window, cx)
                 {
                     cx.stop_propagation();
@@ -773,7 +819,7 @@ impl Render for GitVolt {
             .children(drag_ghost)
             .children(rebase_ghost);
         if let Some((too_old, message)) = self.git_problem.clone() {
-            return crate::feedback::git_too_old_screen(too_old, message, cx).into_any_element();
+            return crate::feedback::git_too_old_screen(too_old, message, self.git_retrying, cx).into_any_element();
         }
         // Dialogs and menus float outside the app's key context: no shortcut acts behind them.
         div()
@@ -905,6 +951,20 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
+    fn retry_keeps_the_git_screen_with_its_button_off_until_git_answers(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.git_problem = Some((true, "git 2.30.1 is too old".into()));
+                v.retry_git(cx);
+                assert!(v.git_retrying);
+                assert!(v.git_problem.is_some(), "the screen stays while the check runs");
+                v.retry_git(cx);
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
     fn a_click_selects_its_row_and_the_arrows_and_esc_move_it(cx: &mut TestAppContext) {
         let (window, mut cx, _runtime) = with_rows(cx, 100);
         cx.run_until_parked();
@@ -969,5 +1029,27 @@ pub(crate) mod tests {
         cx.simulate_keystrokes("secondary-w");
         let shown = window.read_with(&cx, |v, _| v.tabs.iter().map(Tab::is_open_tab).collect::<Vec<_>>()).unwrap();
         assert_eq!(shown, [true], "with no tab open, the Open Repository screen");
+    }
+
+    #[gpui::test]
+    fn down_on_the_last_row_of_a_truncated_graph_reaches_load_older_commits(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = with_rows(cx, 5);
+        window
+            .update(&mut cx, |v, _, cx| {
+                std::rc::Rc::get_mut(v.tabs[0].graph.as_mut().unwrap()).unwrap().truncated = true;
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let older = |cx: &mut VisualTestContext| window.read_with(cx, |v, _| v.tabs[0].older_focus).unwrap();
+        cx.simulate_click(point(px(1100.), px(ROWS_TOP + crate::metrics::row_h() * 3.5)), Modifiers::none());
+        cx.simulate_keystrokes("down");
+        assert_eq!((selected(&window, &mut cx), older(&mut cx)), (Some(4), false));
+        cx.simulate_keystrokes("down");
+        assert_eq!((selected(&window, &mut cx), older(&mut cx)), (Some(4), true), "the last row's ↓: the button");
+        cx.simulate_keystrokes("down");
+        assert!(older(&mut cx), "nothing past it");
+        cx.simulate_keystrokes("up");
+        assert_eq!((selected(&window, &mut cx), older(&mut cx)), (Some(4), false), "↑: the rows, as they were");
     }
 }

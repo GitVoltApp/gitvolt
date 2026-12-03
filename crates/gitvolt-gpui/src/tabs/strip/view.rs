@@ -15,6 +15,7 @@ fn tab_element(
     i: usize,
     group_color: Option<Hsla>,
     separator: bool,
+    ring: bool,
     cx: &mut Context<GitVolt>,
 ) -> Stateful<Div> {
     let tab = &this.tabs[i];
@@ -50,6 +51,7 @@ fn tab_element(
         .when(!active, |d| d.text_color(theme::text_secondary()).hover(|d| d.bg(theme::hover_row())))
         .relative()
         .when(outlined, |d| d.child(crate::ui::outline()))
+        .when(ring, |d| d.child(focus_ring()))
         .when_some(group_color, |d, c| d.child(div().absolute().top_0().left_0().right(px(-1.)).h(px(2.)).bg(c)))
         .on_mouse_down(
             MouseButton::Left,
@@ -61,6 +63,8 @@ fn tab_element(
                     return;
                 }
                 let Some(t) = this.tabs.get(i) else { return };
+                // The tab takes the keyboard, as a click focuses it in the web UI.
+                this.strip_ui.keys = Some(format!("tab:{}", t.state_id));
                 this.strip_press(format!("tab:{}", t.state_id), Some(i), e.position.x.as_f32());
             }),
         )
@@ -119,10 +123,25 @@ fn tab_element(
         )
 }
 
+/// A focused tab's ring: no rule of the web's own, so Chromium's `:focus-visible` default, a light line edged in near-black
+/// in a dark theme (the other way round in a light one), on the tab's edge.
+fn focus_ring() -> Div {
+    let (line, edge) = if theme::light_now() { (0x101010, 0xffffff) } else { (0xeeeeee, 0x101010) };
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .rounded(px(2.))
+        .border_1()
+        .border_color(rgb(edge))
+        .child(div().absolute().top_0().left_0().size_full().rounded(px(1.)).border(px(1.7)).border_color(rgb(line)))
+}
+
 /// `.tab-group-chip`: its colour, its name in the ink that reads on it, a 2 px line from its pill along its tabs. Folding
 /// fades its fill out and its name to the colour, and back (`.tg-chip-pill`'s `transition: background-color, color
 /// var(--motion-fast)`); `running` is set while it does.
-fn chip_element(this: &GitVolt, g: &Value, running: &mut bool, cx: &mut Context<GitVolt>) -> AnyElement {
+fn chip_element(this: &GitVolt, g: &Value, ring: bool, running: &mut bool, cx: &mut Context<GitVolt>) -> AnyElement {
     let id = g["id"].as_str().unwrap_or_default().to_string();
     let collapsed = g["collapsed"] == true;
     let color = theme::tag_group(g["color"].as_str().unwrap_or("gray"));
@@ -161,6 +180,7 @@ fn chip_element(this: &GitVolt, g: &Value, running: &mut bool, cx: &mut Context<
                     cx.stop_propagation();
                     this.strip_ui.list = None;
                     this.strip_ui.list_gen += 1;
+                    this.strip_ui.keys = Some(press_key.clone());
                     this.strip_press(press_key.clone(), None, e.position.x.as_f32());
                     cx.notify();
                 }),
@@ -191,6 +211,16 @@ fn chip_element(this: &GitVolt, g: &Value, running: &mut bool, cx: &mut Context<
                     // The web's 600 is drawn heavier, dark on the colour, than GPUI draws a 600: bold reads the same.
                     .font_weight(FontWeight::BOLD)
                     .when(fill > 0., |d| d.bg(Hsla { a: color.a * fill, ..color }))
+                    // `.tab-group-chip:focus-visible .tg-chip-pill`.
+                    .when(ring, |d| {
+                        d.shadow(vec![BoxShadow {
+                            color: theme::focus_outline(),
+                            offset: point(px(0.), px(0.)),
+                            blur_radius: px(0.),
+                            spread_radius: px(2.),
+                            inset: false,
+                        }])
+                    })
                     .text_color(name_colour)
                     .when(!name.is_empty(), |d| d.child(div().min_w_0().truncate().child(name))),
             ),
@@ -324,6 +354,8 @@ pub(crate) fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Gi
     // The row's children so far: a hidden tab at rest isn't one, so the scroll handle's index isn't `order`'s.
     let mut placed = 0usize;
     let view = crate::ui::Ui::get(cx).anchor("strip-view");
+    // The ring on the stop with the keyboard, by the keyboard only (`:focus-visible`).
+    let ring = this.strip_keys().filter(|_| window.last_input_was_keyboard()).map(String::from);
     for (child, (key, hidden)) in order.iter().enumerate() {
         let is_moving = moving.contains(key);
         let offset = drag.and_then(|d| d.slides.get(key)).map_or(0., |s| s.now(now));
@@ -334,7 +366,7 @@ pub(crate) fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Gi
         let element = if let Some(id) = key.strip_prefix("chip:") {
             let Some(g) = groups.iter().find(|g| g["id"] == id) else { continue };
             let mut fading = false;
-            let chip = chip_element(this, g, &mut fading, cx);
+            let chip = chip_element(this, g, ring.as_deref() == Some(key.as_str()), &mut fading, cx);
             sliding |= fading;
             chip
         } else {
@@ -364,7 +396,14 @@ pub(crate) fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Gi
             };
             let element = crate::ui::anchor(
                 format!("tabx:{i}"),
-                tab_element(this, i, colour.map(|c| theme::tag_group(&c)), separator, cx),
+                tab_element(
+                    this,
+                    i,
+                    colour.map(|c| theme::tag_group(&c)),
+                    separator,
+                    ring.as_deref() == Some(key.as_str()),
+                    cx,
+                ),
             )
             .into_any_element();
             // `.tab-hidden`'s slide: the width and the opacity, 150 ms ease-out, to and from none.
@@ -456,7 +495,7 @@ pub(crate) fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Gi
                 if e.click_count == 2 {
                     this.window_press = None;
                     if this.chrome.compact {
-                        crate::chrome::toggle_maximize(window);
+                        crate::chrome::title_double_click(e.position, window);
                     } else {
                         this.open_blank_tab(cx);
                     }

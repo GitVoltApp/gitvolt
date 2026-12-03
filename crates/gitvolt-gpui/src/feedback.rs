@@ -183,6 +183,15 @@ pub(crate) struct ActivityUi {
     focus_op: Option<u64>,
     focus_command: Option<u64>,
     pub(crate) commands: Vec<Value>,
+    /// The ring's been read once: before that the Commands tab says it's loading.
+    commands_read: bool,
+    /// The Commands tab's filter box, made when the tab first shows.
+    command_filter: Option<gpui::Entity<crate::ui::input::TextInput>>,
+    failed_commands: bool,
+    /// Hide reads, on by default: the frequent background reads drown the actions.
+    show_reads: bool,
+    /// Commands whose details are the other way from their default (open when failed or focused).
+    flipped_commands: std::collections::HashSet<u64>,
     open_rows: std::collections::HashSet<u64>,
 }
 

@@ -8,6 +8,10 @@ use gpui::prelude::*;
 use gpui::*;
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::time::Duration;
+
+/// How long the tree is on its way before the line says so (`BUSY_DELAY_MS`).
+const BUSY_DELAY_MS: u64 = 150;
 
 /// The key cursor in the list.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,6 +38,8 @@ pub(crate) struct Files {
     pub(crate) commit: Option<String>,
     pub(super) tree: Option<Vec<String>>,
     pub(super) tree_error: Option<SharedString>,
+    /// The tree's been on its way long enough to say so (`BUSY_DELAY_MS`).
+    pub(super) tree_slow: bool,
     /// "View all files"' filter (`Tab::file_filter` holds what's typed): never kept when it's off.
     pub(crate) filter: String,
     /// The WIP row's sections; `changes` is then theirs, one after another.
@@ -101,6 +107,7 @@ impl Files {
             commit: None,
             tree: None,
             tree_error: None,
+            tree_slow: false,
             filter: String::new(),
             wip: None,
         }
@@ -244,6 +251,22 @@ impl Files {
         self.relist();
     }
 
+    /// The cursor's row in the middle of the list: the filter was cleared, and the rows around it are back.
+    fn centre_cursor(&self) {
+        let at = match &self.cursor {
+            Some(Cursor::File(i)) => {
+                self.rows.iter().position(|r| matches!(r, ListRow::File { index, .. } if index == i))
+            }
+            Some(Cursor::Folder(k)) => {
+                self.rows.iter().position(|r| matches!(r, ListRow::Folder { key, .. } if key == k))
+            }
+            None => None,
+        };
+        if let Some(row) = at {
+            self.list.scroll_to_item(row, ScrollStrategy::Center);
+        }
+    }
+
     pub(crate) fn toggle_all(&mut self) {
         if self.wip.is_some() {
             return self.toggle_all_wip();
@@ -259,8 +282,28 @@ impl Files {
 impl GitVolt {
     /// "View all files": every path in the commit's tree.
     pub(super) fn read_tree(&mut self, repo: u32, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.iter().find(|t| t.id == repo) else { return };
-        let Some(id) = tab.files.as_ref().and_then(|f| f.commit.clone()) else { return };
+        let Some(files) = self.tabs.iter_mut().find(|t| t.id == repo).and_then(|t| t.files.as_mut()) else { return };
+        let Some(id) = files.commit.clone() else { return };
+        // A retry is loading again: the error row goes while it is.
+        files.tree_error = None;
+        files.tree_slow = false;
+        let asked = id.clone();
+        let late = cx.background_executor().timer(Duration::from_millis(BUSY_DELAY_MS));
+        cx.spawn(async move |this, cx| {
+            late.await;
+            this.update(cx, |this, cx| {
+                let tab = this.tabs.iter_mut().find(|t| t.id == repo).filter(|t| t.all_files);
+                let still = |f: &&mut Files| {
+                    f.commit.as_ref() == Some(&asked) && f.tree.is_none() && f.tree_error.is_none() && !f.tree_slow
+                };
+                if let Some(f) = tab.and_then(|t| t.files.as_mut()).filter(still) {
+                    f.tree_slow = true;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
         if cfg!(test) {
             return;
         }
@@ -281,6 +324,7 @@ impl GitVolt {
                 else {
                     return;
                 };
+                files.tree_slow = false;
                 match result {
                     Ok(Ok(v)) => {
                         files.tree = Some(
@@ -311,6 +355,7 @@ impl GitVolt {
         if !on {
             files.tree = None;
             files.tree_error = None;
+            files.tree_slow = false;
             files.filter.clear();
             files.rebuild();
         }
@@ -364,8 +409,33 @@ impl GitVolt {
         }
     }
 
+    /// The cursor row's menu, from the keyboard (the menu key, Shift+F10): at its indent, under it.
+    fn file_row_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(files) = self.tabs.get(self.active).and_then(|t| t.files.as_ref()) else { return };
+        let Some(at) = crate::ui::Ui::get(cx).anchor(super::view::MENU_AT) else { return };
+        let weak = cx.weak_entity();
+        let (key, rows) = match files.cursor.clone() {
+            Some(Cursor::File(i)) => {
+                let Some(file) = files.changes.get(i).cloned() else { return };
+                (format!("file:{}", file.path), self.file_rows(&file, &weak))
+            }
+            Some(Cursor::Folder(key)) => {
+                let section = files.wip.as_ref().and_then(|_| {
+                    use crate::wip::Which;
+                    [Which::Conflicted, Which::Unstaged, Which::Staged]
+                        .into_iter()
+                        .find(|w| key.starts_with(&format!("{}\0", w.scope())))
+                });
+                let path = folder_path(&key).to_string();
+                (format!("folder:{path}"), self.file_folder_rows(&path, section, &weak))
+            }
+            None => return,
+        };
+        crate::ui::menu::open_context_for(key, rows, at.origin, window, cx);
+    }
+
     /// A key while the list has the keyboard. Whether it took it.
-    pub(crate) fn file_list_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn file_list_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(tab) = self.tabs.get_mut(self.active) else { return false };
         if tab.keys != KeyArea::Files {
             return false;
@@ -414,6 +484,7 @@ impl GitVolt {
                 (None, Some(i)) => self.open_file(i, cx),
                 _ => {}
             },
+            "menu" | "f10" if k.key == "menu" || k.modifiers.shift => self.file_row_menu(window, cx),
             "home" | "end" => {
                 let order: Vec<usize> = files
                     .rows
@@ -428,6 +499,16 @@ impl GitVolt {
             _ => return false,
         }
         true
+    }
+
+    /// The filter's clear button, or Esc in it: the cursor's row comes back to the middle of the list.
+    pub(crate) fn clear_file_filter(&mut self, repo: u32, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == repo) else { return };
+        tab.file_filter.clone().update(cx, |input, cx| input.set_text("", cx));
+        self.file_filter_changed(repo, cx);
+        if let Some(files) = self.tabs.iter().find(|t| t.id == repo).and_then(|t| t.files.as_ref()) {
+            files.centre_cursor();
+        }
     }
 
     /// The filter's text changed.

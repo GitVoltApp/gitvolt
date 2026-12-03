@@ -123,7 +123,7 @@ impl GitVolt {
                 ..Default::default()
             });
         }
-        choices.push(Choice { id: "details".into(), label: "Details".into(), ..Default::default() });
+        choices.push(Choice { id: "details".into(), label: "Details".into(), quiet: true, ..Default::default() });
         let req = ChoiceRequest {
             title: format!(
                 "{target} has {} {} doesn't have",

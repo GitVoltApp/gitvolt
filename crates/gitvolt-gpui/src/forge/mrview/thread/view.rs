@@ -414,6 +414,8 @@ fn note_view(
                                 ui.reaction_picker = if ui.reaction_picker.as_ref().is_some_and(|p| p.note == ping_n) {
                                     None
                                 } else {
+                                    // A picker starts with an empty search, as each of the web's is its own.
+                                    STATE_SEARCH.with_borrow_mut(|s| *s = None);
                                     Some(PickerAt { discussion: ping_d.clone(), note: ping_n.clone() })
                                 };
                             }
@@ -729,8 +731,8 @@ fn reaction_picker(
         ));
     }
     let search = (kind == ForgeKind::GitLab).then(|| reaction_search(tab, kind, number, d, n, cx));
-    let hits = search.as_ref().map_or(Vec::new(), |(_, h)| h.clone());
-    let search = search.map(|(el, _)| el);
+    let (query, hits) = search.as_ref().map_or((String::new(), Vec::new()), |(_, q, h)| (q.clone(), h.clone()));
+    let search = search.map(|(el, ..)| el);
     let mut found = div().flex().flex_wrap().gap(px(2.)).w(px(8. * 28. + 7. * 2.));
     for (name, glyph) in hits.iter().take(24) {
         let mine = n.reactions.iter().any(|r| r.name == *name && r.mine);
@@ -757,7 +759,13 @@ fn reaction_picker(
                 })),
         ));
     }
-    let searching = !hits.is_empty();
+    let searching = !query.is_empty();
+    let no_hits = (searching && hits.is_empty()).then(|| {
+        div()
+            .text_size(px(11.))
+            .text_color(theme::text_secondary())
+            .child(format!("No emoji named \u{201c}{query}\u{201d}"))
+    });
     deferred(
         div()
             .id("mr-reaction-picker")
@@ -782,13 +790,14 @@ fn reaction_picker(
             }))
             .children(search)
             .when(searching, |e| e.child(found))
-            .when(!searching, |e| e.child(grid)),
+            .when(!searching, |e| e.child(grid))
+            .children(no_hits),
     )
     .with_priority(2)
     .into_any_element()
 }
 
-/// GitLab takes any emoji: a search of every name. The hits come with the field that makes them.
+/// GitLab takes any emoji: a search of every name. The query and its hits come with the field that makes them.
 fn reaction_search(
     tab: u32,
     _kind: ForgeKind,
@@ -796,7 +805,7 @@ fn reaction_search(
     _d: &ForgeDiscussion,
     _n: &ForgeNote,
     cx: &mut Context<GitVolt>,
-) -> (AnyElement, Vec<(String, String)>) {
+) -> (AnyElement, String, Vec<(String, String)>) {
     let existing = STATE_SEARCH.with_borrow(|s| s.clone());
     let input = existing.unwrap_or_else(|| {
         let input = cx.new(|cx| crate::ui::input::TextInput::new(cx).placeholder("Search emoji"));
@@ -826,7 +835,7 @@ fn reaction_search(
         .text_size(px(12.))
         .child(input)
         .into_any_element();
-    (el, hits)
+    (el, q, hits)
 }
 
 pub(crate) fn description(

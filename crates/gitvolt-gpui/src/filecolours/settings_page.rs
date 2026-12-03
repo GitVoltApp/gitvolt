@@ -141,18 +141,24 @@ impl GitVolt {
             i
         });
         cx.subscribe(&input, |this, _, e: &crate::ui::input::InputEvent, cx| match e {
-            crate::ui::input::InputEvent::Escape => {
-                this.settings_ui.file_colours.add = None;
-                cx.notify();
-            }
+            crate::ui::input::InputEvent::Escape => this.close_add_strip(cx),
             crate::ui::input::InputEvent::Changed => cx.notify(),
             _ => {}
         })
         .detach();
+        let has_scopes = self.scopes_dir().as_deref() == Some(dir.as_str()) && !self.scopes().is_empty();
         self.settings_ui.file_colours.add = Some(AddStrip { dir, pattern: input.clone(), target: 0, via });
         self.show_settings(None, window, cx);
         self.settings_ui.page = "file-colours".to_string();
-        self.focus_next_frame = Some(input.read(cx).focus.clone());
+        // The strip's primary button takes the keyboard: Add, or New scope when there's no scope to add to.
+        self.focus_next_frame = Some(self.settings_stop(if has_scopes { "fc-strip-add" } else { "fc-strip-new" }, cx));
+        cx.notify();
+    }
+
+    /// The strip goes; the keyboard stays in Settings.
+    fn close_add_strip(&mut self, cx: &mut Context<Self>) {
+        self.settings_ui.file_colours.add = None;
+        self.focus_next_frame = self.settings_ui.focus.clone();
         cx.notify();
     }
 
@@ -233,6 +239,17 @@ impl GitVolt {
         .detach();
     }
 
+    /// Alt+↑/↓ on scope `from`: one place up or down, its grip keeping the keyboard (`useSortable`'s keys).
+    fn move_scope(&mut self, from: usize, step: isize, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut list = self.scopes();
+        let Some(to) = from.checked_add_signed(step).filter(|t| *t < list.len()) else { return };
+        let s = list.remove(from);
+        list.insert(to, s);
+        self.set_scopes(list, cx);
+        let grip = self.settings_stop(&format!("fc-handle:{id}"), cx);
+        window.focus(&grip, cx);
+    }
+
     fn scope_drag(&mut self, y: Pixels, pressed: bool, cx: &mut Context<Self>) {
         let Some((from, _)) = self.settings_ui.file_colours.drag else { return };
         if !pressed {
@@ -288,7 +305,7 @@ fn chips(this: &mut GitVolt, scope: &Value, open: bool, window: &Window, cx: &mu
     let edit_field = |this: &mut GitVolt, i: Option<usize>, value: &str, window: &Window, cx: &mut Context<GitVolt>| {
         let key = format!("fc-chip:{id}:{i:?}");
         let (sid, plist) = (id.clone(), patterns.clone());
-        let input = this.settings_field(
+        let input = this.settings_field_reverting(
             &key,
             value,
             "",
@@ -307,7 +324,10 @@ fn chips(this: &mut GitVolt, scope: &Value, open: bool, window: &Window, cx: &mu
                 }
                 v.change_scope(&sid, move |s| s["patterns"] = json!(list), cx);
             }),
-            None,
+            Some(Rc::new(|v, cx| {
+                v.settings_ui.file_colours.chip = None;
+                cx.notify();
+            })),
             window,
             cx,
         );
@@ -319,6 +339,7 @@ fn chips(this: &mut GitVolt, scope: &Value, open: bool, window: &Window, cx: &mu
             .flex()
             .flex_none()
             .w(px(140.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(input_box(ElementId::Name(key.into()), input, false, window, cx).h(px(22.)))
     };
     for (i, p) in patterns.iter().enumerate() {
@@ -349,6 +370,7 @@ fn chips(this: &mut GitVolt, scope: &Value, open: bool, window: &Window, cx: &mu
                     div()
                         .id(ElementId::Name(format!("fc-chip-text-{id}-{i}").into()))
                         .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |v, _, _, cx| {
                             v.settings_ui.file_colours.chip = Some((sid.clone(), Some(i)));
                             cx.notify();
@@ -362,6 +384,7 @@ fn chips(this: &mut GitVolt, scope: &Value, open: bool, window: &Window, cx: &mu
                         .text_size(px(10.))
                         .text_color(theme::text_secondary())
                         .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .hover(|d| d.text_color(theme::text_selected()))
                         .on_click(cx.listener(move |v, _, _, cx| {
                             let mut list = plist.clone();
@@ -386,6 +409,7 @@ fn chips(this: &mut GitVolt, scope: &Value, open: bool, window: &Window, cx: &mu
                     .id(ElementId::Name(format!("fc-add-{id}").into()))
                     .text_color(theme::link())
                     .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.settings_ui.file_colours.chip = Some((sid.clone(), None));
                         cx.notify();
@@ -479,6 +503,7 @@ fn scope_row(
     let open = this.settings_ui.file_colours.open.as_deref() == Some(id.as_str());
     let dot = scope["tint"].as_str().and_then(super::tint_hex).map(|h| Col::of_hex(h).hsla());
     let chips_el = chips(this, scope, open, window, cx);
+    // A click anywhere on the row but its buttons and fields opens or closes it (`.fc-row-main`): they keep their press.
     let toggle = {
         let id = id.clone();
         cx.listener(move |v: &mut GitVolt, _: &ClickEvent, _: &mut Window, cx: &mut Context<GitVolt>| {
@@ -488,10 +513,11 @@ fn scope_row(
             cx.notify();
         })
     };
+    let grip = this.settings_stop(&format!("fc-handle:{id}"), cx);
     let name_el: AnyElement = if open {
         let key = format!("fc-name:{id}");
         let (sid, was) = (id.clone(), name.clone());
-        let input = this.settings_field(
+        let input = this.settings_field_reverting(
             &key,
             &name,
             "",
@@ -509,6 +535,7 @@ fn scope_row(
             .flex()
             .flex_none()
             .w(px(140.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(input_box(ElementId::Name(key.into()), input, false, window, cx).h(px(22.)))
             .into_any_element()
     } else {
@@ -522,7 +549,6 @@ fn scope_row(
                 .py(px(2.))
                 .text_color(theme::text_selected())
                 .cursor_pointer()
-                .on_click(toggle)
                 .child(name.clone()),
         )
         .into_any_element()
@@ -545,6 +571,7 @@ fn scope_row(
                 .text_color(theme::text_secondary())
                 .cursor_pointer()
                 .hover(|d| d.bg(theme::hover_row()).text_color(theme::text_selected()))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |_, _, window, cx| {
                     let (weak, id, name) = (cx.weak_entity(), del_id.clone(), del_name.clone());
                     let req = arm::ArmRequest {
@@ -583,34 +610,50 @@ fn scope_row(
         .flex_col()
         .when(i > 0, |d| d.border_t_1().border_color(theme::section_border()))
         .when(dragging, |d| d.bg(theme::selected_row()))
+        // Alt+↑/↓ anywhere in it moves it, and the keyboard goes to its grip at its new place.
+        .on_key_down(cx.listener({
+            let id = id.clone();
+            move |v, e: &KeyDownEvent, window, cx| {
+                let Some(step) = crate::settings::frame::reorder_step(e, true) else { return };
+                cx.stop_propagation();
+                v.move_scope(i, step, &id, window, cx);
+            }
+        }))
         .child(
             div()
+                .id(ElementId::Name(format!("fc-main-{id}").into()))
                 .flex()
                 .items_center()
                 .gap(px(10.))
                 .px(px(10.))
                 .py(px(8.))
                 .min_h(px(28.))
+                .on_click(toggle)
                 .child(crate::ui::tooltip::tip(
                     format!("Reorder {name}"),
-                    div()
-                        .id(ElementId::Name(format!("fc-handle-{id}").into()))
-                        .flex()
-                        .flex_none()
-                        .size(px(20.))
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(3.))
-                        .cursor_grab()
-                        .hover(|d| d.bg(theme::hover_row()))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |v, _, _, cx| {
-                                cx.stop_propagation();
-                                v.settings_ui.file_colours.drag = Some((i, false));
-                            }),
-                        )
-                        .child(icon("grip-vertical", 14., theme::text_secondary())),
+                    crate::settings::frame::focus_ring(
+                        div()
+                            .id(ElementId::Name(format!("fc-handle-{id}").into()))
+                            .flex()
+                            .flex_none()
+                            .size(px(20.))
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(3.))
+                            .cursor_grab()
+                            .hover(|d| d.bg(theme::hover_row()))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |v, _, _, cx| {
+                                    cx.stop_propagation();
+                                    v.settings_ui.file_colours.drag = Some((i, false));
+                                }),
+                            )
+                            .child(icon("grip-vertical", 14., theme::text_secondary())),
+                        &grip,
+                        3.,
+                        window,
+                    ),
                 ))
                 .child(div().flex_none().size(px(18.)).rounded(px(4.)).when_some(dot, |d, c| d.bg(c)))
                 .child(name_el)
@@ -639,6 +682,7 @@ fn scope_row(
     if open {
         let sid = id.clone();
         let tints = tint_swatches(scope, cx);
+        let collapse_stop = this.settings_stop(&format!("fc-collapsed:{id}"), cx);
         row = row.child(
             div()
                 .flex()
@@ -658,6 +702,7 @@ fn scope_row(
                         "Folders start collapsed in tree view",
                         None,
                         false,
+                        Some(&collapse_stop),
                         {
                             let weak = cx.weak_entity();
                             move |on, _, cx| {
@@ -724,38 +769,54 @@ fn add_strip(
             cx,
         )));
     }
-    let (add_dir, new_dir, pat_add, pat_new) = (dir.to_string(), dir.to_string(), typed.clone(), typed.clone());
+    // Its buttons are Tab stops; Enter or Space presses the one the keyboard's on.
+    type Run = Rc<dyn Fn(&mut Window, &mut App)>;
+    let weak = cx.weak_entity();
+    let add: Run = {
+        let (w, dir, p) = (weak.clone(), dir.to_string(), typed.clone());
+        Rc::new(move |_, cx| {
+            w.update(cx, |this, cx| {
+                this.add_colour_pattern(dir.clone(), Some(t), p.clone(), cx);
+                this.close_add_strip(cx);
+            })
+            .ok();
+        })
+    };
+    let create: Run = {
+        let (w, dir, p) = (weak.clone(), dir.to_string(), typed.clone());
+        Rc::new(move |_, cx| {
+            w.update(cx, |this, cx| {
+                this.add_colour_pattern(dir.clone(), None, p.clone(), cx);
+                this.close_add_strip(cx);
+                // Its colour and options, open at once (`onCreated`).
+                this.settings_ui.file_colours.open =
+                    this.scopes().last().and_then(|s| s["id"].as_str().map(str::to_string));
+            })
+            .ok();
+        })
+    };
+    let cancel: Run = Rc::new(move |_, cx| {
+        weak.update(cx, |this, cx| this.close_add_strip(cx)).ok();
+    });
+    let stop = |this: &mut GitVolt, el: Stateful<Div>, key: &str, on: bool, run: Run, cx: &mut Context<GitVolt>| {
+        if !on {
+            return el;
+        }
+        let focus = this.settings_stop(key, cx);
+        let r2 = run.clone();
+        crate::ui::controls::tabbable(el.on_click(move |_, window, cx| run(window, cx)), &focus, move |window, cx| {
+            r2(window, cx)
+        })
+    };
     row = row.child(div().flex_1());
     if !scopes.is_empty() {
-        row =
-            row.child(crate::ui::anchor(
-                "fc-strip-add",
-                crate::ui::controls::button("fc-strip-add", "Add", crate::ui::controls::ButtonKind::Primary, enabled)
-                    .when(enabled, |d| {
-                        d.on_click(cx.listener(move |this, _, _, cx| {
-                            this.add_colour_pattern(add_dir.clone(), Some(t), pat_add.clone(), cx);
-                            this.settings_ui.file_colours.add = None;
-                        }))
-                    }),
-            ));
+        let button =
+            crate::ui::controls::button("fc-strip-add", "Add", crate::ui::controls::ButtonKind::Primary, enabled);
+        row = row.child(crate::ui::anchor("fc-strip-add", stop(this, button, "fc-strip-add", enabled, add, cx)));
     }
-    row = row
-        .child(crate::ui::anchor(
-            "fc-strip-new",
-            fc_button("fc-strip-new", "New scope", enabled).when(enabled, |d| {
-                d.on_click(cx.listener(move |this, _, _, cx| {
-                    this.add_colour_pattern(new_dir.clone(), None, pat_new.clone(), cx);
-                    this.settings_ui.file_colours.add = None;
-                }))
-            }),
-        ))
-        .child(crate::ui::anchor(
-            "fc-strip-cancel",
-            fc_button("fc-strip-cancel", "Cancel", true).on_click(cx.listener(|this, _, _, cx| {
-                this.settings_ui.file_colours.add = None;
-                cx.notify();
-            })),
-        ));
+    let new_scope = stop(this, fc_button("fc-strip-new", "New scope", enabled), "fc-strip-new", enabled, create, cx);
+    let cancel = stop(this, fc_button("fc-strip-cancel", "Cancel", true), "fc-strip-cancel", true, cancel, cx);
+    row = row.child(crate::ui::anchor("fc-strip-new", new_scope)).child(crate::ui::anchor("fc-strip-cancel", cancel));
     let warn = shadowed.and_then(|above| {
         let (higher, target) =
             (scopes.get(above)?["name"].as_str()?.to_string(), scopes.get(t)?["name"].as_str()?.to_string());
@@ -798,6 +859,8 @@ fn add_strip(
             .bg(theme::panel_bg())
             .border_1()
             .border_color(theme::blue())
+            // Esc anywhere in it cancels it, not Settings.
+            .on_action(cx.listener(|this, _: &crate::ui::modal::CloseModal, _, cx| this.close_add_strip(cx)))
             .rounded(px(6.))
             .child(row)
             .children(warn)
@@ -1035,5 +1098,75 @@ mod tests {
         assert_eq!(repo_label("/h/orbital/.git"), "orbital");
         assert_eq!(repo_label("/srv/orbital.git"), "orbital");
         assert_eq!(repo_label("/h/orbital/"), "orbital");
+    }
+
+    fn two() -> Value {
+        json!({ "fileColours": { "/fixture/.git": [
+            { "id": "s-a", "name": "Tests", "tint": "green", "patterns": ["*.snap"], "startCollapsed": false },
+            { "id": "s-b", "name": "Docs", "tint": "blue", "patterns": ["*.md"], "startCollapsed": false },
+        ] } })
+    }
+
+    fn names(window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext) -> Vec<String> {
+        window
+            .read_with(cx, |v, _| v.scopes().iter().map(|s| s["name"].as_str().unwrap().to_string()).collect())
+            .unwrap()
+    }
+
+    fn open_id(window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext) -> Option<String> {
+        window.read_with(cx, |v, _| v.settings_ui.file_colours.open.clone()).unwrap()
+    }
+
+    #[gpui::test]
+    fn a_click_on_the_row_away_from_its_buttons_opens_and_closes_it(cx: &mut TestAppContext) {
+        use crate::settings::test_support::open_on;
+        let (window, mut cx, _rt) = open_on("file-colours", json!({}), two(), cx);
+        let row = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("fc-row:0")).expect("drawn");
+        // The counts' place, left of ✕.
+        let at = point(row.right() - px(80.), row.top() + px(18.));
+        cx.simulate_click(at, Modifiers::none());
+        assert_eq!(open_id(&window, &mut cx).as_deref(), Some("s-a"));
+        cx.simulate_click(at, Modifiers::none());
+        assert_eq!(open_id(&window, &mut cx), None, "open, its name's a field: the row still closes it");
+    }
+
+    #[gpui::test]
+    fn alt_and_an_arrow_moves_a_scope_and_its_grip_keeps_the_keyboard(cx: &mut TestAppContext) {
+        use crate::settings::test_support::{focus_stop, open_on, stop_focused};
+        let (window, mut cx, _rt) = open_on("file-colours", json!({}), two(), cx);
+        focus_stop(&window, "fc-handle:s-a", &mut cx);
+        cx.simulate_keystrokes("alt-down");
+        assert_eq!(names(&window, &mut cx), ["Docs", "Tests"]);
+        assert!(stop_focused(&window, "fc-handle:s-a", &mut cx));
+        cx.simulate_keystrokes("alt-up");
+        assert_eq!(names(&window, &mut cx), ["Tests", "Docs"]);
+    }
+
+    #[gpui::test]
+    fn the_add_strip_starts_on_add_esc_cancels_it_and_a_new_scope_opens(cx: &mut TestAppContext) {
+        use crate::settings::test_support::{open_on, stop_focused};
+        let (window, mut cx, _rt) = open_on("file-colours", json!({}), two(), cx);
+        let ask = |window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext| {
+            window
+                .update(cx, |v, window, cx| {
+                    v.request_colour_pattern("*.lock".into(), "Colour *.lock".into(), window, cx)
+                })
+                .unwrap();
+            cx.run_until_parked();
+        };
+        let strip =
+            |cx: &mut VisualTestContext| window.read_with(cx, |v, _| v.settings_ui.file_colours.add.is_some()).unwrap();
+        ask(&window, &mut cx);
+        assert!(stop_focused(&window, "fc-strip-add", &mut cx), "Add has the keyboard");
+        cx.simulate_keystrokes("escape");
+        assert!(!strip(&mut cx));
+        assert!(window.read_with(&cx, |v, _| v.settings_ui.open).unwrap(), "Settings stays open");
+        ask(&window, &mut cx);
+        let new = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("fc-strip-new")).expect("drawn");
+        cx.simulate_click(new.center(), Modifiers::none());
+        assert!(!strip(&mut cx));
+        assert_eq!(names(&window, &mut cx).len(), 3);
+        let last = window.read_with(&cx, |v, _| v.scopes()[2]["id"].as_str().unwrap().to_string()).unwrap();
+        assert_eq!(open_id(&window, &mut cx), Some(last), "its editor's open");
     }
 }

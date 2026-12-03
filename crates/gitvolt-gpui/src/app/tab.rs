@@ -130,6 +130,10 @@ pub(crate) struct Tab {
     pub(crate) branch_hover: u64,
     /// The commit whose dimmed branch chip the pointer's hover shows.
     pub(crate) hover_chip: Option<SharedString>,
+    /// What floats over the hovered chip: its copy, or its row's stack of labels.
+    pub(crate) chip_hover: crate::table::ChipHover,
+    /// The keyboard's on Load older commits: ↓ from the last row took it there (`GraphView.tsx`'s `olderBtn`).
+    pub(crate) older_focus: bool,
     /// How deep the graph reads, past `GRAPH_LIMIT` once a jump or Load older asked for more.
     pub(crate) limit: u32,
     /// What to select once the graph that's loading holds it.
@@ -143,12 +147,9 @@ pub(crate) struct Tab {
 impl Tab {
     pub(crate) fn new(id: u32, name: SharedString, cx: &mut Context<GitVolt>) -> Self {
         let file_filter = cx.new(|cx| TextInput::new(cx).placeholder("Filter files").claim_escape_with_text());
-        cx.subscribe(&file_filter, move |this, input, e: &InputEvent, cx| match e {
+        cx.subscribe(&file_filter, move |this, _, e: &InputEvent, cx| match e {
             InputEvent::Changed => this.file_filter_changed(id, cx),
-            InputEvent::Escape => {
-                input.update(cx, |input, cx| input.set_text("", cx));
-                this.file_filter_changed(id, cx);
-            }
+            InputEvent::Escape => this.clear_file_filter(id, cx),
             InputEvent::Focused => {
                 if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id) {
                     tab.keys = KeyArea::Files;
@@ -227,6 +228,8 @@ impl Tab {
             branch_keep: None,
             branch_hover: 0,
             hover_chip: None,
+            chip_hover: Default::default(),
+            older_focus: false,
             limit: GRAPH_LIMIT,
             select_after_load: None,
             error: None,

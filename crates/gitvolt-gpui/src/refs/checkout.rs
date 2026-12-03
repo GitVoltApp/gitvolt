@@ -159,9 +159,18 @@ impl GitVolt {
         });
     }
 
-    /// A chip's double-click: its local branch, else its remote one. Tags aren't branches.
+    /// A chip's double-click: its local branch, else its remote one. Tags aren't branches. Another worktree's detached
+    /// HEAD, or a branch checked out in another worktree, makes that worktree the tab's (`worktrees/feature.ts`,
+    /// `checkoutLabel`).
     pub(crate) fn checkout_chip(&mut self, sha: &str, chip: &Chip, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
+        let elsewhere = crate::table::detached_worktree(chip).or(chip.worktree.as_ref().filter(|_| chip.local));
+        if let Some(path) = elsewhere {
+            if *path != tab.worktree {
+                self.switch_worktree(path.to_string(), cx);
+            }
+            return;
+        }
         if chip.tag || (!chip.local && chip.remotes.is_empty()) {
             return;
         }

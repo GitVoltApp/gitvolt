@@ -613,6 +613,10 @@ impl GitVolt {
         if k.key == "escape" && !k.modifiers.modified() && self.cancel_drag(cx) {
             return true;
         }
+        // The floating theme editor's own controls keep their keys (Alt+← moves it, not back).
+        if self.float_has_keys(window) {
+            return false;
+        }
         let Some(combo) = combo_of(k) else { return false };
         // Settings owns the keys while it's open, not while it's the floating editor.
         if self.settings_ui.open && !self.settings_ui.floating {
@@ -655,6 +659,11 @@ impl GitVolt {
     }
 
     pub(crate) fn open_folder(&mut self, path: String, cx: &mut Context<Self>) {
+        self.open_folder_with(path, "file-manager".into(), cx);
+    }
+
+    /// A folder in a file manager, `opener` by its id.
+    pub(crate) fn open_folder_with(&mut self, path: String, opener: String, cx: &mut Context<Self>) {
         if cfg!(test) {
             return;
         }
@@ -667,7 +676,7 @@ impl GitVolt {
                 worktree: path,
                 path: "root".into(),
                 line: None,
-                opener: "file-manager".into(),
+                opener,
                 source: None,
                 fallback: None,
             })

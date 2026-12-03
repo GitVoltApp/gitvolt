@@ -103,16 +103,40 @@ pub(crate) struct BranchDrag {
     from: Point<Pixels>,
     pub(crate) at: Point<Pixels>,
     pub(crate) active: bool,
+    /// The other local branch under the pointer: its chip is outlined.
+    pub(crate) over: Option<SharedString>,
+    /// Held near the rows' top or bottom edge: they scroll, a step a frame.
+    scrolling: bool,
 }
 
 const DRAG_THRESHOLD: f32 = 4.;
+/// `useTabDrag.ts`'s `EDGE_ZONE_PX` and `EDGE_MAX_PX`.
+const EDGE_ZONE: f32 = 40.;
+const EDGE_MAX: f32 = 14.;
+const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
+
+/// How far a drag held at `y` scrolls the rows between `top` and `bottom` this frame: faster the deeper into the edge
+/// zone, none outside it (`edgeScrollStep`).
+pub(crate) fn edge_step(y: f32, top: f32, bottom: f32) -> f32 {
+    let depth = if y < top + EDGE_ZONE {
+        y - (top + EDGE_ZONE)
+    } else if y > bottom - EDGE_ZONE {
+        y - (bottom - EDGE_ZONE)
+    } else {
+        0.
+    };
+    if depth == 0. {
+        return 0.;
+    }
+    depth.signum() * (EDGE_MAX * (depth.abs() / EDGE_ZONE).min(1.)).round().max(1.)
+}
 
 impl GitVolt {
     pub(crate) fn start_branch_drag(&mut self, row: usize, chip: Chip, at: Point<Pixels>) {
         if !chip.local {
             return;
         }
-        self.branch_drag = Some(BranchDrag { row, chip, from: at, at, active: false });
+        self.branch_drag = Some(BranchDrag { row, chip, from: at, at, active: false, over: None, scrolling: false });
     }
 
     pub(crate) fn on_branch_drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -128,19 +152,79 @@ impl GitVolt {
             return;
         }
         d.active = true;
+        self.drag_over(cx);
+        self.edge_scroll(cx);
         cx.notify();
     }
 
-    /// The chip under `at`.
+    /// The local branch now under the pointer, other than the dragged one.
+    fn drag_over(&mut self, cx: &App) {
+        let Some(at) = self.branch_drag.as_ref().map(|d| d.at) else { return };
+        let over = self.chip_at(at, cx).map(|(_, c)| c).filter(|c| c.local).map(|c| c.name);
+        if let Some(d) = self.branch_drag.as_mut() {
+            d.over = over.filter(|o| *o != d.chip.name);
+        }
+    }
+
+    /// Held near the rows' top or bottom edge, they scroll a step a frame, only while it's there and they still move
+    /// that way; the next move starts it again.
+    fn edge_scroll(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.branch_drag.as_mut().filter(|d| d.active && !d.scrolling) else { return };
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let list = tab.list.0.borrow().base_handle.bounds();
+        if edge_step(d.at.y.as_f32(), list.top().as_f32(), list.bottom().as_f32()) == 0. {
+            return;
+        }
+        d.scrolling = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(FRAME).await;
+                if !this.update(cx, |v, cx| v.edge_scroll_step(cx)).unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn edge_scroll_step(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(at) = self.branch_drag.as_ref().filter(|d| d.active).map(|d| d.at) else { return false };
+        let moved = self.tabs.get(self.active).is_some_and(|tab| {
+            let handle = tab.list.0.borrow().base_handle.clone();
+            let list = handle.bounds();
+            let dy = edge_step(at.y.as_f32(), list.top().as_f32(), list.bottom().as_f32());
+            let o = handle.offset();
+            let y = (o.y - px(dy)).clamp(-handle.max_offset().y, px(0.));
+            if dy == 0. || y == o.y {
+                return false;
+            }
+            handle.set_offset(point(o.x, y));
+            true
+        });
+        if !moved {
+            if let Some(d) = self.branch_drag.as_mut() {
+                d.scrolling = false;
+            }
+            return false;
+        }
+        self.scroll_chip_float(cx);
+        self.drag_over(cx);
+        cx.notify();
+        true
+    }
+
+    /// The chip under `at`: a floating stack's row first, as it lies over the chips.
     fn chip_at(&self, at: Point<Pixels>, cx: &App) -> Option<(usize, Chip)> {
         let tab = self.tabs.get(self.active)?;
         let g = tab.graph.as_ref()?;
         let ui = crate::ui::Ui::get(cx);
-        g.rows.iter().enumerate().find_map(|(i, r)| {
-            r.chips
-                .iter()
-                .find(|c| ui.anchor(&format!("chip:{i}:{}", c.name)).is_some_and(|b| b.contains(&at)))
-                .map(|c| (i, c.clone()))
+        ["chip-float", "chip"].into_iter().find_map(|kind| {
+            g.rows.iter().enumerate().find_map(|(i, r)| {
+                r.chips
+                    .iter()
+                    .find(|c| ui.anchor(&format!("{kind}:{i}:{}", c.name)).is_some_and(|b| b.contains(&at)))
+                    .map(|c| (i, c.clone()))
+            })
         })
     }
 
@@ -157,5 +241,20 @@ impl GitVolt {
         if !rows.is_empty() {
             menu::open_context(rows, d.at, window, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::edge_step;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn a_drag_scrolls_faster_the_deeper_into_the_edge_zone() {
+        assert_eq!(edge_step(300., 100., 500.), 0.);
+        assert_eq!(edge_step(139., 100., 500.), -1.);
+        assert_eq!(edge_step(120., 100., 500.), -7.);
+        assert_eq!(edge_step(40., 100., 500.), -14.);
+        assert_eq!(edge_step(480., 100., 500.), 7.);
     }
 }

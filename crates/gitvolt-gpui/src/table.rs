@@ -21,9 +21,12 @@ use std::time::Duration;
 mod actions;
 mod cells;
 mod chips;
+mod float;
 mod preview;
 
-use chips::{chips_cell, chips_end, dim_chip_width};
+pub(crate) use chips::detached_worktree;
+use chips::{DragState, chip_float, chips_cell, chips_end, dim_chip_width};
+pub(crate) use float::ChipHover;
 pub(crate) use preview::preview_graph;
 // The graph's tests lay out the preview's history.
 use cells::{head_cell, load_older_row, message_card, message_cell, sha_cell, wip_cell};
@@ -205,6 +208,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
     let selected = tab.selected;
     let picked = tab.picked();
     let hover_chip = tab.hover_chip.clone();
+    let held_row = tab.chip_hover.float.as_ref().map(|f| f.row);
     let rows = graph.clone();
     let keep = tab.find.keep.clone();
     let branch_keep = tab.branch_keep.clone();
@@ -218,7 +222,14 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
         }
         _ => None,
     });
+    let drag = this
+        .branch_drag
+        .as_ref()
+        .filter(|d| d.active)
+        .map(|d| DragState { from: d.chip.name.clone(), over: d.over.clone() });
+    let float = chip_float(tab, rebasing_branch.as_deref(), &pending, drag.as_ref(), &cx.weak_entity(), cx);
     let (repo, loaded, loading) = (tab.id, graph.rows.len() as u32, tab.loading);
+    let older_focus = tab.older_focus && tab.keys == crate::app::KeyArea::Graph;
     let older = graph.truncated;
     let messages = this.messages.clone();
     let list = uniform_list(
@@ -231,10 +242,11 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
             range
                 .map(|ix| {
                     if ix == graph.rows.len() {
-                        return load_older_row(repo, loaded, loading, cx);
+                        return load_older_row(repo, loaded, loading, older_focus, cx);
                     }
                     let row = &graph.rows[ix];
                     let is_selected = selected == Some(ix) || picked.contains(&ix);
+                    let held = held_row == Some(ix);
                     let member = graph
                         .membership
                         .get(ix)
@@ -319,7 +331,8 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                         Some(w) => {
                             let draft = row.worktree.as_ref().and_then(|p| drafts.get(p));
                             let focused = draft.is_some_and(|d| d.read(cx).is_focused(window));
-                            wip_cell(draft, w, cols.message, focused)
+                            // As wide as Message, Author and Date: a WIP row has no author or date (`GraphRow.tsx`).
+                            wip_cell(draft, w, cols.message + cols.author + cols.date, focused)
                         }
                         .when(is_selected, |d| d.bg(theme::selected_row()))
                         .when(!is_selected, |d| d.group_hover(group.clone(), |d| d.bg(theme::hover_row())))
@@ -420,10 +433,12 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                             }
                         }
                     };
-                    let node_tip = (row.kind == NodeKind::Commit && !row.email.is_empty()).then(|| {
-                        let x = cols.labels
-                            + node_x(row.lane, cols.graph, cols.clipped).unwrap_or_else(|| packed_x(cols.graph))
-                            - crate::metrics::node_r();
+                    let lane_x = node_x(row.lane, cols.graph, cols.clipped);
+                    // A packed merge is drawn as a commit, so it has the commit's tooltip (`draw.ts`'s `nodeAt`).
+                    let drawn_as_commit =
+                        row.kind == NodeKind::Commit || (row.kind == NodeKind::Merge && lane_x.is_none());
+                    let node_tip = (drawn_as_commit && !row.email.is_empty()).then(|| {
+                        let x = cols.labels + lane_x.unwrap_or_else(|| packed_x(cols.graph)) - crate::metrics::node_r();
                         tip(
                             format!("{} <{}>", row.author, row.email),
                             div()
@@ -437,7 +452,6 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                     let outlined = menu::is_target(&format!("row:{ix}"), cx);
                     let off = |c: Col| hidden.contains(&c);
                     let menu_weak = weak.clone();
-                    let pending_refs: Vec<&str> = pending.keys().map(String::as_str).collect();
                     let rebasing = rebasing_branch.as_deref().filter(|_| head_sha.as_deref() == Some(row.id.as_ref()));
                     let editor = view
                         .tabs
@@ -451,11 +465,13 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                             ix,
                             cols.labels,
                             is_selected,
+                            held,
                             &group,
-                            &pending_refs,
+                            &pending,
                             rebasing,
                             member,
                             editor,
+                            drag.as_ref(),
                             &weak,
                             cx,
                         )
@@ -471,6 +487,12 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                         // A press selects: `.graph-row`'s pointer.
                         .cursor_pointer()
                         .on_hover(cx.listener(move |this, entered: &bool, _, cx| this.hover_row(ix, *entered, cx)))
+                        // Its chip's float covers it and takes the pointer: the row keeps its hover's ground under it, as
+                        // the web's float is a child of the row (the Message cell on; the chips light from `held`).
+                        .when(held && !is_selected, |d| {
+                            let left = if off(Col::Labels) { 0. } else { cols.labels } + cols.graph;
+                            d.child(div().absolute().top_0().bottom_0().left(px(left)).right_0().bg(theme::hover_row()))
+                        })
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -506,10 +528,8 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                         .children(labels)
                         .child(div().flex_none().w(px(cols.graph)))
                         .child(message)
-                        .when(!off(Col::Author), |d| {
-                            if is_collapsed(Col::Author, cols.author)
-                                && matches!(row.kind, NodeKind::Commit | NodeKind::Merge)
-                            {
+                        .when(!off(Col::Author) && row.wip.is_none(), |d| {
+                            if is_collapsed(Col::Author, cols.author) && row.kind != NodeKind::Collapsed {
                                 d.child(
                                     cell(cols.author, theme::text_disabled(), SharedString::default())
                                         .justify_center()
@@ -532,7 +552,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                                 d.child(cell(cols.author, theme::text_disabled(), text))
                             }
                         })
-                        .when(!off(Col::Date), |d| {
+                        .when(!off(Col::Date) && row.wip.is_none(), |d| {
                             let text: SharedString = if crate::metrics::relative_dates() && row.time > 0 {
                                 crate::model::date_cell(row.time).into()
                             } else if row.time > 0 {
@@ -541,10 +561,16 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                                 row.date.clone()
                             };
                             let c = cell(cols.date, theme::text_disabled(), text);
-                            if crate::metrics::relative_dates() && row.time > 0 {
+                            // The other form on hover (`DateText.tsx`).
+                            if row.time <= 0 {
+                                d.child(c)
+                            } else if crate::metrics::relative_dates() {
                                 d.child(crate::ui::tooltip::tip(crate::model::format_date(row.time), c))
                             } else {
-                                d.child(c)
+                                d.child(crate::ui::tooltip::tip(
+                                    crate::format::relative_time(row.time, crate::format::now()),
+                                    c,
+                                ))
                             }
                         })
                         .when(!off(Col::Sha), |d| {
@@ -557,7 +583,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                             } else {
                                 theme::text_disabled()
                             };
-                            d.child(sha_cell(cols.sha, row, eased(3, color), is_selected, group.clone(), cx))
+                            d.child(sha_cell(cols.sha, row, eased(3, color), is_selected, group.clone()))
                         })
                         // The space past the last column takes the row's hover and selection too.
                         .child(
@@ -583,8 +609,12 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
         }),
     )
     .track_scroll(&tab.list)
-    // After the list's own handler has moved it: the row now under the pointer takes the hover in this frame.
-    .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| this.wheel_hover(e.position, cx)))
+    // After the list's own handler has moved it: the row now under the pointer takes the hover in this frame, and a chip's
+    // float, moved off its chip, goes.
+    .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
+        this.scroll_chip_float(cx);
+        this.wheel_hover(e.position, cx);
+    }))
     // A sideways wheel or swipe never scrolls the rows: GPUI turns it into a vertical one on a list that only scrolls down.
     .one_axis()
     .flex_1()
@@ -629,7 +659,15 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                 .child(header.ml(px(across)).when(wide, |d| d.flex_none().w(px(total)))),
         )
         .child(
-            div().relative().flex().flex_1().min_h_0().child(list).when(scrolls, |d| d.child(thumb)).children(reveal),
+            div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(list)
+                .children(float)
+                .when(scrolls, |d| d.child(thumb))
+                .children(reveal),
         )
         .when(wide, |d| {
             d.child(

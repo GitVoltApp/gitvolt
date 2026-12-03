@@ -1,10 +1,11 @@
 //! The theme editor's live preview of the graph: a fixed history drawn by the graph's own painter.
 
 use super::CHIP_SPACING;
-use super::chips::{chip_inner, chips_end};
+use super::chips::{Look, chip_inner, chips_end};
 use crate::graph::{RowGeometry, paint_row};
 use crate::model::*;
 use crate::theme;
+use crate::ui::tooltip::Placement;
 use gitvolt_graph::NodeKind;
 use gpui::prelude::*;
 use gpui::*;
@@ -27,6 +28,7 @@ pub(crate) fn preview_rows() -> Vec<RowView> {
         remotes: if remote { vec![("origin".to_string(), format!("refs/remotes/origin/{name}"))] } else { Vec::new() },
         worktree: None,
         mismatch: None,
+        ..Default::default()
     };
     let row =
         |n: usize, kind: NodeKind, lane: u16, segments: Vec<Seg>, summary: &str, author: &str, chips: Vec<Chip>| {
@@ -149,7 +151,10 @@ pub(crate) fn preview_graph(width: f32, cx: &App) -> AnyElement {
             .pl(px(crate::metrics::cell_pad()))
             .overflow_hidden()
             // A selected row's ground is under its message and the columns after it, not its chips (graph.css).
-            .children(row.chips.iter().map(|c| chip_inner(c, row.color as usize, false, selected, None)))
+            .children(row.chips.iter().map(|c| {
+                let look = Look { lit: selected, ..Default::default() };
+                chip_inner(c, row.color as usize, look, None, Placement::Below)
+            }))
             .children(dim);
         let message = div()
             .flex()

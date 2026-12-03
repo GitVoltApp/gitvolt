@@ -14,6 +14,8 @@ const TOAST: Duration = Duration::from_millis(4000);
 const LONG_TOAST: Duration = Duration::from_millis(8000);
 /// Below the title bar, tabs and toolbar, where a top toast sits.
 const TOP: f32 = 30. + 34. + 44. + 8.;
+/// What a flyout's title bar registers as (`.flyout-head`): a top toast keeps clear of it.
+pub(crate) const FLYOUT_HEAD: &str = "flyout-head:";
 
 #[derive(Clone)]
 pub(crate) struct ToastAction {
@@ -129,7 +131,17 @@ pub(crate) fn message(cx: &App) -> Option<SharedString> {
     Ui::get(cx).toast.message.clone()
 }
 
-pub(super) fn element(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
+/// Where a top toast spanning `left..right` goes clear of the flyout title bars it would cover: below the lowest, 8 px
+/// apart; `TOP` when it covers none (`belowFlyoutHeads`).
+fn below_flyout_heads(left: f32, right: f32, heads: &[Bounds<Pixels>]) -> f32 {
+    heads
+        .iter()
+        .filter(|h| h.size.height > px(0.) && h.left().as_f32() < right && h.right().as_f32() > left)
+        .map(|h| h.bottom().as_f32() + 8.)
+        .fold(TOP, f32::max)
+}
+
+pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let t = &Ui::get(cx).toast;
     let message = t.message.clone()?;
     let o = t.options.clone();
@@ -186,8 +198,20 @@ pub(super) fn element(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
         .when_some(o.detail, |d, text| {
             d.child(div().w_full().text_size(px(12.)).text_color(theme::text_secondary()).child(text))
         });
-    let row = div().absolute().left_0().right_0().flex().justify_center().child(body);
-    Some(if top { row.top(px(TOP)) } else { row.bottom(px(24.)) }.into_any_element())
+    if !top {
+        let row = div().absolute().left_0().right_0().bottom(px(24.)).flex().justify_center().child(body);
+        return Some(row.into_any_element());
+    }
+    // Centred, as the bottom one; its place known once it's measured, against the title bars as they're laid out.
+    let body = body.max_w(px(720f32.min(window.viewport_size().width.as_f32())));
+    let placed = super::place::placed(body, |size, viewport, cx| {
+        let (w, vw) = (size.width.as_f32(), viewport.width.as_f32());
+        let left = ((vw - w) / 2.).max(0.);
+        let heads: Vec<Bounds<Pixels>> =
+            Ui::get(cx).anchors_starting(&[FLYOUT_HEAD]).into_iter().map(|(_, b)| b).collect();
+        point(px(left), px(below_flyout_heads(left, left + w, &heads)))
+    });
+    Some(div().absolute().top_0().left_0().size_full().child(placed).into_any_element())
 }
 
 #[cfg(test)]
@@ -201,6 +225,16 @@ mod tests {
         assert_eq!(duration(&Options { error: true, ..Options::default() }), Some(LONG_TOAST));
         assert_eq!(duration(&Options { warning: true, ..Options::default() }), Some(LONG_TOAST));
         assert_eq!(duration(&Options { sticky: true, ..Options::default() }), None);
+    }
+
+    #[test]
+    fn a_top_toast_goes_below_a_flyout_title_bar_it_would_cover() {
+        let head = Bounds::new(point(px(240.), px(78.)), size(px(560.), px(40.)));
+        assert_eq!(below_flyout_heads(550., 850., &[head]), 126.);
+        // Clear of it sideways (a narrow flyout): it stays where it was.
+        let narrow = Bounds::new(point(px(240.), px(78.)), size(px(200.), px(40.)));
+        assert_eq!(below_flyout_heads(550., 850., &[narrow]), TOP);
+        assert_eq!(below_flyout_heads(550., 850., &[]), TOP);
     }
 
     #[gpui::test]

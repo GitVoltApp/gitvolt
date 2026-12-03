@@ -324,6 +324,7 @@ fn integrate_labels(cx: &mut gpui::TestAppContext, head_in_y: bool) -> Vec<Strin
                 remotes: Vec::new(),
                 worktree: None,
                 mismatch: None,
+                ..Default::default()
             };
             let env = IntegrateEnv { head_branch: Some("main".into()), head_sha: Some("h".into()), busy: None };
             let ctx = crate::write::WriteCtx { repo: 1, worktree: "/w".into() };
@@ -366,4 +367,36 @@ async fn merge_commit_keeps_both_parents_where_a_fast_forward_would_do() {
     assert_eq!(r["outcome"]["fastForward"], false);
     assert_eq!(f.git(&["log", "-1", "--format=%P"]), format!("{base} {side}"));
     assert_eq!(f.ok(body).await["outcome"]["status"], "upToDate");
+}
+
+#[gpui::test]
+fn a_double_click_on_another_worktrees_chip_makes_that_worktree_the_tabs(cx: &mut gpui::TestAppContext) {
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 2);
+    // Tabs of the same repository already showing those worktrees: the switch goes there, with nothing to reload.
+    window
+        .update(&mut cx, |v, _, cx| {
+            for (n, path) in [(1, "/work/ferry-hotfix"), (2, "/work/lights")] {
+                let mut tab = crate::app::Tab::new(1 | (n << 20), path.into(), cx);
+                tab.worktree = path.to_string();
+                v.tabs.push(tab);
+            }
+        })
+        .unwrap();
+    let shown =
+        |cx: &mut gpui::VisualTestContext| window.read_with(cx, |v, _| v.tabs[v.active].worktree.clone()).unwrap();
+    let detached = crate::model::Chip {
+        name: "ferry-hotfix".into(),
+        checked_out: Some("/work/ferry-hotfix".into()),
+        ..Default::default()
+    };
+    window.update(&mut cx, |v, _, cx| v.checkout_chip("c0", &detached, cx)).unwrap();
+    assert_eq!(shown(&mut cx), "/work/ferry-hotfix");
+    let elsewhere = crate::model::Chip {
+        name: "feature/lights".into(),
+        local: true,
+        worktree: Some("/work/lights".into()),
+        ..Default::default()
+    };
+    window.update(&mut cx, |v, _, cx| v.checkout_chip("c0", &elsewhere, cx)).unwrap();
+    assert_eq!(shown(&mut cx), "/work/lights", "switched to, not checked out here");
 }

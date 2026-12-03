@@ -261,3 +261,54 @@ pub(super) fn listed_files(
     }
     all
 }
+
+/// A path of a rename as `[the prefix both share, what changed, the suffix both share]` (`renameHighlight`): by
+/// character, so the change can be a folder in the middle or part of a name, each cut widened to whole words, so
+/// `Dspn_3uo.js` → `DYuKwOSt.js` marks `Dspn_3uo` and `DYuKwOSt`, never `spn_3uo`.
+pub(crate) fn rename_highlight(old: &str, new: &str) -> ([String; 3], [String; 3]) {
+    let (a, b): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
+    let min = a.len().min(b.len());
+    let mut pre = 0;
+    while pre < min && a[pre] == b[pre] {
+        pre += 1;
+    }
+    let mut suf = 0;
+    while pre + suf < min && a[a.len() - 1 - suf] == b[b.len() - 1 - suf] {
+        suf += 1;
+    }
+    let splits = |s: &[char], i: usize| i > 0 && i < s.len() && s[i - 1].is_alphanumeric() && s[i].is_alphanumeric();
+    // Both paths share the cuts, so one that splits a word in either moves for both.
+    while pre > 0 && (splits(&a, pre) || splits(&b, pre)) {
+        pre -= 1;
+    }
+    while suf > 0 && (splits(&a, a.len() - suf) || splits(&b, b.len() - suf)) {
+        suf -= 1;
+    }
+    let parts = |p: &[char]| {
+        [p[..pre].iter().collect(), p[pre..p.len() - suf].iter().collect(), p[p.len() - suf..].iter().collect()]
+    };
+    (parts(&a), parts(&b))
+}
+
+/// An image's format by its extension, as people name it.
+fn image_format(path: &str) -> Option<&'static str> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let dot = name.rfind('.').filter(|d| *d > 0)?;
+    Some(match name[dot + 1..].to_lowercase().as_str() {
+        "png" => "PNG",
+        "jpg" | "jpeg" => "JPEG",
+        "gif" => "GIF",
+        "webp" => "WebP",
+        "avif" => "AVIF",
+        "bmp" => "BMP",
+        "ico" => "ICO",
+        "svg" => "SVG",
+        _ => return None,
+    })
+}
+
+/// An image converted to another format (`PNG → WebP`), a rename the core pairs from a deleted and an added image.
+pub(crate) fn format_change(old: &str, new: &str) -> Option<String> {
+    let (from, to) = (image_format(old)?, image_format(new)?);
+    (from != to).then(|| format!("{from} → {to}"))
+}

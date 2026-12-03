@@ -2,6 +2,7 @@
 //! to the commit, file, folder, branch, forge page or MR/PR number it names. Forge targets are in `forge::goto`.
 
 use crate::app::GitVolt;
+use crate::model::SHORT_SHA;
 use gitvolt_core::api::Request;
 use gpui::*;
 
@@ -144,47 +145,94 @@ impl GitVolt {
         tab.side.sections.iter().flat_map(|s| &s.items).find(|i| i.name == name || matches!(&i.kind, crate::sidebar::ItemKind::Remote { remote, .. } if format!("{remote}/{}", i.name) == name)).and_then(|i| i.target.clone())
     }
 
+    /// The open repositories with a graph to look in, the active one first (web: `resolveCommit`), and how many tabs
+    /// aren't loaded yet.
+    fn searched_tabs(&self) -> (Vec<(u32, String)>, usize) {
+        let order = std::iter::once(self.active).chain((0..self.tabs.len()).filter(|i| *i != self.active));
+        let repos: Vec<&crate::app::Tab> =
+            order.filter_map(|i| self.tabs.get(i)).filter(|t| !t.is_open_tab()).collect();
+        let searched: Vec<(u32, String)> =
+            repos.iter().filter(|t| t.graph.is_some()).map(|t| (t.id, t.name.to_string())).collect();
+        let unloaded = repos.len() - searched.len();
+        (searched, unloaded)
+    }
+
+    /// A pasted hash: the first open repository (the active one first) that has it, its tab shown; else the active one's
+    /// ref of that name.
     fn go_to_commit_text(&mut self, sha: String, ref_name: Option<String>, loose: bool, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get(self.active) else { return };
-        if let Some(tip) = ref_name.as_ref().and_then(|r| self.ref_tip(r)) {
-            return self.go_to_sha_place(&tip, cx);
-        }
-        let (repo, name, api, id) = (tab.id, tab.name.clone(), self.api.clone(), sha.clone());
+        let (searched, unloaded) = self.searched_tabs();
+        let (api, wanted, order) = (self.api.clone(), sha.clone(), searched.clone());
         let located = self.rt.spawn(async move {
-            api.dispatch(Request::LocateCommit { repo: crate::app::core_repo(repo), sha: id }).await
+            for (repo, name) in order {
+                let asked = Request::LocateCommit { repo: crate::app::core_repo(repo), sha: wanted.clone() };
+                // An error is no such commit there.
+                if let Ok(v) = api.dispatch(asked).await {
+                    return Some((repo, name, v));
+                }
+            }
+            None
         });
         cx.spawn(async move |this, cx| {
-            let v = match located.await {
-                Ok(Ok(v)) => v,
-                _ => serde_json::Value::Null,
-            };
+            let hit = located.await.ok().flatten();
             this.update(cx, |this, cx| {
+                let Some((repo, name, v)) = hit else {
+                    if let Some(tip) = ref_name.as_ref().and_then(|r| this.ref_tip(r)) {
+                        return this.go_to_sha_place(&tip, cx);
+                    }
+                    if !loose && !searched.is_empty() {
+                        this.show_toast(no_commit(&sha, &searched, unloaded), cx);
+                    }
+                    return;
+                };
                 if v["ambiguous"].as_bool() == Some(true) {
                     return this.show_toast(format!("{sha} is ambiguous in {name}: paste more of the hash"), cx);
                 }
+                let full = v["id"].as_str().unwrap_or(&sha).to_string();
                 if v["found"].as_bool() == Some(true) {
-                    let full = v["id"].as_str().unwrap_or(&sha).to_string();
+                    if let Some(i) = this.tabs.iter().position(|t| t.id == repo) {
+                        this.set_active_tab(i, cx);
+                    }
                     if this.in_graph(&full) {
                         return this.go_to_sha_place(&full, cx);
                     }
                     if let Some(limit) = v["limit"].as_u64() {
                         return this.load_deep(repo, limit as u32, Some(full), cx);
                     }
-                    return this.show_toast(
-                        format!(
-                            "{} isn't in {name}'s graph (deeper than 10,000 commits, or on no branch)",
-                            &full[..full.len().min(6)]
-                        ),
-                        cx,
-                    );
                 }
-                if !loose {
-                    this.show_toast(format!("No commit {sha} in {name}"), cx);
-                }
+                this.show_toast(
+                    format!(
+                        "{} isn't in {name}'s graph (deeper than 10,000 commits, or on no branch)",
+                        shown_sha(&full)
+                    ),
+                    cx,
+                );
             })
             .ok();
         })
         .detach();
+    }
+
+    /// The tab and worktree holding an absolute path: the deepest worktree that does (a linked one may sit inside the
+    /// main one), in any repository tab, the active tab first and in a tab its active worktree first (web:
+    /// `resolvePath`). The path inside it too.
+    fn worktree_of(&self, path: &str) -> Option<(usize, String, String)> {
+        let want = path_key(path);
+        let order = std::iter::once(self.active).chain((0..self.tabs.len()).filter(|i| *i != self.active));
+        let mut best: Option<(usize, String, usize)> = None;
+        for i in order {
+            let Some(t) = self.tabs.get(i).filter(|t| !t.is_open_tab()) else { continue };
+            let others = t.graph.iter().flat_map(|g| g.worktrees.iter().map(|w| w.path.clone()));
+            for w in std::iter::once(t.worktree.clone()).chain(others.filter(|w| *w != t.worktree)) {
+                let k = path_key(&w);
+                let inside = want == k || want.starts_with(&format!("{k}/"));
+                if inside && best.as_ref().is_none_or(|b| k.len() > b.2) {
+                    best = Some((i, w, k.len()));
+                }
+            }
+        }
+        let (i, w, depth) = best?;
+        let rel = path.get(depth..).unwrap_or_default().trim_start_matches(['/', '\\']).to_string();
+        Some((i, w, rel))
     }
 
     fn go_to_path(
@@ -196,16 +244,21 @@ impl GitVolt {
         ref_name: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.tabs.get(self.active) else { return };
-        let worktree = tab.worktree.clone();
         let rel = if absolute {
-            match path.strip_prefix(&format!("{}/", worktree.trim_end_matches('/'))) {
-                Some(r) => r.to_string(),
-                None => return self.show_toast(format!("{path} isn't in an open repository"), cx),
+            let Some((i, worktree, rel)) = self.worktree_of(&path) else {
+                return self.show_toast(format!("{path} isn't in an open repository"), cx);
+            };
+            self.set_active_tab(i, cx);
+            self.switch_worktree(worktree, cx);
+            if rel.is_empty() {
+                return;
             }
+            rel
         } else {
             path.clone()
         };
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let worktree = tab.worktree.clone();
         let (repo, name, api, at, query) = (tab.id, tab.name.clone(), self.api.clone(), rel.clone(), worktree.clone());
         let kind = self.rt.spawn(async move {
             api.dispatch(Request::WorktreePathKind { repo: crate::app::core_repo(repo), worktree: query, path: at })
@@ -249,6 +302,38 @@ impl GitVolt {
     }
 }
 
+/// A hash as the messages show it: whole up to 12 characters, else short.
+fn shown_sha(sha: &str) -> &str {
+    if sha.len() <= 12 { sha } else { &sha[..SHORT_SHA] }
+}
+
+/// No open repository has it: the active one by name, the rest counted, and the tabs with no graph yet to look in.
+fn no_commit(sha: &str, searched: &[(u32, String)], unloaded: usize) -> String {
+    let others = searched.len().saturating_sub(1);
+    let first = searched.first().map_or("", |s| s.1.as_str());
+    let more = match others {
+        0 => String::new(),
+        1 => " or 1 other open repository".to_string(),
+        n => format!(" or {n} other open repositories"),
+    };
+    let tabs = match unloaded {
+        0 => String::new(),
+        1 => "; 1 tab not loaded yet".to_string(),
+        n => format!("; {n} tabs not loaded yet"),
+    };
+    format!("No commit {} in {first}{more}{tabs}", shown_sha(sha))
+}
+
+/// `/`-separated, a drive letter in capitals, no trailing `/`; without case where the file system ignores it.
+fn path_key(p: &str) -> String {
+    let mut s = p.replace('\\', "/");
+    if s.as_bytes().get(1) == Some(&b':') {
+        s[..1].make_ascii_uppercase();
+    }
+    let s = s.trim_end_matches('/').to_string();
+    if cfg!(any(windows, target_os = "macos")) { s.to_lowercase() } else { s }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,5 +369,17 @@ mod tests {
         assert_eq!(classify("mailto:a@example.com"), Target::None);
         assert_eq!(classify("   \n  "), Target::None);
         assert_eq!(classify("a sentence with words"), Target::None);
+    }
+
+    #[test]
+    fn a_hash_no_open_repository_has_names_the_active_one_and_counts_the_rest() {
+        let one = [(1, "harbour".to_string())];
+        assert_eq!(no_commit("abcdef0", &one, 0), "No commit abcdef0 in harbour");
+        let three = [(1, "harbour".to_string()), (2, "ferry".to_string()), (3, "lights".to_string())];
+        assert_eq!(
+            no_commit(&"a".repeat(40), &three, 1),
+            "No commit aaaaaa in harbour or 2 other open repositories; 1 tab not loaded yet"
+        );
+        assert_eq!(path_key("/home/x/repo/"), "/home/x/repo");
     }
 }

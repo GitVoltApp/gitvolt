@@ -30,6 +30,7 @@ pub(crate) fn blocks_git(e: &gitvolt_core::error::GbError) -> bool {
 pub(crate) fn git_too_old_screen(
     too_old: bool,
     message: SharedString,
+    busy: bool,
     cx: &mut Context<GitVolt>,
 ) -> impl IntoElement + use<> {
     div()
@@ -61,13 +62,10 @@ pub(crate) fn git_too_old_screen(
                 .child("sudo apt install git"),
         )
         .child(div().text_color(theme::text_secondary()).child("Other systems: https://git-scm.com/downloads"))
-        .child(controls::button("git-retry", "Retry", controls::ButtonKind::Primary, true).on_click(cx.listener(
-            |this, _, _, cx| {
-                this.git_problem = None;
-                this.listen_app_info(cx);
-                cx.notify();
-            },
-        )))
+        .child(
+            controls::button("git-retry", "Retry", controls::ButtonKind::Primary, !busy)
+                .when(!busy, |d| d.on_click(cx.listener(|this, _, _, cx| this.retry_git(cx)))),
+        )
 }
 
 impl GitVolt {

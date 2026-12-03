@@ -43,6 +43,23 @@ of each was already here, the branch building against their core:
   the core's `tooLarge`, so here too.
 - **Ported, File History closes its walk (`history.rs`):** `fileHistoryClose` when it closes, another file's takes its
   place or its tab closes. Its list was drawn row by row (GPUI's `List`) and paged by 200 from the walk already.
+- **Fixed by the parity audit (sidebar, title bar, tabs, the git screen):** a submodule row's click only selects it and
+  Enter opens it, as its double click does (both toasted "Not in the loaded history"), and its state is in words ("new
+  commits", not `newCommits`); no hover eye where hiding does nothing (the trunk, the checked-out branch); Alt+click on a
+  branch or tag no longer selects its commit too (a press's stop doesn't keep GPUI's click from coming); PageUp and
+  PageDown move by the rows the panel shows less one, not 8, and with ↑ and ↓ reach the sidebar at all (they're bound
+  to the graph's actions, which GPUI runs before any key listener, so they moved the graph); a press elsewhere takes the
+  keyboard from the sidebar, as a blur does; the menu key and Shift+F10 open the active row's menu under
+  it (`menus::is_menu_key` and `menus::open_for_row`, which the graph's menu key uses too). The title bar's double, middle
+  and right clicks do what GNOME's `action-*-click-titlebar` say, read at the start and whenever the window comes to the
+  front (`chrome::read_title_clicks`), and on macOS a double click does what System Settings says. A press on a tab or a
+  group's chip gives the strip the keyboard (`tabs/strip/keys.rs`): ←/→ wrapping, Home and End among the tabs and chips
+  without switching, Enter or Space switches to the tab or folds the group, the menu key opens its menu; the ring, by the
+  keyboard only, is Chromium's default on a tab (a light line edged in near-black, as `.tab` sets none) and
+  `--focus-outline` round a chip's pill. Beside CEF 1.8.1 (`gpui-verify-6/shell`): the trunk's row hovered with no eye,
+  a submodule's state and its click's outline, a tab's ring to the pixel. Menus from the menu key were checked by the
+  tests only (no menu shows in that headless setup, a right-click's neither). The git screen's Retry is off while its check runs and the screen stays until git answers; then every
+  tab reads its repository again, as the web's reload does.
 - **Ported, the panel edges by keyboard (`sidebar/actions.rs`'s `edge_key`):** a press on the sidebar's or the details
   panel's edge gives it the keyboard; ←/→ 16 px, Home, End, Enter the default; a press elsewhere takes it back. The
   details panel's edge is 4 px and blue hovered or keyboard-focused, as `.panel-resizer`.
@@ -58,6 +75,19 @@ of each was already here, the branch building against their core:
   mouse's side buttons (not while a menu or a dialog is open) and the palette's Go back / Go forward step through it;
   the place left keeps its scroll, its Markdown view and its Blame, and one that can't be shown says so and is passed.
 - **Ported, text:** a forced push says "Force pushed X with lease (rebased locally)".
+- **Fixed by the parity audit, Settings and the shared parts:** a switch outside Settings is a Tab stop (a dialog's,
+  Settings' presets and file colours), or a stop of its flyout's ring (Create's Squash and Delete source, the MR
+  view's merge options); Space and Enter flip a switch once a press, a held key's repeats don't; a dialog's button the
+  keyboard's on wears `.modal-actions`' ring (1 px of the selected text's colour, 2 px off it), which shows on a
+  primary one too, where the blue border it had didn't; a resize or a blur hides a tooltip, and a blur that lasts 150
+  ms disarms an armed control; a top toast goes below a flyout's title bar it would cover; push's Details is a link
+  after the body; an `@user` card says Loading… after 100 ms, not the name; a rendered code block's Copy has its
+  tooltip. In Settings: Esc in a preset's or a scope's field puts it back and keeps Settings open; a theme colour that
+  isn't one goes back when left; the font list says Listing the fonts… or No matches; Delete selects the preset above,
+  New and Duplicate put the cursor in Name; a click anywhere on a scope's row opens or closes it, New scope opens its
+  editor, the add strip starts on Add and Esc anywhere in it cancels it; the theme cards, Paste a theme, lanes, grips,
+  the floating bar and Edit mode are keyboard stops ("Differences", Settings), and Done gives Edit mode the keyboard
+  back.
 - **In the core, so here too:** a rebase's HEAD poll every 40 ms sending `refsUpdated` per pick (each reloads the
   graph; one during a read reads once more after it, which a test pins); a HEAD move reading only new commits; push
   to a branch the remote has by name; a CLI commit re-reading status; reads refreshing the index; `merge-tree`
@@ -128,7 +158,7 @@ What the web UI gained since the port's base (261a31a), hunk by hunk of `git dif
 - **Ported, buttons that move the window:** Open repository, the bell, Settings and the window's own (those hadn't had it): a press that moves past 4 px moves the window, a click presses. The bell opens on the click, and a second click closes it, as there. The title bar and the strip's empty space wait for the same 4 px now.
 - **Ported, main:** several accounts on a host, by id: the default marked, the same user's token updating theirs with its notice, Replace token naming the user and refusing another's, Remove saying what else changes, the form's line that keeps its place, `accountChoice.ts`'s functions with its tests, Settings › Repository › Forge account where it's a choice, a repository's account as who the views act as (`me`, Assign to me). The rest is the core's. Keyring: the first account keeps its entry's name, under this build's own service.
 - **Checked, main's two fixes:** Split's first change: Monaco's two editors drifted; here both sides are one list of rows with one scroll, so it can't, and a test pins it on the e2e's file shape. The find widget's buttons: a tooltip here takes no pointer, so it can't cover them; a flow rests on Next and Close until the tooltip shows and then presses.
-- **Doesn't apply:** the macOS traffic lights (positions, `traffic_lights`, the display notification) and Windows' relaunch (the core's), `win-titlebar.ps1`, the demo's files. GNOME's button layout and title bar clicks were never read here: the window buttons stay on the right, a middle click on a title bar does nothing, a double click always maximizes.
+- **Doesn't apply:** the macOS traffic lights (positions, `traffic_lights`, the display notification) and Windows' relaunch (the core's), `win-titlebar.ps1`, the demo's files. GNOME's button layout isn't read here: the window buttons stay on the right.
 - **Not ported, the window coming back on screen when a monitor goes:** GPUI's window has `resize` but no way to move it, on any platform here, and on Wayland a client can't anyway. It's the compositor's, as the position has been all along.
 - **Found while comparing, and fixed:** a graph of few lanes was 44 px wide where the web's `autoGraphWidth` keeps 64, and a chosen width wasn't clamped to the lanes; Alt+click on a sidebar folder folded it instead of hiding what's under it, and a hidden folder's row wasn't marked; an armed control's caption squeezed to a letter a line; Esc in Settings lost the keyboard after a removal; with the system's title bar the body still left room for the row it hasn't.
 
@@ -212,8 +242,17 @@ action started and sends again, an error toasts, the answer updates the journal,
   swap, the two sides' rows and View all files on its TO), a commit and a WIP row compare it with that tree, three or more are the multi-selection summary. A right-click
   inside one has the selection's menu: Squash N commits, Squash N commits interactively…, Cherry-pick N commits, Revert N commits, Interactive rebase from here. Picks
   follow their commits across a reload; a reload keeps what's on screen where it was. Home, End, the page keys, → and Enter on the first file, the menu key.
-- **The graph's rows:** a body's first line after the summary, the SHA that copies itself, the branch's dimmed chip on a hovered or selected row and the branch focus by its
-  membership (`branchMembership`), the avatar at Author's minimum, another worktree's WIP row taking a double click; a press beside the chips doesn't select.
+- **The graph's rows:** a body's first line after the summary, the SHA that copies itself ("Copied"), the branch's dimmed chip on a hovered or selected row and the branch focus by its
+  membership (`branchMembership`), the avatar at Author's minimum (a stash's too), another worktree's WIP row taking a double click; a press beside the chips doesn't select.
+  The WIP row's draft spans Message, Author and Date. The date's other form on hover, the relative one under absolute dates. A packed merge, drawn as a commit, has
+  the commit's tooltip. ↓ on the last row of a truncated graph takes the keyboard to Load older commits (ringed), Enter or Space there loads, ↑ goes back.
+- **Chips (`table/chips.rs`):** a detached HEAD beside other chips is its icons alone, its tooltip `HEAD (detached at 1a2b3c4)`; another worktree's detached HEAD
+  is named by its folder with the tree icon (the open one's `(detached)`), its tooltip its path, and a double click makes that worktree the tab's, as it does
+  on a branch checked out in another worktree. A tag's icon is filled when it's annotated; its tooltip is the web's card (message, tagger and date, or
+  "Lightweight tag" and the commit); its sources are the laptop when no known remote has it here and each remote that has it, in orange at another commit.
+  An action's spinner takes the check's or the first source icon's place. A branch drag fades its chip, outlines the local branch under it (a stack's row
+  too), scrolls the rows when held at their edge, and doesn't start with Ctrl, Shift or Super held. Paste-to-go finds a hash in any tab with a graph, the
+  active one first, and an absolute path in the deepest worktree holding it among the tabs.
 - **The commit's panel:** the split between it and its files (dragged, double-click resets, in `layout.json`), ids that copy, the committer's row, the author's own date.
 - **The Open Repository screen (`src/open.rs`):** an Open tab, with no tab open or from Ctrl+O, the folder button, a double click on the tab strip: the default-directory banner,
   Recent (pinned, removed, filtered, in the profile and the palette), Open directory…, Clone (the destination following the URL, progress, Cancel, its errors), Your repos
@@ -258,8 +297,8 @@ Markdown (`src/md/`) is pulldown-cmark into a tree of its own, the web's plugins
 By size of the work: spell check, and macOS and Windows checks (on Windows, the title bar has run: "Real input"). In the diff: moved-code detection and code lens. In the forge: comments on a rendered Markdown diff's blocks, and a forge-hosted video in a body (`forgeVideo`, `forgeOpenVideo`).
 In the details panel: "vs 1st parent" on a merge.
 Videos weren't tried on macOS or Windows (their libmpv lookup has a unit test only); the film worker's shared memory there (a section's handle duplicated into it on Windows, POSIX shared memory on macOS) builds on Windows but hasn't run on either.
-Against CEF 1.8.1, not looked into yet: a rendered diff's ruler shows more of the changed colour, and a CSV with thousands
-of changes shows as a table where CEF shows its source (Measurements, "What the CEF/GPUI benchmark found, fixed").
+Against CEF 1.8.1, not looked into yet: a rendered diff's ruler shows more of the changed colour (Measurements, "What the
+CEF/GPUI benchmark found, fixed").
 
 The forge's flows ran by script against the harness's fake forge only (GitLab, GitHub, Forgejo), never a real one; by real input against the same fake forge, GitLab only.
 
@@ -287,6 +326,28 @@ The same window size (1600×900), the 1.4.1 build (261a31a) in a nested composit
 - **Floating things:** the profile menu, the branch picker, the presets menu, Add remote, Create worktree, Add submodule, Set up git flow, the palette, the hamburger, the Open screen.
 - **In Playwright's Chromium on the fake forge** (`forgeref.mjs`; the CEF build can't be pointed at one, and headless hides scrollbars): the MR/PR view on GitLab, GitHub and Forgejo.
 
+**The graph's chip stack, at 120 % with Ubuntu Light 11, beside CEF 1.8.1 (`gpui-verify-6/chip-stack`):** a commit with
+four labels shows its first chip and `+3`. Hovering the first chip, as hovering `+3`, floats the stack of every label
+(`table/float.rs`, `chips.rs`'s `chip_float`): the first over the chip, the rest below it with no gaps, all as wide as the
+widest and never narrower than chip and `+3`, opaque over the rows and the graph, the first row lit and a hovered one at
+35 %. It stays while the pointer's on the chip, the badge or the stack, and the row under it stays hovered (its ground,
+lit chips and badge, its dimmed membership chip); leaving them all closes it. It's placed once, as the web's is measured
+on mount: a wheel moves it with its chip, the rows' edges clip it, and it goes once its chip has scrolled out of them.
+A menu opened from one of its rows keeps it until the pointer moves. Each row is its label's chip:
+its branch's focus, its press, double click, Alt+click and menu, its icons' and a tag's tooltip beside the stack at that
+row's height. A single label floats its untruncated copy instead, as every other shown chip does. The `+N` lights with
+its row as the web's. Pictures: the chip, the badge, moving down into the third row, a row's icon and a tag row with
+their tooltips, the single label. A stack row's right-click was checked by a test, not in the container: there, a right
+button opened no menu on any row (a plain row's either). The dimmed membership chip and the rebasing chip float their
+copy too.
+
+**The graph's chips, beside CEF 1.8.1 at 120 % (`gpui-verify-6/graph`, `pair-*.png`):** a stack with branches, a remote
+branch and two annotated tags (filled), one only local with its remote's at another commit (the laptop and an orange
+cloud) and its tooltip, the other's card; another worktree's detached HEAD and its path; a commit's dimmed chip,
+truncated, and its copy; `main` dragged over a branch's chip (faded at home, the copy outlined) and over a stack's row,
+outlined; the rebasing chip's copy and tooltip, and the icon-only HEAD beside it, its copy and `HEAD (detached at …)`.
+A branch dragged over a float wasn't followed (the float hid the window's move listener); it is now.
+
 Not side by side: the fork notice, the Stack panel and Create stack MRs (the reference's fixture wouldn't offer the row, and the release can't be pointed at a fake forge), the ⋮ hidden list (a hidden folder's row was, the list wasn't reached on the fixture), clone progress once it's running (the fixture's hung `git` didn't start in the release: Clone stayed disabled there with no destination, and this build's picture is the only one).
 
 ## Differences from the web UI
@@ -295,8 +356,8 @@ Known, in the area that's there:
 
 - **The diff's lines:** a file under 1,700 lines on both sides together lines up as Monaco's `DefaultLinesDiffComputer` does (`diff/lines.rs`: its weighted LCS walked back from the end, then its shifting), so a blank line or a changed line pairs as the web's; its character-level refinement and its joining of changes a few characters apart aren't here, so a block can show as two where the web shows one. Past that, Myers (Monaco's own fallback), not the legacy algorithm main takes for large many-change diffs.
 - **Tooltips:** whole at once, with no 150 ms fade-in: the maintainer read the fade as a delay. One at a time, the innermost
-  target's winning (an icon's over its chip's), as main's e7c11981; there's no hover stack of a chip's refs here, so nothing
-  to place one beside.
+  target's winning (an icon's over its chip's), as main's e7c11981; in a chip's hover stack they go beside the stack, at
+  the hovered row's height (`Placement::RightOf`, the web's `inStack`).
 - **Keyboard Shortcuts:** the rows the web panel lists when it opens (`assets/shortcut-order.txt`). Its registries are
   live, so it lists the Markdown editor's, the MR view's and review's keys, the rebase editor's moves and an edited file's
   Save only once those have been used; this build's table had every registration site at once, and listed them always.
@@ -308,7 +369,7 @@ Known, in the area that's there:
   advances, and Chromium's placement at that zoom isn't that. Sizes, line heights and boxes are the web's.
 - **About:** the licenses are this build's own (`scripts/licenses-gpui.sh`); Check for updates is off with a line saying
   why, as this build has no releases to check.
-- **Title bar:** Linux's wording only: the Windows and macOS descriptions aren't kept, as nothing else of those is run. An X11 session is `WAYLAND_DISPLAY` unset and `XDG_SESSION_TYPE` not `wayland`: this build on Xwayland inside a Wayland session counts as Wayland, as CEF on Xwayland does. A choice's hover has no fade, the chosen fill does. A folder row's hover eye isn't there (Alt+click and the menu are). On Windows the window buttons are Windows 11's (`chrome::caption_button`): 46 px, the bar's height, Segoe Fluent Icons' glyphs (Segoe MDL2 Assets before build 22000), close in its red, each the system's caption button too (`WindowControlArea`), so hovering maximise shows Snap Layouts, which the web's, client area to the system, never did. They have the system's pressed state, which the web's lack (a dimmer fill; close at 90 %, its glyph at 70 %), and as font glyphs they take ClearType's colour fringes where the web's grey SVG lines don't. The title bar's right click shows a copy of the system's window menu (`chrome::win::system_menu`: GPUI's window has no `WS_CAPTION`, so the system neither shows its menu nor tracks it for it), in the system's light menus, where Chromium's is dark.
+- **Title bar:** Linux's wording only: the Windows and macOS descriptions aren't kept, as nothing else of those is run. An X11 session is `WAYLAND_DISPLAY` unset and `XDG_SESSION_TYPE` not `wayland`: this build on Xwayland inside a Wayland session counts as Wayland, as CEF on Xwayland does. A choice's hover has no fade, the chosen fill does. A folder row's hover eye isn't there (Alt+click and the menu are). On Windows the window buttons are Windows 11's (`chrome::caption_button`): 46 px, the bar's height, Segoe Fluent Icons' glyphs (Segoe MDL2 Assets before build 22000), close in its red, each the system's caption button too (`WindowControlArea`), so hovering maximise shows Snap Layouts, which the web's, client area to the system, never did. They have the system's pressed state, which the web's lack (a dimmer fill; close at 90 %, its glyph at 70 %), and as font glyphs they take ClearType's colour fringes where the web's grey SVG lines don't. The title bar's right click shows a copy of the system's window menu (`chrome::win::system_menu`: GPUI's window has no `WS_CAPTION`, so the system neither shows its menu nor tracks it for it), in the system's light menus, where Chromium's is dark. On Linux a middle click's `lower` (GNOME's default) does nothing: GPUI has no way to lower a window, and Wayland no request for it. Where the window manager shows no menu for a right click, nothing shows; the web's falls back to its own Minimize, Maximize and Close.
 - **Accounts:** a restored strip keeps two tabs of one repository, where the web's drops the second (only a hand-edited profile has them).
 - **Writes, dialogs:** Tab reaches a prompt's checkbox and buttons, but no select. An annotated tag's message box has no resize. A clone's progress bar is drawn, not Chromium's. Create worktree's Browse… sits beside its field; the web's is an unstyled grey button a whole row wide, not copied.
 - **Writes, questions:** a question from a write's own answer, when the menu row that began it has closed, is a
@@ -322,6 +383,7 @@ Known, in the area that's there:
 - **File colours:** A dragged scope moves at once, without the slide. The menu's Scope line is text, with no swatch.
 - **LFS:** the "not downloaded" notice is the diff's; a File History row's sides use the same read, so they show it too.
 - **WIP and commit box:** a conflicted row's label sits under the row's hover buttons, as there.
+- **Conflicts:** a stop that comes while its tab is in the background doesn't select that tab's WIP row; the web's, one watcher per tab, does. It changes nothing in a tab you aren't looking at, so it's left as it is.
 - **Merge tool:** the editors are the plain one under Editing below: no find (Ctrl+F does nothing there), no multiple cursors, and their right-click has Copy,
   and Paste in the output, not Monaco's whole menu. The work lives in the open tool: every way of leaving asks first, so there's no store of drafts behind it,
   it goes with the app (the web UI's goes with its window's session), and without work coming back to a file opens at its first conflict rather than where you
@@ -329,12 +391,12 @@ Known, in the area that's there:
   hunk, and Take all from Current or Incoming are in the palette. The minimap draws its characters as bars; the ruler's thumb shows while
   the pointer's over the editor, not on a scroll. The unsaved and stale questions are the centred popover. No fade on a line button; its + and − are icons.
 - **Interactive rebase:** The action dropdown's rows have no tooltip beside them while the menu's
-  on the keyboard. Start, Reset and Take all's keyboard way is the palette, not Tab. The rebasing chip doesn't float its full name on hover. A deleted chip's and a dropped row's line is drawn over the text, a little under where Chromium's goes. A stop's
+  on the keyboard. Start, Reset and Take all's keyboard way is the palette, not Tab. A deleted chip's and a dropped row's line is drawn over the text, a little under where Chromium's goes. A stop's
   question from Drop commit (the autostash) is a popover, as it comes after the row's menu closed. The title's chips don't truncate with an ellipsis.
 - **Editing:** a plain editor, not Monaco: no multiple cursors, no suggestions, no blink; Up and Down go by logical line,
   and so do Home and End in wrapped text. Colours catch up 120 ms after typing. A press on a removed line doesn't
   move the caret. An inline selection can take removed lines too.
-- **Activity log:** Requests and Actions are plain lists, without the web UI's filters and copy-all; there's no performance overlay. This build's log files are in its own cache folder (`gitvolt-gpui/logs`), with Debug logging and Logs folder on them. Actions lists commands, not every menu row a view adds by itself.
+- **Activity log:** Requests and Actions are plain lists, without the web UI's filters and copy-all; there's no performance overlay. Commands has the web's filter, Hide reads, Failed only, count and Copy all, but is read when the tab opens rather than every second while it's open. This build's log files are in its own cache folder (`gitvolt-gpui/logs`), with Debug logging and Logs folder on them. Actions lists commands, not every menu row a view adds by itself.
 - **Rendered Markdown:** raw HTML goes through a small parser rather than Chromium's: no adoption agency, only text is fostered out of a table, about 110 named entities, a nesting limit of 100 (Chromium's is 512, and past it they both flatten). `rowspan` is ignored, `ruby` is inline, a picture's `align` doesn't float. Footnotes number across the whole file, where the web's chunks each start again, and no margin breaks at a chunk's end. A checkbox and the disclosure triangle are drawn alike, the focus ring is near; emoji and ↩ come from the system's fonts, a little different in their advances. Positions are within a pixel of Chromium's after a scroll (its scroll snapping), the pane's content 0.19 px off. Find doesn't look in rendered text. `<video>` in Markdown is a box that opens the page or Open in; the `@user` hover card and the flavour by forge come with the forge views. A selection across blocks is by the text's order.
 - **Markdown field:** no resize handle on the textarea; compared against the web's styles and markup injected into a CEF page, as a forge view needs a forge.
 - **The forge (`src/forge`):** every view here was compared with the web UI in Playwright's Chromium (the engine the e2e runs on, at the same viewport) on the e2e bundle against the fake forge, by `tools/forgeref.mjs`, not with the CEF build, which can't be pointed at one. Headless hides its scrollbars. Compared by image: Accounts (add, connected), the sidebar's section and badges, the MR/PR view on GitLab, Submit review and the cards, Add remote's forks, Create on GitHub. Not compared: Create stack MRs, the Stack panel, the reaction picker's search, GitHub's and Forgejo's MR/PR views (looked at, no reference beside them). None against a real forge.
@@ -364,11 +426,15 @@ Known, in the area that's there:
 - **Images:** AVIF isn't decoded; a GIF shows its first frame; an SVG draws through `usvg`, not Chromium;
   a side over 4096 px holds a smaller copy, and above 100% stays smooth where the crisp copy would pass
   that; zooming out samples linearly. No right-click menu, no keyboard on the swipe handle, and the
-  background pick lasts the session. As in the web UI, only Ctrl+wheel zooms.
+  background pick lasts the session. The swipe handle has no "Drag to resize, double-click to reset" title (the web's
+  native `title`, which this build has nowhere); the double-click does reset it. As in the web UI, only Ctrl+wheel zooms.
 - **Hex:** the panes don't select or copy, and have no find.
 - **Open in:** the last one used lasts the session; stored versions' copies go in a `gitvolt-gpui` cache folder of their own.
 - **File list:** View all files is for commits, not the WIP row (`Request::WorktreeFiles`). Folder rows
-  have no change counts or guide lines.
+  have no change counts or guide lines. "Loading all files" is the web's line as it is with reduced motion, still, not
+  its sweep: an animation here repaints the whole window at the display's rate while it runs. A folder row's name is
+  known to be cut off from the frame before (the box it was laid out in), so its full-path tooltip comes with the next
+  pointer move after the panel first draws.
 - **Text fields:** the caret blinks ten times after it moves or the field takes the keyboard, then stays lit, since an idle app costs nothing; Chromium's blinks for as long as the field has focus. There's no spell check (`spellCheck` is Chromium's; a native one would need a dictionary dependency, not added) and no right-click menu in a field.
 - **Icons:** drawn from GPUI's 2× mask, so about 10% heavier in mean coverage than Skia's at small sizes (the bell's 57.8 against 52.3). Text isn't: its ink is within 1% (94.0 against 92.7), LCD on both.
 - **Wrapping:** GPUI breaks before any non-word character (`Ctrl\n+-`), where a browser follows UAX #14; a wrapped description hangs its trailing space as a browser does (`ui::hanging`), elsewhere a last word within a space of the edge goes to the next line.
@@ -383,18 +449,32 @@ Known, in the area that's there:
 - **Menus:** a row's highlight doesn't fade in (the web UI's 50 ms). The Open in dropdown in the diff's toolbar is still its own menu, without
   press, drag and release; the same list in a file's right-click menu is the shared one. Tab groups' rows are absent or disabled. A menu's note row is told its line count.
 - **Opacity:** `opacity` in GPUI is per quad and glyph, not the group's as in Chromium: a dimmed control's border and text sit over its own dimmed ground, a little brighter than the web's. A disabled Clone is mixed by hand to match; plain disabled buttons aren't.
-- **Chips:** a truncated chip doesn't float its full copy on hover, a stack from `+N` is read-only (its right-click is on the `+N`, by submenus).
+- **Chips:** a branch drag held at the rows' edge scrolls them a step every 16 ms, not on the display's frames. The SHA's copy has no `Copy failed`: GPUI's clipboard write reports nothing.
 - **Graph:** a graph with too many lanes for its default width shows the collapse zone sooner than it would. No lane scrollbar under a clipped Graph column; a Branch/Tag column at its minimum shows chips as they fit rather than their icons alone. Column resizers and panel dividers are for the mouse, not the arrow keys. The SHA shows six characters however wide its column.
-- **Settings:** the live preview on the theme page is a small drawing of the same tokens, not the graph's own rows and canvas. A press outside the colour picker commits and doesn't also reach what's under it. The Reading rows store and show their values, and take effect with the Markdown views; the forge rows (Merge requests target, Update an MR's branch by, From your forge accounts) likewise store only. Search folds Latin accents by a table, not Unicode's NFD. Setting focus on a deep link goes to the dialog, not the row's control. Tab reaches the fields, switches and selects of a page; a Custom control's own buttons (the theme strip, presets, file colours) aren't stops.
+- **Settings:** the live preview on the theme page is a small drawing of the same tokens, not the graph's own rows and canvas. A press outside the colour picker commits and doesn't also reach what's under it. The Reading rows store and show their values, and take effect with the Markdown views; the forge rows (Merge requests target, Update an MR's branch by, From your forge accounts) likewise store only. Search folds Latin accents by a table, not Unicode's NFD. Setting focus on a deep link goes to the dialog, not the row's control. Tab reaches the fields, switches and selects of a page, the theme cards (one stop, a radio group: the arrows, Home and End move, Space or Enter chooses) and Paste a theme, the graph lanes, the presets', rules' and file colours' grips (Alt+↑/↓ there, Alt+←/→ on a lane, moves it, the keyboard going with it), Edit mode, the floating editor's own ring (its bar, where Alt+an arrow moves it, Done, the find box) and the add strip's buttons; a Custom control's other buttons (the strip's Copy, Export and Delete, a preset row's name and tick, a scope's name, chips and ✕) aren't stops, and Alt+↑/↓ moves an item only from its grip or a field in it.
 - **Themes:** an active indent guide isn't drawn in its own colour (the diff never drew one).
-- **Tabs:** a group folds at once, without the web's width animation; the chip's line is drawn per tab, so in a slide it follows each one rather than easing as one; a chip isn't a Tab stop, so its list and menu have no keys; a wheel scrolls the strip at once, without its glide, and a drag near the strip's edge doesn't scroll it. Position isn't restored (Wayland doesn't let a client), only size and maximized.
+- **Tabs:** a group folds at once, without the web's width animation; the chip's line is drawn per tab, so in a slide it follows each one rather than easing as one; the strip takes the keyboard from a press on a tab or a chip only, as Tab moves through nothing in the main window; ↓ on a chip doesn't open its list, which has no keys; a wheel scrolls the strip at once, without its glide, and a drag near the strip's edge doesn't scroll it. Position isn't restored (Wayland doesn't let a client), only size and maximized.
 - **Tabs' restore:** a tab whose repository can't be opened any more stays in the strip and the profile, on the Open screen saying why, where the web's stays with an error in the graph's place.
 - **Palette:** an action that isn't ported is listed and says so when picked.
-- **Go to:** a forge page or number goes by the tabs already shown: a tab not shown yet isn't opened to look in it, as the web's is. A `file://` line takes no drive letter.
+- **Go to:** a forge page or number goes by the tabs already shown: a tab not shown yet isn't opened to look in it, as the web's is. An absolute path knows a tab's linked worktrees once its graph is loaded; before, only the worktree it shows. A `file://` line takes no drive letter.
 - **Find:** a full hash outside the loaded window says so rather than loading until it appears. In a file
   it's Monaco's widget, drawn alike, with its case, word, regex and in-selection toggles; a pattern is the `regex` crate's, not JavaScript's; no replace row.
 - **Commit:** the signature is its icon with a tooltip, not the badge's card; a parent that isn't loaded says so instead of
   loading more of the graph.
+
+## Better than the web UI, on purpose
+
+Kept as they are; an audit against the web UI shouldn't count them as gaps:
+
+- **Tables:** File View's table has no row cap. The web's (`table/limits.ts`, `maxGridRows`: "Over N rows at this text
+  size") is Chromium's: an element lays out at most about 33,000,000 px, and its grid would cut its last rows off past
+  that. This build's list draws only the rows in view, so it has no such limit; the 8 MB and 500-column limits are the
+  web's, as are the table diff's 50,000 rows. A CSV or TSV diff with thousands of changes shows as a table where CEF
+  1.8.1 shows its source ("Too many changes to line up by row"): both give up lining rows up after 750 ms, and this
+  build's row diff finishes inside that where the web's JavaScript doesn't.
+- **Films:** with libmpv installed, H.264 and HEVC films (an MP4's, a QuickTime's) play in the pane, where stock
+  Chromium has no decoder for them and shows its note; and the media header shows a film's length, picture size and
+  codec, which the web's player doesn't ("Sounds and films" above).
 
 ## Dependency
 

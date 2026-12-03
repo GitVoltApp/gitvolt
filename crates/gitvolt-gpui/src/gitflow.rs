@@ -619,8 +619,14 @@ impl GitVolt {
                         .and_then(|x| x["annotation"]["message"].as_str())
                         .unwrap_or_default()
                         .to_string();
-                    t.update(cx, |i, cx| i.set_text(&found, cx));
-                    m.update(cx, |i, cx| i.set_text(&text, cx));
+                    t.update(cx, |i, cx| {
+                        i.set_text(&found, cx);
+                        i.set_read_only(true);
+                    });
+                    m.update(cx, |i, cx| {
+                        i.set_text(&text, cx);
+                        i.set_read_only(true);
+                    });
                     *k.borrow_mut() = Some(found);
                     cx.refresh_windows();
                 });
@@ -664,7 +670,7 @@ impl GitVolt {
                 if tag_error(cx).is_some() {
                     return;
                 }
-                let t = tagged.then(|| tag.read(cx).text().to_string());
+                let t = tagged.then(|| kept.borrow().clone().unwrap_or_else(|| tag.read(cx).text().to_string()));
                 let m = (tagged && kept.borrow().is_none()).then(|| shown(cx)).filter(|m| !m.trim().is_empty());
                 modal::close(ID, window, cx);
                 let (ctx, b, keep) = (ctx.clone(), b.clone(), keep.get());
@@ -693,9 +699,14 @@ impl GitVolt {
                 })
             })
             .collect();
-        let focus = if tagged { tag.read(cx).focus.clone() } else { cx.focus_handle().tab_stop(true) };
         let stops =
             [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)];
+        // The web's autofocus: an empty tag, the tag message under a suggested one, Finish with no tag.
+        let focus = match suggested.as_deref() {
+            Some("") => tag.read(cx).focus.clone(),
+            Some(_) => message.read(cx).focus.clone(),
+            None => stops[2].clone(),
+        };
         let (name, master, develop) = (branch, flow.master.clone(), flow.develop.clone());
         let mut m = modal::Modal::new(ID, move |window, cx| {
             let t = tag.read(cx).text().to_string();
@@ -950,6 +961,45 @@ mod tests {
             start_name_error(&f, "feature", "ok", &|b| b == "feature/ok").as_deref(),
             Some("A branch named feature/ok already exists")
         );
+    }
+
+    fn finish_sent(cx: &mut TestAppContext, branch: &str, typed: &str) -> Value {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 0);
+        window
+            .update(&mut cx, |v, window, cx| {
+                v.tabs[0].worktree = "/w".into();
+                v.tabs[0].sidebar = Rc::new(json!({ "gitflow": flow().json(), "locals": [], "tags": [] }));
+                v.open_gitflow_finish(branch.into(), window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        if !typed.is_empty() {
+            cx.simulate_input(typed);
+        }
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let sent = window.read_with(&cx, |v, _| v.sent.borrow().clone()).unwrap();
+        sent.into_iter().find(|b| b["method"] == "gitflowFinish").expect("finished")["params"].clone()
+    }
+
+    #[gpui::test]
+    fn finish_starts_on_the_button_without_a_tag(cx: &mut TestAppContext) {
+        let p = finish_sent(cx, "feature/x", "");
+        assert_eq!(p["branch"], "feature/x");
+        assert!(p.get("tag").is_none());
+    }
+
+    #[gpui::test]
+    fn finish_starts_on_the_tag_message_under_a_suggested_tag(cx: &mut TestAppContext) {
+        let p = finish_sent(cx, "release/1.0", "!");
+        assert_eq!(p["tag"], "1.0");
+        assert_eq!(p["tagMessage"], "Release 1.0!");
+    }
+
+    #[gpui::test]
+    fn finish_starts_on_an_empty_tag(cx: &mut TestAppContext) {
+        let p = finish_sent(cx, "release/spring", "2.0");
+        assert_eq!(p["tag"], "2.0");
     }
 
     #[test]

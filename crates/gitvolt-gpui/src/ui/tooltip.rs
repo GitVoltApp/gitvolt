@@ -30,6 +30,9 @@ pub(crate) enum Placement {
     LeftOf(f32),
     /// With its top on the anchor's, beside the given x (a sidebar hover card).
     BesideAt(f32),
+    /// Right of the element under this `Ui::anchor` name, centred on the target's height, never over it: a graph chip's
+    /// hover stack. Without room there, below that element (flipped above it); without the element, below.
+    RightOf(&'static str),
 }
 
 pub(crate) type Build = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -253,6 +256,10 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let viewport = window.viewport_size();
     let (vw, vh) = (viewport.width.as_f32(), viewport.height.as_f32());
     let anchor = Rect::of(bounds);
+    let beside = match spec.placement {
+        Placement::RightOf(key) => ui.anchor(key).map(Rect::of),
+        _ => None,
+    };
     match spec.content {
         Content::Text(text) => {
             // A line's trailing space hangs, as a browser's: the text gets a space's room past the box it's measured for.
@@ -260,7 +267,7 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             let (tw, th) = super::text_size(&text, FONT, LINE_H, room + 3., window, cx);
             let (wrap, tw) = (tw + 3., tw.min(room));
             let (w, h) = (tw + 2. * PAD_X + 2., th + 2. * PAD_Y + 2.);
-            let (left, top) = position(spec.placement, anchor, pointer, w, h, vw, vh);
+            let (left, top) = position(spec.placement, anchor, beside, pointer, w, h, vw, vh);
             let el = div()
                 .absolute()
                 .left(px(left))
@@ -287,7 +294,7 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             let placed = place::placed(card, move |size, viewport, _| {
                 let (w, h, vw, vh) =
                     (size.width.as_f32(), size.height.as_f32(), viewport.width.as_f32(), viewport.height.as_f32());
-                let (left, top) = position(placement, anchor, pointer, w, h, vw, vh);
+                let (left, top) = position(placement, anchor, beside, pointer, w, h, vw, vh);
                 point(px(left), px(top))
             });
             Some(div().absolute().top_0().left_0().size_full().child(placed).into_any_element())
@@ -295,7 +302,17 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     }
 }
 
-fn position(placement: Placement, a: Rect, pointer: Point<Pixels>, w: f32, h: f32, vw: f32, vh: f32) -> (f32, f32) {
+#[allow(clippy::too_many_arguments)]
+fn position(
+    placement: Placement,
+    a: Rect,
+    beside: Option<Rect>,
+    pointer: Point<Pixels>,
+    w: f32,
+    h: f32,
+    vw: f32,
+    vh: f32,
+) -> (f32, f32) {
     match placement {
         Placement::Below => {
             let p = place::place_card(a, w, h, place::GAP, vw, vh);
@@ -315,6 +332,17 @@ fn position(placement: Placement, a: Rect, pointer: Point<Pixels>, w: f32, h: f3
         }
         Placement::BesideAt(x) => {
             let p = place::place_card_top(Rect { left: x, ..a }, w, h, vw, vh);
+            (p.left, p.top)
+        }
+        Placement::RightOf(_) => {
+            let below = match beside {
+                Some(s) if s.right + 6. + w <= vw - place::EDGE => {
+                    return (s.right + 6., place::EDGE.max(((a.top + a.bottom - h) / 2.).min(vh - place::EDGE - h)));
+                }
+                Some(s) => Rect { top: a.top.min(s.top), bottom: a.bottom.max(s.bottom), ..a },
+                None => a,
+            };
+            let p = place::place_card(below, w, h, place::GAP, vw, vh);
             (p.left, p.top)
         }
     }
@@ -494,6 +522,18 @@ mod tests {
         cx.update(|_, cx| Ui::get(cx).tips.text())
     }
 
+    #[test]
+    fn right_of_a_stack_at_the_targets_height_else_below_the_whole_stack() {
+        let stack = Rect { left: 100., right: 340., top: 40., bottom: 84. };
+        let chip = Rect { left: 100., right: 180., top: 40., bottom: 62. };
+        let at = |vw: f32, beside: Option<Rect>| {
+            position(Placement::RightOf("stack"), chip, beside, point(px(0.), px(0.)), 50., 20., vw, 800.)
+        };
+        assert_eq!(at(1000., Some(stack)), (346., 41.));
+        assert_eq!(at(380., Some(stack)), (100., 88.), "no room beside it: under the stack, not over its rows");
+        assert_eq!(at(1000., None), (100., 66.), "no stack: under the target");
+    }
+
     #[gpui::test]
     fn it_shows_at_once_goes_on_leave_and_a_press_keeps_it_away(cx: &mut TestAppContext) {
         let mut cx = open(cx);
@@ -519,6 +559,23 @@ mod tests {
         assert_eq!(text(&mut cx).as_deref(), Some("Second"));
         cx.simulate_keystrokes("escape");
         assert_eq!(text(&mut cx), None);
+    }
+
+    #[gpui::test]
+    fn a_resize_or_the_window_losing_focus_hides_it(cx: &mut TestAppContext) {
+        let mut cx = open(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.simulate_mouse_move(point(px(10.), px(10.)), None, Modifiers::none());
+        assert_eq!(text(&mut cx).as_deref(), Some("First"));
+        cx.simulate_resize(size(px(700.), px(500.)));
+        cx.run_until_parked();
+        assert_eq!(text(&mut cx), None, "a resize");
+        cx.simulate_mouse_move(point(px(11.), px(10.)), None, Modifiers::none());
+        assert_eq!(text(&mut cx).as_deref(), Some("First"));
+        cx.deactivate_window();
+        cx.run_until_parked();
+        assert_eq!(text(&mut cx), None, "a blur");
     }
 
     #[gpui::test]

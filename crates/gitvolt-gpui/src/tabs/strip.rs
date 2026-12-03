@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 mod actions;
 mod drop;
+mod keys;
 mod model;
 mod view;
 
@@ -97,6 +98,8 @@ pub(crate) struct StripState {
     revealed: Option<u32>,
     /// Each tab's width when last drawn whole, by its state id: a collapse slides it from there.
     widths: HashMap<String, f32>,
+    /// The tab or chip with the keyboard, by its strip key (`tab:<state id>`, `chip:<group id>`).
+    keys: Option<String>,
 }
 
 #[cfg(test)]
@@ -202,5 +205,50 @@ mod tests {
         assert_eq!(edge_fades(0., 300.), (false, true));
         assert_eq!(edge_fades(120., 300.), (true, true));
         assert_eq!(edge_fades(300., 300.), (true, false));
+    }
+
+    #[test]
+    fn the_arrows_wrap_and_home_and_end_go_to_the_ends() {
+        use super::keys::next_stop;
+        assert_eq!(next_stop(3, 2, "right"), Some(0));
+        assert_eq!(next_stop(3, 0, "left"), Some(2));
+        assert_eq!(next_stop(3, 1, "home"), Some(0));
+        assert_eq!(next_stop(3, 1, "end"), Some(2));
+        assert_eq!(next_stop(3, 1, "down"), None);
+        assert_eq!(next_stop(0, 0, "right"), None);
+    }
+
+    #[gpui::test]
+    fn a_pressed_tab_takes_the_keyboard_and_the_arrows_move_it_without_switching(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 3);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let tab = crate::app::Tab::new(2, "second".into(), cx);
+                v.tabs.push(tab);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let ids = window.read_with(&cx, |v, _| (v.tabs[0].state_id.clone(), v.tabs[1].state_id.clone())).unwrap();
+        let keys =
+            |cx: &mut gpui::VisualTestContext| window.read_with(cx, |v, _| v.strip_keys().map(String::from)).unwrap();
+        let active = |cx: &mut gpui::VisualTestContext| window.read_with(cx, |v, _| v.active).unwrap();
+        let first = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("tabx:0").unwrap().center());
+        cx.simulate_click(first, Modifiers::none());
+        assert_eq!(keys(&mut cx), Some(format!("tab:{}", ids.0)));
+        cx.simulate_keystrokes("right");
+        assert_eq!(keys(&mut cx), Some(format!("tab:{}", ids.1)));
+        assert_eq!(active(&mut cx), 0, "moving isn't switching");
+        cx.simulate_keystrokes("right");
+        assert_eq!(keys(&mut cx), Some(format!("tab:{}", ids.0)), "wrapping");
+        cx.simulate_keystrokes("end enter");
+        assert_eq!(active(&mut cx), 1);
+        cx.simulate_keystrokes("home space");
+        assert_eq!(active(&mut cx), 0);
+        cx.simulate_keystrokes("shift-f10");
+        assert!(cx.update(|_, cx| crate::ui::menu::is_target(&format!("tab:{}", 1), cx)), "the tab's menu");
+        cx.simulate_keystrokes("escape");
+        // A press elsewhere takes the keyboard back: the arrows are the graph's again.
+        cx.simulate_click(point(px(1100.), px(500.)), Modifiers::none());
+        assert_eq!(keys(&mut cx), None);
     }
 }

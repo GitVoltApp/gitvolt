@@ -282,7 +282,7 @@ impl GitVolt {
         let field = cx.new(|cx| MarkdownField::new(opts, api, rt, retired, cx));
         let sub_key = key.clone();
         cx.subscribe(&field, move |this, _, e: &FieldEvent, cx| match e {
-            FieldEvent::Submit => this.mr_field_submit(tab, number, &sub_key, cx),
+            FieldEvent::Submit { shift } => this.mr_field_submit(tab, number, &sub_key, *shift, cx),
             FieldEvent::Changed => cx.notify(),
             FieldEvent::Blurred => {}
         })
@@ -651,7 +651,7 @@ pub(crate) fn mr_flyout(
                     cx.stop_propagation();
                 }
             }))
-            .child(head)
+            .child(crate::ui::anchor(format!("{}mr", crate::ui::toast::FLYOUT_HEAD), head))
             .child(crate::ui::arm::bounds("mr-body", body))
             .children(bar)
             .child(

@@ -643,5 +643,14 @@ pub(crate) fn sides_of(tab: &Tab, worktree: &str, target: Option<&str>) -> (Opti
     }
 }
 
+impl crate::app::GitVolt {
+    /// A conflicted file's conflict in a sentence, its sides named as the merge tool's panes name them (`ConflictTip`).
+    pub(crate) fn conflict_tip(&self, tab: &Tab, worktree: &str, kind: &str) -> String {
+        let target = self.ops.journal(tab.id, worktree).and_then(|j| j.paused.as_ref()).map(|p| p.target.clone());
+        let (current, incoming) = sides_of(tab, worktree, target.as_deref());
+        model::conflict_sentence(kind, current.as_deref(), incoming.as_deref())
+    }
+}
+
 #[cfg(test)]
 mod tests;

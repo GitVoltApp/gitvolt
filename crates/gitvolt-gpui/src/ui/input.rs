@@ -62,6 +62,7 @@ actions!(
         Enter,
         ShiftEnter,
         CtrlEnter,
+        CtrlShiftEnter,
         Escape,
     ]
 );
@@ -105,6 +106,7 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", Enter, c),
         KeyBinding::new("shift-enter", ShiftEnter, c),
         KeyBinding::new("ctrl-enter", CtrlEnter, c),
+        KeyBinding::new("ctrl-shift-enter", CtrlShiftEnter, c),
         KeyBinding::new("escape", Escape, c),
     ]);
 }
@@ -119,7 +121,7 @@ pub(crate) fn is_typing(window: &Window) -> bool {
 pub(crate) enum InputEvent {
     /// The text changed, by the user.
     Changed,
-    /// Enter (a field), or Ctrl+Enter. `shift`: Shift+Enter in a field.
+    /// Enter (a field), or Ctrl+Enter. `shift`: Shift+Enter in a field, or Ctrl+Shift+Enter.
     Submit {
         shift: bool,
         ctrl: bool,
@@ -157,6 +159,8 @@ pub(crate) struct TextInput {
     text_color: Option<Hsla>,
     placeholder_color: Option<Hsla>,
     disabled: bool,
+    /// Selectable and copyable, not editable: a form's `readonly`.
+    read_only: bool,
     selecting: bool,
     /// The press's granularity while it drags: a double click extends by words, a triple by lines.
     drag_unit: u8,
@@ -248,6 +252,7 @@ impl TextInput {
             text_color: None,
             placeholder_color: None,
             disabled: false,
+            read_only: false,
             selecting: false,
             drag_unit: 1,
             drag_origin: 0..0,
@@ -305,6 +310,11 @@ impl TextInput {
         self
     }
 
+    /// `claim_escape` on a field that's made.
+    pub(crate) fn set_claim_escape(&mut self) {
+        self.claim_escape = Claim::Always;
+    }
+
     /// Esc is the owner's while there's text (to clear); an empty field's goes on behind it.
     pub(crate) fn claim_escape_with_text(mut self) -> Self {
         self.claim_escape = Claim::WhenText;
@@ -348,6 +358,10 @@ impl TextInput {
         cx.notify();
     }
 
+    pub(crate) fn set_read_only(&mut self, on: bool) {
+        self.read_only = on;
+    }
+
     pub(crate) fn text(&self) -> &str {
         &self.buffer.text
     }
@@ -385,7 +399,7 @@ impl TextInput {
     }
 
     fn edit(&mut self, range: Option<Range<usize>>, new: &str, kind: EditKind, cx: &mut Context<Self>) {
-        if self.disabled {
+        if self.disabled || self.read_only {
             return;
         }
         let before = self.buffer.text.len();
@@ -710,18 +724,21 @@ impl Render for TextInput {
                 }
             }))
             .on_action(cx.listener(|this, _: &Undo, _, cx| {
-                if this.buffer.undo() {
+                if !this.read_only && this.buffer.undo() {
                     this.edited(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &Redo, _, cx| {
-                if this.buffer.redo() {
+                if !this.read_only && this.buffer.redo() {
                     this.edited(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &Enter, _, cx| this.enter(false, cx)))
             .on_action(cx.listener(|this, _: &ShiftEnter, _, cx| this.enter(true, cx)))
             .on_action(cx.listener(|_, _: &CtrlEnter, _, cx| cx.emit(InputEvent::Submit { shift: false, ctrl: true })))
+            .on_action(
+                cx.listener(|_, _: &CtrlShiftEnter, _, cx| cx.emit(InputEvent::Submit { shift: true, ctrl: true })),
+            )
             .on_action(cx.listener(Self::escape))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_down))

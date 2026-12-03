@@ -819,6 +819,7 @@ pub(crate) fn find_box(find: &FindState, window: &Window, cx: &mut Context<GitVo
 impl GitVolt {
     pub(crate) fn focus_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        self.strip_keys_off();
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.side.keys = None;
             tab.keys = crate::app::KeyArea::Graph;
@@ -830,6 +831,7 @@ impl GitVolt {
 
     pub(crate) fn focus_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        self.strip_keys_off();
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.side.keys = None;
             tab.keys = crate::app::KeyArea::Files;
@@ -840,6 +842,7 @@ impl GitVolt {
     /// Alt+4: the keyboard to the open file.
     pub(crate) fn focus_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        self.strip_keys_off();
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.side.keys = None;
             tab.keys = crate::app::KeyArea::Diff;

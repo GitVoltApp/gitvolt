@@ -492,7 +492,7 @@ pub(crate) fn packed_x(width: f32) -> f32 {
 }
 
 /// A branch or tag chip on a row.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Chip {
     pub(crate) name: SharedString,
     pub(crate) head: bool,
@@ -505,6 +505,12 @@ pub(crate) struct Chip {
     pub(crate) worktree: Option<SharedString>,
     /// A local branch's upstream when its branch name isn't this one's (`origin/develop`): a warning, first in the chip.
     pub(crate) mismatch: Option<SharedString>,
+    /// The worktree whose HEAD it is: on a worktree's detached-HEAD chip (no branch, remote or tag), that worktree.
+    pub(crate) checked_out: Option<SharedString>,
+    /// An annotated tag's message and tagger.
+    pub(crate) annotation: Option<std::sync::Arc<gitvolt_graph::TagAnnotation>>,
+    /// A tag's standing on each remote whose tags are known; `None` while none is.
+    pub(crate) tag_remotes: Option<std::sync::Arc<[gitvolt_graph::TagRemoteLabel]>>,
 }
 
 /// One graph row, ready to draw: nothing here is formatted during a frame.
@@ -644,6 +650,9 @@ fn chip(l: &RefLabel) -> Chip {
         remotes: l.remotes.iter().map(|r| (r.remote.clone(), r.full_name.clone())).collect(),
         worktree: l.worktree.clone().map(Into::into),
         mismatch: l.upstream_mismatch.clone().map(Into::into),
+        checked_out: l.checked_out.clone().map(Into::into),
+        annotation: l.annotation.clone().map(Into::into),
+        tag_remotes: l.tag_remotes.as_deref().map(Into::into),
     }
 }
 
@@ -941,6 +950,7 @@ mod membership_tests {
             remotes: Vec::new(),
             worktree: None,
             mismatch: None,
+            ..Default::default()
         }
     }
 
@@ -971,6 +981,7 @@ mod membership_tests {
             remotes: vec![("origin".into(), "refs/remotes/origin/main".into())],
             worktree: None,
             mismatch: None,
+            ..Default::default()
         };
         let rows =
             vec![row("o", &["l"], vec![origin]), row("l", &["a"], vec![local("main", true)]), row("a", &[], vec![])];
@@ -990,6 +1001,7 @@ mod membership_tests {
             remotes: Vec::new(),
             worktree: None,
             mismatch: None,
+            ..Default::default()
         };
         let rows = vec![row("t", &["a"], vec![tag]), row("a", &[], vec![])];
         assert_eq!(branch_membership(&rows, &[]), vec![None, None]);

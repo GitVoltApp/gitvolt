@@ -317,6 +317,7 @@ thread_local! {
     static USERS: std::cell::RefCell<std::collections::HashMap<String, Looked>> = std::cell::RefCell::default();
 }
 const MAX_USERS: usize = 500;
+const LOADING_AFTER: std::time::Duration = std::time::Duration::from_millis(100);
 
 pub(crate) fn show_user_card(
     env: (u32, String),
@@ -357,9 +358,24 @@ pub(crate) fn show_user_card(
         })
         .detach();
     }
+    // A lookup that takes a while says so after 100 ms (`HoverTooltip`'s `loadingContent`); nothing shows before.
+    let started = std::time::Instant::now();
+    if USERS.with_borrow(|u| matches!(u.get(&key), Some(None))) {
+        let timer = cx.background_executor().timer(LOADING_AFTER);
+        cx.spawn(async move |cx| {
+            timer.await;
+            cx.update(|cx| cx.refresh_windows());
+        })
+        .detach();
+    }
     let (k, shown) = (key.clone(), user);
     let build: crate::ui::tooltip::Build = std::rc::Rc::new(move |_, _| {
-        let found = USERS.with_borrow(|u| u.get(&k).cloned().flatten().flatten());
+        let looked = USERS.with_borrow(|u| u.get(&k).cloned());
+        let pending = matches!(looked, Some(None));
+        if pending && started.elapsed() < LOADING_AFTER {
+            return div().into_any_element();
+        }
+        let found = looked.flatten().flatten();
         let card = div()
             .p(px(8.))
             .rounded(px(6.))
@@ -386,7 +402,10 @@ pub(crate) fn show_user_card(
                         .child(div().text_color(theme::text_normal()).child(format!("@{}", u.username))),
                 )
                 .into_any_element(),
-            None => card.text_color(theme::text_selected()).child(format!("@{shown}")).into_any_element(),
+            None => card
+                .text_color(theme::text_selected())
+                .child(if pending { "Loading…".to_string() } else { format!("@{shown}") })
+                .into_any_element(),
         }
     });
     crate::ui::tooltip::show_card_at(format!("user:{key}"), build, bounds, crate::ui::tooltip::Placement::Below, cx);

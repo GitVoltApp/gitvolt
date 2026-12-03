@@ -271,11 +271,27 @@ impl GitVolt {
         cx.notify();
     }
 
-    /// Ctrl+Enter from a comment's box.
-    pub(crate) fn mr_field_submit(&mut self, tab: u32, number: u64, key: &FieldKey, cx: &mut Context<Self>) {
+    /// Ctrl+Enter from a comment's box; with Shift, a reply also resolves (or unresolves) a resolvable thread.
+    pub(crate) fn mr_field_submit(
+        &mut self,
+        tab: u32,
+        number: u64,
+        key: &FieldKey,
+        shift: bool,
+        cx: &mut Context<Self>,
+    ) {
         match key {
             FieldKey::Comment => self.mr_send_reply(tab, number, None, false, cx),
-            FieldKey::Reply(d) => self.mr_send_reply(tab, number, Some(d.clone()), false, cx),
+            FieldKey::Reply(d) => {
+                let resolvable = self
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == tab)
+                    .and_then(|t| t.forge.discussions.get(&number))
+                    .and_then(|l| l.iter().find(|x| &x.id == d))
+                    .is_some_and(|x| x.resolvable);
+                self.mr_send_reply(tab, number, Some(d.clone()), shift && resolvable, cx)
+            }
             FieldKey::NoteEdit(n) => {
                 let d = self
                     .tabs

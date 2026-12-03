@@ -37,6 +37,8 @@ pub(crate) struct PageState {
     asked: String,
     /// A row or rule being dragged.
     pub(crate) drag: Option<(&'static str, usize)>,
+    /// A new preset's Name takes the keyboard when it's drawn (`focusName`).
+    focus_name: Option<String>,
 }
 
 pub(crate) fn defs() -> Vec<Def> {
@@ -228,7 +230,8 @@ impl GitVolt {
             &mut settings,
             json!({ "id": id, "name": unique_name("New preset", &self.preset_names()), "color": color, "scope": "all", "rules": [], "otherwise": "show", "foldMerged": false, "ghostLines": true, "ghostPicks": false, "inCycle": true }),
         );
-        self.settings_ui.presets.selected = Some(id);
+        self.settings_ui.presets.selected = Some(id.clone());
+        self.settings_ui.presets.focus_name = Some(id);
         let repo = self.repo_doc();
         self.presets_apply(settings, repo, cx);
     }
@@ -247,13 +250,16 @@ impl GitVolt {
             copy["scope"] = json!("all");
             push_all(&mut settings, copy);
         }
-        self.settings_ui.presets.selected = Some(id);
+        self.settings_ui.presets.selected = Some(id.clone());
+        self.settings_ui.presets.focus_name = Some(id);
         self.presets_apply(settings, repo, cx);
     }
 
-    /// With the open repository's picks for it; a repository on it falls back to All (web: `deletePreset`).
+    /// With the open repository's picks for it; a repository on it falls back to All (web: `deletePreset`). The one above
+    /// it is selected then.
     fn preset_delete(&mut self, id: &str, cx: &mut Context<Self>) {
         let (mut settings, mut repo) = (self.settings.clone(), self.repo_doc());
+        let at = preset_list(&settings, &repo).iter().position(|e| e.id() == id).unwrap_or(0);
         let home = home_of(&settings, &repo, id);
         if home == Some("all")
             && let Some(l) = settings["branchPresets"].as_array_mut()
@@ -276,8 +282,13 @@ impl GitVolt {
                 repo.as_object_mut().map(|m| m.remove("branchPreset"));
             }
         }
-        self.settings_ui.presets.selected = None;
         self.presets_apply(settings, repo, cx);
+        let (settings, repo) = (self.settings.clone(), self.repo_doc());
+        if home_of(&settings, &repo, id).is_none() {
+            let left = preset_list(&settings, &repo);
+            self.settings_ui.presets.selected =
+                left.get(at.saturating_sub(1).min(left.len().saturating_sub(1))).map(|e| e.id().to_string());
+        }
     }
 
     /// `importInto`.
@@ -376,6 +387,34 @@ impl GitVolt {
             .ok();
         })
         .detach();
+    }
+}
+
+fn rule_grip_key(pid: &str, i: usize) -> String {
+    format!("bp-rule-grip:{pid}:{i}")
+}
+
+impl GitVolt {
+    /// Alt+↑/↓ on rule `from` of preset `pid`: one place up or down, the keyboard on its grip there.
+    fn move_rule(&mut self, pid: &str, from: usize, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let n = preset_list(&self.settings, &self.repo_doc())
+            .iter()
+            .find(|e| e.id() == pid)
+            .and_then(|e| e.preset["rules"].as_array().map(Vec::len))
+            .unwrap_or(0);
+        let Some(to) = from.checked_add_signed(step).filter(|t| *t < n) else { return };
+        self.preset_edit(
+            pid,
+            move |p| {
+                if let Some(l) = p["rules"].as_array_mut() {
+                    let r = l.remove(from);
+                    l.insert(to, r);
+                }
+            },
+            cx,
+        );
+        let f = self.settings_stop(&rule_grip_key(pid, to), cx);
+        window.focus(&f, cx);
     }
 }
 
@@ -520,7 +559,7 @@ fn rule_row(
                 what = what.child(div().font_family("monospace").child(patterns));
             } else {
                 let (s3, r3) = (set.clone(), rule.clone());
-                let input = this.settings_field(
+                let input = this.settings_field_reverting(
                     &format!("rule-pat:{pid}:{i}"),
                     &patterns,
                     "dependabot/*, renovate/*",
@@ -547,7 +586,7 @@ fn rule_row(
                 what = what.child(days);
             } else {
                 let (s3, r3) = (set.clone(), rule.clone());
-                let input = this.settings_field(
+                let input = this.settings_field_reverting(
                     &format!("rule-days:{pid}:{i}"),
                     &days,
                     "",
@@ -597,7 +636,7 @@ fn rule_row(
                 ));
                 if person {
                     let (s3, r3) = (set.clone(), rule.clone());
-                    let input = this.settings_field(
+                    let input = this.settings_field_reverting(
                         &format!("rule-person:{pid}:{i}"),
                         &who,
                         "name or email",
@@ -628,30 +667,45 @@ fn rule_row(
     let grip = if read_only {
         div().flex_none().size(px(20.)).into_any_element()
     } else {
-        div()
-            .id(ElementId::Name(format!("rule-grip-{n}").into()))
-            .flex()
-            .flex_none()
-            .size(px(20.))
-            .items_center()
-            .justify_center()
-            .rounded(px(3.))
-            .cursor_grab()
-            .hover(|d| d.bg(theme::hover_row()))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |v, _, _, cx| {
-                    cx.stop_propagation();
-                    v.settings_ui.presets.drag = Some(("rule", i));
-                    let _ = &drag_pid;
-                }),
-            )
-            .child(icon("grip-vertical", 14., theme::text_secondary()))
-            .into_any_element()
+        let focus = this.settings_stop(&rule_grip_key(pid, i), cx);
+        crate::settings::frame::focus_ring(
+            div()
+                .id(ElementId::Name(format!("rule-grip-{n}").into()))
+                .flex()
+                .flex_none()
+                .size(px(20.))
+                .items_center()
+                .justify_center()
+                .rounded(px(3.))
+                .cursor_grab()
+                .hover(|d| d.bg(theme::hover_row()))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |v, _, _, cx| {
+                        cx.stop_propagation();
+                        v.settings_ui.presets.drag = Some(("rule", i));
+                        let _ = &drag_pid;
+                    }),
+                )
+                .child(icon("grip-vertical", 14., theme::text_secondary())),
+            &focus,
+            3.,
+            window,
+        )
+        .into_any_element()
     };
+    let key_pid = pid.to_string();
     crate::ui::anchor(
         format!("bp-rule:{i}"),
         div()
+            // Alt+↑/↓ anywhere in it moves it, and the keyboard goes to its grip at its new place.
+            .when(!read_only, |d| {
+                d.on_key_down(cx.listener(move |v, e: &KeyDownEvent, window, cx| {
+                    let Some(step) = crate::settings::frame::reorder_step(e, true) else { return };
+                    cx.stop_propagation();
+                    v.move_rule(&key_pid, i, step, window, cx);
+                }))
+            })
             .flex()
             .items_center()
             .gap(px(8.))
@@ -719,19 +773,35 @@ fn rule_row(
     .into_any_element()
 }
 
+/// `group_index`: its group, its place there and how many the group has, when it can move.
 fn list_row(
+    this: &mut GitVolt,
     entry: &PresetEntry,
     selected: bool,
-    group_index: Option<(&'static str, usize)>,
+    group_index: Option<(&'static str, usize, usize)>,
+    window: &Window,
     cx: &mut Context<GitVolt>,
 ) -> AnyElement {
     let id = entry.id().to_string();
     let custom = id == CUSTOM_ID;
     let (sel_id, e2, tick) = (id.clone(), entry.clone(), entry.in_cycle);
+    let grip_key = format!("bp-grip:{id}");
+    let grip = this.settings_stop(&grip_key, cx);
     crate::ui::anchor(
         format!("bp-item:{}", entry.name()),
         div()
             .id(ElementId::Name(format!("bp-item-{id}").into()))
+            .when_some(group_index, |d, (g, i, n)| {
+                d.on_key_down(cx.listener(move |v, e: &KeyDownEvent, window, cx| {
+                    let Some(step) = crate::settings::frame::reorder_step(e, true) else { return };
+                    cx.stop_propagation();
+                    if let Some(to) = i.checked_add_signed(step).filter(|t| *t < n) {
+                        v.preset_move(g, i, to, cx);
+                    }
+                    let f = v.settings_stop(&grip_key, cx);
+                    window.focus(&f, cx);
+                }))
+            })
             .flex()
             .items_center()
             .gap(px(6.))
@@ -747,25 +817,30 @@ fn list_row(
                 cx.notify();
             }))
             .child(match group_index {
-                Some((g, i)) => div()
-                    .id(ElementId::Name(format!("bp-grip-{id}").into()))
-                    .flex()
-                    .flex_none()
-                    .size(px(20.))
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(3.))
-                    .cursor_grab()
-                    .hover(|d| d.bg(theme::hover_row()))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |v, _, _, cx| {
-                            cx.stop_propagation();
-                            v.settings_ui.presets.drag = Some((g, i));
-                        }),
-                    )
-                    .child(icon("grip-vertical", 14., theme::text_secondary()))
-                    .into_any_element(),
+                Some((g, i, _)) => crate::settings::frame::focus_ring(
+                    div()
+                        .id(ElementId::Name(format!("bp-grip-{id}").into()))
+                        .flex()
+                        .flex_none()
+                        .size(px(20.))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(3.))
+                        .cursor_grab()
+                        .hover(|d| d.bg(theme::hover_row()))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |v, _, _, cx| {
+                                cx.stop_propagation();
+                                v.settings_ui.presets.drag = Some((g, i));
+                            }),
+                        )
+                        .child(icon("grip-vertical", 14., theme::text_secondary())),
+                    &grip,
+                    3.,
+                    window,
+                )
+                .into_any_element(),
                 None => div().flex_none().size(px(20.)).into_any_element(),
             })
             .child(
@@ -869,9 +944,10 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
         let list: Vec<&PresetEntry> = entries.iter().filter(|e| e.group == g).collect();
         let mut col = div().child(group(title, if g == "repo" { repo_name.as_deref() } else { None }, g == "builtin"));
         let mut rows = div().flex().flex_col();
+        let n = list.len();
         for (i, e) in list.iter().enumerate() {
             let draggable = e.id() != CUSTOM_ID;
-            rows = rows.child(list_row(e, e.id() == pid, draggable.then_some((g, i)), cx));
+            rows = rows.child(list_row(this, e, e.id() == pid, draggable.then_some((g, i, n)), window, cx));
         }
         if list.is_empty() {
             rows = rows.child(
@@ -906,7 +982,7 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
             .into_any_element()
     } else {
         let id2 = pid.clone();
-        let input = this.settings_field(
+        let input = this.settings_field_reverting(
             &format!("bp-name:{pid}"),
             entry.name(),
             "",
@@ -926,6 +1002,11 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
             window,
             cx,
         );
+        if this.settings_ui.presets.focus_name.as_deref() == Some(pid.as_str()) {
+            this.settings_ui.presets.focus_name = None;
+            input.update(cx, |i, cx| i.select_all_text(cx));
+            this.focus_next_frame = Some(input.read(cx).focus.clone());
+        }
         div().flex().w_full().child(input_box("bp-name", input, false, window, cx).h(px(26.))).into_any_element()
     };
     let scope_el: AnyElement = if read_only {
@@ -1160,7 +1241,8 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
         editor = editor.child(section);
     }
     // Options.
-    let opt = |id: &'static str,
+    let opt = |this: &mut GitVolt,
+               id: &'static str,
                key: &'static str,
                label: &'static str,
                desc: Option<&'static str>,
@@ -1169,9 +1251,10 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
                pid: String,
                cx: &mut Context<GitVolt>| {
         let weak = cx.weak_entity();
+        let focus = this.settings_stop(id, cx);
         crate::ui::anchor(
             format!("bp-opt:{key}"),
-            controls::switch(id, on, label, desc.map(SharedString::from), off, move |v, _, cx| {
+            controls::switch(id, on, label, desc.map(SharedString::from), off, Some(&focus), move |v, _, cx| {
                 let pid = pid.clone();
                 weak.update(cx, |t, cx| t.preset_edit(&pid, move |p| p[key] = json!(v), cx)).ok();
             }),
@@ -1185,6 +1268,7 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
                 .flex_col()
                 .gap(px(6.))
                 .child(opt(
+                    this,
                     "bp-fold",
                     "foldMerged",
                     "Fold branches merged into the trunk",
@@ -1195,6 +1279,7 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
                     cx,
                 ))
                 .child(opt(
+                    this,
                     "bp-ghost",
                     "ghostLines",
                     "Mark where hidden branches fork",
@@ -1205,6 +1290,7 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
                     cx,
                 ))
                 .child(div().pl(px(40.)).child(opt(
+                    this,
                     "bp-ghost-picks",
                     "ghostPicks",
                     "Also for branches and tags hidden by hand",
@@ -1438,5 +1524,99 @@ mod tests {
         assert_eq!(home_of(&s, &r, "a"), Some("all"));
         assert_eq!(home_of(&s, &r, "b"), Some("repo"));
         assert_eq!(home_of(&s, &r, "zzz"), None);
+    }
+
+    fn preset(id: &str, name: &str, rules: Value) -> Value {
+        json!({ "id": id, "name": name, "color": "blue", "scope": "all", "rules": rules, "otherwise": "show", "foldMerged": false, "ghostLines": true, "ghostPicks": false, "inCycle": true })
+    }
+
+    fn two() -> Value {
+        let rules = json!([
+            { "action": "hide", "matcher": { "kind": "remote" } },
+            { "action": "show", "matcher": { "kind": "local" } },
+        ]);
+        json!({ "branchPresets": [preset("p-a", "Alpha", rules), preset("p-b", "Beta", json!([]))] })
+    }
+
+    fn ids(window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext) -> Vec<String> {
+        window
+            .read_with(cx, |v, _| {
+                v.settings["branchPresets"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| p["id"].as_str().unwrap().to_string())
+                    .collect()
+            })
+            .unwrap()
+    }
+
+    #[gpui::test]
+    fn new_puts_the_keyboard_in_its_name_and_delete_selects_the_one_above(cx: &mut TestAppContext) {
+        use crate::settings::test_support::{field, open_on};
+        let (window, mut cx, _rt) = open_on("branch-presets", two(), json!({}), cx);
+        window.update(&mut cx, |v, _, cx| v.preset_new(cx)).unwrap();
+        cx.run_until_parked();
+        let id = window.read_with(&cx, |v, _| v.settings_ui.presets.selected.clone().unwrap()).unwrap();
+        let name = field(&window, &format!("bp-name:{id}"), &mut cx);
+        assert!(window.update(&mut cx, |_, window, cx| name.read(cx).is_focused(window)).unwrap(), "Name has it");
+        window.update(&mut cx, |v, _, cx| v.preset_delete(&id, cx)).unwrap();
+        cx.run_until_parked();
+        let selected = window.read_with(&cx, |v, _| v.settings_ui.presets.selected.clone()).unwrap();
+        assert_eq!(selected.as_deref(), Some("p-b"), "the one above, not the current one");
+    }
+
+    #[gpui::test]
+    fn alt_and_an_arrow_moves_a_preset_or_a_rule_and_its_grip_keeps_the_keyboard(cx: &mut TestAppContext) {
+        use crate::settings::test_support::{focus_stop, open_on, stop_focused};
+        let (window, mut cx, _rt) = open_on("branch-presets", two(), json!({}), cx);
+        focus_stop(&window, "bp-grip:p-a", &mut cx);
+        cx.simulate_keystrokes("alt-down");
+        assert_eq!(ids(&window, &mut cx), ["p-b", "p-a"]);
+        assert!(stop_focused(&window, "bp-grip:p-a", &mut cx));
+        cx.simulate_keystrokes("alt-down");
+        assert_eq!(ids(&window, &mut cx), ["p-b", "p-a"], "the last stays last");
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.settings_ui.presets.selected = Some("p-a".into());
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        focus_stop(&window, &rule_grip_key("p-a", 0), &mut cx);
+        cx.simulate_keystrokes("alt-down");
+        let kinds = window
+            .read_with(&cx, |v, _| {
+                let p =
+                    v.settings["branchPresets"].as_array().unwrap().iter().find(|p| p["id"] == "p-a").unwrap().clone();
+                p["rules"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| r["matcher"]["kind"].as_str().unwrap().to_string())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        assert_eq!(kinds, ["local", "remote"]);
+        assert!(stop_focused(&window, &rule_grip_key("p-a", 1), &mut cx), "its grip, at its new place");
+    }
+
+    #[gpui::test]
+    fn esc_in_a_field_puts_it_back_and_settings_stays_open(cx: &mut TestAppContext) {
+        use crate::settings::test_support::{field, open_on};
+        let (window, mut cx, _rt) = open_on("branch-presets", two(), json!({}), cx);
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.settings_ui.presets.selected = Some("p-a".into());
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let name = field(&window, "bp-name:p-a", &mut cx);
+        window.update(&mut cx, |_, window, cx| window.focus(&name.read(cx).focus.clone(), cx)).unwrap();
+        cx.simulate_input("x");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(name.read_with(&cx, |i, _| i.text().to_string()), "Alpha");
+        assert!(window.read_with(&cx, |v, _| v.settings_ui.open).unwrap());
     }
 }

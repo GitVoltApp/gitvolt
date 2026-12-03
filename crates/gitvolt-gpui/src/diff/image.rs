@@ -7,6 +7,7 @@ use crate::app::{GitVolt, icon};
 use crate::details::{segment, segmented};
 use crate::theme;
 use crate::ui::input::TextInput;
+use crate::ui::tooltip::tip;
 use gpui::prelude::*;
 use gpui::*;
 use std::cell::Cell;
@@ -40,6 +41,7 @@ const ASPECT_TOLERANCE: f32 = 0.01;
 const MAX_TEXTURE: u32 = 4096;
 const SLIDER_W: f32 = 129.;
 const SLIDER_H: f32 = 16.;
+const MATCH_TIP: &str = "Match sizes: show the old image scaled to the new one's size";
 
 /// The range input, as Chromium draws it in dark: an 8 px track, filled to a 16 px thumb.
 pub(crate) fn paint_slider(b: Bounds<Pixels>, frac: f32, window: &mut Window) {
@@ -157,7 +159,13 @@ fn background_button(
     swatch: Div,
     cx: &mut Context<GitVolt>,
 ) -> AnyElement {
-    div()
+    let label = match which {
+        Background::Checker => "Checkerboard background",
+        Background::Black => "Black background",
+        Background::White => "White background",
+        Background::Grey => "Grey background",
+    };
+    let button = div()
         .id(id)
         .flex()
         .flex_none()
@@ -175,8 +183,8 @@ fn background_button(
                 }
             });
         }))
-        .child(swatch)
-        .into_any_element()
+        .child(swatch);
+    tip(label, button).into_any_element()
 }
 
 fn image_toolbar(
@@ -203,6 +211,9 @@ fn image_toolbar(
             .into_any_element()
     };
     let (dims, sizes, single) = img.meta(file);
+    // Cut off first when the toolbar runs short: the whole of it is its tooltip.
+    let meta =
+        format!("{} · {}{}", dims.join(" → "), sizes.join(" → "), single.map_or(String::new(), |s| format!(" ({s})")));
     let matched = img.matched(file);
     let swatch = |bg: Hsla| div().size(px(12.)).rounded(px(2.)).bg(bg).border_1().border_color(theme::a(0xffffff59));
     div()
@@ -223,7 +234,8 @@ fn image_toolbar(
             ]))
         })
         .when(img.can_match(file), |d| {
-            d.child(
+            d.child(tip(
+                MATCH_TIP,
                 div()
                     .id("img-match")
                     .flex()
@@ -240,7 +252,7 @@ fn image_toolbar(
                         14.,
                         if matched { theme::text_selected() } else { theme::text_secondary() },
                     )),
-            )
+            ))
         })
         .child(
             div()
@@ -306,7 +318,8 @@ fn image_toolbar(
                         .into_any_element(),
                 }),
         )
-        .child(
+        .child(tip(
+            meta,
             div()
                 .flex()
                 .flex_shrink(1.)
@@ -320,7 +333,7 @@ fn image_toolbar(
                 .child("·")
                 .child(arrowed(sizes))
                 .when_some(single, |d, s| d.child(format!("({s})"))),
-        )
+        ))
         .child(
             div()
                 .flex()
@@ -589,7 +602,18 @@ fn stage(img: &ImageView, file: bool, cx: &mut Context<GitVolt>) -> AnyElement {
                             .ml(px(-1.))
                             .w(px(3.))
                             .bg(theme::blue())
-                            .cursor(CursorStyle::ResizeLeftRight),
+                            .cursor(CursorStyle::ResizeLeftRight)
+                            // Its own drag, not a jump to the pointer; a double click puts it back in the middle.
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    let reset = e.click_count == 2;
+                                    this.with_image(cx, |img, _| {
+                                        if reset { img.reset_swipe() } else { img.drag = ImageDrag::Swipe }
+                                    });
+                                }),
+                            ),
                     ),
             );
         }

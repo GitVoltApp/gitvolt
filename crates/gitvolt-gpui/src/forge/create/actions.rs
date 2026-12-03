@@ -295,7 +295,7 @@ impl GitVolt {
         title.update(cx, |i, cx| i.set_text(&d.title, cx));
         let keep = vec![
             cx.subscribe(&field, move |v, f, e: &FieldEvent, cx| match e {
-                FieldEvent::Submit => v.create_submit(tab, None, cx),
+                FieldEvent::Submit { .. } => v.create_submit(tab, None, cx),
                 FieldEvent::Changed => {
                     let text = f.read(cx).text(cx);
                     v.create_update(tab, cx, move |d| d.description = text);

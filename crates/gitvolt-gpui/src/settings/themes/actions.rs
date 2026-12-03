@@ -84,7 +84,7 @@ impl GitVolt {
         self.update_custom(&id, move |t| t["graph"] = json!(graph), cx);
     }
 
-    fn move_lane(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+    pub(super) fn move_lane(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
         let id = self.ensure_editable(cx);
         let mut graph = self.lanes_now(&id);
         if from == to || from >= graph.len() || to >= graph.len() {
@@ -236,11 +236,12 @@ impl GitVolt {
         cx.notify();
     }
 
+    /// Back to Settings, the keyboard on Edit mode, what opened it.
     pub(super) fn floating_done(&mut self, cx: &mut Context<Self>) {
         self.settings_ui.floating = false;
         self.settings_ui.page = "theme".into();
-        let handle = self.settings_ui.focus.get_or_insert_with(|| cx.focus_handle()).clone();
-        self.focus_next_frame = Some(handle);
+        self.settings_ui.focus.get_or_insert_with(|| cx.focus_handle());
+        self.focus_next_frame = Some(self.settings_stop(super::view::EDIT_MODE, cx));
         cx.notify();
     }
 

@@ -67,6 +67,8 @@ pub(crate) struct Ui {
     /// The UI font, for sizing what floats before it's laid out.
     font: Option<Font>,
     measurer: Option<std::rc::Rc<WindowTextSystem>>,
+    /// Each window's size and focus as its last frame had them: a change hides a tooltip, a blur disarms.
+    windows: HashMap<WindowId, (Size<Pixels>, bool)>,
     /// The app layer's shortcuts: whether it took the key. Set by the app's view.
     pub(crate) app_keys: Option<AppKeys>,
     /// Ends the keystroke interceptor with the app.
@@ -274,6 +276,21 @@ pub(crate) fn begin_frame(window: &mut Window, cx: &mut App) {
     ui.last_anchors = std::mem::take(&mut ui.anchors);
     arm::check_anchor(window, cx);
     tooltip::check_anchor(cx);
+    watch_window(window, cx);
+}
+
+/// A resize or the window losing focus hides a tooltip (`HoverTooltip.tsx`, `windowLeave.ts`); the blur also disarms an
+/// armed control once it lasts (`ArmLayer.tsx`). A window activating or resizing draws a frame, so this sees it.
+fn watch_window(window: &mut Window, cx: &mut App) {
+    let now = (window.viewport_size(), window.is_window_active());
+    let Some(was) = Ui::get_mut(cx).windows.insert(window.window_handle().window_id(), now) else { return };
+    let blurred = was.1 && !now.1;
+    if was.0 != now.0 || blurred {
+        tooltip::hide(cx);
+    }
+    if blurred {
+        arm::on_blur(window, cx);
+    }
 }
 
 /// Registers `key`'s bounds this frame.

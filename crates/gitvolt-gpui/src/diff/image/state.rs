@@ -289,6 +289,12 @@ impl ImageView {
         self.source_on = false;
     }
 
+    /// A double click on the swipe handle: back to the middle (`onResetDoubleClick`).
+    pub(super) fn reset_swipe(&mut self) {
+        self.swipe = MODE_START;
+        self.drag = ImageDrag::None;
+    }
+
     /// The handle's place over the whole image, in % of the box.
     pub(super) fn swipe_pct(&self, file: bool) -> f32 {
         let (bw, _) = self.box_size(file);

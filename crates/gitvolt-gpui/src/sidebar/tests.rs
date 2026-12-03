@@ -268,3 +268,119 @@ fn a_press_on_the_edge_gives_it_the_keyboard_and_a_press_elsewhere_takes_it_back
     cx.simulate_keystrokes("left");
     assert_eq!(window.read_with(&cx, |v, _| v.sidebar_w).unwrap(), width - 16., "the graph's now");
 }
+
+#[test]
+fn a_page_is_the_rows_the_list_shows_less_one() {
+    assert_eq!(super::actions::page_rows(240.), 9);
+    assert_eq!(super::actions::page_rows(250.), 9);
+    assert_eq!(super::actions::page_rows(0.), 9, "not laid out yet: the web's 240 px");
+    assert_eq!(super::actions::page_rows(30.), 1);
+}
+
+/// The fixture's window with a sidebar: `main` checked out on row 0, `dev` on row 2, and a submodule.
+fn with_sidebar(
+    cx: &mut gpui::TestAppContext,
+) -> (gpui::WindowHandle<crate::app::GitVolt>, gpui::VisualTestContext, tokio::runtime::Runtime) {
+    let (window, mut cx, rt) = crate::app::tests::with_rows(cx, 5);
+    window
+        .update(&mut cx, |v, _, cx| {
+            let tab = &mut v.tabs[0];
+            tab.sidebar_open = true;
+            tab.side.sections = sections_of(
+                &json!({
+                    "locals": [
+                        {"name": "main", "fullName": "refs/heads/main", "target": format!("{:040}", 0), "isHead": true, "tipTime": 5},
+                        {"name": "dev", "fullName": "refs/heads/dev", "target": format!("{:040}", 2), "tipTime": 3},
+                    ],
+                    "remotes": [], "worktrees": [], "stashes": [], "tags": [],
+                    "submodules": {"/w": [{"path": "lib/vendored", "name": "lib/vendored", "recorded": "a1", "status": "newCommits"}]},
+                }),
+                "/w",
+                None,
+            );
+            tab.side.relist(cx);
+            cx.notify();
+        })
+        .unwrap();
+    // The lists take their rows' height on the frame after.
+    for _ in 0..2 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    (window, cx, rt)
+}
+
+fn row_at(key: &str, cx: &mut gpui::VisualTestContext) -> gpui::Point<gpui::Pixels> {
+    cx.update(|_, cx| {
+        let ui = crate::ui::Ui::get(cx);
+        ui.anchor(&format!("side:{key}"))
+            .unwrap_or_else(|| panic!("{key}: {:?}", ui.all_anchors().iter().map(|a| a.0.clone()).collect::<Vec<_>>()))
+            .center()
+    })
+}
+
+#[gpui::test]
+fn alt_click_hides_without_selecting_and_a_submodule_click_only_selects(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+    let (window, mut cx, _rt) = with_sidebar(cx);
+    let selected = |cx: &mut gpui::VisualTestContext| window.read_with(cx, |v, _| v.tabs[0].selected).unwrap();
+    let dev = row_at("refs/heads/dev", &mut cx);
+    cx.simulate_click(dev, Modifiers::alt());
+    assert_eq!(selected(&mut cx), None, "Alt+click doesn't select");
+    cx.simulate_click(dev, Modifiers::none());
+    assert_eq!(selected(&mut cx), Some(2));
+    let sub = row_at("submodule:lib/vendored", &mut cx);
+    cx.simulate_click(sub, Modifiers::none());
+    assert_eq!(cx.update(|_, cx| crate::ui::toast::message(cx)), None, "no \"Not in the loaded history\"");
+    let keys = window.read_with(&cx, |v, _| (v.tabs[0].side.keys, v.tabs[0].selected)).unwrap();
+    assert_eq!(keys, (Some(SectionKind::Submodules), Some(2)), "selected in the sidebar, the graph as it was");
+}
+
+#[gpui::test]
+fn the_menu_key_and_shift_f10_open_the_active_rows_menu_under_it(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+    let (window, mut cx, _rt) = with_sidebar(cx);
+    let dev = row_at("refs/heads/dev", &mut cx);
+    cx.simulate_click(dev, Modifiers::none());
+    for key in ["shift-f10", "menu"] {
+        cx.simulate_keystrokes(key);
+        assert!(cx.update(|_, cx| crate::ui::menu::is_target("refs/heads/dev", cx)), "{key}: the row's menu");
+        let at = cx.update(|_, cx| crate::ui::menu::last_origin(cx));
+        let row = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("side:refs/heads/dev").unwrap());
+        assert!(
+            at.y >= row.bottom() - gpui::px(1.) && at.x <= row.left() + gpui::px(1.),
+            "{key}: under the row, {at:?}"
+        );
+        cx.simulate_keystrokes("escape");
+        assert!(!cx.update(|_, cx| crate::ui::menu::is_open(cx)));
+    }
+    cx.simulate_keystrokes("ctrl-shift-f10");
+    assert!(!cx.update(|_, cx| crate::ui::menu::is_open(cx)), "a chord isn't the menu key");
+    let _ = window;
+}
+
+#[gpui::test]
+fn the_arrows_and_page_keys_move_the_sidebars_row_not_the_graphs(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+    let (window, mut cx, _rt) = with_sidebar(cx);
+    let main = row_at("refs/heads/main", &mut cx);
+    cx.simulate_click(main, Modifiers::none());
+    let at = |cx: &mut gpui::VisualTestContext| {
+        window
+            .read_with(cx, |v, _| (v.tabs[0].side.cursor.get(&SectionKind::Local).copied(), v.tabs[0].selected))
+            .unwrap()
+    };
+    assert_eq!(at(&mut cx), (Some(0), Some(0)));
+    cx.simulate_keystrokes("down");
+    assert_eq!(at(&mut cx), (Some(1), Some(0)));
+    cx.simulate_keystrokes("pageup");
+    assert_eq!(at(&mut cx), (Some(0), Some(0)));
+    cx.simulate_keystrokes("pagedown");
+    assert_eq!(at(&mut cx), (Some(1), Some(0)), "the panel's last row");
+    // A click in the graph takes the keyboard back.
+    cx.simulate_click(gpui::point(gpui::px(1100.), gpui::px(500.)), Modifiers::none());
+    let before = at(&mut cx);
+    cx.simulate_keystrokes("down");
+    assert_eq!(at(&mut cx).0, before.0, "the sidebar's row stays");
+    assert_ne!(at(&mut cx).1, before.1, "the graph's moves");
+}
