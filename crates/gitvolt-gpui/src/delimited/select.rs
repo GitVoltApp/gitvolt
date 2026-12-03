@@ -284,6 +284,6 @@ mod tests {
         s.press(at(0, 3), 3, false, word(3), 16);
         assert!(s.drag(at(1, 1), true, || 0..0, 5));
         assert_eq!((s.cell_chars(0, 0, 16), s.cell_chars(0, 1, 5)), (Some(0..16), Some(0..5)));
-        assert_eq!(word_at("日本語のテキスト", 1), 0..3, "Chromium's dictionary words");
+        assert_eq!(word_at("日本語のテキスト", 1), 0..8, "a run of kana and kanji is one word");
     }
 }

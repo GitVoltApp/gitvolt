@@ -429,14 +429,15 @@ A field (`ui/input*`) and the Markdown field (`md/field.rs`) were checked gestur
 `<textarea>` on Linux, measured in Chromium 153 (headless, Playwright's build: the version CEF 1.8.1's editing code has
 not changed in for these), and against the web UI's own key handlers on each field. Each row below is a test now
 (`ui/input/tests.rs`, `app.rs`'s arrows). Word movement is Blink's (`position_units_word.cc`) on ICU's word breaks with
-Chromium's patch to them (`wordbrk.patch`: a full stop joins digits only, a colon nothing), from ICU4X's segmenter with its
-dictionaries for Chinese, Japanese and the Southeast Asian scripts (`icu_segmenter`, Unicode-3.0, `ui/input/words.rs`):
-3.8 MB of a release binary, the rules alone 0.4 MB. Monaco's editors (the diff's working copy, the merge output) keep
+Chromium's patch to them (`wordbrk.patch`: a full stop joins digits only, a colon nothing), from ICU4X's segmenter's rules
+(`icu_segmenter`, Unicode-3.0, `ui/input/words.rs`), 0.4 MB of a release binary. Its dictionaries for Chinese, Japanese
+and the Southeast Asian scripts were 3.4 MB more, and are left out: a run of those scripts is one word, as in Monaco,
+where Chromium stops inside it (`日本語の` 3, 4). Monaco's editors (the diff's working copy, the merge output) keep
 their own words and undo, and the diff's own selection (its lane's).
 
 | Gesture | Chromium (and the web UI) | GPUI before | Now |
 |---|---|---|---|
-| Ctrl+←/→, Ctrl+Shift+←/→ | To a word's end; a run of punctuation, symbols or emoji is a stop (`foo-bar` 3, 4, 7); `don't`, `v1.2.3`, `12.5` one word; `a.b`, `a:b` two; CJK by dictionary (`日本語の` 3, 4) | Letters, digits and `_` only: punctuation, symbols and emoji skipped, `don't` two words, CJK one stop | Chromium's, 23 measured strings |
+| Ctrl+←/→, Ctrl+Shift+←/→ | To a word's end; a run of punctuation, symbols or emoji is a stop (`foo-bar` 3, 4, 7); `don't`, `v1.2.3`, `12.5` one word; `a.b`, `a:b` two; CJK by dictionary (`日本語の` 3, 4) | Letters, digits and `_` only: punctuation, symbols and emoji skipped, `don't` two words, CJK one stop | Chromium's, 23 measured strings; a CJK or Thai run one word, as Monaco's |
 | Ctrl+→ at a line's end, Ctrl+← at its start | The next line's start (an empty line a stop of its own); Ctrl+← doesn't move in Chromium 153 from a line after text | Over the break to the next word | Chromium's →; ← goes over the break, as Ctrl+Backspace deletes there |
 | Ctrl+Backspace, Ctrl+Delete | Chromium's words; at a line's start or end only the line break | The old words, and the line break with a word | Chromium's |
 | Backspace over a cluster | An emoji sequence whole (flag, keycap, skin tone, ZWJ family); anything else one code point (`e` + ◌́ leaves `e`; Hangul jamo, Devanagari, Thai likewise) | The whole grapheme | Chromium's; Delete and the arrows still take the whole grapheme, as Chromium's |
@@ -450,7 +451,7 @@ their own words and undo, and the diff's own selection (its lane's).
 | Paste into a field | Line breaks at the end dropped, each other one a space (CRLF one) | Every run of breaks one space | Chromium's |
 | Paste into a textarea, caret after a paste | CRLF and CR to LF; the caret after the text, nothing selected | Same | Same |
 | Shift+Delete, Ctrl+Insert, Shift+Insert | Cut, Copy, Paste | Paste only | All three |
-| Double click | ICU's word, a run of spaces, or one mark; on a break the word after it | Letters, digits and `_` | ICU's (`日本語`, `don't`, `12.5`, `a_b` of `a_b.c`) |
+| Double click | ICU's word, a run of spaces, or one mark; on a break the word after it | Letters, digits and `_` | ICU's (a CJK run whole, `don't`, `12.5`, `a_b` of `a_b.c`) |
 | Triple click | A field's text; a textarea's paragraph with its line break | The line without its break | Chromium's |
 | A drag after a double or triple click | By words or paragraphs, the clicked one kept | By words or lines | By words or paragraphs |
 | Shift+click | Extends; after a double or triple click by words or paragraphs | By characters always | Chromium's |

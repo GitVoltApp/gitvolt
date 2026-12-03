@@ -514,8 +514,8 @@ fn words_move_as_chromiums_do_on_linux() {
         ("a_b c.d/e", &[3, 5, 6, 7, 8, 9], &[8, 7, 6, 5, 4, 0]),
         ("foo...bar", &[3, 6, 9], &[6, 3, 0]),
         ("x = y(1, 2);", &[1, 3, 5, 6, 7, 8, 10, 12], &[10, 9, 7, 6, 5, 4, 2, 0]),
-        ("日本語のテキストです", &[3, 4, 8, 10], &[8, 4, 3, 0]),
-        ("中文分词测试", &[2, 4, 6], &[4, 2, 0]),
+        ("日本語のテキストです", &[10], &[0]),
+        ("中文分词测试", &[6], &[0]),
         ("abc 😀 def", &[3, 6, 10], &[7, 4, 0]),
         ("ab😀😀cd", &[2, 6, 8], &[6, 2, 0]),
         ("ab 👩‍👩‍👧 cd", &[2, 11, 14], &[12, 3, 0]),
@@ -588,7 +588,7 @@ fn a_double_click_takes_icus_word_a_triple_click_the_paragraph() {
     assert_eq!(word("foo-bar  baz", 4), "bar", "on a break, the word after it");
     assert_eq!(word("foo-bar  baz", 8), "  ");
     assert_eq!(word("foo-bar  baz", 12), "baz", "at the end, the word before it");
-    assert_eq!(word("日本語のテキストです", 3), "日本語");
+    assert_eq!(word("日本語のテキストです", 3), "日本語のテキストです");
     assert_eq!(word("a_b.c d", 0), "a_b", "a full stop splits letters, as Chromium's ICU does");
     assert_eq!(word("don't", 1), "don't");
     assert_eq!(word("12.5 kg", 1), "12.5");

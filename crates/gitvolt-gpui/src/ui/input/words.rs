@@ -1,7 +1,8 @@
 //! A field's words and characters as Chromium's `<input>` and `<textarea>` have them on Linux (Blink's
 //! `position_units_word.cc`, measured against Chromium 153): ICU's word breaks with Chromium's patch to them
-//! (`wordbrk.patch`: a full stop or a colon doesn't join letters, so a host name breaks at its dots), with dictionaries for
-//! Chinese, Japanese and the Southeast Asian scripts. Ctrl+→ goes to a word's end, and a run of punctuation, symbols or
+//! (`wordbrk.patch`: a full stop or a colon doesn't join letters, so a host name breaks at its dots). Without ICU's
+//! dictionaries (3.8 MB for little use in a Git client), a run of Chinese, Japanese or Southeast Asian letters is one word,
+//! as Monaco and the diff's editor have it, where Chromium would split it into dictionary words. Ctrl+→ goes to a word's end, and a run of punctuation, symbols or
 //! emoji is a word of its own. The page's text the web let Chromium select (rendered Markdown, a table's cells, a commit
 //! message) takes its words and paragraphs from here too (`word_in`, `paragraph_in`, `extend`). The diff's and the merge
 //! tool's editors are Monaco's and keep `Buffer`'s words.
@@ -149,10 +150,26 @@ fn char_floor(b: &Buffer, at: usize) -> usize {
     b.text.char_to_byte(b.text.byte_to_char(at.min(b.len())))
 }
 
-/// ICU's word breaks in `text`, with Chromium's: a full stop joins digits only, a colon nothing.
+/// A letter of the scripts ICU splits only with dictionaries (Han, kana, Thai, Lao, Khmer, Myanmar): a run of them is
+/// one word here.
+fn dictionary_script(c: char) -> bool {
+    matches!(c,
+        '\u{3040}'..='\u{30FF}' | '\u{31F0}'..='\u{31FF}' | '\u{FF66}'..='\u{FF9F}'
+        | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3134F}'
+        | '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}')
+}
+
+/// ICU's word breaks in `text`, with Chromium's: a full stop joins digits only, a colon nothing; and a run of the
+/// dictionary scripts is one word.
 fn breaks(text: &str) -> Vec<usize> {
-    let mut out: Vec<usize> =
-        WordSegmenter::new_dictionary(WordBreakInvariantOptions::default()).segment_str(text).collect();
+    let mut out: Vec<usize> = WordSegmenter::new_for_non_complex_scripts(WordBreakInvariantOptions::default())
+        .segment_str(text)
+        .filter(|&i| {
+            let before = text[..i].chars().next_back();
+            let after = text[i..].chars().next();
+            !(before.is_some_and(dictionary_script) && after.is_some_and(dictionary_script))
+        })
+        .collect();
     let mut prev = None;
     let mut chars = text.char_indices().peekable();
     while let Some((i, c)) = chars.next() {
