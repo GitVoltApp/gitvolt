@@ -205,6 +205,103 @@ fn changes_step_by_block_and_the_ruler_has_one_mark_per_run_and_colour() {
 }
 
 #[test]
+fn a_long_files_lines_compared_as_numbers_line_up_as_their_text_does() {
+    let old: Vec<String> = (0..3000).map(|i| format!("  \"pkg-{}\": \"{}.0.0\",", i % 700, i % 7)).collect();
+    let new: Vec<String> = old
+        .iter()
+        .enumerate()
+        .map(|(i, l)| if i % 9 == 0 { l.replace(".0.0", ".1.0") } else { l.clone() })
+        .filter(|l| !l.contains("pkg-13\""))
+        .collect();
+    let (old, new): (Vec<&str>, Vec<&str>) =
+        (old.iter().map(String::as_str).collect(), new.iter().map(String::as_str).collect());
+    let by_text = capture_diff_slices_deadline(Algorithm::Myers, &old, &new, None);
+    assert_eq!(line_ops(&old, &new, false), by_text);
+}
+
+#[test]
+fn unaligned_rows_show_the_texts_as_they_are() {
+    let (old, new) = (Side::new(Some("a\nb\nc")), Side::new(Some("a\nB")));
+    let pairs = |r: Vec<Row>| r.iter().map(|x| (x.old, x.new, x.kind)).collect::<Vec<_>>();
+    assert_eq!(
+        pairs(unaligned_rows(&old, &new, false)),
+        [(None, Some(0), RowKind::Same), (None, Some(1), RowKind::Same)],
+        "the new side alone"
+    );
+    assert_eq!(
+        pairs(unaligned_rows(&old, &new, true)),
+        [(Some(0), Some(0), RowKind::Same), (Some(1), Some(1), RowKind::Same), (Some(2), None, RowKind::Same)],
+        "side by side"
+    );
+    assert_eq!(unaligned_rows(&old, &Side::new(None), false).len(), 3, "a file that's gone: its old lines");
+}
+
+#[test]
+fn the_rulers_pieces_lie_where_its_marks_do_as_many_deep() {
+    // A big file's marks, packed many to a pixel, some running on, at a ratio that leaves their spans on half pixels.
+    let (red, green) = (gpui::hsla(0., 0.6, 0.5, 0.6), gpui::hsla(0.33, 0.6, 0.5, 0.6));
+    let mut marks = Vec::new();
+    for i in 0..3000usize {
+        marks.push((i * 10, 1 + i % 3, true));
+        marks.push((i * 10 + 3, if i % 50 == 0 { 40 } else { 1 }, false));
+    }
+    let (ratio, strip) = (0.0137, 413.);
+    let top_of = |row: usize| row as f32 * 19.;
+    let span = |&(first, rows, _): &(usize, usize, bool)| {
+        mark_span(top_of(first), top_of(first + rows) - top_of(first), ratio, strip)
+    };
+    let laid: Vec<(usize, f32, f32, Hsla)> =
+        marks.iter().map(|m| (usize::from(!m.2), span(m).0, span(m).1, if m.2 { red } else { green })).collect();
+    let pieces = ruler_pieces(&laid);
+    assert!(pieces.len() < 1000, "far fewer pieces than marks: {}", pieces.len());
+    for (lane, colour) in [(0, red), (1, green)] {
+        let mine: Vec<&RulerPiece> = pieces.iter().filter(|p| p.lane == lane).collect();
+        assert!(
+            mine.windows(2).all(|w| w[0].top + w[0].height <= w[1].top + 1e-3
+                && (w[0].colour != w[1].colour || w[0].top + w[0].height < w[1].top)),
+            "apart, and joined where they meet in one colour"
+        );
+        // Every quarter pixel: the colour as many times over as marks lie there.
+        for q in 0..(strip as usize * 4) {
+            let y = q as f32 / 4. + 0.125;
+            let over = laid.iter().filter(|m| m.0 == lane && y >= m.1 && y < m.1 + m.2).count();
+            let piece = mine.iter().find(|p| y >= p.top && y < p.top + p.height);
+            match piece {
+                None => assert_eq!(over, 0, "at {y}, lane {lane}"),
+                Some(p) => {
+                    assert_eq!(Hsla { a: colour.a, ..p.colour }, colour, "its own colour, at {y}");
+                    assert!(
+                        (p.colour.a - (1. - (1. - colour.a).powi(over as i32))).abs() < 1e-5,
+                        "{over} deep at {y}, lane {lane}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_rulers_colours_lie_over_each_other_in_their_order() {
+    let (red, green) = (gpui::hsla(0., 1., 0.5, 0.6), gpui::hsla(1. / 3., 1., 0.5, 0.6));
+    let pieces = ruler_pieces(&[(0, 0., 4., red), (0, 2., 4., green), (0, 6., 2., green)]);
+    assert_eq!(
+        pieces.iter().map(|p| (p.top, p.height)).collect::<Vec<_>>(),
+        [(0., 2.), (2., 2.), (4., 4.)],
+        "the second and third meet in one colour"
+    );
+    assert_eq!((pieces[0].colour, pieces[2].colour), (red, green));
+    // Green over red, as the GPU blends them over whatever's below: premultiplied, in sRGB.
+    let both = Rgba::from(pieces[1].colour);
+    let want = [0.6 * 0.4 / 0.84, 0.6 / 0.84, 0., 0.84];
+    for (got, want) in [both.r, both.g, both.b, both.a].into_iter().zip(want) {
+        assert!((got - want).abs() < 1e-4, "{both:?}");
+    }
+    let other_way = ruler_pieces(&[(0, 2., 4., green), (0, 0., 4., red)]);
+    assert_ne!(other_way[1].colour, pieces[1].colour, "red over green isn't green over red");
+    assert!(ruler_pieces(&[]).is_empty());
+}
+
+#[test]
 fn a_fold_runs_over_what_is_indented_deeper() {
     let side = Side::new(Some("a {\n    b {\n        c\n\n        d\n    }\n\n    e\n}\nf"));
     assert_eq!(fold_ends(&side), [Some(7), Some(4), None, None, None, None, None, None, None, None]);

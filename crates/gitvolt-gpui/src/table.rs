@@ -583,6 +583,8 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
         }),
     )
     .track_scroll(&tab.list)
+    // After the list's own handler has moved it: the row now under the pointer takes the hover in this frame.
+    .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| this.wheel_hover(e.position, cx)))
     // A sideways wheel or swipe never scrolls the rows: GPUI turns it into a vertical one on a list that only scrolls down.
     .one_axis()
     .flex_1()

@@ -7,6 +7,9 @@ use crate::md::layout::{Laid, LaidKind, Placed};
 use gpui::*;
 use std::rc::Rc;
 
+/// A document's change marks: top, height, kind.
+pub(crate) type ChangeMarks = Rc<Vec<(f32, f32, Mark)>>;
+
 impl MdState {
     /// The pane's box, for what's past its edge.
     pub(crate) fn view_bounds(&self) -> Bounds<Pixels> {
@@ -25,6 +28,11 @@ impl MdState {
             return self.marks.clone();
         }
         Rc::new(self.marks.iter().map(|&(top, h, m)| (top + pad, h, m)).collect())
+    }
+
+    /// `change_marks` as laid out, and the top padding it adds: the same `Rc` while the layout is, for a ruler's cache.
+    pub(crate) fn laid_marks(&self) -> (ChangeMarks, f32) {
+        (self.marks.clone(), self.pad_top())
     }
 
     /// The pane's content height, what a ruler maps its marks against.

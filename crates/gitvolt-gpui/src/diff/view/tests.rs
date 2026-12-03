@@ -57,6 +57,42 @@ fn a_keystrokes_rebuild_is_what_a_whole_build_makes() {
     }
 }
 
+#[test]
+fn a_slow_diff_shows_its_text_first_then_what_build_makes() {
+    let old: String = (0..4000).map(|i| format!("line {i}\n")).collect();
+    let new = old.replace("line 1", "LINE 1");
+    let mut early = None;
+    let built =
+        DiffData::build_showing(Some(&old), Some(&new), false, "UTF-8".into(), false, std::time::Duration::ZERO, |d| {
+            early = Some(d)
+        });
+    same_data(&built, &DiffData::build(Some(&old), Some(&new), false, "UTF-8".into(), false), "aligned");
+    assert!(!built.unaligned);
+    let early = early.expect("no time to wait: the text first");
+    assert!(early.unaligned && early.ops.is_empty());
+    assert_eq!(
+        early.new.lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>(),
+        built.new.lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>()
+    );
+    let mut d = DiffState::new(change());
+    d.set_unaligned(Arc::new(early));
+    assert!(
+        d.rows.iter().enumerate().all(|(i, r)| r.new == Some(i as u32) && r.old.is_none()) && d.changes.is_empty(),
+        "plain, the new side's lines"
+    );
+    let mut called = false;
+    DiffData::build_showing(
+        Some("a\nb"),
+        Some("a\nc"),
+        false,
+        "UTF-8".into(),
+        false,
+        std::time::Duration::from_secs(5),
+        |_| called = true,
+    );
+    assert!(!called, "a quick one shows its diff at once");
+}
+
 fn change() -> FileChange {
     FileChange {
         path: "a.rs".into(),
@@ -197,6 +233,27 @@ fn split_opens_a_file_again_with_both_sides_at_its_first_change() {
             "the change in the middle"
         );
     }
+}
+
+#[test]
+fn colours_ask_for_a_frame_only_for_the_lines_on_screen() {
+    let old: Vec<String> = (0..2800).map(|i| format!("line {i}")).collect();
+    let mut new = old.clone();
+    new.insert(1654, "inserted".into());
+    let (old, new) = (old.join("\n"), new.join("\n"));
+    let mut d = state(&old, &new);
+    assert!(actions::shows(d.drawn_lines(), false, 0..128), "not laid out yet: any piece may be on screen");
+    d.reveal_first = true;
+    d.ensure_layout(800., 600.);
+    let drawn = d.drawn_lines();
+    let [Some((first, last)), Some((new_first, new_last))] = drawn.unwrap() else { panic!("both sides show") };
+    assert!(first < 1654 && last > 1640 && new_first <= 1654 && new_last >= 1655, "around the change: {drawn:?}");
+    let piece = |at: u32| at * 128..(at + 1) * 128;
+    assert!(!actions::shows(drawn, true, piece(0)), "the file's top, off screen");
+    assert!(actions::shows(drawn, true, piece(1654 / 128)) && actions::shows(drawn, false, piece(1655 / 128)));
+    assert!(!actions::shows(drawn, false, piece(20)), "past the end of what's shown");
+    d.scroll = 0.;
+    assert!(actions::shows(d.drawn_lines(), true, piece(0)), "scrolled to the top, the top's colours show");
 }
 
 #[test]
@@ -375,7 +432,7 @@ fn a_raw_side_reaches_its_view_as_the_bytes_blob_bytes_read() {
         old: None,
         new: Some(Arc::new(b"%PDF".to_vec())),
     };
-    match contents("a.pdf", false, &c, false, false, false, &svg) {
+    match contents("a.pdf", false, &c, false, false, false, &svg, |_| {}) {
         Read::Binary(crate::diff::view::state::Binary::Pdf { old: None, new: Some((bytes, 4)), .. }) => {
             assert_eq!(bytes.as_slice(), b"%PDF")
         }
@@ -390,7 +447,7 @@ fn a_raw_side_reaches_its_view_as_the_bytes_blob_bytes_read() {
 #[test]
 fn what_a_sides_read_says_decides_what_shows() {
     let svg = cx_free_svg_renderer();
-    let notice = |v: Value| match contents("a.rs", false, &Contents::json(v), false, false, false, &svg) {
+    let notice = |v: Value| match contents("a.rs", false, &Contents::json(v), false, false, false, &svg, |_| {}) {
         Read::Notice(n) => Some(n),
         Read::Text(..) | Read::Binary(_) => None,
     };
@@ -412,11 +469,19 @@ fn what_a_sides_read_says_decides_what_shows() {
 fn a_rendered_view_or_a_table_builds_its_source_diff_only_when_asked() {
     let svg = cx_free_svg_renderer();
     let v = serde_json::json!({"old": {"text": "# Gallery\n\nOld line\n"}, "new": {"text": "# Gallery\n\nNew line\nMore\n", "encoding": "UTF-8"}});
-    let read =
-        |path: &str, defer: bool| match contents(path, false, &Contents::json(v.clone()), false, false, defer, &svg) {
-            Read::Text(data, texts) => (data, texts),
-            _ => panic!("{path} is text"),
-        };
+    let read = |path: &str, defer: bool| match contents(
+        path,
+        false,
+        &Contents::json(v.clone()),
+        false,
+        false,
+        defer,
+        &svg,
+        |_| {},
+    ) {
+        Read::Text(data, texts) => (data, texts),
+        _ => panic!("{path} is text"),
+    };
     for path in ["notes/release-notes.md", "data/stations.csv"] {
         let (waiting, texts) = read(path, true);
         assert_eq!(waiting.waiting, Some((true, true)), "{path}");
@@ -444,7 +509,8 @@ fn a_rendered_view_or_a_table_builds_its_source_diff_only_when_asked() {
     }
     // An added file's absent side stays absent.
     let added = serde_json::json!({"new": {"text": "a,b\n1,2\n"}});
-    let Read::Text(waiting, _) = contents("data/new.csv", false, &Contents::json(added), false, false, true, &svg)
+    let Read::Text(waiting, _) =
+        contents("data/new.csv", false, &Contents::json(added), false, false, true, &svg, |_| {})
     else {
         panic!()
     };

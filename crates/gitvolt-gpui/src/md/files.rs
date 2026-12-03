@@ -7,6 +7,7 @@ use super::links::{LinkEnv, MdContext};
 use super::view::{Content, DEFAULT_MAX_BYTES, MdEvent, MdOptions, MdView};
 use crate::app::GitVolt;
 use crate::details::{FileChange, segment, segmented};
+use crate::diff::model::Same;
 use crate::diff::view::{DiffState, ViewKind};
 use crate::theme;
 use crate::ui::tooltip::tip;
@@ -396,33 +397,49 @@ fn mark_tint(m: Mark) -> Hsla {
     }
 }
 
+/// What a diff's ruler's pieces were worked out from: the marks as laid out and the top padding, the content's height, the
+/// strip's, split or not, and the colours.
+pub(super) type RulerKey = (Same<Vec<(f32, f32, Mark)>>, f32, f32, f32, bool, [Hsla; 3]);
+
 /// Each change at least 2 px, centred on it and kept on the strip; split, removed on the left lane, added on
 /// the right, changed across. The slider's Monaco's `ScrollbarState`. A press moves the view and a drag follows (web: `markRects`).
 /// The marks are read here, after the view's prepaint has laid it out: read while rendering, a document laid out in its first
 /// frame left the strip empty until something else drew again.
 fn paint_ruler(b: Bounds<Pixels>, view: &Entity<MdView>, split: bool, window: &mut Window, cx: &mut App) {
     let st = view.read(cx).state.clone();
-    let (content, visible, scroll, max, marks) = {
+    let (content, visible, scroll, max, (marks, pad)) = {
         let s = st.borrow();
-        (s.total_height().max(s.view_height()), s.view_height(), s.scroll, s.max_scroll(), s.change_marks())
+        (s.total_height().max(s.view_height()), s.view_height(), s.scroll, s.max_scroll(), s.laid_marks())
     };
     let strip = b.size.height.as_f32();
     if content <= 0. || strip <= 0. {
         return;
     }
     let ratio = strip / content;
-    for (top, h, kind) in marks.iter() {
-        let (y1, y2) = ((top * ratio).floor(), ((top + h) * ratio).floor());
-        let half = ((y2 - y1) / 2.).max(1.);
-        let centre = ((y1 + y2) / 2.).max(half).min(strip - half);
-        let (x, w) = match (split, kind) {
-            (false, _) | (_, Mark::Changed) => (0., RULER_W),
-            (true, Mark::Removed) => (0., LANE_W),
-            (true, Mark::Added) => (LANE_W, LANE_W),
-        };
+    let tints = [mark_tint(Mark::Added), mark_tint(Mark::Removed), mark_tint(Mark::Changed)];
+    // Split, lane 0 is the left half and 1 the right, a change across both; else 0 is all of it.
+    let pieces = st.borrow_mut().ruler.pieces((Same(marks.clone()), pad, content, strip, split, tints), || {
+        let mut out = Vec::new();
+        for &(top, h, kind) in marks.iter() {
+            let top = if pad == 0. { top } else { top + pad };
+            let (y1, y2) = ((top * ratio).floor(), ((top + h) * ratio).floor());
+            let half = ((y2 - y1) / 2.).max(1.);
+            let centre = ((y1 + y2) / 2.).max(half).min(strip - half);
+            let lanes: &[usize] = match (split, kind) {
+                (false, _) => &[0],
+                (true, Mark::Changed) => &[0, 1],
+                (true, Mark::Removed) => &[0],
+                (true, Mark::Added) => &[1],
+            };
+            out.extend(lanes.iter().map(|&lane| (lane, centre - half, 2. * half, mark_tint(kind))));
+        }
+        out
+    });
+    for p in pieces.iter() {
+        let (x, w) = if split { (p.lane as f32 * LANE_W, LANE_W) } else { (0., RULER_W) };
         window.paint_quad(fill(
-            Bounds::new(point(b.origin.x + px(x), b.origin.y + px(centre - half)), size(px(w), px(2. * half))),
-            mark_tint(*kind),
+            Bounds::new(point(b.origin.x + px(x), b.origin.y + px(p.top)), size(px(w), px(p.height))),
+            p.colour,
         ));
     }
     if let Some(s) = crate::diff::model::slider_of(visible, content, scroll, strip) {

@@ -247,6 +247,8 @@ pub(crate) struct MdState {
     pub(super) ruler_drag: bool,
     /// The slider's point a press on the ruler took.
     pub(super) ruler_grab: f32,
+    /// A diff's ruler's pieces: what `files.rs`' ruler worked them out from, and them.
+    pub(super) ruler: crate::diff::model::RulerCache<super::files::RulerKey>,
 }
 
 pub(crate) struct MdView {
@@ -402,6 +404,7 @@ impl MdView {
             last_step: None,
             ruler_drag: false,
             ruler_grab: 0.5,
+            ruler: Default::default(),
         };
         Self { state: Rc::new(RefCell::new(state)), focus: cx.focus_handle(), heads: None }
     }

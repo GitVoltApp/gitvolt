@@ -3,10 +3,11 @@
 use super::data::{DiffData, ViewKind};
 use super::paint::num_w;
 use super::state::{DiffState, ScrollAnchor};
-use super::{HIDDEN_H, RULER_W, SIGN_W};
+use super::{HIDDEN_H, MINIMAP_LINE, RULER_W, SIGN_W};
 use crate::diff::hex::{HexData, HexView, choose_per};
 use crate::diff::model::{
-    Mode, Row, RowKind, Side, change_starts, file_rows, fold_ends, rows, ruler_marks, wrap_points,
+    Mode, Row, RowKind, Side, change_starts, file_rows, fold_ends, line_spans, minimap_slider, rows, ruler_marks,
+    unaligned_rows, wrap_points,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -72,6 +73,7 @@ impl DiffState {
                 }
                 file_rows(&data.new, &data.old, &self.folded, &self.fold_ends)
             }
+            ViewKind::Diff if data.unaligned => unaligned_rows(&data.old, &data.new, self.split()),
             ViewKind::Diff => {
                 let list = rows(&data.ops, self.mode, &self.expanded);
                 let list = match self.hunks.as_ref().filter(|_| self.mode == Mode::Hunk) {
@@ -274,6 +276,14 @@ impl DiffState {
         self.relayout();
     }
 
+    /// A long file's text while its lines are still being compared: shown from its top, its first change revealed once its
+    /// diff comes (`set_data`).
+    pub(super) fn set_unaligned(&mut self, data: Arc<DiffData>) {
+        self.data = Some(data);
+        self.notice = None;
+        self.relayout();
+    }
+
     pub(crate) fn set_data(&mut self, data: Arc<DiffData>) {
         self.data = Some(data);
         self.notice = None;
@@ -357,6 +367,32 @@ impl DiffState {
                 }
             }
         }
+    }
+
+    /// The lines on screen, by side (old, new), first to last: the text's rows, File View's pinned ones and its minimap's.
+    /// Colours for other lines change nothing drawn. `None` before the rows are laid out, when that isn't known.
+    pub(super) fn drawn_lines(&self) -> Option<[Option<(u32, u32)>; 2]> {
+        if self.rows.is_empty() || self.layout.offsets.len() != self.rows.len() + 1 {
+            return None;
+        }
+        let height = self.layout.height;
+        let first = self.layout.row_at(self.scroll);
+        let mut shown = Vec::with_capacity(2);
+        shown.push(first..self.layout.row_at(self.scroll + height) + 1);
+        if self.view == ViewKind::File && crate::metrics::editor_style().minimap {
+            let slider = minimap_slider(
+                self.scroll,
+                crate::metrics::line_h(),
+                MINIMAP_LINE,
+                height,
+                height,
+                self.layout.total().max(1.),
+            );
+            let from = first.saturating_sub((slider.top / MINIMAP_LINE) as usize);
+            shown.push(from..from + (height / MINIMAP_LINE) as usize + 1);
+        }
+        let rows = shown.into_iter().flatten().chain(self.sticky_rows()).filter_map(|ix| self.rows.get(ix));
+        Some(line_spans(rows))
     }
 
     /// The text's left edge, for what's placed against it.

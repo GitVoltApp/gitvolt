@@ -2,9 +2,10 @@
 //! them, and the rows each mode draws.
 
 use super::textmate::Span;
-use gpui::{Rgba, SharedString};
+use gpui::{Hsla, Rgba, SharedString};
 use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// Monaco's `stopRenderingLineAfter`: what's past this in a line isn't drawn.
@@ -18,6 +19,7 @@ const LINE_DIFF_LIMIT: Duration = Duration::from_secs(3);
 const WORD_DIFF_LIMIT: Duration = Duration::from_millis(200);
 
 /// One line as drawn: tabs expanded. Spans and marks are byte offsets into `text`.
+#[derive(Clone)]
 pub(crate) struct Line {
     pub(crate) text: SharedString,
     /// What a tab-free line can skip: (raw byte, display byte) where the mapping changes.
@@ -103,6 +105,7 @@ impl Line {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Side {
     pub(crate) lines: Vec<Line>,
 }
@@ -256,7 +259,33 @@ pub(super) fn line_ops(old: &[&str], new: &[&str], ignore_whitespace: bool) -> V
         let raw_b: Vec<&str> = new.iter().map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
         return super::lines::monaco_ops(&super::lines::Sides { keys_a: &a, keys_b: &b, raw_a: &raw_a, raw_b: &raw_b });
     }
+    // Compared as numbers, one for each distinct line: the same ops, a fifth sooner on a lock file than comparing the text.
+    let mut ids: HashMap<&str, u32> = HashMap::new();
+    let (mut ia, mut ib) = (Vec::with_capacity(a.len()), Vec::with_capacity(b.len()));
+    for (lines, out) in [(&a, &mut ia), (&b, &mut ib)] {
+        for line in lines {
+            let next = ids.len() as u32;
+            out.push(*ids.entry(*line).or_insert(next));
+        }
+    }
+    let (a, b) = (ia, ib);
     capture_diff_slices_deadline(Algorithm::Myers, &a, &b, Some(Instant::now() + LINE_DIFF_LIMIT))
+}
+
+/// The rows of two texts not aligned yet, as Monaco shows a file before its diff: line by line side by side in Split, the
+/// new side's lines alone otherwise (the old side's, for a file that's gone).
+pub(super) fn unaligned_rows(old: &Side, new: &Side, split: bool) -> Vec<Row> {
+    let at = |side: &Side, i: u32| (i < side.len()).then_some(i);
+    if split {
+        return (0..old.len().max(new.len()))
+            .map(|i| Row { old: at(old, i), new: at(new, i), kind: RowKind::Same })
+            .collect();
+    }
+    if new.len() > 0 {
+        (0..new.len()).map(|i| Row { old: None, new: Some(i), kind: RowKind::Same }).collect()
+    } else {
+        (0..old.len()).map(|i| Row { old: Some(i), new: None, kind: RowKind::Same }).collect()
+    }
 }
 
 /// A word, or one character of anything else: what a change is marked in.
@@ -699,11 +728,138 @@ pub(super) fn scroll_held(s: &Slider, y: f32, at: f32, max: f32) -> f32 {
 }
 
 /// `markRects`' rows on the strip: at least 2 px, centred on the change and kept on the strip: (top, height).
-pub(super) fn mark_span(top: f32, height: f32, ratio: f32, strip: f32) -> (f32, f32) {
+pub(crate) fn mark_span(top: f32, height: f32, ratio: f32, strip: f32) -> (f32, f32) {
     let (y1, y2) = ((top * ratio).floor(), ((top + height) * ratio).floor());
     let centre = (y1 + y2) / 2.;
     let half = (y2 - centre).max(1.);
     (centre.min(strip - half).max(half) - half, 2. * half)
+}
+
+/// The first and last line of each side (old, new) that `rows` show.
+pub(super) fn line_spans<'a>(rows: impl Iterator<Item = &'a Row>) -> [Option<(u32, u32)>; 2] {
+    let mut out = [None; 2];
+    for r in rows {
+        for (span, n) in out.iter_mut().zip([r.old, r.new]) {
+            if let Some(n) = n {
+                *span = Some(span.map_or((n, n), |(a, b): (u32, u32)| (a.min(n), b.max(n))));
+            }
+        }
+    }
+    out
+}
+
+/// A stretch of one of a ruler's lanes, in the colour of the marks over it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RulerPiece {
+    pub(crate) lane: usize,
+    pub(crate) top: f32,
+    pub(crate) height: f32,
+    pub(crate) colour: Hsla,
+}
+
+/// A ruler as drawn, a piece at a time: `marks` are (lane, top, height, colour), in the order a quad each would be drawn. Each
+/// lane is cut where any of its marks starts or ends, each piece the colours over it laid in that order, pieces of one
+/// colour that meet joined. A quad a piece draws what a quad a mark did: a big file's thousands of marks fall into the strip's
+/// few hundred pixels.
+pub(crate) fn ruler_pieces(marks: &[(usize, f32, f32, Hsla)]) -> Vec<RulerPiece> {
+    let mut lanes: Vec<usize> = marks.iter().map(|m| m.0).collect();
+    lanes.sort_unstable();
+    lanes.dedup();
+    let mut out = Vec::new();
+    for lane in lanes {
+        // (y, starts?, which mark); the marks over a piece, in their order.
+        let mut edges: Vec<(f32, bool, usize)> = Vec::new();
+        for (i, &(_, top, h, _)) in marks.iter().enumerate().filter(|m| m.1.0 == lane) {
+            edges.extend([(top, true, i), (top + h, false, i)]);
+        }
+        edges.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut over: Vec<usize> = Vec::new();
+        // (top, end, colour), the ends exact so pieces that meet are seen to.
+        let mut pieces: Vec<(f32, f32, Hsla)> = Vec::new();
+        let mut i = 0;
+        while i < edges.len() {
+            let at = edges[i].0;
+            while i < edges.len() && edges[i].0 == at {
+                let (_, starts, m) = edges[i];
+                match over.binary_search(&m) {
+                    Err(k) if starts => over.insert(k, m),
+                    Ok(k) if !starts => {
+                        over.remove(k);
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            let Some(&(next, ..)) = edges.get(i) else { break };
+            if over.is_empty() {
+                continue;
+            }
+            let colour = laid_over(over.iter().map(|&m| marks[m].3));
+            match pieces.last_mut() {
+                Some((_, end, c)) if *c == colour && *end == at => *end = next,
+                _ => pieces.push((at, next, colour)),
+            }
+        }
+        out.extend(pieces.into_iter().map(|(top, end, colour)| RulerPiece { lane, top, height: end - top, colour }));
+    }
+    out
+}
+
+/// One colour for `colours` drawn one over the next. The window's surface isn't an sRGB one, so the GPU blends the sRGB values
+/// as they are: so does this. One colour `n` times over is itself at `1 - (1 - a)^n`.
+fn laid_over(colours: impl Iterator<Item = Hsla>) -> Hsla {
+    let (mut first, mut same) = (None::<Hsla>, true);
+    let (mut r, mut g, mut b, mut a) = (0f32, 0f32, 0f32, 0f32);
+    for c in colours {
+        let first = *first.get_or_insert(c);
+        same &= Hsla { a: first.a, ..c } == first;
+        let rgb = Rgba::from(c);
+        (r, g, b) = (rgb.r * c.a + r * (1. - c.a), rgb.g * c.a + g * (1. - c.a), rgb.b * c.a + b * (1. - c.a));
+        a = c.a + a * (1. - c.a);
+    }
+    match first {
+        None => Hsla::transparent_black(),
+        Some(f) if same => Hsla { a, ..f },
+        Some(_) => Hsla::from(Rgba { r: r / a, g: g / a, b: b / a, a }),
+    }
+}
+
+/// An `Rc` that's the same only as itself, for a cache's key: it holds what it points at, so the address isn't reused.
+#[derive(Clone)]
+pub(crate) struct Same<T>(pub(crate) Rc<T>);
+
+impl<T> PartialEq for Same<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// A ruler's pieces and what they were worked out from (its marks, the strip's height, the colours): a big file's marks are
+/// too many to go through every frame.
+pub(crate) struct RulerCache<K> {
+    key: Option<K>,
+    pieces: Rc<Vec<RulerPiece>>,
+}
+
+impl<K> Default for RulerCache<K> {
+    fn default() -> Self {
+        Self { key: None, pieces: Rc::default() }
+    }
+}
+
+impl<K: PartialEq> RulerCache<K> {
+    /// The pieces for `key`, from `marks` (`ruler_pieces`') when it isn't the last one.
+    pub(crate) fn pieces(
+        &mut self,
+        key: K,
+        marks: impl FnOnce() -> Vec<(usize, f32, f32, Hsla)>,
+    ) -> Rc<Vec<RulerPiece>> {
+        if self.key.as_ref() != Some(&key) {
+            self.pieces = Rc::new(ruler_pieces(&marks()));
+            self.key = Some(key);
+        }
+        self.pieces.clone()
+    }
 }
 
 /// The overview ruler's blocks: (first row, rows, removed?), runs of one colour.

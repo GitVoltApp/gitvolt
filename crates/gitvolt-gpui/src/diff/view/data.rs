@@ -12,6 +12,7 @@ use serde_json::Value;
 use similar::DiffOp;
 use std::cell::Cell;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// The web's `diffMode` key for a mode, and back.
 pub(super) fn mode_key(m: Mode) -> &'static str {
@@ -56,7 +57,12 @@ pub(crate) struct DiffData {
     /// The rendered view or the table shows, so nothing's aligned yet: `raw` waits for Source (`source`). Whether each side
     /// is there (an absent one is `""` in `raw`).
     pub(crate) waiting: Option<(bool, bool)>,
+    /// The texts as they are, their lines not compared yet (`build_showing`): no ops, no marks.
+    pub(crate) unaligned: bool,
 }
+
+/// How long a file's lines may take to compare before its text shows without them (`DiffData::build_showing`).
+pub(super) const ALIGN_WAIT: Duration = Duration::from_millis(100);
 
 /// How many bytes `a` and `b` start with alike, compared a block at a time.
 fn common_prefix(a: &[u8], b: &[u8]) -> usize {
@@ -95,7 +101,74 @@ impl DiffData {
         let (mut a, mut b) = (Side::new(old), Side::new(new));
         mark_words(&ops, &old_raw, &new_raw, &mut a, &mut b);
         let widest = a.lines.iter().chain(&b.lines).map(|l| l.text.len()).max().unwrap_or(0);
-        Self { old: a, new: b, ops, has_old: old.is_some(), encoding, eol_only, widest, raw: None, waiting: None }
+        Self {
+            old: a,
+            new: b,
+            ops,
+            has_old: old.is_some(),
+            encoding,
+            eol_only,
+            widest,
+            raw: None,
+            waiting: None,
+            unaligned: false,
+        }
+    }
+
+    /// `build`, the lines compared on a thread of their own while the sides are made: when that takes longer than `wait`
+    /// (a long file with many changes), `unaligned` gets the texts as they are, to show meanwhile, as Monaco shows a file's
+    /// text before its diff.
+    pub(crate) fn build_showing(
+        old: Option<&str>,
+        new: Option<&str>,
+        ignore_whitespace: bool,
+        encoding: SharedString,
+        eol_only: bool,
+        wait: Duration,
+        unaligned: impl FnOnce(Self),
+    ) -> Self {
+        let start = Instant::now();
+        let (old_raw, new_raw) = (split_lines(old), split_lines(new));
+        let (mut a, mut b, ops) = std::thread::scope(|s| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (old_lines, new_lines) = (&old_raw, &new_raw);
+            s.spawn(move || tx.send(line_ops(old_lines, new_lines, ignore_whitespace)));
+            let (a, b) = (Side::new(old), Side::new(new));
+            let ops = match rx.recv_timeout(wait.saturating_sub(start.elapsed())) {
+                Ok(ops) => ops,
+                Err(_) => {
+                    let widest = a.lines.iter().chain(&b.lines).map(|l| l.text.len()).max().unwrap_or(0);
+                    unaligned(Self {
+                        old: a.clone(),
+                        new: b.clone(),
+                        ops: Vec::new(),
+                        has_old: old.is_some(),
+                        encoding: encoding.clone(),
+                        eol_only,
+                        widest,
+                        raw: None,
+                        waiting: None,
+                        unaligned: true,
+                    });
+                    rx.recv().unwrap_or_default()
+                }
+            };
+            (a, b, ops)
+        });
+        mark_words(&ops, &old_raw, &new_raw, &mut a, &mut b);
+        let widest = a.lines.iter().chain(&b.lines).map(|l| l.text.len()).max().unwrap_or(0);
+        Self {
+            old: a,
+            new: b,
+            ops,
+            has_old: old.is_some(),
+            encoding,
+            eol_only,
+            widest,
+            raw: None,
+            waiting: None,
+            unaligned: false,
+        }
     }
 
     /// The texts of a Markdown file shown Rendered or a CSV shown as a table, with no lines, alignment or colours: the source
@@ -111,6 +184,7 @@ impl DiffData {
             widest: 0,
             raw: Some((old.unwrap_or("").into(), new.unwrap_or("").into())),
             waiting: Some((old.is_some(), new.is_some())),
+            unaligned: false,
         }
     }
 
@@ -245,7 +319,9 @@ fn side_bytes(c: &Contents, key: &str) -> Option<(Arc<Vec<u8>>, u64)> {
     Some((bytes, size))
 }
 
-/// `defer`: a rendered view or a table will show instead of the source, which waits (`DiffData::waiting`).
+/// `defer`: a rendered view or a table will show instead of the source, which waits (`DiffData::waiting`). `unaligned`: a long
+/// file's text to show while its lines are compared (`DiffData::build_showing`).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn contents(
     path: &str,
     old_path_markdown: bool,
@@ -254,6 +330,7 @@ pub(super) fn contents(
     history_file: bool,
     defer: bool,
     svg: &SvgRenderer,
+    unaligned: impl FnOnce(Arc<DiffData>),
 ) -> Read {
     let v = &c.v;
     if v["tooLarge"].as_bool() == Some(true) {
@@ -297,14 +374,28 @@ pub(super) fn contents(
             Texts { path: path.to_string(), old: None, new: None },
         );
     }
-    let mut built = DiffData::build(old.as_deref(), new.as_deref(), ignore_whitespace, encoding.into(), eol_only);
+    let svg_image = path.to_lowercase().ends_with(".svg") && !history_file;
+    // A Markdown file's, a table's or an SVG's source waits for its diff: their other views read what it's built with.
+    let mut built = if svg_image || rendered {
+        DiffData::build(old.as_deref(), new.as_deref(), ignore_whitespace, encoding.into(), eol_only)
+    } else {
+        DiffData::build_showing(
+            old.as_deref(),
+            new.as_deref(),
+            ignore_whitespace,
+            encoding.into(),
+            eol_only,
+            ALIGN_WAIT,
+            |d| unaligned(Arc::new(d)),
+        )
+    };
     if rendered {
         built.raw = Some((old.as_deref().unwrap_or("").into(), new.as_deref().unwrap_or("").into()));
     }
     let data = Arc::new(built);
     let texts = Texts { path: path.to_string(), old, new };
     // An SVG is an image with its text behind the Source toggle; File History's File shows it as text.
-    if path.to_lowercase().ends_with(".svg") && !history_file {
+    if svg_image {
         return Read::Binary(Binary::Image {
             old: image_side("old"),
             new: image_side("new"),

@@ -1,15 +1,20 @@
 //! The strips beside the text: the overview ruler, the minimap and the scrollbar, and dragging their sliders.
 
+use super::layout::Layout;
 use super::paint::{num_w, spans_of};
 use super::state::{DiffState, Drag};
 use super::{FOLD_W, MINIMAP_LINE, MINIMAP_MAX, RULER_W, SCROLLBAR_W};
 use crate::app::GitVolt;
-use crate::diff::model::{Slider, mark_span, minimap_slider, scroll_held, slider_of};
+use crate::diff::model::{Same, Slider, mark_span, minimap_slider, scroll_held, slider_of};
 use crate::theme;
 use gpui::prelude::*;
 use gpui::*;
 use std::cell::Cell;
 use std::rc::Rc;
+
+/// What the overview ruler's pieces were worked out from: its marks ((first row, rows, removed?), `DiffState::ruler`), the
+/// layout, the strip's height and the colours.
+pub(super) type RulerKey = (Same<Vec<(usize, usize, bool)>>, Same<Layout>, f32, [Hsla; 2]);
 
 impl DiffState {
     fn strip_slider(&self, minimap: bool, strip: f32) -> Option<Slider> {
@@ -104,6 +109,7 @@ fn slider_tint(diff_hover: bool, held: bool) -> Hsla {
 /// The overview ruler: each change's place in the file, and the viewport.
 pub(super) fn ruler(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
     let marks = diff.ruler.clone();
+    let cache = diff.ruler_cache.clone();
     let layout = diff.layout.clone();
     let scroll = diff.scroll;
     let tint = slider_tint(diff.ruler_hover, diff.drag == Drag::Ruler);
@@ -124,15 +130,27 @@ pub(super) fn ruler(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoEle
                 strip_drag(view.clone(), window);
                 let total = layout.total().max(1.);
                 let strip = b.size.height.as_f32();
-                let ratio = strip / total;
                 let half = b.size.width / 2.;
-                let top_of = |row: usize| layout.offsets.get(row).copied().unwrap_or(0.);
-                for &(first, rows, removed) in marks.iter() {
-                    let (top, h) = mark_span(top_of(first), top_of(first + rows) - top_of(first), ratio, strip);
-                    let x = if removed { b.origin.x } else { b.origin.x + half };
+                // Removed on the left lane, added on the right.
+                let colours = [theme::ruler_removed(), theme::ruler_added()];
+                let pieces =
+                    cache.borrow_mut().pieces((Same(marks.clone()), Same(layout.clone()), strip, colours), || {
+                        let (ratio, top_of) =
+                            (strip / total, |row: usize| layout.offsets.get(row).copied().unwrap_or(0.));
+                        marks
+                            .iter()
+                            .map(|&(first, rows, removed)| {
+                                let (top, h) =
+                                    mark_span(top_of(first), top_of(first + rows) - top_of(first), ratio, strip);
+                                (usize::from(!removed), top, h, colours[usize::from(!removed)])
+                            })
+                            .collect()
+                    });
+                for p in pieces.iter() {
+                    let x = if p.lane == 0 { b.origin.x } else { b.origin.x + half };
                     window.paint_quad(fill(
-                        Bounds::new(point(x, b.origin.y + px(top)), size(half, px(h))),
-                        if removed { theme::ruler_removed() } else { theme::ruler_added() },
+                        Bounds::new(point(x, b.origin.y + px(p.top)), size(half, px(p.height))),
+                        p.colour,
                     ));
                 }
                 if let Some(s) = slider_of(layout.height, total, scroll, strip) {

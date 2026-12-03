@@ -309,6 +309,28 @@ impl GitVolt {
         }
     }
 
+    /// A wheel moved the rows under a pointer that stayed: the commit it's over now shows its chip in the frame that shows
+    /// the rows moved. `on_hover` finds the new row only as that frame paints, and its `hover_row` then asked for a second
+    /// frame a notch; it now finds the chip already there. A row that reveals on hover is left to `on_hover`.
+    pub(crate) fn wheel_hover(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        let Some(g) = tab.graph.as_ref() else { return };
+        let handle = tab.list.0.borrow().base_handle.clone();
+        let Some(ix) =
+            row_under(position, handle.bounds(), handle.offset().y, handle.max_offset().y, crate::metrics::row_h())
+        else {
+            return;
+        };
+        if g.rows.get(ix).is_some_and(|r| r.collapsed.is_some() && g.view.is_some()) {
+            return;
+        }
+        let target = g.membership.get(ix).is_some_and(Option::is_some).then(|| g.rows[ix].id.clone());
+        if tab.hover_chip != target {
+            tab.hover_chip = target;
+            cx.notify();
+        }
+    }
+
     /// A right-click on a row: in a selection of two or more commits, the selection's menu (the row's own when none of
     /// its rows applies); elsewhere its commit's. A ⋮ row has none.
     pub(crate) fn row_menu(&self, ix: usize, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
@@ -934,6 +956,21 @@ pub(crate) fn multi_summary(tab: &Tab, rows: Vec<usize>, cx: &mut Context<GitVol
         .into_any_element()
 }
 
+/// The list's row under `position`, with the list scrolled to `offset` (the wheel's, not yet held to the list's ends).
+fn row_under(
+    position: Point<Pixels>,
+    bounds: Bounds<Pixels>,
+    offset: Pixels,
+    max_offset: Pixels,
+    row_h: f32,
+) -> Option<usize> {
+    if !bounds.contains(&position) || row_h <= 0. {
+        return None;
+    }
+    let offset = offset.clamp(-max_offset.max(px(0.)), px(0.));
+    Some(((position.y - bounds.origin.y - offset).as_f32() / row_h).floor().max(0.) as usize)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1010,5 +1047,18 @@ mod tests {
         assert_eq!(shape_of(&[5, 0], 0, &k), Shape::Worktree(5, 0));
         assert_eq!(shape_of(&[0, 9], 9, &k), Shape::One(9));
         assert_eq!(shape_of(&[1, 2, 3], 3, &k), Shape::Multi(vec![1, 2, 3]));
+    }
+
+    #[test]
+    fn the_row_a_wheel_brings_under_the_pointer() {
+        let b = Bounds::new(point(px(0.), px(100.)), size(px(800.), px(560.)));
+        let at = |y: f32, offset: f32| row_under(point(px(400.), px(y)), b, px(offset), px(2000.), 28.);
+        assert_eq!(at(100., 0.), Some(0));
+        assert_eq!(at(127.9, 0.), Some(0));
+        assert_eq!(at(128., 0.), Some(1));
+        assert_eq!(at(100., -56.), Some(2), "two rows scrolled away");
+        assert_eq!(at(100., -2500.), Some(2000 / 28), "the wheel's offset past the end is held to it");
+        assert_eq!(at(100., 40.), Some(0), "and before the start");
+        assert_eq!(at(90., 0.), None, "above the list");
     }
 }

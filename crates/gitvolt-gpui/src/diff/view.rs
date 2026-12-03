@@ -306,7 +306,7 @@ pub(crate) fn toolbar(
             .child(icon(name, 14., color))
     };
     let rendered = diff.shows_rendered(cx);
-    let md_changes = diff.md.as_ref().is_some_and(|m| !m.view.read(cx).state.borrow().change_marks().is_empty());
+    let md_changes = diff.md.as_ref().is_some_and(|m| !m.view.read(cx).state.borrow().laid_marks().0.is_empty());
     let table_changes = table_now
         && diff.table_shown().is_some_and(|s| matches!(&*s, crate::delimited::Shown::Diff(d) if !d.changes.is_empty()));
     let can_step = in_diff

@@ -123,7 +123,9 @@ async fn show(v: &Entity<GitVolt>, spec: &str, cx: &mut AsyncWindowContext) -> (
     }
     let text = opened.elapsed().as_millis();
     while !v.read_with(cx, |g, _| {
-        g.tabs[0].history.is_some() || g.tabs[0].diff.as_ref().is_none_or(|d| d.coloured || d.data.is_none())
+        g.tabs[0].history.is_some()
+            || g.tabs[0].diff.as_ref().is_none_or(|d| d.coloured || d.data.is_none())
+            || held_back(g)
     }) {
         wait(cx).await;
     }
@@ -159,6 +161,12 @@ async fn show(v: &Entity<GitVolt>, spec: &str, cx: &mut AsyncWindowContext) -> (
     shown
 }
 
+/// A table or a rendered file shows, and the source diff it held back has no colours to wait for.
+fn held_back(g: &GitVolt) -> bool {
+    let Some(d) = g.tabs[0].diff.as_ref() else { return false };
+    d.data.as_ref().is_some_and(|x| x.waiting.is_some()) && (d.shows_table() || g.shown_md().is_some())
+}
+
 async fn reopen(v: &Entity<GitVolt>, file: usize, cx: &mut AsyncWindowContext) -> (u128, u128) {
     let wait = |cx: &AsyncWindowContext| cx.background_executor().timer(Duration::from_millis(2));
     let opened = Instant::now();
@@ -169,7 +177,9 @@ async fn reopen(v: &Entity<GitVolt>, file: usize, cx: &mut AsyncWindowContext) -
         wait(cx).await;
     }
     let text = opened.elapsed().as_millis();
-    while !v.read_with(cx, |g, _| g.tabs[0].diff.as_ref().is_none_or(|d| d.coloured || d.data.is_none())) {
+    while !v
+        .read_with(cx, |g, _| g.tabs[0].diff.as_ref().is_none_or(|d| d.coloured || d.data.is_none()) || held_back(g))
+    {
         wait(cx).await;
     }
     (text, opened.elapsed().as_millis())
@@ -711,6 +721,10 @@ pub(crate) fn start(view: Entity<GitVolt>, window: &mut Window, cx: &mut App) {
     const STEP: f32 = 16.;
     let t0: u128 = std::env::var("GITVOLT_T0").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
     let state = Rc::new(RefCell::new(State::default()));
+    // Where a scrolling frame's time goes.
+    if std::env::var_os("GITVOLT_BENCH").is_some() {
+        crate::zoom::trace_input();
+    }
     let hooked = state.clone();
     view.update(cx, |v, _| {
         v.frame_hook = Some(Box::new(move |tab, window| {
@@ -726,7 +740,9 @@ pub(crate) fn start(view: Entity<GitVolt>, window: &mut Window, cx: &mut App) {
                 }
                 s.last = Some(now);
                 s.y += STEP;
-                if let Some(m) = tab.diff.as_ref().and_then(|d| d.md.as_ref()) {
+                if let Some(end) = tab.diff.as_ref().and_then(|d| d.scroll_table_to(s.y)) {
+                    s.reached_end |= end;
+                } else if let Some(m) = tab.diff.as_ref().and_then(|d| d.md.as_ref()) {
                     let mut st = m.state.borrow_mut();
                     s.reached_end |= s.y >= st.max_scroll();
                     st.set_scroll(s.y);
@@ -777,22 +793,27 @@ pub(crate) fn start(view: Entity<GitVolt>, window: &mut Window, cx: &mut App) {
                 // Time to read the GPU's memory from outside.
                 timer(cx, 10).await;
             }
-            let c1 = cpu_ms();
+            let (c1, t1) = (cpu_ms(), crate::zoom::frame_times());
             state.borrow_mut().scrolling = true;
             v.update(cx, |_, cx| cx.notify());
             timer(cx, 8).await;
             state.borrow_mut().scrolling = false;
             let cpu = cpu_ms() - c1;
+            let t2 = crate::zoom::frame_times();
+            let n = (t2.frames - t1.frames).max(1) as f32 * 1000.;
+            let times = ((t2.render_us - t1.render_us) as f32 / n, (t2.layout_paint_us - t1.layout_paint_us) as f32 / n);
             let after = memory_mb();
             let s = state.borrow();
             println!(
-                "{{\"phases\":{:?},\"file_text_colours_ms\":{shown:?},\"later\":{later:?},\"t0_to_graph_rows_ms\":{},\"settled_rss_anon_pss_mb\":{:?},\"idle_cpu_pct\":{idle:.3},\"idle_frames\":{idle_frames},\"scroll\":{{\"step\":{STEP},\"reached_end\":{},{},\"cpu_ms\":{cpu},\"cpu_ms_per_frame\":{:.2}}},\"after_scroll_rss_anon_pss_mb\":{:?}}}",
+                "{{\"phases\":{:?},\"file_text_colours_ms\":{shown:?},\"later\":{later:?},\"t0_to_graph_rows_ms\":{},\"settled_rss_anon_pss_mb\":{:?},\"idle_cpu_pct\":{idle:.3},\"idle_frames\":{idle_frames},\"scroll\":{{\"step\":{STEP},\"reached_end\":{},{},\"cpu_ms\":{cpu},\"cpu_ms_per_frame\":{:.2},\"render_ms_per_frame\":{:.2},\"layout_paint_ms_per_frame\":{:.2}}},\"after_scroll_rss_anon_pss_mb\":{:?}}}",
                 PHASES.lock().map(|p| p.iter().map(|(n, at)| (*n, at.saturating_sub(t0))).collect::<Vec<_>>()).unwrap_or_default(),
                 s.first_rows_ms.saturating_sub(t0),
                 settled,
                 s.reached_end,
                 stats(&s.deltas),
                 cpu as f32 / s.deltas.len().max(1) as f32,
+                times.0,
+                times.1,
                 after,
             );
             drop(s);

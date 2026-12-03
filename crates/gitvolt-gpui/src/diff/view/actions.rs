@@ -15,6 +15,12 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Whether colours for `lines` of a side land on what's drawn (`DiffState::drawn_lines`); anything, before that's known.
+pub(super) fn shows(drawn: Option<[Option<(u32, u32)>; 2]>, old_side: bool, lines: std::ops::Range<u32>) -> bool {
+    drawn
+        .is_none_or(|d| d[usize::from(!old_side)].is_some_and(|(first, last)| lines.start <= last && first < lines.end))
+}
+
 impl GitVolt {
     /// Opens file `index` of the panel's list in the tab's diff.
     pub(crate) fn open_file(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -88,6 +94,7 @@ impl GitVolt {
         let (old_side, new_side) = crate::diff::edit::sides_for(&file, diff.view);
         let api = self.api.clone();
         let svg = cx.svg_renderer();
+        let (unaligned_tx, unaligned_rx) = futures::channel::oneshot::channel();
         let read = self.rt.spawn(async move {
             let (old, new) = (serde_json::from_value(old_side.clone()), serde_json::from_value(new_side.clone()));
             let (Ok(old), Ok(new)) = (old, new) else { return Err(GbError::other("This file's sides can't be read")) };
@@ -143,11 +150,37 @@ impl GitVolt {
             };
             tokio::task::spawn_blocking(move || match hex {
                 Some(hex) => (Read::Binary(Binary::Hex(Arc::new(HexData::of(&hex)))), wip_hunks, editable),
-                None => (contents(&path, old_md, &c, ignore, history_file, defer, &svg), wip_hunks, editable),
+                None => {
+                    let unaligned = |d| {
+                        let _ = unaligned_tx.send(d);
+                    };
+                    (contents(&path, old_md, &c, ignore, history_file, defer, &svg, unaligned), wip_hunks, editable)
+                }
             })
             .await
             .map_err(|e| GbError::other(e.to_string()))
         });
+        // A long file's text, while its lines are compared: only on a file that shows nothing yet, and not one coming back to
+        // a place of its own (Back/Forward), which its plain lines would clamp.
+        cx.spawn(async move |this, cx| {
+            let Ok(data) = unaligned_rx.await else { return };
+            this.update(cx, |this, cx| {
+                let Some(diff) =
+                    this.tabs.iter_mut().find(|t| t.id == repo).and_then(|t| t.diff.as_mut()).filter(|d| {
+                        d.generation == generation
+                            && d.data.is_none()
+                            && d.notice == Some(Notice::Loading)
+                            && !d.restored
+                    })
+                else {
+                    return;
+                };
+                diff.set_unaligned(data);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let result = read.await;
             this.update(cx, |this, cx| {
@@ -394,27 +427,35 @@ impl GitVolt {
                         return false;
                     };
                     diff.coloured = true;
+                    // A frame only for colours that land on screen: the rest show when they're scrolled to.
+                    let drawn = diff.drawn_lines();
                     let h = Arc::make_mut(&mut diff.highlight);
                     match piece {
                         Some(piece) => {
                             let (list, at) =
                                 if piece.old_side { (&mut h.old, &mut old_at) } else { (&mut h.new, &mut new_at) };
+                            let lines = (*at * COLOUR_CHUNK) as u32..(*at * COLOUR_CHUNK + piece.spans.len()) as u32;
                             let spans = Arc::new(piece.spans);
                             match list.get_mut(*at) {
                                 Some(slot) => *slot = spans,
                                 None => list.push(spans),
                             }
                             *at += 1;
-                            cx.notify();
+                            if shows(drawn, piece.old_side, lines) {
+                                cx.notify();
+                            }
                         }
                         None => {
+                            let had = (h.old.len(), h.new.len());
                             if !keep_old {
                                 h.old.truncate(old_at);
                             }
                             if !keep_new {
                                 h.new.truncate(new_at);
                             }
-                            cx.notify();
+                            if had != (h.old.len(), h.new.len()) {
+                                cx.notify();
+                            }
                         }
                     }
                     true

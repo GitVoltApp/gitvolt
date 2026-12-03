@@ -5,6 +5,7 @@
 
 use crate::app::GitVolt;
 use crate::details::{FileChange, segment, segmented};
+use crate::diff::model::{RulerCache, Same};
 use crate::diff::view::{DiffState, ViewKind};
 use crate::theme;
 use crate::ui::scrollbar::OneAxis;
@@ -509,6 +510,16 @@ impl DiffState {
     pub(crate) fn shows_table(&self) -> bool {
         !self.table_source && self.table_shown().is_some_and(|s| !matches!(*s, Shown::Note(_)))
     }
+
+    /// For the benchmark: the table's rows scrolled to `y`. `None` when no table shows, else whether that's their end.
+    pub(crate) fn scroll_table_to(&self, y: f32) -> Option<bool> {
+        if !self.shows_table() {
+            return None;
+        }
+        let handle = self.table_view.scroll.0.borrow().base_handle.clone();
+        handle.set_offset(point(px(0.), px(-y)));
+        Some(px(y) >= handle.max_offset().y)
+    }
 }
 
 impl GitVolt {
@@ -743,7 +754,11 @@ pub(crate) struct TableView {
     opened: Cell<bool>,
     /// What's selected of its text.
     sel: Rc<RefCell<select::TableSelection>>,
+    ruler: Rc<RefCell<RulerCache<RulerKey>>>,
 }
+
+/// What a table's ruler's pieces were worked out from: the table shown, the strip's height, the row's, the colours.
+type RulerKey = (Same<Shown>, f32, f32, [Hsla; 3]);
 
 impl DiffState {
     /// F7 and Previous/Next change over a table diff: the next run of changes after the last one stepped to (or the
@@ -777,7 +792,12 @@ impl DiffState {
 
 /// The ruler beside a table diff (`RulerFrame`): its changes' marks over the rows' height, the view's slider, a press
 /// that goes there.
-fn table_ruler(marks: Vec<RulerMark>, rows: usize, scroll: UniformListScrollHandle) -> AnyElement {
+fn table_ruler(
+    shown: Rc<Shown>,
+    rows: usize,
+    scroll: UniformListScrollHandle,
+    cache: Rc<RefCell<RulerCache<RulerKey>>>,
+) -> AnyElement {
     let rh = row_h();
     div()
         .absolute()
@@ -798,26 +818,32 @@ fn table_ruler(marks: Vec<RulerMark>, rows: usize, scroll: UniformListScrollHand
                         return;
                     }
                     let ratio = (strip / content).min(1.);
-                    for (start, n, kind) in &marks {
-                        let (y1, y2) = (
-                            ((*start as f32 + 1.) * rh * ratio).floor(),
-                            (((start + n) as f32 + 1.) * rh * ratio).floor(),
-                        );
-                        let half = ((y2 - y1) / 2.).max(1.);
-                        let centre = ((y1 + y2) / 2.).max(half).min(strip - half);
-                        let tint = match kind {
-                            crate::md::ast::Mark::Added => theme::ruler_added(),
-                            crate::md::ast::Mark::Removed => theme::ruler_removed(),
-                            crate::md::ast::Mark::Changed => {
-                                Hsla { a: theme::ruler_added().a, ..theme::status_modified() }
-                            }
-                        };
+                    let added = theme::ruler_added();
+                    let tints = [added, theme::ruler_removed(), Hsla { a: added.a, ..theme::status_modified() }];
+                    let pieces = cache.borrow_mut().pieces((Same(shown.clone()), strip, rh, tints), || {
+                        let Shown::Diff(d) = &*shown else { return Vec::new() };
+                        ruler_marks(d)
+                            .into_iter()
+                            .map(|(start, n, kind)| {
+                                let (y1, y2) = (
+                                    ((start as f32 + 1.) * rh * ratio).floor(),
+                                    (((start + n) as f32 + 1.) * rh * ratio).floor(),
+                                );
+                                let half = ((y2 - y1) / 2.).max(1.);
+                                let centre = ((y1 + y2) / 2.).max(half).min(strip - half);
+                                let tint = match kind {
+                                    crate::md::ast::Mark::Added => tints[0],
+                                    crate::md::ast::Mark::Removed => tints[1],
+                                    crate::md::ast::Mark::Changed => tints[2],
+                                };
+                                (0, centre - half, 2. * half, tint)
+                            })
+                            .collect()
+                    });
+                    for p in pieces.iter() {
                         window.paint_quad(fill(
-                            Bounds::new(
-                                point(b.origin.x, b.origin.y + px(centre - half)),
-                                size(b.size.width, px(2. * half)),
-                            ),
-                            tint,
+                            Bounds::new(point(b.origin.x, b.origin.y + px(p.top)), size(b.size.width, px(p.height))),
+                            p.colour,
                         ));
                     }
                     let offset = -scroll.0.borrow().base_handle.offset().y.as_f32();
@@ -845,8 +871,8 @@ fn table_ruler(marks: Vec<RulerMark>, rows: usize, scroll: UniformListScrollHand
         .into_any_element()
 }
 
-/// A table's header, its changed header cells, its row count, its gutters' digits and its ruler's marks.
-type TableParts = (Vec<String>, Option<Vec<bool>>, usize, Vec<usize>, Option<Vec<RulerMark>>);
+/// A table's header, its changed header cells, its row count, its gutters' digits and whether it has a ruler.
+type TableParts = (Vec<String>, Option<Vec<bool>>, usize, Vec<usize>, bool);
 
 /// The grid: the header row on top, the rows under it with only those in view drawn, sideways all of it scrolling; a
 /// diff's ruler beside it. `width`: the editor's.
@@ -873,18 +899,12 @@ pub(crate) fn table_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>
     // Before the first frame there's no font to measure with: characters, until then.
     let columns = if unit > 0. { diff.table_columns(&measure) } else { diff.table_columns(&char_measure) };
     let digits = |n: usize| n.to_string().len().max(2);
-    let (header, header_changed, count, gutter, marks): TableParts = match &*shown {
+    let (header, header_changed, count, gutter, ruled): TableParts = match &*shown {
         Shown::Note(_) => return None,
-        Shown::File(t) => (t.header.clone(), None, t.rows.len(), vec![digits(t.rows.len())], None),
+        Shown::File(t) => (t.header.clone(), None, t.rows.len(), vec![digits(t.rows.len())], false),
         Shown::Diff(d) => {
             let most = d.rows.iter().map(|r| r.old.unwrap_or(0).max(r.new.unwrap_or(0))).max().unwrap_or(0);
-            (
-                d.header.clone(),
-                d.header_changed.clone(),
-                d.rows.len(),
-                vec![digits(most), digits(most)],
-                Some(ruler_marks(d)),
-            )
+            (d.header.clone(), d.header_changed.clone(), d.rows.len(), vec![digits(most), digits(most)], true)
         }
     };
     let view = &diff.table_view;
@@ -895,7 +915,6 @@ pub(crate) fn table_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>
     {
         view.scroll.scroll_to_item(*first, ScrollStrategy::Center);
     }
-    let ruled = marks.is_some();
     let pane = (width - if ruled { crate::diff::view::RULER_W } else { 0. }).max(0.);
     let gw = gutter_w(&gutter);
     let tracks = track_widths(&columns, ch_px(), gw, pane);
@@ -968,7 +987,7 @@ pub(crate) fn table_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>
             .text_size(px(fpx))
             .when(ruled, |d| d.pr(px(crate::diff::view::RULER_W)))
             .child(grid)
-            .when_some(marks, |d, m| d.child(table_ruler(m, count, view.scroll.clone())))
+            .when(ruled, |d| d.child(table_ruler(shown.clone(), count, view.scroll.clone(), view.ruler.clone())))
             .into_any_element(),
     )
 }

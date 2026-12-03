@@ -257,6 +257,8 @@ Markdown (`src/md/`) is pulldown-cmark into a tree of its own, the web's plugins
 
 By size of the work: spell check, and macOS and Windows checks. In the diff: moved-code detection and code lens. In the forge: comments on a rendered Markdown diff's blocks, and a forge-hosted video in a body (`forgeVideo`, `forgeOpenVideo`).
 In the details panel: "vs 1st parent" on a merge.
+Against CEF 1.8.1, not looked into yet: a rendered diff's ruler shows more of the changed colour, and a CSV with thousands
+of changes shows as a table where CEF shows its source (Measurements, "What the CEF/GPUI benchmark found, fixed").
 
 The forge's flows ran by script against the harness's fake forge only (GitLab, GitHub, Forgejo), never a real one; by real input against the same fake forge, GitLab only.
 
@@ -405,9 +407,9 @@ binary links on Linux is under an allowed license, checked by `cargo about gener
 
 Every Zed crate comes from the `gitvolt/v1.27.0` branch of the
 [GitVoltApp/zed](https://github.com/GitVoltApp/zed/tree/gitvolt/v1.27.0) fork, at
-[`ee2b07e`](https://github.com/GitVoltApp/zed/commit/ee2b07e263a214b10f1850722b3240c085382daf), one revision for all of
+[`c7c8389`](https://github.com/GitVoltApp/zed/commit/c7c838985d75e94340fd64a9207efaa2e3ea9204), one revision for all of
 them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of any. The branch is Zed's `v1.27.0`
-(`c84af5b`) and six commits, each written to go upstream as it is:
+(`c84af5b`) and five commits, each written to go upstream as it is:
 
 - [`3801717`](https://github.com/GitVoltApp/zed/commit/3801717360afd9e1a4b243cec4bacf92e2ed69f3) `gpui`: layout at
   1/64 device px. GPUI rounds every authored length and measured text box to whole device pixels before layout, then
@@ -420,26 +422,25 @@ them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of an
   and drew with no variation coordinates, so Ubuntu as Ubuntu 26.04 ships it (one `[wdth,wght]` file per style) had
   no bold and was lighter than Chromium's. A face with a `wght` axis asked for another weight now gets an instance at
   that weight, shaped, measured and drawn there; static faces are untouched.
-- [`0b03204`](https://github.com/GitVoltApp/zed/commit/0b032049e4f8d564895029b39709a99e34dc64d8) `gpui_wgpu`: colour
-  emoji. A face without Latin letters was dropped when its family loaded, so "Noto Color Emoji" never reached a font's
-  fallbacks and cosmic-text's own fallback drew "☹️", "❤️" or "😀" from a black-and-white font (DejaVu Sans), and the
-  emoji variation selector was ignored. Such a face now loads (it leads a font only when fallbacks follow it, as a CSS
-  list can, so the settings' preview of "Noto Color Emoji" draws as Chromium's), and a grapheme that asks for emoji
-  presentation goes to a colour font: the font's own, else the system's.
-- [`5008f10`](https://github.com/GitVoltApp/zed/commit/5008f109c413dfc41ef355624c4f74afe733ca26) `gpui`: a line's
+- [`b19c3cd`](https://github.com/GitVoltApp/zed/commit/b19c3cd39c0f65772432923466c6bd1606660932) `gpui_wgpu`: colour
+  emoji, as a browser picks the font. A face without Latin letters was dropped when its family loaded, so "Noto Color
+  Emoji" never reached a font's fallbacks and cosmic-text's own fallback drew "☹️", "❤️" or "😀" from a black-and-white
+  font (DejaVu Sans), and the emoji variation selector was ignored. Such a face now loads (it leads a font only when
+  fallbacks follow it, as a CSS list can, so the settings' preview of "Noto Color Emoji" draws as Chromium's), and a
+  grapheme that asks for emoji presentation goes to a colour font: the font's own, else the system's. Text presentation
+  stays text. With the system's colour emoji font after every chain, a character that is emoji only with U+FE0F after it
+  (↔, ☹, ™, a digit) went to it when the primary lacked it: the graph header's "dev ↔ origin/dev" drew a colour arrow.
+  Such a grapheme now takes a font of the chain that isn't a colour one, else cosmic-text's own fallback, as a browser
+  does; emoji presentation still goes to the colour font.
+- [`f181c3c`](https://github.com/GitVoltApp/zed/commit/f181c3c1a3fc1bcb72165c77bc063a80e714e541) `gpui`: a line's
   baseline as Blink places it. `paint_line` centred the unrounded ascent and descent; Blink rounds each to whole
   device pixels and floors the half-leading, from the window's scale factor. It replaced `glyphs::baseline_nudge`, a
   move of branch chips' names only. Measured at a real 120 % against CEF 1.8.1 (`gpui-verify-4`, `rows` and
   `R7-commit`), it moved none of the text sampled (graph rows, sidebar, file list, details), which already sat on
   Chromium's device rows; without the nudge, chip names now end on Chromium's row where the nudge had them one higher.
-- [`f00b1be`](https://github.com/GitVoltApp/zed/commit/f00b1bea2d8ab4ffaa222a40910422779163a1da) `gpui_wgpu`: text
-  presentation stays text. With the system's colour emoji font after every chain, a character that is emoji only with
-  U+FE0F after it (↔, ☹, ™, a digit) went to it when the primary lacked it: the graph header's "dev ↔ origin/dev"
-  drew a colour arrow. Such a grapheme now takes a font of the chain that isn't a colour one, else cosmic-text's own
-  fallback, as a browser does; emoji presentation still goes to the colour font.
   What still differs by a device pixel is where each app snaps a row at a fractional position (33.6 device px apart:
   Chromium steps 33, 34, 34, 33, 34…, GPUI 34, 33, 34…), both ways, so some rows' text is a pixel off either side.
-- [`ee2b07e`](https://github.com/GitVoltApp/zed/commit/ee2b07e263a214b10f1850722b3240c085382daf) `gpui_linux`: an
+- [`c7c8389`](https://github.com/GitVoltApp/zed/commit/c7c838985d75e94340fd64a9207efaa2e3ea9204) `gpui_linux`: an
   idle X11 window's refresh loop stops. The X11 refresh timer ticked at the display's rate for as long as a window was
   visible, waking the main thread about 65 times a second with nothing to draw; after a few ticks that asked for no
   frame it now parks, as Wayland's frame loop does, and `schedule_frame` wakes it. Measured in the verify container
@@ -466,6 +467,64 @@ system's, unlike the web UI's other subsets. The release notices don't cover thi
 The Markdown round added `pulldown-cmark` (MIT), `toml` (MIT/Apache), `yaml-rust2` (MIT/Apache), `hayro` (Apache/MIT), `mermaid-rs-renderer` (MIT) and, already in the lockfile through gpui, `ttf-parser` and `unicode-linebreak`; every new crate under them is MIT, Apache-2.0 or BSD-3-Clause (`cargo metadata` against `about.toml`). The release binary went from 101 MB to 115 MB with `hayro` and `mermaid-rs-renderer`.
 
 ## Measurements
+
+### What the CEF/GPUI benchmark found, fixed
+
+A benchmark of CEF 1.8.1 against the 1.8.1~gpui9 preview, in a container with 4 CPUs at 1600×900 and
+120 %, on Xwayland over a headless Weston on the machine's Radeon (A) and on Xvfb with software rendering (B), ranked
+six causes. Each was measured before and after with the same scripts, on the `medium` fixture (a 3,000-line diff with
+300 changes, a 30,000-line lock file with 6,000), 200 wheel notches at 20 a second:
+
+| | Before | After |
+|---|---|---|
+| Lock file scrolling, layout and paint a frame (A) | 28.2 ms | 3.6 ms (the 3,000-line diff's) |
+| Lock file scrolling, CPU (A) | 58 % of a core | 10 % |
+| Graph scrolling, frames for 200 notches (A) | 397 | 205 |
+| Graph scrolling, CPU (A) | 28 % | 18 % |
+| 3,000-line diff, frames from the click to quiet (A) | 42 | 4 |
+| 3,000-line diff, CPU from the click to quiet (A / B) | 1.25 / 6.2-7.0 s | 1.07 / 1.5 s |
+| Lock file, click to first draw (A / B) | 750 / 812 ms | 153 / 169 ms |
+| Lock file, click to the whole diff (A) | 840 ms | 535 ms |
+| Lock file scrolling, frames shown for 200 notches (B) | 143 | 199 |
+| Graph scrolling, CPU (B) | 373 % | 253 % |
+| Idle wakeups a second, the whole process | 4.0 | 0.0 |
+| A CSV diff as a table scrolling, layout and paint a frame (A) | 7.3-8.0 ms | 5.9-6.5 ms (the table alone in File View: 5.0) |
+| The same, CPU a frame (A) | 9.2-9.9 ms | 7.6-8.2 ms |
+| A rendered Markdown diff scrolling, layout and paint a frame (A) | 3.5 ms (one run 5.9) | 2.9 ms |
+| The same, CPU a frame (A) | 4.8 ms | 4.1-4.3 ms |
+| A hex diff scrolling, layout and paint a frame (A) | 3.2-3.8 ms, 2.7-3.2 with three marks | not changed |
+
+- **The overview ruler** painted a quad per run of changed rows every frame, 12,000 on the lock file; its marks are
+  cut into the strip's pieces once per layout and strip height, each drawn with its colour laid as many times over as
+  marks lie there (`ruler_pieces`): the same pixels.
+- **The graph's wheel** moved the rows under the pointer; `on_hover` found the new row as that frame painted, and its
+  branch chip asked for a second frame. The wheel's handler now hovers the row from the list's new offset first.
+- **A diff's colours** asked for a frame per 128-line piece, on screen or not; now only a piece among the lines drawn
+  does (`drawn_lines`).
+- **The lock file's alignment** (Myers, about 600 ms) held back its first draw. Lines are compared as numbers, the
+  sides made meanwhile on another thread, and past 100 ms the text shows as it is until the diff comes, as Monaco's.
+- **Software rendering:** every frame redraws the whole window, so the frames saved above are most of the gain; idle,
+  it draws nothing. Nothing else was found asking for frames.
+- **Idle:** `blocking` 1.7.0 keeps its pool's idle threads, each waking every 500 ms for good; 1.6.2 lets them go.
+- **The table's and the rendered diff's rulers** drew a quad a mark every frame too (2,800 runs on a 20,000-row CSV, 950
+  changes over 4,000 Markdown blocks), and the table worked its marks out again at every render. They're cut into pieces
+  the same way now, once per table or layout, strip height and colours (`ruler_pieces`, the text diff's too). Their marks
+  have three colours that lie over each other, so a piece is the colours over it laid in their order, as the GPU blends
+  them: in sRGB, the window's surface isn't an sRGB one. Stacked quads were rounded to 8 bits after each and a piece is
+  rounded once, so some of the ruler's pixels are 1 in 255 off in a channel; nothing else changes.
+- **The hex view's ruler** was already cheap: closer changes share a mark, 400 at most, and hundreds of them cost no more
+  than three, within the runs' spread.
+
+Screenshots of both diffs settled (with the ruler) and of the graph after 7 and 23 notches are identical before and
+after.
+
+The last five rows were measured in the app (`GITVOLT_BENCH=1`: 16 px a frame for 8 s, and now the frames' layout and
+paint, and a table's rows), in the same container on (A), three runs each by turns, on generated files: a 20,000-row CSV,
+a Markdown file of 4,000 blocks, a 1.5 MB binary with a change every 40-70 rows (the hex view shows its first 256 KB), and
+the lock file. The hex view and the lock file look the same to the pixel after; the table's and the rendered diff's
+rulers are 1 in 255 off in some pixels, as above. CEF 1.8.1 shows that CSV as its source ("Too many changes to line up by
+row"), where this build shows the table, and its rendered diff's ruler has more of the removed and added colours and less
+of the changed one than this build's, before this change as after.
 
 The ported app against the 1.6.0 release, `tools/benchvs.sh`, by turns on one generated repository (4000 commits, 2000 loaded, a 3000-line file with two changes in the working copy), each in a nested KWin at 1600x900 on a virtual 60 Hz output, with the desktop in ordinary use (load 1-3). Three runs each after a warm-up that doesn't count. Timed from pictures, about 30 ms apart; memory and CPU from `/proc`, all the processes of a build. No frame times: a release of the CEF build has no port to ask.
 
