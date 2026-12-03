@@ -1,0 +1,209 @@
+//! The caret of a read-only side, as a focused read-only Monaco has one: a press in the text puts it there, and the
+//! arrows, Home, End, the page keys and the word keys move it (`diff::motion`), Shift selecting. It goes through the rows
+//! that hold a line of its side: in Split its own side's, in Inline and Hunk the new side's (Monaco's removed lines are
+//! zones, its hidden ones aren't lines), in File View the file's.
+
+use super::data::{DiffData, row_line};
+use super::state::{DiffState, Selection, TextPos};
+use crate::app::{GitVolt, KeyArea};
+use crate::diff::model::RowKind;
+use crate::diff::motion::{self, At, Text};
+use gpui::*;
+use std::borrow::Cow;
+
+/// A side's lines, by the rows that hold them.
+pub(crate) struct SideText<'a> {
+    data: &'a DiffData,
+    all: &'a [crate::diff::model::Row],
+    pub(crate) rows: Vec<usize>,
+    split: bool,
+    old_side: bool,
+}
+
+impl Text for SideText<'_> {
+    fn count(&self) -> usize {
+        self.rows.len().max(1)
+    }
+    fn line(&self, n: usize) -> Cow<'_, str> {
+        let line = self.rows.get(n).and_then(|&r| row_line(self.data, &self.all[r], self.split, self.old_side));
+        Cow::Borrowed(line.map_or("", |l| l.text.as_ref()))
+    }
+}
+
+impl SideText<'_> {
+    /// A row's place among the side's lines; a row without one (a removed line in Inline) is at the next line's start.
+    pub(crate) fn at(&self, pos: TextPos) -> (At, bool) {
+        let k = self.rows.partition_point(|&r| r < pos.row);
+        match self.rows.get(k) {
+            Some(&r) if r == pos.row => (At::new(k, pos.byte.min(self.len(k))), true),
+            _ => (At::new(k.min(self.count() - 1), 0), false),
+        }
+    }
+
+    pub(crate) fn pos(&self, at: At) -> TextPos {
+        TextPos { row: self.rows.get(at.line).copied().unwrap_or(0), byte: at.byte }
+    }
+}
+
+/// What a key does to the caret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CaretMove {
+    Left,
+    Right,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    WordLeft,
+    WordRight,
+    Home,
+    End,
+    DocStart,
+    DocEnd,
+}
+
+impl DiffState {
+    /// The lines the caret goes through on a side.
+    pub(crate) fn side_text(&self, old_side: bool) -> Option<SideText<'_>> {
+        let data = self.data.as_deref()?;
+        let split = self.split();
+        let text = |r: &crate::diff::model::Row| {
+            !matches!(r.kind, RowKind::Hidden { .. } | RowKind::HunkHeader { .. } | RowKind::Zone { .. })
+        };
+        let of = |old: bool| -> Vec<usize> {
+            (0..self.rows.len())
+                .filter(|&i| {
+                    text(&self.rows[i]) && if old { self.rows[i].old.is_some() } else { self.rows[i].new.is_some() }
+                })
+                .collect()
+        };
+        let mut rows = of(split && old_side);
+        // A deleted file's Inline or File View: its old lines are all there is.
+        if rows.is_empty() && !split {
+            rows = of(true);
+        }
+        Some(SideText { data, all: &self.rows, rows, split, old_side })
+    }
+
+    /// The caret moves; with `select`, the selection's head. `page`: the lines a page moves by.
+    pub(crate) fn move_caret(&mut self, to: CaretMove, select: bool, page: usize) {
+        let Some(sel) = self.selection else { return };
+        let vertical = matches!(to, CaretMove::Up | CaretMove::Down | CaretMove::PageUp | CaretMove::PageDown);
+        let mut want = if vertical { self.want_col } else { None };
+        let Some(t) = self.side_text(sel.old_side) else { return };
+        let (from, upto) = sel.range();
+        let collapse = from != upto && !select;
+        let ((head, on_line), (start, _), (end, _)) = (t.at(sel.head), t.at(from), t.at(upto));
+        let tab = crate::metrics::tab_size();
+        let by = |n: usize, down: bool| if down { n as isize } else { -(n as isize) };
+        let at = match to {
+            CaretMove::Left if collapse => start,
+            CaretMove::Right if collapse => end,
+            CaretMove::Up if collapse => motion::vertical(&t, start, -1, &mut want, tab),
+            CaretMove::Down if collapse => motion::vertical(&t, end, 1, &mut want, tab),
+            // From a row with no line of this side, the next line is the one below it.
+            CaretMove::Down | CaretMove::Right if !on_line => head,
+            CaretMove::Left => motion::left(&t, head),
+            CaretMove::Right => motion::right(&t, head),
+            CaretMove::Up => motion::vertical(&t, head, -1, &mut want, tab),
+            CaretMove::Down => motion::vertical(&t, head, 1, &mut want, tab),
+            CaretMove::PageUp | CaretMove::PageDown => {
+                motion::vertical(&t, head, by(page, to == CaretMove::PageDown), &mut want, tab)
+            }
+            CaretMove::WordLeft => motion::word_left(&t, head),
+            CaretMove::WordRight => motion::word_right(&t, head),
+            CaretMove::Home => At::new(head.line, motion::home(&t.line(head.line), head.byte)),
+            CaretMove::End => At::new(head.line, t.len(head.line)),
+            CaretMove::DocStart => At::default(),
+            CaretMove::DocEnd => At::new(t.count() - 1, t.len(t.count() - 1)),
+        };
+        let pos = t.pos(at);
+        self.selection = Some(if select {
+            Selection { head: pos, ..sel }
+        } else {
+            Selection { anchor: pos, head: pos, old_side: sel.old_side }
+        });
+        self.cursor = pos.row;
+        self.want_col = if vertical { want } else { None };
+        self.reveal(pos);
+    }
+
+    /// The caret's row and column into view, at the next layout.
+    pub(crate) fn reveal(&mut self, at: TextPos) {
+        self.reveal_pos = Some(at);
+        self.layout_again();
+    }
+
+    /// Ctrl+L in a read-only side isn't Monaco's (the app's Fetch all takes it there); Copy with nothing selected is:
+    /// the caret's line and its break.
+    pub(crate) fn caret_line_text(&self) -> Option<String> {
+        let sel = self.selection?;
+        let data = self.data.as_ref()?;
+        let line = row_line(data, self.rows.get(sel.head.row)?, self.split(), sel.old_side)?;
+        Some(format!("{}\n", line.raw_text(0, line.text.len())))
+    }
+}
+
+impl GitVolt {
+    /// A press put the caret in the diff's text, which has the keyboard: its keys move it, as a focused read-only
+    /// Monaco's do.
+    pub(crate) fn diff_text_keys(&self) -> bool {
+        let Some(tab) = self.tabs.get(self.active) else { return false };
+        tab.keys == KeyArea::Diff
+            && tab.merge_shown().is_none()
+            && self.shown_md().is_none()
+            && tab.diff.as_ref().is_some_and(|d| d.selection.is_some() && d.shows_code_text() && !d.shows_table())
+    }
+
+    /// The text of a read-only Monaco has the keyboard: the diff's, or a merge pane's.
+    pub(crate) fn editor_has_keys(&self) -> bool {
+        self.diff_text_keys()
+            || self.tabs.get(self.active).is_some_and(|t| t.keys == KeyArea::Diff && t.merge_shown().is_some())
+    }
+
+    pub(crate) fn diff_caret(&mut self, to: CaretMove, select: bool, cx: &mut Context<Self>) {
+        let page =
+            self.tabs.get(self.active).and_then(|t| t.diff.as_ref()).map_or(1, |d| {
+                ((d.layout.height / crate::metrics::line_h()).floor() as usize).saturating_sub(2).max(1)
+            });
+        self.with_diff(cx, |d| d.move_caret(to, select, page));
+        if select {
+            self.publish_selection(cx);
+        }
+    }
+
+    /// A key the caret takes that isn't one of the app's actions: ←/→, Home, End, the word and page-select keys, and
+    /// Ctrl+↑/↓, which scroll a line. False: not the caret's.
+    pub(crate) fn diff_caret_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if !self.diff_text_keys() {
+            return false;
+        }
+        let m = &k.modifiers;
+        let mac = cfg!(target_os = "macos");
+        let word = if mac { m.alt && !m.control && !m.platform } else { m.control && !m.alt };
+        let plain = !m.control && !m.alt && !m.platform;
+        let to = match k.key.as_str() {
+            "left" if word => CaretMove::WordLeft,
+            "right" if word => CaretMove::WordRight,
+            "left" if mac && m.platform => CaretMove::Home,
+            "right" if mac && m.platform => CaretMove::End,
+            "up" if mac && m.platform => CaretMove::DocStart,
+            "down" if mac && m.platform => CaretMove::DocEnd,
+            "home" if !mac && m.control => CaretMove::DocStart,
+            "end" if !mac && m.control => CaretMove::DocEnd,
+            "left" if plain => CaretMove::Left,
+            "right" if plain => CaretMove::Right,
+            "home" if plain => CaretMove::Home,
+            "end" if plain => CaretMove::End,
+            "pageup" if plain && m.shift => CaretMove::PageUp,
+            "pagedown" if plain && m.shift => CaretMove::PageDown,
+            "up" | "down" if !mac && m.control && !m.shift && !m.alt => {
+                self.scroll_diff(if k.key == "down" { 1. } else { -1. }, cx);
+                return true;
+            }
+            _ => return false,
+        };
+        self.diff_caret(to, m.shift, cx);
+        true
+    }
+}

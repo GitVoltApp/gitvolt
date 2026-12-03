@@ -72,6 +72,10 @@ impl GitVolt {
                 .max(1.);
             return self.move_selection((sign * rows) as i64, cx);
         }
+        if self.diff_text_keys() {
+            use crate::diff::view::CaretMove;
+            return self.diff_caret(if down { CaretMove::PageDown } else { CaretMove::PageUp }, false, cx);
+        }
         if self.tabs.get(self.active).is_some_and(|t| t.keys == KeyArea::Files && t.files.is_some()) {
             // What's over the list: the window's bars, the commit, the list's own header.
             self.page_files(down, ((height - 400.) / 26.).max(1.) as usize, cx);
@@ -90,6 +94,11 @@ impl GitVolt {
         match tab.keys {
             KeyArea::History if tab.history.is_some() => self.step_history(down, cx),
             KeyArea::Files if tab.files.is_some() => self.step_files(down, cx),
+            _ if self.diff_text_keys() => self.diff_caret(
+                if down { crate::diff::view::CaretMove::Down } else { crate::diff::view::CaretMove::Up },
+                false,
+                cx,
+            ),
             _ if self.diff_open() => self.scroll_diff(by as f32, cx),
             _ => {
                 if !self.older_key(down, cx) {
@@ -151,6 +160,11 @@ impl GitVolt {
         }
         if self.extend(down, cx) {
             return;
+        }
+        // In the text, as in Monaco, they select (`changeKeys.ts` leaves them to it).
+        if self.diff_text_keys() {
+            use crate::diff::view::CaretMove;
+            return self.diff_caret(if down { CaretMove::Down } else { CaretMove::Up }, true, cx);
         }
         if self.diff_open() {
             return self.step_change(down, cx);

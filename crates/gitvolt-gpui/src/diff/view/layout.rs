@@ -199,9 +199,8 @@ impl DiffState {
             self.restore_anchor(anchor);
         }
         self.scroll = self.scroll.clamp(0., self.layout.max_scroll());
-        if std::mem::take(&mut self.reveal_caret)
-            && let Some(at) = self.caret
-        {
+        let editor = if std::mem::take(&mut self.reveal_caret) { self.caret } else { None };
+        if let Some(at) = self.reveal_pos.take().or(editor) {
             let (top, end) = (
                 self.layout.offsets.get(at.row).copied().unwrap_or(0.),
                 self.layout.offsets.get(at.row + 1).copied().unwrap_or(0.),

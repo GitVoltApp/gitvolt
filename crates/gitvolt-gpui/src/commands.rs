@@ -39,6 +39,9 @@ pub(crate) struct Command {
     menu: bool,
     /// Its keys are the field's while one has the keyboard (Ctrl+V).
     yields_to_typing: bool,
+    /// And a read-only editor's (`isTypingOrEditor`): a write on a chord that's also an editor key (Ctrl+Shift+K deletes
+    /// lines) isn't run from a hand used to it.
+    yields_to_editor: bool,
     pub(crate) run: Option<Run>,
 }
 
@@ -61,6 +64,7 @@ impl Command {
             when: None,
             menu: true,
             yields_to_typing: false,
+            yields_to_editor: false,
             run: None,
         }
     }
@@ -82,6 +86,12 @@ impl Command {
 
     fn yields(mut self) -> Self {
         self.yields_to_typing = true;
+        self
+    }
+
+    fn yields_to_editor(mut self) -> Self {
+        self.yields_to_typing = true;
+        self.yields_to_editor = true;
         self
     }
 
@@ -386,7 +396,7 @@ fn all() -> Vec<Command> {
         Command::new("edit.filterSidebar", "Filter sidebar", Edit, "list-filter", "Focus the sidebar filter", &["Mod+Alt+F"]).when(has_tab).run(|v, window, cx| v.focus_sidebar_filter(window, cx)),
         Command::new("edit.find", "Find in graph", Edit, "search", "Find commits by message, SHA or path", &["Mod+F"]).when(|v, cx| has_graph(v, cx) && v.tabs.get(v.active).is_none_or(|t| t.merge_shown().is_none() && t.rebase_shown().is_none())).run(|v, window, cx| v.open_find(window, cx)),
         Command::new("edit.palette", "Command palette", Edit, "command", "Search actions, branches, files, settings and tabs", &["Mod+P"]).run(|v, window, cx| v.open_palette("", window, cx)),
-        Command::new("edit.gotoClipboard", "Go to what's on the clipboard", Edit, "clipboard-paste", "Go to the commit, merge request, file or branch the clipboard names", &["Mod+V"]).when(has_tab).yields().run(|v, _, cx| v.go_to_clipboard(cx)),
+        Command::new("edit.gotoClipboard", "Go to what's on the clipboard", Edit, "clipboard-paste", "Go to the commit, merge request, file or branch the clipboard names", &["Mod+V"]).when(has_tab).yields_to_editor().run(|v, _, cx| v.go_to_clipboard(cx)),
         Command::new("view.goToWip", "Go to working directory changes", View, "file-pen", "Show the working directory changes", &["Mod+Shift+G"]).when(has_wip).run(|v, _, cx| v.go_to_wip(cx)),
         Command::new("view.toggleSidebar", "Toggle sidebar", View, "panel-left", "Switch the sidebar between full and icon strip", &["Mod+B"]).when(has_tab).run(|v, _, cx| v.toggle_sidebar(cx)),
         Command::new("view.theme", "Theme…", View, "palette", "Choose the colour theme", &[]).run(|v, window, cx| v.show_settings(Some("theme"), window, cx)),
@@ -443,12 +453,12 @@ fn all() -> Vec<Command> {
             let (ctx, oid) = (tab.write_target(), tab.sidebar["stashes"][0]["id"].as_str().unwrap_or_default().to_string());
             v.apply_stash(ctx, oid, true, cx);
         }),
-        Command::new("sync.pull", "Pull", Repository, "arrow-down-to-line", "Pull the current branch's upstream", &["Mod+Shift+L"]).yields().when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.head_branch().and_then(|h| t.local_branch(&h)).is_some_and(|b| b.upstream.is_some() && !b.gone))).run(|v, _, cx| {
+        Command::new("sync.pull", "Pull", Repository, "arrow-down-to-line", "Pull the current branch's upstream", &["Mod+Shift+L"]).yields_to_editor().when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.head_branch().and_then(|h| t.local_branch(&h)).is_some_and(|b| b.upstream.is_some() && !b.gone))).run(|v, _, cx| {
             let ctx = v.tabs[v.active].write_target();
             let mode = if v.sync_mode == crate::sync::SyncMode::FetchAll { "ffOrMerge" } else { v.sync_mode.pull_mode() };
             v.pull(ctx, mode, None, crate::ui::arm::Origin::None, cx);
         }),
-        Command::new("sync.push", "Push", Repository, "upload", "Push the current branch", &["Mod+Shift+K"]).yields().when(has_tab).run(|v, _, cx| v.push_head(crate::ui::arm::Origin::None, cx)),
+        Command::new("sync.push", "Push", Repository, "upload", "Push the current branch", &["Mod+Shift+K"]).yields_to_editor().when(has_tab).run(|v, _, cx| v.push_head(crate::ui::arm::Origin::None, cx)),
         Command::new("gitflow.init", "Set up git flow…", Repository, "workflow", "Choose git flow's branches and prefixes for this repository", &[]).when(|v, _| v.tabs.get(v.active).is_some_and(|t| !t.is_open_tab() && t.flow().is_none())).run(|v, window, cx| v.open_gitflow_settings(window, cx)),
         Command::new("gitflow.settings", "Git flow settings…", Repository, "settings-2", "Change git flow's branches and prefixes for this repository", &[]).when(has_flow).run(|v, window, cx| v.open_gitflow_settings(window, cx)),
         Command::new("gitflow.start.feature", "Start feature…", Repository, "sparkles", "Start a git flow feature from the development branch", &[]).when(has_flow).run(|v, window, cx| v.open_gitflow_start("feature", window, cx)),
@@ -631,7 +641,7 @@ impl GitVolt {
         else {
             return false;
         };
-        if c.yields_to_typing && typing {
+        if c.yields_to_typing && typing || c.yields_to_editor && self.editor_has_keys() {
             return false;
         }
         self.log_action(c.id, &c.label);

@@ -589,7 +589,17 @@ impl GitVolt {
         let text = self
             .merge_selected_text()
             .or_else(|| self.tabs.get(self.active).and_then(|t| t.diff.as_ref()).and_then(DiffState::selected_text));
-        if let Some(text) = text {
+        // Nothing selected in the text: Monaco's `emptySelectionClipboard`, the caret's line.
+        let line = || {
+            self.merge_caret_line().or_else(|| {
+                self.diff_text_keys()
+                    .then(|| {
+                        self.tabs.get(self.active).and_then(|t| t.diff.as_ref()).and_then(DiffState::caret_line_text)
+                    })
+                    .flatten()
+            })
+        };
+        if let Some(text) = text.or_else(line) {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
@@ -619,10 +629,12 @@ impl GitVolt {
         }
         self.with_diff(cx, |d| {
             let last = d.rows.len().saturating_sub(1);
+            // The side the caret's on, as each of Monaco's editors selects its own.
+            let old_side = d.selection.is_some_and(|s| s.old_side && d.split());
             d.selection = Some(Selection {
                 anchor: TextPos { row: 0, byte: 0 },
                 head: TextPos { row: last, byte: usize::MAX },
-                old_side: false,
+                old_side,
             });
         });
     }

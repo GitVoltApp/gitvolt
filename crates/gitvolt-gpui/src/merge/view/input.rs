@@ -2,9 +2,10 @@
 
 use super::SCROLLBAR_H;
 use crate::app::{GitVolt, Tab};
+use crate::diff::motion::{self, At, Text};
 use crate::diff::view::mono;
 use crate::merge::model::empty_picks;
-use crate::merge::{HUNK_W, MergeTool, PaneDrag, RULER_W, SidePane, minimap_width, out_gutter, pane_gutter};
+use crate::merge::{HUNK_W, MergeTool, PaneDrag, RULER_W, minimap_width, out_gutter, pane_gutter};
 use crate::theme;
 use gpui::*;
 
@@ -88,6 +89,7 @@ impl GitVolt {
         let byte = shape(&text, window).closest_index_for_x(px((x - gutter + hscroll).max(0.)));
         window.focus(&m.view(index).focus.clone(), cx);
         m.last_pressed = index;
+        m.drag_unit = None;
         if index < 2 {
             let p = &mut m.panes[index];
             p.want_col = None;
@@ -96,10 +98,13 @@ impl GitVolt {
                     let (a, z) = crate::diff::view::word_at(&text, byte);
                     p.anchor = Some((line, a));
                     p.caret = (line, z);
+                    m.drag_unit = Some(((line, a), (line, z), false));
                 }
                 n if n >= 3 => {
-                    p.anchor = Some((line, 0));
-                    p.caret = (line, text.len());
+                    let (a, z) = motion::line_select(&p.view.lines.lines[..], line);
+                    p.anchor = Some((a.line, a.byte));
+                    p.caret = (z.line, z.byte);
+                    m.drag_unit = Some(((a.line, a.byte), (z.line, z.byte), true));
                 }
                 _ if e.modifiers.shift => {
                     p.anchor = p.anchor.or(Some(p.caret));
@@ -114,18 +119,20 @@ impl GitVolt {
             let raw = o.view.lines.lines.get(line).map_or(byte as u32, |l| l.raw(byte as u32)) as usize;
             let at = o.edit.at_line(line, raw);
             match e.click_count {
-                2 => {
-                    o.edit.buffer.sel = o.edit.buffer.word_at(at);
-                    o.edit.buffer.reversed = false;
-                }
-                n if n >= 3 => {
-                    o.edit.buffer.sel = o.edit.line_range(line);
-                    o.edit.buffer.reversed = false;
-                }
+                2 => o.edit.buffer.sel = o.edit.word_range(at),
+                n if n >= 3 => o.edit.buffer.sel = o.edit.line_with_break(at),
                 _ if e.modifiers.shift => o.edit.buffer.select_to(at),
                 _ => o.edit.buffer.move_to(at),
             }
             o.edit.want_col = None;
+            if e.click_count >= 2 {
+                // As shown, where the drag reads the pointer.
+                let shown = |at: usize| {
+                    let a = o.edit.at(at);
+                    (a.line, o.view.lines.lines.get(a.line).map_or(a.byte, |l| l.display(a.byte as u32) as usize))
+                };
+                m.drag_unit = Some((shown(o.edit.buffer.sel.start), shown(o.edit.buffer.sel.end), e.click_count >= 3));
+            }
         }
         m.view_mut(index).drag = PaneDrag::Text;
         cx.notify();
@@ -193,14 +200,44 @@ impl GitVolt {
                     None,
                 );
                 let byte = shaped.closest_index_for_x(px((x - gutter + hscroll).max(0.)));
+                // After a double or triple click, by words or lines, the clicked one kept.
+                let unit = m.drag_unit.map(|((sl, sb), (el, eb), whole)| {
+                    let (s, e) = (At::new(sl, sb), At::new(el, eb));
+                    let lines = &m.view(index).lines.lines[..];
+                    if whole {
+                        motion::line_drag(lines, line, (s, e))
+                    } else {
+                        let h = motion::word_drag(lines.line(line).as_ref(), At::new(line, byte), (s, e));
+                        (if h <= s { e } else { s }, h)
+                    }
+                });
                 if index < 2 {
                     let p = &mut m.panes[index];
-                    p.anchor = p.anchor.or(Some(p.caret));
-                    p.caret = (line, byte);
+                    match unit {
+                        Some((a, h)) => {
+                            p.anchor = Some((a.line, a.byte));
+                            p.caret = (h.line, h.byte);
+                        }
+                        None => {
+                            p.anchor = p.anchor.or(Some(p.caret));
+                            p.caret = (line, byte);
+                        }
+                    }
                 } else if let Some(o) = m.output.as_mut() {
-                    let raw = o.view.lines.lines.get(line).map_or(byte as u32, |l| l.raw(byte as u32)) as usize;
-                    let at = o.edit.at_line(line, raw);
-                    o.edit.buffer.select_to(at);
+                    let raw_of = |o: &crate::merge::Output, at: At| {
+                        let raw = o.view.lines.lines.get(at.line).map_or(at.byte as u32, |l| l.raw(at.byte as u32));
+                        o.edit.at_line(at.line, raw as usize)
+                    };
+                    match unit {
+                        Some((a, h)) => {
+                            let (a, h) = (raw_of(o, a), raw_of(o, h));
+                            o.edit.select(a, h);
+                        }
+                        None => {
+                            let at = raw_of(o, At::new(line, byte));
+                            o.edit.buffer.select_to(at);
+                        }
+                    }
                 }
                 m.sync_scroll(index);
             }
@@ -242,57 +279,107 @@ impl GitVolt {
 
     /// A pane's keys: the caret, its selection, and Space's tick. Shift+Space takes the whole hunk.
     pub(super) fn merge_pane_key(&mut self, index: usize, key: &str, shift: bool, cx: &mut Context<Self>) {
-        let Some(m) = self.tabs.get_mut(self.active).and_then(Tab::merge_shown_mut) else { return };
-        let Some(p) = m.panes.get_mut(index) else { return };
-        let (line, byte) = p.caret;
-        let count = p.view.line_count();
-        let page = (p.view.height / crate::metrics::line_h()).max(1.) as usize;
-        let want = |p: &mut SidePane, n: usize| {
-            let col = *p.want_col.get_or_insert(byte);
-            (n, col.min(p.line_len(n)))
-        };
-        let at = match key {
+        use crate::diff::view::CaretMove;
+        let to = match key {
             "space" => {
-                let Some((id, i)) = p.data.region_at(line + 1) else { return };
+                let Some(m) = self.tabs.get_mut(self.active).and_then(Tab::merge_shown_mut) else { return };
+                let Some(p) = m.panes.get(index) else { return };
+                let Some((id, i)) = p.data.region_at(p.caret.0 + 1) else { return };
                 let side = p.side;
                 self.merge_toggle(id, side, (!shift).then_some(i), cx);
                 return;
             }
-            "up" => want(p, line.saturating_sub(1)),
-            "down" => want(p, (line + 1).min(count - 1)),
-            "pageup" => want(p, line.saturating_sub(page)),
-            "pagedown" => want(p, (line + page).min(count - 1)),
-            "left" => {
-                p.want_col = None;
-                let text = p.view.lines.lines.get(line).map_or("", |l| l.text.as_ref());
-                match text[..byte.min(text.len())].char_indices().next_back() {
-                    Some((i, _)) => (line, i),
-                    None if line > 0 => (line - 1, p.line_len(line - 1)),
-                    None => (line, 0),
-                }
-            }
-            "right" => {
-                p.want_col = None;
-                let text = p.view.lines.lines.get(line).map_or("", |l| l.text.as_ref());
-                match text[byte.min(text.len())..].chars().next() {
-                    Some(c) => (line, byte + c.len_utf8()),
-                    None if line + 1 < count => (line + 1, 0),
-                    None => (line, byte),
-                }
-            }
-            "home" => {
-                p.want_col = None;
-                (line, 0)
-            }
-            "end" => {
-                p.want_col = None;
-                (line, p.line_len(line))
-            }
+            "up" => CaretMove::Up,
+            "down" => CaretMove::Down,
+            "pageup" => CaretMove::PageUp,
+            "pagedown" => CaretMove::PageDown,
+            "left" => CaretMove::Left,
+            "right" => CaretMove::Right,
+            "home" => CaretMove::Home,
+            "end" => CaretMove::End,
             _ => return,
         };
-        p.caret_to(at, shift);
+        self.merge_caret(index, to, shift, cx);
+    }
+
+    /// A pane's caret moves as a read-only Monaco's (`diff::motion`); `select` keeps or starts a selection.
+    pub(super) fn merge_caret(
+        &mut self,
+        index: usize,
+        to: crate::diff::view::CaretMove,
+        select: bool,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::diff::view::CaretMove;
+        let Some(m) = self.tabs.get_mut(self.active).and_then(Tab::merge_shown_mut) else { return };
+        let Some(p) = m.panes.get_mut(index) else { return };
+        let lines = &p.view.lines.lines[..];
+        let tab = crate::metrics::tab_size();
+        let page = ((p.view.height / crate::metrics::line_h()).floor() as usize).saturating_sub(2).max(1);
+        let head = At::new(p.caret.0, p.caret.1);
+        let (from, upto) = match p.anchor.map(|(l, b)| At::new(l, b)) {
+            Some(a) if a < head => (a, head),
+            Some(a) => (head, a),
+            None => (head, head),
+        };
+        let collapse = from != upto && !select;
+        let vertical = matches!(to, CaretMove::Up | CaretMove::Down | CaretMove::PageUp | CaretMove::PageDown);
+        let mut want = if vertical { p.want_col } else { None };
+        let at = match to {
+            CaretMove::Left if collapse => from,
+            CaretMove::Right if collapse => upto,
+            CaretMove::Up if collapse => motion::vertical(lines, from, -1, &mut want, tab),
+            CaretMove::Down if collapse => motion::vertical(lines, upto, 1, &mut want, tab),
+            CaretMove::Left => motion::left(lines, head),
+            CaretMove::Right => motion::right(lines, head),
+            CaretMove::Up => motion::vertical(lines, head, -1, &mut want, tab),
+            CaretMove::Down => motion::vertical(lines, head, 1, &mut want, tab),
+            CaretMove::PageUp => motion::vertical(lines, head, -(page as isize), &mut want, tab),
+            CaretMove::PageDown => motion::vertical(lines, head, page as isize, &mut want, tab),
+            CaretMove::WordLeft => motion::word_left(lines, head),
+            CaretMove::WordRight => motion::word_right(lines, head),
+            CaretMove::Home => At::new(head.line, motion::home(&lines.line(head.line), head.byte)),
+            CaretMove::End => At::new(head.line, Text::len(lines, head.line)),
+            CaretMove::DocStart => At::default(),
+            CaretMove::DocEnd => {
+                let last = Text::count(lines) - 1;
+                At::new(last, Text::len(lines, last))
+            }
+        };
+        p.caret_to((at.line, at.byte), select);
+        p.want_col = if vertical { want } else { None };
         m.sync_scroll(index);
         cx.notify();
+    }
+
+    /// A pane's keys with Ctrl (Alt for words on macOS): the word moves, the text's ends, a line's scroll. False: not
+    /// one of them.
+    pub(super) fn merge_pane_chord(&mut self, index: usize, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+        use crate::diff::view::CaretMove;
+        let m = &k.modifiers;
+        let mac = cfg!(target_os = "macos");
+        let word = if mac { m.alt && !m.control && !m.platform } else { m.control && !m.alt };
+        let to = match k.key.as_str() {
+            "left" if word => CaretMove::WordLeft,
+            "right" if word => CaretMove::WordRight,
+            "left" if mac && m.platform => CaretMove::Home,
+            "right" if mac && m.platform => CaretMove::End,
+            "up" if mac && m.platform => CaretMove::DocStart,
+            "down" if mac && m.platform => CaretMove::DocEnd,
+            "home" if !mac && m.control => CaretMove::DocStart,
+            "end" if !mac && m.control => CaretMove::DocEnd,
+            "up" | "down" if !mac && m.control && !m.shift && !m.alt => {
+                let Some(t) = self.tabs.get_mut(self.active).and_then(Tab::merge_shown_mut) else { return false };
+                let by = if k.key == "down" { crate::metrics::line_h() } else { -crate::metrics::line_h() };
+                t.view_mut(index).scroll_by(by);
+                t.sync_scroll(index);
+                cx.notify();
+                return true;
+            }
+            _ => return false,
+        };
+        self.merge_caret(index, to, m.shift, cx);
+        true
     }
 
     /// Right-click on the text: Copy; in the output, Cut and Paste too.

@@ -111,6 +111,15 @@ impl TextView {
         self.lines.lines.len().max(1)
     }
 
+    pub(crate) fn height(&self) -> f32 {
+        self.height
+    }
+
+    /// Ctrl+↑/↓'s line.
+    pub(crate) fn scroll_by(&mut self, by: f32) {
+        self.scroll = (self.scroll + by).clamp(0., self.max_scroll());
+    }
+
     fn content(&self) -> f32 {
         self.line_count() as f32 * crate::metrics::line_h()
     }
@@ -131,6 +140,9 @@ impl TextView {
     }
 }
 
+/// A double or triple click's ends, (line, byte) as shown, and whether it took the line.
+type DragUnit = ((usize, usize), (usize, usize), bool);
+
 /// A read-only side: a caret and a selection, in display bytes.
 struct SidePane {
     pub(crate) side: Side,
@@ -148,10 +160,11 @@ impl SidePane {
         let lines = &self.view.lines.lines;
         let mut out = String::new();
         for n in from.0..=to.0 {
-            let text = lines.get(n)?.text.as_ref();
-            let a = if n == from.0 { from.1.min(text.len()) } else { 0 };
-            let b = if n == to.0 { to.1.min(text.len()) } else { text.len() };
-            out.push_str(&text[a..b]);
+            let line = lines.get(n)?;
+            let len = line.text.len();
+            let a = if n == from.0 { from.1.min(len) } else { 0 };
+            let b = if n == to.0 { to.1.min(len) } else { len };
+            out.push_str(&line.raw_text(a, b));
             if n != to.0 {
                 out.push('\n');
             }
@@ -159,8 +172,10 @@ impl SidePane {
         Some(out)
     }
 
-    fn line_len(&self, n: usize) -> usize {
-        self.view.lines.lines.get(n).map_or(0, |l| l.text.len())
+    /// Copy with nothing selected: the caret's line and its break.
+    fn caret_line(&self) -> Option<String> {
+        let line = self.view.lines.lines.get(self.caret.0)?;
+        Some(format!("{}\n", line.raw_text(0, line.text.len())))
     }
 
     /// The caret goes to `at`; `select` keeps or starts a selection.
@@ -262,6 +277,9 @@ enum Loaded {
 pub(crate) struct MergeTool {
     /// The editor a press last went into: what Ctrl+C copies from.
     last_pressed: usize,
+    /// A double or triple click's word or line, as (line, byte) ends, and whether it's the line: a drag from it goes by
+    /// words or lines, as Monaco's.
+    drag_unit: Option<DragUnit>,
     worktree: String,
     pub(crate) path: String,
     loaded: Loaded,
@@ -285,6 +303,7 @@ impl MergeTool {
     fn loading(worktree: String, path: String) -> Self {
         Self {
             last_pressed: 2,
+            drag_unit: None,
             worktree,
             path,
             loaded: Loaded::Loading,

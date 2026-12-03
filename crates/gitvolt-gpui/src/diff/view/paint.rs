@@ -64,6 +64,9 @@ pub(crate) fn runs(text: &str, spans: &[Span], base: &Font) -> Vec<TextRun> {
     out
 }
 
+/// The caret to draw, and its side in Split.
+type Caret = (TextPos, Option<bool>);
+
 /// What every row of a frame shares.
 struct Painter {
     data: Arc<DiffData>,
@@ -86,8 +89,8 @@ struct Painter {
     /// Find's marks, and the one it's on.
     found: Rc<Vec<crate::find::TextMatch>>,
     found_at: Option<usize>,
-    /// The editor's caret, while it has the keyboard.
-    caret: Rc<Cell<Option<TextPos>>>,
+    /// The caret while the text has the keyboard, and its side in Split (the editor's is the new side's).
+    caret: Rc<Cell<Option<Caret>>>,
 }
 
 fn shape(line: &Line, spans: &[Span], font: &Font, window: &Window) -> ShapedLine {
@@ -398,10 +401,12 @@ fn paint_text(
                         .ok();
                 }
             }
-            if !old_side
-                && let Some(at) =
-                    p.caret.get().filter(|c| c.row == ix && c.byte >= from && (c.byte < to || part == breaks.len()))
-            {
+            if let Some((at, _)) = p.caret.get().filter(|(c, side)| {
+                side.is_none_or(|s| s == old_side)
+                    && c.row == ix
+                    && c.byte >= from
+                    && (c.byte < to || part == breaks.len())
+            }) {
                 window.paint_quad(fill(
                     Bounds::new(point(start + xs(at.byte), y), size(px(2.), px(crate::metrics::line_h()))),
                     theme::editor().cursor,
@@ -702,6 +707,8 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
     let caret_cell = p.caret.clone();
     let sticky = diff.sticky_rows();
     let caret_at = diff.caret;
+    // A read-only side's, while the diff has the keyboard and the editor hasn't: Monaco draws a focused editor's.
+    let read_only_caret = diff.selection.filter(|_| diff.has_keys.get()).map(|s| (s.head, split.then_some(s.old_side)));
     let editor = diff.edit.as_ref().map(|e| e.focus.clone());
     let input_entity = cx.entity();
     let rows = diff.rows.clone();
@@ -750,8 +757,9 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
                     if body_cell.replace(bounds).size.width != bounds.size.width && has_zones {
                         window.refresh();
                     }
+                    let typing = editor.as_ref().is_some_and(|f| f.is_focused(window));
+                    caret_cell.set(if typing { caret_at.map(|c| (c, Some(false))) } else { read_only_caret });
                     if let Some(focus) = &editor {
-                        caret_cell.set(caret_at.filter(|_| focus.is_focused(window)));
                         window.handle_input(focus, ElementInputHandler::new(bounds, input_entity.clone()), cx);
                     }
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {

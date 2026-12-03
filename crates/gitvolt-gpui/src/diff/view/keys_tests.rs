@@ -1,0 +1,320 @@
+//! The text's keys and clicks in a window, as Monaco's: the read-only caret, the editor's keys, and the drags after a
+//! double or a triple click.
+
+use super::*;
+use crate::details::{FileChange, Origin};
+use crate::diff::edit::EditState;
+use serde_json::json;
+use std::prelude::v1::test;
+use std::sync::Arc;
+
+fn file(editable: bool) -> FileChange {
+    FileChange {
+        path: "src/harbour.rs".into(),
+        old_path: None,
+        status: 'M',
+        additions: None,
+        deletions: None,
+        old: json!({ "kind": "head" }),
+        new: if editable { json!({ "kind": "worktree", "worktree": "/w" }) } else { json!({ "kind": "commit" }) },
+        conflict: None,
+        origin: if editable {
+            Origin::Wip { worktree: "/w".into(), staged: false }
+        } else {
+            Origin::Commit { id: "c0ffee".into() }
+        },
+    }
+}
+
+struct Fx {
+    window: WindowHandle<GitVolt>,
+    cx: VisualTestContext,
+    _rt: tokio::runtime::Runtime,
+}
+
+fn open(cx: &mut TestAppContext, old: &str, new: &str, mode: Mode, editable: bool) -> Fx {
+    let (window, mut vcx, rt) = crate::app::tests::with_rows(cx, 1);
+    window
+        .update(&mut vcx, |v, _, cx| {
+            let mut d = DiffState::new(file(editable));
+            d.view = ViewKind::Diff;
+            d.mode = mode;
+            d.set_data(Arc::new(DiffData::build(Some(old), Some(new), false, SharedString::default(), None)));
+            if editable {
+                d.edit = Some(EditState::new(new, Some(old.into()), "h".into(), "/w".into(), cx));
+            }
+            v.tabs[0].diff = Some(d);
+            cx.notify();
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    Fx { window, cx: vcx, _rt: rt }
+}
+
+impl Fx {
+    fn diff<R>(&mut self, f: impl FnOnce(&DiffState) -> R) -> R {
+        self.window.read_with(&self.cx, |v, _| f(v.tabs[0].diff.as_ref().unwrap())).unwrap()
+    }
+
+    /// The row of a side's line `n` (0-based).
+    fn row(&mut self, old_side: bool, n: u32) -> usize {
+        self.diff(|d| d.rows.iter().position(|r| if old_side { r.old == Some(n) } else { r.new == Some(n) }).unwrap())
+    }
+
+    /// The middle of the left half of character `byte` on `row`, on a side in Split.
+    fn point(&mut self, row: usize, byte: usize, old_side: bool) -> Point<Pixels> {
+        self.diff(|d| {
+            let b = d.body.get();
+            let gutter =
+                if d.split() && !old_side { b.size.width.as_f32() / 2. + num_w() + SIGN_W } else { d.gutter() };
+            let y = d.layout.offsets[row] - d.scroll + crate::metrics::line_h() / 2.;
+            point(b.origin.x + px(gutter + (byte as f32 + 0.3) * crate::metrics::advance()), b.origin.y + px(y))
+        })
+    }
+
+    fn press(&mut self, at: Point<Pixels>, clicks: usize) {
+        self.cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: clicks,
+            first_mouse: false,
+        });
+    }
+
+    fn release(&mut self, at: Point<Pixels>) {
+        self.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        self.cx.run_until_parked();
+    }
+
+    fn click(&mut self, row: usize, byte: usize, old_side: bool) {
+        let at = self.point(row, byte, old_side);
+        self.press(at, 1);
+        self.release(at);
+    }
+
+    fn keys(&mut self, keys: &str) {
+        self.cx.simulate_keystrokes(keys);
+        self.cx.run_until_parked();
+    }
+
+    fn sel(&mut self) -> Selection {
+        self.diff(|d| d.selection.unwrap())
+    }
+
+    /// The selection's anchor and head as (row, byte).
+    fn ends(&mut self) -> ((usize, usize), (usize, usize)) {
+        let s = self.sel();
+        ((s.anchor.row, s.anchor.byte), (s.head.row, s.head.byte))
+    }
+
+    fn clipboard(&mut self) -> Option<String> {
+        self.cx.read_from_clipboard().and_then(|i| i.text())
+    }
+
+    fn edit_text(&mut self) -> String {
+        self.diff(|d| d.edit.as_ref().unwrap().buffer.text.to_string())
+    }
+}
+
+const OLD: &str = "let alpha = 1;\nlet beta = 2;\n    gamma.delta();\nend\n";
+const NEW: &str = "let alpha = 1;\nlet beta = 3;\n    gamma.delta();\nend\n";
+
+#[gpui::test]
+fn the_read_only_caret_moves_by_monacos_keys_past_removed_lines(cx: &mut TestAppContext) {
+    let mut f = open(cx, OLD, NEW, Mode::Inline, false);
+    let (first, beta, gamma) = (f.row(false, 0), f.row(false, 1), f.row(false, 2));
+    assert!(f.diff(|d| d.rows[beta - 1].kind == RowKind::Removed), "the removed line is between");
+    f.click(first, 4, false);
+    assert_eq!(f.ends(), ((first, 4), (first, 4)), "a press puts the caret there");
+    assert!(f.window.read_with(&f.cx, |v, _| v.diff_text_keys()).unwrap());
+    f.keys("down");
+    assert_eq!(f.ends().1, (beta, 4), "↓ goes to the next line, not the removed one");
+    f.keys("down home");
+    assert_eq!(f.ends().1, (gamma, 0), "Home at the first character goes to the line's start");
+    f.keys("home");
+    assert_eq!(f.ends().1, (gamma, 4), "then back to the first character");
+    f.keys("ctrl-right");
+    assert_eq!(f.ends().1, (gamma, 9), "the end of `gamma`");
+    f.keys("ctrl-right");
+    assert_eq!(f.ends().1, (gamma, 15), "past the lone `.`, the end of `delta`");
+    // Shift+↑ selects in the text (no change is stepped to), keeping the column it can.
+    f.keys("shift-up");
+    assert_eq!(f.ends(), ((gamma, 15), (beta, 13)));
+    assert_eq!(f.diff(DiffState::selected_text).as_deref(), Some("\n    gamma.delta"));
+    f.keys("ctrl-c");
+    assert_eq!(f.clipboard().as_deref(), Some("\n    gamma.delta"));
+    f.keys("left");
+    assert_eq!(f.ends(), ((beta, 13), (beta, 13)), "← with a selection goes to its start");
+    f.keys("ctrl-c");
+    assert_eq!(f.clipboard().as_deref(), Some("let beta = 3;\n"), "nothing selected: the line and its break");
+    f.keys("ctrl-home");
+    assert_eq!(f.ends().1, (first, 0));
+    f.keys("ctrl-shift-end shift-left");
+    assert_eq!(f.ends().0, (first, 0), "the anchor stays");
+    // Read-only: typing and the editing keys change nothing.
+    let before = f.diff(|d| d.data.as_ref().unwrap().new.lines.len());
+    f.cx.simulate_input("x");
+    f.keys("backspace enter tab alt-up ctrl-shift-k");
+    assert_eq!(f.diff(|d| d.data.as_ref().unwrap().new.lines.len()), before);
+    assert_eq!(f.diff(|d| d.data.as_ref().unwrap().new.lines[0].text.to_string()), "let alpha = 1;");
+}
+
+#[gpui::test]
+fn ctrl_shift_k_in_a_read_only_editor_isnt_push(cx: &mut TestAppContext) {
+    let mut f = open(cx, OLD, NEW, Mode::Inline, false);
+    let first = f.row(false, 0);
+    let ran = |f: &mut Fx, key: &'static str| {
+        let k = Keystroke::parse(key).unwrap();
+        f.window.update(&mut f.cx, |v, window, cx| v.app_key(&k, window, cx)).unwrap()
+    };
+    // As the web's `isTypingOrEditor`: Push, Pull and Go to the clipboard's yield to any editor's text.
+    let has = |f: &mut Fx| f.window.read_with(&f.cx, |v, _| v.editor_has_keys()).unwrap();
+    assert!(!has(&mut f), "before a press in the text, the keys are the app's");
+    f.click(first, 0, false);
+    assert!(has(&mut f));
+    assert!(!ran(&mut f, "ctrl-shift-k"));
+    assert!(!ran(&mut f, "ctrl-v"));
+}
+
+#[gpui::test]
+fn split_keys_move_the_caret_of_the_side_pressed(cx: &mut TestAppContext) {
+    let mut f = open(cx, OLD, NEW, Mode::Split, false);
+    let beta = f.row(true, 1);
+    f.click(beta, 2, true);
+    f.keys("end");
+    assert!(f.sel().old_side);
+    assert_eq!(f.ends().1, (beta, 13));
+    f.keys("shift-down");
+    assert_eq!(f.diff(DiffState::selected_text).as_deref(), Some("\n    gamma.del"), "the old side's lines");
+    f.click(beta, 2, false);
+    f.keys("ctrl-a");
+    assert!(!f.sel().old_side, "a press on the new side: its keys, its Select all");
+    assert!(f.diff(DiffState::selected_text).unwrap().contains("let beta = 3;"));
+}
+
+#[gpui::test]
+fn hunk_modes_caret_steps_over_hidden_lines(cx: &mut TestAppContext) {
+    let old: String = (0..20).map(|i| format!("line {i}\n")).collect();
+    let new = old.replace("line 3\n", "line three\n").replace("line 16\n", "line sixteen\n");
+    let mut f = open(cx, &old, &new, Mode::Hunk, false);
+    assert!(f.diff(|d| d.rows.iter().any(|r| matches!(r.kind, RowKind::Hidden { .. }))));
+    let six = f.row(false, 6);
+    f.click(six, 2, false);
+    f.keys("down");
+    let after = f.diff(|d| d.selection.unwrap().head.row);
+    assert!(f.diff(|d| matches!(d.rows[after - 1].kind, RowKind::Hidden { .. })), "the line after the hidden ones");
+    assert_eq!(f.diff(|d| d.rows[after].new), Some(13));
+}
+
+#[gpui::test]
+fn a_drag_after_a_double_or_triple_click_goes_by_words_or_lines(cx: &mut TestAppContext) {
+    let text = "one two three\nfour five six\nseven eight\n";
+    for editable in [false, true] {
+        let mut f = open(cx, text, text, Mode::Inline, editable);
+        let (r0, r1, r2) = (f.row(false, 0), f.row(false, 1), f.row(false, 2));
+        // A double click on `two`, then a drag into `five`: from `two`'s start to `five`'s end.
+        let at = f.point(r0, 5, false);
+        f.press(at, 1);
+        f.release(at);
+        f.press(at, 2);
+        assert_eq!(f.ends(), ((r0, 4), (r0, 7)), "editable {editable}: the word");
+        let to = f.point(r1, 6, false);
+        f.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        assert_eq!(f.ends(), ((r0, 4), (r1, 9)), "editable {editable}: by words");
+        // Back over `one`: the clicked word stays selected, from its end.
+        let back = f.point(r0, 1, false);
+        f.cx.simulate_mouse_move(back, Some(MouseButton::Left), Modifiers::none());
+        f.release(back);
+        assert_eq!(f.ends(), ((r0, 7), (r0, 0)), "editable {editable}: up, from the word's end");
+        // A triple click takes the line and its break; a drag up keeps it and takes whole lines.
+        let at = f.point(r1, 2, false);
+        f.press(at, 3);
+        assert_eq!(f.ends(), ((r1, 0), (r2, 0)), "editable {editable}: the line through the next one's start");
+        let up = f.point(r0, 8, false);
+        f.cx.simulate_mouse_move(up, Some(MouseButton::Left), Modifiers::none());
+        f.release(up);
+        assert_eq!(f.ends(), ((r2, 0), (r0, 0)), "editable {editable}: by lines");
+        assert_eq!(f.diff(DiffState::selected_text).as_deref(), Some("one two three\nfour five six\n"));
+        if editable {
+            let sel = f.diff(|d| d.edit.as_ref().unwrap().buffer.selected().to_string());
+            assert_eq!(sel, "one two three\nfour five six\n", "the editor's own selection is the same");
+        }
+    }
+}
+
+#[gpui::test]
+fn the_editor_takes_monacos_keys(cx: &mut TestAppContext) {
+    let old = "fn go() {\n    let a = 1;\n    let b = 2;\n}\n";
+    let mut f = open(cx, old, old, Mode::Inline, true);
+    let (a, b) = (f.row(false, 1), f.row(false, 2));
+    f.click(a, 9, false);
+    f.keys("home");
+    f.cx.simulate_input("x");
+    f.cx.run_until_parked();
+    assert_eq!(f.edit_text(), "fn go() {\n    xlet a = 1;\n    let b = 2;\n}\n", "Home: the first character");
+    f.keys("ctrl-z");
+    assert_eq!(f.edit_text(), old);
+    f.keys("ctrl-shift-z ctrl-z");
+    assert_eq!(f.edit_text(), old, "Ctrl+Shift+Z redoes, Ctrl+Z undoes again");
+    f.keys("alt-down");
+    assert_eq!(f.edit_text(), "fn go() {\n    let b = 2;\n    let a = 1;\n}\n", "Alt+↓ moves the line");
+    f.keys("ctrl-z ctrl-y");
+    assert_eq!(f.edit_text(), "fn go() {\n    let b = 2;\n    let a = 1;\n}\n", "Ctrl+Y redoes");
+    f.keys("ctrl-z");
+    // Copy with nothing selected, then a paste: the whole line, above the caret's.
+    f.click(b, 6, false);
+    f.keys("ctrl-c");
+    assert_eq!(f.clipboard().as_deref(), Some("    let b = 2;\n"));
+    f.keys("up ctrl-v");
+    assert_eq!(f.edit_text(), "fn go() {\n    let b = 2;\n    let a = 1;\n    let b = 2;\n}\n");
+    f.keys("ctrl-z ctrl-shift-k");
+    assert_eq!(f.edit_text(), "fn go() {\n    let b = 2;\n}\n", "Ctrl+Shift+K deletes the line, not Push");
+    f.keys("ctrl-z end enter");
+    f.cx.simulate_input("c");
+    f.cx.run_until_parked();
+    assert_eq!(f.edit_text(), "fn go() {\n    let a = 1;\n    c\n    let b = 2;\n}\n", "Enter keeps the indent");
+    f.keys("ctrl-z ctrl-z ctrl-l ctrl-l tab");
+    assert_eq!(
+        f.edit_text(),
+        "fn go() {\n        let a = 1;\n        let b = 2;\n}\n",
+        "Ctrl+L twice, then Tab indents both"
+    );
+    f.keys("shift-tab");
+    assert_eq!(f.edit_text(), old, "Shift+Tab outdents them again");
+}
+
+#[gpui::test]
+fn a_copy_gives_the_files_tabs(cx: &mut TestAppContext) {
+    let text = "\tif x {\n\t\tgo();\n\t}\n";
+    let mut f = open(cx, text, text, Mode::Inline, false);
+    let r = f.row(false, 1);
+    f.click(r, 0, false);
+    f.keys("ctrl-c");
+    assert_eq!(f.clipboard().as_deref(), Some("\t\tgo();\n"));
+    f.keys("shift-end ctrl-c");
+    assert_eq!(f.clipboard().as_deref(), Some("\t\tgo();"));
+}
+
+#[gpui::test]
+fn a_drag_past_the_bottom_brings_the_text_to_the_pointer(cx: &mut TestAppContext) {
+    let text: String = (0..300).map(|i| format!("line {i}\n")).collect();
+    let mut f = open(cx, &text, &text, Mode::Inline, false);
+    let r0 = f.row(false, 0);
+    let at = f.point(r0, 1, false);
+    f.press(at, 1);
+    let (below, shown) = f.diff(|d| {
+        let b = d.body.get();
+        (
+            point(b.origin.x + px(200.), b.origin.y + b.size.height + px(40.)),
+            b.size.height.as_f32() / crate::metrics::line_h(),
+        )
+    });
+    f.cx.simulate_mouse_move(below, Some(MouseButton::Left), Modifiers::none());
+    f.cx.run_until_parked();
+    let (scroll, head, anchor) = f.diff(|d| (d.scroll, d.selection.unwrap().head.row, d.selection.unwrap().anchor));
+    assert!(scroll > 0., "the text scrolled");
+    assert!(head as f32 >= shown, "the selection goes past what showed: {head} rows, {shown} shown");
+    assert_eq!(anchor, TextPos { row: r0, byte: 1 });
+    f.release(below);
+}

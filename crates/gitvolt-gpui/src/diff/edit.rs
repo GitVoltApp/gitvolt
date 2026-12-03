@@ -5,7 +5,7 @@
 use super::view::{DiffData, DiffState, ViewKind};
 use crate::app::GitVolt;
 use crate::details::Origin;
-use crate::ui::input::{self, Buffer, EditKind};
+use crate::ui::input::{Buffer, EditKind};
 use crate::ui::popover::{self, Choice, ChoiceRequest};
 use crate::write::{Write, WriteCtx, call};
 use gitvolt_core::error::GbErrorKind;
@@ -15,6 +15,9 @@ use serde_json::{Value, json};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
+
+mod keys;
+pub(crate) use keys::{CONTEXT, Indent, bind_keys};
 
 pub(crate) struct EditState {
     pub(crate) buffer: Buffer,
@@ -27,8 +30,10 @@ pub(crate) struct EditState {
     old_text: Option<String>,
     pub(crate) focus: FocusHandle,
     worktree: String,
-    /// The column Up and Down keep.
+    /// The column Up and Down keep, as drawn.
     pub(crate) want_col: Option<usize>,
+    /// Tabs or spaces, and how many, as the file's lines are indented.
+    pub(crate) indent: Indent,
     /// Colours follow typing after a breath.
     recolour: u64,
     /// The diff `after_edit` last built and the text it built it of: the next keystroke's starts from them. Weak, so its
@@ -43,7 +48,9 @@ impl EditState {
         buffer.set(text);
         let loaded = buffer.text.clone();
         buffer.move_to(0);
+        let indent = Indent::guess(&buffer.text);
         Self {
+            indent,
             buffer,
             base,
             loaded,
@@ -112,6 +119,7 @@ impl EditState {
         }
         self.buffer.set(text);
         self.loaded = self.buffer.text.clone();
+        self.indent = Indent::guess(&self.buffer.text);
         let at = self.char_start(at.min(self.buffer.len()));
         self.buffer.move_to(at);
     }
@@ -271,66 +279,9 @@ impl GitVolt {
         cx.notify();
     }
 
-    fn move_caret(&mut self, select: bool, cx: &mut Context<Self>, to: impl FnOnce(&EditState) -> usize) {
-        self.with_edit(cx, |e| {
-            let at = to(e);
-            if select {
-                e.buffer.select_to(at);
-            } else {
-                e.buffer.move_to(at);
-            }
-            e.want_col = None;
-            false
-        });
-    }
-
-    fn vertical(&mut self, down: bool, select: bool, cx: &mut Context<Self>) {
-        self.with_edit(cx, |e| {
-            let (n, col) = e.line_col(e.buffer.caret());
-            let col = *e.want_col.get_or_insert(col);
-            let want = e.want_col;
-            let at = if down {
-                if n + 1 < e.lines() { e.at_line(n + 1, col) } else { e.buffer.len() }
-            } else if n > 0 {
-                e.at_line(n - 1, col)
-            } else {
-                0
-            };
-            if select {
-                e.buffer.select_to(at);
-            } else {
-                e.buffer.move_to(at);
-            }
-            e.want_col = want;
-            false
-        });
-    }
-
     pub(crate) fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.insert(text, EditKind::Other, cx);
-    }
-
-    fn insert(&mut self, text: &str, kind: EditKind, cx: &mut Context<Self>) {
         self.with_edit(cx, |e| {
-            e.buffer.replace(None, text, kind);
-            e.want_col = None;
-            true
-        });
-    }
-
-    fn delete(&mut self, cx: &mut Context<Self>, to: impl FnOnce(&Buffer, usize) -> usize) {
-        self.with_edit(cx, |e| {
-            let range = if e.buffer.sel.is_empty() {
-                let caret = e.buffer.caret();
-                let other = to(&e.buffer, caret);
-                caret.min(other)..caret.max(other)
-            } else {
-                e.buffer.sel.clone()
-            };
-            if range.is_empty() {
-                return false;
-            }
-            e.buffer.replace(Some(range), "", EditKind::Deleting);
+            e.buffer.replace(None, text, EditKind::Other);
             e.want_col = None;
             true
         });
@@ -391,15 +342,8 @@ impl GitVolt {
         let Some(edit) = diff.edit.as_mut() else { return };
         window.focus(&edit.focus, cx);
         match unit {
-            2 => {
-                edit.buffer.sel = edit.buffer.word_at(offset);
-                edit.buffer.reversed = false;
-            }
-            n if n >= 3 => {
-                let (line, _) = edit.line_col(offset);
-                edit.buffer.sel = edit.line_range(line);
-                edit.buffer.reversed = false;
-            }
+            2 => edit.buffer.sel = edit.word_range(offset),
+            n if n >= 3 => edit.buffer.sel = edit.line_with_break(offset),
             _ if extend => edit.buffer.select_to(offset),
             _ => edit.buffer.move_to(offset),
         }
@@ -716,102 +660,6 @@ impl GitVolt {
             );
         });
     }
-
-    /// Tab: as the line's indent is made, a tab or four spaces.
-    pub(crate) fn edit_tab(&mut self, cx: &mut Context<Self>) {
-        let tabs = self.active_buffer().is_some_and(|b| b.text.lines().any(|l| l.get_char(0) == Some('\t')));
-        self.insert(if tabs { "\t" } else { "    " }, EditKind::Other, cx);
-    }
-
-    /// The editor's key bindings: the text field's, while its keyboard is on the diff's text.
-    pub(crate) fn edit_keys_static(el: Stateful<Div>, cx: &mut Context<GitVolt>) -> Stateful<Div> {
-        use input::*;
-        el.key_context("TextInput")
-            .on_action(cx.listener(|this, _: &Backspace, _, cx| this.delete(cx, Buffer::prev_grapheme)))
-            .on_action(cx.listener(|this, _: &Delete, _, cx| this.delete(cx, Buffer::next_grapheme)))
-            .on_action(cx.listener(|this, _: &DeleteWordLeft, _, cx| this.delete(cx, Buffer::word_left)))
-            .on_action(cx.listener(|this, _: &DeleteWordRight, _, cx| this.delete(cx, Buffer::word_right)))
-            .on_action(cx.listener(|this, _: &DeleteToStart, _, cx| this.delete(cx, |b, at| b.line_at(at).start)))
-            .on_action(cx.listener(|this, _: &DeleteToEnd, _, cx| this.delete(cx, |b, at| b.line_at(at).end)))
-            .on_action(cx.listener(|this, _: &Left, _, cx| {
-                this.move_caret(false, cx, |e| {
-                    if e.buffer.sel.is_empty() { e.buffer.prev_grapheme(e.buffer.caret()) } else { e.buffer.sel.start }
-                });
-            }))
-            .on_action(cx.listener(|this, _: &Right, _, cx| {
-                this.move_caret(false, cx, |e| {
-                    if e.buffer.sel.is_empty() { e.buffer.next_grapheme(e.buffer.caret()) } else { e.buffer.sel.end }
-                });
-            }))
-            .on_action(cx.listener(|this, _: &Up, _, cx| this.vertical(false, false, cx)))
-            .on_action(cx.listener(|this, _: &Down, _, cx| this.vertical(true, false, cx)))
-            .on_action(cx.listener(|this, _: &SelectUp, _, cx| this.vertical(false, true, cx)))
-            .on_action(cx.listener(|this, _: &SelectDown, _, cx| this.vertical(true, true, cx)))
-            .on_action(cx.listener(|this, _: &WordLeft, _, cx| {
-                this.move_caret(false, cx, |e| e.buffer.word_left(e.buffer.caret()))
-            }))
-            .on_action(cx.listener(|this, _: &WordRight, _, cx| {
-                this.move_caret(false, cx, |e| e.buffer.word_right(e.buffer.caret()))
-            }))
-            .on_action(cx.listener(|this, _: &SelectLeft, _, cx| {
-                this.move_caret(true, cx, |e| e.buffer.prev_grapheme(e.buffer.caret()))
-            }))
-            .on_action(cx.listener(|this, _: &SelectRight, _, cx| {
-                this.move_caret(true, cx, |e| e.buffer.next_grapheme(e.buffer.caret()))
-            }))
-            .on_action(cx.listener(|this, _: &SelectWordLeft, _, cx| {
-                this.move_caret(true, cx, |e| e.buffer.word_left(e.buffer.caret()))
-            }))
-            .on_action(cx.listener(|this, _: &SelectWordRight, _, cx| {
-                this.move_caret(true, cx, |e| e.buffer.word_right(e.buffer.caret()))
-            }))
-            .on_action(cx.listener(|this, _: &input::SelectAll, _, cx| {
-                this.with_edit(cx, |e| {
-                    e.buffer.select_all();
-                    false
-                });
-            }))
-            .on_action(cx.listener(|this, _: &Home, _, cx| {
-                this.move_caret(false, cx, |e| e.buffer.line_at(e.buffer.caret()).start)
-            }))
-            .on_action(cx.listener(|this, _: &End, _, cx| {
-                this.move_caret(false, cx, |e| e.buffer.line_at(e.buffer.caret()).end)
-            }))
-            .on_action(cx.listener(|this, _: &SelectHome, _, cx| {
-                this.move_caret(true, cx, |e| e.buffer.line_at(e.buffer.caret()).start)
-            }))
-            .on_action(cx.listener(|this, _: &SelectEnd, _, cx| {
-                this.move_caret(true, cx, |e| e.buffer.line_at(e.buffer.caret()).end)
-            }))
-            .on_action(cx.listener(|this, _: &DocStart, _, cx| this.move_caret(false, cx, |_| 0)))
-            .on_action(cx.listener(|this, _: &DocEnd, _, cx| this.move_caret(false, cx, |e| e.buffer.len())))
-            .on_action(cx.listener(|this, _: &SelectDocStart, _, cx| this.move_caret(true, cx, |_| 0)))
-            .on_action(cx.listener(|this, _: &SelectDocEnd, _, cx| this.move_caret(true, cx, |e| e.buffer.len())))
-            .on_action(cx.listener(|this, _: &Paste, _, cx| {
-                if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                    this.insert(&text, EditKind::Other, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &input::Copy, _, cx| this.copy_selection(cx)))
-            .on_action(cx.listener(|this, _: &Cut, _, cx| {
-                this.copy_selection(cx);
-                this.insert("", EditKind::Other, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Undo, _, cx| this.with_edit(cx, |e| e.buffer.undo())))
-            .on_action(cx.listener(|this, _: &Redo, _, cx| this.with_edit(cx, |e| e.buffer.redo())))
-            .on_action(cx.listener(|this, _: &Enter, _, cx| this.insert("\n", EditKind::Other, cx)))
-            .on_action(cx.listener(|this, _: &ShiftEnter, _, cx| this.insert("\n", EditKind::Other, cx)))
-            // Monaco's "insert line below".
-            .on_action(cx.listener(|this, _: &CtrlEnter, _, cx| {
-                this.with_edit(cx, |e| {
-                    let end = e.buffer.line_at(e.buffer.caret()).end;
-                    e.buffer.move_to(end);
-                    e.buffer.replace(None, "\n", EditKind::Other);
-                    true
-                });
-            }))
-            .on_action(cx.listener(|_, _: &input::Escape, _, cx| cx.propagate()))
-    }
 }
 
 impl GitVolt {
@@ -822,6 +670,15 @@ impl GitVolt {
             return Some(&m.output.as_ref()?.edit.buffer);
         }
         Some(&tab.diff.as_ref()?.edit.as_ref()?.buffer)
+    }
+
+    /// The editor the keyboard's typing goes to.
+    fn active_edit(&self) -> Option<&EditState> {
+        let tab = self.tabs.get(self.active)?;
+        if let Some(m) = tab.merge_shown() {
+            return Some(&m.output.as_ref()?.edit);
+        }
+        tab.diff.as_ref()?.edit.as_ref()
     }
 }
 

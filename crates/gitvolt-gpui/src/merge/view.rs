@@ -159,6 +159,12 @@ fn editor(s: Snapshot, cx: &mut Context<GitVolt>) -> AnyElement {
                 .on_action(cx.listener(move |this, _: &crate::app::SelectPrevious, _, cx| {
                     this.merge_pane_key(index, "up", false, cx)
                 }))
+                .on_action(cx.listener(move |this, _: &crate::app::ExtendNext, _, cx| {
+                    this.merge_pane_key(index, "down", true, cx)
+                }))
+                .on_action(cx.listener(move |this, _: &crate::app::ExtendPrevious, _, cx| {
+                    this.merge_pane_key(index, "up", true, cx)
+                }))
                 .on_action(cx.listener(move |this, _: &crate::app::PageDown, _, cx| {
                     this.merge_pane_key(index, "pagedown", false, cx)
                 }))
@@ -168,9 +174,14 @@ fn editor(s: Snapshot, cx: &mut Context<GitVolt>) -> AnyElement {
                 .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
                     let k = &e.keystroke;
                     if k.modifiers.control || k.modifiers.alt || k.modifiers.platform {
+                        if this.merge_pane_chord(index, k, cx) {
+                            cx.stop_propagation();
+                        }
                         return;
                     }
-                    if matches!(k.key.as_str(), "left" | "right" | "up" | "down" | "home" | "end" | "space") {
+                    if matches!(k.key.as_str(), "left" | "right" | "up" | "down" | "home" | "end" | "space")
+                        || k.modifiers.shift && matches!(k.key.as_str(), "pageup" | "pagedown")
+                    {
                         this.merge_pane_key(index, &k.key, k.modifiers.shift, cx);
                         cx.stop_propagation();
                     }

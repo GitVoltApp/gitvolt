@@ -208,6 +208,12 @@ pub(crate) struct DiffState {
     pub(crate) caret: Option<TextPos>,
     /// Bring the caret into view at the next layout.
     pub(crate) reveal_caret: bool,
+    /// A read-only caret to bring into view at the next layout.
+    pub(crate) reveal_pos: Option<TextPos>,
+    /// The column ↑ and ↓ keep, as drawn, while they move a read-only caret.
+    pub(crate) want_col: Option<usize>,
+    /// The tab's keyboard is on the diff, as of its last frame: its caret shows.
+    pub(crate) has_keys: Cell<bool>,
     /// A Markdown file: its view switch and what shows it.
     pub(crate) markdown: crate::md::files::MdPick,
     pub(crate) md: Option<crate::md::files::MdPane>,
@@ -296,6 +302,9 @@ impl DiffState {
             edit: None,
             caret: None,
             reveal_caret: false,
+            reveal_pos: None,
+            want_col: None,
+            has_keys: Cell::new(false),
             markdown: crate::md::files::MdPick::Rendered,
             md: None,
             md_anchor: None,

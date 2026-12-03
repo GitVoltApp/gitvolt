@@ -16,7 +16,10 @@ use serde_json::Value;
 use std::cell::Cell;
 
 mod actions;
+mod caret;
 mod data;
+#[cfg(test)]
+mod keys_tests;
 mod layout;
 mod mouse;
 mod paint;
@@ -24,6 +27,7 @@ mod selection;
 mod state;
 mod strip;
 
+pub(crate) use caret::CaretMove;
 pub(crate) use data::{DiffData, Texts, ViewKind, load_saved_prefs};
 pub(crate) use mouse::word_at;
 pub(crate) use paint::runs;
@@ -82,13 +86,7 @@ fn takes_keys(body: AnyElement, cx: &mut Context<GitVolt>) -> AnyElement {
 }
 
 pub(crate) fn edit_keys_of(el: Stateful<Div>, cx: &mut Context<GitVolt>) -> Stateful<Div> {
-    let tab_key = cx.listener(|this: &mut GitVolt, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<GitVolt>| {
-        if e.keystroke.key == "tab" && !e.keystroke.modifiers.modified() {
-            this.edit_tab(cx);
-            cx.stop_propagation();
-        }
-    });
-    GitVolt::edit_keys_static(el.on_key_down(tab_key), cx)
+    GitVolt::editor_keys(el, cx)
 }
 
 fn message(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
@@ -536,6 +534,7 @@ pub(crate) fn diff_panel(
     cx: &mut Context<GitVolt>,
 ) -> Option<AnyElement> {
     let diff = tab.diff.as_ref()?;
+    diff.has_keys.set(tab.keys == KeyArea::Diff);
     if crate::merge::is_conflict(&diff.file) {
         return Some(crate::merge::view::merge_panel(tab, diff, tab.merge.as_ref(), cx));
     }

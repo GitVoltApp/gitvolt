@@ -36,6 +36,13 @@ pub(crate) struct Line {
     pub(crate) swatches: Vec<(u32, Rgba)>,
 }
 
+/// Its shown text, as the caret's moves read it (`diff::motion::Text`).
+impl AsRef<str> for Line {
+    fn as_ref(&self) -> &str {
+        &self.text
+    }
+}
+
 impl Line {
     fn new(raw: &str) -> Self {
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
@@ -89,6 +96,30 @@ impl Line {
             (r0, d0) = (r, d);
         }
         r0 + (display - d0)
+    }
+
+    /// The file's own text of display bytes `from..to`: each tab's spaces a tab again, as copying gives it.
+    pub(crate) fn raw_text(&self, from: usize, to: usize) -> String {
+        let len = self.text.len();
+        let (from, to) = (from.min(len), to.min(len).max(from.min(len)));
+        let mut out = String::with_capacity(to - from);
+        let mut at = from;
+        for (&start, &(_, end)) in self.tab_starts.iter().zip(&self.tabs) {
+            let (start, end) = (start as usize, end as usize);
+            if end <= at {
+                continue;
+            }
+            if start >= to {
+                break;
+            }
+            if start >= at {
+                out.push_str(&self.text[at..start]);
+                out.push('\t');
+            }
+            at = end.min(to).max(at);
+        }
+        out.push_str(&self.text[at.min(to)..to]);
+        out
     }
 
     /// A byte of the raw line → a byte of `text`.

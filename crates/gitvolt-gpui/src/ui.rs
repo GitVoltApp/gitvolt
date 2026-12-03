@@ -150,6 +150,7 @@ impl Ui {
 
 pub(crate) fn init(cx: &mut App) {
     input::bind_keys(cx);
+    crate::diff::edit::bind_keys(cx);
     modal::bind_keys(cx);
     cx.set_global(Ui::default());
     let keys = cx.intercept_keystrokes(|e, window, cx| route_key(&e.keystroke, window, cx));

@@ -602,4 +602,11 @@ impl GitVolt {
         let o = m.output.as_ref()?;
         (!o.edit.buffer.sel.is_empty()).then(|| o.edit.buffer.selected().to_string())
     }
+
+    /// A pane's Copy with nothing selected (`emptySelectionClipboard`): the caret's line.
+    pub(crate) fn merge_caret_line(&self) -> Option<String> {
+        let tab = self.tabs.get(self.active)?;
+        let m = tab.merge_shown().filter(|_| tab.keys == crate::app::KeyArea::Diff)?;
+        m.panes.get(m.last_pressed)?.caret_line()
+    }
 }

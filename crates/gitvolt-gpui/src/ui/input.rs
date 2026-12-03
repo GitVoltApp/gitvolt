@@ -112,9 +112,9 @@ pub(super) fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// Whether a field has the keyboard: the keys that mean something to text are its.
+/// Whether a field or an editor has the keyboard: the keys that mean something to text are its.
 pub(crate) fn is_typing(window: &Window) -> bool {
-    window.context_stack().iter().any(|c| c.contains("TextInput"))
+    window.context_stack().iter().any(|c| c.contains("TextInput") || c.contains(crate::diff::edit::CONTEXT))
 }
 
 /// What a `TextInput` tells its owner.

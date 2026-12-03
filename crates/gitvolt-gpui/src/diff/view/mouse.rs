@@ -6,6 +6,7 @@ use super::state::{DiffState, Drag, Selection, TextPos};
 use super::{FOLD_W, SCROLLBAR_W, SIGN_W};
 use crate::app::{GitVolt, KeyArea};
 use crate::diff::model::RowKind;
+use crate::diff::motion::{self, At};
 use gpui::prelude::*;
 use gpui::*;
 
@@ -48,12 +49,38 @@ fn pos_on(diff: &DiffState, position: Point<Pixels>, side: Option<bool>, window:
     Some((TextPos { row, byte: from + shaped.closest_index_for_x(x) }, old_side))
 }
 
+/// A double click's word, Monaco's (`motion::word_at`).
 pub(crate) fn word_at(text: &str, byte: usize) -> (usize, usize) {
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    let byte = byte.min(text.len());
-    let start = text[..byte].char_indices().rev().take_while(|(_, c)| is_word(*c)).last().map_or(byte, |(i, _)| i);
-    let end = text[byte..].char_indices().find(|(_, c)| !is_word(*c)).map_or(text.len(), |(i, _)| byte + i);
-    (start, end)
+    crate::diff::motion::word_at(text, byte)
+}
+
+impl DiffState {
+    /// A triple click's line on a side: from its start to the next line's, so its break is copied with it.
+    fn line_select(&self, row: usize, old_side: bool) -> Option<(TextPos, TextPos)> {
+        let t = self.side_text(old_side)?;
+        let (k, on) = t.at(TextPos { row, byte: 0 });
+        if !on {
+            return None;
+        }
+        let (a, b) = motion::line_select(&t, k.line);
+        Some((t.pos(a), t.pos(b)))
+    }
+
+    /// Where a drag after a double or a triple click (`drag_unit`) has the selection, the pointer at `at`.
+    fn unit_drag(&self, at: TextPos) -> Option<(TextPos, TextPos)> {
+        let ((s, e, whole), sel, data) = (self.drag_unit?, self.selection?, self.data.as_ref()?);
+        if whole {
+            let t = self.side_text(sel.old_side)?;
+            let ((os, _), (oe, _), (k, _)) = (t.at(s), t.at(e), t.at(TextPos { row: at.row, byte: 0 }));
+            let (a, h) = motion::line_drag(&t, k.line, (os, oe));
+            return Some((t.pos(a), t.pos(h)));
+        }
+        let line = row_line(data, self.rows.get(at.row)?, self.split(), sel.old_side)?;
+        let pos = |p: TextPos| At::new(p.row, p.byte);
+        let h = motion::word_drag(&line.text, pos(at), (pos(s), pos(e)));
+        let head = TextPos { row: h.line, byte: h.byte };
+        Some((if head <= s { e } else { s }, head))
+    }
 }
 
 /// The widest line in px, as far as a pane scrolls sideways.
@@ -149,11 +176,12 @@ pub(super) fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut
             let (a, b) = word_at(&line.text, at.byte);
             Selection { anchor: TextPos { row: at.row, byte: a }, head: TextPos { row: at.row, byte: b }, old_side }
         }
-        (n, Some(line)) if n >= 3 => Selection {
-            anchor: TextPos { row: at.row, byte: 0 },
-            head: TextPos { row: at.row, byte: line.text.len() },
-            old_side,
-        },
+        (n, Some(line)) if n >= 3 => {
+            let (anchor, head) = diff
+                .line_select(at.row, old_side)
+                .unwrap_or((TextPos { row: at.row, byte: 0 }, TextPos { row: at.row, byte: line.text.len() }));
+            Selection { anchor, head, old_side }
+        }
         // Shift on a removed line copies its block (on release) rather than extending the selection.
         _ if e.modifiers.shift && !(removed_press && r.kind == RowKind::Removed) => {
             diff.selection.map_or(Selection { anchor: at, head: at, old_side }, |s| Selection { head: at, ..s })
@@ -169,6 +197,7 @@ pub(super) fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut
     };
     diff.selection = Some(selection);
     diff.cursor = at.row;
+    diff.want_col = None;
     diff.drag = Drag::Text;
     let editing = diff.edit.is_some() && !old_side;
     // Split's old side is read-only, as Monaco's original editor: a press there keeps the keyboard off the editor (the
@@ -225,14 +254,7 @@ pub(super) fn on_mouse_move(this: &mut GitVolt, e: &MouseMoveEvent, window: &mut
             let side = diff.selection.filter(|_| diff.split()).map(|s| s.old_side);
             if let Some((at, _)) = pos_on(diff, e.position, side, window) {
                 // After a double- or triple-click the selection grows by words or lines from the one clicked, which stays.
-                let unit = diff.drag_unit.zip(diff.data.clone()).zip(diff.selection).and_then(
-                    |(((s, e, whole), data), sel)| {
-                        let line = row_line(&data, diff.rows.get(at.row)?, diff.split(), sel.old_side)?;
-                        let (from, to) = if whole { (0, line.text.len()) } else { word_at(&line.text, at.byte) };
-                        let (ua, ub) = (TextPos { row: at.row, byte: from }, TextPos { row: at.row, byte: to });
-                        Some(if at < s { (e, ua) } else { (s, ub) })
-                    },
-                );
+                let unit = diff.unit_drag(at);
                 // A press in an editor leaves no selection until the head moves: only the caret.
                 if let Some(sel) = diff.selection.as_mut() {
                     match unit {

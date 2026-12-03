@@ -154,6 +154,43 @@ What 1.6.0 adds beyond main at 55263b6, `git diff 55263b6..v1.6.0`:
 
 Compared on one fixture (a word changed, lines removed and added whole, a block of unequal sides) in Inline, Split and Hunk, sampled pixel by pixel, the CEF 1.5.0 package beside this build. A line removed or added whole tints its row, but inline a removed line's tint ends with its text; a paired line with no words of its own changed stays plain; the old numbers' strip keeps the removed tint beside an added line. What differs still: Split puts a block's hatch after its lines where Monaco may put it between them. (A block of unequal sides then paired its lines by shared words; its marks are now Monaco's own character diff: "Differences from the web UI", the diff's lines.) Nothing marks the caret in the strip beside the ruler, where Monaco has a tick.
 
+## The editors' keys, against Monaco
+
+Gesture by gesture, against Monaco 0.57 as GitVolt configured it (`ui/src/diff/options.ts`, `conflicts/editors.ts`: the default `wordSeparators` `` `~!@#$%^&*()-=+[{]}\|;:'",.<>/? ``, no word segmenter, `emptySelectionClipboard` and `selectionClipboard` on, `editor.api` alone, so no language rules: no closing brackets, Enter keeps the indent) and the web's key router ahead of it (`ui/keys.ts`, `app/shortcuts.ts`). Before, the diff's editor and the merge tool's output took a field's keys (Chromium's), the read-only sides had no caret at all, and the merge tool's panes a caret with the plain arrows. Now the three move by one port of Monaco's moves (`diff/motion.rs`), pinned to Monaco's own code at 186 places in fictional lines (`assets/monaco-keys.mjs` writes `testdata/monaco-keys.json`); the editor has its own key context and bindings (`diff/edit/keys.rs`), the read-only caret its own module (`diff/view/caret.rs`), each checked by a test in a window (`diff/view/keys_tests.rs`, `merge/tests.rs`).
+
+| Gesture | Monaco, as GitVolt had it | GPUI before | Now |
+| --- | --- | --- | --- |
+| ←/→ | a grapheme; with a selection, to its start or end; over a line's end | the editor: so; a read-only side: nothing; a pane: a code point | Monaco's, everywhere |
+| ↑/↓ | a line, at the column drawn (a tab to its stop); with a selection, from its start or end; past the first or last line, the text's start or end | the editor: by byte; a read-only side: scrolled a line; a pane: by byte | Monaco's; a read-only side moves its caret, the view only following it |
+| Shift+arrows | select | the editor: so; a read-only side and a pane: Shift+↑/↓ went to the next change (the web's `changeKeys.ts` leaves them to the editor) | select |
+| Ctrl+←/→ (Alt on macOS) | `cursorWordLeft`, `cursorWordEndRight`: a run of separators is a word, a lone one between word characters is skipped | the editor: Chromium's words (letters, digits, `_`); the others: nothing | Monaco's |
+| Ctrl+Backspace/Delete | to the word's start or end; two or more spaces before the caret, or any after it, go alone; at a line's end, the break and the next line's indent | Chromium's | Monaco's |
+| Backspace | a code point (an accent after its letter alone), an emoji with its modifiers | a grapheme | Monaco's |
+| Home, End (+Shift) | Home to the first non-blank character, then the line's start | Home to the start; a read-only side: nothing | Monaco's |
+| Ctrl+Home/End (+Shift; Cmd+↑/↓ on macOS) | the text's ends | the editor: so | everywhere |
+| PageUp/PageDown (+Shift) | the caret by the lines shown less two, the view after it | the editor: nothing; a read-only side: scrolled a page; a pane: a page, no Shift | Monaco's |
+| Ctrl+↑/↓ | the view a line, the caret stays | nothing | Monaco's |
+| Ctrl+A | that editor's text | so; Split took the new side always | the side the caret's on |
+| Ctrl+C, Ctrl+X, nothing selected | the caret's line and its break; Cut takes it out | nothing | Monaco's, the read-only sides' Copy too |
+| Ctrl+V of such a line | above the caret's line, the caret staying on its text (`pasteOnNewLine`, by the copy's text as Monaco's in-memory record) | at the caret | Monaco's |
+| A copy of text with tabs | the file's tabs | spaces (the drawn text), in the editor too | the tabs |
+| Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z | undo, redo | so | so |
+| Tab, Shift+Tab | nothing selected: spaces to the next stop of the file's guessed step (`detectIndentation`, kept by `modelTabOptions`), or a tab; a blank line first gets one indent; a selection within a line is replaced by them; over lines, each line's indent to the next or the stop before (`ShiftCommand`), empty lines left, the whole lines still selected | four spaces or a tab at the caret; Shift+Tab nothing | Monaco's |
+| Enter | a break and the line's indent up to the caret, in the file's tabs or spaces | a bare break | Monaco's |
+| Ctrl+Enter, Ctrl+Shift+Enter | a line below or above, with the indent of the line it follows | below without the indent; above nothing | Monaco's |
+| Alt+↑/↓, Shift+Alt+↑/↓ | the selection's lines moved, or copied | nothing | Monaco's |
+| Ctrl+L | the editor: `expandLineSelection`, a line more each time; a read-only side: the app's Fetch all (it yields to typing only) | the editor: nothing | Monaco's in the editor; Fetch all in the others, as before |
+| Ctrl+Shift+K | the editor: delete the lines; any editor: never Push (`isTypingOrEditor`), nor Pull (Ctrl+Shift+L) or Go to the clipboard (Ctrl+V) | the editor: nothing; a read-only side: Push | the editor deletes; in a read-only side or a pane those three do nothing |
+| Double click | the word touching the pointer, a run of separators it's in, or the space between words | Chromium's word | Monaco's |
+| Triple click | the line through the next one's start, its break selected | the line's text | Monaco's |
+| A drag after either | by words (to the start or end of the one the pointer's inside) or by lines, the clicked one kept | the diff: so since 7a321ae7, untested; a pane or the merge output: a character at a time | Monaco's everywhere, tested |
+| Shift+click, middle click (Linux), Shift+wheel, a drag past the edge | extend; paste the primary selection where editable; across; the text comes to the pointer | so | so; the drag tested |
+| Removed lines in Inline, Hunk's hidden stretches, File View's folds | not lines (zones, hidden): the caret steps over them | | a read-only caret steps over them |
+| Split | each side its own caret; the keys the one pressed | | the keys move the side pressed |
+| Typing and the editing keys in a read-only side | nothing | nothing | nothing, tested |
+
+Left, and why: Up, Down, Home and End in wrapped text go by the file's line, not the drawn one ("Differences from the web UI", Editing). The editor's caret going into a folded or hidden stretch opens it, where Monaco's steps over it. The indent step is guessed more simply than Monaco's `guessIndentation` (the commonest step between lines, without its alignment rules), and a wide character is one column to ↑ and ↓ where Monaco counts two. An Enter's indent stays on a line the caret leaves blank (Monaco's `trimAutoWhitespace` takes it away). A read-only side's Copy of a line past 10,000 characters takes the 10,000 drawn; the editor's takes the whole. In Inline a press on a removed line still selects it and puts the caret there, where Monaco's zone has none. Esc stays the app's (it closes the file) with a selection too, as the web's `useAppEscape` took it ahead of Monaco. The Keyboard Shortcuts panel doesn't list these, as the web's doesn't list Monaco's. Not in scope: multiple cursors (Ctrl+D, Alt+click, Ctrl+Alt+↑/↓, Ctrl+Shift+L, and the column selection of Shift+Alt+drag and a middle-button drag), folding beyond File View's, suggestions, and Monaco's command palette (F1).
+
 ## GitVolt 1.5.0 and main (55263b6)
 
 What the web UI gained since the port's base (261a31a), hunk by hunk of `git diff 261a31a..55263b6`:
@@ -388,7 +425,7 @@ is still `gitvolt-gpui` (its folders, app id and keyring service apart from an i
 
 ## Not there yet
 
-By size of the work: checks on macOS and Windows. Neither has been used by hand. Windows 11 has run the release build by script (its views, the fake forge's account, list and a merge request, and videos: below) and its title bar by injected input ("Real input"); macOS only CI's build, tests and screenshots. In the diff: moved-code detection, code lens, and the legacy algorithm the web takes for a large diff with many changes ("Differences from the web UI", the diff's lines).
+By size of the work: checks on macOS and Windows. Neither has been used by hand. Windows 11 has run the release build by script (its views, the fake forge's account, list and a merge request, and videos: below) and its title bar by injected input ("Real input"); macOS only CI's build, tests and screenshots. In the diff: moved-code detection, code lens, and the legacy algorithm the web takes for a large diff with many changes ("Differences from the web UI", the diff's lines). The editors' keys by the drawn line in wrapped text, and Monaco's multiple cursors and column selection ("The editors' keys, against Monaco").
 Videos ran on Windows 11 (`gpui-verify-6/forge-video/windows`): the release build, by script, on a fictional repository's VP9 WebM and H.264 MP4 (640×360 with sound) changed in a commit. Without libmpv each side said so, with Play in the system player and the advice; libmpv was then installed as the advice says (mpv 0.42.0's `libmpv-2.dll`, LGPL build, in a new folder added to the user's `PATH`) while the app ran, and Check again found it with no restart, from the registry's `PATH` (the app's own hadn't the folder). Each side's worker loaded `libmpv-2.dll`, drew its first frame through the section duplicated into it, played, and paused with the controls showing; the sound output opened at the first Play (`AudioSes.dll` loaded in that worker); another file's diff ended both workers and started two; the app exited 0 with no process left. Not checked there: what the sound sounded like, a worker's crash or hang, the job object's limits, the advice's look in the light themes.
 Videos weren't tried on macOS (its libmpv lookup has a unit test only; POSIX shared memory there hasn't run).
 
@@ -523,8 +560,8 @@ Known, in the area that's there:
 - **Interactive rebase:** The action dropdown's rows have no tooltip beside them while the menu's
   on the keyboard. Start, Reset and Take all's keyboard way is the palette, not Tab. A deleted chip's and a dropped row's line is drawn over the text, a little under where Chromium's goes. A stop's
   question from Drop commit (the autostash) is a popover, as it comes after the row's menu closed. The title's chips don't truncate with an ellipsis.
-- **Editing:** a plain editor, not Monaco: no multiple cursors, no suggestions, no blink; Up and Down go by logical line,
-  and so do Home and End in wrapped text. Colours catch up 120 ms after typing. A press on a removed line doesn't
+- **Editing:** an editor with Monaco's keys ("The editors' keys, against Monaco"), not Monaco: no multiple cursors, no
+  suggestions, no blink; Up and Down go by logical line, and so do Home and End in wrapped text. Colours catch up 120 ms after typing. A press on a removed line doesn't
   move the caret. An inline selection can take removed lines too.
 - **Activity log:** Requests and Actions are plain lists, without the web UI's filters and copy-all; there's no performance overlay. Commands has the web's filter, Hide reads, Failed only, count and Copy all, but is read when the tab opens rather than every second while it's open. This build's log files are in its own cache folder (`gitvolt-gpui/logs`; a package build's are GitVolt's, `gitvolt/logs`), with Debug logging and Logs folder on them. Actions lists commands, not every menu row a view adds by itself.
 - **Rendered Markdown:** raw HTML goes through a small parser rather than Chromium's: no adoption agency, only text is fostered out of a table, about 110 named entities, a nesting limit of 100 (Chromium's is 512, and past it they both flatten). `rowspan` is ignored, `ruby` is inline, a picture's `align` doesn't float. Footnotes number across the whole file, where the web's chunks each start again, and no margin breaks at a chunk's end. A checkbox and the disclosure triangle are drawn alike, the focus ring is near; emoji and ↩ come from the system's fonts, a little different in their advances. Positions are within a pixel of Chromium's after a scroll (its scroll snapping), the pane's content 0.19 px off. Find doesn't look in rendered text. `<video>` in Markdown is a box that opens the page or Open in; the `@user` hover card and the flavour by forge come with the forge views. A selection across blocks is by the text's order.

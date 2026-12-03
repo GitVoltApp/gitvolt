@@ -261,7 +261,10 @@ pub(crate) fn history_panel(tab: &Tab, width: f32, cx: &mut Context<GitVolt>) ->
                 .flex_1()
                 .min_h_0()
                 .when(margin > 0., |d| d.child(blame_strip(h, diff, margin, cx)))
-                .child(diff_body(diff, editor - margin, &tab.zoom_input, None, cx))
+                .child({
+                    diff.has_keys.set(tab.keys == crate::app::KeyArea::Diff);
+                    diff_body(diff, editor - margin, &tab.zoom_input, None, cx)
+                })
                 .when_some(if let BlameState::Failed(e) = &h.blame { Some(e.clone()) } else { None }, |d, e| {
                     d.child(
                         div()

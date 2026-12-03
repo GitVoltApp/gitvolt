@@ -166,6 +166,8 @@ pub(crate) struct GitVolt {
     /// A tab being dragged along the strip.
     /// What the primary selection last took from a view, so a click elsewhere doesn't take it back from another program.
     pub(crate) last_primary: Option<String>,
+    /// What an editor's Copy with nothing selected took, a whole line: its paste goes above the caret's line.
+    pub(crate) line_copy: Option<String>,
     /// A text selection's drag past its pane's edge: where the pointer is, while the text comes to it.
     pub(crate) text_drag_at: Option<Point<Pixels>>,
     pub(crate) strip_ui: crate::tabs::strip::StripState,
@@ -307,6 +309,7 @@ impl GitVolt {
             column_drag: None,
             messages: Rc::default(),
             last_primary: None,
+            line_copy: None,
             text_drag_at: None,
             strip_ui: Default::default(),
             saved_columns: serde_json::Value::Null,
@@ -725,7 +728,8 @@ impl Render for GitVolt {
                     cx.stop_propagation();
                     return;
                 }
-                if this.strip_key(k, window, cx)
+                if this.diff_caret_key(k, cx)
+                    || this.strip_key(k, window, cx)
                     || (k.key == "enter" && this.activate_open_in(cx))
                     || this.sidebar_key(k, window, cx)
                     || this.file_list_key(k, window, cx)

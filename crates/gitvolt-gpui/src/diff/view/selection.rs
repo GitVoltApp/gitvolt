@@ -103,14 +103,14 @@ impl DiffState {
             let Some(line) = row_line(data, r, split, sel.old_side) else {
                 continue;
             };
-            let text = line.text.as_ref();
-            let start = if row == from.row { from.byte.min(text.len()) } else { 0 };
-            let end = if row == to.row { to.byte.min(text.len()) } else { text.len() };
+            let len = line.text.len();
+            let start = if row == from.row { from.byte.min(len) } else { 0 };
+            let end = if row == to.row { to.byte.min(len) } else { len };
             if !first || row > from.row && !(skip_removed && (from.row..row).all(removed)) {
                 out.push('\n');
             }
             first = false;
-            out.push_str(text.get(start..end).unwrap_or_default());
+            out.push_str(&line.raw_text(start, end));
         }
         Some(out)
     }
