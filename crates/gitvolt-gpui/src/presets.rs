@@ -317,6 +317,13 @@ pub(crate) struct Reveal {
     list: UniformListScrollHandle,
 }
 
+impl Reveal {
+    /// For the real-input flows (`bench::start_debug_pipe`).
+    pub(crate) fn dump(&self) -> Value {
+        json!({ "row": self.row, "pinned": self.pinned, "branch": self.branch })
+    }
+}
+
 impl Tab {
     pub(crate) fn repo_settings<'a>(&self, profile: &'a Value) -> &'a Value {
         &profile["repos"][self.repo_path.as_str()]

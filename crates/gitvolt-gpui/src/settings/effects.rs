@@ -285,9 +285,9 @@ impl GitVolt {
     pub(crate) fn set_zoom(&mut self, percent: u32, cx: &mut Context<Self>) {
         self.prefs["zoom"] = json!(percent);
         self.save_layout();
-        // Not from inside the window's own update: it relays out as a resize does.
+        // Not from inside the window's own update, which `zoom::apply` updates.
         cx.spawn(async move |this, cx| {
-            cx.update(|_| crate::zoom::set_percent(percent));
+            cx.update(|cx| crate::zoom::apply(percent, cx));
             this.update(cx, |_, cx| cx.notify()).ok();
         })
         .detach();

@@ -604,6 +604,7 @@ impl GitVolt {
             "menu": crate::ui::menu::shown(cx),
             "picker": crate::ui::picker::shown(cx),
             "fork": tab.and_then(|t| t.graph.as_ref()).and_then(|g| g.fork.clone()),
+            "reveal": tab.and_then(|t| t.reveal.as_ref()).map(crate::presets::Reveal::dump),
             "editor": tab.and_then(|t| t.row_editor.as_ref()).map(|e| (e.row_id.clone(), e.name.read(cx).text().to_string(), e.error(cx))),
             "selected": tab.and_then(|t| t.selected),
             "tabs": self.tabs.iter().map(|t| t.name.to_string()).collect::<Vec<_>>(),

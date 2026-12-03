@@ -1,11 +1,10 @@
 //! The zoomed platform: `gpui`'s `Platform`, delegated method by method, its windows opened at the zoom's scale.
 
-use super::{LAST_CURSOR, Resized, SharedWindow, WINDOW, ZoomWindow, scaled_up};
+use super::{LAST_CURSOR, ZoomWindow, scaled_up};
 use anyhow::Result;
 use futures::channel::oneshot;
 use gpui::*;
 use smallvec::SmallVec;
-use std::cell::RefCell;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -20,20 +19,7 @@ impl Platform for Zoomed {
         mut options: WindowParams,
     ) -> anyhow::Result<Box<dyn PlatformWindow>> {
         options.bounds.size = scaled_up(options.bounds.size);
-        let inner = self.0.open_window(handle, options)?;
-        let inner = Rc::new(RefCell::new(inner));
-        let resized: Resized = Rc::default();
-        // Weak: the window goes when GPUI drops it, not with this thread's locals after the display connection's gone.
-        let i2 = Rc::downgrade(&inner);
-        WINDOW.set(Some((
-            Rc::downgrade(&resized),
-            Box::new(move || {
-                let w = i2.upgrade()?;
-                let w = w.borrow();
-                Some((w.content_size(), w.scale_factor()))
-            }),
-        )));
-        Ok(Box::new(ZoomWindow { inner: SharedWindow(inner), resized }))
+        Ok(Box::new(ZoomWindow { inner: self.0.open_window(handle, options)?, out: Rc::default() }))
     }
 
     fn platform_info(&self) -> PlatformInfo {

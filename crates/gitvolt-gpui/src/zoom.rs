@@ -4,7 +4,7 @@
 //! `zoom/window.rs`) is mechanical, one method per trait method of `gpui`'s `Platform` and `PlatformWindow`.
 
 use gpui::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
@@ -143,26 +143,19 @@ pub(crate) fn parse_zoom(raw: Option<u64>) -> Option<u32> {
     raw.map(|n| n as u32).filter(|n| ZOOM_STEPS.contains(n))
 }
 
-type Resized = Rc<RefCell<Option<Box<dyn FnMut(Size<Pixels>, f32)>>>>;
-type ResizedWeak = std::rc::Weak<RefCell<Option<Box<dyn FnMut(Size<Pixels>, f32)>>>>;
-type ReadSize = Box<dyn Fn() -> Option<(Size<Pixels>, f32)>>;
-
-thread_local! {
-    /// The window's resize callback and how to read its true size: what a change of zoom goes through.
-    static WINDOW: RefCell<Option<(ResizedWeak, ReadSize)>> = const { RefCell::new(None) };
-}
-
-/// Sets the zoom before the first window, or for a shown one: it relays out as on a resize. Not from inside a window's
-/// update: `GitVolt::set_zoom` defers it.
+/// Sets the zoom before the first window. A shown one takes it through `apply`.
 pub(crate) fn set_percent(p: u32) {
     ZOOM.store(p, Relaxed);
-    WINDOW.with_borrow(|w| {
-        let Some((resized, read)) = w else { return };
-        let (Some((size_now, scale)), Some(resized)) = (read(), resized.upgrade()) else { return };
-        if let Some(cb) = resized.borrow_mut().as_mut() {
-            cb(scaled_down(size_now), scale * factor());
-        }
-    });
+}
+
+/// Sets the zoom and has every window take it at once, as on a resize: GPUI keeps a window's scale, size and pointer from
+/// the platform's last resize, which a zoom isn't, and laid out with those while input came in at the new zoom. Not from
+/// inside a window's update, which can't update that window: `GitVolt::set_zoom` defers it.
+pub(crate) fn apply(p: u32, cx: &mut App) {
+    set_percent(p);
+    for w in cx.windows() {
+        w.update(cx, |_, window, cx| window.bounds_changed(cx)).ok();
+    }
 }
 
 fn scaled_down(s: Size<Pixels>) -> Size<Pixels> {
@@ -186,6 +179,23 @@ fn up(p: Point<Pixels>) -> Point<Pixels> {
 /// left at 120 % reopens at its size, not 1.2 times it.
 pub(crate) fn in_app_pixels(s: Size<Pixels>) -> Size<Pixels> {
     scaled_down(s)
+}
+
+/// Where the pointer is for GPUI once it's left the window: over nothing in it.
+const OUTSIDE: Point<Pixels> = Point { x: px(-1.), y: px(-1.) };
+
+/// A pointer leaving with no button held, as a move out of the window first. GPUI keeps the last position it had inside,
+/// so the next frame's hover check found it over what it had left and hovered that again: a collapsed row's panel stayed
+/// open once the pointer had left the window from it. Chromium's pointer is over nothing once it's out.
+fn moved_out(e: &PlatformInput) -> Option<PlatformInput> {
+    match e {
+        PlatformInput::MouseExited(x) if x.pressed_button.is_none() => Some(PlatformInput::MouseMove(MouseMoveEvent {
+            position: OUTSIDE,
+            pressed_button: None,
+            modifiers: x.modifiers,
+        })),
+        _ => None,
+    }
 }
 
 fn input_down(e: PlatformInput) -> PlatformInput {
@@ -235,12 +245,10 @@ fn wheel_delta(delta: ScrollDelta, shift: bool) -> ScrollDelta {
     ScrollDelta::Pixels(down(d))
 }
 
-/// The window, shared with what a change of zoom reads.
-struct SharedWindow(Rc<RefCell<Box<dyn PlatformWindow>>>);
-
 struct ZoomWindow {
-    inner: SharedWindow,
-    resized: Resized,
+    inner: Box<dyn PlatformWindow>,
+    /// The pointer's left the window (`moved_out`).
+    out: Rc<Cell<bool>>,
 }
 
 #[cfg(test)]
@@ -257,6 +265,60 @@ mod tests {
         assert_eq!((s.width.as_f32().round(), s.height.as_f32().round()), (1600., 900.));
         assert_eq!(scaled_up(s).width.as_f32().round(), 1920.);
         set_percent(100);
+    }
+
+    #[test]
+    fn at_any_zoom_the_pointer_lands_on_what_is_drawn_under_it() {
+        // A 1600 × 900 window on the screen, at a desktop's 100 % and 125 %; the zoom changed in between, as from the
+        // status bar.
+        let (screen, at) = (size(px(1600.), px(900.)), point(px(613.), px(377.)));
+        for desktop in [1., 1.25] {
+            for zoom in [120, 80, 150, 100] {
+                set_percent(zoom);
+                let (logical, scale, pointer) = (scaled_down(screen), desktop * factor(), down(at));
+                let device = |p: Pixels| (p.as_f32() * scale).round();
+                assert_eq!(device(logical.width), (1600. * desktop).round(), "{zoom}% keeps the window's size");
+                assert_eq!(device(logical.height), (900. * desktop).round());
+                assert_eq!(
+                    (device(pointer.x), device(pointer.y)),
+                    ((613. * desktop).round(), (377. * desktop).round()),
+                    "{zoom}% at {desktop}"
+                );
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn a_zoom_from_the_windows_own_menu_relays_the_window_out(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 0);
+        let relaid = Rc::new(Cell::new(0));
+        let r = relaid.clone();
+        window
+            .update(&mut cx, |_, window, cx| {
+                cx.observe_window_bounds(window, move |_, _, _| r.set(r.get() + 1)).detach()
+            })
+            .unwrap();
+        // Inside the window's update, as the status bar's menu and the zoom keys are.
+        window.update(&mut cx, |v, _, cx| v.set_zoom(120, cx)).unwrap();
+        cx.run_until_parked();
+        assert_eq!((percent(), relaid.get()), (120, 1), "the window read its scale and size again");
+        window.update(&mut cx, |v, _, cx| v.set_zoom(100, cx)).unwrap();
+        cx.run_until_parked();
+        assert_eq!((percent(), relaid.get()), (100, 2));
+    }
+
+    #[test]
+    fn a_pointer_leaving_the_window_moves_out_of_it_unless_a_button_is_held() {
+        let exit = |pressed_button| {
+            PlatformInput::MouseExited(MouseExitEvent {
+                position: point(px(650.), px(229.)),
+                pressed_button,
+                modifiers: Modifiers::default(),
+            })
+        };
+        let Some(PlatformInput::MouseMove(m)) = moved_out(&exit(None)) else { panic!("no move out") };
+        assert_eq!((m.position, m.pressed_button), (OUTSIDE, None));
+        assert!(moved_out(&exit(Some(MouseButton::Left))).is_none(), "a drag keeps its pointer");
     }
 
     #[test]
