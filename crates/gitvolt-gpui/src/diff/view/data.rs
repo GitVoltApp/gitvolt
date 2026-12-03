@@ -3,12 +3,13 @@
 use super::SAVED_PREFS;
 use super::state::{Binary, Notice};
 use crate::diff::Contents;
-use crate::diff::anchors::Anchors;
 use crate::diff::image::decode_side;
+use crate::diff::kept::Kept;
 use crate::diff::language::highlight_language;
+use crate::diff::lines::{LineChange, Lines, Texts as LineTexts, js_trim};
 use crate::diff::model::{
-    Line, Mode, Row, RowKind, Side, clear_marks, key_of, line_diff_deadline, line_ops_kept, mark_words,
-    mark_words_from, split_lines,
+    Line, Mode, Row, RowKind, Side, change_ops, clear_changes, line_diff, line_diff_deadline, mark_changes,
+    split_lines, strip,
 };
 use crate::diff::textmate::{Span, Tokenizer};
 use gpui::*;
@@ -78,8 +79,10 @@ pub(crate) struct DiffData {
     pub(crate) waiting: Option<(bool, bool)>,
     /// The texts as they are, their lines not compared yet (`build_showing`): no ops, no marks.
     pub(crate) unaligned: bool,
-    /// What a long file's line up was made of, for the next keystroke's (`Anchors`).
-    pub(super) anchors: Option<Anchors>,
+    /// What changed, Monaco's way: `ops` are its lines.
+    pub(super) changes: Vec<LineChange>,
+    /// What a long file's diff was made of, for the next keystroke's (`Kept`).
+    pub(super) kept: Option<Kept>,
 }
 
 /// How long a file's lines may take to compare before its text shows without them (`DiffData::build_showing`).
@@ -118,9 +121,10 @@ impl DiffData {
         eol_only: EolOnly,
     ) -> Self {
         let (old_raw, new_raw) = (split_lines(old), split_lines(new));
-        let (ops, anchors) = line_ops_kept(&old_raw, &new_raw, ignore_whitespace);
+        let (changes, kept) = line_diff(&old_raw, &new_raw, ignore_whitespace);
+        let ops = change_ops(&changes, old_raw.len(), new_raw.len());
         let (mut a, mut b) = (Side::new(old), Side::new(new));
-        mark_words(&ops, &old_raw, &new_raw, &mut a, &mut b);
+        mark_changes(&changes, &old_raw, &new_raw, &mut a, &mut b);
         let widest = a.lines.iter().chain(&b.lines).map(|l| l.text.len()).max().unwrap_or(0);
         Self {
             old: a,
@@ -133,7 +137,8 @@ impl DiffData {
             raw: None,
             waiting: None,
             unaligned: false,
-            anchors,
+            changes,
+            kept,
         }
     }
 
@@ -151,10 +156,10 @@ impl DiffData {
     ) -> Self {
         let start = Instant::now();
         let (old_raw, new_raw) = (split_lines(old), split_lines(new));
-        let (mut a, mut b, (ops, anchors)) = std::thread::scope(|s| {
+        let (mut a, mut b, (changes, kept)) = std::thread::scope(|s| {
             let (tx, rx) = std::sync::mpsc::channel();
             let (old_lines, new_lines) = (&old_raw, &new_raw);
-            s.spawn(move || tx.send(line_ops_kept(old_lines, new_lines, ignore_whitespace)).ok());
+            s.spawn(move || tx.send(line_diff(old_lines, new_lines, ignore_whitespace)).ok());
             let (a, b) = (Side::new(old), Side::new(new));
             let ops = match rx.recv_timeout(wait.saturating_sub(start.elapsed())) {
                 Ok(ops) => ops,
@@ -171,14 +176,16 @@ impl DiffData {
                         raw: None,
                         waiting: None,
                         unaligned: true,
-                        anchors: None,
+                        changes: Vec::new(),
+                        kept: None,
                     });
                     rx.recv().unwrap_or_default()
                 }
             };
             (a, b, ops)
         });
-        mark_words(&ops, &old_raw, &new_raw, &mut a, &mut b);
+        let ops = change_ops(&changes, old_raw.len(), new_raw.len());
+        mark_changes(&changes, &old_raw, &new_raw, &mut a, &mut b);
         let widest = a.lines.iter().chain(&b.lines).map(|l| l.text.len()).max().unwrap_or(0);
         Self {
             old: a,
@@ -191,7 +198,8 @@ impl DiffData {
             raw: None,
             waiting: None,
             unaligned: false,
-            anchors,
+            changes,
+            kept,
         }
     }
 
@@ -209,7 +217,8 @@ impl DiffData {
             raw: Some((old.unwrap_or("").into(), new.unwrap_or("").into())),
             waiting: Some((old.is_some(), new.is_some())),
             unaligned: false,
-            anchors: None,
+            changes: Vec::new(),
+            kept: None,
         }
     }
 
@@ -225,7 +234,7 @@ impl DiffData {
 
     /// After typing: what `build` makes of `after`, from `self`, built of `before` against the same `old`. The two texts
     /// differ in one stretch, found by their common start and end; only its lines are made anew. A long file's lines are
-    /// compared again only between the anchors around it (`Anchors::rebuild`) and only the ops that changed are marked
+    /// compared again only around it (`Kept::rebuild`) and only the changes that changed are marked
     /// again; a short one's are all compared again, Monaco's way. The texts are the editor's ropes, read in place: neither
     /// is copied whole.
     pub(crate) fn rebuild(mut self, old: Option<&str>, before: &Rope, after: &Rope, ignore_whitespace: bool) -> Self {
@@ -242,43 +251,53 @@ impl DiffData {
         let added: Vec<Cow<'_, str>> = (first..=last_after).map(|j| rope_line(after, j)).collect();
         let added: Vec<&str> = added.iter().map(|l| l.as_ref()).collect();
         let long = old_raw.len() + after.len_lines() >= crate::diff::lines::DP_MAX_LINES;
-        let Some(mut anchors) = self.anchors.take().filter(|_| long) else {
+        let Some(mut kept) = self.kept.take().filter(|_| long) else {
             let lines = rope_lines(after);
             let new_raw: Vec<&str> = lines.iter().map(|l| l.as_ref()).collect();
-            clear_marks(&self.ops, &mut self.old, &mut self.new);
+            clear_changes(&self.changes, &mut self.old, &mut self.new);
             self.splice_widest(first, last_before + 1, &added);
-            let (ops, anchors) = line_ops_kept(&old_raw, &new_raw, ignore_whitespace);
-            (self.ops, self.anchors) = (ops, anchors);
-            mark_words(&self.ops, &old_raw, &new_raw, &mut self.old, &mut self.new);
+            let (changes, kept) = line_diff(&old_raw, &new_raw, ignore_whitespace);
+            self.ops = change_ops(&changes, old_raw.len(), new_raw.len());
+            mark_changes(&changes, &old_raw, &new_raw, &mut self.old, &mut self.new);
+            (self.changes, self.kept) = (changes, kept);
             self.raw = None;
             return self;
         };
-        let old_keys: Vec<&str> = old_raw.iter().map(|l| key_of(l, ignore_whitespace)).collect();
-        let added_keys: Vec<&str> = added.iter().map(|l| key_of(l, ignore_whitespace)).collect();
-        let mut ops = self.ops.clone();
+        let old_lines: Vec<&str> = old_raw.iter().map(|l| strip(l)).collect();
+        let old_keys: Vec<&str> = old_raw.iter().map(|l| js_trim(l)).collect();
+        let added_keys: Vec<&str> = added.iter().map(|l| js_trim(l)).collect();
         let key = |j: usize| match rope_line(after, j) {
-            Cow::Borrowed(l) => Cow::Borrowed(key_of(l, ignore_whitespace)),
-            Cow::Owned(l) => Cow::Owned(key_of(&l, ignore_whitespace).to_string()),
+            Cow::Borrowed(l) => Cow::Borrowed(js_trim(l)),
+            Cow::Owned(l) => Cow::Owned(js_trim(&l).to_string()),
         };
-        let (fresh, replaced) =
-            anchors.rebuild(&mut ops, &old_keys, first..last_before + 1, &added_keys, key, line_diff_deadline());
-        // The replaced ops' marks go while the new side's lines are still as they were; the new ops' come from their lines.
-        clear_marks(&self.ops[replaced], &mut self.old, &mut self.new);
+        let new_lines = RopeLines(after);
+        let t = LineTexts { old: &old_lines, new: &new_lines, ignore_whitespace };
+        let gone = last_before + 1 - first;
+        let Some(changes) = kept.rebuild(&t, &old_keys, first, gone, &added_keys, key, line_diff_deadline()) else {
+            return Self::build(old, Some(&after.to_string()), ignore_whitespace, self.encoding, self.eol_only);
+        };
+        // The changes before the edit that stayed as they were keep their marks, and those after it; the others' go while
+        // the new side's lines are still as they were, and the new ones' come from their lines.
+        let (by, edit_end) = (added.len() as isize - gone as isize, first + added.len());
+        let prev = &self.changes;
+        let mut k = 0;
+        while k < prev.len() && k < changes.len() && prev[k] == changes[k] && changes[k].new.end <= first {
+            k += 1;
+        }
+        let mut s = 0;
+        while s < prev.len() - k
+            && s < changes.len() - k
+            && changes[changes.len() - 1 - s].new.start >= edit_end
+            && same_moved(&prev[prev.len() - 1 - s], &changes[changes.len() - 1 - s], by)
+        {
+            s += 1;
+        }
+        let gone_changes = self.changes[k..self.changes.len() - s].to_vec();
+        clear_changes(&gone_changes, &mut self.old, &mut self.new);
         self.splice_widest(first, last_before + 1, &added);
-        self.ops = ops;
-        self.anchors = Some(anchors);
-        // Equal lines carry no marks: a long run at either end needn't be read.
-        let fresh = &self.ops[fresh];
-        let changed = |op: &DiffOp| !matches!(op, DiffOp::Equal { .. });
-        let fresh = match (fresh.iter().position(changed), fresh.iter().rposition(changed)) {
-            (Some(s), Some(e)) => &fresh[s..=e],
-            _ => &[][..],
-        };
-        let lines = fresh.first().zip(fresh.last()).map(|(f, l)| f.new_range().start..l.new_range().end);
-        let lines = lines.unwrap_or(0..0);
-        let raw: Vec<Cow<'_, str>> = lines.clone().map(|j| rope_line(after, j)).collect();
-        let raw: Vec<&str> = raw.iter().map(|l| l.as_ref()).collect();
-        mark_words_from(fresh, &old_raw, &raw, lines.start, &mut self.old, &mut self.new);
+        mark_changes(&changes[k..changes.len() - s], &old_raw, &new_lines, &mut self.old, &mut self.new);
+        self.ops = change_ops(&changes, old_raw.len(), after.len_lines());
+        (self.changes, self.kept) = (changes, Some(kept));
         self.raw = None;
         self
     }
@@ -294,6 +313,30 @@ impl DiffData {
             self.new.lines[from..from + raw.len()].iter().map(|l| l.text.len()).fold(self.widest, usize::max)
         };
     }
+}
+
+/// A rope's lines, as `Lines` reads them: without their `\r`.
+struct RopeLines<'a>(&'a Rope);
+
+impl Lines for RopeLines<'_> {
+    fn count(&self) -> usize {
+        self.0.len_lines()
+    }
+    fn line(&self, i: usize) -> Cow<'_, str> {
+        match rope_line(self.0, i) {
+            Cow::Borrowed(l) => Cow::Borrowed(strip(l)),
+            Cow::Owned(l) => Cow::Owned(strip(&l).to_string()),
+        }
+    }
+}
+
+/// `b` is `a` with its new lines moved down `by`.
+fn same_moved(a: &LineChange, b: &LineChange, by: isize) -> bool {
+    let m = |n: usize| n.wrapping_add_signed(by);
+    a.old == b.old
+        && (m(a.new.start)..m(a.new.end)) == b.new
+        && a.inner.len() == b.inner.len()
+        && a.inner.iter().zip(&b.inner).all(|(x, y)| x.moved(by) == *y)
 }
 
 /// A rope's line `j` without its `\n`, as `split_lines` cuts a string: borrowed, but for one that spans two chunks.

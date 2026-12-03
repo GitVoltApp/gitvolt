@@ -97,7 +97,7 @@ fn a_long_files_keystroke_rebuild_is_a_whole_builds_whatever_is_typed() {
         let old = old.join("\n");
         let mut text = new.join("\n");
         let mut data = DiffData::build(Some(&old), Some(&text), ignore_whitespace, "UTF-8".into(), None);
-        assert!(data.anchors.is_some(), "long enough to be lined up by anchors");
+        assert!(data.kept.is_some(), "long enough to be lined up by anchors");
         for n in 0..60 {
             let before = text.clone();
             let at = next(text.len() + 1);
@@ -142,7 +142,7 @@ fn a_long_files_keystroke_rebuild_is_a_whole_builds_whatever_is_typed() {
 #[test]
 fn a_keystrokes_rebuild_from_ropes_of_many_chunks_is_a_whole_builds() {
     let old: String = (0..3000).map(|i| format!("line {i} é😀\n")).collect();
-    let mut text = Rope::from_str(&old.replace("line 1", "LINE 1"));
+    let mut text = Rope::from_str(&old.replace("line 1 ", "LINE 1 ").replace("line 2000 ", "LINE 2000 "));
     let mut data = DiffData::build(Some(&old), Some(&text.to_string()), false, "UTF-8".into(), None);
     // Edits near the start, at the end, across many chunks, a whole line taken and given back, and none.
     let edits: &[(usize, usize, &str)] =
@@ -162,7 +162,7 @@ fn a_keystrokes_rebuild_from_ropes_of_many_chunks_is_a_whole_builds() {
 #[test]
 fn a_slow_diff_shows_its_text_first_then_what_build_makes() {
     let old: String = (0..4000).map(|i| format!("line {i}\n")).collect();
-    let new = old.replace("line 1", "LINE 1");
+    let new = old.replace("line 1\n", "LINE 1\n").replace("line 2000\n", "LINE 2000\n");
     let mut early = None;
     let built =
         DiffData::build_showing(Some(&old), Some(&new), false, "UTF-8".into(), None, std::time::Duration::ZERO, |d| {

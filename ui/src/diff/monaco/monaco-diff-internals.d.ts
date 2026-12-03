@@ -1,5 +1,5 @@
-// Types for the Monaco internals diffWork.ts and deletedZone.ts use (monaco-editor ships none for
-// them): only the members they use.
+// Types for the Monaco internals diffWork.ts, deletedZone.ts and monacoDiffs.test.ts use (monaco-editor ships
+// none for them): only the members they use.
 declare module 'monaco-editor/editor/standalone/browser/standaloneServices' {
   export const StandaloneServices: { get(id: object): unknown };
 }
@@ -10,6 +10,18 @@ declare module 'monaco-editor/editor/browser/widget/diffEditor/diffProviderFacto
 
 declare module 'monaco-editor/editor/common/services/editorWorker' {
   export const IEditorWorkerService: object;
+}
+
+declare module 'monaco-editor/editor/common/diff/linesDiffComputers' {
+  interface RangeLike { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number }
+  interface LineRangeLike { startLineNumber: number; endLineNumberExclusive: number }
+  interface LinesDiffLike {
+    changes: { original: LineRangeLike; modified: LineRangeLike; innerChanges: { originalRange: RangeLike; modifiedRange: RangeLike }[] | undefined }[];
+  }
+  interface LinesDiffComputer {
+    computeDiff(original: string[], modified: string[], options: { ignoreTrimWhitespace: boolean; maxComputationTimeMs: number; computeMoves: boolean }): LinesDiffLike;
+  }
+  export const linesDiffComputers: { getDefault(): LinesDiffComputer; getLegacy(): LinesDiffComputer };
 }
 
 declare module 'monaco-editor/editor/browser/widget/diffEditor/components/diffEditorViewZones/renderLines' {

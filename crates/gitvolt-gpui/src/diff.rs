@@ -4,6 +4,7 @@ mod anchors;
 pub(crate) mod edit;
 mod hex;
 pub(crate) mod image;
+mod kept;
 pub(crate) mod language;
 mod languages;
 mod lines;

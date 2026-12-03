@@ -1,9 +1,11 @@
 //! What a diff shows, with no window: both sides' lines, how they align, the words that changed in
 //! them, and the rows each mode draws.
 
+use super::kept::Kept;
+use super::lines::{LineChange, Lines, SeqDiff, Span as Run, TextRange};
 use super::textmate::Span;
 use gpui::{Hsla, Rgba, SharedString};
-use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
+use similar::DiffOp;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -13,10 +15,7 @@ const MAX_LINE_CHARS: usize = 10_000;
 /// Hunk mode's unchanged regions (`HUNK_REGIONS`, ui/src/diff/options.ts).
 const CONTEXT_LINES: usize = 3;
 const MIN_HIDDEN: usize = 3;
-/// A change bigger than this gets no word-level marks: comparing it would take too long to help.
-const MAX_WORD_DIFF_BYTES: usize = 64 * 1024;
 const LINE_DIFF_LIMIT: Duration = Duration::from_secs(3);
-const WORD_DIFF_LIMIT: Duration = Duration::from_millis(200);
 
 /// One line as drawn: tabs expanded. Spans and marks are byte offsets into `text`.
 #[derive(Clone)]
@@ -228,20 +227,14 @@ fn blank_guides(lines: &mut [Line], before: u16, after: u16) {
     }
 }
 
-/// What `mark_words` set for `ops`, cleared: the marks and tints of every changed line.
-pub(super) fn clear_marks(ops: &[DiffOp], old: &mut Side, new: &mut Side) {
-    for op in ops.iter().filter(|op| !matches!(op, DiffOp::Equal { .. })) {
-        for line in old.lines[op.old_range()].iter_mut().chain(&mut new.lines[op.new_range()]) {
+/// What `mark_changes` set for `changes`, cleared.
+pub(super) fn clear_changes(changes: &[LineChange], old: &mut Side, new: &mut Side) {
+    for c in changes {
+        for line in old.lines[c.old.clone()].iter_mut().chain(&mut new.lines[c.new.clone()]) {
             line.marks.clear();
             line.to_end = None;
         }
     }
-}
-
-/// Compares lines by what's left without their ends' whitespace (`ignoreTrimWhitespace`). Borrowed: a big file's keystroke
-/// copied every line of both sides here.
-fn keys<'a>(side: &[&'a str], ignore_whitespace: bool) -> Vec<&'a str> {
-    side.iter().map(|l| key_of(l, ignore_whitespace)).collect()
 }
 
 pub(super) fn split_lines(text: Option<&str>) -> Vec<&str> {
@@ -251,36 +244,33 @@ pub(super) fn split_lines(text: Option<&str>) -> Vec<&str> {
     }
 }
 
-/// How the lines line up: Monaco's way for a small file (`super::lines`, so the rows are the web's), past it Myers
-/// between the lines found once on each side (`super::anchors`), with what a keystroke's line up starts from.
-pub(super) fn line_ops_kept(
-    old: &[&str],
-    new: &[&str],
-    ignore_whitespace: bool,
-) -> (Vec<DiffOp>, Option<super::anchors::Anchors>) {
-    let (a, b) = (keys(old, ignore_whitespace), keys(new, ignore_whitespace));
+/// What changed, Monaco's way (`super::lines`), so the rows and marks are the web's; a long file's kept piece by piece for
+/// the next keystroke's (`super::kept`).
+pub(super) fn line_diff(old: &[&str], new: &[&str], ignore_whitespace: bool) -> (Vec<LineChange>, Option<Kept>) {
+    let (a, b): (Vec<&str>, Vec<&str>) =
+        (old.iter().map(|l| strip(l)).collect(), new.iter().map(|l| strip(l)).collect());
+    let deadline = Instant::now() + LINE_DIFF_LIMIT;
     if a.len() + b.len() < super::lines::DP_MAX_LINES {
-        let raw_a: Vec<&str> = old.iter().map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
-        let raw_b: Vec<&str> = new.iter().map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
-        let ops =
-            super::lines::monaco_ops(&super::lines::Sides { keys_a: &a, keys_b: &b, raw_a: &raw_a, raw_b: &raw_b });
-        return (ops, None);
+        return (super::lines::diff(&a, &b, ignore_whitespace, deadline), None);
     }
-    let (ops, anchors) = super::anchors::Anchors::build(&a, &b, Instant::now() + LINE_DIFF_LIMIT);
-    (ops, Some(anchors))
+    Kept::build(&a, &b, ignore_whitespace, deadline)
+}
+
+/// The changes as ops, with the equal runs between them.
+pub(super) fn change_ops(changes: &[LineChange], n: usize, m: usize) -> Vec<DiffOp> {
+    let diffs: Vec<SeqDiff> = changes
+        .iter()
+        .map(|c| SeqDiff::new(Run::new(c.old.start, c.old.end), Run::new(c.new.start, c.new.end)))
+        .collect();
+    super::anchors::ops_of(&diffs, n, m)
 }
 
 #[cfg(test)]
 pub(super) fn line_ops(old: &[&str], new: &[&str], ignore_whitespace: bool) -> Vec<DiffOp> {
-    line_ops_kept(old, new, ignore_whitespace).0
+    change_ops(&line_diff(old, new, ignore_whitespace).0, old.len(), new.len())
 }
 
-/// A line's key, as `keys` makes it.
-pub(super) fn key_of(line: &str, ignore_whitespace: bool) -> &str {
-    if ignore_whitespace { line.trim() } else { line.strip_suffix('\r').unwrap_or(line) }
-}
-
-/// How long a keystroke's line up may take, as a whole build's.
+/// How long a keystroke's diff may take, as a whole build's.
 pub(super) fn line_diff_deadline() -> Instant {
     Instant::now() + LINE_DIFF_LIMIT
 }
@@ -301,233 +291,70 @@ pub(super) fn unaligned_rows(old: &Side, new: &Side, split: bool) -> Vec<Row> {
     }
 }
 
-/// A word, or one character of anything else: what a change is marked in.
-fn tokens(text: &str) -> Vec<(usize, &str)> {
-    let mut out = Vec::new();
-    let mut start = None;
-    for (i, c) in text.char_indices() {
-        if c.is_alphanumeric() || c == '_' {
-            start.get_or_insert(i);
-        } else {
-            if let Some(s) = start.take() {
-                out.push((s, &text[s..i]));
-            }
-            out.push((i, &text[i..i + c.len_utf8()]));
-        }
-    }
-    if let Some(s) = start {
-        out.push((s, &text[s..]));
-    }
-    out
-}
-
-type Ranges = Vec<(usize, usize)>;
-
-/// `getBoundaryScore`'s worth of the place between two characters: higher, a better place for a change to start or end.
-fn boundary_score(text: &[u8], at: usize) -> u32 {
-    let category = |b: Option<&u8>| match b {
-        None => (0, 10),
-        Some(b) if b.is_ascii_lowercase() => (1, 0),
-        Some(b) if b.is_ascii_uppercase() => (2, 0),
-        Some(b) if b.is_ascii_digit() => (3, 0),
-        Some(b',' | b';') => (4, 30),
-        Some(b' ' | b'\t') => (5, 3),
-        Some(b'\n' | b'\r') => (6, 10),
-        Some(_) => (7, 2),
-    };
-    let (before, after) = (category(at.checked_sub(1).and_then(|i| text.get(i))), category(text.get(at)));
-    u32::from(before.0 != after.0) * 10 + before.1 + after.1
-}
-
-/// Monaco's `shiftSequenceDiffs`: a change on one side only can often lie a few characters earlier and mean the same (`rank or ` and
-/// ` rank or`): it takes the best place, and the earliest of those.
-fn shift_left(text: &str, (mut start, mut end): (usize, usize)) -> (usize, usize) {
-    let bytes = text.as_bytes();
-    let (mut best, mut best_score) = ((start, end), boundary_score(bytes, start) + boundary_score(bytes, end));
-    while start > 0 && end > start && bytes[start - 1] == bytes[end - 1] && bytes[start - 1].is_ascii() {
-        start -= 1;
-        end -= 1;
-        let score = boundary_score(bytes, start) + boundary_score(bytes, end);
-        if score >= best_score {
-            (best, best_score) = ((start, end), score);
-        }
-    }
-    best
-}
-
-/// The byte ranges that differ between `old` and `new`, on each side.
-fn word_changes(old: &str, new: &str) -> (Ranges, Ranges) {
-    if old.len() + new.len() > MAX_WORD_DIFF_BYTES {
-        return (Vec::new(), Vec::new());
-    }
-    let (a, b) = (tokens(old), tokens(new));
-    let (ta, tb): (Vec<&str>, Vec<&str>) = (a.iter().map(|t| t.1).collect(), b.iter().map(|t| t.1).collect());
-    let range = |list: &[(usize, &str)], total: usize, from: usize, to: usize| {
-        let start = list.get(from).map_or(total, |t| t.0);
-        let end = list.get(to).map_or(total, |t| t.0);
-        (start, end)
-    };
-    let (mut left, mut right): (Ranges, Ranges) = (Vec::new(), Vec::new());
-    let push = |list: &mut Vec<(usize, usize)>, r: (usize, usize)| {
-        if r.1 > r.0 {
-            match list.last_mut() {
-                Some(l) if l.1 == r.0 => l.1 = r.1,
-                _ => list.push(r),
-            }
-        }
-    };
-    for op in capture_diff_slices_deadline(Algorithm::Myers, &ta, &tb, Some(Instant::now() + WORD_DIFF_LIMIT)) {
-        match op {
-            DiffOp::Equal { .. } => {}
-            DiffOp::Delete { old_index, old_len, .. } => {
-                push(&mut left, shift_left(old, range(&a, old.len(), old_index, old_index + old_len)))
-            }
-            DiffOp::Insert { new_index, new_len, .. } => {
-                push(&mut right, shift_left(new, range(&b, new.len(), new_index, new_index + new_len)))
-            }
-            DiffOp::Replace { old_index, old_len, new_index, new_len } => {
-                push(&mut left, range(&a, old.len(), old_index, old_index + old_len));
-                push(&mut right, range(&b, new.len(), new_index, new_index + new_len));
-            }
-        }
-    }
-    (left, right)
-}
-
-/// The word marks of every replaced block: line by line when its sides have as many lines,
-/// else over the whole block's text. A block with lines on one side only is changed whole.
-pub(super) fn mark_words(ops: &[DiffOp], old_raw: &[&str], new_raw: &[&str], old: &mut Side, new: &mut Side) {
-    mark_words_from(ops, old_raw, new_raw, 0, old, new);
-}
-
-/// `mark_words`, `new_raw` being the new side's lines from line `new_at` on.
-pub(super) fn mark_words_from(
-    ops: &[DiffOp],
-    old_raw: &[&str],
-    new_raw: &[&str],
-    new_at: usize,
-    old: &mut Side,
-    new: &mut Side,
-) {
-    let new_raw = |i: usize| new_raw[i - new_at];
-    for op in ops {
-        match *op {
-            DiffOp::Delete { old_index, old_len, .. } => {
-                old.lines[old_index..old_index + old_len].iter_mut().for_each(|l| l.to_end = Some(0))
-            }
-            DiffOp::Insert { new_index, new_len, .. } => {
-                new.lines[new_index..new_index + new_len].iter_mut().for_each(|l| l.to_end = Some(0))
-            }
-            _ => {}
-        }
-        let DiffOp::Replace { old_index, old_len, new_index, new_len } = *op else { continue };
-        if old_len == new_len {
-            for i in 0..old_len {
-                let (l, r) = word_changes(strip(old_raw[old_index + i]), strip(new_raw(new_index + i)));
-                old.lines[old_index + i].marks = display_marks(&old.lines[old_index + i], &l);
-                new.lines[new_index + i].marks = display_marks(&new.lines[new_index + i], &r);
-            }
-        } else if let Some(pairs) = align_lines(
-            &old_raw[old_index..old_index + old_len],
-            &(new_index..new_index + new_len).map(new_raw).collect::<Vec<_>>(),
-        ) {
-            old.lines[old_index..old_index + old_len].iter_mut().for_each(|l| l.to_end = Some(0));
-            new.lines[new_index..new_index + new_len].iter_mut().for_each(|l| l.to_end = Some(0));
-            for (o, n) in pairs {
-                let (o, n) = (old_index + o, new_index + n);
-                let (l, r) = word_changes(strip(old_raw[o]), strip(new_raw(n)));
-                old.lines[o].to_end = None;
-                new.lines[n].to_end = None;
-                old.lines[o].marks = display_marks(&old.lines[o], &l);
-                new.lines[n].marks = display_marks(&new.lines[n], &r);
-            }
-        } else {
-            let (a, b) = (
-                old_raw[old_index..old_index + old_len].iter().map(|l| strip(l)).collect::<Vec<_>>().join("\n"),
-                (new_index..new_index + new_len).map(|i| strip(new_raw(i))).collect::<Vec<_>>().join("\n"),
-            );
-            let (l, r) = word_changes(&a, &b);
-            spread_marks(&a, &l, old, old_index);
-            spread_marks(&b, &r, new, new_index);
-        }
-    }
-}
-
-/// A block of unequal sides, line to line by the words they share: what Monaco's inner changes come to, a line with a partner marked
-/// in its words and the rest changed whole. Equally good, the later lines pair. `None`: too big a block to compare.
-fn align_lines(old: &[&str], new: &[&str]) -> Option<Vec<(usize, usize)>> {
-    const MAX_CELLS: usize = 2500;
-    let bytes: usize = old.iter().chain(new).map(|l| l.len()).sum();
-    if old.len() * new.len() > MAX_CELLS || bytes > MAX_WORD_DIFF_BYTES {
-        return None;
-    }
-    let words = |line: &&str| -> Vec<String> {
-        let mut list: Vec<String> =
-            tokens(strip(line)).into_iter().map(|t| t.1.to_string()).filter(|t| !t.trim().is_empty()).collect();
-        list.sort_unstable();
-        list
-    };
-    let (a, b): (Vec<_>, Vec<_>) = (old.iter().map(words).collect(), new.iter().map(words).collect());
-    let shared = |x: &[String], y: &[String]| {
-        let (mut i, mut j, mut n) = (0, 0, 0u32);
-        while i < x.len() && j < y.len() {
-            match x[i].cmp(&y[j]) {
-                std::cmp::Ordering::Less => i += 1,
-                std::cmp::Ordering::Greater => j += 1,
-                std::cmp::Ordering::Equal => {
-                    (i, j, n) = (i + 1, j + 1, n + 1);
-                }
-            }
-        }
-        n
-    };
-    let mut best = vec![vec![0u32; b.len() + 1]; a.len() + 1];
-    for i in 1..=a.len() {
-        for j in 1..=b.len() {
-            let score = shared(&a[i - 1], &b[j - 1]);
-            let pair = if score > 0 { best[i - 1][j - 1] + score } else { 0 };
-            best[i][j] = pair.max(best[i - 1][j]).max(best[i][j - 1]);
-        }
-    }
-    let (mut i, mut j, mut pairs) = (a.len(), b.len(), Vec::new());
-    while i > 0 && j > 0 {
-        let score = shared(&a[i - 1], &b[j - 1]);
-        if score > 0 && best[i][j] == best[i - 1][j - 1] + score {
-            pairs.push((i - 1, j - 1));
-            (i, j) = (i - 1, j - 1);
-        } else if best[i][j] == best[i][j - 1] {
-            j -= 1;
-        } else {
-            i -= 1;
-        }
-    }
-    Some(pairs)
-}
-
-fn strip(line: &str) -> &str {
+pub(super) fn strip(line: &str) -> &str {
     line.strip_suffix('\r').unwrap_or(line)
 }
 
-fn display_marks(line: &Line, marks: &[(usize, usize)]) -> Vec<(u32, u32)> {
-    marks.iter().map(|m| (line.display(m.0 as u32), line.display(m.1 as u32))).filter(|m| m.1 > m.0).collect()
+/// The byte of `text` at UTF-16 column `col`.
+fn byte_at(text: &str, col: usize) -> usize {
+    if text.is_ascii() {
+        return col.min(text.len());
+    }
+    let mut units = 0;
+    for (i, c) in text.char_indices() {
+        if units >= col {
+            return i;
+        }
+        units += c.len_utf16();
+    }
+    text.len()
 }
 
-/// Marks in a block's joined text → the marks of the lines they fall in.
-fn spread_marks(joined: &str, marks: &[(usize, usize)], side: &mut Side, first: usize) {
-    let mut start = 0;
-    for (n, text) in joined.split('\n').enumerate() {
-        let end = start + text.len();
-        let line = &mut side.lines[first + n];
-        // What goes on past the line's end is `to_end`'s, not a mark over it too.
-        let on = |m: &&(usize, usize)| m.0 <= end && m.1 > end;
-        let here: Vec<(usize, usize)> = marks
-            .iter()
-            .filter(|m| m.0 < end && m.1 > start && !on(m))
-            .map(|m| (m.0.max(start) - start, m.1.min(end) - start))
-            .collect();
-        line.marks = display_marks(line, &here);
-        line.to_end = marks.iter().find(|m| on(m)).map(|m| line.display((m.0.max(start) - start) as u32));
-        start = end + 1;
+/// The marks of `changes`, as Monaco decorates them: a change with lines on one side only tints them whole; any other
+/// marks its runs of changed characters that start in its lines, on to the row's end where one goes on past a line's.
+pub(super) fn mark_changes(
+    changes: &[LineChange],
+    old_raw: &dyn Lines,
+    new_raw: &dyn Lines,
+    old: &mut Side,
+    new: &mut Side,
+) {
+    for c in changes {
+        if c.old.is_empty() || c.new.is_empty() {
+            for line in old.lines[c.old.clone()].iter_mut().chain(&mut new.lines[c.new.clone()]) {
+                line.to_end = Some(0);
+            }
+            continue;
+        }
+        for i in &c.inner {
+            if c.old.contains(&(i.old.start.line - 1)) {
+                mark_range(old, old_raw, i.old);
+            }
+            if c.new.contains(&(i.new.start.line - 1)) {
+                mark_range(new, new_raw, i.new);
+            }
+        }
+    }
+}
+
+fn mark_range(side: &mut Side, raw: &dyn Lines, r: TextRange) {
+    for n in r.start.line..=r.end.line.min(side.lines.len()) {
+        let text = raw.line(n - 1);
+        let text = strip(&text);
+        let from = if n == r.start.line { byte_at(text, r.start.col - 1) } else { 0 };
+        let line = &mut side.lines[n - 1];
+        let from = line.display(from as u32);
+        if n < r.end.line {
+            line.to_end = Some(line.to_end.map_or(from, |t| t.min(from)));
+            continue;
+        }
+        let to = line.display(byte_at(text, r.end.col - 1) as u32);
+        if to > from {
+            match line.marks.last_mut() {
+                Some(m) if m.1 >= from => m.1 = m.1.max(to),
+                _ => line.marks.push((from, to)),
+            }
+        }
     }
 }
 

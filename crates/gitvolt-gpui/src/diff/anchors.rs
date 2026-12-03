@@ -7,7 +7,8 @@
 //! decide it: a keystroke works the anchors out again (hashes, then the run), keeps every stretch whose anchors and lines
 //! are as they were, and compares only the others.
 
-use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
+use super::lines::{SeqDiff, Span};
+use similar::DiffOp;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher};
 use std::ops::Range;
@@ -27,7 +28,8 @@ fn key_hash(key: &str) -> u128 {
 /// What the line up of two texts was made of, kept for the next keystroke's.
 #[derive(Clone)]
 pub(crate) struct Anchors {
-    /// The new side's lines' keys, hashed (the old side's don't change).
+    /// Each side's lines' keys, hashed.
+    old_hash: Vec<u128>,
     new_hash: Vec<u128>,
     /// The old side's keys: the line it's on when it's on one only.
     old_once: HashMap<u128, Option<u32>>,
@@ -38,16 +40,23 @@ pub(crate) struct Anchors {
 }
 
 /// The lines on one side only once, on the other once too, as (old line, new line) in the new side's order.
+/// Only those next to a line equal on both sides too: a lone one, in lines moved about, would pin how they line up where
+/// Monaco's Myers over the whole text takes another, equally short, way.
 fn candidates(
     old_once: &HashMap<u128, Option<u32>>,
+    old_hash: &[u128],
     new_hash: &[u128],
     new_count: &HashMap<u128, u32>,
 ) -> Vec<(u32, u32)> {
+    let beside = |i: usize, j: usize| {
+        (i > 0 && j > 0 && old_hash[i - 1] == new_hash[j - 1])
+            && (i + 1 < old_hash.len() && j + 1 < new_hash.len() && old_hash[i + 1] == new_hash[j + 1])
+    };
     new_hash
         .iter()
         .enumerate()
         .filter_map(|(j, h)| match (old_once.get(h), new_count.get(h)) {
-            (Some(Some(i)), Some(1)) => Some((*i, j as u32)),
+            (Some(Some(i)), Some(1)) if beside(*i as usize, j) => Some((*i, j as u32)),
             _ => None,
         })
         .collect()
@@ -76,6 +85,43 @@ fn longest_run(pairs: &[(u32, u32)]) -> Vec<(u32, u32)> {
     }
     run.reverse();
     run
+}
+
+/// Changes as ops, with the equal runs between them.
+pub(crate) fn ops_of(diffs: &[SeqDiff], n: usize, m: usize) -> Vec<DiffOp> {
+    let mut ops = Vec::with_capacity(diffs.len() * 2 + 1);
+    let (mut i, mut j) = (0, 0);
+    for d in diffs {
+        if d.a.start > i {
+            ops.push(DiffOp::Equal { old_index: i, new_index: j, len: d.a.start - i });
+        }
+        let (old_index, old_len, new_index, new_len) = (d.a.start, d.a.end - d.a.start, d.b.start, d.b.end - d.b.start);
+        match (old_len, new_len) {
+            (0, 0) => {}
+            (0, _) => ops.push(DiffOp::Insert { old_index, new_index, new_len }),
+            (_, 0) => ops.push(DiffOp::Delete { old_index, old_len, new_index }),
+            _ => ops.push(DiffOp::Replace { old_index, old_len, new_index, new_len }),
+        }
+        (i, j) = (d.a.end, d.b.end);
+    }
+    if n > i {
+        ops.push(DiffOp::Equal { old_index: i, new_index: j, len: n - i });
+    }
+    debug_assert_eq!(n - i, m - j, "the tail is equal on both sides");
+    ops
+}
+
+/// Ops' changes, a deletion and the insertion right after it one change.
+pub(crate) fn diffs_of(ops: &[DiffOp]) -> Vec<SeqDiff> {
+    let mut out: Vec<SeqDiff> = Vec::new();
+    for op in ops.iter().filter(|o| !matches!(o, DiffOp::Equal { .. })) {
+        let (a, b) = (op.old_range(), op.new_range());
+        match out.last_mut() {
+            Some(l) if l.a.end == a.start && l.b.end == b.start => (l.a.end, l.b.end) = (a.end, b.end),
+            _ => out.push(SeqDiff::new(Span::new(a.start, a.end), Span::new(b.start, b.end))),
+        }
+    }
+    out
 }
 
 fn shifted(op: DiffOp, by_old: usize, by_new: usize) -> DiffOp {
@@ -143,7 +189,9 @@ fn stretch(
     let mut at = from.map_or((0, new_at), |(i, j)| (i as usize + 1, j as usize + 1));
     for end in between.iter().map(|&(i, j)| (i as usize, j as usize)).chain(std::iter::once(to)) {
         let (o, n) = (&old[at.0..end.0], &new_lines[at.1 - new_at..end.1 - new_at]);
-        for op in capture_diff_slices_deadline(Algorithm::Myers, o, n, Some(deadline)) {
+        let diffs = super::lines::myers(o, n, deadline)
+            .unwrap_or_else(|| vec![super::lines::SeqDiff::new(Span::new(0, o.len()), Span::new(0, n.len()))]);
+        for op in ops_of(&diffs, o.len(), n.len()) {
             push(out, shifted(op, at.0, at.1));
         }
         if end != to {
@@ -166,17 +214,22 @@ impl Anchors {
         for h in &new_hash {
             *new_count.entry(*h).or_default() += 1;
         }
-        let mut a = Self { new_hash, old_once, new_count, pairs: Vec::new() };
+        let mut a = Self { old_hash, new_hash, old_once, new_count, pairs: Vec::new() };
         a.pairs = a.anchors();
         let mut ops = Vec::new();
         stretch(old, new, 0, None, (old.len(), new.len()), &a.pairs, deadline, &mut ops);
         (ops, a)
     }
 
+    /// Each side's lines' keys, hashed.
+    pub(crate) fn hashes(&self) -> (&[u128], &[u128]) {
+        (&self.old_hash, &self.new_hash)
+    }
+
     /// The anchors. Lines are told apart by their hashes alone: the same 128 bits on two lines that differ would take
     /// some 2^64 tries to find, and a whole build and a keystroke's go by the same.
     fn anchors(&self) -> Vec<(u32, u32)> {
-        longest_run(&candidates(&self.old_once, &self.new_hash, &self.new_count))
+        longest_run(&candidates(&self.old_once, &self.old_hash, &self.new_hash, &self.new_count))
     }
 
     /// After the new text's lines `gone` became `added` (their keys): `ops`, made by `build` or this, made what

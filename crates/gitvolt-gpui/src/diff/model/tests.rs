@@ -80,21 +80,105 @@ fn whitespace_at_a_lines_ends_can_be_ignored() {
     assert!(line_ops(&a, &b, false).iter().any(|o| !matches!(o, DiffOp::Equal { .. })));
 }
 
+/// Both sides marked as `build` marks them.
+fn marked(a: &str, b: &str) -> (Side, Side) {
+    let (ra, rb) = (split_lines(Some(a)), split_lines(Some(b)));
+    let (changes, _) = line_diff(&ra, &rb, false);
+    let (mut old, mut new) = (Side::new(Some(a)), Side::new(Some(b)));
+    mark_changes(&changes, &ra, &rb, &mut old, &mut new);
+    (old, new)
+}
+
+/// Each line's marks and where its tint runs to the row's end.
+type Marks = Vec<(Vec<(u32, u32)>, Option<u32>)>;
+
+fn marks(side: &Side) -> Marks {
+    side.lines.iter().map(|l| (l.marks.clone(), l.to_end)).collect()
+}
+
+// The marks below are Monaco 0.57's inner changes for the same texts (`DefaultLinesDiffComputer`), as the web draws them.
+
 #[test]
-fn a_change_marks_the_words_that_differ() {
-    let (l, r) = word_changes("let count = 1;", "let total = 1 + 2;");
-    assert_eq!((l.as_slice(), r.as_slice()), (&[(4, 9)][..], &[(4, 9), (13, 17)][..]));
+fn a_change_marks_the_characters_monaco_marks() {
+    let (old, new) = marked("let count = 1;", "let total = 1 + 2;");
+    assert_eq!(marks(&old), [(vec![(4, 9)], None)]);
+    assert_eq!(marks(&new), [(vec![(4, 9), (13, 17)], None)]);
 }
 
 #[test]
-fn a_block_of_unequal_length_spreads_its_marks_over_its_lines() {
-    let (old_raw, new_raw) = (vec!["one two"], vec!["one", "two three"]);
-    let d = vec![DiffOp::Replace { old_index: 0, old_len: 1, new_index: 0, new_len: 2 }];
-    let (mut old, mut new) = (Side::new(Some("one two")), Side::new(Some("one\ntwo three")));
-    mark_words(&d, &old_raw, &new_raw, &mut old, &mut new);
-    assert!(!old.lines[0].marks.is_empty());
-    assert_eq!(new.lines[1].marks.last().map(|m| m.1), Some(9), "through the line's end, within it");
-    assert!(new.lines[0].marks.iter().all(|m| m.1 <= 3));
+fn an_insertion_takes_the_earliest_of_its_equally_good_places() {
+    let b = "if rank == nil or visited[rank] then";
+    let (old, new) = marked("if visited[rank] then", b);
+    assert_eq!(marks(&old), [(vec![], None)], "nothing of the old line changed");
+    assert_eq!(&b[new.lines[0].marks[0].0 as usize..new.lines[0].marks[0].1 as usize], " rank == nil or");
+}
+
+#[test]
+fn a_change_across_lines_tints_to_the_end_of_each_but_the_last() {
+    let (old, new) = marked("x", "one\ntwo\nthree");
+    assert_eq!(marks(&old), [(vec![(0, 1)], None)]);
+    assert_eq!(marks(&new), [(vec![], Some(0)), (vec![], Some(0)), (vec![(0, 5)], None)]);
+    let (_, new) = marked("one two", "one\ntwo three");
+    assert_eq!(marks(&new), [(vec![], Some(3)), (vec![(3, 9)], None)], "from the space, on to the row's end");
+}
+
+#[test]
+fn a_line_added_whole_tints_to_its_end_and_a_block_marks_its_characters() {
+    let (_, new) = marked("a", "a\nb");
+    assert_eq!(marks(&new)[1], (vec![], Some(0)));
+    // Monaco's one block, its characters changed from the second line's start to the third's end.
+    let (old, new) = marked("keep\ngone\na b", "keep\na c\nnew");
+    assert_eq!(marks(&old), [(vec![], None), (vec![], Some(0)), (vec![(0, 3)], None)]);
+    assert_eq!(marks(&new), [(vec![], None), (vec![], Some(0)), (vec![(0, 3)], None)]);
+}
+
+#[test]
+fn a_line_whose_indent_changed_marks_the_whitespace() {
+    let (_, new) = marked("a\n  b\nc", "a\n    b\nc");
+    assert_eq!(marks(&new)[1], (vec![(0, 2)], None));
+}
+
+/// Fictional texts, short and past 1,700 lines (a lock file, a CSV, a long source file, a JSON lock file), and what
+/// Monaco's diff makes of them (`assets/monaco-diffs.mjs`): each change's lines and its runs of changed characters,
+/// whitespace counted and ignored. `ui/src/diff/monacoDiffs.test.ts` checks the file against Monaco itself.
+#[test]
+fn the_changes_are_monacos() {
+    use std::io::Read;
+    let mut json = String::new();
+    flate2::read::GzDecoder::new(&include_bytes!("../testdata/monaco-diffs.json.gz")[..])
+        .read_to_string(&mut json)
+        .unwrap();
+    let pairs: serde_json::Value = serde_json::from_str(&json).unwrap();
+    for p in pairs.as_array().unwrap() {
+        let (old, new) = (split_lines(p["old"].as_str()), split_lines(p["new"].as_str()));
+        for (key, ignore_whitespace) in [("changes", false), ("ignoringWhitespace", true)] {
+            let got: Vec<serde_json::Value> = line_diff(&old, &new, ignore_whitespace)
+                .0
+                .iter()
+                .map(|c| {
+                    let inner: Vec<[usize; 8]> = c
+                        .inner
+                        .iter()
+                        .map(|i| {
+                            let (o, n) = (i.old, i.new);
+                            [
+                                o.start.line,
+                                o.start.col,
+                                o.end.line,
+                                o.end.col,
+                                n.start.line,
+                                n.start.col,
+                                n.end.line,
+                                n.end.col,
+                            ]
+                        })
+                        .collect();
+                    serde_json::json!([c.old.start, c.old.end, c.new.start, c.new.end, inner])
+                })
+                .collect();
+            assert!(serde_json::Value::from(got) == p[key], "{} ({key}): not Monaco's", p["name"]);
+        }
+    }
 }
 
 #[test]
@@ -109,54 +193,6 @@ fn tabs_expand_to_their_stops_and_offsets_follow() {
 fn a_blank_line_takes_the_lesser_guides_around_it() {
     let side = Side::new(Some("a\n        b\n\n    c\n\nd"));
     assert_eq!(side.lines.iter().map(|l| l.guides).collect::<Vec<_>>(), [0, 2, 1, 1, 0, 0]);
-}
-
-#[test]
-fn an_insertion_takes_the_earliest_of_its_equally_good_places() {
-    let (left, right) = word_changes("if visited[rank] then", "if rank == nil or visited[rank] then");
-    assert!(left.is_empty(), "nothing of the old line changed");
-    assert_eq!(&"if rank == nil or visited[rank] then"[right[0].0..right[0].1], " rank == nil or");
-}
-
-#[test]
-fn a_line_added_or_removed_whole_tints_to_its_end_and_a_paired_one_only_its_words() {
-    let (old_raw, new_raw) = (["keep", "gone", "a b"], ["keep", "a c", "new"]);
-    let ops = [
-        DiffOp::Equal { old_index: 0, new_index: 0, len: 1 },
-        DiffOp::Delete { old_index: 1, old_len: 1, new_index: 1 },
-        DiffOp::Replace { old_index: 2, old_len: 1, new_index: 1, new_len: 1 },
-        DiffOp::Insert { old_index: 3, new_index: 2, new_len: 1 },
-    ];
-    let mut old = Side::new(Some(&old_raw.join("\n")));
-    let mut new = Side::new(Some(&new_raw.join("\n")));
-    mark_words(&ops, &old_raw, &new_raw, &mut old, &mut new);
-    assert_eq!(old.lines[1].to_end, Some(0));
-    assert_eq!(new.lines[2].to_end, Some(0));
-    assert_eq!(old.lines[2].to_end, None);
-    assert_eq!(new.lines[1].to_end, None);
-    assert!(!new.lines[1].marks.is_empty());
-}
-
-#[test]
-fn a_block_of_unequal_sides_pairs_its_lines_by_their_words_and_the_rest_are_whole() {
-    let pairs = align_lines(
-        &["local function step30(rank)", "    local v31 = 31"],
-        &["    replaced_a = 1", "    replaced_b = 2", "    replaced_c = 3"],
-    );
-    assert_eq!(pairs, Some(vec![(1, 2)]), "the later line of the equally good ones");
-    let huge = vec!["x"; 60];
-    assert_eq!(align_lines(&huge, &huge[..59]), None);
-}
-
-#[test]
-fn a_change_across_lines_tints_to_the_end_of_each_but_the_last() {
-    let (a, b) = ("x", "one\ntwo\nthree");
-    let (_, r) = word_changes(a, b);
-    let mut new = Side::new(Some(b));
-    spread_marks(b, &r, &mut new, 0);
-    assert_eq!(new.lines[0].to_end, Some(0));
-    assert_eq!(new.lines[1].to_end, Some(0));
-    assert_eq!(new.lines[2].to_end, None);
 }
 
 #[test]
@@ -202,21 +238,6 @@ fn changes_step_by_block_and_the_ruler_has_one_mark_per_run_and_colour() {
     let r = rows(&ops("a\nb\nc\nd", "a\nB\nc\nD\nE"), Mode::Inline, &HashSet::new());
     assert_eq!(change_starts(&r), [1, 4]);
     assert_eq!(ruler_marks(&r), [(1, 1, true), (2, 1, false), (4, 1, true), (5, 2, false)]);
-}
-
-#[test]
-fn a_long_files_lines_compared_as_numbers_line_up_as_their_text_does() {
-    let old: Vec<String> = (0..3000).map(|i| format!("  \"pkg-{}\": \"{}.0.0\",", i % 700, i % 7)).collect();
-    let new: Vec<String> = old
-        .iter()
-        .enumerate()
-        .map(|(i, l)| if i % 9 == 0 { l.replace(".0.0", ".1.0") } else { l.clone() })
-        .filter(|l| !l.contains("pkg-13\""))
-        .collect();
-    let (old, new): (Vec<&str>, Vec<&str>) =
-        (old.iter().map(String::as_str).collect(), new.iter().map(String::as_str).collect());
-    let by_text = capture_diff_slices_deadline(Algorithm::Myers, &old, &new, None);
-    assert_eq!(line_ops(&old, &new, false), by_text);
 }
 
 #[test]
