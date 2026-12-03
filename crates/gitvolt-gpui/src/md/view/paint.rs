@@ -560,10 +560,8 @@ impl PaintCx<'_> {
                     }
                 }
                 if rb.empty {
-                    window.paint_quad(fill(
-                        Bounds::new(point(px(row_x), px(ry)), size(px(row_w), px(row.h))),
-                        pattern_slash(theme::diff_diagonal(), 2., 6.),
-                    ));
+                    let area = Bounds::new(point(px(row_x), px(ry)), size(px(row_w), px(row.h)));
+                    crate::ui::paint_hatch(area, point(px(ox), px(oy)), window);
                 }
                 let first_row = std::ptr::eq(row, &l.rows[0]);
                 let color = theme::section_border();
@@ -760,10 +758,11 @@ impl PaintCx<'_> {
             (BoxKind::Code(c), LaidKind::Code(l)) => self.paint_code(node, c, l, ox, oy, w, h, window, cx),
             (BoxKind::Table(t), LaidKind::Table(l)) => self.paint_table(node, t, l, ox, oy, w, window, cx),
             (BoxKind::Hatch, _) => {
-                window.paint_quad(fill(
+                crate::ui::paint_hatch(
                     Bounds::new(point(px(ox), px(oy)), size(px(w), px(h.max(1.)))),
-                    pattern_slash(theme::diff_diagonal(), 2., 6.),
-                ));
+                    point(px(ox), px(oy)),
+                    window,
+                );
             }
             _ => {}
         }

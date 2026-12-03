@@ -296,6 +296,27 @@ fn a_change_of_mode_keeps_the_line_at_the_viewports_centre() {
     assert!(shown.is_some_and(|n| n >= line.unwrap_or(0)), "the first line shown after it, not the end: {shown:?}");
 }
 
+/// Past the last change, Hunk folds the rest of the file into one row: the place goes to that fold, not past the end.
+#[test]
+fn a_change_of_mode_past_the_last_change_shows_the_end_fold() {
+    let (old, new) = long_pair();
+    let mut d = state(&old, &new);
+    d.ensure_layout(800., 600.);
+    d.scroll = d.layout.offsets[370];
+    d.set_mode(Mode::Hunk);
+    d.ensure_layout(800., 600.);
+    let shown = d.layout.row_at(d.scroll + 300.);
+    assert!(
+        d.layout.offsets[shown] >= d.scroll && d.layout.offsets[shown] < d.scroll + 600.,
+        "a row on screen, not the empty end"
+    );
+    assert!(
+        matches!(d.rows[shown].kind, RowKind::Hidden { .. }) || d.rows[shown].new.is_some_and(|n| n >= 300),
+        "the end fold or the lines by the last change: {:?}",
+        d.rows[shown]
+    );
+}
+
 #[test]
 fn a_change_of_mode_shows_the_opens_first_change_while_its_still_there() {
     let (old, new) = long_pair();

@@ -320,10 +320,8 @@ fn paint_side(
         let y = bounds.origin.y + px(row as f32 * crate::metrics::line_h() - scroll);
         if row >= own {
             // A side's rows past its end, hatched as the diff's empty side is.
-            window.paint_quad(fill(
-                Bounds::new(point(x, y), size(px(hex_w + text_w), px(crate::metrics::line_h()))),
-                pattern_slash(theme::diff_diagonal(), 2., 6.),
-            ));
+            let area = Bounds::new(point(x, y), size(px(hex_w + text_w), px(crate::metrics::line_h())));
+            crate::ui::paint_hatch(area, point(x, bounds.origin.y - px(scroll)), window);
             continue;
         }
         let at = row * per;

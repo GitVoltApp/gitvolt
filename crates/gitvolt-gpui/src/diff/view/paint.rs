@@ -619,7 +619,8 @@ fn paint_split(b: Bounds<Pixels>, ix: usize, r: &Row, p: &Painter, window: &mut 
         let text_at = px(margin + num_w() + SIGN_W);
         let Some(n) = n else {
             let hatch = Bounds::from_corners(point(left + text_at, y), area.bottom_right());
-            window.paint_quad(fill(hatch, pattern_slash(theme::diff_diagonal(), 2., 6.)));
+            let top = y - px(p.layout.offsets.get(ix).copied().unwrap_or(0.));
+            crate::ui::paint_hatch(hatch, point(left + text_at, top), window);
             return;
         };
         if change {

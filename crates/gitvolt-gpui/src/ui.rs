@@ -405,3 +405,19 @@ fn text_size(text: &str, font_size: f32, line_h: f32, max_w: f32, window: &Windo
     }
     (w.ceil().min(max_w), h.max(line_h))
 }
+
+/// The diff's diagonal hatching over `area`, its stripes on one grid that `anchor` (a point that moves with the content)
+/// fixes. GPUI's `pattern_slash` starts its stripes at the quad's origin, so a quad per row broke them at every row; the
+/// quad starts on that grid instead (the stripes repeat every 8 device px along either axis), left of the area by its
+/// height so the shader's distance never goes negative (that drew a solid triangle), and is clipped to the area.
+pub(crate) fn paint_hatch(area: Bounds<Pixels>, anchor: Point<Pixels>, window: &mut Window) {
+    let period = 8. / window.scale_factor();
+    let snap = |v: Pixels, a: Pixels| a.as_f32() + ((v - a).as_f32() / period).floor() * period;
+    let lead = (area.size.height.as_f32() / period).ceil() * period;
+    let x = snap(area.origin.x, anchor.x) - lead;
+    let y = snap(area.origin.y, anchor.y);
+    let quad = Bounds::from_corners(point(px(x), px(y)), area.bottom_right());
+    window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
+        window.paint_quad(fill(quad, pattern_slash(crate::theme::diff_diagonal(), 2., 6.)));
+    });
+}

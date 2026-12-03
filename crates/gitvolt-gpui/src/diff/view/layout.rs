@@ -352,13 +352,13 @@ impl DiffState {
                     .rows
                     .iter()
                     .position(|r| (new.is_some() && r.new == new) || (new.is_none() && old.is_some() && r.old == old));
-                let row = exact.or_else(|| {
-                    self.rows.iter().position(|r| match (new, r.new, old, r.old) {
-                        (Some(a), Some(b), _, _) => b >= a,
-                        (_, _, Some(a), Some(b)) => b >= a,
-                        _ => false,
-                    })
-                });
+                // Past the line: the first row that shows a later one. Inside the region a mode folds
+                // away at the end of the file there is none, so the fold that holds it, else the last row.
+                let line = |r: &Row| if new.is_some() { r.new } else { r.old };
+                let want = new.or(old);
+                let after = || self.rows.iter().position(|r| line(r).zip(want).is_some_and(|(b, a)| b >= a));
+                let before = || self.rows.iter().rposition(|r| line(r).zip(want).is_some_and(|(b, a)| b <= a));
+                let row = exact.or_else(after).or_else(before).or(self.rows.len().checked_sub(1));
                 if let Some(row) = row {
                     let (from, to) =
                         (self.layout.offsets[row], self.layout.offsets.get(row + 1).copied().unwrap_or(0.));
