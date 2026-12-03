@@ -365,6 +365,12 @@ pub(crate) fn reveal_panel(
                         head: false,
                     };
                     let painter = rows.clone();
+                    // The graph's own rows draw the author's picture over a commit's node; these are the same rows.
+                    let picture = if row.kind == gitvolt_graph::NodeKind::Commit {
+                        crate::avatars::image_for(&row.email, &row.author)
+                    } else {
+                        None
+                    };
                     let cell = |w: f32, color: Hsla, text: SharedString| {
                         div()
                             .flex()
@@ -410,7 +416,7 @@ pub(crate) fn reveal_panel(
                             canvas(
                                 |_, _, _| {},
                                 move |bounds, _, window, cx| {
-                                    paint_row(bounds, &painter[ix], ix, geometry, None, window, cx)
+                                    paint_row(bounds, &painter[ix], ix, geometry, picture.clone(), window, cx)
                                 },
                             )
                             .absolute()
