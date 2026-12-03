@@ -1,5 +1,8 @@
 # CEF over WebKitGTK
 
+**Superseded (2.0):** the desktop app is native, drawn with GPUI (`docs/decisions/gpui-rewrite.md`); the CEF
+app and its vendored runtime are gone. This records why 1.x ran on CEF.
+
 **Decision:** GitVolt runs on Tauri's CEF runtime (`tauri-runtime-cef`, a Chromium build) instead
 of Tauri's default Linux webview, WebKitGTK. WebKit can't run the Monaco diff editor smoothly, and
 the cause is in the engine itself. CEF runs it at full frame rate with about 35× fewer janky

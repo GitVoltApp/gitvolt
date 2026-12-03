@@ -39,9 +39,9 @@ export const SUBMENU_GRACE_MS = 300;
 /** How many recent pointer positions the aim looks back over (the oldest is the move's start). */
 const AIM_TRAIL = 3;
 /** A window blur closes the menu only once the window has stayed unfocused this long.
- * Under GNOME (mutter on Xwayland) every button press in the window refocuses it: the window
- * manager's `WM_TAKE_FOCUS`, which the CEF runtime answers by moving the X focus back to the
- * browser (vendor/tauri-runtime-cef/GITVOLT-PATCH.md). The page sees that as a window blur and,
+ * Under GNOME (mutter on Xwayland) every button press in the window can refocus it: the window
+ * manager's `WM_TAKE_FOCUS`, answered by moving the X focus back to the
+ * browser. The page sees that as a window blur and,
  * a few ms later, a focus, right after the right-click that opened the menu. Closing on the blur
  * itself closed every menu at once. A real deactivation (another window) has no focus after it. */
 export const BLUR_SETTLE_MS = 150;

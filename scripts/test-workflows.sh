@@ -23,7 +23,7 @@ for f in "$wf"/*.yml; do
   [ "$checkouts" = "$unpersisted" ] || fail "$name: $checkouts checkouts, $unpersisted with persist-credentials: false"
   if grep -q 'pull_request_target' "$f"; then fail "$name: pull_request_target runs fork code with a write token"; fi
   allowed='secrets\.GITHUB_TOKEN'
-  case $name in release.yml|mac-port.yml) allowed+='|secrets\.MACOS_CERTIFICATE_(P12|PASSWORD)' ;; esac
+  case $name in release.yml) allowed+='|secrets\.MACOS_CERTIFICATE_(P12|PASSWORD)' ;; esac
   others=$(grep -oE 'secrets\.[A-Za-z0-9_]+' "$f" | grep -vxE "$allowed" || true)
   [ -z "$others" ] || fail "$name: secrets other than GITHUB_TOKEN: $others"
   if grep -qiE 'secrets[[:space:]]*\[|tojson\([[:space:]]*secrets' "$f"; then fail "$name: reads secrets by index or all at once"; fi

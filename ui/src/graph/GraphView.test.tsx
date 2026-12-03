@@ -15,7 +15,7 @@ import { openContextMenu, useMenu, type MenuEventLike } from '../menu/menuStore'
 import type { MenuRow } from '../menu/types';
 import { useBranchDrag } from './branchDrag';
 
-vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}), inTauri: () => false }));
+vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}) }));
 
 HTMLCanvasElement.prototype.getContext = (() => null) as never;
 // jsdom does no layout: give the scroll viewport a width so the smart fit has room to allocate.

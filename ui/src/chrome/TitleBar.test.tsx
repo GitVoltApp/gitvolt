@@ -7,7 +7,7 @@ vi.mock('../api/client', () => ({
   errorMessage: (e: unknown) => String(e),
 }));
 vi.mock('../app/actions', async (orig) => ({ ...(await orig<typeof import('../app/actions')>()), runAction: vi.fn(() => true) }));
-vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}), inTauri: () => false }));
+vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}) }));
 
 const { TitleBar, fallbackWindowMenu } = await import('./TitleBar');
 const { useWindowChrome } = await import('./windowChrome');

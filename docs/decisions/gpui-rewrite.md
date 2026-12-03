@@ -1,6 +1,6 @@
 # GPUI rewrite: first slice and measurements
 
-**Status:** in progress on the `gpui-rewrite` branch, beside the CEF app, which stays the product for now.
+**Status:** the desktop app from 2.0 on; the CEF app is gone (below, "The CEF app's removal").
 `crates/gitvolt-gpui` draws GitVolt's main view natively from the same `gitvolt-core`. It reads, and writes
 through the same `Request`s as the web UI, so hooks, config, credentials and the journal behave the same.
 **The rewrite's goal is the current look, 1:1. The app is ported but for what "Not there yet" and "Differences from the web UI" name, the largest being pages (they open in the browser) and films where mpv isn't installed (they open in the system's player), and it has run on Linux only.**
@@ -324,7 +324,7 @@ Markdown (`src/md/`) is pulldown-cmark into a tree of its own, the web's plugins
 ## Packages and updates (2.0)
 
 This build ships as GitVolt 2.0 in every package the CEF app had, under the same names, so 1.x updates into it and a
-package manager upgrades it in place (`docs/releasing.md`, "GitVolt 2.0"). A build compiled with `GITVOLT_PACKAGED=1` is
+package manager upgrades it in place (`docs/releasing.md`, "Upgrading from 1.x"). A build compiled with `GITVOLT_PACKAGED=1` is
 GitVolt itself (`main.rs`): GitVolt's config, data and cache folders, the keyring service `gitvolt`, the single instance
 and the window class `gitvolt`, so the settings, profiles, accounts and tokens of 1.x are simply its own; one from
 `target/` keeps its `gitvolt-gpui` folders and the preview its `gitvolt-gpui-preview` ones. `GITVOLT_BUILD_VERSION`
@@ -351,13 +351,13 @@ stamps the version, as `just package` does for the CEF app.
   task bar that shows titles showed nothing. Checked against 1.8.1 on Xvfb: `_NET_WM_NAME` "GitVolt" in both, the
   repository open.
 - **Checked (Linux, in containers):** 1.8.1's `.deb`, RPM and Arch package from its release, then this build's over
-  them (`just test-gpui-upgrade`, Ubuntu 26.04, Fedora 45, Arch): each package manager upgrades `gitvolt` in place, none of
+  them (`just test-upgrade`, Ubuntu 26.04, Fedora 45, Arch): each package manager upgrades `gitvolt` in place, none of
   1.8.1's 24-26 other paths is left, the 1.8.1 settings and profile are untouched and read (the light theme and a pinned
-  recent repository show), the window opens with WM_CLASS `gitvolt` in GitVolt's own folders. `just check-gpui-arch-pkg`
-  and `check-gpui-rpm-pkg` pass, the `.deb` is 36 MB against CEF's 170 MB. The update itself (`just test-gpui-update`):
+  recent repository show), the window opens with WM_CLASS `gitvolt` in GitVolt's own folders. `just check-arch-pkg`
+  and `check-rpm-pkg` pass, the `.deb` is 36 MB against CEF's 170 MB. The update itself (`just test-update`):
   a fictional 9.9.9 on a fake GitHub, found by the automatic check, the pill, the dialog, Install and restart, apt
   installing the verified download through `pkexec`, and a new process started.
-- **Checked (Windows, the maintainer's machine):** `package-windows.ps1 -Gpui` builds both installers (31.6 MB and 24.0 MB
+- **Checked (Windows, the maintainer's machine):** `package-windows.ps1` builds both installers (31.6 MB and 24.0 MB
   against CEF's 193 and 172); the NSIS one installed over 1.8.1 per user leaves `GitVolt.exe`, `licenses\`,
   `install-kind` (nsis) and `uninstall.exe` only, keeps the uninstall entry's place, the Start menu shortcut and Open in
   GitVolt, and the app starts in GitVolt's own folders; GPUI's own manifest (per-monitor DPI awareness) is kept. 1.8.1's
@@ -371,6 +371,21 @@ stamps the version, as `just package` does for the CEF app.
   took the shortcut, the machine's Open in GitVolt and the folder, and left the per-user NSIS 1.8.1 beside it (its
   shortcut, its Open in GitVolt) starting as before.
 
+## The CEF app's removal
+
+After 2.0's packages landed, the CEF app went: `crates/gitvolt-app`, `vendor/tauri-runtime-cef`, the Tauri and CEF
+dependencies (224 crates out of `Cargo.lock`), its build and packaging (the Tauri CLI, the CEF archive, `chrome-sandbox`,
+the `.bdic` dictionary, `scripts/fix-deb.sh`), the release workflow's CEF jobs and its `app` switch, and the CI that drove
+the CEF app (`mac-port.yml`, `windows-titlebar.yml`). What both apps used moved to `packaging/`: `app.json` (the version,
+id and descriptions `tauri.conf.json` held), the icons, the desktop entry and metainfo, macOS's and Windows' files. The
+scripts and recipes lost their `gpui` names and flags (`just package`, `scripts/package-deb.sh`, `scripts/licenses.sh`
+into `target/licenses`, `target/release/bundle/`). `gpui-platforms.yml` is now `platforms.yml`, and on macOS runs the core's,
+the forge's and the harness's tests too, as `mac-port.yml` did. The web UI stays, as the demo and the e2e suite's target,
+without its Tauri paths; its Content Security Policy is `ui/csp.json`. This crate keeps its name: a build from `target/`
+is still `gitvolt-gpui` (its folders, app id and keyring service apart from an installed GitVolt's), and the preview
+(`GITVOLT_PREVIEW_ID`) still runs beside both. It now refuses a release build with the core's `testing` feature, as
+`gitvolt-app` did. The comparisons with CEF below are history: 1.8.1 is the reference they were made against.
+
 ## Not there yet
 
 By size of the work: checks on macOS and Windows. Neither has been used by hand. Windows 11 has run the release build by script (its views, the fake forge's account, list and a merge request, and films: below) and its title bar by injected input ("Real input"); macOS only CI's build, tests and screenshots. In the diff: moved-code detection, code lens, and the legacy algorithm the web takes for a large diff with many changes ("Differences from the web UI", the diff's lines).
@@ -381,8 +396,8 @@ The forge's flows ran by script against the harness's fake forge only (GitLab, G
 
 **Not planned:** comments on a rendered Markdown diff's blocks.
 
-The packages (2.0) on macOS: the keychain asks. A dry run of the release workflow (`app=gpui`, no tag) built all three
-GPUI jobs and ran `gpui-macos-upgrade` (`scripts/test-gpui-macos-upgrade.sh`): 1.8.1 from its release moved a fictional
+The packages (2.0) on macOS: the keychain asks. A dry run of the release workflow (no tag) built all three
+jobs and ran `macos-upgrade` (`scripts/test-macos-upgrade.sh`): 1.8.1 from its release moved a fictional
 token into the login keychain, then 2.0's bundle over it started under the hardened runtime with 1.8.1's settings and
 tab, but the keychain asked for the login password ("GitVolt wants to access key "gitvolt"") before giving it 1.8.1's
 item. Both bundles have the same designated requirement (`com.gitvolt.desktop` and the certificate's root), and the
@@ -480,7 +495,7 @@ Known, in the area that's there:
 - **Text widths:** compared at 120 % app zoom on a 1x screen, a line of UI text is 1-2 % off Chromium's (wider at
   13 px, narrower at 12 px), so a description can wrap a word earlier or later: GPUI places glyphs at their fractional
   advances, and Chromium's placement at that zoom isn't that. Sizes, line heights and boxes are the web's.
-- **About:** the licenses are this build's own (`scripts/licenses-gpui.sh`), read where each platform's package puts them.
+- **About:** the licenses are this build's own (`scripts/licenses.sh`), read where each platform's package puts them.
   A package build checks for updates as the web's About does; a build from `target/` and the preview have no releases, so
   Check for updates is off there, with a line saying why. The version line names which build it is (GPUI, the preview)
   unless it's the packaged app.
@@ -652,14 +667,14 @@ them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of an
 To move to a newer Zed: rebase the branch (or a new `gitvolt/<tag>` one) onto the tag, push it, and point every Zed
 entry in `crates/gitvolt-gpui/Cargo.toml` at the new commit. A patch that Zed has taken upstream drops out of the
 rebase; once both have, point back at `zed-industries/zed`. Zed's crates aren't published, so `about.toml`'s `private
-= { ignore = true }` leaves them out wherever they come from; `scripts/licenses-gpui.sh` adds them back from `cargo
+= { ignore = true }` leaves them out wherever they come from; `scripts/licenses.sh` adds them back from `cargo
 metadata` (Apache-2.0, the fork's root `LICENSE-APACHE`).
 
 Zed has announced a standalone GPUI repository, [zed-industries/gpui](https://github.com/zed-industries/gpui) (homepage
 gpui.rs). On 2026-11-23 it was reset to a README saying "See you in a few weeks"; the code is still in the Zed
 monorepo, and crates.io's `gpui` is 0.2.2. When it lands, the fork moves to it: a `gitvolt/<tag>` branch on that
 repository's tag with these patch commits rebased onto it (their paths change with the move), every Zed entry in
-`crates/gitvolt-gpui/Cargo.toml` pointed there, and `scripts/licenses-gpui.sh` checked against its crates. Upstream
+`crates/gitvolt-gpui/Cargo.toml` pointed there, and `scripts/licenses.sh` checked against its crates. Upstream
 pull requests for the patches go to that repository then, not to `zed-industries/zed`.
 
 `assets/generate.mjs` makes what's embedded from the web UI's npm packages, so both draw the same:

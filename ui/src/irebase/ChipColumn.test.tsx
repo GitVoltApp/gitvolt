@@ -34,7 +34,7 @@ describe('the chip column', () => {
     expect(chipsOn('d')).toEqual(['y']);
   });
 
-  it('a chip dragged with the pointer (no HTML5 drag: CEF never delivers it) moves its branch to the row it is dropped on', () => {
+  it('a chip dragged with the pointer (no HTML5 drag) moves its branch to the row it is dropped on', () => {
     show();
     expect(chip('x').getAttribute('draggable')).toBeNull();
     fireEvent.pointerDown(chip('x'), { button: 0, clientX: 10, clientY: 100 });

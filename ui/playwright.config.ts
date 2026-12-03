@@ -41,7 +41,7 @@ export default defineConfig({
   globalSetup: './e2e/global-setup.ts',
   use: { baseURL: `http://localhost:${vitePort}`, trace, screenshot: 'only-on-failure' },
   projects: [
-    // Chromium first: it's what the CEF runtime embeds (Task 14), so this is the primary target.
+    // Chromium first: the primary target.
     // Its timing budgets (tests tagged @budget: "< 100 ms, best of 3", the menu and tab-switch
     // latencies) are a project of their own, run after the rest, so a loaded run doesn't trip
     // them. Same browser, same budgets.

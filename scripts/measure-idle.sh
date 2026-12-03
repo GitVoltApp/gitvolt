@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Usage: ./measure-idle.sh [seconds] — average CPU% of gitvolt and ALL its CEF processes over
-# the window, with a per-PID breakdown (ticks + cpu%) that sums to the total. Adapted from the
-# CEF spike's measure-idle.sh (spike-cef/measure-idle.sh); only process discovery differs (see
-# proc-tree.sh). A PID that exits during the window is reported as "(exited)" with 0 ticks.
+# Usage: ./measure-idle.sh [seconds] — average CPU% of GitVolt and its workers over the window (`just bench`), with a
+# per-PID breakdown (ticks + cpu%) that sums to the total (proc-tree.sh finds them). A PID that exits during the window
+# is reported as "(exited)" with 0 ticks.
 set -euo pipefail
 . "$(dirname "$0")/proc-tree.sh"
 secs=${1:-60}

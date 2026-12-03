@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Self-test: release versions keep their SemVer order once mapped for each package manager.
 # The versions below are ascending; each is mapped to its .deb version (scripts/version.py deb,
-# what fix-deb.sh writes), its Arch pkgver (scripts/arch-pkg.py pkgver of that) and its RPM
+# what scripts/package-deb.sh writes), its Arch pkgver (scripts/arch-pkg.py pkgver of that) and its RPM
 # Version (scripts/rpm-pkg.py version), and every neighbouring pair must compare "older" under
 # `dpkg --compare-versions`, pacman's `vercmp` and rpm's `rpm.vercmp`.
 # A `+<UTC time>.<commit>` stamp is a local build of the version before it.

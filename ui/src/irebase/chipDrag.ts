@@ -53,7 +53,7 @@ const rowAt = (x: number, y: number): string | null =>
 
 /**
  * A chip dragged to another row. Pointer events, not HTML5 drag and
- * drop: the packaged app's CEF never delivers native drag events for drags inside the page. The
+ * drop: the app takes no native drag events for drags inside the page. The
  * press doesn't reach the row (its own drag); past DRAG_THRESHOLD it's a drag, and the release
  * over a commit row drops the branch there. Esc puts it back.
  */

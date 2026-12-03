@@ -1,9 +1,9 @@
-//! GitVolt on GPUI: the same core, drawn natively instead of in Chromium. Run from `target/`, it keeps its data apart from
-//! `gitvolt-app`'s, in `gitvolt-gpui` folders; its packages (`GITVOLT_PACKAGED`) install it as GitVolt itself.
+//! GitVolt on GPUI: the core, drawn natively. Run from `target/`, it keeps its data apart from an installed GitVolt's, in
+//! `gitvolt-gpui` folders; its packages (`GITVOLT_PACKAGED`) install it as GitVolt itself.
 //!
 //! `gitvolt-gpui [path]`, or `GITVOLT_OPEN=<path>`, opens a repository.
 #![recursion_limit = "256"]
-// No console window beside it on Windows, as `gitvolt-app`; a debug build keeps one for its logs.
+// No console window beside it on Windows; a debug build keeps one for its logs.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod about;
@@ -124,13 +124,20 @@ fn ui_font() -> SharedString {
     settings::fonts::system_ui().map_or(".SystemUIFont".into(), SharedString::from)
 }
 
-/// Built for GitVolt's packages (`GITVOLT_PACKAGED` set when it's compiled: `scripts/package-gpui-deb.sh`, the release
-/// workflow): this build is GitVolt itself, and replaces the CEF app in place, so it takes that app's folders, keyring
-/// service, single instance and window class, and updates itself from GitVolt's releases.
+/// Built for GitVolt's packages (`GITVOLT_PACKAGED` set when it's compiled: `just package`, the release workflow): this
+/// build is GitVolt itself, and replaces 1.x in place, so it takes 1.x's folders, keyring service, single instance and
+/// window class, and updates itself from GitVolt's releases.
 const PACKAGED: bool = option_env!("GITVOLT_PACKAGED").is_some();
 /// The side-by-side preview package (`GITVOLT_PREVIEW_ID` set when it's compiled).
 const PREVIEW: bool = option_env!("GITVOLT_PREVIEW_ID").is_some();
 const _: () = assert!(!(PACKAGED && PREVIEW), "GITVOLT_PACKAGED and GITVOLT_PREVIEW_ID are two different builds");
+// The core's test-only API (its `testing` feature) is the harness's alone, but a `cargo build --workspace --release` unifies
+// it into this crate too: that build fails here instead of producing an app with it. Debug workspace builds (clippy,
+// tests) are unaffected, and `just package` builds this crate alone.
+const _: () = assert!(
+    cfg!(debug_assertions) || !gitvolt_core::TESTING,
+    "gitvolt-core's `testing` feature is on in a release build of gitvolt-gpui: build it alone (`cargo build -p gitvolt-gpui --release`, or `just package`)"
+);
 
 /// This build's folder in the user's data, config and cache folders; also its window's app id (Wayland's app_id, X11's
 /// WM_CLASS, which the desktop entry's `StartupWMClass` names), its keyring service and, by its config folder, its single
@@ -159,8 +166,7 @@ pub(crate) const APP_VERSION: &str = match option_env!("GITVOLT_BUILD_VERSION") 
     None => env!("CARGO_PKG_VERSION"),
 };
 
-/// "Open in…", as `gitvolt-app`'s `build_api` wires it. Stored versions' copies have a cache folder of
-/// their own, apart from the app's.
+/// "Open in…". Stored versions' copies have a cache folder of their own, apart from the app's.
 fn with_openers(api: Api, shell_env: Option<Arc<ShellEnv>>) -> Api {
     let child_env: ChildEnvHook = Arc::new(|_| {});
     let api = api.with_openers(Arc::new(detect_system), launcher(child_env.clone(), shell_env));
@@ -183,8 +189,8 @@ fn with_openers(api: Api, shell_env: Option<Arc<ShellEnv>>) -> Api {
     }
 }
 
-/// The forge layer. As `gitvolt-app`'s `build_api`, in this build's own folders and keyring service: a profile's id is
-/// the same across builds (`default`), so sharing a service would let this build overwrite the app's tokens. The
+/// The forge layer, in this build's own folders and keyring service: a profile's id is the same across builds
+/// (`default`), so sharing a service would let a build from `target/` overwrite the installed app's tokens. The
 /// packaged app (GitVolt itself) and the preview use GitVolt's on purpose (`SHARED_TOKENS`).
 ///
 /// `GITVOLT_TEST_FORGE=<http://127.0.0.1:port>` (or any scripted run, or `off`) never touches the keyring: tokens go in a
@@ -381,7 +387,7 @@ fn main() {
     };
     let api = Arc::new(with_openers(api, opener_env));
     runtime.spawn(shell_env.warm());
-    // The automatic update check (Settings › Updates), as `gitvolt-app` starts it; a build without releases has nothing to ask.
+    // The automatic update check (Settings › Updates); a build without releases has nothing to ask.
     if updates::has_releases() {
         runtime.spawn(api.update_checks());
     }
@@ -457,7 +463,7 @@ fn main() {
                 titlebar: chrome::titlebar(chrome),
                 // macOS: GitVolt's own title bar moves the window (`start_window_move`), and its clicks aren't held back for a double click.
                 app_owns_titlebar_drag: chrome.custom,
-                // `tauri.conf.json`'s, the screen's pixels as the web's.
+                // 1.x's minimum, the screen's pixels as the web's.
                 window_min_size: Some(zoom::in_app_pixels(size(px(900.), px(500.)))),
                 window_decorations: Some(if chrome.custom {
                     WindowDecorations::Client

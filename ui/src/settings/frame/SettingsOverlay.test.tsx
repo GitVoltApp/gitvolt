@@ -20,7 +20,7 @@ const api = vi.hoisted(() => ({
   }),
 }));
 vi.mock('../../api/client', () => ({ api, errorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)) }));
-const transport = vi.hoisted(() => ({ copyText: vi.fn(async () => {}), inTauri: () => false, readClipboardText: vi.fn(async () => 'pasted text') }));
+const transport = vi.hoisted(() => ({ copyText: vi.fn(async () => {}), readClipboardText: vi.fn(async () => 'pasted text') }));
 vi.mock('../../api/transport', () => transport);
 
 await import('../pages');

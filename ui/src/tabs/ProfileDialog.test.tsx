@@ -5,7 +5,7 @@ vi.mock('../api/client', () => ({
   api: { createProfile: vi.fn(async () => ({ id: 'w', name: 'Work', color: '#000' })), switchProfile: vi.fn(async () => ({ settings: {}, profile: {}, profiles: [] })), saveProfile: vi.fn(async () => null), saveSettings: vi.fn(async () => null) },
   errorMessage: (e: unknown) => String(e),
 }));
-vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}), inTauri: () => false }));
+vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}) }));
 
 const { useProfileDialog, ProfileDialog } = await import('./ProfileDialog');
 

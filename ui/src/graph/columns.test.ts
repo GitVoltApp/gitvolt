@@ -300,7 +300,7 @@ describe('resizing Branch/Tag and Graph wider than columnMax allows (narrow wind
 describe('the SHA column: a preference between SHORT_SHA_LEN (6) and 40 hex characters', () => {
   beforeEach(() => useColumnPrefs.getState().reset());
 
-  it('min fits the app-wide 6 hex characters with 1 px to spare (a slightly wider ch under CEF or zoom), max all 40 (13 px ui-monospace, 1ch = 7.83 px, plus 6 + 6 px padding); the default is the minimum, so it shows exactly 6', () => {
+  it('min fits the app-wide 6 hex characters with 1 px to spare (a slightly wider ch under another browser or zoom), max all 40 (13 px ui-monospace, 1ch = 7.83 px, plus 6 + 6 px padding); the default is the minimum, so it shows exactly 6', () => {
     expect(COLUMN_MIN.sha).toBe(Math.ceil(6 * 7.83 + 12) + 1);
     expect(SHA_MAX).toBe(Math.ceil(40 * 7.83 + 12));
     expect(DEFAULT_COLUMN_PREFS.sha).toBe(SHA_W);

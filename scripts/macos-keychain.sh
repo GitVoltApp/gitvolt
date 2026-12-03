@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: scripts/macos-keychain.sh import|delete   (the macOS jobs of release.yml and mac-port.yml)
+# Usage: scripts/macos-keychain.sh import|delete   (the macOS job of release.yml)
 #
 # import: GitVolt's self-signed code-signing certificate and its key, from MACOS_CERTIFICATE_P12
 # (the .p12, base64) and MACOS_CERTIFICATE_PASSWORD, into a throwaway keychain in $RUNNER_TEMP:

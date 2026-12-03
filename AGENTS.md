@@ -1,12 +1,13 @@
 # Notes for AI coding agents
 
-GitVolt is a desktop Git client: a Rust core (`crates/`) with two UIs over it, a native one drawn
-with GPUI (`crates/gitvolt-gpui`) and a React one (`ui/`), shipped until 2.0 in Tauri on the Chromium
-(CEF) runtime. Read these before changing anything substantial:
+GitVolt is a desktop Git client: a Rust core (`crates/`) with two UIs over it, the desktop app's,
+native and drawn with GPUI (`crates/gitvolt-gpui`), and a React one (`ui/`), the website's live demo
+and the e2e suite's target (1.x shipped it in Tauri on Chromium). Read these before changing anything
+substantial:
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): how the pieces fit, and where things live.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building, testing, test ground rules, commit style.
-- [docs/dev-setup.md](docs/dev-setup.md): machine setup, including the Chromium sandbox helper.
+- [docs/dev-setup.md](docs/dev-setup.md): machine setup and each platform's build dependencies.
 - [SECURITY.md](SECURITY.md) and [PRIVACY.md](PRIVACY.md): the guarantees your change must keep.
 - [docs/licensing.md](docs/licensing.md) and [docs/releasing.md](docs/releasing.md) when you
   touch dependencies or packaging.
@@ -14,10 +15,9 @@ with GPUI (`crates/gitvolt-gpui`) and a React one (`ui/`), shipped until 2.0 in 
 
 ## Two UIs, kept in step
 
-- **The native UI becomes the desktop app at 2.0.** The CEF shell (`crates/gitvolt-app`,
-  `vendor/tauri-runtime-cef`) is expected to go then.
-- **The web UI stays.** It is the website's live demo (`ui/src/demo`, `just demo-build`), so it
-  keeps working, and keeps being tested, after the CEF app is gone.
+- **The native UI is the desktop app** (2.0 on). Its packages are built from `crates/gitvolt-gpui`.
+- **The web UI stays.** It is the website's live demo (`ui/src/demo`, `just demo-build`) and what
+  the harness's e2e suite drives (`ui/e2e/`), so it keeps working, and keeps being tested.
 - **A user-facing change lands in both,** with the same behaviour, text, tooltips and keys, each
   with its own tests. Where one can't follow the other, say why in the decisions doc: "Differences
   from the web UI", or "Better than the web UI, on purpose" for a deliberate improvement.
@@ -46,18 +46,19 @@ with GPUI (`crates/gitvolt-gpui`) and a React one (`ui/`), shipped until 2.0 in 
 - **Tokens never appear** in logs, errors, UI, test output or fixtures.
 - **Writes go through the `git` CLI** (hooks, config and credentials must behave as in a
   terminal). Never pass `-c user.*` or otherwise override the user's git identity.
-- **The webview is locked down:**
-  - a strict Content Security Policy (`crates/gitvolt-app/tauri.conf.json`);
-  - Chromium can't resolve any host name except localhost.
-
-  Anything that needs the network goes through the Rust core, and a new remote resource needs
-  an explicit exception and a PRIVACY.md update.
+- **The network is the core's alone.** The native app has no webview: anything that needs the
+  network goes through `gitvolt-core` or `gitvolt-forge`, and a new remote resource needs a
+  PRIVACY.md update.
+- **Repository content a parser can't be bounded from the inside runs in a worker process**
+  (PDFs, Mermaid, films: `crates/gitvolt-gpui/src/worker.rs`, `media/mpv`), memory-capped and
+  killed past its time (SECURITY.md). A new such format goes there too, not in the app process.
+- **The web UI runs under a Content Security Policy** (`ui/csp.json`), in the demo and the e2e
+  build alike; it never fetches from another origin.
 - **Dependencies are license-checked at build time** (`just licenses`). A new dependency must be
   under an allowed license; copyleft is refused.
 - **Stage files explicitly** (`git add <paths>`), never `git add -A`.
 - **Keep main's history linear.** Squash-merge a branch or round of work into main as one commit
-  with a summary message (`git merge --squash`); no merge commits. The one exception is the native
-  UI's branch (`gpui-rewrite`, PR #25): it lands by fast-forward, keeping its commits.
+  with a summary message (`git merge --squash`); no merge commits.
 
 ## UI conventions
 

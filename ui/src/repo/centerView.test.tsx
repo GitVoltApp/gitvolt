@@ -10,7 +10,7 @@ import { RepoView } from './RepoView';
 import { createRepoViewStore, fileViewTarget } from './store';
 import { fakeServices } from './testServices';
 
-vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}), inTauri: () => false, createTransport: () => ({ call: () => Promise.reject(new Error('no backend')), subscribe: () => () => {} }) }));
+vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}), createTransport: () => ({ call: () => Promise.reject(new Error('no backend')), subscribe: () => () => {} }) }));
 vi.mock('./LazyDiffPanel', () => ({ LazyDiffPanel: ({ target }: { target: { path: string } }) => <section aria-label="Diff">{target.path}</section> }));
 HTMLCanvasElement.prototype.getContext = (() => null) as never;
 

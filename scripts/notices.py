@@ -4,28 +4,20 @@
 Subcommands (errors go to stderr with exit status 2):
   rust <about.json> <out.txt>   THIRD-PARTY-NOTICES-rust.txt from `cargo about generate --format json`:
                                 the crates grouped by license, each crate with the copyright lines
-                                of its license files, each license's text printed once
-  cef <cef-dir> <out-dir>       CEF-LICENSE.txt and CHROMIUM-CREDITS.html.gz from the CEF distribution
-                                the build used. download-cef keeps only CREDITS.html when it
-                                unpacks, so LICENSE.txt is read from the archive next to it
-                                (archive.json names it) unless a LICENSE.txt sits beside CREDITS.html
-  cef-version <Cargo.lock>      the CEF version of the `cef` crate (its version after '+'), i.e. the
-                                directory under ~/.cache/tauri-cef the build unpacks into
+                                of its license files, each license's text printed once (the
+                                website demo's WebAssembly, `just demo-wasm`)
   gpui-rust <about.json> <metadata.json> <out.txt>
-                                the GPUI build's THIRD-PARTY-NOTICES-rust.txt (scripts/licenses-gpui.sh):
+                                the app's THIRD-PARTY-NOTICES-rust.txt (crates/gitvolt-gpui):
                                 `rust`, plus the unpublished crates cargo-about leaves out (Zed's GPUI and
                                 what it's split into), from `cargo metadata`, under their declared license
   gpui-assets <ui-dir> <out.txt>
-                                THIRD-PARTY-NOTICES-assets.txt: the npm packages the GPUI build embeds data
+                                THIRD-PARTY-NOTICES-assets.txt: the npm packages the app embeds data
                                 from (crates/gitvolt-gpui/assets/generate.mjs), with their license files
 """
-import gzip
 import json
 import os
 import re
-import shutil
 import sys
-import tarfile
 
 
 class Fail(Exception):
@@ -154,50 +146,6 @@ def rust_notices(data, out_path, title="GitVolt: third-party notices for the Rus
         f.write(text)
 
 
-def cef(cef_dir, out_dir):
-    credits = os.path.join(cef_dir, "CREDITS.html")
-    if not os.path.isfile(credits):
-        raise Fail(f"no CREDITS.html in {cef_dir}")
-    os.makedirs(out_dir, exist_ok=True)
-    license_txt = os.path.join(cef_dir, "LICENSE.txt")
-    if os.path.isfile(license_txt):
-        with open(license_txt, "rb") as f:
-            text = f.read()
-    else:
-        try:
-            with open(os.path.join(cef_dir, "archive.json"), encoding="utf-8") as f:
-                archive = os.path.join(os.path.dirname(os.path.abspath(cef_dir)), json.load(f)["name"])
-        except (OSError, KeyError, ValueError) as e:
-            raise Fail(f"no LICENSE.txt in {cef_dir}, and its archive.json doesn't name the archive: {e}")
-        if not os.path.isfile(archive):
-            raise Fail(f"no LICENSE.txt in {cef_dir}, and the CEF archive {archive} is gone; "
-                       "delete the CEF directory so the next build downloads it again")
-        text = None
-        # Stream mode reads only as far as the member: LICENSE.txt is among the first few entries.
-        with tarfile.open(archive, "r|bz2") as t:
-            for m in t:
-                if m.isfile() and m.name.count("/") == 1 and m.name.endswith("/LICENSE.txt"):
-                    text = t.extractfile(m).read()
-                    break
-        if not text:
-            raise Fail(f"no top-level LICENSE.txt in {archive}")
-    with open(os.path.join(out_dir, "CEF-LICENSE.txt"), "wb") as f:
-        f.write(text)
-    # About 20 MB of HTML: shipped gzipped (about 2 MB), as Debian does for large docs. mtime 0
-    # keeps the output reproducible.
-    with open(credits, "rb") as src, open(os.path.join(out_dir, "CHROMIUM-CREDITS.html.gz"), "wb") as raw:
-        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=0) as dst:
-            shutil.copyfileobj(src, dst)
-
-
-def cef_version(lock):
-    with open(lock, encoding="utf-8") as f:
-        m = re.search(r'\[\[package\]\]\nname = "cef"\nversion = "[^"+]*\+([^"]+)"', f.read())
-    if not m:
-        raise Fail(f"no `cef` crate with a +<CEF version> in {lock}")
-    return m.group(1)
-
-
 # Licenses an unpublished crate may come in under: the allow-list's, for the ones about.toml can't see.
 PRIVATE_OK = {"Apache-2.0", "MIT", "MIT OR Apache-2.0", "Apache-2.0 OR MIT"}
 
@@ -241,7 +189,7 @@ def gpui_rust(about_json, metadata_json, out_path):
             entry = {"id": lid.split(" ")[0], "text": text, "source_path": "", "used_by": []}
             data["licenses"].append(entry)
         entry["used_by"].append({"crate": {"name": p["name"], "version": p["version"], "authors": p.get("authors") or []}})
-    rust_notices(data, out_path, "GitVolt (GPUI build): third-party notices for the Rust crates", "scripts/licenses-gpui.sh")
+    rust_notices(data, out_path, "GitVolt: third-party notices for the Rust crates", "scripts/licenses.sh")
 
 
 def license_text_near(manifest_path, lid):
@@ -276,10 +224,10 @@ def gpui_assets(ui_dir, out_path):
     """THIRD-PARTY-NOTICES-assets.txt: each npm package the GPUI build embeds data from, its version and license, and its
     license and NOTICE files as the package ships them; GitVolt's own grammars that replace Shiki's, with their upstream
     licenses (ui/build/license-exceptions.json)."""
-    title = "GitVolt (GPUI build): third-party notices for the bundled assets"
+    title = "GitVolt: third-party notices for the bundled assets"
     head = [title, "=" * len(title), "",
             "The GPUI build embeds data generated from these npm packages (crates/gitvolt-gpui/assets/generate.mjs),",
-            "under the licenses below. Generated by scripts/licenses-gpui.sh from ui/node_modules.", ""]
+            "under the licenses below. Generated by scripts/licenses.sh from ui/node_modules.", ""]
     out = []
     # Packages (and replaced grammars) by license, for the summary the other notices start with, which the Arch
     # package's and the RPM's license lists are read from (scripts/arch-pkg.py licenses).
@@ -323,10 +271,6 @@ def main(argv):
     cmd, args = argv[1], argv[2:]
     if cmd == "rust":
         rust(*args)
-    elif cmd == "cef":
-        cef(*args)
-    elif cmd == "cef-version":
-        print(cef_version(*args))
     elif cmd == "gpui-rust":
         gpui_rust(*args)
     elif cmd == "gpui-assets":

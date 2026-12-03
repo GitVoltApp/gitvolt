@@ -12,9 +12,6 @@ export interface Transport {
   subscribe(h: EventHandler): () => void;
 }
 
-/** Must match `gitvolt_core::events::TAURI_EVENT`. */
-export const TAURI_EVENT = 'gb:event';
-
 /** Hands `ev` to every handler; one that throws is logged and never starves the others. */
 export function deliver(handlers: Iterable<EventHandler>, ev: AppEvent): void {
   for (const h of handlers) {
@@ -28,13 +25,10 @@ export function deliver(handlers: Iterable<EventHandler>, ev: AppEvent): void {
 
 interface Pending { resolve: (v: unknown) => void; reject: (e: unknown) => void }
 
-/** A bytes reply as a `Uint8Array`, without copying it: the app's IPC gives an `ArrayBuffer`, the
- * harness socket and the website demo a `Uint8Array`. */
+/** A bytes reply as a `Uint8Array`, without copying it: the harness socket and the website demo give a `Uint8Array`. */
 export function asBytes(reply: unknown): Uint8Array<ArrayBuffer> {
   if (reply instanceof ArrayBuffer) return new Uint8Array(reply);
   if (reply instanceof Uint8Array && reply.buffer instanceof ArrayBuffer) return reply as Uint8Array<ArrayBuffer>;
-  // Tauri's fallback IPC (no custom scheme) hands raw bytes over as an array of numbers.
-  if (Array.isArray(reply)) return Uint8Array.from(reply as number[]);
   throw new Error('expected bytes from the backend');
 }
 
@@ -101,29 +95,6 @@ export function wsTransport(url: string, socketFactory: (url: string) => WebSock
   };
 }
 
-/** The app: the `api` command, and every backend event as the Tauri event `gb:event`. */
-function tauriTransport(): Transport {
-  const handlers = new Set<EventHandler>();
-  let listening: Promise<unknown> | undefined;
-  return {
-    call: async (req) => (await import('@tauri-apps/api/core')).invoke('api', { req }),
-    subscribe(h) {
-      handlers.add(h);
-      // One listener for the app's lifetime; handlers come and go. A failed listen isn't kept,
-      // so the next subscribe tries again.
-      listening ??= import('@tauri-apps/api/event')
-        .then(({ listen }) => listen<AppEvent>(TAURI_EVENT, (e) => { deliver(handlers, e.payload); }))
-        .catch((e: unknown) => {
-          console.error(`couldn't listen for ${TAURI_EVENT}`, e);
-          listening = undefined;
-        });
-      return () => { handlers.delete(h); };
-    },
-  };
-}
-
-export const inTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-
 /** `inner`, timing every call into the perf overlay's ring (T9, `debug/calls.ts`). */
 export function timed(inner: Transport): Transport {
   return {
@@ -145,32 +116,15 @@ export function setTransportOverride(t: Transport): void {
 
 export function createTransport(onClosed?: () => void): Transport {
   if (override) return timed(override);
-  if (inTauri()) return timed(tauriTransport());
   return timed(wsTransport(import.meta.env.VITE_GITVOLT_HARNESS ?? 'ws://127.0.0.1:7433/ws', undefined, onClosed));
 }
 
-/**
- * Puts `text` on the system clipboard. The browser's own clipboard first, in the app too:
- * it's the path the embedded browser's right-click -> Copy takes, which reaches other apps in the
- * real window. The app's clipboard plugin (arboard, an X11 client of its own) only when the
- * browser refuses (no user activation, the window not focused).
- */
+/** Puts `text` on the system clipboard (the browser's own). */
 export async function copyText(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch (e) {
-    if (!inTauri()) throw e;
-    const { writeText } = await import('@tauri-apps/plugin-clipboard-manager');
-    await writeText(text);
-  }
+  await navigator.clipboard.writeText(text);
 }
 
-/** The system clipboard's text (Ctrl+V's go-to). In the app through the clipboard plugin: the
- * embedded browser's `navigator.clipboard.readText()` asks for a permission there, a prompt that
- * never answers (seen in a throwaway instance over CDP), so it's never tried. The browser's own
- * clipboard in the harness. */
+/** The system clipboard's text (Ctrl+V's go-to). */
 export async function readClipboardText(): Promise<string> {
-  if (!inTauri()) return navigator.clipboard.readText();
-  const { readText } = await import('@tauri-apps/plugin-clipboard-manager');
-  return readText();
+  return navigator.clipboard.readText();
 }

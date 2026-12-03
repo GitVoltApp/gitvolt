@@ -14,8 +14,7 @@ Subcommands (each prints to stdout; errors go to stderr with exit status 2):
   size <dir>                    installed size in bytes (apparent size, as makepkg reports it)
   licenses <doc-dir>            the package's licenses (SPDX), one per line: GitVolt's MIT, then
                                 those of the third-party notices' summaries, and, where the
-                                package has them, CEF and Chromium's BSD-3-Clause and the
-                                dictionary's LicenseRef-SCOWL
+                                package has one, the dictionary's LicenseRef-SCOWL
   verify <src.tar> <pkg.tar> [edited...]
                                 the package's payload matches the .deb's data member: same
                                 paths, types, modes, sizes and link targets (plus ARCH_EXTRA;
@@ -35,27 +34,20 @@ import time
 # Debian package (glob) -> Arch packages. Order matters only for readability: every pattern is
 # tried, and a Debian name that matches none is an error, so a new dependency is never dropped.
 DEB_TO_ARCH = [
-    ("libgtk-4-1", ["gtk4"]),
-    ("libnss3", ["nss"]),
-    ("libnspr4", ["nspr"]),
     ("libasound2*", ["alsa-lib"]),
-    ("libatk*", ["at-spi2-core"]),
-    ("libatspi*", ["at-spi2-core"]),
-    ("libcairo2", ["cairo"]),
-    ("libcups2*", ["libcups"]),
     ("libdbus-1-3", ["dbus"]),
     ("libexpat1", ["expat"]),
     ("libgbm1", ["mesa"]),
     ("libgcc-s1", ["gcc-libs", "glibc"]),
     ("libc6", ["gcc-libs", "glibc"]),
-    ("libgdk-pixbuf-2.0-0", ["gdk-pixbuf2"]),
     ("libglib2.0-0*", ["glib2"]),
-    ("libgraphene-1.0-0", ["graphene"]),
-    ("libpango-1.0-0", ["pango"]),
     ("libudev1", ["systemd-libs"]),
     ("libwayland-client0", ["wayland"]),
     ("libx11-6", ["libx11"]),
-    ("libxcb1", ["libxcb"]),
+    ("libxcb*", ["libxcb"]),
+    ("libfontconfig1", ["fontconfig"]),
+    ("libfreetype6", ["freetype2"]),
+    ("libzstd1", ["zstd"]),
     ("libxcomposite1", ["libxcomposite"]),
     ("libxdamage1", ["libxdamage"]),
     ("libxext6", ["libxext"]),
@@ -67,11 +59,11 @@ DEB_TO_ARCH = [
     ("git", ["git"]),
 ]
 
-# Alternatives the GPUI build's .deb names, as a whole: a Vulkan driver, any (Arch's virtual vulkan-driver: Mesa's,
+# Alternatives the .deb names, as a whole: a Vulkan driver, any (Arch's virtual vulkan-driver: Mesa's,
 # NVIDIA's, ...), and a font (Arch's virtual ttf-font, as Firefox's).
 ALTERNATIVES = {"mesa-vulkan-drivers | vulkan-icd": ["vulkan-driver"], "fonts-dejavu-core | fonts-noto-core | fonts-ubuntu | fonts-cantarell": ["ttf-font"]}
 
-# The GPUI build's Recommends: Debian package -> Arch package and what it's for.
+# The .deb's Recommends: Debian package -> Arch package and what it's for.
 DEB_TO_ARCH_OPT = {
     "libegl1": ("libglvnd", "EGL, GPUI's renderer where Vulkan isn't there"),
     "libwayland-egl1": ("wayland", "EGL on Wayland"),
@@ -225,21 +217,20 @@ def entries(tarpath, skip_meta):
 ARCH_EXTRA = {"usr/share/licenses": ("dir", 0o755, 0, ""), "usr/share/licenses/gitvolt": ("link", 0, 0, "../doc/gitvolt")}
 
 
-# The notices (docs/licensing.md) each start with a summary of the licenses they list: the Rust crates' always, then the
-# UI's (the CEF app) or the bundled assets' (the GPUI build).
-NOTICES = ["THIRD-PARTY-NOTICES-rust.txt", "THIRD-PARTY-NOTICES-ui.txt", "THIRD-PARTY-NOTICES-assets.txt"]
+# The notices (docs/licensing.md) each start with a summary of the licenses they list: the Rust crates' and the bundled
+# assets'.
+NOTICES = ["THIRD-PARTY-NOTICES-rust.txt", "THIRD-PARTY-NOTICES-assets.txt"]
 SUMMARY = re.compile(r"^Summary\n-+\n((?:  \S+ +\d+\n)+)", re.M)
-# The rest of the payload's licenses, by the file that says so: CEF's (CEF-LICENSE.txt, and Arch's chromium package uses
-# the same for Chromium, whose bundled projects' licenses are in CHROMIUM-CREDITS.html.gz), and the spell-check
-# dictionary's (DICTIONARY-en-US-LICENSE.txt), which SPDX doesn't list.
-OTHER_LICENSES = {"CEF-LICENSE.txt": "BSD-3-Clause", "DICTIONARY-en-US-LICENSE.txt": "LicenseRef-SCOWL"}
+# The rest of the payload's licenses, by the file that says so: the spell-check dictionary's (DICTIONARY-en-US-LICENSE.txt),
+# which SPDX doesn't list.
+OTHER_LICENSES = {"DICTIONARY-en-US-LICENSE.txt": "LicenseRef-SCOWL"}
 
 
 def licenses(doc):
     found = {lic for f, lic in OTHER_LICENSES.items() if os.path.exists(os.path.join(doc, f))}
     names = [n for n in NOTICES if os.path.exists(os.path.join(doc, n))]
-    if NOTICES[0] not in names or len(names) < 2:
-        raise Fail(f"expected {NOTICES[0]} and the UI's or the assets' notices in {doc}")
+    if len(names) < len(NOTICES):
+        raise Fail(f"expected {' and '.join(NOTICES)} in {doc}")
     for name in names:
         try:
             with open(os.path.join(doc, name), encoding="utf-8") as f:

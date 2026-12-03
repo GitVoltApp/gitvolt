@@ -10,7 +10,7 @@ SECURITY.md
 CHANGELOG.md
 README.md
 docs/dev-setup.md
-crates/gitvolt-app/linux/com.gitvolt.desktop.metainfo.xml.in
+packaging/linux/com.gitvolt.desktop.metainfo.xml.in
 scripts/check-deb.sh
 scripts/test-check-deb.sh
 scripts/test-windows-installers.sh

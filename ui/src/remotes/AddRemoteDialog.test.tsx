@@ -9,7 +9,7 @@ const api = vi.hoisted(() => ({
 }));
 const added = vi.hoisted(() => ({ addRemoteAndFetch: vi.fn(async () => true), addForkRemote: vi.fn(async () => 'alice') }));
 vi.mock('../api/client', () => ({ api, errorMessage: (e: unknown) => (e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) : String(e)) }));
-vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}), inTauri: () => false }));
+vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}) }));
 vi.mock('./addRemote', () => added);
 
 const { AddRemoteDialog, openAddRemote, closeAddRemote } = await import('./AddRemoteDialog');

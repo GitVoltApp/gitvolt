@@ -1,5 +1,5 @@
-//! Backend → frontend events. One broadcast bus; `gitvolt-app` forwards it as the
-//! Tauri event `gb:event`, and `gitvolt-harness` forwards it on every WebSocket.
+//! Backend → frontend events. One broadcast bus; the app (`gitvolt-gpui`) subscribes to it, and
+//! `gitvolt-harness` forwards it on every WebSocket.
 //!
 //! `repoChanged` also carries `worktrees` (the canonical paths whose
 //! status changed), and there are extra events: `opStarted` (an op's id and label),
@@ -10,8 +10,6 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use ts_rs::TS;
 
-/// The Tauri event name every `AppEvent` is emitted under (`TAURI_EVENT` in `ui/src/api/transport.ts`).
-pub const TAURI_EVENT: &str = "gb:event";
 /// A receiver more than this many events behind skips ahead (and logs a warning): it loses the
 /// oldest, whatever they are.
 const CAPACITY: usize = 256;

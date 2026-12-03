@@ -100,7 +100,7 @@ test.describe('interactive rebase', () => {
   test('flow 3: a stack chip dragged down a row moves its branch', async ({ page }) => {
     const repo = await openEditor(page);
     const b = git(repo, 'log', '-1', '--format=%s', 'feature/b');
-    // Pointer events only: the packaged app's CEF delivers no HTML5 drag events.
+    // Pointer events only: the app takes no HTML5 drag events.
     await page.evaluate(() => { (window as unknown as { dragStarts: number }).dragStarts = 0; window.addEventListener('dragstart', () => { (window as unknown as { dragStarts: number }).dragStarts++; }, true); });
     const from = (await row(page, 'A3 Add tests').locator('.irebase-chip', { hasText: 'feature/a' }).boundingBox())!;
     const to = (await row(page, 'A2 Edit notes').locator('.irebase-summary').boundingBox())!;

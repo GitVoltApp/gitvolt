@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-GitVolt is alpha software. Only the latest build gets security fixes.
+Only the latest release gets security fixes.
 
 ## Reporting a vulnerability
 
@@ -15,61 +15,155 @@ remote, a forge account, local access…), and the steps to reproduce it.
 
 ## Security model
 
-GitVolt is a desktop app: a Rust core that runs `git` and talks to forges, and a React UI in an
-embedded Chromium (CEF). It has no server and no accounts of its own. What follows describes the
-current code; each point names where to look.
+GitVolt is a desktop app: a Rust core that runs `git` and talks to forges, and a native UI drawn
+with GPUI (`crates/gitvolt-gpui`). It has no server and no accounts of its own. What follows
+describes the current code; each point names where to look.
 
-### Chromium sandbox
+### No webview
 
-- The UI runs in Chromium's multi-process sandbox. GitVolt asks the CEF runtime for
-  `SandboxPolicy::Required` (`crates/gitvolt-app/src/lib.rs`): if Chromium can't sandbox its
-  processes, GitVolt refuses to start instead of running unsandboxed.
-- On Windows, Chromium sandboxes only when GitVolt runs as a DLL under CEF's `bootstrap.exe`,
-  which makes the sandbox broker (`RunWinMain` in `crates/gitvolt-app/src/lib.rs`,
-  `vendor/tauri-runtime-cef/GITVOLT-PATCH.md`). The installers ship exactly that: `GitVolt.exe`
-  is the bootstrap, from the same CEF build as the one linked, and `GitVolt.dll` the app
-  (`scripts/package-windows.ps1` checks the versions match). A release build without the broker
-  refuses to start. A debug build stays on `Auto`: a plain `gitvolt.exe`, as `cargo build` makes
-  it, runs unsandboxed and logs a warning.
-- On macOS, the helper apps in `GitVolt.app/Contents/Frameworks` enter Chromium's Seatbelt
-  sandbox through the framework's `libcef_sandbox.dylib` before they load the framework itself.
-  This works without an Apple identity: the release is signed with GitVolt's self-signed
-  certificate, a local build ad-hoc (docs/releasing.md, "macOS signing"). GitVolt only runs from
-  its bundle there, which always ships the library: a helper without it fails to start rather
-  than run unsandboxed.
-- The `.deb`, `.rpm` and Arch packages ship Chromium's `chrome-sandbox` helper owned by root with
-  the setuid bit (mode 4755). The packaging checks fail the build otherwise (`scripts/check-deb.sh`,
-  `scripts/package-arch.sh`, `scripts/package-rpm.sh`). Where AppArmor restricts unprivileged user
-  namespaces, Chromium is sent straight to that helper (`--disable-namespace-sandbox`); the
-  sandbox stays on. For development builds, see [docs/dev-setup.md](docs/dev-setup.md).
-- Release builds ignore Chromium switches given on the command line, so the installed binary
-  can't be started with `--remote-debugging-port` or `--disable-web-security`. DevTools are off
-  in release builds (`vendor/tauri-runtime-cef`).
+1.x ran its UI in a sandboxed Chromium. 2.0 has no webview and no HTML or JavaScript engine: the
+UI is Rust, drawn by GPUI, so there is no page for a document to run a script in, and nothing to
+reach the core through but the app's own code.
+
+GitVolt has no sandbox of its own. It runs with your user's rights, as `git` in a terminal does.
+What keeps a repository's content in its place is how each format is read, below.
+
+### Repository content
+
+A repository's files, and MR/PR descriptions and comments, are untrusted. Paths in this section
+and the next three are under `crates/gitvolt-gpui/` unless they say otherwise.
+
+**Read in the app's own process.** All of these are Rust, but for Oniguruma:
+
+- Markdown and its front matter (`pulldown-cmark`, `yaml-rust2`, `toml`; below);
+- images in the diff, File View and rendered Markdown: PNG, JPEG, GIF, WebP, BMP and ICO (the
+  `image` crate), and SVG (resvg, through GPUI's SVG renderer; below);
+- sounds: WAV, FLAC, MP3 and Ogg Vorbis (Symphonia, through `rodio`; `src/audio.rs`);
+- fonts: TTF, OTF and WOFF, drawn from the file's own outlines (`ttf-parser`), never added to
+  the app's fonts, so a repository's font can't change the app's text (`src/media/font.rs`);
+- a film's header, for its length, picture size and codec (`src/media/sniff.rs`); CSV and TSV
+  (`src/delimited.rs`); the hex view;
+- syntax highlighting: the bundled TextMate grammars run on Oniguruma (`onig`), a C library.
+
+**Read in a process of its own.** A PDF, a Mermaid diagram and a film are each read by this same
+binary started as a worker (`--render-worker`, `--film-worker`), one worker to a document. Their
+parsers take a repository's bytes and can't be bounded from inside, so a crafted file that
+loops, allocates without end or crashes costs only its worker, and the view says it couldn't be
+drawn (`src/worker.rs`).
+
+- **PDFs** are drawn by `hayro`. The worker sends back each page as pixels (at most 16
+  megapixels a page): a document's links, forms and scripts are never acted on.
+- **Mermaid** diagrams are drawn by `mermaid-rs-renderer` from at most 50,000 bytes of source;
+  the app draws the SVG it sends back (at most 32 MB) as a picture. A label can't add markup to
+  it (a test in `src/md/mermaid.rs`).
+- **Films** play through libmpv, mpv's library, when the system has it (`src/media/mpv.rs`,
+  `src/media/mpv/`). GitVolt ships none: it is the one your package manager, Homebrew or mpv's
+  Windows build installed, loaded at run time by name (on macOS also from `/opt/homebrew/lib`
+  and `/usr/local/lib`; on Windows also from each folder on `PATH`). Only a film's worker loads
+  it; the app process never does.
+  - mpv gets the film's bytes from memory (`mpv_stream_cb_add_ro`), never a path. Its config,
+    scripts, `ytdl`, input bindings, playlists, references, ordered chapters and files beside
+    the film (subtitles, audio, cover art) are off, and FFmpeg may open no URL but that stream
+    (`protocol_whitelist`).
+  - What the worker says is checked: no message larger than 4 KB, and a message that isn't one
+    ends the worker (`src/media/mpv/wire.rs`). Frames come back through memory both processes
+    map, two slots of at most 3840×2160, and the app checks what the worker says of a frame
+    against its slot before it copies it (`src/media/mpv/frames.rs`). On Linux that memory is
+    a sealed `memfd`, which the worker can't shrink under the app's reads.
+  - A worker that dies, or doesn't answer in time (20 s to load the film, 10 s for a command,
+    and while it plays 10 s between two messages), is killed, and the pane offers the system's
+    player.
+
+**What holds a worker.**
+
+- Its memory: a 3 GB address space on Linux; on Windows a job object of its own caps the memory
+  it commits. macOS takes the limit but doesn't enforce it: there a worker is bounded by its
+  timeouts alone.
+- No core dump (Unix), no crash dialog (Windows).
+- A request past its time kills it: 20 s for a PDF page, 10 s for a diagram.
+- It exits when its pipe closes, and goes with the view that holds it.
+- A film's worker on Linux, as far as the kernel has it (`src/worker/confine.rs`): it is killed
+  when the app goes, gains no privileges (`no_new_privs`), and Landlock lets it write no file
+  but under `/dev` (sound and GPU devices), open no TCP connection and bind no port (kernel 6.7
+  on), and signal nothing outside itself (6.12 on). It still reads what you can, and reaches
+  local sockets, the sound server's among them. The PDF and Mermaid worker has the memory limit
+  and the timeouts only.
+
+### Rendered Markdown
+
+MR/PR descriptions and comments, and Markdown files in File View and Diff View, are rendered
+natively from untrusted text (`crates/gitvolt-gpui/src/md/`).
+
+- Markdown and raw HTML become one tree, and only what the web UI's schema
+  (`ui/src/markdown/sanitize.ts`) lets through stays (`src/md/safe.rs`):
+  - `script`, `style`, `iframe`, `object`, `embed`, `svg`, `math`, `noscript`, `template`,
+    `textarea`, `select` and `title` are removed along with their contents;
+  - any other element outside its list (a form, a frame set, a link to a stylesheet) is
+    dropped and what it holds is kept, sanitized the same way;
+  - only the attributes the views read stay, and `id` and `name` get a `user-content-` prefix;
+  - links may only be `http`, `https`, `mailto` or relative. `data:` images are allowed only as
+    base64 PNG, GIF, JPEG or WebP.
+- The tree is drawn by GitVolt's own layout: it runs nothing and loads nothing by itself. Issue
+  references, the front matter table and a rendered diff's marks are put on the tree by the
+  app, not as attributes, so a document can't forge them.
+- A file's front matter is parsed as plain data (YAML's core schema: no custom tags, a capped
+  alias expansion; or TOML), and its values render as text. A block that doesn't parse shows as
+  a code block (`src/md/frontmatter.rs`). Every loop over a document's text is bounded, and
+  tests pin each one (`ast.rs`, `frontmatter.rs`, `safe.rs`, `layout.rs`).
+- A link's click goes through the core, which opens only `http`, `https` and `mailto` links in
+  your default browser: no user name or password in the URL, no whitespace, control or
+  invisible format characters (`crates/gitvolt-core/src/links.rs`).
+- The UI has no HTTP client: GPUI's is left as its null client, and every image comes through
+  the core (`src/md/view/images.rs`). Images on the forge's own hosts load automatically. Images
+  on any other host wait until you click "Load image from `<host>`", and are then fetched over
+  https without any token. See [PRIVACY.md](PRIVACY.md).
+
+### SVG files
+
+An SVG in the diff, File View or a Markdown file is drawn by resvg in the app's process
+(`src/diff/image/pixels.rs`). SVG has no scripts there and nothing is fetched over http(s), but
+resvg's default reads an `<image>` that names a file path from disk: an SVG can show a picture
+from your computer, and on Windows a `\\host\share` path would reach that host. Markdown's own
+raw `<svg>` is removed (above), and a Mermaid diagram's SVG has no `<image>`.
+
+### HTML files
+
+GitVolt doesn't render an `.html` file: File View and Diff View show its source, with **Open old
+in browser** and **Open new in browser**. A stored version is written as a read-only copy in the
+cache's `open/` folder, with the files it uses by relative URL beside it: stylesheets, scripts,
+images and media read from the same revision, at most 32 files and 8 MB, never a URL with a
+scheme, a path from the root, or one above the repository (`src/page_export.rs`). The page then
+runs in your browser, under its rules, not GitVolt's.
 
 ### Forge tokens
 
-- GitHub, GitLab and Forgejo personal access tokens are kept in the system keyring, through the Secret
-  Service D-Bus API (GNOME Keyring, KWallet, KeePassXC…) via the `keyring` crate
-  (`crates/gitvolt-forge/src/tokens.rs`). Each is an item in the default collection with the
-  attributes `service` = `gitvolt` and `username` = `<profile id>/<host>` for a host's first
-  account, `<profile id>/<host>#<user id>` for another account on the same host. Removing an
-  account deletes its own item only.
-- When no Secret Service is available, or it refuses the token, the token goes to a fallback
-  file, `~/.local/share/gitvolt/forge-tokens`: mode 0600 in a 0700 directory you own, written
-  through a temporary file and a rename, never through a symbolic link. Settings › Accounts marks
-  such an account "File — not secure". Once a keyring is available, GitVolt moves the token there
-  the first time it uses the account after a restart, then deletes the file copy.
+- GitHub, GitLab and Forgejo personal access tokens are kept in the system keyring through the
+  `keyring` crate (`crates/gitvolt-forge/src/tokens.rs`): the Secret Service on Linux (GNOME
+  Keyring, KWallet, KeePassXC…), the login Keychain on macOS, the Credential Manager on Windows.
+  Each is an item with the service `gitvolt` and the account `<profile id>/<host>` for a host's
+  first account, `<profile id>/<host>#<user id>` for another account on the same host. Removing
+  an account deletes its own item only. A build from `target/` uses the service `gitvolt-gpui`,
+  apart from the installed app's.
+- When no keyring is available, or it refuses the token, the token goes to a fallback file,
+  `forge-tokens` in the data folder (`~/.local/share/gitvolt/forge-tokens`): mode 0600 in a 0700
+  directory you own, written through a temporary file and a rename, never through a symbolic
+  link. Settings › Accounts marks such an account "File — not secure". Once a keyring is
+  available, GitVolt moves the token there the first time it uses the account after a restart,
+  then deletes the file copy.
 - Tokens never go into the settings or profile files: a profile records the host, the user and
   where the token is, not the token.
 - A token is sent only in the `Authorization` header, and only to its own account's host. API
   requests follow no redirects. An image redirect is re-checked, and the token never goes to
   another origin (`crates/gitvolt-forge/src/http.rs`, `http/media.rs`).
-- In memory a token is a `Secret` type that never prints or serializes its value. As a second
-  line of defence, every log line, git error and message shown in the UI passes through a
-  redaction filter (`crates/gitvolt-core/src/redact.rs`). The filter removes URL credentials,
-  token query parameters, `Authorization` headers and known GitHub and GitLab token formats.
+- In memory a token is a `Secret` type that never prints or serializes its value
+  (`crates/gitvolt-core/src/redact.rs`). As a second line of defence, every log line, git's
+  errors and output, and the forge's network errors pass through a redaction filter in the same
+  file. It removes URL credentials, token query parameters, `Authorization` headers and known
+  GitHub and GitLab token formats.
 - Removing an account (Settings › Accounts) deletes its token from the keyring and from the
   fallback file. It doesn't revoke the token on the forge.
+- On macOS the Keychain asks for your password once after each update before it gives the new
+  build the tokens (see "macOS signing" below).
 
 ### Credential prompts
 
@@ -77,8 +171,9 @@ current code; each point names where to look.
   (`crates/gitvolt-core/src/askpass.rs`). It forwards the prompt to the running app over a Unix
   socket created for this session in `$XDG_RUNTIME_DIR`, or in a private 0700 folder in the temp
   directory when that variable isn't set. The socket is mode 0600 and only accepts a peer with
-  your user id (`SO_PEERCRED`). Each request must also carry a random 128-bit session token,
-  which is compared in constant time.
+  your user id (`SO_PEERCRED`). On Windows it is a named pipe private to your user, whose
+  client's user is checked (`crates/gitvolt-core/src/platform/ipc.rs`). Each request must also
+  carry a random 128-bit session token, which is compared in constant time.
 - Only a network operation that you started can show a prompt. GitVolt's own background fetch
   is denied at once and never prompts. It also sets `GCM_INTERACTIVE=never`, so Git Credential
   Manager doesn't prompt either.
@@ -90,116 +185,6 @@ current code; each point names where to look.
   would in a terminal.
 - Network commands also run with `-c protocol.ext.allow=never`, which disables git's `ext::`
   transport.
-
-### Rendered Markdown
-
-MR/PR descriptions and comments, and Markdown files in File View and Diff View, are rendered from
-untrusted text (`ui/src/markdown/`).
-
-- Raw HTML is parsed, then sanitized with `rehype-sanitize`, using GitHub's schema with these
-  changes (`sanitize.ts`):
-  - `script`, `style`, `iframe`, `object`, `embed`, `svg`, `math`, `noscript`, `template`,
-    `textarea`, `select` and `title` are removed along with their contents;
-  - no `class` attribute, except `language-*` on code, and no `style`, `tabindex`, `accesskey` or
-    form attributes;
-  - `id` and `name` get a `user-content-` prefix;
-  - links may only be `http`, `https`, `mailto` or relative. `data:` images are allowed only as
-    base64 PNG, GIF, JPEG or WebP.
-- A file's front matter is parsed as plain data (YAML's core schema: no custom tags, a capped
-  alias expansion; or TOML), and its values render as text, never as Markdown or HTML. A block
-  that doesn't parse shows as a code block.
-- Issue references, the front matter table, and the marks a rendered diff adds, carry a random nonce made for each
-  render. A value the document writes itself doesn't match the nonce and is dropped, so a
-  document can't forge them (`render.tsx`).
-- Links are rendered without an `href`, so the webview never navigates. A click goes through the
-  core, which opens only `http`, `https` and `mailto` links in your default browser
-  (`crates/gitvolt-core/src/links.rs`).
-- The webview never loads a remote image: every `<img>` shows a `data:` or `blob:` URL. The core
-  fetches the bytes. Images on the forge's own hosts load automatically. Images on any other host
-  wait until you click "Load image from `<host>`", and are then fetched over https without any
-  token. See [PRIVACY.md](PRIVACY.md).
-- Mermaid diagrams render with `securityLevel: 'strict'` and are shown as an SVG image, in which
-  scripts don't run.
-- **A Content Security Policy is the second layer.** The UI reaches the Rust core through a
-  single IPC command (`crates/gitvolt-app/src/lib.rs`), so a script that ran in the page would
-  have the UI's full powers. The policy (`app.security.csp` in `crates/gitvolt-app/tauri.conf.json`)
-  keeps one from running even if it got past the sanitizer:
-  - `default-src 'self'`: nothing loads from outside the app's bundle;
-  - `script-src 'self' 'wasm-unsafe-eval'`: only the bundle's scripts run, plus WebAssembly for
-    the syntax highlighter (Shiki's Oniguruma engine). No `unsafe-eval`, no `unsafe-inline`:
-    an inline `<script>` or an `onerror=` attribute is blocked. Tauri adds
-    the hashes of the bundle's own inline scripts (the first-paint theme script in
-    `ui/index.html`, and one per bundled script file);
-  - `style-src 'self' 'unsafe-inline'`: the editor (Monaco) and the UI set inline styles. This
-    is the policy's one loose part: injected CSS could restyle the page, but can't run code or
-    load anything from outside;
-  - `img-src 'self' data: blob:`: the core hands over every remote image as `data:` or `blob:`;
-  - `media-src 'self' blob:`: a video in rendered Markdown plays from a `blob:` URL of the bytes
-    the core fetched, and audio and video in the diff and File View from a `blob:` URL of the
-    file's bytes;
-  - no `font-src` (so `default-src 'self'`): the editors' bundled font (JetBrains Mono) loads from
-    the bundle's own files (the build never inlines a font as a `data:` URL); a font file in the
-    diff and File View is previewed from its bytes (a `FontFace` built from a buffer, never
-    fetched from a URL), which pass through Chromium's font sanitizer (OTS) like any web font;
-  - `connect-src 'self' ipc: http://ipc.localhost`: the app's own IPC only;
-  - `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`, `form-action 'none'`.
-
-  Web Workers (Monaco's, the Markdown parser's) run under the same policy. A worker takes its
-  policy from its own script's response, and Tauri sends one only with the page, so the app adds
-  the policy to every other response of its bundle (`crates/gitvolt-app/src/csp.rs`): `eval` is
-  blocked in a worker as in the page.
-- **The page may read the clipboard's text** (the clipboard plugin's `read-text` permission,
-  `crates/gitvolt-app/capabilities/default.json`), for Ctrl+V's "Go to what's on the
-  clipboard"; the UI reads it only then. It goes through the plugin because Chromium's own
-  `navigator.clipboard.readText()` asks for a permission in the app, and that prompt never
-  answers. Like the rest of the IPC, it is reachable only by the bundle's own scripts (the CSP above).
-- The end-to-end tests run the UI under the same policy (sent by `vite preview` with every
-  file, worker scripts included, `ui/vite.config.ts`), and fail on any violation (`ui/e2e/test.ts`). `ui/e2e/csp.spec.ts` checks
-  that a script injected into rendered Markdown never runs.
-
-### Rendered HTML files
-
-An `.html`, `.htm` or `.xhtml` file shows rendered in File View and Diff View
-(`ui/src/diff/pageDoc.ts`, `HtmlPage.tsx`). Its markup is untrusted. Two layers keep it from
-running, and these are the guarantee:
-
-- **The sandbox.** It shows in an `<iframe sandbox>` with no permissions: no scripts, an opaque
-  origin (no access to the app or its IPC), no forms, popups or navigation of the app. Its
-  content comes through `srcdoc`.
-- **The Content Security Policy.** A `srcdoc` document inherits the app's policy, and GitVolt
-  adds a stricter one first in its head: `default-src 'none'`, with only inline styles and
-  `data:` images, fonts and media. Nothing is fetched, from the network or from the app's own
-  origin.
-
-On top of these, best-effort hardening, which the guarantee doesn't rely on:
-
-- `<script>` elements, `on…` handlers, `javascript:` URLs, `<link>`s that weren't inlined,
-  `ping` and `attributionsrc`, `<base>`, `<meta http-equiv="refresh">` and nested `srcdoc` are
-  taken out before it shows, and every link
-  opens a new window, which the sandbox refuses: a click does nothing.
-- Relative images and stylesheets are read from the repository (at the commit shown) and inlined
-  as `data:` URLs and `<style>` before that clean-up, with `</style` escaped in the CSS. The
-  result is parsed and cleaned again until it doesn't change, so markup that reads differently
-  once parsed again (SVG or MathML namespace confusion) is cleaned as the frame will read it.
-- Scripts and files on other hosts don't load; a bar names those hosts, and **Open in browser**
-  opens the file outside the app, through the system's Open With chooser.
-
-### PDFs
-
-A PDF in File View or Diff View is untrusted bytes from the repository, drawn by pdf.js
-(`pdfjs-dist`, `ui/src/pdf/pdfjs.ts`), not by Chromium's PDF viewer:
-
-- It is parsed in pdf.js's own Web Worker; the page only draws what the worker sends (canvases,
-  and a text layer of plain text nodes for selection).
-- No annotation layer, forms, XFA or PDF JavaScript: links and scripts in the document are never
-  rendered or run. Annotations' appearances (stamps, filled-in fields) are drawn on the canvas, as
-  pixels only. pdf.js 6 has no `eval` path at all, and its worker runs under the app's policy
-  like the others, which would block one.
-- It needs no change to the CSP: the worker and the JPEG 2000 and JBIG2 decoders' WebAssembly
-  are the bundle's own files (`'self'`, `'wasm-unsafe-eval'`). Chromium's built-in viewer would
-  need `object-src` and `frame-src` opened to `blob:`, and runs PDFium in a frame of the page.
-- Keep `pdfjs-dist` current: a parser bug that ran code here would run it with the UI's powers
-  (CVE-2024-4367 was one, fixed in pdf.js 4.2.67).
 
 ### Git hooks and repository config
 
@@ -238,9 +223,10 @@ That is a trust boundary.
 
 ### Open in default app
 
-**Open in default app** (**Open in browser** for an HTML file) hands a file to the program your
-system opens it with. GitVolt never uses it to run a repository's file. Before anything starts,
-the core refuses a file the system would execute or launch rather than open:
+**Open in default app** (**Open in browser** for an HTML file, **Play in the system player** for a
+film) hands a file to the program your system opens it with. GitVolt never uses it to run a
+repository's file. Before anything starts, the core refuses a file the system would execute or
+launch rather than open (`crates/gitvolt-core/src/openers/default_app.rs`):
 
 - by its extension, on every OS: executables, scripts, installers and shortcuts (`.exe`, `.bat`,
   `.cmd`, `.ps1`, `.msi`, `.lnk`, `.url`, `.jar` and the like), and the launchers and scripts a
@@ -256,8 +242,10 @@ working-tree file, when that has the same bytes), checked by the name it's shown
 
 ### Updates
 
-GitVolt can download and install its own updates from GitHub Releases
-(`crates/gitvolt-core/src/updates/`, `crates/gitvolt-forge/src/updates.rs`).
+A packaged GitVolt can download and install its own updates from GitHub Releases
+(`crates/gitvolt-core/src/updates/`, `crates/gitvolt-forge/src/updates.rs`,
+`crates/gitvolt-gpui/src/updates.rs`). A build from `target/` has no update source and asks no
+one.
 
 - **Checksums.** A downloaded package is kept only if the same release's `SHA256SUMS` lists it
   with the same SHA-256 digest. A mismatch, a package `SHA256SUMS` doesn't list, or a release
@@ -273,30 +261,19 @@ GitVolt can download and install its own updates from GitHub Releases
   `%LOCALAPPDATA%\gitvolt\updates` on Windows, `~/Library/Caches/GitVolt/updates` on macOS).
 - **What `SHA256SUMS` proves.** It catches a corrupted or swapped download, but it comes from the
   same release, so it only proves the file is the one published there. **The Linux and Windows
-  packages aren't code-signed yet**, and the macOS app's certificate is self-signed (below). For
-  a stronger check, GitHub's build provenance attestations tie each package to the release
-  workflow that built it; verify one by hand with the GitHub CLI, giving `--repo` the repository
-  the release came from. That is `GitVoltApp/gitvolt`:
+  packages aren't code-signed**, and the macOS app's certificate is self-signed (below). For
+  a stronger check, GitHub's build provenance attestations tie each package (`.deb`, Arch
+  package, `.rpm`, setup `.exe`, `.msi` and `.dmg`) to the release workflow that built it
+  (`.github/workflows/release.yml`); verify one by hand with the GitHub CLI, giving `--repo` the
+  repository the release came from. That is `GitVoltApp/gitvolt`:
 
   ```sh
-  gh attestation verify GitVolt_0.7.0_amd64.deb --repo GitVoltApp/gitvolt
+  gh attestation verify GitVolt_2.0.0_amd64.deb --repo GitVoltApp/gitvolt
   ```
 
   A package built before the move was signed as `GitBoltApp/gitbolt`: verify it with
   `--repo GitBoltApp/gitbolt`.
 
-- **macOS code signing.** `GitVolt.app` (and its `.dmg`) is signed with GitVolt's own
-  self-signed certificate (SHA-1 `A5:88:1F:4C:AA:33:ED:87:6E:1F:79:49:0E:6A:B8:E3:ED:68:C3:9B`),
-  not an Apple Developer ID, and isn't notarized, so Gatekeeper still blocks a downloaded copy's
-  first launch (README.md). Nothing trusts the certificate, so the signature doesn't prove who
-  built the app; what it gives is a designated requirement that stays the same in every release
-  (`identifier "com.gitvolt.desktop" and certificate root = H"a5881f4c…"`), so Privacy &
-  Security's folder permissions carry over to updates. Check it with
-  `codesign -d -r- /Applications/GitVolt.app`. The Keychain still asks after an update: its
-  items' partition list names apps without a Team ID by their cdhash (docs/releasing.md, "macOS
-  signing"). The key lives in the repository's Actions secrets and the maintainer's password
-  manager, and reaches a build only in a throwaway keychain on the macOS runner. The updater
-  doesn't check the signature; the checksums above are its check.
 - **The install.** GitVolt runs `pkexec apt install -y /<path>/<package>.deb`,
   `pkexec dnf install -y /<path>/<package>.rpm` (on openSUSE `pkexec zypper --non-interactive
   install --allow-unsigned-rpm`, else `pkexec rpm -U`) or `pkexec pacman -U --noconfirm
@@ -316,19 +293,67 @@ GitVolt can download and install its own updates from GitHub Releases
   binary (`deb`, `arch`, `rpm`, `nsis` or `msi`), or in the bundle's `Contents/Resources` (`dmg`); a
   build from source has none and is only offered the release page.
 
+### Signing
+
+- **macOS.** `GitVolt.app` (and its `.dmg`) is signed with GitVolt's own self-signed certificate
+  (SHA-1 `A5:88:1F:4C:AA:33:ED:87:6E:1F:79:49:0E:6A:B8:E3:ED:68:C3:9B`), a local build ad-hoc
+  (`scripts/package-macos.sh`), and is never notarized, so Gatekeeper blocks a downloaded copy's
+  first launch (README.md). Nothing trusts the certificate, so the signature doesn't prove who
+  built the app; what it gives is a designated requirement that stays the same in every release
+  (`identifier "com.gitvolt.desktop" and certificate root = H"a5881f4c…"`), so Privacy &
+  Security's folder permissions carry over to updates. Check it with
+  `codesign -d -r- /Applications/GitVolt.app`. The Keychain still asks after an update: its
+  items' partition list names apps without a Team ID by their cdhash, so each new build is
+  asked once (docs/releasing.md, "macOS signing"). The key lives in the repository's Actions
+  secrets and the maintainer's password manager, and reaches a build only in a throwaway
+  keychain on the macOS runner. The updater doesn't check the signature; the checksums above are
+  its check.
+- **The hardened runtime and its one entitlement.** The app runs under the hardened runtime
+  with one entitlement, `com.apple.security.cs.disable-library-validation`
+  (`packaging/macos/GitVolt.entitlements`). Films play through your own libmpv (Homebrew's),
+  which someone else signed, and library validation lets a binary without a Team ID load only
+  Apple's libraries. What it costs: a process of GitVolt's may load a library nobody vouched
+  for. The app process never loads libmpv; a film's worker, the same signed binary, loads it
+  from the paths above. Whatever can replace the libmpv there gets its code run as GitVolt, with
+  GitVolt's folder permissions and, once you've let it, its Keychain items.
+- **Windows.** The installers and `GitVolt.exe` aren't signed yet, so SmartScreen warns
+  ("Windows protected your PC"). `scripts/package-windows.ps1` signs them when
+  `GITVOLT_SIGN_COMMAND` is set; the release doesn't set it.
+- **Linux.** The `.deb`, `.rpm` and Arch packages aren't signed: `SHA256SUMS` and the build
+  provenance attestations above are the check.
+
 ### Test-only code
 
 - The end-to-end test harness (`crates/gitvolt-harness`) is a separate binary. It serves the API
   over a WebSocket on `127.0.0.1`, with `/test/*` routes. It accepts WebSocket upgrades only from
-  `localhost`, `127.0.0.1` or `tauri://` origins, and refuses writes outside fixture
-  repositories. The packages don't include it: they contain only the `gitvolt` binary and CEF's
-  files.
+  `http://localhost` or `http://127.0.0.1` origins (any port), or none, and refuses writes
+  outside fixture repositories. The packages don't include it: they contain the `gitvolt`
+  binary (`GitVolt.exe`, `GitVolt.app`), its `install-kind` file and the license notices.
 - Test-only API requests are compiled only with `gitvolt-core`'s `testing` feature, and only the
-  harness turns it on. The packaged app is built from `crates/gitvolt-app` alone, which doesn't.
-  A `cargo build --workspace` would unify the feature into `gitvolt-app` as well, so a release
-  build of `gitvolt-app` with it on fails to compile (a constant assertion in
-  `crates/gitvolt-app/src/lib.rs`). Debug workspace builds, used for tests and lints, are
+  harness turns it on. The packaged app is built from `crates/gitvolt-gpui` alone, which doesn't.
+  A `cargo build --workspace` would unify the feature into `gitvolt-gpui` as well, so a release
+  build of `gitvolt-gpui` with it on fails to compile (a constant assertion in
+  `crates/gitvolt-gpui/src/main.rs`). Debug workspace builds, used for tests and lints, are
   unaffected.
-- The UI's test hooks (`window.__gb` and the minimized-window override) are compiled only into
-  development and e2e builds. The WebSocket transport is used only when the page isn't running
-  inside the app.
+- The app's own scripted runs are in every build, release builds included: `GITVOLT_SCRIPT`,
+  `GITVOLT_SHOW` and `GITVOLT_BENCH` drive the window from a file or a spec, with no input
+  device (`crates/gitvolt-gpui/src/bench.rs`). A scripted run never uses the keyring or a real
+  forge, and updates only from a fake GitHub on this machine. `GITVOLT_TEST_FORGE` points the
+  forge and the updater at a fake one, and takes only `http://127.0.0.1:<port>`.
+  `GITVOLT_DEBUG_PIPE=<fifo>` writes what's on screen to a file beside the fifo each time a line
+  is written to it, in an ordinary run. All of them need control of GitVolt's environment, which
+  is already running code as you.
+- The web UI's test hooks (`window.__gb`) are compiled only into development and e2e builds of
+  `ui/`.
+
+### The website demo
+
+The website's live demo is the web UI (`ui/`) in your browser, on fictional repositories that
+live in the tab (see [PRIVACY.md](PRIVACY.md)). It has none of the app's powers: no git, no
+file system, no forge account. Its Markdown is sanitized with `rehype-sanitize`
+(`ui/src/markdown/sanitize.ts`), and every page carries a Content Security Policy from
+`ui/csp.json` as a `<meta>` (`default-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'`,
+`object-src 'none'`, and no host or scheme source), which the deploy checks
+(`ui/scripts/check-site.mjs`). The e2e build is served under the same policy, fails on any
+violation (`ui/e2e/test.ts`), and `ui/e2e/csp.spec.ts` checks that a script injected into
+rendered Markdown never runs.

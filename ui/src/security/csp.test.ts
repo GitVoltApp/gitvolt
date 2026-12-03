@@ -6,11 +6,11 @@ import { describe, expect, it } from 'vitest';
 import { appCsp, demoCsp, e2eCsp, inlineScriptHashes, parseCsp } from './csp';
 
 const ui = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const tauriConf = JSON.parse(readFileSync(join(ui, '..', 'crates', 'gitvolt-app', 'tauri.conf.json'), 'utf8'));
+const cspConf = JSON.parse(readFileSync(join(ui, 'csp.json'), 'utf8'));
 const indexHtml = readFileSync(join(ui, 'index.html'), 'utf8');
 
-describe('the Content Security Policy (tauri.conf.json, the one source)', () => {
-  const policy = parseCsp(appCsp(tauriConf));
+describe('the Content Security Policy (csp.json, the one source)', () => {
+  const policy = parseCsp(appCsp(cspConf));
 
   it('is strict: only the app bundle runs, nothing embeds or is embedded, nothing posts', () => {
     expect(policy['default-src']).toEqual(["'self'"]);
@@ -30,12 +30,12 @@ describe('the Content Security Policy (tauri.conf.json, the one source)', () => 
     expect(policy['media-src']).toEqual(["'self'", 'blob:']);
   });
 
-  it('connects only to the bundle and the app IPC', () => {
-    expect(policy['connect-src']).toEqual(["'self'", 'ipc:', 'http://ipc.localhost']);
+  it('connects only to the bundle', () => {
+    expect(policy['connect-src']).toEqual(["'self'"]);
   });
 
-  it("the e2e build gets the same policy, plus the harness's WebSocket and index.html's inline script hash (Tauri adds that hash itself)", () => {
-    const e2e = parseCsp(e2eCsp(tauriConf, indexHtml, 'ws://127.0.0.1:9060/ws'));
+  it("the e2e build gets the same policy, plus the harness's WebSocket and index.html's inline script hash", () => {
+    const e2e = parseCsp(e2eCsp(cspConf, indexHtml, 'ws://127.0.0.1:9060/ws'));
     const script = indexHtml.match(/<script id="theme-first-paint">([\s\S]*?)<\/script>/)![1];
     const hash = `'sha256-${createHash('sha256').update(script).digest('base64')}'`;
     expect(inlineScriptHashes(indexHtml)).toEqual([hash]);
@@ -47,9 +47,9 @@ describe('the Content Security Policy (tauri.conf.json, the one source)', () => 
 
 describe("the demo's policy (a <meta> in demo.html: GitHub Pages sends no headers)", () => {
   const demoHtml = readFileSync(join(ui, 'demo.html'), 'utf8');
-  const policy = parseCsp(demoCsp(tauriConf, demoHtml));
+  const policy = parseCsp(demoCsp(cspConf, demoHtml));
 
-  it("is the app's, without the app's IPC and frame-ancestors (ignored in a <meta>; the site frames it)", () => {
+  it("is the app's, without frame-ancestors (ignored in a <meta>; the site frames it)", () => {
     expect(policy['default-src']).toEqual(["'self'"]);
     expect(policy['script-src']).toEqual(["'self'", "'wasm-unsafe-eval'", ...inlineScriptHashes(demoHtml)]);
     expect(policy['connect-src']).toEqual(["'self'"]);

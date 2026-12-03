@@ -6,21 +6,28 @@ follows, and how to report a bug. For how the code is organized, read
 
 ## Getting set up
 
-Follow [docs/dev-setup.md](docs/dev-setup.md): the toolchain, the pinned Tauri CLI, the system
-packages, and Chromium's sandbox helper, which unbundled builds need. Then install the UI's
-dependencies once with `cd ui && npm ci`.
+Follow [docs/dev-setup.md](docs/dev-setup.md): the toolchain and your platform's build
+dependencies. Then install the web UI's dependencies once with `cd ui && npm ci`: its tests, the
+e2e suite and the demo need them, and so does `just licenses` (the app embeds data from some of
+those packages).
+
+GitVolt has two UIs over one core: the desktop app, native and drawn with GPUI
+(`crates/gitvolt-gpui`), and the web UI (`ui/`), which is the website's demo and what the e2e suite
+drives. A user-facing change lands in both, each with its own tests ([AGENTS.md](AGENTS.md)).
 
 ## Building, running and testing
 
 | Command | What it does |
 |---|---|
-| `just dev [repo]` | Runs the app in development mode (the Vite dev server plus a debug build), optionally opening `repo` |
+| `just dev [repo]` | Runs the desktop app from source (a debug build of `crates/gitvolt-gpui`), optionally opening `repo`. It keeps its own `gitvolt-gpui` folders, apart from an installed GitVolt's |
+| `just build-app`, `just run-app [repo]` | Builds the release binary (`target/release/gitvolt-gpui`, unpackaged), then runs it |
 | `just playground` | Builds throwaway repositories to try the app on (Orbital, basic, sync, conflicts, …) in `~/gitvolt-playground`; more in [docs/playground.md](docs/playground.md) |
-| `just test` | The Rust tests, the UI unit tests, the website demo's and the website's tests (needs the wasm toolchain, see [docs/dev-setup.md](docs/dev-setup.md)) and the packaging and release script tests |
+| `just test` | The Rust tests (the native UI's included), the web UI's unit tests, the website demo's and the website's tests (needs the wasm toolchain, see [docs/dev-setup.md](docs/dev-setup.md)) and the script tests |
 | `just test-rust` | The Rust tests, with cargo-nextest when it's installed |
-| `just test-ui` | All the UI unit tests (vitest) |
+| `just test-ui` | All the web UI's unit tests (vitest) |
 | `just test-ui-changed` | Only the vitest files related to what your branch changed: a quick check while you work |
-| `just test-demo` | The website demo's tests: builds its wasm, then the parity suite and the demo smoke test |
+| `just test-demo` | The website demo's vitest suites: builds its wasm, then runs them, the parity suite included |
+| `just test-scripts` | The self-tests of the packaging, release, licensing and website scripts in `scripts/` (synthetic packages; a missing tool skips its test) |
 | `just e2e-demo` | The Playwright smoke test of the demo build |
 | `just demo-data` | Rebuilds the website demo's repositories into `site/demo-data` (a repo whose content didn't change keeps its bundle); see [docs/playground.md](docs/playground.md) |
 | `just orbital-test [ref]` | Optional: builds Orbital, checks `ref` out and runs its own crates' tests (needs crates.io) |
@@ -31,12 +38,15 @@ dependencies once with `cd ui && npm ci`.
 | `just e2e-site` | The website's Playwright checks |
 | `just site-shots` | Retakes the website's screenshots from the demo build (on demand; commit the result) |
 | `just site-pages` | Builds the website as GitHub Pages serves it into `site/dist` (the page, the demo, the 404 page) and checks it: links, no third-party requests, sizes; see [docs/website.md](docs/website.md) |
-| `just e2e [args]` | The Playwright suite against the test harness; arguments go to Playwright (`just e2e e2e/diff.spec.ts`) |
-| `just lint` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `tsc --noEmit` |
+| `just e2e [args]` | The Playwright suite: the web UI against the test harness; arguments go to Playwright (`just e2e e2e/diff.spec.ts`) |
+| `just lint` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `tsc --noEmit` in `ui/` and `site/` |
+| `just licenses` | The app's third-party notices into `target/licenses`; fails on a license outside the allow-list ([docs/licensing.md](docs/licensing.md)) |
+| `just package` | The Linux packages (`.deb`, Arch, RPM); `just package-windows` and `just package-macos` on those systems ([docs/releasing.md](docs/releasing.md)) |
 | `just gen-types` | Regenerates the TypeScript types in `ui/src/api/gen/` and `ui/src/demo/gen/` from the Rust types |
 
 With [cargo-nextest](https://nexte.st) installed, you can run part of the Rust suite:
-`cargo nextest run -p gitvolt-core`, or one area of the harness's integration tests with
+`cargo nextest run -p gitvolt-core`, the native UI's tests with `cargo nextest run -p gitvolt-gpui`,
+or one area of the harness's integration tests with
 `cargo nextest run -p gitvolt-harness -E 'test(/^forge_stacks::/)'`.
 
 **Fixture repositories are cached.** Each named fixture (`gitvolt_core::testing::fixtures`) is
@@ -45,9 +55,11 @@ version, and every test (and `gitvolt-harness fixture`) gets a copy of it. Set
 `GITVOLT_FIXTURE_CACHE=0` to build them fresh, for instance while you debug a fixture.
 
 **Pick the cheapest test layer that proves the behavior.** A rule in the core gets a Rust unit
-test; a component's logic or rendering gets a vitest test; a Playwright test is for a real flow
-through the UI and the backend together. Each Playwright test boots the app, so it costs far more
-than a unit test.
+test. In the native UI, pure logic gets a unit test, a view or its input a GPUI test
+(`TestAppContext`), and a write a `#[tokio::test]` through a real `Api` on a throwaway repository
+(`crates/gitvolt-gpui/README.md`). In the web UI, a component's logic or rendering gets a vitest
+test, and a Playwright test is for a real flow through the UI and the backend together. Each
+Playwright test boots the app, so it costs far more than a unit test.
 
 **vitest runs `.ts` tests in plain Node and `.tsx` tests in happy-dom.** Node starts several times
 faster, so keep logic in `.ts` tests. A `.ts` test that needs a DOM (`document`, `localStorage`, a
@@ -85,8 +97,8 @@ plus the e2e specs for the areas you changed.
 - Match the code around you: its naming, structure and level of detail.
 - Don't add comments that restate the code. A comment says why, or what isn't obvious.
 - Rust is formatted by `cargo fmt --all` (`rustfmt.toml`: 120 columns) and must pass
-  `cargo clippy --workspace --all-targets -- -D warnings`; TypeScript must pass `tsc --noEmit`.
-  `just lint` checks all three.
+  `cargo clippy --workspace --all-targets -- -D warnings`; TypeScript (`ui/`, `site/`) must pass
+  `tsc --noEmit`. `just lint` checks them all.
 - Every write to a repository goes through the write pipeline (`run_write`, see
   [ARCHITECTURE.md](ARCHITECTURE.md#writes)). A new write method is listed in `WRITE_METHODS` in
   `crates/gitvolt-core/src/api/tests/never_writes.rs`; a new read gets a sample in the API test
@@ -94,9 +106,13 @@ plus the e2e specs for the areas you changed.
 - A new request is a `Request` variant (`crates/gitvolt-core/src/api/request.rs`) and a row in
   the router's `routes!` table (`api/router.rs`) that declares its reply type:
   `MyRead { repo, path } -> MyPayload => self.my_read(repo, path).await,`. The compiler holds the
-  handler to that type, and `just gen-types` puts it in `RequestReplies`, which types the UI's
-  `call('myRead', …)` and the website demo's handler.
-- An idle GitVolt uses no CPU, so animations are held to a budget:
+  handler to that type, and `just gen-types` puts it in `RequestReplies`, which types the web UI's
+  `call('myRead', …)` and the website demo's handler. The native app sends the same request
+  through `Api::dispatch`.
+- An idle GitVolt uses no CPU, so animations are held to a budget. In the native app, what turns
+  goes through `ui::spin::spinner`, never GPUI's `with_animation` (a frame of the whole window at
+  the display's rate), and nothing requests frames or runs a timer while nothing changes. In the
+  web UI:
   - An animation that never ends (`infinite`) is only for work in progress (a spinner while an
     operation runs), and animates only `transform` or `opacity`. The compositor runs those alone;
     anything else (`box-shadow`, colours, sizes) restyles and repaints on the main thread every
@@ -132,21 +148,24 @@ version rules and the dry run.
 GitVolt is MIT licensed (see [LICENSE](LICENSE)). By contributing, you agree that your
 contribution is licensed under the same terms.
 
-The packages ship the license notices of the third-party code they bundle (Rust crates, npm
-packages, Chromium). When you add, remove or upgrade a dependency, regenerate the third-party
-notices in the same change, and check the new dependency's license.
+The packages ship the license notices of the third-party code they contain (the Rust crates, and
+the npm packages the app embeds data from); the website demo carries its own. They're generated
+at build time, never committed. When you add or upgrade a dependency, check its license: `just
+licenses` for the app, the web UI's build for its bundle; both fail on a license outside the
+allow-list ([docs/licensing.md](docs/licensing.md)).
 
 ## Reporting bugs
 
 Open an issue on GitHub with:
 - what you did, what you expected, and what happened instead;
-- your distribution and desktop, how you installed GitVolt (`.deb`, `.rpm`, Arch package, or built from
-  source), and your git version;
+- your OS (on Linux, the distribution and desktop), how you installed GitVolt (`.deb`, `.rpm`,
+  Arch package, Windows installer or MSI, `.dmg`, or built from source), and your git version;
 - the diagnostics: Help → Debug…, then **Copy diagnostics**, and paste the text. It holds the
-  GitVolt, Chromium, git and OS versions and your settings, with secrets removed;
+  GitVolt, git and OS versions and your settings, with secrets removed;
 - for a crash or an error, the relevant part of the log file. Logs are in
-  `~/.cache/gitvolt/logs/` (under `$XDG_CACHE_HOME` if you set it); **Open logs folder** in the
-  Debug dialog opens it. For more detail, turn on Settings › Advanced › Debug logging and
+  `~/.cache/gitvolt/logs/` (under `$XDG_CACHE_HOME` if you set it), `%LOCALAPPDATA%\gitvolt\logs`
+  on Windows and `~/Library/Caches/GitVolt/logs` on macOS; **Open logs folder** in
+  Settings › Advanced opens it. For more detail, turn on Settings › Advanced › Debug logging and
   reproduce the problem.
 
 GitVolt keeps tokens out of its logs and diagnostics, but they can contain repository paths,

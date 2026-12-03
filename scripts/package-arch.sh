@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Usage: scripts/package-arch.sh [--gpui] <package.deb> [out-dir]
+# Usage: scripts/package-arch.sh <package.deb> [out-dir]
 #
-# Turns the built (and fix-deb'ed) .deb into an Arch package, GitVolt-<ver>-1-x86_64.pkg.tar.zst,
+# Turns the built .deb into an Arch package, GitVolt-<ver>-1-x86_64.pkg.tar.zst,
 # without makepkg (the build machine is Ubuntu). out-dir defaults to target/release/bundle/arch.
-#   payload  = the .deb's data member: same paths and modes (chrome-sandbox stays root:root 4755),
+#   payload  = the .deb's data member: same paths and modes,
 #              plus usr/share/licenses/gitvolt -> ../doc/gitvolt (the license notices); the
 #              AppStream metainfo's <pkgname> becomes gitvolt
 #   .PKGINFO = pacman's key = value metadata; depends mapped from the .deb's Depends through the
@@ -13,14 +13,11 @@
 # Archive order: .PKGINFO, .MTREE, then the payload; GNU tar, every entry root:root with one fixed
 # mtime (the version's +YYYYMMDDHHMM build stamp, or $SOURCE_DATE_EPOCH), zstd -19 (-3 for a local
 # build: scripts/package-compression.sh).
-# --gpui: the GPUI build's .deb (scripts/package-gpui-deb.sh): no chrome-sandbox (there must be none), its own notices,
-# the dictionary only if it has one, and its Recommends as optdepends.
+# A dictionary is shipped only if the .deb has one; its Recommends become optdepends.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 helper="$here/arch-pkg.py"
-gpui=
-[ "${1:-}" = --gpui ] && { gpui=1; shift; }
-deb=$(realpath "${1:?usage: package-arch.sh [--gpui] <package.deb> [out-dir]}")
+deb=$(realpath "${1:?usage: package-arch.sh <package.deb> [out-dir]}")
 out=${2:-target/release/bundle/arch}
 fail() { echo "package-arch: $*" >&2; exit 1; }
 [ -f "$deb" ] || fail "no such file: $deb"
@@ -51,22 +48,13 @@ esac
 "${unpack[@]}" "$work/$data" > "$work/data.tar"
 rm "$work/$data"
 mkdir "$work/pkg"
-# -p keeps the recorded modes (the owner may set setuid on its own file); a normal user can't
+# -p keeps the recorded modes; a normal user can't
 # chown, so ownership is set in the archive below instead.
 tar -xpf "$work/data.tar" -C "$work/pkg" --no-same-owner
 [ -e "$work/pkg/.PKGINFO" ] && fail "the .deb's payload has a .PKGINFO"
-sandbox=$(find "$work/pkg" -name chrome-sandbox -type f)
-if [ -n "$gpui" ]; then
-  [ -z "$sandbox" ] || fail "a chrome-sandbox in the GPUI build's payload"
-  notices=(LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt)
-else
-  [ -n "$sandbox" ] || fail "no chrome-sandbox in the payload"
-  chmod 4755 "$sandbox" # as the deb ships it; never drop the setuid bit
-  notices=(LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-ui.txt CEF-LICENSE.txt CHROMIUM-CREDITS.html.gz DICTIONARY-en-US-LICENSE.txt)
-  # The spell-check dictionary the app copies into Chromium's profile (PRIVACY.md).
-  [ -s "$work/pkg/usr/share/GitVolt/dictionaries/en-US-10-2.bdic" ] ||
-    fail "the .deb has no usr/share/GitVolt/dictionaries/en-US-10-2.bdic (or it's empty)"
-fi
+# No Chromium of 1.x's (its setuid chrome-sandbox) in the payload.
+[ -z "$(find "$work/pkg" -name chrome-sandbox -type f)" ] || fail "a chrome-sandbox in the payload"
+notices=(LICENSE THIRD-PARTY-NOTICES-rust.txt THIRD-PARTY-NOTICES-assets.txt)
 
 # The license notices (docs/licensing.md) are in the .deb's /usr/share/doc/gitvolt/. Arch looks
 # for license files in /usr/share/licenses/<pkg>/, so that is a symlink to the same directory.
@@ -124,15 +112,10 @@ tar -C "$work/pkg" --format=gnu --sort=name --mtime="@$epoch" \
     --owner=root:0 --group=root:0 -rf "$work/meta.tar" "${payload[@]}"
 mv "$work/meta.tar" "$work/pkg.tar"
 
-# The payload must match the .deb entry for entry (plus the licenses symlink), and stay root-owned
-# and setuid.
+# The payload must match the .deb entry for entry (plus the licenses symlink), and stay root-owned.
 python3 "$helper" verify "$work/data.tar" "$work/pkg.tar" "${edited[@]}" >/dev/null
 [ "$(tar -tf "$work/pkg.tar" | head -2 | tr '\n' ' ')" = ".PKGINFO .MTREE " ] || fail "the archive doesn't start with .PKGINFO, .MTREE"
 [ "$(tar -xOf "$work/pkg.tar" usr/share/GitVolt/install-kind)" = arch ] || fail "the package's install-kind isn't arch"
-if [ -z "$gpui" ]; then
-  line=$(tar -tvf "$work/pkg.tar" | grep '/chrome-sandbox$') || fail "no chrome-sandbox in the package"
-  [[ $line == -rwsr-xr-x\ root/root* ]] || fail "chrome-sandbox is not root:root 4755: $line"
-fi
 
 rm -f "$out"/GitVolt-*-x86_64.pkg.tar.zst
 zstd "-$level" -T0 -q --rm "$work/pkg.tar" -o "$out/$name"

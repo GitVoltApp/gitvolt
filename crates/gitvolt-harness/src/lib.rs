@@ -618,12 +618,9 @@ async fn ws(State(h): State<Arc<Harness>>, headers: HeaderMap, upgrade: WebSocke
     upgrade.on_upgrade(move |socket| handle(socket, api)).into_response()
 }
 
-/// `http://localhost[:port]`, `http://127.0.0.1[:port]` (the Vite dev server and the harness
-/// itself) or any `tauri://` origin.
+/// `http://localhost[:port]` or `http://127.0.0.1[:port]` (the Vite dev server and the harness
+/// itself).
 fn origin_allowed(origin: &str) -> bool {
-    if origin.starts_with("tauri://") {
-        return true;
-    }
     ["http://localhost", "http://127.0.0.1"].iter().any(|host| {
         origin.strip_prefix(host).is_some_and(|rest| {
             rest.is_empty()

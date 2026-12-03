@@ -6,7 +6,7 @@ import { displayChord } from '../ui/platformKeys';
 export const BRANCH_INPUT_HINT = `Enter: create and check out · ${displayChord('Mod+Enter')}: create only · Esc: cancel`;
 
 /** An empty inline input's blur: cancel once focus has really moved elsewhere in the app. Not a
- * blur the input gets straight back (CEF's webview refocusing on a click in it), nor the window
+ * blur the input gets straight back (a webview refocusing on a click in it), nor the window
  * losing focus (switching apps). */
 export function cancelWhenLeft(input: HTMLInputElement | null, onCancel: () => void): void {
   requestAnimationFrame(() => {

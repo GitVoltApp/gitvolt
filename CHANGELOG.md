@@ -14,6 +14,9 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Changed
 
+- **GitVolt is a native app.** Its UI is drawn with GPUI instead of in Chromium, and the Chromium-based app is gone.
+  The packages keep their names, so 1.x upgrades in place, with its settings, profiles and accounts. They're much
+  smaller, with no `chrome-sandbox` and nothing of Chromium's. Films in diffs need libmpv from your system.
 - **The Keyboard Shortcuts panel lists every shortcut from the start,** not only after you have opened the Markdown editor, a merge request or a review.
 - **Tags list newest first,** the latest release on top. The sort button still switches to the folder tree.
 

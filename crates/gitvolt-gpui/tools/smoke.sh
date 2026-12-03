@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The CI's smoke run (.github/workflows/gpui-platforms.yml), on macOS, Windows (Git Bash) and Linux (X11): a small
+# The CI's smoke run (.github/workflows/platforms.yml), on macOS, Windows (Git Bash) and Linux (X11): a small
 # fictional repository, a debug build on it with folders of its own (`GITVOLT_DEV_DIRS`), a script (`GITVOLT_SCRIPT`,
 # bench.rs) through its views, and the screen at each `shot` (`GITVOLT_SHOT_CMD`: smoke-shot.sh, or smoke-shot.ps1 on
 # Windows). With a harness, a second run against its fake forge on 127.0.0.1: an account, then a merge request.

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { asBytes, copyText, createTransport, TAURI_EVENT, wsTransport } from './transport';
+import { describe, expect, it, vi } from 'vitest';
+import { asBytes, copyText, wsTransport } from './transport';
 
 class FakeSocket {
   static last: FakeSocket;
@@ -40,11 +40,10 @@ describe('wsTransport', () => {
     expect(got.byteOffset).toBe(4);
     await expect(json).resolves.toBeNull();
   });
-  it('asBytes takes the IPC\'s ArrayBuffer, a Uint8Array, or the fallback IPC\'s number array', () => {
+  it('asBytes takes an ArrayBuffer or a Uint8Array', () => {
     expect([...asBytes(new Uint8Array([1, 2]).buffer)]).toEqual([1, 2]);
     const view = new Uint8Array([3, 4]);
     expect(asBytes(view)).toBe(view);
-    expect([...asBytes([5, 6])]).toEqual([5, 6]);
     expect(() => asBytes({ ok: 1 })).toThrow();
   });
   it('queues until open, correlates replies by id, rejects errors', async () => {
@@ -126,84 +125,21 @@ describe('wsTransport', () => {
   });
 });
 
-const events = vi.hoisted(() => ({
-  listen: vi.fn(),
-  emit: undefined as undefined | ((payload: unknown) => void),
-}));
-vi.mock('@tauri-apps/api/event', () => ({ listen: events.listen }));
-
-describe('tauri transport', () => {
-  const inApp = () => { (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}; };
-  afterEach(() => {
-    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
-    events.listen.mockReset();
-  });
-  const settle = () => new Promise((r) => setTimeout(r, 0));
-
-  it('listens once for gb:event, isolates a throwing handler, and retries a failed listen', async () => {
-    inApp();
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    events.listen.mockRejectedValueOnce(new Error('not allowed'));
-    events.listen.mockImplementation(async (name: string, cb: (e: { payload: unknown }) => void) => {
-      expect(name).toBe(TAURI_EVENT);
-      events.emit = (payload) => cb({ payload });
-      return () => {};
-    });
-    const t = createTransport();
-    t.subscribe(() => {});
-    await settle();
-    expect(events.listen).toHaveBeenCalledTimes(1);
-    expect(error).toHaveBeenCalled();
-    // The failed listen isn't cached: the next subscribe tries again.
-    const seen: unknown[] = [];
-    t.subscribe(() => { throw new Error('bad subscriber'); });
-    t.subscribe((ev) => seen.push(ev));
-    await settle();
-    expect(events.listen).toHaveBeenCalledTimes(2);
-    events.emit!({ type: 'refsUpdated', repo: 5 });
-    expect(seen).toEqual([{ type: 'refsUpdated', repo: 5 }]);
-    t.subscribe(() => {});
-    await settle();
-    expect(events.listen).toHaveBeenCalledTimes(2);
-    error.mockRestore();
-  });
-});
-
-const plugin = vi.hoisted(() => ({ writeText: vi.fn(async (_t: string) => {}) }));
-vi.mock('@tauri-apps/plugin-clipboard-manager', () => plugin);
-
 describe('copyText', () => {
   const clip = (impl: (t: string) => Promise<void>) => {
     const writeText = vi.fn(impl);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     return writeText;
   };
-  const inApp = () => { (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}; };
-  afterEach(() => {
-    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
-    plugin.writeText.mockClear();
-  });
 
-  // The browser's own clipboard first, in the app too: it's the path right-click -> Copy
-  // takes, which works in the real window. The Tauri plugin (arboard) only when it refuses.
-  it("uses the browser's clipboard, in the app too", async () => {
-    inApp();
+  it("writes to the browser's clipboard", async () => {
     const writeText = clip(async () => {});
     await copyText('abc');
     expect(writeText).toHaveBeenCalledWith('abc');
-    expect(plugin.writeText).not.toHaveBeenCalled();
   });
 
-  it("falls back to the app's clipboard plugin when the browser refuses", async () => {
-    inApp();
-    clip(async () => { throw new Error('NotAllowedError'); });
-    await copyText('abc');
-    expect(plugin.writeText).toHaveBeenCalledWith('abc');
-  });
-
-  it('outside the app, a refusal is the error', async () => {
+  it('a refusal is the error', async () => {
     clip(async () => { throw new Error('NotAllowedError'); });
     await expect(copyText('abc')).rejects.toThrow('NotAllowedError');
-    expect(plugin.writeText).not.toHaveBeenCalled();
   });
 });

@@ -3,37 +3,40 @@
 This is a map of how GitVolt is put together, for anyone about to change it. It describes what
 the code does today; when the two disagree, the code wins, and this file should be fixed.
 
-GitVolt is a desktop app for Linux and Windows: a Rust backend that does all the git work, a
-React UI that draws it, and Tauri 3 on its Chromium (CEF) runtime holding the two together.
+GitVolt is a desktop app for Linux, Windows and macOS: a Rust core that does all the git work,
+and a native UI drawn with GPUI (Zed's UI framework) in the same process. A second UI, the React
+one in `ui/`, makes the same requests from a browser: it's the website's live demo and what the
+end-to-end suite drives. (1.x shipped that UI in Tauri on Chromium; 2.0 is the native app.)
 
 ```
-┌──────────────────────── gitvolt (one process tree) ────────────────────────┐
-│                                                                            │
-│  ui/  React 19 + TypeScript, in Chromium (CEF)                             │
-│    invoke('api', {req})  ──►              ◄── 'gb:event' (AppEvent)        │
-│  ──────────────────────────────────────────────────────────────────────    │
-│  gitvolt-app   Tauri 3 shell: window, CEF runtime, wiring                  │
-│  gitvolt-core  Api::dispatch(Request) · event bus · reads · write pipeline │
-│                watcher · graph layout · settings · journal · askpass       │
-│  gitvolt-forge GitHub / GitLab / Forgejo providers · HTTP · token store    │
-│                                                                            │
-└──────┬───────────────────────┬─────────────────────────┬───────────────────┘
-       │ gix (in-process)      │ git CLI (child process) │ HTTPS
-       ▼                       ▼                         ▼
-   .git objects/refs     hooks, config, credentials   GitHub / GitLab / Forgejo
+┌──────────────────────────── gitvolt (one process) ─────────────────────────────┐
+│                                                                                │
+│  gitvolt-gpui  the window: GPUI on Vulkan, Metal or Direct3D 11                │
+│    Api::dispatch(Request)  ──►                ◄── EventBus (AppEvent)          │
+│  ──────────────────────────────────────────────────────────────────────────    │
+│  gitvolt-core  Api::dispatch(Request) · event bus · reads · write pipeline     │
+│                watcher · graph layout · settings · journal · askpass · updates │
+│  gitvolt-forge GitHub / GitLab / Forgejo providers · HTTP · token store        │
+│                                                                                │
+└──────┬─────────────────────┬───────────────────────────┬─────────────┬─────────┘
+       │ gix (in-process)    │ git CLI (child process)   │ HTTPS       │ pipes
+       ▼                     ▼                           ▼             ▼
+   .git objects/refs   hooks, config, credentials   the forges    workers: PDFs,
+                                                                  diagrams, films
 ```
 
-## Crates and the UI
+## Crates and the UIs
 
-The Cargo workspace has seven crates under `crates/`; the UI is a separate npm project in `ui/`.
+The Cargo workspace's crates are under `crates/`; the web UI is a separate npm project in `ui/`.
 
-**`gitvolt-core`** owns everything a git client does, with no Tauri dependency. Its entry point is
-`Api` (`src/api.rs`): one `Request` enum of every method the UI can call (`api/request.rs`), and
+**`gitvolt-core`** owns everything a git client does, with no UI dependency. Its entry point is
+`Api` (`src/api.rs`): one `Request` enum of every method a UI can call (`api/request.rs`), and
 one `call` that answers it through a router (`api/router.rs`) to the handlers, grouped by domain
 in `api/` (`reads.rs`, `writes.rs`, `forge.rs`, `openers.rs`, `app.rs`, `repos.rs`). Around that: repository reads (`walk.rs`, `snapshot.rs`, `details.rs`,
 `diff.rs`, `history.rs`, …), the graph layout (`graph/`), the write pipeline (`write/`) and its
 undo journal (`journal/`), the file watcher (`watch.rs`), the event bus (`events.rs`), settings and
-profiles (`settings.rs`), askpass (`askpass.rs`), log files (`logging.rs`), and the forge layer's
+profiles (`settings.rs`), askpass (`askpass.rs`), log files (`logging.rs`), the single-instance
+guard (`instance.rs`), updates (`updates/`), and the forge layer's
 contract (`forge/`: the normalized types the UI sees, the `ForgeProvider` trait, the hub that holds
 accounts, the cache). Core never speaks HTTP; it defines traits that the other crates implement.
 
@@ -46,72 +49,48 @@ repository, paging, GraphQL), `users.rs` (avatars, people), `pulls.rs`, `reviews
 and `json.rs` (the forge's JSON → core's types). `http/` holds `media.rs` (images, videos,
 downloads) and `response.rs` (rate-limit and `Link` headers, error bodies).
 
-**`gitvolt-app`** is the desktop binary (`gitvolt`). Its code is a library (`src/lib.rs`, whose
-`run` is the binary's `main` and, on Windows, the DLL entry point CEF's sandbox bootstrap calls). It
-builds the `Api` with the real
-implementations (system openers, the folder-picker portal, Gravatar, the forge connector and the
-keyring token store), starts the CEF runtime with a required sandbox, registers its Tauri
-commands (`api`, and `window_manager` for the title bar), forwards the event bus to the webview,
-and handles startup and shutdown (askpass mode, the single-instance guard, letting a running write
-finish before exit). `desktop.rs` sets the window's desktop identity and the environment children
-get back; `window_state.rs` restores the window's size and position.
+**`gitvolt-gpui`** is the desktop app: the binary `gitvolt-gpui`, which the packages install as
+`gitvolt`, `GitVolt.exe` or `GitVolt.app`. `main.rs` builds the `Api` with the real
+implementations (system openers, Gravatar, the forge connector, the keyring token store, the
+update source), claims the single instance, starts askpass and the update checks, and opens the
+window. `GitVolt` (`app.rs`) holds the tabs and draws everything from them. It calls the core in
+process: a request runs on a tokio runtime and its answer comes back to GPUI's thread; the event
+bus is one subscription (`GitVolt::listen`). Each feature is a port of the web UI's, in a module
+of its own:
 
-**Window chrome.** On Linux, in a Wayland session, the window is built without the system's
-decorations, and the UI draws its own 30 px title bar above the tab bar (`ui/src/chrome/`): ☰, the
-window's title, and the window buttons as GNOME's `button-layout` has them, with resize handles
-along the window's edges. `chrome.rs` decides the frame (Settings › Appearance › Title bar › System
-keeps the system's, from the next start; Restart GitVolt there relaunches through the update
-runner's `relaunch`), reads GNOME's
-`org.gnome.desktop.wm.preferences` (the button layout and what a double, middle and right click on a
-title bar do; the defaults off GNOME) and hands it to the page in an initialization script, so the
-first render already has its title bar, then sends `gb:window-chrome` when GNOME's settings change.
-A drag of the title bar's or the tab strip's empty space, a resize edge, maximise and minimise go
-through Tauri's window API; the runtime makes the moves and resizes EWMH `_NET_WM_MOVERESIZE`
-requests, so the window manager moves the window (edge tiling and snapping included), and
-`window_manager` shows its window menu (`_GTK_SHOW_WINDOW_MENU`) or lowers the window
-(`GITVOLT-PATCH.md`). Without a window (the harness's browser, the website demo) there's no title
-bar and ☰ stays in the tab bar. An X11 session keeps the system frame (`systemOnly`, so the
-setting shows System, fixed): there the window manager needs the X pointer grab, which
-Chromium's connection holds while the button is down.
+- `ui/`: the shared widgets: text input, menus, tooltips, arming in place, pickers, modals,
+  popovers, toasts, scrollbars.
+- `commands.rs`: the one table of actions, which the palette, the hamburger menu, the chords and
+  the toolbar's tooltips read; `shortcuts.rs`, the Keyboard Shortcuts panel.
+- `write.rs`: the port of the web UI's `runWrite`. A write is a `Request` like the web UI's, so
+  the core's pipeline and journal apply; a question from the core arms the control it came from.
+- `graph.rs`, `sidebar/`, `details/`, `wip/`, `forge/`, `settings/` (`pages.rs`, one row per
+  setting; `effects.rs`, what a change does), `chrome.rs` (the title bar), `updates.rs`,
+  `about.rs`, `spell.rs`.
+- `diff/`: its own diff editor, laid out with Monaco's metrics, and a TextMate tokenizer on
+  Oniguruma (`diff/textmate.rs`) with Shiki's grammars and themes, so a file gets the web UI's
+  colours. `md/` renders Markdown; `pdf.rs`, `media/` (sounds, films, fonts) and `delimited.rs`
+  (CSV and TSV) are the other previews.
+- `theme.rs`: every token of the web UI's `tokens.css` by its name, and the editor's colours.
+- `assets/`: what the binary embeds. `assets/generate.mjs` makes it from the web UI's npm
+  packages (grammars, editor themes, icons, the editor font, emoji), so both UIs draw the same;
+  `assets/dictionaries/` is the spell check's.
+- `tools/`: scripted and real-input runs, screenshots, the flow suite, the fake-forge lab.
 
-On macOS the window keeps its frame with Tauri's overlay title bar style (transparent, the title
-hidden, the page under it), and the same bar has Apple's traffic lights in a slot at its start,
-inset to its middle (`trafficLightPosition`, `chrome.rs`'s `traffic_lights`), with no buttons of
-its own; full screen hides the lights, and the slot goes. A double click does what System
-Settings says (`AppleActionOnDoubleClick`, read again whenever the window comes to the front). The
-runtime starts a title bar drag from a press of its own at the pointer and keeps the overlay
-window immovable otherwise, and it sends a resize when a full screen transition ends, so the page
-sees full screen end (`GITVOLT-PATCH.md`). `ui/scripts/mac-titlebar.mjs` checks it all with real
-input on the `mac-port.yml` runner.
+`crates/gitvolt-gpui/README.md` ("How it's put together") is the crate's map, and
+[docs/decisions/gpui-rewrite.md](docs/decisions/gpui-rewrite.md) says what differs from the web UI
+and why.
 
-**Compact mode** (Settings › Appearance › Title bar › Combined, `compact_title_bar`, read when the
-window is built like `system_title_bar`, and only under GitVolt's own title bar) is the
-same on every platform: there's no title bar row, the tab bar is the title bar (`TabBar`,
-`useCompactTitleBar`). It holds macOS's traffic lights' slot or the window buttons as the
-desktop lays them out, ☰, the tab strip, then a fixed empty space that always moves the window
-(the strip scrolls before it would cover it), the bell, Settings, the profile switcher as its
-dot, and the window buttons on the right. On macOS the traffic lights are inset to the 34 px tab
-bar's middle instead of the 30 px row's.
+**Window chrome** (`chrome.rs`, the port of `ui/src/chrome/`). Settings › Appearance › Title bar
+picks the frame: System keeps the desktop's, GitVolt's own draws a title bar above the tab bar
+with the window buttons as the desktop lays them out, and Combined makes the tab bar the title
+bar. An X11 session keeps the system's. It's read when the window is built, so a change waits for
+a restart (Restart GitVolt, there). In a browser (the harness, the website demo) the web UI has
+no title bar, and ☰ stays in the tab bar.
 
-On Windows the window is built undecorated as on Linux, with Windows' flat minimise, maximise and
-close at the bar's end. The runtime gives the undecorated window back Windows' resize border at
-its left, right and bottom (`WM_NCCALCSIZE`, `WM_NCHITTEST`), outside the visible window with the
-system's shadow and edge, so Windows resizes it natively; the page's resize handle is the top edge
-only. Drags and resizes go through winit's `drag_window` and `drag_resize_window`, which run
-Windows' own move and size loops (Aero Snap included), and `window_manager` shows the system menu
-at the pointer, or at the window's corner for Alt+Space (a shortcut of the page's, since the keys
-go to the browser). Snap layouts (the flyout over □) aren't there: the browser's window gets the
-hit test, not the top-level one (`GITVOLT-PATCH.md`). `ui/scripts/win-titlebar.ps1` checks it with
-real input on the `windows-titlebar.yml` runners (Windows 11's and Windows 10's shells).
-
-**`gitvolt-harness`** serves the same `Api` over a WebSocket so the UI can run in a plain browser
-with no Tauri, and adds a fake GitHub/GitLab/Forgejo, fixture repositories and test-only routes. It's what
+**`gitvolt-harness`** serves the same `Api` over a WebSocket so the web UI can run in a plain
+browser, and adds a fake GitHub/GitLab/Forgejo, fixture repositories and test-only routes. It's what
 the Playwright suite drives; see [Testing](#testing).
-
-**`gitvolt-gpui`** is the same core drawn natively with GPUI instead of in Chromium: a work in
-progress that reads and writes through the same `Request`s, beside `gitvolt-app`, which stays the
-product for now. Where it stands and how it measures up is in
-[docs/decisions/gpui-rewrite.md](docs/decisions/gpui-rewrite.md).
 
 **`gitvolt-graph`** is the graph's pure pipeline: the walk's order, the pinned trunk, the WIP rows,
 the lane layout and the labels, from plain data (`GraphInput`) to `GraphPayload`, with no gix and no
@@ -133,7 +112,10 @@ build in an iframe in its hero. Its features and GitKraken table are generated f
 its downloads from `site/data/release.json`, at build time; its screenshots come from the demo
 build (`just site-shots`).
 
-**`ui/`** is React 19, TypeScript and Vite, with zustand for state. It's organized by feature
+**`ui/`** is the web UI: React 19, TypeScript and Vite, with zustand for state. It's the website's
+demo and the e2e suite's target, and the reference the native UI ports from: a user-facing change
+lands in both (AGENTS.md). It runs under a Content Security Policy, `ui/csp.json`: a `<meta>` in
+the demo, a header in the e2e build. It's organized by feature
 (`graph/`, `diff/`, `stage/`, `forge/`, `markdown/`, `settings/`, …). Each feature module
 registers its actions, menus and UI slots at import time (`ui/src/app/features.ts` lists them), so
 the command palette, menus and shortcuts all draw from one registry, and features don't edit each
@@ -141,47 +123,63 @@ other's files. Per-tab view state (selection, open diff, caches) lives in a stor
 (`app/tabStores.ts`). Monaco, Shiki and Mermaid load lazily; `ui/scripts/check-entry-chunk.mjs`
 fails the build if Monaco or Shiki reach the startup bundle.
 
-`vendor/tauri-runtime-cef/` is a patched copy of Tauri's CEF runtime; `GITVOLT-PATCH.md` there says
-what changed and why. Why CEF and not WebKitGTK is in
-[docs/decisions/cef-over-webkitgtk.md](docs/decisions/cef-over-webkitgtk.md).
-
 ## The process model
 
-GitVolt runs as one Chromium process tree. CEF starts its renderer, GPU and utility helpers by
-re-running the same `gitvolt` binary with a `--type=` argument; the entry point sends those off to
-CEF before any app code runs. On Linux the runtime uses `SandboxPolicy::Required`: without a usable
-sandbox the app refuses to start rather than run Chromium unsandboxed (see
-[docs/dev-setup.md](docs/dev-setup.md) for the setuid helper a dev build needs).
+GitVolt is one process: the window, the core and its tokio runtime, the watcher and the forge
+clients. Besides git and ssh, it starts processes of its own only for what takes a repository's
+bytes into a parser that can't be bounded from the inside:
 
-Before any window, `main` also checks two other ways the binary can be started:
-- **As askpass.** Git and ssh run `gitvolt` itself as their credential prompt (see
+- **A PDF or a Mermaid diagram** goes to a worker (`src/worker.rs`): this same binary with
+  `--render-worker`, one to a document, as pdf.js has a Web Worker.
+- **A film** plays through the user's own libmpv in a worker of its own (`src/media/mpv/serve.rs`,
+  `--film-worker`), one to each film shown. Only the worker loads libmpv; its frames come back
+  through memory both processes map (`media/mpv/frames.rs`).
+
+A worker has a memory limit of its own (its address space; a job object's on Windows) and no core
+dump, and one that runs past its time is killed; the view then says the file couldn't be shown,
+and the app keeps running. On Linux a film's worker is also confined (`worker/confine.rs`: no file
+writes outside `/dev`, no TCP, no signals outside itself). SECURITY.md has the guarantees.
+
+Before any window, `main` checks the other ways the binary can be started:
+- **As a worker.** It serves its pipe and exits.
+- **As askpass.** Git and ssh run the binary itself as their credential prompt (see
   [Askpass](#askpass)). In that mode it asks the running app and exits.
 - **As a second launch.** One GitVolt runs per config directory, guarded by a lock and a socket
-  (`$XDG_RUNTIME_DIR/gitvolt-instance-<hash of the config dir>.{lock,sock}`). A second launch on
+  (`$XDG_RUNTIME_DIR/gitvolt-instance-<hash of the config dir>.{lock,sock}`; a named pipe on
+  Windows). A second launch on
   the same config dir hands its path (argv or `GITVOLT_OPEN`) to the running one, which opens it in
   a tab and comes to the front, and exits 0. `GITVOLT_MULTI_INSTANCE=1` skips the guard (both
   instances then write the same settings files; the last write wins).
 
+**Which GitVolt it is** is fixed at compile time (`main.rs`). Built with `GITVOLT_PACKAGED=1`, as
+the packages are, it's GitVolt itself: the `gitvolt` folders (`GitVolt` on macOS), keyring
+service, window class and single instance, and GitHub's releases for updates. A build from
+`target/` uses `gitvolt-gpui` for all of those and has no update source, so it runs beside an
+installed GitVolt. `GITVOLT_PREVIEW_ID=1` builds the side-by-side preview (`gitvolt-gpui-preview`),
+which shares only GitVolt's forge tokens. `GITVOLT_BUILD_VERSION` stamps the version. A release
+build with the core's `testing` feature (the harness's test-only API) doesn't compile.
+
 ### The request API
 
-The UI and the backend talk through one Tauri command, `api`, which takes a `Request` and returns
-JSON or a `GbError`. `Request` is a serde enum tagged as `{"method": "...", "params": {...}}`.
+Both UIs talk to the core through one call: a `Request` in, JSON or a `GbError` out. `Request`
+is a serde enum tagged as `{"method": "...", "params": {...}}`. The native app calls
+`Api::dispatch` in process (with typed methods, such as `Api::graph`, where a payload is big); the
+web UI sends the same JSON over the harness's WebSocket, or to the website demo's handlers.
 Adding a method means adding a variant and a row in the router's `routes!` table
 (`api/router.rs`): `Variant { fields } -> ReplyType => handler`. The table is one exhaustive
 match, so a variant without a row doesn't compile, and a handler whose value isn't the declared
 reply type doesn't either. The same rows generate `RequestReplies` (`ui/src/api/gen/`), each
-method's reply type, so the UI's side is typed end to end: `ui/src/api/methods.ts` has
+method's reply type, so the web UI's side is typed end to end: `ui/src/api/methods.ts` has
 `ParamsOf<M>` and `ReplyOf<M>`, `ui/src/api/client.ts`'s wrappers go through one
 `call(method, params)` typed by them, and the website demo's handlers (`ui/src/demo/`) must answer
-`ReplyOf<M>` too. The transport is `ui/src/api/transport.ts` (Tauri `invoke` in the app, a
-WebSocket to the harness elsewhere).
+`ReplyOf<M>` too. The web UI's transport is `ui/src/api/transport.ts` (a WebSocket to the harness;
+the demo installs its own).
 
 One request answers with bytes instead of JSON: `blobBytes`, a file side's bytes as they are, for
 the sides `diffContents` marks `raw` (images, PDFs, audio, video, fonts). `Api::call` returns it as
-`Reply::Bytes` (its declared reply type is `Bytes`, `ArrayBuffer | Uint8Array` in the UI); the app
-sends it as a raw IPC response (an `ArrayBuffer` in the page, over the same `ipc:` scheme), the
-harness as a binary WebSocket frame, and the website demo as a `Uint8Array`.
-The contents cache (`diff/hexContents.ts`) keeps those bytes beside the side's metadata and counts
+`Reply::Bytes` (its declared reply type is `Bytes`, `ArrayBuffer | Uint8Array` in the web UI); the
+harness sends it as a binary WebSocket frame, and the website demo as a `Uint8Array`.
+The web UI's contents cache (`diff/hexContents.ts`) keeps those bytes beside the side's metadata and counts
 them to the byte.
 
 The TypeScript types for every request, payload and event are generated from the Rust types with
@@ -190,12 +188,12 @@ changing a type that crosses the boundary, run `just gen-types` and commit the r
 
 ### The event bus
 
-The backend pushes changes to the UI through one broadcast channel (`EventBus`, `events.rs`):
+The backend pushes changes to the UIs through one broadcast channel (`EventBus`, `events.rs`):
 `repoChanged` (which parts of which worktrees changed), `refsUpdated`, an operation's
 `opStarted` / `opProgress` / `opOutput` / `opFinished`, `journalChanged`, `queueChanged`,
 `authWaiting` / `authResolved` for credential prompts, and `openRequested` from a second launch.
-The app emits each one as the Tauri event `gb:event`; the harness sends it on every WebSocket as an
-`{"event": …}` frame. The UI subscribes once and fans events out to its stores.
+The native app subscribes to it directly; the harness sends each event on every WebSocket as an
+`{"event": …}` frame. Each UI subscribes once and fans events out to its tabs.
 
 ## Reads and writes
 
@@ -308,7 +306,7 @@ journaled.
 Git and ssh never prompt on a terminal. Network commands run with `GIT_TERMINAL_PROMPT=0`, stdin
 closed, and with no controlling terminal (their own session when GitVolt has one, else their own
 process group). `GIT_ASKPASS` and `SSH_ASKPASS`
-point at the `gitvolt` binary itself (`SSH_ASKPASS_REQUIRE=force`, so ssh uses it with or without
+point at the running app's own binary (`SSH_ASKPASS_REQUIRE=force`, so ssh uses it with or without
 `DISPLAY`; OpenSSH 8.4+).
 
 When git runs it, the binary connects to the app's per-session Unix socket
@@ -404,8 +402,9 @@ panel lines up with the graph.
 names what to expand so navigating to a hidden commit can land on it. All three run on the cached
 walk. A guard test keeps a 20 000-commit, 1 000-branch view linear (`view/perf_tests.rs`).
 
-**Drawing.** The rows are DOM elements in a list virtualized with `@tanstack/react-virtual`; the
-lines and nodes are drawn on one `<canvas>` beside them (`ui/src/graph/GraphCanvas.tsx`,
+**Drawing.** The native app paints the graph's lines and nodes with GPUI's `canvas`
+(`graph.rs`). In the web UI the rows are DOM elements in a list virtualized with
+`@tanstack/react-virtual`; the lines and nodes are drawn on one `<canvas>` beside them (`ui/src/graph/GraphCanvas.tsx`,
 `draw.ts`). The canvas sits inside the scrolled content and covers a band taller than the
 viewport, so the compositor scrolls it together with the rows. It's redrawn only when the viewport
 gets close to the band's edge, so a fast scroll never shows the graph out of step with its rows.
@@ -427,7 +426,8 @@ re-reads status. During a write, the watcher is held and the write announces its
 Inactive tabs aren't watched, and aren't even opened until first activated. Activating a tab
 re-reads status for every worktree.
 
-**Background fetch.** The UI's scheduler (`ui/src/app/fetchSchedule.ts`) fetches the active tab's
+**Background fetch.** The UI's scheduler (`feedback/schedule.rs` in the native app,
+`ui/src/app/fetchSchedule.ts` in the web UI) fetches the active tab's
 repository every `fetchIntervalSecs` (60 by default; 0 turns it off). Ticks are skipped while the
 window is minimized and caught up on focus. The fetch is `git fetch --all` with `--prune` or
 `--no-prune` per the Prune setting, `--no-prune-tags` and `--no-write-fetch-head`, so it changes
@@ -444,9 +444,12 @@ other or missing per known remote; absent while none is known).
 
 ## Diffs
 
+Both UIs draw the same diffs from the same answers: the core supplies changed-file lists and both
+sides' contents, and neither UI re-derives which blobs to compare. This section names the web
+UI's files; the native app's ports are at the end.
+
 **Text** diffs use Monaco's diff editor (`ui/src/diff/monaco/host.ts`): inline or side by side,
-with GitVolt's own hunk and line staging actions. The core supplies changed-file lists and both
-sides' contents; the UI never re-derives which blobs to compare.
+with GitVolt's own hunk and line staging actions.
 
 Syntax highlighting is Shiki's TextMate grammars on the Oniguruma WASM, in a Web Worker started
 with the first diff (`ui/src/diff/highlight/`). The worker tokenizes each open text from the top at
@@ -491,7 +494,7 @@ lined up with `jsdiff`, a changed row's cells marked). Parsing is on the main th
 out, or, for a diff, over 50,000 rows a side. The body publishes which it shows (`tableStatus.ts`),
 and the toolbar goes by that.
 
-Remote images in Markdown are fetched by the core, not the webview: a forge's own image hosts
+Remote images in Markdown are fetched by the core, not by either UI: a forge's own image hosts
 through that account's provider, any other host only when the user chooses to load it.
 
 **Rendered HTML** (`.html`, `.htm`, `.xhtml`; `ui/src/diff/pageDoc.ts`, `HtmlPage.tsx`) has
@@ -500,6 +503,18 @@ Markdown's `Source | Rendered` toggle with a pick of its own, Source by default.
 and a stricter Content Security Policy added first. Its relative images and stylesheets are read
 from the repository and inlined; anything on http(s) doesn't load, and a bar names those hosts
 with an Open in browser action. A diff shows the old and new pages side by side.
+
+**In the native app** (`crates/gitvolt-gpui/src/`) each of these is a port. `diff/` is its own
+diff editor, laid out with Monaco's metrics, with a TextMate tokenizer on Oniguruma
+(`diff/textmate.rs`: the algorithm Shiki runs, with the same grammars and themes, tested against
+Shiki's output). `md/` parses Markdown with pulldown-cmark plus the web UI's plugins, sanitizes it
+with `sanitize.ts`'s tables and lays it out as Chromium does; a repository's Markdown is untrusted,
+so every loop over it is bounded. PDFs (`hayro`) and Mermaid diagrams (`mermaid-rs-renderer`) are
+drawn in a worker process, films through libmpv in another ([The process model](#the-process-model)),
+sounds through rodio, and fonts from their own outlines, never added to the app's fonts.
+`delimited.rs` is the CSV and TSV table. HTML pages aren't rendered: a bar over the source opens
+either side in the default browser. [docs/decisions/gpui-rewrite.md](docs/decisions/gpui-rewrite.md)
+lists what else differs.
 
 ## Forge layer
 
@@ -535,7 +550,7 @@ about it. Tokens never go in settings files, and nothing logs, prints or formats
 in `<data dir>/forge-cache/<profile>/<account id>/`. A relaunch shows the last list at once, and its first poll
 revalidates instead of downloading everything again. It holds the forge's own data, never a token.
 
-**Polling** (`ui/src/forge/poller.ts`): only the active tab polls, when it becomes active, on the
+**Polling** (`ui/src/forge/poller.ts`, ported in the native app's `forge/`): only the active tab polls, when it becomes active, on the
 fetch timer (at most once a minute, and only while the window has the focus), when the window gets
 the focus back, and after a GitVolt forge action. While a visible MR/PR's pipeline runs, it polls
 faster (20 s, backing off to 2 min). A failed poll keeps the data shown.
@@ -547,10 +562,12 @@ faster (20 s, backing off to 2 min). A failed poll keeps the data shown.
 if the release's `SHA256SUMS` matches, and installs it (`pkexec apt`/`dnf`/`zypper`/`pacman` on Linux, the
 installer on Windows, a copy of the `.dmg`'s GitVolt.app over the running bundle on macOS). The
 fetching is `gitvolt-forge/src/updates.rs`, through the forge HTTP client without a token; the
-commands run through an `UpdateRunner` the app supplies (the harness only records them). The
-install kind comes from `install-kind` beside the binary (in `Contents/Resources` on macOS),
-which the packages write (docs/releasing.md). The UI's pill and dialog are in `ui/src/updates/`; progress
-arrives as `updateChanged` events.
+commands run through an `UpdateRunner` (the app's `SystemRunner`; the harness only records them).
+The install kind comes from `install-kind` beside the binary (in `Contents/Resources` on macOS),
+which the packages write (docs/releasing.md). Only a packaged build asks GitHub
+(`updates.rs`'s `release_source` in the native app); a build from `target/` has no update source.
+The pill and dialog are `ui/src/updates/` and the native app's `updates.rs`; progress arrives as
+`updateChanged` events.
 
 ## Settings, profiles and logs
 
@@ -564,13 +581,21 @@ arrives as `updateChanged` events.
 | Forge tokens (only without a Secret Service) | `$XDG_DATA_HOME/gitvolt/forge-tokens` |
 | Log files | `$XDG_CACHE_HOME/gitvolt/logs/gitvolt.YYYY-MM-DD.log` |
 | Avatars, forge avatars, "open old version" copies, the downloaded update | `$XDG_CACHE_HOME/gitvolt/{avatars,forge-avatars,open,updates}/` |
-| Chromium profile | `$XDG_CACHE_HOME/com.gitvolt.desktop/cef/` |
+| The native app's pane sizes and other view state the web UI keeps in `localStorage` | `$XDG_CACHE_HOME/gitvolt/layout.json` |
 
-The XDG defaults are `~/.config`, `~/.local/share` and `~/.cache`. Settings and profiles are
+The XDG defaults are `~/.config`, `~/.local/share` and `~/.cache`. On Windows the config folder is
+`%APPDATA%\gitvolt` and the data and cache folders `%LOCALAPPDATA%\gitvolt`; on macOS config and
+data are in `~/Library/Application Support/GitVolt` and the cache in `~/Library/Caches/GitVolt`
+(`gitvolt-core/src/paths.rs`).
+`gitvolt` is the packaged app's folder name: a build from `target/` uses `gitvolt-gpui` instead
+([The process model](#the-process-model)). 1.x's Chromium profile (`com.gitvolt.desktop/cef/` in
+the cache folder) is left behind by the upgrade, and nothing reads it. Settings and profiles are
 written debounced and flushed once more on exit. To run a second instance without touching your
-own, point `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME` at throwaway directories.
+own, point `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME` at throwaway directories (in a
+debug build on any platform, `GITVOLT_DEV_DIRS=<absolute dir>` puts all three under it).
 
-**The Settings screen** (`ui/src/settings/`) is built from a registry (`registry.ts`). A page
+**The Settings screen** is a row per setting in the native app (`settings/pages.rs`, what a
+change does in `settings/effects.rs`). In the web UI (`ui/src/settings/`) it's built from a registry (`registry.ts`). A page
 module calls `registerSettingsPage` (id, scope, order, icon, summary, an optional `Body`) and
 `registerSettings` (each setting's label, page, group, one-line description, hidden keywords, its
 `Control`, and a `binding` to where its value lives: `appSetting`, `profileField`, `repoField` or
@@ -586,16 +611,15 @@ a floating panel that leaves the app usable behind it.
 Debug logging switches to `debug` live, and `RUST_LOG` applies until it does. A release build writes
 to the console only when `RUST_LOG` is set. Help → Debug… opens the Debug modal: the last 1000 git
 commands, the actions you ran, the activity log of fetches and clones, **Copy diagnostics**
-(versions, OS, Chromium, git and the settings, with secrets removed) and **Open logs folder**.
+(versions, OS, git and the settings, with secrets removed) and **Open logs folder**.
 
-**Folder picker.** Open folder… calls xdg-desktop-portal's `FileChooser` over D-Bus
-(`crates/gitvolt-core/src/openers/folder_picker.rs`), parented to the main window, rather than a
-GTK 3 dialog that would clash with CEF's GTK 4. Without a portal, it picks nothing and logs a
-warning.
+**Folder picker.** Open folder… asks GPUI for the system's folder dialog
+(`crates/gitvolt-gpui/src/open/actions.rs`): xdg-desktop-portal's `FileChooser` on Linux. Without
+a portal it says so in a toast and picks nothing.
 
 ## Testing
 
-Tests live in three layers. Use the cheapest one that proves the behavior.
+Tests live in layers. Use the cheapest one that proves the behavior.
 
 - **Rust** (`cargo nextest run --workspace`, or `just test-rust`): unit tests next to the code, on
   throwaway repositories from `gitvolt_core::testing` (`TestRepo`, deterministic fixtures with
@@ -603,10 +627,14 @@ Tests live in three layers. Use the cheapest one that proves the behavior.
   built once into `target/fixture-cache/` and copied for each test (`testing/cache.rs`). The
   harness's integration tests are one test binary, `crates/gitvolt-harness/tests/it/`, one module
   per area: `cargo nextest run -p gitvolt-harness -E 'test(/^forge_stacks::/)'`.
-- **UI unit tests** (vitest with jsdom, `just test-ui`): components and logic, next to the source
+- **The native UI** (`cargo nextest run -p gitvolt-gpui`): pure logic in plain unit tests, views
+  and input in GPUI's `TestAppContext`, writes in a `#[tokio::test]` through a real `Api` on a
+  throwaway repository (`write::testing::Fixture`). Scripted and real-input runs of the app
+  (`GITVOLT_SCRIPT`, `tools/flows/`) are for what a test can't show; the crate's README has them.
+- **Web UI unit tests** (vitest, `just test-ui`): components and logic, next to the source
   as `*.test.ts(x)`.
-- **End to end** (Playwright, `just e2e`, `ui/e2e/`): the real UI against the real backend
-  through the harness.
+- **End to end** (Playwright, `just e2e`, `ui/e2e/`): the web UI against the real core through
+  the harness.
 
 `testdata/` holds JSON test vectors that both the Rust and the TypeScript tests check, so the two
 sides of a shared rule can't drift.
@@ -636,7 +664,7 @@ cache) and copied for each test
 that needs a fresh one (`freshFixture` in `ui/e2e/fixtures.ts`).
 
 **Playwright** runs on one worker against a production build of the UI (`vite build --mode e2e`,
-rebuilt only when its inputs change), with three projects: `chromium` (what CEF embeds, the main
-target), `chromium-budget` (tests tagged `@budget` that assert latency budgets, run last), and
+rebuilt only when its inputs change), with three projects: `chromium` (the main target),
+`chromium-budget` (tests tagged `@budget` that assert latency budgets, run last), and
 `webkit` for engine portability. `docs/dev-setup.md` covers the options: running one spec, traces,
 the dev server, and ports for running from several worktrees at once.

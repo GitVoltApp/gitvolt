@@ -1469,7 +1469,7 @@ test.describe('branch-hover focus', () => {
   });
 });
 
-// On the painted pixels at the zooms the app runs at. The app zoom is CEF's page zoom:
+// On the painted pixels at the zooms the app runs at. The app zoom is a page zoom:
 // layout in zoomed px (snapped to device px) and window.devicePixelRatio = the zoom (on a 1x
 // screen). Root CSS zoom with devicePixelRatio set to match reproduces that here (a context's
 // deviceScaleFactor doesn't: it snaps boxes to CSS px and resamples them). Under it, client rects
@@ -1562,7 +1562,7 @@ test.describe('device-pixel precision at every zoom and density', () => {
 
   // One page per zoom and density, both checks on it (they were two tests opening the same pages).
   test('the WIP lane\'s dashes and gaps are all the same whole number of device px, row after row: a connector covers the same device rows on both sides of the Branch/Tag and Graph boundary', async ({ context, browserName }) => {
-    test.skip(browserName !== 'chromium', 'the CEF runtime is Chromium');
+    test.skip(browserName !== 'chromium', 'the pixel measure is Chromium only');
     test.setTimeout(60_000);
     for (const [zoom, d] of CASES) {
       const page = await openAt(context, zoom, d);

@@ -8,17 +8,16 @@ Subcommands (each prints to stdout; errors go to stderr with exit status 2):
   filever <deb-version>         the version in the file name: SemVer, as in the .deb's and every
                                 other asset's (0.1.0~alpha.1 -> 0.1.0-alpha.1)
   depends <Depends-field>       the Requires that the .deb's Depends adds to the ELF scan's, one
-                                per line: git (>= 1:2.40) -> git-core >= 2.40, libgtk-4-1 ->
-                                libgtk-4.so.1()(64bit). Other lib* names come from the ELF files
+                                per line: git (>= 1:2.40) -> git-core >= 2.40. Other lib* names come from the ELF files
                                 (dpkg-shlibdeps found them there), any other name fails; the
-                                GPUI build's run-time libraries (libvulkan1, libwayland-client0)
+                                run-time libraries (libvulkan1, libwayland-client0)
                                 by their sonames, and its Vulkan driver alternative as a Recommends
   recommends <Depends-field> <Recommends-field>
                                 the Recommends (weak dependencies, rpm 4.12 and later): the .deb's
                                 Recommends by soname, and the Vulkan driver alternative
   elfreqs <dir>                 the shared libraries and symbol versions the ELF files under <dir>
                                 need and the payload doesn't bring, as rpm's elfdeps names them:
-                                libnss3.so()(64bit), libc.so.6(GLIBC_2.34)(64bit)
+                                libxkbcommon.so.0()(64bit), libc.so.6(GLIBC_2.34)(64bit)
   build <control> <dir> <out-dir> <epoch> <license> [zstd-level]
                                 writes <out-dir>/GitVolt-<filever>-1.x86_64.rpm (printed) from the
                                 .deb's control file and the payload under <dir>, compressed with
@@ -84,18 +83,17 @@ RPM_EXTRA = {"usr/share/licenses/gitvolt": ("link", 0, 0, "../doc/gitvolt")}
 
 # Debian dependencies that the ELF scan doesn't name: Debian package -> RPM requirement. git is a
 # program, not a library (git-core is its package on Fedora and openSUSE, without git's Perl and
-# GUI parts), libgtk-4-1 is named by tauri.conf.json, and the GPUI build loads Vulkan and Wayland
+# GUI parts), and the app loads Vulkan and Wayland
 # at run time (dlopen), by these sonames.
 DEB_TO_RPM = {
     "git": "git-core",
-    "libgtk-4-1": "libgtk-4.so.1()(64bit)",
     "libvulkan1": "libvulkan.so.1()(64bit)",
     "libwayland-client0": "libwayland-client.so.0()(64bit)",
 }
 # Alternatives, as a whole: a Vulkan driver, any, and a font GPUI falls back to. No soname names either, and the
 # packages' names differ, so they're only recommended, by Fedora's (openSUSE's come with its Mesa and its desktop).
 ALTERNATIVE_RECOMMENDS = {"mesa-vulkan-drivers | vulkan-icd": "mesa-vulkan-drivers", "fonts-dejavu-core | fonts-noto-core | fonts-ubuntu | fonts-cantarell": "dejavu-sans-fonts"}
-# The GPUI build's Recommends, by soname: EGL (wgpu's OpenGL fallback) and libmpv (films in the diff; Fedora's mpv-libs,
+# The .deb's Recommends, by soname: EGL (wgpu's OpenGL fallback) and libmpv (films in the diff; Fedora's mpv-libs,
 # openSUSE's libmpv2).
 DEB_TO_RPM_RECOMMENDS = {
     "libegl1": "libEGL.so.1()(64bit)",
@@ -430,7 +428,7 @@ def build(control, root, outdir, epoch, license_, level="19"):
         rpmlib.append(("rpmlib(TildeInVersions)", "4.10.0-1"))
     reqs |= {(n, RPMLIB | LESS | EQUAL, v) for n, v in rpmlib}
     reqs = sorted(reqs)
-    # The ELF scan and the Depends may name one library twice (libgtk-4.so.1()(64bit)).
+    # The ELF scan and the Depends may name one library twice (libxkbcommon.so.0()(64bit)).
     if len({r[0] for r in reqs}) != len(reqs):
         raise Fail(f"conflicting requirements: {reqs}")
 

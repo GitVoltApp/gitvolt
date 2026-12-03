@@ -44,10 +44,10 @@ const ALLOWED: [string, string][] = [
 ];
 
 const repo = join(__dirname, '../..');
-const ROOTS = ['ui/src', 'ui/e2e', 'ui/e2e-demo', 'ui/scripts', 'ui/build', 'crates', 'vendor/tauri-runtime-cef/src', 'scripts', 'docs'];
+const ROOTS = ['ui/src', 'ui/e2e', 'ui/e2e-demo', 'ui/scripts', 'ui/build', 'crates', 'scripts', 'docs'];
 const ROOT_FILES = [
   'justfile', 'Cargo.toml', 'ui/index.html', 'ui/demo.html', 'ui/vite.config.ts', 'ui/playwright.config.ts',
-  'ARCHITECTURE.md', 'CONTRIBUTING.md', 'SECURITY.md', 'PRIVACY.md', 'README.md', 'vendor/tauri-runtime-cef/GITVOLT-PATCH.md',
+  'ARCHITECTURE.md', 'CONTRIBUTING.md', 'SECURITY.md', 'PRIVACY.md', 'README.md',
 ];
 const SOURCE = /\.(rs|ts|tsx|js|mjs|cjs|css|html|sh|toml|md)$|^[^.]+$/;
 const SKIP_DIRS = new Set(['node_modules', 'target', 'dist', 'wasm', 'test-results', 'snapshots', '__snapshots__']);

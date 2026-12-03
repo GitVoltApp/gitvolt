@@ -1,6 +1,6 @@
 # gitvolt-gpui: working on it
 
-The goal: **the web UI (`ui/`, on CEF) rewritten on GPUI, looking and clicking the same.** Same
+The goal: **the web UI (`ui/`, 1.x's UI on CEF) rewritten on GPUI, looking and clicking the same.** Same
 sizes, colours, wording, shortcuts, menus, hover and arming behaviour. A small difference is fine if
 it's named in `docs/decisions/gpui-rewrite.md`. `docs/decisions/gpui-rewrite.md` says what's done and
 what's missing; keep it true. Read `AGENTS.md` first: its rules apply here, the UI conventions most.
@@ -15,7 +15,8 @@ runs beside GitVolt and a default build of this one. Only its forge tokens are G
 
 1. **Read the feature in `ui/src`** (its `.tsx`, `.ts` and `.css`, and its tests, which say what it
    must do) and in `ARCHITECTURE.md`. The code is the spec; port behaviour, not just looks.
-2. **See it running**: `tools/webref.mjs` drives the CEF build and takes screenshots and metrics.
+2. **See it running**: `tools/forgeref.mjs` drives the web UI's e2e bundle in Playwright's Chromium on the harness and
+   takes screenshots (`tools/webref.mjs` drove 1.x's CEF build, built from a 1.x checkout).
 3. **Write it** in its own module (`src/<feature>.rs` or `src/<feature>/`); keep `app.rs` small. Pure
    logic goes in functions with unit tests, as `details.rs` and `diff/model.rs` do.
 4. **Compare** with `tools/shot.sh` beside the reference, and fix what differs. Read both images.
@@ -28,7 +29,7 @@ runs beside GitVolt and a default build of this one. Only its forge tokens are G
 - **Builds go on disk, one at a time, with `-j 4`, in a capped scope:**
   `crates/gitvolt-gpui/tools/capped.sh cargo build --release -j 4 -p gitvolt-gpui --target-dir target/bench`. `capped.sh` is a transient systemd scope with `MemoryMax=10G`, `OOMPolicy=continue` and an OOM score of 1000: a kill stays in that scope, where in the caller's scope it could stop the whole session. Every build, test, clippy, app, reference and compositor goes through it; `run.sh`, `shot.sh`, `realinput.sh`, `flows/run.sh`, `forge-lab.sh start`, `webref.mjs` and `forgeref.mjs` re-exec themselves under it, and `/proc/self/cgroup` inside shows `run-...scope`. A 137 is that doing its job: check `journalctl -k`, wait for memory, retry; don't raise the cap past 10G for builds. Before a build or a run, `free -m`'s available column says at least 2.5 GB, or wait, in a background command. Never put a target dir or
   anything large under `/tmp`: it's a RAM disk, and filling it has killed the user's desktop app.
-- **Memory is shared with the user's own programs and has run out twice.** Close the CEF reference as
+- **Memory is shared with the user's own programs and has run out twice.** Close a browser reference as
   soon as you have its images, and don't run it during a build. Delete any `core.*` file a crash leaves.
 - **Don't touch the user's things.** A GitVolt from `/usr/bin` runs on this machine: never kill or
   drive it (`pkill` only by the exact path you started). No screenshots of the desktop or of "the
@@ -108,7 +109,7 @@ runs beside GitVolt and a default build of this one. Only its forge tokens are G
   `pickv <row>|<variant>`, `hover <row>`, `clickon`, `shiftclickon`, `ctrlclickon`, `rclickon`, `dclickon`, `presson`, `dragto`, `releaseon <end of an
   anchor's key>`, `clickrow`, `shiftclickrow`, `ctrlclickrow`, `rclickrow`, `dclickrow <summary>`. `tools/run.sh <repo> <script>` runs one isolated: config, data and cache
   under `target/bench/work/xdg`, no avatars, no global git config. Only ever on a throwaway repo under `target/bench/work/`.
-  `tools/smoke.sh` is the CI's run on macOS and Windows (`gpui-platforms.yml`): a debug build on a fictional repository it makes, in `GITVOLT_DEV_DIRS`, a shot of each view taken by `GITVOLT_SHOT_CMD` (the screen, as `smoke-shot.sh` or `smoke-shot.ps1` take it), and a merge request on the harness's fake forge.
+  `tools/smoke.sh` is the CI's run on macOS and Windows (`platforms.yml`): a debug build on a fictional repository it makes, in `GITVOLT_DEV_DIRS`, a shot of each view taken by `GITVOLT_SHOT_CMD` (the screen, as `smoke-shot.sh` or `smoke-shot.ps1` take it), and a merge request on the harness's fake forge.
   `tools/md-fixture.sh` makes `md-fixture`, with old and new versions of Markdown, PDFs, a WAV, videos and fonts, and diagrams. `tools/conflict-fixture.sh merge|rebase|irebase` makes one that's stopped in a merge, stopped in a rebase, or ready for a plan. `dump`'s
   `merge` and `rebase` say what those tools hold, `settings` and `profile` what those hold, `zoom` the zoom. `GITVOLT_FAKE_UPDATE=<state>` shows the update pill in that state, asking no host. Their anchors: `merge-hunk:<side>:<n>`, `merge-line:<side>`, `merge-take-all-<side>`, `merge-save`,
   `merge-next`, `irow:<oid>`, `iaction:<oid>`, `ichip:<oid>:<branch>`, `ichip-add:<oid>`, `rebase-start`, `rebase-cancel`, `op-abort-at`, `op-continue-at`.
@@ -127,7 +128,7 @@ runs beside GitVolt and a default build of this one. Only its forge tokens are G
 - **Every run of a test binary or of the app goes under a memory cap and a timeout**, so a runaway fails on its own and can't take the machine down (one has, holding 20 GB):
   `( ulimit -v 10000000; timeout 300 crates/gitvolt-gpui/tools/capped.sh cargo test -j 4 -p gitvolt-gpui --target-dir target/bench -- --test-threads=8 )`. If the cap kills cargo or rustc while building, build first with `cargo test --no-run` without it, then run under it. The same around a scripted run of the app (`tools/run.sh`), raised only if a GPU driver's address space needs more. A repository's file is untrusted: a loop that walks it or grows a buffer has a bound, pinned by a test.
 - **What takes a repository's bytes and can't be bounded from the inside runs in `src/worker.rs`** (a PDF, a diagram), under its own memory limit and timeout. What runs in the app's process (Markdown's parsers, a font's tables) has a bound on every loop and buffer, and a test on it.
-- `tools/capped.sh cargo test -j 4 -p gitvolt-gpui`, and `CEF_PATH=$HOME/.cache/tauri-cef tools/capped.sh cargo clippy -j 4 -p
+- `tools/capped.sh cargo test -j 4 -p gitvolt-gpui`, and `tools/capped.sh cargo clippy -j 4 -p
   gitvolt-gpui -p gitvolt-core --all-targets -- -D warnings` before each commit.
 - In a test module: `use std::prelude::v1::test;` (`gpui::*` brings its own `test`). GPUI's test
   scheduler panics when another thread wakes one of its tasks, so a test can't await `self.rt`: test

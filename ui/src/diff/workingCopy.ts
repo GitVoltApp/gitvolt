@@ -2,7 +2,6 @@ import { create } from 'zustand';
 import { api } from '../api/client';
 import type { DiffContentsPayload } from '../api/gen/DiffContentsPayload';
 import type { GbError } from '../api/gen/GbError';
-import { inTauri } from '../api/transport';
 import { toastActionError } from '../debug/errorToast';
 import { contentsRequest, type DiffTarget, type RepoViewStore } from '../repo/store';
 import { chooseAction } from '../ui/ConfirmDialog';
@@ -256,30 +255,13 @@ export async function confirmDiscardUnsaved(): Promise<boolean> {
 }
 
 let windowGuard = false;
-/** Closing the window with unsaved edits asks (Tauri's close request; `beforeunload` in a browser). Idempotent. */
+/** Closing the page with unsaved edits asks (`beforeunload`). Idempotent. */
 export function installWindowCloseGuard(): void {
   if (windowGuard) return;
   windowGuard = true;
-  try {
-    if (!inTauri()) {
-      window.addEventListener('beforeunload', (e) => {
-        if (!anyDirty()) return;
-        e.preventDefault();
-        e.returnValue = '';
-      });
-      return;
-    }
-  } catch {
-    return;
-  }
-  void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
-    const win = getCurrentWindow();
-    return win.onCloseRequested((ev) => {
-      if (!anyDirty()) return;
-      ev.preventDefault();
-      void confirmDiscardUnsaved().then((discard) => {
-        if (discard) void win.destroy();
-      });
-    });
-  }).catch((e: unknown) => console.warn('[gitvolt] window close events unavailable', e));
+  window.addEventListener('beforeunload', (e) => {
+    if (!anyDirty()) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
 }

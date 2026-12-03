@@ -3,7 +3,6 @@ import { registerKeys, type KeyHandler } from '../ui/keyRouter';
 import { letterOf } from '../ui/keys';
 import { isMac, resolveChord } from '../ui/platformKeys';
 import { actionForCombo, invoke } from './actions';
-import { installNativeMenu } from './nativeMenu';
 
 const CODE_NAMES: Record<string, string> = { Comma: ',', Equal: '=', Minus: '-', Period: '.', Slash: '/', Backquote: '`', BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'", Backslash: '\\' };
 const MODIFIERS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'OS']);
@@ -42,7 +41,7 @@ export function comboOf(e: Pick<KeyboardEvent, 'ctrlKey' | 'shiftKey' | 'altKey'
 }
 
 /**
- * Chords the browser (CEF included) would act on itself when nothing in the app takes them:
+ * Chords the browser would act on itself when nothing in the app takes them:
  * Ctrl+P prints, Ctrl+O opens a file picker, Ctrl+S saves the page, Ctrl+W closes the
  * browser tab (with no tab open, nothing in the app closes); Cmd on macOS. Their default is always
  * prevented, even behind an open menu, whether or not an action is bound to them now.
@@ -85,15 +84,7 @@ export function installShortcuts(): () => void {
   };
 }
 
-/** The global Ctrl shortcuts (Cmd on macOS), and the macOS menu bar's items
- * (`nativeMenu.ts`), while the app shell is mounted. */
+/** The global Ctrl shortcuts (Cmd on macOS), while the app shell is mounted. */
 export function useGlobalShortcuts(): void {
-  useEffect(() => {
-    const offKeys = installShortcuts();
-    const offMenu = installNativeMenu();
-    return () => {
-      offKeys();
-      offMenu();
-    };
-  }, []);
+  useEffect(installShortcuts, []);
 }

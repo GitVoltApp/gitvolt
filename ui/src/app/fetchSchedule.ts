@@ -40,7 +40,7 @@ export const FETCH_SKIPPED_AUTH = 'Fetch skipped: authentication required';
  *   a tab that never fetched (just opened) waits until it has settled (`settled`) first;
  * - then one every interval;
  * - a tick while the window is minimized is skipped, and replayed once when the window gets the
- *   focus back. CEF has no minimize event, so each tick asks (`isMinimized`), and the focus event
+ *   focus back. There's no minimize event, so each tick asks (`isMinimized`), and the focus event
  *   is what tells the window is back. Visible but unfocused, the ticks go on;
  * - an interval of 0 (or less) is off;
  * - a fetch skipped because the queue was busy (a user's op cancels a background fetch)

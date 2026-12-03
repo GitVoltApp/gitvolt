@@ -1,19 +1,12 @@
 #!/usr/bin/env bash
-# Usage: ./measure-mem.sh — total PSS (MB) of gitvolt and ALL of its CEF processes (browser,
-# zygotes, renderers, GPU, utility/network, setuid sandbox helper). Adapted from the CEF spike's
-# measure-mem.sh (spike-cef/measure-mem.sh); process discovery differs because CEF re-executes
-# the app binary for every helper (see proc-tree.sh).
-#
-# CAVEAT: under Chromium's setuid sandbox, renderers (and the sandbox helper) are non-dumpable,
-# so smaps_rollup is unreadable to the user. Such rows are printed as "PSS unreadable" and NOT
-# silently counted as 0; the total then says how many were missing. RSS (from
-# /proc/<pid>/status, which stays readable) is printed for every row as a cross-check (RSS
-# double-counts shared pages, so its sum is an upper bound, not comparable to PSS).
+# Usage: ./measure-mem.sh — total PSS (MB) of GitVolt and its workers (`just bench`; proc-tree.sh finds them). A
+# process whose smaps_rollup can't be read is printed as "PSS unreadable", not counted as 0; the total says how many.
+# RSS is printed for every row as a cross-check (it double-counts shared pages: an upper bound, not comparable to PSS).
 set -euo pipefail
 . "$(dirname "$0")/proc-tree.sh"
-pids=$(gitvolt_pids) || { echo "measure-mem.sh: no gitvolt process found" >&2; exit 1; }
+pids=$(gitvolt_pids) || { echo "measure-mem.sh: no GitVolt process found" >&2; exit 1; }
 if [ -z "$pids" ]; then
-  echo "measure-mem.sh: no gitvolt process found" >&2
+  echo "measure-mem.sh: no GitVolt process found" >&2
   exit 1
 fi
 total=0; missing=0; rss_total=0

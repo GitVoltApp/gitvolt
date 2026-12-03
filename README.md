@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="crates/gitvolt-app/icons/icon.png" alt="GitVolt" width="128" height="128">
+  <img src="packaging/icons/icon.png" alt="GitVolt" width="128" height="128">
 </p>
 
 <h1 align="center">GitVolt</h1>
@@ -20,7 +20,7 @@ aren't moved over.
 
 It's built with a Rust core (using [gitoxide](https://github.com/GitoxideLabs/gitoxide) for most reads
 and the `git` CLI for writes, so your hooks, config and credentials behave exactly as they do in a
-terminal), a React UI, and [Tauri](https://tauri.app/) with the Chromium (CEF) runtime.
+terminal) and a native UI drawn with [GPUI](https://www.gpui.rs/), Zed's UI framework.
 
 ![GitVolt: the commit graph with repository tabs in three tab groups, branches with their GitHub pull requests, a second worktree, and a selected commit's files as a tree](docs/images/screenshot.webp)
 
@@ -33,6 +33,15 @@ terminal), a React UI, and [Tauri](https://tauri.app/) with the Chromium (CEF) r
 | Linux | Supported: `.deb`, `.rpm` and Arch Linux packages |
 | Windows | Supported (10 and 11): an installer (per user) and an MSI (per machine) |
 | macOS | Supported (12 or later, Apple Silicon): a `.dmg`. Intel Macs aren't supported |
+
+- **Graphics:** Vulkan on Linux (any driver: Mesa's, or the GPU vendor's; EGL as a fallback),
+  Direct3D 11 on Windows, Metal on macOS.
+- **Fonts:** a common UI font on Linux (DejaVu Sans, Noto Sans, Ubuntu or Cantarell); the packages
+  depend on one.
+- **Films in diffs (optional):** libmpv, from your system (`libmpv2` on Debian and Ubuntu, `mpv-libs`
+  on Fedora, `mpv` on Arch and Homebrew, mpv's `libmpv-2.dll` on Windows). Without it a film opens
+  in your default player; GitVolt says how to install it.
+- **git** 2.40 or later.
 
 ## Installing
 
@@ -214,9 +223,8 @@ checksums. After that, GitVolt updates itself (see [Updates](#updates)).
 
 - **No telemetry,** analytics or crash reporting. The update check is the only request GitVolt
   makes on its own that isn't about your repositories or accounts.
-- **Locked-down webview.** A strict Content Security Policy, and Chromium can't resolve any host
-  name but localhost: the Rust core makes every network request. Images from hosts other than
-  your forge load only after a click. Tokens stay in the system keyring.
+- **No webview.** The UI is native; the Rust core makes every network request. Images from hosts
+  other than your forge load only after a click. Tokens stay in the system keyring.
   [PRIVACY.md](PRIVACY.md) has the details.
 
 ### Compared with GitKraken
@@ -238,7 +246,7 @@ checksums. After that, GitVolt updates itself (see [Updates](#updates)).
 | Push, pull, fetch, remotes, adding a fork as a remote | ✅ | ✅ |
 | Diffs: inline, split, hunk, word-level | ✅ | ✅ |
 | Image diffs | 🟡 | ✅ Side by side, swipe, onion skin, difference |
-| File previews | ❌ | ✅ CSV/TSV tables with row diffs, PDFs side by side, sandboxed HTML, audio, video, fonts, and a hex view |
+| File previews | ❌ | ✅ CSV/TSV tables with row diffs, PDFs side by side, audio, video, fonts, and a hex view; HTML pages open in your browser |
 | File history and blame | ✅ | ✅ |
 | Rendered Markdown | 🟡 Files only | ✅ Files, diffs and MR/PR threads |
 | Mermaid diagrams in Markdown | ❌ | ✅ |
@@ -300,27 +308,21 @@ A build from source only links to the release page.
 
 ## Building from source
 
-Requirements: a stable Rust toolchain (1.95 or newer, as Tauri 3 requires), Node.js and npm, [`just`](https://github.com/casey/just),
-and the Tauri CLI at the version the build expects:
-
-```sh
-cargo install tauri-cli --version =3.0.0-alpha.5 --locked
-```
-
-Then:
+Requirements: a stable Rust toolchain, Node.js and npm (the web UI, its tests and the packages'
+license notices), [`just`](https://github.com/casey/just), and each platform's build dependencies
+(on Linux, the ALSA, fontconfig, FreeType, xkbcommon and XCB development packages).
 
 ```sh
 cd ui && npm ci && cd ..
-just dev          # run in development mode
+just dev          # run the app from source
 just package      # build the .deb, and from it the Arch package and the .rpm
-just package-deb  # the .deb alone
 just package-windows  # on Windows: the installer and the MSI (see docs/dev-setup.md)
 just package-macos    # on a Mac: the .dmg
 just test         # Rust and UI unit tests
-just e2e          # end-to-end tests (Playwright)
+just e2e          # end-to-end tests of the web UI (Playwright)
 ```
 
-See [docs/dev-setup.md](docs/dev-setup.md) for the full setup, including Chromium's sandbox helper.
+See [docs/dev-setup.md](docs/dev-setup.md) for the full setup.
 
 ## Documentation
 
@@ -330,7 +332,7 @@ See [docs/dev-setup.md](docs/dev-setup.md) for the full setup, including Chromiu
 - [PRIVACY.md](PRIVACY.md): what GitVolt stores and sends
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release
 - [docs/dev-setup.md](docs/dev-setup.md): the full development setup
-- [docs/decisions/cef-over-webkitgtk.md](docs/decisions/cef-over-webkitgtk.md): why GitVolt runs on CEF rather than WebKitGTK
+- [docs/decisions/gpui-rewrite.md](docs/decisions/gpui-rewrite.md): the native UI, and how it compares with the web UI
 - [docs/decisions/structural-diff-difftastic.md](docs/decisions/structural-diff-difftastic.md): why there's no structural diff mode, and what was tried
 - [docs/licensing.md](docs/licensing.md): licensing details
 

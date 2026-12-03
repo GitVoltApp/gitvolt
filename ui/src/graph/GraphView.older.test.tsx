@@ -6,7 +6,7 @@ import { RepoContext } from '../app/repoContext';
 import { GraphView } from './GraphView';
 import { METRICS } from './metrics';
 
-vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}), inTauri: () => false }));
+vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}) }));
 const runtime = vi.hoisted(() => ({ loadOlder: vi.fn(async () => {}), olderViewport: vi.fn() }));
 vi.mock('../app/runtime', async (orig) => ({ ...(await orig<typeof import('../app/runtime')>()), ...runtime }));
 HTMLCanvasElement.prototype.getContext = (() => null) as never;

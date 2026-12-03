@@ -1,12 +1,12 @@
-import { ArrowLeftToLine, ArrowRightToLine, Copy, CopyPlus, FileX, FolderOpen, FolderPlus, Info, LogOut, RotateCcw, X } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, Copy, CopyPlus, FileX, FolderOpen, FolderPlus, Info, RotateCcw, X } from 'lucide-react';
 import { api, errorMessage } from '../api/client';
 import type { Profile } from '../api/gen/Profile';
-import { copyText, inTauri } from '../api/transport';
+import { copyText } from '../api/transport';
 import { useToast } from '../ui/toastStore';
 import { activeRuntime, activeStore, activeTab, registerActions, type Action } from './actions';
 import { useAbout } from './About';
 import { useOpenUi } from '../open/openUi';
-import { flushSaves, useAppState } from './state';
+import { useAppState } from './state';
 import { guardTabClose } from '../diff/workingCopy';
 import { activateTab, closeTab, cycleTab, openBlankTab, reopenClosed } from './tabs';
 import { isMac } from '../ui/platformKeys';
@@ -75,17 +75,6 @@ const off = registerActions([
     id: 'file.reopenTab', label: 'Reopen closed tab', group: 'File', icon: RotateCcw, tooltip: 'Reopen the most recently closed tab', shortcuts: ['Mod+Shift+T'],
     when: () => useAppState.getState().profile.closedTabs.length > 0,
     run: reopenLastClosed,
-  },
-  // Only in the real app (Tauri): quitting a plain browser tab isn't a thing the harness can do,
-  // and the hamburger must list only working actions.
-  {
-    id: 'file.quit', label: 'Quit', group: 'File', icon: LogOut, tooltip: 'Quit GitVolt',
-    when: () => inTauri(),
-    run: async () => {
-      await flushSaves();
-      const { getCurrentWindow } = await import('@tauri-apps/api/window');
-      await getCurrentWindow().close();
-    },
   },
   {
     id: 'view.nextTab', label: 'Next tab', group: 'View', icon: ArrowRightToLine, tooltip: 'Switch to the next tab', shortcuts: ['Ctrl+Tab', 'Ctrl+PageDown', ...(isMac() ? ['Cmd+Shift+]'] : [])],

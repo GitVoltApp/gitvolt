@@ -107,20 +107,15 @@ async fn a_foreign_origin_is_refused() {
         "https://localhost:1420",
         "http://localhost:1420x",
         "null",
+        "tauri://localhost",
     ] {
         assert_eq!(upgrade_status(Some(origin)).await, 403, "origin {origin}");
     }
 }
 
 #[tokio::test]
-async fn local_and_tauri_origins_and_no_origin_are_allowed() {
-    for origin in [
-        None,
-        Some("http://localhost:1420"),
-        Some("http://127.0.0.1:7433"),
-        Some("http://localhost"),
-        Some("tauri://localhost"),
-    ] {
+async fn local_origins_and_no_origin_are_allowed() {
+    for origin in [None, Some("http://localhost:1420"), Some("http://127.0.0.1:7433"), Some("http://localhost")] {
         assert_eq!(upgrade_status(origin).await, 101, "origin {origin:?}");
     }
 }

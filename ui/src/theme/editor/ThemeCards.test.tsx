@@ -9,7 +9,7 @@ const api = vi.hoisted(() => ({
   listOpeners: vi.fn(async () => []),
 }));
 vi.mock('../../api/client', () => ({ api, errorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)) }));
-const transport = vi.hoisted(() => ({ copyText: vi.fn(async (_t: string) => {}), inTauri: () => false, readClipboardText: vi.fn(async () => '') }));
+const transport = vi.hoisted(() => ({ copyText: vi.fn(async (_t: string) => {}), readClipboardText: vi.fn(async () => '') }));
 vi.mock('../../api/transport', () => transport);
 
 await import('../../settings/pages');

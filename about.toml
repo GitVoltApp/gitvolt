@@ -27,7 +27,8 @@ accepted = [
   "Unlicense",
   "CDLA-Permissive-2.0",
 ]
-# The app's graph only: what gitvolt-app links on Linux, not dev-only, build-time or harness crates.
+# The app's graph only: what gitvolt-gpui links on Linux (another platform passes --target), not dev-only, build-time
+# or harness crates.
 targets = ["x86_64-unknown-linux-gnu"]
 ignore-build-dependencies = true
 ignore-dev-dependencies = true

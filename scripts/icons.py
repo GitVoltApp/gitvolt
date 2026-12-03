@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Renders the app's icon set (crates/gitvolt-app/icons) from its three sources.
+"""Renders the app's icon set (packaging/icons) from its three sources.
 
-`source.svg` (thin lanes) makes every size through Tauri's own generator (`cargo tauri icon`).
+`source.svg` (thin lanes) makes every size through Tauri's icon generator (`cargo tauri icon`, the
+Tauri CLI used as a tool only), of which the packages' files are kept: the hicolor PNGs, icon.png,
+icon.ico (Windows) and icon.icns (macOS).
 Every output of 64 px or less is then replaced by a render of `source-mid.svg` (the same mark
 with heavier lanes and rings): the 32/48/64 px ico layers, the 32/64 px icns entries and the
 small PNGs. The 16 and 24 px ico layers and the 16 px icns entry come from `source-small.svg`,
@@ -18,14 +20,14 @@ from pathlib import Path
 
 from PIL import Image
 
-ICONS = Path(__file__).resolve().parent.parent / "crates" / "gitvolt-app" / "icons"
+ICONS = Path(__file__).resolve().parent.parent / "packaging" / "icons"
+KEEP = ("32x32.png", "64x64.png", "128x128.png", "128x128@2x.png", "icon.png", "icon.ico", "icon.icns")
 SMALL = (16, 24)
 MID_MAX = 64
 
 
 def tauri_icon(source: Path, out: Path) -> None:
-    subprocess.run(["cargo", "tauri", "icon", str(source), "-o", str(out)], cwd=ICONS.parent, check=True,
-                   stdout=subprocess.DEVNULL)
+    subprocess.run(["cargo", "tauri", "icon", str(source), "-o", str(out)], check=True, stdout=subprocess.DEVNULL)
 
 
 def ico_layers(path: Path) -> dict[int, Image.Image]:
@@ -61,12 +63,14 @@ def png_bytes(img: Image.Image) -> bytes:
 
 
 def main() -> None:
-    tauri_icon(ICONS / "source.svg", ICONS)
     with tempfile.TemporaryDirectory() as tmp:
-        mid_out, small_out = Path(tmp) / "mid", Path(tmp) / "small"
+        big_out, mid_out, small_out = Path(tmp) / "big", Path(tmp) / "mid", Path(tmp) / "small"
+        tauri_icon(ICONS / "source.svg", big_out)
+        for name in KEEP:
+            shutil.copyfile(big_out / name, ICONS / name)
         tauri_icon(ICONS / "source-mid.svg", mid_out)
         tauri_icon(ICONS / "source-small.svg", small_out)
-        # PNGs of 64 px or less (32x32.png, Square30x30Logo.png, StoreLogo.png, ...).
+        # PNGs of 64 px or less (32x32.png, 64x64.png).
         for png in sorted(ICONS.glob("*.png")):
             with Image.open(png) as im:
                 size = im.width

@@ -7,7 +7,6 @@ default: test
 test: test-rust test-ui test-demo test-scripts test-site
 
 test-scripts:
-    scripts/test-fix-deb.sh
     scripts/test-check-deb.sh
     scripts/test-package-meta.sh
     scripts/test-package-arch.sh
@@ -207,210 +206,97 @@ readme-screenshot:
     python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).convert("RGB").save(sys.argv[2], lossless=True, method=6)' "$tmp/raw.png" docs/images/screenshot.webp
     echo "docs/images/screenshot.webp: $(du -k docs/images/screenshot.webp | cut -f1) KB"
 
-# The CEF app needs the v3-alpha `cargo tauri` CLI, pinned to match the vendored/patched
-# tauri-runtime-cef and the other Tauri crates (root Cargo.toml, vendor/tauri-runtime-cef/
-# GITVOLT-PATCH.md). Install with: cargo install tauri-cli --version =3.0.0-alpha.5 --locked
-check-tauri-cli:
-    cargo tauri --version | grep -qxF 'tauri-cli 3.0.0-alpha.5' || { echo "wrong cargo-tauri version; install: cargo install tauri-cli --version =3.0.0-alpha.5 --locked"; exit 1; }
+# The app from source (crates/gitvolt-gpui), a debug build. It keeps its own `gitvolt-gpui` folders, window class and
+# keyring service, apart from an installed GitVolt's; `repo` opens a repository (GITVOLT_OPEN).
+dev repo="":
+    GITVOLT_OPEN="{{repo}}" cargo run -p gitvolt-gpui
 
-# The installed copy of Chromium's setuid sandbox helper (one-time `sudo install`, see
-# docs/dev-setup.md). When it exists, the run recipes point Chromium at it through
-# CHROME_DEVEL_SANDBOX and delete the build's fresh non-setuid copy next to the binary:
-# Chromium always prefers a helper next to the executable when one exists (and aborts if it
-# isn't root-owned setuid), and only reads CHROME_DEVEL_SANDBOX when there's none. The sandbox
-# stays on either way; this only changes where the helper lives, so rebuilds need no sudo.
-sandbox_helper := "/usr/local/lib/gitvolt/chrome-sandbox"
+# The release build, unpackaged (target/release/gitvolt-gpui), with the same folders as `just dev`. `env -u
+# CARGO_INCREMENTAL` (here and in `package`): a CARGO_INCREMENTAL=0 from the caller would override the release profile's
+# `incremental = true` (Cargo.toml), and sccache refuses a 1.
+build-app:
+    env -u CARGO_INCREMENTAL CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" cargo build --release --locked -p gitvolt-gpui
 
-dev repo="": check-tauri-cli
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if [ -e "{{sandbox_helper}}" ]; then export CHROME_DEVEL_SANDBOX="{{sandbox_helper}}"; rm -f target/debug/chrome-sandbox; fi
-    cd crates/gitvolt-app && GITVOLT_OPEN="{{repo}}" CARGO_BUILD_JOBS=4 cargo tauri dev
+# Runs the release binary from `just build-app`.
+run-app repo="":
+    GITVOLT_OPEN="{{repo}}" target/release/gitvolt-gpui
 
-# Release build of the CEF app, unbundled (matches the spike's build flow). The first build
-# downloads the CEF distribution (~320 MB) into ~/.cache/tauri-cef. Needs libgtk-4-dev and
-# patchelf. Unbundled runs need the sandbox helper: either the one-time install above (then use
-# `just run-app`), or a root-owned setuid chrome-sandbox next to the binary after every build.
-# See docs/dev-setup.md and docs/decisions/cef-over-webkitgtk.md.
-build-app: check-tauri-cli
-    cd crates/gitvolt-app && env -u CARGO_INCREMENTAL CARGO_BUILD_JOBS=4 cargo tauri build --no-bundle
-
-# The .deb, then the Arch package and the RPM made from it (`just package-arch`, `just
-# package-rpm`, run side by side), so one build gives all three.
-package: package-deb
-    #!/usr/bin/env bash
-    set -euo pipefail
-    deb=(target/release/bundle/deb/GitVolt_*_amd64.deb)
-    scripts/package-arch.sh "${deb[@]}" target/release/bundle/arch & arch=$!
-    scripts/package-rpm.sh "${deb[@]}" target/release/bundle/rpm & rpm=$!
-    status=0
-    wait "$arch" || status=1
-    wait "$rpm" || status=1
-    exit "$status"
-
-# The .deb alone (AppImage is deferred), with the GTK 4 dependency fix: the .deb's
-# control member is rewritten by scripts/fix-deb.sh and checked by scripts/check-deb.sh.
-# A local build skips what hasn't changed since the last one (the license notices, the UI build,
-# dpkg-shlibdeps) and compresses fast; GITVOLT_REBUILD=1 redoes everything, and a release build
-# compresses as it ships (scripts/package-compression.sh). docs/dev-setup.md, "Packaging".
-# `env -u CARGO_INCREMENTAL` (here and in build-app): a CARGO_INCREMENTAL=0 from the caller would
-# override the release profile's `incremental = true` (Cargo.toml), and sccache refuses a 1.
-package-deb: check-tauri-cli
-    # Old packages first: the globs below must match only the .deb this build makes. And the
-    # bundler's staging folders (~400 MB each), one per stamped version.
-    rm -rf target/release/bundle/deb/GitVolt_*_amd64.deb target/release/bundle/deb/GitVolt_*_amd64/
-    # The license notices (docs/licensing.md): the Rust, CEF and Chromium ones into
-    # target/licenses here, unless Cargo.lock, the manifests, about.toml and CEF are as they were
-    # for the last ones; the UI's come from the UI build `cargo tauri build` runs, unless the UI,
-    # its lockfile and the allow-list are unchanged (ui/scripts/build-if-changed.mjs). Either
-    # fails the build on a license outside the allow-list in about.toml.
-    scripts/licenses.sh --if-changed
-    # The AppStream metainfo (its releases from CHANGELOG.md) and the DEP-5 copyright file, into
-    # target/package-meta for tauri.conf.json's files map (docs/dev-setup.md, "Software centres").
-    mkdir -p target/package-meta
-    scripts/package-meta.py metainfo crates/gitvolt-app/linux/com.gitvolt.desktop.metainfo.xml.in CHANGELOG.md target/package-meta/com.gitvolt.desktop.metainfo.xml
-    scripts/package-meta.py copyright LICENSE target/package-meta/copyright
-    # Each build gets its own, increasing version (0.1.0+<UTC time>.<sha>), so `apt install` of a
-    # newer build replaces the installed one instead of skipping it as "already the newest".
-    # GITVOLT_RELEASE_VERSION=<version> (the release workflow) builds the plain version instead,
-    # which must equal tauri.conf.json's (scripts/package-version.sh). CARGO_BUILD_JOBS defaults to 4.
-    # GITVOLT_BUILD_VERSION bakes the same version into the binary (the status bar, the update check).
-    # CEF_PATH: the CEF distribution the bundler copies from, with the two libraries CEF 154
-    # dropped and the bundler still copies (scripts/cef-bundler-dist.sh).
-    cd crates/gitvolt-app && v="$(../../scripts/package-version.sh tauri.conf.json)" && \
-      cef="$(../../scripts/cef-bundler-dist.sh ../../target/cef-bundler)" && \
-      comp="$(../../scripts/package-compression.sh deb)" && \
-      env -u CARGO_INCREMENTAL CEF_PATH="$cef" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" GITVOLT_BUILD_VERSION="$v" cargo tauri build --bundles deb --config "{\"version\":\"$v\",\"bundle\":{\"linux\":{\"deb\":{\"compression\":$comp}}}}"
-    GITVOLT_SHLIBDEPS_CACHE=target/package-cache/shlibdeps scripts/fix-deb.sh target/release/bundle/deb/GitVolt_*_amd64.deb
-    scripts/check-deb.sh target/release/bundle/deb/GitVolt_*_amd64.deb
-
-# The third-party license notices the packages ship (docs/licensing.md): the Rust crates, CEF and
-# Chromium into target/licenses (scripts/licenses.sh, needs cargo-about), then the UI build, which
-# writes ui/dist/licenses/THIRD-PARTY-NOTICES-ui.txt. Fails on a license outside the allow-list in
-# about.toml. `just package` runs the same steps.
+# The third-party notices the packages ship and About › Open source licenses shows (docs/licensing.md), into
+# target/licenses: the app's Rust crates (cargo-about, Zed's unpublished GPUI crates added) and the npm packages it
+# embeds data from (ui/node_modules). Fails on a license outside the allow-list in about.toml. `just package` runs it.
 licenses:
     scripts/licenses.sh
-    cd ui && npm run build
 
-# The GPUI build's notices (crates/gitvolt-gpui), into target/licenses-gpui: its Rust crates (cargo-about, Zed's
-# unpublished GPUI crates added) and the npm packages it embeds data from. Its About › Open source licenses shows them;
-# its packages install them. Fails on a license outside the allow-list in about.toml.
-licenses-gpui:
-    scripts/licenses-gpui.sh
-
-# GitVolt 2.0's Linux packages, from the GPUI build (crates/gitvolt-gpui), in target/release/bundle-gpui/{deb,arch,rpm}/
-# under the CEF app's names, so each upgrades the installed 1.x in place: its notices (`just licenses-gpui`), the release
-# binary built as GitVolt itself (GITVOLT_PACKAGED) with the package's version (versions as in `just package`), the .deb
-# (scripts/package-gpui-deb.sh) and its checks, then the Arch package and the RPM made from it. docs/releasing.md, "GitVolt
-# 2.0 (GPUI)".
-package-gpui:
+# The Linux packages, in target/release/bundle/{deb,arch,rpm}/, under 1.x's names, so each upgrades an installed 1.x in
+# place: the notices (`just licenses`), the release binary built as GitVolt itself (GITVOLT_PACKAGED) with the package's
+# version, the .deb (scripts/package-deb.sh) and its checks (scripts/check-deb.sh), then the Arch package and the RPM
+# made from it, side by side. Each build gets its own, increasing version (<version>+<UTC time>.<sha>), so `apt install`
+# of a newer build replaces the installed one; GITVOLT_RELEASE_VERSION=<version> (the release workflow) builds the plain
+# version, which must equal packaging/app.json's (scripts/package-version.sh). GITVOLT_BUILD_VERSION bakes the same
+# version into the binary (the status bar, the update check). CARGO_BUILD_JOBS defaults to 4. See docs/releasing.md.
+package:
     #!/usr/bin/env bash
     set -euo pipefail
-    scripts/licenses-gpui.sh
-    v="$(scripts/package-version.sh crates/gitvolt-app/tauri.conf.json)"
+    scripts/licenses.sh
+    v="$(scripts/package-version.sh)"
     env -u CARGO_INCREMENTAL CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" GITVOLT_PACKAGED=1 GITVOLT_BUILD_VERSION="$v" \
       cargo build --release --locked -p gitvolt-gpui
-    out=target/release/bundle-gpui
-    scripts/package-gpui-deb.sh target/release/gitvolt-gpui "$v" "$out/deb"
+    out=target/release/bundle
+    scripts/package-deb.sh target/release/gitvolt-gpui "$v" "$out/deb"
     deb=("$out"/deb/GitVolt_*_amd64.deb)
-    scripts/check-deb.sh --gpui "${deb[@]}"
-    scripts/package-arch.sh --gpui "${deb[@]}" "$out/arch" & arch=$!
-    scripts/package-rpm.sh --gpui "${deb[@]}" "$out/rpm" & rpm=$!
+    scripts/check-deb.sh "${deb[@]}"
+    scripts/package-arch.sh "${deb[@]}" "$out/arch" & arch=$!
+    scripts/package-rpm.sh "${deb[@]}" "$out/rpm" & rpm=$!
     status=0
     wait "$arch" || status=1
     wait "$rpm" || status=1
     exit "$status"
 
-# On Windows: GitVolt 2.0's NSIS installer and MSI from the GPUI build, in target\release\bundle-gpui\windows\, with the
-# CEF app's names, UpgradeCode and install folders (scripts/package-windows.ps1 -Gpui).
-package-gpui-windows:
-    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -Gpui
-
-# On macOS: GitVolt 2.0's .dmg from the GPUI build, target/release/bundle-gpui/dmg/GitVolt_<version>_aarch64.dmg: GitVolt.app
-# (com.gitvolt.desktop, signed as the CEF app's) beside a link to /Applications (scripts/package-macos-gpui.sh).
-package-gpui-macos:
-    scripts/package-macos-gpui.sh
-
-# The GPUI build's Arch package and RPM installed in throwaway containers and checked, as check-arch-pkg and
-# check-rpm-pkg do for the CEF app's, with a headless launch that opens its window (scripts/gpui-launch-check.sh).
-check-gpui-arch-pkg:
-    scripts/check-arch-pkg.sh --gpui target/release/bundle-gpui/arch/GitVolt-*-x86_64.pkg.tar.zst
-
-check-gpui-rpm-pkg:
-    scripts/check-rpm-pkg.sh --gpui target/release/bundle-gpui/rpm/GitVolt-*.x86_64.rpm
-
-# The GPUI build's packages installed over the CEF app's 1.8.1 release in Ubuntu, Fedora and Arch containers: an upgrade
-# in place, nothing of CEF left, the settings kept, the new app started (scripts/test-gpui-upgrade.sh; `deb`, `rpm`
-# or `arch` for one).
-test-gpui-upgrade *args:
-    scripts/test-gpui-upgrade.sh {{args}}
-
-# The GPUI build's .deb updating itself in an Ubuntu container: a fictional newer release from a fake GitHub on
-# 127.0.0.1, found by the automatic check, installed by Install and restart through apt, and the app started again
-# (scripts/test-gpui-update.sh).
-test-gpui-update *args:
-    scripts/test-gpui-update.sh {{args}}
-
-# The Arch package (target/release/bundle/arch/GitVolt-<ver>-1-x86_64.pkg.tar.zst), made from the
-# .deb of `just package` without makepkg: same payload, pacman's .PKGINFO and .MTREE, Depends
-# mapped through the table in scripts/arch-pkg.py. `just package` already runs it.
-package-arch:
-    scripts/package-arch.sh target/release/bundle/deb/GitVolt_*_amd64.deb target/release/bundle/arch
-
-# The RPM for Fedora, RHEL and openSUSE (target/release/bundle/rpm/GitVolt-<version>-1.x86_64.rpm),
-# made from the .deb of `just package` without rpmbuild: same payload less the system directories,
-# Requires from the ELF files in rpm's form, the notices as %license files (scripts/rpm-pkg.py).
-# `just package` already runs it.
-package-rpm:
-    scripts/package-rpm.sh target/release/bundle/deb/GitVolt_*_amd64.deb target/release/bundle/rpm
-
-# On Windows: the NSIS per-user installer and the per-machine MSI, from one release build, in
-# target\release\bundle\windows\ (scripts/package-windows.ps1 has the steps and requirements).
-# CEF's bootstrap.exe runs as GitVolt.exe and loads gitvolt-app built as GitVolt.dll, which
-# gives Chromium its sandbox. Versions as in `just package`; GITVOLT_SIGN_COMMAND signs.
+# On Windows: the NSIS per-user installer and the per-machine MSI, in target\release\bundle\windows\, with 1.x's names,
+# UpgradeCode and install folders (scripts/package-windows.ps1 has the steps and requirements). Versions as in
+# `just package`; GITVOLT_SIGN_COMMAND signs.
 package-windows:
     powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1
 
-# On macOS: target/release/bundle/dmg/GitVolt_<version>_aarch64.dmg (x64 on an Intel Mac), the
-# release GitVolt.app (signed with GITVOLT_MACOS_SIGNING_IDENTITY, else ad-hoc), beside a link
-# to /Applications; then its checks (scripts/package-macos.sh). Versions as in `just package`.
-package-macos: check-tauri-cli
+# On macOS: target/release/bundle/dmg/GitVolt_<version>_aarch64.dmg, GitVolt.app (com.gitvolt.desktop, signed with
+# GITVOLT_MACOS_SIGNING_IDENTITY, else ad-hoc) beside a link to /Applications, then its checks
+# (scripts/package-macos.sh). Versions as in `just package`.
+package-macos:
     scripts/package-macos.sh
 
-# Installs that package in a throwaway archlinux:latest container and checks it (needs Docker and
-# the network, so `just package` doesn't run it): dependencies, pacman -Qkk, the setuid
-# chrome-sandbox, ldd, and a headless launch. See scripts/check-arch-pkg.sh.
+# The Arch package and the RPM installed in throwaway archlinux:latest and fedora:latest containers and checked (Docker
+# and the network, so `just package` doesn't run them): dependencies, the package manager's own checks, the notices,
+# ldd, a headless launch that opens the window (scripts/launch-check.sh), and a clean removal. See
+# scripts/check-arch-pkg.sh and scripts/check-rpm-pkg.sh.
 check-arch-pkg:
     scripts/check-arch-pkg.sh target/release/bundle/arch/GitVolt-*-x86_64.pkg.tar.zst
 
-# Installs the RPM in a throwaway fedora:latest container and checks it (Docker and the network, so
-# `just package` doesn't run it): rpm -K, dnf resolving every Requires, rpm -V, the setuid
-# chrome-sandbox, the notices despite nodocs, ldd, a headless launch, and a clean dnf remove. See
-# scripts/check-rpm-pkg.sh.
 check-rpm-pkg:
     scripts/check-rpm-pkg.sh target/release/bundle/rpm/GitVolt-*.x86_64.rpm
 
-# Runs the release binary from `just build-app`, with the installed sandbox helper if present.
-run-app repo="":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if [ -e "{{sandbox_helper}}" ]; then export CHROME_DEVEL_SANDBOX="{{sandbox_helper}}"; rm -f target/release/chrome-sandbox; fi
-    GITVOLT_OPEN="{{repo}}" target/release/gitvolt
+# The packages installed over 1.8.1's (the last Chromium-based release) in Ubuntu, Fedora and Arch containers: an
+# upgrade in place, nothing of 1.x's Chromium left, the settings kept, the new app started (scripts/test-upgrade.sh;
+# `deb`, `rpm` or `arch` for one).
+test-upgrade *args:
+    scripts/test-upgrade.sh {{args}}
 
-# The app's icon set (crates/gitvolt-app/icons) from icons/source.svg, with the 32-64 px outputs from source-mid.svg and the 16 and 24 px
-# layers from icons/source-small.svg (scripts/icons.py; needs the Tauri CLI and Pillow).
+# The .deb updating itself in an Ubuntu container: a fictional newer release from a fake GitHub on 127.0.0.1, found by
+# the automatic check, installed by Install and restart through apt, and the app started again (scripts/test-update.sh).
+test-update *args:
+    scripts/test-update.sh {{args}}
+
+# The app's icon set (packaging/icons) from its source.svg, with the 32-64 px outputs from source-mid.svg and the 16
+# and 24 px layers from source-small.svg (scripts/icons.py; needs the Tauri CLI's icon generator and Pillow).
 icons:
     python3 scripts/icons.py
 
-# A desktop entry for the unbundled release build: the dock and the app grid then show
-# GitVolt's icon and match its window (StartupWMClass = the window's WM_CLASS, set in
-# crates/gitvolt-app/src/desktop.rs). Writes only under $XDG_DATA_HOME (default
-# ~/.local/share): applications/gitvolt.desktop and icons/hicolor/<size>/apps/gitvolt.png, plus
-# the scalable source.svg. It launches this checkout's release binary (target/release/gitvolt,
-# from `just build-app`) through `just run-app`, so the sandbox helper setup stays in one place.
-# The .deb has its own entry (Tauri's bundler writes it). Run it from the MAIN checkout: Exec
-# bakes in this checkout's path, and a `.claude/worktrees/` worktree is temporary (the entry
-# would point at a removed directory later). Re-run it after regenerating the icons.
+# A desktop entry for the unpackaged release build: the dock and the app grid then show GitVolt's icon and match its
+# window (StartupWMClass = the window's app id, `gitvolt-gpui` for a build from source). Writes only under
+# $XDG_DATA_HOME (default ~/.local/share): applications/gitvolt-gpui.desktop and
+# icons/hicolor/<size>/apps/gitvolt-gpui.png, plus the scalable source.svg. It launches this checkout's release binary
+# (target/release/gitvolt-gpui, from `just build-app`) through `just run-app`. The packages have their own entry. Run
+# it from the MAIN checkout: Exec bakes in this checkout's path, and a `.claude/worktrees/` worktree is temporary (the
+# entry would point at a removed directory later). Re-run it after regenerating the icons.
 # `just uninstall-desktop` removes exactly what it writes.
 desktop_icons := "32x32:32x32.png 64x64:64x64.png 128x128:128x128.png 256x256:128x128@2x.png 512x512:icon.png"
 
@@ -420,29 +306,29 @@ install-desktop:
     case "{{justfile_directory()}}" in
       */.claude/worktrees/*) echo "warning: this is a temporary worktree ({{justfile_directory()}}); the entry's Exec points here. Run 'just install-desktop' from the main checkout instead." >&2 ;;
     esac
-    [ -x "{{justfile_directory()}}/target/release/gitvolt" ] || echo "note: target/release/gitvolt isn't built yet; run 'just build-app' before launching it from the dock." >&2
+    [ -x "{{justfile_directory()}}/target/release/gitvolt-gpui" ] || echo "note: target/release/gitvolt-gpui isn't built yet; run 'just build-app' before launching it from the dock." >&2
     data="${XDG_DATA_HOME:-$HOME/.local/share}"; apps="$data/applications"; icons="$data/icons/hicolor"
     mkdir -p "$apps"
     for size in {{desktop_icons}}; do
       dir="$icons/${size%%:*}/apps"; mkdir -p "$dir"
-      cp "{{justfile_directory()}}/crates/gitvolt-app/icons/${size#*:}" "$dir/gitvolt.png"
+      cp "{{justfile_directory()}}/packaging/icons/${size#*:}" "$dir/gitvolt-gpui.png"
     done
     mkdir -p "$icons/scalable/apps"
-    cp "{{justfile_directory()}}/crates/gitvolt-app/icons/source.svg" "$icons/scalable/apps/gitvolt.svg"
-    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=GitVolt' 'Comment=Git GUI' \
-      'Exec="{{just_executable()}}" --justfile "{{justfile()}}" run-app' 'Icon=gitvolt' \
-      'StartupWMClass=gitvolt' 'Categories=Development;RevisionControl;' 'Terminal=false' \
-      > "$apps/gitvolt.desktop"
+    cp "{{justfile_directory()}}/packaging/icons/source.svg" "$icons/scalable/apps/gitvolt-gpui.svg"
+    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=GitVolt (from source)' 'Comment=Git GUI' \
+      'Exec="{{just_executable()}}" --justfile "{{justfile()}}" run-app' 'Icon=gitvolt-gpui' \
+      'StartupWMClass=gitvolt-gpui' 'Categories=Development;RevisionControl;' 'Terminal=false' \
+      > "$apps/gitvolt-gpui.desktop"
     command -v update-desktop-database >/dev/null && update-desktop-database "$apps" || true
     command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$icons" || true
-    echo "Wrote $apps/gitvolt.desktop (Exec: just run-app in {{justfile_directory()}})"
+    echo "Wrote $apps/gitvolt-gpui.desktop (Exec: just run-app in {{justfile_directory()}})"
 
 uninstall-desktop:
     #!/usr/bin/env bash
     set -euo pipefail
     data="${XDG_DATA_HOME:-$HOME/.local/share}"; apps="$data/applications"; icons="$data/icons/hicolor"
-    rm -f "$apps/gitvolt.desktop" "$icons/scalable/apps/gitvolt.svg"
-    for size in {{desktop_icons}}; do rm -f "$icons/${size%%:*}/apps/gitvolt.png"; done
+    rm -f "$apps/gitvolt-gpui.desktop" "$icons/scalable/apps/gitvolt-gpui.svg"
+    for size in {{desktop_icons}}; do rm -f "$icons/${size%%:*}/apps/gitvolt-gpui.png"; done
     [ -d "$apps" ] && command -v update-desktop-database >/dev/null && update-desktop-database "$apps" || true
     [ -d "$icons" ] && command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$icons" || true
     echo "Removed GitVolt's desktop entry and icons from $data"
@@ -453,16 +339,13 @@ lint:
     cd ui && npx tsc --noEmit
     cd site && npx tsc --noEmit
 
-# A smoke check of the two performance budgets that need a live app (idle CPU, memory). Non-gating: it
-# prints numbers next to the budgets and never fails on them. Point GITVOLT_PID at the browser
-# process of a running instance (open the tabs you want measured first): the gitvolt process
-# without `--type=` (not `pgrep -nx`, which finds a renderer; docs/dev-setup.md has a
-# one-liner). The other rows are asserted by `just e2e`
-# (menu-perf, tabs) and the opt-in real-repo spec. See docs/dev-setup.md.
+# A smoke check of the two performance budgets that need a live app (idle CPU, memory). Non-gating: it prints numbers
+# next to the budgets and never fails on them. Point GITVOLT_PID at a running instance's app process (open the tabs you
+# want measured first); its workers (PDFs, diagrams, films) count with it. See docs/dev-setup.md.
 bench:
     #!/usr/bin/env bash
     set -uo pipefail
-    : "${GITVOLT_PID:?set GITVOLT_PID to a running GitVolt browser process (see docs/dev-setup.md)}"
+    : "${GITVOLT_PID:?set GITVOLT_PID to a running GitVolt (see docs/dev-setup.md)}"
     export GITVOLT_PID
     echo "== idle CPU, 60 s (budget < 1.5%; keep the window focused and idle) =="
     scripts/measure-idle.sh 60 || echo "(measure-idle failed)"

@@ -28,7 +28,7 @@ vi.mock('../api/client', () => ({
   errorMessage: (e: unknown) => String(e),
   onEvent: (h: (ev: AppEvent) => void) => { listeners.add(h); return () => { listeners.delete(h); }; },
 }));
-vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}), inTauri: () => false }));
+vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}) }));
 HTMLCanvasElement.prototype.getContext = (() => null) as never;
 
 const { AppShell } = await import('./AppShell');

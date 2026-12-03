@@ -6,7 +6,7 @@ vi.mock('../api/client', () => ({
   api: { openIn: vi.fn(async () => null), saveProfile: vi.fn(async () => null), saveSettings: vi.fn(async () => null), appInfo: vi.fn(async () => ({ appVersion: 'x', gitVersion: 'y' })) },
   errorMessage: (e: unknown) => String(e),
 }));
-vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}), inTauri: () => false }));
+vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}) }));
 
 // The drag settles on a timer where there's no Web Animations API (jsdom has none; happy-dom's
 // `animate` never finishes), which is what these tests step through.

@@ -8,7 +8,7 @@ const api = vi.hoisted(() => ({
   updateStatus: vi.fn(async () => ({ state: 'idle' })),
 }));
 vi.mock('../api/client', () => ({ api, errorMessage: String, onEvent: () => () => {} }));
-vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}), inTauri: () => false }));
+vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}) }));
 
 const { StatusBar, SLOW_FETCH_MS, SLOW_STASH_MS } = await import('./StatusBar');
 const { useOps } = await import('../app/ops');

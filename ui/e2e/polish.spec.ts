@@ -47,7 +47,7 @@ test('the diff header filename selects in the one selection colour, and Ctrl+C c
   await page.keyboard.press('Control+c');
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('app.php');
   // Left to the browser's own copy: the same path as right-click -> Copy, which works in the
-  // real window. The app doesn't take the key and route it through the Tauri clipboard plugin.
+  // real window. The app doesn't take the key and write the clipboard itself.
   expect(await page.evaluate(() => (window as unknown as { copyKeys: boolean[] }).copyKeys)).toEqual([false]);
 
   // In the editor: Ctrl+C copies its selection, Ctrl+A then Ctrl+C the whole side. (The same

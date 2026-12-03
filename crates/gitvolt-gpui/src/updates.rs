@@ -44,7 +44,7 @@ pub(crate) fn release_source(packaged: bool, test_forge: Option<&str>) -> Releas
     }
 }
 
-/// Whether a scripted run updates: only from a test's fake GitHub (`scripts/test-gpui-macos-upgrade.sh` clicks through the
+/// Whether a scripted run updates: only from a test's fake GitHub (`scripts/test-macos-upgrade.sh` clicks through the
 /// `.dmg` update that way, where no input can be sent to the window), never from GitHub itself.
 pub(crate) fn scripted_updates(releases: &Releases) -> bool {
     matches!(releases, Releases::Test(_))

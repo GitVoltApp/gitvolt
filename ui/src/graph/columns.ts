@@ -16,7 +16,7 @@ export type PrefColumn = 'labels' | 'graph' | 'author' | 'date' | 'sha';
 const SHA_CH = 7.83;
 const SHA_PAD = 12;
 /** Room over the minimum's exact fit (6 × 7.83 + 12 leaves ~0.02 px): a slightly wider `ch`
- * under CEF, another font or a zoom level still shows all SHORT_SHA_LEN characters. */
+ * under another browser, another font or a zoom level still shows all SHORT_SHA_LEN characters. */
 const SHA_SLACK = 1;
 /** Minimum widths, CSS px (Task 15). Message's minimum is where the smart fit starts squeezing
  * Author and Date. */

@@ -27,7 +27,7 @@ while read -r tag; do
   [ "$(python3 scripts/version.py cmp "$v" "${tag#v}")" = 1 ] || fail "$v is not newer than $tag"
 done < <(git tag -l 'v*')
 
-files=(crates/gitvolt-app/tauri.conf.json Cargo.toml Cargo.lock ui/package.json ui/package-lock.json CHANGELOG.md)
+files=(packaging/app.json Cargo.toml Cargo.lock ui/package.json ui/package-lock.json CHANGELOG.md)
 committed=
 trap '[ -n "$committed" ] || git checkout -q -- "${files[@]}"' EXIT
 python3 scripts/set-version.py "$v"

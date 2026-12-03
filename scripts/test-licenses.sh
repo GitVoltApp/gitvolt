@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Self-test for scripts/notices.py (the license notices of `just licenses`) on synthetic inputs:
-# the Rust notices grouped by license with each text once and every crate's copyright lines,
-# and the CEF files taken from a fake CEF distribution (LICENSE.txt read from its archive).
+# the Rust notices grouped by license with each text once and every crate's copyright lines.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 helper="$here/notices.py"
@@ -62,27 +61,4 @@ grep -qE 'escape_into|clippy|use crate' <<<"$out" && fail "code from a source fi
 first=$(grep -m1 -E '^(MIT|ISC|Apache-2.0) \(' <<<"$out")
 [[ $first == 'MIT (3 crates)' ]] || fail "MIT isn't the first section: $first"
 
-# --- CEF: LICENSE.txt from the distribution archive (download-cef keeps only CREDITS.html)
-cef_root="$work/tauri-cef/152.0.6"
-mkdir -p "$cef_root/cef_linux_x86_64" "$work/src/cef_binary_x_linux64_minimal"
-printf '<html>credits</html>\n' > "$cef_root/cef_linux_x86_64/CREDITS.html"
-printf 'Copyright (c) 2008-2026 Marshall A. Greenblatt. Portions Copyright (c)\n2006-2009 Google Inc. All rights reserved.\n' > "$work/src/cef_binary_x_linux64_minimal/LICENSE.txt"
-printf 'readme\n' > "$work/src/cef_binary_x_linux64_minimal/README.txt"
-tar -cjf "$cef_root/cef_binary_x_linux64_minimal.tar.bz2" -C "$work/src" cef_binary_x_linux64_minimal
-printf '{"type": "minimal", "name": "cef_binary_x_linux64_minimal.tar.bz2", "sha1": "abc"}\n' > "$cef_root/cef_linux_x86_64/archive.json"
-python3 "$helper" cef "$cef_root/cef_linux_x86_64" "$work/out"
-gzip -dc "$work/out/CHROMIUM-CREDITS.html.gz" | cmp -s - "$cef_root/cef_linux_x86_64/CREDITS.html" || fail "CHROMIUM-CREDITS.html.gz"
-grep -q 'Marshall A. Greenblatt' "$work/out/CEF-LICENSE.txt" || fail "CEF-LICENSE.txt: $(cat "$work/out/CEF-LICENSE.txt")"
-# No archive and no LICENSE.txt: an error, not a missing notice.
-rm "$cef_root/cef_binary_x_linux64_minimal.tar.bz2"
-rm -rf "$work/out2"
-python3 "$helper" cef "$cef_root/cef_linux_x86_64" "$work/out2" 2>/dev/null && fail "no CEF LICENSE.txt was accepted"
-# A LICENSE.txt in the CEF directory itself is used as is.
-printf 'Copyright (c) CEF authors\n' > "$cef_root/cef_linux_x86_64/LICENSE.txt"
-python3 "$helper" cef "$cef_root/cef_linux_x86_64" "$work/out3"
-grep -q 'CEF authors' "$work/out3/CEF-LICENSE.txt" || fail "LICENSE.txt next to CREDITS.html"
-
-# --- The CEF version from Cargo.lock (the directory download-cef unpacks into)
-printf '[[package]]\nname = "cef-dll-sys"\nversion = "152.3.0+152.0.6"\n\n[[package]]\nname = "cef"\nversion = "152.3.0+152.0.6"\n' > "$work/Cargo.lock"
-[ "$(python3 "$helper" cef-version "$work/Cargo.lock")" = 152.0.6 ] || fail "cef-version"
 echo "test-licenses: OK"

@@ -71,7 +71,7 @@ async fn failure_is_classified_and_carries_command_id() {
     assert_ne!(err.kind, GbErrorKind::Cancelled);
 }
 
-/// The app's hook (gitvolt-app `desktop::restore_child_env`) runs last, over the inherited
+/// The app's hook (`ChildEnvHook`) runs last, over the inherited
 /// environment and `with_env`: it can put back or remove what the app set for itself.
 #[tokio::test]
 async fn the_command_hook_adjusts_every_commands_environment_last() {

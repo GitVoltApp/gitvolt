@@ -14,7 +14,7 @@ const api = vi.hoisted(() => ({
 }));
 const copyText = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('../api/client', () => ({ api, errorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)), onEvent: () => () => {} }));
-vi.mock('../api/transport', () => ({ copyText, inTauri: () => false }));
+vi.mock('../api/transport', () => ({ copyText }));
 const choose = vi.hoisted(() => vi.fn());
 vi.mock('../ui/ConfirmDialog', async (orig) => ({ ...(await orig<typeof import('../ui/ConfirmDialog')>()), chooseAction: choose }));
 

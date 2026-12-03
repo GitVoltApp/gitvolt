@@ -20,20 +20,15 @@ const portBase = process.env.GITVOLT_E2E_PORT_BASE ? Number(process.env.GITVOLT_
 const port = portBase !== undefined ? portBase + 1 : 1420;
 
 // The third-party notices (docs/licensing.md): the build writes dist/licenses/ with the UI's own
-// notices, and copies in the ones `just licenses` made (target/licenses, or GITVOLT_LICENSES_DIR)
-// when they exist, for Help > About GitVolt > Open source licenses.
+// notices, for Help > About GitVolt > Open source licenses.
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
-const licensesDir = process.env.GITVOLT_LICENSES_DIR ?? here('../target/licenses');
 const notices = licenseNotices({
   root: here('.'),
   aboutToml: here('../about.toml'),
   exceptions: here('build/license-exceptions.json'),
   extraFiles: [
-    // .txt: the app's asset protocol serves index.html for a path with no extension.
+    // .txt: a static host may serve index.html for a path with no extension.
     { name: 'LICENSE.txt', path: here('../LICENSE') },
-    { name: 'THIRD-PARTY-NOTICES-rust.txt', path: `${licensesDir}/THIRD-PARTY-NOTICES-rust.txt` },
-    { name: 'CEF-LICENSE.txt', path: `${licensesDir}/CEF-LICENSE.txt` },
-    { name: 'DICTIONARY-en-US-LICENSE.txt', path: here('../crates/gitvolt-app/dictionaries/en-US-LICENSE.txt') },
   ],
 });
 // Shiki grammars replaced by GitVolt's own files (docs/licensing.md): Shiki's grammars that embed
@@ -41,16 +36,16 @@ const notices = licenseNotices({
 const replaced = Object.keys((JSON.parse(readFileSync(here('build/license-exceptions.json'), 'utf8')) as { replaced?: { grammars?: object } }).replaced?.grammars ?? {});
 const grammars = () => replacedGrammars({ root: here('.'), ids: replaced });
 
-// The e2e build runs under the app's Content Security Policy (tauri.conf.json), sent as a header by
+// The e2e build runs under the Content Security Policy (csp.json), sent as a header by
 // `vite preview --mode e2e` (playwright.config.ts), plus the harness's WebSocket (src/security/csp.ts).
 // The dev server has none: Vite's own inline scripts and eval-based HMR need a looser one.
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 const previewHeaders = (mode: string): Record<string, string> =>
-  mode === 'e2e' ? { 'Content-Security-Policy': e2eCsp(JSON.parse(read('../crates/gitvolt-app/tauri.conf.json')), read('./index.html'), process.env.VITE_GITVOLT_HARNESS ?? 'ws://127.0.0.1:7433/ws') } : {};
+  mode === 'e2e' ? { 'Content-Security-Policy': e2eCsp(JSON.parse(read('./csp.json')), read('./index.html'), process.env.VITE_GITVOLT_HARNESS ?? 'ws://127.0.0.1:7433/ws') } : {};
 
 // The website demo (`vite build --mode demo`): demo.html alone, into
 // site/dist/demo/ with relative URLs (the site serves it under its own path), its data from
-// GITVOLT_DEMO_DATA (relative to the repo root; default site/demo-data/), and the app's Content Security Policy as a <meta>
+// GITVOLT_DEMO_DATA (relative to the repo root; default site/demo-data/), and the Content Security Policy (csp.json) as a <meta>
 // (GitHub Pages sends no headers). Every other mode builds as before; the version define is only
 // read by the demo's About.
 const uiVersion = (JSON.parse(read('./package.json')) as { version: string }).version;
@@ -59,7 +54,7 @@ const demoPolicy = (): Plugin => ({
   apply: 'build',
   transformIndexHtml: {
     order: 'post',
-    handler: (html) => html.replace('<head>', `<head>\n    <meta http-equiv="Content-Security-Policy" content="${demoCsp(JSON.parse(read('../crates/gitvolt-app/tauri.conf.json')), html)}" />`),
+    handler: (html) => html.replace('<head>', `<head>\n    <meta http-equiv="Content-Security-Policy" content="${demoCsp(JSON.parse(read('./csp.json')), html)}" />`),
   },
 });
 

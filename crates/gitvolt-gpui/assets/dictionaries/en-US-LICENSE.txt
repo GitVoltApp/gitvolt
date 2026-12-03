@@ -1,8 +1,8 @@
-GitVolt (GPUI build): the English (US) spell-check dictionary
-=============================================================
+GitVolt: the English (US) spell-check dictionary
+================================================
 
-The GPUI build's text fields check spelling with Chromium's en_US Hunspell dictionary, the one the CEF
-build's Chromium uses (as en-US-10-2.bdic), built into the binary as Hunspell files.
+GitVolt's text fields check spelling with Chromium's en_US Hunspell dictionary, the one GitVolt 1.x's
+Chromium used (as en-US-10-2.bdic), built into the binary as Hunspell files.
 
   Files:   en_US.dic  (551,762 bytes, SHA-256 f0b1a234bd178bdd01875b2a392a9647f888b8fe879f79c52aae62c2759b3647)
            en_US.aff  (3,090 bytes, SHA-256 c7a8c4d08c29d237880844b1623099f59092602f189be38ce3912e457ff38bc1)

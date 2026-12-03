@@ -1,7 +1,5 @@
 // @vitest-environment happy-dom
 import { render, screen } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { createElement } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Action } from './actions';
@@ -137,18 +135,6 @@ describe('the shortcuts on macOS', () => {
     Object.defineProperty(e, 'target', { value: input });
     expect(navKeys(e)).toBeUndefined();
     input.remove();
-  });
-
-  it("the menu bar's items (crates/gitvolt-app/src/menu.rs) name registered actions, with their own shortcuts", () => {
-    const rust = readFileSync(join(__dirname, '../../../crates/gitvolt-app/src/menu.rs'), 'utf8');
-    const items = [...rust.matchAll(/action\("([^"]+)", "[^"]+", (?:Some\("([^"]+)"\)|None)\)/g)].map((m) => ({ id: m[1], accel: m[2] }));
-    expect(items.map((i) => i.id)).toEqual(expect.arrayContaining(['help.about', 'file.settings', 'help.checkUpdates', 'file.quit', 'help.shortcuts']));
-    for (const { id, accel } of items) {
-      const a = actions.getAction(id);
-      expect(a, id).toBeDefined();
-      // Quit has no shortcut of its own: ⌘Q is the menu's.
-      if (accel && id !== 'file.quit') expect(a?.shortcuts?.[0], id).toBe(accel);
-    }
   });
 
   it('the Keyboard Shortcuts panel shows the Mac glyphs', async () => {

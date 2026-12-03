@@ -6,11 +6,17 @@ builds the `.deb`, the Arch package, the `.rpm`, the two Windows installers and 
 `.dmg`, checks them, and uploads them to a **draft** GitHub release. You review the draft and publish it. Nothing is published
 automatically.
 
+The packages carry the desktop app, `crates/gitvolt-gpui`. 1.x was a Chromium-based app; 2.0's
+packages keep its names, so a package manager, or 1.x's own updater, upgrades it in place
+([Upgrading from 1.x](#upgrading-from-1x)).
+
 ## Before you start
 
 - **main must be green.** The release workflow builds and checks the packages, but it doesn't run
-  the test suite (there's no CI on main yet). Run `just lint`, `just test` and `just e2e` on the
-  commit you're releasing.
+  the test suite, and CI (`ci.yml`) checks only the Rust formatting and the web UI's types. Run
+  `just lint`, `just test` and `just e2e` on the commit you're releasing; for a change that only
+  macOS or Windows can show, the `macOS and Windows` workflow too
+  ([docs/dev-setup.md](dev-setup.md#macos)).
 - **CHANGELOG.md's `## [Unreleased]` section lists the release's changes.** Its contents become
   the release notes. `just release` refuses an empty section. The dated sections are also the
   packages' AppStream release history (`scripts/package-meta.py`), and the newest one's tag pins
@@ -24,8 +30,8 @@ automatically.
    just release 0.1.0-alpha.1
    ```
 
-   It sets the version in `crates/gitvolt-app/tauri.conf.json`, the workspace `Cargo.toml` and
-   `Cargo.lock`, and `ui/package.json` and its lockfile. Then it turns `## [Unreleased]` into
+   It sets the version in `packaging/app.json` (what the packages are named after), the workspace
+   `Cargo.toml` and `Cargo.lock`, and `ui/package.json` and its lockfile (`scripts/set-version.py`). Then it turns `## [Unreleased]` into
    `## [0.1.0-alpha.1] - <today>` under a fresh, empty `## [Unreleased]`, commits
    "Release 0.1.0-alpha.1" and creates the annotated tag `v0.1.0-alpha.1`. It never pushes.
 
@@ -45,7 +51,7 @@ automatically.
    [Which run builds](#which-run-builds)). Pushed apart, it still releases: see there.
 
 3. **Wait for the workflow:** Actions → Release (see [Build time and cost](#build-time-and-cost)).
-   It fails fast when the tag doesn't match `tauri.conf.json`'s version or CHANGELOG.md has no
+   It fails fast when the tag doesn't match `packaging/app.json`'s version or CHANGELOG.md has no
    section for it.
 
 4. **Review the draft** under Releases. It's titled "GitVolt 0.1.0-alpha.1" and has the
@@ -87,93 +93,63 @@ dialog shows. Drafts are never offered; a release marked pre-release (or with a 
 version) is offered only to users who include pre-releases, or who run a pre-release.
 
 Each package says how it was installed in an `install-kind` file beside the binary, which the
-app reads at run time (one build goes into both packages of a platform, so the binary itself
+app reads at run time (one build goes into several packages of a platform, so the binary itself
 can't know):
 
-- the `.deb` ships `/usr/share/GitVolt/install-kind` = `deb`
-  (`crates/gitvolt-app/packaging/install-kind-deb`, through tauri.conf.json), and
+- the `.deb` ships `/usr/share/GitVolt/install-kind` = `deb` (`scripts/package-deb.sh`), and
   `scripts/package-arch.sh` rewrites it to `arch`, `scripts/package-rpm.sh` to `rpm`;
 - the NSIS installer writes `install-kind` = `nsis` beside `GitVolt.exe`, and the MSI installs
   `packaging/windows/install-kind-msi` (`msi`) there; `scripts/package-windows.ps1` checks the
   MSI has it;
 - the `.dmg`'s GitVolt.app has `Contents/Resources/install-kind` = `dmg` (the bundle's place for
-  its files: `crates/gitvolt-app/packaging/install-kind-dmg`, through
-  `packaging/macos/dmg.conf.json`, which only `just package-macos` passes, so a plain
-  `cargo tauri build` bundle counts as a build from source); `scripts/package-macos.sh` checks it.
-  An update mounts the new `.dmg` and copies its `GitVolt.app` over the running bundle, so the
+  its files: `packaging/macos/install-kind-dmg`, copied by `scripts/package-macos.sh`, which checks
+  it). An update mounts the new `.dmg` and copies its `GitVolt.app` over the running bundle, so the
   image must keep holding `GitVolt.app` at its top level.
 
-No file: a build from source, which is only offered the release page. `just package`,
-`just package-windows` and `just package-macos` also bake the stamped version in
-(`GITVOLT_BUILD_VERSION`), which the status bar and the update check use.
+Only a packaged build (`GITVOLT_PACKAGED=1`, which `just package`, `just package-windows` and
+`just package-macos` set) asks GitHub for updates; a build from source has no update source and no
+`install-kind`. The package recipes also bake the stamped version in (`GITVOLT_BUILD_VERSION`),
+which the status bar and the update check use.
 
-## GitVolt 2.0: the GPUI app
+## Upgrading from 1.x
 
-From 2.0 the packages carry the native app (`crates/gitvolt-gpui`) instead of the CEF one. They keep
-everything an installed 1.x knows them by, so 1.x's own update installs 2.0 over itself, and so does a
-package manager:
+1.x was the same core in a Chromium-based shell (Tauri on CEF). 2.0's packages keep everything an
+installed 1.x knows them by, so 1.x's own update installs 2.0 over itself, and so does a package
+manager:
 
 - **The same packages:** `gitvolt` (deb, RPM, Arch), the MSI's UpgradeCode, the NSIS installer's
-  folder and uninstall entry, `GitVolt.app` with the bundle id `com.gitvolt.desktop`; the same asset
-  names (above), the same `install-kind` files.
+  folder and uninstall entry, `GitVolt.app` with the bundle id `com.gitvolt.desktop` and the same
+  designated requirement ([macOS signing](#macos-signing)); the same asset names (above), the
+  same `install-kind` files.
 - **The same files where 1.x had them:** `/usr/share/GitVolt/gitvolt` with `/usr/bin/gitvolt`,
   `GitVolt.desktop`, the `com.gitvolt.desktop` icons and metainfo, `/usr/share/doc/gitvolt`;
   `GitVolt.exe` in the install folder; `GitVolt.app/Contents/MacOS/GitVolt`.
-- **The same user data:** the binary is built with `GITVOLT_PACKAGED=1`, which makes it GitVolt
-  itself: its config, data and cache folders (`~/.config/gitvolt` and so on; `GitVolt` on macOS),
-  the keyring service `gitvolt`, the single-instance lock, the window class `gitvolt`
-  (the desktop entry's `StartupWMClass`) and GitHub's releases for updates. A build from `target/`
-  without it keeps its own `gitvolt-gpui` folders and has no releases; the preview package
-  (`GITVOLT_PREVIEW_ID=1`) has its own too.
+- **The same user data:** the packaged binary is GitVolt itself: its config, data and cache
+  folders (`~/.config/gitvolt` and so on; `GitVolt` on macOS), the keyring service `gitvolt`, the
+  single-instance lock, the window class `gitvolt` (the desktop entry's `StartupWMClass`) and
+  GitHub's releases for updates. So 1.x's settings, profiles, accounts and tokens are 2.0's.
 
 The old files go with the upgrade: dpkg, rpm and pacman remove what 2.0 no longer installs
-(Chromium, CEF, the sandbox); the NSIS installer runs 1.x's uninstaller first, as every update does;
-the MSI's major upgrade removes 1.x; the `.dmg` update swaps the whole bundle. Left behind, in the
-user's cache folder: the CEF profile (`cef/`), which nothing reads any more.
+(Chromium, CEF, its sandbox helper); the NSIS installer runs 1.x's uninstaller first, as every
+update does; the MSI's major upgrade removes 1.x; the `.dmg` update swaps the whole bundle. Left
+behind, in the user's cache folder: 1.x's Chromium profile (`com.gitvolt.desktop/cef/`), which
+nothing reads any more. On macOS the keychain asks once for the forge tokens after the upgrade, as
+after every update ([macOS signing](#macos-signing)).
 
-**The packages.** Each format has a recipe beside the CEF one, writing to
-`target/release/bundle-gpui/`:
+How the upgrade is checked:
 
-| Recipe | Makes | Script |
+| What | Where | Script |
 |---|---|---|
-| `just package-gpui` (Linux) | the `.deb`, then the Arch package and the RPM from it | `scripts/package-gpui-deb.sh`, then `check-deb.sh`, `package-arch.sh` and `package-rpm.sh`, each with `--gpui` |
-| `just package-gpui-windows` | the NSIS installer and the MSI | `scripts/package-windows.ps1 -Gpui` |
-| `just package-gpui-macos` | the `.dmg` | `scripts/package-macos-gpui.sh` |
-| `just check-gpui-arch-pkg`, `just check-gpui-rpm-pkg` | Arch and Fedora containers: install, files, notices, a headless start | `check-arch-pkg.sh` and `check-rpm-pkg.sh --gpui`, `scripts/gpui-launch-check.sh` |
-| `just test-gpui-upgrade` | 1.8.1 from its release, then 2.0 over it, in Ubuntu, Fedora and Arch containers | `scripts/test-gpui-upgrade.sh` |
-| `just test-gpui-update` | the app updating itself to a fictional release from a fake GitHub (a `.deb`, Ubuntu container) | `scripts/test-gpui-update.sh`, `scripts/fake-releases.py` |
+| 1.8.1's `.deb`, RPM and Arch package from its release, then 2.0's over them, in Ubuntu, Fedora and Arch containers | `just test-upgrade [deb\|rpm\|arch]`, locally (Docker) | `scripts/test-upgrade.sh`, `scripts/launch-check.sh` |
+| The app updating itself to a fictional release from a fake GitHub (a `.deb`, Ubuntu container) | `just test-update`, locally (Docker) | `scripts/test-update.sh`, `scripts/fake-releases.py` |
+| 1.8.1's `.dmg`, then 2.0's over it, then 2.0's in-app update | the release workflow's `macos-upgrade` job, on a dry run | `scripts/test-macos-upgrade.sh` |
+| The MSI and the NSIS installer over 1.8.1's | by hand, on Windows | |
 
-Versions are as for the CEF packages (`scripts/package-version.sh`; `GITVOLT_RELEASE_VERSION` for a
-release), and baked in with `GITVOLT_BUILD_VERSION`. The notices are the GPUI build's
-(`scripts/licenses-gpui.sh`, this platform's crates): the Rust crates', the bundled assets', and
-GitVolt's license, in `/usr/share/doc/gitvolt`, `licenses\` beside `GitVolt.exe`, and
-`GitVolt.app/Contents/Resources/licenses`, where About › Open source licenses reads them. The `.deb`
-depends on what the binary links (dpkg-shlibdeps), and on what it loads at run time: the Vulkan loader
-and a driver (`mesa-vulkan-drivers | vulkan-icd`; Arch's `vulkan-driver`; the RPM only recommends
-Mesa's), Wayland's client library, and git; it recommends EGL (wgpu's OpenGL fallback) and libmpv
-(films in the diff; Arch's optdepends, the RPM's weak dependencies by soname). The Windows `GitVolt.exe`
-keeps GPUI's own manifest (per-monitor DPI awareness), and gets the icon and version information.
-On macOS the bundle is signed as the CEF app's (the release's self-signed certificate, or ad-hoc),
-with the hardened runtime and `disable-library-validation` (Homebrew's libmpv is signed by someone
-else); its designated requirement must stay the identifier and that certificate, or the login keychain
-stops giving 1.x's forge tokens to 2.0. When the native app gets a spell-check dictionary,
-`crates/gitvolt-gpui/dictionaries/` is installed beside the binary with its license among the notices
-(the scripts take it as it comes).
-
-**Releasing 2.0.** `release.yml` builds one app or the other: the CEF jobs (`build`, `windows`,
-`macos`) or the GPUI ones (`gpui-linux`, `gpui-windows`, `gpui-macos`), which make the same artifacts,
-so the release job is the same. Run workflow has an `app` input (`cef` or `gpui`); a push takes the
-repository variable `GITVOLT_RELEASE_APP` (`cef` when unset). So main keeps releasing 1.8.x as
-before. For 2.0: set `GITVOLT_RELEASE_APP=gpui` (Settings → Secrets and variables → Actions →
-Variables), then release as usual; first, Run workflow with `app=gpui` and no tag for a dry run. A
-dry run also installs its `.dmg` over 1.8.1's on a fresh Mac (`gpui-macos-upgrade`,
-`scripts/test-gpui-macos-upgrade.sh`: 1.8.1 moves a fictional token into the login keychain, then 2.0
-must start under the hardened runtime, read 1.8.1's settings and update itself from a fake GitHub;
-whether the keychain asks before giving it 1.8.1's item is a warning, as it does today (the item is
-tied to 1.8.1's binary: docs/decisions/gpui-rewrite.md). Screenshots, logs and the item's access
-control are in the `gpui-macos-upgrade` artifact). The
-containers cover Linux (`just test-gpui-upgrade`); install the MSI and the NSIS installer over 1.8.1's
-by hand on Windows.
+`test-macos-upgrade.sh` runs on a throwaway runner only (it installs apps in `/Applications`,
+edits `/etc/hosts` and listens on port 443): 1.8.1 moves a fictional token into the login keychain,
+then 2.0 must start under the hardened runtime, read 1.8.1's settings and update itself from a fake
+GitHub. Whether the keychain asks before giving 2.0 1.8.1's item is a warning, not a failure; the
+screenshots, logs and the item's access control are in the job's `macos-upgrade` artifact.
 
 ## The move from GitBoltApp/gitbolt
 
@@ -192,8 +168,8 @@ and the GitBolt asset names, so they can't follow (the README says so). GitVolt 
 - **Since 1.0.0, GitVolt doesn't take over a GitBolt install.** Its packages don't replace
   GitBolt's, and its first start doesn't move GitBolt's folders or keyring items (0.7.x did): a
   GitBolt user installs GitVolt fresh. What stays: the metainfo `<replaces>` `dev.gitbolt.desktop`,
-  the MSI's UpgradeCode, every package named `gitvolt` (`fix-deb.sh` renames Tauri's `git-volt`),
-  and every `GitVolt_*.dmg` containing `GitVolt.app`.
+  the MSI's UpgradeCode, every package named `gitvolt`, and every `GitVolt_*.dmg` containing
+  `GitVolt.app`.
 
 ## Versions
 
@@ -214,7 +190,7 @@ before the release:
 | local build of `0.1.0` | `0.1.0+202610051325.ab4dbf9e` | `0.1.0.202610051325.ab4dbf9e` | stamped, as before |
 
 - Debian's `~` sorts before anything, so `0.1.0~alpha.1` is older than `0.1.0`
-  (`scripts/fix-deb.sh` writes it; Tauri only accepts SemVer).
+  (`scripts/version.py deb`, which `package-deb.sh` uses).
 - rpm sorts `~` before anything too, and treats `+` as a separator, so the RPM takes the `.deb`'s
   Version as is (Release `1`; `scripts/rpm-pkg.py`). Its file name keeps the SemVer form, as
   the `.deb`'s does.
@@ -237,51 +213,55 @@ entry shows `0.1.0.0`.
 
 Local `just package` builds stay stamped (`<version>+<UTC time>.<commit>`), so each one installs
 over the last. `GITVOLT_RELEASE_VERSION=<version> just package` builds the plain version the way
-the workflow does; it must equal `tauri.conf.json`'s version.
+the workflow does; it must equal `packaging/app.json`'s version (`scripts/package-version.sh`).
 
-Local builds also reuse what hasn't changed since the last one (the license notices, the UI build,
-`dpkg-shlibdeps`) and compress fast (zstd 3); see [dev-setup.md](dev-setup.md#packaging-just-package).
-The workflow sets `GITVOLT_REBUILD=1`, which regenerates all of it, and
-`GITVOLT_PACKAGE_COMPRESSION=release` (`GITVOLT_RELEASE_VERSION` alone implies it too): the
-`.deb` in gzip 6, the Arch package and the RPM in zstd -19, as they have always shipped. To build
-locally exactly as the workflow does, set all three.
+Local builds compress fast (zstd 3); see [dev-setup.md](dev-setup.md#packaging-just-package).
+The workflow sets `GITVOLT_PACKAGE_COMPRESSION=release` (`GITVOLT_RELEASE_VERSION` alone implies
+it too): the `.deb` in gzip 6, the Arch package and the RPM in zstd -19, as they have always
+shipped.
 
 ## What the workflow does
 
-After Plan (see [Which run builds](#which-run-builds)), the Linux, Windows and macOS builds run
-side by side, then the release job:
+After **Plan** (see [Which run builds](#which-run-builds)), the Linux, Windows and macOS builds run
+side by side, then the release job. Each build job has read-only access to the repository,
+caches its Rust build and cargo-about under its own key (`release-linux`, `release-windows`,
+`release-macos`), saved from main only, and installs the web UI's packages (`npm ci` in `ui/`),
+which the assets' notices are read from.
 
-1. **Build** (read-only access to the repository):
-   - checks the tag against `tauri.conf.json`'s version and extracts the release notes from
+1. **Build and check the packages** (`linux`, `ubuntu-24.04`):
+   - checks the tag against `packaging/app.json`'s version and extracts the release notes from
      CHANGELOG.md (`scripts/changelog.py notes <version> CHANGELOG.md`);
-   - installs the toolchain: the system packages (`libgtk-4-dev`, `patchelf`, `dpkg-dev`, `zstd`,
-     `binutils`, `cmake`, `ninja-build`, and `appstream` and `desktop-file-utils` for
-     `check-deb.sh`), stable
-     Rust, Node 22, `just`, `tauri-cli` 3.0.0-alpha.5 and cargo-about 0.9.2;
-   - runs `just package` with `GITVOLT_RELEASE_VERSION`, `GITVOLT_REBUILD=1` and
-     `GITVOLT_PACKAGE_COMPRESSION=release` set (no local caches, the release compression). That
-     generates the third-party license notices (`scripts/licenses.sh`, failing on a license
-     outside `about.toml`'s allow-list; see [licensing.md](licensing.md)), builds, and runs
-     `fix-deb.sh`, `check-deb.sh` (which also checks the notices are in the `.deb`), then
+   - installs the toolchain: the system packages (what the app links: `libasound2-dev`,
+     `libfontconfig-dev`, `libfreetype-dev`, `libxkbcommon-dev`, `libxkbcommon-x11-dev`,
+     `libxcb1-dev`, `pkg-config`; and for packaging `dpkg-dev`, `zstd`, `python3`, `jq`,
+     `binutils`, `appstream` and `desktop-file-utils`), stable Rust, Node 22, `just` and
+     cargo-about 0.9.2;
+   - runs `just package` with `GITVOLT_RELEASE_VERSION` and `GITVOLT_PACKAGE_COMPRESSION=release`
+     set. That generates the third-party license notices (`scripts/licenses.sh`, failing on a
+     license outside `about.toml`'s allow-list; see [licensing.md](licensing.md)), builds the app
+     as GitVolt (`GITVOLT_PACKAGED`), and runs `package-deb.sh`, `check-deb.sh`, then
      `package-arch.sh` and `package-rpm.sh` side by side;
    - runs `just check-arch-pkg` (Docker), which installs the Arch package in `archlinux:latest`
-     and checks it, its notices included, then `just check-rpm-pkg`, which does the same for the
-     RPM in `fedora:latest` with dnf;
+     and checks it, its notices and a headless start included, then `just check-rpm-pkg`, which
+     does the same for the RPM in `fedora:latest` with dnf;
    - writes `SHA256SUMS`, and keeps the packages, the checksums and the notes as a workflow
      artifact for 3 days.
-2. **Windows** (`windows-latest`, read-only): stable Rust, Node 22, `just`, cargo-about 0.9.2
-   and Visual Studio's Ninja; runs `just package-windows` with `GITVOLT_RELEASE_VERSION` set (see
-   [Windows installers](#windows-installers)), and keeps both installers and their checksums as
-   a workflow artifact.
-3. **macOS** (`macos-15`, Apple Silicon, read-only): stable Rust, Node 22, `just`, CMake and
-   Ninja, `tauri-cli` and cargo-about; imports the signing certificate into a throwaway keychain
-   (see [macOS signing](#macos-signing)), runs `just package-macos` with `GITVOLT_RELEASE_VERSION`
-   set (see [macOS disk image](#macos-disk-image)), and keeps the `.dmg` and its checksum as a
-   workflow artifact. Its caches (cargo, the two cargo tools, the CEF archive) are saved from main
-   only, as the others are.
-4. **Release** (`contents: write`): verifies the three jobs' checksums and merges them into one
-   `SHA256SUMS`, adds build provenance attestations for every package (see below), and creates
-   the draft release, or updates it on a re-run.
+2. **Build the Windows installers** (`windows`, `windows-latest`): stable Rust, Node 22, `just` and
+   cargo-about 0.9.2; runs `just package-windows` with `GITVOLT_RELEASE_VERSION` set (see
+   [Windows installers](#windows-installers)), and keeps both installers and their checksums as a
+   workflow artifact. NSIS, WiX and rcedit are cached too.
+3. **Build the macOS disk image** (`macos`, `macos-15`, Apple Silicon): stable Rust, Node 22, `just`
+   and cargo-about; imports the signing certificate into a throwaway keychain (see
+   [macOS signing](#macos-signing)), runs `just package-macos` with `GITVOLT_RELEASE_VERSION` set
+   (see [macOS disk image](#macos-disk-image)), deletes the keychain, and keeps the `.dmg` and its
+   checksum as a workflow artifact.
+4. **Install the disk image over 1.8.1** (`macos-upgrade`, dry runs only): the `.dmg` over 1.8.1's
+   on a fresh Mac, then its in-app update ([Upgrading from 1.x](#upgrading-from-1x)). A release
+   doesn't wait for it.
+5. **Draft the GitHub release** (`release`, `contents: write`, only with a tag): verifies the
+   three build jobs' checksums and merges them into one `SHA256SUMS`, adds build provenance
+   attestations for every package (see below), and creates the draft release, or updates it on a
+   re-run.
 
 The packages' `Depends` come from the build machine's libraries (dpkg-shlibdeps), so packages
 built on the 24.04 runner install on Ubuntu 24.04 and later. The RPM's `Requires` come from the
@@ -316,18 +296,14 @@ into `target\release\bundle\windows\`:
   (administrator rights), for managed deployment: `msiexec /i GitVolt_<version>_x64.msi /qn`.
 
 Both add a Start menu shortcut and "Open in GitVolt" on folders in File Explorer, and leave the
-user's settings and data (`%APPDATA%\gitvolt`, `%LOCALAPPDATA%\gitvolt`,
-`%LOCALAPPDATA%\com.gitvolt.desktop`) on uninstall.
+user's settings and data (`%APPDATA%\gitvolt`, `%LOCALAPPDATA%\gitvolt`) on uninstall.
 
 The MSI keeps GitBolt's UpgradeCode (the app's name before 0.7.0): never change it. The NSIS
 installer leaves a GitBolt install alone.
 
-The installed folder is CEF's sandboxed layout: `GitVolt.exe` is CEF's `bootstrap.exe` (with
-GitVolt's icon, version information and `packaging/windows/GitVolt.exe.manifest`), which loads
-`GitVolt.dll` (gitvolt-app built as a DLL) and runs Chromium sandboxed; then CEF's runtime files,
-`dictionaries\` and the license notices in `licenses\`. The bootstrap must come from the CEF build
-the DLL links, and nothing at run time checks that, so the script compares `bootstrap.exe`'s and
-`libcef.dll`'s versions with `Cargo.lock`'s CEF before staging.
+The installed folder holds `GitVolt.exe` (the app, with GitVolt's icon and version information;
+GPUI's own manifest, per-monitor DPI awareness, kept), `install-kind` and the license notices in
+`licenses\`.
 
 The packaging tools are pinned and downloaded on first use into `target\windows-tools` (checked
 against their SHA-256; WiX through `dotnet tool install`): NSIS 3.11, WiX 5.0.2 and rcedit 2.0.0.
@@ -340,26 +316,24 @@ More info > Run anyway). The hook is in place: `GITVOLT_SIGN_COMMAND`, a command
 file path appended to it in place (for example `signtool sign /fd sha256 /tr <timestamp URL> /td
 sha256 /f <certificate>`). With it set, `package-windows.ps1` signs, in order:
 
-1. `GitVolt.exe` and `GitVolt.dll`, **with the same certificate**: a signed bootstrap only loads a
-   DLL signed with its own certificate, so signing one without the other, or with two
-   certificates, makes the app refuse to start;
+1. `GitVolt.exe`;
 2. the NSIS uninstaller (while the installer is built, through NSIS's `!uninstfinalize`), then the
    installer;
 3. the MSI.
 
-In the workflow, set it in the "Build the installers" step of the Windows job, from a secret (the
-step's comment marks the place).
+In the workflow, set it in the "Build the installers" step of the Windows job, from a secret.
 
 ## macOS disk image
 
-`just package-macos` (on a Mac; `scripts/package-macos.sh`) builds the release `GitVolt.app` and
-`target/release/bundle/dmg/GitVolt_<version>_aarch64.dmg` with the Tauri CLI's own bundlers: the
-`.dmg` holds `GitVolt.app` and a link to `/Applications`. The app is CEF's layout (the framework
-and the helper apps in `Contents/Frameworks`; docs/dev-setup.md), with the spell-check
-dictionary, the `install-kind` marker and the license notices in `Contents/Resources`, and an
-`Info.plist` that declares folders as a document type (Open With). The script then checks the
-signature (see below), the marker, the notices and the document type, in the bundle and again in
-the mounted image.
+`just package-macos` (on a Mac; `scripts/package-macos.sh`) builds the release binary as GitVolt
+(`GITVOLT_PACKAGED`), then `GitVolt.app` by hand, with no bundler, and
+`target/release/bundle/dmg/GitVolt_<version>_aarch64.dmg` (`hdiutil`), which holds `GitVolt.app` and
+a link to `/Applications`. The app is one Mach-O, `Contents/MacOS/GitVolt`, with no helpers or
+frameworks; `Contents/Info.plist` (from `packaging/macos/Info.plist.in`) declares folders as a
+document type (Open With) and macOS 12 as the minimum; `Contents/Resources` has the icon, the
+`install-kind` marker and the license notices. The script then checks the signature (see below),
+the marker, the notices, the document type, the version and the binary's architecture, in the
+bundle and again in the mounted image.
 
 ### macOS signing
 
@@ -384,14 +358,17 @@ identifier "com.gitvolt.desktop" and certificate root = H"a5881f4caa33ed876e1f79
 
 (codesign's default for a certificate outside Apple's: the identifier and the hash of the chain's
 root, which for a self-signed certificate is the certificate itself.) The first signed release
-still asks once, since 1.2.0's requirement was its cdhash; the ones after it don't.
+still asked once, since 1.2.0's requirement was its cdhash; the ones after it don't. 2.0 is signed
+with the same certificate and identifier as 1.x, so its requirement is 1.x's, and the upgrade
+keeps the permissions.
 
 **The Keychain still asks after an update.** A login-keychain item (where GitVolt keeps forge
 tokens, through the `keyring` crate) has two checks: its access list, which names apps by the
 designated requirement, so it now matches every release; and its *partition list*, which names
 the app that created it by its Team ID, for code signed with an Apple Developer ID, and otherwise
 by its cdhash (`partition_id: cdhash:…`). A new build has a new cdhash, so it fails the partition
-check and macOS asks again; **Always Allow** adds that build's cdhash only. Checked on a
+check and macOS asks again, for the login password, once after each update (and after the upgrade
+from 1.x); **Always Allow** adds that build's cdhash only. Checked on a
 `macos-15` runner (October 2026, a one-off job): an item made by a tool signed with this
 certificate is read without a prompt by a rebuild of it in a keychain without partitions, and
 refused (`errSecAuthFailed` with interaction off) in the login keychain. Only a Team ID (Apple
@@ -416,22 +393,19 @@ macOS job's "Signing keychain" step (`scripts/macos-keychain.sh import`) puts th
 keychain on the runner, unlocked and searched for the build, tries a signature, and sets
 `GITVOLT_MACOS_SIGNING_IDENTITY` to the certificate's SHA-1; the job deletes the keychain after
 the build, whatever happens. A run on `GitVoltApp/gitvolt` without the secrets fails there; a
-fork's run builds ad-hoc. `mac-port.yml`'s package job does the same, minus the requirement.
+fork's run builds ad-hoc.
 
 `just package-macos` signs with `GITVOLT_MACOS_SIGNING_IDENTITY` when it's set (an identity in
-the keychain search list, by SHA-1 or name), and ad-hoc otherwise (`signingIdentity: "-"` in
-`tauri.macos.conf.json`; a local build, a fork). The Tauri bundler signs inside out: the helper
-apps, the framework's libraries and the framework, the main binary, then the bundle, each with the
-hardened runtime and CEF's entitlements (JIT, unsigned executable memory, and no library
-validation, without which the hardened runtime would refuse CEF's framework under any identity but
-Apple's); with an identity, the `.dmg` too. Each helper app gets its own identifier
-(`com.gitvolt.desktop.helper`, `.helper.gpu`, `.helper.renderer`, `.helper.plugin`,
-`.helper.alerts`), through `scripts/macos-codesign/codesign` ahead on the bundler's `PATH`. The
-script then checks, in the bundle and in the mounted `.dmg`: `codesign --verify --deep --strict`,
-the hardened runtime, the library-validation entitlement, the identifiers and, with an identity,
-that the app's and every helper's designated requirement is their identifier and the
-certificate's hash (never a cdhash). It prints the signature (`Authority=GitVolt Self-Signed Code
-Signing`, `TeamIdentifier=not set`) and the requirement.
+the keychain search list, by SHA-1 or name), and ad-hoc otherwise (a local build, a fork). It signs
+the bundle (one Mach-O, so one signature covers it) with the hardened runtime and
+`packaging/macos/GitVolt.entitlements`, whose one entitlement turns off library validation: films
+play through the user's own libmpv (Homebrew's), which someone else signed, and the hardened
+runtime would refuse to load it. With an identity it signs the `.dmg` too. The script then
+checks, in the bundle and in the mounted `.dmg`: `codesign --verify --deep --strict`, the
+hardened runtime, the library-validation entitlement, the identifier and, with an identity, that
+the designated requirement is the identifier and the certificate's hash (never a cdhash). It
+prints the signature (`Authority=GitVolt Self-Signed Code Signing`, `TeamIdentifier=not set`) and
+the requirement.
 
 **Where it's kept.** The `.p12` and its password are in the repository's secrets, which GitHub
 never shows again, and in the maintainer's password manager, the only copy to restore them from.
@@ -455,12 +429,11 @@ gh secret set MACOS_CERTIFICATE_PASSWORD -R GitVoltApp/gitvolt   # prompts for i
 Keep the `.p12` and its password in the password manager, delete `key.pem`, and update the SHA-1
 and the requirement above and in SECURITY.md (`openssl x509 -in cert.pem -noout -fingerprint
 -sha1`).
-`mac-port.yml` (run it on a branch) shows the new `Authority` and requirement before a release.
+A dry run of the release workflow shows the new `Authority` and requirement before a release.
 
 **A Developer ID instead**, should the project ever join the Apple Developer Program: put that
 certificate in the same two secrets, and add notarization (`xcrun notarytool submit --wait` and
-`xcrun stapler staple` on the `.dmg`; the Tauri CLI does both given `APPLE_ID`,
-`APPLE_PASSWORD` and `APPLE_TEAM_ID`). Its requirement is Apple's form (`anchor apple generic`
+`xcrun stapler staple` on the `.dmg`, in `scripts/package-macos.sh`). Its requirement is Apple's form (`anchor apple generic`
 and the Team ID), so users would see one more round of prompts then too; after it, the Team ID
 would also let the Keychain's **Always Allow** carry over.
 
@@ -470,16 +443,15 @@ the updater uses GitVolt's own version.
 
 **Intel Macs.** Not built yet: the release has only the `aarch64` `.dmg`. An Intel build would
 be a second, separate `GitVolt_<version>_x64.dmg` (the updater already picks its own
-architecture's), cross-compiled on the same runner with CEF's x64 distribution. A universal app
-would need both CEF distributions, two builds, and `lipo` on the app, every helper and the
-framework's libraries, doubling the download for everyone.
+architecture's; `package-macos.sh` names it so when it runs on an Intel Mac). A universal app
+would be two builds joined with `lipo`, doubling the download for everyone.
 
 ## Dry run
 
 Actions → Release → **Run workflow**, on main, with the tag left empty. It builds and checks the
 packages from the branch's version, as the plain version, and keeps them as a workflow artifact
 (3 days). It creates no release and no tag. A missing CHANGELOG section is only a warning. It
-also warms the caches.
+also installs the `.dmg` over 1.8.1's on a fresh Mac (`macos-upgrade`), and warms the caches.
 
 ## Re-running and fixing
 
@@ -508,28 +480,13 @@ repository is private, the step is skipped unless the repository variable `GITVO
 
 ## Build time and cost
 
-Estimated times on a GitHub-hosted runner (private repositories get the 2-vCPU, 8 GB Linux
-runner; public ones get 4 vCPUs, roughly halving the compile steps):
+Each build job's timeout is 120 minutes; the Rust release build is the longest step of each.
+With main's caches warm, it rebuilds only GitVolt's own crates; cold (no release for 7 days, or a
+tag's run whose commit main didn't build), it builds every dependency, Zed's GPUI among them. The
+three build jobs run at the same time, so a release takes about as long as the slowest of them.
 
-| Step | Cold caches (first run) | Warm caches |
-|---|---|---|
-| Setup (checkout, apt, Rust, Node, `npm ci`) | 3–4 min | 2–3 min |
-| `tauri-cli` and `cargo-about` installs | 10–15 min (compiled) | seconds (cached) |
-| CEF download (~310 MB) | 1 min | restored from the cache |
-| `just package`: Rust release build | 30–45 min | 10–15 min (only GitVolt's own crates) |
-| `just package`: UI build, `.deb`, Arch package, `.rpm` | 6–8 min | 6–8 min |
-| `just check-arch-pkg` | 3–5 min | 3–5 min |
-| `just check-rpm-pkg` | 2–3 min | 2–3 min |
-| Release job | 1 min | 1 min |
-| **Total** | **about 55–80 min** | **about 25–35 min** |
-
-The job's timeout is 120 minutes. The Windows and macOS jobs run at the same time and take about
-as long (their Rust builds are the longest steps); on a private repository Windows minutes count
-double and macOS minutes ten times.
-
-The repository is private, so the runs count against the account's included Actions minutes
-(Linux runners at a 1× rate: 2,000 minutes a month on GitHub Free, 3,000 on Team). A release is
-roughly 30 minutes warm and 65 or more cold, and so is each dry run. Caches (about 3–5 GB:
-the Rust target and registry, the CEF archive, the two cargo tools) use the repository's 10 GB cache
-allowance, not the storage quota, and are evicted after 7 days unused. The workflow artifact
-(about 300 MB) counts against the Actions storage quota (500 MB on Free) for its 3 days.
+GitHub-hosted runners are free for a public repository. On a private one the runs count against
+the account's included Actions minutes, Linux at a 1× rate, Windows 2× and macOS 10×. Caches (the
+Rust target and registry, cargo-about, the Windows packaging tools) use the repository's 10 GB
+cache allowance, not the storage quota, and are evicted after 7 days unused. The workflow
+artifacts count against the Actions storage quota for their 3 days.

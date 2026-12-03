@@ -20,7 +20,7 @@ const api = vi.hoisted(() => ({
   saveSettings: vi.fn(async () => null),
 }));
 vi.mock('../api/client', () => ({ api, errorMessage: String, onEvent: () => () => {} }));
-vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}), inTauri: () => false }));
+vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}) }));
 // Counts each repo view's renders (the whole tab tree below RepoTab re-renders with it).
 const renders = vi.hoisted(() => new Map<number, number>());
 vi.mock('../repo/RepoView', () => ({

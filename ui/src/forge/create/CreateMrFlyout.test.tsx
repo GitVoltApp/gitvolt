@@ -9,7 +9,7 @@ const api = vi.hoisted(() => ({
   forgePeopleLimits: vi.fn(async () => ({ maxReviewers: null, maxAssignees: null })),
 }));
 vi.mock('../../api/client', () => ({ api, errorMessage: (e: unknown) => String((e as { message: string }).message) }));
-const transport = vi.hoisted(() => ({ copyText: vi.fn(async () => {}), inTauri: () => false }));
+const transport = vi.hoisted(() => ({ copyText: vi.fn(async () => {}) }));
 vi.mock('../../api/transport', () => transport);
 const notifyForgeWrite = vi.hoisted(() => vi.fn());
 vi.mock('../usePolling', () => ({ notifyForgeWrite }));

@@ -74,7 +74,7 @@ for (const t of targets) {
       await t.load(page);
       await openTimed(page, t);
       await close(page);
-      // The budget is the app's (CEF, i.e. Chromium); WebKit on the dev build only gets a sanity bound.
+      // The budget is Chromium's; WebKit on the dev build only gets a sanity bound.
       const budget = browserName === 'chromium' ? 16 : 33;
       const medians: number[] = [];
       for (let round = 0; round < ATTEMPTS; round++) {

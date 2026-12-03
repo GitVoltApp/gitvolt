@@ -22,7 +22,7 @@ const api = vi.hoisted(() => ({
 vi.mock('../api/client', () => ({ api, errorMessage: (e: unknown) => (e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) : String(e)) }));
 const polling = vi.hoisted(() => ({ notifyForgeAccountsChanged: vi.fn() }));
 vi.mock('./accountsBus', () => polling);
-vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}), inTauri: () => false }));
+vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}) }));
 
 const { AccountsSection, FILE_WARNING, statusText, statusChip } = await import('./AccountsSection');
 const { useAppState } = await import('../app/state');

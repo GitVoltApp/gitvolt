@@ -1,5 +1,5 @@
 //! Help › About GitVolt (`ui/src/app/About.tsx`, `Licenses.tsx`, `updates/UpdateStatus.tsx`): the version, git's, the update
-//! line, and the open source licenses: this build's own notices (`scripts/licenses-gpui.sh`), not the CEF build's.
+//! line, and the open source licenses: the notices `scripts/licenses.sh` writes.
 
 use crate::app::GitVolt;
 use crate::theme;
@@ -21,7 +21,7 @@ const MAX_LINES: usize = 200_000;
 const LINE_H: f32 = 17.;
 
 /// The notices this build can show: GitVolt's own license and the dictionary's, built in as what they cover is, and what
-/// `scripts/licenses-gpui.sh` writes, by file name.
+/// `scripts/licenses.sh` writes, by file name.
 const NOTICES: [(&str, &str, &str); 4] = [
     ("LICENSE", "GitVolt", "MIT license"),
     ("THIRD-PARTY-NOTICES-rust.txt", "Rust crates", "the app's code, Zed's GPUI among it"),
@@ -31,7 +31,7 @@ const NOTICES: [(&str, &str, &str); 4] = [
 
 /// Where a notice is: the package's (a Linux package's doc folder, `/usr/share/doc/<app>` beside the binary's
 /// `/usr/share/<App>/` or `/usr/lib/<app>/`; `licenses` in Windows' install folder or a macOS bundle's `Contents/Resources`),
-/// gzipped or not, or `target/licenses-gpui` for a build run from `target/<profile>`.
+/// gzipped or not, or `target/licenses` for a build run from `target/<profile>`.
 fn notice_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
@@ -43,7 +43,7 @@ fn notice_dirs() -> Vec<PathBuf> {
                 dirs.push(prefix.join("share/doc").join(crate::APP_DIR));
             }
             if let Some(target) = exe_dir.parent() {
-                dirs.push(target.join("licenses-gpui"));
+                dirs.push(target.join("licenses"));
             }
         }
     }
@@ -253,7 +253,7 @@ fn open_licenses(view: WeakEntity<GitVolt>, window: &mut Window, cx: &mut App) {
                     .min_h_0()
                     .child(
                         div().flex().flex_col().gap(px(10.)).w(px(240.)).flex_none().child(div().flex().flex_col().gap(px(2.)).children(rows)).when(missing, |d| {
-                            d.child(div().text_size(px(11.)).text_color(theme::text_secondary()).child("This build doesn't include all its third-party notices: scripts/licenses-gpui.sh makes them, and the package installs them."))
+                            d.child(div().text_size(px(11.)).text_color(theme::text_secondary()).child("This build doesn't include all its third-party notices: scripts/licenses.sh makes them, and the package installs them."))
                         }),
                     )
                     .child(

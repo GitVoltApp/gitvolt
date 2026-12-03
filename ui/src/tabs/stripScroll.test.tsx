@@ -7,7 +7,7 @@ vi.mock('../api/client', () => ({
   api: { openIn: vi.fn(async () => null), saveProfile: vi.fn(async () => null), saveSettings: vi.fn(async () => null), appInfo: vi.fn(async () => ({ appVersion: 'x', gitVersion: 'y' })) },
   errorMessage: (e: unknown) => String(e),
 }));
-vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}), inTauri: () => false }));
+vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}) }));
 
 const { useAppState, EMPTY_PROFILE } = await import('../app/state');
 const { activateTab, cycleTab } = await import('../app/tabs');

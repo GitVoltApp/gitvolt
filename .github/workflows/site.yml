@@ -27,7 +27,7 @@ on:
       - about.toml
       - justfile
       - ui/src/security/csp.ts
-      - crates/gitvolt-app/tauri.conf.json
+      - ui/csp.json
   workflow_dispatch:
 
 permissions: {}

@@ -1,5 +1,4 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
-import { useZoom } from '../zoom';
 
 const M = 8;
 const GAP = 6;
@@ -40,8 +39,7 @@ export function visibleRoom(g: WindowGeometry, zoom: number): { w: number; h: nu
 
 /** `visibleRoom` for this window: the room a popover is kept in. */
 export function viewport(): { w: number; h: number } {
-  const zoomed = '__TAURI_INTERNALS__' in window; // only the app's webview zooms (ui/zoom.ts)
-  return visibleRoom(window, zoomed ? useZoom.getState().zoom / 100 : 1);
+  return visibleRoom(window, 1);
 }
 
 /** Places the popover `ref` at `anchor` from its measured size, before paint. */

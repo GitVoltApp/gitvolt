@@ -1,4 +1,5 @@
-// Drives the CEF build as the reference for a port: its screenshots, its DOM's sizes and colours.
+// Drove the CEF build (1.x, `target/bench/release/gitvolt` built from a 1.x checkout) as the reference for a port: its
+// screenshots, its DOM's sizes and colours. The CEF app is gone from this repository.
 // From the repository's root, with `target/bench/release/gitvolt` built (debug assertions on in
 // gitvolt-app and gitvolt-core, which is what opens the DevTools port):
 //

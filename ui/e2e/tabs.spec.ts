@@ -13,7 +13,7 @@ test.describe('tabs', () => {
       await page.getByRole('button', { name: 'Menu' }).click();
       await page.getByRole('menuitem', { name: 'File' }).hover();
       await expect(page.getByRole('menuitem', { name: /Open repository…/ })).toContainText('Ctrl+O');
-      // Quit isn't offered in the e2e harness (not running in Tauri): no placeholder UI.
+      // Quit isn't offered in the e2e harness: no placeholder UI.
       await expect(page.getByRole('menuitem', { name: 'Quit' })).toHaveCount(0);
       // Esc closes the open submenu first, then the root menu.
       await page.keyboard.press('Escape');
@@ -284,7 +284,7 @@ test.describe('tabs', () => {
   // tab's graph rows are on screen by then. Load only ever slows a sample, so the bound is checked
   // against the best of several switches (as in menu-perf.spec.ts): a regression slows every one.
   test('switching to a loaded tab paints in under 50 ms (best of several switches)', { tag: '@budget' }, async ({ page, browserName }) => {
-    test.skip(browserName !== 'chromium', 'budget measured on the engine GitVolt ships (CEF = Chromium)');
+    test.skip(browserName !== 'chromium', 'budget measured on Chromium');
     const a = freshFixture('basic');
     const b = freshFixture('long_labels');
     await page.goto(openBoth(a, b));

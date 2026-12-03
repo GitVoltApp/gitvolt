@@ -5,7 +5,7 @@ import type { CommandLogEntry } from '../api/gen/CommandLogEntry';
 const commandLog = vi.hoisted(() => vi.fn(async (): Promise<CommandLogEntry[]> => []));
 const copyText = vi.hoisted(() => vi.fn(async (_t: string) => {}));
 vi.mock('../api/client', () => ({ api: { commandLog }, errorMessage: String, onEvent: () => () => {} }));
-vi.mock('../api/transport', () => ({ copyText, inTauri: () => false }));
+vi.mock('../api/transport', () => ({ copyText }));
 
 const { CommandLogView, commandLine, filterCommands, isReadCommand, subcommandOf } = await import('./CommandLogView');
 

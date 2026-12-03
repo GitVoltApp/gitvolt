@@ -25,7 +25,6 @@ import { activeTabWith } from '../app/testShell';
 // throwing outside the test because the mock has no `createTransport`.
 vi.mock('../api/transport', () => ({
   copyText: vi.fn(async () => {}),
-  inTauri: () => false,
   createTransport: () => ({ call: () => Promise.reject(new Error('no backend in this test')), subscribe: () => () => {} }),
 }));
 HTMLCanvasElement.prototype.getContext = (() => null) as never;

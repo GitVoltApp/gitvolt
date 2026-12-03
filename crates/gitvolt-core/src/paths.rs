@@ -39,7 +39,7 @@ pub fn cache_base() -> Option<PathBuf> {
 }
 
 /// `~/.local/share/gitvolt` (`%LOCALAPPDATA%\gitvolt`): the undo journal and temp
-/// index files. Only `gitvolt-app` points the `Api` here; the harness and tests use a temp dir.
+/// index files. Only the app (`gitvolt-gpui`) points the `Api` here; the harness and tests use a temp dir.
 pub fn data_dir() -> PathBuf {
     data_base().join(APP_DIR)
 }

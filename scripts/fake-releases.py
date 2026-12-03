@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""A fake GitHub for GitVolt's update check, on 127.0.0.1 only (scripts/test-gpui-update.sh).
+"""A fake GitHub for GitVolt's update check, on 127.0.0.1 only (scripts/test-update.sh, scripts/test-macos-upgrade.sh).
 
 Usage: fake-releases.py <port> <dir> <tag>
-Serves the releases of GitVoltApp/gitvolt where the GPUI app looks with GITVOLT_TEST_FORGE=http://127.0.0.1:<port>
+Serves the releases of GitVoltApp/gitvolt where the app looks with GITVOLT_TEST_FORGE=http://127.0.0.1:<port>
 (crates/gitvolt-gpui/src/updates.rs, `release_source`): one fictional release, <tag>, whose assets are the files in <dir>
 (the package and its SHA256SUMS):
   GET /github/repos/GitVoltApp/gitvolt/releases                                   the API's list

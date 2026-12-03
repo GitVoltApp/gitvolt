@@ -83,8 +83,8 @@ impl WindowChrome {
 /// `.title-bar-lights`).
 const LIGHTS_W: f32 = 78.;
 
-/// The system's title bar. Linux: only the window's title, GitVolt as the CEF app's (`tauri.conf.json`; its page's title
-/// stays in its own title bar), for task bars and the window manager's frame, the frame being its or GitVolt's
+/// The system's title bar. Linux: only the window's title, GitVolt as 1.x's (its page's title stayed in its own title
+/// bar), for task bars and the window manager's frame, the frame being its or GitVolt's
 /// (`window_decorations`). Windows: hidden under GitVolt's own, kept for System. macOS: the frame stays
 /// (resizable, its traffic lights), the title bar see-through over GitVolt's own, the lights centred in its row
 /// (`traffic_lights` in the app's `chrome.rs`).
@@ -418,7 +418,7 @@ pub(crate) struct TitleClicks {
     pub(crate) right: String,
 }
 
-/// Where the desktop doesn't say (gitvolt-app's `chrome_on`): a double click maximising, a middle click lowering the window
+/// Where the desktop doesn't say (1.x's `chrome_on`): a double click maximising, a middle click lowering the window
 /// (nothing on Windows) and a right click showing the window menu; on macOS nothing on a middle or right click.
 impl Default for TitleClicks {
     fn default() -> Self {
@@ -442,7 +442,7 @@ pub(crate) fn title_clicks() -> TitleClicks {
 
 /// Reads GNOME's title bar settings again, off the UI thread: at the start and whenever the window comes to the front,
 /// so a change in Tweaks applies without a restart. Elsewhere `org.gnome.desktop.wm.preferences` may be installed but
-/// isn't what the window manager reads (gitvolt-app's `is_gnome`).
+/// isn't what the window manager reads (1.x's `is_gnome`).
 pub(crate) fn read_title_clicks() {
     #[cfg(target_os = "linux")]
     {
@@ -838,7 +838,7 @@ mod tests {
     use super::*;
     use std::prelude::v1::test;
 
-    // Web: crates/gitvolt-app/src/window_state.rs, a_window_never_comes_back_as_all_of_a_monitor_with_no_panel.
+    // 1.x's window_state.rs had the same test: a_window_never_comes_back_as_all_of_a_monitor_with_no_panel.
     #[test]
     fn a_window_never_opens_as_all_of_a_monitor() {
         let sz = |w: f32, h: f32| size(px(w), px(h));

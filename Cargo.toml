@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/gitvolt-graph", "crates/gitvolt-graph-wasm", "crates/gitvolt-core", "crates/gitvolt-forge", "crates/gitvolt-app", "crates/gitvolt-harness", "crates/gitvolt-gpui"]
+members = ["crates/gitvolt-graph", "crates/gitvolt-graph-wasm", "crates/gitvolt-core", "crates/gitvolt-forge", "crates/gitvolt-harness", "crates/gitvolt-gpui"]
 
 [workspace.package]
 version = "1.8.1"
@@ -24,7 +24,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tracing-appender = "0.2.5"
 regex = "1.13"
 # macOS only: the folder picker and the "Other…" app chooser (`openers::macos`). All but
-# UniformTypeIdentifiers are already in the tree through the CEF runtime, same versions.
+# UniformTypeIdentifiers are already in the tree through GPUI, same versions.
 objc2-foundation = "0.3"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false }
@@ -39,7 +39,7 @@ libc = "0.2"
 # Already in the tree through tokio and others; same version.
 windows-sys = "0.61"
 # COM interfaces (the shell's folder dialog), which windows-sys doesn't have. In the tree on
-# Windows through Tauri; same version.
+# Windows through GPUI; same version.
 windows = "0.62"
 # Canonical paths without the `\\?\` prefix on Windows (git and users read them). In the tree.
 dunce = "1.0.5"
@@ -54,12 +54,6 @@ base64 = "0.23.1"
 insta = "1.48"
 axum = { version = "0.8.9", features = ["ws"] }
 tokio-tungstenite = "0.30"
-# Tauri 3 alpha + the official CEF (Chromium) runtime (Task 14). Pinned exactly: this is an
-# alpha series. See vendor/tauri-runtime-cef/GITVOLT-PATCH.md for the vendored runtime patch.
-tauri = { version = "=3.0.0-alpha.5", features = [] }
-tauri-build = { version = "=3.0.0-alpha.4", features = [] }
-tauri-runtime-cef = "=3.0.0-alpha.6"
-tauri-plugin-clipboard-manager = "=3.0.0-alpha.3"
 # Avatars and URL opening.
 sha2 = "0.11.0"
 # The harness's generated showcase media (PNG, PDF and ICO streams). Already in the tree through
@@ -67,25 +61,9 @@ sha2 = "0.11.0"
 flate2 = "1.1"
 ureq = "3.4.2"
 dirs = "7.0.0"
-# The GLib program name (WM_CLASS) for the app window; already in the tree through gtk4.
-glib = "0.22"
-# GNOME's window button layout for the title bar (gitvolt-app chrome.rs), from GSettings.
-# Already in the tree through gtk4; same version.
-gio = "0.22"
-# Pre-release: the only line compatible with tauri 3 alpha. Only its free function
-# `open_url` is used; the plugin isn't registered and there's no JS package.
-tauri-plugin-opener = "=3.0.0-alpha.3"
 # "Other…": the xdg-desktop-portal Open With chooser over D-Bus. Already in the
-# tree through tauri-plugin-opener; same version and features.
+# tree through GPUI's portals (ashpd); same version.
 zbus = "5.19"
-# The main window's X11 id, the folder-picker portal's parent. Already in the
-# tree through tauri; same version.
-raw-window-handle = "0.6.2"
-# The main window's X11 opacity, to keep it see-through until it's placed (window_state.rs, `veil`),
-# set on GDK's own display with its error traps. Both already in the tree through
-# tauri-runtime-cef; same versions and features.
-gdk4-x11 = { version = "0.11.5", features = ["xlib"] }
-x11-dl = "2.21"
 # The active-tab file watcher: FSEvents on macOS, ReadDirectoryChangesW on Windows.
 notify = "8.2.0"
 # Its Linux side, on inotify directly: `notify`'s backend always subscribes to file opens. Already
@@ -98,13 +76,9 @@ unicode-normalization = "0.1.25"
 # name tables, and on Linux fontconfig's configuration for the folders, without a C library.
 fontdb = "0.23"
 # Tests only: a constructor that isolates each test process from the host's git config before
-# `main` (gitvolt_core::testing::isolate_this_process). Already in the tree through tauri-utils;
-# same version and features.
+# `main` (gitvolt_core::testing::isolate_this_process). Already in the tree through GPUI on
+# macOS; same version.
 ctor = { version = "1.0.13", default-features = false }
-
-[patch.crates-io]
-# CEF issue #3002 idle-busy-loop workaround; see vendor/tauri-runtime-cef/GITVOLT-PATCH.md.
-tauri-runtime-cef = { path = "vendor/tauri-runtime-cef" }
 
 # Build speed (docs/dev-setup.md, "Build and test speed"). Dev and test builds keep file:line
 # for our own crates (panic locations and backtraces still point at the line) and drop full debug
@@ -115,7 +89,7 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# Release builds (`just package`, `just build-app`) are only ever built on the dev machine. Our own
+# Release builds (`just package`) are only ever built on the dev machine. Our own
 # crates build incrementally, so a one-line change in core re-optimises only what it touched; the
 # dependencies stay non-incremental (and cached by sccache). Still opt-level 3, no LTO.
 [profile.release]

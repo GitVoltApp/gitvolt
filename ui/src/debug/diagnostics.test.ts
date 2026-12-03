@@ -4,7 +4,7 @@ const diagnostics = vi.hoisted(() => vi.fn(async () => 'GitVolt 0.1.0\n'));
 const openLogsFolder = vi.hoisted(() => vi.fn(async () => null));
 const copyText = vi.hoisted(() => vi.fn(async (_t: string) => {}));
 vi.mock('../api/client', () => ({ api: { diagnostics, openLogsFolder }, errorMessage: String, onEvent: () => () => {} }));
-vi.mock('../api/transport', () => ({ copyText, inTauri: () => false }));
+vi.mock('../api/transport', () => ({ copyText }));
 
 const { copyDiagnostics, openLogsFolder: open } = await import('./diagnostics');
 const { useAppState } = await import('../app/state');

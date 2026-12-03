@@ -266,12 +266,12 @@ test.describe('commit details', () => {
     });
   });
 
-  // Measured on the painted pixels, at the zooms CEF's page zoom renders like (the device scale):
+  // Measured on the painted pixels, at the zooms a page zoom renders like (the device scale):
   // the shield's ink centre against the hash digits'. The icon used to be 1.5 device px low
   // at 150% and 200%; rounding leaves at most 1 device px, and never low. Checked at those two
   // scales, where it showed (each scale is a context of its own, with a cold bundle).
   test('the signature icon is centred on the hash digits\' ink at 150% and 200%, never below it', async ({ browser, browserName }) => {
-    test.skip(browserName !== 'chromium', 'the CEF runtime is Chromium');
+    test.skip(browserName !== 'chromium', 'the pixel measure is Chromium only');
     for (const dsf of [1.5, 2]) {
       const context = await browser.newContext({ deviceScaleFactor: dsf, baseURL: test.info().project.use.baseURL });
       const page = await context.newPage();

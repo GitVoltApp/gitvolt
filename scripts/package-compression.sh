@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Usage: scripts/package-compression.sh deb|zstd
 #
-# How hard the Linux packages are compressed: `deb` prints the .deb's compression as Tauri's
-# bundle > linux > deb > compression JSON, `zstd` the zstd level of the Arch package and the RPM.
-#   release  what the release workflow ships: gzip 6 (Tauri's default, which any dpkg reads) and
-#            zstd -19. About 75 s of zstd per package
-#   fast     local builds: zstd 3 for both, a few seconds each, and about 20% larger packages
-#            (151 MiB, not 124-157). A zstd .deb needs dpkg 1.21.18 or later (Debian 12,
-#            Ubuntu 22.04) to install
+# How hard the Linux packages are compressed: `deb` prints the .deb's compression as JSON
+# ({"type", "level"}, read by scripts/package-deb.sh), `zstd` the zstd level of the Arch package
+# and the RPM.
+#   release  what the release workflow ships: gzip 6 (which any dpkg reads) and zstd -19
+#   fast     local builds: zstd 3 for both, faster and somewhat larger. A zstd .deb needs dpkg
+#            1.21.18 or later (Debian 12, Ubuntu 22.04) to install
 # GITVOLT_PACKAGE_COMPRESSION=release|fast picks one; unset, a release build
 # (GITVOLT_RELEASE_VERSION set) is `release` and every other build `fast`.
 set -euo pipefail

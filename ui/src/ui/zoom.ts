@@ -5,12 +5,9 @@ import { registerKeyHints } from '../shortcuts/hints';
 
 /**
  * App zoom: Ctrl+= / Ctrl++ zoom in, Ctrl+- out, Ctrl+0 resets, through the stepped
- * levels below. The webview's own zoom does the scaling (`setZoom`, which CEF turns into
- * `SetZoomLevel`); Chrome's own zoom accelerators stay off (`zoom_hotkeys_enabled` is false in the
- * CEF runtime), so these keys are the app's alone.
- *
- * Chrome keeps a zoom level per origin in its profile. GitVolt's saved step is the source of
- * truth: it's re-applied at startup, 100% included.
+ * levels below. A browser has no webview to scale, so
+ * the step only sets `html[data-zoom]` (the tests read it), and the website demo passes its own
+ * applier (demo/pageZoom.ts). The saved step is re-applied at startup, 100% included.
  *
  * The saved step stays in localStorage, so it applies before the first paint;
  * `useZoom` mirrors it for the status bar.
@@ -71,25 +68,13 @@ const save = (pct: number) => {
   }
 };
 
-const inTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-
-/** Sets the webview's zoom. Outside Tauri (the browser e2e harness) there's no webview to zoom:
- * a no-op, and `html[data-zoom]` (set for both) is what the tests read. The website demo passes
- * its own applier instead (demo/pageZoom.ts). */
-export function applyWebviewZoom(pct: number): void {
-  if (!inTauri()) return;
-  void import('@tauri-apps/api/webview')
-    .then(({ getCurrentWebview }) => getCurrentWebview().setZoom(pct / 100))
-    .catch((e: unknown) => console.warn('[gitvolt] zoom failed', e));
-}
-
 /**
  * The current zoom step, for what shows it (the status bar). The step itself still
  * lives in localStorage (it must apply before the first paint); this only mirrors it.
  */
 export const useZoom = create<{ zoom: number }>(() => ({ zoom: load() }));
 
-let applyZoom: (pct: number) => void = applyWebviewZoom;
+let applyZoom: (pct: number) => void = () => {};
 
 function show(pct: number) {
   useZoom.setState({ zoom: pct });
@@ -111,7 +96,7 @@ export function setZoom(pct: number): void {
  * pinch, which arrives as one) is cancelled so the webview never zooms itself; a component with
  * its own Ctrl+wheel (the image diff) still gets the event. Returns the uninstaller.
  */
-export function installZoom(apply: (pct: number) => void = applyWebviewZoom): () => void {
+export function installZoom(apply: (pct: number) => void = () => {}): () => void {
   applyZoom = apply;
   show(load());
   const onKeyDown = (e: KeyboardEvent) => {
@@ -128,7 +113,7 @@ export function installZoom(apply: (pct: number) => void = applyWebviewZoom): ()
   const offKeys = registerKeys('app', onKeyDown);
   window.addEventListener('wheel', onWheel, { capture: true, passive: false });
   return () => {
-    applyZoom = applyWebviewZoom;
+    applyZoom = () => {};
     offKeys();
     window.removeEventListener('wheel', onWheel, { capture: true });
   };

@@ -23,9 +23,8 @@ fn reads_the_kind_from_the_file_beside_the_binary() {
     // The files the packaging ships, as they are in the repository.
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (file, kind) in [
-        ("crates/gitvolt-app/packaging/install-kind-deb", InstallKind::Deb),
         ("packaging/windows/install-kind-msi", InstallKind::Msi),
-        ("crates/gitvolt-app/packaging/install-kind-dmg", InstallKind::Dmg),
+        ("packaging/macos/install-kind-dmg", InstallKind::Dmg),
     ] {
         let text = std::fs::read_to_string(repo.join(file)).unwrap();
         assert_eq!(InstallKind::parse(&text), Some(kind), "{file}");

@@ -12,7 +12,7 @@ import { centerViewOf, closeCenterView } from '../repo/centerView';
 import { createRepoViewStore, RepoViewContext, targetFor, type DiffTarget, type RepoViewStore } from '../repo/store';
 import { fakeServices } from '../repo/testServices';
 
-vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}), inTauri: () => false, createTransport: () => ({ call: () => Promise.reject(new Error('no backend')), subscribe: () => () => {} }) }));
+vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}), createTransport: () => ({ call: () => Promise.reject(new Error('no backend')), subscribe: () => () => {} }) }));
 vi.mock('../write/ctx', () => ({ writeCtx: (tabId: string, worktree?: string) => ({ tabId, repoId: 1, worktree: worktree ?? '/r' }) }));
 vi.mock('../diff/monaco/load', () => ({ loadMonacoHost: async () => ({ goToChange: vi.fn() }) }));
 await import('./feature');

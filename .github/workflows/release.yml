@@ -14,11 +14,6 @@
 # - "Run workflow" (workflow_dispatch) on main with a tag releases that tag, warm; without one it's
 #   a dry run: the same build and checks, the packages kept as a workflow artifact, no release.
 #
-# Which app it builds: the CEF app (crates/gitvolt-app, 1.x: the `build`, `windows` and `macos`
-# jobs) or the GPUI app (crates/gitvolt-gpui, 2.0: the `gpui-*` jobs), with the same package
-# names, so either set upgrades the other. Run workflow's `app` input picks it; a push takes the
-# repository variable GITVOLT_RELEASE_APP, `cef` when it's unset. To release 2.0 from the GPUI
-# jobs, set GITVOLT_RELEASE_APP to `gpui` before pushing its tag (or Run workflow with app=gpui).
 # See docs/releasing.md.
 name: Release
 
@@ -33,11 +28,6 @@ on:
         description: 'Release this tag (v1.2.3): build its commit and draft the release. Empty: a dry run.'
         required: false
         default: ''
-      app:
-        description: 'The app to build: cef (1.x) or gpui (2.0).'
-        type: choice
-        options: [cef, gpui]
-        default: cef
 
 permissions: {}
 
@@ -46,8 +36,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Keep in step with the justfile's check-tauri-cli recipe and scripts/licenses.sh.
-  TAURI_CLI_VERSION: 3.0.0-alpha.5
   CARGO_ABOUT_VERSION: 0.9.2
   CARGO_TERM_COLOR: always
 
@@ -62,7 +50,6 @@ jobs:
       build: ${{ steps.plan.outputs.build }}
       tag: ${{ steps.plan.outputs.tag }}
       sha: ${{ steps.plan.outputs.sha }}
-      app: ${{ steps.plan.outputs.app }}
     steps:
       - name: What this run builds and releases
         id: plan
@@ -70,14 +57,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           INPUT_TAG: ${{ inputs.tag }}
-          INPUT_APP: ${{ inputs.app }}
-          RELEASE_APP: ${{ vars.GITVOLT_RELEASE_APP }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then app=${INPUT_APP:-cef}; else app=${RELEASE_APP:-cef}; fi
-          case $app in
-            cef | gpui) ;;
-            *) echo "::error::The app to build is '$app' (GITVOLT_RELEASE_APP or Run workflow's app), not cef or gpui"; exit 1 ;;
-          esac
           # The v* tags on commit $1, from the remote (an annotated tag's peeled `^{}` line has the
           # commit; a lightweight tag's own line does).
           tags_at() {
@@ -124,8 +104,7 @@ jobs:
                 state=$(gh api "repos/$GH_REPO/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name == "Plan") | .status + ":" + (.conclusion // "")] | first // "none"')
                 case $state in
                   completed:success)
-                    # Either app's Linux job: the other one is skipped.
-                    b=$(gh api "repos/$GH_REPO/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name == "Build and check the packages" or .name == "Build and check the GPUI packages") | .conclusion // "running"] | map(select(. != "skipped")) | first // "skipped"')
+                    b=$(gh api "repos/$GH_REPO/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name == "Build and check the packages") | .conclusion // "running"] | map(select(. != "skipped")) | first // "skipped"')
                     [ "$b" = skipped ] || main_builds=1 ;;
                   completed:*) ;;
                   *) pending=1 ;;
@@ -139,13 +118,13 @@ jobs:
               echo "Main's run on $GITHUB_SHA releases $tag."
             fi
           fi
-          echo "build=$build tag=${tag:-none} sha=$sha app=$app"
-          { echo "build=$build"; echo "tag=$tag"; echo "sha=$sha"; echo "app=$app"; } >> "$GITHUB_OUTPUT"
+          echo "build=$build tag=${tag:-none} sha=$sha"
+          { echo "build=$build"; echo "tag=$tag"; echo "sha=$sha"; } >> "$GITHUB_OUTPUT"
 
-  build:
+  linux:
     name: Build and check the packages
     needs: plan
-    if: needs.plan.outputs.build == 'true' && needs.plan.outputs.app == 'cef'
+    if: needs.plan.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -164,516 +143,11 @@ jobs:
         env:
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
-          conf=$(jq -er .version crates/gitvolt-app/tauri.conf.json)
+          conf=$(jq -er .version packaging/app.json)
           if [ -n "$TAG" ]; then
             v=${TAG#v}
             if [ "$v" != "$conf" ]; then
-              echo "::error::The tag $TAG doesn't match tauri.conf.json's version $conf; tag with 'just release <version>'."
-              exit 1
-            fi
-          else
-            v=$conf
-          fi
-          python3 scripts/version.py check "$v"
-          cef=$(awk '$0 == "name = \"cef\"" { getline; print }' Cargo.lock | sed -n 's/^version = "[^+"]*+\([^"]*\)"$/\1/p')
-          [ -n "$cef" ] || { echo "::error::No CEF version in Cargo.lock's cef entry"; exit 1; }
-          {
-            echo "version=$v"
-            echo "prerelease=$(python3 scripts/version.py prerelease "$v")"
-            echo "cef=$cef"
-          } >> "$GITHUB_OUTPUT"
-          # The Arch package's and the RPM's file times and build dates: the release commit's time.
-          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
-          echo "Version $v (pre-release: $(python3 scripts/version.py prerelease "$v")), CEF $cef"
-
-      # Before the long build: a tag needs its CHANGELOG.md section (just release writes it).
-      - name: Release notes
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          TAG: ${{ needs.plan.outputs.tag }}
-        run: |
-          mkdir -p dist
-          if python3 scripts/changelog.py notes "$VERSION" CHANGELOG.md > dist/release-notes.md; then
-            echo "Release notes: $(wc -l < dist/release-notes.md) lines"
-          elif [ -n "$TAG" ]; then
-            exit 1
-          else
-            echo "::warning::No CHANGELOG.md section for $VERSION (fine for a dry run)."
-            rm dist/release-notes.md
-          fi
-
-      - name: Disk space
-        run: |
-          df -h / | tail -1
-          # The release target dir, CEF (1.5 GB unpacked) and the two packages' work dirs need
-          # room; drop the largest preinstalled SDKs when the runner has less than 30 GB free.
-          if [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -lt 30 ]; then
-            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-            df -h / | tail -1
-          fi
-
-      - name: System packages
-        run: |
-          sudo apt-get update -q
-          # libgtk-4-dev and patchelf: the CEF runtime (docs/dev-setup.md); cmake and ninja: the
-          # cef-dll-sys wrapper; dpkg-dev: fix-deb.sh's dpkg-shlibdeps; zstd and python3:
-          # package-arch.sh and package-rpm.sh, and binutils: package-rpm.sh's readelf (the RPM's
-          # Requires); appstream and desktop-file-utils: check-deb.sh validates the AppStream
-          # metainfo and the desktop entry. The packages' Depends come from this runner's libraries
-          # (24.04).
-          sudo apt-get install -y -q --no-install-recommends \
-            libgtk-4-dev patchelf pkg-config cmake ninja-build dpkg-dev zstd python3 jq binutils \
-            appstream desktop-file-utils
-
-      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # master
-        with:
-          toolchain: stable
-
-      # Dependencies' build artifacts and the registry. Saved from main only (the dry run): a
-      # tag's cache would only ever serve a re-run of that tag.
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          key: release
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      # The pinned cargo subcommands, compiled once per version pair: the Tauri CLI, and
-      # cargo-about for the license notices `just package` generates (scripts/licenses.sh).
-      - name: Restore the cargo tools
-        id: cargo-tools
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/bin/cargo-tauri
-            ~/.cargo/bin/cargo-about
-          key: cargo-tools-tauri-${{ env.TAURI_CLI_VERSION }}-about-${{ env.CARGO_ABOUT_VERSION }}-ubuntu-24.04
-      - name: Install the cargo tools
-        if: steps.cargo-tools.outputs.cache-hit != 'true'
-        run: |
-          cargo install tauri-cli --version "=$TAURI_CLI_VERSION" --locked
-          cargo install cargo-about --version "=$CARGO_ABOUT_VERSION" --locked --features cli
-      - name: Save the cargo tools
-        if: steps.cargo-tools.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/bin/cargo-tauri
-            ~/.cargo/bin/cargo-about
-          key: ${{ steps.cargo-tools.outputs.cache-primary-key }}
-
-      # Only the CEF archive (~310 MB, already compressed): the cef-dll-sys build script verifies
-      # its checksum and unpacks it (1.5 GB) instead of downloading it.
-      - name: Restore the CEF archive
-        id: cef
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/tauri-cef/${{ steps.version.outputs.cef }}/cef_binary_*_linux64_minimal.tar.bz2
-          key: cef-${{ steps.version.outputs.cef }}-linux64-minimal
-
-      - uses: taiki-e/install-action@183e4297cca2404691e9380e1307288dced5c82a # v2.87.25
-        with:
-          tool: just
-
-      # vite and vitest need Node ^22.12 or >= 24 (ui/package-lock.json).
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - name: UI dependencies
-        working-directory: ui
-        run: npm ci
-
-      # `just package` = the license notices (scripts/licenses.sh, failing on a license outside
-      # about.toml's allow-list), cargo tauri build (the UI build and its notices first),
-      # fix-deb.sh, check-deb.sh (Depends, the setuid chrome-sandbox, icons, desktop entry and
-      # the license notices), package-arch.sh and package-rpm.sh, with the plain version for a
-      # release. Nothing from an earlier build's caches (GITVOLT_REBUILD), and the compression the
-      # packages have always shipped with (scripts/package-compression.sh), not a local build's.
-      - name: Build the packages
-        env:
-          GITVOLT_RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          GITVOLT_REBUILD: '1'
-          GITVOLT_PACKAGE_COMPRESSION: release
-        run: CARGO_BUILD_JOBS=$(nproc) just package
-
-      - name: Save the CEF archive
-        if: steps.cef.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/tauri-cef/${{ steps.version.outputs.cef }}/cef_binary_*_linux64_minimal.tar.bz2
-          key: ${{ steps.cef.outputs.cache-primary-key }}
-
-      # Installs it in archlinux:latest: dependencies, pacman -Qkk, chrome-sandbox, the license
-      # notices in /usr/share/licenses/gitvolt, ldd and a headless launch.
-      - name: Check the Arch package
-        run: just check-arch-pkg
-
-      # Installs it in fedora:latest: rpm -K, every Requires resolved by dnf, rpm -V, chrome-sandbox,
-      # the license notices (despite the image's nodocs), ldd, a headless launch and dnf remove.
-      - name: Check the RPM
-        run: just check-rpm-pkg
-
-      - name: Collect the packages and SHA256SUMS
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          deb=(target/release/bundle/deb/GitVolt_*_amd64.deb)
-          pkg=(target/release/bundle/arch/GitVolt-*-x86_64.pkg.tar.zst)
-          rpm=(target/release/bundle/rpm/GitVolt-*.x86_64.rpm)
-          [ ${#deb[@]} = 1 ] && [ ${#pkg[@]} = 1 ] && [ ${#rpm[@]} = 1 ] || { echo "::error::Expected one .deb, one Arch package and one RPM: ${deb[*]} ${pkg[*]} ${rpm[*]}"; exit 1; }
-          [ "${deb[0]}" = "target/release/bundle/deb/GitVolt_${VERSION}_amd64.deb" ] || { echo "::error::Unexpected .deb name ${deb[0]}"; exit 1; }
-          [ "${rpm[0]}" = "target/release/bundle/rpm/GitVolt-${VERSION}-1.x86_64.rpm" ] || { echo "::error::Unexpected RPM name ${rpm[0]}"; exit 1; }
-          echo "deb version: $(dpkg-deb -f "${deb[0]}" Version); Arch package: $(basename "${pkg[0]}"); RPM: $(basename "${rpm[0]}")"
-          cp "${deb[0]}" "${pkg[0]}" "${rpm[0]}" dist/
-          (cd dist && sha256sum -- *.deb *.pkg.tar.zst *.rpm > SHA256SUMS && cat SHA256SUMS)
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: gitvolt-${{ steps.version.outputs.version }}
-          path: dist/
-          if-no-files-found: error
-          retention-days: 3
-          compression-level: 0
-          overwrite: true # a re-run replaces the earlier attempt's artifact
-
-  windows:
-    name: Build the Windows installers
-    needs: plan
-    if: needs.plan.outputs.build == 'true' && needs.plan.outputs.app == 'cef'
-    runs-on: windows-latest
-    timeout-minutes: 120
-    permissions:
-      contents: read
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      # The runner's git checks text files out with CRLF (core.autocrlf=true in its system
-      # config); the sources are LF, as on Linux.
-      - name: LF checkout
-        run: git config --global core.autocrlf false
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          persist-credentials: false
-
-      # The tag's version, or tauri.conf.json's for a dry run: package-windows.ps1 checks that
-      # GITVOLT_RELEASE_VERSION is a release version equal to tauri.conf.json's. The CEF version
-      # keys its cache.
-      - name: Version
-        id: version
-        env:
-          TAG: ${{ needs.plan.outputs.tag }}
-        run: |
-          $conf = (Get-Content -Raw crates/gitvolt-app/tauri.conf.json | ConvertFrom-Json).version
-          $v = if ($env:TAG) { $env:TAG -replace '^v', '' } else { $conf }
-          $lock = Get-Content -Raw Cargo.lock
-          if ($lock -notmatch 'name = "cef"\r?\nversion = "[^+"]*\+([^"]+)"') { throw 'No CEF version in Cargo.lock' }
-          "version=$v" >> $env:GITHUB_OUTPUT
-          "cef=$($Matches[1])" >> $env:GITHUB_OUTPUT
-          "Version $v, CEF $($Matches[1])"
-
-      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # master
-        with:
-          toolchain: stable
-
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          key: release-windows
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      # cargo-about, for the license notices (scripts/licenses.sh), compiled once per version.
-      - name: Restore cargo-about
-        id: cargo-tools
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/cargo-about.exe
-          key: cargo-tools-about-${{ env.CARGO_ABOUT_VERSION }}-windows
-      - name: Install cargo-about
-        if: steps.cargo-tools.outputs.cache-hit != 'true'
-        run: cargo install cargo-about --version "=$env:CARGO_ABOUT_VERSION" --locked --features cli
-      - name: Save cargo-about
-        if: steps.cargo-tools.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/cargo-about.exe
-          key: ${{ steps.cargo-tools.outputs.cache-primary-key }}
-
-      # The CEF archive, as in the build job (cef-dll-sys verifies and unpacks it), and the pinned
-      # packaging tools package-windows.ps1 downloads (NSIS, WiX, rcedit; it checks their hashes).
-      - name: Restore the CEF archive and the packaging tools
-        id: cef
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/AppData/Local/tauri-cef/${{ steps.version.outputs.cef }}/cef_binary_*_windows64_minimal.tar.bz2
-            target/windows-tools
-          key: cef-${{ steps.version.outputs.cef }}-windows64-minimal-${{ hashFiles('scripts/package-windows.ps1') }}
-
-      # The restored target/ keeps cef-dll-sys's CMake cache, which names the linker by its full
-      # path: once a runner image moves MSVC to a newer version, CMake calls a link.exe that no
-      # longer exists. Such a cache is dropped, so the wrapper is configured afresh.
-      - name: Drop a stale CMake cache
-        run: |
-          Get-ChildItem target -Filter CMakeCache.txt -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
-            $m = Select-String -Path $_.FullName -Pattern '^CMAKE_LINKER:FILEPATH=(.+)$'
-            $linker = if ($m) { $m.Matches[0].Groups[1].Value } else { $null }
-            if ($linker -and -not (Test-Path $linker)) {
-              Remove-Item $_.FullName
-              "Dropped $($_.FullName): $linker is gone"
-            }
-          }
-
-      # cef-dll-sys builds CEF's C++ wrapper with CMake and Ninja.
-      - name: Ninja on PATH
-        run: |
-          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
-            $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-            "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          }
-
-      - uses: taiki-e/install-action@183e4297cca2404691e9380e1307288dced5c82a # v2.87.25
-        with:
-          tool: just
-
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - name: UI dependencies
-        working-directory: ui
-        run: npm ci
-
-      # `just package-windows`: the notices, the UI, gitvolt-app as a DLL, the staged layout
-      # (CEF's bootstrap as GitVolt.exe, checked against the CEF build), then the NSIS installer
-      # and the MSI, ICE-validated.
-      #
-      # Signing (none yet): set GITVOLT_SIGN_COMMAND here, e.g. from a secret, to a command that
-      # signs the path appended to it in place. The script then signs GitVolt.exe and GitVolt.dll
-      # with the same certificate (the bootstrap requires it), the NSIS uninstaller and installer,
-      # and the MSI. See docs/releasing.md.
-      # Windows PowerShell, not the job's pwsh: package-windows runs powershell.exe, which can't load
-      # its own modules (Get-FileHash) with PowerShell 7's PSModulePath inherited.
-      - name: Build the installers
-        shell: powershell
-        env:
-          GITVOLT_RELEASE_VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          $env:CARGO_BUILD_JOBS = "$env:NUMBER_OF_PROCESSORS"
-          just package-windows
-
-      - name: Save the CEF archive and the packaging tools
-        if: steps.cef.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/AppData/Local/tauri-cef/${{ steps.version.outputs.cef }}/cef_binary_*_windows64_minimal.tar.bz2
-            target/windows-tools
-          key: ${{ steps.cef.outputs.cache-primary-key }}
-
-      - name: Collect the installers and their checksums
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          $out = 'target/release/bundle/windows'
-          $files = @("GitVolt_${env:VERSION}_x64-setup.exe", "GitVolt_${env:VERSION}_x64.msi")
-          New-Item -ItemType Directory -Force dist-windows | Out-Null
-          foreach ($f in $files) {
-            if (-not (Test-Path "$out/$f")) { throw "Missing $f in ${out}: $((Get-ChildItem $out).Name -join ', ')" }
-            Copy-Item "$out/$f" dist-windows/
-          }
-          # sha256sum's format, so the release job checks and merges it with the Linux one.
-          $sums = foreach ($f in $files) { "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 "dist-windows/$f").Hash.ToLower(), $f }
-          [IO.File]::WriteAllText("$PWD/dist-windows/SHA256SUMS", ($sums -join "`n") + "`n")
-          Get-Content dist-windows/SHA256SUMS
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: gitvolt-${{ steps.version.outputs.version }}-windows
-          path: dist-windows/
-          if-no-files-found: error
-          retention-days: 3
-          compression-level: 0
-          overwrite: true
-
-  macos:
-    name: Build the macOS disk image
-    needs: plan
-    if: needs.plan.outputs.build == 'true' && needs.plan.outputs.app == 'cef'
-    runs-on: macos-15 # Apple Silicon: the aarch64 .dmg (no Intel build yet)
-    timeout-minutes: 120
-    permissions:
-      contents: read
-    env:
-      # Where cef-dll-sys downloads the CEF distribution, and where the Tauri CLI finds it (its
-      # own default on macOS).
-      CEF_PATH: /Users/runner/Library/Caches/tauri-cef
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          persist-credentials: false
-
-      # The tag's version, or tauri.conf.json's for a dry run: package-version.sh checks that
-      # GITVOLT_RELEASE_VERSION is a release version equal to tauri.conf.json's. The CEF version
-      # keys its cache.
-      - name: Version
-        id: version
-        env:
-          TAG: ${{ needs.plan.outputs.tag }}
-        run: |
-          conf=$(jq -er .version crates/gitvolt-app/tauri.conf.json)
-          v=${TAG#v}
-          [ -n "$v" ] || v=$conf
-          cef=$(awk '$0 == "name = \"cef\"" { getline; print }' Cargo.lock | sed -n 's/^version = "[^+"]*+\([^"]*\)"$/\1/p')
-          [ -n "$cef" ] || { echo "::error::No CEF version in Cargo.lock's cef entry"; exit 1; }
-          { echo "version=$v"; echo "cef=$cef"; } >> "$GITHUB_OUTPUT"
-          echo "Version $v, CEF $cef"
-
-      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # master
-        with:
-          toolchain: stable
-
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          key: release-macos
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      # cmake and ninja: the cef-dll-sys wrapper.
-      - name: Build tools
-        run: |
-          command -v cmake || brew install cmake
-          command -v ninja || brew install ninja
-
-      # The Tauri CLI and cargo-about (the license notices), compiled once per version pair.
-      - name: Restore the cargo tools
-        id: cargo-tools
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/bin/cargo-tauri
-            ~/.cargo/bin/cargo-about
-          key: cargo-tools-tauri-${{ env.TAURI_CLI_VERSION }}-about-${{ env.CARGO_ABOUT_VERSION }}-macos-15-arm64
-      - name: Install the cargo tools
-        if: steps.cargo-tools.outputs.cache-hit != 'true'
-        run: |
-          cargo install tauri-cli --version "=$TAURI_CLI_VERSION" --locked
-          cargo install cargo-about --version "=$CARGO_ABOUT_VERSION" --locked --features cli
-      - name: Save the cargo tools
-        if: steps.cargo-tools.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/bin/cargo-tauri
-            ~/.cargo/bin/cargo-about
-          key: ${{ steps.cargo-tools.outputs.cache-primary-key }}
-
-      # Only the CEF archive, as in the build job (cef-dll-sys verifies and unpacks it).
-      - name: Restore the CEF archive
-        id: cef
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.CEF_PATH }}/${{ steps.version.outputs.cef }}/cef_binary_*.tar.bz2
-          key: cef-${{ steps.version.outputs.cef }}-macosarm64
-
-      - uses: taiki-e/install-action@183e4297cca2404691e9380e1307288dced5c82a # v2.87.25
-        with:
-          tool: just
-
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - name: UI dependencies
-        working-directory: ui
-        run: npm ci
-
-      # GitVolt's self-signed code-signing certificate, from the repository's secrets, into a
-      # throwaway keychain; it sets GITVOLT_MACOS_SIGNING_IDENTITY for the build. A run on
-      # GitVoltApp/gitvolt must have it; a fork's builds ad-hoc. See docs/releasing.md, "macOS
-      # signing".
-      - name: Signing keychain
-        env:
-          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          GITVOLT_MACOS_SIGNING_REQUIRED: ${{ github.repository == 'GitVoltApp/gitvolt' }}
-        run: scripts/macos-keychain.sh import
-
-      # `just package-macos`: the notices, the release GitVolt.app (signed with that identity,
-      # inside out, with the install-kind marker and the notices in Contents/Resources) and the
-      # .dmg, then their checks: the signature and its designated requirement, inside the mounted
-      # image too, and the Applications link. Not notarized (no Apple Developer ID).
-      - name: Build the disk image
-        env:
-          GITVOLT_RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          GITVOLT_REBUILD: '1' # the UI build afresh (ui/scripts/build-if-changed.mjs)
-        run: CARGO_BUILD_JOBS=$(sysctl -n hw.ncpu) just package-macos
-
-      - name: Delete the signing keychain
-        if: always()
-        run: scripts/macos-keychain.sh delete
-
-      - name: Save the CEF archive
-        if: steps.cef.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.CEF_PATH }}/${{ steps.version.outputs.cef }}/cef_binary_*.tar.bz2
-          key: ${{ steps.cef.outputs.cache-primary-key }}
-
-      - name: Collect the disk image and its checksum
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          dmg=target/release/bundle/dmg/GitVolt_${VERSION}_aarch64.dmg
-          [ -f "$dmg" ] || { echo "::error::Missing $dmg: $(ls target/release/bundle/dmg)"; exit 1; }
-          mkdir -p dist-macos
-          cp "$dmg" dist-macos/
-          # sha256sum's format, so the release job checks and merges it with the others.
-          (cd dist-macos && shasum -a 256 -- *.dmg > SHA256SUMS && cat SHA256SUMS)
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: gitvolt-${{ steps.version.outputs.version }}-macos
-          path: dist-macos/
-          if-no-files-found: error
-          retention-days: 3
-          compression-level: 0
-          overwrite: true
-
-  # The GPUI app's packages (app: gpui), with the same names and artifacts as the three jobs above.
-  gpui-linux:
-    name: Build and check the GPUI packages
-    needs: plan
-    if: needs.plan.outputs.build == 'true' && needs.plan.outputs.app == 'gpui'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    permissions:
-      contents: read
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      prerelease: ${{ steps.version.outputs.prerelease }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          persist-credentials: false
-
-      - name: Version
-        id: version
-        env:
-          TAG: ${{ needs.plan.outputs.tag }}
-        run: |
-          conf=$(jq -er .version crates/gitvolt-app/tauri.conf.json)
-          if [ -n "$TAG" ]; then
-            v=${TAG#v}
-            if [ "$v" != "$conf" ]; then
-              echo "::error::The tag $TAG doesn't match tauri.conf.json's version $conf; tag with 'just release <version>'."
+              echo "::error::The tag $TAG doesn't match packaging/app.json's version $conf; tag with 'just release <version>'."
               exit 1
             fi
           else
@@ -717,11 +191,11 @@ jobs:
       - name: System packages
         run: |
           sudo apt-get update -q
-          # What the GPUI build links: libasound2-dev (alsa-sys, cpal's ALSA), libfontconfig-dev
+          # What the app links: libasound2-dev (alsa-sys, cpal's ALSA), libfontconfig-dev
           # and libfreetype-dev (font-kit's yeslogic-fontconfig-sys and freetype-sys; without
           # FreeType's it builds its own copy), libxkbcommon-dev and libxkbcommon-x11-dev
           # (xkbcommon), libxcb1-dev (x11rb's XCB connection). Wayland, Vulkan and EGL are opened
-          # at run time. dpkg-dev: package-gpui-deb.sh's dpkg-shlibdeps, whose Depends come from
+          # at run time. dpkg-dev: package-deb.sh's dpkg-shlibdeps, whose Depends come from
           # this runner's libraries (24.04); zstd and python3: package-arch.sh and package-rpm.sh,
           # and binutils: package-rpm.sh's readelf (the RPM's Requires); appstream and
           # desktop-file-utils: check-deb.sh validates the AppStream metainfo and the desktop entry.
@@ -735,11 +209,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          key: release-gpui
+          key: release-linux
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # cargo-about, for the license notices (scripts/licenses-gpui.sh), compiled once per version.
+      # cargo-about, for the license notices (scripts/licenses.sh), compiled once per version.
       - name: Restore cargo-about
         id: cargo-tools
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -760,7 +234,7 @@ jobs:
         with:
           tool: just
 
-      # licenses-gpui.sh reads the embedded assets' licenses from ui/node_modules.
+      # licenses.sh reads the embedded assets' licenses from ui/node_modules.
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 22
@@ -770,29 +244,27 @@ jobs:
         working-directory: ui
         run: npm ci
 
-      # `just package-gpui` = the license notices (scripts/licenses-gpui.sh, failing on a license
+      # `just package` = the license notices (scripts/licenses.sh, failing on a license
       # outside about.toml's allow-list), the release gitvolt-gpui built as GitVolt
-      # (GITVOLT_PACKAGED), package-gpui-deb.sh, check-deb.sh --gpui, package-arch.sh --gpui and
-      # package-rpm.sh --gpui, with the plain version for a release and the compression the
+      # (GITVOLT_PACKAGED), package-deb.sh, check-deb.sh, package-arch.sh and package-rpm.sh, with the plain version for a release and the compression the
       # packages have always shipped with (scripts/package-compression.sh).
       - name: Build the packages
         env:
           GITVOLT_RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          GITVOLT_REBUILD: '1'
           GITVOLT_PACKAGE_COMPRESSION: release
-        run: CARGO_BUILD_JOBS=$(nproc) just package-gpui
+        run: CARGO_BUILD_JOBS=$(nproc) just package
 
       - name: Check the Arch package
-        run: just check-gpui-arch-pkg
+        run: just check-arch-pkg
 
       - name: Check the RPM
-        run: just check-gpui-rpm-pkg
+        run: just check-rpm-pkg
 
       - name: Collect the packages and SHA256SUMS
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          out=target/release/bundle-gpui
+          out=target/release/bundle
           deb=("$out"/deb/GitVolt_*_amd64.deb)
           pkg=("$out"/arch/GitVolt-*-x86_64.pkg.tar.zst)
           rpm=("$out"/rpm/GitVolt-*.x86_64.rpm)
@@ -812,10 +284,10 @@ jobs:
           compression-level: 0
           overwrite: true
 
-  gpui-windows:
-    name: Build the GPUI Windows installers
+  windows:
+    name: Build the Windows installers
     needs: plan
-    if: needs.plan.outputs.build == 'true' && needs.plan.outputs.app == 'gpui'
+    if: needs.plan.outputs.build == 'true'
     runs-on: windows-latest
     timeout-minutes: 120
     permissions:
@@ -834,14 +306,14 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
 
-      # The tag's version, or tauri.conf.json's for a dry run: package-windows.ps1 checks that
-      # GITVOLT_RELEASE_VERSION is a release version equal to tauri.conf.json's.
+      # The tag's version, or packaging/app.json's for a dry run: package-windows.ps1 checks that
+      # GITVOLT_RELEASE_VERSION is a release version equal to packaging/app.json's.
       - name: Version
         id: version
         env:
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
-          $conf = (Get-Content -Raw crates/gitvolt-app/tauri.conf.json | ConvertFrom-Json).version
+          $conf = (Get-Content -Raw packaging/app.json | ConvertFrom-Json).version
           $v = if ($env:TAG) { $env:TAG -replace '^v', '' } else { $conf }
           "version=$v" >> $env:GITHUB_OUTPUT
           "Version $v"
@@ -852,11 +324,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          key: release-gpui-windows
+          key: release-windows
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # cargo-about, for the license notices (scripts/licenses-gpui.sh), compiled once per version.
+      # cargo-about, for the license notices (scripts/licenses.sh), compiled once per version.
       - name: Restore cargo-about
         id: cargo-tools
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -886,7 +358,7 @@ jobs:
         with:
           tool: just
 
-      # licenses-gpui.sh reads the embedded assets' licenses from ui/node_modules.
+      # licenses.sh reads the embedded assets' licenses from ui/node_modules.
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 22
@@ -896,8 +368,8 @@ jobs:
         working-directory: ui
         run: npm ci
 
-      # `just package-gpui-windows`: the notices, the release gitvolt-gpui built as GitVolt, then
-      # the NSIS installer and the MSI, ICE-validated. Signing: as in the windows job.
+      # `just package-windows`: the notices, the release gitvolt-gpui built as GitVolt, then
+      # the NSIS installer and the MSI, ICE-validated. Unsigned for now (GITVOLT_SIGN_COMMAND would sign).
       # Windows PowerShell, not the job's pwsh: package-windows runs powershell.exe, which can't load
       # its own modules (Get-FileHash) with PowerShell 7's PSModulePath inherited.
       - name: Build the installers
@@ -906,7 +378,7 @@ jobs:
           GITVOLT_RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           $env:CARGO_BUILD_JOBS = "$env:NUMBER_OF_PROCESSORS"
-          just package-gpui-windows
+          just package-windows
 
       - name: Save the packaging tools
         if: steps.tools.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
@@ -919,7 +391,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          $out = 'target/release/bundle-gpui/windows'
+          $out = 'target/release/bundle/windows'
           $files = @("GitVolt_${env:VERSION}_x64-setup.exe", "GitVolt_${env:VERSION}_x64.msi")
           New-Item -ItemType Directory -Force dist-windows | Out-Null
           foreach ($f in $files) {
@@ -940,10 +412,10 @@ jobs:
           compression-level: 0
           overwrite: true
 
-  gpui-macos:
-    name: Build the GPUI macOS disk image
+  macos:
+    name: Build the macOS disk image
     needs: plan
-    if: needs.plan.outputs.build == 'true' && needs.plan.outputs.app == 'gpui'
+    if: needs.plan.outputs.build == 'true'
     runs-on: macos-15 # Apple Silicon: the aarch64 .dmg (no Intel build yet)
     timeout-minutes: 120
     permissions:
@@ -954,14 +426,14 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
 
-      # The tag's version, or tauri.conf.json's for a dry run: package-version.sh checks that
-      # GITVOLT_RELEASE_VERSION is a release version equal to tauri.conf.json's.
+      # The tag's version, or packaging/app.json's for a dry run: package-version.sh checks that
+      # GITVOLT_RELEASE_VERSION is a release version equal to packaging/app.json's.
       - name: Version
         id: version
         env:
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
-          conf=$(jq -er .version crates/gitvolt-app/tauri.conf.json)
+          conf=$(jq -er .version packaging/app.json)
           v=${TAG#v}
           [ -n "$v" ] || v=$conf
           echo "version=$v" >> "$GITHUB_OUTPUT"
@@ -973,11 +445,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          key: release-gpui-macos
+          key: release-macos
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # cargo-about, for the license notices (scripts/licenses-gpui.sh), compiled once per version.
+      # cargo-about, for the license notices (scripts/licenses.sh), compiled once per version.
       - name: Restore cargo-about
         id: cargo-tools
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -998,7 +470,7 @@ jobs:
         with:
           tool: just
 
-      # licenses-gpui.sh reads the embedded assets' licenses from ui/node_modules.
+      # licenses.sh reads the embedded assets' licenses from ui/node_modules.
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 22
@@ -1008,8 +480,8 @@ jobs:
         working-directory: ui
         run: npm ci
 
-      # As in the macos job: the same certificate, so the designated requirement, and with it the
-      # forge tokens 1.x keeps in the login keychain, carries over to 2.0.
+      # 1.x's certificate: the same designated requirement, so the forge tokens 1.x keeps in the
+      # login keychain carry over to 2.0 (the keychain still asks once: docs/releasing.md).
       - name: Signing keychain
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
@@ -1017,13 +489,13 @@ jobs:
           GITVOLT_MACOS_SIGNING_REQUIRED: ${{ github.repository == 'GitVoltApp/gitvolt' }}
         run: scripts/macos-keychain.sh import
 
-      # `just package-gpui-macos` (scripts/package-macos-gpui.sh): the notices, the release
+      # `just package-macos` (scripts/package-macos.sh): the notices, the release
       # gitvolt-gpui built as GitVolt, GitVolt.app (signed with that identity, the install-kind
       # marker and the notices in Contents/Resources) and the .dmg, then their checks. Not notarized.
       - name: Build the disk image
         env:
           GITVOLT_RELEASE_VERSION: ${{ steps.version.outputs.version }}
-        run: CARGO_BUILD_JOBS=$(sysctl -n hw.ncpu) just package-gpui-macos
+        run: CARGO_BUILD_JOBS=$(sysctl -n hw.ncpu) just package-macos
 
       - name: Delete the signing keychain
         if: always()
@@ -1033,8 +505,8 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          dmg=target/release/bundle-gpui/dmg/GitVolt_${VERSION}_aarch64.dmg
-          [ -f "$dmg" ] || { echo "::error::Missing $dmg: $(ls target/release/bundle-gpui/dmg)"; exit 1; }
+          dmg=target/release/bundle/dmg/GitVolt_${VERSION}_aarch64.dmg
+          [ -f "$dmg" ] || { echo "::error::Missing $dmg: $(ls target/release/bundle/dmg)"; exit 1; }
           mkdir -p dist-macos
           cp "$dmg" dist-macos/
           # sha256sum's format, so the release job checks and merges it with the others.
@@ -1049,14 +521,14 @@ jobs:
           compression-level: 0
           overwrite: true
 
-  # A dry run's check on a fresh Mac (scripts/test-gpui-macos-upgrade.sh): 1.8.1's .dmg from its release, launched on
+  # A dry run's check on a fresh Mac (scripts/test-macos-upgrade.sh): 1.8.1's .dmg from its release, launched on
   # a fictional repository and account so it writes its settings and moves a fictional token into the keychain; then this
-  # .dmg over it: the hardened runtime, 1.8.1's settings and keychain item read with no prompt, and the in-app update from
+  # .dmg over it: the hardened runtime, 1.8.1's settings and keychain item read (a prompt for it is a warning), and the in-app update from
   # a fake GitHub. Screenshots and logs in the workflow artifact. A release doesn't wait for it.
-  gpui-macos-upgrade:
-    name: Install the GPUI disk image over 1.8.1
-    needs: [plan, gpui-macos]
-    if: needs.plan.outputs.app == 'gpui' && needs.plan.outputs.tag == ''
+  macos-upgrade:
+    name: Install the disk image over 1.8.1
+    needs: [plan, macos]
+    if: needs.plan.outputs.tag == ''
     runs-on: macos-15
     timeout-minutes: 30
     permissions:
@@ -1074,26 +546,20 @@ jobs:
           merge-multiple: true
 
       - name: 1.8.1, then this build over it, then its update
-        run: scripts/test-gpui-macos-upgrade.sh dmg/GitVolt_*_aarch64.dmg out
+        run: scripts/test-macos-upgrade.sh dmg/GitVolt_*_aarch64.dmg out
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: gpui-macos-upgrade
+          name: macos-upgrade
           path: out/
           if-no-files-found: warn
           retention-days: 7
 
   release:
     name: Draft the GitHub release
-    needs: [plan, build, windows, macos, gpui-linux, gpui-windows, gpui-macos]
-    # One app's three jobs run, the other's are skipped: always(), then that app's all succeeded.
-    if: >-
-      always() && needs.plan.outputs.tag != '' && (
-        (needs.plan.outputs.app == 'cef' && needs.build.result == 'success' &&
-          needs.windows.result == 'success' && needs.macos.result == 'success') ||
-        (needs.plan.outputs.app == 'gpui' && needs.gpui-linux.result == 'success' &&
-          needs.gpui-windows.result == 'success' && needs.gpui-macos.result == 'success'))
+    needs: [plan, linux, windows, macos]
+    if: needs.plan.outputs.tag != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -1101,9 +567,8 @@ jobs:
       id-token: write # attestations: the Sigstore signing certificate
       attestations: write
     env:
-      # From whichever app's Linux job ran.
-      VERSION: ${{ needs.build.outputs.version || needs.gpui-linux.outputs.version }}
-      PRERELEASE: ${{ needs.build.outputs.prerelease || needs.gpui-linux.outputs.prerelease }}
+      VERSION: ${{ needs.linux.outputs.version }}
+      PRERELEASE: ${{ needs.linux.outputs.prerelease }}
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:

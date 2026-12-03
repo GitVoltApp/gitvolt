@@ -16,8 +16,8 @@ self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 
 let linksToBrowser = false;
 
-/** Ctrl+click on a link in an editor: Monaco's own opener calls `window.open`, which CEF turns into
- * a Chromium window of the app's. Web and mail links go to the default browser instead, as every
+/** Ctrl+click on a link in an editor: Monaco's own opener calls `window.open`, which opens
+ * a browser window of the page's own. Web and mail links go to the default browser instead, as every
  * other link in the app does (the core checks the URL). Called as an editor is created, not on
  * import: registering starts Monaco's services, which nothing should do before an editor needs them. */
 export function openLinksInBrowser(): void {

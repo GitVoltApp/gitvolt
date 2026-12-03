@@ -13,7 +13,7 @@ workflows publish it; nothing else does. It loads nothing from other hosts
   `ui/vite.config.ts`, `crates/gitvolt-graph/`, `crates/gitvolt-graph-wasm/`,
   `scripts/site-pages.sh`, `.github/workflows/site.yml`, `README.md` (the features),
   `about.toml` (the font license check), `justfile`, `ui/src/security/csp.ts` and
-  `crates/gitvolt-app/tauri.conf.json` (the demo page's CSP). It also runs by hand: Actions, Site,
+  `ui/csp.json` (the demo page's CSP). It also runs by hand: Actions, Site,
   Run workflow.
 - **Jobs:** build (`contents: read`) builds the graph's WebAssembly (`just demo-wasm`), the
   landing page and the demo, and checks them (`just site-pages`, below), then uploads the

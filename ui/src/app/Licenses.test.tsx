@@ -12,16 +12,10 @@ const FILES: Record<string, string> = {
     files: [
       { name: 'THIRD-PARTY-NOTICES-ui.txt', size: 900_000 },
       { name: 'LICENSE.txt', size: 1071 },
-      { name: 'THIRD-PARTY-NOTICES-rust.txt', size: 177_000 },
-      { name: 'DICTIONARY-en-US-LICENSE.txt', size: 16_900 },
-      { name: 'CEF-LICENSE.txt', size: 1662 },
     ],
   }),
   'licenses/LICENSE.txt': 'MIT License\n\nCopyright (c) 2026 Francis Lavoie',
-  'licenses/THIRD-PARTY-NOTICES-rust.txt': 'GitVolt: third-party notices for the Rust crates',
   'licenses/THIRD-PARTY-NOTICES-ui.txt': 'GitVolt: third-party notices for the UI',
-  'licenses/CEF-LICENSE.txt': 'Marshall A. Greenblatt',
-  'licenses/DICTIONARY-en-US-LICENSE.txt': 'Copyright 2000-2018 by Kevin Atkinson',
 };
 
 function mockFetch(files: Record<string, string> | null) {
@@ -57,50 +51,17 @@ describe('About > Open source licenses', () => {
     expect(names).toEqual([
       expect.stringContaining('GitVolt'),
       expect.stringContaining('Interface'),
-      expect.stringContaining('Rust crates'),
-      expect.stringContaining('Chromium Embedded Framework'),
-      expect.stringContaining('Spell-check dictionary'),
     ]);
     // The first file is shown right away.
     expect(await screen.findByText(/Copyright \(c\) 2026 Francis Lavoie/)).toBeTruthy();
-    // Chromium's credits (about 20 MB) aren't in the app: where the package installs them.
-    expect(screen.getByText(/\/usr\/share\/doc\/gitvolt\/CHROMIUM-CREDITS\.html\.gz/)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: /Rust crates/ }));
-    expect(await screen.findByText('GitVolt: third-party notices for the Rust crates')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Rust crates/ }).getAttribute('aria-current')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: /Spell-check dictionary/ }));
-    expect(await screen.findByText('Copyright 2000-2018 by Kevin Atkinson')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Interface/ }));
+    expect(await screen.findByText('GitVolt: third-party notices for the UI')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Interface/ }).getAttribute('aria-current')).toBe('true');
 
     // Back returns to the About page.
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByText('Version 1.2.3')).toBeTruthy();
-  });
-
-  it("on Windows, gives the credits' place in the install folder", async () => {
-    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64)');
-    try {
-      render(<About />);
-      act(() => useAbout.getState().setOpen(true));
-      fireEvent.click(screen.getByRole('button', { name: 'Open source licenses' }));
-      expect(await screen.findByText('licenses\\CHROMIUM-CREDITS.html.gz')).toBeTruthy();
-      expect(screen.queryByText(/\/usr\/share\/doc/)).toBeNull();
-    } finally {
-      vi.restoreAllMocks();
-    }
-  });
-
-  it("on macOS, gives the credits' place in the app bundle", async () => {
-    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
-    try {
-      render(<About />);
-      act(() => useAbout.getState().setOpen(true));
-      fireEvent.click(screen.getByRole('button', { name: 'Open source licenses' }));
-      expect(await screen.findByText('GitVolt.app/Contents/Resources/licenses/CHROMIUM-CREDITS.html.gz')).toBeTruthy();
-      expect(screen.queryByText(/\/usr\/share\/doc/)).toBeNull();
-    } finally {
-      vi.restoreAllMocks();
-    }
   });
 
   it('says so when the build has no notices (a dev build)', async () => {

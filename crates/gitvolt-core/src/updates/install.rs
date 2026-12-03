@@ -2,12 +2,12 @@
 //!
 //! Each package says how it was installed in a one-word file beside the binary, `install-kind`,
 //! read at run time: one build goes into every package of a platform, so the binary can't know.
-//! - Linux: the `.deb` ships `deb` (crates/gitvolt-app/tauri.conf.json), and
+//! - Linux: the `.deb` ships `deb` (scripts/package-deb.sh), and
 //!   `scripts/package-arch.sh` and `scripts/package-rpm.sh` rewrite it to `arch` in the Arch
 //!   package and `rpm` in the RPM.
 //! - Windows: the NSIS installer writes `nsis` beside `GitVolt.exe` (packaging/windows/gitvolt.nsi),
 //!   and the MSI installs a file saying `msi` (gitvolt.wxs).
-//! - macOS: `GitVolt.app` carries `dmg` in `Contents/Resources` (tauri.macos.conf.json), the
+//! - macOS: `GitVolt.app` carries `dmg` in `Contents/Resources` (scripts/package-macos.sh), the
 //!   bundle's place for its files; the app looks there instead of beside the binary.
 //!
 //! No file: a build from source, which only links to the release page.

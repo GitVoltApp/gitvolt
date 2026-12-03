@@ -10,9 +10,6 @@ Subcommands (errors go to stderr with exit status 2):
                                             screenshot's URL to a release
   copyright <LICENSE> <out>                 /usr/share/doc/gitvolt/copyright in Debian's
                                             machine-readable format (DEP-5), with LICENSE's text
-  copyright-gpui <LICENSE> <out>            the same for the GPUI build's packages: no CEF,
-                                            Chromium or dictionary; its notices are the Rust
-                                            crates' and the bundled assets'
 """
 import re
 import sys
@@ -63,7 +60,7 @@ def mit(license_text):
     return m.group(1), "\n".join(f" {line}" if line.strip() else " ." for line in body.split("\n"))
 
 
-def copyright_gpui(license_text):
+def copyright(license_text):
     holder, text = mit(license_text)
     return f"""Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: GitVolt
@@ -83,54 +80,12 @@ License: MIT
 """
 
 
-def copyright(license_text):
-    holder, text = mit(license_text)
-    return f"""Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: GitVolt
-Upstream-Contact: {REPO}/issues
-Source: {REPO}
-Comment: The binary also contains Rust crates and npm packages under their own licenses; each
- one, with its copyright lines and license text, is listed in THIRD-PARTY-NOTICES-rust.txt and
- THIRD-PARTY-NOTICES-ui.txt in this directory.
-
-Files: *
-Copyright: {holder}
-License: MIT
-
-Files: usr/share/GitVolt/*.so usr/share/GitVolt/*.so.* usr/share/GitVolt/*.pak
- usr/share/GitVolt/locales/* usr/share/GitVolt/chrome-sandbox usr/share/GitVolt/icudtl.dat
- usr/share/GitVolt/v8_context_snapshot.bin usr/share/GitVolt/vk_swiftshader_icd.json
-Copyright: 2008-2020 Marshall A. Greenblatt
-           2006-2009 Google Inc.
-License: BSD-3-Clause
-Comment: The Chromium Embedded Framework (CEF) and Chromium. CEF's license is in CEF-LICENSE.txt;
- Chromium's, and those of the projects it bundles, are in CHROMIUM-CREDITS.html.gz.
-
-Files: usr/share/GitVolt/dictionaries/*
-Copyright: 2000-2018 Kevin Atkinson, and others
-License: SCOWL
-Comment: Chromium's en-US Hunspell dictionary, derived from SCOWL.
-
-License: MIT
-{text}
-
-License: BSD-3-Clause
- See CEF-LICENSE.txt in this directory.
-
-License: SCOWL
- See DICTIONARY-en-US-LICENSE.txt in this directory: the dictionary's README, with the
- copyright and license terms of SCOWL and the works it is made from.
-"""
-
-
 def main(argv):
     cmd, args = (argv[1], argv[2:]) if len(argv) > 1 else ("", [])
     if cmd == "metainfo" and len(args) == 3:
         write(args[2], metainfo(read(args[0]), read(args[1])))
     elif cmd == "copyright" and len(args) == 2:
         write(args[1], copyright(read(args[0])))
-    elif cmd == "copyright-gpui" and len(args) == 2:
-        write(args[1], copyright_gpui(read(args[0])))
     else:
         raise Fail(__doc__.split("Subcommands")[1])
 

@@ -9,7 +9,7 @@ const api = vi.hoisted(() => ({
   openLogsFolder: vi.fn(async () => null),
 }));
 vi.mock('../api/client', () => ({ api, errorMessage: String, onEvent: () => () => {} }));
-vi.mock('../api/transport', () => ({ copyText, inTauri: () => false }));
+vi.mock('../api/transport', () => ({ copyText }));
 
 const { ActivityModal } = await import('./ActivityModal');
 const { openActivityLog, openDebug, useActivityUi } = await import('./activityLog');

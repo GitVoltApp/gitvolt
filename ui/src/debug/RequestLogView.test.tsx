@@ -6,7 +6,7 @@ import { useActivityUi } from '../app/activityLog';
 const requestLog = vi.hoisted(() => vi.fn(async (): Promise<RequestLogEntry[]> => []));
 const copyText = vi.hoisted(() => vi.fn(async (_t: string) => {}));
 vi.mock('../api/client', () => ({ api: { requestLog }, errorMessage: String, onEvent: () => () => {} }));
-vi.mock('../api/transport', () => ({ copyText, inTauri: () => false }));
+vi.mock('../api/transport', () => ({ copyText }));
 
 const { RequestLogView, filterRequests, requestText, durationText } = await import('./RequestLogView');
 

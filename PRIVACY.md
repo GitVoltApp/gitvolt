@@ -9,8 +9,8 @@ your computer and how to delete it.
 
 All requests come from the Rust core. In `crates/gitvolt-forge` they use the `ureq` HTTP client
 (no cookies, `User-Agent: GitVolt/<version>`), and git remotes are reached by the `git` command
-line. The UI makes no network requests of its own: every image it shows is handed over by the
-core.
+line. The UI (`crates/gitvolt-gpui`) makes no network requests of its own: it has no HTTP client
+(GPUI's is left as its null client), and every image it shows is handed over by the core.
 
 ### Git remotes
 
@@ -90,7 +90,9 @@ asked. No token, no cookie, and no redirect is followed; only the host you enter
 
 ### Update check (GitHub Releases)
 
-Setting: Settings › General › **Check for updates automatically** (on by default).
+Setting: Settings › General › Updates › **Check for updates automatically** (on by default).
+Only GitVolt's packages check: a build from source (`target/`) has no update source and asks no
+one (`crates/gitvolt-gpui/src/updates.rs`).
 
 - **When:** 10 seconds after startup, then once a day while GitVolt runs, and whenever you click
   Help › **Check for updates** (or the button in About), even with the setting off.
@@ -99,7 +101,7 @@ Setting: Settings › General › **Check for updates automatically** (on by def
   repositories. GitHub sees your IP address and `User-Agent: GitVolt/<version>`. A repeated check
   is conditional (an ETag), so an unchanged list is a cheap 304.
 - **Download:** only when you click the update. GitVolt downloads that release's package for
-  your install (`.deb`, `.rpm`, Arch package, Windows setup `.exe` or `.msi`) and its
+  your install (`.deb`, `.rpm`, Arch package, Windows setup `.exe` or `.msi`, macOS `.dmg`) and its
   `SHA256SUMS` from `github.com/GitVoltApp/gitvolt/releases/download/…`, following GitHub's
   redirect to its asset storage (`objects.githubusercontent.com` or
   `release-assets.githubusercontent.com`), over https and without a token. No other host is followed.
@@ -170,7 +172,8 @@ and **From Gravatar** (on by default).
 
 These are the images in MR/PR descriptions and comments, and in Markdown files and diffs. A video
 (an image link to an `.mp4`, `.m4v`, `.mov`, `.webm` or `.ogv` file, which GitLab shows as a
-video) follows the same rules, up to 100 MB, and is never cached on disk.
+video) follows the same rules, up to 100 MB, and is never cached on disk. It plays from the bytes
+the core fetched (see Films, below).
 
 - **The forge's own hosts:** when the repository has a forge account, the core fetches the image
   automatically.
@@ -192,12 +195,19 @@ video) follows the same rules, up to 100 MB, and is never cached on disk.
 - **Open with default app**, offered for a video the app can't play: the core fetches the video
   again, saves it in `~/.cache/gitvolt/open/` and opens it with your default video player.
 
-### Rendered HTML files
+### HTML files
 
-An HTML file in File View or Diff View shows with nothing fetched: its relative images and
-stylesheets are read from the repository, and its scripts and anything on http(s) (a CDN library,
-web fonts) don't load. A bar names those hosts; **Open in browser** opens the file in the browser
-you pick, which then loads them.
+GitVolt doesn't render an HTML file: File View and Diff View show its source, with nothing
+fetched. **Open old in browser** and **Open new in browser** open that side in your default
+browser; a stored version goes as a read-only copy in `~/.cache/gitvolt/open/`, with the files it
+uses by relative URL beside it, read from the repository. The browser then loads the rest (see
+Open in browser, below).
+
+### SVG files
+
+An SVG in the diff, File View or a Markdown file is drawn in the app, with nothing fetched over
+http(s). An `<image>` in it that names a file path is read from disk, and on Windows a
+`\\host\share` path would make Windows contact that host (see [SECURITY.md](SECURITY.md)).
 
 ### Links
 
@@ -211,59 +221,35 @@ your system's default app for it. The browser then loads whatever the page refer
 scripts, fonts, trackers) from wherever it points, outside GitVolt and its rules. GitVolt makes
 no request for it.
 
-### The embedded Chromium
+### Films
 
-The UI is GitVolt's own bundled files, served to the embedded Chromium through custom schemes; it
-needs no network. Left alone, Chromium still contacts Google services by itself. In an idle run
-of an unmodified build (two minutes, one repository open, background fetch Off, no forge
-accounts) it fetched a spell-check dictionary (`redirector.gvt1.com`), checked for a Google
-account (`accounts.google.com/ListAccounts`), asked whether "AI Mode" is available
-(`www.google.com/async/folae`), queried the time (`clients2.google.com/time`) and downloaded a
-Translate model (`www.gstatic.com`). GitVolt now turns all of that off
-(`cef_runtime` in `crates/gitvolt-app/src/lib.rs`):
+A film in the diff or File View, and a video in rendered Markdown, plays through libmpv, mpv's
+library, when your system has it installed. GitVolt ships none and never downloads one: without
+it, the pane says how to install it (your distribution's package, `brew install mpv`, or mpv's
+own Windows download, a link that opens in your browser; `crates/gitvolt-gpui/src/media/install.rs`).
 
-- Chromium resolves no host name except `localhost` (`--host-resolver-rules`), so whatever it
-  would fetch by itself fails inside Chromium before any DNS query or connection. It still
-  tries the account check and the "AI Mode" check at startup, since no switch or preference
-  stops them, but nothing leaves the machine. GitVolt's own network
-  traffic (git, forge APIs, avatars and Markdown images) runs in the Rust core, which this
-  doesn't affect.
-- Off as well:
-  - Chromium's component updater, background networking and Safe Browsing
-    (`--disable-component-update`, `--disable-background-networking`, `safebrowsing.enabled`);
-  - network time queries and the Translate ranker (Chromium features
-    `NetworkTimeServiceQuerying`, `TranslateRankerQuery`, `TranslateRankerEnforcement`);
-  - preconnects and DNS prefetching (`net.network_prediction_options`);
-  - the Chrome profile features that call Google services: the password manager and its leak
-    detection, autofill, Translate, alternate error pages, search suggestions, and the Privacy
-    Sandbox APIs (`vendor/tauri-runtime-cef/src/cef_impl/preferences.rs`).
-- **Spell check works offline.** GitVolt ships Chromium's English (US) dictionary
-  (`/usr/share/GitVolt/dictionaries/en-US-10-2.bdic`) and copies it into Chromium's profile at
-  startup, so Chromium never downloads one. Only English (US) is checked
-  (`spellcheck.dictionaries`). Chromium's "enhanced" spell check, which sends the text to
-  Google's spelling service, is off (`spellcheck.use_spelling_service`) and removed from the
-  right-click menu, along with "Language settings".
-- **Measured:** the same idle run of a release build, with Chromium's network log on and
-  GitVolt's sockets sampled every half second for two minutes, showed no DNS query and no
-  connection from Chromium (apart from its IPv6 reachability probe, a UDP `connect()` that sends
-  no packet). The only other request was the core's Gravatar lookup for the
-  repository's commit author, which the Gravatar setting allows. With the bundled dictionary, a
-  run of about two minutes that also typed misspelled words into the commit message (which
-  Chromium underlined) showed no request for a dictionary in the network log, and no socket
-  but the measurement's own local debugging port. If you see Chromium make a
-  request, please open an issue.
+libmpv reads only the bytes GitVolt hands it, in a process of its own: its config, scripts,
+`ytdl` (which would fetch online videos), playlists and references are off, and FFmpeg may open
+no URL (`protocol_whitelist`; `crates/gitvolt-gpui/src/media/mpv.rs`). On Linux that process is
+also barred from opening TCP connections, where the kernel has Landlock's network rules (6.7
+on). It does talk to your sound server, as any player does.
+
+### Spell check
+
+Spell check is offline. GitVolt ships an English (US) dictionary, built into the binary
+(`crates/gitvolt-gpui/assets/dictionaries/`), and checks text against it in the app: nothing is
+downloaded and no text is sent anywhere. The words you add are kept in `custom-dictionary.txt`
+(below).
 
 ### What isn't there
 
 GitVolt has no telemetry, analytics or crash reporting. The update check (above) is the only
 request GitVolt makes on its own that isn't about your repositories or accounts.
 
-- The Rust code has no HTTP client besides the forge, Gravatar and update code above.
-- The UI code makes no requests of its own. Its WebSocket client is used only by the test
-  harness, outside the app.
-- The packages ship no `crash_reporter.cfg`, the file CEF needs before it will upload crash
-  reports.
-- Crashes and errors go only to the local log files.
+- The Rust code has no HTTP client besides the forge, Gravatar and update code above. The UI
+  has none: GPUI's is left as its null client, which refuses every request.
+- No crash reporter is built in. Crashes (Rust panics) and errors go only to the local log
+  files.
 - The packages' AppStream metadata names a screenshot on `raw.githubusercontent.com`. Software
   centres (GNOME Software, Discover) may download it to show GitVolt's page; that's the software
   centre's request, not GitVolt's.
@@ -271,6 +257,10 @@ request GitVolt makes on its own that isn't about your repositories or accounts.
 ## Data on your computer
 
 Paths are the XDG defaults. `$XDG_CONFIG_HOME`, `$XDG_CACHE_HOME` and `$XDG_DATA_HOME` move them.
+On macOS the config and data folders are `~/Library/Application Support/GitVolt` and the cache
+`~/Library/Caches/GitVolt`, and the keyring is the login Keychain; on Windows the config is
+`%APPDATA%\gitvolt`, the data and cache `%LOCALAPPDATA%\gitvolt`, and the keyring the Credential
+Manager. A build from source (`target/`) keeps its own `gitvolt-gpui` folders and keyring service.
 
 | Where | What |
 |---|---|
@@ -281,11 +271,14 @@ Paths are the XDG defaults. `$XDG_CONFIG_HOME`, `$XDG_CACHE_HOME` and `$XDG_DATA
 | `~/.local/share/gitvolt/forge-cache/` | The last MR/PR lists and project data per account, so a restart shows them at once. Removing an account deletes its host's folder. |
 | `~/.local/share/gitvolt/journal/`, `rewrites/`, `tmp/` | The undo journal per worktree, the notes Push uses after a rewrite, and temporary index files. |
 | `~/.local/share/gitvolt/remote-tags/` | Per repository, the tag names and commit ids each remote listed at the last fetch, so the graph's tag chips show where each tag is after a restart. |
-| `~/.cache/gitvolt/logs/` | Log files: daily, the newest 7 kept, at most 50 MB in all, redacted. They contain repository paths, git commands and error messages, and, when the window stays busy for nothing, which UI code ran (code locations and class names only). |
+| `~/.cache/gitvolt/logs/` | Log files: daily, the newest 7 kept, at most 50 MB in all, redacted. They contain repository paths, git commands and error messages, and a crash's message and where in the code it happened. |
 | `~/.cache/gitvolt/avatars/`, `forge-avatars/` | Avatar and Markdown image caches, named by SHA-256 hashes. |
 | `~/.cache/gitvolt/updates/` | The downloaded update package, while it waits to be installed (0700). Each download replaces the last. |
-| `~/.cache/gitvolt/open/` | Old file versions written for "Open in…", and videos opened with the default app. Copies older than a week are removed at startup. |
-| `~/.cache/com.gitvolt.desktop/cef/` | Chromium's profile for the UI: its local storage (UI preferences, and unsent commit-message and MR/PR drafts), the words you add to the spell-check dictionary, a copy of the bundled dictionary (`Dictionaries/`) and `cef.log`. |
+| `~/.cache/gitvolt/open/` | Old file versions written for "Open in…", an HTML page's copy with the files it uses, and videos opened with the default app. |
+| `~/.cache/gitvolt/layout.json` | UI preferences (the zoom, density, the details and WIP splits, the Open screen's order, the file list's and the diff's choices) and unsent new-MR/PR drafts. |
+| `~/.local/share/gitvolt/drafts.json` | Unsent commit messages, one per worktree, and a merge's message set aside. |
+| `~/.config/gitvolt/custom-dictionary.txt`, `dictionary-imports.txt` | The words you add to the spell-check dictionary, and which of 1.x's word lists were already copied in. |
+| `~/.cache/com.gitvolt.desktop/cef/` | Left by 1.x: its Chromium profile (its UI preferences and drafts, its spell-check words, `cef.log`). 2.0 only copies the words you added to its dictionary from it, at startup; once 2.0 has run, delete it. |
 | `$XDG_RUNTIME_DIR/gitvolt-*` | The askpass and single-instance sockets. Removed when GitVolt exits. |
 | Inside your repositories | Undo snapshots are stored as unreferenced commits in the repository's object store. `git gc` removes them in time. |
 
@@ -308,10 +301,6 @@ you remove them, with the commands below under those names.
    secret-tool clear service gitvolt
    ```
 
-   A move that failed also leaves `~/.config/gitvolt.not-moved-<time>`, and the same beside
-   `~/.local/share/gitvolt`, `~/.cache/gitvolt` and `~/.cache/com.gitvolt.desktop` (the profile):
-   remove those with `rm -rf` too.
-
    `secret-tool` comes with libsecret, packaged as `libsecret-tools` on Debian and Ubuntu.
 
 ## The website
@@ -329,6 +318,6 @@ Beyond that:
 - **No cookies, analytics or tracking.**
 - **The demo stays in the tab.** Its repositories download with the page and live in memory.
   Nothing you do in it leaves the tab, and it's gone when you reload or reset the demo.
-- **Browser storage.** Like the app, the demo's UI keeps preferences and unsent drafts in your
-  browser's storage for the site. Clearing the site's data in your browser deletes them.
+- **Browser storage.** The demo's UI keeps preferences and unsent drafts in your browser's
+  storage for the site. Clearing the site's data in your browser deletes them.
 - **Downloads** link to the release's files on GitHub (github.com), which serves them.

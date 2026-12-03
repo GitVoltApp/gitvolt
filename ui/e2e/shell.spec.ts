@@ -56,8 +56,8 @@ test.describe('shell', () => {
     await test.step('restores open tabs after a reload', async () => {
       await expect(graph(page)).toBeVisible();
       await page.evaluate(() => window.__gb!.flush());
-      // The reloaded page is the app's window on Linux, for the title bar step below: what the
-      // app's initialization script hands over (gitvolt-app chrome.rs). There's no window here,
+      // The reloaded page is a window on Linux, for the title bar step below: what a host
+      // hands over. There's no window here,
       // so its calls are recorded (`window.__gbWindowCalls`).
       await page.addInitScript(() => {
         window.__GITVOLT_WINDOW__ = { frame: 'custom', platform: 'linux', layout: 'appmenu:minimize,maximize,close', doubleClick: 'toggle-maximize', middleClick: 'lower', rightClick: 'menu' };

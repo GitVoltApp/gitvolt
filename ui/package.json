@@ -13,8 +13,6 @@
     "@fontsource/jetbrains-mono": "5.3.0",
     "@shikijs/monaco": "4.5.0",
     "@tanstack/react-virtual": "^3.14.13",
-    "@tauri-apps/api": "3.0.0-alpha.3",
-    "@tauri-apps/plugin-clipboard-manager": "3.0.0-alpha.3",
     "buffer": "6.0.3",
     "diff": "9.0.0",
     "fuzzysort": "^4.0.2",

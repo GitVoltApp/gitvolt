@@ -38,7 +38,7 @@ type Press = { button: number; ctrlKey: boolean; metaKey: boolean; shiftKey: boo
 
 /**
  * A local branch chip dragged onto another. Pointer events, as the editor's chip drag
- * (`startChipDrag`): CEF never delivers native drag events inside the page. Unlike it, the press
+ * (`startChipDrag`): the app takes no native drag events. Unlike it, the press
  * is left alone, so it still selects the row, and a press with a modifier stays a selection
  * gesture. Past DRAG_THRESHOLD it's a drag, and a release over another local branch chip
  * drops `from` on it. Esc, a cancel or the window losing focus (a release after switching apps

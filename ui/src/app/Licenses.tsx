@@ -1,14 +1,10 @@
 import { useEffect, useState } from 'react';
-import { osKind } from './osPath';
 import './licenses.css';
 
 /** The notices the production build puts in dist/licenses/ (ui/build/licenses.ts), by file name. */
 const KNOWN: Record<string, { label: string; detail: string }> = {
   'LICENSE.txt': { label: 'GitVolt', detail: 'MIT license' },
   'THIRD-PARTY-NOTICES-ui.txt': { label: 'Interface', detail: 'npm packages, Shiki grammars and themes' },
-  'THIRD-PARTY-NOTICES-rust.txt': { label: 'Rust crates', detail: "the app's native code" },
-  'CEF-LICENSE.txt': { label: 'Chromium Embedded Framework', detail: 'CEF' },
-  'DICTIONARY-en-US-LICENSE.txt': { label: 'Spell-check dictionary', detail: 'English (US), from SCOWL' },
 };
 const ORDER = Object.keys(KNOWN);
 const url = (name: string) => new URL(`licenses/${name}`, document.baseURI).href;
@@ -40,7 +36,7 @@ export default function Licenses() {
     let live = true;
     setText(null);
     fetch(url(current))
-      // A missing asset comes back as the app's index.html (the asset protocol's fallback), not a 404.
+      // A missing asset may come back as index.html (a static host's fallback), not a 404.
       .then((r) => (r.ok && !(r.headers.get('content-type') ?? '').includes('text/html') ? r.text() : Promise.reject(new Error(String(r.status)))))
       .then((t) => live && setText(t))
       .catch(() => live && setText(`Couldn't load ${current}.`));
@@ -64,22 +60,6 @@ export default function Licenses() {
             </li>
           ))}
         </ul>
-        {osKind() === 'windows' ? (
-          <p className="licenses-note">
-            Chromium&apos;s own credits are installed with GitVolt, gzipped (extract them to open in a browser), in its install folder:
-            <code>licenses\CHROMIUM-CREDITS.html.gz</code>
-          </p>
-        ) : osKind() === 'macos' ? (
-          <p className="licenses-note">
-            Chromium&apos;s own credits are inside the app, gzipped (view them with `zcat` or extract them to open in a browser):
-            <code>GitVolt.app/Contents/Resources/licenses/CHROMIUM-CREDITS.html.gz</code>
-          </p>
-        ) : (
-          <p className="licenses-note">
-            Chromium&apos;s own credits are installed with the package, gzipped (view them with `zcat` or extract them to open in a browser):
-            <code>/usr/share/doc/gitvolt/CHROMIUM-CREDITS.html.gz</code>
-          </p>
-        )}
       </div>
       <pre className="licenses-text" tabIndex={0} aria-label={current ?? 'License text'} aria-busy={text === null}>{text ?? ''}</pre>
     </div>
