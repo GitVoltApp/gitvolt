@@ -173,7 +173,7 @@ impl GitVolt {
             if leaves_fullscreen(window.is_fullscreen()) {
                 window.toggle_fullscreen();
             }
-            window.start_window_move();
+            start_move(window);
         }
     }
 
@@ -265,10 +265,31 @@ impl GitVolt {
 /// manager won't maximise, restore or move one (web: `toggleMaximizeOf`).
 pub(crate) fn toggle_maximize(window: &mut Window) {
     if leaves_fullscreen(window.is_fullscreen()) {
-        window.toggle_fullscreen();
-    } else {
-        window.zoom_window();
+        return window.toggle_fullscreen();
     }
+    // GPUI's `zoom_window` only maximises there.
+    #[cfg(target_os = "windows")]
+    if window.is_maximized() {
+        return win::restore(window);
+    }
+    window.zoom_window();
+}
+
+/// The window follows the pointer until the button's let go. GPUI's Windows backend has no `start_window_move`: there
+/// GitVolt's own title bar is the system's caption (`drag_space`), and this is only for what moves the window without
+/// being one (Combined's tab strip, a button dragged, a title bar in full screen).
+fn start_move(window: &mut Window) {
+    #[cfg(target_os = "windows")]
+    win::start_move(window);
+    #[cfg(not(target_os = "windows"))]
+    window.start_window_move();
+}
+
+/// Windows: the system's caption is GitVolt's title bar but in full screen, where GPUI doesn't answer `WM_NCHITTEST`.
+/// There the system moves the window and maximises or restores it on a double click; a right click's menu is
+/// `win::system_menu`.
+fn system_caption(window: &Window) -> bool {
+    cfg!(target_os = "windows") && !window.is_fullscreen()
 }
 
 /// Not on macOS, whose full screen has its own way out.
@@ -372,13 +393,18 @@ pub(crate) fn hold_x11_position(_: &dyn raw_window_handle::HasWindowHandle) {
 }
 
 /// `titleBarMouse`, on an empty space: dragged, it moves the window; a double click does what a title bar's does, a right click shows the window menu.
-/// Windows has no call to start a move: there the space is the window's caption, and the system does all three. It has
-/// nothing that takes a click: a press on it would be the caption's too.
+/// On Windows the space is the window's caption, and the system moves and maximises (`system_caption`); the menu is
+/// GitVolt's to show. It has nothing that takes a click: a press on it would be the caption's too.
 pub(crate) fn drag_space(el: Stateful<Div>, cx: &mut Context<GitVolt>) -> Stateful<Div> {
-    el.window_control_area(WindowControlArea::Drag)
+    let el = el
+        .window_control_area(WindowControlArea::Drag)
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, e: &MouseDownEvent, window, _| {
+                if system_caption(window) {
+                    // Its double click too would maximise and restore at once.
+                    return;
+                }
                 if e.click_count == 2 {
                     this.window_press = None;
                     toggle_maximize(window);
@@ -387,7 +413,21 @@ pub(crate) fn drag_space(el: Stateful<Div>, cx: &mut Context<GitVolt>) -> Statef
                 }
             }),
         )
-        .on_mouse_down(MouseButton::Right, |e, window, _| window.show_window_menu(e.position))
+        .on_mouse_down(MouseButton::Right, |e, window, cx| {
+            if system_caption(window) {
+                // Else the system keeps the release, for a menu it doesn't show.
+                cx.stop_propagation();
+            } else {
+                window.show_window_menu(e.position);
+            }
+        });
+    #[cfg(target_os = "windows")]
+    let el = el.on_mouse_up(MouseButton::Right, |_, window, cx| {
+        if system_caption(window) {
+            win::system_menu(window, cx);
+        }
+    });
+    el
 }
 
 /// A tab bar's or a window's button that also moves the window: a press that moves first moves it, a press and release in place runs `run` (web: `useDragOrClick`).
@@ -427,32 +467,82 @@ fn wm_button(id: &'static str, name: &'static str) -> Stateful<Div> {
         .child(icon(name, 10., theme::text_normal()).group_hover(id, |d| d.text_color(theme::text_selected())))
 }
 
+/// Windows 11's caption buttons (web: `.platform-windows .wm-btn`): flat, 46 px wide and the bar's height, the system's
+/// own glyphs, close in its red. Each is the system's caption button too (`WindowControlArea`): GPUI answers
+/// `WM_NCHITTEST` with `HTMAXBUTTON` and the like, so hovering maximise shows Snap Layouts. The clicks stay GitVolt's,
+/// so close still asks about unsaved edits, and maximise leaves full screen.
+fn caption_button(id: &'static str, area: WindowControlArea, glyph: &'static str, font: &'static str) -> Stateful<Div> {
+    let red: Hsla = rgb(0xc42b1c).into();
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(id)
+        .flex()
+        .flex_none()
+        .w(px(46.))
+        .h_full()
+        .items_center()
+        .justify_center()
+        .window_control_area(area)
+        .font_family(font)
+        .text_size(px(10.))
+        .text_color(theme::text_normal())
+        .map(|d| match area {
+            WindowControlArea::Close => d
+                .hover(|d| d.bg(red).text_color(white()))
+                .active(|d| d.bg(red.opacity(0.9)).text_color(white().opacity(0.7))),
+            _ => d
+                .hover(|d| d.bg(theme::control_hover_bg()).text_color(theme::text_selected()))
+                .active(|d| d.bg(theme::control_bg()).text_color(theme::text_normal())),
+        })
+        .child(glyph)
+}
+
+/// The caption glyphs' font: Segoe Fluent Icons comes with Windows 11, Segoe MDL2 Assets before it.
+fn caption_font(cx: &App) -> &'static str {
+    static FLUENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let fluent = *FLUENT.get_or_init(|| cx.text_system().all_font_names().iter().any(|f| f == "Segoe Fluent Icons"));
+    if fluent { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" }
+}
+
 /// Minimise, maximise and close, in the title bar or the tab bar; none on macOS, whose traffic lights they are (web: `WindowButtons`).
 pub(crate) fn window_buttons(window: &Window, cx: &mut Context<GitVolt>) -> Option<impl IntoElement + use<>> {
     if cfg!(target_os = "macos") {
         return None;
     }
+    let maximized = window.is_maximized();
+    let windows = cfg!(target_os = "windows");
+    let font = if windows { caption_font(cx) } else { "" };
+    let button =
+        |id, area, glyph, icon| if windows { caption_button(id, area, glyph, font) } else { wm_button(id, icon) };
+    let (max_glyph, max_icon) = if maximized { ("\u{e923}", "wm-restore") } else { ("\u{e922}", "wm-maximize") };
     let buttons = div()
         .flex()
         .flex_none()
-        .items_center()
-        .gap(px(8.))
-        .px(px(6.))
+        .map(|d| if windows { d.h_full() } else { d.items_center().gap(px(8.)).px(px(6.)) })
         .child(crate::ui::anchor(
             "win-minimize",
-            drag_or_click(wm_button("minimize", "wm-minimize"), |_, window, _| window.minimize_window(), cx),
+            drag_or_click(
+                button("minimize", WindowControlArea::Min, "\u{e921}", "wm-minimize"),
+                |_, window, _| window.minimize_window(),
+                cx,
+            ),
         ))
         .child(crate::ui::anchor(
             "win-maximize",
             drag_or_click(
-                wm_button("maximize", if window.is_maximized() { "wm-restore" } else { "wm-maximize" }),
+                button("maximize", WindowControlArea::Max, max_glyph, max_icon),
                 |_, window, _| toggle_maximize(window),
                 cx,
             ),
         ))
         .child(crate::ui::anchor(
             "win-close",
-            drag_or_click(wm_button("close", "wm-close"), |this, _, cx| this.close_window(cx), cx),
+            drag_or_click(
+                button("close", WindowControlArea::Close, "\u{e8bb}", "wm-close"),
+                |this, _, cx| this.close_window(cx),
+                cx,
+            ),
         ));
     Some(buttons)
 }
@@ -485,6 +575,108 @@ pub(crate) fn title_bar(this: &GitVolt, window: &Window, cx: &mut Context<GitVol
                 .child(name),
         )
         .children(window_buttons(window, cx))
+}
+
+/// What GPUI's Windows backend leaves out, on the window's `HWND`.
+#[cfg(target_os = "windows")]
+mod win {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+    use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreatePopupMenu, DestroyMenu, GetCursorPos, GetMenuItemCount, GetMenuItemInfoW, GetSystemMenu, HTCAPTION,
+        InsertMenuItemW, MENUITEMINFOW, MFS_DEFAULT, MFS_ENABLED, MFS_GRAYED, MIIM_BITMAP, MIIM_FTYPE, MIIM_ID,
+        MIIM_STATE, MIIM_STRING, PostMessageW, SC_CLOSE, SC_MAXIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SW_RESTORE,
+        ShowWindowAsync, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_SYSCOMMAND,
+    };
+    use windows::core::PWSTR;
+
+    fn hwnd(window: &gpui::Window) -> Option<HWND> {
+        match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+            RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as _)),
+            _ => None,
+        }
+    }
+
+    /// Posted, so each runs once this event's handlers have: the system's move loop runs until the button's let go, and
+    /// GPUI's window is borrowed until then.
+    fn post(window: &gpui::Window, command: u32) {
+        if let Some(h) = hwnd(window) {
+            // SAFETY: the window is GPUI's, alive while `window` is; posting to it has no other effect.
+            let _ = unsafe { PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(command as usize), LPARAM(0)) };
+        }
+    }
+
+    /// The way GPUI's `zoom_window` maximises: a posted `SC_RESTORE` is dropped while a press holds the pointer (a double
+    /// click on Combined's strip).
+    pub(super) fn restore(window: &gpui::Window) {
+        if let Some(h) = hwnd(window) {
+            // SAFETY: as `post`.
+            let _ = unsafe { ShowWindowAsync(h, SW_RESTORE) };
+        }
+    }
+
+    /// `SC_MOVE | HTCAPTION`: what a press on the caption starts, the window following the pointer from where it is,
+    /// snapping to the screen's edges. GPUI's capture would keep the pointer's moves from it.
+    pub(super) fn start_move(window: &gpui::Window) {
+        // SAFETY: no arguments; it only lets go of this thread's capture.
+        let _ = unsafe { ReleaseCapture() };
+        post(window, SC_MOVE | HTCAPTION);
+    }
+
+    /// The window menu at the pointer, as a right click on a caption shows it: GPUI's window has no `WS_CAPTION`, so the
+    /// system doesn't, and won't track its menu for it either. A copy of it then, its items greyed as the system greys
+    /// them, and what's picked posted as the system posts it. The menu's loop runs in a task, once this event's
+    /// handlers have.
+    pub(super) fn system_menu(window: &gpui::Window, cx: &mut gpui::App) {
+        let Some(h) = hwnd(window) else { return };
+        let maximized = window.is_maximized();
+        cx.spawn(async move |_| {
+            // SAFETY: `h` is GPUI's window, alive while the app runs; each item is read into `text` before it's copied.
+            unsafe {
+                let system = GetSystemMenu(h, false);
+                let Ok(menu) = CreatePopupMenu() else { return };
+                for i in 0..GetMenuItemCount(Some(system)).max(0) as u32 {
+                    let mut text = [0u16; 128];
+                    let mut item = MENUITEMINFOW {
+                        cbSize: size_of::<MENUITEMINFOW>() as u32,
+                        fMask: MIIM_ID | MIIM_STRING | MIIM_FTYPE | MIIM_BITMAP,
+                        dwTypeData: PWSTR(text.as_mut_ptr()),
+                        cch: text.len() as u32,
+                        ..Default::default()
+                    };
+                    if GetMenuItemInfoW(system, i, true, &mut item).is_err() {
+                        continue;
+                    }
+                    let on = match item.wID {
+                        SC_RESTORE => maximized,
+                        SC_MOVE | SC_SIZE | SC_MAXIMIZE => !maximized,
+                        _ => true,
+                    };
+                    item.fMask |= MIIM_STATE;
+                    item.fState = if !on {
+                        MFS_GRAYED
+                    } else if item.wID == SC_CLOSE {
+                        MFS_DEFAULT
+                    } else {
+                        MFS_ENABLED
+                    };
+                    let _ = InsertMenuItemW(menu, i, true, &item);
+                }
+                let mut at = POINT::default();
+                let picked = if GetCursorPos(&mut at).is_ok() {
+                    TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, h, None).0
+                } else {
+                    0
+                };
+                let _ = DestroyMenu(menu);
+                if picked != 0 {
+                    let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(picked as usize), LPARAM(0));
+                }
+            }
+        })
+        .detach();
+    }
 }
 
 #[cfg(test)]

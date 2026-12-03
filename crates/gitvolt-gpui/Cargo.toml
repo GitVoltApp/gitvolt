@@ -65,9 +65,9 @@ rustix = { version = "1", features = ["process"] }
 x11rb = "0.13"
 
 # GPUI's window trait names its `HWND` (`src/zoom/window.rs` wraps the window); the render worker's memory limit is a job
-# object (`src/worker.rs`).
+# object (`src/worker.rs`); the title bar moves and restores the window, and picks the caption glyphs' font (`src/chrome.rs`).
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 gpui = { git = "https://github.com/GitVoltApp/zed", rev = "074773c04040d84222bc9c1e206f89eeaad774da", features = ["test-support"] }
