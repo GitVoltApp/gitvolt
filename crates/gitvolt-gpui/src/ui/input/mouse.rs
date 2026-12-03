@@ -27,7 +27,7 @@ impl TextInput {
                     self.buffer.reversed = false;
                 }
                 _ => {
-                    let l = if self.multiline { self.buffer.line_at(at) } else { 0..self.buffer.text.len() };
+                    let l = if self.multiline { self.buffer.line_at(at) } else { 0..self.buffer.len() };
                     self.buffer.sel = l;
                     self.buffer.reversed = false;
                 }
@@ -56,7 +56,7 @@ impl TextInput {
                 } else if self.multiline {
                     self.buffer.line_at(at)
                 } else {
-                    0..self.buffer.text.len()
+                    0..self.buffer.len()
                 };
                 let o = self.drag_origin.clone();
                 self.buffer.sel = o.start.min(around.start)..o.end.max(around.end);

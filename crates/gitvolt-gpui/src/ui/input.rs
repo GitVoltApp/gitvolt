@@ -346,7 +346,7 @@ impl TextInput {
 
     /// Text and caret together, as an insertion by the app is: an undoable edit, the caret after it.
     pub(crate) fn set_text_caret(&mut self, text: &str, caret: usize, cx: &mut Context<Self>) {
-        let len = self.buffer.text.len();
+        let len = self.buffer.len();
         self.buffer.replace(Some(0..len), text, EditKind::Other);
         self.buffer.move_to(caret.min(text.len()));
         cx.emit(InputEvent::Changed);
@@ -363,7 +363,7 @@ impl TextInput {
     }
 
     pub(crate) fn text(&self) -> &str {
-        &self.buffer.text
+        self.buffer.flat()
     }
 
     /// Sets the text, the caret after it. No `Changed`: the owner knows.
@@ -402,10 +402,10 @@ impl TextInput {
         if self.disabled || self.read_only {
             return;
         }
-        let before = self.buffer.text.len();
+        let before = self.buffer.len();
         let had = self.buffer.sel.len();
         self.buffer.replace(range, new, kind);
-        if before != self.buffer.text.len() || had > 0 || !new.is_empty() {
+        if before != self.buffer.len() || had > 0 || !new.is_empty() {
             self.edited(cx);
         }
     }
@@ -496,7 +496,7 @@ impl TextInput {
         }
         let total = self.laid.last().map_or(px(0.), |l| l.y + l.line.size(self.line_h).height);
         if y >= total {
-            return self.buffer.text.len();
+            return self.buffer.len();
         }
         self.index_at_local(point(p.x, y))
     }
@@ -504,7 +504,7 @@ impl TextInput {
     /// Home and End: the visual row's ends in a textarea, the text's in a field.
     fn row_end(&self, end: bool) -> usize {
         if !self.multiline {
-            return if end { self.buffer.text.len() } else { 0 };
+            return if end { self.buffer.len() } else { 0 };
         }
         let caret = self.buffer.caret();
         let p = self.position_of(caret);
@@ -523,7 +523,7 @@ impl TextInput {
             cx.notify();
         } else if self.popup_keys
             || self.claim_escape == Claim::Always
-            || (self.claim_escape == Claim::WhenText && !self.buffer.text.is_empty())
+            || (self.claim_escape == Claim::WhenText && !self.buffer.is_empty())
         {
             cx.emit(InputEvent::Escape);
         } else {
@@ -546,7 +546,7 @@ impl TextInput {
             && !down
             && !shift
             && self.buffer.sel.is_empty()
-            && !self.buffer.text[..self.buffer.caret()].contains('\n')
+            && self.buffer.text.byte_to_line(self.buffer.caret()) == 0
         {
             cx.emit(InputEvent::Arrow { down, shift });
         } else if self.multiline {
@@ -667,7 +667,7 @@ impl Render for TextInput {
             .on_action(cx.listener(|this, _: &DeleteWordLeft, _, cx| this.delete_back(Buffer::word_left, cx)))
             .on_action(cx.listener(|this, _: &DeleteWordRight, _, cx| this.delete_forward(Buffer::word_right, cx)))
             .on_action(cx.listener(|this, _: &DeleteToStart, _, cx| this.delete_back(|_, _| 0, cx)))
-            .on_action(cx.listener(|this, _: &DeleteToEnd, _, cx| this.delete_forward(|b, _| b.text.len(), cx)))
+            .on_action(cx.listener(|this, _: &DeleteToEnd, _, cx| this.delete_forward(|b, _| b.len(), cx)))
             .on_action(cx.listener(|this, _: &Left, _, cx| this.collapse_or(false, Buffer::prev_grapheme, cx)))
             .on_action(cx.listener(|this, _: &Right, _, cx| this.collapse_or(true, Buffer::next_grapheme, cx)))
             .on_action(cx.listener(|this, _: &Up, _, cx| this.arrow(false, false, cx)))
@@ -703,9 +703,9 @@ impl Render for TextInput {
             .on_action(cx.listener(|this, _: &SelectHome, _, cx| this.jump(true, this.row_end(false), cx)))
             .on_action(cx.listener(|this, _: &SelectEnd, _, cx| this.jump(true, this.row_end(true), cx)))
             .on_action(cx.listener(|this, _: &DocStart, _, cx| this.jump(false, 0, cx)))
-            .on_action(cx.listener(|this, _: &DocEnd, _, cx| this.jump(false, this.buffer.text.len(), cx)))
+            .on_action(cx.listener(|this, _: &DocEnd, _, cx| this.jump(false, this.buffer.len(), cx)))
             .on_action(cx.listener(|this, _: &SelectDocStart, _, cx| this.jump(true, 0, cx)))
-            .on_action(cx.listener(|this, _: &SelectDocEnd, _, cx| this.jump(true, this.buffer.text.len(), cx)))
+            .on_action(cx.listener(|this, _: &SelectDocEnd, _, cx| this.jump(true, this.buffer.len(), cx)))
             .on_action(cx.listener(|this, _: &Paste, _, cx| {
                 if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
                     this.edit(None, &text, EditKind::Other, cx);

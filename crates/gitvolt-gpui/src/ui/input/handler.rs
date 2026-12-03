@@ -16,7 +16,7 @@ impl EntityInputHandler for TextInput {
     ) -> Option<String> {
         let r = self.buffer.range_from_utf16(&range);
         actual.replace(self.buffer.range_to_utf16(&r));
-        Some(self.buffer.text[r].to_string())
+        Some(self.buffer.slice(r).into_owned())
     }
 
     fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
@@ -31,7 +31,7 @@ impl EntityInputHandler for TextInput {
     }
 
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        Some(self.buffer.text.encode_utf16().count())
+        Some(self.buffer.len_utf16())
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {

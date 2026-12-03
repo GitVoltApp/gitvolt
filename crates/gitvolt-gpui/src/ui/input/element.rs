@@ -65,13 +65,13 @@ impl Element for InputElement {
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_h = window.line_height();
-        let empty = input.buffer.text.is_empty();
+        let empty = input.buffer.is_empty();
         let shown: SharedString = if empty {
             input.placeholder.clone()
         } else if input.secret {
-            "*".repeat(input.buffer.text.len()).into()
+            "*".repeat(input.buffer.len()).into()
         } else {
-            input.buffer.text.clone().into()
+            input.buffer.flat_arc().into()
         };
         let color = if empty {
             input.placeholder_color.unwrap_or_else(theme::text_disabled)

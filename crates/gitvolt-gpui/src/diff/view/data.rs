@@ -8,8 +8,10 @@ use crate::diff::language::highlight_language;
 use crate::diff::model::{Line, Mode, Row, RowKind, Side, clear_marks, line_ops, mark_words, split_lines};
 use crate::diff::textmate::{Span, Tokenizer};
 use gpui::*;
+use ropey::Rope;
 use serde_json::Value;
 use similar::DiffOp;
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -213,20 +215,21 @@ impl DiffData {
 
     /// After typing: what `build` makes of `after`, from `self`, built of `before` against the same `old`. The two texts
     /// differ in one stretch, found by their common start and end; only its lines are made anew, then the lines are
-    /// compared and marked again. On a big file, making every line of both sides was most of a keystroke's cost.
-    pub(crate) fn rebuild(mut self, old: Option<&str>, before: &str, after: &str, ignore_whitespace: bool) -> Self {
-        if before.is_empty() || after.is_empty() {
-            return Self::build(old, Some(after), ignore_whitespace, self.encoding, self.eol_only);
+    /// compared and marked again. On a big file, making every line of both sides was most of a keystroke's cost. The
+    /// texts are the editor's ropes, read in place: neither is copied whole.
+    pub(crate) fn rebuild(mut self, old: Option<&str>, before: &Rope, after: &Rope, ignore_whitespace: bool) -> Self {
+        if before.len_bytes() == 0 || after.len_bytes() == 0 {
+            return Self::build(old, Some(&after.to_string()), ignore_whitespace, self.encoding, self.eol_only);
         }
-        let (old_raw, new_raw) = (split_lines(old), split_lines(Some(after)));
-        let (b, a) = (before.as_bytes(), after.as_bytes());
-        let prefix = common_prefix(b, a);
-        let suffix = common_prefix_rev(&b[prefix..], &a[prefix..]);
+        let old_raw = split_lines(old);
+        let lines = rope_lines(after);
+        let new_raw: Vec<&str> = lines.iter().map(|l| l.as_ref()).collect();
+        let (b, a) = (before.len_bytes(), after.len_bytes());
+        let prefix = rope_prefix(before, after);
+        let suffix = rope_suffix(before, after, b.min(a) - prefix);
         // A line's index is the line breaks before it: the changed bytes run from the first line to the last, inclusive.
-        let breaks = |bytes: &[u8]| memchr::memchr_iter(b'\n', bytes).count();
-        let first = breaks(&b[..prefix]);
-        let (last_before, last_after) =
-            (first + breaks(&b[prefix..b.len() - suffix]), first + breaks(&a[prefix..a.len() - suffix]));
+        let first = after.byte_to_line(prefix);
+        let (last_before, last_after) = (before.byte_to_line(b - suffix), after.byte_to_line(a - suffix));
         clear_marks(&self.ops, &mut self.old, &mut self.new);
         self.new.splice(first, last_before + 1, &new_raw[first..=last_after]);
         self.ops = line_ops(&old_raw, &new_raw, ignore_whitespace);
@@ -235,6 +238,62 @@ impl DiffData {
         self.raw = None;
         self
     }
+}
+
+/// A rope's lines without their `\n`, as `split_lines` cuts a string: borrowed, but for one that spans two chunks.
+fn rope_lines(rope: &Rope) -> Vec<Cow<'_, str>> {
+    rope.lines()
+        .map(|l| {
+            let n = l.len_bytes();
+            let l = if n > 0 && l.byte(n - 1) == b'\n' { l.byte_slice(..n - 1) } else { l };
+            l.into()
+        })
+        .collect()
+}
+
+/// How many bytes two ropes start with alike, chunk against chunk.
+fn rope_prefix(a: &Rope, b: &Rope) -> usize {
+    let (mut ca, mut cb) = (a.chunks(), b.chunks());
+    let (mut x, mut y, mut n): (&[u8], &[u8], usize) = (&[], &[], 0);
+    loop {
+        if x.is_empty() {
+            let Some(c) = ca.next() else { return n };
+            x = c.as_bytes();
+        }
+        if y.is_empty() {
+            let Some(c) = cb.next() else { return n };
+            y = c.as_bytes();
+        }
+        let k = common_prefix(x, y);
+        n += k;
+        if k < x.len().min(y.len()) {
+            return n;
+        }
+        (x, y) = (&x[k..], &y[k..]);
+    }
+}
+
+/// How many bytes two ropes end with alike, `max` at most.
+fn rope_suffix(a: &Rope, b: &Rope, max: usize) -> usize {
+    let (mut ca, mut cb) = (a.chunks_at_byte(a.len_bytes()).0.reversed(), b.chunks_at_byte(b.len_bytes()).0.reversed());
+    let (mut x, mut y, mut n): (&[u8], &[u8], usize) = (&[], &[], 0);
+    while n < max {
+        if x.is_empty() {
+            let Some(c) = ca.next() else { break };
+            x = c.as_bytes();
+        }
+        if y.is_empty() {
+            let Some(c) = cb.next() else { break };
+            y = c.as_bytes();
+        }
+        let k = common_prefix_rev(x, y);
+        n += k;
+        if k < x.len().min(y.len()) {
+            break;
+        }
+        (x, y) = (&x[..x.len() - k], &y[..y.len() - k]);
+    }
+    n.min(max)
 }
 
 /// Each side's colours so far, from its top, in display offsets: pieces, so a frame can hold them

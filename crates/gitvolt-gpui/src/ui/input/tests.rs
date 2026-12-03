@@ -218,3 +218,152 @@ fn a_read_only_field_selects_and_copies_but_takes_no_edit(cx: &mut TestAppContex
     cx.simulate_keystrokes("ctrl-a ctrl-c");
     assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("1.0"));
 }
+
+/// The string-based moves the rope's replaced, as they were.
+mod by_string {
+    use unicode_segmentation::UnicodeSegmentation;
+
+    fn is_word(c: char) -> bool {
+        c.is_alphanumeric() || c == '_'
+    }
+
+    pub(super) fn prev_grapheme(t: &str, at: usize) -> usize {
+        t[..at].grapheme_indices(true).next_back().map_or(0, |(i, _)| i)
+    }
+
+    pub(super) fn next_grapheme(t: &str, at: usize) -> usize {
+        t[at..].grapheme_indices(true).nth(1).map_or(t.len(), |(i, _)| at + i)
+    }
+
+    pub(super) fn word_left(t: &str, at: usize) -> usize {
+        let mut chars = t[..at].char_indices().rev().peekable();
+        while chars.peek().is_some_and(|(_, c)| !is_word(*c)) {
+            chars.next();
+        }
+        let mut start = chars.peek().map_or(0, |(i, _)| *i);
+        for (i, c) in chars {
+            if !is_word(c) {
+                break;
+            }
+            start = i;
+        }
+        start
+    }
+
+    pub(super) fn word_right(t: &str, at: usize) -> usize {
+        let mut chars = t[at..].char_indices().peekable();
+        while chars.peek().is_some_and(|(_, c)| !is_word(*c)) {
+            chars.next();
+        }
+        for (i, c) in chars {
+            if !is_word(c) {
+                return at + i;
+            }
+        }
+        t.len()
+    }
+
+    pub(super) fn line_at(t: &str, at: usize) -> std::ops::Range<usize> {
+        let start = t[..at].rfind('\n').map_or(0, |i| i + 1);
+        start..t[at..].find('\n').map_or(t.len(), |i| at + i)
+    }
+}
+
+#[test]
+fn a_big_texts_moves_are_a_strings_across_the_ropes_chunks() {
+    // Graphemes of several chunks' worth, some of them split where a chunk ends: combining marks, a flag, a family.
+    let text: String =
+        (0..120).map(|i| format!("añ_{i} 漢字 e\u{301}\u{302} 🇨🇦 👨‍👩‍👧 x-y\t{}\n", "z".repeat(i % 7))).collect();
+    let mut b = Buffer::new(true);
+    b.set(&text);
+    assert!(b.text.chunks().count() > 4, "spread over chunks");
+    let t = text.as_str();
+    for (at, _) in t.char_indices().chain([(t.len(), ' ')]) {
+        assert_eq!(b.prev_grapheme(at), by_string::prev_grapheme(t, at), "prev grapheme from {at}");
+        if at < t.len() {
+            assert_eq!(b.next_grapheme(at), by_string::next_grapheme(t, at), "next grapheme from {at}");
+        }
+        assert_eq!(b.word_left(at), by_string::word_left(t, at), "word left from {at}");
+        assert_eq!(b.word_right(at), by_string::word_right(t, at), "word right from {at}");
+        assert_eq!(b.line_at(at), by_string::line_at(t, at), "line at {at}");
+        let u = t[..at].encode_utf16().count();
+        assert_eq!((b.to_utf16(at), b.utf8_of(u)), (u, at), "UTF-16 at {at}");
+    }
+    assert_eq!(b.len_utf16(), t.encode_utf16().count());
+}
+
+#[test]
+fn multi_byte_text_is_edited_and_selected_by_its_bytes() {
+    let mut b = buf("añ漢😀z");
+    b.move_to(3);
+    b.replace(None, "ü", EditKind::Typing);
+    assert_eq!(b.text, "añü漢😀z");
+    b.sel = 5..12;
+    assert_eq!(b.selected(), "漢😀");
+    b.replace(None, "é", EditKind::Typing);
+    assert_eq!((b.flat(), b.caret()), ("añüéz", 7));
+    assert_eq!(b.word_at(3), 0..8, "letters of two bytes are a word's");
+    assert!(b.undo());
+    assert_eq!(b.flat(), "añ漢😀z", "one run of typing, one undo; the flat text follows it");
+}
+
+#[test]
+fn a_textarea_breaks_lines_at_lf_alone() {
+    let mut t = Buffer::new(true);
+    t.set("one\r\ntwo\rthree\n");
+    assert_eq!(t.text, "one\ntwo\nthree\n");
+    assert_eq!(t.line_at(5), 4..7);
+    assert_eq!(t.line_at(t.len()), t.len()..t.len(), "the empty line after the last break");
+    // An input method's text isn't cleaned: a lone CR, a line or paragraph separator or a form feed is no line break,
+    // as `split('\n')` sees it and the diff cuts it.
+    t.move_to(0);
+    t.replace_marked(None, "a\rb\u{2028}c\u{2029}d\u{c}e", None);
+    assert_eq!(t.line_at(2), 0..16);
+    assert_eq!(t.text.len_lines(), 4);
+}
+
+#[test]
+fn an_emojis_utf16_ranges_round_out_of_its_surrogates() {
+    let mut b = buf("a😀b");
+    assert_eq!(b.len_utf16(), 4);
+    assert_eq!(b.range_to_utf16(&(1..5)), 1..3);
+    assert_eq!(b.utf8_of(2), 5, "inside the surrogate pair: after the emoji");
+    assert_eq!(b.utf8_of(99), b.len(), "past the end: the end");
+    assert_eq!(b.range_from_utf16(&(3..4)), 5..6);
+    // A composition over the emoji, as an input method sends it: in UTF-16.
+    let r = b.range_from_utf16(&(1..3));
+    b.replace_marked(Some(r), "👍🏽", Some(0..8));
+    assert_eq!(b.text, "a👍🏽b");
+    assert_eq!(b.marked.as_ref().map(|m| b.range_to_utf16(m)), Some(1..5));
+    assert_eq!(b.range_to_utf16(&b.sel), 1..5);
+    b.replace(None, "🎉", EditKind::Typing);
+    assert_eq!((b.flat(), b.to_utf16(b.caret())), ("a🎉b", 3));
+}
+
+#[test]
+fn undo_and_redo_walk_back_and_forth_through_a_thousand_edits() {
+    let mut b = Buffer::new(true);
+    b.set("start\n");
+    let mut seen = vec![b.flat().to_string()];
+    for i in 0..1000 {
+        let at = b.text.char_to_byte(b.text.byte_to_char(i * 7 % (b.len() + 1)));
+        b.move_to(at);
+        match i % 4 {
+            0 => b.replace(None, "ж\n", EditKind::Typing),
+            1 => b.replace(None, "😀", EditKind::Other),
+            2 if at > 0 => b.replace(Some(b.prev_grapheme(at)..at), "", EditKind::Deleting),
+            _ => b.replace(None, "x", EditKind::Typing),
+        }
+        seen.push(b.flat().to_string());
+    }
+    for want in seen.iter().rev().skip(1) {
+        assert!(b.undo());
+        assert_eq!(b.text, want.as_str());
+    }
+    assert!(!b.undo());
+    for want in seen.iter().skip(1) {
+        assert!(b.redo());
+        assert_eq!(b.flat(), want);
+    }
+    assert!(!b.redo());
+}

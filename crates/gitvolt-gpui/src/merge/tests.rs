@@ -43,7 +43,7 @@ fn tool(cx: &mut App) -> MergeTool {
 }
 
 fn text(t: &MergeTool) -> &str {
-    &t.output.as_ref().unwrap().edit.buffer.text
+    t.output.as_ref().unwrap().edit.buffer.flat()
 }
 
 #[gpui::test]

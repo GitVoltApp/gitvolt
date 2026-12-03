@@ -4,6 +4,7 @@ use crate::details::FileChange;
 use crate::diff::Contents;
 use crate::diff::hex::HexData;
 use crate::diff::textmate::Span;
+use ropey::Rope;
 use std::collections::HashSet;
 use std::prelude::v1::test;
 use std::sync::Arc;
@@ -46,7 +47,7 @@ fn a_keystrokes_rebuild_is_what_a_whole_build_makes() {
             let before = text.clone();
             let (start, end) = (range.start.min(text.len()), range.end.min(text.len()));
             text.replace_range(start..end, with);
-            data = data.rebuild(Some(old), &before, &text, ignore_whitespace);
+            data = data.rebuild(Some(old), &Rope::from_str(&before), &Rope::from_str(&text), ignore_whitespace);
             let whole = DiffData::build(Some(old), Some(&text), ignore_whitespace, "UTF-8".into(), None);
             same_data(
                 &data,
@@ -54,6 +55,26 @@ fn a_keystrokes_rebuild_is_what_a_whole_build_makes() {
                 &format!("edit {n} {:?}, ignoring whitespace {ignore_whitespace}", (start..end, with)),
             );
         }
+    }
+}
+
+#[test]
+fn a_keystrokes_rebuild_from_ropes_of_many_chunks_is_a_whole_builds() {
+    let old: String = (0..3000).map(|i| format!("line {i} é😀\n")).collect();
+    let mut text = Rope::from_str(&old.replace("line 1", "LINE 1"));
+    let mut data = DiffData::build(Some(&old), Some(&text.to_string()), false, "UTF-8".into(), None);
+    // Edits near the start, at the end, across many chunks, a whole line taken and given back, and none.
+    let edits: &[(usize, usize, &str)] =
+        &[(0, 0, "x"), (40_000, 40_000, "\n"), (900, 20_000, ""), (5, 30, "a\nb\n"), (0, 0, ""), (1000, 1000, "tail")];
+    for (n, (from, to, with)) in edits.iter().enumerate() {
+        let before = text.clone();
+        let (from, to) =
+            (text.byte_to_char((*from).min(text.len_bytes())), text.byte_to_char((*to).min(text.len_bytes())));
+        text.remove(from..to);
+        text.insert(from, with);
+        data = data.rebuild(Some(&old), &before, &text, false);
+        let whole = DiffData::build(Some(&old), Some(&text.to_string()), false, "UTF-8".into(), None);
+        same_data(&data, &whole, &format!("edit {n}"));
     }
 }
 

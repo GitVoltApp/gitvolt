@@ -206,15 +206,15 @@ pub(crate) struct Output {
 
 impl Output {
     fn relayout(&mut self) {
-        let text = &self.edit.buffer.text;
+        let text = self.edit.buffer.flat();
         self.regions = self.spans.iter().map(|s| region_of(text, s)).collect();
         self.view.set_text(text);
     }
 
     fn remember(&mut self) {
         let text = &self.edit.buffer.text;
-        self.last_len = text.len();
-        self.last_open_end = !text.is_empty() && !text.ends_with('\n');
+        self.last_len = text.len_bytes();
+        self.last_open_end = text.len_bytes() > 0 && text.byte(text.len_bytes() - 1) != b'\n';
     }
 
     fn caret_line(&self) -> usize {
@@ -230,7 +230,7 @@ impl Output {
 
     /// What Save sends: an output nobody typed in goes out as built, so a mixed-EOL file keeps each line's own.
     fn text_to_save(&self, built: &str) -> String {
-        if normalized(&self.edit.buffer.text) == normalized(built) {
+        if normalized(self.edit.buffer.flat()) == normalized(built) {
             built.to_string()
         } else {
             self.edit.text_to_save()
@@ -344,7 +344,7 @@ impl MergeTool {
                 });
             }
             let edit = EditState::new(&text, None, base.unwrap_or_default(), worktree, cx);
-            let view = TextView::new(&edit.buffer.text, cx);
+            let view = TextView::new(edit.buffer.flat(), cx);
             let spans = spans_of_built(&file.segments, &picks, eol);
             let mut output = Output {
                 view,
@@ -488,7 +488,6 @@ impl MergeTool {
             o.version_seen,
             Marks { picks: self.picks.clone(), spans: o.spans.clone(), edited: o.edited.clone(), typed: o.typed },
         );
-        o.edit.refresh_lines();
         o.relayout();
         o.remember();
         true
@@ -538,7 +537,6 @@ impl MergeTool {
                 o.marks.insert(version, marks);
             }
         }
-        o.edit.refresh_lines();
         o.relayout();
         o.remember();
         o.show_caret();

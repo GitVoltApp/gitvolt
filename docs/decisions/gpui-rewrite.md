@@ -299,6 +299,8 @@ In the details panel: "vs 1st parent" on a merge.
 Videos weren't tried on macOS or Windows (their libmpv lookup has a unit test only); the film worker's shared memory there (a section's handle duplicated into it on Windows, POSIX shared memory on macOS) builds on Windows but hasn't run on either.
 Against CEF 1.8.1, not looked into yet: a rendered diff's ruler shows more of the changed colour (Measurements, "What the
 CEF/GPUI benchmark found, fixed").
+A keystroke in a file being edited with thousands of changes rebuilds its line diff, about 0.3 s on a 30,000-line lock file
+with 6,000 (Measurements, "Typing into a big file").
 
 The forge's flows ran by script against the harness's fake forge only (GitLab, GitHub, Forgejo), never a real one; by real input against the same fake forge, GitLab only.
 
@@ -575,6 +577,9 @@ six causes. Each was measured before and after with the same scripts, on the `me
 | A rendered Markdown diff scrolling, layout and paint a frame (A) | 3.5 ms (one run 5.9) | 2.9 ms |
 | The same, CPU a frame (A) | 4.8 ms | 4.1-4.3 ms |
 | A hex diff scrolling, layout and paint a frame (A) | 3.2-3.8 ms, 2.7-3.2 with three marks | not changed |
+| Lock file edited in place, a character typed: the buffer / with the diff's rebuild (test) | 0.006 / 320.6 ms | 0.004 / 314.6 ms |
+| The same, an undo (test) | 0.021 / 313.2 ms | under 0.001 / 311.0 ms |
+| The same, 1,000 edits each an undo step: their time / the memory the history holds (test) | 346 ms / 794 MB | 4.1 ms / 4.8 MB |
 
 - **The overview ruler** painted a quad per run of changed rows every frame, 12,000 on the lock file; its marks are
   cut into the strip's pieces once per layout and strip height, each drawn with its colour laid as many times over as
@@ -594,6 +599,10 @@ six causes. Each was measured before and after with the same scripts, on the `me
   have three colours that lie over each other, so a piece is the colours over it laid in their order, as the GPU blends
   them: in sRGB, the window's surface isn't an sRGB one. Stacked quads were rounded to 8 bits after each and a piece is
   rounded once, so some of the ruler's pixels are 1 in 255 off in a channel; nothing else changes.
+- **The editors' text is a rope** (`ropey`, MIT; `ui/input/buffer.rs`), the fields' and the diff's and merge tool's
+  editors' alike. An undo step held a copy of the whole text: 1,000 of them in the lock file, 794 MB. Now a step shares
+  all but the branch its edit copied, 4.8 MB for the same 1,000. An edit or undo in the buffer was already cheap and
+  stays so; the keystroke's time is the diff's rebuild, below ("Typing into a big file"), and it's the same.
 - **The hex view's ruler** was already cheap: closer changes share a mark, 400 at most, and hundreds of them cost no more
   than three, within the runs' spread.
 
@@ -604,7 +613,10 @@ The last five rows were measured in the app (`GITVOLT_BENCH=1`: 16 px a frame fo
 paint, and a table's rows), in the same container on (A), three runs each by turns, on generated files: a 20,000-row CSV,
 a Markdown file of 4,000 blocks, a 1.5 MB binary with a change every 40-70 rows (the hex view shows its first 256 KB), and
 the lock file. The hex view and the lock file look the same to the pixel after; the table's and the rendered diff's
-rulers are 1 in 255 off in some pixels, as above. CEF 1.8.1 shows that CSV as its source ("Too many changes to line up by
+rulers are 1 in 255 off in some pixels, as above. The three rows marked (test) are `typing_into_a_lock_file` (`diff/edit.rs`,
+ignored, run by hand in a release build), not the app: the fixture's kind of lock file, generated (30,000 lines, 6,000 of
+them changed), the caret at line 15,000, medians of 30, on the dev machine; the memory is glibc's count of what's allocated,
+the resident size agreeing within 1 MB. CEF 1.8.1 shows that CSV as its source ("Too many changes to line up by
 row"), where this build shows the table, and its rendered diff's ruler has more of the removed and added colours and less
 of the changed one than this build's, before this change as after.
 
@@ -698,6 +710,15 @@ stretch's lines are made again (`DiffData::rebuild`, found by the texts' common 
 checked against a whole build by a test), and lines are compared without copying them: 16 ms. In the
 app, real input, ten characters typed into that file: 0.85–0.88 s of CPU before, 0.33–0.35 s now (3
 runs each); 3,000 lines: 0.13–0.15 s either way. Nothing's rebuilt off the window's thread.
+
+The editor's text is a rope (`ropey`, lines broken at `\n` alone, as `split('\n')` breaks them): a line and its start
+are the rope's index, no longer a list of starts made again at each keystroke; the text the last rebuild was made of is
+kept as a clone of the rope, not a copy, and the rebuild reads both ropes' chunks in place, its lines borrowed from them
+(a line across two chunks is copied). The whole text is made one string only where something takes one: a whole build,
+a save, the colouring after a pause, the merge tool's view of its output (which makes its lines from it at each edit, as
+before), a field's owner (`TextInput::text`, made once after a change and shared with its layout each frame). On the
+lock file with 6,000 changes a keystroke still takes about 0.3 s, in the line diff and its marks, not the buffer: not
+looked into yet.
 | Anonymous memory, file open | 532–540 MB | 55–56 MB |
 | Anonymous memory, after scrolling | 701–706 MB | 56 MB |
 

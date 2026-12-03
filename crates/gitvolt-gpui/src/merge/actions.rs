@@ -216,7 +216,7 @@ impl GitVolt {
         let text = if index < 2 {
             tool.panes[index].data.text.clone()
         } else {
-            tool.output.as_ref().map_or(String::new(), |o| o.edit.buffer.text.clone())
+            tool.output.as_ref().map_or(String::new(), |o| o.edit.buffer.text.to_string())
         };
         let recolour = tool.output.as_ref().map_or(0, |o| o.recolour);
         let lines = tool.view(index).lines.clone();

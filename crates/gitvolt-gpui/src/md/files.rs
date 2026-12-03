@@ -118,7 +118,7 @@ impl GitVolt {
         }
         let Some((old, new)) = diff.data.as_ref().and_then(|d| d.raw.clone()) else { return };
         // What's shown of a file being edited is its buffer, unsaved typing included.
-        let new: Arc<str> = diff.edit.as_ref().map_or(new, |e| e.buffer.text.as_str().into());
+        let new: Arc<str> = diff.edit.as_ref().map_or(new, |e| e.buffer.flat().into());
         let file_view = diff.view == ViewKind::File;
         let (old_side, new_side) = crate::diff::edit::sides_for(&diff.file, diff.view);
         let new_commit = commit_of(&new_side);

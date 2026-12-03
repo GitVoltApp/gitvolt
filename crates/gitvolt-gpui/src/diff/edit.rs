@@ -10,6 +10,7 @@ use crate::ui::popover::{self, Choice, ChoiceRequest};
 use crate::write::{Write, WriteCtx, call};
 use gitvolt_core::error::GbErrorKind;
 use gpui::*;
+use ropey::Rope;
 use serde_json::{Value, json};
 use std::ops::Range;
 use std::rc::Rc;
@@ -20,27 +21,19 @@ pub(crate) struct EditState {
     /// The loaded bytes' hash: a save goes through only if the file still has it.
     base: String,
     /// The text as loaded: what it's dirty against.
-    loaded: String,
+    loaded: Rope,
     /// The file ends its lines with CRLF: a save writes them so. As Monaco, one kind per file.
     crlf: bool,
     old_text: Option<String>,
     pub(crate) focus: FocusHandle,
     worktree: String,
-    /// Each line's start in the buffer.
-    starts: Vec<usize>,
     /// The column Up and Down keep.
     pub(crate) want_col: Option<usize>,
     /// Colours follow typing after a breath.
     recolour: u64,
     /// The diff `after_edit` last built and the text it built it of: the next keystroke's starts from them. Weak, so its
     /// address can't go to another diff while this is kept.
-    built: Option<(std::sync::Weak<DiffData>, String)>,
-}
-
-fn line_starts(text: &str) -> Vec<usize> {
-    let mut out = vec![0];
-    out.extend(text.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i + 1));
-    out
+    built: Option<(std::sync::Weak<DiffData>, Rope)>,
 }
 
 impl EditState {
@@ -50,7 +43,6 @@ impl EditState {
         buffer.set(text);
         let loaded = buffer.text.clone();
         buffer.move_to(0);
-        let starts = line_starts(&loaded);
         Self {
             buffer,
             base,
@@ -59,7 +51,6 @@ impl EditState {
             old_text,
             focus: cx.focus_handle(),
             worktree,
-            starts,
             want_col: None,
             recolour: 0,
             built: None,
@@ -70,36 +61,38 @@ impl EditState {
         self.buffer.text != self.loaded
     }
 
-    /// The text changed: where its lines start.
-    pub(crate) fn refresh_lines(&mut self) {
-        self.starts = line_starts(&self.buffer.text);
-    }
-
     /// What a save writes.
     pub(crate) fn text_to_save(&self) -> String {
-        if self.crlf { self.buffer.text.replace('\n', "\r\n") } else { self.buffer.text.clone() }
+        let text = self.buffer.text.to_string();
+        if self.crlf { text.replace('\n', "\r\n") } else { text }
     }
 
     /// A buffer offset as its line and column.
     pub(crate) fn line_col(&self, at: usize) -> (usize, usize) {
-        let n = self.starts.partition_point(|s| *s <= at).saturating_sub(1);
-        (n, at - self.starts[n])
+        let n = self.buffer.text.byte_to_line(at.min(self.buffer.len()));
+        (n, at - self.buffer.text.line_to_byte(n))
     }
 
     pub(crate) fn line_range(&self, n: usize) -> Range<usize> {
-        let start = self.starts[n];
-        let end = self.starts.get(n + 1).map_or(self.buffer.text.len(), |s| s - 1);
-        start..end
+        let t = &self.buffer.text;
+        let end = if n + 1 < t.len_lines() { t.line_to_byte(n + 1) - 1 } else { t.len_bytes() };
+        t.line_to_byte(n)..end
+    }
+
+    /// How many lines the text has: one more than its line breaks.
+    pub(crate) fn lines(&self) -> usize {
+        self.buffer.text.len_lines()
     }
 
     /// The offset on line `n` nearest column `col`, on a character's boundary.
     pub(crate) fn at_line(&self, n: usize, col: usize) -> usize {
         let r = self.line_range(n);
-        let mut at = (r.start + col).min(r.end);
-        while !self.buffer.text.is_char_boundary(at) {
-            at -= 1;
-        }
-        at
+        self.char_start((r.start + col).min(r.end))
+    }
+
+    /// `at`, or the start of the character it's within.
+    fn char_start(&self, at: usize) -> usize {
+        self.buffer.text.char_to_byte(self.buffer.text.byte_to_char(at))
     }
 
     /// Reloaded: the text is what's on disk now, the caret stays near.
@@ -119,12 +112,8 @@ impl EditState {
         }
         self.buffer.set(text);
         self.loaded = self.buffer.text.clone();
-        let mut at = at.min(self.buffer.text.len());
-        while !self.buffer.text.is_char_boundary(at) {
-            at -= 1;
-        }
+        let at = self.char_start(at.min(self.buffer.len()));
         self.buffer.move_to(at);
-        self.starts = line_starts(&self.buffer.text);
     }
 }
 
@@ -162,7 +151,6 @@ impl DiffState {
     /// The file's text changed under the caret: it's aligned and laid out anew, the caret in view.
     fn after_edit(&mut self) {
         let Some(mut edit) = self.edit.take() else { return };
-        edit.starts = line_starts(&edit.buffer.text);
         let (encoding, eol_only) =
             self.data.as_ref().map_or((SharedString::default(), None), |d| (d.encoding.clone(), d.eol_only));
         // From the last keystroke's diff when it's still the one shown and nothing else holds it (a colouring may): else whole.
@@ -172,10 +160,10 @@ impl DiffState {
             }
             _ => None,
         };
-        let (old, after) = (edit.old_text.as_deref(), edit.buffer.text.as_str());
+        let (old, after) = (edit.old_text.as_deref(), &edit.buffer.text);
         let data = match previous {
             Some((d, before)) => d.rebuild(old, &before, after, self.ignore_whitespace),
-            None => DiffData::build(old, Some(after), self.ignore_whitespace, encoding, eol_only),
+            None => DiffData::build(old, Some(&after.to_string()), self.ignore_whitespace, encoding, eol_only),
         };
         let data = Arc::new(data);
         edit.built = Some((Arc::downgrade(&data), edit.buffer.text.clone()));
@@ -274,9 +262,7 @@ impl GitVolt {
         }
         let Some(diff) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut()) else { return };
         let Some(edit) = diff.edit.as_mut() else { return };
-        let (before, changed) = (edit.buffer.text.len(), f(edit));
-        let _ = before;
-        if changed {
+        if f(edit) {
             diff.after_edit();
             self.colour_after_edit(cx);
         } else {
@@ -304,7 +290,7 @@ impl GitVolt {
             let col = *e.want_col.get_or_insert(col);
             let want = e.want_col;
             let at = if down {
-                if n + 1 < e.starts.len() { e.at_line(n + 1, col) } else { e.buffer.text.len() }
+                if n + 1 < e.lines() { e.at_line(n + 1, col) } else { e.buffer.len() }
             } else if n > 0 {
                 e.at_line(n - 1, col)
             } else {
@@ -369,7 +355,7 @@ impl GitVolt {
                 if edit.recolour != at {
                     return;
                 }
-                let texts = super::view::Texts::new_side(diff.file.path.to_string(), edit.buffer.text.clone());
+                let texts = super::view::Texts::new_side(diff.file.path.to_string(), edit.buffer.text.to_string());
                 diff.stop_colours.store(true, std::sync::atomic::Ordering::Relaxed);
                 diff.stop_colours = Arc::default();
                 let (stop, generation) = (diff.stop_colours.clone(), diff.generation);
@@ -384,7 +370,7 @@ impl GitVolt {
     pub(crate) fn recolour_after_edit(&mut self, repo: u32, cx: &mut Context<Self>) {
         let Some(diff) = self.tabs.iter_mut().find(|t| t.id == repo).and_then(|t| t.diff.as_mut()) else { return };
         let (Some(edit), Some(data)) = (diff.edit.as_ref(), diff.data.clone()) else { return };
-        let texts = super::view::Texts::new_side(diff.file.path.to_string(), edit.buffer.text.clone());
+        let texts = super::view::Texts::new_side(diff.file.path.to_string(), edit.buffer.text.to_string());
         diff.stop_colours.store(true, std::sync::atomic::Ordering::Relaxed);
         diff.stop_colours = Arc::default();
         let (stop, generation) = (diff.stop_colours.clone(), diff.generation);
@@ -587,10 +573,9 @@ impl GitVolt {
         if let Some(diff) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut())
             && let Some(edit) = diff.edit.as_mut()
         {
-            let text = edit.loaded.clone();
+            let text = edit.loaded.to_string();
             edit.buffer.set(&text);
             edit.buffer.move_to(0);
-            edit.starts = line_starts(&text);
             diff.after_edit();
         }
     }
@@ -717,7 +702,7 @@ impl GitVolt {
 
     /// Tab: as the line's indent is made, a tab or four spaces.
     pub(crate) fn edit_tab(&mut self, cx: &mut Context<Self>) {
-        let tabs = self.active_buffer().is_some_and(|b| b.text.lines().any(|l| l.starts_with('\t')));
+        let tabs = self.active_buffer().is_some_and(|b| b.text.lines().any(|l| l.get_char(0) == Some('\t')));
         self.insert(if tabs { "\t" } else { "    " }, EditKind::Other, cx);
     }
 
@@ -782,9 +767,9 @@ impl GitVolt {
                 this.move_caret(true, cx, |e| e.buffer.line_at(e.buffer.caret()).end)
             }))
             .on_action(cx.listener(|this, _: &DocStart, _, cx| this.move_caret(false, cx, |_| 0)))
-            .on_action(cx.listener(|this, _: &DocEnd, _, cx| this.move_caret(false, cx, |e| e.buffer.text.len())))
+            .on_action(cx.listener(|this, _: &DocEnd, _, cx| this.move_caret(false, cx, |e| e.buffer.len())))
             .on_action(cx.listener(|this, _: &SelectDocStart, _, cx| this.move_caret(true, cx, |_| 0)))
-            .on_action(cx.listener(|this, _: &SelectDocEnd, _, cx| this.move_caret(true, cx, |e| e.buffer.text.len())))
+            .on_action(cx.listener(|this, _: &SelectDocEnd, _, cx| this.move_caret(true, cx, |e| e.buffer.len())))
             .on_action(cx.listener(|this, _: &Paste, _, cx| {
                 if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
                     this.insert(&text, EditKind::Other, cx);
@@ -834,7 +819,7 @@ impl EntityInputHandler for GitVolt {
         let b = self.active_buffer()?;
         let r = b.range_from_utf16(&range);
         actual.replace(b.range_to_utf16(&r));
-        Some(b.text[r].to_string())
+        Some(b.slice(r).into_owned())
     }
 
     fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
@@ -851,7 +836,7 @@ impl EntityInputHandler for GitVolt {
     }
 
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        Some(self.active_buffer()?.text.encode_utf16().count())
+        Some(self.active_buffer()?.len_utf16())
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
@@ -1037,6 +1022,102 @@ mod tests {
             // A press on a line's text maps to its offset.
             let row = d.rows.iter().position(|r| r.new == Some(1)).unwrap();
             assert_eq!(d.offset_of(super::super::view::TextPos { row, byte: 1 }), Some(3));
+        });
+    }
+
+    /// A generated lock file of 30,000 lines; `bumped`, with 6,000 of them changed.
+    fn lock_file(bumped: bool) -> String {
+        (0..3750usize)
+            .map(|i| {
+                let v = if bumped && i % 5 < 4 { i % 11 + 1 } else { i % 11 };
+                format!(
+                    "[[package]]\nname = \"crate-{i}\"\nversion = \"1.{v}.0\"\nsource = \"registry+https://example.invalid/index\"\nchecksum = \"{:064x}\"\ndependencies = [\n \"crate-{}\",\n]\n",
+                    i * 7919 + v,
+                    (i + 1) % 3750
+                )
+            })
+            .collect()
+    }
+
+    /// By hand, in release: `cargo nextest run --release -p gitvolt-gpui --run-ignored only --no-capture
+    /// -E 'test(typing_into_a_lock_file)'`. The numbers in the decisions doc's benchmark table.
+    #[gpui::test]
+    #[ignore]
+    fn typing_into_a_lock_file(cx: &mut TestAppContext) {
+        use std::time::Instant;
+        let (old, new) = (lock_file(false), lock_file(true));
+        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
+        let median = |mut v: Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        };
+        // What's allocated: glibc's count, mapped blocks included.
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        let heap = || {
+            // SAFETY: reads the allocator's statistics; no pointer goes in or out.
+            let m = unsafe { libc::mallinfo2() };
+            (m.uordblks + m.hblkhd) as f64 / 1e6
+        };
+        #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+        let heap = || 0.;
+        let rss = || {
+            let statm = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
+            statm.split(' ').nth(1).and_then(|p| p.parse::<f64>().ok()).unwrap_or(0.) * 4096. / 1e6
+        };
+        // First, while nothing freed is there to be used again.
+        let mut b = Buffer::new(true);
+        b.set(&new);
+        let (len, before, heap_before, t) = (new.len(), rss(), heap(), Instant::now());
+        for i in 0..1000 {
+            b.move_to(i * 7919 % len);
+            b.replace(None, "x", EditKind::Typing);
+        }
+        let took = ms(t);
+        eprintln!(
+            "1,000 edits, each an undo step: {took:.1} ms, resident memory {:.1} MB more, the heap {:.1} MB more",
+            rss() - before,
+            heap() - heap_before
+        );
+        drop(b);
+        cx.update(|cx| {
+            let mut d = DiffState::new(real_file("x"));
+            d.view = ViewKind::Diff;
+            d.set_data(Arc::new(DiffData::build(Some(&old), Some(&new), false, SharedString::default(), None)));
+            let mut e = EditState::new(&new, Some(old.clone()), "h".into(), "/w".into(), cx);
+            let at = e.at_line(15_000, 4);
+            e.buffer.move_to(at);
+            d.edit = Some(e);
+            d.after_edit();
+            let (mut edit, mut key) = (Vec::new(), Vec::new());
+            for _ in 0..30 {
+                let t = Instant::now();
+                d.edit.as_mut().unwrap().buffer.replace(None, "x", EditKind::Typing);
+                edit.push(ms(t));
+                d.after_edit();
+                key.push(ms(t));
+            }
+            // Each its own undo step: a caret move ends a run.
+            for _ in 0..30 {
+                let e = d.edit.as_mut().unwrap();
+                e.buffer.move_to(e.buffer.caret());
+                e.buffer.replace(None, "y", EditKind::Typing);
+                d.after_edit();
+            }
+            let (mut undo, mut undo_key) = (Vec::new(), Vec::new());
+            for _ in 0..30 {
+                let t = Instant::now();
+                assert!(d.edit.as_mut().unwrap().buffer.undo());
+                undo.push(ms(t));
+                d.after_edit();
+                undo_key.push(ms(t));
+            }
+            eprintln!(
+                "typing a character: buffer {:.3} ms, with the diff's rebuild {:.2} ms; an undo: buffer {:.3} ms, with the rebuild {:.2} ms (medians of 30)",
+                median(edit),
+                median(key),
+                median(undo),
+                median(undo_key)
+            );
         });
     }
 

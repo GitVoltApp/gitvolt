@@ -45,7 +45,7 @@ impl TextInput {
         self.emoji?;
         let caret = self.buffer.caret();
         let trigger = (!self.disabled && self.buffer.sel.is_empty() && self.buffer.marked.is_none())
-            .then(|| find_trigger(&self.buffer.text, caret))
+            .then(|| find_trigger(self.buffer.flat(), caret))
             .flatten();
         let version = self.buffer.version();
         let p = &mut self.emoji_ui;
