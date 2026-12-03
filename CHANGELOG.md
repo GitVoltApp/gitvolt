@@ -5,6 +5,29 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+GitVolt 2.0 is a native app. Its UI is drawn with GPUI, the UI framework of the Zed editor, instead of in Chromium:
+the same views, keys and settings as 1.8, without a browser underneath.
+
+### The native app
+
+- **No Chromium.** The Chromium-based app is gone, and so is `chrome-sandbox`. The packages are a fraction of the
+  size: the .deb is 38 MB instead of 170 MB, the Windows installer 32 MB instead of 193 MB.
+- **Quicker and lighter.** Measured against 1.8.1 on the same machine: it starts in about a fifth of the time, a
+  large diff is fully drawn 5 to 17 times sooner, it uses about a quarter of the memory, and an idle window uses
+  no CPU.
+- **1.x upgrades in place.** The packages keep their names, so installing 2.0 replaces 1.x and keeps its settings,
+  profiles and accounts. On its first start 2.0 also copies, once, 1.x's unsent drafts (commit messages, new
+  merge requests / pull requests) and the view preferences the two share (zoom, density, the diff's and file
+  list's choices, the splits, the Open screen's and branch picker's order) from 1.x's Chromium profile, which it
+  only reads. On macOS the keychain asks for your password once after the upgrade before it hands over the forge
+  tokens (Always Allow).
+- **Videos play in the diff, H.264 and HEVC included**, through libmpv from your system (`libmpv2` on Debian and
+  Ubuntu, `mpv-libs` on Fedora, `mpv` on Arch and Homebrew); videos uploaded to merge requests and pull requests
+  play in place too. Without libmpv GitVolt says how to install it, and the system's player still opens them.
+- **Windows 11's own window buttons, with Snap Layouts** on the maximise button.
+- **A CSV or TSV with thousands of changes stays a table,** where 1.x fell back to its source.
+- **Graphics:** Vulkan on Linux, Direct3D 11 on Windows, Metal on macOS.
+
 ### Added
 
 - **View all files shows where the changes are.** Beside the list, in place of its scrollbar, a mark for each
@@ -14,13 +37,6 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Changed
 
-- **GitVolt is a native app.** Its UI is drawn with GPUI instead of in Chromium, and the Chromium-based app is gone.
-  The packages keep their names, so 1.x upgrades in place, with its settings, profiles and accounts. They're much
-  smaller, with no `chrome-sandbox` and nothing of Chromium's. Videos in diffs need libmpv from your system.
-- **1.x's unsent drafts and view preferences come along.** On its first start 2.0 copies, once, the commit message
-  and new merge request / pull request drafts and the preferences it shares with 1.x (zoom, density, the diff's and
-  file list's choices, the splits, the Open screen's and branch picker's order) from 1.x's Chromium profile, which
-  it only reads.
 - **A PDF or Mermaid diagram is read in a worker as confined as a video's** (on Linux: ended with the app, no new
   privileges, Landlock), and an answer larger than a page or a diagram can be ends it.
 - **The packages include the spell-check dictionary's license** (SCOWL's, and Chromium's for its words), and their
