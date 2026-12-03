@@ -2,8 +2,8 @@
 //! each glyph's advance rounded, and a line's width is whole pixels. GPUI's text system lays out unhinted, so a line came out
 //! up to 3% off and wrapped elsewhere (459 px against 472 for one line, an editor's advance 8 against 7.8). `Whole` wraps the
 //! platform's text system and rounds what it lays out, so everything drawn or measured, the wrapper's widths too, agrees.
-//! Page zoom keeps the grid in device pixels, as Chromium lays out at the zoomed size; a display's own scale turns it off, as
-//! Chromium turns subpixel positioning on there.
+//! A display's own scale or a page zoom turns it off: CEF 1.8.1 places glyphs to a quarter of a device pixel at either, so
+//! snapping each to a whole one at 120% put gaps a pixel apart ("B RANCH", "REPOSITORY" 1.7 px short).
 //!
 //! GPUI has no `letter-spacing`, so a font asked for with the feature `ltsp`, its value in thousandths of an em, gets it here:
 //! `spacing(0.04)` on any element. No shaper knows that tag, and it gives the font an id of its own. Text then ends on fractions
@@ -72,13 +72,32 @@ fn below_the_grid(width: f32) -> f32 {
 
 const WIDTH_SLACK: f32 = 0.01;
 
+/// The grid at a window's scale (the zoom's in it) and zoom: whole pixels only at a scale of 1 with no zoom.
+fn grid(scale: f32, percent: u32) -> f32 {
+    if percent == 100 && (scale - 1.).abs() < 0.001 { 1. } else { 0. }
+}
+
 /// Keeps the grid with the window's scale and zoom; what's been laid out on another is laid out again.
 pub(crate) fn follow(window: &Window, cx: &App) {
-    let real = window.scale_factor() / crate::zoom::percent() as f32 * 100.;
-    let grid = if (real - 1.).abs() < 0.001 { crate::zoom::percent() as f32 / 100. } else { 0. };
+    let grid = grid(window.scale_factor(), crate::zoom::percent());
     if GRID.swap(grid.to_bits(), Relaxed) != grid.to_bits() {
         // Adding no font clears GPUI's line caches, which is all that's wanted of it.
         cx.text_system().add_fonts(Vec::new()).ok();
+    }
+}
+
+/// GPUI's Linux rasterizer takes a glyph's subpixel offset, a quarter of a device pixel, and divides it by the scale again:
+/// at 120% a glyph three quarters along was drawn five eighths along. Asked for at its size in device pixels and a scale of 1,
+/// which draws the same glyph, it's drawn where it was placed. macOS', Windows' and the web's rasterizers scale it right.
+fn in_device_pixels(params: &RenderGlyphParams) -> Cow<'_, RenderGlyphParams> {
+    if cfg!(target_os = "linux") && params.scale_factor != 1. {
+        Cow::Owned(RenderGlyphParams {
+            font_size: params.font_size * params.scale_factor,
+            scale_factor: 1.,
+            ..params.clone()
+        })
+    } else {
+        Cow::Borrowed(params)
     }
 }
 
@@ -125,14 +144,14 @@ impl PlatformTextSystem for Whole {
         self.0.glyph_for_char(font_id, ch)
     }
     fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-        self.0.glyph_raster_bounds(params)
+        self.0.glyph_raster_bounds(&in_device_pixels(params))
     }
     fn rasterize_glyph(
         &self,
         params: &RenderGlyphParams,
         raster_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
-        self.0.rasterize_glyph(params, raster_bounds)
+        self.0.rasterize_glyph(&in_device_pixels(params), raster_bounds)
     }
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
         let mut layout = self.0.layout_line(text, font_size, runs);
@@ -209,11 +228,39 @@ mod tests {
     }
 
     #[test]
-    fn a_zoom_rounds_in_device_pixels() {
-        let mut l = line(&[0., 7.33], 14.66);
-        round_advances(&mut l, 1.5, |_, _| 7.33, |_| 0.);
-        // 7.33 × 1.5 = 10.995: 11 device pixels.
-        assert!((xs(&l)[1] - 11. / 1.5).abs() < 0.001);
+    fn whole_pixels_only_at_a_scale_of_1_with_no_zoom() {
+        assert_eq!(grid(1., 100), 1.);
+        // A display at 120% or 125%, a zoom of 120% on a display at 100% (the window's scale is the zoom's), both.
+        assert_eq!(grid(1.2, 100), 0.);
+        assert_eq!(grid(1.25, 100), 0.);
+        assert_eq!(grid(1.2, 120), 0.);
+        assert_eq!(grid(1.44, 120), 0.);
+        // A display at 125% zoomed to 80% is a scale of 1, but Chromium's display is still at 125%.
+        assert_eq!(grid(1., 80), 0.);
+    }
+
+    #[test]
+    fn a_glyph_is_rasterized_at_its_device_size_and_offset() {
+        let params = RenderGlyphParams {
+            font_id: FontId(0),
+            glyph_id: GlyphId(1),
+            font_size: px(10.),
+            subpixel_variant: point(3, 0),
+            scale_factor: 1.2,
+            is_emoji: false,
+            subpixel_rendering: true,
+            dilation: 0,
+        };
+        let drawn = in_device_pixels(&params);
+        if cfg!(target_os = "linux") {
+            // 12 device pixels at a scale of 1: the variant's three quarters of a pixel isn't divided by 1.2 again.
+            assert_eq!((drawn.font_size, drawn.scale_factor), (px(12.), 1.));
+            assert_eq!(drawn.subpixel_variant, params.subpixel_variant);
+        } else {
+            assert_eq!(*drawn, params);
+        }
+        let at_1 = RenderGlyphParams { scale_factor: 1., ..params };
+        assert!(matches!(in_device_pixels(&at_1), Cow::Borrowed(_)));
     }
 
     #[test]
