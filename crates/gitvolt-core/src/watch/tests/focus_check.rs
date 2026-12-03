@@ -27,12 +27,15 @@ async fn a_missed_commit_is_found_by_the_focus_check() {
     deaf.store(false, Ordering::SeqCst);
     let m = mark(&api);
     recheck(&api, id).await;
-    let (kinds, worktrees) = next_change(&mut rx, Duration::from_millis(100)).await.expect("reported by the time it returns");
+    let (kinds, worktrees) =
+        next_change(&mut rx, Duration::from_millis(100)).await.expect("reported by the time it returns");
     assert!(kinds.contains(&ChangeKind::Refs), "{kinds:?}");
     assert_eq!(worktrees, vec![canonical(r.path())]);
     assert_eq!(ran_since(&api, m, "status", None), 1, "{:?}", ran_after(&api, m));
     let fresh_api = self::api();
-    let fresh = call(&fresh_api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"].as_u64().unwrap() as u32;
+    let fresh = call(&fresh_api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"]
+        .as_u64()
+        .unwrap() as u32;
     let wt = canonical(r.path());
     assert_eq!(wip_view(&api, id, &wt).await, wip_view(&fresh_api, fresh, &wt).await);
 }
@@ -102,7 +105,8 @@ async fn a_checkout_found_by_the_focus_check_watches_its_new_folders() {
     tokio::time::sleep(Duration::from_millis(600)).await;
     while rx.try_recv().is_ok() {}
     r.write("added/deep/notes.txt", "edited\n");
-    let (kinds, worktrees) = next_change(&mut rx, Duration::from_secs(5)).await.expect("an edit in a folder the checkout added");
+    let (kinds, worktrees) =
+        next_change(&mut rx, Duration::from_secs(5)).await.expect("an edit in a folder the checkout added");
     assert!(kinds.contains(&ChangeKind::Worktree), "{kinds:?}");
     assert_eq!(worktrees, vec![canonical(r.path())]);
 }
@@ -117,7 +121,11 @@ async fn a_missed_index_change_read_later_is_still_found() {
     let deaf = Arc::new(AtomicBool::new(false));
     let (api, id, mut rx) = watched_tuned_at(&linked, Tuning { deaf: Some(deaf.clone()), ..Default::default() }).await;
     // The tab shows the linked worktree (its index is the only one locked by `index_locked`).
-    call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null, "active": canonical(&linked)}})).await;
+    call(
+        &api,
+        serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null, "active": canonical(&linked)}}),
+    )
+    .await;
     tokio::time::sleep(Duration::from_millis(600)).await;
     let git_dir = PathBuf::from(r.git_in(&linked, &["rev-parse", "--absolute-git-dir"]).trim());
     deaf.store(true, Ordering::SeqCst);
@@ -179,7 +187,9 @@ async fn the_focus_check_of_an_unwatched_repository_does_nothing() {
     let r = TestRepo::new();
     fixtures::basic(&r);
     let api = api();
-    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"].as_u64().unwrap() as u32;
+    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"]
+        .as_u64()
+        .unwrap() as u32;
     let m = mark(&api);
     recheck(&api, id).await;
     assert_eq!(ran_after(&api, m), Vec::<String>::new());

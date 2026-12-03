@@ -3,13 +3,17 @@ use crate::api::{Api, Request};
 use crate::error::GbErrorKind;
 use crate::git::GitCli;
 use crate::log::CommandLog;
-use crate::testing::{fixtures, isolated_git_env, TestRepo};
+use crate::testing::{TestRepo, fixtures, isolated_git_env};
 use std::path::Path;
 use std::sync::Arc;
 
 fn api() -> (Api, tempfile::TempDir) {
     let data = tempfile::tempdir().unwrap();
-    (Api::new(GitCli::new(Arc::new(CommandLog::new(1000))).with_env(isolated_git_env()), None).with_data_dir(data.path().to_path_buf()), data)
+    (
+        Api::new(GitCli::new(Arc::new(CommandLog::new(1000))).with_env(isolated_git_env()), None)
+            .with_data_dir(data.path().to_path_buf()),
+        data,
+    )
 }
 
 async fn open(api: &Api, path: &Path) -> u32 {
@@ -21,7 +25,15 @@ fn wt(p: &Path) -> String {
 }
 
 fn push(id: u32, r: &TestRepo, branch: &str) -> Request {
-    Request::Push { repo: id, worktree: wt(r.path()), branch: branch.into(), target: None, set_upstream: None, lease: None, expect: Default::default() }
+    Request::Push {
+        repo: id,
+        worktree: wt(r.path()),
+        branch: branch.into(),
+        target: None,
+        set_upstream: None,
+        lease: None,
+        expect: Default::default(),
+    }
 }
 
 /// The push reaches its upstream; the server's lines are counted; it's a
@@ -37,7 +49,10 @@ async fn a_push_reaches_its_upstream_with_server_output_and_is_a_barrier() {
     let res = api.dispatch(push(id, &r, "dev")).await.unwrap();
     assert_eq!(r.git(&["rev-parse", "origin/dev"]), r.git(&["rev-parse", "dev"]));
     assert_eq!((res["outcome"]["remote"].as_str(), res["outcome"]["dst"].as_str()), (Some("origin"), Some("dev")));
-    assert_eq!(res["outcome"]["server"], serde_json::json!({"lines": 2, "warning": "integration: rebase onto dev failed: conflict in a.txt"}));
+    assert_eq!(
+        res["outcome"]["server"],
+        serde_json::json!({"lines": 2, "warning": "integration: rebase onto dev failed: conflict in a.txt"})
+    );
     assert_eq!(res["journal"]["undoBlocked"], "Push can't be undone");
 }
 
@@ -80,7 +95,15 @@ async fn set_upstream_pushes_and_tracks() {
     fixtures::sync(&r);
     let (api, _data) = api();
     let id = open(&api, r.path()).await;
-    let req = Request::Push { repo: id, worktree: wt(r.path()), branch: "feature/new".into(), target: Some(PushTarget { remote: "origin".into(), branch: "feature/new".into() }), set_upstream: Some(true), lease: None, expect: Default::default() };
+    let req = Request::Push {
+        repo: id,
+        worktree: wt(r.path()),
+        branch: "feature/new".into(),
+        target: Some(PushTarget { remote: "origin".into(), branch: "feature/new".into() }),
+        set_upstream: Some(true),
+        lease: None,
+        expect: Default::default(),
+    };
     api.dispatch(req).await.unwrap();
     assert_eq!(r.git(&["rev-parse", "--abbrev-ref", "feature/new@{upstream}"]), "origin/feature/new");
 }
@@ -92,7 +115,10 @@ async fn no_upstream_and_no_target_is_refused_before_anything_runs() {
     let (api, _data) = api();
     let id = open(&api, r.path()).await;
     let err = api.dispatch(push(id, &r, "feature/new")).await.unwrap_err();
-    assert_eq!((err.kind, err.message.as_str()), (GbErrorKind::InvalidInput, "feature/new has no upstream; set one from Push ▾"));
+    assert_eq!(
+        (err.kind, err.message.as_str()),
+        (GbErrorKind::InvalidInput, "feature/new has no upstream; set one from Push ▾")
+    );
 }
 
 /// Triangular: `remote.pushDefault` names the remote; the branch keeps its name.
@@ -104,11 +130,20 @@ fn the_target_follows_push_remote_settings() {
     assert_eq!(push_target(&repo, "dev"), Some(PushTarget { remote: "origin".into(), branch: "dev".into() }));
     assert_eq!(push_target(&repo, "feature/new"), None);
     r.git(&["config", "branch.dev.merge", "refs/heads/develop"]);
-    assert_eq!(push_target(&gix::open(r.path()).unwrap(), "dev"), Some(PushTarget { remote: "origin".into(), branch: "develop".into() }));
+    assert_eq!(
+        push_target(&gix::open(r.path()).unwrap(), "dev"),
+        Some(PushTarget { remote: "origin".into(), branch: "develop".into() })
+    );
     r.git(&["config", "remote.pushDefault", "fork"]);
-    assert_eq!(push_target(&gix::open(r.path()).unwrap(), "dev"), Some(PushTarget { remote: "fork".into(), branch: "dev".into() }));
+    assert_eq!(
+        push_target(&gix::open(r.path()).unwrap(), "dev"),
+        Some(PushTarget { remote: "fork".into(), branch: "dev".into() })
+    );
     r.git(&["config", "branch.dev.pushRemote", "mine"]);
-    assert_eq!(push_target(&gix::open(r.path()).unwrap(), "dev"), Some(PushTarget { remote: "mine".into(), branch: "dev".into() }));
+    assert_eq!(
+        push_target(&gix::open(r.path()).unwrap(), "dev"),
+        Some(PushTarget { remote: "mine".into(), branch: "dev".into() })
+    );
 }
 
 /// Ref safety: behind → NonFastForward; a force with the lease shown works; one
@@ -122,10 +157,21 @@ async fn force_with_lease_uses_the_oid_shown() {
     let (api, _data) = api();
     let id = open(&api, r.path()).await;
     let rejected = api.dispatch(push(id, &r, "main")).await.unwrap_err();
-    assert_eq!((rejected.kind, rejected.message.as_str()), (GbErrorKind::NonFastForward, "origin/main has commits main doesn't have"));
+    assert_eq!(
+        (rejected.kind, rejected.message.as_str()),
+        (GbErrorKind::NonFastForward, "origin/main has commits main doesn't have")
+    );
     let shown = r.git(&["rev-parse", "origin/main"]);
     r.push_from_clone("main", "late.txt", "late\n", "Pushed meanwhile");
-    let force = |oid: &str| Request::Push { repo: id, worktree: wt(r.path()), branch: "main".into(), target: None, set_upstream: None, lease: Some(Lease { oid: Some(oid.into()) }), expect: Default::default() };
+    let force = |oid: &str| Request::Push {
+        repo: id,
+        worktree: wt(r.path()),
+        branch: "main".into(),
+        target: None,
+        set_upstream: None,
+        lease: Some(Lease { oid: Some(oid.into()) }),
+        expect: Default::default(),
+    };
     assert_eq!(api.dispatch(force(&shown)).await.unwrap_err().kind, GbErrorKind::RefMoved, "the lease is stale");
     let origin = r.root().join("origin.git");
     assert_ne!(r.git_in(&origin, &["rev-parse", "main"]), r.git(&["rev-parse", "main"]));
@@ -169,7 +215,10 @@ async fn a_discard_runs_during_a_push() {
     r.switch("dev");
     r.commit("more");
     let go = r.root().join("go");
-    r.hook("pre-push", &format!("#!/bin/sh\nwhile [ ! -f '{}' ]; do sleep 0.05; done\n", crate::platform::fs::to_git_path(&go)));
+    r.hook(
+        "pre-push",
+        &format!("#!/bin/sh\nwhile [ ! -f '{}' ]; do sleep 0.05; done\n", crate::platform::fs::to_git_path(&go)),
+    );
     r.write("file_0.txt", "dirty\n");
     let (api, _data) = api();
     let id = open(&api, r.path()).await;
@@ -193,7 +242,16 @@ async fn rebased_dev() -> (TestRepo, Api, tempfile::TempDir, u32, String) {
     let pushed = r.git(&["rev-parse", "origin/dev"]);
     let (api, data) = api();
     let id = open(&api, r.path()).await;
-    let req = Request::Integrate { repo: id, worktree: wt(r.path()), kind: crate::write::integrate::IntegrateKind::Rebase, target: "main".into(), update_refs: None, expect: Default::default(), ff_only: None, confirm: Default::default() };
+    let req = Request::Integrate {
+        repo: id,
+        worktree: wt(r.path()),
+        kind: crate::write::integrate::IntegrateKind::Rebase,
+        target: "main".into(),
+        update_refs: None,
+        expect: Default::default(),
+        ff_only: None,
+        confirm: Default::default(),
+    };
     api.dispatch(req).await.unwrap();
     assert_ne!(r.git(&["rev-parse", "dev"]), pushed, "dev was rewritten");
     (r, api, data, id, pushed)
@@ -229,7 +287,11 @@ async fn the_lease_fails_when_someone_pushed_since_the_rebase() {
     r.push_from_clone("dev", "theirs.txt", "theirs\n", "Pushed meanwhile");
     let theirs = origin(&r, "dev");
     let err = api.dispatch(push(id, &r, "dev")).await.unwrap_err();
-    assert_eq!((err.kind, err.message.as_str()), (GbErrorKind::NonFastForward, "origin/dev has commits dev doesn't have"), "today's rejected push");
+    assert_eq!(
+        (err.kind, err.message.as_str()),
+        (GbErrorKind::NonFastForward, "origin/dev has commits dev doesn't have"),
+        "today's rejected push"
+    );
     assert_eq!(origin(&r, "dev"), theirs, "the remote is untouched");
 }
 
@@ -243,7 +305,14 @@ async fn a_fetch_after_the_rebase_doesnt_widen_the_lease() {
     assert_ne!(theirs, pushed);
     assert_eq!(api.dispatch(push(id, &r, "dev")).await.unwrap_err().kind, GbErrorKind::NonFastForward);
     assert_eq!(origin(&r, "dev"), theirs, "the remote is untouched");
-    let line = api.cli.log().entries().into_iter().rev().find(|e| e.args.iter().any(|a| a.contains("force-with-lease"))).expect("a lease push ran");
+    let line = api
+        .cli
+        .log()
+        .entries()
+        .into_iter()
+        .rev()
+        .find(|e| e.args.iter().any(|a| a.contains("force-with-lease")))
+        .expect("a lease push ran");
     assert!(line.args.iter().any(|a| a == &format!("--force-with-lease=refs/heads/dev:{pushed}")), "{:?}", line.args);
 }
 
@@ -254,7 +323,15 @@ async fn an_amended_pushed_commit_force_pushes_with_its_lease() {
     r.switch("dev");
     let (api, _data) = api();
     let id = open(&api, r.path()).await;
-    let amend = Request::Commit { repo: id, worktree: wt(r.path()), summary: "Dev work, reworded".into(), description: String::new(), amend: true, stage_all: false, expect: Default::default() };
+    let amend = Request::Commit {
+        repo: id,
+        worktree: wt(r.path()),
+        summary: "Dev work, reworded".into(),
+        description: String::new(),
+        amend: true,
+        stage_all: false,
+        expect: Default::default(),
+    };
     api.dispatch(amend).await.unwrap();
     assert_eq!(rewritten(&api, id, "dev").await, "amend");
     let res = api.dispatch(push(id, &r, "dev")).await.unwrap();
@@ -271,10 +348,21 @@ async fn a_reset_of_a_pushed_branch_records_no_mark() {
     let pushed = r.git(&["rev-parse", "dev"]);
     let (api, _data) = api();
     let id = open(&api, r.path()).await;
-    let reset = Request::Reset { repo: id, worktree: wt(r.path()), to: r.git(&["rev-parse", "dev~1"]), mode: crate::write::reset::ResetMode::Soft, expect: Default::default(), discard: None };
+    let reset = Request::Reset {
+        repo: id,
+        worktree: wt(r.path()),
+        to: r.git(&["rev-parse", "dev~1"]),
+        mode: crate::write::reset::ResetMode::Soft,
+        expect: Default::default(),
+        discard: None,
+    };
     api.dispatch(reset).await.unwrap();
     assert_eq!(rewritten(&api, id, "dev").await, serde_json::Value::Null);
-    assert_eq!(api.dispatch(push(id, &r, "dev")).await.unwrap_err().kind, GbErrorKind::NonFastForward, "today's rejected push");
+    assert_eq!(
+        api.dispatch(push(id, &r, "dev")).await.unwrap_err().kind,
+        GbErrorKind::NonFastForward,
+        "today's rejected push"
+    );
     assert_eq!(origin(&r, "dev"), pushed);
 }
 
@@ -292,7 +380,16 @@ async fn a_rebase_over_a_colleagues_commit_records_no_mark() {
     r.switch("shared");
     let (api, _data) = api();
     let id = open(&api, r.path()).await;
-    let req = Request::Integrate { repo: id, worktree: wt(r.path()), kind: crate::write::integrate::IntegrateKind::Rebase, target: "main".into(), update_refs: None, expect: Default::default(), ff_only: None, confirm: Default::default() };
+    let req = Request::Integrate {
+        repo: id,
+        worktree: wt(r.path()),
+        kind: crate::write::integrate::IntegrateKind::Rebase,
+        target: "main".into(),
+        update_refs: None,
+        expect: Default::default(),
+        ff_only: None,
+        confirm: Default::default(),
+    };
     api.dispatch(req).await.unwrap();
     assert_eq!(rewritten(&api, id, "shared").await, serde_json::Value::Null);
     assert_eq!(api.dispatch(push(id, &r, "shared")).await.unwrap_err().kind, GbErrorKind::NonFastForward);
@@ -314,7 +411,16 @@ async fn a_rebase_of_the_default_branch_records_no_mark() {
     r.push("main");
     let (api, _data) = api();
     let id = open(&api, r.path()).await;
-    let req = Request::Integrate { repo: id, worktree: wt(r.path()), kind: crate::write::integrate::IntegrateKind::Rebase, target: "side".into(), update_refs: None, expect: Default::default(), ff_only: None, confirm: Default::default() };
+    let req = Request::Integrate {
+        repo: id,
+        worktree: wt(r.path()),
+        kind: crate::write::integrate::IntegrateKind::Rebase,
+        target: "side".into(),
+        update_refs: None,
+        expect: Default::default(),
+        ff_only: None,
+        confirm: Default::default(),
+    };
     api.dispatch(req).await.unwrap();
     assert_eq!(rewritten(&api, id, "main").await, serde_json::Value::Null);
     let repo = gix::open(r.path()).unwrap();
@@ -322,7 +428,10 @@ async fn a_rebase_of_the_default_branch_records_no_mark() {
     assert!(!crate::write::rewrites::is_default_branch(&repo, "origin", "trunk"), "the remote's HEAD decides");
     r.git(&["remote", "set-head", "origin", "-d"]);
     let repo = gix::open(r.path()).unwrap();
-    assert!(crate::write::rewrites::is_default_branch(&repo, "origin", "trunk") && !crate::write::rewrites::is_default_branch(&repo, "origin", "side"));
+    assert!(
+        crate::write::rewrites::is_default_branch(&repo, "origin", "trunk")
+            && !crate::write::rewrites::is_default_branch(&repo, "origin", "side")
+    );
 }
 
 /// After a fetch moved the remote-tracking ref off the lease, the
@@ -376,10 +485,29 @@ async fn undoing_the_rebase_drops_the_mark() {
     r.switch("dev");
     let (api, data) = api();
     let id = open(&api, r.path()).await;
-    let req = Request::Integrate { repo: id, worktree: wt(r.path()), kind: crate::write::integrate::IntegrateKind::Rebase, target: "main".into(), update_refs: None, expect: Default::default(), ff_only: None, confirm: Default::default() };
+    let req = Request::Integrate {
+        repo: id,
+        worktree: wt(r.path()),
+        kind: crate::write::integrate::IntegrateKind::Rebase,
+        target: "main".into(),
+        update_refs: None,
+        expect: Default::default(),
+        ff_only: None,
+        confirm: Default::default(),
+    };
     let res = api.dispatch(req).await.unwrap();
     let entry = res["journal"]["undo"]["entry"].as_u64().unwrap();
-    api.dispatch(Request::Undo { repo: id, worktree: wt(r.path()), entry, confirm: None, confirm_autostash: None, without_index: None, confirm_discard: None }).await.unwrap();
+    api.dispatch(Request::Undo {
+        repo: id,
+        worktree: wt(r.path()),
+        entry,
+        confirm: None,
+        confirm_autostash: None,
+        without_index: None,
+        confirm_discard: None,
+    })
+    .await
+    .unwrap();
     assert_eq!(r.git(&["rev-parse", "dev"]), r.git(&["rev-parse", "origin/dev"]));
     let store = crate::write::rewrites::RewriteStore::new(data.path(), &r.path().join(".git"));
     assert!(store.peek().is_empty(), "the undo dropped it, not just hid it");
@@ -397,7 +525,16 @@ async fn no_mark_when_the_remote_had_commits_the_branch_didnt() {
     let before = r.git(&["rev-parse", "diverged"]);
     let (api, _data) = api();
     let id = open(&api, r.path()).await;
-    let req = Request::Integrate { repo: id, worktree: wt(r.path()), kind: crate::write::integrate::IntegrateKind::Rebase, target: "main".into(), update_refs: None, expect: Default::default(), ff_only: None, confirm: Default::default() };
+    let req = Request::Integrate {
+        repo: id,
+        worktree: wt(r.path()),
+        kind: crate::write::integrate::IntegrateKind::Rebase,
+        target: "main".into(),
+        update_refs: None,
+        expect: Default::default(),
+        ff_only: None,
+        confirm: Default::default(),
+    };
     api.dispatch(req).await.unwrap();
     assert_ne!(r.git(&["rev-parse", "diverged"]), before, "it was rebased");
     assert_eq!(rewritten(&api, id, "diverged").await, serde_json::Value::Null);
@@ -405,7 +542,14 @@ async fn no_mark_when_the_remote_had_commits_the_branch_didnt() {
 
 // --- pull ---
 fn pull(id: u32, r: &TestRepo, branch: Option<&str>, mode: PullMode) -> Request {
-    Request::Pull { repo: id, worktree: wt(r.path()), branch: branch.map(str::to_string), mode, expect: Default::default(), confirm: Default::default() }
+    Request::Pull {
+        repo: id,
+        worktree: wt(r.path()),
+        branch: branch.map(str::to_string),
+        mode,
+        expect: Default::default(),
+        confirm: Default::default(),
+    }
 }
 
 /// Fast-forward; undo rewinds main and keeps the fetched origin/main.
@@ -422,7 +566,17 @@ async fn a_fast_forward_pull_and_its_undo() {
     assert_eq!(r.git(&["rev-parse", "main"]), r.git(&["rev-parse", "origin/main"]));
     assert_eq!(res["journal"]["undo"]["label"], "pull main");
     let entry = res["journal"]["undo"]["entry"].as_u64().unwrap();
-    api.dispatch(Request::Undo { repo: id, worktree: wt(r.path()), entry, confirm: None, confirm_autostash: None, without_index: None, confirm_discard: None }).await.unwrap();
+    api.dispatch(Request::Undo {
+        repo: id,
+        worktree: wt(r.path()),
+        entry,
+        confirm: None,
+        confirm_autostash: None,
+        without_index: None,
+        confirm_discard: None,
+    })
+    .await
+    .unwrap();
     assert_eq!(r.git(&["rev-parse", "main"]), before);
     assert_ne!(r.git(&["rev-parse", "origin/main"]), before, "the fetched remote branch stays");
 }
@@ -441,10 +595,23 @@ async fn a_diverged_pull_by_mode() {
         let res = api.dispatch(pull(id, &r, None, mode)).await.unwrap();
         match mode {
             PullMode::FfOnly => {
-                assert_eq!(res["outcome"]["result"], serde_json::json!({"status": "diverged", "ahead": 1, "behind": 1, "conflicts": 0}));
+                assert_eq!(
+                    res["outcome"]["result"],
+                    serde_json::json!({"status": "diverged", "ahead": 1, "behind": 1, "conflicts": 0})
+                );
                 assert_eq!(r.git(&["rev-parse", "diverged"]), tip);
                 let git_dir = crate::platform::fs::canonicalize(r.path().join(".git")).unwrap();
-                assert!(crate::journal::JournalStore::new(data.path(), &git_dir, &crate::platform::fs::canonicalize(r.path()).unwrap()).load().unwrap().undo.is_empty());
+                assert!(
+                    crate::journal::JournalStore::new(
+                        data.path(),
+                        &git_dir,
+                        &crate::platform::fs::canonicalize(r.path()).unwrap()
+                    )
+                    .load()
+                    .unwrap()
+                    .undo
+                    .is_empty()
+                );
             }
             PullMode::FfOrMerge => {
                 assert_eq!(res["outcome"]["result"]["status"], "merged");
@@ -466,9 +633,15 @@ async fn up_to_date_and_ahead_change_nothing() {
     r.switch("dev");
     let (api, _data) = api();
     let id = open(&api, r.path()).await;
-    assert_eq!(api.dispatch(pull(id, &r, None, PullMode::FfOnly)).await.unwrap()["outcome"]["result"], serde_json::json!({"status": "upToDate", "ahead": 0}));
+    assert_eq!(
+        api.dispatch(pull(id, &r, None, PullMode::FfOnly)).await.unwrap()["outcome"]["result"],
+        serde_json::json!({"status": "upToDate", "ahead": 0})
+    );
     r.commit("ahead");
-    assert_eq!(api.dispatch(pull(id, &r, None, PullMode::FfOnly)).await.unwrap()["outcome"]["result"], serde_json::json!({"status": "upToDate", "ahead": 1}));
+    assert_eq!(
+        api.dispatch(pull(id, &r, None, PullMode::FfOnly)).await.unwrap()["outcome"]["result"],
+        serde_json::json!({"status": "upToDate", "ahead": 1})
+    );
 }
 
 /// The Sync row on a branch that isn't checked out: ff-only, as a CAS.
@@ -522,7 +695,13 @@ async fn a_conflicted_pull_pauses_on_the_upstream() {
         let res = api.dispatch(pull(id, &r, None, mode)).await.unwrap();
         assert_eq!(res["outcome"]["result"], serde_json::json!({"status": "stopped", "kind": kind, "files": 1}));
         let git_dir = crate::platform::fs::canonicalize(r.path().join(".git")).unwrap();
-        let journal = crate::journal::JournalStore::new(data.path(), &git_dir, &crate::platform::fs::canonicalize(r.path()).unwrap()).load().unwrap();
+        let journal = crate::journal::JournalStore::new(
+            data.path(),
+            &git_dir,
+            &crate::platform::fs::canonicalize(r.path()).unwrap(),
+        )
+        .load()
+        .unwrap();
         let paused = journal.paused().and_then(|e| e.paused.clone()).expect("paused");
         assert_eq!(paused.target, "origin/diverged");
     }
@@ -544,7 +723,10 @@ async fn a_pull_announces_the_fetched_refs_even_when_nothing_local_moves() {
         events.push(ev);
     }
     assert!(events.contains(&crate::events::AppEvent::RefsUpdated { repo: id }), "{events:?}");
-    assert!(events.iter().any(|e| matches!(e, crate::events::AppEvent::OpProgress { percent: Some(_), .. })), "the fetch's progress: {events:?}");
+    assert!(
+        events.iter().any(|e| matches!(e, crate::events::AppEvent::OpProgress { percent: Some(_), .. })),
+        "the fetch's progress: {events:?}"
+    );
 }
 
 fn dirty_split(r: &TestRepo) -> (String, String) {
@@ -601,7 +783,17 @@ async fn undo_of_a_pull_of_a_branch_that_isnt_checked_out() {
     let res = api.dispatch(pull(id, &r, Some("main"), PullMode::FfOnly)).await.unwrap();
     assert_eq!(res["journal"]["undo"]["label"], "pull main");
     let entry = res["journal"]["undo"]["entry"].as_u64().unwrap();
-    api.dispatch(Request::Undo { repo: id, worktree: wt(r.path()), entry, confirm: None, confirm_autostash: None, without_index: None, confirm_discard: None }).await.unwrap();
+    api.dispatch(Request::Undo {
+        repo: id,
+        worktree: wt(r.path()),
+        entry,
+        confirm: None,
+        confirm_autostash: None,
+        without_index: None,
+        confirm_discard: None,
+    })
+    .await
+    .unwrap();
     assert_eq!(r.git(&["rev-parse", "main"]), before);
     assert_eq!(r.git(&["branch", "--show-current"]), "dev");
 }
@@ -649,14 +841,21 @@ async fn follow_tags_sends_the_branchs_annotated_tags_unless_turned_off() {
     let id = open(&api, r.path()).await;
     let origin = r.root().join("origin.git");
     api.dispatch(push(id, &r, "dev")).await.unwrap();
-    assert_eq!(r.git_in(&origin, &["rev-parse", "refs/tags/v-dev"]), r.git(&["rev-parse", "refs/tags/v-dev"]), "on by default");
+    assert_eq!(
+        r.git_in(&origin, &["rev-parse", "refs/tags/v-dev"]),
+        r.git(&["rev-parse", "refs/tags/v-dev"]),
+        "on by default"
+    );
     let mut s = api.store().state().settings;
     s.push_follow_tags = false;
     api.store().save_settings(s);
     r.commit("again");
     r.tag("v-dev-2", "HEAD");
     api.dispatch(push(id, &r, "dev")).await.unwrap();
-    assert!(r.try_git_in(&origin, &["rev-parse", "--verify", "-q", "refs/tags/v-dev-2"]).is_err(), "off: the branch alone");
+    assert!(
+        r.try_git_in(&origin, &["rev-parse", "--verify", "-q", "refs/tags/v-dev-2"]).is_err(),
+        "off: the branch alone"
+    );
 }
 
 // --- repeated rewrites, and a branch pushed without tracking ---
@@ -665,7 +864,16 @@ async fn rebase_again(api: &Api, id: u32, r: &TestRepo, branch: &str, msg: &str)
     r.switch("main");
     r.commit(msg);
     r.switch(branch);
-    let req = Request::Integrate { repo: id, worktree: wt(r.path()), kind: crate::write::integrate::IntegrateKind::Rebase, target: "main".into(), update_refs: None, expect: Default::default(), ff_only: None, confirm: Default::default() };
+    let req = Request::Integrate {
+        repo: id,
+        worktree: wt(r.path()),
+        kind: crate::write::integrate::IntegrateKind::Rebase,
+        target: "main".into(),
+        update_refs: None,
+        expect: Default::default(),
+        ff_only: None,
+        confirm: Default::default(),
+    };
     api.dispatch(req).await.unwrap();
 }
 
@@ -690,7 +898,15 @@ async fn the_upstream_survives_repeated_rewrites_and_push_forces_with_the_first_
     api.dispatch(Request::Fetch { repo: id, background: false, remote: None, mr_head: None }).await.unwrap();
     rebase_again(&api, id, &r, "dev", "Main moves on again").await;
     assert_eq!(upstream(), want, "the second rebase");
-    let amend = Request::Commit { repo: id, worktree: wt(r.path()), summary: "Dev work, reworded".into(), description: String::new(), amend: true, stage_all: false, expect: Default::default() };
+    let amend = Request::Commit {
+        repo: id,
+        worktree: wt(r.path()),
+        summary: "Dev work, reworded".into(),
+        description: String::new(),
+        amend: true,
+        stage_all: false,
+        expect: Default::default(),
+    };
     api.dispatch(amend).await.unwrap();
     assert_eq!(upstream(), want, "the amend");
     assert_eq!(push_target_shown(&api, id, "dev").await, "origin/dev");
@@ -753,7 +969,11 @@ async fn commits_on_the_namesake_the_branch_never_had_are_never_forced_away() {
         let theirs = origin(&r, "topic");
         let mine = r.git(&["rev-parse", "topic"]);
         let err = api.dispatch(push(id, &r, "topic")).await.unwrap_err();
-        assert_eq!((err.kind, err.message.as_str()), (GbErrorKind::NonFastForward, "origin/topic has commits topic doesn't have"), "fetched: {fetched}");
+        assert_eq!(
+            (err.kind, err.message.as_str()),
+            (GbErrorKind::NonFastForward, "origin/topic has commits topic doesn't have"),
+            "fetched: {fetched}"
+        );
         assert_eq!(origin(&r, "topic"), theirs, "the remote keeps its commits");
         assert_eq!(r.git(&["rev-parse", "topic"]), mine, "the branch is untouched");
         assert_eq!(lease_args(&api).len(), usize::from(!fetched), "a lease only when one was recorded");
@@ -781,5 +1001,9 @@ fn a_namesake_is_the_push_target_only_without_an_upstream_and_with_one_obvious_r
     r.git(&["config", "branch.topic.merge", "refs/heads/main"]);
     assert_eq!(target(&r), None, "a local upstream stays one");
     r.git(&["config", "branch.topic.remote", "team"]);
-    assert_eq!(target(&r), Some((PushTarget { remote: "team".into(), branch: "main".into() }, false)), "the upstream wins");
+    assert_eq!(
+        target(&r),
+        Some((PushTarget { remote: "team".into(), branch: "main".into() }, false)),
+        "the upstream wins"
+    );
 }

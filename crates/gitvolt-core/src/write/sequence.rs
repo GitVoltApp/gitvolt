@@ -6,18 +6,18 @@
 //!   the commit panel's Continue, Skip and Abort (`PickControl`) settle it.
 //! - Without committing: see `run_no_commit`.
 
-use crate::api::{blocking, Api};
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::api::{Api, blocking};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::in_progress::InProgress;
 use crate::journal::autostash::{AutostashRule, AutostashSpec};
 use crate::journal::{PausedKind, UndoKind};
-use crate::write::integrate::{head_branch, BranchLabel};
+use crate::write::integrate::{BranchLabel, head_branch};
 use crate::write::types::{Confirm, Expect, WriteResult};
-use crate::write::{run_write, Pause, Plan, Pre, WriteCx, WriteIntent};
+use crate::write::{Pause, Plan, Pre, WriteCx, WriteIntent, run_write};
 use gix::ObjectId;
-use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use ts_rs::TS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -79,10 +79,16 @@ pub(crate) fn what(oids: &[String]) -> String {
 /// out of scope).
 fn pickable(repo: &gix::Repository, hex: &str) -> Result<ObjectId, GbError> {
     let short: String = hex.chars().take(7).collect();
-    let id = ObjectId::from_hex(hex.as_bytes()).map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {hex}")))?;
-    let commit = repo.find_commit(id).map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{short} isn't a commit in this repository")))?;
+    let id = ObjectId::from_hex(hex.as_bytes())
+        .map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {hex}")))?;
+    let commit = repo
+        .find_commit(id)
+        .map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{short} isn't a commit in this repository")))?;
     if commit.parent_ids().count() > 1 {
-        return Err(GbError::new(GbErrorKind::InvalidInput, format!("{short} is a merge commit: GitVolt doesn't cherry-pick or revert merges")));
+        return Err(GbError::new(
+            GbErrorKind::InvalidInput,
+            format!("{short} is a merge commit: GitVolt doesn't cherry-pick or revert merges"),
+        ));
     }
     Ok(id)
 }
@@ -175,14 +181,18 @@ impl SequenceIntent {
         }
         self.widen(cx, &before_dirty).await;
         let snap = cx.snapshot.clone().ok_or_else(|| GbError::other("the pick has no snapshot"))?;
-        cx.after = Some(crate::journal::snapshot::create(&cx.snapshots(), &self.label(), &snap.paths, &snap.untracked).await?);
+        cx.after =
+            Some(crate::journal::snapshot::create(&cx.snapshots(), &self.label(), &snap.paths, &snap.untracked).await?);
         Ok(SequenceOutcome::Done { commits: applied, committed: false })
     }
 
     /// `--quit` whatever git left in progress (REVERT_HEAD, CHERRY_PICK_HEAD), keeping the
     /// index and the files.
     async fn quit_in_progress(&self, cx: &mut WriteCx<'_>) -> Result<(), GbError> {
-        if matches!(crate::in_progress::read(cx.root).ok().flatten(), Some(InProgress::CherryPick { .. } | InProgress::Revert { .. })) {
+        if matches!(
+            crate::in_progress::read(cx.root).ok().flatten(),
+            Some(InProgress::CherryPick { .. } | InProgress::Revert { .. })
+        ) {
             uncancellable(cx, [self.kind.git(), "--quit"]).await?;
         }
         Ok(())
@@ -211,7 +221,13 @@ impl SequenceIntent {
                 return Vec::new();
             }
         };
-        let changed: BTreeSet<String> = now.tracked.into_iter().chain(now.untracked).chain(now.unmerged).filter(|p| !before_dirty.contains(p)).collect();
+        let changed: BTreeSet<String> = now
+            .tracked
+            .into_iter()
+            .chain(now.untracked)
+            .chain(now.unmerged)
+            .filter(|p| !before_dirty.contains(p))
+            .collect();
         let Some(snap) = cx.snapshot.as_mut() else { return changed.into_iter().collect() };
         let extra: Vec<String> = changed.iter().filter(|p| !snap.paths.contains(p)).cloned().collect();
         if !extra.is_empty() {
@@ -231,7 +247,13 @@ impl SequenceIntent {
 /// The paths `hex` changes against its first parent (a root commit: its whole tree).
 fn commit_paths(repo: &gix::Repository, hex: &str) -> Result<BTreeSet<String>, GbError> {
     let id = ObjectId::from_hex(hex.as_bytes()).map_err(gix_err)?;
-    let parent = repo.find_commit(id).map_err(gix_err)?.parent_ids().next().map(|p| p.detach()).unwrap_or_else(|| repo.empty_tree().id);
+    let parent = repo
+        .find_commit(id)
+        .map_err(gix_err)?
+        .parent_ids()
+        .next()
+        .map(|p| p.detach())
+        .unwrap_or_else(|| repo.empty_tree().id);
     crate::write::precheck::tree_diff_paths(repo, parent, id)
 }
 
@@ -287,12 +309,24 @@ impl WriteIntent for SequenceIntent {
             // they refuse.
             let dirty = crate::write::precheck::dirty(&pre.api.cli, pre.root).await?;
             if let Some(p) = dirty.tracked.iter().chain(&dirty.untracked).find(|p| paths.contains(*p)) {
-                return Err(GbError::new(GbErrorKind::DirtyWorktree, format!("Commit or stash your changes to {p} first: the {} changes it too", self.kind.git())));
+                return Err(GbError::new(
+                    GbErrorKind::DirtyWorktree,
+                    format!("Commit or stash your changes to {p} first: the {} changes it too", self.kind.git()),
+                ));
             }
             return Ok(Plan { snapshot: Some((paths.into_iter().collect(), Vec::new())), ..Plan::default() });
         }
         // P is what the picks touch, so an untracked file there is stashed too.
-        Ok(Plan { autostash: Some(AutostashSpec { rule: AutostashRule::Touching(paths.into_iter().collect()), target: None, op: self.label.get(), target_name: Some(what(&self.oids)), moved: None }), ..Plan::default() })
+        Ok(Plan {
+            autostash: Some(AutostashSpec {
+                rule: AutostashRule::Touching(paths.into_iter().collect()),
+                target: None,
+                op: self.label.get(),
+                target_name: Some(what(&self.oids)),
+                moved: None,
+            }),
+            ..Plan::default()
+        })
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<SequenceOutcome, GbError> {
         if self.no_commit {
@@ -363,7 +397,12 @@ async fn uncancellable<const N: usize>(cx: &mut WriteCx<'_>, args: [&str; N]) ->
 
 /// One `git cherry-pick` / `git revert --no-edit` over `oids` (in the order git applies them).
 /// Stopped with the operation still in progress, it pauses with `what` as the banner's target.
-async fn run_sequence(cx: &mut WriteCx<'_>, kind: SequenceKind, oids: &[String], what: &str) -> Result<SequenceOutcome, GbError> {
+async fn run_sequence(
+    cx: &mut WriteCx<'_>,
+    kind: SequenceKind,
+    oids: &[String],
+    what: &str,
+) -> Result<SequenceOutcome, GbError> {
     let old = cx.before.head.oid.clone().unwrap_or_default();
     // One there already isn't this run's to drop (git refuses to start over it anyway).
     let had_sequencer = sequencer_dir(cx.root).await?.exists();
@@ -386,7 +425,8 @@ async fn run_sequence(cx: &mut WriteCx<'_>, kind: SequenceKind, oids: &[String],
     if let Err(e) = &res
         && cancelled(e, cx)
         && !had_sequencer
-        && (crate::in_progress::read(cx.root).ok().flatten().is_some() || sequencer_dir(cx.root).await.is_ok_and(|d| d.exists()))
+        && (crate::in_progress::read(cx.root).ok().flatten().is_some()
+            || sequencer_dir(cx.root).await.is_ok_and(|d| d.exists()))
     {
         match uncancellable(cx, [kind.git(), "--abort"]).await {
             Ok(()) => {
@@ -409,7 +449,8 @@ async fn run_sequence(cx: &mut WriteCx<'_>, kind: SequenceKind, oids: &[String],
                     let mut e = e.clone();
                     let n = applied(cx, &old).await;
                     if n > 0 {
-                        e.message = format!("{} ({n} of {} applied, the rest weren't)", e.message.trim_end(), oids.len());
+                        e.message =
+                            format!("{} ({n} of {} applied, the rest weren't)", e.message.trim_end(), oids.len());
                     }
                     return Err(e);
                 }
@@ -421,14 +462,27 @@ async fn run_sequence(cx: &mut WriteCx<'_>, kind: SequenceKind, oids: &[String],
         Ok(_) => Ok(SequenceOutcome::Done { commits: applied(cx, &old).await, committed: true }),
         Err(e) => match crate::in_progress::read(cx.root).ok().flatten() {
             Some(InProgress::CherryPick { conflicted, head, .. } | InProgress::Revert { conflicted, head, .. }) => {
-                cx.paused = Some(Pause { kind: kind.paused(), target: what.to_string(), target_oid: None, put_back: Vec::new(), picked: oids.to_vec(), irebase: None });
+                cx.paused = Some(Pause {
+                    kind: kind.paused(),
+                    target: what.to_string(),
+                    target_oid: None,
+                    put_back: Vec::new(),
+                    picked: oids.to_vec(),
+                    irebase: None,
+                });
                 // A Cancel whose abort failed leaves it paused where git stopped.
                 if cancelled(&e, cx) {
                     return Err(e);
                 }
                 // No conflicts, so the commit itself failed: its error goes with it.
                 let error = Some(e.message.trim().to_string()).filter(|m| conflicted == 0 && !m.is_empty());
-                Ok(SequenceOutcome::Stopped { files: conflicted, at: head, applied: applied(cx, &old).await, committed: true, error })
+                Ok(SequenceOutcome::Stopped {
+                    files: conflicted,
+                    at: head,
+                    applied: applied(cx, &old).await,
+                    committed: true,
+                    error,
+                })
             }
             _ => {
                 // Failed part-way with nothing in progress. The commits that went in
@@ -460,7 +514,16 @@ async fn applied(cx: &WriteCx<'_>, old: &str) -> u32 {
 /// `CherryPick` / `Revert`. The label names HEAD's branch as seen now, and settles
 /// under the lock.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn sequence(api: &Api, repo: u32, worktree: &str, kind: SequenceKind, oids: Vec<String>, no_commit: bool, expect: Expect, confirm: Confirm) -> Result<WriteResult<SequenceOutcome>, GbError> {
+pub(crate) async fn sequence(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    kind: SequenceKind,
+    oids: Vec<String>,
+    no_commit: bool,
+    expect: Expect,
+    confirm: Confirm,
+) -> Result<WriteResult<SequenceOutcome>, GbError> {
     let root = std::path::PathBuf::from(worktree);
     let seen = blocking(move || Ok(gix::open(&root).ok().and_then(|r| head_branch(&r)))).await?;
     let w = what(&oids);

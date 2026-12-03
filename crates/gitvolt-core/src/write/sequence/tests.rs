@@ -1,7 +1,7 @@
 use crate::error::GbErrorKind;
 use crate::testing::TestRepo;
 use crate::write::test_support::{api, call, journal_step, open, repo, wt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// main: `one`; `feature` adds f1, f2, f3 in three commits. HEAD: main. Oids oldest first.
 fn three_on_feature() -> (TestRepo, Vec<String>) {
@@ -104,7 +104,13 @@ async fn merges_detached_heads_empty_requests_and_operations_in_progress_are_ref
     let api = api(data.path());
     let id = open(&api, &r).await;
     let e = call(&api, "cherryPick", req(id, &r, std::slice::from_ref(&merge), false)).await.unwrap_err();
-    assert_eq!((e.kind, e.message), (GbErrorKind::InvalidInput, format!("{} is a merge commit: GitVolt doesn't cherry-pick or revert merges", &merge[..7])));
+    assert_eq!(
+        (e.kind, e.message),
+        (
+            GbErrorKind::InvalidInput,
+            format!("{} is a merge commit: GitVolt doesn't cherry-pick or revert merges", &merge[..7])
+        )
+    );
     let e = call(&api, "revert", req(id, &r, &[], false)).await.unwrap_err();
     assert_eq!(e.message, "Nothing to revert");
     r.git(&["switch", "-q", "--detach", "main"]);
@@ -130,11 +136,15 @@ async fn a_paused_pick_keeps_the_autostash_until_continue() {
     let id = open(&api, &r).await;
     let res = call(&api, "cherryPick", req(id, &r, std::slice::from_ref(&fix), false)).await.unwrap();
     assert_eq!(res["outcome"], json!({"status": "stopped", "files": 1, "at": fix, "applied": 0, "committed": true}));
-    assert_eq!((res["journal"]["paused"]["kind"].as_str(), res["journal"]["paused"]["target"].as_str()), (Some("cherryPick"), Some(&fix[..7])));
+    assert_eq!(
+        (res["journal"]["paused"]["kind"].as_str(), res["journal"]["paused"]["target"].as_str()),
+        (Some("cherryPick"), Some(&fix[..7]))
+    );
     assert_eq!(std::fs::read_to_string(r.path().join("a.txt")).unwrap(), "a\n", "stashed while paused");
     r.write("c.txt", "resolved\n");
     r.git(&["add", "c.txt"]);
-    let res = call(&api, "pickControl", json!({"repo": id, "worktree": wt(r.path()), "action": "continue"})).await.unwrap();
+    let res =
+        call(&api, "pickControl", json!({"repo": id, "worktree": wt(r.path()), "action": "continue"})).await.unwrap();
     assert_eq!(res["outcome"], json!({"status": "done"}));
     assert!(res["journal"]["paused"].is_null());
     assert_eq!(res["journal"]["undo"]["label"], format!("cherry-pick {} onto main", &fix[..7]));
@@ -177,7 +187,8 @@ async fn a_revert_conflict_pauses_and_abort_drops_the_entry() {
     let res = call(&api, "revert", req(id, &r, std::slice::from_ref(&two), false)).await.unwrap();
     assert_eq!(res["outcome"]["status"], "stopped");
     assert_eq!(res["journal"]["paused"]["kind"], "revert");
-    let res = call(&api, "pickControl", json!({"repo": id, "worktree": wt(r.path()), "action": "abort"})).await.unwrap();
+    let res =
+        call(&api, "pickControl", json!({"repo": id, "worktree": wt(r.path()), "action": "abort"})).await.unwrap();
     assert_eq!(res["outcome"], json!({"status": "aborted"}));
     assert_eq!(r.git(&["rev-parse", "HEAD"]), head);
     let s = state(&api, id, &r).await;
@@ -238,7 +249,10 @@ async fn a_pick_whose_commit_fails_stops_with_the_error() {
     assert_eq!((&o["status"], &o["files"], &o["committed"]), (&json!("stopped"), &json!(0), &json!(true)), "{o}");
     assert!(o["error"].as_str().is_some_and(|m| m.contains("gpg") || m.contains("sign")), "{o}");
     assert_eq!(r.git(&["status", "--porcelain"]), "A  f2.txt");
-    assert!(matches!(crate::in_progress::read(r.path()).unwrap(), Some(crate::in_progress::InProgress::CherryPick { .. })));
+    assert!(matches!(
+        crate::in_progress::read(r.path()).unwrap(),
+        Some(crate::in_progress::InProgress::CherryPick { .. })
+    ));
 }
 
 /// `revert --no-commit` leaves REVERT_HEAD for a later `git commit`;
@@ -271,7 +285,10 @@ async fn without_committing_refuses_over_your_own_changes_to_the_same_files() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let e = call(&api, "cherryPick", req(id, &r, &newest_first(&oids), true)).await.unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::DirtyWorktree, "Commit or stash your changes to f2.txt first: the cherry-pick changes it too"));
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (GbErrorKind::DirtyWorktree, "Commit or stash your changes to f2.txt first: the cherry-pick changes it too")
+    );
     assert_eq!(r.git(&["status", "--porcelain"]), "?? f2.txt");
     assert_eq!(std::fs::read_to_string(r.path().join("f2.txt")).unwrap(), "mine\n");
 }
@@ -292,12 +309,26 @@ async fn a_conflict_without_committing_stops_and_undo_restores() {
     assert!(crate::in_progress::read(r.path()).unwrap().is_none());
     // The question first: nothing changes.
     let e = journal_step(&api, id, r.path(), "undo").await.unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::Conflict, "Undo the stopped cherry-pick? Its changes are discarded, including anything you resolved since."));
-    assert_eq!(e.detail, Some(crate::error::ErrorDetail::UndoStoppedPick { op: "cherry-pick".into(), arm: "Click again to undo: discards the stopped cherry-pick's changes".into() }));
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (
+            GbErrorKind::Conflict,
+            "Undo the stopped cherry-pick? Its changes are discarded, including anything you resolved since."
+        )
+    );
+    assert_eq!(
+        e.detail,
+        Some(crate::error::ErrorDetail::UndoStoppedPick {
+            op: "cherry-pick".into(),
+            arm: "Click again to undo: discards the stopped cherry-pick's changes".into()
+        })
+    );
     assert_eq!(r.git(&["diff", "--name-only", "--diff-filter=U"]), "c.txt", "asked before anything is written");
     // Confirmed: P goes back as it was, the unmerged path included, and nothing is stashed.
     let entry = state(&api, id, &r).await["undo"]["entry"].clone();
-    call(&api, "undo", json!({"repo": id, "worktree": wt(r.path()), "entry": entry, "confirmDiscard": true})).await.unwrap();
+    call(&api, "undo", json!({"repo": id, "worktree": wt(r.path()), "entry": entry, "confirmDiscard": true}))
+        .await
+        .unwrap();
     assert_eq!(r.git(&["status", "--porcelain"]), "");
     assert_eq!(std::fs::read_to_string(r.path().join("c.txt")).unwrap(), "main\n");
     assert_eq!(r.git(&["stash", "list"]), "", "no autostash");
@@ -314,18 +345,32 @@ async fn a_normal_entry_still_refuses_unmerged_paths() {
     r.write("c.txt", "dirty\n");
     let api = api(data.path());
     let id = open(&api, &r).await;
-    call(&api, "discard", json!({"repo": id, "worktree": wt(r.path()), "scope": {"kind": "paths", "paths": ["c.txt"]}})).await.unwrap();
+    call(
+        &api,
+        "discard",
+        json!({"repo": id, "worktree": wt(r.path()), "scope": {"kind": "paths", "paths": ["c.txt"]}}),
+    )
+    .await
+    .unwrap();
     // c.txt unmerged, with nothing in progress.
     assert!(r.try_git(&["merge", "feature"]).is_err());
     r.git(&["merge", "--quit"]);
     assert_eq!(r.git(&["diff", "--name-only", "--diff-filter=U"]), "c.txt");
     let entry = state(&api, id, &r).await["undo"]["entry"].clone();
-    let e = call(&api, "undo", json!({"repo": id, "worktree": wt(r.path()), "entry": entry, "confirmDiscard": true, "confirmAutostash": true})).await.unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InProgress, "c.txt has merge conflicts: resolve conflicts first"));
+    let e = call(
+        &api,
+        "undo",
+        json!({"repo": id, "worktree": wt(r.path()), "entry": entry, "confirmDiscard": true, "confirmAutostash": true}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (GbErrorKind::InProgress, "c.txt has merge conflicts: resolve conflicts first")
+    );
     assert_eq!(r.git(&["diff", "--name-only", "--diff-filter=U"]), "c.txt", "the conflict is left alone");
     assert_eq!(state(&api, id, &r).await["undo"]["entry"], entry, "still on the undo stack");
 }
-
 
 /// `two_sides`, plus "Add m" (m.txt) on top of feature. Returns (repo, "Fix x", "Add m").
 fn conflict_then_clean() -> (TestRepo, String, String) {
@@ -388,10 +433,19 @@ async fn an_untracked_file_where_a_pick_adds_one_is_stashed_first() {
     r.write("f2.txt", "mine\n");
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let res = call(&api, "cherryPick", json!({"repo": id, "worktree": wt(r.path()), "oids": newest_first(&oids[..2]), "confirm": {"autostash": true}})).await.unwrap();
+    let res = call(
+        &api,
+        "cherryPick",
+        json!({"repo": id, "worktree": wt(r.path()), "oids": newest_first(&oids[..2]), "confirm": {"autostash": true}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(res["outcome"], json!({"status": "done", "commits": 2, "committed": true}));
     assert!(!sequencer(&r));
-    assert!(r.git(&["stash", "list", "--format=%gs"]).contains("autostash before cherry-pick 2 commits onto main"), "the file is kept in the stash");
+    assert!(
+        r.git(&["stash", "list", "--format=%gs"]).contains("autostash before cherry-pick 2 commits onto main"),
+        "the file is kept in the stash"
+    );
 }
 
 /// A pick that fails part-way with nothing in progress (here a post-commit hook
@@ -519,7 +573,6 @@ async fn skip_drops_the_stopped_commit_and_applies_the_rest() {
     assert_eq!(r.git(&["rev-parse", "main"]), before);
 }
 
-
 /// Finding A: a Cancel mid-sequence (here while a post-commit hook sleeps) still drops git's
 /// sequencer: the quit doesn't run under the fired token.
 #[tokio::test(flavor = "multi_thread")]
@@ -557,7 +610,10 @@ async fn a_cancelled_sequence_leaves_no_sequencer() {
     } else {
         assert!(s["undo"].is_null());
     }
-    assert!(call(&api, "cherryPick", req(id, &r, std::slice::from_ref(&oids[2]), false)).await.is_ok(), "nothing blocks the next pick");
+    assert!(
+        call(&api, "cherryPick", req(id, &r, std::slice::from_ref(&oids[2]), false)).await.is_ok(),
+        "nothing blocks the next pick"
+    );
 }
 
 /// Finding B: a revert's message may name the commit abbreviated (`revert.reference`).
@@ -570,16 +626,27 @@ fn a_revert_naming_its_commit_abbreviated_counts() {
     let x = r.git(&["rev-parse", "HEAD"]);
     let base = x.clone();
     r.git(&["rm", "-q", "x.txt"]);
-    r.git(&["commit", "-q", "-m", &format!("Revert \"Add x\"\n\nThis reverts commit {} (Add x, 2026-10-03).", &x[..9])]);
+    r.git(&[
+        "commit",
+        "-q",
+        "-m",
+        &format!("Revert \"Add x\"\n\nThis reverts commit {} (Add x, 2026-10-03).", &x[..9]),
+    ]);
     let tip = r.git(&["rev-parse", "HEAD"]);
     let repo = gix::open(r.path()).unwrap();
     let id = |h: &str| gix::ObjectId::from_hex(h.as_bytes()).unwrap();
     assert!(crate::write::settle::reverts_only(&repo, id(&tip), id(&base), std::slice::from_ref(&x)).unwrap());
     let other = r.git(&["rev-parse", "HEAD~2"]);
-    assert!(!crate::write::settle::reverts_only(&repo, id(&tip), id(&base), &[other]).unwrap(), "another commit's revert doesn't count");
+    assert!(
+        !crate::write::settle::reverts_only(&repo, id(&tip), id(&base), &[other]).unwrap(),
+        "another commit's revert doesn't count"
+    );
     r.git(&["commit", "-q", "--allow-empty", "-m", &format!("This reverts commit {}", &x[..6])]);
     let short = r.git(&["rev-parse", "HEAD"]);
-    assert!(!crate::write::settle::reverts_only(&repo, id(&short), id(&tip), std::slice::from_ref(&x)).unwrap(), "6 digits are too few");
+    assert!(
+        !crate::write::settle::reverts_only(&repo, id(&short), id(&tip), std::slice::from_ref(&x)).unwrap(),
+        "6 digits are too few"
+    );
 }
 
 /// Finding C: an untracked file where a pick puts a directory is stashed too.
@@ -596,10 +663,19 @@ async fn an_untracked_file_where_a_pick_puts_a_directory_is_stashed() {
     r.write("d", "mine\n");
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let res = call(&api, "cherryPick", json!({"repo": id, "worktree": wt(r.path()), "oids": [add], "confirm": {"autostash": true}})).await.unwrap();
+    let res = call(
+        &api,
+        "cherryPick",
+        json!({"repo": id, "worktree": wt(r.path()), "oids": [add], "confirm": {"autostash": true}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(res["outcome"], json!({"status": "done", "commits": 1, "committed": true}));
     assert!(!sequencer(&r));
-    assert!(r.git(&["stash", "list", "--format=%gs"]).contains("autostash before cherry-pick"), "the file is kept in the stash");
+    assert!(
+        r.git(&["stash", "list", "--format=%gs"]).contains("autostash before cherry-pick"),
+        "the file is kept in the stash"
+    );
 }
 
 /// A commit already in HEAD's history, whose revert came after it, picks again: it's back.
@@ -620,7 +696,6 @@ async fn a_reverted_commit_in_heads_history_cherry_picks_again() {
     assert_eq!(std::fs::read_to_string(r.path().join("x.txt")).unwrap(), "x\n");
     assert_eq!(r.git(&["log", "-1", "--format=%s"]), "Add x");
 }
-
 
 /// Finding D: a stop on commit 2 of 3; the user then edits a file only commit 3 changes.
 /// The Undo discards what the attempted commits did, but that edit is the user's: it asks,
@@ -656,12 +731,18 @@ async fn a_stopped_pick_undo_keeps_edits_to_paths_of_commits_that_never_ran() {
     r.write("z.txt", "mine\n");
     r.write("w.txt", "new\n");
     let entry = state(&api, id, &r).await["undo"]["entry"].clone();
-    call(&api, "undo", json!({"repo": id, "worktree": wt(r.path()), "entry": entry, "confirmDiscard": true})).await.unwrap();
+    call(&api, "undo", json!({"repo": id, "worktree": wt(r.path()), "entry": entry, "confirmDiscard": true}))
+        .await
+        .unwrap();
     assert_eq!(std::fs::read_to_string(r.path().join("c.txt")).unwrap(), "main\n");
     assert!(!r.path().join("n.txt").exists());
     assert_eq!(r.git(&["diff", "--name-only", "--diff-filter=U"]), "");
     assert_eq!(std::fs::read_to_string(r.path().join("z.txt")).unwrap(), "mine\n", "the edit survives, in place");
-    assert_eq!(std::fs::read_to_string(r.path().join("w.txt")).unwrap(), "new\n", "a new file where a commit that never ran adds one stays");
+    assert_eq!(
+        std::fs::read_to_string(r.path().join("w.txt")).unwrap(),
+        "new\n",
+        "a new file where a commit that never ran adds one stays"
+    );
     assert_eq!(r.git(&["status", "--porcelain"]), " M z.txt\n?? w.txt");
     assert_eq!(r.git(&["stash", "list"]), "", "nothing needed a stash");
 }
@@ -687,7 +768,10 @@ async fn without_committing_covers_a_rename_followed_path() {
     let id = open(&api, &r).await;
     let res = call(&api, "cherryPick", req(id, &r, std::slice::from_ref(&edit), true)).await.unwrap();
     assert_eq!(res["outcome"], json!({"status": "done", "commits": 1, "committed": false}));
-    assert!(std::fs::read_to_string(r.path().join("y.txt")).unwrap().starts_with("line one\n"), "git followed the rename");
+    assert!(
+        std::fs::read_to_string(r.path().join("y.txt")).unwrap().starts_with("line one\n"),
+        "git followed the rename"
+    );
     journal_step(&api, id, r.path(), "undo").await.unwrap();
     assert_eq!(r.git(&["status", "--porcelain"]), "", "y.txt restored too");
     assert_eq!(std::fs::read_to_string(r.path().join("y.txt")).unwrap(), body);
@@ -727,13 +811,17 @@ async fn a_stopped_undo_covers_a_rename_followed_change_on_a_later_commits_path(
     let id = open(&api, &r).await;
     let res = call(&api, "cherryPick", req(id, &r, &[add_y, fix.clone(), edit], true)).await.unwrap();
     assert_eq!(res["outcome"], json!({"status": "stopped", "files": 1, "at": fix, "applied": 1, "committed": false}));
-    assert!(std::fs::read_to_string(r.path().join("y.txt")).unwrap().starts_with("line one\n"), "git followed the rename");
+    assert!(
+        std::fs::read_to_string(r.path().join("y.txt")).unwrap().starts_with("line one\n"),
+        "git followed the rename"
+    );
     let entry = state(&api, id, &r).await["undo"]["entry"].clone();
-    call(&api, "undo", json!({"repo": id, "worktree": wt(r.path()), "entry": entry, "confirmDiscard": true})).await.unwrap();
+    call(&api, "undo", json!({"repo": id, "worktree": wt(r.path()), "entry": entry, "confirmDiscard": true}))
+        .await
+        .unwrap();
     assert_eq!(r.git(&["status", "--porcelain"]), "", "y.txt restored too");
     assert_eq!(std::fs::read_to_string(r.path().join("y.txt")).unwrap(), body);
 }
-
 
 /// Final fix 1: a revert's message rewritten at Continue (its "This reverts commit" line
 /// gone) still completes it: one Undo takes both reverts back.
@@ -759,7 +847,8 @@ async fn a_revert_continued_with_a_rewritten_message_keeps_its_undo() {
     assert_eq!(res["outcome"]["status"], "stopped");
     r.write("c.txt", "resolved\n");
     r.git(&["add", "c.txt"]);
-    let params = json!({"repo": id, "worktree": wt(r.path()), "action": "continue", "message": "Put c back\n\nRewritten."});
+    let params =
+        json!({"repo": id, "worktree": wt(r.path()), "action": "continue", "message": "Put c back\n\nRewritten."});
     let res = call(&api, "pickControl", params).await.unwrap();
     assert_eq!(res["outcome"], json!({"status": "done"}));
     assert_eq!(r.git(&["log", "--format=%s", "-2"]), "Revert \"Add s\"\nPut c back");
@@ -822,7 +911,9 @@ async fn without_committing_a_later_failure_undoes_only_what_went_in() {
     let e = journal_step(&api, id, r.path(), "undo").await.unwrap_err();
     assert_eq!(e.kind, GbErrorKind::Conflict, "the stopped pick's question: {}", e.message);
     let entry = state(&api, id, &r).await["undo"]["entry"].clone();
-    call(&api, "undo", json!({"repo": id, "worktree": wt(r.path()), "entry": entry, "confirmDiscard": true})).await.unwrap();
+    call(&api, "undo", json!({"repo": id, "worktree": wt(r.path()), "entry": entry, "confirmDiscard": true}))
+        .await
+        .unwrap();
     assert_eq!(r.git(&["status", "--porcelain"]), " M y.txt");
     assert_eq!(std::fs::read_to_string(r.path().join("y.txt")).unwrap(), mine);
     assert_eq!(r.git(&["stash", "list"]), "", "nothing was stashed");

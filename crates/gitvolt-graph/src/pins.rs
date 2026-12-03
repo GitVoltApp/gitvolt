@@ -1,10 +1,10 @@
 //! The pinned trunk: which refs lead lanes 0 and 1, by default or by the pin setting,
 //! and whether the repository is a fork (moved from the core's snapshot.rs).
 
+use crate::Oid;
 use crate::input::{ForkFacts, GraphInput, RefKind, RefsIn};
 use crate::payload::{ForkDetection, ForkPayload, HostKind};
 use crate::walk::CommitMeta;
-use crate::Oid;
 use std::collections::HashMap;
 
 /// The default pin (the pin setting `auto`), the ref leading lane 0 first.
@@ -33,7 +33,10 @@ pub(crate) fn default_pair(refs: &RefsIn, fork: Option<&Fork>, fork_parents: &Ha
     }
     let chosen = match remote_trunk(refs, fork_parents) {
         Some((t, branch)) => Some(local_counterpart(refs, &t, &branch).unwrap_or(t)),
-        None => ["main", "master", "dev", "develop"].into_iter().map(|b| format!("refs/heads/{b}")).find(|n| refs.refs.iter().any(|r| &r.full_name == n)),
+        None => ["main", "master", "dev", "develop"]
+            .into_iter()
+            .map(|b| format!("refs/heads/{b}"))
+            .find(|n| refs.refs.iter().any(|r| &r.full_name == n)),
     };
     chosen.map(|c| pin_pair(refs, &c)).unwrap_or_default()
 }
@@ -63,20 +66,27 @@ pub(crate) struct Fork {
 pub(crate) fn fork_of(refs: &RefsIn, facts: &ForkFacts) -> Option<Fork> {
     let known = |r: &str| refs.remote_hosts.contains_key(r);
     let yours = |r: &str, original: &str| r == "origin" || trunk_branch_remotes(refs, original).iter().any(|x| x == r);
-    let mut forks: Vec<(&String, &String)> = facts.parents.iter().filter(|(r, p)| r != p && known(r) && known(p) && yours(r, p)).collect();
+    let mut forks: Vec<(&String, &String)> =
+        facts.parents.iter().filter(|(r, p)| r != p && known(r) && known(p) && yours(r, p)).collect();
     forks.sort_by_key(|(r, _)| (r.as_str() != "origin", r.as_str()));
     if let Some((fork, original)) = forks.first() {
         return Some(Fork { fork: fork.to_string(), original: original.to_string(), by: ForkDetection::Forge });
     }
     let same_project = refs.remote_ids.get("origin").is_some_and(|o| refs.remote_ids.get("upstream") == Some(o));
-    let convention = known("origin") && known("upstream") && !facts.covered.contains("origin") && !facts.roots.contains("origin") && !same_project;
+    let convention = known("origin")
+        && known("upstream")
+        && !facts.covered.contains("origin")
+        && !facts.roots.contains("origin")
+        && !same_project;
     convention.then(|| Fork { fork: "origin".into(), original: "upstream".into(), by: ForkDetection::UpstreamRemote })
 }
 
 /// The remotes the local trunk branch for `original` (its trunk's local counterpart) tracks or
 /// pushes to.
 pub(crate) fn trunk_branch_remotes(refs: &RefsIn, original: &str) -> Vec<String> {
-    let Some(local) = trunk_of(refs, original).and_then(|(t, branch)| local_counterpart(refs, &t, &branch)) else { return vec![] };
+    let Some(local) = trunk_of(refs, original).and_then(|(t, branch)| local_counterpart(refs, &t, &branch)) else {
+        return vec![];
+    };
     let Some(r) = refs.refs.iter().find(|r| r.full_name == local) else { return vec![] };
     let tracked = r.upstream.as_ref().and_then(|u| match &refs.refs.iter().find(|x| &x.full_name == u)?.kind {
         RefKind::Remote { remote } => Some(remote.clone()),
@@ -89,9 +99,15 @@ pub(crate) fn trunk_branch_remotes(refs: &RefsIn, original: &str) -> Vec<String>
 pub(crate) fn fork_payload(refs: &RefsIn, f: &Fork) -> ForkPayload {
     let trunk = trunk_of(refs, &f.original);
     let fork_trunk = trunk_of(refs, &f.fork).map(|(t, _)| t);
-    let mut trunk_branches: Vec<String> = trunk.as_ref().and_then(|(t, branch)| local_counterpart(refs, t, branch)).into_iter().collect();
+    let mut trunk_branches: Vec<String> =
+        trunk.as_ref().and_then(|(t, branch)| local_counterpart(refs, t, branch)).into_iter().collect();
     if let Some(ft) = &fork_trunk {
-        trunk_branches.extend(refs.refs.iter().filter(|r| r.kind == RefKind::Local && r.upstream.as_ref() == Some(ft)).map(|r| r.full_name.clone()));
+        trunk_branches.extend(
+            refs.refs
+                .iter()
+                .filter(|r| r.kind == RefKind::Local && r.upstream.as_ref() == Some(ft))
+                .map(|r| r.full_name.clone()),
+        );
     }
     trunk_branches.sort();
     trunk_branches.dedup();
@@ -129,7 +145,8 @@ pub(crate) fn pin_pair(refs: &RefsIn, chosen: &str) -> Vec<String> {
 /// The local branch tracking the remote branch `t` (`branch`: its branch part): the one named
 /// like it first, then the first by name.
 pub(crate) fn tracking_local(refs: &RefsIn, t: &str, branch: &str) -> Option<String> {
-    let mut tracking: Vec<_> = refs.refs.iter().filter(|r| r.kind == RefKind::Local && r.upstream.as_deref() == Some(t)).collect();
+    let mut tracking: Vec<_> =
+        refs.refs.iter().filter(|r| r.kind == RefKind::Local && r.upstream.as_deref() == Some(t)).collect();
     tracking.sort_by_key(|r| (r.short_name != branch, r.short_name.as_str()));
     tracking.first().map(|r| r.full_name.clone())
 }
@@ -159,12 +176,17 @@ pub(crate) fn trunk_of(refs: &RefsIn, remote: &str) -> Option<(String, String)> 
     {
         return Some((t.clone(), branch.to_string()));
     }
-    ["main", "master", "dev", "develop"].into_iter().map(|b| (format!("{prefix}{b}"), b.to_string())).find(|(n, _)| exists(n))
+    ["main", "master", "dev", "develop"]
+        .into_iter()
+        .map(|b| (format!("{prefix}{b}"), b.to_string()))
+        .find(|(n, _)| exists(n))
 }
 
 /// The local branch standing for the remote trunk `t` (see `default_pair`).
 pub(crate) fn local_counterpart(refs: &RefsIn, t: &str, branch: &str) -> Option<String> {
-    tracking_local(refs, t, branch).or_else(|| refs.refs.iter().find(|r| r.kind == RefKind::Local && r.short_name == branch).map(|r| r.full_name.clone()))
+    tracking_local(refs, t, branch).or_else(|| {
+        refs.refs.iter().find(|r| r.kind == RefKind::Local && r.short_name == branch).map(|r| r.full_name.clone())
+    })
 }
 
 /// The pinned commits (commit index → pinned lane) of the pinned pair whose tips are `tips`
@@ -174,7 +196,11 @@ pub(crate) fn local_counterpart(refs: &RefsIn, t: &str, branch: &str) -> Option<
 ///   one chain from the newer tip, through the older one, in lane 0;
 /// - two diverged tips: the first's chain in lane 0, the second's own commits in lane 1, down to
 ///   where its first-parent chain meets lane 0's (their shared history stays in lane 0).
-pub(crate) fn pinned_chains(commits: &[CommitMeta], index: &HashMap<Oid, usize>, tips: &[usize]) -> (HashMap<usize, u16>, Vec<usize>) {
+pub(crate) fn pinned_chains(
+    commits: &[CommitMeta],
+    index: &HashMap<Oid, usize>,
+    tips: &[usize],
+) -> (HashMap<usize, u16>, Vec<usize>) {
     let mut pinned = HashMap::new();
     let mut lane_tips = Vec::new();
     let chain = |tip: usize, pinned: &mut HashMap<usize, u16>, lane: u16| {

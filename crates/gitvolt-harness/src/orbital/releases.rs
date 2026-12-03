@@ -1,7 +1,7 @@
 //! Orbital's releases: the versions and where they're tagged, the release branches, and the two
 //! files releases write (the root Cargo.toml and CHANGELOG.md).
 
-use super::corpus::{fill, subject_ok, Messages};
+use super::corpus::{Messages, fill, subject_ok};
 use super::model::{Edit, Snapshot, Value};
 use super::story::{Kind, Step};
 use crate::media::rng::Rng;
@@ -118,11 +118,20 @@ pub fn workspace_deps(toml: &str) -> BTreeSet<String> {
 /// The edits that make the workspace list exactly `used`: a new dependency at its first version,
 /// one no crate uses any more gone.
 pub fn sync_deps(snap: &Snapshot, used: &BTreeSet<String>) -> Vec<Edit> {
-    let mut out: Vec<Edit> = snap.keys().filter_map(|(k, _)| k.strip_prefix(DEP)).filter(|name| !used.contains(*name)).map(|name| Edit::remove(format!("{DEP}{name}"))).collect();
+    let mut out: Vec<Edit> = snap
+        .keys()
+        .filter_map(|(k, _)| k.strip_prefix(DEP))
+        .filter(|name| !used.contains(*name))
+        .map(|name| Edit::remove(format!("{DEP}{name}")))
+        .collect();
     for name in used {
         let key = format!("{DEP}{name}");
         if snap.get(&key).is_none() {
-            let ladder = DEPS.iter().find(|d| d.0 == name).unwrap_or_else(|| panic!("a crate uses {name}, which DEPS doesn't list")).1;
+            let ladder = DEPS
+                .iter()
+                .find(|d| d.0 == name)
+                .unwrap_or_else(|| panic!("a crate uses {name}, which DEPS doesn't list"))
+                .1;
             out.push(Edit::set(key, Value::Text(Rc::from(ladder[0]))));
         }
     }
@@ -140,7 +149,9 @@ pub fn next_version(snap: &Snapshot, dep_key: &str) -> Option<&'static str> {
 pub fn bump(main: &Snapshot, dep_key: &str, messages: &Messages, rng: &mut Rng) -> Option<Step> {
     let name = dep_key.strip_prefix(DEP)?;
     let next = next_version(main, dep_key)?;
-    let message = (0..8).map(|_| fill(&messages.pick("bump-dep", rng), &[("dep", name), ("version", next)])).find(|m| subject_ok(m).is_ok())?;
+    let message = (0..8)
+        .map(|_| fill(&messages.pick("bump-dep", rng), &[("dep", name), ("version", next)]))
+        .find(|m| subject_ok(m).is_ok())?;
     Some(Step::new(message, vec![Edit::set(dep_key, Value::Text(Rc::from(next)))]))
 }
 
@@ -153,10 +164,18 @@ fn text<'a>(snap: &'a Snapshot, key: &str) -> Option<&'a str> {
 
 pub fn render_cargo(snap: &Snapshot) -> Option<String> {
     let version = text(snap, "Cargo.toml#version")?;
-    let mut members: Vec<String> = snap.paths().into_iter().filter(|p| is_member_manifest(p)).map(|p| p["crates/".len()..p.len() - "/Cargo.toml".len()].to_string()).collect();
+    let mut members: Vec<String> = snap
+        .paths()
+        .into_iter()
+        .filter(|p| is_member_manifest(p))
+        .map(|p| p["crates/".len()..p.len() - "/Cargo.toml".len()].to_string())
+        .collect();
     members.sort_by_key(|m| (MEMBERS.iter().position(|x| x == m).unwrap_or(MEMBERS.len()), m.clone()));
     let list: Vec<String> = members.iter().map(|m| format!("\"crates/{m}\"")).collect();
-    let mut out = format!("[workspace]\nresolver = \"3\"\nmembers = [{}]\n\n[workspace.package]\nversion = \"{version}\"\nedition = \"2024\"\nlicense = \"MIT\"\n\n[workspace.dependencies]\n", list.join(", "));
+    let mut out = format!(
+        "[workspace]\nresolver = \"3\"\nmembers = [{}]\n\n[workspace.package]\nversion = \"{version}\"\nedition = \"2024\"\nlicense = \"MIT\"\n\n[workspace.dependencies]\n",
+        list.join(", ")
+    );
     // The game is the binary; the other members are libraries it (and they) depend on.
     for m in members.iter().filter(|m| *m != "orbital-game") {
         out += &format!("{m} = {{ path = \"crates/{m}\" }}\n");
@@ -173,7 +192,11 @@ pub fn render_cargo(snap: &Snapshot) -> Option<String> {
 }
 
 /// The changelog's headings and the kinds of change each one lists.
-const HEADINGS: [(&str, &[Kind]); 3] = [("Added", &[Kind::Feature, Kind::Art, Kind::Audio, Kind::Experiment]), ("Changed", &[Kind::Balance, Kind::Chore, Kind::Docs]), ("Fixed", &[Kind::Fix])];
+const HEADINGS: [(&str, &[Kind]); 3] = [
+    ("Added", &[Kind::Feature, Kind::Art, Kind::Audio, Kind::Experiment]),
+    ("Changed", &[Kind::Balance, Kind::Chore, Kind::Docs]),
+    ("Fixed", &[Kind::Fix]),
+];
 
 /// A section's entries in the order the changelog lists them.
 pub fn ordered(section: &Section) -> Vec<&Entry> {
@@ -182,13 +205,19 @@ pub fn ordered(section: &Section) -> Vec<&Entry> {
 
 pub fn render_changelog(snap: &Snapshot, sections: &[Section]) -> Option<String> {
     let version = semver(text(snap, "CHANGELOG.md#version")?);
-    let mut out = String::from("# Changelog\n\nNotable changes to Orbital, newest first. Each entry names its merge request.\n");
+    let mut out =
+        String::from("# Changelog\n\nNotable changes to Orbital, newest first. Each entry names its merge request.\n");
     let mut shown: Vec<&Section> = sections.iter().filter(|s| semver(&s.version) <= version).collect();
     shown.sort_by_key(|s| std::cmp::Reverse(semver(&s.version)));
     for s in shown {
         out += &format!("\n## [{}] - {}\n", s.version, s.date);
         for (heading, kinds) in HEADINGS {
-            let lines: Vec<String> = s.entries.iter().filter(|e| kinds.contains(&e.kind)).map(|e| format!("- {} (!{})", e.title, e.iid)).collect();
+            let lines: Vec<String> = s
+                .entries
+                .iter()
+                .filter(|e| kinds.contains(&e.kind))
+                .map(|e| format!("- {} (!{})", e.title, e.iid))
+                .collect();
             if !lines.is_empty() {
                 out += &format!("\n### {heading}\n{}\n", lines.join("\n"));
             }
@@ -202,34 +231,51 @@ mod tests {
     use super::*;
     use crate::orbital::content::Content;
     use crate::orbital::corpus::{Corpus, Messages};
-    use crate::orbital::history::{fast_import, History};
+    use crate::orbital::history::{History, fast_import};
     use crate::orbital::schedule::run;
     use crate::orbital::story::{parse_features, plan};
     use std::process::Command;
 
     fn git(dir: &std::path::Path, args: &[&str]) -> String {
-        let out = Command::new("git").current_dir(dir).args(args).envs(crate::orbital::people::git_env()).output().unwrap();
+        let out =
+            Command::new("git").current_dir(dir).args(args).envs(crate::orbital::people::git_env()).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8(out.stdout).unwrap().trim_end().to_string()
     }
 
     /// One feature per milestone that has a release, plus fixes on each release branch.
     fn stream() -> Vec<u8> {
-        let mut corpus_text = String::from("#file crates/orbital-render/Cargo.toml\n#whole v1 @m1 \"Add the render crate\"\n[package]\nname = \"orbital-render\"\n\n[dependencies]\nwgpu = { workspace = true }\n#file src/lib.rs\n#header v1 @m1\n//! Lib.\n#item i1 v1 @m1 \"Add item 1\"\npub fn i1() {}\n");
+        let mut corpus_text = String::from(
+            "#file crates/orbital-render/Cargo.toml\n#whole v1 @m1 \"Add the render crate\"\n[package]\nname = \"orbital-render\"\n\n[dependencies]\nwgpu = { workspace = true }\n#file src/lib.rs\n#header v1 @m1\n//! Lib.\n#item i1 v1 @m1 \"Add item 1\"\npub fn i1() {}\n",
+        );
         // The releases are tagged by whoever the `later: release` features name.
-        let mut features = String::from("m1 | chore | ilse | 1 | main | direct | Start\ntag3 | chore | kasimir | 10 | main | merged | Tag v0.3.0\n  later: release\n");
+        let mut features = String::from(
+            "m1 | chore | ilse | 1 | main | direct | Start\ntag3 | chore | kasimir | 10 | main | merged | Tag v0.3.0\n  later: release\n",
+        );
         for m in [3, 6, 9, 13, 16, 18, 21, 24, 26, 29, 32, 33, 36, 37, 39] {
             corpus_text += &format!("#item i{m} v1 @m{m} \"Add item {m}\"\npub fn i{m}() {{}}\n");
             features += &format!("m{m} | feature | teodor | {m} | main | merged | Add item {m}\n");
         }
-        for (slug, m, target) in [("fix10a", 31, "release/1.0"), ("fix11a", 35, "release/1.1"), ("fix12a", 37, "release/1.2"), ("fix121a", 39, "release/1.2")] {
+        for (slug, m, target) in [
+            ("fix10a", 31, "release/1.0"),
+            ("fix11a", 35, "release/1.1"),
+            ("fix12a", 37, "release/1.2"),
+            ("fix121a", 39, "release/1.2"),
+        ] {
             corpus_text += &format!("#item {slug} v1 @{slug} \"Fix {slug}\"\npub fn {slug}() {{}}\n");
             features += &format!("{slug} | fix | wen | {m} | {target} | merged | Fix {slug}\n");
         }
         let corpus = Corpus::from_sources(&[("t.txt", &corpus_text)]).unwrap();
         let messages = Messages::parse("[review]\nTweak {what}\n[review-up]\nRaise {what} after review\n[review-down]\nLower {what} after review\n[tune-up]\nRaise {what} from {old} to {new}\n[tune-down]\nLower {what} from {old} to {new}\n[tune-cell]\nBalance {row}\n[bump-dep]\nBump {dep} to {version}\n").unwrap();
         let mut rng = Rng::new(5);
-        let plans = plan(&corpus, &parse_features(&features).unwrap(), &messages, &|_: &str, _| std::rc::Rc::from(&b""[..]), &mut rng).unwrap();
+        let plans = plan(
+            &corpus,
+            &parse_features(&features).unwrap(),
+            &messages,
+            &|_: &str, _| std::rc::Rc::from(&b""[..]),
+            &mut rng,
+        )
+        .unwrap();
         let mut hist = History::new();
         let content = Content { corpus: &corpus, sections: Default::default() };
         run(&plans, &content, &messages, &mut hist, &mut rng, &RELEASES, 120);
@@ -248,18 +294,61 @@ mod tests {
         let dir = history();
         let d = dir.path();
         let tags = git(d, &["tag", "--sort=v:refname"]);
-        assert_eq!(tags.lines().collect::<Vec<_>>(), RELEASES.iter().map(|r| format!("v{}", r.version)).collect::<Vec<_>>());
+        assert_eq!(
+            tags.lines().collect::<Vec<_>>(),
+            RELEASES.iter().map(|r| format!("v{}", r.version)).collect::<Vec<_>>()
+        );
         assert_eq!(git(d, &["cat-file", "-t", "v1.0.1"]), "tag");
-        for (tag, branch) in [("v1.0.1", "release/1.0"), ("v1.1.1", "release/1.1"), ("v1.2.0", "release/1.2"), ("v1.2.1", "release/1.2")] {
-            assert!(Command::new("git").current_dir(d).envs(crate::orbital::people::git_env()).args(["merge-base", "--is-ancestor", tag, branch]).status().unwrap().success(), "{tag} on {branch}");
-            assert!(Command::new("git").current_dir(d).envs(crate::orbital::people::git_env()).args(["merge-base", "--is-ancestor", branch, "main"]).status().unwrap().success(), "{branch} merged back");
-            assert_eq!(git(d, &["rev-parse", branch]), git(d, &["rev-parse", &format!("origin/{branch}")]), "{branch} is pushed");
+        for (tag, branch) in
+            [("v1.0.1", "release/1.0"), ("v1.1.1", "release/1.1"), ("v1.2.0", "release/1.2"), ("v1.2.1", "release/1.2")]
+        {
+            assert!(
+                Command::new("git")
+                    .current_dir(d)
+                    .envs(crate::orbital::people::git_env())
+                    .args(["merge-base", "--is-ancestor", tag, branch])
+                    .status()
+                    .unwrap()
+                    .success(),
+                "{tag} on {branch}"
+            );
+            assert!(
+                Command::new("git")
+                    .current_dir(d)
+                    .envs(crate::orbital::people::git_env())
+                    .args(["merge-base", "--is-ancestor", branch, "main"])
+                    .status()
+                    .unwrap()
+                    .success(),
+                "{branch} merged back"
+            );
+            assert_eq!(
+                git(d, &["rev-parse", branch]),
+                git(d, &["rev-parse", &format!("origin/{branch}")]),
+                "{branch} is pushed"
+            );
         }
-        assert!(!Command::new("git").current_dir(d).envs(crate::orbital::people::git_env()).args(["merge-base", "--is-ancestor", "v1.0.1", "v1.0.0"]).status().unwrap().success());
+        assert!(
+            !Command::new("git")
+                .current_dir(d)
+                .envs(crate::orbital::people::git_env())
+                .args(["merge-base", "--is-ancestor", "v1.0.1", "v1.0.0"])
+                .status()
+                .unwrap()
+                .success()
+        );
         assert_eq!(git(d, &["log", "-1", "--format=%an %s", "v0.3.0^{commit}"]), "Kasimir Oduya Release v0.3.0");
         assert_eq!(git(d, &["tag", "-l", "--format=%(taggername)", "v1.2.1"]), "Kasimir Oduya");
-        assert_eq!(git(d, &["log", "--format=%s", "--grep=^Merge branch 'release/1.2'", "main"]).lines().count(), 2, "release/1.2 merges back twice");
-        assert_eq!(git(d, &["for-each-ref", "--format=%(refname:short)", "refs/heads/fix"]), "", "fix branches are merged and gone");
+        assert_eq!(
+            git(d, &["log", "--format=%s", "--grep=^Merge branch 'release/1.2'", "main"]).lines().count(),
+            2,
+            "release/1.2 merges back twice"
+        );
+        assert_eq!(
+            git(d, &["for-each-ref", "--format=%(refname:short)", "refs/heads/fix"]),
+            "",
+            "fix branches are merged and gone"
+        );
         assert!(git(d, &["log", "--format=%s", "main"]).contains("Merge branch 'release/1.0' into 'main'"));
         let note = git(d, &["tag", "-l", "--format=%(contents)", "v1.0.1"]);
         assert!(note.starts_with("Orbital 1.0.1\n\n- Fix fix10a"), "{note}");

@@ -1,6 +1,6 @@
 use super::*;
 use crate::log::CommandLog;
-use crate::testing::{isolated_git_env, TestRepo};
+use crate::testing::{TestRepo, isolated_git_env};
 use std::sync::Arc;
 
 fn cli() -> GitCli {
@@ -8,7 +8,12 @@ fn cli() -> GitCli {
 }
 
 fn lines(n: usize, change: Option<(usize, &str)>) -> String {
-    (1..=n).map(|i| match change { Some((at, s)) if at == i => format!("{s}\n"), _ => format!("line {i}\n") }).collect()
+    (1..=n)
+        .map(|i| match change {
+            Some((at, s)) if at == i => format!("{s}\n"),
+            _ => format!("line {i}\n"),
+        })
+        .collect()
 }
 
 /// main: f.txt (20 lines); other: f.txt's last line changed, and g.txt added.
@@ -63,11 +68,18 @@ async fn a_restore_is_predicted_to_conflict_only_where_the_changes_meet() {
     let (r, other) = two_branches();
     let tmp = tempfile::tempdir().unwrap();
     r.write("f.txt", &lines(20, Some((1, "mine"))));
-    assert!(predict_conflicts(&cli(), r.path(), tmp.path(), other, &["f.txt".into()]).await.unwrap().is_empty(), "far from the target's change");
+    assert!(
+        predict_conflicts(&cli(), r.path(), tmp.path(), other, &["f.txt".into()]).await.unwrap().is_empty(),
+        "far from the target's change"
+    );
     r.write("f.txt", &lines(20, Some((20, "mine"))));
     assert_eq!(predict_conflicts(&cli(), r.path(), tmp.path(), other, &["f.txt".into()]).await.unwrap(), ["f.txt"]);
     r.write("g.txt", "untracked here\n");
-    assert_eq!(predict_conflicts(&cli(), r.path(), tmp.path(), other, &["g.txt".into()]).await.unwrap(), ["g.txt"], "added on both sides, differently");
+    assert_eq!(
+        predict_conflicts(&cli(), r.path(), tmp.path(), other, &["g.txt".into()]).await.unwrap(),
+        ["g.txt"],
+        "added on both sides, differently"
+    );
     let before = std::fs::read(r.path().join(".git/index")).unwrap();
     predict_conflicts(&cli(), r.path(), tmp.path(), other, &["f.txt".into(), "g.txt".into()]).await.unwrap();
     assert_eq!(std::fs::read(r.path().join(".git/index")).unwrap(), before, "a prediction writes nothing");
@@ -90,7 +102,10 @@ async fn a_staged_edit_near_the_targets_change_is_predicted() {
     let tmp = tempfile::tempdir().unwrap();
     // Unstaged only: the worktree merge of line 1 and line 3 is clean.
     r.write("f.txt", &lines(20, Some((1, "mine"))));
-    assert!(predict_conflicts(&cli(), r.path(), tmp.path(), other, &["f.txt".into()]).await.unwrap().is_empty(), "unstaged: clean");
+    assert!(
+        predict_conflicts(&cli(), r.path(), tmp.path(), other, &["f.txt".into()]).await.unwrap().is_empty(),
+        "unstaged: clean"
+    );
     // Staged: the index part's context (lines 2-4) holds the target's line 3.
     r.git(&["add", "f.txt"]);
     let before = std::fs::read(r.path().join(".git/index")).unwrap();
@@ -99,17 +114,27 @@ async fn a_staged_edit_near_the_targets_change_is_predicted() {
     // Staged far from the target's change: clean.
     r.write("f.txt", &lines(20, Some((15, "mine"))));
     r.git(&["add", "f.txt"]);
-    assert!(predict_conflicts(&cli(), r.path(), tmp.path(), other, &["f.txt".into()]).await.unwrap().is_empty(), "far: clean");
+    assert!(
+        predict_conflicts(&cli(), r.path(), tmp.path(), other, &["f.txt".into()]).await.unwrap().is_empty(),
+        "far: clean"
+    );
     // The user's diff config doesn't change the prediction. With 8 lines of
     // context, line 9 staged would reach the target's line 3; stash's patch has 3, so it applies.
     r.git(&["config", "diff.context", "8"]);
     r.git(&["config", "diff.algorithm", "patience"]);
     r.write("f.txt", &lines(20, Some((9, "mine"))));
     r.git(&["add", "f.txt"]);
-    assert!(predict_conflicts(&cli(), r.path(), tmp.path(), other, &["f.txt".into()]).await.unwrap().is_empty(), "diff.context=8: still clean");
+    assert!(
+        predict_conflicts(&cli(), r.path(), tmp.path(), other, &["f.txt".into()]).await.unwrap().is_empty(),
+        "diff.context=8: still clean"
+    );
     r.write("f.txt", &lines(20, Some((5, "mine"))));
     r.git(&["add", "f.txt"]);
-    assert_eq!(predict_conflicts(&cli(), r.path(), tmp.path(), other, &["f.txt".into()]).await.unwrap(), ["f.txt"], "within 3 lines: refused");
+    assert_eq!(
+        predict_conflicts(&cli(), r.path(), tmp.path(), other, &["f.txt".into()]).await.unwrap(),
+        ["f.txt"],
+        "within 3 lines: refused"
+    );
 }
 
 // --- ancestry counts and worktree display paths ---
@@ -122,7 +147,8 @@ async fn ahead_behind_and_commits_not_in_count_both_sides() {
     r.commit("x2");
     r.switch("main");
     r.commit("m1");
-    let cli = crate::git::GitCli::new(std::sync::Arc::new(crate::log::CommandLog::new(50))).with_env(crate::testing::isolated_git_env());
+    let cli = crate::git::GitCli::new(std::sync::Arc::new(crate::log::CommandLog::new(50)))
+        .with_env(crate::testing::isolated_git_env());
     assert_eq!(ahead_behind(&cli, r.path(), "refs/heads/x", "refs/heads/main").await.unwrap(), (2, 1));
     assert_eq!(commits_not_in(&cli, r.path(), "refs/heads/x", "refs/heads/main").await.unwrap(), 2);
     assert_eq!(commits_not_in(&cli, r.path(), "refs/heads/main", "refs/heads/main").await.unwrap(), 0);

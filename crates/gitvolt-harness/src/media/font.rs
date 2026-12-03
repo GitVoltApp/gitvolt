@@ -109,7 +109,8 @@ pub fn ttf(spec: &FontSpec) -> Vec<u8> {
     be16(&mut head, &[0x000B, 1000]);
     head.extend_from_slice(&3_850_000_000i64.to_be_bytes()); // created, 2025 (seconds since 1904)
     head.extend_from_slice(&3_850_000_000i64.to_be_bytes()); // modified
-    for v in [0i16, -200, 550, 700] { // xMin, yMin, xMax, yMax
+    for v in [0i16, -200, 550, 700] {
+        // xMin, yMin, xMax, yMax
         head.extend_from_slice(&v.to_be_bytes());
     }
     be16(&mut head, &[0, 8, 2, 1, 0]); // macStyle, lowestRecPPEM, fontDirectionHint, long loca, glyphDataFormat
@@ -356,11 +357,20 @@ mod tests {
         Glyph { ch: 'A', rows: [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#", ".....", "....."] },
         Glyph { ch: 'g', rows: [".....", ".....", ".####", "#...#", "#...#", ".####", "....#", "#...#", ".###."] },
         Glyph { ch: 'é', rows: ["...#.", "..#..", ".###.", "#...#", "#####", "#....", ".###.", ".....", "....."] },
-        Glyph { ch: '\u{E000}', rows: ["..#..", ".###.", ".###.", "#####", "#####", "#####", ".###.", ".....", "....."] },
+        Glyph {
+            ch: '\u{E000}',
+            rows: ["..#..", ".###.", ".###.", "#####", "#####", "#####", ".###.", ".....", "....."],
+        },
     ];
 
     fn spec(glyphs: &[Glyph]) -> FontSpec<'_> {
-        FontSpec { family: "Orbital HUD", style: "Regular", version: (1, 100), notice: "Made up for GitVolt's showcase. Public domain.", glyphs }
+        FontSpec {
+            family: "Orbital HUD",
+            style: "Regular",
+            version: (1, 100),
+            notice: "Made up for GitVolt's showcase. Public domain.",
+            glyphs,
+        }
     }
 
     fn table<'a>(font: &'a [u8], tag: &[u8; 4]) -> &'a [u8] {

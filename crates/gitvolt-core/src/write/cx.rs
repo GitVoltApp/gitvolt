@@ -1,6 +1,8 @@
 //! What an intent's `run` works with (`WriteCx`): its git invocations, the journal entry it
 //! records on, what it touched, and the lock it may let go of for a network phase.
 
+use super::settle::Pause;
+use super::{Before, WriteToken, hooks, network_invocation, refs, remote_output};
 use crate::api::{Api, RepoHandle};
 use crate::error::GbError;
 use crate::events::{AppEvent, ChangeKind, OpKind};
@@ -15,8 +17,6 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use super::{hooks, network_invocation, refs, remote_output, Before, WriteToken};
-use super::settle::Pause;
 
 /// What an intent's `run` works with.
 pub(crate) struct WriteCx<'a> {
@@ -78,7 +78,11 @@ impl WriteCx<'_> {
         I: IntoIterator<Item = S>,
         S: Into<OsString>,
     {
-        let mut inv = GitInvocation::write(&self.token, self.root, args).cancel(self.op.cancel.clone()).detach_terminal().stream_stderr(self.out.clone()).envs(self.api.net_env(self.op.id));
+        let mut inv = GitInvocation::write(&self.token, self.root, args)
+            .cancel(self.op.cancel.clone())
+            .detach_terminal()
+            .stream_stderr(self.out.clone())
+            .envs(self.api.net_env(self.op.id));
         if self.hooks {
             inv = inv.timeout(None);
         }
@@ -135,7 +139,12 @@ impl WriteCx<'_> {
     /// are restored whatever the run did), but a Cancel pressed while it runs is a Stop, and
     /// `api.autostash_timeout` (15 minutes) is a hard limit: both stop git's whole process group
     /// (SIGTERM, then SIGKILL), filters included. `true`: it was stopped.
-    pub(crate) async fn run_stash_step(&mut self, step: crate::events::StashStep, message: &str, inv: GitInvocation) -> (Result<GitOutput, GbError>, bool) {
+    pub(crate) async fn run_stash_step(
+        &mut self,
+        step: crate::events::StashStep,
+        message: &str,
+        inv: GitInvocation,
+    ) -> (Result<GitOutput, GbError>, bool) {
         let (api, op) = (self.api, self.op);
         let limit = api.autostash_timeout;
         let stop = tokio_util::sync::CancellationToken::new();
@@ -243,14 +252,16 @@ impl WriteCx<'_> {
         Ok(())
     }
 
-
     // --- network phases ---
     /// A network transfer starts (push): the write lock and the watcher hold go, so stage
     /// and discards run meanwhile. Only the queue's running slot is held. `relock` before any
     /// local step; `steps` relocks after `run` regardless. Never with an autostash out or a
     /// snapshot taken: stage and discards would then run against the stashed worktree.
     pub(crate) fn unlock(&mut self) {
-        debug_assert!(!self.autostashed && self.snapshot.is_none(), "a write unlocked with an autostash or snapshot active");
+        debug_assert!(
+            !self.autostashed && self.snapshot.is_none(),
+            "a write unlocked with an autostash or snapshot active"
+        );
         self.lock = None;
         self.holds.clear();
     }
@@ -303,7 +314,14 @@ impl WriteCx<'_> {
         I: IntoIterator<Item = S>,
         S: Into<OsString>,
     {
-        let inv = network_invocation(&self.token, self.api, self.root, self.op, self.out.clone(), args.into_iter().map(Into::into).collect());
+        let inv = network_invocation(
+            &self.token,
+            self.api,
+            self.root,
+            self.op,
+            self.out.clone(),
+            args.into_iter().map(Into::into).collect(),
+        );
         match &self.trace {
             Some(t) => inv.envs(t.env()),
             None => inv,

@@ -1,9 +1,9 @@
 use super::super::run::tests::{picks, plan, set, start, stay, tips};
 use crate::error::GbErrorKind;
 use crate::in_progress::InProgress;
-use crate::testing::{fixtures, TestRepo};
+use crate::testing::{TestRepo, fixtures};
 use crate::write::test_support::{api, call, journal_step, open, wt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// main moved on; `topic` has T1 (two new files, Grace's, an old date) and T2 above it.
 fn topic(r: &TestRepo) {
@@ -12,7 +12,14 @@ fn topic(r: &TestRepo) {
     r.write("a.txt", "a\n");
     r.write("b.txt", "b\n");
     r.git(&["add", "a.txt", "b.txt"]);
-    r.git(&["commit", "-q", "--author=Grace Hopper <grace@example.com>", "--date=1600000000 +0200", "-m", "T1 Two files\n\nWith a body."]);
+    r.git(&[
+        "commit",
+        "-q",
+        "--author=Grace Hopper <grace@example.com>",
+        "--date=1600000000 +0200",
+        "-m",
+        "T1 Two files\n\nWith a body.",
+    ]);
     r.commit("T2 After");
     r.switch("main");
     r.write("main.txt", "main\n");
@@ -23,14 +30,21 @@ fn topic(r: &TestRepo) {
 
 /// Starts the topic's rebase onto main, T1 an Edit row (with its new message, if any): stopped.
 async fn edit_t1(api: &crate::api::Api, id: u32, r: &TestRepo, message: Option<&str>) {
-    let p = call(api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "topic", "base": "main" })).await.unwrap();
+    let p = call(api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "topic", "base": "main" }))
+        .await
+        .unwrap();
     let mut rows = picks(&p);
     set(&p, &mut rows, "T1", "edit", message);
     let res = call(api, "interactiveRebase", json!({ "repo": id, "worktree": wt(r.path()), "branch": "topic", "base": "main", "expect": p["expect"], "rows": rows, "chips": stay(&p) })).await.unwrap();
     assert_eq!(res["outcome"]["status"], "stopped", "{res}");
 }
 
-async fn cont(api: &crate::api::Api, id: u32, r: &TestRepo, message: Option<&str>) -> Result<Value, crate::error::GbError> {
+async fn cont(
+    api: &crate::api::Api,
+    id: u32,
+    r: &TestRepo,
+    message: Option<&str>,
+) -> Result<Value, crate::error::GbError> {
     let mut params = json!({ "repo": id, "worktree": wt(r.path()), "action": "continue" });
     if let Some(m) = message {
         params["message"] = json!(m);
@@ -39,13 +53,17 @@ async fn cont(api: &crate::api::Api, id: u32, r: &TestRepo, message: Option<&str
 }
 
 async fn commit(api: &crate::api::Api, id: u32, r: &TestRepo, summary: &str) -> Value {
-    call(api, "commit", json!({ "repo": id, "worktree": wt(r.path()), "summary": summary, "expect": {} })).await.unwrap()
+    call(api, "commit", json!({ "repo": id, "worktree": wt(r.path()), "summary": summary, "expect": {} }))
+        .await
+        .unwrap()
 }
 
 /// (edit_stop, edit_base, message) of GitVolt's stop.
 fn stop(r: &TestRepo) -> (Option<String>, Option<String>, String) {
     match crate::in_progress::read(r.path()).unwrap() {
-        Some(InProgress::Rebase { edit_stop, edit_base, message, gitvolt: true, conflicted: 0, .. }) => (edit_stop, edit_base, message),
+        Some(InProgress::Rebase { edit_stop, edit_base, message, gitvolt: true, conflicted: 0, .. }) => {
+            (edit_stop, edit_base, message)
+        }
         other => panic!("{other:?}"),
     }
 }
@@ -104,7 +122,10 @@ async fn continue_commits_the_staged_change_as_the_original_author() {
     let res = cont(&api, id, &r, Some("T1 Two files, changed\n\nWhy.")).await.unwrap();
     assert_eq!(res["outcome"]["status"], "done", "{res}");
     assert_eq!(r.git(&["log", "-1", "--format=%B", "topic~1"]), "T1 Two files, changed\n\nWhy.");
-    assert_eq!(r.git(&["log", "-1", "--format=%an <%ae> %ad", "--date=raw", "topic~1"]), "Grace Hopper <grace@example.com> 1600000000 +0200");
+    assert_eq!(
+        r.git(&["log", "-1", "--format=%an <%ae> %ad", "--date=raw", "topic~1"]),
+        "Grace Hopper <grace@example.com> 1600000000 +0200"
+    );
     assert_eq!(r.git(&["log", "-1", "--format=%cn", "topic~1"]), "Ada Lovelace");
     assert_eq!(r.git(&["show", "topic~1:a.txt"]), "a, changed");
     assert_eq!(r.git(&["rev-list", "--count", "main..topic"]), "2");
@@ -146,7 +167,11 @@ async fn split_in_pieces_then_continue_and_one_undo() {
     r.git(&["add", "b.txt"]);
     assert_eq!(cont(&api, id, &r, Some("T1 Piece B")).await.unwrap()["outcome"]["status"], "done");
     assert_eq!(r.git(&["log", "--format=%s", "main..topic"]), "T2 After\nT1 Piece B\nPiece A");
-    assert_eq!(r.git(&["log", "-1", "--format=%an", "topic~1"]), "Grace Hopper", "Continue's commit: the original's author");
+    assert_eq!(
+        r.git(&["log", "-1", "--format=%an", "topic~1"]),
+        "Grace Hopper",
+        "Continue's commit: the original's author"
+    );
     assert_eq!(r.git(&["log", "-1", "--format=%an", "topic~2"]), "Ada Lovelace", "the piece: the user's own");
     journal_step(&api, id, r.path(), "undo").await.unwrap();
     assert_eq!(r.git(&["rev-parse", "topic"]), before, "one Undo");
@@ -184,7 +209,9 @@ async fn unstaged_changes_refuse_continue_and_skip_is_refused() {
     r.write("a.txt", "a, unstaged\n");
     let e = cont(&api, id, &r, None).await.unwrap_err();
     assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, super::COMMIT_OR_DISCARD));
-    let e = call(&api, "rebaseControl", json!({ "repo": id, "worktree": wt(r.path()), "action": "skip" })).await.unwrap_err();
+    let e = call(&api, "rebaseControl", json!({ "repo": id, "worktree": wt(r.path()), "action": "skip" }))
+        .await
+        .unwrap_err();
     assert_eq!(e.kind, GbErrorKind::InvalidInput);
     assert_eq!(std::fs::read_to_string(r.path().join("a.txt")).unwrap(), "a, unstaged\n");
     assert_eq!(staged(&r), "a.txt\nb.txt");
@@ -223,7 +250,9 @@ async fn a_terminal_rebases_edit_stop_is_gits_own() {
     let id = open(&api, &r).await;
     let head = r.git(&["rev-parse", "HEAD"]);
     match crate::in_progress::read(r.path()).unwrap() {
-        Some(InProgress::Rebase { edit_stop, edit_base, gitvolt, .. }) => assert_eq!((edit_stop, edit_base, gitvolt), (Some(head.clone()), None, false)),
+        Some(InProgress::Rebase { edit_stop, edit_base, gitvolt, .. }) => {
+            assert_eq!((edit_stop, edit_base, gitvolt), (Some(head.clone()), None, false))
+        }
         other => panic!("{other:?}"),
     }
     assert_eq!(staged(&r), "");
@@ -250,7 +279,10 @@ async fn an_empty_commit_set_to_edit_is_kept() {
         edit_t1(&api, id, &r, None).await;
         assert_eq!(staged(&r), "");
         assert_eq!(cont(&api, id, &r, typed).await.unwrap()["outcome"]["status"], "done");
-        assert_eq!(r.git(&["log", "-1", "--format=%s %an", "topic~1"]), format!("{} Grace Hopper", typed.unwrap_or("T1 Empty")));
+        assert_eq!(
+            r.git(&["log", "-1", "--format=%s %an", "topic~1"]),
+            format!("{} Grace Hopper", typed.unwrap_or("T1 Empty"))
+        );
     }
 }
 
@@ -276,8 +308,16 @@ async fn a_hook_refusing_continues_commit_changes_nothing() {
     assert_eq!(stop(&r).2, "B2 BAD\n");
     let head = r.git(&["rev-parse", "HEAD"]);
     let e = cont(&api, id, &r, None).await.unwrap_err();
-    assert!(e.message.starts_with("The commit wasn't made: ") && e.message.contains("Rejected: no BAD messages"), "{}", e.message);
-    assert_eq!((r.git(&["rev-parse", "HEAD"]), staged(&r)), (head, "lexer.txt\nlexer_test.txt".to_string()), "as it was");
+    assert!(
+        e.message.starts_with("The commit wasn't made: ") && e.message.contains("Rejected: no BAD messages"),
+        "{}",
+        e.message
+    );
+    assert_eq!(
+        (r.git(&["rev-parse", "HEAD"]), staged(&r)),
+        (head, "lexer.txt\nlexer_test.txt".to_string()),
+        "as it was"
+    );
     assert_eq!(cont(&api, id, &r, Some("B2 Refine lexer")).await.unwrap()["outcome"]["status"], "done");
     assert_eq!(r.git(&["log", "-1", "--format=%s", "feature/b"]), "B2 Refine lexer");
     journal_step(&api, id, r.path(), "undo").await.unwrap();
@@ -320,7 +360,13 @@ async fn amend_waits_for_a_piece() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     edit_t1(&api, id, &r, None).await;
-    let amend = |summary: &'static str| call(&api, "commit", json!({ "repo": id, "worktree": wt(r.path()), "summary": summary, "amend": true, "expect": {} }));
+    let amend = |summary: &'static str| {
+        call(
+            &api,
+            "commit",
+            json!({ "repo": id, "worktree": wt(r.path()), "summary": summary, "amend": true, "expect": {} }),
+        )
+    };
     let e = amend("Folded").await.unwrap_err();
     assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, crate::write::commit::AMEND_AT_EDIT_STOP));
     assert_eq!(r.git(&["log", "-1", "--format=%s"]), "Main moves", "nothing amended");
@@ -345,7 +391,10 @@ async fn only_the_commits_own_untracked_files_hold_continue_up() {
     r.git(&["reset", "-q", "b.txt"]);
     assert!(added_changed(&r).1, "the index isn't the commit any more");
     let e = cont(&api, id, &r, None).await.unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "b.txt from this commit isn't staged. Stage it, or discard it, then Continue."));
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (GbErrorKind::InvalidInput, "b.txt from this commit isn't staged. Stage it, or discard it, then Continue.")
+    );
     r.git(&["add", "b.txt"]);
     assert_eq!(cont(&api, id, &r, None).await.unwrap()["outcome"]["status"], "done");
     assert_eq!(std::fs::read_to_string(r.path().join(".env")).unwrap(), "SECRET=1\n", "the user's file stays");
@@ -386,7 +435,8 @@ async fn abort_keeps_a_staged_edit_whose_file_was_put_back() {
     r.git(&["add", "a.txt"]);
     r.write("a.txt", "a\n");
     assert!(added_changed(&r).1);
-    let res = call(&api, "rebaseControl", json!({ "repo": id, "worktree": wt(r.path()), "action": "abort" })).await.unwrap();
+    let res =
+        call(&api, "rebaseControl", json!({ "repo": id, "worktree": wt(r.path()), "action": "abort" })).await.unwrap();
     let stash = res["outcome"]["stash"].as_str().unwrap_or_else(|| panic!("a stash: {res}")).to_string();
     assert_eq!(r.git(&["show", &format!("{stash}^2:a.txt")]), "a, staged only");
 }

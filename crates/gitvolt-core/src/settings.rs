@@ -186,7 +186,10 @@ pub struct AppSettings {
 
 /// All, All collapsed and Mine, each in the cycle.
 fn default_builtin_presets() -> Vec<gitvolt_graph::PresetSlot> {
-    ["all", "all-collapsed", "mine"].into_iter().map(|id| gitvolt_graph::PresetSlot { id: id.into(), in_cycle: true }).collect()
+    ["all", "all-collapsed", "mine"]
+        .into_iter()
+        .map(|id| gitvolt_graph::PresetSlot { id: id.into(), in_cycle: true })
+        .collect()
 }
 
 /// A theme the user made (Settings › Theme): a built-in base plus the colours they set.
@@ -376,9 +379,13 @@ pub struct RecentRepo {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export)]
 pub enum EditorChoice {
-    Opener { id: String },
+    Opener {
+        id: String,
+    },
     /// A command template with `{file}`, `{line}` and `{repo}`.
-    Custom { template: String },
+    Custom {
+        template: String,
+    },
 }
 
 /// Pinned trunk per repo. Absent means `auto` (the default trunk).
@@ -672,7 +679,10 @@ fn load_json<T: DeserializeOwned>(path: &Path, supported: u32) -> Loaded<T> {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Loaded::Absent,
         Err(e) => {
-            tracing::warn!("cannot read {}: {e}; using defaults and leaving it untouched until restart", path.display());
+            tracing::warn!(
+                "cannot read {}: {e}; using defaults and leaving it untouched until restart",
+                path.display()
+            );
             return Loaded::Unreadable;
         }
     };
@@ -898,7 +908,10 @@ impl SettingsStore {
         let left = {
             let mut g = self.lock();
             if g.settings.active_profile == id {
-                return Err(GbError::new(GbErrorKind::InvalidInput, "Switch to another profile before deleting this one"));
+                return Err(GbError::new(
+                    GbErrorKind::InvalidInput,
+                    "Switch to another profile before deleting this one",
+                ));
             }
             if g.profiles.len() <= 1 || !g.profiles.contains_key(id) {
                 return Err(GbError::new(GbErrorKind::InvalidInput, "That profile can't be deleted"));
@@ -922,17 +935,28 @@ impl SettingsStore {
         self.lock().profiles.get(profile).map(|p| p.forge_accounts.clone()).unwrap_or_default()
     }
 
-    pub fn set_forge_accounts(self: &Arc<Self>, profile: &str, accounts: Vec<crate::forge::accounts::ForgeAccount>) -> Result<(), GbError> {
+    pub fn set_forge_accounts(
+        self: &Arc<Self>,
+        profile: &str,
+        accounts: Vec<crate::forge::accounts::ForgeAccount>,
+    ) -> Result<(), GbError> {
         self.update_forge_accounts(profile, |a| *a = accounts)
     }
 
     /// Reads, changes and schedules the save of `profile`'s accounts under one lock: two
     /// changes at once both land. `change` runs under the store's lock, so it mustn't call the
     /// store.
-    pub fn update_forge_accounts<R>(self: &Arc<Self>, profile: &str, change: impl FnOnce(&mut Vec<crate::forge::accounts::ForgeAccount>) -> R) -> Result<R, GbError> {
+    pub fn update_forge_accounts<R>(
+        self: &Arc<Self>,
+        profile: &str,
+        change: impl FnOnce(&mut Vec<crate::forge::accounts::ForgeAccount>) -> R,
+    ) -> Result<R, GbError> {
         let r = {
             let mut g = self.lock();
-            let p = g.profiles.get_mut(profile).ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, format!("unknown profile {profile}")))?;
+            let p = g
+                .profiles
+                .get_mut(profile)
+                .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, format!("unknown profile {profile}")))?;
             let r = change(&mut p.forge_accounts);
             g.dirty_profiles.insert(profile.to_string());
             r
@@ -965,10 +989,16 @@ impl SettingsStore {
         let (settings, profiles, deleted) = {
             let mut g = self.lock();
             g.flush_scheduled = false;
-            let settings = std::mem::take(&mut g.dirty_settings).then(|| g.settings.clone()).filter(|_| !g.settings_locked);
+            let settings =
+                std::mem::take(&mut g.dirty_settings).then(|| g.settings.clone()).filter(|_| !g.settings_locked);
             let ids = std::mem::take(&mut g.dirty_profiles);
-            let profiles: Vec<Profile> = ids.iter().filter(|id| !g.locked_profiles.contains(*id)).filter_map(|id| g.profiles.get(id).cloned()).collect();
-            let deleted: BTreeSet<String> = std::mem::take(&mut g.deleted).into_iter().filter(|id| !g.locked_profiles.contains(id)).collect();
+            let profiles: Vec<Profile> = ids
+                .iter()
+                .filter(|id| !g.locked_profiles.contains(*id))
+                .filter_map(|id| g.profiles.get(id).cloned())
+                .collect();
+            let deleted: BTreeSet<String> =
+                std::mem::take(&mut g.deleted).into_iter().filter(|id| !g.locked_profiles.contains(id)).collect();
             (settings, profiles, deleted)
         };
         let Some(root) = &self.root else { return Ok(()) };

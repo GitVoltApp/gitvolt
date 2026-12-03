@@ -17,14 +17,24 @@ fn default_fork_per_page() -> u32 {
 #[serde(tag = "method", content = "params", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum Request {
-    OpenRepo { path: String },
+    OpenRepo {
+        path: String,
+    },
     /// A frontend error or notice for the log file.
-    LogFrontend { level: crate::logging::FrontendLevel, message: String, stack: Option<String> },
-    SetDebugLogging { debug: bool },
+    LogFrontend {
+        level: crate::logging::FrontendLevel,
+        message: String,
+        stack: Option<String>,
+    },
+    SetDebugLogging {
+        debug: bool,
+    },
     /// The log directory, or `null` where there is no file logging (the harness).
     LogsDir,
     /// Plain-text diagnostics for "Copy diagnostics" (secrets scrubbed).
-    Diagnostics { ui: crate::diagnostics::UiDiagnostics },
+    Diagnostics {
+        ui: crate::diagnostics::UiDiagnostics,
+    },
     /// Shows the log directory in the file manager.
     OpenLogsFolder,
     /// The graph snapshot. `pin` (the repo's pin setting): `auto` or absent is the default
@@ -107,13 +117,24 @@ pub enum Request {
     TakeOpenRequests,
     /// The full message of one commit (read-only, via gix): loaded lazily by the graph's
     /// full-message tooltip and the details panel, instead of shipping every body with the graph.
-    CommitMessage { repo: u32, id: String },
+    CommitMessage {
+        repo: u32,
+        id: String,
+    },
     /// The details panel's header: parents, author, committer, co-authors, signed.
-    CommitDetails { repo: u32, id: String },
+    CommitDetails {
+        repo: u32,
+        id: String,
+    },
     /// Every remote's parsed host and path, `origin` first (for forge links).
-    Remotes { repo: u32 },
+    Remotes {
+        repo: u32,
+    },
     /// The changed-file list for a commit, a compare, a worktree diff or WIP.
-    FileList { repo: u32, spec: DiffSpec },
+    FileList {
+        repo: u32,
+        spec: DiffSpec,
+    },
     /// Both sides of one file diff, decoded for the viewer.
     /// `oldPath`: a rename's source path (an image format change reads its old side as an image).
     DiffContents {
@@ -128,26 +149,50 @@ pub enum Request {
     },
     /// Both sides of a binary file as hex dumps, each capped at `hex::HEX_CAP` bytes:
     /// `HexDumpPayload`.
-    HexDump { repo: u32, path: String, old: BlobSource, new: BlobSource },
+    HexDump {
+        repo: u32,
+        path: String,
+        old: BlobSource,
+        new: BlobSource,
+    },
     /// One side's bytes as they are, an LFS pointer's as its real file's, up to
     /// `MAX_FORCED_BYTES`: the sides `diffContents` marks `raw` (images, PDFs, media). The reply
     /// is the bytes themselves, not JSON (`Reply::Bytes`).
-    BlobBytes { repo: u32, path: String, side: BlobSource },
+    BlobBytes {
+        repo: u32,
+        path: String,
+        side: BlobSource,
+    },
     /// Every file at a commit, sorted bytewise ("View all files"; the palette).
-    TreeFiles { repo: u32, id: String },
+    TreeFiles {
+        repo: u32,
+        id: String,
+    },
     /// The worktree's tracked files, sorted bytewise ("View all files" on the WIP row).
-    WorktreeFiles { repo: u32, worktree: String },
+    WorktreeFiles {
+        repo: u32,
+        worktree: String,
+    },
     /// What `path` is in the worktree, a file or a folder, tracked or not, from its metadata
     /// (Ctrl+V's go-to): `PathKind | null`.
-    WorktreePathKind { repo: u32, worktree: String, path: String },
+    WorktreePathKind {
+        repo: u32,
+        worktree: String,
+        path: String,
+    },
     /// A repository a tab shows but hasn't opened (Ctrl+V's go-to, matching a forge URL): the
     /// remotes and checked-out branch of the worktree at `path`, from its config and HEAD; no
     /// handle is kept: `RepoPeek`.
-    PeekRepo { path: String },
+    PeekRepo {
+        path: String,
+    },
     /// The commit's signature status, verified through the user's own gpg/ssh config (an
     /// OpenPGP signature by one gpg run) and cached per repository and commit id: a settled
     /// verdict for the process lifetime, an unknown or untrusted key briefly.
-    Signature { repo: u32, id: String },
+    Signature {
+        repo: u32,
+        id: String,
+    },
     /// A cached avatar for an email, or `null` (the UI shows initials).
     /// `repo`: the tab asking. Only the accounts on its remotes' hosts are asked (first by email,
     /// `ForgeHub::avatar`); without `repo`, no forge is. Its forge target, if any, is asked last who
@@ -166,19 +211,35 @@ pub enum Request {
     /// A forge user's or project owner's picture by the `avatarUrl` the forge gave, or `null`:
     /// fetched only from an account's own host or its forge's avatar host (`ForgeHub::avatar_at`),
     /// disk-cached like the others. Off with the forge-avatars setting.
-    ForgeAvatarImage { url: String },
+    ForgeAvatarImage {
+        url: String,
+    },
     /// An image a rendered Markdown body links: `ForgeImage`. Without
     /// `userAllowed`, only from the target project's forge hosts (else `ask`, no request); with it
     /// (the user clicked "Load image from <host>"), from anywhere over https, never with a token.
-    ForgeImage { repo: u32, url: String, user_allowed: bool },
+    ForgeImage {
+        repo: u32,
+        url: String,
+        user_allowed: bool,
+    },
     /// A video a rendered Markdown body embeds (GitLab renders `![clip](/uploads/…/clip.webm)` as
     /// a video): `ForgeImage` with a `video/*` type, by `forgeImage`'s rules, up to 100 MB.
-    ForgeVideo { repo: u32, url: String, user_allowed: bool },
+    ForgeVideo {
+        repo: u32,
+        url: String,
+        user_allowed: bool,
+    },
     /// That video (fetched again), saved in the app's cache (`open_copy`: removed after a week)
     /// and opened with the system's default app, for a format the webview can't play; `null`.
-    ForgeOpenVideo { repo: u32, url: String, user_allowed: bool },
+    ForgeOpenVideo {
+        repo: u32,
+        url: String,
+        user_allowed: bool,
+    },
     /// Opens an `http(s)` link in the default browser; returns `null`.
-    OpenUrl { url: String },
+    OpenUrl {
+        url: String,
+    },
     /// The installed font families, for the font pickers: `FontFamily[]`, sorted. Read once per
     /// session on first request (off the UI's path); `refresh` reads the font folders again, so
     /// a font installed meanwhile appears.
@@ -190,11 +251,15 @@ pub enum Request {
     ListOpeners,
     /// `ListOpeners` for one repository: the `custom` entry is listed only when that
     /// repository's effective editor (its own setting, else the profile's) is a Custom command.
-    ListOpenersFor { repo: u32 },
+    ListOpenersFor {
+        repo: u32,
+    },
     /// Checks a custom editor command template the way an open would build it (the shell-code
     /// guard, then the program lookup), so the settings can show a refusal inline. Returns `null`
     /// when the template would open, else the error.
-    ValidateEditorTemplate { template: String },
+    ValidateEditorTemplate {
+        template: String,
+    },
     /// Opens `path` (relative to `worktree`, one of this repo's worktrees) in the opener `id`d by
     /// `opener` (or `"other"`, the Open With chooser, or `"default-app"`, the file's default
     /// application, which a folder never opens in), at `line` when it supports one. `source` is
@@ -216,15 +281,26 @@ pub enum Request {
     /// App settings, the active profile and the profile list: `StatePayload`.
     LoadState,
     /// Replaces the app settings (written debounced); returns `null`.
-    SaveSettings { settings: AppSettings },
+    SaveSettings {
+        settings: AppSettings,
+    },
     /// Replaces one existing profile (written debounced); returns `null`.
-    SaveProfile { profile: Box<Profile> },
+    SaveProfile {
+        profile: Box<Profile>,
+    },
     /// A new, empty profile: `ProfileMeta`.
-    CreateProfile { name: String, color: String },
+    CreateProfile {
+        name: String,
+        color: String,
+    },
     /// Makes `id` the active profile: the new `StatePayload`.
-    SwitchProfile { id: String },
+    SwitchProfile {
+        id: String,
+    },
     /// Deletes an inactive profile: the remaining `ProfileMeta[]`.
-    DeleteProfile { id: String },
+    DeleteProfile {
+        id: String,
+    },
     /// The user's answer to a credential prompt (`authWaiting`); `null` cancels it. Returns `null`.
     AuthAnswer {
         #[ts(type = "number")]
@@ -258,20 +334,43 @@ pub enum Request {
     },
     /// Deletes the MR/PR heads Compare fetched (`refs/gitvolt/compare/*`) once that Compare ends,
     /// so their commits leave the graph: `null`. Not an op, not journaled; `refsUpdated` when one went.
-    DropCompareRefs { repo: u32 },
+    DropCompareRefs {
+        repo: u32,
+    },
     /// `git remote add <name> <url>`: `WriteResult<null>`. Not journaled.
-    AddRemote { repo: u32, worktree: String, name: String, url: String },
+    AddRemote {
+        repo: u32,
+        worktree: String,
+        name: String,
+        url: String,
+    },
     /// `git remote remove <name>` (the Remote panel's right-click): `WriteResult<null>`. Journaled:
     /// Undo puts its config, its remote-tracking refs and the upstreams it took back.
-    RemoveRemote { repo: u32, worktree: String, name: String },
+    RemoveRemote {
+        repo: u32,
+        worktree: String,
+        name: String,
+    },
     /// `git remote set-url` to the SSH URL a credential prompt offered (`ErrorDetail::UseSsh`):
     /// `WriteResult<null>`. Not journaled; `switchRemoteBack` restores the URL it replaced.
-    SwitchRemoteToSsh { repo: u32, worktree: String, remote: String, url: String },
+    SwitchRemoteToSsh {
+        repo: u32,
+        worktree: String,
+        remote: String,
+        url: String,
+    },
     /// Points `remote` back at the HTTPS URL `switchRemoteToSsh` replaced this session, while it
     /// still has that SSH URL: `WriteResult<null>`.
-    SwitchRemoteBack { repo: u32, worktree: String, remote: String },
+    SwitchRemoteBack {
+        repo: u32,
+        worktree: String,
+        remote: String,
+    },
     /// `git submodule status --recursive` in `worktree`: `SubmoduleInfo[]`.
-    Submodules { repo: u32, worktree: String },
+    Submodules {
+        repo: u32,
+        worktree: String,
+    },
     /// `git submodule update --init --recursive`, of the submodule at `path` only when given:
     /// `WriteResult<SubmoduleOutcome>`. A network command, as a push; not journaled.
     SubmoduleUpdate {
@@ -286,7 +385,10 @@ pub enum Request {
         confirm: Option<bool>,
     },
     /// `git submodule sync --recursive`: `WriteResult<SubmoduleOutcome>`. Not journaled.
-    SubmoduleSync { repo: u32, worktree: String },
+    SubmoduleSync {
+        repo: u32,
+        worktree: String,
+    },
     /// `git submodule add [-b <branch>] -- <url> [<path>]` (the sidebar's Submodules +):
     /// `WriteResult<SubmoduleOutcome>`. A network command, under the write lock; not journaled.
     SubmoduleAdd {
@@ -302,52 +404,90 @@ pub enum Request {
     },
     /// `git rm -- <path>` of the submodule at `path`: its checkout, gitlink and `.gitmodules`
     /// entry, staged. `WriteResult<SubmoduleOutcome>`. Not journaled.
-    SubmoduleRemove { repo: u32, worktree: String, path: String },
+    SubmoduleRemove {
+        repo: u32,
+        worktree: String,
+        path: String,
+    },
     /// Clones `url` into the absolute `dest` and opens it: `RepoSummary`.
-    Clone { url: String, dest: String },
+    Clone {
+        url: String,
+        dest: String,
+    },
     /// Every remote with its redacted URL, and the main worktree of a linked one: `RepoInfoPayload`.
-    RepoInfo { repo: u32 },
+    RepoInfo {
+        repo: u32,
+    },
     /// Branches, remotes, worktrees, stashes, tags and submodules: `SidebarPayload`.
-    Sidebar { repo: u32 },
+    Sidebar {
+        repo: u32,
+    },
     /// When a remote-tracking ref was last pushed (or else last fetched): `LastPushPayload | null`.
-    LastPush { repo: u32, remote_ref: String },
+    LastPush {
+        repo: u32,
+        remote_ref: String,
+    },
     /// GitVolt's and git's versions: `AppInfoPayload`.
     AppInfo,
     /// The system folder picker, starting in `start`: the picked folder, or `null` (cancelled,
     /// or no picker on this desktop: the UI falls back to a typed path).
-    PickFolder { start: Option<String> },
+    PickFolder {
+        start: Option<String>,
+    },
     /// Settings export: asks the folder picker (starting at the profile's repos folder), then
     /// writes `contents` to `<dir>/<suggestedName>` without overwriting. The written path, or
     /// `null` when nothing was picked. Not a repository write.
-    SaveExport { suggested_name: String, contents: String },
+    SaveExport {
+        suggested_name: String,
+        contents: String,
+    },
     /// The repositories in `root` (absolute), two levels deep, newest first: `ScannedRepo[]`.
     /// Cached per root; `refresh` rescans.
-    ScanRepos { root: String, refresh: bool },
+    ScanRepos {
+        root: String,
+        refresh: bool,
+    },
     /// `ScanRepos` over several folders in parallel, merged and de-duplicated by path:
     /// `ScannedRepo[]`. Each folder is cached on its own; a folder that fails to scan is skipped.
-    ScanFolders { roots: Vec<String>, refresh: bool },
+    ScanFolders {
+        roots: Vec<String>,
+        refresh: bool,
+    },
     /// `~/repos` when it exists, else `null`.
     SuggestReposFolder,
     /// Starts the file watcher for this repo (the active tab's); idempotent. `null`.
-    WatchRepo { repo: u32 },
+    WatchRepo {
+        repo: u32,
+    },
     /// Stops this repo's watcher; `null`.
-    UnwatchRepo { repo: u32 },
+    UnwatchRepo {
+        repo: u32,
+    },
     /// Stops every watcher (the UI's startup reset: none survive a reload); `null`.
     UnwatchAll,
     /// The window got the focus back: this repo's watcher checks the refs and HEADs (and the
     /// shown worktree's index) against what it last saw, and reports what an event was missed
     /// for as a `repoChanged`. File stats and small reads; git runs only for what moved. `null`
     /// once done, at once for a repo not watched.
-    RecheckRepo { repo: u32 },
+    RecheckRepo {
+        repo: u32,
+    },
     /// Tab `holder` shows repository `repo` (and no other); `null`. A handle no tab holds goes
     /// (`repo_holds.rs`).
-    HoldRepo { holder: String, repo: u32 },
+    HoldRepo {
+        holder: String,
+        repo: u32,
+    },
     /// Tab `holder` closed: the last tab holding its repository lets go of it; `null`.
-    ReleaseRepo { holder: String },
+    ReleaseRepo {
+        holder: String,
+    },
     /// Every tab lets go (the UI's startup reset: a reload's tabs hold theirs again); `null`.
     ReleaseAll,
     /// The action queue: `QueueStatePayload`.
-    QueueState { repo: u32 },
+    QueueState {
+        repo: u32,
+    },
     /// A queued item's ×: `true` if it was still queued.
     QueueRemove {
         repo: u32,
@@ -355,22 +495,38 @@ pub enum Request {
         id: u64,
     },
     /// Run the "not run" items after a stop, each re-resolving.
-    QueueResume { repo: u32 },
+    QueueResume {
+        repo: u32,
+    },
     /// Drop the "not run" items.
-    QueueClear { repo: u32 },
+    QueueClear {
+        repo: u32,
+    },
     /// Find: the loaded window's commits whose message contains `query`
     /// (case-insensitive), or, for 4+ hex characters, whose id starts with it: `string[]`.
-    FindText { repo: u32, query: String },
+    FindText {
+        repo: u32,
+        query: String,
+    },
     /// The loaded window's commits that touched a path containing `query` (case-insensitive;
     /// `[]` under 2 characters). The first call per window builds the path index: `string[]`.
-    FindPaths { repo: u32, query: String },
+    FindPaths {
+        repo: u32,
+        query: String,
+    },
     /// Whether `sha` is in the first 10,000 commits, and the window that would include it:
     /// `LocateResult`, with its full `id` (a short hash resolves; one that several commits start
     /// with is `ambiguous`). Not a commit: `notFound`.
-    LocateCommit { repo: u32, sha: String },
+    LocateCommit {
+        repo: u32,
+        sha: String,
+    },
     /// "Search older history": commits outside the window whose message or paths match `query`,
     /// newest first: `HistoryHit[]`.
-    SearchHistory { repo: u32, query: String },
+    SearchHistory {
+        repo: u32,
+        query: String,
+    },
     // --- Undo / redo ---
     /// Undo the newest journal entry, `entry` being the one the toolbar showed:
     /// `WriteResult<UndoOutcome>`. `confirm`: "Undo anyway", each moved ref as the prompt showed it.
@@ -427,9 +583,15 @@ pub enum Request {
     },
     /// The Undo dropdown's rows, newest first: `HistoryRow[]` (each older one's dependency check
     /// runs here, when the dropdown opens, never with every `JournalState`).
-    JournalHistory { repo: u32, worktree: String },
+    JournalHistory {
+        repo: u32,
+        worktree: String,
+    },
     /// What Undo/Redo and the banners show for a worktree.
-    JournalState { repo: u32, worktree: String },
+    JournalState {
+        repo: u32,
+        worktree: String,
+    },
     // --- Autostash banners ---
     /// A banner's Apply, or a recovery banner's Restore: `WriteResult<null>`.
     /// `withoutIndex`: after "Apply without restoring what was staged?".
@@ -459,11 +621,18 @@ pub enum Request {
     // --- The pause ---
     /// A worktree's paused merge or rebase ended outside GitVolt: settles it (its
     /// journal entry, its autostash). `WriteResult<null>`; nothing happens when none is over.
-    SettlePaused { repo: u32, worktree: String },
+    SettlePaused {
+        repo: u32,
+        worktree: String,
+    },
     // --- conflicted files ---
     /// A conflicted file for the merge tool (read): `ConflictFilePayload`, or
     /// `null` when the path isn't conflicted.
-    ConflictFile { repo: u32, worktree: String, path: String },
+    ConflictFile {
+        repo: u32,
+        worktree: String,
+        path: String,
+    },
     /// Resolve a conflicted file: `WriteResult<null>`. `base`: the hash
     /// `conflictFile` reported (a `Text` save is `Stale` if the file changed since).
     /// `confirmMarkers`: Mark resolved although conflict markers remain. `confirmDiscard`: take a
@@ -518,19 +687,40 @@ pub enum Request {
     },
     // --- save a working file: journaled, renamed ---
     /// `WriteResult<SaveOutcome>`; `Stale` when the file's bytes no longer hash to `base`.
-    WriteWorktreeFile { repo: u32, worktree: String, path: String, text: String, base: String },
+    WriteWorktreeFile {
+        repo: u32,
+        worktree: String,
+        path: String,
+        text: String,
+        base: String,
+    },
     /// A review comment's suggestion applied to the working copy: `text` is the
     /// file with the suggested lines in. A save under its own Undo entry ("apply the suggestion
     /// to …"), never merged with a save: `WriteResult<SaveOutcome>`, `Stale` as a save's.
     /// `expect`: HEAD as the UI saw it, at the MR's head; moved since, it's refused.
-    ApplySuggestion { repo: u32, worktree: String, path: String, text: String, base: String, expect: crate::write::types::Expect },
+    ApplySuggestion {
+        repo: u32,
+        worktree: String,
+        path: String,
+        text: String,
+        base: String,
+        expect: crate::write::types::Expect,
+    },
     /// A new, empty file at `path` (folders made as needed): `WriteResult<SaveOutcome>`. Refused
     /// when it exists or isn't plainly inside the worktree. Journaled: Undo removes it.
-    CreateWorktreeFile { repo: u32, worktree: String, path: String },
+    CreateWorktreeFile {
+        repo: u32,
+        worktree: String,
+        path: String,
+    },
     // --- stage and unstage ---
     /// Stage `paths` (`git add -A`): `WriteResult<null>`. An immediate write, not
     /// journaled; the staging undo log records it.
-    Stage { repo: u32, worktree: String, paths: Vec<String> },
+    Stage {
+        repo: u32,
+        worktree: String,
+        paths: Vec<String>,
+    },
     /// Unstage `paths`; `oldPaths`: a rename's sources, unstaged with it.
     Unstage {
         repo: u32,
@@ -540,15 +730,30 @@ pub enum Request {
         #[ts(optional)]
         old_paths: Option<Vec<String>>,
     },
-    StageAll { repo: u32, worktree: String },
-    UnstageAll { repo: u32, worktree: String },
+    StageAll {
+        repo: u32,
+        worktree: String,
+    },
+    UnstageAll {
+        repo: u32,
+        worktree: String,
+    },
     // --- the staging undo log ---
     /// Undo the worktree's newest staging step: `WriteResult<null>`. `Stale` when the index changed
     /// outside staging (the log is then cleared).
-    StagingUndo { repo: u32, worktree: String },
-    StagingRedo { repo: u32, worktree: String },
+    StagingUndo {
+        repo: u32,
+        worktree: String,
+    },
+    StagingRedo {
+        repo: u32,
+        worktree: String,
+    },
     /// The staging buttons' state when the WIP panel opens (read): `StagingUndoState`.
-    StagingState { repo: u32, worktree: String },
+    StagingState {
+        repo: u32,
+        worktree: String,
+    },
     // --- commit ---
     /// Commit (or amend) what's staged, or with `stageAll` everything: `WriteResult<CommitOutcome>`.
     /// A queued write; hooks and signing are git's.
@@ -574,7 +779,10 @@ pub enum Request {
         expect: crate::write::types::Expect,
     },
     /// The HEAD pencil's force-push note (read): the upstream's short name when HEAD is on it, else `null`.
-    HeadOnUpstream { repo: u32, worktree: String },
+    HeadOnUpstream {
+        repo: u32,
+        worktree: String,
+    },
     // --- branches ---
     /// Create branch here / the toolbar Branch: `WriteResult<null>`.
     CreateBranch {
@@ -602,10 +810,20 @@ pub enum Request {
         expect: crate::write::types::Expect,
     },
     /// Set upstream; `upstream: null` unsets it. Not journaled: `WriteResult<null>`.
-    SetUpstream { repo: u32, worktree: String, branch: String, upstream: Option<crate::write::branch::UpstreamTarget> },
+    SetUpstream {
+        repo: u32,
+        worktree: String,
+        branch: String,
+        upstream: Option<crate::write::branch::UpstreamTarget>,
+    },
     // --- worktrees ---
     /// Create worktree: `WriteResult<WorktreeAdded>`. Not journaled.
-    WorktreeAdd { repo: u32, worktree: String, path: String, branch: crate::write::worktree::WorktreeBranch },
+    WorktreeAdd {
+        repo: u32,
+        worktree: String,
+        path: String,
+        branch: crate::write::worktree::WorktreeBranch,
+    },
     /// Remove: `WriteResult<WorktreeRemoveOutcome>`. Runs in the main worktree.
     WorktreeRemove {
         repo: u32,
@@ -615,7 +833,10 @@ pub enum Request {
         force: bool,
     },
     /// The create dialog's default folder, a read: `string`.
-    SuggestWorktreePath { repo: u32, branch: String },
+    SuggestWorktreePath {
+        repo: u32,
+        branch: String,
+    },
     // --- delete ---
     /// `Delete | Local | Remote | Both |`: `WriteResult<DeleteOutcome>`.
     DeleteBranch {
@@ -699,18 +920,39 @@ pub enum Request {
     },
     /// Who a commit here is made as (read): `CommitIdentity`, or `null` when git
     /// has none (it would refuse the commit).
-    CommitIdentity { repo: u32, worktree: String },
+    CommitIdentity {
+        repo: u32,
+        worktree: String,
+    },
     /// Settings › Git identity (read): `GitIdentityInfo`. Without a repository and worktree, the
     /// global and profile config only.
-    GitIdentity { repo: Option<u32>, worktree: Option<String> },
+    GitIdentity {
+        repo: Option<u32>,
+        worktree: Option<String>,
+    },
     // --- integrate ---
     /// What a merge or rebase of `target` would do (read): relation, predicted
     /// conflicts, stacked branches.
-    IntegratePreview { repo: u32, worktree: String, kind: crate::write::integrate::IntegrateKind, target: String },
+    IntegratePreview {
+        repo: u32,
+        worktree: String,
+        kind: crate::write::integrate::IntegrateKind,
+        target: String,
+    },
     /// The interactive rebase editor's plan (read): `RebasePlanPayload`.
-    RebasePlan { repo: u32, worktree: String, branch: String, base: String },
+    RebasePlan {
+        repo: u32,
+        worktree: String,
+        branch: String,
+        base: String,
+    },
     /// Conflict prediction for the editor's plan (read): `Prediction`.
-    PredictRebase { repo: u32, worktree: String, base: String, rows: Vec<crate::write::irebase::types::RebaseRow> },
+    PredictRebase {
+        repo: u32,
+        worktree: String,
+        base: String,
+        rows: Vec<crate::write::irebase::types::RebaseRow>,
+    },
     /// The interactive rebase editor's Start: `WriteResult<IntegrateOutcome>`. `rows`
     /// newest first; `expect`: full ref → oid of every branch involved and of the base's ref.
     InteractiveRebase {
@@ -747,10 +989,18 @@ pub enum Request {
         expect: crate::write::types::Expect,
     },
     /// The commit panel's Abort merge: `WriteResult<IntegrateOutcome>`.
-    MergeAbort { repo: u32, worktree: String },
+    MergeAbort {
+        repo: u32,
+        worktree: String,
+    },
     // --- hunks and lines ---
     /// A WIP file's hunks from git, with the blobs they came from (read-only): `HunksPayload`.
-    WipHunks { repo: u32, worktree: String, path: String, staged: bool },
+    WipHunks {
+        repo: u32,
+        worktree: String,
+        path: String,
+        staged: bool,
+    },
     /// Stage (or, `staged`, unstage) hunks or lines of one file: `WriteResult<null>`. `Stale` when
     /// `base` is no longer the file's.
     StagePatch {
@@ -763,11 +1013,21 @@ pub enum Request {
     },
     /// How many changed lines `selection` would stage (or unstage) and discard, after the
     /// no-newline tie, for the line bar's label (read-only): `SelectionLines`.
-    SelectionLines { repo: u32, worktree: String, path: String, staged: bool, selection: crate::write::patch::StageSelection },
+    SelectionLines {
+        repo: u32,
+        worktree: String,
+        path: String,
+        staged: bool,
+        selection: crate::write::patch::StageSelection,
+    },
     // --- discards ---
     /// Discard files, hunks or lines, every unstaged change, or everything: `WriteResult<null>`,
     /// journaled with `before` and `after` snapshots, so Undo and Redo restore them.
-    Discard { repo: u32, worktree: String, scope: crate::write::discard::DiscardScope },
+    Discard {
+        repo: u32,
+        worktree: String,
+        scope: crate::write::discard::DiscardScope,
+    },
     // --- push ---
     /// Push `branch`: `WriteResult<PushOutcome>`. `target` + `setUpstream`: the
     /// no-upstream dialog. `lease`: a confirmed force-with-lease.
@@ -851,7 +1111,11 @@ pub enum Request {
         without_index: Option<bool>,
     },
     /// Delete: `WriteResult<null>`.
-    StashDrop { repo: u32, worktree: String, oid: String },
+    StashDrop {
+        repo: u32,
+        worktree: String,
+        oid: String,
+    },
     // --- reset ---
     /// `Reset X to this commit | Soft | Mixed | Hard |`: `WriteResult<null>`.
     /// A hard reset over changes fails `DirtyWorktree` with `ResetDiscards` until it's sent
@@ -893,7 +1157,12 @@ pub enum Request {
         rev: Option<String>,
     },
     /// `path` at `rev`, line by line (read): `BlamePayload`.
-    Blame { repo: u32, worktree: String, rev: String, path: String },
+    Blame {
+        repo: u32,
+        worktree: String,
+        rev: String,
+        path: String,
+    },
     // --- restore a file from a commit ---
     /// `git restore --source=<sha> --worktree -- <path>`, or a path `sha` lacks deleted: unstaged,
     /// the index untouched, journaled with before/after snapshots (`WriteResult<null>`). Over the
@@ -918,22 +1187,46 @@ pub enum Request {
         recheck: Option<bool>,
     },
     /// Which of `paths` LFS stores, by `worktree`'s attributes (read): `string[]`.
-    LfsTracked { repo: u32, worktree: String, paths: Vec<String> },
+    LfsTracked {
+        repo: u32,
+        worktree: String,
+        paths: Vec<String>,
+    },
     /// `git lfs fetch`: `WriteResult<LfsTransferOutcome>`, not journaled.
-    LfsFetch { repo: u32, worktree: String },
+    LfsFetch {
+        repo: u32,
+        worktree: String,
+    },
     /// `git lfs fetch`, then `git lfs checkout` (skipped, `notSetUp`, without `git lfs install`):
     /// `WriteResult<LfsTransferOutcome>`, not journaled.
-    LfsPull { repo: u32, worktree: String },
+    LfsPull {
+        repo: u32,
+        worktree: String,
+    },
     /// One file's LFS objects at `refs` (commit ids; none: HEAD's), its path escaped as a git-lfs
     /// pattern (a comma is refused), then its checkout if the working tree has it as a pointer.
     /// `oids`: the objects the diff lacks; the outcome lists those still missing.
     /// `WriteResult<LfsTransferOutcome>`, not journaled.
-    LfsDownload { repo: u32, worktree: String, path: String, refs: Vec<String>, oids: Vec<String> },
+    LfsDownload {
+        repo: u32,
+        worktree: String,
+        path: String,
+        refs: Vec<String>,
+        oids: Vec<String>,
+    },
     /// `git lfs track <pattern>` (`*.<ext>` only): `.gitattributes` edited, journaled
     /// (`WriteResult<null>`).
-    LfsTrack { repo: u32, worktree: String, pattern: String },
+    LfsTrack {
+        repo: u32,
+        worktree: String,
+        pattern: String,
+    },
     /// `git lfs untrack <pattern>`: as `LfsTrack`.
-    LfsUntrack { repo: u32, worktree: String, pattern: String },
+    LfsUntrack {
+        repo: u32,
+        worktree: String,
+        pattern: String,
+    },
     // --- end Git LFS ---
     // --- tags ---
     /// Create tag here: lightweight, or annotated with `message`: `WriteResult<null>`.
@@ -969,7 +1262,11 @@ pub enum Request {
     // --- Git flow ---
     /// Set git flow up (`gitflow.*` in the repository's config; the development branch at the
     /// production one if it's missing): `WriteResult<null>`.
-    GitflowInit { repo: u32, worktree: String, config: crate::write::gitflow::GitflowConfig },
+    GitflowInit {
+        repo: u32,
+        worktree: String,
+        config: crate::write::gitflow::GitflowConfig,
+    },
     /// Finish a feature, release or hotfix branch: `WriteResult<GitflowFinishOutcome>`.
     /// `tagMessage`: a release's or hotfix's tag is annotated with it (absent: lightweight).
     GitflowFinish {
@@ -991,7 +1288,10 @@ pub enum Request {
     },
     /// The tag an earlier finish of release or hotfix `branch` put on production, which Finish
     /// keeps (no git process): `string | null`; null when git flow isn't set up.
-    GitflowFinishedTag { repo: u32, branch: String },
+    GitflowFinishedTag {
+        repo: u32,
+        branch: String,
+    },
     // --- end Git flow ---
     /// The active profile's forge accounts, with what their last requests said (no network):
     /// `ForgeAccountView[]`. Empty when this build has no forges.
@@ -1015,16 +1315,29 @@ pub enum Request {
         account: Option<String>,
     },
     /// The forge's prefilled "new token" page for `host`: a URL for `openUrl`.
-    ForgeTokenPage { host: String, kind: crate::forge::ForgeKind, #[serde(default)] classic: bool },
+    ForgeTokenPage {
+        host: String,
+        kind: crate::forge::ForgeKind,
+        #[serde(default)]
+        classic: bool,
+    },
     /// The forge `host` runs (`HostKind`): by its name, else asked without a token
     /// (`ForgeConnector::detect_host`); `generic` when neither says.
-    DetectForge { host: String },
+    DetectForge {
+        host: String,
+    },
     /// Every remote with its forge project, and the remote MRs/PRs target:
     /// `RepoProjects`. `refresh` asks the forges again (conditional requests).
-    ForgeRepoProjects { repo: u32, refresh: bool },
+    ForgeRepoProjects {
+        repo: u32,
+        refresh: bool,
+    },
     /// The project settings of `remote`'s project (squash, merge methods, delete source branch):
     /// `ForgeProjectSettings`.
-    ForgeProjectSettings { repo: u32, remote: String },
+    ForgeProjectSettings {
+        repo: u32,
+        remote: String,
+    },
     /// One page of `remote`'s project's forks, newest first: `ForkPage`.
     ForgeForks {
         repo: u32,
@@ -1035,11 +1348,21 @@ pub enum Request {
         per_page: u32,
     },
     /// The repository's open MRs/PRs for the sidebar section: `MrList`.
-    ForgeMrList { repo: u32, filter: crate::forge::MrFilter },
+    ForgeMrList {
+        repo: u32,
+        filter: crate::forge::MrFilter,
+    },
     /// The badges: `refs` are the local branches' upstreams, newest first: `BranchMrs`.
-    ForgeBranchMrs { repo: u32, refs: Vec<String> },
+    ForgeBranchMrs {
+        repo: u32,
+        refs: Vec<String>,
+    },
     /// The list and badges the last session left (`ForgeHub::cached_mrs`): no request.
-    ForgeCachedMrs { repo: u32, refs: Vec<String>, filter: crate::forge::MrFilter },
+    ForgeCachedMrs {
+        repo: u32,
+        refs: Vec<String>,
+        filter: crate::forge::MrFilter,
+    },
     /// One MR/PR's detail (the MR/PR view): `Fresh<ForgeMrDetail>`.
     ForgeMrDetail {
         repo: u32,
@@ -1055,7 +1378,9 @@ pub enum Request {
     },
     /// A refresh: the target's provider forgets what it kept a moment ago, so the reads that
     /// follow ask the forge (`ForgeHub::expire_fresh`). Sends nothing itself.
-    ForgeRefresh { repo: u32 },
+    ForgeRefresh {
+        repo: u32,
+    },
     /// Its discussion, oldest first: `Fresh<ForgeDiscussion[]>`.
     ForgeMrDiscussions {
         repo: u32,
@@ -1063,7 +1388,10 @@ pub enum Request {
         number: u64,
     },
     /// A project on the target's forge by path (an MR's fork): `ForgeProject`.
-    ForgeProjectByPath { repo: u32, path: String },
+    ForgeProjectByPath {
+        repo: u32,
+        path: String,
+    },
     /// Replies in `discussion`, or starts one: `ForgeNote`.
     ForgeReply {
         repo: u32,
@@ -1093,7 +1421,10 @@ pub enum Request {
         review: crate::forge::ReviewSubmit,
     },
     /// How many reviewers and assignees `remote`'s project's MRs may have: `PeopleLimits`.
-    ForgePeopleLimits { repo: u32, remote: String },
+    ForgePeopleLimits {
+        repo: u32,
+        remote: String,
+    },
     /// Subscribes to the MR/PR's notifications, or unsubscribes: the state after (`boolean`).
     ForgeSetSubscribed {
         repo: u32,
@@ -1238,40 +1569,71 @@ pub enum Request {
         expected_sha: Option<String>,
     },
     /// The common ancestor of two commits (the MR/PR view's diff of a note's file): `string | null`.
-    MergeBase { repo: u32, a: String, b: String },
-      /// What the Create flyout needs: `CreateContext`. `remote`: the target
-      /// project's remote; `source_remote`: where `branch` is pushed; `target`: the target branch.
-      ForgeCreateContext { repo: u32, remote: String, source_remote: String, branch: String, target: String },
-      /// People in `remote`'s project who can review or be assigned, matching `query`: `ForgeUser[]`.
-      ForgeSearchUsers { repo: u32, remote: String, query: String },
-      /// `remote`'s project's labels matching `query`: `ForgeLabel[]`.
-      ForgeLabels { repo: u32, remote: String, query: String },
-      /// Creates the MR/PR in `remote`'s project: `CreateOutcome`. A forge write:
-      /// the repository isn't touched, and the journal doesn't record it.
-      ForgeCreateMr { repo: u32, remote: String, req: crate::forge::CreateMr },
-      /// Retries the parts a GitHub create couldn't add: the parts still failing (`PartFailure[]`).
-      ForgeCompleteCreate {
-          repo: u32,
-          remote: String,
-          #[ts(type = "number")]
-          number: u64,
-          req: crate::forge::CreateMr,
-          parts: Vec<crate::forge::CreatePart>,
-      },
-      /// A stack's MRs/PRs on the repo's target project: `StackView`.
-      /// `branches` bottom → top; `base`: the forge branch the bottom targets (`main`);
-      /// `base_ref`: the local ref the stack sits on (`refs/remotes/origin/main`), for prefills.
-      ForgeStack { repo: u32, branches: Vec<String>, base: String, base_ref: String },
-      /// Rewrites the Stack table in each open MR/PR (managed stacks; an unchanged one isn't
-      /// sent): `StackSync`.
-      ForgeSyncStack { repo: u32, branches: Vec<String>, base: String },
-      /// Points MR/PR `number` at `target`: `ForgeMr`.
-      ForgeRetarget {
-          repo: u32,
-          #[ts(type = "number")]
-          number: u64,
-          target: String,
-      },
+    MergeBase {
+        repo: u32,
+        a: String,
+        b: String,
+    },
+    /// What the Create flyout needs: `CreateContext`. `remote`: the target
+    /// project's remote; `source_remote`: where `branch` is pushed; `target`: the target branch.
+    ForgeCreateContext {
+        repo: u32,
+        remote: String,
+        source_remote: String,
+        branch: String,
+        target: String,
+    },
+    /// People in `remote`'s project who can review or be assigned, matching `query`: `ForgeUser[]`.
+    ForgeSearchUsers {
+        repo: u32,
+        remote: String,
+        query: String,
+    },
+    /// `remote`'s project's labels matching `query`: `ForgeLabel[]`.
+    ForgeLabels {
+        repo: u32,
+        remote: String,
+        query: String,
+    },
+    /// Creates the MR/PR in `remote`'s project: `CreateOutcome`. A forge write:
+    /// the repository isn't touched, and the journal doesn't record it.
+    ForgeCreateMr {
+        repo: u32,
+        remote: String,
+        req: crate::forge::CreateMr,
+    },
+    /// Retries the parts a GitHub create couldn't add: the parts still failing (`PartFailure[]`).
+    ForgeCompleteCreate {
+        repo: u32,
+        remote: String,
+        #[ts(type = "number")]
+        number: u64,
+        req: crate::forge::CreateMr,
+        parts: Vec<crate::forge::CreatePart>,
+    },
+    /// A stack's MRs/PRs on the repo's target project: `StackView`.
+    /// `branches` bottom → top; `base`: the forge branch the bottom targets (`main`);
+    /// `base_ref`: the local ref the stack sits on (`refs/remotes/origin/main`), for prefills.
+    ForgeStack {
+        repo: u32,
+        branches: Vec<String>,
+        base: String,
+        base_ref: String,
+    },
+    /// Rewrites the Stack table in each open MR/PR (managed stacks; an unchanged one isn't
+    /// sent): `StackSync`.
+    ForgeSyncStack {
+        repo: u32,
+        branches: Vec<String>,
+        base: String,
+    },
+    /// Points MR/PR `number` at `target`: `ForgeMr`.
+    ForgeRetarget {
+        repo: u32,
+        #[ts(type = "number")]
+        number: u64,
+        target: String,
+    },
     /// Where the update stands (`updates.rs`): `UpdateState`.
     UpdateStatus,
     /// Checks GitHub for a newer release now (Check for updates): `UpdateState`.

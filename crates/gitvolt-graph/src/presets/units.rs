@@ -1,10 +1,10 @@
 //! Branch units: a local branch together with its remote-tracking refs, or a remote-only
 //! branch, keyed by the short branch name; and which of them are the trunk.
 
+use crate::Oid;
 use crate::input::{RefKind, RefsIn};
 use crate::payload::DecidedBy;
-use crate::presets::{name_matches, PresetAction};
-use crate::Oid;
+use crate::presets::{PresetAction, name_matches};
 use std::collections::BTreeMap;
 
 /// One branch as a chip shows it: `refs/heads/<name>` and every `refs/remotes/<r>/<name>`.
@@ -41,7 +41,12 @@ pub(crate) fn branch_units(refs: &RefsIn) -> Vec<BranchUnit> {
             },
             RefKind::Tag => continue,
         };
-        let unit = units.entry(name).or_insert_with(|| BranchUnit { name: name.to_string(), refs: Vec::new(), tips: Vec::new(), has_local: false });
+        let unit = units.entry(name).or_insert_with(|| BranchUnit {
+            name: name.to_string(),
+            refs: Vec::new(),
+            tips: Vec::new(),
+            has_local: false,
+        });
         if r.kind == RefKind::Local {
             unit.has_local = true;
             unit.refs.insert(0, r.full_name.clone());
@@ -58,7 +63,10 @@ pub(crate) fn branch_units(refs: &RefsIn) -> Vec<BranchUnit> {
 /// Per unit: is it a trunk branch (its refs include a `pinned` name, or its name matches one of
 /// the repository's extra trunk `patterns`).
 pub(crate) fn trunk_flags(units: &[BranchUnit], pinned: &[String], patterns: &[String]) -> Vec<bool> {
-    units.iter().map(|u| u.refs.iter().any(|r| pinned.contains(r)) || patterns.iter().any(|p| name_matches(p, u))).collect()
+    units
+        .iter()
+        .map(|u| u.refs.iter().any(|r| pinned.contains(r)) || patterns.iter().any(|p| name_matches(p, u)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -77,7 +85,14 @@ mod tests {
 
     #[test]
     fn a_local_branch_and_its_remote_twins_are_one_unit() {
-        let units = units_of([remote("origin", "x", 2), local("x", 1), remote("upstream", "x", 2), remote("origin", "y", 3), remote("origin", "HEAD", 2), tag("v1", 1)]);
+        let units = units_of([
+            remote("origin", "x", 2),
+            local("x", 1),
+            remote("upstream", "x", 2),
+            remote("origin", "y", 3),
+            remote("origin", "HEAD", 2),
+            tag("v1", 1),
+        ]);
         assert_eq!(units.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), ["x", "y"], "no HEAD, no tag");
         let x = unit(&units, "x");
         assert_eq!(x.refs, ["refs/heads/x", "refs/remotes/origin/x", "refs/remotes/upstream/x"]);
@@ -106,7 +121,8 @@ mod tests {
     #[test]
     fn the_trunk_is_the_pin_pair_plus_patterns() {
         let units = units_of([local("main", 1), remote("origin", "main", 1), local("release/1.2", 2), local("x", 3)]);
-        let flags = trunk_flags(&units, &["refs/heads/main".into(), "refs/remotes/origin/main".into()], &["release/*".into()]);
+        let flags =
+            trunk_flags(&units, &["refs/heads/main".into(), "refs/remotes/origin/main".into()], &["release/*".into()]);
         let by_name: Vec<(&str, bool)> = units.iter().map(|u| u.name.as_str()).zip(flags).collect();
         assert_eq!(by_name, [("main", true), ("release/1.2", true), ("x", false)]);
     }
@@ -114,7 +130,12 @@ mod tests {
     #[test]
     fn with_the_pin_off_the_trunk_is_still_the_default_pair() {
         let main = crate::RefIn { upstream: Some("refs/remotes/origin/main".into()), ..local("main", 1) };
-        let (mut req, _) = request([main, remote("origin", "main", 1), local("x", 2)], [worktree("/demo/x", 1, "main", true)], [commit(1, &[], 100, "ada@example.com", "Initial commit"), commit(2, &[1], 200, "ada@example.com", "X")], 10);
+        let (mut req, _) = request(
+            [main, remote("origin", "main", 1), local("x", 2)],
+            [worktree("/demo/x", 1, "main", true)],
+            [commit(1, &[], 100, "ada@example.com", "Initial commit"), commit(2, &[1], 200, "ada@example.com", "X")],
+            10,
+        );
         req.input.refs.remote_hosts.insert("origin".into(), crate::HostKind::Generic);
         req.input.no_pin = true;
         assert_eq!(crate::pins::trunk_names(&req.input, None), ["refs/heads/main", "refs/remotes/origin/main"]);

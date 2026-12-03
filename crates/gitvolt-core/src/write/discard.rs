@@ -13,20 +13,20 @@
 //! lost), and a folder now a symbolic link. A submodule's own changes are never discarded (git
 //! can't from here): only its index entry comes back.
 
-use crate::api::{blocking, Api};
+use crate::api::{Api, blocking};
 use crate::blob::{check_relative, safe_join};
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::git::{GitCli, GitInvocation};
-use crate::hunks::{wip_diff, WipBase};
-use crate::journal::{snapshot, UndoKind};
-use crate::status::{status, status_of, EntryKind, StatusEntry};
-use crate::write::patch::{parse, partial_patch, selection_label, Dir, StageSelection};
+use crate::hunks::{WipBase, wip_diff};
+use crate::journal::{UndoKind, snapshot};
+use crate::status::{EntryKind, StatusEntry, status, status_of};
+use crate::write::patch::{Dir, StageSelection, parse, partial_patch, selection_label};
+use crate::write::precheck;
 use crate::write::stage::{files_label, nul_list, stale_paths, unborn};
 use crate::write::stage_patch::{base_now, stale};
 use crate::write::types::{Expect, WriteResult};
-use crate::write::precheck;
-use crate::write::{run_write, Plan, Pre, Staging, WriteClass, WriteCx, WriteIntent};
+use crate::write::{Plan, Pre, Staging, WriteClass, WriteCx, WriteIntent, run_write};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -92,7 +92,10 @@ fn nested_repo(e: &StatusEntry) -> bool {
 }
 
 fn separate_repo(path: &str) -> GbError {
-    GbError::new(GbErrorKind::InvalidInput, format!("{} is a separate Git repository: GitVolt won't delete it", path.trim_end_matches('/')))
+    GbError::new(
+        GbErrorKind::InvalidInput,
+        format!("{} is a separate Git repository: GitVolt won't delete it", path.trim_end_matches('/')),
+    )
 }
 
 /// The discard's files, before the snapshot (step 4) and the label.
@@ -100,7 +103,10 @@ async fn plan_targets(api: &Api, root: &Path, scope: &DiscardScope) -> Result<Ta
     // A file, folder or hunk discard reads the status of its paths only: the whole worktree's
     // made one file's discard in a large repository cost a full scan, twice.
     let entries = match scope {
-        DiscardScope::Paths { paths } => status_of(&api.cli, root, &paths.iter().map(|p| p.trim_end_matches('/').to_string()).collect::<Vec<_>>()).await?,
+        DiscardScope::Paths { paths } => {
+            status_of(&api.cli, root, &paths.iter().map(|p| p.trim_end_matches('/').to_string()).collect::<Vec<_>>())
+                .await?
+        }
         DiscardScope::Patch { path, .. } => status_of(&api.cli, root, std::slice::from_ref(path)).await?,
         DiscardScope::Unstaged | DiscardScope::All { .. } => status(&api.cli, root).await?,
     };
@@ -109,7 +115,10 @@ async fn plan_targets(api: &Api, root: &Path, scope: &DiscardScope) -> Result<Ta
     // A snapshot carries an intent-to-add entry as an untracked file: Undo couldn't bring the
     // mark back, and every later state would look changed against it.
     if let Some(p) = t.restore.iter().find(|p| entries.iter().any(|e| e.path == **p && intent_to_add(e))) {
-        return Err(GbError::new(GbErrorKind::InvalidInput, format!("{p} is intent-to-add (git add -N): stage it or unstage it first")));
+        return Err(GbError::new(
+            GbErrorKind::InvalidInput,
+            format!("{p} is intent-to-add (git add -N): stage it or unstage it first"),
+        ));
     }
     Ok(t)
 }
@@ -142,7 +151,12 @@ async fn gitlinks(root: &Path, head: bool) -> Result<Gitlinks, GbError> {
         use gix::bstr::ByteSlice;
         let repo = gix::open(&root).map_err(gix_err)?;
         let index = repo.index_or_empty().map_err(gix_err)?;
-        let index_links = index.entries().iter().filter(|e| e.mode == gix::index::entry::Mode::COMMIT).map(|e| e.path(&index).to_str_lossy().into_owned()).collect();
+        let index_links = index
+            .entries()
+            .iter()
+            .filter(|e| e.mode == gix::index::entry::Mode::COMMIT)
+            .map(|e| e.path(&index).to_str_lossy().into_owned())
+            .collect();
         if !head {
             return Ok(Gitlinks { index: index_links, head: BTreeSet::new() });
         }
@@ -150,7 +164,12 @@ async fn gitlinks(root: &Path, head: bool) -> Result<Gitlinks, GbError> {
         if let Some(tree) = repo.head_commit().ok().and_then(|c| c.tree().ok()) {
             let mut rec = gix::traverse::tree::Recorder::default();
             tree.traverse().breadthfirst(&mut rec).map_err(gix_err)?;
-            head = rec.records.into_iter().filter(|r| r.mode.is_commit()).map(|r| r.filepath.to_str_lossy().into_owned()).collect();
+            head = rec
+                .records
+                .into_iter()
+                .filter(|r| r.mode.is_commit())
+                .map(|r| r.filepath.to_str_lossy().into_owned())
+                .collect();
         }
         Ok(Gitlinks { index: index_links, head })
     })
@@ -163,7 +182,13 @@ fn submodule_row(e: &StatusEntry, links: &Gitlinks) -> bool {
     links.index.contains(&e.path)
 }
 
-async fn targets_of(cli: &GitCli, root: &Path, scope: &DiscardScope, entries: &[StatusEntry], links: &Gitlinks) -> Result<Targets, GbError> {
+async fn targets_of(
+    cli: &GitCli,
+    root: &Path,
+    scope: &DiscardScope,
+    entries: &[StatusEntry],
+    links: &Gitlinks,
+) -> Result<Targets, GbError> {
     let mut t = Targets::default();
     // The paths whose target (what git writes back) is a gitlink: only the index entry changes.
     let mut link_targets = BTreeSet::new();
@@ -181,12 +206,19 @@ async fn targets_of(cli: &GitCli, root: &Path, scope: &DiscardScope, entries: &[
                 } else {
                     exact
                 };
-                let picked: Vec<&StatusEntry> = rows.iter().copied().filter(|e| unstaged(e) && !nested_repo(e) && !submodule_row(e, links)).collect();
+                let picked: Vec<&StatusEntry> = rows
+                    .iter()
+                    .copied()
+                    .filter(|e| unstaged(e) && !nested_repo(e) && !submodule_row(e, links))
+                    .collect();
                 if picked.is_empty() {
                     return Err(if let Some(e) = rows.iter().find(|e| nested_repo(e)) {
                         separate_repo(&e.path)
                     } else if let Some(e) = rows.iter().find(|e| submodule_row(e, links)) {
-                        GbError::new(GbErrorKind::InvalidInput, format!("{} is a submodule: discard its changes inside it", e.path))
+                        GbError::new(
+                            GbErrorKind::InvalidInput,
+                            format!("{} is a submodule: discard its changes inside it", e.path),
+                        )
                     } else {
                         // Gone, or only staged now: the list was drawn before.
                         stale(p)
@@ -214,7 +246,10 @@ async fn targets_of(cli: &GitCli, root: &Path, scope: &DiscardScope, entries: &[
             return Ok(t);
         }
         DiscardScope::Unstaged => {
-            for e in entries.iter().filter(|e| unstaged(e) && !nested_repo(e) && !submodule_row(e, links) && e.kind != EntryKind::Unmerged) {
+            for e in entries
+                .iter()
+                .filter(|e| unstaged(e) && !nested_repo(e) && !submodule_row(e, links) && e.kind != EntryKind::Unmerged)
+            {
                 if e.kind == EntryKind::Untracked {
                     t.delete.push(e.path.clone());
                 } else {
@@ -225,13 +260,19 @@ async fn targets_of(cli: &GitCli, root: &Path, scope: &DiscardScope, entries: &[
         DiscardScope::All { confirmed } => {
             // The snapshot can't carry a conflicted path, and Discard all can't leave one.
             if let Some(e) = entries.iter().find(|e| e.kind == EntryKind::Unmerged) {
-                return Err(GbError::new(GbErrorKind::InProgress, format!("{} has merge conflicts: resolve conflicts first", e.path)));
+                return Err(GbError::new(
+                    GbErrorKind::InProgress,
+                    format!("{} has merge conflicts: resolve conflicts first", e.path),
+                ));
             }
             // Never more than the user confirmed (a separate repository is never
             // deleted, so it isn't one of them).
             if let Some(confirmed) = confirmed {
                 let confirmed: BTreeSet<&str> = confirmed.iter().map(|p| p.trim_end_matches('/')).collect();
-                let changed = entries.iter().filter(|e| e.kind != EntryKind::Ignored && !nested_repo(e)).flat_map(|e| std::iter::once(&e.path).chain(&e.orig_path));
+                let changed = entries
+                    .iter()
+                    .filter(|e| e.kind != EntryKind::Ignored && !nested_repo(e))
+                    .flat_map(|e| std::iter::once(&e.path).chain(&e.orig_path));
                 if let Some(p) = changed.into_iter().find(|p| !confirmed.contains(p.as_str())) {
                     return Err(GbError::stale(format!("{p} changed since you confirmed: look again, then discard")));
                 }
@@ -243,7 +284,11 @@ async fn targets_of(cli: &GitCli, root: &Path, scope: &DiscardScope, entries: &[
                     restore.insert(o.clone()); // a rename's source comes back from HEAD
                 }
             }
-            let untracked: BTreeSet<&str> = entries.iter().filter(|e| e.kind == EntryKind::Untracked && !nested_repo(e)).map(|e| e.path.as_str()).collect();
+            let untracked: BTreeSet<&str> = entries
+                .iter()
+                .filter(|e| e.kind == EntryKind::Untracked && !nested_repo(e))
+                .map(|e| e.path.as_str())
+                .collect();
             // An untracked file at a rename's source (or over a staged deletion) is overwritten
             // with HEAD's: it's a tracked path of the snapshot (its index state comes back too).
             t.delete = untracked.iter().filter(|p| !restore.contains(**p)).map(|p| p.to_string()).collect();
@@ -262,7 +307,10 @@ async fn targets_of(cli: &GitCli, root: &Path, scope: &DiscardScope, entries: &[
     // all, and no snapshot carries one.
     for p in t.restore.iter().filter(|p| !link_targets.contains(*p)) {
         if precheck::repo_at(root, p) || links.index_at_or_under(p) {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{p} is a repository in the way: move it first")));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{p} is a repository in the way: move it first"),
+            ));
         }
     }
     let known: BTreeSet<String> = t.restore.iter().chain(&t.delete).cloned().collect();
@@ -280,7 +328,10 @@ fn refuse_symlinked_folders(root: &Path, restore: &[String]) -> Result<(), GbErr
             let lead = &r[..at + i];
             match root.join(lead).symlink_metadata() {
                 Ok(m) if m.file_type().is_symlink() => {
-                    return Err(GbError::new(GbErrorKind::InvalidInput, format!("{lead} is a symbolic link where a folder of {r} was: move it first")));
+                    return Err(GbError::new(
+                        GbErrorKind::InvalidInput,
+                        format!("{lead} is a symbolic link where a folder of {r} was: move it first"),
+                    ));
                 }
                 Ok(m) if m.is_dir() => at += i + 1,
                 _ => break,
@@ -294,7 +345,12 @@ fn refuse_symlinked_folders(root: &Path, restore: &[String]) -> Result<(), GbErr
 /// force): everything in a folder standing where a file comes back (ignored files too), and a
 /// file or symlink standing where one of its folders must be. A folder holding a repository of
 /// its own is refused: the snapshot can't carry it.
-async fn in_the_way(cli: &GitCli, root: &Path, restore: &[String], known: &BTreeSet<String>) -> Result<Vec<String>, GbError> {
+async fn in_the_way(
+    cli: &GitCli,
+    root: &Path,
+    restore: &[String],
+    known: &BTreeSet<String>,
+) -> Result<Vec<String>, GbError> {
     let mut out = BTreeSet::new();
     for r in restore {
         let full = root.join(r);
@@ -305,7 +361,13 @@ async fn in_the_way(cli: &GitCli, root: &Path, restore: &[String], known: &BTree
             for f in listed.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()) {
                 let f = String::from_utf8_lossy(f).into_owned();
                 if f.ends_with('/') {
-                    return Err(GbError::new(GbErrorKind::InvalidInput, format!("{} is a separate Git repository in the way of {r}: move it first", f.trim_end_matches('/'))));
+                    return Err(GbError::new(
+                        GbErrorKind::InvalidInput,
+                        format!(
+                            "{} is a separate Git repository in the way of {r}: move it first",
+                            f.trim_end_matches('/')
+                        ),
+                    ));
                 }
                 if !known.contains(&f) {
                     out.insert(f);
@@ -342,7 +404,9 @@ async fn checked_diff(api: &Api, root: &Path, path: &str, base: &WipBase) -> Res
         return Err(stale(path));
     }
     // The refusals name staging ("Binary file: stage the whole file"); here it's a discard.
-    diff.map_err(|why| GbError::new(GbErrorKind::InvalidInput, why.replace("stage the whole file", "discard the whole file")))
+    diff.map_err(|why| {
+        GbError::new(GbErrorKind::InvalidInput, why.replace("stage the whole file", "discard the whole file"))
+    })
 }
 
 fn nothing_selected() -> GbError {
@@ -371,7 +435,10 @@ impl Discard {
         if tracked.is_empty() {
             return Ok(());
         }
-        let inv = cx.git(["restore", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"]).env("GIT_LITERAL_PATHSPECS", "1").stdin(nul_list(tracked));
+        let inv = cx
+            .git(["restore", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"])
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .stdin(nul_list(tracked));
         cx.run_git(inv).await.map_err(stale_paths(tracked)).map(drop)
     }
 
@@ -383,7 +450,10 @@ impl Discard {
             return Ok(());
         }
         if unborn(cx.root)? {
-            let inv = cx.git(["rm", "--cached", "-f", "-q", "-r", "--pathspec-from-file=-", "--pathspec-file-nul"]).env("GIT_LITERAL_PATHSPECS", "1").stdin(nul_list(tracked));
+            let inv = cx
+                .git(["rm", "--cached", "-f", "-q", "-r", "--pathspec-from-file=-", "--pathspec-file-nul"])
+                .env("GIT_LITERAL_PATHSPECS", "1")
+                .stdin(nul_list(tracked));
             cx.run_git(inv).await?;
             // Not `git clean`: a staged file may be ignored, which `clean` (without -x) keeps.
             for p in tracked {
@@ -394,7 +464,17 @@ impl Discard {
             }
             return Ok(());
         }
-        let inv = cx.git(["restore", "--source=HEAD", "--staged", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"]).env("GIT_LITERAL_PATHSPECS", "1").stdin(nul_list(tracked));
+        let inv = cx
+            .git([
+                "restore",
+                "--source=HEAD",
+                "--staged",
+                "--worktree",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+            ])
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .stdin(nul_list(tracked));
         cx.run_git(inv).await.map(drop)
     }
 
@@ -402,12 +482,22 @@ impl Discard {
     /// round-trip; the real index is never touched (the temp index starts empty).
     /// The file keeps its permissions exactly (`checkout-index` would take them from the temp
     /// entry, which `core.fileMode=false` makes 0644).
-    async fn discard_patch(&self, cx: &mut WriteCx<'_>, path: &str, sel: &StageSelection, base: &WipBase, untracked: bool) -> Result<(), GbError> {
+    async fn discard_patch(
+        &self,
+        cx: &mut WriteCx<'_>,
+        path: &str,
+        sel: &StageSelection,
+        base: &WipBase,
+        untracked: bool,
+    ) -> Result<(), GbError> {
         let diff = checked_diff(cx.api, cx.root, path, base).await?;
         let file = safe_join(cx.root, path)?;
         let meta = file.symlink_metadata().map_err(|_| stale(path))?;
         if !meta.is_file() {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{path} is deleted: discard the whole file instead")));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{path} is deleted: discard the whole file instead"),
+            ));
         }
         if untracked {
             let kept = drop_new_lines(&std::fs::read(&file)?, &diff, sel)?;
@@ -448,12 +538,19 @@ fn drop_new_lines(bytes: &[u8], diff: &[u8], sel: &StageSelection) -> Result<Vec
     let picked: BTreeSet<u32> = match sel {
         StageSelection::Hunks { hunks } if hunks.contains(&0) => add.into_iter().collect(),
         StageSelection::Hunks { .. } => BTreeSet::new(),
-        StageSelection::Lines { new, .. } => add.into_iter().filter(|n| new.iter().any(|r| (r.start..=r.end).contains(n))).collect(),
+        StageSelection::Lines { new, .. } => {
+            add.into_iter().filter(|n| new.iter().any(|r| (r.start..=r.end).contains(n))).collect()
+        }
     };
     if picked.is_empty() {
         return Err(nothing_selected());
     }
-    Ok(bytes.split_inclusive(|b| *b == b'\n').enumerate().filter(|(i, _)| !picked.contains(&(*i as u32 + 1))).flat_map(|(_, l)| l.iter().copied()).collect())
+    Ok(bytes
+        .split_inclusive(|b| *b == b'\n')
+        .enumerate()
+        .filter(|(i, _)| !picked.contains(&(*i as u32 + 1)))
+        .flat_map(|(_, l)| l.iter().copied())
+        .collect())
 }
 
 impl WriteIntent for Discard {
@@ -476,11 +573,7 @@ impl WriteIntent for Discard {
     }
     /// Only Discard all rewrites the index; the others leave the staging log valid.
     fn staging(&self) -> Staging {
-        if matches!(self.scope, DiscardScope::All { .. }) {
-            Staging::Clear
-        } else {
-            Staging::Keep
-        }
+        if matches!(self.scope, DiscardScope::All { .. }) { Staging::Clear } else { Staging::Keep }
     }
     async fn plan(&self, pre: &Pre<'_>) -> Result<Plan, GbError> {
         // A patch whose base moved is Stale before anything is snapshotted or journaled.
@@ -501,11 +594,17 @@ impl WriteIntent for Discard {
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<(), GbError> {
         let snap = cx.snapshot.clone().ok_or_else(|| GbError::other("the discard has no snapshot"))?;
-        let t = self.targets.lock().map_err(|_| GbError::other("the discard's plan is poisoned"))?.clone().ok_or_else(|| GbError::other("the discard has no plan"))?;
+        let t = self
+            .targets
+            .lock()
+            .map_err(|_| GbError::other("the discard's plan is poisoned"))?
+            .clone()
+            .ok_or_else(|| GbError::other("the discard has no plan"))?;
         // Only what the snapshot holds is deleted or written over (never a path that appeared since).
         let held: BTreeSet<&String> = snap.paths.iter().collect();
         let delete: Vec<String> = t.delete.iter().filter(|p| snap.untracked.contains(p)).cloned().collect();
-        let restore: Vec<String> = t.restore.iter().filter(|p| held.contains(p) && !snap.untracked.contains(p)).cloned().collect();
+        let restore: Vec<String> =
+            t.restore.iter().filter(|p| held.contains(p) && !snap.untracked.contains(p)).cloned().collect();
         match &self.scope {
             DiscardScope::Paths { .. } | DiscardScope::Unstaged => {
                 // From here the working tree may change, even if a step fails.
@@ -519,7 +618,9 @@ impl WriteIntent for Discard {
                 self.reset_all(cx, &restore).await?;
                 cx.touch(ChangeKind::Index);
             }
-            DiscardScope::Patch { path, selection, base } => self.discard_patch(cx, path, selection, base, !delete.is_empty()).await?,
+            DiscardScope::Patch { path, selection, base } => {
+                self.discard_patch(cx, path, selection, base, !delete.is_empty()).await?
+            }
         }
         // The same files as `before`, the untracked part too: a file still there (a cut
         // untracked file, one git left in place) is carried in U again, a deleted one is absent.
@@ -529,7 +630,12 @@ impl WriteIntent for Discard {
     }
 }
 
-pub(crate) async fn discard(api: &Api, repo: u32, worktree: &str, scope: DiscardScope) -> Result<WriteResult<()>, GbError> {
+pub(crate) async fn discard(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    scope: DiscardScope,
+) -> Result<WriteResult<()>, GbError> {
     let h = api.handle(repo)?;
     let root = api.worktree_dir(&h, worktree).await?;
     // Refused (Stale, a separate repository, …) before the write runs; `plan` checks and counts
@@ -539,7 +645,14 @@ pub(crate) async fn discard(api: &Api, repo: u32, worktree: &str, scope: Discard
         _ => None,
     };
     let label = label_of(&scope, &plan_targets(api, &root, &scope).await?, diff.as_deref());
-    run_write(api, repo, worktree, Expect::default(), Discard { scope, label: Mutex::new(label), targets: Mutex::new(None) }).await
+    run_write(
+        api,
+        repo,
+        worktree,
+        Expect::default(),
+        Discard { scope, label: Mutex::new(label), targets: Mutex::new(None) },
+    )
+    .await
 }
 
 /// `discard a.php`, `discard 3 files`, `discard a hunk in a.php`, `discard 3 lines in a.php`,
@@ -547,7 +660,9 @@ pub(crate) async fn discard(api: &Api, repo: u32, worktree: &str, scope: Discard
 fn label_of(scope: &DiscardScope, targets: &Targets, diff: Option<&[u8]>) -> String {
     match scope {
         DiscardScope::Paths { .. } => format!("discard {}", files_label(&targets.snapshot().0)),
-        DiscardScope::Patch { path, selection, .. } => format!("discard {} in {path}", selection_label(diff.unwrap_or_default(), selection, Dir::Reverse)),
+        DiscardScope::Patch { path, selection, .. } => {
+            format!("discard {} in {path}", selection_label(diff.unwrap_or_default(), selection, Dir::Reverse))
+        }
         DiscardScope::Unstaged => "discard unstaged changes".into(),
         DiscardScope::All { .. } => "discard all changes".into(),
     }

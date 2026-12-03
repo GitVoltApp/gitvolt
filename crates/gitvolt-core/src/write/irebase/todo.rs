@@ -97,7 +97,12 @@ struct Group {
 }
 
 /// The `update-ref` lines at one point of the todo (`None`: before the first pick), by name.
-fn refs_at(at: &BTreeMap<Option<usize>, Vec<String>>, place: Option<usize>, text: &mut String, update_refs: &mut Vec<String>) {
+fn refs_at(
+    at: &BTreeMap<Option<usize>, Vec<String>>,
+    place: Option<usize>,
+    text: &mut String,
+    update_refs: &mut Vec<String>,
+) {
     let mut names = at.get(&place).cloned().unwrap_or_default();
     names.sort();
     for b in names {
@@ -126,7 +131,11 @@ pub(crate) fn build(plan: &TodoPlan) -> Result<Todo, GbError> {
             A::Drop => {}
             A::Squash | A::Fixup => {
                 let Some(g) = groups.last_mut() else {
-                    return Err(invalid(format!("Nothing below {} {} to squash it into", short(&r.oid), subject(&r.original))));
+                    return Err(invalid(format!(
+                        "Nothing below {} {} to squash it into",
+                        short(&r.oid),
+                        subject(&r.original)
+                    )));
                 };
                 let target = replay[g.target];
                 if target.action == A::Edit {
@@ -159,7 +168,10 @@ pub(crate) fn build(plan: &TodoPlan) -> Result<Todo, GbError> {
             if oid == plan.base {
                 return Ok(None);
             }
-            owner.get(oid).copied().ok_or_else(|| invalid(format!("{}: {} isn't one of the rebased commits", c.branch, short(oid))))
+            owner
+                .get(oid)
+                .copied()
+                .ok_or_else(|| invalid(format!("{}: {} isn't one of the rebased commits", c.branch, short(oid))))
         };
         // The rebased branch: git moves it to the last group's commit itself, so its chip gets no
         // line, and anywhere else is refused rather than ignored.
@@ -184,7 +196,9 @@ pub(crate) fn build(plan: &TodoPlan) -> Result<Todo, GbError> {
             return Err(invalid(format!("{} can't move: {why}", c.branch)));
         }
         match &c.at {
-            ChipAt::Delete | ChipAt::Row(_) if tip.is_none() => return Err(invalid(format!("{} doesn't exist", c.branch))),
+            ChipAt::Delete | ChipAt::Row(_) if tip.is_none() => {
+                return Err(invalid(format!("{} doesn't exist", c.branch)));
+            }
             ChipAt::Delete => deletes.push(c.branch.clone()),
             ChipAt::Row(oid) => at.entry(place(oid)?).or_default().push(c.branch.clone()),
             ChipAt::New(_) if tip.is_some() => return Err(invalid(format!("{} already exists", c.branch))),
@@ -221,7 +235,13 @@ pub(crate) fn build(plan: &TodoPlan) -> Result<Todo, GbError> {
             }
         }
         let mut messages: Vec<&str> = vec![t.original.as_str()];
-        messages.extend(g.folded.iter().map(|&i| replay[i]).filter(|r| r.action == A::Squash).map(|r| r.message.as_deref().unwrap_or(&r.original)));
+        messages.extend(
+            g.folded
+                .iter()
+                .map(|&i| replay[i])
+                .filter(|r| r.action == A::Squash)
+                .map(|r| r.message.as_deref().unwrap_or(&r.original)),
+        );
         let wanted = match &t.message {
             Some(m) => Some(m.clone()),
             None if messages.len() > 1 => Some(merged(&messages)),

@@ -6,10 +6,10 @@
 //! item, a module, a crate in a manifest), a header without a message of its own gains each `use`
 //! and `mod` line with the first step that needs it, and a test follows the step it tests.
 
-use super::corpus::{fill, literal_of, tune, Block, Corpus, Kind as BlockKind, Messages, Tagged};
-use super::model::{path_of, Edit, Value};
+use super::corpus::{Block, Corpus, Kind as BlockKind, Messages, Tagged, fill, literal_of, tune};
+use super::model::{Edit, Value, path_of};
 use super::people::find;
-use super::schedule::{sensible_tune, Pins};
+use super::schedule::{Pins, sensible_tune};
 use crate::media::rng::Rng;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -178,10 +178,15 @@ pub fn parse_features(text: &str) -> Result<Vec<Feature>, String> {
             if let Some(text) = d.strip_prefix("> ") {
                 f.description.push(text.to_string());
             } else if let Some(rest) = d.strip_prefix("asset ") {
-                let (head, msg) = rest.split_once(" \"").ok_or_else(|| at("asset lines end with a quoted message".into()))?;
+                let (head, msg) =
+                    rest.split_once(" \"").ok_or_else(|| at("asset lines end with a quoted message".into()))?;
                 let (path, v) = head.rsplit_once(" v").ok_or_else(|| at("asset <path> v<N>".into()))?;
                 let version = v.parse().map_err(|e| at(format!("{e}")))?;
-                f.assets.push(AssetStep { path: path.to_string(), version, message: msg.trim_end_matches('"').to_string() });
+                f.assets.push(AssetStep {
+                    path: path.to_string(),
+                    version,
+                    message: msg.trim_end_matches('"').to_string(),
+                });
             } else if let Some(later) = d.strip_prefix("later: ") {
                 if f.later.is_some() {
                     return Err(at("a second later: line".into()));
@@ -225,14 +230,22 @@ pub fn human(const_name: &str) -> String {
     format!("the {}", const_name.to_ascii_lowercase().replace('_', " "))
 }
 
-pub fn plan(corpus: &Corpus, features: &[Feature], messages: &Messages, assets: Assets, rng: &mut Rng) -> Result<Vec<FeaturePlan>, String> {
+pub fn plan(
+    corpus: &Corpus,
+    features: &[Feature],
+    messages: &Messages,
+    assets: Assets,
+    rng: &mut Rng,
+) -> Result<Vec<FeaturePlan>, String> {
     // One draw, then a stream per feature: adding a feature doesn't reshuffle the others' reviews.
     let seed = rng.next_u64();
     let names = distinctive_names(corpus);
     let pins = Pins::of(corpus);
     features
         .iter()
-        .map(|f| plan_one(corpus, &names, &pins, f, messages, assets, &mut Rng::named(seed, &format!("review:{}", f.slug))))
+        .map(|f| {
+            plan_one(corpus, &names, &pins, f, messages, assets, &mut Rng::named(seed, &format!("review:{}", f.slug)))
+        })
         .collect()
 }
 
@@ -240,12 +253,23 @@ fn subject(message: &str) -> &str {
     message.lines().next().unwrap_or(message)
 }
 
-fn plan_one(corpus: &Corpus, names: &BTreeSet<String>, pins: &Pins, f: &Feature, messages: &Messages, assets: Assets, rng: &mut Rng) -> Result<FeaturePlan, String> {
+fn plan_one(
+    corpus: &Corpus,
+    names: &BTreeSet<String>,
+    pins: &Pins,
+    f: &Feature,
+    messages: &Messages,
+    assets: Assets,
+    rng: &mut Rng,
+) -> Result<FeaturePlan, String> {
     let mut steps: Vec<Step> = Vec::new();
     if f.deferred() != Some(Deferred::Special) {
         steps = feature_steps(corpus, names, f, assets)?;
         if steps.is_empty() && f.deferred().is_none() {
-            return Err(format!("feature {} has no steps: tag some corpus blocks @{} or give it assets (or a later: line)", f.slug, f.slug));
+            return Err(format!(
+                "feature {} has no steps: tag some corpus blocks @{} or give it assets (or a later: line)",
+                f.slug, f.slug
+            ));
         }
         if f.fate == Fate::Merged
             && !steps.is_empty()
@@ -296,7 +320,9 @@ pub fn builds_on(corpus: &Corpus, plans: &[FeaturePlan]) -> Vec<BTreeSet<usize>>
                 if path.ends_with(".rs") {
                     r.code.insert(path.to_string());
                 }
-                let (Some(b), Some(Value::Version(n) | Value::Tuned(n, _))) = (block(&e.key), &e.value) else { continue };
+                let (Some(b), Some(Value::Version(n) | Value::Tuned(n, _))) = (block(&e.key), &e.value) else {
+                    continue;
+                };
                 let at = usize::from(*n) - 1;
                 let v = &b.versions[at];
                 if v.removed {
@@ -322,7 +348,12 @@ pub fn builds_on(corpus: &Corpus, plans: &[FeaturePlan]) -> Vec<BTreeSet<usize>>
                     Some(Value::Tuned(_, t)) if b.kind == BlockKind::Header => t.to_string(),
                     _ => v.text.clone(),
                 };
-                r.words.extend(code(&text).split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).map(str::to_string));
+                r.words.extend(
+                    code(&text)
+                        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .filter(|w| !w.is_empty())
+                        .map(str::to_string),
+                );
             }
             r
         })
@@ -381,7 +412,9 @@ fn defines(code: &str, name: &str) -> bool {
             t = t.strip_prefix(p).unwrap_or(t);
         }
         ["const fn ", "fn ", "struct ", "enum ", "trait ", "type ", "const ", "static "].iter().any(|p| {
-            t.strip_prefix(p).is_some_and(|rest| rest.starts_with(name) && !rest.as_bytes().get(name.len()).is_some_and(|&b| ident(b)))
+            t.strip_prefix(p).is_some_and(|rest| {
+                rest.starts_with(name) && !rest.as_bytes().get(name.len()).is_some_and(|&b| ident(b))
+            })
         })
     })
 }
@@ -397,7 +430,11 @@ fn distinctive_names(corpus: &Corpus) -> BTreeSet<String> {
     }
     count
         .into_iter()
-        .filter(|&(n, c)| c == 1 && ((n.starts_with(|c: char| c.is_ascii_uppercase()) && n.len() >= 3) || (n.contains('_') && n.len() >= 4)))
+        .filter(|&(n, c)| {
+            c == 1
+                && ((n.starts_with(|c: char| c.is_ascii_uppercase()) && n.len() >= 3)
+                    || (n.contains('_') && n.len() >= 4))
+        })
         .map(|(n, _)| n.to_string())
         .collect()
 }
@@ -449,7 +486,11 @@ fn sees(corpus: &Corpus, user: &str, path: &str) -> bool {
 /// Where `mod name;` in the file at `path` looks for the module.
 fn module_paths(path: &str, name: &str) -> [String; 2] {
     let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
-    let base = if matches!(file, "lib.rs" | "main.rs" | "mod.rs") { dir.to_string() } else { path.trim_end_matches(".rs").to_string() };
+    let base = if matches!(file, "lib.rs" | "main.rs" | "mod.rs") {
+        dir.to_string()
+    } else {
+        path.trim_end_matches(".rs").to_string()
+    };
     let base = if base.is_empty() { String::new() } else { format!("{base}/") };
     [format!("{base}{name}.rs"), format!("{base}{name}/mod.rs")]
 }
@@ -459,8 +500,16 @@ fn module_paths(path: &str, name: &str) -> [String; 2] {
 #[derive(Clone, Debug, PartialEq)]
 enum Line<'a> {
     /// `[pub ]use <prefix>::{<names>};` (or `::<name>;`).
-    Use { public: bool, prefix: &'a str, names: Vec<&'a str>, raw: &'a str },
-    Mod { name: &'a str, raw: &'a str },
+    Use {
+        public: bool,
+        prefix: &'a str,
+        names: Vec<&'a str>,
+        raw: &'a str,
+    },
+    Mod {
+        name: &'a str,
+        raw: &'a str,
+    },
     Other(&'a str),
 }
 
@@ -473,7 +522,9 @@ fn parse_header(text: &str) -> Vec<Line<'_>> {
             };
             if let Some(path) = rest.and_then(|r| r.strip_suffix(';')).filter(|p| p.matches('{').count() <= 1) {
                 let parsed = match path.split_once("::{") {
-                    Some((prefix, names)) => names.strip_suffix('}').map(|n| (prefix, n.split(',').map(str::trim).filter(|x| !x.is_empty()).collect())),
+                    Some((prefix, names)) => names
+                        .strip_suffix('}')
+                        .map(|n| (prefix, n.split(',').map(str::trim).filter(|x| !x.is_empty()).collect())),
                     None => path.rsplit_once("::").map(|(prefix, name)| (prefix, vec![name])),
                 };
                 if let Some((prefix, names)) = parsed {
@@ -481,7 +532,12 @@ fn parse_header(text: &str) -> Vec<Line<'_>> {
                 }
             }
             let t = raw.trim();
-            match t.strip_prefix("pub mod ").or_else(|| t.strip_prefix("pub(crate) mod ")).or_else(|| t.strip_prefix("mod ")).and_then(|m| m.strip_suffix(';')) {
+            match t
+                .strip_prefix("pub mod ")
+                .or_else(|| t.strip_prefix("pub(crate) mod "))
+                .or_else(|| t.strip_prefix("mod "))
+                .and_then(|m| m.strip_suffix(';'))
+            {
                 Some(name) => Line::Mod { name, raw },
                 None => Line::Other(raw),
             }
@@ -511,7 +567,9 @@ fn imports(text: &str) -> BTreeSet<String> {
     parse_header(text)
         .into_iter()
         .filter_map(|l| match l {
-            Line::Use { public: false, prefix, names, .. } => Some(names.into_iter().map(move |x| bound(prefix, x).to_string())),
+            Line::Use { public: false, prefix, names, .. } => {
+                Some(names.into_iter().map(move |x| bound(prefix, x).to_string()))
+            }
             _ => None,
         })
         .flatten()
@@ -587,13 +645,20 @@ fn feature_steps(corpus: &Corpus, names: &BTreeSet<String>, f: &Feature, assets:
             let file = &corpus.files[t.file];
             let block = &file.blocks[t.block];
             let v = &block.versions[t.version];
-            Ver { t, path: &file.path, block, message: v.message.as_deref(), code: if v.removed { String::new() } else { code(&v.text) } }
+            Ver {
+                t,
+                path: &file.path,
+                block,
+                message: v.message.as_deref(),
+                code: if v.removed { String::new() } else { code(&v.text) },
+            }
         })
         .collect();
     let n = vs.len();
     let same_block = |a: usize, b: usize| vs[a].t.file == vs[b].t.file && vs[a].t.block == vs[b].t.block;
     let headers_in = |file: usize| vs.iter().filter(|v| v.t.file == file && v.block.kind == BlockKind::Header).count();
-    let partial: Vec<bool> = vs.iter().map(|v| v.block.kind == BlockKind::Header && headers_in(v.t.file) == 1).collect();
+    let partial: Vec<bool> =
+        vs.iter().map(|v| v.block.kind == BlockKind::Header && headers_in(v.t.file) == 1).collect();
     let is_header = |j: usize| vs[j].block.kind == BlockKind::Header;
 
     // Groups by subject, keeping a message that has a body.
@@ -631,7 +696,9 @@ fn feature_steps(corpus: &Corpus, names: &BTreeSet<String>, f: &Feature, assets:
         if let Some(j) = last
             && same_block(i, j)
         {
-            add(&mut edges, group[j].expect("grouped"), group[i].expect("grouped"), &|| format!("{} v{} then v{}", vs[i].block.key(vs[i].path), vs[j].t.version + 1, vs[i].t.version + 1));
+            add(&mut edges, group[j].expect("grouped"), group[i].expect("grouped"), &|| {
+                format!("{} v{} then v{}", vs[i].block.key(vs[i].path), vs[j].t.version + 1, vs[i].t.version + 1)
+            });
         }
         last = Some(i);
     }
@@ -644,7 +711,9 @@ fn feature_steps(corpus: &Corpus, names: &BTreeSet<String>, f: &Feature, assets:
             && defines(&v.code, name);
         if introduces {
             // Headers are cut to the imports their file needs, so only code waits.
-            for j in (0..n).filter(|&j| !same_block(i, j) && !is_header(j) && sees(corpus, vs[j].path, v.path) && has_word(&vs[j].code, name)) {
+            for j in (0..n).filter(|&j| {
+                !same_block(i, j) && !is_header(j) && sees(corpus, vs[j].path, v.path) && has_word(&vs[j].code, name)
+            }) {
                 if let Some(h) = group[j] {
                     add(&mut edges, g, h, &|| format!("{} uses {name}", vs[j].block.key(vs[j].path)));
                 }
@@ -654,7 +723,9 @@ fn feature_steps(corpus: &Corpus, names: &BTreeSet<String>, f: &Feature, assets:
     for i in (0..n).filter(|&i| vs[i].block.kind == BlockKind::Header && vs[i].t.version == 0) {
         let Some((src, m)) = module_of(vs[i].path) else { continue };
         let Some(g) = (0..n).filter(|&j| vs[j].t.file == vs[i].t.file).filter_map(|j| group[j]).min() else { continue };
-        for j in (0..n).filter(|&j| vs[j].t.file != vs[i].t.file && !is_header(j) && vs[j].path.starts_with(src) && has_path(&vs[j].code, m)) {
+        for j in (0..n).filter(|&j| {
+            vs[j].t.file != vs[i].t.file && !is_header(j) && vs[j].path.starts_with(src) && has_path(&vs[j].code, m)
+        }) {
             if let Some(h) = group[j] {
                 add(&mut edges, g, h, &|| format!("{} calls into the new module {m}", vs[j].block.key(vs[j].path)));
             }
@@ -673,7 +744,9 @@ fn feature_steps(corpus: &Corpus, names: &BTreeSet<String>, f: &Feature, assets:
                     .filter(|h| h.t.file == vs[j].t.file && h.block.kind == BlockKind::Header)
                     .flat_map(|h| parse_header(&h.block.versions[h.t.version].text))
                     .filter_map(|l| match l {
-                        Line::Use { prefix, names, .. } if prefix.split("::").next() == Some(d.as_str()) => Some(names.into_iter().map(move |x| bound(prefix, x))),
+                        Line::Use { prefix, names, .. } if prefix.split("::").next() == Some(d.as_str()) => {
+                            Some(names.into_iter().map(move |x| bound(prefix, x)))
+                        }
                         _ => None,
                     })
                     .flatten()
@@ -689,23 +762,28 @@ fn feature_steps(corpus: &Corpus, names: &BTreeSet<String>, f: &Feature, assets:
     for h in (0..n).filter(|&h| partial[h]) {
         let (v, Some(g)) = (&vs[h], group[h]) else { continue };
         let before = v.t.version.checked_sub(1).map(|p| v.block.versions[p].text.as_str()).unwrap_or("");
-        let added: Vec<String> = imports(&v.block.versions[v.t.version].text).difference(&imports(before)).cloned().collect();
+        let added: Vec<String> =
+            imports(&v.block.versions[v.t.version].text).difference(&imports(before)).cloned().collect();
         for j in (0..n).filter(|&j| j != h && vs[j].t.file == v.t.file) {
             let Some(q) = group[j] else { continue };
             if v.t.version == 0 {
                 add(&mut edges, g, q, &|| format!("{} starts with its header", v.path));
             } else if let Some(x) = added.iter().find(|x| has_word(&vs[j].code, x)) {
-                add(&mut edges, g, q, &|| format!("{} uses {x}, which the header imports", vs[j].block.key(vs[j].path)));
+                add(&mut edges, g, q, &|| {
+                    format!("{} uses {x}, which the header imports", vs[j].block.key(vs[j].path))
+                });
             }
         }
     }
     // A test step follows the steps bringing the items it names, unless that would loop.
-    let tests: Vec<bool> = (0..gn).map(|g| (0..n).filter(|&i| group[i] == Some(g)).all(|i| vs[i].block.kind == BlockKind::Test)).collect();
+    let tests: Vec<bool> =
+        (0..gn).map(|g| (0..n).filter(|&i| group[i] == Some(g)).all(|i| vs[i].block.kind == BlockKind::Test)).collect();
     for j in (0..n).filter(|&j| group[j].is_some_and(|g| tests[g])) {
         let t = group[j].expect("grouped");
         for i in 0..n {
             let first_here = !(0..i).any(|k| same_block(i, k));
-            let names_it = matches!(vs[i].block.kind, BlockKind::Item | BlockKind::Const) && has_word(&vs[j].code, &vs[i].block.name);
+            let names_it = matches!(vs[i].block.kind, BlockKind::Item | BlockKind::Const)
+                && has_word(&vs[j].code, &vs[i].block.name);
             if let Some(p) = group[i]
                 && p != t
                 && first_here
@@ -718,7 +796,8 @@ fn feature_steps(corpus: &Corpus, names: &BTreeSet<String>, f: &Feature, assets:
         }
     }
     // Prose (docs, the devlog) follows the code it describes.
-    let prose: Vec<bool> = (0..gn).map(|g| (0..n).filter(|&i| group[i] == Some(g)).all(|i| vs[i].path.ends_with(".md"))).collect();
+    let prose: Vec<bool> =
+        (0..gn).map(|g| (0..n).filter(|&i| group[i] == Some(g)).all(|i| vs[i].path.ends_with(".md"))).collect();
     let keys: Vec<(usize, u8, usize)> = (0..gn)
         .map(|g| match edges.iter().filter(|e| e.1 == g).map(|e| e.0).max() {
             Some(p) if tests[g] => (p, 1, g),
@@ -731,14 +810,20 @@ fn feature_steps(corpus: &Corpus, names: &BTreeSet<String>, f: &Feature, assets:
         let mut path = vec![stuck[0]];
         let mut lp = loop {
             let b = *path.last().expect("a step");
-            let a = edges.iter().find(|e| e.1 == b && stuck.contains(&e.0)).expect("a stuck step waits on a stuck step").0;
+            let a =
+                edges.iter().find(|e| e.1 == b && stuck.contains(&e.0)).expect("a stuck step waits on a stuck step").0;
             if let Some(at) = path.iter().position(|&x| x == a) {
                 break path[at..].iter().copied().chain([a]).collect::<Vec<_>>();
             }
             path.push(a);
         };
         lp.reverse();
-        let steps: Vec<String> = lp.windows(2).map(|w| format!("{:?} before {:?} ({})", subject(&groups[w[0]]), subject(&groups[w[1]]), why[&(w[0], w[1])])).collect();
+        let steps: Vec<String> = lp
+            .windows(2)
+            .map(|w| {
+                format!("{:?} before {:?} ({})", subject(&groups[w[0]]), subject(&groups[w[1]]), why[&(w[0], w[1])])
+            })
+            .collect();
         format!("feature {}: its steps need each other first:\n  {}", f.slug, steps.join("\n  "))
     })?;
 
@@ -756,11 +841,21 @@ fn feature_steps(corpus: &Corpus, names: &BTreeSet<String>, f: &Feature, assets:
         let grouped_pos = |j: usize| group[j].map(|g| pos[g]);
         let name = &v.block.name;
         let uses = (0..n).filter(|&j| {
-            v.block.kind == BlockKind::Const && !same_block(i, j) && (vs[j].t.file == v.t.file || names.contains(name)) && has_word(&vs[j].code, name)
+            v.block.kind == BlockKind::Const
+                && !same_block(i, j)
+                && (vs[j].t.file == v.t.file || names.contains(name))
+                && has_word(&vs[j].code, name)
         });
         let later = (i + 1..n).filter(|&j| vs[j].t.file == v.t.file);
         let before = (0..i).filter(|&j| vs[j].t.file == v.t.file).filter_map(grouped_pos);
-        slot[i] = uses.chain(later).filter_map(grouped_pos).filter(within).min().or_else(|| before.filter(within).max()).or(floor).or(ceiling);
+        slot[i] = uses
+            .chain(later)
+            .filter_map(grouped_pos)
+            .filter(within)
+            .min()
+            .or_else(|| before.filter(within).max())
+            .or(floor)
+            .or(ceiling);
         if slot[i].is_none() {
             orphans.push(i);
         }
@@ -814,7 +909,10 @@ fn feature_steps(corpus: &Corpus, names: &BTreeSet<String>, f: &Feature, assets:
                 .filter(|&&i| !partial[i])
                 .map(|&i| {
                     let v = &vs[i];
-                    ((v.t.file, v.t.block, v.t.version), Edit::set(v.block.key(v.path), Value::Version(v.block.versions[v.t.version].n)))
+                    (
+                        (v.t.file, v.t.block, v.t.version),
+                        Edit::set(v.block.key(v.path), Value::Version(v.block.versions[v.t.version].n)),
+                    )
                 })
                 .collect();
             for (i, value) in d.headers {
@@ -860,7 +958,8 @@ fn order(keys: &[(usize, u8, usize)], edges: &BTreeSet<(usize, usize)>) -> Resul
     for &(_, b) in edges {
         incoming[b] += 1;
     }
-    let mut ready: BTreeSet<((usize, u8, usize), usize)> = (0..n).filter(|&g| incoming[g] == 0).map(|g| (keys[g], g)).collect();
+    let mut ready: BTreeSet<((usize, u8, usize), usize)> =
+        (0..n).filter(|&g| incoming[g] == 0).map(|g| (keys[g], g)).collect();
     let mut pos = vec![usize::MAX; n];
     let mut next = 0;
     while let Some((_, g)) = ready.pop_first() {
@@ -884,7 +983,9 @@ fn ride_headers(corpus: &Corpus, vs: &[Ver], partial: &[bool], draft_of: &[Optio
     let n = vs.len();
     // The draft from which a file the feature creates exists.
     fn exists(vs: &[Ver], partial: &[bool], draft_of: &[Option<usize>], path: &str, depth: usize) -> usize {
-        let Some(h) = (0..vs.len()).find(|&j| vs[j].path == path && vs[j].block.kind == BlockKind::Header && vs[j].t.version == 0) else {
+        let Some(h) = (0..vs.len())
+            .find(|&j| vs[j].path == path && vs[j].block.kind == BlockKind::Header && vs[j].t.version == 0)
+        else {
             return 0;
         };
         if partial[h] { start(vs, partial, draft_of, h, depth + 1) } else { draft_of[h].unwrap_or(0) }
@@ -893,18 +994,27 @@ fn ride_headers(corpus: &Corpus, vs: &[Ver], partial: &[bool], draft_of: &[Optio
     // own step if it has a message, or else the first touching its file.
     fn start(vs: &[Ver], partial: &[bool], draft_of: &[Option<usize>], h: usize, depth: usize) -> usize {
         let file = vs[h].t.file;
-        let touched = if vs[h].message.is_some() { draft_of[h] } else { (0..vs.len()).filter(|&j| vs[j].t.file == file && j != h).filter_map(|j| draft_of[j]).min() };
+        let touched = if vs[h].message.is_some() {
+            draft_of[h]
+        } else {
+            (0..vs.len()).filter(|&j| vs[j].t.file == file && j != h).filter_map(|j| draft_of[j]).min()
+        };
         let target = &vs[h].block.versions[vs[h].t.version].text;
         let old: BTreeSet<&str> = match vs[h].t.version.checked_sub(1) {
-            Some(p) => parse_header(&vs[h].block.versions[p].text).into_iter().filter_map(|l| if let Line::Mod { name, .. } = l { Some(name) } else { None }).collect(),
+            Some(p) => parse_header(&vs[h].block.versions[p].text)
+                .into_iter()
+                .filter_map(|l| if let Line::Mod { name, .. } = l { Some(name) } else { None })
+                .collect(),
             None => BTreeSet::new(),
         };
         let modules = parse_header(target)
             .into_iter()
             .filter_map(|l| match l {
-                Line::Mod { name, .. } if !old.contains(name) && depth < 8 => {
-                    module_paths(vs[h].path, name).iter().filter(|p| vs.iter().any(|v| v.path == p.as_str())).map(|p| exists(vs, partial, draft_of, p, depth)).min()
-                }
+                Line::Mod { name, .. } if !old.contains(name) && depth < 8 => module_paths(vs[h].path, name)
+                    .iter()
+                    .filter(|p| vs.iter().any(|v| v.path == p.as_str()))
+                    .map(|p| exists(vs, partial, draft_of, p, depth))
+                    .min(),
                 _ => None,
             })
             .min();
@@ -918,7 +1028,10 @@ fn ride_headers(corpus: &Corpus, vs: &[Ver], partial: &[bool], draft_of: &[Optio
     }
     let riders: Vec<usize> = (0..n).filter(|&h| partial[h]).collect();
     let starts: Vec<usize> = riders.iter().map(|&h| start(vs, partial, draft_of, h, 0)).collect();
-    let mut shown: Vec<Option<String>> = riders.iter().map(|&h| vs[h].t.version.checked_sub(1).map(|p| tidy(&lines(&vs[h].block.versions[p].text)))).collect();
+    let mut shown: Vec<Option<String>> = riders
+        .iter()
+        .map(|&h| vs[h].t.version.checked_sub(1).map(|p| tidy(&lines(&vs[h].block.versions[p].text))))
+        .collect();
     let mut landed: Vec<Option<usize>> = vec![None; riders.len()];
     for (k, draft) in drafts.iter_mut().enumerate() {
         for &i in &draft.members {
@@ -933,7 +1046,11 @@ fn ride_headers(corpus: &Corpus, vs: &[Ver], partial: &[bool], draft_of: &[Optio
             let text = cut_header(corpus, vs, h, k, &state, &|p: &str| exists(vs, partial, draft_of, p, 0));
             if shown[r].as_ref() != Some(&text) {
                 let target = &vs[h].block.versions[vs[h].t.version];
-                let value = if text == tidy(&lines(&target.text)) { Value::Version(target.n) } else { Value::Tuned(target.n, Rc::from(text.as_str())) };
+                let value = if text == tidy(&lines(&target.text)) {
+                    Value::Version(target.n)
+                } else {
+                    Value::Tuned(target.n, Rc::from(text.as_str()))
+                };
                 draft.headers.push((h, value));
                 shown[r] = Some(text);
                 landed[r] = Some(k);
@@ -956,16 +1073,33 @@ fn lines(text: &str) -> Vec<String> {
 }
 
 /// The riding header `h` as of draft `k`.
-fn cut_header(corpus: &Corpus, vs: &[Ver], h: usize, k: usize, state: &BTreeMap<(usize, usize), Option<usize>>, exists: &dyn Fn(&str) -> usize) -> String {
+fn cut_header(
+    corpus: &Corpus,
+    vs: &[Ver],
+    h: usize,
+    k: usize,
+    state: &BTreeMap<(usize, usize), Option<usize>>,
+    exists: &dyn Fn(&str) -> usize,
+) -> String {
     let hv = &vs[h];
     let file = hv.t.file;
     let target = parse_header(&hv.block.versions[hv.t.version].text);
     let old = hv.t.version.checked_sub(1).map(|p| parse_header(&hv.block.versions[p].text)).unwrap_or_default();
     let uses = |ls: &[Line]| -> BTreeSet<String> {
-        ls.iter().filter_map(|l| if let Line::Use { prefix, names, .. } = l { Some(names.iter().map(|x| bound(prefix, x).to_string()).collect::<Vec<_>>()) } else { None }).flatten().collect()
+        ls.iter()
+            .filter_map(|l| {
+                if let Line::Use { prefix, names, .. } = l {
+                    Some(names.iter().map(|x| bound(prefix, x).to_string()).collect::<Vec<_>>())
+                } else {
+                    None
+                }
+            })
+            .flatten()
+            .collect()
     };
     let (old_names, target_names) = (uses(&old), uses(&target));
-    let old_mods: BTreeSet<&str> = old.iter().filter_map(|l| if let Line::Mod { name, .. } = l { Some(*name) } else { None }).collect();
+    let old_mods: BTreeSet<&str> =
+        old.iter().filter_map(|l| if let Line::Mod { name, .. } = l { Some(*name) } else { None }).collect();
     // The code of the file's blocks this feature touches, as of draft k.
     let body: Vec<String> = state
         .iter()
@@ -978,13 +1112,17 @@ fn cut_header(corpus: &Corpus, vs: &[Ver], h: usize, k: usize, state: &BTreeMap<
     let needed = |name: &str| name == "*" || body.iter().any(|t| has_word(t, name));
     // A module file the feature brings exists from its step; any other, if the corpus has it.
     let module_exists = |name: &str| {
-        module_paths(hv.path, name).iter().any(|p| if vs.iter().any(|v| v.path == p.as_str()) { exists(p) <= k } else { corpus.file(p).is_some() })
+        module_paths(hv.path, name)
+            .iter()
+            .any(|p| if vs.iter().any(|v| v.path == p.as_str()) { exists(p) <= k } else { corpus.file(p).is_some() })
     };
     // A re-export stands once its module's file and the item do.
     let reexport = |prefix: &str, name: &str| {
         let first = prefix.split("::").next().unwrap_or(prefix);
         let item = module_paths(hv.path, first).into_iter().find_map(|p| {
-            let v = vs.iter().find(|v| v.path == p && v.block.name == name && matches!(v.block.kind, BlockKind::Item | BlockKind::Const))?;
+            let v = vs.iter().find(|v| {
+                v.path == p && v.block.name == name && matches!(v.block.kind, BlockKind::Item | BlockKind::Const)
+            })?;
             let at = *state.get(&(v.t.file, v.t.block))?;
             Some(at.is_some_and(|a| !v.block.versions[a].removed))
         });
@@ -1010,7 +1148,10 @@ fn cut_header(corpus: &Corpus, vs: &[Ver], h: usize, k: usize, state: &BTreeMap<
             }
             Line::Use { public, prefix, names, raw } => {
                 let mut kept: Vec<&str> = names.iter().copied().filter(|x| keep_target(*public, prefix, x)).collect();
-                if let Some(Line::Use { names: was, .. }) = old.iter().find(|o| matches!(o, Line::Use { public: p, prefix: q, .. } if p == public && q == prefix)) {
+                if let Some(Line::Use { names: was, .. }) = old
+                    .iter()
+                    .find(|o| matches!(o, Line::Use { public: p, prefix: q, .. } if p == public && q == prefix))
+                {
                     for (at, x) in was.iter().enumerate() {
                         if !names.contains(x) && keep_old(*public, prefix, x) {
                             let after = was[..at].iter().rev().find_map(|y| kept.iter().position(|z| z == y));
@@ -1038,7 +1179,11 @@ fn cut_header(corpus: &Corpus, vs: &[Ver], h: usize, k: usize, state: &BTreeMap<
         }
         let line = use_line(*public, prefix, &kept);
         let is_use = |s: &String| s.starts_with("use ") || s.starts_with("pub use ");
-        let at = out.iter().position(|s| is_use(s) && *s > line).or_else(|| out.iter().rposition(is_use).map(|p| p + 1)).unwrap_or(out.len());
+        let at = out
+            .iter()
+            .position(|s| is_use(s) && *s > line)
+            .or_else(|| out.iter().rposition(is_use).map(|p| p + 1))
+            .unwrap_or(out.len());
         out.insert(at, line);
     }
     tidy(&out)
@@ -1048,7 +1193,14 @@ fn cut_header(corpus: &Corpus, vs: &[Ver], h: usize, k: usize, state: &BTreeMap<
 /// way the feature moved it, if it did. Leaves alone what no filler tunes either (sizes, slots,
 /// tick counts, versions, physical constants, and what a test names or pins), and a value one of
 /// the feature's subjects quotes.
-fn review_step(corpus: &Corpus, pins: &Pins, f: &Feature, steps: &[Step], messages: &Messages, rng: &mut Rng) -> Option<Step> {
+fn review_step(
+    corpus: &Corpus,
+    pins: &Pins,
+    f: &Feature,
+    steps: &[Step],
+    messages: &Messages,
+    rng: &mut Rng,
+) -> Option<Step> {
     let subjects: Vec<&str> = steps.iter().map(|s| subject(&s.message)).collect();
     let mut last: BTreeMap<&str, u16> = BTreeMap::new();
     for e in steps.iter().flat_map(|s| &s.edits) {
@@ -1079,7 +1231,12 @@ fn review_step(corpus: &Corpus, pins: &Pins, f: &Feature, steps: &[Step], messag
             }
             // The way the feature moved it: from the version before its first to its last.
             let first = tagged.iter().find(|t| corpus.files[t.file].path == path && t.block == bi)?.version;
-            let before = first.checked_sub(1).map(|p| &block.versions[p]).filter(|b| !b.removed).and_then(|b| literal_of(&b.text)).and_then(number);
+            let before = first
+                .checked_sub(1)
+                .map(|p| &block.versions[p])
+                .filter(|b| !b.removed)
+                .and_then(|b| literal_of(&b.text))
+                .and_then(number);
             let way = before.zip(number(lit)).filter(|(a, b)| a != b).map(|(a, b)| b > a);
             Some((key, name, n, lit, way))
         })
@@ -1098,7 +1255,10 @@ fn review_step(corpus: &Corpus, pins: &Pins, f: &Feature, steps: &[Step], messag
         return None;
     }
     let rose = number(&new) > number(old);
-    let message = fill(&messages.pick(if rose { "review-up" } else { "review-down" }, rng), &[("what", &human(name)), ("old", old), ("new", &new)]);
+    let message = fill(
+        &messages.pick(if rose { "review-up" } else { "review-down" }, rng),
+        &[("what", &human(name)), ("old", old), ("new", &new)],
+    );
     Some(Step::new(message, vec![Edit::set(key, Value::Tuned(n, Rc::from(new)))]))
 }
 
@@ -1108,7 +1268,7 @@ mod tests;
 /// A rough build check over rendered Rust files (the story's and the schedule's tests).
 #[cfg(test)]
 pub(crate) mod check {
-    use super::{code, has_word, parse_header, Line};
+    use super::{Line, code, has_word, parse_header};
     use crate::orbital::corpus::Corpus;
     use crate::orbital::model::{Snapshot, Value};
     use std::cell::RefCell;
@@ -1188,12 +1348,21 @@ pub(crate) mod check {
 
     fn in_manifest(toml: &str, dep: &str) -> bool {
         let dashed = dep.replace('_', "-");
-        toml.lines().map(str::trim_start).any(|l| [dep, dashed.as_str()].iter().any(|d| l.starts_with(&format!("{d} ")) || l.starts_with(&format!("{d}.")) || l.starts_with(&format!("{d}="))))
+        toml.lines().map(str::trim_start).any(|l| {
+            [dep, dashed.as_str()].iter().any(|d| {
+                l.starts_with(&format!("{d} ")) || l.starts_with(&format!("{d}.")) || l.starts_with(&format!("{d}="))
+            })
+        })
     }
 
     /// The snapshot's problems. With `touched` (the paths a step changed since the last call),
     /// a file that read none of them keeps its problems without a look.
-    pub fn problems(corpus: &Corpus, snap: &Snapshot, renders: &Renders, touched: Option<&BTreeSet<String>>) -> BTreeSet<String> {
+    pub fn problems(
+        corpus: &Corpus,
+        snap: &Snapshot,
+        renders: &Renders,
+        touched: Option<&BTreeSet<String>>,
+    ) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         for path in snap.paths().into_iter().filter(|p| p.ends_with(".rs")) {
             let v = View { corpus, snap, renders, seen: RefCell::default() };
@@ -1225,17 +1394,24 @@ pub(crate) mod check {
                 return;
             };
             let Some((crate_dir, root)) = crate_of(&path) else { return };
-            let rel: Vec<&str> = path[crate_dir.len() + 5..].trim_end_matches(".rs").trim_end_matches("/mod").split('/').collect();
+            let rel: Vec<&str> =
+                path[crate_dir.len() + 5..].trim_end_matches(".rs").trim_end_matches("/mod").split('/').collect();
             let here: Vec<&str> = if path == root { Vec::new() } else { rel };
             if let [.., name] = here.as_slice() {
-                let parent = if here.len() == 1 { Some(root.clone()) } else { v.module(crate_dir, &here[..here.len() - 1]) };
-                let declared = parent.and_then(|p| v.text(&p)).is_some_and(|t| parse_header(&t).iter().any(|l| matches!(l, Line::Mod { name: m, .. } if m == name)));
+                let parent =
+                    if here.len() == 1 { Some(root.clone()) } else { v.module(crate_dir, &here[..here.len() - 1]) };
+                let declared = parent.and_then(|p| v.text(&p)).is_some_and(|t| {
+                    parse_header(&t).iter().any(|l| matches!(l, Line::Mod { name: m, .. } if m == name))
+                });
                 if !declared {
                     out.insert(format!("ORPHAN {path}: no `mod {name};` declares it"));
                 }
             }
             let toml = v.text(&format!("{crate_dir}/Cargo.toml")).unwrap_or_default();
-            let is_head = |l: &&str| ["use ", "pub use ", "mod ", "pub mod ", "pub(crate) mod "].iter().any(|p| l.starts_with(p)) && l.ends_with(';');
+            let is_head = |l: &&str| {
+                ["use ", "pub use ", "mod ", "pub mod ", "pub(crate) mod "].iter().any(|p| l.starts_with(p))
+                    && l.ends_with(';')
+            };
             let head: Vec<&str> = text.lines().filter(is_head).collect();
             let body = code(&text.lines().filter(|l| !is_head(l)).collect::<Vec<_>>().join("\n"));
             for line in parse_header(&head.join("\n")) {
@@ -1250,9 +1426,19 @@ pub(crate) mod check {
                         let segs: Vec<&str> = prefix.split("::").collect();
                         let (dir, mods): (String, Vec<&str>) = match segs[0] {
                             "crate" => (crate_dir.to_string(), segs[1..].to_vec()),
-                            "super" => (crate_dir.to_string(), here[..here.len().saturating_sub(1)].iter().copied().chain(segs[1..].iter().copied()).collect()),
+                            "super" => (
+                                crate_dir.to_string(),
+                                here[..here.len().saturating_sub(1)]
+                                    .iter()
+                                    .copied()
+                                    .chain(segs[1..].iter().copied())
+                                    .collect(),
+                            ),
                             "std" | "core" | "alloc" | "self" => continue,
-                            first if v.module(crate_dir, &here.iter().copied().chain([first]).collect::<Vec<_>>()).is_some() => {
+                            first
+                                if v.module(crate_dir, &here.iter().copied().chain([first]).collect::<Vec<_>>())
+                                    .is_some() =>
+                            {
                                 (crate_dir.to_string(), here.iter().copied().chain(segs.iter().copied()).collect())
                             }
                             ext => {
@@ -1273,7 +1459,11 @@ pub(crate) mod check {
                                 }
                             }
                         };
-                        let target = if mods.is_empty() { crate_of(&format!("{dir}/src/x.rs")).and_then(|(_, r)| v.text(&r)) } else { v.module(&dir, &mods).and_then(|p| v.text(&p)) };
+                        let target = if mods.is_empty() {
+                            crate_of(&format!("{dir}/src/x.rs")).and_then(|(_, r)| v.text(&r))
+                        } else {
+                            v.module(&dir, &mods).and_then(|p| v.text(&p))
+                        };
                         let Some(target) = target else {
                             out.insert(format!("USE {path}: `{raw}`: module {dir}::{mods:?} missing"));
                             continue;

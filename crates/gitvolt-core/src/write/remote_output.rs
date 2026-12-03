@@ -42,11 +42,21 @@ pub struct RemoteSummary {
 /// neighbouring identifier character (`-`, `_`, `/`, `.` or an alphanumeric), so `error-log-charts`
 /// or `fix_conflict_ui` don't count. A word may take a suffix of letters (`failed`, `rejected`,
 /// `aborting`), but `fail-fast` is an identifier. Multi-word phrases match as written.
-const WARNINGS: [&str; 10] = ["error", "fatal", "fail", "reject", "denied", "conflict", "could not", "cannot", "abort", "warning"];
+const WARNINGS: [&str; 10] =
+    ["error", "fatal", "fail", "reject", "denied", "conflict", "could not", "cannot", "abort", "warning"];
 /// Forge lines followed by their URL line.
-const LINK_INTROS: [&str; 3] = ["To create a merge request for ", "View merge request for ", "Create a pull request for "];
+const LINK_INTROS: [&str; 3] =
+    ["To create a merge request for ", "View merge request for ", "Create a pull request for "];
 /// git's own pack messages from the remote side.
-const METERS: [&str; 7] = ["Enumerating objects:", "Counting objects:", "Compressing objects:", "Finding sources:", "Resolving deltas:", "Writing objects:", "Total "];
+const METERS: [&str; 7] = [
+    "Enumerating objects:",
+    "Counting objects:",
+    "Compressing objects:",
+    "Finding sources:",
+    "Resolving deltas:",
+    "Writing objects:",
+    "Total ",
+];
 
 /// git's own echoes (a hook printing a pull or reset's output): never a failure, whatever the
 /// commit subjects and branch names in them say.
@@ -68,7 +78,9 @@ fn has_failure_word(lower: &str) -> bool {
             let before = lower[..i].chars().next_back();
             // After the word: letters are a suffix (`failed`); `-`, `_`, `/`, `.` + more joins an identifier.
             let rest = lower[i + w.len()..].trim_start_matches(|c: char| c.is_alphabetic());
-            let joined = rest.chars().next().is_some_and(|c| matches!(c, '-' | '_' | '/') || (c == '.' && rest[1..].chars().next().is_some_and(ident)));
+            let joined = rest.chars().next().is_some_and(|c| {
+                matches!(c, '-' | '_' | '/') || (c == '.' && rest[1..].chars().next().is_some_and(ident))
+            });
             !before.is_some_and(ident) && !joined
         })
     })
@@ -76,7 +88,11 @@ fn has_failure_word(lower: &str) -> bool {
 
 fn classify(text: &str, after_intro: bool) -> RemoteKind {
     let t = text.trim();
-    if t.is_empty() || METERS.iter().any(|m| t.starts_with(m)) || crate::netops::parse_progress(t).is_some() || LINK_INTROS.iter().any(|p| t.starts_with(p)) {
+    if t.is_empty()
+        || METERS.iter().any(|m| t.starts_with(m))
+        || crate::netops::parse_progress(t).is_some()
+        || LINK_INTROS.iter().any(|p| t.starts_with(p))
+    {
         return RemoteKind::Boilerplate;
     }
     if after_intro && (t.starts_with("https://") || t.starts_with("http://")) {
@@ -115,7 +131,8 @@ pub fn summarize(lines: &[RemoteLine]) -> RemoteSummary {
 /// git's own (`error:`, `hint:`), each in order.
 pub fn details_first(stderr: &str) -> String {
     let stderr = crate::git::collapse_progress(stderr);
-    let (remote, rest): (Vec<&str>, Vec<&str>) = stderr.lines().partition(|l| l.trim_start_matches('\r').starts_with("remote:"));
+    let (remote, rest): (Vec<&str>, Vec<&str>) =
+        stderr.lines().partition(|l| l.trim_start_matches('\r').starts_with("remote:"));
     remote.into_iter().map(str::trim_end).chain(rest).collect::<Vec<_>>().join("\n")
 }
 
@@ -161,13 +178,19 @@ mod tests {
                 ("Resolving deltas: 100% (1/1)", RemoteKind::Boilerplate),
                 ("", RemoteKind::Boilerplate),
                 ("To create a merge request for dev, visit:", RemoteKind::Boilerplate),
-                ("  https://gitlab.example/team/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=dev", RemoteKind::Boilerplate),
+                (
+                    "  https://gitlab.example/team/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=dev",
+                    RemoteKind::Boilerplate
+                ),
                 ("", RemoteKind::Boilerplate),
                 ("integration: rebase onto dev failed: conflict in a.txt", RemoteKind::Warning),
                 ("Deployed preview for dev", RemoteKind::Info),
             ]
         );
-        assert_eq!(summarize(&lines), RemoteSummary { lines: 2, warning: Some("integration: rebase onto dev failed: conflict in a.txt".into()) });
+        assert_eq!(
+            summarize(&lines),
+            RemoteSummary { lines: 2, warning: Some("integration: rebase onto dev failed: conflict in a.txt".into()) }
+        );
     }
 
     #[test]
@@ -192,11 +215,26 @@ mod tests {
     fn github_boilerplate_and_every_warning_word() {
         let gh = "remote: \nremote: Create a pull request for 'x' on GitHub by visiting:\nremote:      https://github.com/o/r/pull/new/x\nremote: \nremote: View merge request for y:\nremote:   https://gitlab.example/o/r/-/merge_requests/3\n";
         assert!(parse(gh).iter().all(|l| l.kind == RemoteKind::Boilerplate), "{:?}", parse(gh));
-        for w in ["ERROR: x", "fatal: y", "build failed", "push rejected", "access denied", "merge conflict", "could not lock", "cannot write", "aborting", "warning: z"] {
+        for w in [
+            "ERROR: x",
+            "fatal: y",
+            "build failed",
+            "push rejected",
+            "access denied",
+            "merge conflict",
+            "could not lock",
+            "cannot write",
+            "aborting",
+            "warning: z",
+        ] {
             assert_eq!(parse(&format!("remote: {w}\n"))[0].kind, RemoteKind::Warning, "{w}");
         }
         assert_eq!(parse("remote: all good\n")[0].kind, RemoteKind::Info);
-        assert_eq!(summarize(&parse("Everything up-to-date\n")), RemoteSummary::default(), "no remote lines: nothing to show");
+        assert_eq!(
+            summarize(&parse("Everything up-to-date\n")),
+            RemoteSummary::default(),
+            "no remote lines: nothing to show"
+        );
     }
 
     #[test]
@@ -214,14 +252,17 @@ mod tests {
     #[test]
     fn details_put_remote_lines_first() {
         let stderr = "To /tmp/origin.git\n ! [remote rejected] main -> main (pre-receive hook declined)\nerror: failed to push some refs to '/tmp/origin.git'\nremote: Branch main is protected\nremote: Ask a maintainer\n";
-        assert_eq!(details_first(stderr), "remote: Branch main is protected\nremote: Ask a maintainer\nTo /tmp/origin.git\n ! [remote rejected] main -> main (pre-receive hook declined)\nerror: failed to push some refs to '/tmp/origin.git'");
+        assert_eq!(
+            details_first(stderr),
+            "remote: Branch main is protected\nremote: Ask a maintainer\nTo /tmp/origin.git\n ! [remote rejected] main -> main (pre-receive hook declined)\nerror: failed to push some refs to '/tmp/origin.git'"
+        );
     }
 
     /// A rejecting `pre-receive`: its lines are captured and lead the Details,
     /// in the error and in the command log; the toast's summary counts them.
     #[tokio::test]
     async fn a_rejected_push_puts_the_servers_reasons_first() {
-        use crate::testing::{isolated_git_env, TestRepo};
+        use crate::testing::{TestRepo, isolated_git_env};
         let r = TestRepo::new();
         r.commit("one");
         r.add_origin();
@@ -230,13 +271,21 @@ mod tests {
         std::fs::write(&hook, "#!/bin/sh\necho 'Branch main is protected'\necho 'Ask a maintainer'\nexit 1\n").unwrap();
         crate::platform::fs::set_mode(&hook, 0o755).unwrap();
         r.commit("two");
-        let api = crate::api::Api::new(crate::git::GitCli::new(std::sync::Arc::new(crate::log::CommandLog::new(10))).with_env(isolated_git_env()), None);
-        let mut res = api.cli.run(crate::git::GitInvocation::new(r.path(), ["push", "--progress", "origin", "main"])).await;
+        let api = crate::api::Api::new(
+            crate::git::GitCli::new(std::sync::Arc::new(crate::log::CommandLog::new(10))).with_env(isolated_git_env()),
+            None,
+        );
+        let mut res =
+            api.cli.run(crate::git::GitInvocation::new(r.path(), ["push", "--progress", "origin", "main"])).await;
         let mut rx = api.subscribe();
         let summary = capture(&api, 7, &mut res);
         assert_eq!(summary.lines, 2);
         let err = res.unwrap_err();
-        assert!(err.stderr.as_deref().unwrap().starts_with("remote: Branch main is protected\nremote: Ask a maintainer\n"), "{:?}", err.stderr);
+        assert!(
+            err.stderr.as_deref().unwrap().starts_with("remote: Branch main is protected\nremote: Ask a maintainer\n"),
+            "{:?}",
+            err.stderr
+        );
         let logged = api.cli.log().entries().into_iter().find(|e| Some(e.id) == err.command_id).unwrap();
         assert!(logged.stderr.starts_with("remote: Branch main is protected"), "{}", logged.stderr);
         match rx.try_recv().unwrap() {

@@ -109,8 +109,16 @@ impl OpRegistry {
     pub fn begin(self: &Arc<Self>, kind: OpKind, repo: Option<u32>, interactive: bool) -> OpGuard {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let entry = Arc::new(OpEntry {
-            id, kind, repo, interactive, cancel: CancellationToken::new(), stop_requested: tokio::sync::Notify::new(), auth_denied: AtomicBool::new(false), prompt_cancelled: AtomicBool::new(false),
-            remotes: Mutex::default(), ssh_switches: Mutex::default(),
+            id,
+            kind,
+            repo,
+            interactive,
+            cancel: CancellationToken::new(),
+            stop_requested: tokio::sync::Notify::new(),
+            auth_denied: AtomicBool::new(false),
+            prompt_cancelled: AtomicBool::new(false),
+            remotes: Mutex::default(),
+            ssh_switches: Mutex::default(),
         });
         self.ops().insert(id, entry.clone());
         OpGuard { entry, registry: self.clone() }

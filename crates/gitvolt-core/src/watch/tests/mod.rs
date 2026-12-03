@@ -1,12 +1,12 @@
-use super::*;
 use super::classify::relevant;
 use super::event_loop::gather;
 use super::git_state::{changed_kinds, moved_tips};
 use super::plan::plan_capped;
+use super::*;
 use crate::api::{Api, Request};
 use crate::events::{AppEvent, ChangeKind};
 use crate::log::CommandLog;
-use crate::testing::{fixtures, isolated_git_env, TestRepo};
+use crate::testing::{TestRepo, fixtures, isolated_git_env};
 use notify::event::{AccessKind, AccessMode, CreateKind, EventKind, ModifyKind, RemoveKind, RenameMode};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -30,14 +30,19 @@ async fn call(api: &Api, v: serde_json::Value) -> serde_json::Value {
 
 async fn watched(r: &TestRepo) -> (Api, u32, broadcast::Receiver<AppEvent>) {
     let api = api();
-    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"].as_u64().unwrap() as u32;
+    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"]
+        .as_u64()
+        .unwrap() as u32;
     call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await;
     call(&api, serde_json::json!({"method": "watchRepo", "params": {"repo": id}})).await;
     let rx = api.subscribe();
     (api, id, rx)
 }
 
-async fn next_change(rx: &mut broadcast::Receiver<AppEvent>, within: Duration) -> Option<(Vec<ChangeKind>, Vec<String>)> {
+async fn next_change(
+    rx: &mut broadcast::Receiver<AppEvent>,
+    within: Duration,
+) -> Option<(Vec<ChangeKind>, Vec<String>)> {
     tokio::time::timeout(within, async {
         loop {
             if let Ok(AppEvent::RepoChanged { kinds, worktrees, .. }) = rx.recv().await {
@@ -59,15 +64,28 @@ fn canonical(p: &Path) -> String {
 
 fn main_added(g: &serde_json::Value) -> u64 {
     let rows = g["rows"].as_array().unwrap();
-    rows.iter().find_map(|r| r["wip"].as_object().filter(|w| w["worktreeName"].is_null()).map(|w| w["added"].as_u64().unwrap())).unwrap()
+    rows.iter()
+        .find_map(|r| {
+            r["wip"].as_object().filter(|w| w["worktreeName"].is_null()).map(|w| w["added"].as_u64().unwrap())
+        })
+        .unwrap()
 }
 
 /// What the UI shows of the main worktree's WIP: the graph's WIP row and both file lists,
 /// without the lists' cache version.
 async fn wip_view(api: &Api, id: u32, wt: &str) -> serde_json::Value {
     let graph = call(api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await;
-    let row = graph["rows"].as_array().unwrap().iter().find_map(|r| r["wip"].as_object().filter(|w| w["worktreeName"].is_null()).cloned());
-    let list = |staged: bool| call(api, serde_json::json!({"method": "fileList", "params": {"repo": id, "spec": {"kind": "wip", "worktree": wt, "staged": staged}}}));
+    let row = graph["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|r| r["wip"].as_object().filter(|w| w["worktreeName"].is_null()).cloned());
+    let list = |staged: bool| {
+        call(
+            api,
+            serde_json::json!({"method": "fileList", "params": {"repo": id, "spec": {"kind": "wip", "worktree": wt, "staged": staged}}}),
+        )
+    };
     let (mut staged, mut unstaged) = (list(true).await, list(false).await);
     for l in [&mut staged, &mut unstaged] {
         l.as_object_mut().unwrap().remove("version");
@@ -83,12 +101,17 @@ async fn watched_tuned(r: &TestRepo, tuning: Tuning) -> (Api, u32, broadcast::Re
 /// `watched_tuned`, the repository opened from `path` (a linked worktree's, say).
 async fn watched_tuned_at(path: &Path, tuning: Tuning) -> (Api, u32, broadcast::Receiver<AppEvent>) {
     let api = api();
-    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": path}})).await["id"].as_u64().unwrap() as u32;
+    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": path}})).await["id"]
+        .as_u64()
+        .unwrap() as u32;
     call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await;
     let h = api.handle(id).unwrap();
     let spec = api.watch_spec(id, &h).await.unwrap();
     let (cli, wip, bus) = (api.cli.clone(), h.wip.clone(), api.bus.clone());
-    let w = tokio::task::spawn_blocking(move || RepoWatcher::start_tuned(spec, cli, wip, bus, tuning)).await.unwrap().unwrap();
+    let w = tokio::task::spawn_blocking(move || RepoWatcher::start_tuned(spec, cli, wip, bus, tuning))
+        .await
+        .unwrap()
+        .unwrap();
     w.ready().await;
     api.watchers.lock().unwrap().insert(id, w);
     let rx = api.subscribe();
@@ -146,7 +169,11 @@ fn runs_since(api: &Api, mark: u64, sub: &str, cwd: Option<&Path>) -> Vec<crate:
         let Some(s) = args.get(i) else { return String::new() };
         let rest = &args[i + 1..];
         match s.as_str() {
-            "diff" => format!("diff{}{}", if rest.iter().any(|a| a == "--numstat") { " --numstat" } else { "" }, if rest.iter().any(|a| a == "--cached") { " --cached" } else { "" }),
+            "diff" => format!(
+                "diff{}{}",
+                if rest.iter().any(|a| a == "--numstat") { " --numstat" } else { "" },
+                if rest.iter().any(|a| a == "--cached") { " --cached" } else { "" }
+            ),
             "worktree" => format!("worktree {}", rest.first().map(String::as_str).unwrap_or("")),
             s => s.to_string(),
         }
@@ -159,7 +186,9 @@ fn runs_since(api: &Api, mark: u64, sub: &str, cwd: Option<&Path>) -> Vec<crate:
         .into_iter()
         .filter(|e| e.id > mark)
         .filter(|e| name(&e.args) == sub)
-        .filter(|e| cwd.as_ref().is_none_or(|c| crate::platform::fs::canonicalize(Path::new(&e.cwd)).is_ok_and(|p| p == *c)))
+        .filter(|e| {
+            cwd.as_ref().is_none_or(|c| crate::platform::fs::canonicalize(Path::new(&e.cwd)).is_ok_and(|p| p == *c))
+        })
         .collect();
     runs.sort_by_key(|e| e.id);
     runs

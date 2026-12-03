@@ -85,7 +85,9 @@ impl Plan {
     /// folder itself), or anywhere under a recursive one.
     fn wants(&self, path: &Path) -> bool {
         let key = self.key(path);
-        self.flat_keys.contains_key(&*key) || key.parent().is_some_and(|d| self.flat_keys.contains_key(d)) || self.recursive_keys.keys().any(|r| key.starts_with(r))
+        self.flat_keys.contains_key(&*key)
+            || key.parent().is_some_and(|d| self.flat_keys.contains_key(d))
+            || self.recursive_keys.keys().any(|r| key.starts_with(r))
     }
 
     /// A rescan (`MustScanSubDirs`) of `path` matters if a planned folder is there, under it,
@@ -95,7 +97,11 @@ impl Plan {
         if ev.info().is_some_and(|i| i.contains("dropped")) || ev.paths.is_empty() {
             return true;
         }
-        let under = |keys: &BTreeMap<PathBuf, usize>, key: &Path| keys.range::<Path, _>((Bound::Included(key), Bound::Unbounded)).next().is_some_and(|(p, _)| p.starts_with(key));
+        let under = |keys: &BTreeMap<PathBuf, usize>, key: &Path| {
+            keys.range::<Path, _>((Bound::Included(key), Bound::Unbounded))
+                .next()
+                .is_some_and(|(p, _)| p.starts_with(key))
+        };
         ev.paths.iter().any(|p| {
             let key = self.key(p);
             self.wants(p) || under(&self.flat_keys, &key) || under(&self.recursive_keys, &key)
@@ -160,7 +166,11 @@ impl<W: Watcher> Covered<W> {
             }
         }
         paths.commit()?;
-        tracing::debug!("FSEvents stream restarted on {} folders: {}", roots.len(), roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
+        tracing::debug!(
+            "FSEvents stream restarted on {} folders: {}",
+            roots.len(),
+            roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+        );
         self.roots = roots;
         if restart {
             let lost = Event::new(EventKind::Other).set_flag(Flag::Rescan).set_info("rescan: stream restarted");
@@ -182,7 +192,11 @@ impl<W: Watcher> PathsMut for Batch<'_, W> {
     }
 
     fn remove(&mut self, path: &Path) -> Result<()> {
-        if self.0.plan.write().expect("plan poisoned").remove(path) { Ok(()) } else { Err(Error::watch_not_found().add_path(path.to_path_buf())) }
+        if self.0.plan.write().expect("plan poisoned").remove(path) {
+            Ok(())
+        } else {
+            Err(Error::watch_not_found().add_path(path.to_path_buf()))
+        }
     }
 
     fn commit(self: Box<Self>) -> Result<()> {

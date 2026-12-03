@@ -1,17 +1,20 @@
 //! Apply and Pop: git's `stash apply`, or a temp index (`index_aside`) or 3-way merges
 //! (`Route`) where git's own would lose what's staged.
 
-use crate::error::{gix_err, ErrorDetail, GbError, GbErrorKind};
+use super::add::ls_tree;
+use super::merge::{Change, Entry, TempIndex, commit_like, files_now, merged, pairs, write_files};
+use super::{
+    Bytes, drop_oid, forget_kept, raw_names, read_text, refuse_stash_apply_in_the_way, stash_paths, subject_of,
+    unrecord_if_listed, user_message,
+};
+use crate::error::{ErrorDetail, GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::git::{GitCli, GitInvocation};
-use crate::journal::{snapshot, StashMove, UndoKind};
-use crate::write::{precheck, Plan, Pre, WriteCx, WriteIntent};
+use crate::journal::{StashMove, UndoKind, snapshot};
+use crate::write::{Plan, Pre, WriteCx, WriteIntent, precheck};
 use serde::Serialize;
 use std::path::Path;
 use ts_rs::TS;
-use super::{drop_oid, forget_kept, raw_names, read_text, refuse_stash_apply_in_the_way, stash_paths, subject_of, unrecord_if_listed, user_message, Bytes};
-use super::add::ls_tree;
-use super::merge::{commit_like, files_now, merged, pairs, write_files, Change, Entry, TempIndex};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -19,11 +22,14 @@ use super::merge::{commit_like, files_now, merged, pairs, write_files, Change, E
 pub enum StashApplyOutcome {
     Applied,
     /// The files land in Conflicted; the stash is kept.
-    Conflicts { files: u32 },
+    Conflicts {
+        files: u32,
+    },
 }
 
 fn without_index() -> GbError {
-    GbError::new(GbErrorKind::Conflict, "git couldn't restore what was staged").with_detail(ErrorDetail::ApplyWithoutIndex)
+    GbError::new(GbErrorKind::Conflict, "git couldn't restore what was staged")
+        .with_detail(ErrorDetail::ApplyWithoutIndex)
 }
 
 /// git's `apply --index` resets the whole index to HEAD before its merge, which then refuses
@@ -42,7 +48,9 @@ struct Aside {
 async fn index_aside(cx: &WriteCx<'_>, oid: &str) -> Result<Option<Aside>, GbError> {
     let (cli, root) = (&cx.api.cli, cx.root);
     let tree = |c: &str| format!("{oid}{c}^{{tree}}");
-    if read_text(cli, root, &["rev-parse", &tree("^1")]).await? == read_text(cli, root, &["rev-parse", &tree("^2")]).await? {
+    if read_text(cli, root, &["rev-parse", &tree("^1")]).await?
+        == read_text(cli, root, &["rev-parse", &tree("^2")]).await?
+    {
         return Ok(None);
     }
     let staged = raw_names(cli, root, &["diff-index", "--cached", "--name-only", "--no-renames", "-z", "HEAD"]).await?;
@@ -70,7 +78,12 @@ async fn index_aside(cx: &WriteCx<'_>, oid: &str) -> Result<Option<Aside>, GbErr
 /// The stash's paths as the apply left them in the temp index (conflict stages too), written
 /// to the real one; nothing else in it changes.
 async fn take_back(cx: &WriteCx<'_>, aside: &Aside, zero: &str) -> Result<(), GbError> {
-    let listed = cx.api.cli.run(GitInvocation::new(cx.root, ["ls-files", "-s", "-z"]).env("GIT_INDEX_FILE", &aside.index)).await?.stdout;
+    let listed = cx
+        .api
+        .cli
+        .run(GitInvocation::new(cx.root, ["ls-files", "-s", "-z"]).env("GIT_INDEX_FILE", &aside.index))
+        .await?
+        .stdout;
     let mut info = Vec::new();
     for p in &aside.paths {
         info.extend_from_slice(format!("0 {zero}\t").as_bytes());
@@ -113,7 +126,14 @@ type Quad = (Bytes, Option<Entry>, Option<Entry>, Option<Entry>);
 
 /// `Route::Merge` of the stash `oid`: its files (`b`, `i`: its base's and index part's trees),
 /// and its untracked ones.
-async fn merge_route(cli: &GitCli, root: &Path, oid: &str, b: &str, i: &str, untracked: Option<&str>) -> Result<Route, GbError> {
+async fn merge_route(
+    cli: &GitCli,
+    root: &Path,
+    oid: &str,
+    b: &str,
+    i: &str,
+    untracked: Option<&str>,
+) -> Result<Route, GbError> {
     let mut files: std::collections::BTreeMap<Bytes, Quad> = std::collections::BTreeMap::new();
     for (p, base, new) in pairs(cli, root, &["diff-tree", "-r", "-z", "--no-renames", b, i]).await? {
         files.insert(p.clone(), (p, base.clone(), new, base));
@@ -139,7 +159,9 @@ async fn route(cx: &WriteCx<'_>, oid: &str) -> Result<Route, GbError> {
     let parents: Vec<&str> = parents.split(' ').collect();
     let [_, index, untracked @ ..] = parents.as_slice() else { return Ok(Route::Git) };
     let part = raw_names(cli, root, &["diff-tree", "-r", "--name-only", "--no-renames", "-z", &b, &i]).await?;
-    let differs = async |from: &str| raw_names(cli, root, &["diff-index", "--cached", "--name-only", "--no-renames", "-z", from]).await;
+    let differs = async |from: &str| {
+        raw_names(cli, root, &["diff-index", "--cached", "--name-only", "--no-renames", "-z", from]).await
+    };
     let not_i = differs(&i).await?;
     if !not_i.iter().any(|p| part.contains(p)) {
         let again = commit_like(cx, oid, &i, &[index]).await?;
@@ -154,7 +176,8 @@ async fn route(cx: &WriteCx<'_>, oid: &str) -> Result<Route, GbError> {
     if w != i || !untracked.is_empty() || not_b.iter().any(|p| part.contains(p)) {
         return Ok(Route::Git);
     }
-    let edited = raw_names(cli, root, &["diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-color", "-z"]).await?;
+    let edited =
+        raw_names(cli, root, &["diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-color", "-z"]).await?;
     if !edited.iter().any(|p| part.contains(p)) {
         return Ok(Route::Git);
     }
@@ -163,11 +186,29 @@ async fn route(cx: &WriteCx<'_>, oid: &str) -> Result<Route, GbError> {
 
 /// `Route::Merge` of the stash `oid`: every file merged first (nothing changes on a refusal),
 /// then the index part staged and the files written; a failure writing them puts the index back.
-async fn apply_merge(cx: &mut WriteCx<'_>, oid: &str, part: Vec<Quad>, untracked: std::collections::BTreeMap<Bytes, Entry>) -> Result<(), GbError> {
-    let refuse = |p: &[u8], why: &str| GbError::new(GbErrorKind::Conflict, format!("The stash's changes don't go into {} as it is now: {why}; nothing changed", String::from_utf8_lossy(p)));
+async fn apply_merge(
+    cx: &mut WriteCx<'_>,
+    oid: &str,
+    part: Vec<Quad>,
+    untracked: std::collections::BTreeMap<Bytes, Entry>,
+) -> Result<(), GbError> {
+    let refuse = |p: &[u8], why: &str| {
+        GbError::new(
+            GbErrorKind::Conflict,
+            format!(
+                "The stash's changes don't go into {} as it is now: {why}; nothing changed",
+                String::from_utf8_lossy(p)
+            ),
+        )
+    };
     let base = format!("{oid}^1");
     // The index entries that aren't the base's.
-    let staged: std::collections::HashMap<Bytes, Option<Entry>> = pairs(&cx.api.cli, cx.root, &["diff-index", "--cached", "-r", "-z", "--no-renames", &base]).await?.into_iter().map(|(p, _, s)| (p, s)).collect();
+    let staged: std::collections::HashMap<Bytes, Option<Entry>> =
+        pairs(&cx.api.cli, cx.root, &["diff-index", "--cached", "-r", "-z", "--no-renames", &base])
+            .await?
+            .into_iter()
+            .map(|(p, _, s)| (p, s))
+            .collect();
     let paths: Vec<Bytes> = part.iter().map(|(p, ..)| p.clone()).chain(untracked.keys().cloned()).collect();
     let temp = TempIndex::new(cx)?;
     let files = files_now(cx, &temp, &paths).await?;
@@ -175,7 +216,13 @@ async fn apply_merge(cx: &mut WriteCx<'_>, oid: &str, part: Vec<Quad>, untracked
     for (p, b, i, w) in &part {
         let now = staged.get(p).cloned().unwrap_or_else(|| b.clone());
         // The file's changes are on top of its index entry: the index part's, or the base's.
-        let from = if now == *i { i } else if now == *b { b } else { return Err(refuse(p, "it's staged otherwise")) };
+        let from = if now == *i {
+            i
+        } else if now == *b {
+            b
+        } else {
+            return Err(refuse(p, "it's staged otherwise"));
+        };
         match merged(cx, files.get(p), from.as_ref(), w.as_ref()).await? {
             Ok(e) => out.push((p.clone(), e)),
             Err(_) => return Err(refuse(p, "it has edits on or next to the same lines")),
@@ -211,7 +258,10 @@ async fn apply_merge(cx: &mut WriteCx<'_>, oid: &str, part: Vec<Quad>, untracked
         if let Err(back) = cx.run_git(inv).await {
             tracing::warn!(target: "gitvolt_core::write", "putting the index back after a failed apply: {back}");
         }
-        return Err(GbError { message: format!("The stash's changes couldn't be written to the files ({}); nothing changed", e.message), ..e });
+        return Err(GbError {
+            message: format!("The stash's changes couldn't be written to the files ({}); nothing changed", e.message),
+            ..e
+        });
     }
     cx.touch(ChangeKind::Worktree);
     Ok(())
@@ -252,7 +302,12 @@ pub(super) async fn apply(cx: &mut WriteCx<'_>, oid: &str, with_index: bool) -> 
         let merged = match &res {
             Ok(_) => true,
             Err(e) if refused(e) => false,
-            Err(_) => cx.api.cli.run(GitInvocation::new(cx.root, ["ls-files", "-u", "-z"]).env("GIT_INDEX_FILE", &a.index)).await.is_ok_and(|o| !o.stdout.is_empty()),
+            Err(_) => cx
+                .api
+                .cli
+                .run(GitInvocation::new(cx.root, ["ls-files", "-u", "-z"]).env("GIT_INDEX_FILE", &a.index))
+                .await
+                .is_ok_and(|o| !o.stdout.is_empty()),
         };
         if merged {
             cx.partial = true;
@@ -311,7 +366,15 @@ impl WriteIntent for StashApply {
             None => {
                 if self.pop {
                     // Written ahead of the drop.
-                    cx.record_stash(StashMove { oid: self.oid.clone(), message: self.subject.clone(), created: false, without_index: self.without_index, paths: None, part: None, added: None })?;
+                    cx.record_stash(StashMove {
+                        oid: self.oid.clone(),
+                        message: self.subject.clone(),
+                        created: false,
+                        without_index: self.without_index,
+                        paths: None,
+                        part: None,
+                        added: None,
+                    })?;
                     if let Err(e) = drop_oid(cx, &self.oid).await {
                         unrecord_if_listed(cx, &self.oid).await;
                         return Err(e);

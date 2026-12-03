@@ -4,7 +4,10 @@ use super::*;
 async fn logging_requests_are_harmless_without_a_log_handle() {
     let api = api();
     assert_eq!(api.dispatch(req(serde_json::json!({"method": "logsDir"}))).await.unwrap(), serde_json::Value::Null);
-    assert_eq!(api.dispatch(req(serde_json::json!({"method": "setDebugLogging", "params": {"debug": true}}))).await.unwrap(), serde_json::Value::Null);
+    assert_eq!(
+        api.dispatch(req(serde_json::json!({"method": "setDebugLogging", "params": {"debug": true}}))).await.unwrap(),
+        serde_json::Value::Null
+    );
     let logged = api.dispatch(req(serde_json::json!({"method": "logFrontend", "params": {"level": "error", "message": "boom", "stack": null}}))).await;
     assert_eq!(logged.unwrap(), serde_json::Value::Null);
 }
@@ -28,7 +31,10 @@ async fn a_panicking_request_becomes_an_error() {
 #[tokio::test]
 async fn a_panic_message_is_redacted_before_it_reaches_the_ui() {
     let token = format!("glpat-{}", "d".repeat(24));
-    let err = catch_panics::<_, ()>("fetch", async move { panic!("clone https://u:{token}@h.example.com/r.git failed") }).await.unwrap_err();
+    let err =
+        catch_panics::<_, ()>("fetch", async move { panic!("clone https://u:{token}@h.example.com/r.git failed") })
+            .await
+            .unwrap_err();
     assert!(err.message.contains("h.example.com") && !err.message.contains("glpat-"), "{}", err.message);
 }
 
@@ -47,7 +53,10 @@ fn a_write_failures_paths_are_made_relative() {
     assert_eq!(rel("error: '/w/repo/src/a.rs' is in the way"), "error: 'src/a.rs' is in the way");
     assert_eq!(rel("fatal: not a git repository: /w/repo"), "fatal: not a git repository: .");
     assert_eq!(rel("/w/repo2/x stays"), "/w/repo2/x stays", "a whole path only");
-    assert_eq!(rel("fatal: unable to access 'https://ada:pw@h/x.git/'"), "fatal: unable to access 'https://***@h/x.git/'");
+    assert_eq!(
+        rel("fatal: unable to access 'https://ada:pw@h/x.git/'"),
+        "fatal: unable to access 'https://***@h/x.git/'"
+    );
     if let Some(home) = dirs::home_dir().filter(|h| h.as_os_str().len() > 1) {
         assert_eq!(rel(&format!("{}/elsewhere/f", home.display())), "~/elsewhere/f");
     }
@@ -76,18 +85,31 @@ async fn a_failed_write_is_logged_at_warn() {
     }
     let buf = Buf::default();
     let out = buf.clone();
-    let sub = tracing_subscriber::fmt().with_writer(move || out.clone()).with_ansi(false).with_max_level(tracing::Level::INFO).finish();
+    let sub = tracing_subscriber::fmt()
+        .with_writer(move || out.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO)
+        .finish();
     let _guard = tracing::subscriber::set_default(sub);
     let data = tempfile::tempdir().unwrap();
     let r = crate::write::test_support::repo();
     let api = crate::write::test_support::api(data.path());
     let id = crate::write::test_support::open(&api, &r).await;
     let wt = crate::write::test_support::wt(r.path());
-    let err = crate::write::test_support::call(&api, "discard", serde_json::json!({"repo": id, "worktree": wt, "scope": {"kind": "paths", "paths": ["nope.txt"]}})).await.unwrap_err();
+    let err = crate::write::test_support::call(
+        &api,
+        "discard",
+        serde_json::json!({"repo": id, "worktree": wt, "scope": {"kind": "paths", "paths": ["nope.txt"]}}),
+    )
+    .await
+    .unwrap_err();
     crate::write::test_support::call(&api, "graph", serde_json::json!({"repo": id})).await.unwrap();
     let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
     let line = text.lines().find(|l| l.contains("write failed")).unwrap_or_else(|| panic!("no WARN line in {text}"));
-    assert!(line.contains("WARN") && line.contains("method=discard") && line.contains(&format!("kind={:?}", err.kind)), "{line}");
+    assert!(
+        line.contains("WARN") && line.contains("method=discard") && line.contains(&format!("kind={:?}", err.kind)),
+        "{line}"
+    );
     assert!(line.contains(&err.message) || line.contains("nope.txt"), "{line}");
     assert!(!text.contains(&wt), "no absolute path: {text}");
     assert_eq!(text.lines().filter(|l| l.contains("write failed")).count(), 1, "reads aren't logged: {text}");
@@ -111,7 +133,10 @@ async fn open_logs_folder_launches_the_file_manager_on_the_log_dir() {
     let (_sub, logging) = crate::logging::build(dir.path(), false, false).unwrap();
     let (with_log, launches) = with_openers(api());
     let with_log = with_log.with_log_handle(logging.handle.clone());
-    assert_eq!(with_log.dispatch(req(serde_json::json!({"method": "openLogsFolder"}))).await.unwrap(), serde_json::Value::Null);
+    assert_eq!(
+        with_log.dispatch(req(serde_json::json!({"method": "openLogsFolder"}))).await.unwrap(),
+        serde_json::Value::Null
+    );
     {
         let launched = launches.lock().unwrap();
         assert_eq!(launched.len(), 1, "{launched:?}");
@@ -135,14 +160,21 @@ async fn the_request_log_records_each_request() {
     let r = TestRepo::new();
     fixtures::basic(&r);
     let api = api();
-    let id = api.dispatch(req(serde_json::json!({"method": "openRepo", "params": {"path": r.path()}}))).await.unwrap()["id"].as_u64().unwrap();
+    let id = api.dispatch(req(serde_json::json!({"method": "openRepo", "params": {"path": r.path()}}))).await.unwrap()
+        ["id"]
+        .as_u64()
+        .unwrap();
     let before = api.command_log().entries().last().map_or(0, |c| c.id);
     api.dispatch(req(serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}}))).await.unwrap();
     api.dispatch(req(serde_json::json!({"method": "graph", "params": {"repo": 99, "limit": null}}))).await.unwrap_err();
     for method in ["commandLog", "requestLog"] {
         api.dispatch(req(serde_json::json!({"method": method}))).await.unwrap();
     }
-    api.dispatch(req(serde_json::json!({"method": "logFrontend", "params": {"level": "info", "message": "x", "stack": null}}))).await.unwrap();
+    api.dispatch(req(
+        serde_json::json!({"method": "logFrontend", "params": {"level": "info", "message": "x", "stack": null}}),
+    ))
+    .await
+    .unwrap();
 
     let wire = api.dispatch(req(serde_json::json!({"method": "requestLog"}))).await.unwrap();
     let log = api.request_log().entries();
@@ -192,14 +224,22 @@ async fn the_request_log_costs_next_to_nothing() {
         api.dispatch(Request::CommandLog).await.unwrap();
     }
     let unrecorded = t.elapsed();
-    let graph_debug = format!("{:?}", req(serde_json::json!({"method": "graph", "params": {"repo": 3, "limit": 2000, "rescan": true}})));
+    let graph_debug = format!(
+        "{:?}",
+        req(serde_json::json!({"method": "graph", "params": {"repo": 3, "limit": 2000, "rescan": true}}))
+    );
     let t = Instant::now();
     for _ in 0..N {
         std::hint::black_box(crate::log::params_summary(std::hint::black_box(&graph_debug)));
     }
     let summary = t.elapsed();
     let per = |d: Duration| d.as_secs_f64() * 1e6 / N as f64;
-    eprintln!("request log: launchRepo {:.2} µs recorded, commandLog {:.2} µs unrecorded, a graph summary {:.2} µs", per(recorded), per(unrecorded), per(summary));
+    eprintln!(
+        "request log: launchRepo {:.2} µs recorded, commandLog {:.2} µs unrecorded, a graph summary {:.2} µs",
+        per(recorded),
+        per(unrecorded),
+        per(summary)
+    );
     assert!(per(summary) < 200.0, "a summary takes {:.1} µs", per(summary));
     assert_eq!(api.request_log().entries().len(), REQUEST_LOG_CAPACITY, "capped");
 }

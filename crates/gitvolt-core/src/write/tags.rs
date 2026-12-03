@@ -6,7 +6,7 @@
 //! - Push: one tag (`refs/tags/<t>:refs/tags/<t>`) or every tag (`--tags`) to a remote: a Barrier.
 //!   Never `--force`: a tag the remote has differently is refused.
 
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::journal::{RefMove, UndoKind};
 use crate::write::names::tag_name_error;
@@ -62,18 +62,30 @@ impl WriteIntent for CreateTag {
         if self.message.as_deref().is_some_and(|m| m.trim().is_empty()) {
             return Err(GbError::new(GbErrorKind::InvalidInput, "Enter a tag message"));
         }
-        let target = gix::ObjectId::from_hex(self.target.as_bytes()).map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {}", self.target)))?;
+        let target = gix::ObjectId::from_hex(self.target.as_bytes())
+            .map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {}", self.target)))?;
         let repo = gix::open(pre.root).map_err(gix_err)?;
         if !repo.find_object(target).is_ok_and(|o| o.kind == gix::object::Kind::Commit) {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{} isn't a commit in this repository", self.target)));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{} isn't a commit in this repository", self.target),
+            ));
         }
         Ok(Plan::default())
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<(), GbError> {
         match &self.message {
-            None => cx.cas(&[RefMove { name: tag_ref(&self.name), old: None, new: Some(self.target.clone()) }], &format!("tag: {}", self.name)).await?,
+            None => {
+                cx.cas(
+                    &[RefMove { name: tag_ref(&self.name), old: None, new: Some(self.target.clone()) }],
+                    &format!("tag: {}", self.name),
+                )
+                .await?
+            }
             Some(m) => {
-                let inv = cx.git(["tag", "-a", "-F", "-", "--", self.name.as_str(), self.target.as_str()]).stdin(format!("{}\n", m.trim_end()).into_bytes());
+                let inv = cx
+                    .git(["tag", "-a", "-F", "-", "--", self.name.as_str(), self.target.as_str()])
+                    .stdin(format!("{}\n", m.trim_end()).into_bytes());
                 cx.run_git(inv).await?;
             }
         }
@@ -143,7 +155,9 @@ impl WriteIntent for DeleteTag {
                 // A full refname isn't matched against the remote's refs: git sends the delete,
                 // and receive-pack only warns ("deleting a non-existent ref") and succeeds. The
                 // remote is unchanged; refuse here, before the local tag goes.
-                Ok(out) if out.stderr.to_ascii_lowercase().contains("deleting a non-existent ref") => return Err(missing()),
+                Ok(out) if out.stderr.to_ascii_lowercase().contains("deleting a non-existent ref") => {
+                    return Err(missing());
+                }
                 Ok(_) => {}
             }
             cx.api.note_remote_tags(&cx.h.common_dir, r, vec![(self.name.clone(), None)]);
@@ -155,9 +169,14 @@ impl WriteIntent for DeleteTag {
         }
         if self.local {
             let old = cx.before.refs.get(&tag_ref(&self.name)).cloned().flatten();
-            let done = cx.cas(&[RefMove { name: tag_ref(&self.name), old, new: None }], &format!("tag: deleted {}", self.name)).await;
+            let done = cx
+                .cas(&[RefMove { name: tag_ref(&self.name), old, new: None }], &format!("tag: deleted {}", self.name))
+                .await;
             if let (Err(e), Some(r)) = (&done, &self.remote) {
-                return Err(GbError { message: format!("Deleted {} from {r}; deleting the local tag failed: {}", self.name, e.message), ..e.clone() });
+                return Err(GbError {
+                    message: format!("Deleted {} from {r}; deleting the local tag failed: {}", self.name, e.message),
+                    ..e.clone()
+                });
             }
             done?;
             cx.touch(ChangeKind::Refs);
@@ -241,10 +260,19 @@ impl WriteIntent for PushTags {
             e
         })?;
         // The remote now has each pushed tag at its commit here (a different one would have been refused).
-        let pushed = crate::remote_tags::local_tags(cx.root, self.tag.as_deref()).into_iter().map(|(t, c)| (t, Some(c))).collect();
+        let pushed = crate::remote_tags::local_tags(cx.root, self.tag.as_deref())
+            .into_iter()
+            .map(|(t, c)| (t, Some(c)))
+            .collect();
         cx.api.note_remote_tags(&cx.h.common_dir, &self.remote, pushed);
         let server = remote_output::summarize(&remote_output::parse(&out.stderr));
-        Ok(TagPushOutcome { op: cx.op.id, remote: self.remote.clone(), tag: self.tag.clone(), up_to_date: out.stderr.contains("Everything up-to-date"), server })
+        Ok(TagPushOutcome {
+            op: cx.op.id,
+            remote: self.remote.clone(),
+            tag: self.tag.clone(),
+            up_to_date: out.stderr.contains("Everything up-to-date"),
+            server,
+        })
     }
 }
 
@@ -253,7 +281,7 @@ mod tests {
     use crate::error::GbErrorKind;
     use crate::testing::TestRepo;
     use crate::write::test_support::{api, call, journal_step, open, repo, wt};
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     /// One commit, an origin with main pushed.
     fn tagged() -> TestRepo {
@@ -272,7 +300,8 @@ mod tests {
     }
 
     fn origin_has(r: &TestRepo, tag: &str) -> bool {
-        r.try_git_in(&r.root().join("origin.git"), &["rev-parse", "--verify", "-q", &format!("refs/tags/{tag}")]).is_ok()
+        r.try_git_in(&r.root().join("origin.git"), &["rev-parse", "--verify", "-q", &format!("refs/tags/{tag}")])
+            .is_ok()
     }
 
     fn create(id: u32, r: &TestRepo, name: &str, message: Option<&str>) -> Value {
@@ -301,7 +330,10 @@ mod tests {
         let api = api(data.path());
         let id = open(&api, &r).await;
         call(&api, "createTag", create(id, &r, "v2", Some("Release two\n\nNotes."))).await.unwrap();
-        assert_eq!(r.git(&["for-each-ref", "--format=%(objecttype) %(contents:subject)", "refs/tags/v2"]), "tag Release two");
+        assert_eq!(
+            r.git(&["for-each-ref", "--format=%(objecttype) %(contents:subject)", "refs/tags/v2"]),
+            "tag Release two"
+        );
         let object = r.git(&["rev-parse", "refs/tags/v2"]);
         journal_step(&api, id, r.path(), "undo").await.unwrap();
         assert!(!has(&r, "v2"));
@@ -333,7 +365,9 @@ mod tests {
         let object = r.git(&["rev-parse", "refs/tags/v1"]);
         let api = api(data.path());
         let id = open(&api, &r).await;
-        let res = call(&api, "deleteTag", json!({"repo": id, "worktree": wt(r.path()), "name": "v1", "local": true})).await.unwrap();
+        let res = call(&api, "deleteTag", json!({"repo": id, "worktree": wt(r.path()), "name": "v1", "local": true}))
+            .await
+            .unwrap();
         assert_eq!(res["journal"]["undo"]["label"], "delete tag v1");
         assert!(!has(&r, "v1"));
         journal_step(&api, id, r.path(), "undo").await.unwrap();
@@ -349,18 +383,34 @@ mod tests {
         r.git(&["tag", "v2"]);
         let api = api(data.path());
         let id = open(&api, &r).await;
-        let res = call(&api, "pushTags", json!({"repo": id, "worktree": wt(r.path()), "remote": "origin", "tag": "v1"})).await.unwrap();
-        assert_eq!((res["outcome"]["remote"].as_str(), res["outcome"]["tag"].as_str(), res["outcome"]["upToDate"].as_bool()), (Some("origin"), Some("v1"), Some(false)));
+        let res =
+            call(&api, "pushTags", json!({"repo": id, "worktree": wt(r.path()), "remote": "origin", "tag": "v1"}))
+                .await
+                .unwrap();
+        assert_eq!(
+            (res["outcome"]["remote"].as_str(), res["outcome"]["tag"].as_str(), res["outcome"]["upToDate"].as_bool()),
+            (Some("origin"), Some("v1"), Some(false))
+        );
         assert!(origin_has(&r, "v1") && !origin_has(&r, "v2"));
         assert_eq!(res["journal"]["undo"]["label"], "push tag v1 to origin");
         assert_eq!(res["journal"]["undoBlocked"], "Push can't be undone");
-        let res = call(&api, "pushTags", json!({"repo": id, "worktree": wt(r.path()), "remote": "origin"})).await.unwrap();
+        let res =
+            call(&api, "pushTags", json!({"repo": id, "worktree": wt(r.path()), "remote": "origin"})).await.unwrap();
         assert!(origin_has(&r, "v2"));
         assert_eq!(res["journal"]["undo"]["label"], "push all tags to origin");
-        call(&api, "deleteTag", json!({"repo": id, "worktree": wt(r.path()), "name": "v1", "local": true, "remote": "origin"})).await.unwrap();
+        call(
+            &api,
+            "deleteTag",
+            json!({"repo": id, "worktree": wt(r.path()), "name": "v1", "local": true, "remote": "origin"}),
+        )
+        .await
+        .unwrap();
         assert!(!origin_has(&r, "v1") && !has(&r, "v1"));
         let out = journal_step(&api, id, r.path(), "undo").await.unwrap();
-        assert_eq!(out["outcome"], json!({"status": "done", "label": "delete tag v1 here and from origin", "note": "v1 stays deleted from origin"}));
+        assert_eq!(
+            out["outcome"],
+            json!({"status": "done", "label": "delete tag v1 here and from origin", "note": "v1 stays deleted from origin"})
+        );
         assert!(has(&r, "v1") && !origin_has(&r, "v1"));
     }
 
@@ -371,7 +421,13 @@ mod tests {
         r.git(&["tag", "v9"]);
         let api = api(data.path());
         let id = open(&api, &r).await;
-        let e = call(&api, "deleteTag", json!({"repo": id, "worktree": wt(r.path()), "name": "v9", "local": true, "remote": "origin"})).await.unwrap_err();
+        let e = call(
+            &api,
+            "deleteTag",
+            json!({"repo": id, "worktree": wt(r.path()), "name": "v9", "local": true, "remote": "origin"}),
+        )
+        .await
+        .unwrap_err();
         assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::NotFound, "origin has no tag v9"));
         assert!(has(&r, "v9"), "the remote part failed first: the local tag stays");
     }

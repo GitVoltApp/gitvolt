@@ -22,12 +22,7 @@ pub const TEAMMATE_SUBJECT: &str = "Shrink the map markers a little";
 pub const RELEASE_WORKTREE: &str = "wt-release";
 const RELEASE_BRANCH: &str = "release/1.2";
 
-pub fn finish(
-    r: &TestRepo,
-    outcome: &Outcome,
-    marks: &HashMap<Mark, String>,
-    content: &Content,
-) -> Result<(), String> {
+pub fn finish(r: &TestRepo, outcome: &Outcome, marks: &HashMap<Mark, String>, content: &Content) -> Result<(), String> {
     let repo = r.path();
     let rafe = person("rafe");
     git_as(repo, rafe, SETUP, &["update-ref", "-d", SCRATCH])?;
@@ -40,28 +35,11 @@ pub fn finish(
     let origin_url = crate::forge_seed::forge_url(super::forge::PROJECT);
     git_as(repo, rafe, SETUP, &["remote", "add", "origin", &origin_url])?;
     git_as(repo, rafe, SETUP, &["remote", "set-head", "origin", "main"])?;
-    for name in outcome
-        .refs
-        .keys()
-        .filter_map(|r| r.strip_prefix("refs/heads/"))
-    {
-        if outcome
-            .refs
-            .contains_key(&format!("refs/remotes/origin/{name}"))
-        {
-            git_as(
-                repo,
-                rafe,
-                SETUP,
-                &["config", &format!("branch.{name}.remote"), "origin"],
-            )?;
+    for name in outcome.refs.keys().filter_map(|r| r.strip_prefix("refs/heads/")) {
+        if outcome.refs.contains_key(&format!("refs/remotes/origin/{name}")) {
+            git_as(repo, rafe, SETUP, &["config", &format!("branch.{name}.remote"), "origin"])?;
             let merge = format!("refs/heads/{name}");
-            git_as(
-                repo,
-                rafe,
-                SETUP,
-                &["config", &format!("branch.{name}.merge"), &merge],
-            )?;
+            git_as(repo, rafe, SETUP, &["config", &format!("branch.{name}.merge"), &merge])?;
         }
     }
     stashes(repo)?;
@@ -72,45 +50,17 @@ pub fn finish(
     crate::forge_seed::write(r.root(), &file)
 }
 
-fn origin_repo(
-    repo: &Path,
-    origin: &Path,
-    outcome: &Outcome,
-    marks: &HashMap<Mark, String>,
-) -> Result<(), String> {
+fn origin_repo(repo: &Path, origin: &Path, outcome: &Outcome, marks: &HashMap<Mark, String>) -> Result<(), String> {
     let rafe = person("rafe");
     let root = origin.parent().ok_or("the origin's folder")?;
-    git_as(
-        root,
-        rafe,
-        SETUP,
-        &["init", "-q", "--bare", "-b", "main", "origin.git"],
-    )?;
-    std::fs::write(
-        origin.join("objects/info/alternates"),
-        "../../repo/.git/objects\n",
-    )
-    .map_err(|e| e.to_string())?;
+    git_as(root, rafe, SETUP, &["init", "-q", "--bare", "-b", "main", "origin.git"])?;
+    std::fs::write(origin.join("objects/info/alternates"), "../../repo/.git/objects\n").map_err(|e| e.to_string())?;
     for (name, mark) in &outcome.refs {
         if let Some(b) = name.strip_prefix("refs/remotes/origin/") {
-            git_as(
-                origin,
-                rafe,
-                SETUP,
-                &["update-ref", &format!("refs/heads/{b}"), &marks[mark]],
-            )?;
+            git_as(origin, rafe, SETUP, &["update-ref", &format!("refs/heads/{b}"), &marks[mark]])?;
         }
     }
-    let tags = git_as(
-        repo,
-        rafe,
-        SETUP,
-        &[
-            "for-each-ref",
-            "--format=%(refname) %(objectname)",
-            "refs/tags",
-        ],
-    )?;
+    let tags = git_as(repo, rafe, SETUP, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/tags"])?;
     for line in tags.lines() {
         let (name, sha) = line.split_once(' ').ok_or("a tag line")?;
         git_as(origin, rafe, SETUP, &["update-ref", name, sha])?;
@@ -121,16 +71,10 @@ fn origin_repo(
 /// A commit only the origin has, in the origin's own objects (the repo's objects are borrowed,
 /// and its prune must never take this one). Its tune is one no test of Orbital's names or pins,
 /// so main still passes its tests once the visitor pulls it.
-fn teammate(
-    origin: &Path,
-    outcome: &Outcome,
-    marks: &HashMap<Mark, String>,
-    content: &Content,
-) -> Result<(), String> {
+fn teammate(origin: &Path, outcome: &Outcome, marks: &HashMap<Mark, String>, content: &Content) -> Result<(), String> {
     const KEY: &str = "crates/orbital-game/src/map_view.rs#const:MARKER_SIZE";
     let mut state = outcome.main.clone();
-    let (n, old) =
-        const_literal(content, KEY, &state).ok_or("map_view.rs needs a MARKER_SIZE constant")?;
+    let (n, old) = const_literal(content, KEY, &state).ok_or("map_view.rs needs a MARKER_SIZE constant")?;
     if pinned(content.corpus, KEY, &old) {
         return Err(format!("a test names or pins {KEY}"));
     }
@@ -149,20 +93,14 @@ fn teammate(
 
 /// `text` with the literal of `const NAME:` scaled by `factor`.
 fn retune_named(text: &str, name: &str, factor: f64) -> Result<String, String> {
-    let line = text
-        .lines()
-        .find(|l| l.contains(&format!("const {name}:")))
-        .ok_or_else(|| format!("no const {name}"))?;
+    let line =
+        text.lines().find(|l| l.contains(&format!("const {name}:"))).ok_or_else(|| format!("no const {name}"))?;
     let old = literal_of(line).ok_or_else(|| format!("{name} has no literal"))?;
     let new_line = retune(line, &tune(old, factor)).ok_or("retune")?;
     Ok(text.replacen(line, new_line.trim_end(), 1))
 }
 
-fn edit_file(
-    repo: &Path,
-    rel: &str,
-    f: impl FnOnce(&str) -> Result<String, String>,
-) -> Result<(), String> {
+fn edit_file(repo: &Path, rel: &str, f: impl FnOnce(&str) -> Result<String, String>) -> Result<(), String> {
     let p = repo.join(rel);
     let text = std::fs::read_to_string(&p).map_err(|e| format!("{rel}: {e}"))?;
     std::fs::write(&p, f(&text)?).map_err(|e| format!("{rel}: {e}"))
@@ -177,42 +115,15 @@ const ILSE_STASH: i64 = END - 2 * 3_600;
 
 fn stashes(repo: &Path) -> Result<(), String> {
     let (kasimir, ilse) = (person("kasimir"), person("ilse"));
-    git_as(
-        repo,
-        kasimir,
-        KASIMIR_STASH - 300,
-        &["switch", "-q", "feature/autopilot"],
-    )?;
-    edit_file(repo, "crates/orbital-game/src/autopilot.rs", |t| {
-        retune_named(t, "AUTOPILOT_GAIN", 1.4)
-    })?;
-    git_as(
-        repo,
-        kasimir,
-        KASIMIR_STASH,
-        &[
-            "stash",
-            "push",
-            "-q",
-            "-m",
-            "PID gains from Thursday's playtest",
-        ],
-    )?;
+    git_as(repo, kasimir, KASIMIR_STASH - 300, &["switch", "-q", "feature/autopilot"])?;
+    edit_file(repo, "crates/orbital-game/src/autopilot.rs", |t| retune_named(t, "AUTOPILOT_GAIN", 1.4))?;
+    git_as(repo, kasimir, KASIMIR_STASH, &["stash", "push", "-q", "-m", "PID gains from Thursday's playtest"])?;
     git_as(repo, ilse, ILSE_STASH - 300, &["switch", "-q", "main"])?;
-    edit_file(repo, "crates/orbital-render/src/bloom.rs", |t| {
-        retune_named(t, "BLOOM_THRESHOLD", 0.8)
-    })?;
+    edit_file(repo, "crates/orbital-render/src/bloom.rs", |t| retune_named(t, "BLOOM_THRESHOLD", 0.8))?;
     edit_file(repo, "crates/orbital-render/shaders/bloom.wgsl", |t| {
-        Ok(format!(
-            "{t}// Try 0.6 with the new tonemap before lowering it further.\n"
-        ))
+        Ok(format!("{t}// Try 0.6 with the new tonemap before lowering it further.\n"))
     })?;
-    git_as(
-        repo,
-        ilse,
-        ILSE_STASH,
-        &["stash", "push", "-q", "-m", "Try a softer bloom threshold"],
-    )?;
+    git_as(repo, ilse, ILSE_STASH, &["stash", "push", "-q", "-m", "Try a softer bloom threshold"])?;
     Ok(())
 }
 
@@ -228,17 +139,9 @@ fn working_tree(repo: &Path) -> Result<(), String> {
             None => format!("{t}\n{f}"),
         })
     })?;
-    std::fs::write(
-        repo.join("assets/sprites/ships/scout.png"),
-        super::art::scout_repaint().to_png(),
-    )
-    .map_err(|e| e.to_string())?;
-    git_as(
-        repo,
-        ilse,
-        ILSE_STASH + 1_800,
-        &["add", "assets/sprites/ships/scout.png"],
-    )?;
+    std::fs::write(repo.join("assets/sprites/ships/scout.png"), super::art::scout_repaint().to_png())
+        .map_err(|e| e.to_string())?;
+    git_as(repo, ilse, ILSE_STASH + 1_800, &["add", "assets/sprites/ships/scout.png"])?;
     let mut devlogs: Vec<String> = std::fs::read_dir(repo.join("docs/devlog"))
         .map_err(|e| e.to_string())?
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
@@ -318,10 +221,7 @@ fn working_tree(repo: &Path) -> Result<(), String> {
                 .map(|c| c.text)
                 .ok_or_else(|| format!("{table} has no {row} {column}"))
         })?;
-        let alloy = tuned
-            .lines()
-            .find(|l| l.starts_with("alloy,"))
-            .ok_or_else(|| format!("{table} has no alloy"))?;
+        let alloy = tuned.lines().find(|l| l.starts_with("alloy,")).ok_or_else(|| format!("{table} has no alloy"))?;
         Ok(tuned.replacen(&format!("{alloy}\n"), "helium3,Helium-3,150,0.12,no\n", 1))
     })?;
     let notes = repo.join("notes/playtest-2026-10.md");
@@ -339,19 +239,10 @@ fn release_worktree(repo: &Path, wt: &Path) -> Result<(), String> {
     let rafe = person("rafe");
     let at = std::path::absolute(wt).map_err(|e| e.to_string())?;
     let path = at.to_str().ok_or("a UTF-8 worktree path")?;
-    git_as(
-        repo,
-        rafe,
-        END - 3_600,
-        &["worktree", "add", "-q", path, RELEASE_BRANCH],
-    )?;
-    edit_file(&at, "crates/orbital-core/src/body.rs", |t| {
-        retune_named(t, "DOCK_SPEED", 0.75)
-    })?;
+    git_as(repo, rafe, END - 3_600, &["worktree", "add", "-q", path, RELEASE_BRANCH])?;
+    edit_file(&at, "crates/orbital-core/src/body.rs", |t| retune_named(t, "DOCK_SPEED", 0.75))?;
     edit_file(&at, "CHANGELOG.md", |t| {
-        let cut = t
-            .find("\n## [")
-            .ok_or("CHANGELOG.md has no release heading")?;
+        let cut = t.find("\n## [").ok_or("CHANGELOG.md has no release heading")?;
         Ok(format!(
             "{}\n## [Unreleased]\n\n### Fixed\n- Fix a fast docking approach bouncing the ship off the station\n{}",
             &t[..cut],

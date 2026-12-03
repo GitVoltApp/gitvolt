@@ -2,7 +2,7 @@
 //! applied, never at Monaco's own diff. Read-only (`GIT_OPTIONAL_LOCKS=0`).
 
 use crate::blob::{check_relative, safe_join, worktree_id};
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::git::{GitCli, GitInvocation};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -70,18 +70,26 @@ pub(crate) const LFS_WHOLE: &str = "Stored with Git LFS: stage the whole file";
 pub(crate) fn base_of(root: &Path, path: &str) -> Result<WipBase, GbError> {
     let repo = gix::open(root).map_err(gix_err)?;
     let head = match repo.head_commit() {
-        Ok(c) => c.tree().ok().and_then(|t| t.lookup_entry_by_path(path).ok().flatten()).filter(|e| !e.mode().is_tree()).map(|e| e.object_id().to_string()),
+        Ok(c) => c
+            .tree()
+            .ok()
+            .and_then(|t| t.lookup_entry_by_path(path).ok().flatten())
+            .filter(|e| !e.mode().is_tree())
+            .map(|e| e.object_id().to_string()),
         Err(_) => None,
     };
     let index = repo.index_or_empty().map_err(gix_err)?;
-    let index = index.entry_by_path_and_stage(path.into(), gix::index::entry::Stage::Unconflicted).map(|e| e.id.to_string());
+    let index =
+        index.entry_by_path_and_stage(path.into(), gix::index::entry::Stage::Unconflicted).map(|e| e.id.to_string());
     let file = match safe_join(root, path) {
         Ok(f) => Some(f),
         Err(e) if e.kind == GbErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
     let worktree = match file.as_ref().map(|f| (f, std::fs::symlink_metadata(f))) {
-        Some((f, Ok(m))) if m.file_type().is_symlink() => std::fs::read_link(f).ok().map(|t| worktree_id(t.as_os_str().as_encoded_bytes())),
+        Some((f, Ok(m))) if m.file_type().is_symlink() => {
+            std::fs::read_link(f).ok().map(|t| worktree_id(t.as_os_str().as_encoded_bytes()))
+        }
         Some((f, Ok(m))) if m.is_file() => Some(worktree_id(&std::fs::read(f)?)),
         _ => None,
     };
@@ -110,13 +118,17 @@ fn path_facts(root: &Path, path: &str) -> Result<PathFacts, GbError> {
     };
     let index = repo.index_or_empty().map_err(gix_err)?;
     let at_path: Vec<_> = index.entry_range(path.into()).map(|r| index.entries()[r].to_vec()).unwrap_or_default();
-    let gitlink = at_path.iter().any(|e| e.mode == gix::index::entry::Mode::COMMIT) || head.is_some_and(|m| m.is_commit());
+    let gitlink =
+        at_path.iter().any(|e| e.mode == gix::index::entry::Mode::COMMIT) || head.is_some_and(|m| m.is_commit());
     let meta = match safe_join(root, path) {
         Ok(f) => std::fs::symlink_metadata(f).ok(),
         Err(e) if e.kind == GbErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
-    let folder = !gitlink && (head.is_some_and(|m| m.is_tree()) || (at_path.is_empty() && index.path_is_directory(path.into())) || meta.as_ref().is_some_and(|m| m.is_dir()));
+    let folder = !gitlink
+        && (head.is_some_and(|m| m.is_tree())
+            || (at_path.is_empty() && index.path_is_directory(path.into()))
+            || meta.as_ref().is_some_and(|m| m.is_dir()));
     Ok(PathFacts {
         in_index: !at_path.is_empty(),
         conflicted: !at_path.is_empty() && at_path.iter().all(|e| e.stage_raw() != 0),
@@ -132,13 +144,29 @@ fn path_facts(root: &Path, path: &str) -> Result<PathFacts, GbError> {
 /// paths `git apply` reads, and `--submodule=short` so a user's `diff.submodule=diff` can't
 /// inline a submodule's own files.
 async fn diff_text(cli: &GitCli, root: &Path, path: &str, staged: bool, in_index: bool) -> Result<Vec<u8>, GbError> {
-    let base = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U3", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short"];
+    let base = [
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "-U3",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--submodule=short",
+    ];
     if !staged && !in_index {
-        let inv = GitInvocation::new(root, base.iter().copied().chain(["--no-index", "--", "/dev/null", path])).ok_exit(1);
+        let inv =
+            GitInvocation::new(root, base.iter().copied().chain(["--no-index", "--", "/dev/null", path])).ok_exit(1);
         let out = cli.run(inv).await?;
         // Exit 1 is also how `--no-index` fails ("Could not access …"): no diff, only stderr.
-        if let Some(line) = out.stdout.is_empty().then(|| out.stderr.lines().map(str::trim).find(|l| !l.is_empty())).flatten() {
-            return Err(GbError { command_id: Some(out.command_id), stderr: Some(out.stderr.clone()), ..GbError::other(line.trim_start_matches("error: ").to_string()) });
+        if let Some(line) =
+            out.stdout.is_empty().then(|| out.stderr.lines().map(str::trim).find(|l| !l.is_empty())).flatten()
+        {
+            return Err(GbError {
+                command_id: Some(out.command_id),
+                stderr: Some(out.stderr.clone()),
+                ..GbError::other(line.trim_start_matches("error: ").to_string())
+            });
         }
         return Ok(out.stdout);
     }
@@ -150,7 +178,12 @@ async fn diff_text(cli: &GitCli, root: &Path, path: &str, staged: bool, in_index
 /// One path's diff, as the patch builder takes it, or why it can't be staged by hunk or line
 /// (`Err` inside). A folder or a path that's nowhere is refused outright: a diff of a folder
 /// would stage one file's hunk into another.
-pub(crate) async fn wip_diff(cli: &GitCli, root: &Path, path: &str, staged: bool) -> Result<Result<Vec<u8>, String>, GbError> {
+pub(crate) async fn wip_diff(
+    cli: &GitCli,
+    root: &Path,
+    path: &str,
+    staged: bool,
+) -> Result<Result<Vec<u8>, String>, GbError> {
     check_relative(path)?;
     let facts = {
         let (root, path) = (root.to_path_buf(), path.to_string());

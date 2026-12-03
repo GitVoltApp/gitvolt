@@ -2,14 +2,14 @@
 //! Commit, Continue or Abort; the next write settles it (`SettleIntent`), by what the repository
 //! shows now.
 
+use super::cx::WriteCx;
+use super::pipeline::observe;
+use super::{WriteIntent, in_progress_name, rewrites};
 use crate::api::blocking;
-use crate::error::{gix_err, GbError};
+use crate::error::{GbError, gix_err};
 use crate::events::OpKind;
 use crate::journal::{KeptReason, PausedKind, PausedOp, RefMove, UndoKind};
 use std::collections::{BTreeMap, BTreeSet};
-use super::{in_progress_name, rewrites, WriteIntent};
-use super::cx::WriteCx;
-use super::pipeline::observe;
 
 /// A merge or rebase stopped on conflicts, set by the intent's `run`: steps 8 and 9
 /// leave its autostash and its entry waiting for Commit, Continue or Abort.
@@ -101,7 +101,9 @@ async fn settle_paused_inner(cx: &mut WriteCx<'_>, completing: Option<Completing
     let Some(entry) = store.load()?.paused().cloned() else { return Ok(Settled::default()) };
     let Some(op) = entry.paused.clone() else { return Ok(Settled::default()) };
     let root = cx.root.to_path_buf();
-    let still = blocking(move || Ok::<_, GbError>(gix::open(&root).map_err(gix_err)?.state().and_then(in_progress_name))).await?;
+    let still =
+        blocking(move || Ok::<_, GbError>(gix::open(&root).map_err(gix_err)?.state().and_then(in_progress_name)))
+            .await?;
     if still.is_some() {
         return Ok(Settled::default());
     }
@@ -140,7 +142,11 @@ async fn settle_paused_inner(cx: &mut WriteCx<'_>, completing: Option<Completing
                 .into_iter()
                 .filter(|m| {
                     Some(&m.name) == branch_name.as_ref()
-                        || m.new.as_deref().and_then(|n| gix::ObjectId::from_hex(n.as_bytes()).ok()).zip(tip).is_some_and(|(n, t)| is_ancestor(&repo, n, t))
+                        || m.new
+                            .as_deref()
+                            .and_then(|n| gix::ObjectId::from_hex(n.as_bytes()).ok())
+                            .zip(tip)
+                            .is_some_and(|(n, t)| is_ancestor(&repo, n, t))
                 })
                 .collect::<Vec<_>>())
         })
@@ -213,10 +219,18 @@ async fn settle_paused_inner(cx: &mut WriteCx<'_>, completing: Option<Completing
 ///   conflict resolution, a message cleanup or a `prepare-commit-msg` hook; an abort, a reset and
 ///   new work makes commits of its own, so it counts as an abort. (A commit re-authored during
 ///   the pause also does: the entry goes and nothing is undone, never the reverse.)
-async fn completed(cx: &WriteCx<'_>, entry: &crate::journal::JournalEntry, op: &PausedOp, now: &BTreeMap<String, Option<String>>, inside: bool) -> bool {
+async fn completed(
+    cx: &WriteCx<'_>,
+    entry: &crate::journal::JournalEntry,
+    op: &PausedOp,
+    now: &BTreeMap<String, Option<String>>,
+    inside: bool,
+) -> bool {
     let Some(branch) = entry.head_before.branch.clone() else { return false };
     let name = format!("refs/heads/{branch}");
-    let (Some(Some(old)), Some(Some(new))) = (op.refs_before.get(&name).cloned(), now.get(&name).cloned()) else { return false };
+    let (Some(Some(old)), Some(Some(new))) = (op.refs_before.get(&name).cloned(), now.get(&name).cloned()) else {
+        return false;
+    };
     if old == new {
         return false;
     }
@@ -231,13 +245,18 @@ async fn completed(cx: &WriteCx<'_>, entry: &crate::journal::JournalEntry, op: &
         let target_oid = target_oid.as_deref().map(oid).transpose()?;
         Ok(match kind {
             PausedKind::Merge => {
-                let parents: Vec<gix::ObjectId> = repo.find_commit(new).map_err(gix_err)?.parent_ids().map(|p| p.detach()).collect();
+                let parents: Vec<gix::ObjectId> =
+                    repo.find_commit(new).map_err(gix_err)?.parent_ids().map(|p| p.detach()).collect();
                 // An entry without a target oid: any merge commit on the old tip.
                 parents.len() >= 2 && parents[0] == old && target_oid.is_none_or(|t| parents[1..].contains(&t))
             }
             PausedKind::Rebase => {
                 // Without one: the target ref as it is now.
-                let Some(target) = target_oid.or_else(|| repo.rev_parse_single(target.as_str()).ok().map(|t| t.detach())) else { return Ok(false) };
+                let Some(target) =
+                    target_oid.or_else(|| repo.rev_parse_single(target.as_str()).ok().map(|t| t.detach()))
+                else {
+                    return Ok(false);
+                };
                 if !((inside || new != target) && is_ancestor(&repo, target, new) && !is_ancestor(&repo, old, new)) {
                     return Ok(false);
                 }
@@ -251,11 +270,20 @@ async fn completed(cx: &WriteCx<'_>, entry: &crate::journal::JournalEntry, op: &
             // And only with commits of the pick's own. An abort in a terminal and new
             // work there moves the branch forward too: that's an abort, and its Undo (a Rewind)
             // would delete that work.
-            PausedKind::CherryPick => is_ancestor(&repo, old, new) && authored(&repo, new, old)?.is_subset(&authored_commits(&repo, &picked)?),
+            PausedKind::CherryPick => {
+                is_ancestor(&repo, old, new) && authored(&repo, new, old)?.is_subset(&authored_commits(&repo, &picked)?)
+            }
             // GitVolt's own Continue commits the panel's message, which the user
             // may have rewritten (the "This reverts commit" line gone): ended by it (`inside`),
             // no more new commits than the revert's own counts. Ended outside, each must say so.
-            PausedKind::Revert => is_ancestor(&repo, old, new) && if inside { at_most(&repo, new, old, picked.len())? } else { reverts_only(&repo, new, old, &picked)? },
+            PausedKind::Revert => {
+                is_ancestor(&repo, old, new)
+                    && if inside {
+                        at_most(&repo, new, old, picked.len())?
+                    } else {
+                        reverts_only(&repo, new, old, &picked)?
+                    }
+            }
         })
     })
     .await
@@ -292,7 +320,12 @@ fn authored_commits(repo: &gix::Repository, oids: &[String]) -> Result<Authored,
 /// The commits `tip` has beyond `base` are reverts of `oids`: no more of them than `oids`, and
 /// each says "This reverts commit <one of them>" (git's message, kept through `--no-edit`). The
 /// oid may be abbreviated, 7 hex digits or more (`revert.reference`'s style).
-pub(crate) fn reverts_only(repo: &gix::Repository, tip: gix::ObjectId, base: gix::ObjectId, oids: &[String]) -> Result<bool, GbError> {
+pub(crate) fn reverts_only(
+    repo: &gix::Repository,
+    tip: gix::ObjectId,
+    base: gix::ObjectId,
+    oids: &[String],
+) -> Result<bool, GbError> {
     let mut count = 0;
     for info in repo.rev_walk([tip]).with_hidden([base]).all().map_err(gix_err)? {
         count += 1;
@@ -324,7 +357,11 @@ fn at_most(repo: &gix::Repository, tip: gix::ObjectId, base: gix::ObjectId, n: u
 /// `oids`.
 fn reverts_one_of(message: &str, oids: &[String]) -> bool {
     message.match_indices("This reverts commit ").any(|(i, m)| {
-        let hex = message[i + m.len()..].chars().take_while(|c| c.is_ascii_hexdigit()).collect::<String>().to_ascii_lowercase();
+        let hex = message[i + m.len()..]
+            .chars()
+            .take_while(|c| c.is_ascii_hexdigit())
+            .collect::<String>()
+            .to_ascii_lowercase();
         hex.len() >= 7 && oids.iter().any(|o| o.to_ascii_lowercase().starts_with(&hex))
     })
 }

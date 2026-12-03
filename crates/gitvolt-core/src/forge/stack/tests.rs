@@ -27,7 +27,12 @@ fn a_github_table_says_pr_and_hash_numbers() {
 fn a_title_can_never_break_the_table_or_the_markers() {
     let t = "Fix a | b *now* `x` [y]_z\r\nsecond <!-- gitvolt-stack:end --> \\";
     let b = render_block(ForgeKind::GitLab, &[TableRow { number: 1, title: t, state: MrState::Open }], 9, "\n");
-    assert!(b.contains("| 1 | !1 | Fix a \\| b \\*now\\* \\`x\\` \\[y\\]\\_z second &lt;!-- gitvolt-stack:end --&gt; \\\\ | Open |"), "{b}");
+    assert!(
+        b.contains(
+            "| 1 | !1 | Fix a \\| b \\*now\\* \\`x\\` \\[y\\]\\_z second &lt;!-- gitvolt-stack:end --&gt; \\\\ | Open |"
+        ),
+        "{b}"
+    );
     assert_eq!(b.matches(MARK_START).count(), 1);
     assert_eq!(b.matches(MARK_END).count(), 1);
     assert_eq!(b.lines().count(), 7, "one row: {b}");
@@ -57,9 +62,15 @@ fn splicing_replaces_the_block_in_place_and_leaves_every_other_byte() {
 fn a_dangling_marker_is_text_and_extra_blocks_go() {
     let dangling = "Notes <!-- gitvolt-stack:start --> by hand";
     let once = splice_block(dangling, "<!-- gitvolt-stack:start -->\nT\n<!-- gitvolt-stack:end -->");
-    assert_eq!(once, "Notes <!-- gitvolt-stack:start --> by hand\n\n<!-- gitvolt-stack:start -->\nT\n<!-- gitvolt-stack:end -->");
+    assert_eq!(
+        once,
+        "Notes <!-- gitvolt-stack:start --> by hand\n\n<!-- gitvolt-stack:start -->\nT\n<!-- gitvolt-stack:end -->"
+    );
     let next = "<!-- gitvolt-stack:start -->\nU\n<!-- gitvolt-stack:end -->";
-    assert_eq!(splice_block(&once, next), "Notes <!-- gitvolt-stack:start --> by hand\n\n<!-- gitvolt-stack:start -->\nU\n<!-- gitvolt-stack:end -->");
+    assert_eq!(
+        splice_block(&once, next),
+        "Notes <!-- gitvolt-stack:start --> by hand\n\n<!-- gitvolt-stack:start -->\nU\n<!-- gitvolt-stack:end -->"
+    );
     let two = "A\n<!-- gitvolt-stack:start -->1<!-- gitvolt-stack:end -->\nB\n<!-- gitvolt-stack:start -->2<!-- gitvolt-stack:end -->\nC";
     assert_eq!(splice_block(two, "X"), "A\nX\nB\n\nC");
     let end_only = "A <!-- gitvolt-stack:end --> B";
@@ -70,17 +81,32 @@ fn a_dangling_marker_is_text_and_extra_blocks_go() {
 fn stack_types_serialize_as_the_ui_reads_them() {
     assert_eq!(serde_json::to_value(StackMode::Native).unwrap(), "native");
     assert_eq!(serde_json::to_value(StackMode::Managed).unwrap(), "managed");
-    let sync = StackSync { edited: vec![2], unchanged: vec![3], failed: vec![StackEditFailure { number: 4, message: "m".into() }] };
-    assert_eq!(serde_json::to_value(&sync).unwrap(), serde_json::json!({"edited": [2], "unchanged": [3], "failed": [{"number": 4, "message": "m"}]}));
-    let m = StackMember { branch: "feature/a".into(), target_branch: "main".into(), mr: None, prefill: Some(MrPrefill { title: "T".into(), description: String::new() }) };
-    assert_eq!(serde_json::to_value(&m).unwrap(), serde_json::json!({"branch": "feature/a", "targetBranch": "main", "mr": null, "prefill": {"title": "T", "description": ""}}));
+    let sync = StackSync {
+        edited: vec![2],
+        unchanged: vec![3],
+        failed: vec![StackEditFailure { number: 4, message: "m".into() }],
+    };
+    assert_eq!(
+        serde_json::to_value(&sync).unwrap(),
+        serde_json::json!({"edited": [2], "unchanged": [3], "failed": [{"number": 4, "message": "m"}]})
+    );
+    let m = StackMember {
+        branch: "feature/a".into(),
+        target_branch: "main".into(),
+        mr: None,
+        prefill: Some(MrPrefill { title: "T".into(), description: String::new() }),
+    };
+    assert_eq!(
+        serde_json::to_value(&m).unwrap(),
+        serde_json::json!({"branch": "feature/a", "targetBranch": "main", "mr": null, "prefill": {"title": "T", "description": ""}})
+    );
     assert_eq!(mr_ref(ForgeKind::GitLab, 12), "!12");
     assert_eq!(mr_ref(ForgeKind::GitHub, 12), "#12");
 }
 
-use crate::forge::fake::{stack_mr, MemTokens, Solo, StackFake};
-use crate::forge::hub::ForgeHub;
 use crate::forge::TokenStorage;
+use crate::forge::fake::{MemTokens, Solo, StackFake, stack_mr};
+use crate::forge::hub::ForgeHub;
 use crate::payload::RemotePayload;
 use crate::redact::Secret;
 use crate::remotes::HostKind;
@@ -91,10 +117,21 @@ const HOST: &str = "gitlab.example.com";
 
 pub(super) async fn setup(fake: StackFake) -> (Arc<StackFake>, ForgeHub, Arc<SettingsStore>, Vec<RemotePayload>) {
     let fake = Arc::new(fake);
-    let hub = ForgeHub::new(Arc::new(Solo(fake.clone())), MemTokens::new(TokenStorage::Keyring), Arc::new(|| 1_791_115_200_000));
+    let hub = ForgeHub::new(
+        Arc::new(Solo(fake.clone())),
+        MemTokens::new(TokenStorage::Keyring),
+        Arc::new(|| 1_791_115_200_000),
+    );
     let store = SettingsStore::in_memory();
     hub.add_account(&store, HOST, ForgeKind::GitLab, Secret::new("glpat-FAKE-test-token"), None).await.unwrap();
-    let remotes = vec![RemotePayload { name: "origin".into(), host: Some(HOST.into()), path: Some("group/project".into()), host_kind: HostKind::GitLab, main: false, account: None }];
+    let remotes = vec![RemotePayload {
+        name: "origin".into(),
+        host: Some(HOST.into()),
+        path: Some("group/project".into()),
+        host_kind: HostKind::GitLab,
+        main: false,
+        account: None,
+    }];
     (fake, hub, store, remotes)
 }
 
@@ -104,10 +141,29 @@ pub(super) fn names(v: &[&str]) -> Vec<String> {
 
 #[tokio::test]
 async fn the_view_gives_each_member_its_mr_its_target_and_a_prefill_when_it_has_none() {
-    let (_, hub, store, remotes) = setup(StackFake::new("18.9.1-ee", vec![(stack_mr(1, "feature/a", "main", MrState::Open, "A"), ""), (stack_mr(2, "feature/b", "main", MrState::Closed, "Old B"), "")])).await;
+    let (_, hub, store, remotes) = setup(StackFake::new(
+        "18.9.1-ee",
+        vec![
+            (stack_mr(1, "feature/a", "main", MrState::Open, "A"), ""),
+            (stack_mr(2, "feature/b", "main", MrState::Closed, "Old B"), ""),
+        ],
+    ))
+    .await;
     let pre = |t: &str| Some(MrPrefill { title: t.into(), description: String::new() });
-    let v = hub.stack_view(&store, &remotes, &names(&["feature/a", "feature/b", "feature/c"]), "main", vec![pre("Work on a"), pre("Work on b"), pre("Work on c")]).await.unwrap();
-    assert_eq!((v.remote.as_str(), v.project.as_str(), v.kind, v.mode), ("origin", "group/project", ForgeKind::GitLab, StackMode::Managed));
+    let v = hub
+        .stack_view(
+            &store,
+            &remotes,
+            &names(&["feature/a", "feature/b", "feature/c"]),
+            "main",
+            vec![pre("Work on a"), pre("Work on b"), pre("Work on c")],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (v.remote.as_str(), v.project.as_str(), v.kind, v.mode),
+        ("origin", "group/project", ForgeKind::GitLab, StackMode::Managed)
+    );
     let m = &v.members;
     assert_eq!(m.iter().map(|x| x.target_branch.as_str()).collect::<Vec<_>>(), ["main", "feature/a", "feature/b"]);
     assert_eq!((m[0].mr.as_ref().map(|x| x.number), m[0].prefill.is_none()), (Some(1), true));
@@ -118,7 +174,14 @@ async fn the_view_gives_each_member_its_mr_its_target_and_a_prefill_when_it_has_
 
 #[tokio::test]
 async fn gitlab_19_1_is_native_and_its_descriptions_are_never_written() {
-    let (fake, hub, store, remotes) = setup(StackFake::new("19.1.0-ee", vec![(stack_mr(1, "feature/a", "main", MrState::Open, "A"), "Body"), (stack_mr(2, "feature/b", "feature/a", MrState::Open, "B"), "")])).await;
+    let (fake, hub, store, remotes) = setup(StackFake::new(
+        "19.1.0-ee",
+        vec![
+            (stack_mr(1, "feature/a", "main", MrState::Open, "A"), "Body"),
+            (stack_mr(2, "feature/b", "feature/a", MrState::Open, "B"), ""),
+        ],
+    ))
+    .await;
     let b = names(&["feature/a", "feature/b"]);
     assert_eq!(hub.stack_view(&store, &remotes, &b, "main", vec![None, None]).await.unwrap().mode, StackMode::Native);
     let sync = hub.sync_stack(&store, &remotes, &b, "main").await.unwrap();
@@ -153,18 +216,28 @@ async fn the_table_goes_into_open_mrs_only_and_an_unchanged_one_is_never_sent() 
 
 #[tokio::test]
 async fn one_failed_edit_is_reported_and_the_others_still_get_their_table() {
-    let mut f = StackFake::new("18.9.1-ee", vec![(stack_mr(1, "feature/a", "main", MrState::Open, "A"), ""), (stack_mr(2, "feature/b", "feature/a", MrState::Open, "B"), "")]);
+    let mut f = StackFake::new(
+        "18.9.1-ee",
+        vec![
+            (stack_mr(1, "feature/a", "main", MrState::Open, "A"), ""),
+            (stack_mr(2, "feature/b", "feature/a", MrState::Open, "B"), ""),
+        ],
+    );
     f.fail_edit = Some(1);
     let (fake, hub, store, remotes) = setup(f).await;
     let sync = hub.sync_stack(&store, &remotes, &names(&["feature/a", "feature/b"]), "main").await.unwrap();
     assert_eq!(sync.edited, vec![2]);
-    assert_eq!(sync.failed, vec![StackEditFailure { number: 1, message: "gitlab.example.com refused the change (403)".into() }]);
+    assert_eq!(
+        sync.failed,
+        vec![StackEditFailure { number: 1, message: "gitlab.example.com refused the change (403)".into() }]
+    );
     assert!(fake.description(2).contains(MARK_START));
 }
 
 #[tokio::test]
 async fn retargeting_goes_to_the_target_projects_provider() {
-    let (fake, hub, store, remotes) = setup(StackFake::new("18.9.1-ee", vec![(stack_mr(2, "feature/b", "feature/a", MrState::Open, "B"), "")])).await;
+    let (fake, hub, store, remotes) =
+        setup(StackFake::new("18.9.1-ee", vec![(stack_mr(2, "feature/b", "feature/a", MrState::Open, "B"), "")])).await;
     let m = hub.retarget_mr(&store, &remotes, 2, "main").await.unwrap();
     assert_eq!(m.target_branch, "main");
     assert!(fake.log().contains(&"retarget 2 main".to_string()));
@@ -189,7 +262,11 @@ fn a_members_prefill_is_its_first_commits_subject_and_body() {
     let p = prefills(&repo, &names(&["feature/a", "feature/b", "feature/c", "feature/d", "gone"]), "refs/heads/main");
     assert_eq!(p[0], Some(MrPrefill { title: "Work on feature/a".into(), description: String::new() }));
     assert_eq!(p[2].as_ref().map(|x| x.title.as_str()), Some("Work on feature/c"));
-    assert_eq!(p[3], Some(MrPrefill { title: "Start d".into(), description: "Why d\n\nMore".into() }), "the first commit, not the newest");
+    assert_eq!(
+        p[3],
+        Some(MrPrefill { title: "Start d".into(), description: "Why d\n\nMore".into() }),
+        "the first commit, not the newest"
+    );
     assert_eq!(p[4], None);
 }
 fn guarded_mrs() -> Vec<(ForgeMr, &'static str)> {
@@ -206,7 +283,10 @@ async fn merging_a_bottom_that_deletes_its_branch_retargets_its_dependents_first
     let (fake, hub, store, remotes) = setup(StackFake::new("18.9.1-ee", guarded_mrs())).await;
     let g = hub.before_merge(&store, &remotes, 1, Some(true)).await.unwrap();
     assert_eq!(g, MergeGuard { from: "feature/a".into(), to: "main".into(), moved: vec![2, 3] });
-    assert_eq!((fake.target(2), fake.target(3), fake.target(4)), ("main".to_string(), "main".to_string(), "feature/b".to_string()));
+    assert_eq!(
+        (fake.target(2), fake.target(3), fake.target(4)),
+        ("main".to_string(), "main".to_string(), "feature/b".to_string())
+    );
 }
 
 #[tokio::test]
@@ -221,7 +301,11 @@ async fn the_projects_default_decides_when_the_merge_doesnt_say() {
 async fn a_merge_that_keeps_the_branch_or_a_native_stack_moves_nothing() {
     let (fake, hub, store, remotes) = setup(StackFake::new("18.9.1-ee", guarded_mrs())).await;
     assert_eq!(hub.before_merge(&store, &remotes, 1, Some(false)).await.unwrap(), MergeGuard::default());
-    assert_eq!(hub.before_merge(&store, &remotes, 1, None).await.unwrap(), MergeGuard::default(), "the fake project keeps branches");
+    assert_eq!(
+        hub.before_merge(&store, &remotes, 1, None).await.unwrap(),
+        MergeGuard::default(),
+        "the fake project keeps branches"
+    );
     assert!(!fake.log().iter().any(|c| c.starts_with("retarget")));
     let (native, hub, store, remotes) = setup(StackFake::new("19.1.0-ee", guarded_mrs())).await;
     assert_eq!(hub.before_merge(&store, &remotes, 1, Some(true)).await.unwrap(), MergeGuard::default());
@@ -237,7 +321,10 @@ async fn a_failed_retarget_merges_nothing_and_puts_the_moved_ones_back() {
     assert_eq!(e.message, "Not merged: couldn't retarget !3 first (gitlab.example.com refused the change (403))");
     assert_eq!(fake.target(2), "feature/a", "put back");
     let log = fake.log();
-    assert_eq!(log.iter().filter(|c| c.starts_with("retarget")).cloned().collect::<Vec<_>>(), ["retarget 2 main", "retarget 3 main", "retarget 2 feature/a"]);
+    assert_eq!(
+        log.iter().filter(|c| c.starts_with("retarget")).cloned().collect::<Vec<_>>(),
+        ["retarget 2 main", "retarget 3 main", "retarget 2 feature/a"]
+    );
 }
 
 #[tokio::test]
@@ -316,7 +403,9 @@ async fn a_merge_that_fails_puts_back_what_it_can_and_names_what_it_cant() {
 async fn a_network_failure_may_have_merged_so_nothing_is_put_back() {
     let (fake, hub, store, remotes) = setup(StackFake::new("18.9.1-ee", guarded_mrs())).await;
     let g = hub.before_merge(&store, &remotes, 1, Some(true)).await.unwrap();
-    let e = hub.merge_failed(&store, &remotes, &g, GbError::new(GbErrorKind::Network, "Can't reach gitlab.example.com")).await;
+    let e = hub
+        .merge_failed(&store, &remotes, &g, GbError::new(GbErrorKind::Network, "Can't reach gitlab.example.com"))
+        .await;
     assert_eq!(e.message, "Can't reach gitlab.example.com (dependents were retargeted to main first)");
     assert_eq!((fake.target(2), fake.target(3)), ("main".to_string(), "main".to_string()));
 }

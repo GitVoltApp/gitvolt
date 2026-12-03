@@ -18,7 +18,11 @@ async fn items_run_in_click_order_and_a_second_push_is_queued_not_dropped() {
     let a = q.enqueue("push dev", OpKind::Push, 1);
     let b = q.enqueue("push dev", OpKind::Push, 2);
     let c = q.enqueue("commit \"x\"", OpKind::Commit, 3);
-    assert_eq!(q.state().queued.iter().map(|i| i.op).collect::<Vec<_>>(), [1, 2, 3], "the second push is queued, not dropped");
+    assert_eq!(
+        q.state().queued.iter().map(|i| i.op).collect::<Vec<_>>(),
+        [1, 2, 3],
+        "the second push is queued, not dropped"
+    );
     let order = Mutex::new(Vec::new());
     let run = |t, n: u64| {
         let (q, order) = (&q, &order);
@@ -138,14 +142,26 @@ async fn expect_is_carried_forward_by_the_moves_ahead_only() {
     let (q, _) = queue();
     let a = q.enqueue("commit", OpKind::Commit, 1);
     let b = q.enqueue("push", OpKind::Push, 2);
-    let mv = |name: &str, old: &str, new: &str| RefMove { name: name.into(), old: Some(old.into()), new: Some(new.into()) };
+    let mv =
+        |name: &str, old: &str, new: &str| RefMove { name: name.into(), old: Some(old.into()), new: Some(new.into()) };
     q.turn(a).await.unwrap().finish(None, &[mv("refs/heads/main", "x", "y"), mv("HEAD", "x", "y")]);
     let sb = q.turn(b).await.unwrap();
-    let shown = Expect { head: Some("x".into()), refs: [("refs/heads/main".to_string(), Some("x".to_string())), ("refs/heads/other".to_string(), Some("z".to_string()))].into() };
+    let shown = Expect {
+        head: Some("x".into()),
+        refs: [
+            ("refs/heads/main".to_string(), Some("x".to_string())),
+            ("refs/heads/other".to_string(), Some("z".to_string())),
+        ]
+        .into(),
+    };
     let carried = sb.carry(&shown);
     assert_eq!(carried.head.as_deref(), Some("y"));
     assert_eq!(carried.refs["refs/heads/main"].as_deref(), Some("y"), "the commit ahead moved it");
-    assert_eq!(carried.refs["refs/heads/other"].as_deref(), Some("z"), "anything else stays: an outside move is RefMoved");
+    assert_eq!(
+        carried.refs["refs/heads/other"].as_deref(),
+        Some("z"),
+        "anything else stays: an outside move is RefMoved"
+    );
     sb.finish(None, &[]);
     // A later item enqueued after the commit ran sees no carry: what it was shown is current.
     let c = q.enqueue("c", OpKind::Commit, 3);
@@ -181,7 +197,11 @@ async fn a_dropped_ticket_or_slot_never_blocks_the_queue() {
     drop(a);
     let sb = q.turn(b).await.unwrap();
     drop(sb);
-    assert_eq!(q.state().stopped.map(|s| s.message), Some("Interrupted".into()), "a dropped running item counts as failed");
+    assert_eq!(
+        q.state().stopped.map(|s| s.message),
+        Some("Interrupted".into()),
+        "a dropped running item counts as failed"
+    );
     drop(c);
 }
 

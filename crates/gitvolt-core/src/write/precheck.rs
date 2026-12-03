@@ -4,19 +4,23 @@
 //! conflict. They never write to the repository: gix reads, `git status` with
 //! `GIT_OPTIONAL_LOCKS=0`, and `git merge-file -p` on temp copies.
 
-use crate::error::{gix_err, GbError};
+use crate::error::{GbError, gix_err};
 use crate::git::{GitCli, GitInvocation};
 use crate::platform::osstr;
-use crate::status::{parse_porcelain_v2, status_raw, EntryKind};
-use gix::bstr::{BStr, BString, ByteSlice};
+use crate::status::{EntryKind, parse_porcelain_v2, status_raw};
 use gix::ObjectId;
+use gix::bstr::{BStr, BString, ByteSlice};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// The file paths that differ between two trees, each given as a commit or a tree (rename
 /// detection off).
-pub(crate) fn tree_diff_paths(repo: &gix::Repository, from: ObjectId, to: ObjectId) -> Result<BTreeSet<String>, GbError> {
+pub(crate) fn tree_diff_paths(
+    repo: &gix::Repository,
+    from: ObjectId,
+    to: ObjectId,
+) -> Result<BTreeSet<String>, GbError> {
     Ok(tree_diff(repo, from, to)?.paths)
 }
 
@@ -34,18 +38,29 @@ pub(crate) struct TreeDiff {
 
 /// `from` and `to` are each a commit or a tree (a merge's predicted tree).
 pub(crate) fn tree_diff(repo: &gix::Repository, from: ObjectId, to: ObjectId) -> Result<TreeDiff, GbError> {
-    let tree = |c: ObjectId| -> Result<gix::Tree<'_>, GbError> { repo.find_object(c).map_err(gix_err)?.peel_to_tree().map_err(gix_err) };
+    let tree = |c: ObjectId| -> Result<gix::Tree<'_>, GbError> {
+        repo.find_object(c).map_err(gix_err)?.peel_to_tree().map_err(gix_err)
+    };
     let (a, b) = (tree(from)?, tree(to)?);
     let mut state = gix::diff::tree::State::default();
     let mut recorder = gix::diff::tree::Recorder::default();
-    gix::diff::tree(gix::objs::TreeRefIter::from_bytes(&a.data, from.kind()), gix::objs::TreeRefIter::from_bytes(&b.data, to.kind()), &mut state, &repo.objects, &mut recorder).map_err(gix_err)?;
+    gix::diff::tree(
+        gix::objs::TreeRefIter::from_bytes(&a.data, from.kind()),
+        gix::objs::TreeRefIter::from_bytes(&b.data, to.kind()),
+        &mut state,
+        &repo.objects,
+        &mut recorder,
+    )
+    .map_err(gix_err)?;
     let mut diff = TreeDiff { paths: BTreeSet::new(), to_files: BTreeSet::new(), from_gitlinks: BTreeSet::new() };
     for c in &recorder.records {
         use gix::diff::tree::recorder::Change as C;
         let (path, mode, now, was) = match c {
             C::Addition { path, entry_mode, .. } => (path, entry_mode, Some(entry_mode), None),
             C::Deletion { path, entry_mode, .. } => (path, entry_mode, None, Some(entry_mode)),
-            C::Modification { path, entry_mode, previous_entry_mode, .. } => (path, entry_mode, Some(entry_mode), Some(previous_entry_mode)),
+            C::Modification { path, entry_mode, previous_entry_mode, .. } => {
+                (path, entry_mode, Some(entry_mode), Some(previous_entry_mode))
+            }
         };
         if mode.is_tree() {
             continue;
@@ -99,7 +114,12 @@ pub(crate) async fn dirty(cli: &GitCli, root: &Path) -> Result<Dirty, GbError> {
 pub(crate) fn unmerged(root: &Path) -> Result<Vec<String>, GbError> {
     let repo = gix::open(root).map_err(gix_err)?;
     let index = repo.index_or_empty().map_err(gix_err)?;
-    let mut paths: Vec<String> = index.entries().iter().filter(|e| e.stage_raw() != 0).map(|e| e.path(&index).to_str_lossy().into_owned()).collect();
+    let mut paths: Vec<String> = index
+        .entries()
+        .iter()
+        .filter(|e| e.stage_raw() != 0)
+        .map(|e| e.path(&index).to_str_lossy().into_owned())
+        .collect();
     paths.dedup();
     Ok(paths)
 }
@@ -114,7 +134,13 @@ fn blob(repo: &gix::Repository, tree: Option<&gix::Tree<'_>>, path: &str) -> Opt
 
 /// The paths of `paths` whose autostash restore onto `target` would conflict: a three-way
 /// merge of HEAD's version (base), the target's (ours) and the current bytes (theirs).
-pub(crate) async fn predict_conflicts(cli: &GitCli, root: &Path, tmp: &Path, target: ObjectId, paths: &[String]) -> Result<Vec<String>, GbError> {
+pub(crate) async fn predict_conflicts(
+    cli: &GitCli,
+    root: &Path,
+    tmp: &Path,
+    target: ObjectId,
+    paths: &[String],
+) -> Result<Vec<String>, GbError> {
     type Sides = (String, Option<Vec<u8>>, Option<Vec<u8>>);
     // --- the staged side ---
     let (sides, staged): (Vec<Sides>, Vec<String>) = {
@@ -122,9 +148,24 @@ pub(crate) async fn predict_conflicts(cli: &GitCli, root: &Path, tmp: &Path, tar
         let head = repo.head_commit().ok().and_then(|c| c.tree().ok());
         let theirs_tree = repo.find_object(target).map_err(gix_err)?.peel_to_tree().map_err(gix_err)?;
         let index = repo.index_or_empty().map_err(gix_err)?;
-        let head_id = |p: &str| head.as_ref().and_then(|t| t.lookup_entry_by_path(p).ok().flatten()).filter(|e| !e.mode().is_tree()).map(|e| e.object_id());
-        let staged = paths.iter().filter(|p| index.entry_by_path(p.as_str().into()).map(|e| e.id) != head_id(p)).cloned().collect();
-        (paths.iter().map(|p| (p.clone(), blob(&repo, head.as_ref(), p), blob(&repo, Some(&theirs_tree), p))).collect(), staged)
+        let head_id = |p: &str| {
+            head.as_ref()
+                .and_then(|t| t.lookup_entry_by_path(p).ok().flatten())
+                .filter(|e| !e.mode().is_tree())
+                .map(|e| e.object_id())
+        };
+        let staged = paths
+            .iter()
+            .filter(|p| index.entry_by_path(p.as_str().into()).map(|e| e.id) != head_id(p))
+            .cloned()
+            .collect();
+        (
+            paths
+                .iter()
+                .map(|p| (p.clone(), blob(&repo, head.as_ref(), p), blob(&repo, Some(&theirs_tree), p)))
+                .collect(),
+            staged,
+        )
     };
     let dir = tempfile::Builder::new().prefix("predict-").tempdir_in(tmp)?;
     let mut out = Vec::new();
@@ -138,7 +179,10 @@ pub(crate) async fn predict_conflicts(cli: &GitCli, root: &Path, tmp: &Path, tar
                 std::fs::write(&bp, b)?;
                 std::fs::write(&op, o)?;
                 std::fs::write(&tp, t)?;
-                let args = ["merge-file", "-p", "-q"].into_iter().map(OsString::from).chain([op, bp, tp].map(|p| p.into_os_string()));
+                let args = ["merge-file", "-p", "-q"]
+                    .into_iter()
+                    .map(OsString::from)
+                    .chain([op, bp, tp].map(|p| p.into_os_string()));
                 // A non-zero exit is the number of conflicts (or an error: counted as one).
                 cli.run(GitInvocation::new(dir.path(), args)).await.is_err()
             }
@@ -165,7 +209,13 @@ pub(crate) async fn predict_conflicts(cli: &GitCli, root: &Path, tmp: &Path, tar
 /// three-way fallback): a staged edit near a line the target changes is refused even where the
 /// worktree merge is clean. Checked the same way, `apply --cached --check`, on a temporary index
 /// holding `target`'s tree (`GIT_INDEX_FILE` in `dir`): the repository's index isn't touched.
-async fn index_refused(cli: &GitCli, root: &Path, dir: &Path, target: ObjectId, staged: &[String]) -> Result<Vec<String>, GbError> {
+async fn index_refused(
+    cli: &GitCli,
+    root: &Path,
+    dir: &Path,
+    target: ObjectId,
+    staged: &[String],
+) -> Result<Vec<String>, GbError> {
     if staged.is_empty() {
         return Ok(Vec::new());
     }
@@ -189,7 +239,26 @@ async fn index_refused(cli: &GitCli, root: &Path, dir: &Path, target: ObjectId, 
 /// stash builds: plumbing `diff-index`, which reads none of the porcelain `diff.*`
 /// config, with the context, algorithm, prefixes and submodule format pinned besides.
 async fn apply_check(cli: &GitCli, root: &Path, index: &Path, paths: &[String]) -> Result<bool, GbError> {
-    let args = ["diff-index", "--cached", "-p", "--binary", "-U3", "--inter-hunk-context=0", "--diff-algorithm=myers", "--no-ext-diff", "--no-textconv", "--no-renames", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "HEAD", "--"].into_iter().map(String::from).chain(paths.iter().cloned());
+    let args = [
+        "diff-index",
+        "--cached",
+        "-p",
+        "--binary",
+        "-U3",
+        "--inter-hunk-context=0",
+        "--diff-algorithm=myers",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "--submodule=short",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "HEAD",
+        "--",
+    ]
+    .into_iter()
+    .map(String::from)
+    .chain(paths.iter().cloned());
     let patch = cli.run(GitInvocation::new(root, args).env("GIT_LITERAL_PATHSPECS", "1")).await?.stdout;
     if patch.is_empty() {
         return Ok(true);
@@ -204,9 +273,17 @@ pub(crate) async fn ignored_among(cli: &GitCli, root: &Path, paths: &[String]) -
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    let args = ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"].into_iter().map(String::from).chain(paths.iter().cloned());
+    let args = ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"]
+        .into_iter()
+        .map(String::from)
+        .chain(paths.iter().cloned());
     let out = cli.run(GitInvocation::new(root, args).env("GIT_LITERAL_PATHSPECS", "1")).await?;
-    Ok(out.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect())
+    Ok(out
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8_lossy(s).into_owned())
+        .collect())
 }
 
 // --- untracked among (moved from the test intents) ---
@@ -215,9 +292,17 @@ pub(crate) async fn untracked_among(cli: &GitCli, root: &Path, paths: &[String])
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    let args = ["ls-files", "-z", "--others", "--exclude-standard", "--"].into_iter().map(String::from).chain(paths.iter().cloned());
+    let args = ["ls-files", "-z", "--others", "--exclude-standard", "--"]
+        .into_iter()
+        .map(String::from)
+        .chain(paths.iter().cloned());
     let out = cli.run(GitInvocation::new(root, args).env("GIT_LITERAL_PATHSPECS", "1")).await?;
-    Ok(out.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect())
+    Ok(out
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8_lossy(s).into_owned())
+        .collect())
 }
 
 /// A worktree file as git would store it: its blob id through the clean filters, and its kind.
@@ -227,7 +312,11 @@ type Stored = (ObjectId, gix::objs::tree::EntryKind);
 /// since the operation left them. File content goes through git's clean filters and eol rules
 /// (`git hash-object --stdin-paths`, which writes nothing), and the kind (executable, symlink)
 /// counts. A snapshot git dropped counts as all of them.
-pub(crate) async fn changed_since(cli: &GitCli, root: &Path, snap: &crate::journal::Snapshot) -> Result<Vec<String>, GbError> {
+pub(crate) async fn changed_since(
+    cli: &GitCli,
+    root: &Path,
+    snap: &crate::journal::Snapshot,
+) -> Result<Vec<String>, GbError> {
     use gix::objs::tree::EntryKind;
     struct Want {
         index: Option<Stored>,
@@ -237,11 +326,16 @@ pub(crate) async fn changed_since(cli: &GitCli, root: &Path, snap: &crate::journ
     let (wants, file_mode, hash_kind) = {
         let repo = gix::open(root).map_err(gix_err)?;
         let tree_of = |c: Option<ObjectId>| c.and_then(|c| repo.find_commit(c).ok()?.tree().ok());
-        let Some(w) = ObjectId::from_hex(snap.commit.as_bytes()).ok().and_then(|c| repo.find_commit(c).ok()) else { return Ok(snap.paths.clone()) };
+        let Some(w) = ObjectId::from_hex(snap.commit.as_bytes()).ok().and_then(|c| repo.find_commit(c).ok()) else {
+            return Ok(snap.paths.clone());
+        };
         let parents: Vec<ObjectId> = w.parent_ids().map(|p| p.detach()).collect();
-        let (w_tree, i_tree, u_tree) = (w.tree().ok(), tree_of(parents.get(1).copied()), tree_of(parents.get(2).copied()));
+        let (w_tree, i_tree, u_tree) =
+            (w.tree().ok(), tree_of(parents.get(1).copied()), tree_of(parents.get(2).copied()));
         let index = repo.index_or_empty().map_err(gix_err)?;
-        let entry = |tree: Option<&gix::Tree<'_>>, path: &str| tree.and_then(|t| t.lookup_entry_by_path(path).ok().flatten()).map(|e| (e.object_id(), e.mode().kind()));
+        let entry = |tree: Option<&gix::Tree<'_>>, path: &str| {
+            tree.and_then(|t| t.lookup_entry_by_path(path).ok().flatten()).map(|e| (e.object_id(), e.mode().kind()))
+        };
         let wants: Vec<Want> = snap
             .paths
             .iter()
@@ -250,7 +344,9 @@ pub(crate) async fn changed_since(cli: &GitCli, root: &Path, snap: &crate::journ
                 Want {
                     index: if untracked { None } else { entry(i_tree.as_ref(), p) },
                     file: entry(if untracked { u_tree.as_ref() } else { w_tree.as_ref() }, p),
-                    have_index: index.entry_by_path(p.as_str().into()).and_then(|e| Some((e.id, e.mode.to_tree_entry_mode()?.kind()))),
+                    have_index: index
+                        .entry_by_path(p.as_str().into())
+                        .and_then(|e| Some((e.id, e.mode.to_tree_entry_mode()?.kind()))),
                 }
             })
             .collect();
@@ -265,10 +361,19 @@ pub(crate) async fn changed_since(cli: &GitCli, root: &Path, snap: &crate::journ
         match full.symlink_metadata() {
             Ok(m) if m.file_type().is_symlink() => {
                 let target = std::fs::read_link(&full)?.into_os_string().into_encoded_bytes();
-                have_file[i] = gix::objs::compute_hash(hash_kind, gix::objs::Kind::Blob, &target).ok().map(|id| (id, EntryKind::Link));
+                have_file[i] = gix::objs::compute_hash(hash_kind, gix::objs::Kind::Blob, &target)
+                    .ok()
+                    .map(|id| (id, EntryKind::Link));
             }
             Ok(m) if m.is_file() => {
-                regular.push((i, if crate::platform::fs::mode(&m) & 0o111 != 0 { EntryKind::BlobExecutable } else { EntryKind::Blob }));
+                regular.push((
+                    i,
+                    if crate::platform::fs::mode(&m) & 0o111 != 0 {
+                        EntryKind::BlobExecutable
+                    } else {
+                        EntryKind::Blob
+                    },
+                ));
             }
             _ => {}
         }
@@ -278,7 +383,10 @@ pub(crate) async fn changed_since(cli: &GitCli, root: &Path, snap: &crate::journ
     if !regular.is_empty() {
         let list: String = regular.iter().map(|(i, _)| format!("{}\n", snap.paths[*i])).collect();
         let out = cli.run(GitInvocation::new(root, ["hash-object", "--stdin-paths"]).stdin(list.into_bytes())).await?;
-        let ids: Vec<ObjectId> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| ObjectId::from_hex(l.trim().as_bytes()).ok()).collect();
+        let ids: Vec<ObjectId> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| ObjectId::from_hex(l.trim().as_bytes()).ok())
+            .collect();
         if ids.len() != regular.len() {
             return Ok(snap.paths.clone());
         }
@@ -287,14 +395,18 @@ pub(crate) async fn changed_since(cli: &GitCli, root: &Path, snap: &crate::journ
         }
     }
     // Without core.fileMode, the executable bit isn't tracked.
-    let norm = |s: Option<Stored>| s.map(|(id, k)| (id, if !file_mode && k == EntryKind::BlobExecutable { EntryKind::Blob } else { k }));
+    let norm = |s: Option<Stored>| {
+        s.map(|(id, k)| (id, if !file_mode && k == EntryKind::BlobExecutable { EntryKind::Blob } else { k }))
+    };
     Ok(snap
         .paths
         .iter()
         .zip(wants)
         .zip(have_file)
         // --- a gitlink is index-only (its worktree is another repository's) ---
-        .filter(|((_, w), have)| w.index != w.have_index || (!matches!(w.file, Some((_, EntryKind::Commit))) && norm(w.file) != norm(*have)))
+        .filter(|((_, w), have)| {
+            w.index != w.have_index || (!matches!(w.file, Some((_, EntryKind::Commit))) && norm(w.file) != norm(*have))
+        })
         .map(|((p, _), _)| p.clone())
         .collect())
 }
@@ -356,7 +468,12 @@ pub(crate) fn display_worktree(main_root: &Path, wt: &Path) -> String {
 
 /// The gitlinks of the index, as byte paths.
 pub(crate) fn index_gitlinks(index: &gix::index::File) -> BTreeSet<BString> {
-    index.entries().iter().filter(|e| e.mode == gix::index::entry::Mode::COMMIT).map(|e| e.path(index).to_owned()).collect()
+    index
+        .entries()
+        .iter()
+        .filter(|e| e.mode == gix::index::entry::Mode::COMMIT)
+        .map(|e| e.path(index).to_owned())
+        .collect()
 }
 
 /// The gitlinks a two-way check looks for: the index's, and `from`'s among the diff.
@@ -440,12 +557,22 @@ impl InTheWay {
         if self.dirs.is_empty() {
             return Vec::new();
         }
-        let under: Vec<BString> = self.dirs.iter().map(|d| {
-            let mut u = d.clone();
-            u.push(b'/');
-            u
-        }).collect();
-        index.entries().iter().map(|e| e.path(index)).filter(|p| under.iter().any(|u| p.starts_with(u))).map(|p| p.to_str_lossy().into_owned()).collect()
+        let under: Vec<BString> = self
+            .dirs
+            .iter()
+            .map(|d| {
+                let mut u = d.clone();
+                u.push(b'/');
+                u
+            })
+            .collect();
+        index
+            .entries()
+            .iter()
+            .map(|e| e.path(index))
+            .filter(|p| under.iter().any(|u| p.starts_with(u)))
+            .map(|p| p.to_str_lossy().into_owned())
+            .collect()
     }
 }
 
@@ -453,7 +580,11 @@ impl InTheWay {
 /// blob or a symlink), and the directories to scan. The gitlinks are [`gitlinks`]'s. Cheap: one
 /// lstat per path; a directory in the way is walked ([`dot_git_within`]), which git does too
 /// to remove it.
-pub(crate) fn repos_at<'a>(root: &Path, gitlinks: &BTreeSet<BString>, files: impl IntoIterator<Item = &'a BStr>) -> InTheWay {
+pub(crate) fn repos_at<'a>(
+    root: &Path,
+    gitlinks: &BTreeSet<BString>,
+    files: impl IntoIterator<Item = &'a BStr>,
+) -> InTheWay {
     let mut out = InTheWay::default();
     for p in files {
         if !dir_on_disk(root, p) {
@@ -483,14 +614,21 @@ pub(crate) fn repos_at<'a>(root: &Path, gitlinks: &BTreeSet<BString>, files: imp
 /// Everything outside the index under `dirs` (`ls-files --others`, ignored files included, a
 /// read): the nested repositories git recognises (listed as `d/r/`, never entered; the walk in
 /// [`repos_at`] finds these and more, so they're a second opinion), and the files.
-pub(crate) async fn others_under(cli: &GitCli, root: &Path, dirs: &[BString]) -> Result<(Vec<String>, Vec<String>), GbError> {
+pub(crate) async fn others_under(
+    cli: &GitCli,
+    root: &Path,
+    dirs: &[BString],
+) -> Result<(Vec<String>, Vec<String>), GbError> {
     let (mut repos, mut files) = (Vec::new(), Vec::new());
     if dirs.is_empty() {
         return Ok((repos, files));
     }
     // `ls-files` takes no `--pathspec-from-file`: the directories (few: each is one git would
     // delete) go on argv, as the bytes they are.
-    let args = ["ls-files", "-z", "--others", "--"].map(OsString::from).into_iter().chain(dirs.iter().map(|d| osstr::from_bytes(d).into_owned()));
+    let args = ["ls-files", "-z", "--others", "--"]
+        .map(OsString::from)
+        .into_iter()
+        .chain(dirs.iter().map(|d| osstr::from_bytes(d).into_owned()));
     let out = cli.run(GitInvocation::new(root, args).env("GIT_LITERAL_PATHSPECS", "1")).await?;
     for f in out.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()) {
         let f = String::from_utf8_lossy(f).into_owned();
@@ -542,7 +680,12 @@ pub(crate) struct Moved {
 
 impl Moved {
     /// `tree_diff_paths(repo, from, to)`, from `known` when it's that diff.
-    pub(crate) fn paths(known: Option<&Moved>, repo: &gix::Repository, from: ObjectId, to: ObjectId) -> Result<BTreeSet<String>, GbError> {
+    pub(crate) fn paths(
+        known: Option<&Moved>,
+        repo: &gix::Repository,
+        from: ObjectId,
+        to: ObjectId,
+    ) -> Result<BTreeSet<String>, GbError> {
         match known {
             Some(m) if m.from == from && m.to == to => Ok(m.paths.clone()),
             _ => tree_diff_paths(repo, from, to),
@@ -552,16 +695,26 @@ impl Moved {
 
 impl MoveCheck {
     /// [`Self::rule_over`], and the move's diff for the autostash plan.
-    pub(crate) fn into_rule(mut self, base: crate::journal::autostash::AutostashRule) -> (crate::journal::autostash::AutostashRule, Option<Moved>) {
+    pub(crate) fn into_rule(
+        mut self,
+        base: crate::journal::autostash::AutostashRule,
+    ) -> (crate::journal::autostash::AutostashRule, Option<Moved>) {
         let moved = self.moved.take();
         (self.rule_over(base), moved)
     }
 
     /// The autostash rule for the move: `base` (Overlap, Merged, Rebased), wrapped with what the
     /// move sweeps when it sweeps anything.
-    pub(crate) fn rule_over(self, base: crate::journal::autostash::AutostashRule) -> crate::journal::autostash::AutostashRule {
+    pub(crate) fn rule_over(
+        self,
+        base: crate::journal::autostash::AutostashRule,
+    ) -> crate::journal::autostash::AutostashRule {
         use crate::journal::autostash::{AutostashRule, Swept};
-        if self.swept.is_empty() && self.ignored.is_empty() { base } else { AutostashRule::With(Box::new(base), Swept { swept: self.swept, ignored: self.ignored }) }
+        if self.swept.is_empty() && self.ignored.is_empty() {
+            base
+        } else {
+            AutostashRule::With(Box::new(base), Swept { swept: self.swept, ignored: self.ignored })
+        }
     }
 }
 
@@ -575,17 +728,32 @@ pub(crate) async fn check_move(cli: &GitCli, root: &Path, from: ObjectId, to: Ob
 /// the ones `theirs` changed since the merge base (a fast-forward is the two-way move itself),
 /// so the diff is `merge_base(ours, theirs)..theirs`. The merge's two-way checkout writes them
 /// over whatever stands at them. Without a merge base, `ours..theirs`.
-pub(crate) async fn check_merge(cli: &GitCli, root: &Path, ours: ObjectId, theirs: ObjectId) -> Result<MoveCheck, GbError> {
+pub(crate) async fn check_merge(
+    cli: &GitCli,
+    root: &Path,
+    ours: ObjectId,
+    theirs: ObjectId,
+) -> Result<MoveCheck, GbError> {
     check_landing(cli, root, ours, theirs, true).await
 }
 
-async fn check_landing(cli: &GitCli, root: &Path, from: ObjectId, to: ObjectId, from_merge_base: bool) -> Result<MoveCheck, GbError> {
+async fn check_landing(
+    cli: &GitCli,
+    root: &Path,
+    from: ObjectId,
+    to: ObjectId,
+    from_merge_base: bool,
+) -> Result<MoveCheck, GbError> {
     // Off the async stack (the gix objects are large; a deep write future overflowed a test
     // thread's), as the reset's scan.
     let root_buf = root.to_path_buf();
     let (scan, swept, moved) = crate::api::blocking(move || {
         let repo = gix::open(&root_buf).map_err(gix_err)?;
-        let from = if from_merge_base { repo.merge_base(from, to).ok().flatten().map(|id| id.detach()).unwrap_or(from) } else { from };
+        let from = if from_merge_base {
+            repo.merge_base(from, to).ok().flatten().map(|id| id.detach()).unwrap_or(from)
+        } else {
+            from
+        };
         let diff = tree_diff(&repo, from, to)?;
         let index = repo.index_or_empty().map_err(gix_err)?;
         let scan = scan_move(&root_buf, &index, &diff);
@@ -602,7 +770,10 @@ async fn check_landing(cli: &GitCli, root: &Path, from: ObjectId, to: ObjectId, 
 
 /// The paths of `tree` among `paths` that it holds as a blob or a symlink (for a path set that
 /// isn't a diff: a reset's dirty paths, a snapshot's).
-pub(crate) fn files_in<'a>(tree: &gix::Tree<'_>, paths: impl IntoIterator<Item = &'a String>) -> Result<Vec<BString>, GbError> {
+pub(crate) fn files_in<'a>(
+    tree: &gix::Tree<'_>,
+    paths: impl IntoIterator<Item = &'a String>,
+) -> Result<Vec<BString>, GbError> {
     let mut out = Vec::new();
     for p in paths {
         if tree.lookup_entry_by_path(p.as_str()).map_err(gix_err)?.is_some_and(|e| e.mode().is_blob_or_symlink()) {
@@ -617,7 +788,12 @@ pub(crate) fn files_in<'a>(tree: &gix::Tree<'_>, paths: impl IntoIterator<Item =
 /// repository in it whole (a clone in place of the file, a staged clone at it, a `git init`
 /// in it). The check is HEAD's files among `tracked` (the dirty tracked paths), restricted to
 /// `pathspec` when the stash takes one. Sorted; empty when nothing is in the way.
-pub(crate) async fn stash_push_in_the_way(cli: &GitCli, root: &Path, tracked: &BTreeSet<String>, pathspec: Option<&[String]>) -> Result<Vec<String>, GbError> {
+pub(crate) async fn stash_push_in_the_way(
+    cli: &GitCli,
+    root: &Path,
+    tracked: &BTreeSet<String>,
+    pathspec: Option<&[String]>,
+) -> Result<Vec<String>, GbError> {
     if tracked.is_empty() {
         return Ok(Vec::new());
     }
@@ -627,7 +803,11 @@ pub(crate) async fn stash_push_in_the_way(cli: &GitCli, root: &Path, tracked: &B
         let Ok(head) = repo.head_commit() else { return Ok(InTheWay::default()) };
         let head = head.tree().map_err(gix_err)?;
         let index = repo.index_or_empty().map_err(gix_err)?;
-        let within = |p: &&String| pathspec.as_deref().is_none_or(|spec| spec.iter().any(|s| *p == s || p.strip_prefix(s.as_str()).is_some_and(|rest| rest.starts_with('/'))));
+        let within = |p: &&String| {
+            pathspec.as_deref().is_none_or(|spec| {
+                spec.iter().any(|s| *p == s || p.strip_prefix(s.as_str()).is_some_and(|rest| rest.starts_with('/')))
+            })
+        };
         let files = files_in(&head, tracked.iter().filter(within))?;
         Ok(repos_at(&root_buf, &index_gitlinks(&index), files.iter().map(|p| p.as_bstr())))
     })
@@ -672,12 +852,21 @@ pub(crate) async fn stash_apply_in_the_way(cli: &GitCli, root: &Path, stash: &st
 /// The refusal for a repository in the way: `what` is the operation ("reset", "checkout", "stash",
 /// "apply", "undo", "redo", "restore").
 pub(crate) fn repository_in_the_way(path: &str, what: &str) -> GbError {
-    GbError::new(crate::error::GbErrorKind::InvalidInput, format!("{path} is a repository in the way of the {what}: move it first"))
+    GbError::new(
+        crate::error::GbErrorKind::InvalidInput,
+        format!("{path} is a repository in the way of the {what}: move it first"),
+    )
 }
 
 /// Refuses when [`check_move`] finds a repository (the first names the error); otherwise the
 /// check, for the move's autostash rule.
-pub(crate) async fn refuse_repos_in_the_way(cli: &GitCli, root: &Path, from: ObjectId, to: ObjectId, what: &str) -> Result<MoveCheck, GbError> {
+pub(crate) async fn refuse_repos_in_the_way(
+    cli: &GitCli,
+    root: &Path,
+    from: ObjectId,
+    to: ObjectId,
+    what: &str,
+) -> Result<MoveCheck, GbError> {
     let check = Box::pin(check_move(cli, root, from, to)).await?;
     match check.repos.first() {
         Some(p) => Err(repository_in_the_way(p, what)),
@@ -686,7 +875,13 @@ pub(crate) async fn refuse_repos_in_the_way(cli: &GitCli, root: &Path, from: Obj
 }
 
 /// [`refuse_repos_in_the_way`] for a merge of `theirs` into `ours` ([`check_merge`]).
-pub(crate) async fn refuse_repos_in_the_way_of_merge(cli: &GitCli, root: &Path, ours: ObjectId, theirs: ObjectId, what: &str) -> Result<MoveCheck, GbError> {
+pub(crate) async fn refuse_repos_in_the_way_of_merge(
+    cli: &GitCli,
+    root: &Path,
+    ours: ObjectId,
+    theirs: ObjectId,
+    what: &str,
+) -> Result<MoveCheck, GbError> {
     let check = Box::pin(check_merge(cli, root, ours, theirs)).await?;
     match check.repos.first() {
         Some(p) => Err(repository_in_the_way(p, what)),
@@ -696,4 +891,3 @@ pub(crate) async fn refuse_repos_in_the_way_of_merge(cli: &GitCli, root: &Path, 
 
 #[cfg(test)]
 mod tests;
-

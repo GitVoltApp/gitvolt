@@ -55,7 +55,29 @@ mod tests {
     /// The same table as `ui/src/branches/branchName.test.ts`; git itself is the oracle.
     #[test]
     fn branch_names_follow_git() {
-        let table = ["feature/x", "release.1/ü-x", "a..b", "a b", "a~b", "a^b", "a:b", "a?b", "a*b", "a[b", "a\\b", "a@{b", "a/", "a//b", "a.", ".a", "a/.b", "a.lock", "a/b.lock/c", "head", "x\u{7f}y"];
+        let table = [
+            "feature/x",
+            "release.1/ü-x",
+            "a..b",
+            "a b",
+            "a~b",
+            "a^b",
+            "a:b",
+            "a?b",
+            "a*b",
+            "a[b",
+            "a\\b",
+            "a@{b",
+            "a/",
+            "a//b",
+            "a.",
+            ".a",
+            "a/.b",
+            "a.lock",
+            "a/b.lock/c",
+            "head",
+            "x\u{7f}y",
+        ];
         let r = TestRepo::new();
         for name in table {
             let git_ok = r.try_git(&["check-ref-format", &format!("refs/heads/{name}")]).is_ok();

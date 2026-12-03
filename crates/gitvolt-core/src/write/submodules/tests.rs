@@ -1,6 +1,6 @@
 use crate::error::GbErrorKind;
 use crate::events::{AppEvent, OpKind, OpOutcome};
-use crate::testing::{fixtures, isolated_git_env, TestRepo};
+use crate::testing::{TestRepo, fixtures, isolated_git_env};
 use crate::write::test_support::{call, open, wt};
 use serde_json::json;
 use std::ffi::OsString;
@@ -14,7 +14,8 @@ fn api(data: &std::path::Path) -> crate::api::Api {
 /// `api`, with more config for every git it runs (the submodules' own included).
 fn api_with(data: &std::path::Path, config: &[(&str, &str)]) -> crate::api::Api {
     let mut env = isolated_git_env();
-    let all: Vec<(&str, &str)> = [("protocol.file.allow", "always")].into_iter().chain(config.iter().copied()).collect();
+    let all: Vec<(&str, &str)> =
+        [("protocol.file.allow", "always")].into_iter().chain(config.iter().copied()).collect();
     env.push(("GIT_CONFIG_COUNT".into(), all.len().to_string().into()));
     for (i, (k, v)) in all.iter().enumerate() {
         env.push((OsString::from(format!("GIT_CONFIG_KEY_{i}")), OsString::from(*k)));
@@ -58,13 +59,17 @@ async fn update_of_one_submodule_leaves_the_others() {
     let data = tempfile::tempdir().unwrap();
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let done = call(&api, "submoduleUpdate", json!({"repo": id, "worktree": wt(r.path()), "path": "vendor/theme"})).await.unwrap();
+    let done = call(&api, "submoduleUpdate", json!({"repo": id, "worktree": wt(r.path()), "path": "vendor/theme"}))
+        .await
+        .unwrap();
     assert_eq!(done["outcome"]["command"], "git submodule update --init --recursive -- vendor/theme");
     assert!(head_in(&r, "vendor/theme").is_some(), "initialised");
     assert_eq!(head_in(&r, "vendor/parser"), moved, "the parser stays where it was");
     // A path that isn't a submodule is refused before git runs.
     for bad in ["README.md", "../x", "-x"] {
-        let err = call(&api, "submoduleUpdate", json!({"repo": id, "worktree": wt(r.path()), "path": bad})).await.unwrap_err();
+        let err = call(&api, "submoduleUpdate", json!({"repo": id, "worktree": wt(r.path()), "path": bad}))
+            .await
+            .unwrap_err();
         assert_eq!(err.kind, GbErrorKind::InvalidInput, "{bad}: {err:?}");
     }
 }
@@ -92,8 +97,14 @@ async fn update_asks_before_leaving_commits_on_no_branch_behind() {
             params["path"] = json!(p);
         }
         let err = call(&api, "submoduleUpdate", params).await.unwrap_err();
-        assert_eq!(err.message, "Update vendor/parser? Its 2 commits not on any branch will be left behind (still in its reflog)");
-        assert_eq!(serde_json::to_value(&err.detail).unwrap(), json!({"kind": "submoduleOrphans", "paths": ["vendor/parser"], "commits": 2}));
+        assert_eq!(
+            err.message,
+            "Update vendor/parser? Its 2 commits not on any branch will be left behind (still in its reflog)"
+        );
+        assert_eq!(
+            serde_json::to_value(&err.detail).unwrap(),
+            json!({"kind": "submoduleOrphans", "paths": ["vendor/parser"], "commits": 2})
+        );
         assert_eq!(head_in(&r, "vendor/parser"), detached, "nothing ran");
     }
     // The other submodule alone doesn't ask.
@@ -106,8 +117,14 @@ async fn update_asks_before_leaving_commits_on_no_branch_behind() {
 #[test]
 fn the_question_names_every_submodule() {
     let q = super::orphans_question(&[("vendor/a".into(), 1), ("vendor/b".into(), 2), ("vendor/c".into(), 1)]);
-    assert_eq!(q, "Update the submodules? 4 commits not on any branch in vendor/a, vendor/b and vendor/c will be left behind (still in their reflogs)");
-    assert_eq!(super::orphans_question(&[("vendor/a".into(), 1)]), "Update vendor/a? Its 1 commit not on any branch will be left behind (still in its reflog)");
+    assert_eq!(
+        q,
+        "Update the submodules? 4 commits not on any branch in vendor/a, vendor/b and vendor/c will be left behind (still in their reflogs)"
+    );
+    assert_eq!(
+        super::orphans_question(&[("vendor/a".into(), 1)]),
+        "Update vendor/a? Its 1 commit not on any branch will be left behind (still in its reflog)"
+    );
 }
 
 #[tokio::test]
@@ -120,8 +137,14 @@ async fn a_failed_update_says_why() {
     let id = open(&api, &r).await;
     let err = call(&api, "submoduleUpdate", json!({"repo": id, "worktree": wt(r.path())})).await.unwrap_err();
     assert_ne!(err.kind, GbErrorKind::Cancelled);
-    assert!(err.stderr.as_deref().is_some_and(|s| s.contains("Failed to clone 'vendor/theme'")), "git's own words: {err:?}");
-    assert!(head_in(&r, "vendor/theme").is_none() || head_in(&r, "vendor/theme") == Some(r.git(&["rev-parse", "HEAD"])), "nothing checked out there");
+    assert!(
+        err.stderr.as_deref().is_some_and(|s| s.contains("Failed to clone 'vendor/theme'")),
+        "git's own words: {err:?}"
+    );
+    assert!(
+        head_in(&r, "vendor/theme").is_none() || head_in(&r, "vendor/theme") == Some(r.git(&["rev-parse", "HEAD"])),
+        "nothing checked out there"
+    );
     assert!(!r.path().join(".git/modules/vendor/theme").join("HEAD").exists(), "no half clone left");
 }
 
@@ -143,11 +166,16 @@ async fn update_reports_progress_as_a_fetch_does() {
         events.push(e);
     }
     let op = events.iter().find_map(|e| match e {
-        AppEvent::OpStarted { op, kind: OpKind::Submodule, label, .. } if label == "update submodule vendor/theme" => Some(*op),
+        AppEvent::OpStarted { op, kind: OpKind::Submodule, label, .. } if label == "update submodule vendor/theme" => {
+            Some(*op)
+        }
         _ => None,
     });
     let op = op.unwrap_or_else(|| panic!("no Submodule op: {events:?}"));
-    assert!(events.iter().any(|e| matches!(e, AppEvent::OpProgress { op: o, percent: Some(_), .. } if *o == op)), "progress: {events:?}");
+    assert!(
+        events.iter().any(|e| matches!(e, AppEvent::OpProgress { op: o, percent: Some(_), .. } if *o == op)),
+        "progress: {events:?}"
+    );
     assert!(events.iter().any(|e| matches!(e, AppEvent::OpFinished { op: o, outcome: OpOutcome::Ok, .. } if *o == op)));
 }
 
@@ -162,14 +190,17 @@ async fn a_cancelled_update_stops() {
     std::fs::create_dir_all(&hooks).unwrap();
     let started = r.root().join("checkout-started");
     let hook = hooks.join("post-checkout");
-    std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\nsleep 30\n", crate::platform::fs::to_git_path(&started))).unwrap();
+    std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\nsleep 30\n", crate::platform::fs::to_git_path(&started)))
+        .unwrap();
     crate::platform::fs::set_mode(&hook, 0o755).unwrap();
     let data = tempfile::tempdir().unwrap();
     let api = std::sync::Arc::new(api_with(data.path(), &[("core.hooksPath", hooks.to_str().unwrap())]));
     let id = open(&api, &r).await;
     let mut rx = api.subscribe();
     let (a2, w) = (api.clone(), wt(r.path()));
-    let update = tokio::spawn(async move { call(&a2, "submoduleUpdate", json!({"repo": id, "worktree": w, "path": "vendor/parser"})).await });
+    let update = tokio::spawn(async move {
+        call(&a2, "submoduleUpdate", json!({"repo": id, "worktree": w, "path": "vendor/parser"})).await
+    });
     tokio::time::timeout(std::time::Duration::from_secs(20), async {
         while !started.exists() {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -182,7 +213,11 @@ async fn a_cancelled_update_stops() {
         _ => None,
     });
     api.ops().cancel(op.expect("the op started"));
-    let err = tokio::time::timeout(std::time::Duration::from_secs(10), update).await.expect("stopped promptly").unwrap().unwrap_err();
+    let err = tokio::time::timeout(std::time::Duration::from_secs(10), update)
+        .await
+        .expect("stopped promptly")
+        .unwrap()
+        .unwrap_err();
     assert_eq!(err.kind, GbErrorKind::Cancelled, "{err:?}");
 }
 
@@ -199,7 +234,10 @@ async fn sync_copies_the_gitmodules_urls_into_the_config() {
     let done = call(&api, "submoduleSync", json!({"repo": id, "worktree": wt(r.path())})).await.unwrap();
     assert_eq!(done["outcome"]["command"], "git submodule sync --recursive");
     assert_eq!(r.git(&["config", "submodule.vendor/parser.url"]), moved.display().to_string());
-    assert_eq!(r.git_in(&r.path().join("vendor/parser"), &["config", "remote.origin.url"]), moved.display().to_string());
+    assert_eq!(
+        r.git_in(&r.path().join("vendor/parser"), &["config", "remote.origin.url"]),
+        moved.display().to_string()
+    );
 }
 
 /// A local source as the submodule's URL; `protocol.file.allow` lets the test API clone it.
@@ -212,11 +250,21 @@ async fn add_clones_the_submodule_and_stages_it() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let url = source.display().to_string();
-    let done = call(&api, "submoduleAdd", json!({"repo": id, "worktree": wt(r.path()), "url": url, "path": "vendor/lib", "branch": "main"})).await.unwrap();
+    let done = call(
+        &api,
+        "submoduleAdd",
+        json!({"repo": id, "worktree": wt(r.path()), "url": url, "path": "vendor/lib", "branch": "main"}),
+    )
+    .await
+    .unwrap();
     assert_eq!(done["outcome"]["command"], format!("git submodule add -b main -- {url} vendor/lib"));
     assert_eq!(done["journal"]["undo"], serde_json::Value::Null, "not journaled");
     assert_eq!(head_in(&r, "vendor/lib"), Some(r.git_in(&source, &["rev-parse", "HEAD"])));
-    assert_eq!(r.git(&["status", "--porcelain", "--", ".gitmodules", "vendor/lib"]), "M  .gitmodules\nA  vendor/lib", "both staged");
+    assert_eq!(
+        r.git(&["status", "--porcelain", "--", ".gitmodules", "vendor/lib"]),
+        "M  .gitmodules\nA  vendor/lib",
+        "both staged"
+    );
     assert_eq!(r.git(&["config", "-f", ".gitmodules", "submodule.vendor/lib.branch"]), "main");
 
     for (params, why) in [
@@ -264,11 +312,17 @@ async fn add_holds_the_write_lock_through_its_clone() {
     let (started, go) = (r.root().join("clone-done"), r.root().join("go"));
     let (s, g) = (crate::platform::fs::to_git_path(&started), crate::platform::fs::to_git_path(&go));
     let data = tempfile::tempdir().unwrap();
-    let api = std::sync::Arc::new(checkout_hook(&r, data.path(), &format!("touch '{s}'\nwhile [ ! -e '{g}' ]; do sleep 0.05; done")));
+    let api = std::sync::Arc::new(checkout_hook(
+        &r,
+        data.path(),
+        &format!("touch '{s}'\nwhile [ ! -e '{g}' ]; do sleep 0.05; done"),
+    ));
     let id = open(&api, &r).await;
     let w = api.repo_writes(&api.handle(id).unwrap());
     let (a2, wtp) = (api.clone(), wt(r.path()));
-    let add = tokio::spawn(async move { call(&a2, "submoduleAdd", json!({"repo": id, "worktree": wtp, "url": url, "path": "vendor/lib"})).await });
+    let add = tokio::spawn(async move {
+        call(&a2, "submoduleAdd", json!({"repo": id, "worktree": wtp, "url": url, "path": "vendor/lib"})).await
+    });
     tokio::time::timeout(std::time::Duration::from_secs(20), async {
         while !started.exists() {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -296,7 +350,9 @@ async fn a_failed_add_leaves_nothing_behind() {
     let api = checkout_hook(&r, data.path(), &format!("touch '{}'", crate::platform::fs::to_git_path(&lock)));
     let id = open(&api, &r).await;
     let gitmodules = std::fs::read(r.path().join(".gitmodules")).unwrap();
-    call(&api, "submoduleAdd", json!({"repo": id, "worktree": wt(r.path()), "url": url, "path": "vendor/lib"})).await.unwrap_err();
+    call(&api, "submoduleAdd", json!({"repo": id, "worktree": wt(r.path()), "url": url, "path": "vendor/lib"}))
+        .await
+        .unwrap_err();
     std::fs::remove_file(&lock).unwrap();
     assert!(!r.path().join("vendor/lib").exists(), "no checkout");
     assert!(!r.path().join(".git/modules/vendor/lib").exists(), "no repository");
@@ -328,16 +384,26 @@ async fn remove_takes_out_the_checkout_gitlink_and_gitmodules_entry() {
     let id = open(&api, &r).await;
     call(&api, "sidebar", json!({"repo": id})).await.unwrap();
     // A write that leaves the submodules as the sidebar listed them doesn't say `submodules`.
-    let kinds = announced(&api, async { call(&api, "submoduleSync", json!({"repo": id, "worktree": wt(r.path())})).await.map(drop).unwrap() }).await;
+    let kinds = announced(&api, async {
+        call(&api, "submoduleSync", json!({"repo": id, "worktree": wt(r.path())})).await.map(drop).unwrap()
+    })
+    .await;
     assert!(kinds.contains(&ChangeKind::Config) && !kinds.contains(&ChangeKind::Submodules), "{kinds:?}");
     let mut done = serde_json::Value::Null;
-    let kinds = announced(&api, async { done = call(&api, "submoduleRemove", json!({"repo": id, "worktree": wt(r.path()), "path": "vendor/parser"})).await.unwrap() }).await;
+    let kinds = announced(&api, async {
+        done = call(&api, "submoduleRemove", json!({"repo": id, "worktree": wt(r.path()), "path": "vendor/parser"}))
+            .await
+            .unwrap()
+    })
+    .await;
     assert!(kinds.contains(&ChangeKind::Submodules), "the sidebar's Submodules panel reloads: {kinds:?}");
     assert_eq!(done["outcome"]["command"], "git rm -- vendor/parser");
     assert!(!r.path().join("vendor/parser").exists(), "the checkout is gone");
     assert_eq!(r.git(&["status", "--porcelain"]), "M  .gitmodules\nD  vendor/parser");
     assert!(r.path().join(".git/modules/vendor/parser").is_dir(), "its repository stays, commits and all");
-    let err = call(&api, "submoduleRemove", json!({"repo": id, "worktree": wt(r.path()), "path": "README.md"})).await.unwrap_err();
+    let err = call(&api, "submoduleRemove", json!({"repo": id, "worktree": wt(r.path()), "path": "README.md"}))
+        .await
+        .unwrap_err();
     assert_eq!(err.kind, GbErrorKind::InvalidInput, "{err:?}");
 }
 
@@ -350,7 +416,9 @@ async fn remove_refuses_a_submodule_with_changes_inside() {
     let data = tempfile::tempdir().unwrap();
     let api = api(data.path());
     let id = open(&api, &r).await;
-    call(&api, "submoduleRemove", json!({"repo": id, "worktree": wt(r.path()), "path": "vendor/parser"})).await.unwrap_err();
+    call(&api, "submoduleRemove", json!({"repo": id, "worktree": wt(r.path()), "path": "vendor/parser"}))
+        .await
+        .unwrap_err();
     assert_eq!(std::fs::read_to_string(r.path().join("vendor/parser/part_0.txt")).unwrap(), "edited\n");
     assert_eq!(r.git(&["status", "--porcelain", "--", ".gitmodules"]), "");
 }

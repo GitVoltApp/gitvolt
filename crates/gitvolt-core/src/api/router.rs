@@ -1,5 +1,8 @@
 //! Every request to its handler, with the type it replies: `Api::call`'s one match.
 
+use super::reads::{GraphRead, merge_base};
+use super::reply::{Bytes, reply};
+use super::{Api, Reply, Request, blocking};
 use crate::avatar::AvatarPayload;
 use crate::details::RepoPeek;
 use crate::error::GbError;
@@ -11,7 +14,11 @@ use crate::forge::hub::RepoProjects;
 use crate::forge::image::ForgeImage;
 use crate::forge::mrs::{BranchMrs, CachedMrs, MrList};
 use crate::forge::stack::{StackSync, StackView};
-use crate::forge::types::{CreateOutcome, ForgeDiscussion, ForgeLabel, ForgeMr, ForgeMrDetail, ForgeNote, ForgeProject, ForgeProjectSettings, ForgeReaction, ForgeUser, ForkPage, Fresh, PartFailure, PeopleLimits, ReviewDiff, ReviewDraft, ReviewDrafts, ReviewOutcome, SubmitOutcome, ThreadState};
+use crate::forge::types::{
+    CreateOutcome, ForgeDiscussion, ForgeLabel, ForgeMr, ForgeMrDetail, ForgeNote, ForgeProject, ForgeProjectSettings,
+    ForgeReaction, ForgeUser, ForkPage, Fresh, PartFailure, PeopleLimits, ReviewDiff, ReviewDraft, ReviewDrafts,
+    ReviewOutcome, SubmitOutcome, ThreadState,
+};
 use crate::history::{BlamePayload, FileHistoryPage};
 use crate::hunks::HunksPayload;
 use crate::identity::GitIdentityInfo;
@@ -19,11 +26,14 @@ use crate::journal::JournalState;
 use crate::journal::history::HistoryRow;
 use crate::journal::undo::UndoOutcome;
 use crate::lfs::LfsStatusPayload;
-use crate::netops::FetchOutcome;
 use crate::log::{CommandLogEntry, RequestLogEntry};
+use crate::netops::FetchOutcome;
 use crate::openers::OpenerPayload;
+use crate::payload::{
+    CommitDetailsPayload, CommitMessage, DiffContentsPayload, FileListPayload, HexDumpPayload, RemotePayload,
+    RepoSummary, SignaturePayload,
+};
 use crate::remotes::HostKind;
-use crate::payload::{CommitDetailsPayload, CommitMessage, DiffContentsPayload, FileListPayload, HexDumpPayload, RemotePayload, RepoSummary, SignaturePayload};
 use crate::scan::ScannedRepo;
 use crate::settings::{ProfileMeta, StatePayload};
 use crate::shelldata::{AppInfoPayload, LastPushPayload, RepoInfoPayload, SidebarPayload};
@@ -52,9 +62,6 @@ use crate::write::worktree::{WorktreeAdded, WorktreeRemoveOutcome};
 use gitvolt_graph::{PresetPreview, RevealPayload};
 use std::path::Path;
 use std::sync::Arc;
-use super::reads::{merge_base, GraphRead};
-use super::reply::{reply, Bytes};
-use super::{blocking, Api, Reply, Request};
 use ts_rs::TS;
 
 /// The router: one row per `Request` variant, `Variant { fields } -> ReplyType => handler`, where

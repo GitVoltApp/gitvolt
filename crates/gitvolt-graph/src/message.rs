@@ -20,7 +20,10 @@ mod tests {
 
     #[test]
     fn normalizes_line_endings_and_trailing_space() {
-        assert_eq!(split_message("Title\r\n\r\nBody line\r\n  \n"), ("Title\n\nBody line".to_string(), "Title".to_string(), "Body line".to_string()));
+        assert_eq!(
+            split_message("Title\r\n\r\nBody line\r\n  \n"),
+            ("Title\n\nBody line".to_string(), "Title".to_string(), "Body line".to_string())
+        );
     }
 
     #[test]

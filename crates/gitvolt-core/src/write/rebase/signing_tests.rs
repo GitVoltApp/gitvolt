@@ -2,10 +2,10 @@ use super::last_command;
 use crate::api::Request;
 use crate::error::GbErrorKind;
 use crate::events::AppEvent;
-use crate::testing::{fixtures, TestRepo};
+use crate::testing::{TestRepo, fixtures};
 use crate::write::irebase::run::tests::{picks, set, stay};
 use crate::write::test_support::{api, call, open, wt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -42,12 +42,21 @@ impl Signer {
 }
 
 async fn plain_rebase(api: &crate::api::Api, id: u32, r: &TestRepo) -> Value {
-    call(api, "integrate", json!({ "repo": id, "worktree": wt(r.path()), "kind": "rebase", "target": "main", "updateRefs": true })).await.unwrap()
+    call(
+        api,
+        "integrate",
+        json!({ "repo": id, "worktree": wt(r.path()), "kind": "rebase", "target": "main", "updateRefs": true }),
+    )
+    .await
+    .unwrap()
 }
 
 /// GitVolt's interactive rebase of the stack, its middle commit an Edit row.
 async fn edit_rebase(api: &crate::api::Api, id: u32, r: &TestRepo) -> Value {
-    let p = call(api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main" })).await.unwrap();
+    let p =
+        call(api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main" }))
+            .await
+            .unwrap();
     let mut rows = picks(&p);
     set(&p, &mut rows, "Work on feature/b", "edit", None);
     call(api, "interactiveRebase", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main", "expect": p["expect"], "rows": rows, "chips": stay(&p) })).await.unwrap()
@@ -91,7 +100,11 @@ async fn a_failing_signer_stops_with_its_reason_and_continue_goes_on_once_signin
     let why = "The rebase stopped: gpg failed to sign the data: gpg: signing failed: No pinentry";
     assert_eq!(out["warning"], why);
     let out = &cont(&api, id, r.path()).await.unwrap()["outcome"];
-    assert_eq!((&out["status"], &out["warning"]), (&json!("stopped"), &json!(why)), "still failing: said again, still paused");
+    assert_eq!(
+        (&out["status"], &out["warning"]),
+        (&json!("stopped"), &json!(why)),
+        "still failing: said again, still paused"
+    );
     assert!(rebasing(&r));
     r.git(&["config", "commit.gpgsign", "false"]);
     let out = &cont(&api, id, r.path()).await.unwrap()["outcome"];
@@ -197,14 +210,21 @@ async fn the_users_own_staged_changes_are_never_reset_for_a_retry() {
     assert_eq!(std::fs::read_to_string(r.path().join("mine.txt")).unwrap(), "mine\n");
     assert!(r.git(&["diff", "--cached", "--name-only"]).contains("mine.txt"));
     // Skip refuses too, in plain words, and keeps them.
-    let e = call(&api, "rebaseControl", json!({ "repo": id, "worktree": wt(r.path()), "action": "skip" })).await.unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "Skip would also throw away changes you staged yourself. Unstage them first"));
+    let e = call(&api, "rebaseControl", json!({ "repo": id, "worktree": wt(r.path()), "action": "skip" }))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (GbErrorKind::InvalidInput, "Skip would also throw away changes you staged yourself. Unstage them first")
+    );
     assert!(rebasing(&r));
     assert!(r.git(&["diff", "--cached", "--name-only"]).contains("mine.txt"));
 }
 
 async fn cont_with(api: &crate::api::Api, id: u32, dir: &Path, message: &str) -> Value {
-    call(api, "rebaseControl", json!({ "repo": id, "worktree": wt(dir), "action": "continue", "message": message })).await.unwrap()
+    call(api, "rebaseControl", json!({ "repo": id, "worktree": wt(dir), "action": "continue", "message": message }))
+        .await
+        .unwrap()
 }
 
 /// A message typed at a failed commit's stop reaches that commit
@@ -225,7 +245,11 @@ async fn a_message_typed_at_a_failed_commits_stop_reaches_the_commit() {
     if stops_as_at_a_conflict(&api).await {
         // git's own stop, its pick in `done`: nothing was put back.
         let done = state(&r, "done");
-        assert!(!format!("{}{done}", todo()).lines().any(|l| l.starts_with("edit ")), "no stray edit: {}{done}", todo());
+        assert!(
+            !format!("{}{done}", todo()).lines().any(|l| l.starts_with("edit ")),
+            "no stray edit: {}{done}",
+            todo()
+        );
         assert!(last_command(&done).is_some_and(|l| l.starts_with("pick ")), "{done}");
     } else {
         assert!(todo().starts_with("pick "), "still a pick: {}", todo());
@@ -252,7 +276,9 @@ async fn skip_at_a_failed_commits_stop_skips_it() {
     let id = open(&api, &r).await;
     plain_rebase(&api, id, &r).await;
     r.git(&["config", "commit.gpgsign", "false"]);
-    let out = &call(&api, "rebaseControl", json!({ "repo": id, "worktree": wt(r.path()), "action": "skip" })).await.unwrap()["outcome"];
+    let out = &call(&api, "rebaseControl", json!({ "repo": id, "worktree": wt(r.path()), "action": "skip" }))
+        .await
+        .unwrap()["outcome"];
     assert_eq!(out["status"], "done", "{out}");
     assert!(!rebasing(&r));
     assert_eq!(r.git(&["log", "--format=%s", "-3", "feature/c"]), "Work on feature/c\nWork on feature/b\nMain moves");
@@ -265,11 +291,16 @@ fn state(r: &TestRepo, name: &str) -> String {
 
 /// Signs its first `n` calls, then runs `then` (a stand-in for a cached passphrase expiring).
 fn signs_then(n: u32, then: &str) -> String {
-    format!("c=\"$(dirname \"$0\")/calls\"; k=$(cat \"$c\" 2>/dev/null || echo 0); echo $((k+1)) > \"$c\"; if [ \"$k\" -ge {n} ]; then {then}; fi; {SIGNS}")
+    format!(
+        "c=\"$(dirname \"$0\")/calls\"; k=$(cat \"$c\" 2>/dev/null || echo 0); echo $((k+1)) > \"$c\"; if [ \"$k\" -ge {n} ]; then {then}; fi; {SIGNS}"
+    )
 }
 
 /// Runs `send` and cancels its op once it's under way; the write's error.
-async fn cancelled(api: &Arc<crate::api::Api>, send: impl std::future::Future<Output = Result<Value, crate::error::GbError>> + Send + 'static) -> crate::error::GbError {
+async fn cancelled(
+    api: &Arc<crate::api::Api>,
+    send: impl std::future::Future<Output = Result<Value, crate::error::GbError>> + Send + 'static,
+) -> crate::error::GbError {
     let mut rx = api.subscribe();
     let run = tokio::spawn(send);
     let op = loop {
@@ -322,7 +353,9 @@ async fn a_break_stop_then_skip_skips_nothing() {
     // GitVolt's Continue at its Edit stop (git's own would refuse the staged change).
     assert_eq!(cont(&api, id, r.path()).await.unwrap()["outcome"]["status"], "stopped");
     assert_eq!(last_command(&state(&r, "done")), Some("break"));
-    let out = &call(&api, "rebaseControl", json!({ "repo": id, "worktree": wt(r.path()), "action": "skip" })).await.unwrap()["outcome"];
+    let out = &call(&api, "rebaseControl", json!({ "repo": id, "worktree": wt(r.path()), "action": "skip" }))
+        .await
+        .unwrap()["outcome"];
     assert_eq!(out["status"], "done", "{out}");
     assert_eq!(subjects(&r), MOVED, "nothing skipped");
 }
@@ -349,7 +382,10 @@ async fn a_cancelled_pick_after_a_same_second_commit_of_the_same_author_isnt_dro
     let signer = Signer::on(&r, &signs_then(1, BLOCKS));
     let api = Arc::new(api(data.path()));
     let id = open(&api, &r).await;
-    let p = call(&api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "topic", "base": "main" })).await.unwrap();
+    let p =
+        call(&api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "topic", "base": "main" }))
+            .await
+            .unwrap();
     let mut rows = picks(&p);
     set(&p, &mut rows, "f1", "edit", None);
     let out = call(&api, "interactiveRebase", json!({ "repo": id, "worktree": wt(r.path()), "branch": "topic", "base": "main", "expect": p["expect"], "rows": rows, "chips": stay(&p) })).await.unwrap();
@@ -357,7 +393,11 @@ async fn a_cancelled_pick_after_a_same_second_commit_of_the_same_author_isnt_dro
     let (a2, dir) = (api.clone(), r.path().to_path_buf());
     assert_eq!(cancelled(&api, async move { cont(&a2, id, &dir).await }).await.kind, GbErrorKind::Cancelled);
     assert_eq!(r.git(&["log", "-1", "--format=%s"]), "f1");
-    assert_eq!(r.git(&["log", "-1", "--format=%an %ad", "HEAD"]), r.git(&["log", "-1", "--format=%an %ad", "topic"]), "the same author ident");
+    assert_eq!(
+        r.git(&["log", "-1", "--format=%an %ad", "HEAD"]),
+        r.git(&["log", "-1", "--format=%an %ad", "topic"]),
+        "the same author ident"
+    );
     signer.set(&r, SIGNS);
     let out = &cont(&api, id, r.path()).await.unwrap()["outcome"];
     assert_eq!(out["status"], "done", "{out}");
@@ -388,7 +428,12 @@ async fn a_refused_unstage_changes_nothing() {
     } else {
         let e = cont(&api, id, r.path()).await.unwrap_err();
         assert_eq!(e.kind, GbErrorKind::InvalidInput);
-        assert!(e.message.starts_with("The failed commit's changes couldn't be unstaged") && e.message.ends_with("Stage or discard your own changes to those files first"), "{}", e.message);
+        assert!(
+            e.message.starts_with("The failed commit's changes couldn't be unstaged")
+                && e.message.ends_with("Stage or discard your own changes to those files first"),
+            "{}",
+            e.message
+        );
     }
     assert_eq!((state(&r, "git-rebase-todo"), state(&r, "done")), (todo, done));
     assert!(r.path().join(".git/rebase-merge/author-script").exists());
@@ -420,7 +465,14 @@ async fn a_cancelled_retagged_continue_puts_the_pick_back() {
     plain_rebase(&api, id, &r).await;
     signer.set(&r, BLOCKS);
     let (a2, dir) = (api.clone(), r.path().to_path_buf());
-    let send = async move { call(&a2, "rebaseControl", json!({ "repo": id, "worktree": wt(&dir), "action": "continue", "message": "Typed" })).await };
+    let send = async move {
+        call(
+            &a2,
+            "rebaseControl",
+            json!({ "repo": id, "worktree": wt(&dir), "action": "continue", "message": "Typed" }),
+        )
+        .await
+    };
     assert_eq!(cancelled(&api, send).await.kind, GbErrorKind::Cancelled);
     assert!(rebasing(&r));
     let both = format!("{}{}", state(&r, "git-rebase-todo"), state(&r, "done"));
@@ -448,7 +500,10 @@ async fn a_failed_amend_of_the_typed_message_keeps_the_stop_and_retries() {
     if stops_as_at_a_conflict(&api).await {
         // No re-pick to amend: git's Continue commits with the typed message (the one
         // signature), and the next pick's commit fails.
-        assert!(out["warning"].as_str().is_some_and(|w| w.starts_with("The rebase stopped: gpg failed to sign the data")), "{out}");
+        assert!(
+            out["warning"].as_str().is_some_and(|w| w.starts_with("The rebase stopped: gpg failed to sign the data")),
+            "{out}"
+        );
         assert_eq!(r.git(&["log", "-1", "--format=%s"]), "Typed");
         signer.set(&r, SIGNS);
         let out = &cont(&api, id, r.path()).await.unwrap()["outcome"];
@@ -456,7 +511,12 @@ async fn a_failed_amend_of_the_typed_message_keeps_the_stop_and_retries() {
         assert_eq!(subjects(&r), "Work on feature/c\nWork on feature/b\nTyped\nMain moves");
         return;
     }
-    assert!(out["warning"].as_str().is_some_and(|w| w.starts_with("The typed message wasn't applied: gpg failed to sign the data")), "{out}");
+    assert!(
+        out["warning"]
+            .as_str()
+            .is_some_and(|w| w.starts_with("The typed message wasn't applied: gpg failed to sign the data")),
+        "{out}"
+    );
     assert_eq!(r.git(&["log", "-1", "--format=%s"]), "Work on feature/a", "picked, its own message");
     assert!(last_command(&state(&r, "done")).is_some_and(|l| l.starts_with("pick ")), "{}", state(&r, "done"));
     signer.set(&r, SIGNS);

@@ -2,8 +2,8 @@ use super::*;
 use crate::test_server::{Canned, TestServer};
 use gitvolt_core::error::GbErrorKind;
 use std::io::{BufRead, BufReader, Write};
-use std::sync::atomic::Ordering;
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 
 fn releases_at(s: &TestServer) -> GitHubReleases {
     GitHubReleases::new(&format!("{}/api", s.base), &format!("{}/web", s.base), vec![format!("{}/objects", s.base)])
@@ -29,7 +29,11 @@ async fn a_failed_or_redirected_list_is_the_checks_failure() {
     assert!(releases_at(&s).releases().await.unwrap_err().message.contains("HTTP 500"));
     assert_eq!(s.hits(), 1);
     // A redirect off the API isn't followed.
-    let s = TestServer::start(|_, _| Canned { status: 301, headers: vec![("Location".into(), "https://example.com/repos/x/releases".into())], body: vec![] });
+    let s = TestServer::start(|_, _| Canned {
+        status: 301,
+        headers: vec![("Location".into(), "https://example.com/repos/x/releases".into())],
+        body: vec![],
+    });
     let e = releases_at(&s).releases().await.unwrap_err();
     assert!(e.message.contains("didn't follow it"), "{}", e.message);
     assert_eq!(s.hits(), 1);
@@ -43,9 +47,17 @@ async fn downloads_follow_the_release_redirect_to_the_asset_host_only() {
         if head.starts_with("get /web/") {
             // GitHub's answer: a redirect to its storage, by absolute URL.
             let port = head.lines().find_map(|l| l.strip_prefix("host: ")).unwrap_or("").trim().to_string();
-            Canned { status: 302, headers: vec![("Location".into(), format!("http://{port}/objects/abc?sig=1"))], body: vec![] }
+            Canned {
+                status: 302,
+                headers: vec![("Location".into(), format!("http://{port}/objects/abc?sig=1"))],
+                body: vec![],
+            }
         } else {
-            Canned { status: 200, headers: vec![("Content-Type".into(), "application/octet-stream".into())], body: served.clone() }
+            Canned {
+                status: 200,
+                headers: vec![("Content-Type".into(), "application/octet-stream".into())],
+                body: served.clone(),
+            }
         }
     });
     let r = releases_at(&s);
@@ -54,7 +66,10 @@ async fn downloads_follow_the_release_redirect_to_the_asset_host_only() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = seen.clone();
     let url = format!("{}/web/GitVoltApp/gitvolt/releases/download/v0.3.0/GitVolt_0.3.0_amd64.deb", s.base);
-    let n = r.download(&url, &dest, Arc::new(move |n| log.lock().unwrap().push(n)), Arc::new(AtomicBool::new(false))).await.unwrap();
+    let n = r
+        .download(&url, &dest, Arc::new(move |n| log.lock().unwrap().push(n)), Arc::new(AtomicBool::new(false)))
+        .await
+        .unwrap();
     assert_eq!(n, body.len() as u64);
     assert_eq!(std::fs::read(&dest).unwrap(), body);
     assert_eq!(seen.lock().unwrap().last(), Some(&(body.len() as u64)));
@@ -66,7 +81,11 @@ async fn downloads_follow_the_release_redirect_to_the_asset_host_only() {
 
 #[tokio::test]
 async fn a_download_elsewhere_is_refused_and_leaves_nothing() {
-    let s = TestServer::start(|_, _| Canned { status: 302, headers: vec![("Location".into(), "http://127.0.0.1:9/evil/pkg.deb".into())], body: vec![] });
+    let s = TestServer::start(|_, _| Canned {
+        status: 302,
+        headers: vec![("Location".into(), "http://127.0.0.1:9/evil/pkg.deb".into())],
+        body: vec![],
+    });
     let r = releases_at(&s);
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("p.part");
@@ -74,13 +93,35 @@ async fn a_download_elsewhere_is_refused_and_leaves_nothing() {
     let e = r.download(&url, &dest, Arc::new(|_| {}), Arc::new(AtomicBool::new(false))).await.unwrap_err();
     assert_eq!(e.message, "The download was sent to 127.0.0.1:9, which GitVolt doesn't download updates from");
     // Not even the first request goes to an address outside the releases.
-    let e = r.download(&format!("{}/web/someone/else/releases/download/v1/p.deb", s.base), &dest, Arc::new(|_| {}), Arc::new(AtomicBool::new(false))).await.unwrap_err();
+    let e = r
+        .download(
+            &format!("{}/web/someone/else/releases/download/v1/p.deb", s.base),
+            &dest,
+            Arc::new(|_| {}),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .unwrap_err();
     assert!(e.message.contains("doesn't download updates from"), "{}", e.message);
     // Nor anywhere else of the owner, nor outside its release downloads, nor the old repository.
-    for path in ["GitVoltApp/other/releases/download/v1/p.deb", "GitVoltApp/gitvolt/archive/refs/tags/v1.tar.gz", "GitBoltApp/gitbolt/releases/download/v0.6.1/p.deb"] {
-        let e = r.download(&format!("{}/web/{path}", s.base), &dest, Arc::new(|_| {}), Arc::new(AtomicBool::new(false))).await.unwrap_err();
+    for path in [
+        "GitVoltApp/other/releases/download/v1/p.deb",
+        "GitVoltApp/gitvolt/archive/refs/tags/v1.tar.gz",
+        "GitBoltApp/gitbolt/releases/download/v0.6.1/p.deb",
+    ] {
+        let e = r
+            .download(&format!("{}/web/{path}", s.base), &dest, Arc::new(|_| {}), Arc::new(AtomicBool::new(false)))
+            .await
+            .unwrap_err();
         assert!(e.message.contains("doesn't download updates from"), "{path}: {}", e.message);
-        assert!(r.fetch(&format!("{}/web/{path}", s.base)).await.unwrap_err().message.contains("doesn't download updates from"), "{path}");
+        assert!(
+            r.fetch(&format!("{}/web/{path}", s.base))
+                .await
+                .unwrap_err()
+                .message
+                .contains("doesn't download updates from"),
+            "{path}"
+        );
     }
     assert_eq!(s.hits(), 1);
     assert!(!dest.exists());
@@ -95,7 +136,10 @@ fn github_downloads_stay_on_https_and_githubs_hosts() {
     assert!(r.allowed("https://objects.githubusercontent.com/github-production-release-asset/1/2?X-Amz=1"));
     assert!(r.allowed("https://release-assets.githubusercontent.com/github-production-release-asset/1/2"));
     assert!(!r.allowed("http://github.com/GitVoltApp/gitvolt/releases/download/v0.7.0/x.deb"));
-    assert!(!r.allowed("https://github.com/GitBoltApp/gitbolt/releases/download/v0.6.1/GitBolt_0.6.1_amd64.deb"), "the old repository's downloads aren't GitVolt's");
+    assert!(
+        !r.allowed("https://github.com/GitBoltApp/gitbolt/releases/download/v0.6.1/GitBolt_0.6.1_amd64.deb"),
+        "the old repository's downloads aren't GitVolt's"
+    );
     assert!(!r.allowed("https://github.com/someone/else/releases/download/v0.3.0/x.deb"));
     assert!(!r.allowed("https://github.com/GitVoltApp/other/releases/download/v0.7.0/x.deb"));
     assert!(!r.allowed("https://github.com/GitVoltApp/gitvolt/archive/refs/tags/v0.7.0.tar.gz"));
@@ -157,7 +201,11 @@ async fn a_cancel_stops_a_stalled_download_at_once_and_removes_the_file() {
     }
     assert!(at.load(Ordering::SeqCst) > 0, "some progress first");
     cancel.store(true, Ordering::SeqCst);
-    let e = tokio::time::timeout(std::time::Duration::from_secs(2), job).await.expect("the cancel answers at once").unwrap().unwrap_err();
+    let e = tokio::time::timeout(std::time::Duration::from_secs(2), job)
+        .await
+        .expect("the cancel answers at once")
+        .unwrap()
+        .unwrap_err();
     assert_eq!(e.kind, GbErrorKind::Cancelled);
     assert!(!dest.exists());
     // The server hangs up: the abandoned read ends (the runtime waits for it at the end).
@@ -170,7 +218,11 @@ async fn a_cancel_stops_a_stalled_download_at_once_and_removes_the_file() {
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_download_on_macos_carries_no_quarantine_flag() {
-    let s = TestServer::start(|_, _| Canned { status: 200, headers: vec![("Content-Type".into(), "application/x-apple-diskimage".into())], body: b"a fictional disk image".to_vec() });
+    let s = TestServer::start(|_, _| Canned {
+        status: 200,
+        headers: vec![("Content-Type".into(), "application/x-apple-diskimage".into())],
+        body: b"a fictional disk image".to_vec(),
+    });
     let dir = tempfile::tempdir().unwrap();
     let part = dir.path().join("GitVolt_0.3.0_aarch64.dmg.1.part");
     let url = format!("{}/web/GitVoltApp/gitvolt/releases/download/v0.3.0/GitVolt_0.3.0_aarch64.dmg", s.base);

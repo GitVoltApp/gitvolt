@@ -12,10 +12,10 @@
 //! Redo re-runs the reset behind the same check, snapshotting again.
 
 use crate::api::blocking;
-use crate::error::{gix_err, ErrorDetail, GbError, GbErrorKind};
+use crate::error::{ErrorDetail, GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
-use crate::journal::{snapshot, JournalEntry, RefMove, UndoKind};
-use crate::write::{precheck, refs, Plan, Pre, WriteCx, WriteIntent};
+use crate::journal::{JournalEntry, RefMove, UndoKind, snapshot};
+use crate::write::{Plan, Pre, WriteCx, WriteIntent, precheck, refs};
 use gix::bstr::ByteSlice;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -76,9 +76,15 @@ fn short(oid: &str) -> &str {
 
 /// What a mixed or hard reset snapshots: the changed tracked paths (staged or not) and, for
 /// hard, the files outside the index that it deletes ([`overwritten`]).
-async fn at_risk(api: &crate::api::Api, root: &Path, mode: ResetMode, to: &str) -> Result<(Vec<String>, Vec<String>), GbError> {
+async fn at_risk(
+    api: &crate::api::Api,
+    root: &Path,
+    mode: ResetMode,
+    to: &str,
+) -> Result<(Vec<String>, Vec<String>), GbError> {
     let tracked = precheck::dirty(&api.cli, root).await?.tracked;
-    let overwritten = if mode == ResetMode::Hard { overwritten(&api.cli, root, to, &tracked).await? } else { Vec::new() };
+    let overwritten =
+        if mode == ResetMode::Hard { overwritten(&api.cli, root, to, &tracked).await? } else { Vec::new() };
     Ok((tracked.into_iter().collect(), overwritten))
 }
 
@@ -97,7 +103,12 @@ async fn at_risk(api: &crate::api::Api, root: &Path, mode: ResetMode, to: &str) 
 /// index, so the check runs over the candidates, `tree_diff(HEAD, to) ∪ tracked`, not the tree
 /// diff alone: a staged gitlink at a path where HEAD and the target hold the same blob is in
 /// its way too.
-async fn overwritten(cli: &crate::git::GitCli, root: &Path, to: &str, tracked: &BTreeSet<String>) -> Result<Vec<String>, GbError> {
+async fn overwritten(
+    cli: &crate::git::GitCli,
+    root: &Path,
+    to: &str,
+    tracked: &BTreeSet<String>,
+) -> Result<Vec<String>, GbError> {
     let (root_buf, to, written) = (root.to_path_buf(), to.to_string(), tracked.clone());
     let (mut files, dirs) = blocking(move || {
         let root = root_buf;
@@ -106,7 +117,8 @@ async fn overwritten(cli: &crate::git::GitCli, root: &Path, to: &str, tracked: &
         let to = gix::ObjectId::from_hex(to.as_bytes()).map_err(gix_err)?;
         let target = repo.find_commit(to).map_err(gix_err)?.tree().map_err(gix_err)?;
         let index = repo.index_or_empty().map_err(gix_err)?;
-        let indexed: BTreeSet<String> = index.entries().iter().map(|e| e.path(&index).to_str_lossy().into_owned()).collect();
+        let indexed: BTreeSet<String> =
+            index.entries().iter().map(|e| e.path(&index).to_str_lossy().into_owned()).collect();
         let diff = precheck::tree_diff(&repo, head.detach(), to)?;
         let gitlinks = precheck::gitlinks(&index, &diff);
         // The target's files: the diff's own, plus the dirty paths outside it that it holds as
@@ -171,9 +183,17 @@ async fn overwritten(cli: &crate::git::GitCli, root: &Path, to: &str, tracked: &
 /// `now..old` staged since the reset (an index entry no longer `now`'s tree entry). P's would be
 /// overwritten from `before`; the diff's make the two-way read-tree refuse ("would be
 /// overwritten by merge"). They're autostashed first, which asks.
-pub(crate) fn staged_since(root: &Path, now: &str, old: &str, before: Option<&crate::journal::Snapshot>) -> Result<Vec<String>, GbError> {
+pub(crate) fn staged_since(
+    root: &Path,
+    now: &str,
+    old: &str,
+    before: Option<&crate::journal::Snapshot>,
+) -> Result<Vec<String>, GbError> {
     let repo = gix::open(root).map_err(gix_err)?;
-    let (now, old) = (gix::ObjectId::from_hex(now.as_bytes()).map_err(gix_err)?, gix::ObjectId::from_hex(old.as_bytes()).map_err(gix_err)?);
+    let (now, old) = (
+        gix::ObjectId::from_hex(now.as_bytes()).map_err(gix_err)?,
+        gix::ObjectId::from_hex(old.as_bytes()).map_err(gix_err)?,
+    );
     let tree = repo.find_commit(now).map_err(gix_err)?.tree().map_err(gix_err)?;
     let index = repo.index_or_empty().map_err(gix_err)?;
     let mut paths = precheck::tree_diff_paths(&repo, now, old)?;
@@ -183,7 +203,11 @@ pub(crate) fn staged_since(root: &Path, now: &str, old: &str, before: Option<&cr
     let mut out = Vec::new();
     for p in &paths {
         let staged = index.entry_by_path(p.as_bytes().as_bstr()).map(|e| (e.mode.bits(), e.id));
-        let committed = tree.lookup_entry_by_path(p.as_str()).map_err(gix_err)?.filter(|e| !e.mode().is_tree()).map(|e| (u32::from(e.mode().value()), e.object_id()));
+        let committed = tree
+            .lookup_entry_by_path(p.as_str())
+            .map_err(gix_err)?
+            .filter(|e| !e.mode().is_tree())
+            .map(|e| (u32::from(e.mode().value()), e.object_id()));
         if staged != committed {
             out.push(p.clone());
         }
@@ -228,8 +252,16 @@ impl WriteIntent for Reset {
         let files = (tracked.len() + overwritten.len()) as u32;
         if self.mode == ResetMode::Hard && files > 0 && !self.discard {
             let noun = if files == 1 { "file" } else { "files" };
-            let msg = format!("Reset {} to {} and discard changes to {files} {noun}? You can undo this.", self.x, short(&self.to));
-            return Err(GbError::new(GbErrorKind::DirtyWorktree, msg).with_detail(ErrorDetail::ResetDiscards { branch: self.x.as_str().into(), to: short(&self.to).into(), files }));
+            let msg = format!(
+                "Reset {} to {} and discard changes to {files} {noun}? You can undo this.",
+                self.x,
+                short(&self.to)
+            );
+            return Err(GbError::new(GbErrorKind::DirtyWorktree, msg).with_detail(ErrorDetail::ResetDiscards {
+                branch: self.x.as_str().into(),
+                to: short(&self.to).into(),
+                files,
+            }));
         }
         Ok(Plan { snapshot: snapshot_of(tracked, overwritten), ..Plan::default() })
     }
@@ -261,7 +293,14 @@ fn ends(entry: &JournalEntry) -> Result<(String, String), GbError> {
 
 /// Moves the reset's branch by CAS (`moves`, from the moved-ref check), or a detached HEAD
 /// itself from `from`, where HEAD is now.
-async fn move_head(cx: &mut WriteCx<'_>, entry: &JournalEntry, moves: &[RefMove], from: &str, to: &str, message: &str) -> Result<(), GbError> {
+async fn move_head(
+    cx: &mut WriteCx<'_>,
+    entry: &JournalEntry,
+    moves: &[RefMove],
+    from: &str,
+    to: &str,
+    message: &str,
+) -> Result<(), GbError> {
     if entry.head_before.branch.is_some() {
         cx.cas(moves, message).await
     } else {
@@ -277,7 +316,13 @@ async fn move_head(cx: &mut WriteCx<'_>, entry: &JournalEntry, moves: &[RefMove]
 /// Anything beyond a soft undo acts on this worktree's HEAD, index and files, so it needs the
 /// reset's branch checked out here (a detached reset's HEAD is checked by `head_moved`): a
 /// `git reset` elsewhere would move another branch.
-pub(crate) async fn undo_reset(cx: &mut WriteCx<'_>, entry: &JournalEntry, moves: &[RefMove], undo: bool, message: &str) -> Result<(), GbError> {
+pub(crate) async fn undo_reset(
+    cx: &mut WriteCx<'_>,
+    entry: &JournalEntry,
+    moves: &[RefMove],
+    undo: bool,
+    message: &str,
+) -> Result<(), GbError> {
     let mode = ResetMode::of(entry.undo).ok_or_else(|| GbError::other("not a reset"))?;
     let (old, new) = ends(entry)?;
     let here = cx.before.head.branch == entry.head_before.branch;
@@ -357,7 +402,10 @@ pub(crate) async fn undo_reset(cx: &mut WriteCx<'_>, entry: &JournalEntry, moves
             }
             if let Err(e) = res {
                 if moved {
-                    let back: Vec<RefMove> = moves.iter().map(|m| RefMove { name: m.name.clone(), old: m.new.clone(), new: m.old.clone() }).collect();
+                    let back: Vec<RefMove> = moves
+                        .iter()
+                        .map(|m| RefMove { name: m.name.clone(), old: m.new.clone(), new: m.old.clone() })
+                        .collect();
                     if let Err(b) = move_head(cx, entry, &back, &old, &now, message).await {
                         tracing::warn!(target: "gitvolt_core::write", "moving back after a failed reset undo: {b}");
                     }

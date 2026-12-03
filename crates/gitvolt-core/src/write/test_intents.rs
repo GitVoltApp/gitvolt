@@ -3,11 +3,11 @@
 //! feature); the app never accepts `testWrite`.
 
 use crate::api::Api;
-use crate::error::{short_ref, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, short_ref};
 use crate::events::{ChangeKind, OpKind};
-use crate::journal::{snapshot, RefMove, UndoKind};
+use crate::journal::{RefMove, UndoKind, snapshot};
 use crate::write::types::{Expect, WriteResult};
-use crate::write::{run_write, NetCx, Plan, Pre, WriteClass, WriteCx, WriteIntent};
+use crate::write::{NetCx, Plan, Pre, WriteClass, WriteCx, WriteIntent, run_write};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use ts_rs::TS;
@@ -177,12 +177,16 @@ impl WriteIntent for Discard {
         // Only the untracked files the snapshot holds are deleted: one that appeared since the
         // plan is left alone (it has no copy to restore).
         // The snapshot's P is files only (a directory expanded), and the `after` one takes it.
-        let (paths, untracked) = cx.snapshot.as_ref().map(|s| (s.paths.clone(), s.untracked.clone())).unwrap_or_default();
+        let (paths, untracked) =
+            cx.snapshot.as_ref().map(|s| (s.paths.clone(), s.untracked.clone())).unwrap_or_default();
         let tracked: Vec<&String> = paths.iter().filter(|p| !untracked.contains(p)).collect();
         // From here the working tree may change, even if a step fails.
         cx.partial = true;
         if !tracked.is_empty() {
-            let inv = cx.git(["checkout", "--pathspec-from-file=-", "--pathspec-file-nul"]).env("GIT_LITERAL_PATHSPECS", "1").stdin(nul_list(tracked));
+            let inv = cx
+                .git(["checkout", "--pathspec-from-file=-", "--pathspec-file-nul"])
+                .env("GIT_LITERAL_PATHSPECS", "1")
+                .stdin(nul_list(tracked));
             cx.run_git(inv).await?;
         }
         for p in &untracked {
@@ -256,9 +260,16 @@ impl WriteIntent for Switch {
             return Ok(Plan::default());
         }
         let name = format!("refs/heads/{}", self.branch);
-        let target = crate::write::refs::read_ref(&gix::open(pre.root).map_err(crate::error::gix_err)?, &name)?.ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("no branch {}", self.branch)))?;
+        let target = crate::write::refs::read_ref(&gix::open(pre.root).map_err(crate::error::gix_err)?, &name)?
+            .ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("no branch {}", self.branch)))?;
         let target = gix::ObjectId::from_hex(target.as_bytes()).map_err(crate::error::gix_err)?;
-        let spec = crate::journal::autostash::AutostashSpec { rule: crate::journal::autostash::AutostashRule::Overlap, target: Some(target), op: self.label(), target_name: Some(self.branch.clone()), moved: None };
+        let spec = crate::journal::autostash::AutostashSpec {
+            rule: crate::journal::autostash::AutostashRule::Overlap,
+            target: Some(target),
+            op: self.label(),
+            target_name: Some(self.branch.clone()),
+            moved: None,
+        };
         Ok(Plan { autostash: Some(spec), ..Plan::default() })
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<(), GbError> {
@@ -425,7 +436,13 @@ impl WriteIntent for MergeStop {
     async fn plan(&self, pre: &Pre<'_>) -> Result<Plan, GbError> {
         let repo = gix::open(pre.root).map_err(crate::error::gix_err)?;
         let target = repo.rev_parse_single(self.target.as_str()).map_err(crate::error::gix_err)?.detach();
-        let spec = crate::journal::autostash::AutostashSpec { rule: crate::journal::autostash::AutostashRule::AnyTracked, target: Some(target), op: format!("merge {}", self.target), target_name: Some(self.target.clone()), moved: None };
+        let spec = crate::journal::autostash::AutostashSpec {
+            rule: crate::journal::autostash::AutostashRule::AnyTracked,
+            target: Some(target),
+            op: format!("merge {}", self.target),
+            target_name: Some(self.target.clone()),
+            moved: None,
+        };
         Ok(Plan { autostash: Some(spec), ..Plan::default() })
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<(), GbError> {
@@ -434,9 +451,17 @@ impl WriteIntent for MergeStop {
         cx.touch(ChangeKind::Worktree);
         cx.touch(ChangeKind::Index);
         if res.is_err()
-            && let Ok(Some(crate::in_progress::InProgress::Merge { merge_head, .. })) = crate::in_progress::read(cx.root)
+            && let Ok(Some(crate::in_progress::InProgress::Merge { merge_head, .. })) =
+                crate::in_progress::read(cx.root)
         {
-            cx.paused = Some(crate::write::Pause { kind: crate::journal::PausedKind::Merge, target: self.target.clone(), target_oid: Some(merge_head), put_back: Vec::new(), picked: Vec::new(), irebase: None });
+            cx.paused = Some(crate::write::Pause {
+                kind: crate::journal::PausedKind::Merge,
+                target: self.target.clone(),
+                target_oid: Some(merge_head),
+                put_back: Vec::new(),
+                picked: Vec::new(),
+                irebase: None,
+            });
             return Ok(());
         }
         res.map(|_| ())
@@ -474,18 +499,38 @@ fn json<T: Serialize>(r: WriteResult<T>) -> Result<serde_json::Value, GbError> {
     serde_json::to_value(r).map_err(|e| GbError::other(format!("serialize: {e}")))
 }
 
-pub(crate) async fn run(api: &Api, repo: u32, worktree: &str, expect: Expect, intent: TestIntent) -> Result<serde_json::Value, GbError> {
+pub(crate) async fn run(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    expect: Expect,
+    intent: TestIntent,
+) -> Result<serde_json::Value, GbError> {
     match intent {
         TestIntent::MoveRef { name, to } => json(run_write(api, repo, worktree, expect, MoveRef { name, to }).await?),
-        TestIntent::Commit { message, allow_empty } => json(run_write(api, repo, worktree, expect, Commit { message, allow_empty }).await?),
+        TestIntent::Commit { message, allow_empty } => {
+            json(run_write(api, repo, worktree, expect, Commit { message, allow_empty }).await?)
+        }
         TestIntent::Discard { paths } => json(run_write(api, repo, worktree, expect, Discard { paths }).await?),
-        TestIntent::FastForward { target } => json(run_write(api, repo, worktree, expect, FastForward { target }).await?),
-        TestIntent::Switch { branch, confirm, create } => json(run_write(api, repo, worktree, expect, Switch { branch, confirm, create }).await?),
+        TestIntent::FastForward { target } => {
+            json(run_write(api, repo, worktree, expect, FastForward { target }).await?)
+        }
+        TestIntent::Switch { branch, confirm, create } => {
+            json(run_write(api, repo, worktree, expect, Switch { branch, confirm, create }).await?)
+        }
         TestIntent::Barrier { label } => json(run_write(api, repo, worktree, expect, Barrier { label }).await?),
-        TestIntent::Sleep { label, ms, fail } => json(run_write(api, repo, worktree, expect, Sleep { label, ms, fail }).await?),
-        TestIntent::BranchConfig { branch, key, value, note } => json(run_write(api, repo, worktree, expect, BranchConfig { branch, key, value, note }).await?),
-        TestIntent::Transfer { label, ms, first } => json(run_write(api, repo, worktree, expect, Transfer { label, ms, first }).await?),
+        TestIntent::Sleep { label, ms, fail } => {
+            json(run_write(api, repo, worktree, expect, Sleep { label, ms, fail }).await?)
+        }
+        TestIntent::BranchConfig { branch, key, value, note } => {
+            json(run_write(api, repo, worktree, expect, BranchConfig { branch, key, value, note }).await?)
+        }
+        TestIntent::Transfer { label, ms, first } => {
+            json(run_write(api, repo, worktree, expect, Transfer { label, ms, first }).await?)
+        }
         TestIntent::MergeStop { target } => json(run_write(api, repo, worktree, expect, MergeStop { target }).await?),
-        TestIntent::CommitMerge { message } => json(run_write(api, repo, worktree, expect, CommitMerge { message }).await?),
+        TestIntent::CommitMerge { message } => {
+            json(run_write(api, repo, worktree, expect, CommitMerge { message }).await?)
+        }
     }
 }

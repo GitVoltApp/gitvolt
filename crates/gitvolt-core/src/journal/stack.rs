@@ -1,13 +1,24 @@
 //! The journal's stacks: an entry begun ahead of its write, settled or paused, finalized onto
 //! the undo stack, moved between undo and redo, recovered after a crash, expired and capped.
 
-use crate::events::OpKind;
-use super::{Banner, BannerKind, EntryState, HeadState, Journal, JournalEntry, JournalState, JournalTop, KeptReason, KeptStash, NewEntry, PausedInfo, RefMove, StashPhase, UndoKind, JOURNAL_VERSION, MAX_ENTRIES, SNAPSHOT_TTL_MS};
 use super::owner::Owner;
+use super::{
+    Banner, BannerKind, EntryState, HeadState, JOURNAL_VERSION, Journal, JournalEntry, JournalState, JournalTop,
+    KeptReason, KeptStash, MAX_ENTRIES, NewEntry, PausedInfo, RefMove, SNAPSHOT_TTL_MS, StashPhase, UndoKind,
+};
+use crate::events::OpKind;
 
 impl Journal {
     pub fn empty(worktree: &str) -> Self {
-        Self { version: JOURNAL_VERSION, worktree: worktree.to_string(), next_id: 1, undo: Vec::new(), redo: Vec::new(), recovery: Vec::new(), kept: Vec::new() }
+        Self {
+            version: JOURNAL_VERSION,
+            worktree: worktree.to_string(),
+            next_id: 1,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            recovery: Vec::new(),
+            kept: Vec::new(),
+        }
     }
 
     fn fresh_entry(id: u64, e: NewEntry, now: i64) -> JournalEntry {
@@ -96,7 +107,10 @@ impl Journal {
     /// its op restores it, and says so if it's gone. `true` when one went.
     pub fn forget_kept_stash(&mut self, oid: &str) -> bool {
         let n = self.kept.len();
-        self.kept.retain(|k| k.oid.as_deref() != Some(oid) || matches!(k.reason, KeptReason::Pending | KeptReason::Paused | KeptReason::AbortRunning));
+        self.kept.retain(|k| {
+            k.oid.as_deref() != Some(oid)
+                || matches!(k.reason, KeptReason::Pending | KeptReason::Paused | KeptReason::AbortRunning)
+        });
         self.kept.len() != n
     }
 
@@ -176,7 +190,9 @@ impl Journal {
     /// `recover`, leaving the pending entries of an owner that's `alive` (another instance's
     /// write in flight) where they are.
     pub fn recover_unless(&mut self, alive: impl Fn(&Owner) -> bool) {
-        let (crashed, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.undo).into_iter().partition(|e| e.state == EntryState::Pending && !e.owner.as_ref().is_some_and(&alive));
+        let (crashed, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.undo)
+            .into_iter()
+            .partition(|e| e.state == EntryState::Pending && !e.owner.as_ref().is_some_and(&alive));
         self.undo = kept;
         // A stash op's entry records its stash ahead: it waits for `resolve_stash_moves`.
         self.recovery.extend(crashed.into_iter().filter(|e| e.holds_objects() || !e.stashes.is_empty()));
@@ -193,7 +209,12 @@ impl Journal {
         }
         // A paused op's stash whose entry is gone (settled, then GitVolt stopped before
         // the restore): its banner shows, so it's never silently kept.
-        let waiting: Vec<u64> = self.undo.iter().filter(|e| e.state == EntryState::Paused).filter_map(|e| e.paused.as_ref()?.autostash).collect();
+        let waiting: Vec<u64> = self
+            .undo
+            .iter()
+            .filter(|e| e.state == EntryState::Paused)
+            .filter_map(|e| e.paused.as_ref()?.autostash)
+            .collect();
         for k in &mut self.kept {
             if k.reason == KeptReason::Paused && !waiting.contains(&k.id) {
                 k.reason = KeptReason::Interrupted;
@@ -213,7 +234,9 @@ impl Journal {
                 return true;
             }
             let newer = stashes.iter().take_while(|(oid, _)| Some(oid) != k.stash_before.as_ref());
-            let found = newer.filter(|(oid, _)| !taken.contains(oid)).find(|(_, subject)| subject.split_once(": ").is_some_and(|(_, m)| m == k.message));
+            let found = newer
+                .filter(|(oid, _)| !taken.contains(oid))
+                .find(|(_, subject)| subject.split_once(": ").is_some_and(|(_, m)| m == k.message));
             match found {
                 Some((oid, _)) => {
                     taken.push(oid.clone());
@@ -330,17 +353,45 @@ impl Journal {
             let (kind, files, binary) = match k.reason {
                 KeptReason::Refused => (BannerKind::AutostashRefused, 0, false),
                 KeptReason::Conflicts { files, binary } => (BannerKind::AutostashConflicts, files, binary),
-                KeptReason::PartialRestore | KeptReason::Stopped { phase: StashPhase::Apply } => (BannerKind::AutostashPartial, 0, false),
+                KeptReason::PartialRestore | KeptReason::Stopped { phase: StashPhase::Apply } => {
+                    (BannerKind::AutostashPartial, 0, false)
+                }
                 KeptReason::Stopped { phase: StashPhase::Push } => (BannerKind::AutostashStopped, 0, false),
                 KeptReason::Interrupted => (BannerKind::Recovery, 0, false),
                 KeptReason::AbortedWork => (BannerKind::AbortedWork, 0, false),
                 KeptReason::AbortInterrupted => (BannerKind::AbortInterrupted, 0, false),
                 KeptReason::Pending | KeptReason::Paused | KeptReason::AbortRunning => continue,
             };
-            banners.push(Banner { entry: k.id, kind, label: k.label.clone(), stash: Some(oid.clone()), stash_message: Some(k.message.clone()), target: k.target.clone(), snapshot: false, files, can_drop: k.reason.droppable(), binary });
+            banners.push(Banner {
+                entry: k.id,
+                kind,
+                label: k.label.clone(),
+                stash: Some(oid.clone()),
+                stash_message: Some(k.message.clone()),
+                target: k.target.clone(),
+                snapshot: false,
+                files,
+                can_drop: k.reason.droppable(),
+                binary,
+            });
         }
-        let paused = self.paused().and_then(|e| e.paused.as_ref().map(|p| PausedInfo { entry: e.id, kind: p.kind, label: e.label.clone(), target: p.target.clone(), irebase: p.irebase.is_some() }));
-        JournalState { undo: top.map(JournalTop::of), redo: self.redo_top().map(JournalTop::of), undo_blocked, redo_blocked, banners, paused }
+        let paused = self.paused().and_then(|e| {
+            e.paused.as_ref().map(|p| PausedInfo {
+                entry: e.id,
+                kind: p.kind,
+                label: e.label.clone(),
+                target: p.target.clone(),
+                irebase: p.irebase.is_some(),
+            })
+        });
+        JournalState {
+            undo: top.map(JournalTop::of),
+            redo: self.redo_top().map(JournalTop::of),
+            undo_blocked,
+            redo_blocked,
+            banners,
+            paused,
+        }
     }
 }
 
@@ -349,7 +400,8 @@ impl Journal {
 /// stay where they were. The removed ones, oldest first.
 fn drain_unpaused(stack: &mut Vec<JournalEntry>, end: usize) -> Vec<JournalEntry> {
     let rest = stack.split_off(end);
-    let (paused, gone): (Vec<_>, Vec<_>) = std::mem::take(stack).into_iter().partition(|e| e.state == EntryState::Paused);
+    let (paused, gone): (Vec<_>, Vec<_>) =
+        std::mem::take(stack).into_iter().partition(|e| e.state == EntryState::Paused);
     *stack = paused;
     stack.extend(rest);
     gone

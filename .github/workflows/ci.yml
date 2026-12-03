@@ -1,5 +1,6 @@
-# A light check on pushes to main and pull requests: the UI's type check. The test suites run
-# locally (just test); releases are release.yml. Actions are pinned by commit, as in release.yml.
+# A light check on pushes to main and pull requests: Rust formatting and the UI's type check. The
+# test suites run locally (just test); releases are release.yml. Actions are pinned by commit, as in
+# release.yml.
 name: CI
 
 on:
@@ -14,6 +15,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  rustfmt:
+    name: Rust formatting
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The runner's stable toolchain ships rustfmt; formatting needs no build.
+      - run: cargo fmt --all --check
+
   ui:
     name: UI type check
     runs-on: ubuntu-24.04

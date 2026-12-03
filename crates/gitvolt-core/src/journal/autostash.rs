@@ -8,14 +8,14 @@
 //! cleanly or the user dismisses its banner.
 
 use crate::api::Api;
-use crate::error::{gix_err, ErrorDetail, GbError, GbErrorKind};
+use crate::error::{ErrorDetail, GbError, GbErrorKind, gix_err};
 use crate::events::{AppEvent, ChangeKind, OpKind, StashStep};
 use crate::git::GitInvocation;
-use crate::journal::{snapshot, JournalState, KeptReason, KeptStash, Snapshot, StashPhase};
+use crate::journal::{JournalState, KeptReason, KeptStash, Snapshot, StashPhase, snapshot};
 use crate::write::precheck;
 use crate::write::refs::read_ref;
 use crate::write::types::{Confirm, Expect};
-use crate::write::{run_write, Plan, Pre, WriteCx, WriteIntent};
+use crate::write::{Plan, Pre, WriteCx, WriteIntent, run_write};
 use gix::ObjectId;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -92,7 +92,12 @@ pub(crate) struct AutostashPlan {
     pub all: bool,
 }
 
-pub(crate) async fn plan(api: &Api, root: &Path, tmp: &Path, spec: &AutostashSpec) -> Result<Option<AutostashPlan>, GbError> {
+pub(crate) async fn plan(
+    api: &Api,
+    root: &Path,
+    tmp: &Path,
+    spec: &AutostashSpec,
+) -> Result<Option<AutostashPlan>, GbError> {
     let dirty = precheck::dirty(&api.cli, root).await?;
     // What the move sweeps away with a directory (the caller's `precheck::MoveCheck`): index
     // entries there count as touched; ignored files there need the stash even on a clean tree.
@@ -102,7 +107,11 @@ pub(crate) async fn plan(api: &Api, root: &Path, tmp: &Path, spec: &AutostashSpe
         r => (r.clone(), Vec::new(), Vec::new()),
     };
     // --- a clean worktree needs no stash, so no tree diff either ---
-    if !matches!(base, AutostashRule::Paths(_)) && dirty.tracked.is_empty() && dirty.untracked.is_empty() && ignored.is_empty() {
+    if !matches!(base, AutostashRule::Paths(_))
+        && dirty.tracked.is_empty()
+        && dirty.untracked.is_empty()
+        && ignored.is_empty()
+    {
         return Ok(None);
     }
     // --- a merge's prediction runs against the merge (only now: the worktree is dirty) ---
@@ -135,7 +144,8 @@ pub(crate) async fn plan(api: &Api, root: &Path, tmp: &Path, spec: &AutostashSpe
             let u = u.trim_end_matches('/');
             touched.iter().any(|t| t.starts_with(&format!("{u}/")) || u.starts_with(&format!("{t}/")))
         };
-        let more: Vec<String> = dirty.untracked.iter().filter(|u| !touched.contains(*u) && collide(u)).cloned().collect();
+        let more: Vec<String> =
+            dirty.untracked.iter().filter(|u| !touched.contains(*u) && collide(u)).cloned().collect();
         touched.extend(more);
     }
     // --- a rebase checks out its target first ---
@@ -149,7 +159,8 @@ pub(crate) async fn plan(api: &Api, root: &Path, tmp: &Path, spec: &AutostashSpe
         }
         _ => BTreeSet::new(),
     };
-    let mut overlap: Vec<String> = dirty.tracked.iter().chain(&dirty.untracked).filter(|p| touched.contains(*p)).cloned().collect();
+    let mut overlap: Vec<String> =
+        dirty.tracked.iter().chain(&dirty.untracked).filter(|p| touched.contains(*p)).cloned().collect();
     let mut all = false;
     if let AutostashRule::Paths(p) = &base {
         let ignored = precheck::ignored_among(&api.cli, root, p).await?;
@@ -160,8 +171,14 @@ pub(crate) async fn plan(api: &Api, root: &Path, tmp: &Path, spec: &AutostashSpe
     }
     // Ignored files the move sweeps away need the stash whatever else is dirty.
     let needed = match base {
-        AutostashRule::Overlap | AutostashRule::Paths(_) | AutostashRule::With(..) => !overlap.is_empty() || !ignored.is_empty(),
-        AutostashRule::AnyTracked | AutostashRule::Merged | AutostashRule::Rebased | AutostashRule::Touching(_) => !dirty.tracked.is_empty() || dirty.untracked.iter().any(|p| touched.contains(p) || checkout_touched.contains(p)) || !ignored.is_empty(),
+        AutostashRule::Overlap | AutostashRule::Paths(_) | AutostashRule::With(..) => {
+            !overlap.is_empty() || !ignored.is_empty()
+        }
+        AutostashRule::AnyTracked | AutostashRule::Merged | AutostashRule::Rebased | AutostashRule::Touching(_) => {
+            !dirty.tracked.is_empty()
+                || dirty.untracked.iter().any(|p| touched.contains(p) || checkout_touched.contains(p))
+                || !ignored.is_empty()
+        }
     };
     if !needed {
         return Ok(None);
@@ -173,7 +190,8 @@ pub(crate) async fn plan(api: &Api, root: &Path, tmp: &Path, spec: &AutostashSpe
     };
     // C1: the stash's own `reset --hard` writes HEAD's file over a directory at a dirty tracked
     // path, deleting a repository in it: refused before anything runs.
-    if let Some(p) = precheck::stash_push_in_the_way(&api.cli, root, &dirty.tracked, pathspec.as_deref()).await?.first() {
+    if let Some(p) = precheck::stash_push_in_the_way(&api.cli, root, &dirty.tracked, pathspec.as_deref()).await?.first()
+    {
         return Err(precheck::repository_in_the_way(p, "stash"));
     }
     // Ignored files the move would delete go in the stash with `--all`, which must then
@@ -186,7 +204,13 @@ pub(crate) async fn plan(api: &Api, root: &Path, tmp: &Path, spec: &AutostashSpe
         pathspec = Some(paths);
         all = true;
     }
-    Ok(Some(AutostashPlan { message: format!("autostash before {}", spec.op), target: spec.target_name.clone(), conflicts, pathspec, all }))
+    Ok(Some(AutostashPlan {
+        message: format!("autostash before {}", spec.op),
+        target: spec.target_name.clone(),
+        conflicts,
+        pathspec,
+        all,
+    }))
 }
 
 /// `refs/stash` now: gix, else `git rev-parse`. An error means "unknown".
@@ -194,12 +218,14 @@ pub(crate) async fn stash_oid(api: &Api, root: &Path) -> Result<Option<String>, 
     let read = gix::open(root).map_err(gix_err).and_then(|r| read_ref(&r, "refs/stash"));
     match read {
         Ok(oid) => Ok(oid),
-        Err(first) => match api.cli.run(GitInvocation::new(root, ["rev-parse", "--verify", "-q", "refs/stash"])).await {
-            Ok(out) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|s| !s.is_empty())),
-            // `-q`: a missing ref fails silently.
-            Err(e) if e.stderr.as_deref().is_none_or(|s| s.trim().is_empty()) => Ok(None),
-            Err(_) => Err(first),
-        },
+        Err(first) => {
+            match api.cli.run(GitInvocation::new(root, ["rev-parse", "--verify", "-q", "refs/stash"])).await {
+                Ok(out) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|s| !s.is_empty())),
+                // `-q`: a missing ref fails silently.
+                Err(e) if e.stderr.as_deref().is_none_or(|s| s.trim().is_empty()) => Ok(None),
+                Err(_) => Err(first),
+            }
+        }
     }
 }
 
@@ -214,8 +240,14 @@ fn nul_list<'a>(paths: impl IntoIterator<Item = &'a String>) -> Vec<u8> {
 
 /// The configured filters (`filter.<name>.*`), to name a likely culprit for a stopped push.
 async fn filter_names(api: &Api, root: &Path) -> Vec<String> {
-    let Ok(out) = api.cli.run(GitInvocation::new(root, ["config", "--name-only", "--get-regexp", r"^filter\."])).await else { return Vec::new() };
-    let mut names: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.strip_prefix("filter.")?.rsplit_once('.').map(|(n, _)| n.to_string())).collect();
+    let Ok(out) = api.cli.run(GitInvocation::new(root, ["config", "--name-only", "--get-regexp", r"^filter\."])).await
+    else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.strip_prefix("filter.")?.rsplit_once('.').map(|(n, _)| n.to_string()))
+        .collect();
     names.dedup();
     names
 }
@@ -250,7 +282,11 @@ fn update_kept(api: &Api, root: &Path, id: u64, f: impl FnOnce(&mut KeptStash)) 
 /// --include-untracked -m "autostash before <op>" [-- <paths>]` runs, and `refs/stash` is read
 /// again whatever git said (it stores the stash before it cleans the worktree).
 /// Returns the stash git stored, if any, and whether the op may run.
-pub(crate) async fn save(cx: &mut WriteCx<'_>, plan: &AutostashPlan, label: &str) -> (Option<Stashed>, Result<(), GbError>) {
+pub(crate) async fn save(
+    cx: &mut WriteCx<'_>,
+    plan: &AutostashPlan,
+    label: &str,
+) -> (Option<Stashed>, Result<(), GbError>) {
     if cx.op.cancel.is_cancelled() {
         return (None, Err(GbError::new(GbErrorKind::Cancelled, "Cancelled")));
     }
@@ -259,13 +295,27 @@ pub(crate) async fn save(cx: &mut WriteCx<'_>, plan: &AutostashPlan, label: &str
         Ok(b) => b,
         Err(e) => return (None, Err(e)),
     };
-    let record = KeptStash { id: 0, oid: None, stash_before: before.clone(), message: plan.message.clone(), label: label.to_string(), target: plan.target.clone(), reason: KeptReason::Pending, created_ms: api.now(), owner: None };
-    let id = match api.owner().and_then(|owner| api.journal(root)?.update(|j| j.keep(KeptStash { owner: Some(owner), ..record }))) {
+    let record = KeptStash {
+        id: 0,
+        oid: None,
+        stash_before: before.clone(),
+        message: plan.message.clone(),
+        label: label.to_string(),
+        target: plan.target.clone(),
+        reason: KeptReason::Pending,
+        created_ms: api.now(),
+        owner: None,
+    };
+    let id = match api
+        .owner()
+        .and_then(|owner| api.journal(root)?.update(|j| j.keep(KeptStash { owner: Some(owner), ..record })))
+    {
         Ok(id) => id,
         // Nothing is stashed without its record.
         Err(e) => return (None, Err(e)),
     };
-    let mut args = vec!["stash", "push", if plan.all { "--all" } else { "--include-untracked" }, "-m", plan.message.as_str()];
+    let mut args =
+        vec!["stash", "push", if plan.all { "--all" } else { "--include-untracked" }, "-m", plan.message.as_str()];
     if plan.pathspec.is_some() {
         args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
     }
@@ -284,7 +334,10 @@ pub(crate) async fn save(cx: &mut WriteCx<'_>, plan: &AutostashPlan, label: &str
                 k.reason = KeptReason::Interrupted;
                 k.owner = None;
             });
-            return (None, Err(GbError::other(format!("Couldn't check the stash after saving your changes: {}", e.message))));
+            return (
+                None,
+                Err(GbError::other(format!("Couldn't check the stash after saving your changes: {}", e.message))),
+            );
         }
     };
     let Some(oid) = after.filter(|a| Some(a) != before.as_ref()) else {
@@ -294,20 +347,37 @@ pub(crate) async fn save(cx: &mut WriteCx<'_>, plan: &AutostashPlan, label: &str
         }
         if stopped {
             let filters = filter_names(api, root).await;
-            let hint = if filters.is_empty() { String::new() } else { format!(" A slow filter may be the cause: {}.", filters.join(", ")) };
-            return (None, Err(GbError::other(format!("Stopped saving your changes; nothing was stashed or changed.{hint}"))));
+            let hint = if filters.is_empty() {
+                String::new()
+            } else {
+                format!(" A slow filter may be the cause: {}.", filters.join(", "))
+            };
+            return (
+                None,
+                Err(GbError::other(format!("Stopped saving your changes; nothing was stashed or changed.{hint}"))),
+            );
         }
         return (None, pushed.map(drop));
     };
     update_kept(api, root, id, |k| k.oid = Some(oid.clone()));
-    let st = Stashed { id, oid, message: plan.message.clone(), label: label.to_string(), target: plan.target.clone(), restore: !stopped };
+    let st = Stashed {
+        id,
+        oid,
+        message: plan.message.clone(),
+        label: label.to_string(),
+        target: plan.target.clone(),
+        restore: !stopped,
+    };
     if stopped {
         // The same filter would hang the restore: the stash stays, with its banner.
         update_kept(api, root, id, |k| {
             k.reason = KeptReason::Stopped { phase: StashPhase::Push };
             k.owner = None;
         });
-        return (Some(st), Err(GbError::other(format!("Stopped saving your changes; they're in stash \"{}\"", plan.message))));
+        return (
+            Some(st),
+            Err(GbError::other(format!("Stopped saving your changes; they're in stash \"{}\"", plan.message))),
+        );
     }
     (Some(st), pushed.map(drop))
 }
@@ -316,7 +386,10 @@ pub(crate) async fn save(cx: &mut WriteCx<'_>, plan: &AutostashPlan, label: &str
 /// and checked again just before the drop (the stack is shared). `true`: stopped.
 pub(crate) async fn drop_by_oid(cx: &mut WriteCx<'_>, oid: &str, message: &str) -> Result<bool, GbError> {
     let list = cx.api.cli.run(GitInvocation::new(cx.root, ["stash", "list", "--format=%H"])).await?;
-    let n = String::from_utf8_lossy(&list.stdout).lines().position(|l| l.trim() == oid).ok_or_else(|| GbError::new(GbErrorKind::NotFound, "That stash is gone"))?;
+    let n = String::from_utf8_lossy(&list.stdout)
+        .lines()
+        .position(|l| l.trim() == oid)
+        .ok_or_else(|| GbError::new(GbErrorKind::NotFound, "That stash is gone"))?;
     let at = format!("stash@{{{n}}}");
     let now = cx.api.cli.run(GitInvocation::new(cx.root, ["rev-parse", "--verify", "-q", at.as_str()])).await?;
     if String::from_utf8_lossy(&now.stdout).trim() != oid {
@@ -354,7 +427,8 @@ async fn binary_among(api: &Api, root: &Path, oid: &str, paths: &[String]) -> bo
         return false;
     }
     let base = format!("{oid}^1");
-    let args = ["diff", "--numstat", base.as_str(), oid, "--"].into_iter().map(String::from).chain(paths.iter().cloned());
+    let args =
+        ["diff", "--numstat", base.as_str(), oid, "--"].into_iter().map(String::from).chain(paths.iter().cloned());
     match api.cli.run(GitInvocation::new(root, args).env("GIT_LITERAL_PATHSPECS", "1")).await {
         Ok(out) => String::from_utf8_lossy(&out.stdout).lines().any(|l| l.starts_with("-\t-\t")),
         Err(_) => false,
@@ -363,7 +437,12 @@ async fn binary_among(api: &Api, root: &Path, oid: &str, paths: &[String]) -> bo
 
 /// `git stash apply [--index] <oid>`. Clean: dropped. Content conflicts: the files land in
 /// Conflicted, and the stash is kept. git refused: nothing changed, kept.
-pub(crate) async fn restore(cx: &mut WriteCx<'_>, oid: &str, message: &str, with_index: bool) -> Result<Applied, GbError> {
+pub(crate) async fn restore(
+    cx: &mut WriteCx<'_>,
+    oid: &str,
+    message: &str,
+    with_index: bool,
+) -> Result<Applied, GbError> {
     let mut args = vec!["stash", "apply"];
     if with_index {
         args.push("--index");
@@ -407,7 +486,10 @@ pub(crate) async fn restore(cx: &mut WriteCx<'_>, oid: &str, message: &str, with
         let unmerged = after.unwrap_or_default();
         return Ok(Applied::Conflicts { files, binary: binary_among(cx.api, cx.root, oid, &unmerged).await });
     }
-    Ok(Applied::Refused { index: stderr.contains("Conflicts in index") || stderr.contains("without --index"), message: e.message })
+    Ok(Applied::Refused {
+        index: stderr.contains("Conflicts in index") || stderr.contains("without --index"),
+        message: e.message,
+    })
 }
 
 /// The kept reason after an apply; `None`: restored, the record goes.
@@ -424,8 +506,12 @@ fn kept_reason(applied: &Applied) -> Option<KeptReason> {
 /// A Stop fails the write (the queue behind it stops), even after the restore.
 pub(crate) fn stop_error(applied: &Applied, message: &str) -> Option<GbError> {
     match applied {
-        Applied::Stopped => Some(GbError::other(format!("Stopped restoring your changes; the stash \"{message}\" still has everything"))),
-        Applied::RestoredDropStopped => Some(GbError::other(format!("Stopped after restoring your changes; the stash \"{message}\" is still listed"))),
+        Applied::Stopped => Some(GbError::other(format!(
+            "Stopped restoring your changes; the stash \"{message}\" still has everything"
+        ))),
+        Applied::RestoredDropStopped => Some(GbError::other(format!(
+            "Stopped after restoring your changes; the stash \"{message}\" is still listed"
+        ))),
         _ => None,
     }
 }
@@ -442,7 +528,17 @@ pub(crate) fn settle(api: &Api, root: &Path, st: &Stashed, applied: &Applied) {
                     k.owner = None;
                 }
                 // Dismissed while the write ran: a stash still kept gets its banner back.
-                None => drop(j.keep(KeptStash { id: 0, oid: Some(st.oid.clone()), stash_before: None, message: st.message.clone(), label: st.label.clone(), target: st.target.clone(), reason, created_ms: api.now(), owner: None })),
+                None => drop(j.keep(KeptStash {
+                    id: 0,
+                    oid: Some(st.oid.clone()),
+                    stash_before: None,
+                    message: st.message.clone(),
+                    label: st.label.clone(),
+                    target: st.target.clone(),
+                    reason,
+                    created_ms: api.now(),
+                    owner: None,
+                })),
             },
         })
     });
@@ -485,8 +581,12 @@ pub(crate) async fn restore_paused(cx: &mut WriteCx<'_>, k: KeptStash) -> Option
 /// paused merge or rebase's (it waits for the op to end).
 fn actionable(k: &KeptStash) -> Result<String, GbError> {
     match (&k.oid, k.reason) {
-        (_, KeptReason::Paused) => Err(GbError::new(GbErrorKind::InvalidInput, "That stash waits for the merge or rebase to finish")),
-        (_, KeptReason::Pending | KeptReason::AbortRunning) | (None, _) => Err(GbError::new(GbErrorKind::InvalidInput, "That stash's operation is still running")),
+        (_, KeptReason::Paused) => {
+            Err(GbError::new(GbErrorKind::InvalidInput, "That stash waits for the merge or rebase to finish"))
+        }
+        (_, KeptReason::Pending | KeptReason::AbortRunning) | (None, _) => {
+            Err(GbError::new(GbErrorKind::InvalidInput, "That stash's operation is still running"))
+        }
         (Some(oid), _) => Ok(oid.clone()),
     }
 }
@@ -535,7 +635,13 @@ impl WriteIntent for ApplyKept {
             return Err(precheck::repository_in_the_way(p, "restore"));
         }
         changed.extend(dirs.untracked);
-        let spec = (!changed.is_empty()).then(|| AutostashSpec { rule: AutostashRule::Paths(changed), target: None, op: self.label(), target_name: Some(self.label.clone()), moved: None });
+        let spec = (!changed.is_empty()).then(|| AutostashSpec {
+            rule: AutostashRule::Paths(changed),
+            target: None,
+            op: self.label(),
+            target_name: Some(self.label.clone()),
+            moved: None,
+        });
         Ok(Plan { autostash: spec, ..Plan::default() })
     }
 
@@ -550,13 +656,15 @@ impl WriteIntent for ApplyKept {
             store.update(|j| j.recovery.retain(|e| e.id != id))?;
             return Ok(());
         }
-        let kept = store.load()?.kept_mut(id).cloned().ok_or_else(|| GbError::stale("That notice is gone; refreshed"))?;
+        let kept =
+            store.load()?.kept_mut(id).cloned().ok_or_else(|| GbError::stale("That notice is gone; refreshed"))?;
         let oid = actionable(&kept)?;
         let applied = restore(cx, &oid, &kept.message, !self.without_index).await?;
         if let Applied::Refused { index: true, .. } = applied
             && !self.without_index
         {
-            return Err(GbError::new(GbErrorKind::Conflict, "git couldn't restore what was staged").with_detail(ErrorDetail::ApplyWithoutIndex));
+            return Err(GbError::new(GbErrorKind::Conflict, "git couldn't restore what was staged")
+                .with_detail(ErrorDetail::ApplyWithoutIndex));
         }
         let reason = kept_reason(&applied);
         store.update(|j| match reason {
@@ -595,15 +703,25 @@ impl WriteIntent for DropKept {
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<(), GbError> {
         let store = cx.api.journal(cx.root)?;
-        let kept = store.load()?.kept_mut(self.entry).cloned().ok_or_else(|| GbError::stale("That notice is gone; refreshed"))?;
+        let kept = store
+            .load()?
+            .kept_mut(self.entry)
+            .cloned()
+            .ok_or_else(|| GbError::stale("That notice is gone; refreshed"))?;
         let oid = actionable(&kept)?;
         // Only after content conflicts are its changes in the worktree: a refused, partial,
         // stopped or interrupted stash holds the only copy of some.
         if !kept.reason.droppable() {
-            return Err(GbError::new(GbErrorKind::InvalidInput, "Apply the stash first: it holds the only copy of some of those changes"));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                "Apply the stash first: it holds the only copy of some of those changes",
+            ));
         }
         if drop_by_oid(cx, &oid, &kept.message).await? {
-            return Err(GbError::other(format!("Stopped dropping the stash \"{}\"; it may still be listed", kept.message)));
+            return Err(GbError::other(format!(
+                "Stopped dropping the stash \"{}\"; it may still be listed",
+                kept.message
+            )));
         }
         let id = self.entry;
         store.update(|j| j.kept.retain(|k| k.id != id))?;
@@ -613,7 +731,14 @@ impl WriteIntent for DropKept {
 }
 
 /// `ApplyKeptStash`: a kept stash's Apply, or a recovery entry's Restore.
-pub(crate) async fn apply_kept(api: &Api, repo: u32, worktree: &str, entry: u64, without_index: bool, confirm_autostash: bool) -> Result<crate::write::types::WriteResult<()>, GbError> {
+pub(crate) async fn apply_kept(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    entry: u64,
+    without_index: bool,
+    confirm_autostash: bool,
+) -> Result<crate::write::types::WriteResult<()>, GbError> {
     let h = api.handle(repo)?;
     let root = api.worktree_dir(&h, worktree).await?;
     let mut j = api.journal(&root)?.load()?;
@@ -623,16 +748,36 @@ pub(crate) async fn apply_kept(api: &Api, repo: u32, worktree: &str, entry: u64,
             (k.label.clone(), None)
         }
         None => {
-            let e = j.recovery.iter().find(|e| e.id == entry).ok_or_else(|| GbError::stale("That notice is gone; refreshed"))?;
-            let snap = e.before.clone().ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Nothing to restore for that notice"))?;
+            let e = j
+                .recovery
+                .iter()
+                .find(|e| e.id == entry)
+                .ok_or_else(|| GbError::stale("That notice is gone; refreshed"))?;
+            let snap = e
+                .before
+                .clone()
+                .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Nothing to restore for that notice"))?;
             (e.label.clone(), Some(snap))
         }
     };
-    run_write(api, repo, worktree, Expect::default(), ApplyKept { entry, label, without_index, confirm_autostash, recovery }).await
+    run_write(
+        api,
+        repo,
+        worktree,
+        Expect::default(),
+        ApplyKept { entry, label, without_index, confirm_autostash, recovery },
+    )
+    .await
 }
 
 /// `DismissBanner`: × keeps the stash (an explicit choice); Drop stash drops it.
-pub(crate) async fn dismiss(api: &Api, repo: u32, worktree: &str, entry: u64, drop_stash: bool) -> Result<JournalState, GbError> {
+pub(crate) async fn dismiss(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    entry: u64,
+    drop_stash: bool,
+) -> Result<JournalState, GbError> {
     if drop_stash {
         return Ok(run_write(api, repo, worktree, Expect::default(), DropKept { entry }).await?.journal);
     }

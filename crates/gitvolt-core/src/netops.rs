@@ -8,12 +8,12 @@
 //! config from deleting local tags behind the user's back.
 
 use crate::api::Api;
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::{AppEvent, EventBus, OpKind, OpOutcome};
 use crate::git::GitInvocation;
 use crate::ops::{OpEntry, OpId};
-use gix::bstr::ByteSlice;
 use crate::payload::RepoSummary;
+use gix::bstr::ByteSlice;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -64,7 +64,9 @@ pub enum FetchOutcome {
         #[ts(type = "number")]
         op: u64,
     },
-    Skipped { reason: SkipReason },
+    Skipped {
+        reason: SkipReason,
+    },
 }
 
 /// The host of a git URL or scp-like address, without any userinfo (a token never reaches a reason).
@@ -80,7 +82,7 @@ fn url_host(url: &str) -> Option<String> {
 
 /// A short plain reason for one remote's stderr block.
 fn fetch_reason(block: &str) -> String {
-    use crate::error::{classify_stderr, GbErrorKind};
+    use crate::error::{GbErrorKind, classify_stderr};
     if classify_stderr(block) == GbErrorKind::AuthFailed {
         return "authentication failed".into();
     }
@@ -88,7 +90,9 @@ fn fetch_reason(block: &str) -> String {
         return "repository not found".into();
     }
     let host = block.lines().find_map(|l| {
-        if let Some(h) = l.split("Could not resolve host: ").nth(1).or_else(|| l.split("Could not resolve hostname ").nth(1)) {
+        if let Some(h) =
+            l.split("Could not resolve host: ").nth(1).or_else(|| l.split("Could not resolve hostname ").nth(1))
+        {
             return url_host(h.split([':', ' ']).next().unwrap_or(""));
         }
         let u = l.split("unable to access '").nth(1)?.split('\'').next()?;
@@ -108,7 +112,9 @@ pub(crate) fn failed_remotes(stderr: &str) -> Vec<crate::error::FailedRemote> {
     for l in stderr.lines() {
         if l.starts_with("Fetching ") {
             block.clear();
-        } else if let Some(name) = l.strip_prefix("error: Could not fetch ").or_else(|| l.strip_prefix("error: could not fetch ")) {
+        } else if let Some(name) =
+            l.strip_prefix("error: Could not fetch ").or_else(|| l.strip_prefix("error: could not fetch "))
+        {
             out.push(crate::error::FailedRemote { name: name.trim().to_string(), reason: fetch_reason(&block) });
             block.clear();
         } else {
@@ -135,7 +141,9 @@ fn ref_state(repo: &gix::ThreadSafeRepository) -> Result<BTreeMap<String, String
 }
 
 pub(crate) async fn ref_state_async(repo: gix::ThreadSafeRepository) -> Result<BTreeMap<String, String>, GbError> {
-    tokio::task::spawn_blocking(move || ref_state(&repo)).await.map_err(|e| GbError::other(format!("ref snapshot failed: {e}")))?
+    tokio::task::spawn_blocking(move || ref_state(&repo))
+        .await
+        .map_err(|e| GbError::other(format!("ref snapshot failed: {e}")))?
 }
 
 /// Forwards progress lines as `opProgress` events until the sender is dropped: at most one per
@@ -154,7 +162,8 @@ fn collapsed_phase(line: &str) -> Option<&str> {
         let after = &line[at + 1..];
         let rest = after.trim_start();
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        (rest.len() < after.len() && (1..=3).contains(&digits) && rest[digits..].starts_with("% (")).then(|| &line[..at])
+        (rest.len() < after.len() && (1..=3).contains(&digits) && rest[digits..].starts_with("% ("))
+            .then(|| &line[..at])
     })
 }
 
@@ -237,7 +246,11 @@ impl Thinned {
 /// `forward_progress`, also passing the lines on to `also` (a write's Activity output). Its
 /// progress lines are thinned like the events: a run of one phase's lines sends one at most every
 /// `TICK`, and always its last, the one Activity keeps; any other line goes at once, in order.
-pub(crate) fn forward_progress_to(bus: EventBus, op: OpId, also: Option<mpsc::UnboundedSender<String>>) -> (mpsc::UnboundedSender<String>, tokio::task::JoinHandle<()>) {
+pub(crate) fn forward_progress_to(
+    bus: EventBus,
+    op: OpId,
+    also: Option<mpsc::UnboundedSender<String>>,
+) -> (mpsc::UnboundedSender<String>, tokio::task::JoinHandle<()>) {
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let task = tokio::spawn(async move {
         let mut t = Thinned { bus, op, also, sent: None, pending: None, held: None, last_flush: None };
@@ -287,7 +300,11 @@ fn remove_failed_clone(dest: &Path, top: Option<&Path>) {
     let Some(top) = top else {
         for entry in std::fs::read_dir(dest).into_iter().flatten().flatten() {
             let p = entry.path();
-            let _ = if entry.file_type().is_ok_and(|t| t.is_dir()) { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+            let _ = if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                std::fs::remove_dir_all(&p)
+            } else {
+                std::fs::remove_file(&p)
+            };
         }
         return;
     };
@@ -308,7 +325,11 @@ pub(crate) fn user_cancelled(e: GbError, op: &OpEntry) -> GbError {
         return e;
     }
     let switches = op.ssh_switches();
-    let detail = if switches.is_empty() { e.detail.clone() } else { Some(crate::error::ErrorDetail::UseSsh { remotes: switches }) };
+    let detail = if switches.is_empty() {
+        e.detail.clone()
+    } else {
+        Some(crate::error::ErrorDetail::UseSsh { remotes: switches })
+    };
     GbError { kind: GbErrorKind::Cancelled, message: "Cancelled".into(), detail, ..e }
 }
 
@@ -319,7 +340,6 @@ fn prompt_dismissed(e: &GbError, op: &OpEntry) -> bool {
 
 /// Never the `ext::` transport (it runs an arbitrary command), whatever the config says.
 pub(crate) const NO_EXT: [&str; 2] = ["-c", "protocol.ext.allow=never"];
-
 
 /// The command as the activity log shows it: `git` and its argv (no environment), through
 /// the redactor so a URL's credentials never reach the log.
@@ -372,7 +392,11 @@ impl Api {
 
     /// `drop_compare_refs` without the event (a repository just opened has no graph yet): whether
     /// there was one.
-    pub(crate) async fn clear_compare_refs(&self, repo: &gix::ThreadSafeRepository, workdir: &Path) -> Result<bool, GbError> {
+    pub(crate) async fn clear_compare_refs(
+        &self,
+        repo: &gix::ThreadSafeRepository,
+        workdir: &Path,
+    ) -> Result<bool, GbError> {
         let repo = repo.clone();
         let names = tokio::task::spawn_blocking(move || -> Result<Vec<String>, GbError> {
             let repo = repo.to_thread_local();
@@ -395,12 +419,23 @@ impl Api {
     }
 
     /// `fetch`, of `remote` only when given (a remote just added), else `--all`.
-    pub(crate) async fn fetch_remote(&self, id: u32, background: bool, remote: Option<String>, mr_head: Option<crate::forge::MrHead>) -> Result<FetchOutcome, GbError> {
+    pub(crate) async fn fetch_remote(
+        &self,
+        id: u32,
+        background: bool,
+        remote: Option<String>,
+        mr_head: Option<crate::forge::MrHead>,
+    ) -> Result<FetchOutcome, GbError> {
         let h = self.handle(id)?;
         // An MR/PR's head is fetched from a named remote only.
         let refspec = match (&remote, mr_head) {
             (Some(r), Some(m)) => Some(m.refspec(r)),
-            (None, Some(_)) => return Err(GbError::new(GbErrorKind::InvalidInput, "Fetching a merge request's head needs its remote")),
+            (None, Some(_)) => {
+                return Err(GbError::new(
+                    GbErrorKind::InvalidInput,
+                    "Fetching a merge request's head needs its remote",
+                ));
+            }
             _ => None,
         };
         if let Some(r) = &remote {
@@ -425,10 +460,17 @@ impl Api {
         } else {
             // Cancelled while it waits (`cancelOp`, or the queue's ×), it leaves the queue at
             // once: `Cancelled`, which the UI keeps quiet, with no op started.
-            let ticket = writes.queue.enqueue(&format!("fetch {}", h.name), OpKind::Fetch, op.id).cancel_on(op.cancel.clone());
+            let ticket =
+                writes.queue.enqueue(&format!("fetch {}", h.name), OpKind::Fetch, op.id).cancel_on(op.cancel.clone());
             (None, Some(writes.queue.turn(ticket).await?))
         };
-        self.bus.emit(AppEvent::OpStarted { op: op.id, kind: OpKind::Fetch, repo: Some(id), label: h.name.clone(), interactive: op.interactive });
+        self.bus.emit(AppEvent::OpStarted {
+            op: op.id,
+            kind: OpKind::Fetch,
+            repo: Some(id),
+            label: h.name.clone(),
+            interactive: op.interactive,
+        });
         let mut command = None;
         let res = async {
             let before = ref_state_async(h.repo.clone()).await?;
@@ -439,8 +481,16 @@ impl Api {
             // failed background fetch doesn't empty it (git ≥ 2.29; the minimum is 2.40).
             let fetch_head = background.then_some("--no-write-fetch-head");
             // One remote (named last, after the options), or every remote.
-            let target: Vec<&str> = match &remote { Some(r) => ["--end-of-options", r.as_str()].into_iter().chain(refspec.as_deref()).collect(), None => vec!["--all"] };
-            let args: Vec<&str> = ["fetch", prune, "--no-prune-tags"].into_iter().chain(fetch_head).chain(["--progress"]).chain(target).collect();
+            let target: Vec<&str> = match &remote {
+                Some(r) => ["--end-of-options", r.as_str()].into_iter().chain(refspec.as_deref()).collect(),
+                None => vec!["--all"],
+            };
+            let args: Vec<&str> = ["fetch", prune, "--no-prune-tags"]
+                .into_iter()
+                .chain(fetch_head)
+                .chain(["--progress"])
+                .chain(target)
+                .collect();
             command = Some(display_command(&args));
             let inv = GitInvocation::new(&h.workdir, NO_EXT.into_iter().chain(args))
                 .timeout(None)
@@ -459,7 +509,11 @@ impl Api {
             // One Compare at a time: the MR heads fetched before it go, so none piles up.
             if let (Some(r), Some(m)) = (&remote, mr_head) {
                 let keep = m.local_ref(r);
-                let older: Vec<String> = before.keys().filter(|n| n.starts_with(crate::forge::COMPARE_REFS) && **n != keep).cloned().collect();
+                let older: Vec<String> = before
+                    .keys()
+                    .filter(|n| n.starts_with(crate::forge::COMPARE_REFS) && **n != keep)
+                    .cloned()
+                    .collect();
                 self.delete_refs(&h.workdir, &older).await?;
             }
             Ok::<(bool, _), GbError>((ref_state_async(h.repo.clone()).await? != before, server))
@@ -468,15 +522,25 @@ impl Api {
         // A background fetch that changed nothing lists only the remotes whose tag list is
         // unknown or old (`remote_tags::STALE_AFTER`): not a second connection to every remote
         // every interval.
-        let to_list = |remotes: Vec<String>, changed: bool| if background && !changed { self.remote_tags.stale(&h.common_dir, remotes, std::time::Instant::now()) } else { remotes };
+        let to_list = |remotes: Vec<String>, changed: bool| {
+            if background && !changed {
+                self.remote_tags.stale(&h.common_dir, remotes, std::time::Instant::now())
+            } else {
+                remotes
+            }
+        };
         let tags_changed = match &res {
             // A Compare's MR head isn't a fetch of the remote.
             _ if mr_head.is_some() || op.auth_denied() => false,
-            Ok((changed, _)) => self.refresh_remote_tags(&h, id, &to_list(fetched(&h.workdir, remote.as_ref()), *changed), &op.cancel).await,
+            Ok((changed, _)) => {
+                self.refresh_remote_tags(&h, id, &to_list(fetched(&h.workdir, remote.as_ref()), *changed), &op.cancel)
+                    .await
+            }
             // `fetch --all` goes on past a remote it can't fetch: the others' tags are still listed.
             Err(e) if e.kind != GbErrorKind::Cancelled && remote.is_none() => {
                 let failed = e.stderr.as_deref().map(failed_remotes).unwrap_or_default();
-                let fetched: Vec<String> = fetched(&h.workdir, None).into_iter().filter(|r| !failed.iter().any(|f| &f.name == r)).collect();
+                let fetched: Vec<String> =
+                    fetched(&h.workdir, None).into_iter().filter(|r| !failed.iter().any(|f| &f.name == r)).collect();
                 !failed.is_empty() && self.refresh_remote_tags(&h, id, &to_list(fetched, false), &op.cancel).await
             }
             Err(_) => false,
@@ -492,19 +556,39 @@ impl Api {
             // Cancelled by a user op: the next interval retries; nothing to show.
             // Any other cancel of a background fetch (no UI offers one: it shows nowhere)
             // reports the same, since the token can't tell who cancelled it.
-            Err(e) if background && e.kind == GbErrorKind::Cancelled && !op.prompt_cancelled() => (OpOutcome::Skipped, Ok(FetchOutcome::Skipped { reason: SkipReason::Busy })),
-            Err(e) if e.kind == GbErrorKind::Cancelled || prompt_dismissed(&e, &op) => (OpOutcome::Cancelled, Err(user_cancelled(e, &op))),
-            Err(_) if op.auth_denied() => (OpOutcome::Skipped, Ok(FetchOutcome::Skipped { reason: SkipReason::AuthRequired })),
+            Err(e) if background && e.kind == GbErrorKind::Cancelled && !op.prompt_cancelled() => {
+                (OpOutcome::Skipped, Ok(FetchOutcome::Skipped { reason: SkipReason::Busy }))
+            }
+            Err(e) if e.kind == GbErrorKind::Cancelled || prompt_dismissed(&e, &op) => {
+                (OpOutcome::Cancelled, Err(user_cancelled(e, &op)))
+            }
+            Err(_) if op.auth_denied() => {
+                (OpOutcome::Skipped, Ok(FetchOutcome::Skipped { reason: SkipReason::AuthRequired }))
+            }
             Err(e) => {
                 if tags_changed {
                     self.bus.emit(AppEvent::RefsUpdated { repo: id });
                 }
                 let remotes = e.stderr.as_deref().map(failed_remotes).unwrap_or_default();
-                (OpOutcome::Failed, Err(if remotes.is_empty() { e } else { e.with_detail(crate::error::ErrorDetail::FetchFailed { remotes }) }))
+                (
+                    OpOutcome::Failed,
+                    Err(if remotes.is_empty() {
+                        e
+                    } else {
+                        e.with_detail(crate::error::ErrorDetail::FetchFailed { remotes })
+                    }),
+                )
             }
         };
         let message = result.as_ref().err().map(|e| e.message.clone());
-        self.bus.emit(AppEvent::OpFinished { op: op.id, kind: OpKind::Fetch, repo: Some(id), outcome, message, command });
+        self.bus.emit(AppEvent::OpFinished {
+            op: op.id,
+            kind: OpKind::Fetch,
+            repo: Some(id),
+            outcome,
+            message,
+            command,
+        });
         if let Some(slot) = slot {
             slot.finish(result.as_ref().err(), &[]);
         }
@@ -521,9 +605,14 @@ impl Api {
         }
         let created = first_missing(&dest_path);
         if created.is_none() && !is_empty_dir(&dest_path) {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{dest} already exists and isn't an empty directory")));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{dest} already exists and isn't an empty directory"),
+            ));
         }
-        let parent = dest_path.parent().ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "The destination has no parent directory"))?;
+        let parent = dest_path
+            .parent()
+            .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "The destination has no parent directory"))?;
         std::fs::create_dir_all(parent)?;
         // git runs from `/`, never from a folder a clone created: a concurrent clone's cleanup may
         // remove one while it's still empty, and git can't work from a deleted cwd ("Unable to
@@ -531,7 +620,13 @@ impl Api {
         // absolute ones), so the cwd changes nothing else.
         let cwd = PathBuf::from("/");
         let op = self.ops.begin(OpKind::Clone, None, true);
-        self.bus.emit(AppEvent::OpStarted { op: op.id, kind: OpKind::Clone, repo: None, label: dest.clone(), interactive: op.interactive });
+        self.bus.emit(AppEvent::OpStarted {
+            op: op.id,
+            kind: OpKind::Clone,
+            repo: None,
+            label: dest.clone(),
+            interactive: op.interactive,
+        });
         let (tx, progress) = forward_progress(self.bus.clone(), op.id);
         let args = ["clone", "--progress", "--", url.as_str(), dest.as_str()];
         let command = Some(display_command(&args));
@@ -547,7 +642,9 @@ impl Api {
         let _ = progress.await;
         let (outcome, message) = match &res {
             Ok(_) => (OpOutcome::Ok, None),
-            Err(e) if e.kind == GbErrorKind::Cancelled || prompt_dismissed(e, &op) => (OpOutcome::Cancelled, Some("Cancelled".to_string())),
+            Err(e) if e.kind == GbErrorKind::Cancelled || prompt_dismissed(e, &op) => {
+                (OpOutcome::Cancelled, Some("Cancelled".to_string()))
+            }
             Err(e) => (OpOutcome::Failed, Some(e.message.clone())),
         };
         if res.is_err() {

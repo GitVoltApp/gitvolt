@@ -107,7 +107,12 @@ pub fn claim_from_env(launch: Option<&str>) -> Claim {
 }
 
 /// The escape hatch, then [`claim`] in the runtime dir `runtime_dir()` names.
-fn guard(multi: Option<&OsStr>, runtime_dir: impl FnOnce() -> std::io::Result<PathBuf>, config_dir: &Path, launch: Option<&str>) -> Claim {
+fn guard(
+    multi: Option<&OsStr>,
+    runtime_dir: impl FnOnce() -> std::io::Result<PathBuf>,
+    config_dir: &Path,
+    launch: Option<&str>,
+) -> Claim {
     if multi.is_some_and(|v| !v.is_empty() && v != "0") {
         return Claim::Unguarded(None);
     }
@@ -137,14 +142,20 @@ fn claim_within(runtime_dir: &Path, config_dir: &Path, launch: Option<&str>, pat
         match lock.try_lock() {
             Ok(()) => return become_primary(lock, socket),
             Err(std::fs::TryLockError::WouldBlock) => {}
-            Err(std::fs::TryLockError::Error(e)) => return Claim::Unguarded(Some(format!("can't lock {}: {e}", lock_path.display()))),
+            Err(std::fs::TryLockError::Error(e)) => {
+                return Claim::Unguarded(Some(format!("can't lock {}: {e}", lock_path.display())));
+            }
         }
         if let Ok(stream) = ipc::connect(&socket) {
             forward(stream, &OpenRequest { path: path.clone() });
             return Claim::Forwarded;
         }
         if Instant::now() >= deadline {
-            return Claim::Unguarded(Some(format!("another instance holds {} but doesn't answer on {}", lock_path.display(), socket.display())));
+            return Claim::Unguarded(Some(format!(
+                "another instance holds {} but doesn't answer on {}",
+                lock_path.display(),
+                socket.display()
+            )));
         }
         std::thread::sleep(RETRY);
     }
@@ -152,19 +163,27 @@ fn claim_within(runtime_dir: &Path, config_dir: &Path, launch: Option<&str>, pat
 
 /// A launch path made absolute against this process's working directory; none for a flag (`-…`).
 fn absolute_launch(launch: Option<&str>) -> Option<String> {
-    launch.filter(|p| !p.is_empty() && !p.starts_with('-')).map(|p| std::path::absolute(p).map(|a| a.to_string_lossy().into_owned()).unwrap_or_else(|_| p.to_string()))
+    launch
+        .filter(|p| !p.is_empty() && !p.starts_with('-'))
+        .map(|p| std::path::absolute(p).map(|a| a.to_string_lossy().into_owned()).unwrap_or_else(|_| p.to_string()))
 }
 
 fn open_lock(path: &Path) -> std::io::Result<File> {
     std::fs::create_dir_all(path.parent().unwrap_or(Path::new("/")))?;
-    crate::platform::fs::private_file(std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)).open(path)
+    crate::platform::fs::private_file(std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false))
+        .open(path)
 }
 
 /// With the lock held, any socket file there is a dead instance's: replace it with ours.
 fn become_primary(lock: File, socket: PathBuf) -> Claim {
     ipc::remove(&socket);
     match ipc::Listener::bind(&socket) {
-        Ok(listener) => Claim::Primary(Primary { _lock: lock, socket, listener: Mutex::new(Some(listener)), accept: Mutex::new(None) }),
+        Ok(listener) => Claim::Primary(Primary {
+            _lock: lock,
+            socket,
+            listener: Mutex::new(Some(listener)),
+            accept: Mutex::new(None),
+        }),
         Err(e) => Claim::Unguarded(Some(format!("can't listen on {}: {e}", socket.display()))),
     }
 }

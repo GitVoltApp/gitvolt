@@ -27,7 +27,7 @@ use crate::gravatar::USER_AGENT;
 use crate::time::unix_now;
 use gitvolt_core::error::{GbError, GbErrorKind};
 use gitvolt_core::forge::RateLimitState;
-use gitvolt_core::redact::{redact, Secret};
+use gitvolt_core::redact::{Secret, redact};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -37,7 +37,10 @@ mod response;
 
 use media::agent_for_downloads;
 pub use media::{DownloadTo, ImageFetch};
-pub use response::{body_message, limited_until, parse_link, parse_next_link, rate_headers, rate_limited_error, spent_until, status_error, RateHeaders};
+pub use response::{
+    RateHeaders, body_message, limited_until, parse_link, parse_next_link, rate_headers, rate_limited_error,
+    spent_until, status_error,
+};
 
 pub const ETAG_ENTRIES: usize = 256;
 pub const MAX_BODY: u64 = 8 * 1024 * 1024;
@@ -121,7 +124,8 @@ pub struct HttpResponse {
 
 impl HttpResponse {
     pub fn json<T: serde::de::DeserializeOwned>(&self, host: &str) -> Result<T, GbError> {
-        serde_json::from_slice(&self.body).map_err(|e| GbError::other(format!("{host} sent something GitVolt couldn't read: {e}")))
+        serde_json::from_slice(&self.body)
+            .map_err(|e| GbError::other(format!("{host} sent something GitVolt couldn't read: {e}")))
     }
 }
 
@@ -153,12 +157,13 @@ pub fn same_origin(a: &str, b: &str) -> bool {
 /// isn't under `<x>/github`.
 pub fn under(url: &str, base: &str) -> bool {
     let base = base.trim_end_matches('/');
-    same_origin(url, base) && (url == base || url.starts_with(&format!("{base}/")) || url.starts_with(&format!("{base}?")))
+    same_origin(url, base)
+        && (url == base || url.starts_with(&format!("{base}/")) || url.starts_with(&format!("{base}?")))
 }
 
 /// A 403 (the token works but isn't allowed this), as opposed to a 401 (the token is rejected).
 /// Core's, so the hub tells them apart too.
-pub use gitvolt_core::forge::{is_forbidden, FORBIDDEN_MARK as REFUSED};
+pub use gitvolt_core::forge::{FORBIDDEN_MARK as REFUSED, is_forbidden};
 
 #[derive(Debug)]
 struct Cached {
@@ -296,7 +301,10 @@ impl HttpClient {
     }
 
     fn generation(&self) -> u64 {
-        self.inner.generation.load(std::sync::atomic::Ordering::SeqCst).wrapping_add(self.inner.changes.as_ref().map_or(0, |c| c()))
+        self.inner
+            .generation
+            .load(std::sync::atomic::Ordering::SeqCst)
+            .wrapping_add(self.inner.changes.as_ref().map_or(0, |c| c()))
     }
 
     /// Nothing cached is fresh any more: the next GET of each asks the forge (a write, or a
@@ -313,7 +321,9 @@ impl HttpClient {
 
     /// Less than `FRESH_SECS` since `mark`, and no write (or outside change) since.
     pub fn still_fresh(&self, mark: (u64, u64)) -> bool {
-        !self.inner.fresh.is_zero() && mark.0 == self.generation() && self.now_ms().saturating_sub(mark.1) < self.inner.fresh.as_millis() as u64
+        !self.inner.fresh.is_zero()
+            && mark.0 == self.generation()
+            && self.now_ms().saturating_sub(mark.1) < self.inner.fresh.as_millis() as u64
     }
 
     fn now_ms(&self) -> u64 {
@@ -328,7 +338,9 @@ impl HttpClient {
 
     fn is_fresh(&self, c: &Cached) -> bool {
         use std::sync::atomic::Ordering::SeqCst;
-        !self.inner.fresh.is_zero() && c.generation.load(SeqCst) == self.generation() && self.now_ms().saturating_sub(c.validated_ms.load(SeqCst)) < self.inner.fresh.as_millis() as u64
+        !self.inner.fresh.is_zero()
+            && c.generation.load(SeqCst) == self.generation()
+            && self.now_ms().saturating_sub(c.validated_ms.load(SeqCst)) < self.inner.fresh.as_millis() as u64
     }
 
     pub fn host(&self) -> &str {
@@ -338,7 +350,11 @@ impl HttpClient {
     /// What this client did since the last call: requests sent, 304s, GETs answered from memory.
     pub fn take_stats(&self) -> gitvolt_core::forge::RequestStats {
         use std::sync::atomic::Ordering::SeqCst;
-        gitvolt_core::forge::RequestStats { sent: self.inner.sent.swap(0, SeqCst), not_modified: self.inner.not_modified.swap(0, SeqCst), fresh: self.inner.fresh_hits.swap(0, SeqCst) }
+        gitvolt_core::forge::RequestStats {
+            sent: self.inner.sent.swap(0, SeqCst),
+            not_modified: self.inner.not_modified.swap(0, SeqCst),
+            fresh: self.inner.fresh_hits.swap(0, SeqCst),
+        }
     }
 
     /// Grows whenever a kept answer changes (a new body): `export` would give something new only
@@ -362,7 +378,14 @@ impl HttpClient {
             .filter(|k| wanted(k))
             .filter_map(|k| {
                 let c = etags.map.get(k)?;
-                Some(gitvolt_core::forge::StoredResponse { key: k.clone(), etag: c.etag.clone(), body: String::from_utf8(c.body.to_vec()).ok()?, next_page: c.next_page.clone(), last_page: c.last_page.clone(), poll_interval_secs: c.poll_interval_secs })
+                Some(gitvolt_core::forge::StoredResponse {
+                    key: k.clone(),
+                    etag: c.etag.clone(),
+                    body: String::from_utf8(c.body.to_vec()).ok()?,
+                    next_page: c.next_page.clone(),
+                    last_page: c.last_page.clone(),
+                    poll_interval_secs: c.poll_interval_secs,
+                })
             })
             .collect()
     }
@@ -373,10 +396,20 @@ impl HttpClient {
         let mut etags = self.inner.etags.lock().expect("etags poisoned");
         for e in entries {
             let url = e.key.split('\n').next().unwrap_or_default();
-            if !under(url, &self.inner.cfg.api_base) || e.body.len() > MAX_CACHED_BODY || etags.map.contains_key(&e.key) {
+            if !under(url, &self.inner.cfg.api_base) || e.body.len() > MAX_CACHED_BODY || etags.map.contains_key(&e.key)
+            {
                 continue;
             }
-            let c = Cached { etag: e.etag, body: Arc::new(e.body.into_bytes()), poll_interval_secs: e.poll_interval_secs, next_page: e.next_page.filter(|n| under(n, &self.inner.cfg.api_base)), last_page: e.last_page.filter(|n| under(n, &self.inner.cfg.api_base)), oauth_scopes: None, validated_ms: Default::default(), generation: std::sync::atomic::AtomicU64::new(u64::MAX) };
+            let c = Cached {
+                etag: e.etag,
+                body: Arc::new(e.body.into_bytes()),
+                poll_interval_secs: e.poll_interval_secs,
+                next_page: e.next_page.filter(|n| under(n, &self.inner.cfg.api_base)),
+                last_page: e.last_page.filter(|n| under(n, &self.inner.cfg.api_base)),
+                oauth_scopes: None,
+                validated_ms: Default::default(),
+                generation: std::sync::atomic::AtomicU64::new(u64::MAX),
+            };
             etags.put(e.key, c);
         }
     }
@@ -384,7 +417,11 @@ impl HttpClient {
     /// `path` (starting with `/`) under the API base, or a full URL (a next page). Anything else
     /// comes back unchanged, and `send` refuses it: a request never leaves the API base.
     pub fn url(&self, path: &str) -> String {
-        if path.starts_with('/') && !path.starts_with("//") { format!("{}{path}", self.inner.cfg.api_base) } else { path.to_string() }
+        if path.starts_with('/') && !path.starts_with("//") {
+            format!("{}{path}", self.inner.cfg.api_base)
+        } else {
+            path.to_string()
+        }
     }
 
     pub fn rate_limit(&self) -> RateLimitState {
@@ -404,7 +441,12 @@ impl HttpClient {
     }
 
     /// A write: never cached, never conditional.
-    pub async fn send_json(&self, method: Method, path: &str, body: &serde_json::Value) -> Result<HttpResponse, GbError> {
+    pub async fn send_json(
+        &self,
+        method: Method,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<HttpResponse, GbError> {
         self.request(method, path, Some(body.to_string().into_bytes()), None).await
     }
 
@@ -424,11 +466,21 @@ impl HttpClient {
     }
 
     /// `get_pages` with `get_as`'s `Accept`.
-    pub async fn get_pages_as(&self, path: &str, max_pages: usize, accept: &'static str) -> Result<Vec<serde_json::Value>, GbError> {
+    pub async fn get_pages_as(
+        &self,
+        path: &str,
+        max_pages: usize,
+        accept: &'static str,
+    ) -> Result<Vec<serde_json::Value>, GbError> {
         self.pages(path, max_pages, Some(accept)).await
     }
 
-    async fn pages(&self, path: &str, max_pages: usize, accept: Option<&'static str>) -> Result<Vec<serde_json::Value>, GbError> {
+    async fn pages(
+        &self,
+        path: &str,
+        max_pages: usize,
+        accept: Option<&'static str>,
+    ) -> Result<Vec<serde_json::Value>, GbError> {
         let mut out = Vec::new();
         let mut next = Some(path.to_string());
         for _ in 0..max_pages {
@@ -442,16 +494,33 @@ impl HttpClient {
     }
 
     fn redirect_target(&self, from: &str, raw: &Raw) -> Result<String, GbError> {
-        let loc = raw.headers.get("location").ok_or_else(|| GbError::other(format!("{} redirected the request without saying where", self.host())))?;
-        resolve_location(from, loc).ok_or_else(|| GbError::other(format!("{} sent a redirect GitVolt couldn't follow", self.host())))
+        let loc = raw
+            .headers
+            .get("location")
+            .ok_or_else(|| GbError::other(format!("{} redirected the request without saying where", self.host())))?;
+        resolve_location(from, loc)
+            .ok_or_else(|| GbError::other(format!("{} sent a redirect GitVolt couldn't follow", self.host())))
     }
 
-    async fn request(&self, method: Method, path: &str, body: Option<Vec<u8>>, accept: Option<&'static str>) -> Result<HttpResponse, GbError> {
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+        accept: Option<&'static str>,
+    ) -> Result<HttpResponse, GbError> {
         self.request_with(method, path, body, accept, true).await
     }
 
     /// `cached`: a GET answers from (and fills) the ETag cache.
-    async fn request_with(&self, method: Method, path: &str, body: Option<Vec<u8>>, accept: Option<&'static str>, cached: bool) -> Result<HttpResponse, GbError> {
+    async fn request_with(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+        accept: Option<&'static str>,
+        cached: bool,
+    ) -> Result<HttpResponse, GbError> {
         let url = self.url(path);
         // Another representation (GitHub's `full`) of the same URL has its own ETag and body.
         let key = match accept {
@@ -478,11 +547,32 @@ impl HttpClient {
         out
     }
 
-    async fn request_flight(&self, method: Method, url: String, key: String, body: Option<Vec<u8>>, accept: Option<&'static str>, cached: bool) -> Result<HttpResponse, GbError> {
-        let snapshot = if method == Method::Get && cached { self.inner.etags.lock().expect("etags poisoned").map.get(&key).cloned() } else { None };
+    async fn request_flight(
+        &self,
+        method: Method,
+        url: String,
+        key: String,
+        body: Option<Vec<u8>>,
+        accept: Option<&'static str>,
+        cached: bool,
+    ) -> Result<HttpResponse, GbError> {
+        let snapshot = if method == Method::Get && cached {
+            self.inner.etags.lock().expect("etags poisoned").map.get(&key).cloned()
+        } else {
+            None
+        };
         if let Some(c) = snapshot.as_ref().filter(|c| self.is_fresh(c)) {
             self.inner.fresh_hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return Ok(HttpResponse { status: 200, body: c.body.clone(), not_modified: true, poll_interval_secs: c.poll_interval_secs, next_page: c.next_page.clone(), last_page: c.last_page.clone(), oauth_scopes: c.oauth_scopes.clone(), etag: true });
+            return Ok(HttpResponse {
+                status: 200,
+                body: c.body.clone(),
+                not_modified: true,
+                poll_interval_secs: c.poll_interval_secs,
+                next_page: c.next_page.clone(),
+                last_page: c.last_page.clone(),
+                oauth_scopes: c.oauth_scopes.clone(),
+                etag: true,
+            });
         }
         // A GraphQL query reads: only a mutation (or a REST write) ends what's fresh.
         let write = method != Method::Get && !body.as_deref().is_some_and(|b| is_graphql_query(&url, b));
@@ -508,9 +598,19 @@ impl HttpClient {
     }
 
     /// An API request: refused unless under the API base, then redirects handled by hand.
-    async fn send(&self, method: Method, url: &str, body: Option<Vec<u8>>, etag: Option<String>, accept: Option<&'static str>) -> Result<Raw, GbError> {
+    async fn send(
+        &self,
+        method: Method,
+        url: &str,
+        body: Option<Vec<u8>>,
+        etag: Option<String>,
+        accept: Option<&'static str>,
+    ) -> Result<Raw, GbError> {
         if !under(url, &self.inner.cfg.api_base) {
-            return Err(GbError::other(format!("GitVolt refused to send {}'s token to an address outside its API", self.host())));
+            return Err(GbError::other(format!(
+                "GitVolt refused to send {}'s token to an address outside its API",
+                self.host()
+            )));
         }
         let raw = self.once(method, url, body, etag, true, MAX_BODY, accept).await?;
         if !is_redirect(raw.status) {
@@ -521,7 +621,10 @@ impl HttpClient {
         }
         let target = self.redirect_target(url, &raw)?;
         if !under(&target, &self.inner.cfg.api_base) {
-            return Err(GbError::other(format!("{} redirected the request somewhere else; GitVolt didn't follow it", self.host())));
+            return Err(GbError::other(format!(
+                "{} redirected the request somewhere else; GitVolt didn't follow it",
+                self.host()
+            )));
         }
         let again = self.once(Method::Get, &target, None, None, true, MAX_BODY, accept).await?;
         if is_redirect(again.status) {
@@ -533,7 +636,16 @@ impl HttpClient {
     /// One request, no redirects: fails fast while limited (checked again once a permit is held),
     /// and keeps the permit until the blocking call is done.
     #[allow(clippy::too_many_arguments)]
-    async fn once(&self, method: Method, url: &str, body: Option<Vec<u8>>, etag: Option<String>, auth: bool, limit: u64, accept: Option<&'static str>) -> Result<Raw, GbError> {
+    async fn once(
+        &self,
+        method: Method,
+        url: &str,
+        body: Option<Vec<u8>>,
+        etag: Option<String>,
+        auth: bool,
+        limit: u64,
+        accept: Option<&'static str>,
+    ) -> Result<Raw, GbError> {
         // Only the API's own origin: an avatar host that's down says nothing about the forge.
         let api = same_origin(url, &self.inner.cfg.api_base);
         self.gate(api)?;
@@ -552,7 +664,9 @@ impl HttpClient {
                 Ok(_) => *down = None,
                 // Only a connection that couldn't be made: a slow but live API (a read timeout,
                 // an answer cut short) fails that request and leaves the gate open.
-                Err(f) if f.unreachable => *down = Some(((self.inner.clock)().saturating_add(NETWORK_COOLDOWN_SECS), f.error.message.clone())),
+                Err(f) if f.unreachable => {
+                    *down = Some(((self.inner.clock)().saturating_add(NETWORK_COOLDOWN_SECS), f.error.message.clone()))
+                }
                 Err(_) => {}
             }
         }
@@ -565,7 +679,10 @@ impl HttpClient {
         if let Some(until) = self.inner.rate.lock().expect("rate state poisoned").limited_until.filter(|u| *u > now) {
             return Err(rate_limited_error(self.host(), until, now));
         }
-        if api && let Some((_, message)) = self.inner.down.lock().expect("network state poisoned").as_ref().filter(|(until, _)| *until > now) {
+        if api
+            && let Some((_, message)) =
+                self.inner.down.lock().expect("network state poisoned").as_ref().filter(|(until, _)| *until > now)
+        {
             return Err(GbError::new(GbErrorKind::Network, message.clone()));
         }
         Ok(())
@@ -598,20 +715,30 @@ impl HttpClient {
         }
     }
 
-    fn finish(&self, method: Method, key: String, raw: Raw, snapshot: Option<Arc<Cached>>, cached: bool) -> Result<HttpResponse, GbError> {
+    fn finish(
+        &self,
+        method: Method,
+        key: String,
+        raw: Raw,
+        snapshot: Option<Arc<Cached>>,
+        cached: bool,
+    ) -> Result<HttpResponse, GbError> {
         let host = self.host();
         let get = |n: &str| raw.headers.get(n).cloned();
         self.observe(&raw)?;
-        let poll_interval_secs = get("poll-interval").or_else(|| get("x-poll-interval")).and_then(|v| v.trim().parse().ok());
+        let poll_interval_secs =
+            get("poll-interval").or_else(|| get("x-poll-interval")).and_then(|v| v.trim().parse().ok());
         #[cfg(test)]
         let link = get("link").map(|l| self.inner.link_rewrite.as_ref().map(|f| f(&l)).unwrap_or(l));
         #[cfg(not(test))]
         let link = get("link");
         let next_page = link.as_deref().and_then(parse_next_link).filter(|n| under(n, &self.inner.cfg.api_base));
-        let last_page = link.as_deref().and_then(|l| parse_link(l, "last")).filter(|n| under(n, &self.inner.cfg.api_base));
+        let last_page =
+            link.as_deref().and_then(|l| parse_link(l, "last")).filter(|n| under(n, &self.inner.cfg.api_base));
         let oauth_scopes = get("x-oauth-scopes");
         if raw.status == 304 && method == Method::Get {
-            let c = snapshot.ok_or_else(|| GbError::other(format!("{host} answered 304 for a request GitVolt has no copy of")))?;
+            let c = snapshot
+                .ok_or_else(|| GbError::other(format!("{host} answered 304 for a request GitVolt has no copy of")))?;
             {
                 let mut etags = self.inner.etags.lock().expect("etags poisoned");
                 if let Some(pos) = etags.order.iter().position(|u| *u == key) {
@@ -620,7 +747,16 @@ impl HttpClient {
                 }
             }
             self.validated(&c);
-            return Ok(HttpResponse { status: 200, body: c.body.clone(), not_modified: true, poll_interval_secs: poll_interval_secs.or(c.poll_interval_secs), next_page: c.next_page.clone(), last_page: last_page.or_else(|| c.last_page.clone()), oauth_scopes: oauth_scopes.or_else(|| c.oauth_scopes.clone()), etag: true });
+            return Ok(HttpResponse {
+                status: 200,
+                body: c.body.clone(),
+                not_modified: true,
+                poll_interval_secs: poll_interval_secs.or(c.poll_interval_secs),
+                next_page: c.next_page.clone(),
+                last_page: last_page.or_else(|| c.last_page.clone()),
+                oauth_scopes: oauth_scopes.or_else(|| c.oauth_scopes.clone()),
+                etag: true,
+            });
         }
         if !(200..300).contains(&raw.status) {
             return Err(status_error(host, raw.status, &raw.body));
@@ -633,13 +769,31 @@ impl HttpClient {
             && body.len() <= MAX_CACHED_BODY
             && let Some(etag) = etag
         {
-            let c = Cached { etag, body: body.clone(), poll_interval_secs, next_page: next_page.clone(), last_page: last_page.clone(), oauth_scopes: oauth_scopes.clone(), validated_ms: Default::default(), generation: Default::default() };
+            let c = Cached {
+                etag,
+                body: body.clone(),
+                poll_interval_secs,
+                next_page: next_page.clone(),
+                last_page: last_page.clone(),
+                oauth_scopes: oauth_scopes.clone(),
+                validated_ms: Default::default(),
+                generation: Default::default(),
+            };
             self.validated(&c);
             self.inner.etags.lock().expect("etags poisoned").put(key, c);
             self.inner.stored.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
         tracing::debug!(target: "gitvolt_forge::http", host, method = method.as_str(), status = raw.status, "forge request");
-        Ok(HttpResponse { status: raw.status, body, not_modified: false, poll_interval_secs, next_page, last_page, oauth_scopes, etag: has_etag })
+        Ok(HttpResponse {
+            status: raw.status,
+            body,
+            not_modified: false,
+            poll_interval_secs,
+            next_page,
+            last_page,
+            oauth_scopes,
+            etag: has_etag,
+        })
     }
 }
 
@@ -681,7 +835,8 @@ fn is_graphql_query(url: &str, body: &[u8]) -> bool {
     }
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else { return false };
     let doc = v["query"].as_str().unwrap_or_default().trim_start();
-    doc.starts_with('{') || doc.strip_prefix("query").is_some_and(|rest| rest.starts_with(|c: char| !c.is_alphanumeric() && c != '_'))
+    doc.starts_with('{')
+        || doc.strip_prefix("query").is_some_and(|rest| rest.starts_with(|c: char| !c.is_alphanumeric() && c != '_'))
 }
 
 fn is_redirect(status: u16) -> bool {
@@ -691,7 +846,14 @@ fn is_redirect(status: u16) -> bool {
 /// An answer larger than `limit`: its size isn't read past the cap.
 fn too_large(host: &str, limit: u64) -> GbError {
     let mb = limit / (1024 * 1024);
-    GbError::new(GbErrorKind::Network, if mb > 0 { format!("{host}'s answer is larger than {mb} MB") } else { format!("{host}'s answer is larger than {limit} bytes") })
+    GbError::new(
+        GbErrorKind::Network,
+        if mb > 0 {
+            format!("{host}'s answer is larger than {mb} MB")
+        } else {
+            format!("{host}'s answer is larger than {limit} bytes")
+        },
+    )
 }
 
 /// A request that failed, and whether no connection could be made at all.
@@ -714,14 +876,26 @@ fn connect_failed(e: &ureq::Error) -> bool {
     match e {
         ureq::Error::HostNotFound | ureq::Error::ConnectionFailed | ureq::Error::Tls(_) => true,
         ureq::Error::Timeout(t) => matches!(t, ureq::Timeout::Resolve | ureq::Timeout::Connect),
-        ureq::Error::Io(io) => matches!(io.kind(), K::ConnectionRefused | K::HostUnreachable | K::NetworkUnreachable | K::AddrNotAvailable | K::InvalidData),
+        ureq::Error::Io(io) => matches!(
+            io.kind(),
+            K::ConnectionRefused | K::HostUnreachable | K::NetworkUnreachable | K::AddrNotAvailable | K::InvalidData
+        ),
         _ => false,
     }
 }
 
 impl Inner {
     #[allow(clippy::too_many_arguments)]
-    fn send_blocking(&self, method: Method, url: &str, body: Option<Vec<u8>>, if_none_match: Option<String>, auth: bool, limit: u64, accept: Option<&'static str>) -> Result<Raw, Box<Failed>> {
+    fn send_blocking(
+        &self,
+        method: Method,
+        url: &str,
+        body: Option<Vec<u8>>,
+        if_none_match: Option<String>,
+        auth: bool,
+        limit: u64,
+        accept: Option<&'static str>,
+    ) -> Result<Raw, Box<Failed>> {
         let host = &self.cfg.host;
         let mut b = ureq::http::Request::builder().method(method.as_str()).uri(url);
         if auth && let Some(t) = &self.cfg.token {
@@ -741,14 +915,27 @@ impl Inner {
             b = b.header("If-None-Match", e.as_str());
         }
         let bad = |e: ureq::http::Error| GbError::other(format!("couldn't build a request to {host}: {e}"));
-        let unreachable = |e: ureq::Error| Box::new(Failed { unreachable: connect_failed(&e), error: GbError::new(GbErrorKind::Network, format!("Couldn't reach {host}: {}", redact(&e.to_string()))) });
+        let unreachable = |e: ureq::Error| {
+            Box::new(Failed {
+                unreachable: connect_failed(&e),
+                error: GbError::new(GbErrorKind::Network, format!("Couldn't reach {host}: {}", redact(&e.to_string()))),
+            })
+        };
         let mut resp = match body {
-            Some(bytes) => self.agent.run(b.header("Content-Type", "application/json").body(bytes).map_err(bad)?).map_err(unreachable)?,
+            Some(bytes) => self
+                .agent
+                .run(b.header("Content-Type", "application/json").body(bytes).map_err(bad)?)
+                .map_err(unreachable)?,
             None => self.agent.run(b.body(()).map_err(bad)?).map_err(unreachable)?,
         };
         let status = resp.status().as_u16();
-        let headers = resp.headers().iter().filter_map(|(k, v)| Some((k.as_str().to_ascii_lowercase(), v.to_str().ok()?.to_string()))).collect();
-        let declared: Option<u64> = resp.headers().get("content-length").and_then(|v| v.to_str().ok()?.trim().parse().ok());
+        let headers = resp
+            .headers()
+            .iter()
+            .filter_map(|(k, v)| Some((k.as_str().to_ascii_lowercase(), v.to_str().ok()?.to_string())))
+            .collect();
+        let declared: Option<u64> =
+            resp.headers().get("content-length").and_then(|v| v.to_str().ok()?.trim().parse().ok());
         if declared.is_some_and(|n| n > limit) {
             return Err(Box::new(Failed { unreachable: false, error: too_large(host, limit) }));
         }
@@ -759,7 +946,10 @@ impl Inner {
         }
         let body = resp.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| match e {
             ureq::Error::BodyExceedsLimit(_) => too_large(host, limit),
-            e => GbError::new(GbErrorKind::Network, format!("Couldn't reach {host}: the answer was cut short ({})", redact(&e.to_string()))),
+            e => GbError::new(
+                GbErrorKind::Network,
+                format!("Couldn't reach {host}: the answer was cut short ({})", redact(&e.to_string())),
+            ),
         })?;
         Ok(Raw { status, body, headers })
     }

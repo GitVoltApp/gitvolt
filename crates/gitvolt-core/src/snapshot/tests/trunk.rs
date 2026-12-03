@@ -70,7 +70,11 @@ async fn a_same_named_local_branch_is_the_pin_whatever_its_upstream() {
     r.git(&["branch", "-q", "--set-upstream-to", "origin/other", "main"]);
     assert_eq!(pins(&r, BuildOptions::default()).await, ["refs/heads/main", "refs/remotes/origin/other"]);
     r.git(&["branch", "-q", "--track", "trunk", "origin/main"]);
-    assert_eq!(pins(&r, BuildOptions::default()).await, ["refs/heads/trunk", "refs/remotes/origin/main"], "tracking T comes first");
+    assert_eq!(
+        pins(&r, BuildOptions::default()).await,
+        ["refs/heads/trunk", "refs/remotes/origin/main"],
+        "tracking T comes first"
+    );
 }
 
 /// An explicit pin pairs like the default: a local branch with its upstream, a remote
@@ -84,8 +88,16 @@ async fn an_explicit_pin_pairs_with_its_counterpart() {
     r.push("hotfix");
     let pair = ["refs/heads/hotfix", "refs/remotes/origin/hotfix"];
     assert_eq!(pins(&r, pin("refs/heads/hotfix")).await, pair, "a local pin: its upstream");
-    assert_eq!(pins(&r, pin("refs/remotes/origin/hotfix")).await, pair, "a remote pin: the local branch tracking it, still first");
-    assert!(pins(&r, BuildOptions { pinned_ref: Some("refs/heads/hotfix".into()), no_pin: true, ..Default::default() }).await.is_empty());
+    assert_eq!(
+        pins(&r, pin("refs/remotes/origin/hotfix")).await,
+        pair,
+        "a remote pin: the local branch tracking it, still first"
+    );
+    assert!(
+        pins(&r, BuildOptions { pinned_ref: Some("refs/heads/hotfix".into()), no_pin: true, ..Default::default() })
+            .await
+            .is_empty()
+    );
 }
 
 /// A remote branch several local branches track: the one named like it, else the first by
@@ -121,7 +133,8 @@ async fn a_local_only_repo_pins_its_local_main() {
 async fn nonexistent_pinned_ref_override_reports_no_trunk() {
     let r = TestRepo::new();
     fixtures::basic(&r);
-    let g = build(&r, BuildOptions { pinned_ref: Some("refs/heads/does-not-exist".into()), ..Default::default() }).await;
+    let g =
+        build(&r, BuildOptions { pinned_ref: Some("refs/heads/does-not-exist".into()), ..Default::default() }).await;
     assert!(g.pinned_refs.is_empty());
     assert!(!g.rows.is_empty());
 }

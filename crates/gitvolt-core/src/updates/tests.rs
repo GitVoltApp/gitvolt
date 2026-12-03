@@ -11,7 +11,11 @@ fn sha(bytes: &[u8]) -> String {
 }
 
 fn asset(name: &str) -> GhAsset {
-    GhAsset { name: name.into(), size: PAYLOAD.len() as u64, browser_download_url: format!("https://downloads.example/{name}") }
+    GhAsset {
+        name: name.into(),
+        size: PAYLOAD.len() as u64,
+        browser_download_url: format!("https://downloads.example/{name}"),
+    }
 }
 
 fn release(tag: &str, assets: &[&str]) -> GhRelease {
@@ -49,12 +53,30 @@ impl UpdateSource for FakeSource {
         Box::pin(async move { r })
     }
     fn fetch<'a>(&'a self, url: &'a str) -> ForgeFuture<'a, Vec<u8>> {
-        let r = self.files.lock().unwrap().get(url).cloned().ok_or_else(|| GbError::new(GbErrorKind::NotFound, "not found"));
+        let r = self
+            .files
+            .lock()
+            .unwrap()
+            .get(url)
+            .cloned()
+            .ok_or_else(|| GbError::new(GbErrorKind::NotFound, "not found"));
         Box::pin(async move { r })
     }
-    fn download<'a>(&'a self, url: &'a str, dest: &'a Path, progress: DownloadProgress, cancel: Arc<AtomicBool>) -> ForgeFuture<'a, u64> {
+    fn download<'a>(
+        &'a self,
+        url: &'a str,
+        dest: &'a Path,
+        progress: DownloadProgress,
+        cancel: Arc<AtomicBool>,
+    ) -> ForgeFuture<'a, u64> {
         Box::pin(async move {
-            let bytes = self.files.lock().unwrap().get(url).cloned().ok_or_else(|| GbError::new(GbErrorKind::NotFound, "not found"))?;
+            let bytes = self
+                .files
+                .lock()
+                .unwrap()
+                .get(url)
+                .cloned()
+                .ok_or_else(|| GbError::new(GbErrorKind::NotFound, "not found"))?;
             std::fs::write(dest, &bytes[..bytes.len() / 2])?;
             progress(bytes.len() as u64 / 2);
             while self.hang.load(Ordering::SeqCst) && !cancel.load(Ordering::SeqCst) {
@@ -86,7 +108,14 @@ impl UpdateRunner for FakeRunner {
         let answer = *self.answer.lock().unwrap();
         Box::pin(async move {
             match answer {
-                Some(code) => Ok(RunOutput { code: Some(code), output: if code == 0 { String::new() } else { "\nWARNING: apt does not have a stable CLI interface. Use with caution in scripts.\n\nE: Sub-process /usr/bin/dpkg returned an error code (1)\n".into() } }),
+                Some(code) => Ok(RunOutput {
+                    code: Some(code),
+                    output: if code == 0 {
+                        String::new()
+                    } else {
+                        "\nWARNING: apt does not have a stable CLI interface. Use with caution in scripts.\n\nE: Sub-process /usr/bin/dpkg returned an error code (1)\n".into()
+                    },
+                }),
                 None => Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no pkexec")),
             }
         })
@@ -118,7 +147,13 @@ fn setup_at(kind: InstallKind, current: &str, source: Arc<FakeSource>, exe: impl
     let runner = Arc::new(FakeRunner { answer: Mutex::new(Some(0)), ..Default::default() });
     let bus = EventBus::new();
     let events = bus.subscribe();
-    let cfg = UpdateConfig { source: source.clone(), runner: runner.clone(), dir: dir.path().join("updates"), kind, exe: Some(exe(dir.path())) };
+    let cfg = UpdateConfig {
+        source: source.clone(),
+        runner: runner.clone(),
+        dir: dir.path().join("updates"),
+        kind,
+        exe: Some(exe(dir.path())),
+    };
     Setup { updates: Arc::new(Updates::new(cfg, current, bus)), source, runner, dir, events }
 }
 
@@ -143,7 +178,9 @@ async fn settled(u: &Updates) -> UpdateState {
 }
 
 fn files(dir: &Path) -> Vec<String> {
-    let mut v: Vec<String> = std::fs::read_dir(dir).map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
     v.sort();
     v
 }
@@ -154,7 +191,14 @@ async fn a_newer_release_is_offered_with_this_installs_package() {
     let state = s.updates.check(false, 1000).await.unwrap();
     let UpdateState::Available { release } = &state else { panic!("{state:?}") };
     assert_eq!((release.version.as_str(), release.name.as_str()), ("0.3.0", "GitVolt 0.3.0"));
-    assert_eq!(release.notes, [VersionNotes { version: "0.3.0".into(), published_at: Some("2026-10-07T12:00:00Z".into()), notes: "## Added\n- Updates".into() }]);
+    assert_eq!(
+        release.notes,
+        [VersionNotes {
+            version: "0.3.0".into(),
+            published_at: Some("2026-10-07T12:00:00Z".into()),
+            notes: "## Added\n- Updates".into()
+        }]
+    );
     assert_eq!(release.asset, Some(UpdateAsset { name: DEB.into(), size: PAYLOAD.len() as u64 }));
     assert_eq!(release.url, "https://github.example/GitVoltApp/gitvolt/releases/tag/v0.3.0");
     assert!(matches!(s.events.recv().await.unwrap(), AppEvent::UpdateChanged { state: UpdateState::Checking }));
@@ -166,7 +210,12 @@ async fn a_newer_release_is_offered_with_this_installs_package() {
 
 #[tokio::test]
 async fn an_update_across_three_releases_carries_all_their_notes_newest_first() {
-    let list = vec![release("v0.2.1", &[]), release("v0.3.0", &[DEB, "SHA256SUMS"]), release("v0.2.2", &[]), release("v0.2.0", &[])];
+    let list = vec![
+        release("v0.2.1", &[]),
+        release("v0.3.0", &[DEB, "SHA256SUMS"]),
+        release("v0.2.2", &[]),
+        release("v0.2.0", &[]),
+    ];
     let s = setup(InstallKind::Deb, "0.2.0", FakeSource::with(list, &good_sums()));
     let UpdateState::Available { release } = s.updates.check(false, 1000).await.unwrap() else { panic!() };
     assert_eq!(release.version, "0.3.0");
@@ -178,16 +227,33 @@ async fn an_update_across_three_releases_carries_all_their_notes_newest_first() 
 async fn skipped_versions_notes_follow_the_pre_release_setting_and_skip_drafts() {
     let pre = |tag: &str| GhRelease { prerelease: true, ..release(tag, &[]) };
     let draft = |tag: &str| GhRelease { draft: true, ..release(tag, &[]) };
-    let list = vec![release("v1.6.1", &[]), pre("v1.7.0-rc.1"), release("v1.6.0", &[]), pre("v1.6.0-rc.1"), draft("v1.5.2"), release("v1.5.1", &[]), release("v1.5.0", &[]), release("v1.4.0", &[])];
+    let list = vec![
+        release("v1.6.1", &[]),
+        pre("v1.7.0-rc.1"),
+        release("v1.6.0", &[]),
+        pre("v1.6.0-rc.1"),
+        draft("v1.5.2"),
+        release("v1.5.1", &[]),
+        release("v1.5.0", &[]),
+        release("v1.4.0", &[]),
+    ];
     let notes = |include_pre| {
         let s = setup(InstallKind::Deb, "1.5.0", FakeSource::with(list.clone(), &good_sums()));
         async move {
-            let UpdateState::Available { release } = s.updates.check(include_pre, 1000).await.unwrap() else { panic!() };
+            let UpdateState::Available { release } = s.updates.check(include_pre, 1000).await.unwrap() else {
+                panic!()
+            };
             (release.version.clone(), release.notes.iter().map(|n| n.version.clone()).collect::<Vec<_>>())
         }
     };
     assert_eq!(notes(false).await, ("1.6.1".into(), vec!["1.6.1".to_string(), "1.6.0".into(), "1.5.1".into()]));
-    assert_eq!(notes(true).await, ("1.7.0-rc.1".into(), vec!["1.7.0-rc.1".to_string(), "1.6.1".into(), "1.6.0".into(), "1.6.0-rc.1".into(), "1.5.1".into()]));
+    assert_eq!(
+        notes(true).await,
+        (
+            "1.7.0-rc.1".into(),
+            vec!["1.7.0-rc.1".to_string(), "1.6.1".into(), "1.6.0".into(), "1.6.0-rc.1".into(), "1.5.1".into()]
+        )
+    );
 }
 
 #[tokio::test]
@@ -253,14 +319,20 @@ async fn failed_download(sums: &str, assets: &[&str]) -> (String, Vec<String>) {
 #[tokio::test]
 async fn a_checksum_mismatch_deletes_the_download() {
     let (message, left) = failed_download(&format!("{}  {DEB}\n", "1".repeat(64)), &[DEB, "SHA256SUMS"]).await;
-    assert_eq!(message, "The download doesn't match its checksum in SHA256SUMS, so GitVolt deleted it and won't install it.");
+    assert_eq!(
+        message,
+        "The download doesn't match its checksum in SHA256SUMS, so GitVolt deleted it and won't install it."
+    );
     assert!(left.is_empty(), "{left:?}");
 }
 
 #[tokio::test]
 async fn a_package_missing_from_the_sums_is_deleted() {
     let (message, left) = failed_download(&format!("{}  other.deb\n", sha(PAYLOAD)), &[DEB, "SHA256SUMS"]).await;
-    assert_eq!(message, format!("SHA256SUMS doesn't list {DEB}, so GitVolt deleted the download and won't install it."));
+    assert_eq!(
+        message,
+        format!("SHA256SUMS doesn't list {DEB}, so GitVolt deleted the download and won't install it.")
+    );
     assert!(left.is_empty(), "{left:?}");
 }
 
@@ -304,7 +376,10 @@ async fn a_cancelled_download_is_removed_and_the_update_offered_again() {
 async fn ready(kind: InstallKind) -> Setup {
     let mut releases = deb_release();
     releases[0].assets.extend([asset("GitVolt_0.3.0_x64.msi"), asset("GitVolt_0.3.0_x64-setup.exe")]);
-    let source = FakeSource::with(releases, &format!("{}  {DEB}\n{0}  GitVolt_0.3.0_x64.msi\n{0}  GitVolt_0.3.0_x64-setup.exe\n", sha(PAYLOAD)));
+    let source = FakeSource::with(
+        releases,
+        &format!("{}  {DEB}\n{0}  GitVolt_0.3.0_x64.msi\n{0}  GitVolt_0.3.0_x64-setup.exe\n", sha(PAYLOAD)),
+    );
     for name in ["GitVolt_0.3.0_x64.msi", "GitVolt_0.3.0_x64-setup.exe"] {
         source.files.lock().unwrap().insert(format!("https://downloads.example/{name}"), PAYLOAD.to_vec());
     }
@@ -346,7 +421,11 @@ async fn a_cancelled_password_prompt_or_no_pkexec_shows_the_command_to_run() {
     *s.runner.answer.lock().unwrap() = Some(100);
     let InstallOutcome::Manual { reason, output, .. } = s.updates.install().await.unwrap() else { panic!() };
     assert_eq!(reason, "The install failed (exit 100).");
-    assert_eq!(output.as_deref(), Some("E: Sub-process /usr/bin/dpkg returned an error code (1)"), "apart from the reason, less apt's CLI notice");
+    assert_eq!(
+        output.as_deref(),
+        Some("E: Sub-process /usr/bin/dpkg returned an error code (1)"),
+        "apart from the reason, less apt's CLI notice"
+    );
     assert!(s.updates.restart().is_err(), "nothing installed: no restart");
     assert_eq!(s.runner.quits.load(Ordering::SeqCst), 0);
 }
@@ -356,7 +435,11 @@ async fn arch_installs_with_pacman() {
     let mut releases = deb_release();
     releases[0].assets = vec![asset("GitVolt-0.3.0-1-x86_64.pkg.tar.zst"), asset("SHA256SUMS")];
     let source = FakeSource::with(releases, &format!("{}  GitVolt-0.3.0-1-x86_64.pkg.tar.zst\n", sha(PAYLOAD)));
-    source.files.lock().unwrap().insert("https://downloads.example/GitVolt-0.3.0-1-x86_64.pkg.tar.zst".into(), PAYLOAD.to_vec());
+    source
+        .files
+        .lock()
+        .unwrap()
+        .insert("https://downloads.example/GitVolt-0.3.0-1-x86_64.pkg.tar.zst".into(), PAYLOAD.to_vec());
     let s = setup(InstallKind::Arch, "0.2.0", source);
     s.updates.check(false, 1).await.unwrap();
     s.updates.start_download().unwrap();
@@ -365,7 +448,10 @@ async fn arch_installs_with_pacman() {
     let InstallOutcome::Manual { command, .. } = s.updates.install().await.unwrap() else { panic!() };
     let file = s.dir.path().join("updates").join("GitVolt-0.3.0-1-x86_64.pkg.tar.zst");
     assert_eq!(command, format!("sudo pacman -U {}", super::install::quote(&file.display().to_string())));
-    assert_eq!(s.runner.ran.lock().unwrap()[0].display(), format!("pkexec pacman -U --noconfirm {}", super::install::quote(&file.display().to_string())));
+    assert_eq!(
+        s.runner.ran.lock().unwrap()[0].display(),
+        format!("pkexec pacman -U --noconfirm {}", super::install::quote(&file.display().to_string()))
+    );
 }
 
 #[tokio::test]
@@ -384,7 +470,11 @@ async fn an_rpm_install_takes_the_rpm_and_installs_it_through_pkexec() {
     assert_eq!(s.updates.install().await.unwrap(), InstallOutcome::Installed);
     let ran = s.runner.ran.lock().unwrap().clone();
     assert_eq!(ran, [install_command(InstallKind::Rpm, &file, None).unwrap()], "this system's dnf, zypper or rpm");
-    assert_eq!((ran[0].program.as_str(), ran[0].args.last()), ("pkexec", Some(&file.display().to_string())), "the absolute path, one argument");
+    assert_eq!(
+        (ran[0].program.as_str(), ran[0].args.last()),
+        ("pkexec", Some(&file.display().to_string())),
+        "the absolute path, one argument"
+    );
     s.updates.restart().unwrap();
     assert_eq!(s.runner.quits.load(Ordering::SeqCst), 1, "restarts as a .deb does");
     // A cancelled password prompt: pkexec's refusal, and the sudo command to run instead.
@@ -443,10 +533,20 @@ async fn a_dmg_replaces_the_running_bundle_then_restarts_it() {
     std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
     assert_eq!(s.updates.install().await.unwrap(), InstallOutcome::Installed);
     let ran = s.runner.ran.lock().unwrap().clone();
-    assert_eq!(ran, [install_command(InstallKind::Dmg, &file, Some(&app)).unwrap()], "the script over this bundle, as this user");
-    assert!(s.runner.spawned.lock().unwrap().is_empty() && s.runner.quits.load(Ordering::SeqCst) == 0, "GitVolt stays open until Restart");
+    assert_eq!(
+        ran,
+        [install_command(InstallKind::Dmg, &file, Some(&app)).unwrap()],
+        "the script over this bundle, as this user"
+    );
+    assert!(
+        s.runner.spawned.lock().unwrap().is_empty() && s.runner.quits.load(Ordering::SeqCst) == 0,
+        "GitVolt stays open until Restart"
+    );
     s.updates.restart().unwrap();
-    assert_eq!(s.runner.spawned.lock().unwrap()[0], relaunch_command(&app.join("Contents/MacOS/GitVolt"), std::process::id()));
+    assert_eq!(
+        s.runner.spawned.lock().unwrap()[0],
+        relaunch_command(&app.join("Contents/MacOS/GitVolt"), std::process::id())
+    );
 }
 
 #[cfg(unix)]
@@ -472,7 +572,11 @@ async fn a_bundle_gitvolt_cant_replace_gets_the_manual_steps() {
     let (s, file) = dmg_ready(|dir| dir.join("target/release/GitVolt")).await;
     let InstallOutcome::Manual { command, reason, .. } = s.updates.install().await.unwrap() else { panic!() };
     assert_eq!(command, format!("open {}", super::install::quote(&file.display().to_string())));
-    assert!(reason.contains("isn't running from GitVolt.app") && reason.ends_with("drag GitVolt to Applications, replacing the old one."), "{reason}");
+    assert!(
+        reason.contains("isn't running from GitVolt.app")
+            && reason.ends_with("drag GitVolt to Applications, replacing the old one."),
+        "{reason}"
+    );
     assert!(s.runner.ran.lock().unwrap().is_empty());
 
     // In a folder this user can't write to, as /Applications without admin rights.
@@ -515,13 +619,29 @@ async fn a_check_during_a_download_leaves_it_alone() {
 
 #[test]
 fn states_serialize_as_the_ui_reads_them() {
-    let release = UpdateRelease { version: "0.3.0".into(), name: "GitVolt 0.3.0".into(), notes: Vec::new(), url: "u".into(), prerelease: false, published_at: None, asset: Some(UpdateAsset { name: DEB.into(), size: 9 }) };
+    let release = UpdateRelease {
+        version: "0.3.0".into(),
+        name: "GitVolt 0.3.0".into(),
+        notes: Vec::new(),
+        url: "u".into(),
+        prerelease: false,
+        published_at: None,
+        asset: Some(UpdateAsset { name: DEB.into(), size: 9 }),
+    };
     assert_eq!(serde_json::to_value(UpdateState::UpToDate).unwrap(), serde_json::json!({"state": "upToDate"}));
     assert_eq!(
         serde_json::to_value(UpdateState::Downloading { release, received: 3, total: 9 }).unwrap(),
         serde_json::json!({"state": "downloading", "received": 3, "total": 9, "release": {"version": "0.3.0", "name": "GitVolt 0.3.0", "notes": [], "url": "u", "prerelease": false, "publishedAt": null, "asset": {"name": DEB, "size": 9}}})
     );
-    assert_eq!(serde_json::to_value(InstallOutcome::Manual { command: "c".into(), reason: "r".into(), output: Some("o".into()) }).unwrap(), serde_json::json!({"outcome": "manual", "command": "c", "reason": "r", "output": "o"}));
+    assert_eq!(
+        serde_json::to_value(InstallOutcome::Manual {
+            command: "c".into(),
+            reason: "r".into(),
+            output: Some("o".into())
+        })
+        .unwrap(),
+        serde_json::json!({"outcome": "manual", "command": "c", "reason": "r", "output": "o"})
+    );
 }
 
 #[tokio::test]
@@ -538,8 +658,15 @@ async fn relaunch_app_restarts_gitvolt_with_no_update_installed() {
     let dir = tempfile::tempdir().unwrap();
     let runner = Arc::new(FakeRunner::default());
     let exe = PathBuf::from("/usr/share/GitVolt/gitvolt");
-    let cfg = UpdateConfig { source: FakeSource::with(vec![], ""), runner: runner.clone(), dir: dir.path().join("updates"), kind: InstallKind::Deb, exe: Some(exe.clone()) };
-    let cli = crate::git::GitCli::new(Arc::new(crate::log::CommandLog::new(10))).with_env(crate::testing::isolated_git_env());
+    let cfg = UpdateConfig {
+        source: FakeSource::with(vec![], ""),
+        runner: runner.clone(),
+        dir: dir.path().join("updates"),
+        kind: InstallKind::Deb,
+        exe: Some(exe.clone()),
+    };
+    let cli =
+        crate::git::GitCli::new(Arc::new(crate::log::CommandLog::new(10))).with_env(crate::testing::isolated_git_env());
     let api = crate::api::Api::new(cli, None).with_updates(cfg);
     let restart: crate::api::Request = serde_json::from_value(serde_json::json!({"method": "updateRestart"})).unwrap();
     assert!(api.dispatch(restart).await.is_err(), "an update's Restart still needs one installed");
@@ -555,7 +682,13 @@ async fn relaunch_app_restarts_gitvolt_with_no_update_installed() {
 fn relaunch_without_the_binary_s_path_asks_to_start_it_again() {
     let dir = tempfile::tempdir().unwrap();
     let runner = Arc::new(FakeRunner::default());
-    let cfg = UpdateConfig { source: FakeSource::with(vec![], ""), runner: runner.clone(), dir: dir.path().join("updates"), kind: InstallKind::Deb, exe: None };
+    let cfg = UpdateConfig {
+        source: FakeSource::with(vec![], ""),
+        runner: runner.clone(),
+        dir: dir.path().join("updates"),
+        kind: InstallKind::Deb,
+        exe: None,
+    };
     let updates = Updates::new(cfg, "0.2.0", EventBus::new());
     assert!(updates.relaunch().unwrap_err().message.contains("start it again yourself"));
     assert_eq!(runner.quits.load(Ordering::SeqCst), 0, "GitVolt stays open");

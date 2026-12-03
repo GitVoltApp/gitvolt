@@ -94,7 +94,11 @@ mod tests {
     #[tokio::test]
     async fn asks_forgejos_version_then_gitlabs() {
         let forgejo = TestServer::start(|_, head| {
-            if head.starts_with("get /api/v1/version ") { Canned::json(403, r#"{"message":"Only signed in user is allowed to call APIs."}"#) } else { Canned::json(404, "{}") }
+            if head.starts_with("get /api/v1/version ") {
+                Canned::json(403, r#"{"message":"Only signed in user is allowed to call APIs."}"#)
+            } else {
+                Canned::json(404, "{}")
+            }
         });
         let b = forgejo.base.clone();
         assert_eq!(tokio::task::spawn_blocking(move || detect(&b)).await.unwrap(), Some(ForgeKind::Forgejo));
@@ -102,7 +106,11 @@ mod tests {
         assert!(heads.iter().all(|h| !h.contains("authorization") && !h.contains("cookie")), "no token, no cookie");
 
         let gitlab = TestServer::start(|_, head| {
-            if head.starts_with("get /api/v4/version ") { Canned::json(401, r#"{"message":"401 Unauthorized"}"#) } else { Canned::json(302, "") }
+            if head.starts_with("get /api/v4/version ") {
+                Canned::json(401, r#"{"message":"401 Unauthorized"}"#)
+            } else {
+                Canned::json(302, "")
+            }
         });
         let b = gitlab.base.clone();
         assert_eq!(tokio::task::spawn_blocking(move || detect(&b)).await.unwrap(), Some(ForgeKind::GitLab));
@@ -125,7 +133,11 @@ mod tests {
         asked.borrow_mut().clear();
         let gitlab = |path: &str| -> Option<(u16, String)> {
             asked.borrow_mut().push(path.to_string());
-            Some(if path == "/api/v4/version" { (401, r#"{"message":"401 Unauthorized"}"#.into()) } else { (404, "Not found.".into()) })
+            Some(if path == "/api/v4/version" {
+                (401, r#"{"message":"401 Unauthorized"}"#.into())
+            } else {
+                (404, "Not found.".into())
+            })
         };
         assert_eq!(probe(gitlab), Some(ForgeKind::GitLab));
         assert_eq!(*asked.borrow(), ["/api/v1/version", "/api/v4/version"]);

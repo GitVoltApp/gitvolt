@@ -39,14 +39,27 @@ impl ProgressTap {
 
 /// One `opProgress` per `TICK` at most; `on_poll` runs every `poll_every` until git is done, then
 /// once more: nothing once the write ends.
-pub(crate) fn tap(bus: EventBus, op: u64, phase: &'static str, branch: Option<String>, out: mpsc::UnboundedSender<String>, poll_every: Duration, mut on_poll: impl FnMut() + Send + 'static) -> ProgressTap {
+pub(crate) fn tap(
+    bus: EventBus,
+    op: u64,
+    phase: &'static str,
+    branch: Option<String>,
+    out: mpsc::UnboundedSender<String>,
+    poll_every: Duration,
+    mut on_poll: impl FnMut() + Send + 'static,
+) -> ProgressTap {
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let task = tokio::spawn(async move {
         let mut last: Option<(u32, u32)> = None;
         let mut sent: Option<(u32, u32)> = None;
         let emit = |s: (u32, u32)| {
             let percent = Some(((u64::from(s.0) * 100) / u64::from(s.1.max(1))).min(100) as u8);
-            bus.emit(AppEvent::OpProgress { op, phase: phase.to_string(), percent, step: Some(ProgressStep { n: s.0, m: s.1, branch: branch.clone() }) });
+            bus.emit(AppEvent::OpProgress {
+                op,
+                phase: phase.to_string(),
+                percent,
+                step: Some(ProgressStep { n: s.0, m: s.1, branch: branch.clone() }),
+            });
         };
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -74,7 +87,9 @@ pub(crate) fn tap(bus: EventBus, op: u64, phase: &'static str, branch: Option<St
                 _ = poll.tick() => on_poll(),
             }
         }
-        if last != sent && let Some(s) = last {
+        if last != sent
+            && let Some(s) = last
+        {
             emit(s);
         }
         on_poll();

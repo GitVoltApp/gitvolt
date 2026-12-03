@@ -34,7 +34,8 @@ pub(crate) async fn git_identity(cli: &GitCli, root: Option<&Path>) -> Result<Gi
         None => {
             let temp = std::env::temp_dir();
             let dir = temp.join("gitvolt-identity");
-            std::fs::create_dir_all(&dir).map_err(|e| GbError::other(format!("couldn't create {}: {e}", dir.display())))?;
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| GbError::other(format!("couldn't create {}: {e}", dir.display())))?;
             (dir, Some(temp))
         }
     };
@@ -49,7 +50,13 @@ pub(crate) async fn git_identity(cli: &GitCli, root: Option<&Path>) -> Result<Gi
     // An unset key exits 1 and a malformed value 128: neither is worth failing the card for.
     let config = |args: &[&str]| {
         let inv = inv(args).ok_exit(1);
-        async move { cli.run(inv).await.ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|s| !s.is_empty()) }
+        async move {
+            cli.run(inv)
+                .await
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .filter(|s| !s.is_empty())
+        }
     };
     let signing = if config(&["config", "--get", "--type=bool", "commit.gpgSign"]).await.as_deref() == Some("true") {
         let format = config(&["config", "--get", "gpg.format"]).await.unwrap_or_else(|| "openpgp".into());
@@ -68,12 +75,18 @@ mod tests {
 
     /// A runner whose environment names nobody: the tests' own `GIT_AUTHOR_*` would win over config.
     fn cli() -> GitCli {
-        let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1"), ("LC_ALL", "C")].into_iter().map(|(k, v)| (k.into(), v.into())).collect();
-        GitCli::new(Arc::new(crate::log::CommandLog::new(100))).with_env(env).with_command_hook(Arc::new(|cmd: &mut std::process::Command| {
-            for var in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"] {
-                cmd.env_remove(var);
-            }
-        }))
+        let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1"), ("LC_ALL", "C")]
+            .into_iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .collect();
+        GitCli::new(Arc::new(crate::log::CommandLog::new(100))).with_env(env).with_command_hook(Arc::new(
+            |cmd: &mut std::process::Command| {
+                for var in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"]
+                {
+                    cmd.env_remove(var);
+                }
+            },
+        ))
     }
 
     fn robin() -> Option<CommitIdentity> {

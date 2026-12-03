@@ -37,7 +37,10 @@ fn parses_after_the_marker_and_drops_shell_noise() {
 #[tokio::test]
 async fn captures_from_a_shell() {
     let dir = tempfile::tempdir().unwrap();
-    let shell = fake_shell(dir.path(), "echo noise\nprintf '%s\\n' __GITVOLT_ENV_START__\nprintf 'SSH_AUTH_SOCK=/run/agent.sock\\0GB_X=y\\0'");
+    let shell = fake_shell(
+        dir.path(),
+        "echo noise\nprintf '%s\\n' __GITVOLT_ENV_START__\nprintf 'SSH_AUTH_SOCK=/run/agent.sock\\0GB_X=y\\0'",
+    );
     let env = ShellEnv::with_shell(shell, Duration::from_secs(2));
     assert!(env.captured().is_none(), "nothing yet: the capture hasn't run");
     let vars = env.get().await.expect("captured");
@@ -70,7 +73,10 @@ async fn a_missing_shell_is_none() {
 #[tokio::test]
 async fn the_capture_shell_starts_through_the_child_env_hook() {
     let dir = tempfile::tempdir().unwrap();
-    let shell = fake_shell(dir.path(), "printf '%s\\n' __GITVOLT_ENV_START__\nprintf 'GB_HOOKED=%s\\0GB_GONE=%s\\0' \"$GB_HOOKED\" \"${GB_GONE-unset}\"");
+    let shell = fake_shell(
+        dir.path(),
+        "printf '%s\\n' __GITVOLT_ENV_START__\nprintf 'GB_HOOKED=%s\\0GB_GONE=%s\\0' \"$GB_HOOKED\" \"${GB_GONE-unset}\"",
+    );
     let hook: ChildEnvHook = Arc::new(|cmd: &mut std::process::Command| {
         cmd.env("GB_HOOKED", "yes").env_remove("GB_GONE");
     });
@@ -86,7 +92,10 @@ async fn the_capture_shell_starts_through_the_child_env_hook() {
 #[tokio::test]
 async fn private_app_env_is_dropped_from_the_capture() {
     let dir = tempfile::tempdir().unwrap();
-    let shell = fake_shell(dir.path(), "printf '%s\\n' __GITVOLT_ENV_START__\nprintf 'CHROME_DEVEL_SANDBOX=/leak\\0GITVOLT_OPEN=/leak\\0GB_KEEP=1\\0'");
+    let shell = fake_shell(
+        dir.path(),
+        "printf '%s\\n' __GITVOLT_ENV_START__\nprintf 'CHROME_DEVEL_SANDBOX=/leak\\0GITVOLT_OPEN=/leak\\0GB_KEEP=1\\0'",
+    );
     let vars = ShellEnv::with_shell(shell, Duration::from_secs(2)).get().await.expect("captured");
     assert!(get(&vars, "CHROME_DEVEL_SANDBOX").is_none() && get(&vars, "GITVOLT_OPEN").is_none());
     assert_eq!(get(&vars, "GB_KEEP").unwrap(), "1");
@@ -157,7 +166,11 @@ async fn a_shell_started_early_is_collected_by_the_first_get() {
     );
     let env = ShellEnv::with_shell(shell, Duration::from_secs(2));
     let path = std::env::var_os("PATH").unwrap_or_default();
-    env.start(vec![("PATH".into(), path), ("GB_GIVEN".into(), "early".into()), ("GITVOLT_OPEN".into(), "/leak".into())]);
+    env.start(vec![
+        ("PATH".into(), path),
+        ("GB_GIVEN".into(), "early".into()),
+        ("GITVOLT_OPEN".into(), "/leak".into()),
+    ]);
     env.start(Vec::new()); // once only
     let vars = env.get().await.expect("captured");
     assert_eq!(get(&vars, "GB_GIVEN").unwrap(), "early");
@@ -189,7 +202,10 @@ async fn concurrent_callers_wait_for_the_one_capture() {
     let count = dir.path().join("runs");
     let shell = fake_shell(
         dir.path(),
-        &format!("echo x >> '{}'\nsleep 0.2\nprintf '%s\\n' __GITVOLT_ENV_START__\nprintf 'GB_X=y\\0'", crate::platform::fs::to_git_path(&count)),
+        &format!(
+            "echo x >> '{}'\nsleep 0.2\nprintf '%s\\n' __GITVOLT_ENV_START__\nprintf 'GB_X=y\\0'",
+            crate::platform::fs::to_git_path(&count)
+        ),
     );
     let env = ShellEnv::with_shell(shell, Duration::from_secs(2));
     let (a, b) = tokio::join!(env.get(), env.get());

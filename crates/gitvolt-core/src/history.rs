@@ -117,7 +117,19 @@ struct HistoryWalk {
 
 impl HistoryWalk {
     async fn start(api: &Api, root: &std::path::Path, path: &str, rev: &str) -> Result<Self, GbError> {
-        let args = ["log", "--no-show-signature", "--follow", "-M", "--name-status", "-z", LOG_FORMAT, "--end-of-options", rev, "--", path];
+        let args = [
+            "log",
+            "--no-show-signature",
+            "--follow",
+            "-M",
+            "--name-status",
+            "-z",
+            LOG_FORMAT,
+            "--end-of-options",
+            rev,
+            "--",
+            path,
+        ];
         let stream = api.cli.stream(GitInvocation::new(root, args).env("GIT_LITERAL_PATHSPECS", "1")).await?;
         Ok(Self { stream, tail: Vec::new(), cur: path.to_string(), rows: VecDeque::new(), served: 0, done: false })
     }
@@ -126,7 +138,8 @@ impl HistoryWalk {
     async fn fill(&mut self, n: usize) -> Result<(), GbError> {
         let mut buf = vec![0u8; READ_CHUNK];
         while self.rows.len() < n && !self.done {
-            let k = self.stream.read(&mut buf).await.map_err(|e| GbError::new(GbErrorKind::Io, format!("git log: {e}")))?;
+            let k =
+                self.stream.read(&mut buf).await.map_err(|e| GbError::new(GbErrorKind::Io, format!("git log: {e}")))?;
             if k == 0 {
                 self.done = true;
                 let last = std::mem::take(&mut self.tail);
@@ -196,7 +209,8 @@ impl HistoryWalks {
         let evicted = {
             let mut map = self.lock();
             map.insert(key.clone(), Parked { walk, ticket, at: Instant::now() });
-            let oldest = (map.len() > WALKS_MAX).then(|| map.iter().min_by_key(|(_, p)| p.at).map(|(k, _)| k.clone())).flatten();
+            let oldest =
+                (map.len() > WALKS_MAX).then(|| map.iter().min_by_key(|(_, p)| p.at).map(|(k, _)| k.clone())).flatten();
             oldest.and_then(|k| map.remove(&k))
         };
         drop(evicted);
@@ -230,7 +244,15 @@ impl HistoryWalks {
 /// literal pathspecs so `[`, `*` or `:` in a name are just characters. The first page starts a
 /// walk (a reopened history sees the branch as it is now); the next ones go on with it, or with
 /// a new one cut at `skip` when it's gone (closed, idle, another page asked for).
-pub(crate) async fn file_history(api: &Api, repo: u32, worktree: &str, path: String, rev: Option<String>, skip: u32, limit: u32) -> Result<FileHistoryPage, GbError> {
+pub(crate) async fn file_history(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    path: String,
+    rev: Option<String>,
+    skip: u32,
+    limit: u32,
+) -> Result<FileHistoryPage, GbError> {
     check_relative(&path)?;
     if let Some(r) = rev.as_deref().filter(|r| r.starts_with('-')) {
         return Err(option_like(r));
@@ -277,12 +299,16 @@ fn parse_follow_records(out: &[u8], cur: &mut String) -> Vec<FileHistoryRow> {
     let mut rows = Vec::new();
     for rec in text.split('\x1e').filter(|r| !r.trim().is_empty()) {
         let mut f = rec.split('\0');
-        let (Some(sha), Some(parents), Some(author), Some(email), Some(time), Some(summary)) = (f.next(), f.next(), f.next(), f.next(), f.next(), f.next()) else {
+        let (Some(sha), Some(parents), Some(author), Some(email), Some(time), Some(summary)) =
+            (f.next(), f.next(), f.next(), f.next(), f.next(), f.next())
+        else {
             continue;
         };
         let change: Vec<&str> = f.map(|s| s.trim_start_matches('\n')).filter(|s| !s.is_empty()).collect();
         let (status, here, old_path) = match change.as_slice() {
-            [st, old, new, ..] if st.starts_with('R') || st.starts_with('C') => (st[..1].to_string(), new.to_string(), Some(old.to_string())),
+            [st, old, new, ..] if st.starts_with('R') || st.starts_with('C') => {
+                (st[..1].to_string(), new.to_string(), Some(old.to_string()))
+            }
             [st, p, ..] => (st[..1].to_string(), p.to_string(), None),
             _ => (String::new(), cur.clone(), None),
         };
@@ -305,14 +331,21 @@ fn parse_follow_records(out: &[u8], cur: &mut String) -> Vec<FileHistoryRow> {
 /// `path` at `rev`, line by line. The UI caches it per (rev, path). `--incremental` names each
 /// line group once (`--porcelain` repeats a header per line and every line's text: 4.5 MB for a
 /// 50,000-line file, against 11 KB).
-pub(crate) async fn blame(api: &Api, repo: u32, worktree: &str, rev: String, path: String) -> Result<BlamePayload, GbError> {
+pub(crate) async fn blame(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    rev: String,
+    path: String,
+) -> Result<BlamePayload, GbError> {
     check_relative(&path)?;
     if rev.starts_with('-') {
         return Err(option_like(&rev));
     }
     let h = api.handle(repo)?;
     let root = api.worktree_dir(&h, worktree).await?;
-    let out = api.cli.run(GitInvocation::new(&root, ["blame", "--incremental", rev.as_str(), "--", path.as_str()])).await?;
+    let out =
+        api.cli.run(GitInvocation::new(&root, ["blame", "--incremental", rev.as_str(), "--", path.as_str()])).await?;
     Ok(parse_blame_incremental(&out.stdout))
 }
 
@@ -340,13 +373,23 @@ pub(crate) fn parse_blame_incremental(out: &[u8]) -> BlamePayload {
         let first = parts.next().unwrap_or("");
         if open.is_none() {
             let nums: Vec<u32> = parts.filter_map(|p| p.parse().ok()).collect();
-            if (first.len() == 40 || first.len() == 64) && first.bytes().all(|b| b.is_ascii_hexdigit()) && nums.len() == 3 {
-                open = Some(BlameEntry { sha: first.to_string(), orig: nums[0], start: nums[1], lines: nums[2], file: String::new() });
+            if (first.len() == 40 || first.len() == 64)
+                && first.bytes().all(|b| b.is_ascii_hexdigit())
+                && nums.len() == 3
+            {
+                open = Some(BlameEntry {
+                    sha: first.to_string(),
+                    orig: nums[0],
+                    start: nums[1],
+                    lines: nums[2],
+                    file: String::new(),
+                });
             }
             continue;
         }
         let Some(e) = open.as_mut() else { continue };
-        let c = info.entry(e.sha.clone()).or_insert_with(|| BlameCommit { sha: e.sha.clone(), ..BlameCommit::default() });
+        let c =
+            info.entry(e.sha.clone()).or_insert_with(|| BlameCommit { sha: e.sha.clone(), ..BlameCommit::default() });
         if line == "boundary" {
             c.boundary = true;
             continue;
@@ -367,7 +410,11 @@ pub(crate) fn parse_blame_incremental(out: &[u8]) -> BlamePayload {
     let mut merged: Vec<BlameEntry> = Vec::with_capacity(entries.len());
     for e in entries {
         match merged.last_mut() {
-            Some(m) if m.sha == e.sha && m.file == e.file && m.orig + m.lines == e.orig && m.start + m.lines == e.start => m.lines += e.lines,
+            Some(m)
+                if m.sha == e.sha && m.file == e.file && m.orig + m.lines == e.orig && m.start + m.lines == e.start =>
+            {
+                m.lines += e.lines
+            }
             _ => merged.push(e),
         }
     }

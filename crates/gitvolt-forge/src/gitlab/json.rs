@@ -32,7 +32,8 @@ pub fn project(host: &str, v: &Value) -> Option<ForgeProject> {
         id: v["id"].as_u64()?,
         host: host.to_string(),
         name: v["name"].as_str().unwrap_or_default().to_string(),
-        owner: text(&v["namespace"]["full_path"]).unwrap_or_else(|| path.rsplit_once('/').map(|(o, _)| o.to_string()).unwrap_or_default()),
+        owner: text(&v["namespace"]["full_path"])
+            .unwrap_or_else(|| path.rsplit_once('/').map(|(o, _)| o.to_string()).unwrap_or_default()),
         web_url: v["web_url"].as_str().unwrap_or_default().to_string(),
         default_branch: text(&v["default_branch"]),
         clone_https: v["http_url_to_repo"].as_str().unwrap_or_default().to_string(),
@@ -57,7 +58,11 @@ pub fn settings(v: &Value) -> ForgeProjectSettings {
         Some("default_on") => SquashOption::DefaultOn,
         _ => SquashOption::DefaultOff,
     };
-    ForgeProjectSettings { merge_methods: vec![method], squash, delete_source_branch: v["remove_source_branch_after_merge"].as_bool().unwrap_or(false) }
+    ForgeProjectSettings {
+        merge_methods: vec![method],
+        squash,
+        delete_source_branch: v["remove_source_branch_after_merge"].as_bool().unwrap_or(false),
+    }
 }
 
 /// What `/personal_access_tokens/self` says about writing: the `api` scope.
@@ -96,7 +101,9 @@ pub fn mr_state(state: &str, draft: bool) -> Option<MrState> {
 
 pub fn pipeline_status(s: &str) -> Option<PipelineStatus> {
     Some(match s {
-        "created" | "waiting_for_resource" | "preparing" | "pending" | "scheduled" | "waiting_for_callback" => PipelineStatus::Pending,
+        "created" | "waiting_for_resource" | "preparing" | "pending" | "scheduled" | "waiting_for_callback" => {
+            PipelineStatus::Pending
+        }
         "running" => PipelineStatus::Running,
         "success" => PipelineStatus::Success,
         "failed" => PipelineStatus::Failed,
@@ -134,7 +141,9 @@ fn ids(v: &Value) -> Vec<u64> {
 /// lists, so each change is applied to the MR's `current` ones. An unchanged one isn't sent.
 pub fn people_body(current: &Value, edit: &MrEdit) -> serde_json::Map<String, Value> {
     let mut body = serde_json::Map::new();
-    for (key, field, change) in [("reviewer_ids", "reviewers", &edit.reviewers), ("assignee_ids", "assignees", &edit.assignees)] {
+    for (key, field, change) in
+        [("reviewer_ids", "reviewers", &edit.reviewers), ("assignee_ids", "assignees", &edit.assignees)]
+    {
         if let Some(c) = change.as_ref().filter(|c| !c.is_empty()) {
             body.insert(key.into(), c.apply(&ids(&current[field])).into());
         }
@@ -165,7 +174,12 @@ pub fn mr(v: &Value, target: &str, source: &str) -> Option<ForgeMr> {
         head_sha: text(&v["sha"]),
         web_url: v["web_url"].as_str().unwrap_or_default().to_string(),
         pipeline: pipeline(&v["head_pipeline"]),
-        review: ReviewSummary { decision: ReviewDecision::None, approvals: 0, approvals_required: None, reviews: Vec::new() },
+        review: ReviewSummary {
+            decision: ReviewDecision::None,
+            approvals: 0,
+            approvals_required: None,
+            reviews: Vec::new(),
+        },
         conflicts: v["has_conflicts"].as_bool(),
         labels: labels_of(&v["labels"]).0,
         label_colors: labels_of(&v["labels"]).1,
@@ -178,18 +192,42 @@ pub fn mr(v: &Value, target: &str, source: &str) -> Option<ForgeMr> {
 /// Set to merge when the pipeline succeeds: `merge_when_pipeline_succeeds` (or
 /// `auto_merge_enabled`), by `merge_user`. Only while open: a merged MR keeps the flag.
 pub fn auto_merge(v: &Value) -> Option<AutoMerge> {
-    let set = v["merge_when_pipeline_succeeds"].as_bool() == Some(true) || v["auto_merge_enabled"].as_bool() == Some(true);
-    (set && v["state"].as_str() == Some("opened")).then(|| AutoMerge { enabled_by: user(&v["merge_user"]), method: None })
+    let set =
+        v["merge_when_pipeline_succeeds"].as_bool() == Some(true) || v["auto_merge_enabled"].as_bool() == Some(true);
+    (set && v["state"].as_str() == Some("opened"))
+        .then(|| AutoMerge { enabled_by: user(&v["merge_user"]), method: None })
 }
 
 /// Every `detailed_merge_status` GitLab documents, each with its own reason in `merge_status`.
 /// Anything else (a status newer than this list) shows as GitLab words it.
 pub const DETAILED_MERGE_STATUSES: &[&str] = &[
-    "mergeable", "checking", "unchecked", "preparing", "approvals_syncing", "ci_must_pass", "ci_still_running",
-    "discussions_not_resolved", "draft_status", "not_approved", "requested_changes", "conflict", "need_rebase",
-    "blocked_status", "merge_request_blocked", "not_open", "broken_status", "external_status_checks",
-    "status_checks_must_pass", "jira_association_missing", "merge_time", "security_policy_violations",
-    "policies_denied", "locked_paths", "locked_lfs_files", "title_regex", "commits_status",
+    "mergeable",
+    "checking",
+    "unchecked",
+    "preparing",
+    "approvals_syncing",
+    "ci_must_pass",
+    "ci_still_running",
+    "discussions_not_resolved",
+    "draft_status",
+    "not_approved",
+    "requested_changes",
+    "conflict",
+    "need_rebase",
+    "blocked_status",
+    "merge_request_blocked",
+    "not_open",
+    "broken_status",
+    "external_status_checks",
+    "status_checks_must_pass",
+    "jira_association_missing",
+    "merge_time",
+    "security_policy_violations",
+    "policies_denied",
+    "locked_paths",
+    "locked_lfs_files",
+    "title_regex",
+    "commits_status",
 ];
 
 /// Why GitLab won't merge it (`detailed_merge_status`, GitLab ≥ 15.6; `merge_status` before).
@@ -225,7 +263,9 @@ pub fn merge_status(v: &Value) -> MergeStatus {
         Some(other) => blocked(&format!("GitLab says: {}", other.replace('_', " "))),
         None => match v["merge_status"].as_str() {
             Some("can_be_merged") => MergeStatus::Mergeable,
-            Some("cannot_be_merged" | "cannot_be_merged_recheck") => blocked("It has conflicts: rebase or merge the target branch first"),
+            Some("cannot_be_merged" | "cannot_be_merged_recheck") => {
+                blocked("It has conflicts: rebase or merge the target branch first")
+            }
             _ => MergeStatus::Checking,
         },
     }
@@ -234,7 +274,15 @@ pub fn merge_status(v: &Value) -> MergeStatus {
 /// The approvals (`/approvals`, any tier) and the review decision.
 pub fn review(v: &Value, approvals: Option<&Value>) -> ReviewSummary {
     let reviews: Vec<ForgeReview> = approvals
-        .map(|a| a["approved_by"].as_array().into_iter().flatten().filter_map(|x| user(&x["user"])).map(|u| ForgeReview { user: u, state: ReviewState::Approved, submitted_at: None, requested: false }).collect())
+        .map(|a| {
+            a["approved_by"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|x| user(&x["user"]))
+                .map(|u| ForgeReview { user: u, state: ReviewState::Approved, submitted_at: None, requested: false })
+                .collect()
+        })
         .unwrap_or_default();
     let required = approvals.and_then(|a| a["approvals_required"].as_u64()).filter(|n| *n > 0).map(|n| n as u32);
     let count = reviews.len() as u32;
@@ -265,7 +313,11 @@ pub fn detail(v: &Value, target: &str, source: &str, approvals: Option<&Value>) 
         subscribed: v["subscribed"].as_bool(),
         body_html: None,
         update: None,
-        merged_sha: if v["state"].as_str() == Some("merged") { text(&v["merge_commit_sha"]).or_else(|| text(&v["squash_commit_sha"])) } else { None },
+        merged_sha: if v["state"].as_str() == Some("merged") {
+            text(&v["merge_commit_sha"]).or_else(|| text(&v["squash_commit_sha"]))
+        } else {
+            None
+        },
     })
 }
 
@@ -284,8 +336,15 @@ pub fn update_offer(v: &Value, me: Option<u64>) -> Option<BranchUpdateOffer> {
     let in_progress = v["rebase_in_progress"].as_bool() == Some(true);
     let forge_behind = behind.is_some() || v["detailed_merge_status"].as_str() == Some("need_rebase");
     let fork = v["source_project_id"].as_u64() != v["target_project_id"].as_u64();
-    let may_push = !fork || v["allow_collaboration"].as_bool() == Some(true) || me.is_none_or(|me| v["author"]["id"].as_u64() == Some(me));
-    may_push.then(|| BranchUpdateOffer { behind, forge_behind, kinds: vec![BranchUpdate::Rebase, BranchUpdate::RebaseSkipCi], in_progress })
+    let may_push = !fork
+        || v["allow_collaboration"].as_bool() == Some(true)
+        || me.is_none_or(|me| v["author"]["id"].as_u64() == Some(me));
+    may_push.then(|| BranchUpdateOffer {
+        behind,
+        forge_behind,
+        kinds: vec![BranchUpdate::Rebase, BranchUpdate::RebaseSkipCi],
+        in_progress,
+    })
 }
 // --- end branch update ---
 
@@ -307,7 +366,9 @@ pub fn kept_only(answer: &Value, field: &str, sent: usize) -> Option<ForgeUser> 
 
 /// A GraphQL mutation `name` went in: no top-level errors, and none of its own.
 pub fn mutation_ok(answer: &Value, name: &str) -> bool {
-    answer["errors"].as_array().is_none_or(|e| e.is_empty()) && answer["data"][name].is_object() && answer["data"][name]["errors"].as_array().is_none_or(|e| e.is_empty())
+    answer["errors"].as_array().is_none_or(|e| e.is_empty())
+        && answer["data"][name].is_object()
+        && answer["data"][name]["errors"].as_array().is_none_or(|e| e.is_empty())
 }
 
 fn position(v: &Value) -> Option<DiffPosition> {
@@ -318,8 +379,19 @@ fn position(v: &Value) -> Option<DiffPosition> {
     // A multi-line note's `line_range` (it ends at `new_line` / `old_line`); one that starts
     // where it ends is a single line.
     let start = &v["line_range"]["start"];
-    let (start_line, start_old_line) = Some((num(&start["new_line"]), num(&start["old_line"]))).filter(|s| *s != (line, old_line)).unwrap_or_default();
-    Some(DiffPosition { path, old_path, line, old_line, snippet: None, start_line, start_old_line, head_sha: text(&v["head_sha"]), outdated: false })
+    let (start_line, start_old_line) =
+        Some((num(&start["new_line"]), num(&start["old_line"]))).filter(|s| *s != (line, old_line)).unwrap_or_default();
+    Some(DiffPosition {
+        path,
+        old_path,
+        line,
+        old_line,
+        snippet: None,
+        start_line,
+        start_old_line,
+        head_sha: text(&v["head_sha"]),
+        outdated: false,
+    })
 }
 
 pub fn note(v: &Value) -> Option<ForgeNote> {
@@ -347,7 +419,13 @@ pub fn awards(list: &[Value], me: Option<u64>) -> Vec<ForgeReaction> {
     fn who(a: &Value) -> &str {
         a["user"]["name"].as_str().filter(|n| !n.is_empty()).or(a["user"]["username"].as_str()).unwrap_or_default()
     }
-    group_reactions(list.iter().filter_map(|a| Some((a["name"].as_str()?, a["user"]["id"].as_u64().or_else(|| gid_number(&a["user"]["id"]))?, who(a)))), me, false)
+    group_reactions(
+        list.iter().filter_map(|a| {
+            Some((a["name"].as_str()?, a["user"]["id"].as_u64().or_else(|| gid_number(&a["user"]["id"]))?, who(a)))
+        }),
+        me,
+        false,
+    )
 }
 
 /// One page of `NOTE_AWARDS_QUERY`: each note's (by id) award emoji, and the next page's
@@ -366,7 +444,9 @@ pub fn note_awards(answer: &Value, me: Option<u64>) -> Option<(Vec<(String, Vec<
             out.push((id.to_string(), awards(list, me)));
         }
     }
-    let next = (notes["pageInfo"]["hasNextPage"].as_bool() == Some(true)).then(|| notes["pageInfo"]["endCursor"].as_str().map(str::to_string)).flatten();
+    let next = (notes["pageInfo"]["hasNextPage"].as_bool() == Some(true))
+        .then(|| notes["pageInfo"]["endCursor"].as_str().map(str::to_string))
+        .flatten();
     Some((out, next))
 }
 // --- end comment actions ---
@@ -377,7 +457,13 @@ pub fn discussion(v: &Value) -> Option<ForgeDiscussion> {
     let notes: Vec<ForgeNote> = raw.iter().filter_map(note).collect();
     let resolved = first["resolved"].as_bool().unwrap_or(false);
     // Each of a resolved discussion's notes names who resolved it.
-    let resolved_by = raw.iter().find_map(|n| n["resolved_by"]["name"].as_str().filter(|s| !s.is_empty()).or(n["resolved_by"]["username"].as_str())).filter(|_| resolved).map(str::to_string);
+    let resolved_by = raw
+        .iter()
+        .find_map(|n| {
+            n["resolved_by"]["name"].as_str().filter(|s| !s.is_empty()).or(n["resolved_by"]["username"].as_str())
+        })
+        .filter(|_| resolved)
+        .map(str::to_string);
     (!notes.is_empty()).then(|| ForgeDiscussion {
         id: v["id"].as_str().unwrap_or_default().to_string(),
         notes,
@@ -408,7 +494,11 @@ pub fn range_snippet(diff: &str, end: (Option<u32>, Option<u32>), start: (Option
     let mut first: Option<usize> = None;
     for line in diff.lines() {
         if let Some(h) = line.strip_prefix("@@ ") {
-            let start = |p: Option<&str>, sign: char| p.and_then(|s| s.strip_prefix(sign)).and_then(|s| s.split(',').next()).and_then(|s| s.parse::<u32>().ok());
+            let start = |p: Option<&str>, sign: char| {
+                p.and_then(|s| s.strip_prefix(sign))
+                    .and_then(|s| s.split(',').next())
+                    .and_then(|s| s.parse::<u32>().ok())
+            };
             let mut parts = h.split_whitespace();
             old = start(parts.next(), '-').unwrap_or(0);
             new = start(parts.next(), '+').unwrap_or(0);
@@ -449,8 +539,14 @@ pub fn fill_snippets(discussions: &mut [ForgeDiscussion], diffs: &[Value]) {
         if pos.snippet.is_some() {
             continue;
         }
-        let diff = diffs.iter().find(|d| d["new_path"].as_str() == Some(pos.path.as_str()) || d["old_path"].as_str() == Some(pos.path.as_str())).and_then(|d| d["diff"].as_str());
-        pos.snippet = diff.and_then(|d| range_snippet(d, (pos.line, pos.old_line), (pos.start_line, pos.start_old_line)));
+        let diff = diffs
+            .iter()
+            .find(|d| {
+                d["new_path"].as_str() == Some(pos.path.as_str()) || d["old_path"].as_str() == Some(pos.path.as_str())
+            })
+            .and_then(|d| d["diff"].as_str());
+        pos.snippet =
+            diff.and_then(|d| range_snippet(d, (pos.line, pos.old_line), (pos.start_line, pos.start_old_line)));
     }
 }
 
@@ -462,7 +558,11 @@ pub fn pick_for_branch(mrs: Vec<ForgeMr>) -> Option<ForgeMr> {
     }
 }
 pub fn label(v: &Value) -> Option<ForgeLabel> {
-    Some(ForgeLabel { name: v["name"].as_str()?.to_string(), color: text(&v["color"]), description: text(&v["description"]) })
+    Some(ForgeLabel {
+        name: v["name"].as_str()?.to_string(),
+        color: text(&v["color"]),
+        description: text(&v["description"]),
+    })
 }
 
 /// GitLab's draft is the title prefix, which every version honours.
@@ -513,7 +613,12 @@ pub fn created_mr(v: &Value, source_project: &str, target_project: &str) -> Opti
         head_sha: text(&v["sha"]),
         web_url: v["web_url"].as_str()?.to_string(),
         pipeline: None,
-        review: ReviewSummary { decision: ReviewDecision::None, approvals: 0, approvals_required: None, reviews: Vec::new() },
+        review: ReviewSummary {
+            decision: ReviewDecision::None,
+            approvals: 0,
+            approvals_required: None,
+            reviews: Vec::new(),
+        },
         conflicts: v["has_conflicts"].as_bool(),
         labels: labels_of(&v["labels"]).0,
         label_colors: labels_of(&v["labels"]).1,
@@ -528,7 +633,11 @@ use gitvolt_core::forge::review::{commentable_lines, line_code};
 /// A single MR's `diff_refs`; `None` until GitLab has worked the diff out.
 pub fn diff_refs(v: &Value) -> Option<DiffRefs> {
     let r = &v["diff_refs"];
-    Some(DiffRefs { base_sha: text(&r["base_sha"])?, start_sha: text(&r["start_sha"])?, head_sha: text(&r["head_sha"])? })
+    Some(DiffRefs {
+        base_sha: text(&r["base_sha"])?,
+        start_sha: text(&r["start_sha"])?,
+        head_sha: text(&r["head_sha"])?,
+    })
 }
 
 /// The MR's `/diffs`, each file with its commentable lines. `too_large` / `collapsed`
@@ -571,18 +680,33 @@ fn range_end(path: &str, l: &ReviewLine) -> Value {
 pub fn position_json(c: &NewReviewComment) -> Value {
     let a = &c.anchor;
     let mut o = serde_json::Map::new();
-    for (k, v) in [("position_type", "text"), ("base_sha", c.refs.base_sha.as_str()), ("start_sha", c.refs.start_sha.as_str()), ("head_sha", c.refs.head_sha.as_str()), ("old_path", a.old_path.as_str()), ("new_path", a.path.as_str())] {
+    for (k, v) in [
+        ("position_type", "text"),
+        ("base_sha", c.refs.base_sha.as_str()),
+        ("start_sha", c.refs.start_sha.as_str()),
+        ("head_sha", c.refs.head_sha.as_str()),
+        ("old_path", a.old_path.as_str()),
+        ("new_path", a.path.as_str()),
+    ] {
         o.insert(k.into(), v.into());
     }
     put_lines(&mut o, &a.end);
     if let Some(s) = &a.start {
-        o.insert("line_range".into(), serde_json::json!({ "start": range_end(&a.path, s), "end": range_end(&a.path, &a.end) }));
+        o.insert(
+            "line_range".into(),
+            serde_json::json!({ "start": range_end(&a.path, s), "end": range_end(&a.path, &a.end) }),
+        );
     }
     Value::Object(o)
 }
 
 /// A draft note (`/draft_notes`); one without a usable `position` is on no line.
 pub fn draft(v: &Value) -> Option<ReviewDraft> {
-    Some(ReviewDraft { id: v["id"].as_u64()?.to_string(), body: v["note"].as_str().unwrap_or_default().to_string(), position: position(&v["position"]), reply_to: text(&v["discussion_id"]) })
+    Some(ReviewDraft {
+        id: v["id"].as_u64()?.to_string(),
+        body: v["note"].as_str().unwrap_or_default().to_string(),
+        position: position(&v["position"]),
+        reply_to: text(&v["discussion_id"]),
+    })
 }
 // --- end review comments ---

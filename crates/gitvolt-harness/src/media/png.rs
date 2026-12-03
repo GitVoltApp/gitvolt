@@ -1,7 +1,7 @@
 //! PNG encoders: indexed (pixel art, transparency through tRNS) and RGB(A) (smooth scenes,
 //! Paeth-filtered), deflated at the best level.
 
-use flate2::{write::ZlibEncoder, Compression};
+use flate2::{Compression, write::ZlibEncoder};
 use std::io::Write;
 
 pub(crate) fn crc32(bytes: &[u8]) -> u32 {
@@ -67,7 +67,13 @@ pub fn indexed(w: u32, h: u32, palette: &[[u8; 4]], pixels: &[u8]) -> Vec<u8> {
 pub(crate) fn paeth(a: u8, b: u8, c: u8) -> u8 {
     let p = a as i16 + b as i16 - c as i16;
     let (pa, pb, pc) = ((p - a as i16).abs(), (p - b as i16).abs(), (p - c as i16).abs());
-    if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+    if pa <= pb && pa <= pc {
+        a
+    } else if pb <= pc {
+        b
+    } else {
+        c
+    }
 }
 
 /// Rows of `bpp`-byte pixels, each Paeth-filtered.

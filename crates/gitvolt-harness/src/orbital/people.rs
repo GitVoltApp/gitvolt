@@ -28,12 +28,60 @@ pub struct Person {
 }
 
 pub const PEOPLE: [Person; 6] = [
-    Person { handle: "ilse", name: "Ilse Varga", email: "ilse.varga@example.com", tz_minutes: 60, hours: (9, 18), weekend: 0.05, role: Role::Lead },
-    Person { handle: "teodor", name: "Teodor Brandvik", email: "teodor.brandvik@example.com", tz_minutes: 60, hours: (10, 19), weekend: 0.1, role: Role::Rendering },
-    Person { handle: "noor", name: "Noor Achterberg", email: "noor.achterberg@example.com", tz_minutes: -300, hours: (11, 20), weekend: 0.15, role: Role::Art },
-    Person { handle: "kasimir", name: "Kasimir Oduya", email: "kasimir.oduya@example.com", tz_minutes: 120, hours: (8, 17), weekend: 0.05, role: Role::Audio },
-    Person { handle: "wen", name: "Wen Castellano", email: "wen.castellano@example.com", tz_minutes: -480, hours: (9, 23), weekend: 0.2, role: Role::Design },
-    Person { handle: "rafe", name: "Rafe Lindqvist", email: "rafe.lindqvist@example.com", tz_minutes: 0, hours: (8, 16), weekend: 0.03, role: Role::Tools },
+    Person {
+        handle: "ilse",
+        name: "Ilse Varga",
+        email: "ilse.varga@example.com",
+        tz_minutes: 60,
+        hours: (9, 18),
+        weekend: 0.05,
+        role: Role::Lead,
+    },
+    Person {
+        handle: "teodor",
+        name: "Teodor Brandvik",
+        email: "teodor.brandvik@example.com",
+        tz_minutes: 60,
+        hours: (10, 19),
+        weekend: 0.1,
+        role: Role::Rendering,
+    },
+    Person {
+        handle: "noor",
+        name: "Noor Achterberg",
+        email: "noor.achterberg@example.com",
+        tz_minutes: -300,
+        hours: (11, 20),
+        weekend: 0.15,
+        role: Role::Art,
+    },
+    Person {
+        handle: "kasimir",
+        name: "Kasimir Oduya",
+        email: "kasimir.oduya@example.com",
+        tz_minutes: 120,
+        hours: (8, 17),
+        weekend: 0.05,
+        role: Role::Audio,
+    },
+    Person {
+        handle: "wen",
+        name: "Wen Castellano",
+        email: "wen.castellano@example.com",
+        tz_minutes: -480,
+        hours: (9, 23),
+        weekend: 0.2,
+        role: Role::Design,
+    },
+    Person {
+        handle: "rafe",
+        name: "Rafe Lindqvist",
+        email: "rafe.lindqvist@example.com",
+        tz_minutes: 0,
+        hours: (8, 16),
+        weekend: 0.03,
+        role: Role::Tools,
+    },
 ];
 
 pub fn find(handle: &str) -> Option<&'static Person> {

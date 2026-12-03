@@ -18,7 +18,11 @@ pub const MENU_EVENT: &str = "gb:menu";
 pub enum Item {
     /// Runs the UI's action `id` (`ui/src/app/actions.ts`). `accelerator` is muda's syntax, and
     /// is the same chord as the action's own shortcut, so the key does the same either way.
-    Action { id: &'static str, label: &'static str, accelerator: Option<&'static str> },
+    Action {
+        id: &'static str,
+        label: &'static str,
+        accelerator: Option<&'static str>,
+    },
     /// One of AppKit's own (`undo:`, `copy:`, `hide:`, `performMiniaturize:`, …).
     Native(Native),
     Separator,
@@ -94,9 +98,18 @@ pub const MENU_BAR: &[Menu] = &[
     Menu {
         id: Some(tauri::menu::WINDOW_SUBMENU_ID),
         title: "Window",
-        items: &[Item::Native(Native::Minimize), Item::Native(Native::Zoom), Item::Separator, Item::Native(Native::FullScreen)],
+        items: &[
+            Item::Native(Native::Minimize),
+            Item::Native(Native::Zoom),
+            Item::Separator,
+            Item::Native(Native::FullScreen),
+        ],
     },
-    Menu { id: Some(tauri::menu::HELP_SUBMENU_ID), title: "Help", items: &[action("help.shortcuts", "Keyboard Shortcuts", Some("Cmd+/"))] },
+    Menu {
+        id: Some(tauri::menu::HELP_SUBMENU_ID),
+        title: "Help",
+        items: &[action("help.shortcuts", "Keyboard Shortcuts", Some("Cmd+/"))],
+    },
 ];
 
 /// The action a menu event asks for: an `Item::Action`'s id, `None` for any other item.
@@ -127,7 +140,7 @@ pub fn attach<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
 
 #[cfg(target_os = "macos")]
 mod native {
-    use super::{Item, Native, MENU_BAR};
+    use super::{Item, MENU_BAR, Native};
     use tauri::menu::{IsMenuItem, MenuItem, PredefinedMenuItem, Submenu};
     use tauri::{AppHandle, Runtime};
 
@@ -140,7 +153,9 @@ mod native {
             };
             for item in m.items {
                 let built: Box<dyn IsMenuItem<R>> = match *item {
-                    Item::Action { id, label, accelerator } => Box::new(MenuItem::with_id(app, id, label, true, accelerator)?),
+                    Item::Action { id, label, accelerator } => {
+                        Box::new(MenuItem::with_id(app, id, label, true, accelerator)?)
+                    }
                     Item::Separator => Box::new(PredefinedMenuItem::separator(app)?),
                     Item::Native(n) => Box::new(native(app, n)?),
                 };
@@ -217,7 +232,8 @@ mod tests {
     #[test]
     fn edit_has_the_text_editing_items_a_webview_needs() {
         use Native::*;
-        let natives: Vec<_> = MENU_BAR[1].items.iter().filter_map(|i| if let Item::Native(n) = i { Some(*n) } else { None }).collect();
+        let natives: Vec<_> =
+            MENU_BAR[1].items.iter().filter_map(|i| if let Item::Native(n) = i { Some(*n) } else { None }).collect();
         assert_eq!(natives, [Undo, Redo, Cut, Copy, Paste, SelectAll]);
         assert_eq!(MENU_BAR[3].items, [action("help.shortcuts", "Keyboard Shortcuts", Some("Cmd+/"))]);
     }
@@ -226,13 +242,19 @@ mod tests {
     #[test]
     fn the_window_menu_minimizes_zooms_and_enters_full_screen() {
         use Native::*;
-        assert_eq!(MENU_BAR[2].items, [Item::Native(Minimize), Item::Native(Zoom), Item::Separator, Item::Native(FullScreen)]);
+        assert_eq!(
+            MENU_BAR[2].items,
+            [Item::Native(Minimize), Item::Native(Zoom), Item::Separator, Item::Native(FullScreen)]
+        );
     }
 
     #[test]
     fn the_event_is_the_one_the_ui_listens_for() {
         let ui = include_str!("../../../ui/src/app/nativeMenu.ts");
-        assert!(ui.contains(&format!("export const MENU_EVENT = '{MENU_EVENT}';")), "MENU_EVENT differs from ui/src/app/nativeMenu.ts");
+        assert!(
+            ui.contains(&format!("export const MENU_EVENT = '{MENU_EVENT}';")),
+            "MENU_EVENT differs from ui/src/app/nativeMenu.ts"
+        );
     }
 
     #[test]

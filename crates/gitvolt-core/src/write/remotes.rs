@@ -12,7 +12,7 @@
 //! Use SSH instead (a credential prompt's offer) and Switch back to HTTPS:
 //! `git remote set-url`. Config only, as Add remote: not journaled; Switch back is the way back.
 
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::git::{GitCli, GitInvocation};
 use crate::journal::{ConfigChange, RemovedRemote, UndoKind};
@@ -69,7 +69,10 @@ impl WriteIntent for AddRemote {
         }
         let repo = gix::open(pre.root).map_err(crate::error::gix_err)?;
         if repo.remote_names().into_iter().any(|n| n.to_str_lossy() == self.name.as_str()) {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("A remote named {} already exists", self.name)));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("A remote named {} already exists", self.name),
+            ));
         }
         Ok(Plan::default())
     }
@@ -94,7 +97,8 @@ fn configured_url(root: &Path, name: &str) -> Result<Option<String>, GbError> {
 
 fn is_ssh_url(url: &str) -> bool {
     let scp = !url.contains("://") && crate::remotes::parse_remote_url(url).is_some();
-    scp || (url.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("ssh://")) && crate::remotes::parse_remote_url(url).is_some())
+    scp || (url.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("ssh://"))
+        && crate::remotes::parse_remote_url(url).is_some())
 }
 
 fn is_https_url(url: &str) -> bool {
@@ -110,7 +114,11 @@ pub(crate) struct SwitchRemoteUrl {
 
 impl SwitchRemoteUrl {
     fn switched(&self, api: &crate::api::Api, common: &Path) -> Option<(String, String)> {
-        api.ssh_switched.lock().unwrap_or_else(|e| e.into_inner()).get(&(common.to_path_buf(), self.name.clone())).cloned()
+        api.ssh_switched
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&(common.to_path_buf(), self.name.clone()))
+            .cloned()
     }
 }
 
@@ -136,7 +144,8 @@ impl WriteIntent for SwitchRemoteUrl {
         Staging::Keep
     }
     async fn plan(&self, pre: &Pre<'_>) -> Result<Plan, GbError> {
-        let current = configured_url(pre.root, &self.name)?.ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("No remote {}", self.name)))?;
+        let current = configured_url(pre.root, &self.name)?
+            .ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("No remote {}", self.name)))?;
         match &self.ssh {
             Some(url) => {
                 if let Some(why) = remote_url_error(url) {
@@ -150,7 +159,12 @@ impl WriteIntent for SwitchRemoteUrl {
                 }
             }
             None => {
-                let (_, ssh) = self.switched(pre.api, &pre.h.common_dir).ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, format!("{} wasn't switched to SSH in this session", self.name)))?;
+                let (_, ssh) = self.switched(pre.api, &pre.h.common_dir).ok_or_else(|| {
+                    GbError::new(
+                        GbErrorKind::InvalidInput,
+                        format!("{} wasn't switched to SSH in this session", self.name),
+                    )
+                })?;
                 if current != ssh {
                     return Err(GbError::stale(format!("{}'s URL changed since it was switched to SSH", self.name)));
                 }
@@ -163,7 +177,10 @@ impl WriteIntent for SwitchRemoteUrl {
         let previous = configured_url(cx.root, &self.name)?.unwrap_or_default();
         let to = match &self.ssh {
             Some(url) => url.clone(),
-            None => self.switched(cx.api, &cx.h.common_dir).map(|(https, _)| https).ok_or_else(|| GbError::stale(format!("{} wasn't switched to SSH in this session", self.name)))?,
+            None => self
+                .switched(cx.api, &cx.h.common_dir)
+                .map(|(https, _)| https)
+                .ok_or_else(|| GbError::stale(format!("{} wasn't switched to SSH in this session", self.name)))?,
         };
         let inv = cx.git(["remote", "set-url", "--", self.name.as_str(), to.as_str()]);
         cx.run_git(inv).await?;
@@ -202,7 +219,10 @@ fn parse_config_list(raw: &[u8]) -> Vec<(String, String)> {
 
 /// A `remote.<name>.<var>` key of exactly this remote (not of `<name>.x`).
 fn is_remote_key(key: &str, name: &str) -> bool {
-    key.strip_prefix("remote.").and_then(|k| k.strip_prefix(name)).and_then(|k| k.strip_prefix('.')).is_some_and(|var| !var.is_empty() && !var.contains('.'))
+    key.strip_prefix("remote.")
+        .and_then(|k| k.strip_prefix(name))
+        .and_then(|k| k.strip_prefix('.'))
+        .is_some_and(|var| !var.is_empty() && !var.contains('.'))
 }
 
 /// Whether the repository's own config has a `[remote "<name>"]` header (empty or not): the
@@ -211,7 +231,9 @@ fn has_section(root: &Path, name: &str) -> bool {
     let Ok(repo) = gix::open(root) else { return false };
     let Ok(text) = std::fs::read_to_string(repo.common_dir().join("config")) else { return false };
     text.lines().any(|l| {
-        let Some(inner) = l.trim().strip_prefix('[').and_then(|l| l.split_once(']')).map(|(i, _)| i.trim()) else { return false };
+        let Some(inner) = l.trim().strip_prefix('[').and_then(|l| l.split_once(']')).map(|(i, _)| i.trim()) else {
+            return false;
+        };
         let Some(rest) = inner.strip_prefix("remote").map(str::trim_start) else { return false };
         let Some(q) = rest.strip_prefix('"').and_then(|r| r.strip_suffix('"')) else { return false };
         q == name
@@ -295,7 +317,10 @@ impl WriteIntent for RemoveRemote {
         // Every scope, includes followed: git can't remove a remote it didn't read from here.
         let all = pre.api.cli.run(GitInvocation::new(pre.root, ["config", "--null", "--list"])).await?;
         if parse_config_list(&all.stdout).iter().any(|(k, _)| is_remote_key(k, &self.name)) {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{} is defined outside this repository's config; remove it there", self.name)));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{} is defined outside this repository's config; remove it there", self.name),
+            ));
         }
         // A stale remote (an earlier tool's partial removal): tracking refs or an empty section left.
         let (direct, symbolic) = tracking_refs(pre.root)?;
@@ -322,15 +347,20 @@ impl WriteIntent for RemoveRemote {
         // What git did, done or failed half-way: the entry records it (a partial change keeps it).
         let config_after = local_config(&cx.api.cli, cx.root).await?;
         let (direct_after, symbolic_after) = tracking_refs(cx.root)?;
-        cx.watch_refs(direct_before.into_iter().filter(|(n, _)| !direct_after.contains_key(n)).map(|(n, oid)| (n, Some(oid))));
-        let symrefs: Vec<(String, String)> = symbolic_before.into_iter().filter(|(n, _)| !symbolic_after.contains_key(n)).collect();
+        cx.watch_refs(
+            direct_before.into_iter().filter(|(n, _)| !direct_after.contains_key(n)).map(|(n, oid)| (n, Some(oid))),
+        );
+        let symrefs: Vec<(String, String)> =
+            symbolic_before.into_iter().filter(|(n, _)| !symbolic_after.contains_key(n)).collect();
         if !symrefs.is_empty() {
             cx.partial = true;
         }
         let name = self.name.clone();
         cx.edit_entry(|e| e.removed_remote = Some(RemovedRemote { name, symrefs }))?;
         let name = &self.name;
-        cx.record_config(config_changes(&config_before, &config_after).into_iter().filter(|c| removal_key(&c.key, name)).collect())?;
+        cx.record_config(
+            config_changes(&config_before, &config_after).into_iter().filter(|c| removal_key(&c.key, name)).collect(),
+        )?;
         cx.touch(ChangeKind::Refs);
         cx.touch(ChangeKind::Config);
         ran
@@ -340,7 +370,13 @@ impl WriteIntent for RemoveRemote {
 impl RemoveRemote {
     /// A stale remote's removal: its tracking refs (symbolic, then direct), the empty section
     /// header, and the upstream and push settings that name it.
-    async fn remove_stale(&self, cx: &mut WriteCx<'_>, config: &[(String, String)], direct: &BTreeMap<String, String>, symbolic: &BTreeMap<String, String>) -> Result<(), GbError> {
+    async fn remove_stale(
+        &self,
+        cx: &mut WriteCx<'_>,
+        config: &[(String, String)],
+        direct: &BTreeMap<String, String>,
+        symbolic: &BTreeMap<String, String>,
+    ) -> Result<(), GbError> {
         let prefix = format!("refs/remotes/{}/", self.name);
         for n in symbolic.keys().filter(|n| n.starts_with(&prefix)) {
             let inv = cx.git(["symbolic-ref", "--delete", n.as_str()]);
@@ -380,15 +416,31 @@ impl RemoveRemote {
 /// under it would get this one's settings mixed in), redo needs the remote still there. Every
 /// recorded key must still hold what the removal (or its undo) left: the replay would overwrite
 /// an upstream set since without a word.
-pub(crate) async fn check_removed_remote(cli: &GitCli, root: &Path, removed: &RemovedRemote, config: &[ConfigChange], undo: bool) -> Result<(), GbError> {
+pub(crate) async fn check_removed_remote(
+    cli: &GitCli,
+    root: &Path,
+    removed: &RemovedRemote,
+    config: &[ConfigChange],
+    undo: bool,
+) -> Result<(), GbError> {
     let now = local_config(cli, root).await?;
     let exists = now.iter().any(|(k, _)| is_remote_key(k, &removed.name));
     // A stale remote's removal recorded no `remote.<name>.*` key: redo has no config to look for.
     let stale = !config.iter().any(|c| is_remote_key(&c.key, &removed.name));
     match (undo, exists) {
         (false, false) if stale => {}
-        (true, true) => return Err(GbError::new(GbErrorKind::InvalidInput, format!("A remote named {} exists again; remove it to undo", removed.name))),
-        (false, false) => return Err(GbError::new(GbErrorKind::InvalidInput, format!("The remote {} is gone already", removed.name))),
+        (true, true) => {
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("A remote named {} exists again; remove it to undo", removed.name),
+            ));
+        }
+        (false, false) => {
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("The remote {} is gone already", removed.name),
+            ));
+        }
         _ => {}
     }
     for c in config {
@@ -396,7 +448,10 @@ pub(crate) async fn check_removed_remote(cli: &GitCli, root: &Path, removed: &Re
         let left = if undo { &c.new } else { &c.old };
         if values != left.iter().collect::<Vec<_>>() {
             let since = if undo { "removed" } else { "restored" };
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{} changed since the remote was {since}", c.key)));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{} changed since the remote was {since}", c.key),
+            ));
         }
     }
     Ok(())

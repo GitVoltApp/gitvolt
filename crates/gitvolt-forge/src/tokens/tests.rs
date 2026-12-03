@@ -56,14 +56,22 @@ fn the_file_store_round_trips_owner_only() {
     let path = tmp.path().join("share").join("gitvolt").join("forge-tokens");
     let store = FileTokenStore::new(path.clone());
     assert_eq!(store.put(&key("gitlab.example.com"), &Secret::new(TOKEN)).unwrap(), TokenStorage::File);
-    assert_eq!(store.get(&key("gitlab.example.com"), TokenStorage::File).unwrap().map(|s| s.expose().to_string()).as_deref(), Some(TOKEN));
+    assert_eq!(
+        store.get(&key("gitlab.example.com"), TokenStorage::File).unwrap().map(|s| s.expose().to_string()).as_deref(),
+        Some(TOKEN)
+    );
     assert_mode!(&path, 0o600);
     assert_mode!(path.parent().unwrap(), 0o700);
     let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(json["tokens"]["default/gitlab.example.com"], TOKEN);
-    let mut leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    let mut leftovers: Vec<_> =
+        std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
     leftovers.sort();
-    assert_eq!(leftovers, vec![std::ffi::OsString::from("forge-tokens"), std::ffi::OsString::from("forge-tokens.lock")], "no temp file left");
+    assert_eq!(
+        leftovers,
+        vec![std::ffi::OsString::from("forge-tokens"), std::ffi::OsString::from("forge-tokens.lock")],
+        "no temp file left"
+    );
 }
 
 #[test]
@@ -106,7 +114,10 @@ fn the_file_store_tightens_a_world_readable_file_and_deletes_one_account() {
 fn the_keyring_is_preferred_and_the_file_stays_empty() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("forge-tokens");
-    let store = SystemTokenStore::new(Some(Box::new(FakeKeyring { up: true, ..Default::default() })), FileTokenStore::new(path.clone()));
+    let store = SystemTokenStore::new(
+        Some(Box::new(FakeKeyring { up: true, ..Default::default() })),
+        FileTokenStore::new(path.clone()),
+    );
     assert_eq!(store.put(&key("gitlab.example.com"), &Secret::new(TOKEN)).unwrap(), TokenStorage::Keyring);
     assert_eq!(store.get(&key("gitlab.example.com"), TokenStorage::Keyring).unwrap().unwrap().expose(), TOKEN);
     assert!(!path.exists());
@@ -131,7 +142,10 @@ fn saving_to_the_keyring_removes_an_older_file_copy_and_delete_clears_both() {
     let tmp = tempfile::tempdir().unwrap();
     let file = FileTokenStore::new(tmp.path().join("forge-tokens"));
     file.put(&key("gitlab.example.com"), &Secret::new("old")).unwrap();
-    let store = SystemTokenStore::new(Some(Box::new(FakeKeyring { up: true, ..Default::default() })), FileTokenStore::new(tmp.path().join("forge-tokens")));
+    let store = SystemTokenStore::new(
+        Some(Box::new(FakeKeyring { up: true, ..Default::default() })),
+        FileTokenStore::new(tmp.path().join("forge-tokens")),
+    );
     store.put(&key("gitlab.example.com"), &Secret::new(TOKEN)).unwrap();
     assert!(file.get(&key("gitlab.example.com"), TokenStorage::File).unwrap().is_none(), "the file copy is gone");
     store.delete(&key("gitlab.example.com")).unwrap();
@@ -141,10 +155,17 @@ fn saving_to_the_keyring_removes_an_older_file_copy_and_delete_clears_both() {
 #[test]
 fn reading_from_an_unavailable_keyring_is_an_error_that_names_no_token() {
     let tmp = tempfile::tempdir().unwrap();
-    let store = SystemTokenStore::new(Some(Box::new(FakeKeyring::default())), FileTokenStore::new(tmp.path().join("t")));
+    let store =
+        SystemTokenStore::new(Some(Box::new(FakeKeyring::default())), FileTokenStore::new(tmp.path().join("t")));
     let e = store.get(&key("gitlab.example.com"), TokenStorage::Keyring).unwrap_err();
-    assert_eq!(e.message, "Couldn't read the token for gitlab.example.com from the system keyring: no Secret Service on the session bus");
-    assert_eq!(format!("{:?}", FileTokenStore::new(tmp.path().join("t"))), format!("FileTokenStore {{ path: {:?} }}", tmp.path().join("t")));
+    assert_eq!(
+        e.message,
+        "Couldn't read the token for gitlab.example.com from the system keyring: no Secret Service on the session bus"
+    );
+    assert_eq!(
+        format!("{:?}", FileTokenStore::new(tmp.path().join("t"))),
+        format!("FileTokenStore {{ path: {:?} }}", tmp.path().join("t"))
+    );
 }
 
 /// A keyring that comes up later (`up` flips), as at a restart with GNOME Keyring started.
@@ -182,15 +203,30 @@ fn a_file_token_moves_to_the_keyring_once_it_comes_up() {
     let k = key("gitlab.example.com");
     assert_eq!(store.put(&k, &Secret::new(TOKEN)).unwrap(), TokenStorage::File);
     let e = store.migrate_to_keyring(&k).unwrap_err();
-    assert_eq!(e.message, "Couldn't move the token for gitlab.example.com to the system keyring: no Secret Service on the session bus");
-    assert_eq!(store.get(&k, TokenStorage::File).unwrap().unwrap().expose(), TOKEN, "a failed move keeps the file copy");
+    assert_eq!(
+        e.message,
+        "Couldn't move the token for gitlab.example.com to the system keyring: no Secret Service on the session bus"
+    );
+    assert_eq!(
+        store.get(&k, TokenStorage::File).unwrap().unwrap().expose(),
+        TOKEN,
+        "a failed move keeps the file copy"
+    );
     keyring.up.store(true, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(store.migrate_to_keyring(&k).unwrap(), Some(TokenStorage::Keyring));
     assert_eq!(keyring.map.lock().unwrap().get("default/gitlab.example.com").map(String::as_str), Some(TOKEN));
     assert!(!path.exists() || !std::fs::read_to_string(&path).unwrap().contains(TOKEN), "the file no longer holds it");
     assert_eq!(store.get(&k, TokenStorage::Keyring).unwrap().unwrap().expose(), TOKEN);
-    assert_eq!(store.get(&k, TokenStorage::File).unwrap().unwrap().expose(), TOKEN, "a record still saying File finds it in the keyring");
-    assert_eq!(store.migrate_to_keyring(&k).unwrap(), Some(TokenStorage::Keyring), "already moved: a record still saying File heals");
+    assert_eq!(
+        store.get(&k, TokenStorage::File).unwrap().unwrap().expose(),
+        TOKEN,
+        "a record still saying File finds it in the keyring"
+    );
+    assert_eq!(
+        store.migrate_to_keyring(&k).unwrap(),
+        Some(TokenStorage::Keyring),
+        "already moved: a record still saying File heals"
+    );
     store.delete(&k).unwrap();
     assert_eq!(store.migrate_to_keyring(&k).unwrap(), None, "no token anywhere: nothing to move");
     let fileonly = FileTokenStore::new(tmp.path().join("other"));
@@ -208,7 +244,11 @@ fn a_crash_after_the_move_still_heals_a_record_saying_file() {
     let store = SystemTokenStore::new(Some(Box::new(keyring)), FileTokenStore::new(tmp.path().join("forge-tokens")));
     let k = key("gitlab.example.com");
     assert_eq!(store.migrate_to_keyring(&k).unwrap(), Some(TokenStorage::Keyring));
-    assert_eq!(store.migrate_to_keyring(&key("other.example.com")).unwrap(), None, "a token in neither place isn't moved");
+    assert_eq!(
+        store.migrate_to_keyring(&key("other.example.com")).unwrap(),
+        None,
+        "a token in neither place isn't moved"
+    );
 }
 
 #[test]
@@ -248,10 +288,18 @@ fn a_planted_symlink_is_never_followed() {
 
 struct Refusing(bool);
 impl SecretBackend for Refusing {
-    fn set(&self, _: &str, _: &str) -> Result<(), BackendError> { Ok(()) }
-    fn get(&self, _: &str) -> Result<Option<String>, BackendError> { Ok(None) }
+    fn set(&self, _: &str, _: &str) -> Result<(), BackendError> {
+        Ok(())
+    }
+    fn get(&self, _: &str) -> Result<Option<String>, BackendError> {
+        Ok(None)
+    }
     fn delete(&self, _: &str) -> Result<(), BackendError> {
-        Err(if self.0 { BackendError::Other("access denied".into()) } else { BackendError::Unavailable("no bus".into()) })
+        Err(if self.0 {
+            BackendError::Other("access denied".into())
+        } else {
+            BackendError::Unavailable("no bus".into())
+        })
     }
 }
 
@@ -273,7 +321,10 @@ fn a_failed_file_cleanup_after_a_keyring_save_still_reports_the_keyring() {
     std::fs::write(&victim, "").unwrap();
     let path = tmp.path().join("forge-tokens");
     std::os::unix::fs::symlink(&victim, &path).unwrap(); // makes the file store's delete fail
-    let store = SystemTokenStore::new(Some(Box::new(FakeKeyring { up: true, ..Default::default() })), FileTokenStore::new(path));
+    let store = SystemTokenStore::new(
+        Some(Box::new(FakeKeyring { up: true, ..Default::default() })),
+        FileTokenStore::new(path),
+    );
     assert_eq!(store.put(&key("h"), &Secret::new("x")).unwrap(), TokenStorage::Keyring);
 }
 

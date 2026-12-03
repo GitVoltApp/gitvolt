@@ -2,27 +2,44 @@ use super::*;
 use crate::api::{Api, Request};
 use crate::git::GitCli;
 use crate::log::CommandLog;
-use crate::testing::{fixtures, isolated_git_env, TestRepo};
+use crate::testing::{TestRepo, fixtures, isolated_git_env};
 use std::sync::Arc;
 
 async fn setup(rebase: bool) -> (TestRepo, Api, u32, tempfile::TempDir) {
     let r = TestRepo::new();
     fixtures::conflicts(&r);
     let data = tempfile::tempdir().unwrap();
-    let api = Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()), None).with_data_dir(data.path().to_path_buf());
-    let id = api.dispatch(Request::OpenRepo { path: r.path().display().to_string() }).await.unwrap()["id"].as_u64().unwrap() as u32;
+    let api = Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()), None)
+        .with_data_dir(data.path().to_path_buf());
+    let id = api.dispatch(Request::OpenRepo { path: r.path().display().to_string() }).await.unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
     if rebase {
         r.switch("feature/x");
         assert!(r.try_git(&["rebase", "main"]).is_err());
     } else {
         let wt = crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string();
-        crate::write::test_intents::run(&api, id, &wt, Default::default(), crate::write::test_intents::TestIntent::MergeStop { target: "feature/x".into() }).await.unwrap();
+        crate::write::test_intents::run(
+            &api,
+            id,
+            &wt,
+            Default::default(),
+            crate::write::test_intents::TestIntent::MergeStop { target: "feature/x".into() },
+        )
+        .await
+        .unwrap();
     }
     (r, api, id, data)
 }
 
 async fn file(api: &Api, id: u32, r: &TestRepo, path: &str) -> serde_json::Value {
-    api.dispatch(Request::ConflictFile { repo: id, worktree: crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string(), path: path.into() }).await.unwrap()
+    api.dispatch(Request::ConflictFile {
+        repo: id,
+        worktree: crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string(),
+        path: path.into(),
+    })
+    .await
+    .unwrap()
 }
 
 #[tokio::test]
@@ -40,8 +57,14 @@ async fn a_text_conflict_has_segments_full_panes_and_mapped_regions() {
     assert_eq!(segs[0], serde_json::json!({"kind": "common", "text": "line 0\nline 1\nline 2\n"}));
     let stage2 = r.git(&["show", ":2:a.txt"]) + "\n";
     assert_eq!(f["current"]["text"].as_str().unwrap(), stage2, "the pane is the full stage-2 file");
-    assert_eq!(f["current"]["regions"], serde_json::json!([{"id": 0, "start": 4, "lines": 1}, {"id": 1, "start": 16, "lines": 1}]));
-    assert_eq!(f["incoming"]["regions"], serde_json::json!([{"id": 0, "start": 4, "lines": 1}, {"id": 1, "start": 16, "lines": 1}]));
+    assert_eq!(
+        f["current"]["regions"],
+        serde_json::json!([{"id": 0, "start": 4, "lines": 1}, {"id": 1, "start": 16, "lines": 1}])
+    );
+    assert_eq!(
+        f["incoming"]["regions"],
+        serde_json::json!([{"id": 0, "start": 4, "lines": 1}, {"id": 1, "start": 16, "lines": 1}])
+    );
     assert_eq!(f["labels"], serde_json::json!({"current": "main", "incoming": "feature/x"}));
     assert_eq!((f["encoding"].as_str(), f["eol"].as_str()), (Some("UTF-8"), Some("lf")));
     assert!(f["base"].is_string());
@@ -86,7 +109,10 @@ async fn pick_and_revert_labels_are_named_for_the_user() {
     assert!(r.try_git(&["revert", "--no-edit", "main~1"]).is_err());
     let reverted = &r.git(&["rev-parse", "main~1"])[..7];
     let f = file(&api, id, &r, "a.txt").await;
-    assert_eq!(f["labels"], serde_json::json!({"current": "main", "incoming": format!("parent of {reverted} Main edits")}));
+    assert_eq!(
+        f["labels"],
+        serde_json::json!({"current": "main", "incoming": format!("parent of {reverted} Main edits")})
+    );
 }
 
 #[test]
@@ -97,7 +123,12 @@ fn markers_parse_into_segments_with_the_nonce() {
         segs,
         vec![
             Segment::Common { text: "a\n".into() },
-            Segment::Conflict { id: 0, base: vec!["b\n".into()], current: vec!["x\n".into()], incoming: vec!["y\n".into(), "z\n".into()] },
+            Segment::Conflict {
+                id: 0,
+                base: vec!["b\n".into()],
+                current: vec!["x\n".into()],
+                incoming: vec!["y\n".into(), "z\n".into()]
+            },
             Segment::Common { text: "c".into() },
         ]
     );
@@ -118,22 +149,34 @@ async fn crlf_and_a_missing_final_newline_stay_in_the_region_lines() {
     r.write_bytes("w.txt", b"top\r\nOURS\r\nend\r\nlast ours");
     r.git(&["commit", "-q", "-am", "Main"]);
     let data = tempfile::tempdir().unwrap();
-    let api = Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()), None).with_data_dir(data.path().to_path_buf());
-    let id = api.dispatch(Request::OpenRepo { path: r.path().display().to_string() }).await.unwrap()["id"].as_u64().unwrap() as u32;
+    let api = Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()), None)
+        .with_data_dir(data.path().to_path_buf());
+    let id = api.dispatch(Request::OpenRepo { path: r.path().display().to_string() }).await.unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
     assert!(r.try_git(&["merge", "other"]).is_err());
     let f = file(&api, id, &r, "w.txt").await;
-    let conflicts: Vec<&serde_json::Value> = f["segments"].as_array().unwrap().iter().filter(|s| s["kind"] == "conflict").collect();
+    let conflicts: Vec<&serde_json::Value> =
+        f["segments"].as_array().unwrap().iter().filter(|s| s["kind"] == "conflict").collect();
     assert_eq!(conflicts.len(), 2);
     assert_eq!(conflicts[0]["current"], serde_json::json!(["OURS\r\n"]));
     assert_eq!(conflicts[0]["incoming"], serde_json::json!(["THEIRS\r\n"]));
     assert_eq!(conflicts[1]["current"], serde_json::json!(["last ours"]), "no newline at EOF");
     assert_eq!(conflicts[1]["incoming"], serde_json::json!(["last theirs"]));
-    assert_eq!(f["current"]["regions"], serde_json::json!([{"id": 0, "start": 2, "lines": 1}, {"id": 1, "start": 4, "lines": 1}]));
+    assert_eq!(
+        f["current"]["regions"],
+        serde_json::json!([{"id": 0, "start": 2, "lines": 1}, {"id": 1, "start": 4, "lines": 1}])
+    );
     assert_eq!(f["eol"], "crlf");
 }
 
 /// A plain `git merge other` that stops on `w.txt` (base, main's and other's bytes).
-async fn merged(base: &[u8], ours: &[u8], theirs: &[u8], config: &[(&str, &str)]) -> (TestRepo, Api, u32, tempfile::TempDir) {
+async fn merged(
+    base: &[u8],
+    ours: &[u8],
+    theirs: &[u8],
+    config: &[(&str, &str)],
+) -> (TestRepo, Api, u32, tempfile::TempDir) {
     let r = TestRepo::new();
     for (k, v) in config {
         r.git(&["config", k, v]);
@@ -154,13 +197,21 @@ async fn merged(base: &[u8], ours: &[u8], theirs: &[u8], config: &[(&str, &str)]
 
 async fn open(r: &TestRepo) -> (Api, u32, tempfile::TempDir) {
     let data = tempfile::tempdir().unwrap();
-    let api = Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()), None).with_data_dir(data.path().to_path_buf());
-    let id = api.dispatch(Request::OpenRepo { path: r.path().display().to_string() }).await.unwrap()["id"].as_u64().unwrap() as u32;
+    let api = Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()), None)
+        .with_data_dir(data.path().to_path_buf());
+    let id = api.dispatch(Request::OpenRepo { path: r.path().display().to_string() }).await.unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
     (api, id, data)
 }
 
 fn regions(f: &serde_json::Value, side: &str) -> Vec<(u64, u64, u64)> {
-    f[side]["regions"].as_array().unwrap().iter().map(|g| (g["id"].as_u64().unwrap(), g["start"].as_u64().unwrap(), g["lines"].as_u64().unwrap())).collect()
+    f[side]["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| (g["id"].as_u64().unwrap(), g["start"].as_u64().unwrap(), g["lines"].as_u64().unwrap()))
+        .collect()
 }
 
 fn conflicts_of(f: &serde_json::Value) -> Vec<serde_json::Value> {
@@ -173,7 +224,13 @@ async fn a_submodule_conflict_is_non_text_not_an_error() {
     r.commit("Base");
     let (a, b, c) = ("1".repeat(40), "2".repeat(40), "3".repeat(40));
     let info = format!("160000 {a} 1\tsub\n160000 {b} 2\tsub\n160000 {c} 3\tsub\n");
-    let mut child = std::process::Command::new("git").current_dir(r.path()).args(["update-index", "--index-info"]).envs(isolated_git_env()).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    let mut child = std::process::Command::new("git")
+        .current_dir(r.path())
+        .args(["update-index", "--index-info"])
+        .envs(isolated_git_env())
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
     std::io::Write::write_all(child.stdin.as_mut().unwrap(), info.as_bytes()).unwrap();
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
@@ -214,7 +271,11 @@ async fn a_binary_base_with_text_sides_is_non_text() {
 /// region's own lines.
 #[tokio::test]
 async fn duplicate_heavy_files_anchor_regions_on_the_right_lines() {
-    let rows = |edits: &[(usize, &str)]| -> String { (0..60).map(|i| edits.iter().find(|(j, _)| *j == i).map(|(_, t)| *t).unwrap_or("dup").to_string() + "\n").collect() };
+    let rows = |edits: &[(usize, &str)]| -> String {
+        (0..60)
+            .map(|i| edits.iter().find(|(j, _)| *j == i).map(|(_, t)| *t).unwrap_or("dup").to_string() + "\n")
+            .collect()
+    };
     let base = rows(&[(10, "mid"), (30, "mid"), (50, "mid")]);
     let ours = rows(&[(10, "dup"), (11, "o1b"), (30, "o2"), (50, "o3"), (3, "ours only")]);
     let theirs = rows(&[(10, "t1"), (30, "t2"), (31, "dup"), (50, "t3"), (40, "theirs only")]);
@@ -226,18 +287,27 @@ async fn duplicate_heavy_files_anchor_regions_on_the_right_lines() {
         let text = f[side]["text"].as_str().unwrap().to_string();
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
         for (id, start, n) in regions(&f, side) {
-            let want: Vec<&str> = c[id as usize][side].as_array().unwrap().iter().map(|l| l.as_str().unwrap()).collect();
-            assert_eq!(&lines[start as usize - 1..(start + n) as usize - 1], want.as_slice(), "{side} region {id} at {start}");
+            let want: Vec<&str> =
+                c[id as usize][side].as_array().unwrap().iter().map(|l| l.as_str().unwrap()).collect();
+            assert_eq!(
+                &lines[start as usize - 1..(start + n) as usize - 1],
+                want.as_slice(),
+                "{side} region {id} at {start}"
+            );
         }
     }
 }
 
 #[tokio::test]
 async fn zdiff3_config_does_not_change_the_markers() {
-    let (r, api, id, _d) = merged(b"a\nbase\nz\n", b"a\nours\nz\n", b"a\ntheirs\nz\n", &[("merge.conflictStyle", "zdiff3")]).await;
+    let (r, api, id, _d) =
+        merged(b"a\nbase\nz\n", b"a\nours\nz\n", b"a\ntheirs\nz\n", &[("merge.conflictStyle", "zdiff3")]).await;
     let f = file(&api, id, &r, "w.txt").await;
     let c = conflicts_of(&f);
-    assert_eq!((c[0]["base"].clone(), c[0]["current"].clone()), (serde_json::json!(["base\n"]), serde_json::json!(["ours\n"])));
+    assert_eq!(
+        (c[0]["base"].clone(), c[0]["current"].clone()),
+        (serde_json::json!(["base\n"]), serde_json::json!(["ours\n"]))
+    );
 }
 
 #[tokio::test]
@@ -269,7 +339,10 @@ async fn add_add_text_has_an_empty_base_and_no_trailing_common() {
     let f = file(&api, id, &r, "n.txt").await;
     assert_eq!((f["kind"].as_str(), f["text"].as_bool()), (Some("bothAdded"), Some(true)));
     let c = conflicts_of(&f);
-    assert_eq!((c[0]["base"].clone(), c[0]["current"].clone(), c[0]["incoming"].clone()), (serde_json::json!([]), serde_json::json!(["ours\n"]), serde_json::json!(["theirs\n"])));
+    assert_eq!(
+        (c[0]["base"].clone(), c[0]["current"].clone(), c[0]["incoming"].clone()),
+        (serde_json::json!([]), serde_json::json!(["ours\n"]), serde_json::json!(["theirs\n"]))
+    );
     assert_eq!(f["segments"].as_array().unwrap().len(), 1, "a conflict alone");
     assert_eq!(regions(&f, "current"), vec![(0, 1, 1)]);
 }
@@ -295,8 +368,11 @@ async fn delete_modify_is_one_sided() {
 
 #[tokio::test]
 async fn a_larger_file_keeps_every_region_in_place() {
-    let rows = |tag: &str| -> String { (0..3000).map(|i| if i % 100 == 50 { format!("{tag} {i}\n") } else { format!("line {i}\n") }).collect() };
-    let (r, api, id, _d) = merged(rows("base").as_bytes(), rows("ours").as_bytes(), rows("theirs").as_bytes(), &[]).await;
+    let rows = |tag: &str| -> String {
+        (0..3000).map(|i| if i % 100 == 50 { format!("{tag} {i}\n") } else { format!("line {i}\n") }).collect()
+    };
+    let (r, api, id, _d) =
+        merged(rows("base").as_bytes(), rows("ours").as_bytes(), rows("theirs").as_bytes(), &[]).await;
     let f = file(&api, id, &r, "w.txt").await;
     let got = regions(&f, "current");
     assert_eq!(got.len(), 30);
@@ -304,14 +380,39 @@ async fn a_larger_file_keeps_every_region_in_place() {
     assert_eq!(regions(&f, "incoming")[29], (29, 2951, 1));
 }
 
-async fn resolve_in(api: &Api, id: u32, wt: &std::path::Path, path: &str, resolution: Resolution, confirm_markers: bool, confirm_discard: bool) -> Result<serde_json::Value, GbError> {
+async fn resolve_in(
+    api: &Api,
+    id: u32,
+    wt: &std::path::Path,
+    path: &str,
+    resolution: Resolution,
+    confirm_markers: bool,
+    confirm_discard: bool,
+) -> Result<serde_json::Value, GbError> {
     let worktree = crate::platform::fs::canonicalize(wt).unwrap().display().to_string();
-    let f = api.dispatch(Request::ConflictFile { repo: id, worktree: worktree.clone(), path: path.into() }).await.unwrap();
+    let f =
+        api.dispatch(Request::ConflictFile { repo: id, worktree: worktree.clone(), path: path.into() }).await.unwrap();
     let base = f["base"].as_str().map(str::to_string);
-    api.dispatch(Request::ResolveFile { repo: id, worktree, path: path.into(), resolution, base, confirm_markers: Some(confirm_markers), confirm_discard: Some(confirm_discard) }).await
+    api.dispatch(Request::ResolveFile {
+        repo: id,
+        worktree,
+        path: path.into(),
+        resolution,
+        base,
+        confirm_markers: Some(confirm_markers),
+        confirm_discard: Some(confirm_discard),
+    })
+    .await
 }
 
-async fn resolve(api: &Api, id: u32, r: &TestRepo, path: &str, resolution: Resolution, confirm_markers: bool) -> Result<serde_json::Value, GbError> {
+async fn resolve(
+    api: &Api,
+    id: u32,
+    r: &TestRepo,
+    path: &str,
+    resolution: Resolution,
+    confirm_markers: bool,
+) -> Result<serde_json::Value, GbError> {
     resolve_in(api, id, r.path(), path, resolution, confirm_markers, false).await
 }
 
@@ -330,7 +431,18 @@ async fn every_resolution_then_commit_completes_the_merge() {
     assert_eq!(std::fs::read(r.path().join("a.txt")).unwrap(), b"resolved\n");
     assert_eq!(std::fs::read(r.path().join("logo.bin")).unwrap(), vec![0, 7, 7, 7, 0, 9]);
     assert!(!r.path().join("gone.txt").exists());
-    let res = api.dispatch(Request::Commit { repo: id, worktree: crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string(), summary: "Merge feature/x".into(), description: String::new(), amend: false, stage_all: false, expect: Default::default() }).await.unwrap();
+    let res = api
+        .dispatch(Request::Commit {
+            repo: id,
+            worktree: crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string(),
+            summary: "Merge feature/x".into(),
+            description: String::new(),
+            amend: false,
+            stage_all: false,
+            expect: Default::default(),
+        })
+        .await
+        .unwrap();
     assert_eq!(res["journal"]["undo"]["label"], "merge feature/x into main", "the commit is absorbed into the merge");
     assert_eq!(r.git(&["rev-list", "--count", "--merges", "-1", "HEAD"]), "1");
 }
@@ -415,7 +527,15 @@ async fn a_text_resolution_writes_the_lines_as_sent() {
 #[tokio::test]
 async fn a_stale_base_is_refused() {
     let (r, api, id, _data) = setup(false).await;
-    let req = Request::ResolveFile { repo: id, worktree: crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string(), path: "a.txt".into(), resolution: Resolution::Text { text: "x\n".into() }, base: Some("0".repeat(40)), confirm_markers: None, confirm_discard: None };
+    let req = Request::ResolveFile {
+        repo: id,
+        worktree: crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string(),
+        path: "a.txt".into(),
+        resolution: Resolution::Text { text: "x\n".into() },
+        base: Some("0".repeat(40)),
+        confirm_markers: None,
+        confirm_discard: None,
+    };
     assert_eq!(api.dispatch(req).await.unwrap_err().kind, GbErrorKind::Stale);
     assert!(unmerged(&r).contains(&"a.txt".to_string()), "nothing written");
 }
@@ -426,7 +546,10 @@ async fn a_text_resolution_refuses_a_binary_or_read_only_file() {
     let (r, api, id, _data) = setup(false).await;
     r.write_bytes("a.txt", b"bin\0ary\n");
     let err = resolve(&api, id, &r, "a.txt", Resolution::Text { text: "x\n".into() }, false).await.unwrap_err();
-    assert_eq!((err.kind, err.message.as_str()), (GbErrorKind::InvalidInput, "a.txt is binary: resolve it in your editor"));
+    assert_eq!(
+        (err.kind, err.message.as_str()),
+        (GbErrorKind::InvalidInput, "a.txt is binary: resolve it in your editor")
+    );
     r.write("a.txt", "text\n");
     crate::platform::fs::set_mode(r.path().join("a.txt"), 0o444).unwrap();
     let err = resolve(&api, id, &r, "a.txt", Resolution::Text { text: "x\n".into() }, false).await.unwrap_err();
@@ -505,7 +628,15 @@ async fn taking_a_side_over_hand_edits_asks_first() {
     assert!(std::fs::read_to_string(r.path().join("a.txt")).unwrap().contains("current three"));
     // A file changed since the caller read it, markers or not.
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string();
-    let req = Request::ResolveFile { repo: id, worktree: wt, path: "logo.bin".into(), resolution: Resolution::Incoming, base: Some("0".repeat(40)), confirm_markers: None, confirm_discard: None };
+    let req = Request::ResolveFile {
+        repo: id,
+        worktree: wt,
+        path: "logo.bin".into(),
+        resolution: Resolution::Incoming,
+        base: Some("0".repeat(40)),
+        confirm_markers: None,
+        confirm_discard: None,
+    };
     let err = api.dispatch(req).await.unwrap_err();
     assert!(matches!(err.detail, Some(crate::error::ErrorDetail::DiscardEdits { .. })), "{err:?}");
 }
@@ -541,10 +672,12 @@ async fn an_untouched_conflicted_file_never_asks() {
     let (api, id, _d) = open(&r).await;
     assert!(r.try_git(&["merge", "--no-edit", "feature/x"]).is_err());
     resolve(&api, id, &r, "a.txt", Resolution::Current, false).await.unwrap();
-    let (r, api, id, _d) = merged(b"a\nbase\nz\n", b"a\nours\nz\n", b"a\ntheirs\nz\n", &[("merge.conflictStyle", "zdiff3")]).await;
+    let (r, api, id, _d) =
+        merged(b"a\nbase\nz\n", b"a\nours\nz\n", b"a\ntheirs\nz\n", &[("merge.conflictStyle", "zdiff3")]).await;
     assert!(std::fs::read_to_string(r.path().join("w.txt")).unwrap().contains("|||||||"));
     resolve(&api, id, &r, "w.txt", Resolution::Incoming, false).await.unwrap();
-    let (r, api, id, _d) = merged(b"a\nbase\nz\n", b"a\nours\nz\n", b"a\ntheirs\nz\n", &[("merge.conflictStyle", "diff3")]).await;
+    let (r, api, id, _d) =
+        merged(b"a\nbase\nz\n", b"a\nours\nz\n", b"a\ntheirs\nz\n", &[("merge.conflictStyle", "diff3")]).await;
     resolve(&api, id, &r, "w.txt", Resolution::Delete, false).await.unwrap();
     let r = TestRepo::new();
     r.commit("Base");
@@ -566,7 +699,13 @@ fn gitlink_conflict(r: &TestRepo) -> [String; 3] {
     r.commit("Base");
     let (a, b, c) = ("1".repeat(40), "2".repeat(40), "3".repeat(40));
     let info = format!("160000 {a} 1\tsub\n160000 {b} 2\tsub\n160000 {c} 3\tsub\n");
-    let mut child = std::process::Command::new("git").current_dir(r.path()).args(["update-index", "--index-info"]).envs(isolated_git_env()).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    let mut child = std::process::Command::new("git")
+        .current_dir(r.path())
+        .args(["update-index", "--index-info"])
+        .envs(isolated_git_env())
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
     std::io::Write::write_all(child.stdin.as_mut().unwrap(), info.as_bytes()).unwrap();
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
@@ -685,5 +824,8 @@ fn markers_need_all_three_kinds_at_the_size() {
 #[test]
 fn resolutions_serialize_tagged_and_camel_case() {
     assert_eq!(serde_json::to_value(Resolution::AsIs).unwrap(), serde_json::json!({"kind": "asIs"}));
-    assert_eq!(serde_json::from_value::<Resolution>(serde_json::json!({"kind": "text", "text": "x"})).unwrap(), Resolution::Text { text: "x".into() });
+    assert_eq!(
+        serde_json::from_value::<Resolution>(serde_json::json!({"kind": "text", "text": "x"})).unwrap(),
+        Resolution::Text { text: "x".into() }
+    );
 }

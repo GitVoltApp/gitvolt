@@ -176,7 +176,10 @@ async fn a_failed_relist_drops_the_lists_and_reports_the_worktree() {
     assert!(!versions.contains_key(&wt), "no lists kept, so no version: {versions:?}");
     assert!(api.handle(id).unwrap().wip.lists(r.path()).is_none(), "the stale lists are dropped");
     let next = file_list(&api, id, &wt, false).await;
-    assert!(next["files"][0]["additions"].as_u64().unwrap() > first["files"][0]["additions"].as_u64().unwrap(), "read anew: {next}");
+    assert!(
+        next["files"][0]["additions"].as_u64().unwrap() > first["files"][0]["additions"].as_u64().unwrap(),
+        "read anew: {next}"
+    );
 }
 
 /// Unwatched, or watched but degraded: the lists are read on request, with no version (the
@@ -209,7 +212,9 @@ async fn becoming_degraded_reports_every_worktree() {
     let roots = [canonical(r.path()), canonical(&r.root().join("wt-hotfix"))];
     let cap = {
         let api = api();
-        let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"].as_u64().unwrap() as u32;
+        let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"]
+            .as_u64()
+            .unwrap() as u32;
         let spec = api.watch_spec(id, &api.handle(id).unwrap()).await.unwrap();
         plan(&spec.common_dir, &spec.worktrees).flat.len() + 2
     };
@@ -253,7 +258,11 @@ async fn a_worktree_losing_its_git_file_is_skipped_without_a_warning() {
     }
     let buf = Buf::default();
     let out = buf.clone();
-    let sub = tracing_subscriber::fmt().with_writer(move || out.clone()).with_ansi(false).with_max_level(tracing::Level::WARN).finish();
+    let sub = tracing_subscriber::fmt()
+        .with_writer(move || out.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::WARN)
+        .finish();
     let _guard = tracing::subscriber::set_default(sub);
     let r = TestRepo::new();
     fixtures::basic(&r);

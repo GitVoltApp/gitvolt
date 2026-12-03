@@ -1,13 +1,16 @@
 //! Push: git's `stash push -u`, narrowed to some paths' changes (`narrow`) and listed again
 //! under its summary (`relist`), each checked before the stash it replaces goes.
 
+use super::merge::{Change, changes, commit_like, tree_with};
+use super::parts::{bits_of, keep_staged, push_staged, stage_deletions, unstaged_in};
+use super::{
+    Bytes, StashPart, StashPushOutcome, drop_at, no_paths, nul_bytes, read_text, refuse_stash_push_in_the_way,
+    renames_of, stash_list, subject_of, user_message, with_renames, within,
+};
 use crate::error::{GbError, GbErrorKind};
 use crate::events::{ChangeKind, OpKind};
 use crate::journal::{StashMove, UndoKind};
 use crate::write::{Plan, Pre, WriteCx, WriteIntent};
-use super::{drop_at, no_paths, nul_bytes, read_text, refuse_stash_push_in_the_way, renames_of, stash_list, subject_of, user_message, with_renames, within, Bytes, StashPart, StashPushOutcome};
-use super::merge::{changes, commit_like, tree_with, Change};
-use super::parts::{bits_of, keep_staged, push_staged, stage_deletions, unstaged_in};
 
 pub(crate) struct StashPush {
     /// The whole WIP draft, or `WIP on <branch>` (`(no branch)`) when it was empty; for some
@@ -21,7 +24,12 @@ pub(crate) struct StashPush {
 
 impl StashPush {
     /// Fills the empty message from HEAD, read before the run, the paths and the part.
-    pub(crate) fn new(message: String, branch: Option<&str>, paths: Option<Vec<String>>, part: Option<StashPart>) -> Self {
+    pub(crate) fn new(
+        message: String,
+        branch: Option<&str>,
+        paths: Option<Vec<String>>,
+        part: Option<StashPart>,
+    ) -> Self {
         let on = format!("WIP on {}", branch.unwrap_or("(no branch)"));
         let message = match (&paths, message.trim().is_empty()) {
             (_, false) => message,
@@ -43,7 +51,12 @@ impl StashPush {
 
 /// A push: the new stash's `(oid, subject)`, or `None` when there was nothing to stash. The
 /// caller records it before `relist`. `part` is only for some paths (the plan refuses it alone).
-pub(super) async fn push(cx: &mut WriteCx<'_>, message: &str, paths: Option<&[String]>, part: Option<StashPart>) -> Result<Option<(String, String)>, GbError> {
+pub(super) async fn push(
+    cx: &mut WriteCx<'_>,
+    message: &str,
+    paths: Option<&[String]>,
+    part: Option<StashPart>,
+) -> Result<Option<(String, String)>, GbError> {
     let scope = match paths {
         Some([]) => return Err(no_paths()),
         Some(p) => Some(with_renames(&cx.api.cli, cx.root, p).await?),
@@ -68,23 +81,53 @@ pub(super) async fn push(cx: &mut WriteCx<'_>, message: &str, paths: Option<&[St
 /// `git stash push --include-untracked -m <message> [-- <scope>]`, narrowed to the scope; an
 /// Unstaged part then checks the staged one out again. A stash git stored before it failed (its
 /// cleanup) is recorded here, and the error says so.
-async fn push_git(cx: &mut WriteCx<'_>, message: &str, scope: Option<Vec<Bytes>>, asked: (Option<&[String]>, Option<StashPart>)) -> Result<Option<(String, String)>, GbError> {
+async fn push_git(
+    cx: &mut WriteCx<'_>,
+    message: &str,
+    scope: Option<Vec<Bytes>>,
+    asked: (Option<&[String]>, Option<StashPart>),
+) -> Result<Option<(String, String)>, GbError> {
     let (paths, part) = asked;
-    let moved = |oid: String, message: String| StashMove { oid, message, created: true, without_index: false, paths: paths.map(<[String]>::to_vec), part, added: None };
+    let moved = |oid: String, message: String| StashMove {
+        oid,
+        message,
+        created: true,
+        without_index: false,
+        paths: paths.map(<[String]>::to_vec),
+        part,
+        added: None,
+    };
     // What's staged in scope, read just before git's push (its index commit has the whole index).
     let staged: Vec<Change> = match &scope {
-        Some(scope) => changes(&cx.api.cli, cx.root, &["diff-index", "--cached", "-r", "-z", "--no-renames", "HEAD"]).await?.into_iter().filter(|(p, _)| within(p, scope)).collect(),
+        Some(scope) => changes(&cx.api.cli, cx.root, &["diff-index", "--cached", "-r", "-z", "--no-renames", "HEAD"])
+            .await?
+            .into_iter()
+            .filter(|(p, _)| within(p, scope))
+            .collect(),
         None => Vec::new(),
     };
     // git's `add -- <paths>` refuses a path neither the index nor the worktree has: a staged
     // deletion goes back in the index first (an unstaged one then), and `narrow` stashes it staged.
-    let gone: Vec<Bytes> = staged.iter().filter(|(p, s)| s.is_none() && std::fs::symlink_metadata(cx.root.join(crate::platform::osstr::from_bytes(p))).is_err()).map(|(p, _)| p.clone()).collect();
+    let gone: Vec<Bytes> = staged
+        .iter()
+        .filter(|(p, s)| {
+            s.is_none() && std::fs::symlink_metadata(cx.root.join(crate::platform::osstr::from_bytes(p))).is_err()
+        })
+        .map(|(p, _)| p.clone())
+        .collect();
     if !gone.is_empty() {
-        let inv = cx.git(["reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"]).env("GIT_LITERAL_PATHSPECS", "1").stdin(nul_bytes(&gone));
+        let inv = cx
+            .git(["reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"])
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .stdin(nul_bytes(&gone));
         cx.run_git(inv).await?;
     }
     // An Unstaged part's staged files, which git rewrites twice: their permission bits.
-    let bits = if part == Some(StashPart::Unstaged) { bits_of(cx.root, &staged.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()) } else { Vec::new() };
+    let bits = if part == Some(StashPart::Unstaged) {
+        bits_of(cx.root, &staged.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>())
+    } else {
+        Vec::new()
+    };
     let before = crate::journal::autostash::stash_oid(cx.api, cx.root).await?;
     let mut args = vec!["stash", "push", "--include-untracked", "-m", message];
     if scope.is_some() {
@@ -118,7 +161,11 @@ async fn push_git(cx: &mut WriteCx<'_>, message: &str, scope: Option<Vec<Bytes>>
         // git stored the stash, then failed (cleaning the files up): it's recorded, so Undo can
         // apply it, and the error says where the changes are.
         cx.record_stash(moved(oid, subject.clone()))?;
-        let message = format!("git stored the stash \"{}\", then failed: {}. The changes are in the stash; some may still be in the files too", user_message(&subject), e.message);
+        let message = format!(
+            "git stored the stash \"{}\", then failed: {}. The changes are in the stash; some may still be in the files too",
+            user_message(&subject),
+            e.message
+        );
         return Err(GbError { message, ..e });
     }
     let Some(scope) = &scope else { return Ok(Some((oid, subject))) };
@@ -133,7 +180,11 @@ async fn push_git(cx: &mut WriteCx<'_>, message: &str, scope: Option<Vec<Bytes>>
         && let Err(e) = keep_staged(cx, &stored, &staged, &gone, &bits).await
     {
         cx.record_stash(moved(stored, subject.clone()))?;
-        let message = format!("The unstaged changes are stashed in \"{}\", but the staged ones couldn't be put back ({}). They're in the stash too: Undo puts everything back", user_message(&subject), e.message);
+        let message = format!(
+            "The unstaged changes are stashed in \"{}\", but the staged ones couldn't be put back ({}). They're in the stash too: Undo puts everything back",
+            user_message(&subject),
+            e.message
+        );
         return Err(GbError { message, ..e });
     }
     Ok(Some((stored, subject)))
@@ -146,7 +197,14 @@ async fn push_git(cx: &mut WriteCx<'_>, message: &str, scope: Option<Vec<Bytes>>
 /// commit kept. It's checked against git's before it replaces it (stored on top, git's then
 /// dropped: both are listed between the two, never neither); any difference keeps git's.
 /// Returns the stash listed now.
-async fn narrow(cx: &mut WriteCx<'_>, oid: &str, subject: &str, scope: &[Bytes], staged: &[Change], gone: &[Bytes]) -> Result<String, GbError> {
+async fn narrow(
+    cx: &mut WriteCx<'_>,
+    oid: &str,
+    subject: &str,
+    scope: &[Bytes],
+    staged: &[Change],
+    gone: &[Bytes],
+) -> Result<String, GbError> {
     #[cfg(test)]
     if super::tests::NARROW_FAILS.lock().unwrap().iter().any(|r| r.as_path() == cx.root) {
         return Err(GbError::other("narrowing fails (test)"));
@@ -154,7 +212,9 @@ async fn narrow(cx: &mut WriteCx<'_>, oid: &str, subject: &str, scope: &[Bytes],
     let parents = read_text(&cx.api.cli, cx.root, &["show", "-s", "--format=%P", oid]).await?;
     let parents: Vec<&str> = parents.split(' ').collect();
     let [base, index, untracked @ ..] = parents.as_slice() else { return Ok(oid.to_string()) };
-    let diff = async |cx: &WriteCx<'_>, to: &str| changes(&cx.api.cli, cx.root, &["diff-tree", "-r", "-z", "--no-renames", base, to]).await;
+    let diff = async |cx: &WriteCx<'_>, to: &str| {
+        changes(&cx.api.cli, cx.root, &["diff-tree", "-r", "-z", "--no-renames", base, to]).await
+    };
     let (w, i) = (diff(cx, oid).await?, diff(cx, index).await?);
     if gone.is_empty() && w.iter().chain(&i).all(|(p, _)| within(p, scope)) {
         return Ok(oid.to_string());
@@ -166,7 +226,8 @@ async fn narrow(cx: &mut WriteCx<'_>, oid: &str, subject: &str, scope: &[Bytes],
     if i != expected {
         return Err(GbError::other("the index changed during the stash"));
     }
-    let i_commit = commit_like(cx, index, &tree_with(cx, base, &staged.iter().collect::<Vec<_>>()).await?, &[base]).await?;
+    let i_commit =
+        commit_like(cx, index, &tree_with(cx, base, &staged.iter().collect::<Vec<_>>()).await?, &[base]).await?;
     let w_parents: Vec<&str> = [*base, i_commit.as_str()].into_iter().chain(untracked.iter().copied()).collect();
     let narrowed = commit_like(cx, oid, &tree_with(cx, base, &w).await?, &w_parents).await?;
     // Checked before git's goes: W and I hold exactly the scope's changes (nothing else differs
@@ -281,15 +342,28 @@ impl WriteIntent for StashPush {
             return Err(no_paths());
         }
         if self.part.is_some() && self.paths.is_none() {
-            return Err(GbError::new(GbErrorKind::InvalidInput, "Only some files' staged or unstaged changes can be stashed"));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                "Only some files' staged or unstaged changes can be stashed",
+            ));
         }
         refuse_stash_push_in_the_way(pre, "stash", self.paths.as_deref()).await?;
         Ok(Plan::default())
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<StashPushOutcome, GbError> {
-        let Some((oid, subject)) = push(cx, &self.message, self.paths.as_deref(), self.part).await? else { return Ok(StashPushOutcome::NothingToStash) };
+        let Some((oid, subject)) = push(cx, &self.message, self.paths.as_deref(), self.part).await? else {
+            return Ok(StashPushOutcome::NothingToStash);
+        };
         // Written ahead of the relist's drop.
-        cx.record_stash(StashMove { oid: oid.clone(), message: subject.clone(), created: true, without_index: false, paths: self.paths.clone(), part: self.part, added: None })?;
+        cx.record_stash(StashMove {
+            oid: oid.clone(),
+            message: subject.clone(),
+            created: true,
+            without_index: false,
+            paths: self.paths.clone(),
+            part: self.part,
+            added: None,
+        })?;
         let now = relist(cx, &oid, &subject, &self.message, &self.label()).await;
         if now != subject {
             cx.edit_entry(|e| {

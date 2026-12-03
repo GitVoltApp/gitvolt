@@ -20,7 +20,10 @@ async fn hunks_and_bases_for_each_side() {
     assert_eq!(unstaged.base.worktree.as_deref(), Some(worktree_id(b"A\nmore\n").as_str()));
     assert_eq!(unstaged.base.index, staged.base.index);
     let untracked = wip_hunks(&cli(), r.path(), "n.txt", false).await.unwrap();
-    assert_eq!((untracked.hunks[0].new_start, untracked.hunks[0].new_lines, untracked.base.index.clone()), (1, 2, None));
+    assert_eq!(
+        (untracked.hunks[0].new_start, untracked.hunks[0].new_lines, untracked.base.index.clone()),
+        (1, 2, None)
+    );
     let staged_base = staged.base.clone();
     r.write("a.txt", "edited again\n");
     let now = base_of(r.path(), "a.txt").unwrap();

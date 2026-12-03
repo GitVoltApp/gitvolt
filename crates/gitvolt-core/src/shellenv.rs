@@ -22,7 +22,7 @@
 //! environment, so nothing is captured and git inherits the process environment.
 
 use crate::openers::{ChildEnvHook, PRIVATE_ENV};
-use crate::platform::process::{own_session, Group};
+use crate::platform::process::{Group, own_session};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -82,12 +82,24 @@ impl ShellEnv {
 
     /// [`Self::with_shell`], started through `hook` (see [`Self::from_login_shell_with_hook`]).
     pub fn with_shell_and_hook(shell: PathBuf, timeout: Duration, hook: ChildEnvHook) -> Arc<Self> {
-        Arc::new(Self { shell: Some(shell), timeout, hook: Some(hook), started: Mutex::new(None), cell: OnceCell::new() })
+        Arc::new(Self {
+            shell: Some(shell),
+            timeout,
+            hook: Some(hook),
+            started: Mutex::new(None),
+            cell: OnceCell::new(),
+        })
     }
 
     /// An already-known environment (tests).
     pub fn fixed(vars: Vec<(OsString, OsString)>) -> Arc<Self> {
-        Arc::new(Self { shell: None, timeout: CAPTURE_TIMEOUT, hook: None, started: Mutex::new(None), cell: OnceCell::new_with(Some(Some(Arc::new(vars)))) })
+        Arc::new(Self {
+            shell: None,
+            timeout: CAPTURE_TIMEOUT,
+            hook: None,
+            started: Mutex::new(None),
+            cell: OnceCell::new_with(Some(Some(Arc::new(vars)))),
+        })
     }
 
     /// Starts the capture shell now, with `env` as its whole environment (before the hook), for
@@ -124,7 +136,10 @@ impl ShellEnv {
                     }
                 };
                 if vars.is_some() {
-                    tracing::info!("login shell environment captured {} ms after the shell started", at.elapsed().as_millis());
+                    tracing::info!(
+                        "login shell environment captured {} ms after the shell started",
+                        at.elapsed().as_millis()
+                    );
                 } else {
                     tracing::warn!("login shell environment not captured; git runs with GitVolt's own environment");
                 }
@@ -221,7 +236,8 @@ async fn collect(mut child: std::process::Child, at: Instant, timeout: Duration)
     reader.abort();
     let out = std::mem::take(&mut *buf.lock().unwrap_or_else(|e| e.into_inner()));
     match waited {
-        Ok(Ok(Ok(_))) => parse_env_output(&out).map(|vars| vars.into_iter().filter(|(k, _)| !PRIVATE_ENV.iter().any(|p| k == p)).collect()),
+        Ok(Ok(Ok(_))) => parse_env_output(&out)
+            .map(|vars| vars.into_iter().filter(|(k, _)| !PRIVATE_ENV.iter().any(|p| k == p)).collect()),
         Ok(Ok(Err(e))) => {
             tracing::warn!("login shell failed: {e}");
             None
@@ -264,7 +280,10 @@ pub fn parse_env_output(out: &[u8]) -> Option<Vec<(OsString, OsString)>> {
             if eq == 0 || SKIP.contains(&&entry[..eq]) {
                 return None;
             }
-            Some((crate::platform::osstr::from_vec(entry[..eq].to_vec()), crate::platform::osstr::from_vec(entry[eq + 1..].to_vec())))
+            Some((
+                crate::platform::osstr::from_vec(entry[..eq].to_vec()),
+                crate::platform::osstr::from_vec(entry[eq + 1..].to_vec()),
+            ))
         })
         .collect();
     (!vars.is_empty()).then_some(vars)

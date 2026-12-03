@@ -184,7 +184,11 @@ mod tests {
         std::fs::write(&file, "x").unwrap();
         assert!(private_dir(&file).is_err());
         if !pfs::is_root() {
-            assert_eq!(private_dir(Path::new("/")).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied, "owned by root, not us");
+            assert_eq!(
+                private_dir(Path::new("/")).unwrap_err().kind(),
+                std::io::ErrorKind::PermissionDenied,
+                "owned by root, not us"
+            );
         }
     }
 }

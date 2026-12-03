@@ -5,13 +5,13 @@
 //!   refs/heads/<b>`, a network op outside the write lock and a journal Barrier.
 //! - Both: one confirmation (the UI's), the remote first, then the local branch.
 
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::git::GitInvocation;
 use crate::journal::{RefMove, UndoKind};
 use crate::write::precheck::{commits_not_in, display_worktree};
 use crate::write::refs::read_ref;
-use crate::write::{config, Plan, Pre, WriteCx, WriteIntent};
+use crate::write::{Plan, Pre, WriteCx, WriteIntent, config};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use ts_rs::TS;
@@ -33,7 +33,11 @@ pub enum DeleteOutcome {
     Deleted,
     /// Nothing changed: the UI asks "<branch> has <commits> commits that aren't in <into>.
     /// Delete it anyway? You can undo this." and sends again with `force`.
-    Unmerged { branch: String, into: String, commits: u32 },
+    Unmerged {
+        branch: String,
+        into: String,
+        commits: u32,
+    },
 }
 
 pub(crate) struct DeleteBranch {
@@ -111,7 +115,8 @@ impl WriteIntent for DeleteBranch {
             if here {
                 return Err(GbError::new(GbErrorKind::InvalidInput, format!("{} is checked out", self.branch)));
             }
-            let main = worktrees.iter().find(|m| m.is_main).map(|m| m.path.clone()).unwrap_or_else(|| pre.h.workdir.clone());
+            let main =
+                worktrees.iter().find(|m| m.is_main).map(|m| m.path.clone()).unwrap_or_else(|| pre.h.workdir.clone());
             return Err(GbError::checked_out_elsewhere(&self.branch, &display_worktree(&main, &w.path)));
         }
         if !self.force {
@@ -119,13 +124,28 @@ impl WriteIntent for DeleteBranch {
             let upstream = format!("{}@{{upstream}}", self.branch);
             let up = match self.remote {
                 Some(_) => None,
-                None => pre.api.cli.run(GitInvocation::new(pre.root, ["rev-parse", "--verify", "-q", "--symbolic-full-name", upstream.as_str()])).await.ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|s| !s.is_empty()),
+                None => pre
+                    .api
+                    .cli
+                    .run(GitInvocation::new(
+                        pre.root,
+                        ["rev-parse", "--verify", "-q", "--symbolic-full-name", upstream.as_str()],
+                    ))
+                    .await
+                    .ok()
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    .filter(|s| !s.is_empty()),
             };
             let into = up.unwrap_or_else(|| "HEAD".to_string());
             let commits = commits_not_in(&pre.api.cli, pre.root, &self.full(), &into).await?;
             if commits > 0 {
-                let detached = || pre.before.head.oid.as_deref().map_or("HEAD".to_string(), |o| o.chars().take(7).collect());
-                let shown = if into == "HEAD" { pre.before.head.branch.clone().unwrap_or_else(detached) } else { crate::error::short_ref(&into).to_string() };
+                let detached =
+                    || pre.before.head.oid.as_deref().map_or("HEAD".to_string(), |o| o.chars().take(7).collect());
+                let shown = if into == "HEAD" {
+                    pre.before.head.branch.clone().unwrap_or_else(detached)
+                } else {
+                    crate::error::short_ref(&into).to_string()
+                };
                 let _ = self.unmerged.set((shown, commits));
             }
         }
@@ -139,7 +159,8 @@ impl WriteIntent for DeleteBranch {
             let lease = format!("--force-with-lease=refs/heads/{}:{}", r.branch, r.lease);
             let target = format!("refs/heads/{}", r.branch);
             cx.note_remote(&r.remote, gix::remote::Direction::Push);
-            let inv = cx.net_git(["push", "--progress", lease.as_str(), r.remote.as_str(), "--delete", target.as_str()]);
+            let inv =
+                cx.net_git(["push", "--progress", lease.as_str(), r.remote.as_str(), "--delete", target.as_str()]);
             if let Err(mut e) = cx.network(inv).await {
                 // The lease failed: the remote moved since the tracking ref was fetched.
                 if e.kind == GbErrorKind::RefMoved {
@@ -157,7 +178,10 @@ impl WriteIntent for DeleteBranch {
         if self.local {
             let done = self.delete_local(cx).await;
             if let (Err(e), Some(shown)) = (&done, self.remote_label()) {
-                return Err(GbError { message: format!("Deleted {shown}; deleting the local branch failed: {}", e.message), ..e.clone() });
+                return Err(GbError {
+                    message: format!("Deleted {shown}; deleting the local branch failed: {}", e.message),
+                    ..e.clone()
+                });
             }
             done?;
         }
@@ -175,7 +199,11 @@ impl DeleteBranch {
 
 /// A local branch's delete: the CAS, then its `branch.<name>` section. Returns
 /// the config changes for the caller's journal entry (a paused rebase records them on its own).
-pub(crate) async fn delete_local_branch(cx: &mut WriteCx<'_>, branch: &str, old: Option<String>) -> Result<Vec<crate::journal::ConfigChange>, GbError> {
+pub(crate) async fn delete_local_branch(
+    cx: &mut WriteCx<'_>,
+    branch: &str,
+    old: Option<String>,
+) -> Result<Vec<crate::journal::ConfigChange>, GbError> {
     let full = format!("refs/heads/{branch}");
     let before = config::branch_config(&cx.api.cli, cx.root, branch).await?;
     cx.cas(&[RefMove { name: full, old, new: None }], &format!("branch: deleted {branch}")).await?;

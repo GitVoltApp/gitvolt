@@ -75,7 +75,12 @@ pub(crate) fn touched(e: &JournalEntry) -> Result<Touched<'_>, String> {
     // recorded when it finished): HEAD's tree entries, the index, the stash's files. Where they
     // weren't recorded (older journals, a diff too big), every path. Rewind and resets stay
     // strict: every path.
-    let recordable = e.head_before.oid != e.head_after.oid || e.head_before.branch != e.head_after.branch || e.index_before.is_some() || e.index_after.is_some() || !e.stashes.is_empty() || matches!(e.undo, UndoKind::Switch | UndoKind::Stash);
+    let recordable = e.head_before.oid != e.head_after.oid
+        || e.head_before.branch != e.head_after.branch
+        || e.index_before.is_some()
+        || e.index_after.is_some()
+        || !e.stashes.is_empty()
+        || matches!(e.undo, UndoKind::Switch | UndoKind::Stash);
     let strict = matches!(e.undo, UndoKind::Rewind | UndoKind::ResetHard | UndoKind::ResetMixed | UndoKind::ResetSoft);
     match &e.tree_paths {
         _ if strict => t.all_paths = true,
@@ -139,12 +144,24 @@ impl gix::diff::tree::Visit for CappedPaths<'_> {
 }
 
 /// `from..to` (each a commit or a tree) into `set`, capped.
-fn capped_diff(repo: &gix::Repository, from: gix::ObjectId, to: gix::ObjectId, set: &mut BTreeSet<String>) -> Result<(), String> {
-    let tree = |c: gix::ObjectId| repo.find_object(c).map_err(|e| e.to_string())?.peel_to_tree().map_err(|e| e.to_string());
+fn capped_diff(
+    repo: &gix::Repository,
+    from: gix::ObjectId,
+    to: gix::ObjectId,
+    set: &mut BTreeSet<String>,
+) -> Result<(), String> {
+    let tree =
+        |c: gix::ObjectId| repo.find_object(c).map_err(|e| e.to_string())?.peel_to_tree().map_err(|e| e.to_string());
     let (a, b) = (tree(from)?, tree(to)?);
     let mut state = gix::diff::tree::State::default();
     let mut v = CappedPaths { inner: gix::diff::tree::Recorder::default(), set, over: false };
-    let res = gix::diff::tree(gix::objs::TreeRefIter::from_bytes(&a.data, from.kind()), gix::objs::TreeRefIter::from_bytes(&b.data, to.kind()), &mut state, &repo.objects, &mut v);
+    let res = gix::diff::tree(
+        gix::objs::TreeRefIter::from_bytes(&a.data, from.kind()),
+        gix::objs::TreeRefIter::from_bytes(&b.data, to.kind()),
+        &mut state,
+        &repo.objects,
+        &mut v,
+    );
     if v.over {
         return Err(format!("more than {TREE_PATHS_CAP} paths"));
     }
@@ -157,9 +174,17 @@ fn capped_diff(repo: &gix::Repository, from: gix::ObjectId, to: gix::ObjectId, s
 /// worktree and index changes, and its untracked files). `None` when there's nothing to record
 /// (no HEAD move, index tree or stash), for a reset or rewind (strict), or when it can't be read
 /// or holds more than `TREE_PATHS_CAP` paths (logged): the entry then touches every path. Reads.
-pub(crate) async fn tree_paths(cli: &crate::git::GitCli, root: &std::path::Path, e: &JournalEntry) -> Option<Vec<String>> {
+pub(crate) async fn tree_paths(
+    cli: &crate::git::GitCli,
+    root: &std::path::Path,
+    e: &JournalEntry,
+) -> Option<Vec<String>> {
     let strict = matches!(e.undo, UndoKind::Rewind | UndoKind::ResetHard | UndoKind::ResetMixed | UndoKind::ResetSoft);
-    let relevant = e.head_before.oid != e.head_after.oid || e.head_before.branch != e.head_after.branch || e.index_before.is_some() || !e.stashes.is_empty() || matches!(e.undo, UndoKind::Switch | UndoKind::Stash);
+    let relevant = e.head_before.oid != e.head_after.oid
+        || e.head_before.branch != e.head_after.branch
+        || e.index_before.is_some()
+        || !e.stashes.is_empty()
+        || matches!(e.undo, UndoKind::Switch | UndoKind::Stash);
     if strict || !relevant {
         return None;
     }
@@ -172,9 +197,15 @@ pub(crate) async fn tree_paths(cli: &crate::git::GitCli, root: &std::path::Path,
     }
 }
 
-async fn read_tree_paths(cli: &crate::git::GitCli, root: &std::path::Path, e: &JournalEntry) -> Result<Vec<String>, String> {
+async fn read_tree_paths(
+    cli: &crate::git::GitCli,
+    root: &std::path::Path,
+    e: &JournalEntry,
+) -> Result<Vec<String>, String> {
     use gix::ObjectId;
-    let oid = |s: Option<&str>| s.and_then(|s| ObjectId::from_hex(s.as_bytes()).ok()).ok_or_else(|| format!("no object id ({s:?})"));
+    let oid = |s: Option<&str>| {
+        s.and_then(|s| ObjectId::from_hex(s.as_bytes()).ok()).ok_or_else(|| format!("no object id ({s:?})"))
+    };
     let mut set = BTreeSet::new();
     let mut untracked = Vec::new();
     {
@@ -183,7 +214,12 @@ async fn read_tree_paths(cli: &crate::git::GitCli, root: &std::path::Path, e: &J
             capped_diff(&repo, oid(e.head_before.oid.as_deref())?, oid(e.head_after.oid.as_deref())?, &mut set)?;
         }
         if let Some(before) = &e.index_before {
-            capped_diff(&repo, oid(Some(before))?, oid(e.index_after.as_deref().or(e.head_after.oid.as_deref()))?, &mut set)?;
+            capped_diff(
+                &repo,
+                oid(Some(before))?,
+                oid(e.index_after.as_deref().or(e.head_after.oid.as_deref()))?,
+                &mut set,
+            )?;
         }
         for m in &e.stashes {
             let w = repo.find_commit(oid(Some(&m.oid))?).map_err(|e| e.to_string())?;
@@ -197,7 +233,10 @@ async fn read_tree_paths(cli: &crate::git::GitCli, root: &std::path::Path, e: &J
         }
     }
     for u in untracked {
-        let out = cli.run(crate::git::GitInvocation::new(root, ["ls-tree", "-r", "-z", "--name-only", u.as_str()])).await.map_err(|e| e.message)?;
+        let out = cli
+            .run(crate::git::GitInvocation::new(root, ["ls-tree", "-r", "-z", "--name-only", u.as_str()]))
+            .await
+            .map_err(|e| e.message)?;
         for p in out.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()) {
             set.insert(String::from_utf8_lossy(p).into_owned());
             if set.len() > TREE_PATHS_CAP {
@@ -241,13 +280,19 @@ fn describe(name: &str) -> String {
 
 /// Why `older` can't be undone past `newer`, if it can't.
 fn conflict(older: &Touched, newer: &Touched, newer_label: &str) -> Option<String> {
-    if (older.all_paths && (newer.all_paths || !newer.paths.is_empty())) || (newer.all_paths && !older.paths.is_empty()) {
+    if (older.all_paths && (newer.all_paths || !newer.paths.is_empty())) || (newer.all_paths && !older.paths.is_empty())
+    {
         return Some(format!("A later action changed the working tree ({newer_label})"));
     }
     if let Some(p) = first_overlap(&older.paths, &newer.paths) {
         return Some(format!("A later action changed {p}"));
     }
-    let hits: Vec<&String> = older.writes.iter().filter(|w| newer.writes.contains(*w) || newer.reads.contains(*w)).chain(newer.writes.iter().filter(|w| older.reads.contains(*w))).collect();
+    let hits: Vec<&String> = older
+        .writes
+        .iter()
+        .filter(|w| newer.writes.contains(*w) || newer.reads.contains(*w))
+        .chain(newer.writes.iter().filter(|w| older.reads.contains(*w)))
+        .collect();
     // A branch says more than HEAD does ("moved main", not "moved HEAD").
     hits.iter().find(|w| **w != "HEAD").or(hits.first()).map(|w| describe(w))
 }
@@ -255,16 +300,36 @@ fn conflict(older: &Touched, newer: &Touched, newer_label: &str) -> Option<Strin
 /// Whether `e` itself can be undone out of order (its kind's undo restores only what it recorded).
 fn eligible(e: &JournalEntry) -> Result<(), String> {
     let in_order = || Err("Only Undo of the actions after it can reach this one".to_string());
-    if e.state != EntryState::Done || e.blocked.is_some() || e.undo == UndoKind::Barrier || e.stopped_pick.is_some() || e.paused.is_some() {
+    if e.state != EntryState::Done
+        || e.blocked.is_some()
+        || e.undo == UndoKind::Barrier
+        || e.stopped_pick.is_some()
+        || e.paused.is_some()
+    {
         return in_order();
     }
     if e.index_before.is_some() || e.index_after.is_some() || !e.stashes.is_empty() {
         return in_order();
     }
     match e.undo {
-        UndoKind::Restore if e.before.is_some() && e.after.is_some() && e.refs.is_empty() && e.config.is_empty() && e.head_before == e.head_after => Ok(()),
+        UndoKind::Restore
+            if e.before.is_some()
+                && e.after.is_some()
+                && e.refs.is_empty()
+                && e.config.is_empty()
+                && e.head_before == e.head_after =>
+        {
+            Ok(())
+        }
         // A removed remote's symbolic refs aren't replayed out of order: in order only.
-        UndoKind::MoveRefs if e.before.is_none() && e.after.is_none() && e.removed_remote.is_none() && (!e.refs.is_empty() || !e.config.is_empty()) => Ok(()),
+        UndoKind::MoveRefs
+            if e.before.is_none()
+                && e.after.is_none()
+                && e.removed_remote.is_none()
+                && (!e.refs.is_empty() || !e.config.is_empty()) =>
+        {
+            Ok(())
+        }
         _ => in_order(),
     }
 }
@@ -287,7 +352,12 @@ fn touched_names(e: &JournalEntry) -> Vec<String> {
         push(p.clone(), &mut out);
     }
     let strict = matches!(e.undo, UndoKind::Rewind | UndoKind::ResetHard | UndoKind::ResetMixed | UndoKind::ResetSoft);
-    let recordable = e.head_before.oid != e.head_after.oid || e.head_before.branch != e.head_after.branch || e.index_before.is_some() || e.index_after.is_some() || !e.stashes.is_empty() || matches!(e.undo, UndoKind::Switch | UndoKind::Stash);
+    let recordable = e.head_before.oid != e.head_after.oid
+        || e.head_before.branch != e.head_after.branch
+        || e.index_before.is_some()
+        || e.index_after.is_some()
+        || !e.stashes.is_empty()
+        || matches!(e.undo, UndoKind::Switch | UndoKind::Stash);
     if strict || (recordable && e.tree_paths.is_none()) {
         push("working tree".into(), &mut out);
     }
@@ -311,7 +381,9 @@ impl Journal {
     /// whose undo is only its own paths and refs, and independent of every entry after it.
     /// `except`: an entry to leave out of the check (the out-of-order undo's own, in flight).
     pub fn out_of_order(&self, id: u64, except: Option<u64>) -> Result<&JournalEntry, String> {
-        let Some(at) = self.undo.iter().position(|e| e.id == id) else { return Err("The undo history changed; refreshed".into()) };
+        let Some(at) = self.undo.iter().position(|e| e.id == id) else {
+            return Err("The undo history changed; refreshed".into());
+        };
         let t: Vec<Result<Touched, String>> = self.undo[at..].iter().map(touched).collect();
         self.independent(at, &t, except)?;
         Ok(&self.undo[at])
@@ -333,7 +405,11 @@ impl Journal {
     /// redo entry's touched set is known and independent of the target's.
     pub(crate) fn redo_survives(&self, target: &JournalEntry) -> bool {
         let Ok(mine) = touched(target) else { return false };
-        self.redo.iter().all(|r| touched(r).is_ok_and(|theirs| conflict(&mine, &theirs, &r.label).is_none() && conflict(&theirs, &mine, &target.label).is_none()))
+        self.redo.iter().all(|r| {
+            touched(r).is_ok_and(|theirs| {
+                conflict(&mine, &theirs, &r.label).is_none() && conflict(&theirs, &mine, &target.label).is_none()
+            })
+        })
     }
 
     /// The dropdown: the newest done entries, newest first. The first is what Undo undoes
@@ -341,7 +417,8 @@ impl Journal {
     /// worked out once.
     pub(crate) fn history(&self, busy: Option<&str>, undo_blocked: &Option<String>) -> Vec<HistoryRow> {
         let top = self.undo_top().map(|e| e.id);
-        let rows: Vec<usize> = (0..self.undo.len()).rev().filter(|i| self.undo[*i].state == EntryState::Done).take(HISTORY_ROWS).collect();
+        let rows: Vec<usize> =
+            (0..self.undo.len()).rev().filter(|i| self.undo[*i].state == EntryState::Done).take(HISTORY_ROWS).collect();
         let from = rows.last().copied().unwrap_or(0);
         let t: Vec<Result<Touched, String>> = self.undo[from..].iter().map(touched).collect();
         rows.into_iter()
@@ -354,7 +431,14 @@ impl Journal {
                 } else {
                     self.independent(i, &t[i - from..], None).err()
                 };
-                HistoryRow { entry: e.id, label: e.label.clone(), kind: e.kind, at_ms: e.at_ms, touched: touched_names(e), blocked }
+                HistoryRow {
+                    entry: e.id,
+                    label: e.label.clone(),
+                    kind: e.kind,
+                    at_ms: e.at_ms,
+                    touched: touched_names(e),
+                    blocked,
+                }
             })
             .collect()
     }

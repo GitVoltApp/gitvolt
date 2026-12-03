@@ -2,7 +2,9 @@ use crate::layout::{Half, Segment};
 use crate::presets::{Matcher, PresetAction, Rule};
 use crate::testkit::{commit, id, local, remote, request, worktree};
 use crate::view::ViewSpec;
-use crate::{build, build_reveal, CommitMeta, GraphPayload, GraphRequest, Oid, RefIn, RevealPayload, RevealTag, RowPayload};
+use crate::{
+    CommitMeta, GraphPayload, GraphRequest, Oid, RefIn, RevealPayload, RevealTag, RowPayload, build, build_reveal,
+};
 use std::collections::HashMap;
 
 fn c(n: u8, parents: &[u8], time: i64) -> CommitMeta {
@@ -10,7 +12,11 @@ fn c(n: u8, parents: &[u8], time: i64) -> CommitMeta {
 }
 
 fn collapse_x() -> ViewSpec {
-    ViewSpec { rules: vec![Rule { action: PresetAction::Collapse, matcher: Matcher::NameMatches { patterns: "x".into() } }], otherwise: PresetAction::Show, ..ViewSpec::default() }
+    ViewSpec {
+        rules: vec![Rule { action: PresetAction::Collapse, matcher: Matcher::NameMatches { patterns: "x".into() } }],
+        otherwise: PresetAction::Show,
+        ..ViewSpec::default()
+    }
 }
 
 fn folding() -> ViewSpec {
@@ -35,7 +41,8 @@ fn amended(mut base: Vec<CommitMeta>, more: Vec<CommitMeta>) -> Vec<CommitMeta> 
 fn run(main_time: i64, more: Vec<CommitMeta>) -> (GraphRequest, HashMap<Oid, CommitMeta>) {
     let mut cs = vec![c(1, &[], 100), c(2, &[1], 200), c(3, &[2], main_time)];
     cs.extend((10..=15).map(|n| c(n, &[if n == 10 { 2 } else { n - 1 }], i64::from(n) * 100)));
-    let (req, commits) = request([local("main", 3), local("x", 15)], [worktree("/demo/x", 3, "main", true)], amended(cs, more), 100);
+    let (req, commits) =
+        request([local("main", 3), local("x", 15)], [worktree("/demo/x", 3, "main", true)], amended(cs, more), 100);
     (with(req, collapse_x()), commits)
 }
 
@@ -68,13 +75,22 @@ fn the_panel_above_lines_up_with_the_dotted_lane() {
     assert_eq!(l, 1);
     let key = format!("branch:x@{}", id(15));
     let p = build_reveal(&req, &commits, &key, false).unwrap();
-    assert_eq!((p.key.clone(), p.branch.as_str(), p.count, p.entry_lane, p.tags.clone()), (key.clone(), "x", 4, l, vec![]));
+    assert_eq!(
+        (p.key.clone(), p.branch.as_str(), p.count, p.entry_lane, p.tags.clone()),
+        (key.clone(), "x", 4, l, vec![])
+    );
     assert_eq!(build_reveal(&req, &commits, "branch:x", false), Some(p.clone()), "the branch's own key: its first run");
     assert_eq!(ids(&p), shas(&[14, 13, 12, 11]));
     assert_eq!(lanes(&p), [l; 4]);
-    assert!((0..4).flat_map(|r| segments(&p, r)).all(|s| s.from_lane >= l && s.to_lane >= l), "nothing left of the run's lane");
+    assert!(
+        (0..4).flat_map(|r| segments(&p, r)).all(|s| s.from_lane >= l && s.to_lane >= l),
+        "nothing left of the run's lane"
+    );
     assert!(segments(&p, 0).iter().all(|s| s.half != Half::Top), "nothing enters from above");
-    assert!(segments(&p, 3).iter().any(|s| s.half == Half::Bottom && s.to_lane == l && !s.dotted), "it runs off the bottom into the ⋮ row");
+    assert!(
+        segments(&p, 3).iter().any(|s| s.half == Half::Bottom && s.to_lane == l && !s.dotted),
+        "it runs off the bottom into the ⋮ row"
+    );
     assert_eq!(p.rows[0].color, dots.color);
 }
 
@@ -88,7 +104,10 @@ fn the_panel_below_ends_with_the_oldest_and_its_parent() {
     assert_eq!(p.count, 4, "the hidden commits only");
     let parent_lane = graph_row(&g, &id(2).to_string()).lane;
     assert_eq!(lanes(&p), [1, 1, 1, 1, 1, parent_lane]);
-    assert!(segments(&p, 0).iter().any(|s| s.half == Half::Top && s.from_lane == 1), "the run's lane enters at the top");
+    assert!(
+        segments(&p, 0).iter().any(|s| s.half == Half::Top && s.from_lane == 1),
+        "the run's lane enters at the top"
+    );
     // main runs past the ⋮ row in the graph, so its lane runs from the top to the parent.
     for r in 0..5 {
         assert!(segments(&p, r).iter().any(|s| s.half == Half::Full && s.from_lane == parent_lane), "row {r}");
@@ -109,7 +128,10 @@ fn a_branch_merged_into_the_run_gets_its_own_lane_right_of_it() {
     let p = build_reveal(&req, &commits, "branch:x", false).unwrap();
     assert_eq!(ids(&p), shas(&[14, 13, 12, 21, 20, 11]));
     assert_eq!(lanes(&p), [1, 1, 1, 2, 2, 1]);
-    assert!(segments(&p, 0).iter().any(|s| s.half == Half::Bottom && s.to_lane == 2), "the merge line opens right of the run");
+    assert!(
+        segments(&p, 0).iter().any(|s| s.half == Half::Bottom && s.to_lane == 2),
+        "the merge line opens right of the run"
+    );
     let p = build_reveal(&req, &commits, "branch:x", true).unwrap();
     assert_eq!(lanes(&p), [1, 1, 1, 2, 2, 1, 1, 0]);
 }
@@ -117,7 +139,15 @@ fn a_branch_merged_into_the_run_gets_its_own_lane_right_of_it() {
 #[test]
 fn a_stale_key_reveals_nothing() {
     let (req, commits) = run(2000, vec![]);
-    for key in ["branch:nope", "branch:main", "fold:nope", &format!("fold:{}", id(3)), &format!("branch:x@{}", id(14)), "x", ""] {
+    for key in [
+        "branch:nope",
+        "branch:main",
+        "fold:nope",
+        &format!("fold:{}", id(3)),
+        &format!("branch:x@{}", id(14)),
+        "x",
+        "",
+    ] {
         assert_eq!(build_reveal(&req, &commits, key, false), None, "{key}");
     }
     let mut plain = req.clone();
@@ -135,7 +165,12 @@ fn each_run_of_a_diverged_branch_reveals_its_own_commits() {
     for (first, from) in [(10, 2), (20, 15), (30, 15)] {
         cs.extend((first..first + 6).map(|n| c(n, &[if n == first { from } else { n - 1 }], i64::from(n) * 100)));
     }
-    let (req, commits) = request([local("main", 3), local("x", 25), remote("origin", "x", 35)], [worktree("/demo/x", 3, "main", true)], cs, 100);
+    let (req, commits) = request(
+        [local("main", 3), local("x", 25), remote("origin", "x", 35)],
+        [worktree("/demo/x", 3, "main", true)],
+        cs,
+        100,
+    );
     let req = with(req, collapse_x());
     for (newest, middle) in [(35, [34, 33, 32, 31]), (25, [24, 23, 22, 21]), (15, [14, 13, 12, 11])] {
         let key = format!("branch:x@{}", id(newest));
@@ -148,10 +183,16 @@ fn each_run_of_a_diverged_branch_reveals_its_own_commits() {
 /// main: 1 ← 2 ← 3 ← M(30, merging x's 12) ← 31; x: 10 (from 2), 11, 12, between main's
 /// commits; `more`, `refs`; merged branches folded.
 fn folded(more: Vec<CommitMeta>, refs: Vec<RefIn>, limit: usize) -> (GraphRequest, HashMap<Oid, CommitMeta>) {
-    let mut cs = vec![c(1, &[], 100), c(2, &[1], 200), c(10, &[2], 250), c(3, &[2], 300), c(11, &[10], 350), c(12, &[11], 400)];
+    let mut cs =
+        vec![c(1, &[], 100), c(2, &[1], 200), c(10, &[2], 250), c(3, &[2], 300), c(11, &[10], 350), c(12, &[11], 400)];
     cs.push(commit(30, &[3, 12], 3000, "ada@example.com", "Merge branch 'x'"));
     cs.push(c(31, &[30], 3100));
-    let (req, commits) = request([local("main", 31)].into_iter().chain(refs), [worktree("/demo/x", 31, "main", true)], amended(cs, more), limit);
+    let (req, commits) = request(
+        [local("main", 31)].into_iter().chain(refs),
+        [worktree("/demo/x", 31, "main", true)],
+        amended(cs, more),
+        limit,
+    );
     (with(req, folding()), commits)
 }
 
@@ -212,7 +253,10 @@ fn the_branch_lane_is_the_fold_tails() {
     let p = build_reveal(&req, &commits, &fold_key(), true).unwrap();
     assert_eq!(p.entry_lane, 2);
     assert_eq!(lanes(&p), [2, 2, 0, 2, 0]);
-    assert!((0..p.rows.len()).flat_map(|r| segments(&p, r)).all(|s| s.from_lane != 1 && s.to_lane != 1), "the graph's lane 1 stays clear");
+    assert!(
+        (0..p.rows.len()).flat_map(|r| segments(&p, r)).all(|s| s.from_lane != 1 && s.to_lane != 1),
+        "the graph's lane 1 stays clear"
+    );
 }
 
 /// Random histories (branches forked anywhere, merged into main and each other, stashes, window
@@ -266,18 +310,33 @@ fn random_histories_reveal_every_run_and_fold() {
         }
         let mut refs: Vec<_> = names.iter().zip(&tips).filter_map(|(name, t)| Some(local(name, (*t)?))).collect();
         refs.extend(names.iter().zip(&remotes).filter_map(|(name, t)| Some(remote("origin", name, (*t)?))));
-        let (mut req, store) = request(refs, [worktree("/demo/x", tips[0].unwrap(), "main", true)], cs, [20, 50, 100][rnd(3)]);
-        req.input.refs.stashes = stashes.iter().enumerate().map(|(i, &n)| crate::StashIn { index: i, id: id(n), message: "On x: wip".into(), time: i64::from(n) * 100 }).collect();
+        let (mut req, store) =
+            request(refs, [worktree("/demo/x", tips[0].unwrap(), "main", true)], cs, [20, 50, 100][rnd(3)]);
+        req.input.refs.stashes = stashes
+            .iter()
+            .enumerate()
+            .map(|(i, &n)| crate::StashIn {
+                index: i,
+                id: id(n),
+                message: "On x: wip".into(),
+                time: i64::from(n) * 100,
+            })
+            .collect();
         for _ in 0..3 {
             let actions = [PresetAction::Show, PresetAction::Collapse];
-            let rules = names[1..].iter().map(|n| Rule { action: actions[rnd(2)], matcher: Matcher::NameMatches { patterns: (*n).into() } }).collect();
-            let spec = ViewSpec { rules, otherwise: PresetAction::Collapse, fold_merged: rnd(2) == 0, ..ViewSpec::default() };
+            let rules = names[1..]
+                .iter()
+                .map(|n| Rule { action: actions[rnd(2)], matcher: Matcher::NameMatches { patterns: (*n).into() } })
+                .collect();
+            let spec =
+                ViewSpec { rules, otherwise: PresetAction::Collapse, fold_merged: rnd(2) == 0, ..ViewSpec::default() };
             let req = with(req.clone(), spec);
             let g = build(&req, &store).unwrap();
             for dots in g.rows.iter().filter_map(|r| Some((r, r.collapsed.as_ref()?))) {
                 let (row, collapsed) = dots;
                 for below in [false, true] {
-                    let p = build_reveal(&req, &store, &collapsed.key, below).unwrap_or_else(|| panic!("{} below {below}", collapsed.key));
+                    let p = build_reveal(&req, &store, &collapsed.key, below)
+                        .unwrap_or_else(|| panic!("{} below {below}", collapsed.key));
                     assert_eq!((p.entry_lane, p.count), (row.lane, collapsed.count));
                     if below {
                         assert!(p.rows.len() > p.count as usize);
@@ -295,7 +354,10 @@ fn random_histories_reveal_every_run_and_fold() {
                     assert_eq!(p.entry_lane, tail, "the merge's curve stays where it is when the panel opens");
                 }
                 assert_eq!(p.count, fold.count);
-                assert!(p.tags.iter().all(|t| p.rows[t.row as usize].lane == row.lane), "the trunk keeps the merge's lane");
+                assert!(
+                    p.tags.iter().all(|t| p.rows[t.row as usize].lane == row.lane),
+                    "the trunk keeps the merge's lane"
+                );
                 folds += 1;
             }
         }

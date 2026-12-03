@@ -45,8 +45,12 @@ pub enum AccountStatus {
         #[ts(type = "number")]
         until: i64,
     },
-    AuthFailed { message: String },
-    Unreachable { message: String },
+    AuthFailed {
+        message: String,
+    },
+    Unreachable {
+        message: String,
+    },
     /// The store has no token for it (the keyring was reset, the file deleted).
     TokenMissing,
 }
@@ -90,14 +94,19 @@ pub fn assign_account_ids(accounts: &mut [ForgeAccount]) -> bool {
         // The host's own name only while no other account has it, here or further down.
         let host_free = !seen.contains(&a.host) && !accounts.iter().any(|b| b.id == b.host && b.host == a.host);
         // A development build named the others by the user id alone (`42`, token `<host>#42`).
-        let bare_user = (!a.id.is_empty() && a.id.bytes().all(|b| b.is_ascii_digit())).then(|| format!("{}#{}", a.host, a.id)).filter(|id| !seen.contains(id));
+        let bare_user = (!a.id.is_empty() && a.id.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| format!("{}#{}", a.host, a.id))
+            .filter(|id| !seen.contains(id));
         let id = if let Some(id) = bare_user {
             id
         } else if host_free {
             a.host.clone()
         } else {
             let base = format!("{}#{}", a.host, a.user.id);
-            std::iter::once(base.clone()).chain((2..).map(|n| format!("{base}-{n}"))).find(|id| !seen.contains(id) && !accounts.iter().any(|b| &b.id == id)).expect("an unused id")
+            std::iter::once(base.clone())
+                .chain((2..).map(|n| format!("{base}-{n}")))
+                .find(|id| !seen.contains(id) && !accounts.iter().any(|b| &b.id == id))
+                .expect("an unused id")
         };
         seen.insert(id.clone());
         accounts[i].id = id;
@@ -120,7 +129,9 @@ pub fn normalize_host(input: &str) -> Result<String, GbError> {
         Some((n, p)) => (n, Some(p)),
         None => (host.as_str(), None),
     };
-    let name_ok = !name.is_empty() && !name.starts_with(['-', '.']) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+    let name_ok = !name.is_empty()
+        && !name.starts_with(['-', '.'])
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
     let port_ok = port.is_none_or(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
     if !name_ok || !port_ok {
         return Err(bad());
@@ -132,7 +143,10 @@ pub fn normalize_host(input: &str) -> Result<String, GbError> {
 /// and Forgejo accounts are on any host.
 pub fn check_kind_host(kind: ForgeKind, host: &str) -> Result<(), GbError> {
     if kind == ForgeKind::GitHub && host != "github.com" {
-        return Err(GbError::new(GbErrorKind::InvalidInput, "GitHub accounts are for github.com (GitHub Enterprise Server isn't supported)"));
+        return Err(GbError::new(
+            GbErrorKind::InvalidInput,
+            "GitHub accounts are for github.com (GitHub Enterprise Server isn't supported)",
+        ));
     }
     Ok(())
 }
@@ -149,8 +163,13 @@ pub fn token_page_url_for(kind: ForgeKind, host: &str, classic: bool) -> String 
     const DESCRIPTION: &str = "name=GitVolt&description=GitVolt%20desktop%20client";
     match kind {
         ForgeKind::GitLab => format!("https://{host}/-/user_settings/personal_access_tokens?{DESCRIPTION}&scopes=api"),
-        ForgeKind::GitHub if classic => "https://github.com/settings/tokens/new?description=GitVolt%20desktop%20client&scopes=repo,read:org".to_string(),
-        ForgeKind::GitHub => format!("https://github.com/settings/personal-access-tokens/new?{DESCRIPTION}&pull_requests=write&issues=write&checks=read&statuses=read&metadata=read&profile=read"),
+        ForgeKind::GitHub if classic => {
+            "https://github.com/settings/tokens/new?description=GitVolt%20desktop%20client&scopes=repo,read:org"
+                .to_string()
+        }
+        ForgeKind::GitHub => format!(
+            "https://github.com/settings/personal-access-tokens/new?{DESCRIPTION}&pull_requests=write&issues=write&checks=read&statuses=read&metadata=read&profile=read"
+        ),
         ForgeKind::Forgejo => format!("https://{host}/user/settings/applications/tokens/new"),
     }
 }
@@ -164,23 +183,53 @@ mod tests {
         assert_eq!(normalize_host(" https://GitLab.Example.com/group/project ").unwrap(), "gitlab.example.com");
         assert_eq!(normalize_host("gitlab.example.com/").unwrap(), "gitlab.example.com");
         assert_eq!(normalize_host("http://gitlab.example.com:8443?x").unwrap(), "gitlab.example.com:8443");
-        for bad in ["", "   ", "https://user:pw@gitlab.example.com", "git@gitlab.example.com:group/x.git", "gitlab example.com", "-gitlab.example.com", "gitlab.example.com:port"] {
+        for bad in [
+            "",
+            "   ",
+            "https://user:pw@gitlab.example.com",
+            "git@gitlab.example.com:group/x.git",
+            "gitlab example.com",
+            "-gitlab.example.com",
+            "gitlab.example.com:port",
+        ] {
             let e = normalize_host(bad).unwrap_err();
-            assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "Enter the host only, like gitlab.example.com"), "{bad:?}");
+            assert_eq!(
+                (e.kind, e.message.as_str()),
+                (GbErrorKind::InvalidInput, "Enter the host only, like gitlab.example.com"),
+                "{bad:?}"
+            );
         }
         assert!(check_kind_host(ForgeKind::GitHub, "github.com").is_ok());
         assert!(check_kind_host(ForgeKind::GitLab, "gitlab.example.com").is_ok());
         assert!(check_kind_host(ForgeKind::Forgejo, "code.example.org").is_ok(), "Forgejo on any host");
-        assert_eq!(check_kind_host(ForgeKind::GitHub, "github.example.com").unwrap_err().message, "GitHub accounts are for github.com (GitHub Enterprise Server isn't supported)");
+        assert_eq!(
+            check_kind_host(ForgeKind::GitHub, "github.example.com").unwrap_err().message,
+            "GitHub accounts are for github.com (GitHub Enterprise Server isn't supported)"
+        );
     }
 
     #[test]
     fn create_token_pages_are_prefilled_with_write_scope() {
-        assert_eq!(token_page_url(ForgeKind::GitLab, "gitlab.example.com"), "https://gitlab.example.com/-/user_settings/personal_access_tokens?name=GitVolt&description=GitVolt%20desktop%20client&scopes=api");
-        assert_eq!(token_page_url_for(ForgeKind::GitHub, "github.com", true), "https://github.com/settings/tokens/new?description=GitVolt%20desktop%20client&scopes=repo,read:org");
-        assert_eq!(token_page_url_for(ForgeKind::GitLab, "gitlab.example.com", true), token_page_url(ForgeKind::GitLab, "gitlab.example.com"));
-        assert_eq!(token_page_url(ForgeKind::GitHub, "github.com"), "https://github.com/settings/personal-access-tokens/new?name=GitVolt&description=GitVolt%20desktop%20client&pull_requests=write&issues=write&checks=read&statuses=read&metadata=read&profile=read");
-        assert_eq!(token_page_url(ForgeKind::Forgejo, "code.example.org:3000"), "https://code.example.org:3000/user/settings/applications/tokens/new");
+        assert_eq!(
+            token_page_url(ForgeKind::GitLab, "gitlab.example.com"),
+            "https://gitlab.example.com/-/user_settings/personal_access_tokens?name=GitVolt&description=GitVolt%20desktop%20client&scopes=api"
+        );
+        assert_eq!(
+            token_page_url_for(ForgeKind::GitHub, "github.com", true),
+            "https://github.com/settings/tokens/new?description=GitVolt%20desktop%20client&scopes=repo,read:org"
+        );
+        assert_eq!(
+            token_page_url_for(ForgeKind::GitLab, "gitlab.example.com", true),
+            token_page_url(ForgeKind::GitLab, "gitlab.example.com")
+        );
+        assert_eq!(
+            token_page_url(ForgeKind::GitHub, "github.com"),
+            "https://github.com/settings/personal-access-tokens/new?name=GitVolt&description=GitVolt%20desktop%20client&pull_requests=write&issues=write&checks=read&statuses=read&metadata=read&profile=read"
+        );
+        assert_eq!(
+            token_page_url(ForgeKind::Forgejo, "code.example.org:3000"),
+            "https://code.example.org:3000/user/settings/applications/tokens/new"
+        );
     }
 
     #[test]
@@ -201,19 +250,44 @@ mod tests {
     }
 
     fn on(host: &str, id: &str, user: u64) -> ForgeAccount {
-        let user = ForgeUser { id: user, username: format!("user{user}"), name: format!("User {user}"), avatar_url: None, web_url: String::new(), email: None, emails: vec![] };
-        ForgeAccount { id: id.into(), host: host.into(), kind: ForgeKind::GitLab, user, storage: TokenStorage::Keyring, version: None, version_checked_at: 0, added_at: 0 }
+        let user = ForgeUser {
+            id: user,
+            username: format!("user{user}"),
+            name: format!("User {user}"),
+            avatar_url: None,
+            web_url: String::new(),
+            email: None,
+            emails: vec![],
+        };
+        ForgeAccount {
+            id: id.into(),
+            host: host.into(),
+            kind: ForgeKind::GitLab,
+            user,
+            storage: TokenStorage::Keyring,
+            version: None,
+            version_checked_at: 0,
+            added_at: 0,
+        }
     }
 
     #[test]
     fn a_hosts_first_account_is_named_by_the_host_and_the_others_by_their_user() {
         const H: &str = "gitlab.example.com";
         assert_eq!(new_account_id(&[], H, 7), H);
-        assert_eq!(new_account_id(&[on("code.example.org", "code.example.org", 7)], H, 7), H, "another host's account doesn't count");
+        assert_eq!(
+            new_account_id(&[on("code.example.org", "code.example.org", 7)], H, 7),
+            H,
+            "another host's account doesn't count"
+        );
         assert_eq!(new_account_id(&[on(H, H, 7)], H, 8), "gitlab.example.com#8");
         // The host's first account was removed: the others keep their names, and a new one too.
         assert_eq!(new_account_id(&[on(H, "gitlab.example.com#8", 8)], H, 9), "gitlab.example.com#9");
-        assert_eq!(new_account_id(&[on(H, H, 7), on(H, "gitlab.example.com#8", 8)], H, 8), "gitlab.example.com#8-2", "never a taken one");
+        assert_eq!(
+            new_account_id(&[on(H, H, 7), on(H, "gitlab.example.com#8", 8)], H, 8),
+            "gitlab.example.com#8-2",
+            "never a taken one"
+        );
     }
 
     #[test]
@@ -244,7 +318,13 @@ mod tests {
 
     #[test]
     fn statuses_serialize_tagged() {
-        assert_eq!(serde_json::to_value(AccountStatus::RateLimited { until: 5 }).unwrap(), serde_json::json!({"kind": "rateLimited", "until": 5}));
-        assert_eq!(serde_json::to_value(AccountStatus::TokenMissing).unwrap(), serde_json::json!({"kind": "tokenMissing"}));
+        assert_eq!(
+            serde_json::to_value(AccountStatus::RateLimited { until: 5 }).unwrap(),
+            serde_json::json!({"kind": "rateLimited", "until": 5})
+        );
+        assert_eq!(
+            serde_json::to_value(AccountStatus::TokenMissing).unwrap(),
+            serde_json::json!({"kind": "tokenMissing"})
+        );
     }
 }

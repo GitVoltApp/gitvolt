@@ -90,7 +90,8 @@ impl RpmTool {
     /// The tool on this system, looked up on PATH and in the system's bin folders (pkexec runs
     /// it with its own PATH).
     pub fn detect() -> Self {
-        let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+        let mut dirs: Vec<PathBuf> =
+            std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
         dirs.extend(["/usr/bin", "/usr/sbin", "/bin", "/sbin"].map(PathBuf::from));
         Self::pick(|name| dirs.iter().any(|d| d.join(name).is_file()))
     }
@@ -141,7 +142,11 @@ impl InstallCommand {
 
     /// The command as a shell line, for the log and to copy.
     pub fn display(&self) -> String {
-        std::iter::once(self.program.as_str()).chain(self.args.iter().map(String::as_str)).map(quote).collect::<Vec<_>>().join(" ")
+        std::iter::once(self.program.as_str())
+            .chain(self.args.iter().map(String::as_str))
+            .map(quote)
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 }
 
@@ -170,13 +175,17 @@ fn text(path: &Path) -> String {
 pub fn install_command(kind: InstallKind, file: &Path, bundle: Option<&Path>) -> Option<InstallCommand> {
     file.file_name()?;
     match kind {
-        InstallKind::Deb if file.is_absolute() => Some(InstallCommand::new("pkexec", &["apt", "install", "-y", &text(file)])),
+        InstallKind::Deb if file.is_absolute() => {
+            Some(InstallCommand::new("pkexec", &["apt", "install", "-y", &text(file)]))
+        }
         InstallKind::Deb => None,
         InstallKind::Arch => Some(InstallCommand::new("pkexec", &["pacman", "-U", "--noconfirm", &text(file)])),
         InstallKind::Rpm => rpm_install_command(file, RpmTool::detect()),
         InstallKind::Nsis => Some(InstallCommand::new(&text(file), &[])),
         InstallKind::Msi => Some(InstallCommand::new("msiexec", &["/i", &text(file)])),
-        InstallKind::Dmg => Some(InstallCommand::new("/bin/sh", &["-c", DMG_INSTALL, "gitvolt-update", &text(file), &text(bundle?)])),
+        InstallKind::Dmg => {
+            Some(InstallCommand::new("/bin/sh", &["-c", DMG_INSTALL, "gitvolt-update", &text(file), &text(bundle?)]))
+        }
         InstallKind::Unpackaged => None,
     }
 }
@@ -226,7 +235,7 @@ pub const BUNDLE_NAME: &str = "GitVolt.app";
 /// No (`/Applications` without admin rights, a translocated or mounted copy): the manual steps.
 #[cfg(unix)]
 pub fn bundle_replaceable(bundle: &Path) -> bool {
-    use nix::unistd::{access, AccessFlags};
+    use nix::unistd::{AccessFlags, access};
     let writable = |p: &Path| access(p, AccessFlags::W_OK).is_ok();
     bundle.is_dir() && writable(bundle) && bundle.parent().is_some_and(writable)
 }
@@ -260,7 +269,16 @@ pub fn relaunch_command(exe: &Path, pid: u32) -> InstallCommand {
     if cfg!(windows) {
         return windows_relaunch_command(exe, pid);
     }
-    InstallCommand::new("/bin/sh", &["-c", r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec "$2""#, "gitvolt-relaunch", &pid.to_string(), &text(exe)])
+    InstallCommand::new(
+        "/bin/sh",
+        &[
+            "-c",
+            r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec "$2""#,
+            "gitvolt-relaunch",
+            &pid.to_string(),
+            &text(exe),
+        ],
+    )
 }
 
 /// [`relaunch_command`] on Windows (Restart GitVolt after a Title bar change; an update's

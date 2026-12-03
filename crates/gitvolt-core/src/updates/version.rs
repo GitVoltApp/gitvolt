@@ -27,7 +27,13 @@ impl Version {
         let s = s.trim();
         let s = s.strip_prefix('v').unwrap_or(s);
         let (rest, build) = match s.split_once('+') {
-            Some((r, b)) if !b.is_empty() && b.split('.').all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')) => (r, Some(b.to_string())),
+            Some((r, b))
+                if !b.is_empty()
+                    && b.split('.')
+                        .all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')) =>
+            {
+                (r, Some(b.to_string()))
+            }
             Some(_) => return None,
             None => (s, None),
         };
@@ -62,10 +68,14 @@ impl Version {
         if self.pre.is_empty() {
             return core;
         }
-        let pre: Vec<String> = self.pre.iter().map(|i| match i {
-            Ident::Num(n) => n.to_string(),
-            Ident::Word(w) => w.clone(),
-        }).collect();
+        let pre: Vec<String> = self
+            .pre
+            .iter()
+            .map(|i| match i {
+                Ident::Num(n) => n.to_string(),
+                Ident::Word(w) => w.clone(),
+            })
+            .collect();
         format!("{core}-{}", pre.join("."))
     }
 }
@@ -104,12 +114,14 @@ impl PartialOrd for Ident {
 
 impl Ord for Version {
     fn cmp(&self, other: &Self) -> Ordering {
-        (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch)).then_with(|| match (self.pre.is_empty(), other.pre.is_empty()) {
-            (true, true) => Ordering::Equal,
-            // A pre-release comes before its release.
-            (true, false) => Ordering::Greater,
-            (false, true) => Ordering::Less,
-            (false, false) => self.pre.cmp(&other.pre),
+        (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch)).then_with(|| {
+            match (self.pre.is_empty(), other.pre.is_empty()) {
+                (true, true) => Ordering::Equal,
+                // A pre-release comes before its release.
+                (true, false) => Ordering::Greater,
+                (false, true) => Ordering::Less,
+                (false, false) => self.pre.cmp(&other.pre),
+            }
         })
     }
 }
@@ -139,7 +151,20 @@ mod tests {
 
     #[test]
     fn orders_releases_and_pre_releases_as_semver_does() {
-        let order = ["0.1.0-alpha.1", "0.1.0-alpha.2", "0.1.0-alpha.10", "0.1.0-beta", "0.1.0-beta.1", "0.1.0-rc.1", "0.1.0", "0.1.1", "0.2.0-rc.1", "0.2.0", "0.10.0", "1.0.0"];
+        let order = [
+            "0.1.0-alpha.1",
+            "0.1.0-alpha.2",
+            "0.1.0-alpha.10",
+            "0.1.0-beta",
+            "0.1.0-beta.1",
+            "0.1.0-rc.1",
+            "0.1.0",
+            "0.1.1",
+            "0.2.0-rc.1",
+            "0.2.0",
+            "0.10.0",
+            "1.0.0",
+        ];
         for pair in order.windows(2) {
             assert!(v(pair[0]) < v(pair[1]), "{} < {}", pair[0], pair[1]);
         }
@@ -166,7 +191,9 @@ mod tests {
 
     #[test]
     fn refuses_what_isnt_semver() {
-        for bad in ["", "1", "1.2", "1.2.3.4", "01.2.3", "1.2.3-", "1.2.3-rc..1", "1.2.3+", "1.2.x", "latest", "1.2.3-01"] {
+        for bad in
+            ["", "1", "1.2", "1.2.3.4", "01.2.3", "1.2.3-", "1.2.3-rc..1", "1.2.3+", "1.2.x", "latest", "1.2.3-01"]
+        {
             assert!(Version::parse(bad).is_none(), "{bad:?}");
         }
     }

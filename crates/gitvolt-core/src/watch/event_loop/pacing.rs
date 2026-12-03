@@ -2,6 +2,8 @@
 //! same files keep changing, or for a worktree the tab doesn't show (`schedule`); a refresh's own
 //! index writes dropped; and what a write absorbed taken in once it's done.
 
+use super::super::{AbsorbedRead, RESCAN_INTERVAL, STREAM_INTERVAL, STREAM_WINDOW};
+use super::{Batch, Deferred, LastRun, Loop};
 use crate::events::ChangeKind;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -9,8 +11,6 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
-use super::super::{AbsorbedRead, RESCAN_INTERVAL, STREAM_INTERVAL, STREAM_WINDOW};
-use super::{Batch, Deferred, LastRun, Loop};
 
 impl Loop {
     /// At most one full rescan per `RESCAN_INTERVAL`: lost events sooner are held back, to be
@@ -56,7 +56,10 @@ impl Loop {
     fn streaming(&self, root: &Path, touched: &BTreeSet<String>, now: Instant) -> bool {
         let Some(last) = self.runs.get(root) else { return false };
         let held = self.deferred.get(root).map(|d| &d.touched);
-        last.streak >= 1 && now.duration_since(last.at) < STREAM_WINDOW && !touched.is_empty() && touched.iter().all(|p| last.touched.contains(p) || held.is_some_and(|h| h.contains(p)))
+        last.streak >= 1
+            && now.duration_since(last.at) < STREAM_WINDOW
+            && !touched.is_empty()
+            && touched.iter().all(|p| last.touched.contains(p) || held.is_some_and(|h| h.contains(p)))
     }
 
     /// An index change that left its entries as this watcher's last read found them is a
@@ -127,7 +130,12 @@ impl Loop {
             }
         }
         // Only held-back file changes: nothing to do now.
-        if batch.status.is_empty() && batch.kinds.iter().all(|k| *k == ChangeKind::Worktree) && !batch.overflow && !batch.topology && batch.gone.is_empty() {
+        if batch.status.is_empty()
+            && batch.kinds.iter().all(|k| *k == ChangeKind::Worktree)
+            && !batch.overflow
+            && !batch.topology
+            && batch.gone.is_empty()
+        {
             batch.kinds.clear();
         }
     }
@@ -138,7 +146,13 @@ impl Loop {
         for root in roots {
             let touched = touched.get(root).cloned().unwrap_or_default();
             let streak = match self.runs.get(root) {
-                Some(last) if now.duration_since(last.at) < STREAM_WINDOW && !touched.is_empty() && touched.is_subset(&last.touched) => last.streak + 1,
+                Some(last)
+                    if now.duration_since(last.at) < STREAM_WINDOW
+                        && !touched.is_empty()
+                        && touched.is_subset(&last.touched) =>
+                {
+                    last.streak + 1
+                }
                 _ => 0,
             };
             self.runs.insert(root.clone(), LastRun { at: now, touched, streak });
@@ -147,7 +161,11 @@ impl Loop {
 
     /// While a write holds the watch, keeps gathering (each with when it arrived). `false` once
     /// stopped.
-    pub(super) async fn wait_released(&self, rx: &mut mpsc::UnboundedReceiver<notify::Event>, events: &mut Vec<(notify::Event, Instant)>) -> bool {
+    pub(super) async fn wait_released(
+        &self,
+        rx: &mut mpsc::UnboundedReceiver<notify::Event>,
+        events: &mut Vec<(notify::Event, Instant)>,
+    ) -> bool {
         while self.shared.holds.load(Ordering::SeqCst) > 0 {
             tokio::select! {
                 _ = self.stop.cancelled() => return false,

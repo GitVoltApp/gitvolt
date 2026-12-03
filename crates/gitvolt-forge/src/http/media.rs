@@ -1,7 +1,10 @@
 //! Images, videos and downloads: requests outside the API, each with its own redirect rules,
 //! the token only where it's scoped.
 
-use super::{agent, is_redirect, origin, resolve_location, status_error, too_large, under, HttpClient, Inner, Method, MAX_IMAGE, RESPONSE_START};
+use super::{
+    HttpClient, Inner, MAX_IMAGE, Method, RESPONSE_START, agent, is_redirect, origin, resolve_location, status_error,
+    too_large, under,
+};
 use gitvolt_core::error::{GbError, GbErrorKind};
 use gitvolt_core::redact::redact;
 use std::sync::Arc;
@@ -10,7 +13,10 @@ use std::time::Duration;
 /// What `get_image_within` found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageFetch {
-    Found { content_type: String, bytes: Vec<u8> },
+    Found {
+        content_type: String,
+        bytes: Vec<u8>,
+    },
     /// 404/410: the status.
     Missing(u16),
     /// 401/403: the status.
@@ -29,12 +35,23 @@ impl HttpClient {
     /// API base; one redirect, followed only when `allowed` accepts its target (never https →
     /// http), else `Elsewhere(<host>)` without asking it; 401/403 are `Forbidden` (a signature
     /// that ran out), 404/410 `Missing`.
-    pub async fn get_image_within(&self, url: &str, own_origin: &str, allowed: &(dyn Fn(&str) -> bool + Sync)) -> Result<ImageFetch, GbError> {
+    pub async fn get_image_within(
+        &self,
+        url: &str,
+        own_origin: &str,
+        allowed: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<ImageFetch, GbError> {
         self.get_media_within(url, own_origin, allowed, MAX_IMAGE).await
     }
 
     /// `get_image_within` with its own size cap (a video's): a larger answer is `TooLarge`.
-    pub async fn get_media_within(&self, url: &str, own_origin: &str, allowed: &(dyn Fn(&str) -> bool + Sync), limit: u64) -> Result<ImageFetch, GbError> {
+    pub async fn get_media_within(
+        &self,
+        url: &str,
+        own_origin: &str,
+        allowed: &(dyn Fn(&str) -> bool + Sync),
+        limit: u64,
+    ) -> Result<ImageFetch, GbError> {
         let api = self.inner.cfg.api_base.clone();
         let mut target = url.to_string();
         let mut may_auth = true;
@@ -61,7 +78,10 @@ impl HttpClient {
                 continue;
             }
             return match raw.status {
-                200 => Ok(ImageFetch::Found { content_type: raw.headers.get("content-type").cloned().unwrap_or_default(), bytes: raw.body }),
+                200 => Ok(ImageFetch::Found {
+                    content_type: raw.headers.get("content-type").cloned().unwrap_or_default(),
+                    bytes: raw.body,
+                }),
                 s @ (404 | 410) => Ok(ImageFetch::Missing(s)),
                 s @ (401 | 403) => Ok(ImageFetch::Forbidden(s)),
                 s => Err(status_error(self.host(), s, &raw.body)),
@@ -87,7 +107,10 @@ impl HttpClient {
             if is_redirect(raw.status) && hop == 0 {
                 let next = self.redirect_target(&target, &raw)?;
                 if target.starts_with("https://") && !next.starts_with("https://") {
-                    return Err(GbError::other(format!("{} redirected an image to plain http; GitVolt didn't follow it", self.host())));
+                    return Err(GbError::other(format!(
+                        "{} redirected an image to plain http; GitVolt didn't follow it",
+                        self.host()
+                    )));
                 }
                 target = next;
                 continue;
@@ -103,11 +126,17 @@ impl HttpClient {
 
     /// A small file (an update's `SHA256SUMS`), never with the token: `url` and every redirect
     /// must pass `allowed`, never from https to http; at most `limit` bytes.
-    pub async fn fetch_within(&self, url: &str, allowed: &(dyn Fn(&str) -> bool + Sync), limit: u64) -> Result<Vec<u8>, GbError> {
+    pub async fn fetch_within(
+        &self,
+        url: &str,
+        allowed: &(dyn Fn(&str) -> bool + Sync),
+        limit: u64,
+    ) -> Result<Vec<u8>, GbError> {
         let mut target = url.to_string();
         for _ in 0..=DOWNLOAD_HOPS {
             self.check_download_target(url, &target, allowed)?;
-            let raw = self.once(Method::Get, &target, None, None, false, limit, Some("application/octet-stream")).await?;
+            let raw =
+                self.once(Method::Get, &target, None, None, false, limit, Some("application/octet-stream")).await?;
             if is_redirect(raw.status) {
                 target = self.redirect_target(&target, &raw)?;
                 continue;
@@ -123,7 +152,13 @@ impl HttpClient {
     /// Streams `url` into `to.dest`, never with the token, following up to `DOWNLOAD_HOPS`
     /// redirects that `allowed` takes (never https → http). `to.progress` hears the bytes so far;
     /// once `to.cancel` is set it stops (`Cancelled`). On any failure `to.dest` is removed.
-    pub async fn download_within(&self, url: &str, allowed: &(dyn Fn(&str) -> bool + Sync), limit: u64, to: DownloadTo<'_>) -> Result<u64, GbError> {
+    pub async fn download_within(
+        &self,
+        url: &str,
+        allowed: &(dyn Fn(&str) -> bool + Sync),
+        limit: u64,
+        to: DownloadTo<'_>,
+    ) -> Result<u64, GbError> {
         let result = self.download_hops(url, allowed, limit, &to).await;
         if result.is_err() {
             let _ = std::fs::remove_file(to.dest);
@@ -131,7 +166,13 @@ impl HttpClient {
         result
     }
 
-    async fn download_hops(&self, url: &str, allowed: &(dyn Fn(&str) -> bool + Sync), limit: u64, to: &DownloadTo<'_>) -> Result<u64, GbError> {
+    async fn download_hops(
+        &self,
+        url: &str,
+        allowed: &(dyn Fn(&str) -> bool + Sync),
+        limit: u64,
+        to: &DownloadTo<'_>,
+    ) -> Result<u64, GbError> {
         use std::sync::atomic::Ordering;
         let mut target = url.to_string();
         for _ in 0..=DOWNLOAD_HOPS {
@@ -172,20 +213,31 @@ impl HttpClient {
                     (to.progress)(n);
                     return Ok(n);
                 }
-                Hop::Redirect(location) => target = resolve_location(&target, &location).ok_or_else(|| GbError::other(format!("{} sent a redirect GitVolt couldn't follow", self.host())))?,
+                Hop::Redirect(location) => {
+                    target = resolve_location(&target, &location).ok_or_else(|| {
+                        GbError::other(format!("{} sent a redirect GitVolt couldn't follow", self.host()))
+                    })?
+                }
             }
         }
         Err(GbError::other(format!("{} redirected the download too many times", self.host())))
     }
 
     /// A download's next address: one `allowed` takes, and never plain http after https.
-    fn check_download_target(&self, first: &str, url: &str, allowed: &(dyn Fn(&str) -> bool + Sync)) -> Result<(), GbError> {
+    fn check_download_target(
+        &self,
+        first: &str,
+        url: &str,
+        allowed: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<(), GbError> {
         if is_https(first) && !is_https(url) {
             return Err(GbError::other("The download was redirected to plain http; GitVolt didn't follow it"));
         }
         if !allowed(url) {
             let host = origin(url).map(|(_, a)| a).unwrap_or_default();
-            return Err(GbError::other(format!("The download was sent to {host}, which GitVolt doesn't download updates from")));
+            return Err(GbError::other(format!(
+                "The download was sent to {host}, which GitVolt doesn't download updates from"
+            )));
         }
         Ok(())
     }
@@ -237,22 +289,41 @@ fn is_sign_in(url: &str) -> bool {
 
 impl Inner {
     /// One download request: a redirect's `Location`, or the body streamed into `dest`.
-    fn download_blocking(&self, url: &str, dest: &std::path::Path, limit: u64, received: &std::sync::atomic::AtomicU64, stop: &std::sync::atomic::AtomicBool) -> Result<Hop, GbError> {
+    fn download_blocking(
+        &self,
+        url: &str,
+        dest: &std::path::Path,
+        limit: u64,
+        received: &std::sync::atomic::AtomicU64,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<Hop, GbError> {
         use std::io::{Read, Write};
         use std::sync::atomic::Ordering;
         let host = origin(url).map(|(_, a)| a).unwrap_or_default();
-        let req = ureq::http::Request::builder().method("GET").uri(url).header("Accept", "application/octet-stream").body(()).map_err(|e| GbError::other(format!("couldn't build a request to {host}: {e}")))?;
-        let mut resp = self.download_agent.run(req).map_err(|e| GbError::new(GbErrorKind::Network, format!("Couldn't reach {host}: {}", redact(&e.to_string()))))?;
+        let req = ureq::http::Request::builder()
+            .method("GET")
+            .uri(url)
+            .header("Accept", "application/octet-stream")
+            .body(())
+            .map_err(|e| GbError::other(format!("couldn't build a request to {host}: {e}")))?;
+        let mut resp = self.download_agent.run(req).map_err(|e| {
+            GbError::new(GbErrorKind::Network, format!("Couldn't reach {host}: {}", redact(&e.to_string())))
+        })?;
         let status = resp.status().as_u16();
         if is_redirect(status) {
-            let loc = resp.headers().get("location").and_then(|v| v.to_str().ok()).ok_or_else(|| GbError::other(format!("{host} redirected the download without saying where")))?;
+            let loc = resp
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| GbError::other(format!("{host} redirected the download without saying where")))?;
             return Ok(Hop::Redirect(loc.to_string()));
         }
         if status != 200 {
             let body = resp.body_mut().with_config().limit(64 * 1024).read_to_vec().unwrap_or_default();
             return Err(status_error(&host, status, &body));
         }
-        let declared: Option<u64> = resp.headers().get("content-length").and_then(|v| v.to_str().ok()?.trim().parse().ok());
+        let declared: Option<u64> =
+            resp.headers().get("content-length").and_then(|v| v.to_str().ok()?.trim().parse().ok());
         if declared.is_some_and(|n| n > limit) {
             return Err(too_large(&host, limit));
         }
@@ -267,7 +338,12 @@ impl Inner {
             let n = match reader.read(&mut buf) {
                 Ok(n) => n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(GbError::new(GbErrorKind::Network, format!("The download from {host} was cut short ({})", redact(&e.to_string())))),
+                Err(e) => {
+                    return Err(GbError::new(
+                        GbErrorKind::Network,
+                        format!("The download from {host} was cut short ({})", redact(&e.to_string())),
+                    ));
+                }
             };
             if n == 0 {
                 break;

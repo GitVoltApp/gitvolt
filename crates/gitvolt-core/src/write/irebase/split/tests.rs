@@ -1,4 +1,4 @@
-use crate::testing::{fixtures, TestRepo};
+use crate::testing::{TestRepo, fixtures};
 use crate::write::irebase::run::tests::{control, picks, plan, set, start, stay, subjects, tips};
 use crate::write::test_support::{api, call, journal_step, open, wt};
 use serde_json::json;
@@ -16,7 +16,9 @@ fn unstage_all(r: &TestRepo) {
 }
 
 async fn commit(api: &crate::api::Api, id: u32, r: &TestRepo, summary: &str) -> serde_json::Value {
-    call(api, "commit", json!({ "repo": id, "worktree": wt(r.path()), "summary": summary, "expect": {} })).await.unwrap()
+    call(api, "commit", json!({ "repo": id, "worktree": wt(r.path()), "summary": summary, "expect": {} }))
+        .await
+        .unwrap()
 }
 
 /// B2's changes staged at the stop, unstaged, committed again
@@ -36,7 +38,10 @@ async fn split_then_commit_pieces_then_continue() {
     unstage_all(&r);
     r.git(&["add", "lexer.txt"]);
     let res = commit(&api, id, &r, "Lexer").await;
-    assert_ne!(res["journal"]["undo"]["label"], "commit \"Lexer\"", "a commit at the stop is part of the paused rebase");
+    assert_ne!(
+        res["journal"]["undo"]["label"], "commit \"Lexer\"",
+        "a commit at the stop is part of the paused rebase"
+    );
     r.git(&["add", "lexer_test.txt"]);
     commit(&api, id, &r, "Lexer tests").await;
     assert_eq!(control(&api, id, &r, "continue").await["outcome"]["status"], "done");
@@ -146,12 +151,17 @@ async fn abort_keeps_commits_on_a_branch_and_edits_in_a_stash() {
     assert_eq!(branch_at(&r, "feature/c-rebase-work").as_deref(), Some(piece.as_str()));
     let stash = res["outcome"]["stash"].as_str().expect("a stash").to_string();
     assert_eq!(tips(&r), before);
-    assert_eq!(r.git(&["stash", "list", "--format=%H %gs"]), format!("{stash} GitVolt: work from the aborted rebase of feature/c"));
+    assert_eq!(
+        r.git(&["stash", "list", "--format=%H %gs"]),
+        format!("{stash} GitVolt: work from the aborted rebase of feature/c")
+    );
     assert_eq!(r.git(&["show", &format!("{stash}:lexer.txt")]), "lexer, edited at the stop");
     let banners = &res["journal"]["banners"];
     assert_eq!(banners[0]["kind"], "abortedWork", "{banners}");
     assert_eq!(banners[0]["stash"], stash.as_str());
-    call(&api, "applyKeptStash", json!({ "repo": id, "worktree": wt(r.path()), "entry": banners[0]["entry"] })).await.unwrap();
+    call(&api, "applyKeptStash", json!({ "repo": id, "worktree": wt(r.path()), "entry": banners[0]["entry"] }))
+        .await
+        .unwrap();
     assert_eq!(std::fs::read_to_string(r.path().join("lexer.txt")).unwrap(), "lexer, edited at the stop\n");
     assert_eq!(branch_at(&r, "feature/c-rebase-work").as_deref(), Some(piece.as_str()), "Apply leaves the branch");
 }
@@ -265,7 +275,9 @@ async fn a_terminal_rebases_edit_stop_is_finished_there() {
     r.git(&["add", "extra.txt"]);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let e = call(&api, "commit", json!({ "repo": id, "worktree": wt(r.path()), "summary": "x", "expect": {} })).await.unwrap_err();
+    let e = call(&api, "commit", json!({ "repo": id, "worktree": wt(r.path()), "summary": "x", "expect": {} }))
+        .await
+        .unwrap_err();
     assert_eq!(e.message, "Finish this rebase where you started it.");
 }
 
@@ -302,7 +314,9 @@ async fn a_commit_is_refused_at_a_conflict_stop() {
     assert_eq!(start(&api, id, &r, &p, rows, stay(&p)).await.unwrap()["outcome"]["status"], "stopped");
     r.write("notes.txt", "resolved\n");
     r.git(&["add", "notes.txt"]);
-    let e = call(&api, "commit", json!({ "repo": id, "worktree": wt(r.path()), "summary": "x", "expect": {} })).await.unwrap_err();
+    let e = call(&api, "commit", json!({ "repo": id, "worktree": wt(r.path()), "summary": "x", "expect": {} }))
+        .await
+        .unwrap_err();
     assert!(e.message.contains("rebase"), "{}", e.message);
 }
 

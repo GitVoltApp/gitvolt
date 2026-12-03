@@ -5,7 +5,7 @@
 //! script hashes the build adds to it). On anything but a worker script the header does nothing.
 
 use std::borrow::Cow;
-use tauri::http::{header::CONTENT_SECURITY_POLICY, HeaderValue, Response};
+use tauri::http::{HeaderValue, Response, header::CONTENT_SECURITY_POLICY};
 use tauri::utils::config::Config;
 
 /// The policy the page gets (`app.security.csp`; a dev build's `devCsp` first, as Tauri does),
@@ -47,9 +47,19 @@ mod tests {
         let policy = app_policy();
         let mut worker = response("text/javascript", None);
         add_policy(&policy, &mut worker);
-        let sent = worker.headers().get(CONTENT_SECURITY_POLICY).expect("a worker script carries the policy").to_str().unwrap();
+        let sent = worker
+            .headers()
+            .get(CONTENT_SECURITY_POLICY)
+            .expect("a worker script carries the policy")
+            .to_str()
+            .unwrap();
         assert_eq!(sent, policy.to_str().unwrap());
-        let directive = |name: &str| sent.split(';').map(str::trim).find(|d| d.split_whitespace().next() == Some(name)).unwrap_or_else(|| panic!("{name} in {sent}"));
+        let directive = |name: &str| {
+            sent.split(';')
+                .map(str::trim)
+                .find(|d| d.split_whitespace().next() == Some(name))
+                .unwrap_or_else(|| panic!("{name} in {sent}"))
+        };
         assert_eq!(directive("script-src"), "script-src 'self' 'wasm-unsafe-eval'");
         assert_eq!(directive("connect-src"), "connect-src 'self' ipc: http://ipc.localhost");
         assert_eq!(directive("default-src"), "default-src 'self'");

@@ -3,7 +3,7 @@
 
 use crate::layout::{GraphRow, NodeKind, Segment};
 use crate::walk::CommitMeta;
-use crate::{render_ascii, AsciiRow};
+use crate::{AsciiRow, render_ascii};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -258,7 +258,8 @@ pub struct RemoteRefLabel {
 impl GraphPayload {
     /// ASCII dump: layout grid, then the row summary (WIP rows show their worktree).
     pub fn ascii(&self) -> String {
-        let segs: Vec<Vec<Segment>> = self.rows.iter().map(|r| r.segments.iter().map(|&s| Segment::unpack(s)).collect()).collect();
+        let segs: Vec<Vec<Segment>> =
+            self.rows.iter().map(|r| r.segments.iter().map(|&s| Segment::unpack(s)).collect()).collect();
         let labels: Vec<String> = self
             .rows
             .iter()
@@ -428,7 +429,9 @@ pub enum DecidedBy {
     /// "Expand in graph", or a navigation to one of its commits, this session.
     Expanded,
     /// The preset's rule at `index`.
-    Rule { index: u16 },
+    Rule {
+        index: u16,
+    },
     /// Everything else.
     Otherwise,
 }
@@ -616,11 +619,26 @@ mod tests {
 
     #[test]
     fn a_collapsed_row_carries_its_extras() {
-        let r = RowPayload { kind: NodeKind::Collapsed, collapsed: Some(CollapsedRow { key: "branch:feature/x".into(), branch: "feature/x".into(), count: 4, authors: 2 }), ..row() };
+        let r = RowPayload {
+            kind: NodeKind::Collapsed,
+            collapsed: Some(CollapsedRow {
+                key: "branch:feature/x".into(),
+                branch: "feature/x".into(),
+                count: 4,
+                authors: 2,
+            }),
+            ..row()
+        };
         let json = serde_json::to_value(&r).unwrap();
         assert_eq!(json["kind"], "collapsed");
-        assert_eq!(json["collapsed"], serde_json::json!({"key": "branch:feature/x", "branch": "feature/x", "count": 4, "authors": 2}));
-        assert_eq!(serde_json::to_value(DecidedBy::Rule { index: 2 }).unwrap(), serde_json::json!({"kind": "rule", "index": 2}));
+        assert_eq!(
+            json["collapsed"],
+            serde_json::json!({"key": "branch:feature/x", "branch": "feature/x", "count": 4, "authors": 2})
+        );
+        assert_eq!(
+            serde_json::to_value(DecidedBy::Rule { index: 2 }).unwrap(),
+            serde_json::json!({"kind": "rule", "index": 2})
+        );
         assert_eq!(serde_json::to_value(BranchState::Folded).unwrap(), "folded");
     }
 }

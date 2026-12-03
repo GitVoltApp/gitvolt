@@ -129,8 +129,14 @@ fn the_key_is_stable_and_ignores_spelling_differences() {
 #[test]
 fn the_key_ignores_case_on_windows() {
     let rt = Path::new(r"C:\Users\u\AppData\Local\Temp\gitvolt-u");
-    assert_eq!(instance_paths(rt, Path::new(r"C:\Users\U\AppData\Roaming\gitvolt")), instance_paths(rt, Path::new(r"c:\users\u\appdata\roaming\GitVolt")));
-    assert_eq!(instance_paths(rt, Path::new(r"C:\Users\U\AppData\Roaming\gitvolt")), instance_paths(rt, Path::new("C:/Users/U/AppData/Roaming/gitvolt/")));
+    assert_eq!(
+        instance_paths(rt, Path::new(r"C:\Users\U\AppData\Roaming\gitvolt")),
+        instance_paths(rt, Path::new(r"c:\users\u\appdata\roaming\GitVolt"))
+    );
+    assert_eq!(
+        instance_paths(rt, Path::new(r"C:\Users\U\AppData\Roaming\gitvolt")),
+        instance_paths(rt, Path::new("C:/Users/U/AppData/Roaming/gitvolt/"))
+    );
 }
 
 #[test]
@@ -141,7 +147,10 @@ fn the_env_escape_hatch_turns_the_guard_off() {
     assert!(matches!(guard(Some(OsStr::new("1")), never, &cfg, None), Claim::Unguarded(None)));
     let _first = primary(guard(None, || Ok(rt.path().to_path_buf()), &cfg, None));
     let _also = primary(guard(Some(OsStr::new("0")), || Ok(rt.path().to_path_buf()), &cfg.join("other"), None));
-    assert!(matches!(guard(Some(OsStr::new("1")), || Ok(rt.path().to_path_buf()), &cfg, None), Claim::Unguarded(None)), "runs alongside the first");
+    assert!(
+        matches!(guard(Some(OsStr::new("1")), || Ok(rt.path().to_path_buf()), &cfg, None), Claim::Unguarded(None)),
+        "runs alongside the first"
+    );
     assert!(matches!(guard(None, || Err(std::io::Error::other("none")), &cfg, None), Claim::Unguarded(Some(_))));
 }
 
@@ -166,7 +175,8 @@ async fn a_serving_instance_whose_socket_was_deleted_leaves_later_launches_ungua
     let _got = collect(&first);
     std::fs::remove_file(first.socket_path()).unwrap(); // a tmp cleaner, a manual rm
     let (rtp, cfgp) = (rt.path().to_path_buf(), cfg.clone());
-    let later = tokio::task::spawn_blocking(move || claim_within(&rtp, &cfgp, None, Duration::from_millis(200))).await.unwrap();
+    let later =
+        tokio::task::spawn_blocking(move || claim_within(&rtp, &cfgp, None, Duration::from_millis(200))).await.unwrap();
     assert!(matches!(later, Claim::Unguarded(Some(_))), "{later:?}");
 }
 

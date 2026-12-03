@@ -9,10 +9,10 @@
 //! for Continue.
 
 use crate::api::blocking;
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::ChangeKind;
 use crate::git::GitInvocation;
-use crate::in_progress::{edit_staged, write_edit_staged, EditStaged};
+use crate::in_progress::{EditStaged, edit_staged, write_edit_staged};
 use crate::write::WriteCx;
 use std::ffi::OsString;
 use std::path::Path;
@@ -55,7 +55,15 @@ pub(crate) async fn stage_edit_stop(cx: &mut WriteCx<'_>, git_dir: &Path, at: &s
         None => edit_staged(git_dir).filter(|s| s.at == at).map(|s| s.message).unwrap_or(own),
     };
     // The paths it adds: one left untracked is a piece of it the user hasn't staged.
-    let added = match cx.api.cli.run(GitInvocation::new(cx.root, ["diff-tree", "-r", "--no-renames", "--name-only", "-z", "--diff-filter=A", base.as_str(), made])).await {
+    let added = match cx
+        .api
+        .cli
+        .run(GitInvocation::new(
+            cx.root,
+            ["diff-tree", "-r", "--no-renames", "--name-only", "-z", "--diff-filter=A", base.as_str(), made],
+        ))
+        .await
+    {
         Ok(o) => paths(&o.stdout),
         Err(e) => {
             tracing::warn!(target: "gitvolt_core::write", "reading the Edit stop's commit's files: {e}");
@@ -100,7 +108,14 @@ pub(crate) fn not_staged(file: &str) -> String {
 /// the index nor in HEAD, and still on disk. Any other untracked file (`.env`, build output) is
 /// the user's, and never holds Continue up.
 async fn left_untracked(cx: &WriteCx<'_>, amend: &str) -> Result<Option<String>, GbError> {
-    let out = cx.api.cli.run(GitInvocation::new(cx.root, ["diff", "--cached", "--no-renames", "--name-only", "-z", "--diff-filter=D", amend])).await?;
+    let out = cx
+        .api
+        .cli
+        .run(GitInvocation::new(
+            cx.root,
+            ["diff", "--cached", "--no-renames", "--name-only", "-z", "--diff-filter=D", amend],
+        ))
+        .await?;
     let gone = paths(&out.stdout);
     if gone.is_empty() {
         return Ok(None);
@@ -150,7 +165,11 @@ pub(crate) enum AtStop {
 ///   committed with `message` (the box's; `None`: the stop's) as the original's author and
 ///   author date, the committer now (`Committed`). A refusal (a hook, the signer) changes nothing;
 /// - else nothing (`Nothing`): every change was committed at the stop, or discarded.
-pub(crate) async fn commit_at_stop(cx: &mut WriteCx<'_>, st: &EditStaged, message: Option<&str>) -> Result<AtStop, GbError> {
+pub(crate) async fn commit_at_stop(
+    cx: &mut WriteCx<'_>,
+    st: &EditStaged,
+    message: Option<&str>,
+) -> Result<AtStop, GbError> {
     if differs(cx, &["diff", "--name-only", "-z"]).await? {
         return Err(GbError::new(GbErrorKind::InvalidInput, COMMIT_OR_DISCARD));
     }
@@ -164,12 +183,17 @@ pub(crate) async fn commit_at_stop(cx: &mut WriteCx<'_>, st: &EditStaged, messag
     let (head, empty_commit, own) = blocking(move || {
         let repo = gix::open(&root).map_err(gix_err)?;
         let head = repo.head_id().map_err(gix_err)?.to_string();
-        let tree = |o: &str| -> Result<gix::ObjectId, GbError> { repo.find_commit(oid(o)?).map_err(gix_err)?.tree_id().map(|t| t.detach()).map_err(gix_err) };
+        let tree = |o: &str| -> Result<gix::ObjectId, GbError> {
+            repo.find_commit(oid(o)?).map_err(gix_err)?.tree_id().map(|t| t.detach()).map_err(gix_err)
+        };
         let own = repo.find_commit(oid(&amend)?).map_err(gix_err)?.message_raw().map_err(gix_err)?.to_string();
         Ok((head, tree(&amend)? == tree(&base)?, own))
     })
     .await?;
-    let text = format!("{}\n", message.filter(|m| !m.trim().is_empty()).unwrap_or(&st.message).replace("\r\n", "\n").trim_end());
+    let text = format!(
+        "{}\n",
+        message.filter(|m| !m.trim().is_empty()).unwrap_or(&st.message).replace("\r\n", "\n").trim_end()
+    );
     let on_base = head == st.base;
     if on_base && !changed && own.replace("\r\n", "\n").trim_end() == text.trim_end() {
         let inv = cx.git(["reset", "-q", "--soft", st.amend.as_str()]);
@@ -183,14 +207,27 @@ pub(crate) async fn commit_at_stop(cx: &mut WriteCx<'_>, st: &EditStaged, messag
     }
     // The original's author and author date, as git's own amend at the stop keeps them.
     let line = |out: crate::git::GitOutput| String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let who = line(cx.api.cli.run(GitInvocation::new(cx.root, ["log", "-1", "--no-mailmap", "--format=%an%x00%ae%x00%ad", "--date=raw", st.amend.as_str()])).await?);
+    let who = line(
+        cx.api
+            .cli
+            .run(GitInvocation::new(
+                cx.root,
+                ["log", "-1", "--no-mailmap", "--format=%an%x00%ae%x00%ad", "--date=raw", st.amend.as_str()],
+            ))
+            .await?,
+    );
     let mut parts = who.split('\0');
-    let (name, email, date) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+    let (name, email, date) =
+        (parts.next().unwrap_or_default(), parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
     let mut args = vec!["commit", "-q", "-F", "-"];
     if !staged {
         args.push("--allow-empty");
     }
-    let envs: Vec<(OsString, OsString)> = [("GIT_AUTHOR_NAME", name), ("GIT_AUTHOR_EMAIL", email), ("GIT_AUTHOR_DATE", date)].into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+    let envs: Vec<(OsString, OsString)> =
+        [("GIT_AUTHOR_NAME", name), ("GIT_AUTHOR_EMAIL", email), ("GIT_AUTHOR_DATE", date)]
+            .into_iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .collect();
     let inv = cx.git(args).stdin(text.into_bytes()).envs(envs);
     let res = cx.run_git(inv).await;
     cx.touch(ChangeKind::Head);
@@ -215,7 +252,11 @@ pub(crate) async fn restage(cx: &mut WriteCx<'_>, st: &EditStaged) {
     let root = cx.root.to_path_buf();
     let now = blocking(move || {
         let repo = gix::open(&root).map_err(gix_err)?;
-        Ok((repo.head_id().map_err(gix_err)?.to_string(), crate::in_progress::last_done(repo.git_dir()), repo.git_dir().to_path_buf()))
+        Ok((
+            repo.head_id().map_err(gix_err)?.to_string(),
+            crate::in_progress::last_done(repo.git_dir()),
+            repo.git_dir().to_path_buf(),
+        ))
     })
     .await;
     if let Ok((head, Some(at), git_dir)) = now

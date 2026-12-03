@@ -53,11 +53,18 @@ fn names_files_by_day_and_keeps_seven() {
     std::fs::write(dir.path().join("unrelated.txt"), "keep me").unwrap();
     let (_sub, logging) = build(dir.path(), false, false).unwrap();
     drop(logging);
-    let mut logs: Vec<String> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.ends_with(".log")).collect();
+    let mut logs: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.ends_with(".log"))
+        .collect();
     logs.sort();
     assert_eq!(logs.len(), KEEP_FILES, "{logs:?}");
     assert!(!logs.contains(&"gitvolt.2020-01-01.log".to_string()), "oldest pruned first: {logs:?}");
-    assert!(logs.iter().any(|n| n.starts_with("gitvolt.20") && !n.starts_with("gitvolt.2020")), "today's file exists: {logs:?}");
+    assert!(
+        logs.iter().any(|n| n.starts_with("gitvolt.20") && !n.starts_with("gitvolt.2020")),
+        "today's file exists: {logs:?}"
+    );
     assert!(dir.path().join("unrelated.txt").exists());
 }
 
@@ -67,7 +74,11 @@ fn frontend_log_is_redacted() {
     let (sub, logging) = build(dir.path(), false, false).unwrap();
     let token = format!("glpat-{}", "a".repeat(24));
     tracing::subscriber::with_default(sub, || {
-        log_frontend(FrontendLevel::Error, &format!("fetch https://me:{token}@gitlab.example.com/x.git failed"), Some("at f (app.js:1)"));
+        log_frontend(
+            FrontendLevel::Error,
+            &format!("fetch https://me:{token}@gitlab.example.com/x.git failed"),
+            Some("at f (app.js:1)"),
+        );
     });
     let Logging { guard, .. } = logging;
     drop(guard);
@@ -129,8 +140,8 @@ fn today_is_a_plausible_date() {
 
 #[test]
 fn the_panic_hook_logs_redacted_and_chains_to_the_previous_hook() {
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     let dir = tempfile::tempdir().unwrap();
     let (sub, logging) = build(dir.path(), false, false).unwrap();
     let chained = Arc::new(AtomicBool::new(false));

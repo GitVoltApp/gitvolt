@@ -3,23 +3,23 @@
 
 pub mod gravatar;
 
-pub mod tokens;
 pub mod avatar_cache;
 pub mod capped;
 pub mod endpoints;
 pub mod http;
 pub mod images;
 pub mod known_names;
-pub mod time;
 pub mod pipelines;
-/// GitVolt's own releases (the update check).
-pub mod updates;
 #[cfg(test)]
 pub(crate) mod test_server;
+pub mod time;
+pub mod tokens;
+/// GitVolt's own releases (the update check).
+pub mod updates;
 /// The contract these implement (core's, re-exported for callers of this crate).
 pub use gitvolt_core::forge;
-pub mod gitlab;
-pub mod github;
-pub mod forgejo;
 pub mod connector;
 pub mod detect;
+pub mod forgejo;
+pub mod github;
+pub mod gitlab;

@@ -3,15 +3,15 @@
 //! rest), and what an Abort keeps of it. It's part of the paused rebase: not journaled.
 
 use crate::api::blocking;
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::ChangeKind;
 use crate::git::GitInvocation;
 use crate::in_progress::InProgress;
+use crate::status::EntryKind;
+use crate::write::{Pre, WriteCx, is_ancestor};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::Path;
-use crate::status::EntryKind;
-use crate::write::{is_ancestor, Pre, WriteCx};
 
 /// An Edit stop of a rebase started outside GitVolt.
 pub(crate) const NOT_OURS: &str = "Finish this rebase where you started it.";
@@ -49,14 +49,21 @@ pub(crate) struct Leftover {
 /// goes, and the abort writes it back. Any other file stays, and git refuses the abort. Returns
 /// what went, for `put_back` if the abort fails.
 pub(crate) async fn clear_leftovers(cx: &WriteCx<'_>) -> Result<Vec<Leftover>, GbError> {
-    let untracked: Vec<String> = crate::status::status(&cx.api.cli, cx.root).await?.into_iter().filter(|e| e.kind == EntryKind::Untracked).map(|e| e.path).collect();
+    let untracked: Vec<String> = crate::status::status(&cx.api.cli, cx.root)
+        .await?
+        .into_iter()
+        .filter(|e| e.kind == EntryKind::Untracked)
+        .map(|e| e.path)
+        .collect();
     if untracked.is_empty() {
         return Ok(Vec::new());
     }
     let root = cx.root.to_path_buf();
     blocking(move || {
         let repo = gix::open(&root).map_err(gix_err)?;
-        let Ok(orig) = std::fs::read_to_string(repo.git_dir().join("rebase-merge/orig-head")) else { return Ok(Vec::new()) };
+        let Ok(orig) = std::fs::read_to_string(repo.git_dir().join("rebase-merge/orig-head")) else {
+            return Ok(Vec::new());
+        };
         let Ok(orig) = gix::ObjectId::from_hex(orig.trim().as_bytes()) else { return Ok(Vec::new()) };
         let tree = repo.find_commit(orig).map_err(gix_err)?.tree().map_err(gix_err)?;
         let mut gone = Vec::new();
@@ -74,7 +81,8 @@ pub(crate) async fn clear_leftovers(cx: &WriteCx<'_>) -> Result<Vec<Leftover>, G
             if std::fs::read(&file).ok().as_deref() != Some(&blob.data[..]) {
                 return Ok(());
             }
-            std::fs::remove_file(&file).map_err(|e| GbError::new(GbErrorKind::Io, format!("{}: {e}", file.display())))?;
+            std::fs::remove_file(&file)
+                .map_err(|e| GbError::new(GbErrorKind::Io, format!("{}: {e}", file.display())))?;
             gone.push(Leftover { path, blob: entry.object_id(), executable: entry.mode().is_executable() });
             Ok(())
         };
@@ -170,7 +178,10 @@ fn raw_changes(out: &[u8]) -> Vec<(String, Option<State>)> {
         let f: Vec<&str> = meta.split(' ').collect();
         let state = match f.as_slice() {
             [_, _, _, _, status, ..] if status.starts_with('D') => Some(None),
-            [_, mode, _, oid, ..] => u32::from_str_radix(mode, 8).ok().zip(gix::ObjectId::from_hex(oid.as_bytes()).ok()).map(|(m, o)| Some((kind_of(m), o))),
+            [_, mode, _, oid, ..] => u32::from_str_radix(mode, 8)
+                .ok()
+                .zip(gix::ObjectId::from_hex(oid.as_bytes()).ok())
+                .map(|(m, o)| Some((kind_of(m), o))),
             _ => None,
         };
         changes.push((String::from_utf8_lossy(path).into_owned(), state));
@@ -180,7 +191,14 @@ fn raw_changes(out: &[u8]) -> Vec<(String, Option<State>)> {
 
 /// `path`'s content in each of `trees`.
 fn states_in(trees: &[gix::Tree<'_>], path: &str) -> Result<Vec<State>, GbError> {
-    trees.iter().map(|t| Ok(t.lookup_entry_by_path(path).map_err(gix_err)?.map(|e| (kind_of(e.mode().value() as u32), e.object_id())))).collect()
+    trees
+        .iter()
+        .map(|t| {
+            Ok(t.lookup_entry_by_path(path)
+                .map_err(gix_err)?
+                .map(|e| (kind_of(e.mode().value() as u32), e.object_id())))
+        })
+        .collect()
 }
 
 fn load_trees<'r>(repo: &'r gix::Repository, ids: &BTreeSet<gix::ObjectId>) -> Result<Vec<gix::Tree<'r>>, GbError> {
@@ -195,7 +213,11 @@ enum Side {
 }
 
 /// The index's side of `paths` (the repository's index, or the temp one `temp`).
-async fn index_sides(cx: &WriteCx<'_>, paths: &BTreeSet<String>, temp: Option<&Path>) -> Result<BTreeMap<String, Side>, GbError> {
+async fn index_sides(
+    cx: &WriteCx<'_>,
+    paths: &BTreeSet<String>,
+    temp: Option<&Path>,
+) -> Result<BTreeMap<String, Side>, GbError> {
     let mut out: BTreeMap<String, Side> = paths.iter().map(|p| (p.clone(), Side::Staged(None))).collect();
     let all: Vec<&String> = paths.iter().collect();
     for chunk in all.chunks(500) {
@@ -218,14 +240,22 @@ async fn index_sides(cx: &WriteCx<'_>, paths: &BTreeSet<String>, temp: Option<&P
 /// bit), through a temp index copied from the real one, as `git stash` does (so
 /// `core.fileMode=false` and `core.symlinks=false` keep the index's modes): the real one isn't
 /// touched. A directory is a submodule: its commit is the index's (`index`).
-async fn worktree_states(cx: &WriteCx<'_>, paths: &BTreeSet<String>, index: &BTreeMap<String, Side>) -> Result<BTreeMap<String, State>, GbError> {
+async fn worktree_states(
+    cx: &WriteCx<'_>,
+    paths: &BTreeSet<String>,
+    index: &BTreeMap<String, Side>,
+) -> Result<BTreeMap<String, State>, GbError> {
     let mut out = BTreeMap::new();
     let mut files = Vec::new();
     for p in paths {
         match std::fs::symlink_metadata(cx.root.join(p)) {
-            Ok(m) if m.is_dir() => drop(out.insert(p.clone(), if let Some(Side::Staged(s)) = index.get(p) { *s } else { None })),
+            Ok(m) if m.is_dir() => {
+                out.insert(p.clone(), if let Some(Side::Staged(s)) = index.get(p) { *s } else { None });
+            }
             Ok(_) => files.push(p.clone()),
-            Err(_) => drop(out.insert(p.clone(), None)),
+            Err(_) => {
+                out.insert(p.clone(), None);
+            }
         }
     }
     if files.is_empty() {
@@ -237,7 +267,10 @@ async fn worktree_states(cx: &WriteCx<'_>, paths: &BTreeSet<String>, index: &BTr
     if real.is_file() {
         std::fs::copy(&real, &temp)?;
     }
-    let inv = cx.git_stash(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"]).env("GIT_INDEX_FILE", &temp).stdin(nul_list(&files));
+    let inv = cx
+        .git_stash(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"])
+        .env("GIT_INDEX_FILE", &temp)
+        .stdin(nul_list(&files));
     cx.api.cli.run(inv).await?;
     let files: BTreeSet<String> = files.into_iter().collect();
     for (p, side) in index_sides(cx, &files, Some(&temp)).await? {
@@ -249,7 +282,11 @@ async fn worktree_states(cx: &WriteCx<'_>, paths: &BTreeSet<String>, index: &BTr
 /// `base`'s tree with `entries` set (`None`: removed), through a temp index. `--replace`
 /// (`--index-info` implies it, said explicitly): a file where `base` has a directory (or
 /// the reverse) replaces it.
-async fn tree_with<'a>(cx: &WriteCx<'_>, base: &str, entries: impl IntoIterator<Item = (&'a String, State)>) -> Result<String, GbError> {
+async fn tree_with<'a>(
+    cx: &WriteCx<'_>,
+    base: &str,
+    entries: impl IntoIterator<Item = (&'a String, State)>,
+) -> Result<String, GbError> {
     let dir = tempfile::Builder::new().prefix("abort-").tempdir_in(&cx.tmp)?;
     let temp = dir.path().join("index");
     let mut info = Vec::new();
@@ -263,7 +300,10 @@ async fn tree_with<'a>(cx: &WriteCx<'_>, base: &str, entries: impl IntoIterator<
         info.push(0);
     }
     cx.api.cli.run(cx.git_stash(["read-tree", base]).env("GIT_INDEX_FILE", &temp)).await?;
-    cx.api.cli.run(cx.git_stash(["update-index", "--replace", "-z", "--index-info"]).env("GIT_INDEX_FILE", &temp).stdin(info)).await?;
+    cx.api
+        .cli
+        .run(cx.git_stash(["update-index", "--replace", "-z", "--index-info"]).env("GIT_INDEX_FILE", &temp).stdin(info))
+        .await?;
     let out = cx.api.cli.run(cx.git_stash(["write-tree"]).env("GIT_INDEX_FILE", &temp)).await?;
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
@@ -345,7 +385,8 @@ pub(crate) async fn note_stop(cx: &WriteCx<'_>, git_dir: &Path, at: &str) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
             _ => Ok(()),
         },
-        Ok(Some(text)) => crate::in_progress::write_stop_note(git_dir, crate::in_progress::STOP_CONTENT, at, &text).map_err(|e| e.to_string()),
+        Ok(Some(text)) => crate::in_progress::write_stop_note(git_dir, crate::in_progress::STOP_CONTENT, at, &text)
+            .map_err(|e| e.to_string()),
         Err(e) => Err(e.message),
     };
     if let Err(e) = res {
@@ -358,7 +399,11 @@ fn stop_content(root: &Path) -> BTreeMap<String, Vec<State>> {
     let mut out: BTreeMap<String, Vec<State>> = BTreeMap::new();
     let Ok(repo) = gix::open(root) else { return out };
     let git_dir = repo.git_dir();
-    let Some(text) = crate::in_progress::last_done(git_dir).and_then(|at| crate::in_progress::stop_note(git_dir, crate::in_progress::STOP_CONTENT, &at)) else { return out };
+    let Some(text) = crate::in_progress::last_done(git_dir)
+        .and_then(|at| crate::in_progress::stop_note(git_dir, crate::in_progress::STOP_CONTENT, &at))
+    else {
+        return out;
+    };
     let list: Vec<(String, Option<(u8, String)>)> = serde_json::from_str(&text).unwrap_or_default();
     for (p, s) in list {
         let s = match s {
@@ -399,12 +444,27 @@ struct Sources {
 }
 
 /// Reads `Sources` (blocking).
-fn sources(repo: &gix::Repository, head: Option<&str>, edit_stop: Option<&str>, stopped_at: Option<&str>, onto: &str, autostash: Option<&str>, made: &[String]) -> Result<Sources, GbError> {
+fn sources(
+    repo: &gix::Repository,
+    head: Option<&str>,
+    edit_stop: Option<&str>,
+    stopped_at: Option<&str>,
+    onto: &str,
+    autostash: Option<&str>,
+    made: &[String],
+) -> Result<Sources, GbError> {
     let rev = |h: &str| repo.rev_parse_single(h.trim()).ok().map(|i| i.detach());
     let tree_of = |c: gix::ObjectId| repo.find_commit(c).ok().and_then(|c| c.tree_id().ok()).map(|t| t.detach());
     let orig = std::fs::read_to_string(repo.git_dir().join("rebase-merge/orig-head")).ok().and_then(|t| rev(&t));
-    let (head, stop, stopped, onto) = (head.and_then(rev), edit_stop.and_then(rev), stopped_at.and_then(rev), rev(onto));
-    let mut s = Sources { trees: BTreeSet::new(), made: Vec::new(), replays: Vec::new(), history: BTreeSet::new(), fallback: None };
+    let (head, stop, stopped, onto) =
+        (head.and_then(rev), edit_stop.and_then(rev), stopped_at.and_then(rev), rev(onto));
+    let mut s = Sources {
+        trees: BTreeSet::new(),
+        made: Vec::new(),
+        replays: Vec::new(),
+        history: BTreeSet::new(),
+        fallback: None,
+    };
     s.trees.extend([orig, stop, stopped, head].into_iter().flatten().filter_map(tree_of));
     if let Some(a) = autostash.and_then(rev).and_then(|a| repo.find_commit(a).ok()) {
         s.trees.extend(a.tree_id().ok().map(|t| t.detach()));
@@ -422,8 +482,11 @@ fn sources(repo: &gix::Repository, head: Option<&str>, edit_stop: Option<&str>, 
         let a = c.author().map_err(gix_err)?;
         Ok((a.email.to_vec(), a.time.to_string()))
     };
-    let message = |c: &gix::Commit<'_>| -> Result<String, GbError> { Ok(c.message_raw().map_err(gix_err)?.to_string().trim_end().to_string()) };
-    let commit = |c: &gix::Commit<'_>| Commit { oid: c.id.to_string(), parent: c.parent_ids().next().map(|p| p.to_string()) };
+    let message = |c: &gix::Commit<'_>| -> Result<String, GbError> {
+        Ok(c.message_raw().map_err(gix_err)?.to_string().trim_end().to_string())
+    };
+    let commit =
+        |c: &gix::Commit<'_>| Commit { oid: c.id.to_string(), parent: c.parent_ids().next().map(|p| p.to_string()) };
     let mut picks: BTreeMap<(Vec<u8>, String), Vec<Commit>> = BTreeMap::new();
     let mut messages = BTreeSet::new();
     for info in repo.rev_walk([o]).with_hidden([b]).all().map_err(gix_err)? {
@@ -459,7 +522,11 @@ async fn changes_of(cx: &WriteCx<'_>, c: &Commit) -> Result<Vec<(String, Option<
 }
 
 /// The `changes` no tree of `trees` has at their path (an unreadable one never is).
-async fn not_in(cx: &WriteCx<'_>, trees: &BTreeSet<gix::ObjectId>, changes: Vec<(String, Option<State>)>) -> Result<Vec<(String, Option<State>)>, GbError> {
+async fn not_in(
+    cx: &WriteCx<'_>,
+    trees: &BTreeSet<gix::ObjectId>,
+    changes: Vec<(String, Option<State>)>,
+) -> Result<Vec<(String, Option<State>)>, GbError> {
     let (root, trees) = (cx.root.to_path_buf(), trees.clone());
     blocking(move || {
         let repo = gix::open(&root).map_err(gix_err)?;
@@ -504,7 +571,16 @@ async fn new_work_in_commits(cx: &WriteCx<'_>, src: &Sources) -> Result<bool, Gb
             }
             let (Some(parent), Some(base)) = (&c.parent, &p.parent) else { continue };
             let merge_base = format!("--merge-base={base}");
-            let inv = cx.git_stash(["merge-tree", "--write-tree", "--no-messages", merge_base.as_str(), parent.as_str(), p.oid.as_str()]).ok_exit(1);
+            let inv = cx
+                .git_stash([
+                    "merge-tree",
+                    "--write-tree",
+                    "--no-messages",
+                    merge_base.as_str(),
+                    parent.as_str(),
+                    p.oid.as_str(),
+                ])
+                .ok_exit(1);
             let Ok(out) = cx.api.cli.run(inv).await else { continue };
             let first = out.stdout.split(|b| *b == b'\n').next().unwrap_or_default();
             let Ok(tree) = gix::ObjectId::from_hex(first) else { continue };
@@ -533,11 +609,25 @@ async fn new_work_in_commits(cx: &WriteCx<'_>, src: &Sources) -> Result<bool, Gb
 /// (when it has commits beyond `onto`) and the whole worktree in the stash. Undone by
 /// `finish_kept_work` if the abort fails.
 pub(crate) async fn keep_work(cx: &mut WriteCx<'_>, s: &crate::journal::IrebaseState) -> Result<KeptWork, GbError> {
-    let mut w = KeptWork { stash: None, branch: None, record: None, head: cx.before.head.oid.clone(), status: Vec::new(), worktree: None, tree: None };
-    let Some(InProgress::Rebase { edit_stop, head_name, onto, stopped_at, .. }) = crate::in_progress::read(cx.root)? else { return Ok(w) };
+    let mut w = KeptWork {
+        stash: None,
+        branch: None,
+        record: None,
+        head: cx.before.head.oid.clone(),
+        status: Vec::new(),
+        worktree: None,
+        tree: None,
+    };
+    let Some(InProgress::Rebase { edit_stop, head_name, onto, stopped_at, .. }) = crate::in_progress::read(cx.root)?
+    else {
+        return Ok(w);
+    };
     let short = crate::error::short_ref(&head_name).to_string();
     let journal = cx.api.journal(cx.root)?.load()?;
-    let autostash = journal.paused().and_then(|e| e.paused.as_ref()?.autostash).and_then(|id| journal.kept.iter().find(|k| k.id == id)?.oid.clone());
+    let autostash = journal
+        .paused()
+        .and_then(|e| e.paused.as_ref()?.autostash)
+        .and_then(|id| journal.kept.iter().find(|k| k.id == id)?.oid.clone());
     let (root, head, made) = (cx.root.to_path_buf(), w.head.clone(), s.made.clone());
     let src = blocking(move || {
         let repo = gix::open(&root).map_err(gix_err)?;
@@ -596,7 +686,12 @@ async fn keep_whole(cx: &mut WriteCx<'_>, w: &mut KeptWork, short: &str) -> Resu
 
 async fn stash_tree(cx: &WriteCx<'_>, stash: &str) -> Option<String> {
     let spec = format!("{stash}^{{tree}}");
-    cx.api.cli.run(GitInvocation::new(cx.root, ["rev-parse", spec.as_str()])).await.ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    cx.api
+        .cli
+        .run(GitInvocation::new(cx.root, ["rev-parse", spec.as_str()]))
+        .await
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
 /// `keep_work`'s stash: HEAD, with only the paths worth keeping changed, in the index (`I`, its
@@ -623,9 +718,16 @@ async fn keep_edits(cx: &mut WriteCx<'_>, w: &mut KeptWork, src: &Sources, short
         all.into_iter().map(|p| Ok((p.clone(), states_in(&trees, &p)?))).collect::<Result<BTreeMap<_, _>, GbError>>()
     })
     .await?;
-    let new = |p: &str, s: &State| !known.get(p).is_some_and(|k| k.contains(s)) && !at_stop.get(p).is_some_and(|k| k.contains(s));
+    let new = |p: &str, s: &State| {
+        !known.get(p).is_some_and(|k| k.contains(s)) && !at_stop.get(p).is_some_and(|k| k.contains(s))
+    };
     // A conflicted path's index is its stages: the commits' own content.
-    let worth: Vec<&String> = paths.iter().filter(|p| matches!(index.get(*p), Some(Side::Staged(s)) if new(p, s)) || worktree.get(*p).is_some_and(|s| new(p, s))).collect();
+    let worth: Vec<&String> = paths
+        .iter()
+        .filter(|p| {
+            matches!(index.get(*p), Some(Side::Staged(s)) if new(p, s)) || worktree.get(*p).is_some_and(|s| new(p, s))
+        })
+        .collect();
     let Some(head) = w.head.clone().filter(|_| !worth.is_empty()) else { return Ok(()) };
     let staged = worth.iter().filter_map(|p| match index.get(*p) {
         Some(Side::Staged(s)) => Some((*p, *s)),
@@ -640,7 +742,13 @@ async fn keep_edits(cx: &mut WriteCx<'_>, w: &mut KeptWork, src: &Sources, short
 }
 
 /// The kept stash `created`: its journal record (no banner while the Abort runs), then listed.
-async fn store_kept(cx: &mut WriteCx<'_>, w: &mut KeptWork, short: &str, created: String, message: String) -> Result<(), GbError> {
+async fn store_kept(
+    cx: &mut WriteCx<'_>,
+    w: &mut KeptWork,
+    short: &str,
+    created: String,
+    message: String,
+) -> Result<(), GbError> {
     let k = crate::journal::KeptStash {
         id: 0,
         oid: Some(created.clone()),
@@ -758,7 +866,14 @@ pub(crate) fn kept_error(e: GbError, w: &KeptWork) -> GbError {
         return e;
     }
     let message = format!("{} The work from the stop is kept: {}.", e.message, kept.join(", "));
-    GbError { message, detail: Some(crate::error::ErrorDetail::AbortKeptWork { stash: w.stash.as_deref().map(Into::into), branch: w.branch.as_deref().map(Into::into) }), ..e }
+    GbError {
+        message,
+        detail: Some(crate::error::ErrorDetail::AbortKeptWork {
+            stash: w.stash.as_deref().map(Into::into),
+            branch: w.branch.as_deref().map(Into::into),
+        }),
+        ..e
+    }
 }
 
 /// The abort failed: the files `clear_leftovers` removed come back, from their blobs.
@@ -766,7 +881,10 @@ pub(crate) fn put_back(root: &std::path::Path, gone: &[Leftover]) {
     let Ok(repo) = gix::open(root) else { return };
     for l in gone {
         let file = root.join(&l.path);
-        let res = repo.find_object(l.blob).map_err(|e| e.to_string()).and_then(|o| std::fs::write(&file, &o.data).map_err(|e| e.to_string()));
+        let res = repo
+            .find_object(l.blob)
+            .map_err(|e| e.to_string())
+            .and_then(|o| std::fs::write(&file, &o.data).map_err(|e| e.to_string()));
         let res = res.and_then(|_| {
             if l.executable { crate::platform::fs::set_mode(&file, 0o755).map_err(|e| e.to_string()) } else { Ok(()) }
         });

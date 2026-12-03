@@ -1,4 +1,3 @@
-
 use gitvolt_core::api::{Api, Reply, Request};
 use gitvolt_core::avatar::AvatarProvider;
 use gitvolt_core::error::GbError;
@@ -6,15 +5,17 @@ use gitvolt_core::events::TAURI_EVENT;
 use gitvolt_core::git::GitCli;
 use gitvolt_core::instance::{self, Claim};
 use gitvolt_core::log::CommandLog;
+use gitvolt_core::open_copy;
 use gitvolt_core::openers::chooser::system_chooser;
 use gitvolt_core::openers::default_app::system_default_app;
 use gitvolt_core::openers::folder_picker::system_folder_picker;
-use gitvolt_core::open_copy;
+use gitvolt_core::openers::{
+    ChildEnvHook, LaunchCommand, Launcher, detect_system, spawn_detached_with, system_url_opener,
+};
 use gitvolt_core::paths;
 use gitvolt_core::settings::SettingsStore;
 use gitvolt_core::shellenv::ShellEnv;
-use gitvolt_core::openers::{detect_system, spawn_detached_with, system_url_opener, ChildEnvHook, LaunchCommand, Launcher};
-use gitvolt_forge::gravatar::{Gravatar, DEFAULT_BASE_URL};
+use gitvolt_forge::gravatar::{DEFAULT_BASE_URL, Gravatar};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use tauri::{Emitter, Manager, WebviewWindowBuilder};
@@ -61,7 +62,10 @@ async fn window_manager(window: tauri::WebviewWindow<tauri::DynRuntime>, request
 // feature is the harness's, but a `cargo build --workspace --release` would unify it into this
 // crate too: that build fails here instead of producing a binary with `/test/*` routes. Debug
 // workspace builds (clippy, tests) are unaffected, and `just package` builds this crate alone.
-const _: () = assert!(cfg!(debug_assertions) || !gitvolt_core::TESTING, "gitvolt-core's `testing` feature is on in a release build of gitvolt-app: build it alone (`cargo build -p gitvolt-app --release`, or `just package`)");
+const _: () = assert!(
+    cfg!(debug_assertions) || !gitvolt_core::TESTING,
+    "gitvolt-core's `testing` feature is on in a release build of gitvolt-app: build it alone (`cargo build -p gitvolt-app --release`, or `just package`)"
+);
 
 /// The app's `Api`: links open in the default browser, "Open in…" launches the editors and file
 /// manager found on this machine (detached, argv only), and avatars come from Gravatar with a
@@ -113,7 +117,10 @@ fn build_api(cli: GitCli, launch: Option<String>, child_env: ChildEnvHook, quit:
     // `tauri_plugin_opener::open_url` (which bypasses that hook entirely) is only the fallback
     // for a platform `system_url_opener` doesn't cover yet.
     let url_opener = system_url_opener(child_env.clone()).unwrap_or_else(|| {
-        Arc::new(|url: &str| tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| GbError::other(format!("couldn't open {url}: {e}"))))
+        Arc::new(|url: &str| {
+            tauri_plugin_opener::open_url(url, None::<&str>)
+                .map_err(|e| GbError::other(format!("couldn't open {url}: {e}")))
+        })
     });
     let api = Api::new(cli.with_command_hook(child_env.clone()), launch)
         .with_app_version(APP_VERSION)
@@ -132,14 +139,25 @@ fn build_api(cli: GitCli, launch: Option<String>, child_env: ChildEnvHook, quit:
     match paths::cache_base() {
         Some(cache) => api
             .with_open_cache(cache.join(gitvolt_core::paths::APP_DIR).join("open"))
-            .with_avatars(Arc::new(Gravatar::new(cache.join(gitvolt_core::paths::APP_DIR).join("avatars"), DEFAULT_BASE_URL)) as Arc<dyn AvatarProvider>)
+            .with_avatars(Arc::new(Gravatar::new(
+                cache.join(gitvolt_core::paths::APP_DIR).join("avatars"),
+                DEFAULT_BASE_URL,
+            )) as Arc<dyn AvatarProvider>)
             // --- forge accounts: the system keyring, else the 0600 file ---
             .with_forge(
-                Arc::new(gitvolt_forge::connector::Forge::new(gitvolt_forge::connector::ForgeConfig { overrides: Default::default(), only_overrides: false, avatar_dir: Some(cache.join(gitvolt_core::paths::APP_DIR).join("forge-avatars")) })),
+                Arc::new(gitvolt_forge::connector::Forge::new(gitvolt_forge::connector::ForgeConfig {
+                    overrides: Default::default(),
+                    only_overrides: false,
+                    avatar_dir: Some(cache.join(gitvolt_core::paths::APP_DIR).join("forge-avatars")),
+                })),
                 Arc::new(gitvolt_forge::tokens::SystemTokenStore::system(paths::data_dir().join("forge-tokens"))),
             ),
         None => api.with_forge(
-            Arc::new(gitvolt_forge::connector::Forge::new(gitvolt_forge::connector::ForgeConfig { overrides: Default::default(), only_overrides: false, avatar_dir: None })),
+            Arc::new(gitvolt_forge::connector::Forge::new(gitvolt_forge::connector::ForgeConfig {
+                overrides: Default::default(),
+                only_overrides: false,
+                avatar_dir: None,
+            })),
             Arc::new(gitvolt_forge::tokens::SystemTokenStore::system(paths::data_dir().join("forge-tokens"))),
         ),
     }
@@ -226,7 +244,12 @@ fn bring_to_front<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
 /// `open -a GitVolt <folder>` all come this way, never as a launch argument. Only `file:` URLs of
 /// existing folders, without the trailing `/` a folder's URL has; anything else is left alone.
 fn opened_folders(urls: &[tauri::Url]) -> Vec<PathBuf> {
-    urls.iter().filter(|u| u.scheme() == "file").filter_map(|u| u.to_file_path().ok()).filter(|p| p.is_dir()).map(|p| p.components().collect()).collect()
+    urls.iter()
+        .filter(|u| u.scheme() == "file")
+        .filter_map(|u| u.to_file_path().ok())
+        .filter(|p| p.is_dir())
+        .map(|p| p.components().collect())
+        .collect()
 }
 
 /// The spell-check dictionary: Chromium's own en-US one, under the name Chromium 154 looks for
@@ -248,7 +271,8 @@ fn resources_dir(exe: &Path) -> Option<PathBuf> {
 /// copy. None (a release build run from `target/`) leaves Chromium without one: no spell check.
 fn bundled_dictionary(exe_dir: Option<&Path>) -> Option<PathBuf> {
     let beside = exe_dir.map(|dir| dir.join("dictionaries").join(DICTIONARY));
-    let ours = cfg!(debug_assertions).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("dictionaries").join(DICTIONARY));
+    let ours =
+        cfg!(debug_assertions).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("dictionaries").join(DICTIONARY));
     beside.into_iter().chain(ours).find(|path| path.is_file())
 }
 
@@ -320,7 +344,9 @@ fn cef_runtime() -> Cef {
     // builds, where the runtime keeps the protocol server refused (SECURITY.md).
     #[cfg(debug_assertions)]
     let cef = match dev_cdp_port(std::env::var_os(DEV_CDP_PORT).as_deref()) {
-        Some(port) => cef.remote_debugging(tauri_runtime_cef::RemoteDebugging::Port { port, allowed_origins: Vec::new() }),
+        Some(port) => {
+            cef.remote_debugging(tauri_runtime_cef::RemoteDebugging::Port { port, allowed_origins: Vec::new() })
+        }
         None => cef,
     };
     cef
@@ -346,12 +372,13 @@ pub fn run() {
     // Then the single-instance guard (keyed by the config dir): if GitVolt already runs on
     // it, this launch hands it its path and exits 0, before any thread, GTK or CEF.
     let launch = std::env::args().nth(1).or_else(|| std::env::var("GITVOLT_OPEN").ok());
-    let (instance, unguarded) = match startup(gitvolt_core::askpass::run_client_from_env, || instance::claim_from_env(launch.as_deref())) {
-        Ok(Claim::Primary(p)) => (Some(Arc::new(p)), None),
-        Ok(Claim::Unguarded(why)) => (None, why),
-        Ok(Claim::Forwarded) => unreachable!("startup exits on Forwarded"),
-        Err(code) => std::process::exit(code),
-    };
+    let (instance, unguarded) =
+        match startup(gitvolt_core::askpass::run_client_from_env, || instance::claim_from_env(launch.as_deref())) {
+            Ok(Claim::Primary(p)) => (Some(Arc::new(p)), None),
+            Ok(Claim::Unguarded(why)) => (None, why),
+            Ok(Claim::Forwarded) => unreachable!("startup exits on Forwarded"),
+            Err(code) => std::process::exit(code),
+        };
     let exit_instance = instance.clone();
     // First, before any thread and before GTK: the window's desktop identity (dock icon) and
     // the input method's key handling (Ctrl+C and friends reach the page). See desktop.rs.
@@ -394,7 +421,8 @@ pub fn run() {
     let parent: ParentWindow = Arc::default();
     let quit: QuitSlot = Arc::default();
     let quit_slot = quit.clone();
-    let mut built = build_api(cli, launch, child_env, quit).with_runtime_info("tauri 3.0.0-alpha.5 · tauri-runtime-cef 3.0.0-alpha.6 (GitVolt patch: CEF #3002)");
+    let mut built = build_api(cli, launch, child_env, quit)
+        .with_runtime_info("tauri 3.0.0-alpha.5 · tauri-runtime-cef 3.0.0-alpha.6 (GitVolt patch: CEF #3002)");
     if let Some(h) = log_handle {
         built = built.with_log_handle(h);
     }
@@ -412,7 +440,11 @@ pub fn run() {
     // Tauri's own runtime (`tokio::runtime::Runtime::new()`), but with 8 MB worker stacks, not
     // 2 MB: a request's future is polled on a worker, and the write path's is deep in a debug
     // build. Leaked, as Tauri keeps its own for the process's life.
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(8 * 1024 * 1024).build().expect("the async runtime");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(8 * 1024 * 1024)
+        .build()
+        .expect("the async runtime");
     tauri::async_runtime::set(Box::leak(Box::new(runtime)).handle().clone());
     // macOS's menu bar (menu.rs); no menu elsewhere.
     menu::attach(tauri::Builder::default())
@@ -460,7 +492,10 @@ pub fn run() {
             match askpass {
                 Ok((dir, exe)) => {
                     if let Err(e) = tauri::async_runtime::block_on(forward.start_askpass(&dir, exe)) {
-                        tracing::warn!("askpass socket unavailable in {}: {e}; credential prompts will fail", dir.display());
+                        tracing::warn!(
+                            "askpass socket unavailable in {}: {e}; credential prompts will fail",
+                            dir.display()
+                        );
                     }
                 }
                 Err(e) => tracing::warn!("askpass unavailable: {e}; credential prompts will fail"),
@@ -493,7 +528,9 @@ pub fn run() {
             #[cfg(target_os = "linux")]
             let read = gnome.clone().map(|s| move |key: &str| chrome::gnome::read(&s, key));
             #[cfg(target_os = "linux")]
-            let current = chrome::chrome(custom, read.as_ref().map(|r| r as chrome::SettingReader<'_>)).with_compact(compact).with_system_only(system_only);
+            let current = chrome::chrome(custom, read.as_ref().map(|r| r as chrome::SettingReader<'_>))
+                .with_compact(compact)
+                .with_system_only(system_only);
             #[cfg(target_os = "macos")]
             let current = chrome::macos_chrome(custom, chrome::macos::double_click()).with_compact(compact);
             #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -501,11 +538,16 @@ pub fn run() {
             // macOS keeps its frame and traffic lights: the page goes under a transparent title
             // bar, and the lights into the page's.
             let decorations = !custom || cfg!(target_os = "macos");
-            let mut builder = WebviewWindowBuilder::from_config(app.handle(), &cfg)?.decorations(decorations).initialization_script(chrome::init_script(&current));
+            let mut builder = WebviewWindowBuilder::from_config(app.handle(), &cfg)?
+                .decorations(decorations)
+                .initialization_script(chrome::init_script(&current));
             #[cfg(target_os = "macos")]
             if custom {
                 let (x, y) = chrome::traffic_lights(compact);
-                builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true).traffic_light_position(tauri::LogicalPosition::new(x, y));
+                builder = builder
+                    .title_bar_style(tauri::TitleBarStyle::Overlay)
+                    .hidden_title(true)
+                    .traffic_light_position(tauri::LogicalPosition::new(x, y));
             }
             // Workers get the page's Content Security Policy too (csp.rs).
             if let Some(policy) = csp::policy(app.config()) {
@@ -542,7 +584,10 @@ pub fn run() {
                 let target = window.clone();
                 chrome::gnome::watch(&settings, move |s| {
                     let read = |key: &str| chrome::gnome::read(s, key);
-                    if let Err(e) = target.emit(chrome::CHROME_EVENT, chrome::chrome(custom, Some(&read)).with_compact(compact).with_system_only(system_only)) {
+                    if let Err(e) = target.emit(
+                        chrome::CHROME_EVENT,
+                        chrome::chrome(custom, Some(&read)).with_compact(compact).with_system_only(system_only),
+                    ) {
                         tracing::warn!("emit {} failed: {e}", chrome::CHROME_EVENT);
                     }
                 });
@@ -561,7 +606,9 @@ pub fn run() {
                     let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
                     if *last != now {
                         *last = now.to_owned();
-                        if let Err(e) = target.emit(chrome::CHROME_EVENT, chrome::macos_chrome(true, now).with_compact(compact)) {
+                        if let Err(e) =
+                            target.emit(chrome::CHROME_EVENT, chrome::macos_chrome(true, now).with_compact(compact))
+                        {
                             tracing::warn!("emit {} failed: {e}", chrome::CHROME_EVENT);
                         }
                     }
@@ -586,7 +633,9 @@ pub fn run() {
                     })
                 });
                 if let Err(e) = serving {
-                    tracing::warn!("single-instance socket unavailable: {e}; a later launch will wait, then start on its own");
+                    tracing::warn!(
+                        "single-instance socket unavailable: {e}; a later launch will wait, then start on its own"
+                    );
                 }
             }
             let _ = parent.set(Box::new(move || portal_parent(&window)));
@@ -605,7 +654,9 @@ pub fn run() {
                 let _ = warm.dispatch(Request::ListOpeners).await;
             });
             if let Some(cache) = paths::cache_base() {
-                std::thread::spawn(move || open_copy::clean(&cache.join(gitvolt_core::paths::APP_DIR).join("open"), open_copy::MAX_AGE));
+                std::thread::spawn(move || {
+                    open_copy::clean(&cache.join(gitvolt_core::paths::APP_DIR).join("open"), open_copy::MAX_AGE)
+                });
             }
             Ok(())
         })
@@ -666,7 +717,13 @@ pub fn run() {
 /// Called by the bootstrap only, with its own `sandbox_info`.
 #[cfg(windows)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn RunWinMain(_instance: *mut std::ffi::c_void, _command_line: *const u16, _show: i32, sandbox_info: *mut std::ffi::c_void, _version: *const std::ffi::c_void) -> i32 {
+pub unsafe extern "C" fn RunWinMain(
+    _instance: *mut std::ffi::c_void,
+    _command_line: *const u16,
+    _show: i32,
+    sandbox_info: *mut std::ffi::c_void,
+    _version: *const std::ffi::c_void,
+) -> i32 {
     // SAFETY: the bootstrap's broker, valid for the life of the process.
     unsafe { tauri_runtime_cef::set_windows_sandbox_info(sandbox_info) };
     run();
@@ -680,7 +737,12 @@ pub unsafe extern "C" fn RunWinMain(_instance: *mut std::ffi::c_void, _command_l
 /// Called by the bootstrap only, with its own `sandbox_info`.
 #[cfg(windows)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn RunConsoleMain(_argc: i32, _argv: *const *const std::ffi::c_char, sandbox_info: *mut std::ffi::c_void, _version: *const std::ffi::c_void) -> i32 {
+pub unsafe extern "C" fn RunConsoleMain(
+    _argc: i32,
+    _argv: *const *const std::ffi::c_char,
+    sandbox_info: *mut std::ffi::c_void,
+    _version: *const std::ffi::c_void,
+) -> i32 {
     // SAFETY: as in `RunWinMain`.
     unsafe { tauri_runtime_cef::set_windows_sandbox_info(sandbox_info) };
     run();

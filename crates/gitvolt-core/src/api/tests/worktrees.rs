@@ -12,10 +12,22 @@ async fn every_worktree_of_a_repository_opens_one_handle() {
     let first = api.dispatch(req(serde_json::json!({"method": "openRepo", "params": {"path": linked}}))).await.unwrap();
     let main = open(&api, &r).await;
     assert_eq!(first["id"].as_u64().unwrap(), main, "one handle, whichever worktree opened first");
-    assert_eq!(first["path"].as_str().unwrap(), crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string(), "the handle's path is the main worktree");
-    assert_eq!(first["worktree"].as_str().unwrap(), crate::platform::fs::canonicalize(&linked).unwrap().display().to_string(), "and the summary names the one opened");
-    let again = api.dispatch(req(serde_json::json!({"method": "openRepo", "params": {"path": r.path()}}))).await.unwrap();
-    assert_eq!(again["worktree"].as_str().unwrap(), crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string());
+    assert_eq!(
+        first["path"].as_str().unwrap(),
+        crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string(),
+        "the handle's path is the main worktree"
+    );
+    assert_eq!(
+        first["worktree"].as_str().unwrap(),
+        crate::platform::fs::canonicalize(&linked).unwrap().display().to_string(),
+        "and the summary names the one opened"
+    );
+    let again =
+        api.dispatch(req(serde_json::json!({"method": "openRepo", "params": {"path": r.path()}}))).await.unwrap();
+    assert_eq!(
+        again["worktree"].as_str().unwrap(),
+        crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string()
+    );
     // The queue is the repository's, and its one id hears about it (queueChanged per open id).
     let h = api.handle(main as u32).unwrap();
     let mut rx = api.subscribe();
@@ -39,10 +51,17 @@ async fn the_graph_lays_out_the_active_worktree_as_the_open_one() {
     let id = open(&api, &r).await;
     let linked = crate::platform::fs::canonicalize(r.root().join("wt-hotfix")).unwrap().display().to_string();
     let main = crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string();
-    let g = api.dispatch(req(serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null, "active": linked}}))).await.unwrap();
+    let g = api
+        .dispatch(req(serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null, "active": linked}})))
+        .await
+        .unwrap();
     assert_eq!(g["head"]["branch"], "refs/heads/hotfix");
     assert_eq!(g["openWorktree"].as_str(), Some(linked.as_str()));
-    assert_eq!(g["rows"][0]["wip"]["worktreePath"].as_str(), Some(linked.as_str()), "the active worktree's WIP is row 0");
+    assert_eq!(
+        g["rows"][0]["wip"]["worktreePath"].as_str(),
+        Some(linked.as_str()),
+        "the active worktree's WIP is row 0"
+    );
     let wts = g["worktrees"].as_array().unwrap();
     assert_eq!(wts.len(), 2);
     let m = wts.iter().find(|w| w["isMain"] == true).unwrap();
@@ -53,12 +72,21 @@ async fn the_graph_lays_out_the_active_worktree_as_the_open_one() {
     assert_eq!(label("main")["checkedOut"].as_str(), Some(main.as_str()));
     assert_eq!(label("hotfix")["isHead"], true);
     assert!(label("feature/login")["checkedOut"].is_null());
-    let plain = api.dispatch(req(serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}}))).await.unwrap();
+    let plain =
+        api.dispatch(req(serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}}))).await.unwrap();
     assert_eq!(plain["head"]["branch"], "refs/heads/main", "without `active`: the handle's (main) worktree");
-    let bad = api.dispatch(req(serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null, "active": "/nonexistent"}}))).await;
+    let bad = api
+        .dispatch(req(
+            serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null, "active": "/nonexistent"}}),
+        ))
+        .await;
     assert_eq!(bad.unwrap_err().kind, GbErrorKind::InvalidInput);
     let outside = tempfile::tempdir().unwrap();
-    let bad = api.dispatch(req(serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null, "active": outside.path()}}))).await;
+    let bad = api
+        .dispatch(req(
+            serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null, "active": outside.path()}}),
+        ))
+        .await;
     assert_eq!(bad.unwrap_err().kind, GbErrorKind::InvalidInput, "an existing folder that isn't one of its worktrees");
 }
 
@@ -71,7 +99,10 @@ async fn the_sidebar_names_every_branchs_worktree_and_locked_worktrees() {
     let id = open(&api, &r).await;
     let s = api.dispatch(req(serde_json::json!({"method": "sidebar", "params": {"repo": id}}))).await.unwrap();
     let local = |n: &str| s["locals"].as_array().unwrap().iter().find(|b| b["name"] == n).unwrap().clone();
-    assert_eq!(local("main")["checkedOut"].as_str(), Some(crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string().as_str()));
+    assert_eq!(
+        local("main")["checkedOut"].as_str(),
+        Some(crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string().as_str())
+    );
     assert!(local("hotfix")["checkedOut"].as_str().unwrap().ends_with("wt-hotfix"));
     let wt = s["worktrees"].as_array().unwrap().iter().find(|w| w["isMain"] == false).unwrap().clone();
     assert_eq!(wt["locked"], true);
@@ -86,7 +117,9 @@ async fn a_second_graph_over_unmoved_refs_reuses_the_walk() {
     let api = api();
     let id = open(&api, &r).await;
     let h = api.handle(id as u32).unwrap();
-    let graph = |active: Option<String>| req(serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null, "active": active}}));
+    let graph = |active: Option<String>| {
+        req(serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null, "active": active}}))
+    };
     api.dispatch(graph(None)).await.unwrap();
     let walks = crate::snapshot::walks(&h.walk);
     assert_eq!(walks, 1);

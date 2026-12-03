@@ -19,7 +19,7 @@ Chromium (CEF) runtime. Read these before changing anything substantial:
   `test.step` rather than a new page load, so the suite stays fast.
 - **Run the narrow checks while iterating, the full ones before you finish:**
   - `just test-ui-changed`, `cargo nextest run -p <crate>`;
-  - then `just test`, `cargo clippy --workspace --all-targets -- -D warnings`, and
+  - then `cargo fmt --all`, `just test`, `cargo clippy --workspace --all-targets -- -D warnings`, and
     `cd ui && npx tsc --noEmit`.
 - **Changed a Rust type the UI uses?** Run `just gen-types` and commit the regenerated
   `ui/src/api/gen/` and `ui/src/demo/gen/` files.

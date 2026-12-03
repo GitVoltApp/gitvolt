@@ -6,10 +6,10 @@ use crate::api::Api;
 use crate::blob::{decode_blob, safe_join, working_tree_encoding, worktree_id};
 use crate::error::{GbError, GbErrorKind};
 use crate::events::{ChangeKind, OpKind};
-use crate::journal::{snapshot, UndoKind};
+use crate::journal::{UndoKind, snapshot};
 use crate::payload::Eol;
 use crate::write::types::{Expect, WriteResult};
-use crate::write::{run_write, Plan, Pre, Staging, WriteClass, WriteCx, WriteIntent};
+use crate::write::{Plan, Pre, Staging, WriteClass, WriteCx, WriteIntent, run_write};
 use serde::Serialize;
 use std::io::Write;
 use std::path::Path;
@@ -45,7 +45,9 @@ pub(crate) fn encode(text: &str, encoding: &str, eol: Eol, bom: bool) -> Result<
         "UTF-16LE" => utf16(true),
         "UTF-16BE" => utf16(false),
         // `decode_blob`'s Latin-1 maps each byte to the char of that value; this is its inverse.
-        "ISO-8859-1" => text.chars().map(|c| u8::try_from(u32::from(c)).map_err(|_| bad())).collect::<Result<_, _>>()?,
+        "ISO-8859-1" => {
+            text.chars().map(|c| u8::try_from(u32::from(c)).map_err(|_| bad())).collect::<Result<_, _>>()?
+        }
         other => {
             let enc = encoding_rs::Encoding::for_label(other.as_bytes()).ok_or_else(bad)?;
             let (out, _, had_errors) = enc.encode(&text);
@@ -116,10 +118,16 @@ fn tracked(root: &Path, path: &str) -> Result<bool, GbError> {
     let mut found = false;
     for e in index.entries().iter().filter(|e| e.path(&index) == path.as_bytes()) {
         if e.stage_raw() != 0 {
-            return Err(GbError::new(GbErrorKind::InProgress, format!("{path} has merge conflicts: resolve it in the merge tool")));
+            return Err(GbError::new(
+                GbErrorKind::InProgress,
+                format!("{path} has merge conflicts: resolve it in the merge tool"),
+            ));
         }
         if e.flags.contains(Flags::INTENT_TO_ADD) {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{path} is intent-to-add (git add -N): stage it or unstage it first")));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{path} is intent-to-add (git add -N): stage it or unstage it first"),
+            ));
         }
         found = true;
     }
@@ -138,11 +146,7 @@ impl WriteIntent for WriteWorktreeFile {
         OpKind::Save
     }
     fn label(&self) -> String {
-        if self.suggestion {
-            format!("apply the suggestion to {}", self.path)
-        } else {
-            format!("save {}", self.path)
-        }
+        if self.suggestion { format!("apply the suggestion to {}", self.path) } else { format!("save {}", self.path) }
     }
     fn class(&self) -> WriteClass {
         WriteClass::Immediate
@@ -168,14 +172,23 @@ impl WriteIntent for WriteWorktreeFile {
     async fn plan(&self, pre: &Pre<'_>) -> Result<Plan, GbError> {
         let file = safe_join(pre.root, &self.path)?;
         if in_nested_repo(pre.root, &self.path) {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{} is in a nested repository: edit it there", self.path)));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{} is in a nested repository: edit it there", self.path),
+            ));
         }
         let meta = std::fs::symlink_metadata(&file).map_err(|_| self.changed())?;
         if !meta.file_type().is_file() {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{} isn't a regular file: edit it in your editor", self.path)));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{} isn't a regular file: edit it in your editor", self.path),
+            ));
         }
         if crate::platform::fs::mode(&meta) & 0o200 == 0 {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{} is read-only: make it writable first", self.path)));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{} is read-only: make it writable first", self.path),
+            ));
         }
         let bytes = std::fs::read(&file)?;
         if worktree_id(&bytes) != self.base {
@@ -184,17 +197,22 @@ impl WriteIntent for WriteWorktreeFile {
         let declared = working_tree_encoding(&pre.api.cli, pre.root, &self.path).await?;
         let loaded = decode_blob(&bytes, declared.as_deref());
         if loaded.binary {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{} is binary: edit it in your editor", self.path)));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{} is binary: edit it in your editor", self.path),
+            ));
         }
         let bom = encoding_rs::Encoding::for_bom(&bytes).is_some();
         let out = encode(&self.text, &loaded.encoding, loaded.eol, bom)?;
         let untracked = if tracked(pre.root, &self.path)? { Vec::new() } else { vec![self.path.clone()] };
-        *self.checked.lock().map_err(|_| GbError::other("the save's plan is poisoned"))? = Checked { file: Some(file), bytes: out };
+        *self.checked.lock().map_err(|_| GbError::other("the save's plan is poisoned"))? =
+            Checked { file: Some(file), bytes: out };
         Ok(Plan { snapshot: Some((vec![self.path.clone()], untracked)), ..Plan::default() })
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<SaveOutcome, GbError> {
         let snap = cx.snapshot.clone().ok_or_else(|| GbError::other("the save has no snapshot"))?;
-        let Checked { file, bytes } = std::mem::take(&mut *self.checked.lock().map_err(|_| GbError::other("the save's plan is poisoned"))?);
+        let Checked { file, bytes } =
+            std::mem::take(&mut *self.checked.lock().map_err(|_| GbError::other("the save's plan is poisoned"))?);
         let file = file.ok_or_else(|| GbError::other("the save has no plan"))?;
         // Changed since the plan (another program): the snapshot may not hold what the user
         // loaded, so nothing is written.
@@ -209,15 +227,44 @@ impl WriteIntent for WriteWorktreeFile {
     }
 }
 
-pub(crate) async fn write_worktree_file(api: &Api, repo: u32, worktree: &str, path: String, text: String, base: String) -> Result<WriteResult<SaveOutcome>, GbError> {
-    run_write(api, repo, worktree, Expect::default(), WriteWorktreeFile { path, text, base, suggestion: false, checked: Default::default() }).await
+pub(crate) async fn write_worktree_file(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    path: String,
+    text: String,
+    base: String,
+) -> Result<WriteResult<SaveOutcome>, GbError> {
+    run_write(
+        api,
+        repo,
+        worktree,
+        Expect::default(),
+        WriteWorktreeFile { path, text, base, suggestion: false, checked: Default::default() },
+    )
+    .await
 }
 
 /// A review comment's suggestion applied to the working copy: `text` is the file with the
 /// suggested lines in, as the UI made it from the text it loaded (`base`, as a save's); `expect`:
 /// HEAD at the MR's head, as the UI checked it.
-pub(crate) async fn apply_suggestion(api: &Api, repo: u32, worktree: &str, path: String, text: String, base: String, expect: Expect) -> Result<WriteResult<SaveOutcome>, GbError> {
-    run_write(api, repo, worktree, expect, WriteWorktreeFile { path, text, base, suggestion: true, checked: Default::default() }).await
+pub(crate) async fn apply_suggestion(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    path: String,
+    text: String,
+    base: String,
+    expect: Expect,
+) -> Result<WriteResult<SaveOutcome>, GbError> {
+    run_write(
+        api,
+        repo,
+        worktree,
+        expect,
+        WriteWorktreeFile { path, text, base, suggestion: true, checked: Default::default() },
+    )
+    .await
 }
 
 // --- Create file ---
@@ -270,8 +317,12 @@ impl WriteIntent for CreateWorktreeFile {
             dir.push(part);
             match dir.symlink_metadata() {
                 Ok(m) if m.file_type().is_symlink() => return Err(self.bad("goes through a symbolic link")),
-                Ok(m) if !m.is_dir() => return Err(self.bad(&format!("can't be made: {} is a file", parts[..=i].join("/")))),
-                Ok(_) if dir.join(".git").symlink_metadata().is_ok() => return Err(self.bad("is in a nested repository: create it there")),
+                Ok(m) if !m.is_dir() => {
+                    return Err(self.bad(&format!("can't be made: {} is a file", parts[..=i].join("/"))));
+                }
+                Ok(_) if dir.join(".git").symlink_metadata().is_ok() => {
+                    return Err(self.bad("is in a nested repository: create it there"));
+                }
                 Ok(_) => {}
                 Err(_) => made.push(parts[..=i].join("/")),
             }
@@ -301,7 +352,12 @@ impl WriteIntent for CreateWorktreeFile {
     }
 }
 
-pub(crate) async fn create_worktree_file(api: &Api, repo: u32, worktree: &str, path: String) -> Result<WriteResult<SaveOutcome>, GbError> {
+pub(crate) async fn create_worktree_file(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    path: String,
+) -> Result<WriteResult<SaveOutcome>, GbError> {
     run_write(api, repo, worktree, Expect::default(), CreateWorktreeFile { path }).await
 }
 

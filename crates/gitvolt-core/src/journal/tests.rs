@@ -17,7 +17,11 @@ fn new_entry(label: &str, undo: UndoKind) -> NewEntry {
 /// Begins and finalizes one entry that moved `main`.
 fn record(j: &mut Journal, label: &str, now: i64) -> u64 {
     let id = j.begin(new_entry(label, UndoKind::MoveRefs), now);
-    j.entry_mut(id).unwrap().refs.push(RefMove { name: "refs/heads/main".into(), old: Some("a".into()), new: Some("b".into()) });
+    j.entry_mut(id).unwrap().refs.push(RefMove {
+        name: "refs/heads/main".into(),
+        old: Some("a".into()),
+        new: Some("b".into()),
+    });
     assert!(j.finalize(id));
     id
 }
@@ -100,20 +104,30 @@ fn snapshots_expire_after_14_days_with_every_older_entry() {
     let mut j = Journal::empty("/r");
     record(&mut j, "old plain", 0);
     let snap = j.begin(new_entry("discard a.php", UndoKind::Restore), day);
-    j.entry_mut(snap).unwrap().before = Some(Snapshot { commit: "w".into(), paths: vec!["a.php".into()], untracked: vec![], ..Default::default() });
+    j.entry_mut(snap).unwrap().before =
+        Some(Snapshot { commit: "w".into(), paths: vec!["a.php".into()], untracked: vec![], ..Default::default() });
     assert!(j.finalize(snap));
     record(&mut j, "recent", 10 * day);
     assert!(j.expire(14 * day).is_empty(), "13 days old: kept");
     let gone = j.expire(15 * day + 1);
-    assert_eq!(gone, vec!["old plain".to_string(), "discard a.php".to_string()], "undo is linear: the older entry goes too");
-    assert_eq!(j.undo.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["recent"], "an entry without objects ages out only through the cap");
+    assert_eq!(
+        gone,
+        vec!["old plain".to_string(), "discard a.php".to_string()],
+        "undo is linear: the older entry goes too"
+    );
+    assert_eq!(
+        j.undo.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(),
+        ["recent"],
+        "an entry without objects ages out only through the cap"
+    );
 }
 
 #[test]
 fn a_pending_entry_at_load_becomes_a_recovery_banner() {
     let mut j = Journal::empty("/r");
     let id = j.begin(new_entry("discard a.php", UndoKind::Restore), 1);
-    j.entry_mut(id).unwrap().before = Some(Snapshot { commit: "w".into(), paths: vec!["a.php".into()], untracked: vec![], ..Default::default() });
+    j.entry_mut(id).unwrap().before =
+        Some(Snapshot { commit: "w".into(), paths: vec!["a.php".into()], untracked: vec![], ..Default::default() });
     let bare = j.begin(new_entry("commit \"y\"", UndoKind::MoveRefs), 2);
     j.recover();
     assert!(j.undo.is_empty(), "pending entries leave the undo stack");
@@ -127,7 +141,10 @@ fn a_pending_entry_at_load_becomes_a_recovery_banner() {
 fn the_state_names_the_top_and_why_it_cant_run() {
     let mut j = Journal::empty("/r");
     let s = j.state(None);
-    assert_eq!((s.undo, s.undo_blocked.as_deref(), s.redo_blocked.as_deref()), (None, Some("Nothing to undo"), Some("Nothing to redo")));
+    assert_eq!(
+        (s.undo, s.undo_blocked.as_deref(), s.redo_blocked.as_deref()),
+        (None, Some("Nothing to undo"), Some("Nothing to redo"))
+    );
     let id = record(&mut j, "commit \"Fix x\"", 1);
     let s = j.state(None);
     assert_eq!(s.undo, Some(JournalTop { entry: id, label: "commit \"Fix x\"".into(), kind: OpKind::Commit }));
@@ -142,7 +159,17 @@ fn the_state_names_the_top_and_why_it_cant_run() {
 }
 
 fn kept(oid: &str, reason: KeptReason) -> KeptStash {
-    KeptStash { id: 0, oid: Some(oid.into()), stash_before: None, message: format!("autostash before checkout {oid}"), label: format!("checkout {oid}"), target: Some("feature/x".into()), reason, created_ms: 1, owner: None }
+    KeptStash {
+        id: 0,
+        oid: Some(oid.into()),
+        stash_before: None,
+        message: format!("autostash before checkout {oid}"),
+        label: format!("checkout {oid}"),
+        target: Some("feature/x".into()),
+        reason,
+        created_ms: 1,
+        owner: None,
+    }
 }
 
 /// A v1 file's per-entry autostash becomes a kept record (its banner stays).
@@ -171,7 +198,10 @@ fn an_unrecorded_push_is_found_by_its_message_or_dropped() {
     let id = j.keep(k.clone());
     let gone = j.keep(k);
     j.recover_unless(|_| false);
-    let stashes = [("new".to_string(), "On main: autostash before checkout x".to_string()), ("old".to_string(), "On main: autostash before checkout x".to_string())];
+    let stashes = [
+        ("new".to_string(), "On main: autostash before checkout x".to_string()),
+        ("old".to_string(), "On main: autostash before checkout x".to_string()),
+    ];
     j.resolve_unrecorded(&stashes);
     assert_eq!(j.kept.len(), 1, "one stash, one record: the other push stored nothing");
     let b = &j.state(None).banners[0];
@@ -198,7 +228,10 @@ fn a_kept_stash_shows_its_banner_until_removed() {
     let mut j = Journal::empty("/r");
     let id = j.keep(kept("s", KeptReason::Refused));
     let b = &j.state(None).banners[0];
-    assert_eq!((b.kind, b.entry, b.stash.as_deref(), b.target.as_deref()), (BannerKind::AutostashRefused, id, Some("s"), Some("feature/x")));
+    assert_eq!(
+        (b.kind, b.entry, b.stash.as_deref(), b.target.as_deref()),
+        (BannerKind::AutostashRefused, id, Some("s"), Some("feature/x"))
+    );
     j.kept_mut(id).unwrap().reason = KeptReason::Conflicts { files: 2, binary: false };
     assert_eq!((j.state(None).banners[0].kind, j.state(None).banners[0].files), (BannerKind::AutostashConflicts, 2));
     j.kept_mut(id).unwrap().reason = KeptReason::Pending;
@@ -243,7 +276,12 @@ fn a_corrupt_or_newer_journal_is_set_aside() {
     s.update(|j| record(j, "one", 1)).unwrap();
     std::fs::write(s.path(), b"{ not json").unwrap();
     assert!(s.load().unwrap().undo.is_empty());
-    let aside = |tag: &str| std::fs::read_dir(data.path().join("journal")).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(tag));
+    let aside = |tag: &str| {
+        std::fs::read_dir(data.path().join("journal"))
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().contains(tag))
+    };
     assert!(aside(".corrupt-"), "the unreadable file is kept, renamed");
     std::fs::write(s.path(), br#"{"version": 99, "worktree": "/r"}"#).unwrap();
     s.update(|j| record(j, "two", 2)).unwrap();
@@ -302,7 +340,16 @@ fn pause(j: &mut Journal, now: i64) -> (u64, u64) {
     let id = j.begin(new_entry("merge feature into main", UndoKind::Rewind), now);
     let e = j.entry_mut(id).unwrap();
     e.state = EntryState::Paused;
-    e.paused = Some(PausedOp { kind: PausedKind::Merge, target: "feature".into(), refs_before: Default::default(), autostash: Some(stash), target_oid: None, put_back: Vec::new(), picked: Vec::new(), irebase: None });
+    e.paused = Some(PausedOp {
+        kind: PausedKind::Merge,
+        target: "feature".into(),
+        refs_before: Default::default(),
+        autostash: Some(stash),
+        target_oid: None,
+        put_back: Vec::new(),
+        picked: Vec::new(),
+        irebase: None,
+    });
     (id, stash)
 }
 
@@ -319,7 +366,8 @@ fn a_paused_entry_outlives_the_cap_expiry_and_drop_through() {
     assert_eq!(j.undo.len(), MAX_ENTRIES);
     assert_eq!(j.paused().map(|e| e.id), Some(id), "the cap skips it");
     let snap = j.begin(new_entry("discard a.php", UndoKind::Restore), day);
-    j.entry_mut(snap).unwrap().before = Some(Snapshot { commit: "w".into(), paths: vec!["a.php".into()], untracked: vec![], ..Default::default() });
+    j.entry_mut(snap).unwrap().before =
+        Some(Snapshot { commit: "w".into(), paths: vec!["a.php".into()], untracked: vec![], ..Default::default() });
     assert!(j.finalize(snap));
     j.expire(20 * day);
     assert_eq!(j.paused().map(|e| e.id), Some(id), "expiry skips it");
@@ -344,7 +392,11 @@ fn an_orphaned_paused_stash_gets_a_banner_at_load() {
 
 #[test]
 fn journal_changed_serializes() {
-    let ev = crate::events::AppEvent::JournalChanged { repo: 1, worktree: "/r".into(), state: Journal::empty("/r").state(None) };
+    let ev = crate::events::AppEvent::JournalChanged {
+        repo: 1,
+        worktree: "/r".into(),
+        state: Journal::empty("/r").state(None),
+    };
     let v = serde_json::to_value(&ev).unwrap();
     assert_eq!(v["type"], "journalChanged");
     assert_eq!(v["state"]["undoBlocked"], "Nothing to undo");
@@ -355,12 +407,17 @@ fn journal_changed_serializes() {
 fn a_barrier_below_sits_under_the_pending_entry_and_clears_redo() {
     let mut j = Journal::empty("/r");
     let old = j.begin(new_entry("commit \"x\"", UndoKind::MoveRefs), 1);
-    j.entry_mut(old).unwrap().refs.push(RefMove { name: "refs/heads/main".into(), old: None, new: Some("a".repeat(40)) });
+    j.entry_mut(old).unwrap().refs.push(RefMove {
+        name: "refs/heads/main".into(),
+        old: None,
+        new: Some("a".repeat(40)),
+    });
     assert!(j.finalize(old));
     j.shift(old, true);
     assert_eq!(j.redo.len(), 1);
     let id = j.begin(new_entry("delete branch x", UndoKind::MoveRefs), 2);
-    let barrier = j.barrier_before(id, "delete origin/x".into(), OpKind::Push, HeadState::default(), 2).expect("inserted");
+    let barrier =
+        j.barrier_before(id, "delete origin/x".into(), OpKind::Push, HeadState::default(), 2).expect("inserted");
     let ids: Vec<u64> = j.undo.iter().map(|e| e.id).collect();
     assert_eq!(ids, [barrier, id], "the barrier is just below the pending entry");
     let b = j.undo.iter().find(|e| e.id == barrier).unwrap();

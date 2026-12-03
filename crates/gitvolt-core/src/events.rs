@@ -273,11 +273,24 @@ mod tests {
     fn a_progress_burst_never_pushes_out_an_ops_start_or_end() {
         let bus = EventBus::new();
         let mut rx = bus.subscribe();
-        let started = AppEvent::OpStarted { op: 1, kind: OpKind::Fetch, repo: Some(1), label: "r".into(), interactive: true };
-        let finished = AppEvent::OpFinished { op: 1, kind: OpKind::Fetch, repo: Some(1), outcome: OpOutcome::Ok, message: None, command: None };
+        let started =
+            AppEvent::OpStarted { op: 1, kind: OpKind::Fetch, repo: Some(1), label: "r".into(), interactive: true };
+        let finished = AppEvent::OpFinished {
+            op: 1,
+            kind: OpKind::Fetch,
+            repo: Some(1),
+            outcome: OpOutcome::Ok,
+            message: None,
+            command: None,
+        };
         bus.emit(started.clone());
         for i in 0..10_000u32 {
-            bus.emit(AppEvent::OpProgress { op: 1, phase: "Receiving objects".into(), percent: Some((i % 101) as u8), step: None });
+            bus.emit(AppEvent::OpProgress {
+                op: 1,
+                phase: "Receiving objects".into(),
+                percent: Some((i % 101) as u8),
+                step: None,
+            });
             bus.emit(AppEvent::OpOutput { op: 1, line: format!("line {i}") });
         }
         bus.emit(AppEvent::RefsUpdated { repo: 1 });
@@ -305,17 +318,26 @@ mod tests {
 
     #[test]
     fn serializes_tagged_camel_case_and_round_trips() {
-        let ev = AppEvent::RepoChanged { repo: 1, kinds: vec![ChangeKind::Refs, ChangeKind::Worktree], worktrees: vec!["/r".into()], versions: [("/r".to_string(), "00ff".to_string())].into() };
+        let ev = AppEvent::RepoChanged {
+            repo: 1,
+            kinds: vec![ChangeKind::Refs, ChangeKind::Worktree],
+            worktrees: vec!["/r".into()],
+            versions: [("/r".to_string(), "00ff".to_string())].into(),
+        };
         assert_eq!(
             serde_json::to_value(&ev).unwrap(),
             serde_json::json!({"type": "repoChanged", "repo": 1, "kinds": ["refs", "worktree"], "worktrees": ["/r"], "versions": {"/r": "00ff"}})
         );
-        let ev = AppEvent::AuthWaiting { prompt: 2, op: 5, repo: None, text: "Password: ".into(), secret: true, ssh: None };
+        let ev =
+            AppEvent::AuthWaiting { prompt: 2, op: 5, repo: None, text: "Password: ".into(), secret: true, ssh: None };
         assert_eq!(
             serde_json::to_value(&ev).unwrap(),
             serde_json::json!({"type": "authWaiting", "prompt": 2, "op": 5, "repo": null, "text": "Password: ", "secret": true, "ssh": null})
         );
-        assert_eq!(serde_json::to_value(AppEvent::OpenRequested { path: "/r".into() }).unwrap(), serde_json::json!({"type": "openRequested", "path": "/r"}));
+        assert_eq!(
+            serde_json::to_value(AppEvent::OpenRequested { path: "/r".into() }).unwrap(),
+            serde_json::json!({"type": "openRequested", "path": "/r"})
+        );
         let back: AppEvent = serde_json::from_value(serde_json::json!({"type": "refsUpdated", "repo": 4})).unwrap();
         assert_eq!(back, AppEvent::RefsUpdated { repo: 4 });
     }
@@ -326,6 +348,9 @@ mod tests {
         assert_eq!(serde_json::to_value(OpKind::Undo).unwrap(), "undo");
         assert_eq!(serde_json::to_value(OpKind::Resolve).unwrap(), "resolve");
         let ev = AppEvent::OpOutput { op: 3, line: "lint: ok".into() };
-        assert_eq!(serde_json::to_value(&ev).unwrap(), serde_json::json!({"type": "opOutput", "op": 3, "line": "lint: ok"}));
+        assert_eq!(
+            serde_json::to_value(&ev).unwrap(),
+            serde_json::json!({"type": "opOutput", "op": 3, "line": "lint: ok"})
+        );
     }
 }

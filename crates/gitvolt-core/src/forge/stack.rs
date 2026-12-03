@@ -146,7 +146,8 @@ pub fn render_block(kind: ForgeKind, rows: &[TableRow<'_>], current: u64, eol: &
         "|---|---|---|---|".to_string(),
     ];
     for (i, r) in rows.iter().enumerate() {
-        let cells = [(i + 1).to_string(), mr_ref(kind, r.number), escape_cell(r.title), state_word(r.state).to_string()];
+        let cells =
+            [(i + 1).to_string(), mr_ref(kind, r.number), escape_cell(r.title), state_word(r.state).to_string()];
         let cells: Vec<String> = if r.number == current {
             cells.iter().map(|c| if c.is_empty() { String::new() } else { format!("**{c}**") }).collect()
         } else {
@@ -195,7 +196,7 @@ pub fn splice_block(description: &str, block: &str) -> String {
 // --- the hub's stack requests ---
 use crate::error::{GbError, GbErrorKind};
 use crate::forge::hub::ForgeHub;
-use crate::forge::{native_stacked_mrs, AccountKey, ForgeProject, ForgeProvider, MrEdit, SourceRef};
+use crate::forge::{AccountKey, ForgeProject, ForgeProvider, MrEdit, SourceRef, native_stacked_mrs};
 use crate::payload::RemotePayload;
 use crate::settings::SettingsStore;
 use std::sync::Arc;
@@ -228,7 +229,10 @@ pub(crate) fn prefills(repo: &gix::Repository, branches: &[String], base_ref: &s
                 let message = repo.find_commit(oid).ok()?.message_raw().ok()?.to_string();
                 let message = message.trim_end();
                 let (subject, rest) = message.split_once('\n').unwrap_or((message, ""));
-                Some(MrPrefill { title: subject.trim().to_string(), description: rest.trim_start_matches(['\r', '\n']).trim_end().to_string() })
+                Some(MrPrefill {
+                    title: subject.trim().to_string(),
+                    description: rest.trim_start_matches(['\r', '\n']).trim_end().to_string(),
+                })
             });
             below = tip.or(below);
             prefill
@@ -237,12 +241,26 @@ pub(crate) fn prefills(repo: &gix::Repository, branches: &[String], base_ref: &s
 }
 
 impl ForgeHub {
-    pub(crate) async fn stack_ctx(&self, store: &Arc<SettingsStore>, remotes: &[RemotePayload]) -> Result<StackCtx, GbError> {
+    pub(crate) async fn stack_ctx(
+        &self,
+        store: &Arc<SettingsStore>,
+        remotes: &[RemotePayload],
+    ) -> Result<StackCtx, GbError> {
         let projects = self.repo_projects(store, remotes, false).await;
-        let remote = projects.target.ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "This repository has no forge project: add an account in Settings › Accounts"))?;
+        let remote = projects.target.ok_or_else(|| {
+            GbError::new(
+                GbErrorKind::InvalidInput,
+                "This repository has no forge project: add an account in Settings › Accounts",
+            )
+        })?;
         let (key, provider, project) = self.project_for_remote(store, remotes, &remote).await?;
-        let version = crate::forge::hub::account_by_key(&store.active_profile().forge_accounts, &key).and_then(|a| a.version.clone());
-        let mode = if native_stacked_mrs(provider.kind(), version.as_deref()) { StackMode::Native } else { StackMode::Managed };
+        let version = crate::forge::hub::account_by_key(&store.active_profile().forge_accounts, &key)
+            .and_then(|a| a.version.clone());
+        let mode = if native_stacked_mrs(provider.kind(), version.as_deref()) {
+            StackMode::Native
+        } else {
+            StackMode::Managed
+        };
         Ok(StackCtx { remote, key, provider, project, mode })
     }
 
@@ -260,7 +278,14 @@ impl ForgeHub {
 
     /// The stack's MRs/PRs. `branches` bottom → top; `base`: the forge branch
     /// the bottom targets; `prefills`: `prefills()`'s, kept only where a new MR/PR is needed.
-    pub async fn stack_view(&self, store: &Arc<SettingsStore>, remotes: &[RemotePayload], branches: &[String], base: &str, prefills: Vec<Option<MrPrefill>>) -> Result<StackView, GbError> {
+    pub async fn stack_view(
+        &self,
+        store: &Arc<SettingsStore>,
+        remotes: &[RemotePayload],
+        branches: &[String],
+        base: &str,
+        prefills: Vec<Option<MrPrefill>>,
+    ) -> Result<StackView, GbError> {
         let c = self.stack_ctx(store, remotes).await?;
         let mrs = self.member_mrs(&c, branches).await?;
         let mut prefills = prefills.into_iter();
@@ -271,7 +296,12 @@ impl ForgeHub {
             .map(|(i, (branch, mr))| {
                 let prefill = prefills.next().flatten();
                 let needs_one = mr.as_ref().is_none_or(|m| m.state == MrState::Closed);
-                StackMember { branch: branch.clone(), target_branch: if i == 0 { base.to_string() } else { branches[i - 1].clone() }, prefill: if needs_one { prefill } else { None }, mr }
+                StackMember {
+                    branch: branch.clone(),
+                    target_branch: if i == 0 { base.to_string() } else { branches[i - 1].clone() },
+                    prefill: if needs_one { prefill } else { None },
+                    mr,
+                }
             })
             .collect();
         Ok(StackView { remote: c.remote, project: c.project.path.clone(), kind: c.project.kind, mode: c.mode, members })
@@ -279,15 +309,23 @@ impl ForgeHub {
 
     /// Rewrites the Stack table in every open MR/PR of the stack: managed stacks only,
     /// an unchanged description isn't sent, and one failure doesn't stop the others.
-    pub async fn sync_stack(&self, store: &Arc<SettingsStore>, remotes: &[RemotePayload], branches: &[String], _base: &str) -> Result<StackSync, GbError> {
+    pub async fn sync_stack(
+        &self,
+        store: &Arc<SettingsStore>,
+        remotes: &[RemotePayload],
+        branches: &[String],
+        _base: &str,
+    ) -> Result<StackSync, GbError> {
         let c = self.stack_ctx(store, remotes).await?;
         let mrs: Vec<ForgeMr> = self.member_mrs(&c, branches).await?.into_iter().flatten().collect();
         let mut sync = StackSync::default();
         if c.mode == StackMode::Native {
-            sync.unchanged = mrs.iter().filter(|m| matches!(m.state, MrState::Open | MrState::Draft)).map(|m| m.number).collect();
+            sync.unchanged =
+                mrs.iter().filter(|m| matches!(m.state, MrState::Open | MrState::Draft)).map(|m| m.number).collect();
             return Ok(sync);
         }
-        let rows: Vec<TableRow<'_>> = mrs.iter().map(|m| TableRow { number: m.number, title: &m.title, state: m.state }).collect();
+        let rows: Vec<TableRow<'_>> =
+            mrs.iter().map(|m| TableRow { number: m.number, title: &m.title, state: m.state }).collect();
         for m in mrs.iter().filter(|m| matches!(m.state, MrState::Open | MrState::Draft)) {
             match self.sync_one(&c, m.number, &rows).await {
                 Ok(true) => sync.edited.push(m.number),
@@ -314,7 +352,13 @@ impl ForgeHub {
     }
 
     /// Points MR/PR `number` of the target project at `target`.
-    pub async fn retarget_mr(&self, store: &Arc<SettingsStore>, remotes: &[RemotePayload], number: u64, target: &str) -> Result<ForgeMr, GbError> {
+    pub async fn retarget_mr(
+        &self,
+        store: &Arc<SettingsStore>,
+        remotes: &[RemotePayload],
+        number: u64,
+        target: &str,
+    ) -> Result<ForgeMr, GbError> {
         let c = self.stack_ctx(store, remotes).await?;
         let r = c.provider.retarget(&c.project, number, target).await;
         self.record(&c.key, &r);
@@ -343,7 +387,13 @@ impl ForgeHub {
     /// the project's default; GitHub ignores the option (the repository's setting decides), so it
     /// always reads the setting (unreadable: treated as deleting, since retargeting is harmless when the branch stays). Native GitLab stacks retarget themselves, and a fork's merge
     /// deletes a branch in the fork: nothing to do for either.
-    pub async fn before_merge(&self, store: &Arc<SettingsStore>, remotes: &[RemotePayload], number: u64, deletes_branch: Option<bool>) -> Result<MergeGuard, GbError> {
+    pub async fn before_merge(
+        &self,
+        store: &Arc<SettingsStore>,
+        remotes: &[RemotePayload],
+        number: u64,
+        deletes_branch: Option<bool>,
+    ) -> Result<MergeGuard, GbError> {
         let c = self.stack_ctx(store, remotes).await?;
         if c.mode == StackMode::Native {
             return Ok(MergeGuard::default());
@@ -357,10 +407,19 @@ impl ForgeHub {
                     Ok(s) => s.delete_source_branch,
                     // GitHub: retargeting is harmless when the branch stays, so an unknown setting counts as "deletes it".
                     Err(e) if c.project.kind == ForgeKind::GitHub => {
-                        tracing::warn!("{}'s merge settings unread ({}): retargeting dependents anyway", c.project.path, e.message);
+                        tracing::warn!(
+                            "{}'s merge settings unread ({}): retargeting dependents anyway",
+                            c.project.path,
+                            e.message
+                        );
                         true
                     }
-                    Err(e) => return Err(GbError::new(e.kind, format!("Not merged: couldn't read {}'s merge settings: {}", c.project.path, e.message))),
+                    Err(e) => {
+                        return Err(GbError::new(
+                            e.kind,
+                            format!("Not merged: couldn't read {}'s merge settings: {}", c.project.path, e.message),
+                        ));
+                    }
                 }
             }
         };
@@ -375,14 +434,25 @@ impl ForgeHub {
         }
         let open = c.provider.open_mrs_targeting(&c.project, &merging.source_branch).await;
         self.record(&c.key, &open);
-        let dependents: Vec<u64> = open?.value.into_iter().filter(|m| m.number != number && m.target_branch == merging.source_branch && m.target_project == merging.target_project).map(|m| m.number).collect();
-        let mut guard = MergeGuard { from: merging.source_branch.clone(), to: merging.target_branch.clone(), moved: Vec::new() };
+        let dependents: Vec<u64> = open?
+            .value
+            .into_iter()
+            .filter(|m| {
+                m.number != number
+                    && m.target_branch == merging.source_branch
+                    && m.target_project == merging.target_project
+            })
+            .map(|m| m.number)
+            .collect();
+        let mut guard =
+            MergeGuard { from: merging.source_branch.clone(), to: merging.target_branch.clone(), moved: Vec::new() };
         for n in dependents {
             let r = c.provider.retarget(&c.project, n, &merging.target_branch).await;
             self.record(&c.key, &r);
             if let Err(e) = r {
                 let stuck = self.after_failed_merge(store, remotes, &guard).await;
-                let mut message = format!("Not merged: couldn't retarget {} first ({})", mr_ref(c.project.kind, n), e.message);
+                let mut message =
+                    format!("Not merged: couldn't retarget {} first ({})", mr_ref(c.project.kind, n), e.message);
                 append_stuck(&mut message, c.project.kind, &stuck, &guard.to);
                 return Err(GbError::new(e.kind, message));
             }
@@ -393,7 +463,12 @@ impl ForgeHub {
 
     /// The merge failed after `before_merge`: the moved MRs/PRs point back. Returns the ones that
     /// couldn't be (they still target `guard.to`).
-    pub async fn after_failed_merge(&self, store: &Arc<SettingsStore>, remotes: &[RemotePayload], guard: &MergeGuard) -> Vec<u64> {
+    pub async fn after_failed_merge(
+        &self,
+        store: &Arc<SettingsStore>,
+        remotes: &[RemotePayload],
+        guard: &MergeGuard,
+    ) -> Vec<u64> {
         if guard.moved.is_empty() {
             return Vec::new();
         }
@@ -412,7 +487,13 @@ impl ForgeHub {
 
     /// The error to give for a merge that failed after `before_merge` moved dependents. A network
     /// failure may have merged anyway: nothing is put back, and the message says so.
-    pub async fn merge_failed(&self, store: &Arc<SettingsStore>, remotes: &[RemotePayload], guard: &MergeGuard, mut err: GbError) -> GbError {
+    pub async fn merge_failed(
+        &self,
+        store: &Arc<SettingsStore>,
+        remotes: &[RemotePayload],
+        guard: &MergeGuard,
+        mut err: GbError,
+    ) -> GbError {
         if guard.moved.is_empty() {
             return err;
         }

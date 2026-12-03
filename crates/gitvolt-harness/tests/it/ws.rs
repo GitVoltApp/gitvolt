@@ -1,9 +1,9 @@
 use futures_util::{SinkExt, StreamExt};
 use gitvolt_core::api::Api;
 use gitvolt_core::events::AppEvent;
-use gitvolt_core::testing::{fixtures, TestRepo};
-use gitvolt_harness::{serve, Harness, HarnessOptions};
-use serde_json::{json, Value};
+use gitvolt_core::testing::{TestRepo, fixtures};
+use gitvolt_harness::{Harness, HarnessOptions, serve};
+use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio_tungstenite::tungstenite::Message;
@@ -101,14 +101,26 @@ async fn upgrade_status(origin: Option<&str>) -> u16 {
 #[tokio::test]
 async fn a_foreign_origin_is_refused() {
     // A web page on any other origin must not be able to drive the backend over the socket.
-    for origin in ["http://evil.example", "http://localhost.evil.example:1420", "https://localhost:1420", "http://localhost:1420x", "null"] {
+    for origin in [
+        "http://evil.example",
+        "http://localhost.evil.example:1420",
+        "https://localhost:1420",
+        "http://localhost:1420x",
+        "null",
+    ] {
         assert_eq!(upgrade_status(Some(origin)).await, 403, "origin {origin}");
     }
 }
 
 #[tokio::test]
 async fn local_and_tauri_origins_and_no_origin_are_allowed() {
-    for origin in [None, Some("http://localhost:1420"), Some("http://127.0.0.1:7433"), Some("http://localhost"), Some("tauri://localhost")] {
+    for origin in [
+        None,
+        Some("http://localhost:1420"),
+        Some("http://127.0.0.1:7433"),
+        Some("http://localhost"),
+        Some("tauri://localhost"),
+    ] {
         assert_eq!(upgrade_status(origin).await, 101, "origin {origin:?}");
     }
 }
@@ -130,7 +142,8 @@ async fn commit_message_over_websocket() {
     let root = r.git(&["rev-list", "--max-parents=0", "HEAD"]);
     let (addr, _) = start().await;
     let mut ws = connect(addr).await;
-    let repo_id = call(&mut ws, 1, json!({"method": "openRepo", "params": {"path": r.path()}})).await["ok"]["id"].clone();
+    let repo_id =
+        call(&mut ws, 1, json!({"method": "openRepo", "params": {"path": r.path()}})).await["ok"]["id"].clone();
     let reply = call(&mut ws, 2, json!({"method": "commitMessage", "params": {"repo": repo_id, "id": root}})).await;
     assert_eq!(reply["ok"]["summary"], "Initial commit");
     assert_eq!(reply["ok"]["body"], "With a body line\n\nA second paragraph,\nwrapped over two lines.");
@@ -152,7 +165,10 @@ async fn http(addr: SocketAddr, method: &str, path: &str, headers: &[(&str, &str
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
     let extra: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
-    let head = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\n{extra}\r\n", body.len());
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\n{extra}\r\n",
+        body.len()
+    );
     s.write_all(head.as_bytes()).await.unwrap();
     s.write_all(body.as_bytes()).await.unwrap();
     let mut out = String::new();
@@ -176,7 +192,9 @@ async fn test_emit_reaches_every_socket() {
     for ws in [&mut a, &mut b] {
         call(ws, 1, json!({"method": "commandLog"})).await;
     }
-    let (status, _) = http(addr, "POST", "/test/emit", &[("Content-Type", "application/json")], r#"{"type":"refsUpdated","repo":2}"#).await;
+    let (status, _) =
+        http(addr, "POST", "/test/emit", &[("Content-Type", "application/json")], r#"{"type":"refsUpdated","repo":2}"#)
+            .await;
     assert_eq!(status, 200);
     for ws in [&mut a, &mut b] {
         assert_eq!(next_json(ws).await, json!({"event": {"type": "refsUpdated", "repo": 2}}));
@@ -244,11 +262,14 @@ async fn open_in_is_recorded_not_launched() {
     assert!(reply["ok"].is_null(), "{reply}");
     let file = wt.join("src").join("app.php").display().to_string(); // native separators
     let got: Value = serde_json::from_str(&http_get(addr, "/launches").await).unwrap();
-    assert_eq!(got, json!([
-        {"program": "/fake/bin/code", "args": ["-g", format!("{file}:4")]},
-        {"program": gitvolt_harness::CHOOSER_PROGRAM, "args": [file]},
-        {"program": gitvolt_harness::DEFAULT_APP_PROGRAM, "args": [file]},
-    ]));
+    assert_eq!(
+        got,
+        json!([
+            {"program": "/fake/bin/code", "args": ["-g", format!("{file}:4")]},
+            {"program": gitvolt_harness::CHOOSER_PROGRAM, "args": [file]},
+            {"program": gitvolt_harness::DEFAULT_APP_PROGRAM, "args": [file]},
+        ])
+    );
     // `/test/reset` forgets them, along with every setting and profile.
     let made = call(&mut ws, 5, json!({"method": "createProfile", "params": {"name": "Temp", "color": "#123"}})).await;
     assert!(made["ok"]["id"].is_string(), "{made}");
@@ -278,7 +299,8 @@ async fn folder_picks_come_from_the_queue() {
     http(addr, "POST", "/test/next-pick", &[json_ct], r#"{"path":"/stale"}"#).await;
     http(addr, "POST", "/test/reset", &[], "").await;
     assert!(call(&mut ws, 5, pick).await["ok"].is_null(), "reset empties the queue");
-    let (status, _) = http(addr, "POST", "/test/next-pick", &[("Origin", "http://evil.example"), json_ct], r#"{"path":"/x"}"#).await;
+    let (status, _) =
+        http(addr, "POST", "/test/next-pick", &[("Origin", "http://evil.example"), json_ct], r#"{"path":"/x"}"#).await;
     assert_eq!(status, 403);
 }
 
@@ -291,7 +313,8 @@ async fn a_temp_home_and_background_fetch_off() {
     assert_eq!(harness.store.state().settings.fetch_interval_secs, 0);
     let home = harness.home().to_path_buf();
     let names = |dir: &std::path::Path| {
-        let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let mut v: Vec<String> =
+            std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         v.sort();
         v
     };
@@ -353,9 +376,18 @@ async fn blob_bytes_come_back_in_a_binary_frame() {
     assert_eq!(&frame[..4], &70000u32.to_le_bytes());
     assert_eq!(&frame[4..], &file[..]);
     assert_eq!(&file[..4], b"\x89PNG");
-    let refused = call(&mut ws, 3, json!({"method": "blobBytes", "params": {"repo": repo, "path": "logo.png", "side": {"kind": "absent"}}})).await;
+    let refused = call(
+        &mut ws,
+        3,
+        json!({"method": "blobBytes", "params": {"repo": repo, "path": "logo.png", "side": {"kind": "absent"}}}),
+    )
+    .await;
     assert_eq!(refused["err"]["kind"], "NotFound", "an error is JSON, as any request's");
-    send(&mut ws, json!({"id": "x", "req": {"method": "blobBytes", "params": {"repo": repo, "path": "logo.png", "side": side}}})).await;
+    send(
+        &mut ws,
+        json!({"id": "x", "req": {"method": "blobBytes", "params": {"repo": repo, "path": "logo.png", "side": side}}}),
+    )
+    .await;
     let reply = loop {
         let v = next_json(&mut ws).await;
         if v.get("event").is_none() {

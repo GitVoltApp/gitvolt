@@ -1,6 +1,6 @@
 //! The token's user, the version, the repository and its forks.
 
-use super::{json, unreadable, ForgejoProvider, PER_PAGE};
+use super::{ForgejoProvider, PER_PAGE, json, unreadable};
 use crate::github::GitHubProvider;
 use gitvolt_core::error::GbError;
 use gitvolt_core::forge::*;
@@ -23,7 +23,8 @@ impl ForgejoProvider {
     pub(super) fn project<'a>(&'a self, path: &'a str) -> ForgeFuture<'a, Fresh<ForgeProject>> {
         Box::pin(async move {
             let r = self.http.get(&GitHubProvider::repo_url(path)?).await?;
-            let p = json::project(&self.host, &r.json(&self.host)?).ok_or_else(|| unreadable(&self.host, "repository"))?;
+            let p =
+                json::project(&self.host, &r.json(&self.host)?).ok_or_else(|| unreadable(&self.host, "repository"))?;
             Ok(Self::fresh(p, &r))
         })
     }
@@ -38,18 +39,32 @@ impl ForgejoProvider {
     pub(super) fn forks<'a>(&'a self, project: &'a ForgeProject) -> ForgeFuture<'a, Vec<ForgeProject>> {
         Box::pin(async move {
             let path = format!("{}/forks?limit={PER_PAGE}", GitHubProvider::repo_url(&project.path)?);
-            let mut forks: Vec<ForgeProject> = self.http.get_pages(&path, FORK_PAGES).await?.iter().filter_map(|v| json::project(&self.host, v)).collect();
+            let mut forks: Vec<ForgeProject> = self
+                .http
+                .get_pages(&path, FORK_PAGES)
+                .await?
+                .iter()
+                .filter_map(|v| json::project(&self.host, v))
+                .collect();
             forks.sort_by_key(|f| std::cmp::Reverse(f.updated_at));
             Ok(forks)
         })
     }
 
-    pub(super) fn forks_page<'a>(&'a self, project: &'a ForgeProject, page: u32, per_page: u32) -> ForgeFuture<'a, ForkPage> {
+    pub(super) fn forks_page<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        page: u32,
+        per_page: u32,
+    ) -> ForgeFuture<'a, ForkPage> {
         Box::pin(async move {
             let path = format!("{}/forks?page={page}&limit={per_page}", GitHubProvider::repo_url(&project.path)?);
             let r = self.http.get(&path).await?;
             let items: Vec<Value> = r.json(&self.host)?;
-            Ok(ForkPage { forks: items.iter().filter_map(|v| json::project(&self.host, v)).collect(), next: r.next_page.is_some().then(|| page + 1) })
+            Ok(ForkPage {
+                forks: items.iter().filter_map(|v| json::project(&self.host, v)).collect(),
+                next: r.next_page.is_some().then(|| page + 1),
+            })
         })
     }
 }

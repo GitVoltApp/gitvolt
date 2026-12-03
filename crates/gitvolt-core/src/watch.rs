@@ -32,8 +32,8 @@ use crate::snapshot::WipCache;
 use crate::worktree::list_worktrees;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -49,11 +49,11 @@ mod inotify;
 mod lists;
 mod plan;
 
-pub use classify::{classify, Classified, WatchedWorktree};
+pub use classify::{Classified, WatchedWorktree, classify};
 use event_loop::{launch, watched_worktrees};
-use git_state::{git_state, GitState};
+use git_state::{GitState, git_state};
 pub(crate) use lists::{keep_lists_after_write, read_and_keep_lists};
-pub use plan::{plan, WatchPlan};
+pub use plan::{WatchPlan, plan};
 
 #[cfg(target_os = "linux")]
 type Backend = inotify::QuietInotify;
@@ -98,7 +98,15 @@ struct Tuning {
 
 impl Default for Tuning {
     fn default() -> Self {
-        Self { max_flat: MAX_FLAT_DIRS, max_watches: None, overflow_after_status: false, fail_lists: None, deaf: None, slow_rescan: None, inactive_interval: INACTIVE_INTERVAL }
+        Self {
+            max_flat: MAX_FLAT_DIRS,
+            max_watches: None,
+            overflow_after_status: false,
+            fail_lists: None,
+            deaf: None,
+            slow_rescan: None,
+            inactive_interval: INACTIVE_INTERVAL,
+        }
     }
 }
 
@@ -140,7 +148,9 @@ struct Shared {
 impl Shared {
     /// Whether every path of `ev` is a file found ignored.
     fn all_ignored(&self, ev: &notify::Event) -> bool {
-        !ev.need_rescan() && !ev.paths.is_empty() && self.ignored.read().is_ok_and(|set| !set.is_empty() && ev.paths.iter().all(|p| set.contains(p)))
+        !ev.need_rescan()
+            && !ev.paths.is_empty()
+            && self.ignored.read().is_ok_and(|set| !set.is_empty() && ev.paths.iter().all(|p| set.contains(p)))
     }
 }
 
@@ -223,7 +233,18 @@ impl RepoWatcher {
 
     fn pending(wip: Arc<WipCache>) -> (Self, Handles) {
         static SERIAL: AtomicU64 = AtomicU64::new(0);
-        let shared = Arc::new(Shared { serial: SERIAL.fetch_add(1, Ordering::Relaxed), wakeups: AtomicU64::new(0), degraded: AtomicBool::new(false), lost: AtomicBool::new(false), watches: AtomicUsize::new(0), holds: AtomicUsize::new(0), released: tokio::sync::Notify::new(), absorbed: Default::default(), layout: std::sync::Mutex::new((PathBuf::new(), Vec::new())), ignored: Default::default() });
+        let shared = Arc::new(Shared {
+            serial: SERIAL.fetch_add(1, Ordering::Relaxed),
+            wakeups: AtomicU64::new(0),
+            degraded: AtomicBool::new(false),
+            lost: AtomicBool::new(false),
+            watches: AtomicUsize::new(0),
+            holds: AtomicUsize::new(0),
+            released: tokio::sync::Notify::new(),
+            absorbed: Default::default(),
+            layout: std::sync::Mutex::new((PathBuf::new(), Vec::new())),
+            ignored: Default::default(),
+        });
         let stop = CancellationToken::new();
         let (ready_tx, ready) = watch::channel(false);
         let (tx, rx) = mpsc::unbounded_channel();
@@ -254,7 +275,13 @@ impl RepoWatcher {
         Self::start_tuned(spec, cli, wip, bus, Tuning::default())
     }
 
-    fn start_tuned(spec: WatchSpec, cli: GitCli, wip: Arc<WipCache>, bus: EventBus, tuning: Tuning) -> Result<Self, GbError> {
+    fn start_tuned(
+        spec: WatchSpec,
+        cli: GitCli,
+        wip: Arc<WipCache>,
+        bus: EventBus,
+        tuning: Tuning,
+    ) -> Result<Self, GbError> {
         let (w, handles) = Self::pending(wip.clone());
         launch(spec, cli, wip, bus, handles, tuning)?;
         Ok(w)
@@ -307,7 +334,14 @@ impl Api {
         let (repo, workdir, submodules) = (h.repo.clone(), h.workdir.clone(), self.submodules.clone());
         tokio::task::spawn_blocking(move || {
             let common_dir = crate::platform::fs::canonicalize(repo.to_thread_local().common_dir())?;
-            Ok(WatchSpec { repo: id, handle: repo, workdir, common_dir, worktrees: watched_worktrees(&list), submodules })
+            Ok(WatchSpec {
+                repo: id,
+                handle: repo,
+                workdir,
+                common_dir,
+                worktrees: watched_worktrees(&list),
+                submodules,
+            })
         })
         .await
         .map_err(|e| GbError::other(format!("watcher setup failed: {e}")))?
@@ -346,9 +380,11 @@ impl Api {
         let setup = async {
             let spec = self.watch_spec(id, &h).await?;
             let (cli, wip, bus) = (self.cli.clone(), h.wip.clone(), self.bus.clone());
-            tokio::task::spawn_blocking(move || if stop.is_cancelled() { Ok(()) } else { launch(spec, cli, wip, bus, handles, Tuning::default()) })
-                .await
-                .map_err(|e| GbError::other(format!("watcher setup failed: {e}")))?
+            tokio::task::spawn_blocking(move || {
+                if stop.is_cancelled() { Ok(()) } else { launch(spec, cli, wip, bus, handles, Tuning::default()) }
+            })
+            .await
+            .map_err(|e| GbError::other(format!("watcher setup failed: {e}")))?
         };
         if let Err(e) = setup.await {
             let mut watchers = self.watchers.lock().expect("watchers poisoned");

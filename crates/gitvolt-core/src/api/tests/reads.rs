@@ -7,11 +7,17 @@ async fn commit_details_and_remotes_dispatch() {
     let api = api();
     let id = open(&api, &r).await;
     let rename = r.git(&["rev-parse", "HEAD^1"]);
-    let d = api.dispatch(req(serde_json::json!({"method": "commitDetails", "params": {"repo": id, "id": rename}}))).await.unwrap();
+    let d = api
+        .dispatch(req(serde_json::json!({"method": "commitDetails", "params": {"repo": id, "id": rename}})))
+        .await
+        .unwrap();
     assert_eq!(d["coAuthors"][0]["name"], "Maren Holt");
     assert_eq!(d["committer"]["name"], "Ada Lovelace");
     assert!(d.get("summary").is_none() && d.get("body").is_none(), "the message itself comes from commitMessage");
-    let bad = api.dispatch(req(serde_json::json!({"method": "commitDetails", "params": {"repo": id, "id": "HEAD"}}))).await.unwrap_err();
+    let bad = api
+        .dispatch(req(serde_json::json!({"method": "commitDetails", "params": {"repo": id, "id": "HEAD"}})))
+        .await
+        .unwrap_err();
     assert_eq!(bad.kind, GbErrorKind::InvalidInput);
     let remotes = api.dispatch(req(serde_json::json!({"method": "remotes", "params": {"repo": id}}))).await.unwrap();
     assert_eq!(remotes[0]["hostKind"], "gitlab");
@@ -80,15 +86,21 @@ async fn blob_bytes_are_each_sides_own_bytes() {
     let id = open(&api, &r).await;
     let old = r.git(&["rev-parse", "HEAD^1^1:logo.png"]);
     let wt = r.path().to_string_lossy().into_owned();
-    let (old_side, new_side) = (serde_json::json!({"kind": "object", "oid": old}), serde_json::json!({"kind": "worktree", "worktree": wt}));
+    let (old_side, new_side) =
+        (serde_json::json!({"kind": "object", "oid": old}), serde_json::json!({"kind": "worktree", "worktree": wt}));
     let c = api
         .dispatch(req(serde_json::json!({"method": "diffContents", "params": {"repo": id, "path": "logo.png", "old": old_side, "new": new_side, "force": false}})))
         .await
         .unwrap();
-    assert_eq!((&c["old"]["raw"], &c["new"]["raw"], c["old"].get("base64")), (&serde_json::json!(true), &serde_json::json!(true), None), "{c}");
+    assert_eq!(
+        (&c["old"]["raw"], &c["new"]["raw"], c["old"].get("base64")),
+        (&serde_json::json!(true), &serde_json::json!(true), None),
+        "{c}"
+    );
     let bytes = |side: &serde_json::Value| {
         let api = &api;
-        let request = req(serde_json::json!({"method": "blobBytes", "params": {"repo": id, "path": "logo.png", "side": side}}));
+        let request =
+            req(serde_json::json!({"method": "blobBytes", "params": {"repo": id, "path": "logo.png", "side": side}}));
         async move {
             match api.call(request).await.unwrap() {
                 Reply::Bytes(b) => b,
@@ -96,18 +108,31 @@ async fn blob_bytes_are_each_sides_own_bytes() {
             }
         }
     };
-    let stored = gix::open(r.path()).unwrap().find_object(gix::ObjectId::from_hex(old.as_bytes()).unwrap()).unwrap().detach().data;
+    let stored = gix::open(r.path())
+        .unwrap()
+        .find_object(gix::ObjectId::from_hex(old.as_bytes()).unwrap())
+        .unwrap()
+        .detach()
+        .data;
     assert_eq!(bytes(&old_side).await, stored);
     assert_eq!(bytes(&new_side).await, std::fs::read(r.path().join("logo.png")).unwrap());
     assert_eq!(c["old"]["size"].as_u64(), Some(stored.len() as u64));
     assert_eq!(&stored[..4], b"\x89PNG");
-    let refused = api.dispatch(req(serde_json::json!({"method": "blobBytes", "params": {"repo": id, "path": "logo.png", "side": old_side}}))).await.unwrap_err();
+    let refused = api
+        .dispatch(req(
+            serde_json::json!({"method": "blobBytes", "params": {"repo": id, "path": "logo.png", "side": old_side}}),
+        ))
+        .await
+        .unwrap_err();
     assert_eq!(refused.kind, GbErrorKind::InvalidInput);
     let absent = api.call(req(serde_json::json!({"method": "blobBytes", "params": {"repo": id, "path": "logo.png", "side": {"kind": "absent"}}}))).await.unwrap_err();
     assert_eq!(absent.kind, GbErrorKind::NotFound);
     let escape = api.call(req(serde_json::json!({"method": "blobBytes", "params": {"repo": id, "path": "../outside.txt", "side": new_side}}))).await.unwrap_err();
     assert_eq!(escape.kind, GbErrorKind::InvalidInput);
-    assert!(api.request_log().entries().iter().any(|e| e.method == "blobBytes" && e.error.is_none()), "recorded like any request");
+    assert!(
+        api.request_log().entries().iter().any(|e| e.method == "blobBytes" && e.error.is_none()),
+        "recorded like any request"
+    );
 }
 
 #[tokio::test]
@@ -117,10 +142,16 @@ async fn tree_files_and_signature_dispatch() {
     let api = api();
     let id = open(&api, &r).await;
     let head = r.git(&["rev-parse", "HEAD"]);
-    let files = api.dispatch(req(serde_json::json!({"method": "treeFiles", "params": {"repo": id, "id": head}}))).await.unwrap();
+    let files = api
+        .dispatch(req(serde_json::json!({"method": "treeFiles", "params": {"repo": id, "id": head}})))
+        .await
+        .unwrap();
     assert_eq!(files.as_array().unwrap().len(), 12);
     let before = api.command_log().entries().len();
-    let sig = api.dispatch(req(serde_json::json!({"method": "signature", "params": {"repo": id, "id": head}}))).await.unwrap();
+    let sig = api
+        .dispatch(req(serde_json::json!({"method": "signature", "params": {"repo": id, "id": head}})))
+        .await
+        .unwrap();
     assert_eq!(sig["kind"], "unsigned");
     assert_eq!(api.command_log().entries().len(), before);
 }
@@ -134,7 +165,11 @@ async fn a_gpg_signature_is_checked_by_one_gpg_run_then_cached() {
         return;
     }
     let gpg = crate::testing::GpgHome::new();
-    if !gpg.gpg(&["--quick-generate-key", "Ada Lovelace <ada@example.com>", "ed25519", "sign", "never"]).status.success() {
+    if !gpg
+        .gpg(&["--quick-generate-key", "Ada Lovelace <ada@example.com>", "ed25519", "sign", "never"])
+        .status
+        .success()
+    {
         eprintln!("gpg can't make a key here; skipping");
         return;
     }
@@ -174,7 +209,11 @@ async fn signature_cache_drops_unknown_key_on_a_config_change_and_keeps_a_verifi
     r.commit("base");
     r.git(&["config", "gpg.format", "ssh"]);
     let key = r.root().join("key");
-    let out = std::process::Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", "trusted", "-f"]).arg(&key).output().unwrap();
+    let out = std::process::Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "trusted", "-f"])
+        .arg(&key)
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     r.git(&["config", "user.signingkey", key.to_str().unwrap()]);
     r.write("signed.txt", "signed\n");
@@ -186,13 +225,19 @@ async fn signature_cache_drops_unknown_key_on_a_config_change_and_keeps_a_verifi
     let id = open(&api, &r).await;
 
     let before = api.command_log().entries().len();
-    let unknown = api.dispatch(req(serde_json::json!({"method": "signature", "params": {"repo": id, "id": head}}))).await.unwrap();
+    let unknown = api
+        .dispatch(req(serde_json::json!({"method": "signature", "params": {"repo": id, "id": head}})))
+        .await
+        .unwrap();
     assert_eq!(unknown["kind"], "unknownKey");
     let after_first = api.command_log().entries().len();
     assert!(after_first > before, "git ran to try to verify");
 
     // Queried again with nothing changed: served from the cache, nothing runs.
-    let unknown_again = api.dispatch(req(serde_json::json!({"method": "signature", "params": {"repo": id, "id": head}}))).await.unwrap();
+    let unknown_again = api
+        .dispatch(req(serde_json::json!({"method": "signature", "params": {"repo": id, "id": head}})))
+        .await
+        .unwrap();
     assert_eq!(unknown_again["kind"], "unknownKey");
     let after_second = api.command_log().entries().len();
     assert_eq!(after_second, after_first, "reused while the config is unchanged");
@@ -202,16 +247,26 @@ async fn signature_cache_drops_unknown_key_on_a_config_change_and_keeps_a_verifi
     // Now the user fixes their config; the very next call must re-verify rather than serve a
     // stale unknownKey from a cache, and this time it succeeds.
     let allowed = r.root().join("allowed_signers");
-    std::fs::write(&allowed, format!("ada@example.com {}", std::fs::read_to_string(key.with_extension("pub")).unwrap())).unwrap();
+    std::fs::write(
+        &allowed,
+        format!("ada@example.com {}", std::fs::read_to_string(key.with_extension("pub")).unwrap()),
+    )
+    .unwrap();
     r.git(&["config", "gpg.ssh.allowedSignersFile", allowed.to_str().unwrap()]);
-    let verified = api.dispatch(req(serde_json::json!({"method": "signature", "params": {"repo": id, "id": head}}))).await.unwrap();
+    let verified = api
+        .dispatch(req(serde_json::json!({"method": "signature", "params": {"repo": id, "id": head}})))
+        .await
+        .unwrap();
     assert_eq!(verified["kind"], "verified");
     let after_third = api.command_log().entries().len();
     assert!(after_third > after_second, "verified re-queries git; the prior unknownKey wasn't cached");
 
     // A definitive verdict, once reached, is cached: no further git invocation.
     let before_cached = api.command_log().entries().len();
-    let cached = api.dispatch(req(serde_json::json!({"method": "signature", "params": {"repo": id, "id": head}}))).await.unwrap();
+    let cached = api
+        .dispatch(req(serde_json::json!({"method": "signature", "params": {"repo": id, "id": head}})))
+        .await
+        .unwrap();
     assert_eq!(cached["kind"], "verified");
     assert_eq!(api.command_log().entries().len(), before_cached, "a verified verdict is served from the cache");
 }
@@ -229,7 +284,9 @@ async fn merge_base_answers_the_common_ancestor_or_null() {
     let main = r.git(&["rev-parse", "HEAD"]);
     let api = api();
     let id = open(&api, &r).await as u32;
-    let ask = |a: &str, b: &str| api.dispatch(req(serde_json::json!({"method": "mergeBase", "params": {"repo": id, "a": a, "b": b}})));
+    let ask = |a: &str, b: &str| {
+        api.dispatch(req(serde_json::json!({"method": "mergeBase", "params": {"repo": id, "a": a, "b": b}})))
+    };
     assert_eq!(ask(&main, &side).await.unwrap(), serde_json::json!(base));
     assert!(ask(&main, &"0".repeat(40)).await.unwrap().is_null(), "an object the repository doesn't have");
     assert_eq!(ask("zz", &side).await.unwrap_err().message, "zz isn't a commit id");

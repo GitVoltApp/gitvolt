@@ -5,26 +5,50 @@
 //! (`merge_requests`, `pulls`), so the list routes (list, view, edit, the badges) and the stack
 //! requests find it.
 
+use super::github_pulls::{FakePull, WRITE_TIME, pull_json};
 use super::gitlab_mrs::FakeMergeRequest;
-use super::github_pulls::{pull_json, FakePull, WRITE_TIME};
-use super::{gitlab, FakeLabel, FakeRequest, FakeUser, ForgeState, Reply};
+use super::{FakeLabel, FakeRequest, FakeUser, ForgeState, Reply, gitlab};
 use base64::Engine;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const NOW: &str = "2026-10-04T12:00:00Z";
 
 pub fn seed_gitlab_members(base: &str) -> Vec<FakeUser> {
     vec![
-        FakeUser { id: 7, username: "ada".into(), name: "Ada Lovelace".into(), email: Some("ada@example.com".into()), avatar_url: Some(format!("{base}/gitlab/uploads/ada.png")) },
-        FakeUser { id: 8, username: "grace".into(), name: "Grace Hopper".into(), email: Some("grace@example.com".into()), avatar_url: None },
+        FakeUser {
+            id: 7,
+            username: "ada".into(),
+            name: "Ada Lovelace".into(),
+            email: Some("ada@example.com".into()),
+            avatar_url: Some(format!("{base}/gitlab/uploads/ada.png")),
+        },
+        FakeUser {
+            id: 8,
+            username: "grace".into(),
+            name: "Grace Hopper".into(),
+            email: Some("grace@example.com".into()),
+            avatar_url: None,
+        },
     ]
 }
 
 pub fn seed_github_assignees(base: &str) -> Vec<FakeUser> {
     vec![
-        FakeUser { id: 583231, username: "octocat".into(), name: "The Octocat".into(), email: None, avatar_url: Some(format!("{base}/github-avatars/u/583231")) },
-        FakeUser { id: 3, username: "hubot".into(), name: "Hubot".into(), email: None, avatar_url: Some(format!("{base}/github-avatars/u/3")) },
+        FakeUser {
+            id: 583231,
+            username: "octocat".into(),
+            name: "The Octocat".into(),
+            email: None,
+            avatar_url: Some(format!("{base}/github-avatars/u/583231")),
+        },
+        FakeUser {
+            id: 3,
+            username: "hubot".into(),
+            name: "Hubot".into(),
+            email: None,
+            avatar_url: Some(format!("{base}/github-avatars/u/3")),
+        },
     ]
 }
 
@@ -62,7 +86,10 @@ fn text(content: &str) -> Reply {
 }
 
 fn labels_json(list: &[FakeLabel]) -> Vec<Value> {
-    list.iter().enumerate().map(|(i, l)| json!({ "id": i + 1, "name": l.name, "color": l.color, "description": l.description })).collect()
+    list.iter()
+        .enumerate()
+        .map(|(i, l)| json!({ "id": i + 1, "name": l.name, "color": l.color, "description": l.description }))
+        .collect()
 }
 
 /// The direct children of `dir` among `files`: `(is_dir, path)`, directories once each.
@@ -91,7 +118,10 @@ fn no_project() -> Reply {
 pub(crate) fn gitlab_post_mr(st: &mut ForgeState, r: &FakeRequest, id: &str) -> Reply {
     let token = r.token.as_ref().expect("checked");
     if !token.scopes.iter().any(|s| s == "api") {
-        return Reply::status(403, json!({ "error": "insufficient_scope", "error_description": "The request requires higher privileges than provided by the access token." }));
+        return Reply::status(
+            403,
+            json!({ "error": "insufficient_scope", "error_description": "The request requires higher privileges than provided by the access token." }),
+        );
     }
     let Some(source) = gitlab::find(&st.seed.gitlab.projects, id).cloned() else { return no_project() };
     let b = body(r);
@@ -102,11 +132,22 @@ pub(crate) fn gitlab_post_mr(st: &mut ForgeState, r: &FakeRequest, id: &str) -> 
         },
         None => source.clone(),
     };
-    let (Some(src_branch), Some(tgt_branch), Some(title)) = (b["source_branch"].as_str(), b["target_branch"].as_str(), b["title"].as_str()) else {
+    let (Some(src_branch), Some(tgt_branch), Some(title)) =
+        (b["source_branch"].as_str(), b["target_branch"].as_str(), b["title"].as_str())
+    else {
         return Reply::status(400, json!({ "message": "source_branch, target_branch and title are required" }));
     };
-    if let Some(dup) = st.seed.gitlab.created.iter().find(|m| m["source_project_id"] == source.id && m["source_branch"] == src_branch && m["state"] == "opened") {
-        return Reply::status(409, json!({ "message": [format!("Another open merge request already exists for this source branch: !{}", dup["iid"])] }));
+    if let Some(dup) = st
+        .seed
+        .gitlab
+        .created
+        .iter()
+        .find(|m| m["source_project_id"] == source.id && m["source_branch"] == src_branch && m["state"] == "opened")
+    {
+        return Reply::status(
+            409,
+            json!({ "message": [format!("Another open merge request already exists for this source branch: !{}", dup["iid"])] }),
+        );
     }
     let iid = st.seed.gitlab.created.iter().filter(|m| m["project_id"] == target.id).count() as u64 + 1;
     let pick = |key: &str| -> Vec<Value> {
@@ -136,11 +177,22 @@ pub(crate) fn gitlab_post_mr(st: &mut ForgeState, r: &FakeRequest, id: &str) -> 
     };
     let (reviewers, assignees) = (usernames("reviewer_ids"), usernames("assignee_ids"));
     st.seed.gitlab.merge_requests.push(FakeMergeRequest {
-        iid, project: target.path.clone(), source_project: if source.id == target.id { String::new() } else { source.path.clone() },
-        source_branch: src_branch.into(), target_branch: tgt_branch.into(), title: title.into(), description: b["description"].as_str().unwrap_or_default().into(),
-        state: "opened".into(), author: token.user.username.clone(), head_sha: "1111111111111111111111111111111111111111".into(),
-        reviewers, assignees, labels: labels.iter().map(|l| l.to_string()).collect(),
-        squash: b["squash"].as_bool().unwrap_or(false), remove_source_branch: b["remove_source_branch"].as_bool(), updated_at: NOW.into(),
+        iid,
+        project: target.path.clone(),
+        source_project: if source.id == target.id { String::new() } else { source.path.clone() },
+        source_branch: src_branch.into(),
+        target_branch: tgt_branch.into(),
+        title: title.into(),
+        description: b["description"].as_str().unwrap_or_default().into(),
+        state: "opened".into(),
+        author: token.user.username.clone(),
+        head_sha: "1111111111111111111111111111111111111111".into(),
+        reviewers,
+        assignees,
+        labels: labels.iter().map(|l| l.to_string()).collect(),
+        squash: b["squash"].as_bool().unwrap_or(false),
+        remove_source_branch: b["remove_source_branch"].as_bool(),
+        updated_at: NOW.into(),
         ..Default::default()
     });
     Reply::status(201, mr)
@@ -151,7 +203,15 @@ pub(crate) fn gitlab_members(st: &ForgeState, r: &FakeRequest, id: &str) -> Repl
         return no_project();
     }
     let q = r.query.get("query").map(String::as_str).unwrap_or("");
-    let items: Vec<Value> = st.seed.gitlab.members.iter().filter(|u| matches(u, q)).take(per_page(r, 20)).map(|u| gitlab::user_json(u, r.base)).collect();
+    let items: Vec<Value> = st
+        .seed
+        .gitlab
+        .members
+        .iter()
+        .filter(|u| matches(u, q))
+        .take(per_page(r, 20))
+        .map(|u| gitlab::user_json(u, r.base))
+        .collect();
     Reply::json(Value::Array(items))
 }
 
@@ -161,7 +221,9 @@ pub(crate) fn gitlab_labels(st: &ForgeState, r: &FakeRequest, id: &str) -> Reply
     }
     let q = r.query.get("search").map(|s| s.to_lowercase()).unwrap_or_default();
     let all = labels_json(&st.seed.gitlab.labels);
-    Reply::json(Value::Array(all.into_iter().filter(|l| l["name"].as_str().is_some_and(|n| n.to_lowercase().contains(&q))).collect()))
+    Reply::json(Value::Array(
+        all.into_iter().filter(|l| l["name"].as_str().is_some_and(|n| n.to_lowercase().contains(&q))).collect(),
+    ))
 }
 
 pub(crate) fn gitlab_tree(st: &ForgeState, r: &FakeRequest, id: &str) -> Reply {
@@ -217,14 +279,22 @@ pub(crate) fn github_post_pull(st: &mut ForgeState, r: &FakeRequest, path: &str)
     }
     let b = body(r);
     let (Some(title), Some(head), Some(base)) = (b["title"].as_str(), b["head"].as_str(), b["base"].as_str()) else {
-        return Reply::status(422, json!({ "message": "Validation Failed", "errors": [{ "resource": "PullRequest", "code": "missing_field" }] }));
+        return Reply::status(
+            422,
+            json!({ "message": "Validation Failed", "errors": [{ "resource": "PullRequest", "code": "missing_field" }] }),
+        );
     };
     let (owner, name) = path.split_once('/').unwrap_or((path, ""));
     let (head_owner, head_ref) = head.split_once(':').unwrap_or((owner, head));
     let head_label = format!("{head_owner}:{head_ref}");
     let created = &st.seed.github.created;
-    if created.iter().any(|p| p["base"]["repo"]["full_name"] == path && p["head"]["label"] == head_label.as_str() && p["state"] == "open") {
-        return Reply::status(422, json!({ "message": "Validation Failed", "errors": [{ "resource": "PullRequest", "code": "custom", "message": format!("A pull request already exists for {head_label}.") }] }));
+    if created.iter().any(|p| {
+        p["base"]["repo"]["full_name"] == path && p["head"]["label"] == head_label.as_str() && p["state"] == "open"
+    }) {
+        return Reply::status(
+            422,
+            json!({ "message": "Validation Failed", "errors": [{ "resource": "PullRequest", "code": "custom", "message": format!("A pull request already exists for {head_label}.") }] }),
+        );
     }
     let number = created.iter().filter(|p| p["base"]["repo"]["full_name"] == path).count() as u64 + 1;
     let head_repo = if head_owner == owner { path.to_string() } else { format!("{head_owner}/{name}") };
@@ -239,9 +309,18 @@ pub(crate) fn github_post_pull(st: &mut ForgeState, r: &FakeRequest, path: &str)
     st.seed.github.created.push(pr.clone());
     // --- the same PR in the list, as the GitHub routes keep it ---
     st.seed.github.pulls.push(FakePull {
-        number, repo: path.to_string(), head_repo: if head_owner == owner { String::new() } else { head_repo.clone() }, head_ref: head_ref.into(), base_ref: base.into(),
-        title: title.into(), body: b["body"].as_str().unwrap_or_default().into(), state: "open".into(), draft: b["draft"].as_bool().unwrap_or(false),
-        author: token.user.username.clone(), head_sha: "2222222222222222222222222222222222222222".into(), updated_at: NOW.into(),
+        number,
+        repo: path.to_string(),
+        head_repo: if head_owner == owner { String::new() } else { head_repo.clone() },
+        head_ref: head_ref.into(),
+        base_ref: base.into(),
+        title: title.into(),
+        body: b["body"].as_str().unwrap_or_default().into(),
+        state: "open".into(),
+        draft: b["draft"].as_bool().unwrap_or(false),
+        author: token.user.username.clone(),
+        head_sha: "2222222222222222222222222222222222222222".into(),
+        updated_at: NOW.into(),
         ..Default::default()
     });
     Reply::status(201, pr)
@@ -276,7 +355,10 @@ pub(crate) fn github_reviewers(st: &mut ForgeState, r: &FakeRequest, path: &str,
         return Reply::status(422, json!({ "message": "Review cannot be requested from pull request author." }));
     }
     if logins.iter().any(|l| !st.seed.github.assignees.iter().any(|u| &u.username == l)) {
-        return Reply::status(422, json!({ "message": format!("Reviews may only be requested from collaborators. One or more of the users or teams you specified is not a collaborator of the {path} repository.") }));
+        return Reply::status(
+            422,
+            json!({ "message": format!("Reviews may only be requested from collaborators. One or more of the users or teams you specified is not a collaborator of the {path} repository.") }),
+        );
     }
     let p = &mut st.seed.github.pulls[i];
     for l in logins {
@@ -296,7 +378,8 @@ pub(crate) fn github_assignees_change(st: &mut ForgeState, r: &FakeRequest, path
         st.seed.github.pulls[i].assignees.retain(|u| !logins.contains(u));
         return people_changed(st, path, n, i, r.base, 200);
     }
-    let known: Vec<String> = st.seed.github.assignees.iter().filter(|u| logins.contains(&u.username)).map(|u| u.username.clone()).collect();
+    let known: Vec<String> =
+        st.seed.github.assignees.iter().filter(|u| logins.contains(&u.username)).map(|u| u.username.clone()).collect();
     let p = &mut st.seed.github.pulls[i];
     for l in known {
         if !p.assignees.contains(&l) {
@@ -313,7 +396,8 @@ pub(crate) fn github_add_labels(st: &mut ForgeState, r: &FakeRequest, path: &str
     let mut on: Vec<Value> = pr["labels"].as_array().cloned().unwrap_or_default();
     for name in names {
         if !on.iter().any(|l| l["name"] == name.as_str()) {
-            let color = seeded.iter().find(|l| l.name == name).map(|l| l.color.clone()).unwrap_or_else(|| "ededed".into());
+            let color =
+                seeded.iter().find(|l| l.name == name).map(|l| l.color.clone()).unwrap_or_else(|| "ededed".into());
             on.push(json!({ "name": name, "color": color }));
         }
     }
@@ -338,8 +422,15 @@ pub(crate) fn github_contents(st: &ForgeState, path: &str, file: &str) -> Reply 
     let Some(files) = st.seed.github.files.get(path) else { return gh_not_found() };
     if let Some(content) = files.get(file) {
         let encoded = base64::engine::general_purpose::STANDARD.encode(content);
-        let wrapped = encoded.as_bytes().chunks(60).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("\n");
-        return Reply::json(json!({ "type": "file", "name": file.rsplit('/').next(), "path": file, "encoding": "base64", "content": wrapped }));
+        let wrapped = encoded
+            .as_bytes()
+            .chunks(60)
+            .map(|c| String::from_utf8_lossy(c).into_owned())
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Reply::json(
+            json!({ "type": "file", "name": file.rsplit('/').next(), "path": file, "encoding": "base64", "content": wrapped }),
+        );
     }
     let entries: Vec<Value> = children(files, file).into_iter().map(|(is_dir, p)| json!({ "type": if is_dir { "dir" } else { "file" }, "name": p.rsplit('/').next(), "path": p })).collect();
     if entries.is_empty() {

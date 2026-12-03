@@ -2,17 +2,17 @@
 //! `client.rs` (the token's user, the project, GraphQL), `users.rs` (avatars, people), `pulls.rs`,
 //! `reviews.rs`, `checks.rs` (pipelines), and `json.rs` (the JSON).
 
-use crate::avatar_cache::{image_at, DiskAvatarCache};
+use crate::avatar_cache::{DiskAvatarCache, image_at};
 use crate::capped::Capped;
 use crate::endpoints::HostEndpoints;
-use crate::http::{encode_component, under, ClientConfig, HttpClient, HttpResponse};
+use crate::http::{ClientConfig, HttpClient, HttpResponse, encode_component, under};
 use crate::known_names::KnownNames;
 use crate::time::unix_now;
 use gitvolt_core::avatar::AvatarPayload;
 use gitvolt_core::error::GbError;
 use gitvolt_core::forge::*;
 use gitvolt_core::redact::Secret;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -99,9 +99,40 @@ impl GitLabProvider {
     pub fn new(host: &str, endpoints: &HostEndpoints, token: Secret, avatars: Option<Arc<DiskAvatarCache>>) -> Self {
         let api = endpoints.api.trim_end_matches('/');
         let gql_url = format!("{}/graphql", api.strip_suffix("/v4").unwrap_or(api));
-        let gql = HttpClient::new(ClientConfig { host: host.into(), api_base: gql_url.clone(), token: Some(token.clone()), headers: Vec::new(), timeout: crate::http::REQUEST_TIMEOUT });
-        let http = HttpClient::new(ClientConfig { host: host.into(), api_base: api.into(), token: Some(token), headers: Vec::new(), timeout: crate::http::REQUEST_TIMEOUT });
-        Self { host: host.into(), web: endpoints.web.trim_end_matches('/').into(), http, gql, gql_url, avatars, me: Mutex::new(None), paths: Mutex::default(), label_colors: Mutex::default(), awards: Mutex::default(), pipelines: Default::default(), unconditional: Mutex::default(), unchanged: Mutex::default(), marks: Mutex::default(), learned: Mutex::default(), names: KnownNames::default(), names_asked: Mutex::default(), name_turn: tokio::sync::Mutex::new(()) } // Me, paths
+        let gql = HttpClient::new(ClientConfig {
+            host: host.into(),
+            api_base: gql_url.clone(),
+            token: Some(token.clone()),
+            headers: Vec::new(),
+            timeout: crate::http::REQUEST_TIMEOUT,
+        });
+        let http = HttpClient::new(ClientConfig {
+            host: host.into(),
+            api_base: api.into(),
+            token: Some(token),
+            headers: Vec::new(),
+            timeout: crate::http::REQUEST_TIMEOUT,
+        });
+        Self {
+            host: host.into(),
+            web: endpoints.web.trim_end_matches('/').into(),
+            http,
+            gql,
+            gql_url,
+            avatars,
+            me: Mutex::new(None),
+            paths: Mutex::default(),
+            label_colors: Mutex::default(),
+            awards: Mutex::default(),
+            pipelines: Default::default(),
+            unconditional: Mutex::default(),
+            unchanged: Mutex::default(),
+            marks: Mutex::default(),
+            learned: Mutex::default(),
+            names: KnownNames::default(),
+            names_asked: Mutex::default(),
+            name_turn: tokio::sync::Mutex::new(()),
+        } // Me, paths
     }
 
     /// The account's client, for the forge requests.
@@ -145,7 +176,12 @@ impl ForgeProvider for GitLabProvider {
         // The project's lists (MRs, pipelines) and the project itself, by id or path.
         let base = self.http.url(&format!("/projects/{}", project.id));
         let by_path = self.http.url(&Self::project_url(&project.path));
-        self.http.export(|k| k.starts_with(&format!("{base}/merge_requests?")) || k.starts_with(&format!("{base}/pipelines?")) || k == base || k == by_path)
+        self.http.export(|k| {
+            k.starts_with(&format!("{base}/merge_requests?"))
+                || k.starts_with(&format!("{base}/pipelines?"))
+                || k == base
+                || k == by_path
+        })
     }
 
     fn import_responses(&self, entries: Vec<StoredResponse>) {
@@ -231,20 +267,32 @@ impl ForgeProvider for GitLabProvider {
         Self::avatar_for_name(self, email, name)
     }
 
-        // --- reads ---
+    // --- reads ---
     fn open_mrs<'a>(&'a self, project: &'a ForgeProject, filter: MrFilter) -> ForgeFuture<'a, Fresh<Vec<ForgeMr>>> {
         Box::pin(self.list_open(project, filter, true))
     }
 
-    fn open_mrs_light<'a>(&'a self, project: &'a ForgeProject, filter: MrFilter) -> ForgeFuture<'a, Fresh<Vec<ForgeMr>>> {
+    fn open_mrs_light<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        filter: MrFilter,
+    ) -> ForgeFuture<'a, Fresh<Vec<ForgeMr>>> {
         Box::pin(self.list_open(project, filter, false))
     }
 
-    fn open_mrs_targeting<'a>(&'a self, project: &'a ForgeProject, branch: &'a str) -> ForgeFuture<'a, Fresh<Vec<ForgeMr>>> {
+    fn open_mrs_targeting<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        branch: &'a str,
+    ) -> ForgeFuture<'a, Fresh<Vec<ForgeMr>>> {
         Self::open_mrs_targeting(self, project, branch)
     }
 
-    fn mr_for_branch<'a>(&'a self, project: &'a ForgeProject, source: &'a SourceRef) -> ForgeFuture<'a, Fresh<Option<ForgeMr>>> {
+    fn mr_for_branch<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        source: &'a SourceRef,
+    ) -> ForgeFuture<'a, Fresh<Option<ForgeMr>>> {
         Self::mr_for_branch(self, project, source)
     }
 
@@ -256,7 +304,11 @@ impl ForgeProvider for GitLabProvider {
         Box::pin(self.detail(project, number, true))
     }
 
-    fn discussions<'a>(&'a self, project: &'a ForgeProject, number: u64) -> ForgeFuture<'a, Fresh<Vec<ForgeDiscussion>>> {
+    fn discussions<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+    ) -> ForgeFuture<'a, Fresh<Vec<ForgeDiscussion>>> {
         Self::discussions(self, project, number)
     }
 
@@ -271,10 +323,17 @@ impl ForgeProvider for GitLabProvider {
     /// GitLab's REST API has no review state: the comment, then the user's approval
     /// withdrawn. Not approved (a 404) is fine.
     fn request_changes<'a>(&'a self, project: &'a ForgeProject, number: u64, body: &'a str) -> ForgeFuture<'a, ()> {
-        Box::pin(async move { self.request_changes_steps(project, number, body, false, &mut SubmitOutcome::default()).await })
+        Box::pin(async move {
+            self.request_changes_steps(project, number, body, false, &mut SubmitOutcome::default()).await
+        })
     }
 
-    fn review<'a>(&'a self, project: &'a ForgeProject, number: u64, review: &'a ReviewSubmit) -> ForgeFuture<'a, ReviewOutcome> {
+    fn review<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        review: &'a ReviewSubmit,
+    ) -> ForgeFuture<'a, ReviewOutcome> {
         Self::review(self, project, number, review)
     }
 
@@ -286,11 +345,24 @@ impl ForgeProvider for GitLabProvider {
         Self::set_subscribed(self, project, number, on)
     }
 
-    fn react<'a>(&'a self, project: &'a ForgeProject, number: u64, note: &'a NoteRef, name: &'a str, on: bool) -> ForgeFuture<'a, Vec<ForgeReaction>> {
+    fn react<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        note: &'a NoteRef,
+        name: &'a str,
+        on: bool,
+    ) -> ForgeFuture<'a, Vec<ForgeReaction>> {
         Self::react(self, project, number, note, name, on)
     }
 
-    fn edit_note<'a>(&'a self, project: &'a ForgeProject, number: u64, note: &'a NoteRef, body: &'a str) -> ForgeFuture<'a, ForgeNote> {
+    fn edit_note<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        note: &'a NoteRef,
+        body: &'a str,
+    ) -> ForgeFuture<'a, ForgeNote> {
         Self::edit_note(self, project, number, note, body)
     }
 
@@ -298,7 +370,13 @@ impl ForgeProvider for GitLabProvider {
         Self::delete_note(self, project, number, note)
     }
 
-    fn resolve<'a>(&'a self, project: &'a ForgeProject, number: u64, discussion: &'a str, resolved: bool) -> ForgeFuture<'a, ThreadState> {
+    fn resolve<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        discussion: &'a str,
+        resolved: bool,
+    ) -> ForgeFuture<'a, ThreadState> {
         Self::resolve(self, project, number, discussion, resolved)
     }
 
@@ -306,7 +384,12 @@ impl ForgeProvider for GitLabProvider {
         Self::merge(self, project, number, opts)
     }
 
-    fn set_auto_merge<'a>(&'a self, project: &'a ForgeProject, number: u64, opts: &'a MergeOptions) -> ForgeFuture<'a, ForgeMr> {
+    fn set_auto_merge<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        opts: &'a MergeOptions,
+    ) -> ForgeFuture<'a, ForgeMr> {
         Self::set_auto_merge(self, project, number, opts)
     }
 
@@ -314,7 +397,13 @@ impl ForgeProvider for GitLabProvider {
         Self::cancel_auto_merge(self, project, number)
     }
 
-    fn update_branch<'a>(&'a self, project: &'a ForgeProject, number: u64, how: BranchUpdate, expected_sha: Option<&'a str>) -> ForgeFuture<'a, ForgeMr> {
+    fn update_branch<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        how: BranchUpdate,
+        expected_sha: Option<&'a str>,
+    ) -> ForgeFuture<'a, ForgeMr> {
         Self::update_branch(self, project, number, how, expected_sha)
     }
 
@@ -334,11 +423,22 @@ impl ForgeProvider for GitLabProvider {
         Self::review_drafts(self, project, number)
     }
 
-    fn add_draft<'a>(&'a self, project: &'a ForgeProject, number: u64, comment: &'a NewReviewComment) -> ForgeFuture<'a, ReviewDraft> {
+    fn add_draft<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        comment: &'a NewReviewComment,
+    ) -> ForgeFuture<'a, ReviewDraft> {
         Self::add_draft(self, project, number, comment)
     }
 
-    fn edit_draft<'a>(&'a self, project: &'a ForgeProject, number: u64, id: &'a str, body: &'a str) -> ForgeFuture<'a, ReviewDraft> {
+    fn edit_draft<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        id: &'a str,
+        body: &'a str,
+    ) -> ForgeFuture<'a, ReviewDraft> {
         Self::edit_draft(self, project, number, id, body)
     }
 
@@ -346,7 +446,12 @@ impl ForgeProvider for GitLabProvider {
         Self::delete_draft(self, project, number, id)
     }
 
-    fn submit_review<'a>(&'a self, project: &'a ForgeProject, number: u64, review: &'a ReviewSubmit) -> ForgeFuture<'a, SubmitOutcome> {
+    fn submit_review<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        review: &'a ReviewSubmit,
+    ) -> ForgeFuture<'a, SubmitOutcome> {
         Self::submit_review(self, project, number, review)
     }
 
@@ -354,7 +459,12 @@ impl ForgeProvider for GitLabProvider {
         Self::discard_review(self, project, number)
     }
 
-    fn comment_now<'a>(&'a self, project: &'a ForgeProject, number: u64, comment: &'a NewReviewComment) -> ForgeFuture<'a, ForgeDiscussion> {
+    fn comment_now<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        comment: &'a NewReviewComment,
+    ) -> ForgeFuture<'a, ForgeDiscussion> {
         Self::comment_now(self, project, number, comment)
     }
 
@@ -374,7 +484,12 @@ impl ForgeProvider for GitLabProvider {
         Self::mr_templates(self, project, branch)
     }
 
-    fn retarget<'a>(&'a self, project: &'a ForgeProject, number: u64, target_branch: &'a str) -> ForgeFuture<'a, ForgeMr> {
+    fn retarget<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        target_branch: &'a str,
+    ) -> ForgeFuture<'a, ForgeMr> {
         Self::retarget(self, project, number, target_branch)
     }
 }

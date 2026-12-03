@@ -105,7 +105,12 @@ mod imp {
     /// Opens the app's controlling terminal (without making it one), checked at each start: the
     /// app has none when that fails with `ENXIO`.
     pub(super) fn has_terminal_probe() -> std::io::Result<()> {
-        std::fs::OpenOptions::new().read(true).write(true).custom_flags(nix::fcntl::OFlag::O_NOCTTY.bits()).open("/dev/tty").map(drop)
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(nix::fcntl::OFlag::O_NOCTTY.bits())
+            .open("/dev/tty")
+            .map(drop)
     }
 
     /// Whether a child needs `setsid` to lose the terminal. Fails closed: only `ENXIO` ("no
@@ -142,7 +147,10 @@ mod imp {
             None => return None,
         };
         let base = base()?;
-        std::env::split_paths(&path).map(|dir| if dir.is_relative() { base.join(dir) } else { dir }).map(|dir| dir.join(program)).find(|p| is_executable(p))
+        std::env::split_paths(&path)
+            .map(|dir| if dir.is_relative() { base.join(dir) } else { dir })
+            .map(|dir| dir.join(program))
+            .find(|p| is_executable(p))
     }
 
     /// A regular file (following links) this process may execute, as `execvp` tries it.
@@ -235,7 +243,10 @@ mod imp {
                 },
                 None => {
                     if let Some(pid) = self.pid {
-                        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).creation_flags(CREATE_NO_WINDOW).output();
+                        let _ = Command::new("taskkill")
+                            .args(["/T", "/F", "/PID", &pid.to_string()])
+                            .creation_flags(CREATE_NO_WINDOW)
+                            .output();
                     }
                 }
             }
@@ -283,10 +294,13 @@ mod tests {
         let mut out = child.stdout.take().unwrap();
         tokio::time::sleep(Duration::from_millis(300)).await;
         group.kill();
-        let status = tokio::time::timeout(Duration::from_secs(10), child.wait()).await.expect("the child stops").unwrap();
+        let status =
+            tokio::time::timeout(Duration::from_secs(10), child.wait()).await.expect("the child stops").unwrap();
         assert!(!status.success());
         let mut rest = Vec::new();
-        let read = tokio::time::timeout(Duration::from_secs(10), tokio::io::AsyncReadExt::read_to_end(&mut out, &mut rest)).await;
+        let read =
+            tokio::time::timeout(Duration::from_secs(10), tokio::io::AsyncReadExt::read_to_end(&mut out, &mut rest))
+                .await;
         assert!(read.is_ok(), "no grandchild keeps the pipe open");
     }
 
@@ -310,7 +324,13 @@ mod tests {
         #[test]
         fn the_first_executable_in_path_wins_skipping_what_cant_run() {
             let t = tempfile::tempdir().unwrap();
-            let (none, plain, dir, good, later) = (t.path().join("none"), t.path().join("plain"), t.path().join("dir"), t.path().join("good"), t.path().join("later"));
+            let (none, plain, dir, good, later) = (
+                t.path().join("none"),
+                t.path().join("plain"),
+                t.path().join("dir"),
+                t.path().join("good"),
+                t.path().join("later"),
+            );
             exe(&plain, "tool", 0o644);
             std::fs::create_dir_all(dir.join("tool")).unwrap();
             exe(&good, "tool", 0o755);
@@ -351,8 +371,16 @@ mod tests {
         fn what_std_spawns_itself_is_left_alone() {
             assert_eq!(spawnable_program(&Command::new("sh"), false), None, "our own PATH");
             assert_eq!(spawnable_program(Command::new("/bin/sh").env("PATH", "/x"), false), None, "absolute");
-            assert_eq!(spawnable_program(Command::new("sub/tool").env("PATH", "/x"), false), None, "relative, our directory");
-            assert_eq!(spawnable_program(Command::new("no-such-tool-anywhere").env("PATH", "/nonexistent"), false), None, "not found");
+            assert_eq!(
+                spawnable_program(Command::new("sub/tool").env("PATH", "/x"), false),
+                None,
+                "relative, our directory"
+            );
+            assert_eq!(
+                spawnable_program(Command::new("no-such-tool-anywhere").env("PATH", "/nonexistent"), false),
+                None,
+                "not found"
+            );
         }
 
         #[test]

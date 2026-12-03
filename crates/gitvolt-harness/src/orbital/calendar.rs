@@ -78,7 +78,15 @@ mod tests {
     use super::*;
     use crate::orbital::people::{Person, Role};
 
-    const TEST: Person = Person { handle: "t", name: "T", email: "t@example.com", tz_minutes: -300, hours: (9, 17), weekend: 0.0, role: Role::Tools };
+    const TEST: Person = Person {
+        handle: "t",
+        name: "T",
+        email: "t@example.com",
+        tz_minutes: -300,
+        hours: (9, 17),
+        weekend: 0.0,
+        role: Role::Tools,
+    };
 
     #[test]
     fn civil_dates_round_trip() {

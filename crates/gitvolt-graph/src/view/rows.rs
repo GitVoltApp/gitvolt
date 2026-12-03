@@ -3,12 +3,12 @@
 //! (the ⋮ rows' counts, the folded merges' marks, the hidden branches forking from each row and
 //! every branch's state).
 
-use crate::layout::{LayoutNode, NodeKind, Parent, LANE_COLORS};
+use crate::Oid;
+use crate::layout::{LANE_COLORS, LayoutNode, NodeKind, Parent};
 use crate::payload::{BranchView, CollapsedRow, DecidedBy, FoldMark, GhostBranch, ViewPayload};
 use crate::presets::PresetAction;
-use crate::view::{newest_tip, run_key, CommitState, Decided, ViewPlan, ViewSpec};
+use crate::view::{CommitState, Decided, ViewPlan, ViewSpec, newest_tip, run_key};
 use crate::walk::CommitMeta;
-use crate::Oid;
 use std::collections::{HashMap, HashSet};
 
 /// A preset's plan over the window, ready for `assemble`.
@@ -34,11 +34,18 @@ enum Ghost {
 }
 
 impl ViewRows {
-    pub(crate) fn new(spec: &ViewSpec, d: Decided, plan: ViewPlan, commits: &[CommitMeta], index: &HashMap<Oid, usize>) -> ViewRows {
+    pub(crate) fn new(
+        spec: &ViewSpec,
+        d: Decided,
+        plan: ViewPlan,
+        commits: &[CommitMeta],
+        index: &HashMap<Oid, usize>,
+    ) -> ViewRows {
         let run_at = plan.runs.iter().enumerate().map(|(i, r)| (r.newest, i)).collect();
         let pulled = plan.runs.iter().filter(|r| r.pulled).map(|r| r.oldest).collect();
         let fold_at = plan.folds.iter().enumerate().map(|(i, f)| (f.merge, i)).collect();
-        let ghosts = if spec.ghost_lines { ghost_units(&d, &plan, spec.ghost_picks, commits, index) } else { HashMap::new() };
+        let ghosts =
+            if spec.ghost_lines { ghost_units(&d, &plan, spec.ghost_picks, commits, index) } else { HashMap::new() };
         ViewRows { d, plan, run_at, pulled, fold_at, ghosts }
     }
 
@@ -70,7 +77,15 @@ impl ViewRows {
     /// hidden one dropped; one outside the window running off the bottom. A folded merge's tail
     /// last, ending in the row under it, unless the merge is the last of the window's `rows` (a
     /// tail there would read as more of the branch loaded below).
-    pub(crate) fn parents(&self, ci: usize, commits: &[CommitMeta], index: &HashMap<Oid, usize>, row_of_commit: &[u32], collapsed_row: &[u32], rows: u32) -> Vec<Parent> {
+    pub(crate) fn parents(
+        &self,
+        ci: usize,
+        commits: &[CommitMeta],
+        index: &HashMap<Oid, usize>,
+        row_of_commit: &[u32],
+        collapsed_row: &[u32],
+        rows: u32,
+    ) -> Vec<Parent> {
         let mut out = Vec::with_capacity(commits[ci].parents.len());
         for p in &commits[ci].parents {
             let parent = match index.get(p) {
@@ -98,7 +113,14 @@ impl ViewRows {
 
     /// Run `r`'s ⋮ node: its dotted line down to the oldest commit, then the lines of whatever
     /// else its middle commits have as parents.
-    pub(crate) fn collapsed_node(&self, r: usize, commits: &[CommitMeta], index: &HashMap<Oid, usize>, row_of_commit: &[u32], collapsed_row: &[u32]) -> LayoutNode {
+    pub(crate) fn collapsed_node(
+        &self,
+        r: usize,
+        commits: &[CommitMeta],
+        index: &HashMap<Oid, usize>,
+        row_of_commit: &[u32],
+        collapsed_row: &[u32],
+    ) -> LayoutNode {
         let run = &self.plan.runs[r];
         let mut parents = vec![Parent::Row(row_of_commit[run.oldest])];
         for &m in &run.middle {
@@ -116,7 +138,13 @@ impl ViewRows {
                 }
             }
         }
-        LayoutNode { parents, kind: NodeKind::Collapsed, pinned: None, time: commits[run.middle[0]].committer_time, stub: false }
+        LayoutNode {
+            parents,
+            kind: NodeKind::Collapsed,
+            pinned: None,
+            time: commits[run.middle[0]].committer_time,
+            stub: false,
+        }
     }
 
     /// Run `r`'s ⋮ row: its key (`run_key`), how many commits it holds and by how many authors (by
@@ -125,18 +153,35 @@ impl ViewRows {
         let run = &self.plan.runs[r];
         let branch = self.d.units[run.unit].name.clone();
         let authors: HashSet<String> = run.middle.iter().map(|&m| commits[m].author_email.to_lowercase()).collect();
-        CollapsedRow { key: run_key(&branch, &commits[run.newest].id), branch, count: run.middle.len() as u32, authors: authors.len() as u32 }
+        CollapsedRow {
+            key: run_key(&branch, &commits[run.newest].id),
+            branch,
+            count: run.middle.len() as u32,
+            authors: authors.len() as u32,
+        }
     }
 
     /// The mark of a merge holding a folded branch, whose tail the layout put in lane `tail`.
     pub(crate) fn fold_mark(&self, ci: usize, commits: &[CommitMeta], tail: Option<u16>) -> Option<FoldMark> {
         let f = &self.plan.folds[*self.fold_at.get(&ci)?];
-        Some(FoldMark { key: format!("fold:{}", commits[ci].id), branch: f.branch.clone(), count: f.commits.len() as u32, tail_lane: tail })
+        Some(FoldMark {
+            key: format!("fold:{}", commits[ci].id),
+            branch: f.branch.clone(),
+            count: f.commits.len() as u32,
+            tail_lane: tail,
+        })
     }
 
     /// The hidden branches and tags forking from a row, all in the colour of its stub's lane
     /// (`stub`), or of the lane right of the row's without one (row 0).
-    pub(crate) fn ghosts(&self, ci: usize, lane: u16, stub: Option<u16>, commits: &[CommitMeta], index: &HashMap<Oid, usize>) -> Vec<GhostBranch> {
+    pub(crate) fn ghosts(
+        &self,
+        ci: usize,
+        lane: u16,
+        stub: Option<u16>,
+        commits: &[CommitMeta],
+        index: &HashMap<Oid, usize>,
+    ) -> Vec<GhostBranch> {
         let Some(ghosts) = self.ghosts.get(&ci) else { return vec![] };
         let color = (usize::from(stub.unwrap_or(lane + 1)) % usize::from(LANE_COLORS)) as u8;
         ghosts
@@ -167,10 +212,16 @@ impl ViewRows {
             .units
             .iter()
             .enumerate()
-            .map(|(u, unit)| BranchView { name: unit.name.clone(), refs: unit.refs.clone(), state: self.plan.unit_state[u], by: self.d.decisions[u].by })
+            .map(|(u, unit)| BranchView {
+                name: unit.name.clone(),
+                refs: unit.refs.clone(),
+                state: self.plan.unit_state[u],
+                by: self.d.decisions[u].by,
+            })
             .collect();
         branches.sort_by(|a, b| a.name.cmp(&b.name));
-        let mut trunk: Vec<String> = self.d.units.iter().zip(&self.d.trunk).filter(|(_, t)| **t).map(|(u, _)| u.name.clone()).collect();
+        let mut trunk: Vec<String> =
+            self.d.units.iter().zip(&self.d.trunk).filter(|(_, t)| **t).map(|(u, _)| u.name.clone()).collect();
         trunk.sort();
         let mut hidden_tags: Vec<String> = self.d.hidden_tags.iter().map(|t| t.name.clone()).collect();
         hidden_tags.sort();
@@ -181,11 +232,21 @@ impl ViewRows {
 /// Per row, the units a preset's rules hide (a pick too with `picks`) that fork from it: those
 /// reaching a hidden child of it. With `picks`, also the hidden tags (all hand picks) reaching a
 /// hidden child that no branch reaches: what only hidden tags keep. Newest tip first.
-fn ghost_units(d: &Decided, plan: &ViewPlan, picks: bool, commits: &[CommitMeta], index: &HashMap<Oid, usize>) -> HashMap<usize, Vec<Ghost>> {
+fn ghost_units(
+    d: &Decided,
+    plan: &ViewPlan,
+    picks: bool,
+    commits: &[CommitMeta],
+    index: &HashMap<Oid, usize>,
+) -> HashMap<usize, Vec<Ghost>> {
     let ghostly: Vec<bool> = d
         .decisions
         .iter()
-        .map(|x| x.action == PresetAction::Hide && (matches!(x.by, DecidedBy::Rule { .. } | DecidedBy::Otherwise) || (picks && x.by == DecidedBy::Picked)))
+        .map(|x| {
+            x.action == PresetAction::Hide
+                && (matches!(x.by, DecidedBy::Rule { .. } | DecidedBy::Otherwise)
+                    || (picks && x.by == DecidedBy::Picked))
+        })
         .collect();
     let mut out: HashMap<usize, Vec<Ghost>> = HashMap::new();
     let mut add = |p: usize, g: Ghost| {
@@ -204,7 +265,8 @@ fn ghost_units(d: &Decided, plan: &ViewPlan, picks: bool, commits: &[CommitMeta]
     }
     if picks {
         // Down from each hidden tag through what no branch reaches, to the rows it forks from.
-        let tag_only = |c: usize| plan.state[c] == CommitState::Hidden && d.facts.reach.units_reaching(c).next().is_none();
+        let tag_only =
+            |c: usize| plan.state[c] == CommitState::Hidden && d.facts.reach.units_reaching(c).next().is_none();
         for (t, tag) in d.hidden_tags.iter().enumerate() {
             let Some(&start) = index.get(&tag.target).filter(|&&c| tag_only(c)) else { continue };
             let mut seen = HashSet::from([start]);
@@ -220,7 +282,8 @@ fn ghost_units(d: &Decided, plan: &ViewPlan, picks: bool, commits: &[CommitMeta]
             }
         }
     }
-    let unit_time: Vec<Option<i64>> = d.units.iter().map(|u| newest_tip(u, commits, index).map(|t| commits[t].committer_time)).collect();
+    let unit_time: Vec<Option<i64>> =
+        d.units.iter().map(|u| newest_tip(u, commits, index).map(|t| commits[t].committer_time)).collect();
     let tip_time = |g: Ghost| match g {
         Ghost::Unit(u) => unit_time[u],
         Ghost::Tag(t) => index.get(&d.hidden_tags[t].target).map(|&c| commits[c].committer_time),

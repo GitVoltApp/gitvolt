@@ -60,7 +60,10 @@ pub(crate) fn failed_hook(trace: &str) -> Option<String> {
         match v["event"].as_str() {
             Some("child_start") if v["child_class"] == "hook" => {
                 let name = v["hook_name"].as_str().map(str::to_string).or_else(|| {
-                    v["argv"][0].as_str().and_then(|a| Path::new(a).file_name()).map(|n| n.to_string_lossy().into_owned())
+                    v["argv"][0]
+                        .as_str()
+                        .and_then(|a| Path::new(a).file_name())
+                        .map(|n| n.to_string_lossy().into_owned())
                 });
                 if let Some(name) = name.filter(|n| ABORTABLE.contains(&n.as_str())) {
                     hooks.insert((sid.to_string(), id), name);
@@ -86,8 +89,14 @@ pub(crate) fn hook_error(err: GbError, trace: &Trace2) -> GbError {
         return err;
     }
     let Some(hook) = trace.failed_hook() else { return err };
-    let first = err.stderr.as_deref().and_then(|s| s.lines().map(str::trim).find(|l| !l.is_empty())).map(str::to_string);
-    GbError { kind: GbErrorKind::HookFailed, message: first.unwrap_or_else(|| format!("{hook} hook failed")), detail: Some(ErrorDetail::Hook { hook }), ..err }
+    let first =
+        err.stderr.as_deref().and_then(|s| s.lines().map(str::trim).find(|l| !l.is_empty())).map(str::to_string);
+    GbError {
+        kind: GbErrorKind::HookFailed,
+        message: first.unwrap_or_else(|| format!("{hook} hook failed")),
+        detail: Some(ErrorDetail::Hook { hook }),
+        ..err
+    }
 }
 
 #[cfg(test)]
@@ -95,7 +104,7 @@ mod tests {
     use super::*;
     use crate::git::{GitCli, GitInvocation};
     use crate::log::CommandLog;
-    use crate::testing::{isolated_git_env, TestRepo};
+    use crate::testing::{TestRepo, isolated_git_env};
     use crate::write::WriteToken;
     use std::sync::Arc;
 
@@ -134,7 +143,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let trace = Trace2::new(tmp.path()).unwrap();
         let cli = GitCli::new(Arc::new(CommandLog::new(10))).with_env(isolated_git_env());
-        let inv = GitInvocation::write(&WriteToken::for_tests(), r.path(), ["commit", "--allow-empty", "-q", "-F", "-"]).stdin(b"x\n".to_vec()).envs(trace.env());
+        let inv =
+            GitInvocation::write(&WriteToken::for_tests(), r.path(), ["commit", "--allow-empty", "-q", "-F", "-"])
+                .stdin(b"x\n".to_vec())
+                .envs(trace.env());
         let err = hook_error(cli.run(inv).await.unwrap_err(), &trace);
         assert_eq!(err.kind, GbErrorKind::HookFailed);
         assert_eq!(err.message, "lint failed: a.php");
@@ -150,7 +162,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let trace = Trace2::new(tmp.path()).unwrap();
         let cli = GitCli::new(Arc::new(CommandLog::new(10))).with_env(isolated_git_env());
-        let bad = GitInvocation::write(&WriteToken::for_tests(), r.path(), ["rev-parse", "--verify", "nope"]).envs(trace.env());
+        let bad = GitInvocation::write(&WriteToken::for_tests(), r.path(), ["rev-parse", "--verify", "nope"])
+            .envs(trace.env());
         let err = hook_error(cli.run(bad).await.unwrap_err(), &trace);
         assert_ne!(err.kind, GbErrorKind::HookFailed);
         assert!(err.detail.is_none());
@@ -174,10 +187,12 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let trace = Trace2::new(tmp.path()).unwrap();
         let cli = GitCli::new(Arc::new(CommandLog::new(10))).with_env(isolated_git_env());
-        let ok = GitInvocation::write(&WriteToken::for_tests(), r.path(), ["commit", "--allow-empty", "-q", "-m", "x"]).envs(trace.env());
+        let ok = GitInvocation::write(&WriteToken::for_tests(), r.path(), ["commit", "--allow-empty", "-q", "-m", "x"])
+            .envs(trace.env());
         assert!(cli.run(ok).await.is_ok(), "git ignores post-commit's exit code");
         // ...and an unrelated failure in the same trace stays what it is.
-        let bad = GitInvocation::write(&WriteToken::for_tests(), r.path(), ["rev-parse", "--verify", "nope"]).envs(trace.env());
+        let bad = GitInvocation::write(&WriteToken::for_tests(), r.path(), ["rev-parse", "--verify", "nope"])
+            .envs(trace.env());
         assert_ne!(hook_error(cli.run(bad).await.unwrap_err(), &trace).kind, GbErrorKind::HookFailed);
     }
 
@@ -190,9 +205,16 @@ mod tests {
         let trace = Trace2::new(tmp.path()).unwrap();
         let cli = GitCli::new(Arc::new(CommandLog::new(10))).with_env(isolated_git_env());
         // The hook fails into the trace, then a separate slow write times out.
-        let _ = cli.run(GitInvocation::write(&WriteToken::for_tests(), r.path(), ["commit", "--allow-empty", "-q", "-m", "x"]).envs(trace.env())).await;
+        let _ = cli
+            .run(
+                GitInvocation::write(&WriteToken::for_tests(), r.path(), ["commit", "--allow-empty", "-q", "-m", "x"])
+                    .envs(trace.env()),
+            )
+            .await;
         assert_eq!(trace.failed_hook().as_deref(), Some("pre-commit"));
-        let slow = GitInvocation::write(&WriteToken::for_tests(), r.path(), ["-c", "alias.slow=!sleep 5", "slow"]).envs(trace.env()).timeout(Some(std::time::Duration::from_millis(200)));
+        let slow = GitInvocation::write(&WriteToken::for_tests(), r.path(), ["-c", "alias.slow=!sleep 5", "slow"])
+            .envs(trace.env())
+            .timeout(Some(std::time::Duration::from_millis(200)));
         let err = hook_error(cli.run(slow).await.unwrap_err(), &trace);
         assert_ne!(err.kind, GbErrorKind::HookFailed);
         assert!(err.message.contains("timed out"), "{}", err.message);

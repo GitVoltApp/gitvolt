@@ -7,7 +7,9 @@ async fn wip_cache_is_reused_unless_rescanning() {
     let cache = Arc::new(WipCache::default());
     let opts = || BuildOptions { wip_cache: Some(cache.clone()), ..Default::default() };
     let g = build(&r, opts()).await;
-    let main_wip = |g: &GraphPayload| g.rows.iter().find_map(|row| row.wip.as_ref().filter(|w| w.worktree_name.is_none()).cloned()).unwrap();
+    let main_wip = |g: &GraphPayload| {
+        g.rows.iter().find_map(|row| row.wip.as_ref().filter(|w| w.worktree_name.is_none()).cloned()).unwrap()
+    };
     assert_eq!(main_wip(&g).modified, 1);
     r.write("brand-new.txt", "x\n");
     let g = build(&r, opts()).await;
@@ -27,7 +29,9 @@ async fn a_worktree_being_checked_out_has_no_counts_until_its_index_exists() {
     let git_dir = r.path().join(".git/worktrees/wt-hotfix");
     let index = git_dir.join("index");
     let aside = git_dir.join("index.aside");
-    let wt_wip = |g: &GraphPayload| g.rows.iter().find_map(|row| row.wip.as_ref().filter(|w| w.worktree_name.is_some()).cloned());
+    let wt_wip = |g: &GraphPayload| {
+        g.rows.iter().find_map(|row| row.wip.as_ref().filter(|w| w.worktree_name.is_some()).cloned())
+    };
     let cache = Arc::new(WipCache::default());
     let opts = || BuildOptions { wip_cache: Some(cache.clone()), rescan: true, ..Default::default() };
 

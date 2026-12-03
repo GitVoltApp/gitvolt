@@ -6,15 +6,19 @@
 //! and waits on a channel for the completion handler. The main thread never waits: the panel
 //! starts and returns. `runModal` would spin a nested run loop inside winit's and CEF's.
 
-use super::{ArgStyle, ExecArg, LaunchCommand, Opener, OpenerKind, CHOOSER_ID};
+use super::{ArgStyle, CHOOSER_ID, ExecArg, LaunchCommand, Opener, OpenerKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{Sender, channel};
 
 /// Runs `show` on the main thread through `run_on_main` and waits for the folder or app it sends
 /// back. `None` when the user cancels, when `show` or its job is dropped without answering, and
 /// at once when another panel is open (`busy`).
-fn ask(busy: &AtomicBool, run_on_main: impl FnOnce(Box<dyn FnOnce() + Send>), show: impl FnOnce(Sender<Option<PathBuf>>) + Send + 'static) -> Option<PathBuf> {
+fn ask(
+    busy: &AtomicBool,
+    run_on_main: impl FnOnce(Box<dyn FnOnce() + Send>),
+    show: impl FnOnce(Sender<Option<PathBuf>>) + Send + 'static,
+) -> Option<PathBuf> {
     if busy.swap(true, Ordering::AcqRel) {
         // Info, not debug: after a panel that never answers, this line is the only trace.
         tracing::info!("a panel is still open, so this request gets nothing");
@@ -48,8 +52,12 @@ pub(super) fn pick_folder(start: Option<&Path>) -> Option<PathBuf> {
 /// launch to LaunchServices, so the app gets the user's session environment, and `hook` only
 /// adjusts `open` itself.
 #[cfg(target_os = "macos")]
-pub(super) fn open_with_chosen_app(file: &Path, hook: &dyn Fn(&mut std::process::Command)) -> Result<(), crate::error::GbError> {
-    let chosen = ask(&PANEL_OPEN, on_main_queue, |reply| show_panel(Choose::App, Some(Path::new("/Applications")), reply));
+pub(super) fn open_with_chosen_app(
+    file: &Path,
+    hook: &dyn Fn(&mut std::process::Command),
+) -> Result<(), crate::error::GbError> {
+    let chosen =
+        ask(&PANEL_OPEN, on_main_queue, |reply| show_panel(Choose::App, Some(Path::new("/Applications")), reply));
     match chosen {
         Some(app) => super::spawn_detached_with(&open_with_command(&app, file), hook),
         None => Ok(()),
@@ -161,7 +169,8 @@ mod tests {
         }
         let buf = Buf::default();
         let out = buf.clone();
-        let sub = tracing_subscriber::fmt().with_writer(move || out.clone()).with_ansi(false).with_max_level(level).finish();
+        let sub =
+            tracing_subscriber::fmt().with_writer(move || out.clone()).with_ansi(false).with_max_level(level).finish();
         tracing::subscriber::with_default(sub, run);
         String::from_utf8(buf.0.lock().unwrap().clone()).unwrap()
     }
@@ -169,7 +178,9 @@ mod tests {
     #[test]
     fn a_request_turned_away_by_an_open_panel_says_so() {
         let busy = AtomicBool::new(true);
-        let text = logged(tracing::Level::INFO, || assert_eq!(ask(&busy, |_| panic!("a second panel was shown"), |_| {}), None));
+        let text = logged(tracing::Level::INFO, || {
+            assert_eq!(ask(&busy, |_| panic!("a second panel was shown"), |_| {}), None)
+        });
         assert!(text.contains("INFO") && text.contains("a panel is still open"), "{text}");
     }
 
@@ -204,7 +215,13 @@ mod tests {
             let _ = reply.send(Some(PathBuf::from("/Users/ada/repos")));
         });
         assert_eq!(picked, Some(PathBuf::from("/Users/ada/repos")));
-        assert_eq!(ask(&busy, on_this_thread, |reply| { let _ = reply.send(None); }), None, "cancelled");
+        assert_eq!(
+            ask(&busy, on_this_thread, |reply| {
+                let _ = reply.send(None);
+            }),
+            None,
+            "cancelled"
+        );
     }
 
     #[test]
@@ -220,7 +237,15 @@ mod tests {
         let busy = AtomicBool::new(false);
         let (jobs, pending) = channel::<Box<dyn FnOnce() + Send>>();
         std::thread::scope(|s| {
-            let first = s.spawn(|| ask(&busy, |job| jobs.send(job).unwrap(), |reply| { let _ = reply.send(Some(PathBuf::from("/w/first"))); }));
+            let first = s.spawn(|| {
+                ask(
+                    &busy,
+                    |job| jobs.send(job).unwrap(),
+                    |reply| {
+                        let _ = reply.send(Some(PathBuf::from("/w/first")));
+                    },
+                )
+            });
             let open_panel = pending.recv().unwrap();
             assert_eq!(ask(&busy, |_| panic!("a second panel was shown"), |_| {}), None);
             open_panel();
@@ -233,7 +258,11 @@ mod tests {
     fn the_chosen_app_opens_the_file_by_the_apps_path() {
         let cmd = open_with_command(Path::new("/Applications/Xcode.app"), Path::new("/r/-a b.swift"));
         assert_eq!(cmd.program, PathBuf::from("/usr/bin/open"));
-        assert_eq!(cmd.args, ["-a", "/Applications/Xcode.app", "/r/-a b.swift"].map(std::ffi::OsString::from), "the file is one absolute argument, never an option");
+        assert_eq!(
+            cmd.args,
+            ["-a", "/Applications/Xcode.app", "/r/-a b.swift"].map(std::ffi::OsString::from),
+            "the file is one absolute argument, never an option"
+        );
     }
 
     #[cfg(target_os = "macos")]

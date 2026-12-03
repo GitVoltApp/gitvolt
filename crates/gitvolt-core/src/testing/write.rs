@@ -2,7 +2,7 @@
 //! and a request sent the way the UI sends it (JSON, through `dispatch`), so every test also
 //! checks the request's serde shape.
 
-use super::{isolated_git_env, TestRepo};
+use super::{TestRepo, isolated_git_env};
 use crate::api::{Api, Request};
 use crate::error::GbError;
 use crate::git::GitCli;
@@ -18,7 +18,8 @@ pub struct WriteEnv {
 impl WriteEnv {
     pub fn new() -> Self {
         let data = tempfile::tempdir().expect("data dir");
-        let api = Api::new(GitCli::new(Arc::new(CommandLog::new(500))).with_env(isolated_git_env()), None).with_data_dir(data.path().to_path_buf());
+        let api = Api::new(GitCli::new(Arc::new(CommandLog::new(500))).with_env(isolated_git_env()), None)
+            .with_data_dir(data.path().to_path_buf());
         Self { api, data }
     }
 

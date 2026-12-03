@@ -4,8 +4,8 @@
 use crate::presets::{Matcher, PresetAction, Rule};
 use crate::testkit::{local, worktree};
 use crate::view::ViewSpec;
-use crate::walk::{walk, CommitMeta, WalkOptions};
-use crate::{assemble, graph_tips, preview, GraphInput, Oid, RefIn};
+use crate::walk::{CommitMeta, WalkOptions, walk};
+use crate::{GraphInput, Oid, RefIn, assemble, graph_tips, preview};
 use std::time::{Duration, Instant};
 
 const UNITS: usize = 1000;
@@ -47,13 +47,26 @@ fn window() -> (GraphInput, Vec<CommitMeta>) {
         }
         refs.push(RefIn { target: tip, ..local(&name, 0) });
         for k in 0..TRUNK_STEP {
-            trunk = if k == 0 && i % 2 == 0 { add(vec![trunk, tip], "lead@example.com", &format!("Merge branch '{name}'")) } else { add(vec![trunk], "lead@example.com", &format!("Trunk {i}.{k}")) };
+            trunk = if k == 0 && i % 2 == 0 {
+                add(vec![trunk, tip], "lead@example.com", &format!("Merge branch '{name}'"))
+            } else {
+                add(vec![trunk], "lead@example.com", &format!("Trunk {i}.{k}"))
+            };
         }
     }
     refs.push(RefIn { target: trunk, ..local("main", 0) });
     let mut wt = worktree("/demo/x", 0, "main", true);
     wt.head = Some(trunk);
-    let input = GraphInput { refs: crate::RefsIn { refs, head: crate::HeadIn { branch: wt.branch.clone(), target: Some(trunk), detached: false, unborn: false }, ..Default::default() }, worktrees: vec![wt], workdir: "/demo/x".into(), ..Default::default() };
+    let input = GraphInput {
+        refs: crate::RefsIn {
+            refs,
+            head: crate::HeadIn { branch: wt.branch.clone(), target: Some(trunk), detached: false, unborn: false },
+            ..Default::default()
+        },
+        worktrees: vec![wt],
+        workdir: "/demo/x".into(),
+        ..Default::default()
+    };
     commits.reverse();
     (input, commits)
 }
@@ -65,13 +78,24 @@ fn a_large_window_with_many_branches_stays_linear() {
     assert!(total >= 20_000, "{total}");
     let store: std::collections::HashMap<Oid, CommitMeta> = commits.into_iter().map(|c| (c.id, c)).collect();
     let tips = graph_tips(&input.refs, &input.worktrees);
-    let walked = walk(&tips, &WalkOptions { limit: total, ..Default::default() }, |id| Ok::<_, ()>(store.get(&id).cloned())).unwrap();
+    let walked =
+        walk(&tips, &WalkOptions { limit: total, ..Default::default() }, |id| Ok::<_, ()>(store.get(&id).cloned()))
+            .unwrap();
     assert_eq!(walked.commits.len(), total);
 
     let plain = assemble(&input, &walked).unwrap();
 
-    let rules = vec![Rule { action: PresetAction::Show, matcher: Matcher::Trunk }, Rule { action: PresetAction::Hide, matcher: Matcher::NameMatches { patterns: "hide/*".into() } }];
-    let spec = ViewSpec { rules, otherwise: PresetAction::Collapse, fold_merged: true, ghost_lines: true, ..Default::default() };
+    let rules = vec![
+        Rule { action: PresetAction::Show, matcher: Matcher::Trunk },
+        Rule { action: PresetAction::Hide, matcher: Matcher::NameMatches { patterns: "hide/*".into() } },
+    ];
+    let spec = ViewSpec {
+        rules,
+        otherwise: PresetAction::Collapse,
+        fold_merged: true,
+        ghost_lines: true,
+        ..Default::default()
+    };
     let mut viewed = input.clone();
     viewed.view = Some(spec);
     let g = assemble(&viewed, &walked).unwrap();

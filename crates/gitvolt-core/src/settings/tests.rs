@@ -2,7 +2,8 @@ use super::*;
 
 #[test]
 fn a_tab_keeps_its_active_worktree_and_old_tabs_have_none() {
-    let t: TabState = serde_json::from_value(serde_json::json!({"id": "t", "kind": "repo", "path": "/r", "alias": null})).unwrap();
+    let t: TabState =
+        serde_json::from_value(serde_json::json!({"id": "t", "kind": "repo", "path": "/r", "alias": null})).unwrap();
     assert_eq!(t.worktree, None);
     let t = TabState { worktree: Some("/r-x".into()), ..t };
     assert_eq!(serde_json::to_value(&t).unwrap()["worktree"], "/r-x");
@@ -23,7 +24,13 @@ fn file_colours_round_trip_through_the_file() {
     let dir = tempfile::tempdir().unwrap();
     let store = SettingsStore::open(dir.path());
     let mut p = store.active_profile();
-    let scope = FileScope { id: "s1".into(), name: "Tests".into(), tint: "green".into(), patterns: vec!["**/tests/**".into(), "!**/tests/fixtures/**".into()], start_collapsed: true };
+    let scope = FileScope {
+        id: "s1".into(),
+        name: "Tests".into(),
+        tint: "green".into(),
+        patterns: vec!["**/tests/**".into(), "!**/tests/fixtures/**".into()],
+        start_collapsed: true,
+    };
     p.file_colours.insert("/r/.git".into(), vec![scope.clone()]);
     store.save_profile(p).unwrap();
     store.flush_now().unwrap();
@@ -44,8 +51,17 @@ fn tab_groups_and_saved_groups_round_trip_through_the_file() {
     let dir = tempfile::tempdir().unwrap();
     let store = SettingsStore::open(dir.path());
     let mut p = store.active_profile();
-    p.tabs = ["t1", "t2"].iter().map(|id| TabState { id: (*id).into(), path: Some(format!("/r/{id}")), ..Default::default() }).collect();
-    p.tab_groups = vec![TabGroup { id: "g1".into(), name: "Backend".into(), color: "blue".into(), collapsed: true, tabs: vec!["t1".into(), "t2".into()] }];
+    p.tabs = ["t1", "t2"]
+        .iter()
+        .map(|id| TabState { id: (*id).into(), path: Some(format!("/r/{id}")), ..Default::default() })
+        .collect();
+    p.tab_groups = vec![TabGroup {
+        id: "g1".into(),
+        name: "Backend".into(),
+        color: "blue".into(),
+        collapsed: true,
+        tabs: vec!["t1".into(), "t2".into()],
+    }];
     p.saved_groups = vec![SavedTabGroup {
         id: "g2".into(),
         name: String::new(),
@@ -107,7 +123,11 @@ fn concurrent_saves_from_two_stores_always_leave_valid_json() {
     }
     reader.join().unwrap();
     read(&path);
-    let leftovers: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).collect();
+    let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
     assert!(leftovers.is_empty(), "no temp file is left behind: {leftovers:?}");
 }
 
@@ -187,7 +207,22 @@ fn flush_writes_versioned_files_that_reload() {
     let mut p = store.active_profile();
     p.repos_folder = Some("/home/u/repos".into());
     p.right_panel_width = Some(420);
-    p.repos.insert("/r".into(), RepoSettings { columns: Some(ColumnPrefsDto { labels: 200, graph: None, author: 160, date: 170, sha: 90, message: Some(333) }), branch_update: Some(crate::forge::BranchUpdate::Merge), forge_account: Some("gitlab.example.com#42".into()), ..Default::default() });
+    p.repos.insert(
+        "/r".into(),
+        RepoSettings {
+            columns: Some(ColumnPrefsDto {
+                labels: 200,
+                graph: None,
+                author: 160,
+                date: 170,
+                sha: 90,
+                message: Some(333),
+            }),
+            branch_update: Some(crate::forge::BranchUpdate::Merge),
+            forge_account: Some("gitlab.example.com#42".into()),
+            ..Default::default()
+        },
+    );
     p.repos.insert("/s".into(), RepoSettings::default());
     store.save_profile(p).unwrap();
     store.flush_now().unwrap();
@@ -208,8 +243,16 @@ fn flush_writes_versioned_files_that_reload() {
     assert_eq!(again.profile.repos_folder.as_deref(), Some("/home/u/repos"));
     assert_eq!(again.profile.right_panel_width, Some(420));
     assert_eq!(again.profile.repos["/r"].columns.as_ref().unwrap().sha, 90, "a saved SHA width survives a reload");
-    assert_eq!(again.profile.repos["/r"].branch_update, Some(crate::forge::BranchUpdate::Merge), "the merge panel's last update way survives a reload");
-    assert_eq!(again.profile.repos["/r"].forge_account.as_deref(), Some("gitlab.example.com#42"), "the repository's forge account survives a reload");
+    assert_eq!(
+        again.profile.repos["/r"].branch_update,
+        Some(crate::forge::BranchUpdate::Merge),
+        "the merge panel's last update way survives a reload"
+    );
+    assert_eq!(
+        again.profile.repos["/r"].forge_account.as_deref(),
+        Some("gitlab.example.com#42"),
+        "the repository's forge account survives a reload"
+    );
 }
 
 #[test]
@@ -273,7 +316,12 @@ fn corrupt_file_is_set_aside_and_defaults_load() {
     std::fs::write(dir.path().join("settings.json"), b"{ not json").unwrap();
     let st = SettingsStore::open(dir.path()).state();
     assert_eq!(st.settings.commit_limit, 2000);
-    let aside: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("settings.json.corrupt-")).collect();
+    let aside: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("settings.json.corrupt-"))
+        .collect();
     assert_eq!(aside.len(), 1, "the unreadable file is kept, not overwritten");
 }
 
@@ -309,7 +357,12 @@ fn corrupt_profile_is_set_aside() {
     std::fs::write(pdir.join("profile.json"), br#"{"version": 1, "tabs": "not a list"}"#).unwrap();
     let st = SettingsStore::open(dir.path()).state();
     assert_eq!(st.profile.id, DEFAULT_PROFILE_ID);
-    assert!(std::fs::read_dir(&pdir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("profile.json.corrupt-")));
+    assert!(
+        std::fs::read_dir(&pdir)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("profile.json.corrupt-"))
+    );
 }
 
 /// A file that exists but can't be read (EACCES here; EIO alike) is never written over: the
@@ -346,7 +399,11 @@ fn unreadable_files_are_never_overwritten() {
     lock(&profile, 0o644);
     assert_eq!(read(&settings)["commitLimit"], 500, "the user's settings file is untouched");
     assert_eq!(read(&profile)["name"], "Mine", "the user's profile file is untouched");
-    let names: Vec<String> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
     assert_eq!(names.iter().filter(|n| n.starts_with("settings.json")).count(), 1, "{names:?}");
 }
 
@@ -430,7 +487,12 @@ fn newer_version_is_set_aside() {
     std::fs::write(dir.path().join("settings.json"), br#"{"version": 99, "commitLimit": 500}"#).unwrap();
     let st = SettingsStore::open(dir.path()).state();
     assert_eq!(st.settings.commit_limit, 2000);
-    assert!(std::fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("settings.json.v99-")));
+    assert!(
+        std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("settings.json.v99-"))
+    );
 }
 
 #[test]
@@ -438,7 +500,11 @@ fn missing_fields_take_defaults_and_unknown_fields_are_ignored() {
     let dir = tempfile::tempdir().unwrap();
     // `zoom` and `diffMode` are unknown here: those view preferences stay in the UI's
     // localStorage.
-    std::fs::write(dir.path().join("settings.json"), br#"{"version": 1, "commitLimit": 500, "zoom": 150, "someFutureField": true}"#).unwrap();
+    std::fs::write(
+        dir.path().join("settings.json"),
+        br#"{"version": 1, "commitLimit": 500, "zoom": 150, "someFutureField": true}"#,
+    )
+    .unwrap();
     let st = SettingsStore::open(dir.path()).state();
     assert_eq!(st.settings.commit_limit, 500);
     assert_eq!(st.settings.theme, "default-dark");
@@ -550,7 +616,8 @@ fn custom_themes_default_empty_and_round_trip() {
     let s: AppSettings = serde_json::from_value(v).unwrap();
     assert!(s.custom_themes.is_empty());
 
-    let theme = r##"{"id":"custom-0a1b2c3d","name":"Nord (Custom)","base":"nord","colors":{"app-bg0":"#2e3440"},"graph":[]}"##;
+    let theme =
+        r##"{"id":"custom-0a1b2c3d","name":"Nord (Custom)","base":"nord","colors":{"app-bg0":"#2e3440"},"graph":[]}"##;
     let theme: serde_json::Value = serde_json::from_str(theme).unwrap();
     let mut v = serde_json::to_value(AppSettings::default()).unwrap();
     v["customThemes"] = serde_json::Value::Array(vec![theme.clone()]);
@@ -577,7 +644,9 @@ fn closed_tabs_are_capped_keeping_the_newest() {
 fn recent_repos_keep_pinned_and_cap_the_rest() {
     let store = SettingsStore::in_memory();
     let mut p = store.active_profile();
-    p.recent = (0..60).map(|i| RecentRepo { path: format!("/r/{i}"), name: format!("r{i}"), pinned: i == 59, opened_at: 1000 - i }).collect();
+    p.recent = (0..60)
+        .map(|i| RecentRepo { path: format!("/r/{i}"), name: format!("r{i}"), pinned: i == 59, opened_at: 1000 - i })
+        .collect();
     store.save_profile(p).unwrap();
     let p = store.active_profile();
     assert_eq!(p.recent.len(), MAX_RECENT);
@@ -592,7 +661,11 @@ fn profiles_create_switch_delete() {
     let st = store.switch_profile(&work.id).unwrap();
     assert_eq!(st.profile.id, work.id);
     assert_eq!(st.settings.active_profile, work.id);
-    assert_eq!(store.delete_profile(&work.id).unwrap_err().kind, GbErrorKind::InvalidInput, "can't delete the active profile");
+    assert_eq!(
+        store.delete_profile(&work.id).unwrap_err().kind,
+        GbErrorKind::InvalidInput,
+        "can't delete the active profile"
+    );
     store.switch_profile(DEFAULT_PROFILE_ID).unwrap();
     let left = store.delete_profile(&work.id).unwrap();
     assert_eq!(left.len(), 1);
@@ -658,7 +731,12 @@ fn reset_restores_a_fresh_default_state() {
 
 #[test]
 fn ts_shapes_are_camel_case() {
-    assert!(serde_json::to_value(FileScope { start_collapsed: true, ..Default::default() }).unwrap().get("startCollapsed").is_some());
+    assert!(
+        serde_json::to_value(FileScope { start_collapsed: true, ..Default::default() })
+            .unwrap()
+            .get("startCollapsed")
+            .is_some()
+    );
     assert_eq!(serde_json::to_value(Profile::default()).unwrap()["fileColours"], serde_json::json!({}));
     let v = serde_json::to_value(PinSetting::Ref { name: "refs/remotes/origin/main".into() }).unwrap();
     assert_eq!(v, serde_json::json!({"kind": "ref", "name": "refs/remotes/origin/main"}));
@@ -666,7 +744,10 @@ fn ts_shapes_are_camel_case() {
     assert_eq!(serde_json::to_value(DateFormat::Ymd24h).unwrap(), "ymd24h");
     assert_eq!(serde_json::to_value(DateFormat::DmyDot24h).unwrap(), "dmydot24h");
     // The editor setting is an opener id (from `listOpeners`) or a custom template.
-    assert_eq!(serde_json::to_value(EditorChoice::Opener { id: "jetbrains-phpstorm".into() }).unwrap(), serde_json::json!({"kind": "opener", "id": "jetbrains-phpstorm"}));
+    assert_eq!(
+        serde_json::to_value(EditorChoice::Opener { id: "jetbrains-phpstorm".into() }).unwrap(),
+        serde_json::json!({"kind": "opener", "id": "jetbrains-phpstorm"})
+    );
     assert_eq!(
         serde_json::to_value(EditorChoice::Custom { template: "subl {file}:{line}".into() }).unwrap(),
         serde_json::json!({"kind": "custom", "template": "subl {file}:{line}"})
@@ -685,14 +766,20 @@ fn the_sync_button_defaults_to_fetch_all() {
 // --- branch presets ---
 #[test]
 fn presets_settings_default_and_round_trip() {
-    use gitvolt_graph::{Author, BranchPicks, BranchPreset, CollapsePlacement, Matcher, PresetAction, PresetScope, Rule};
+    use gitvolt_graph::{
+        Author, BranchPicks, BranchPreset, CollapsePlacement, Matcher, PresetAction, PresetScope, Rule,
+    };
     let s = AppSettings::default();
     assert_eq!(s.builtin_presets.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["all", "all-collapsed", "mine"]);
     assert!(s.builtin_presets.iter().all(|p| p.in_cycle));
     assert!(s.collapse_hover_open);
     assert_eq!(s.collapse_placement, CollapsePlacement::KeepDateOrder);
     let old: AppSettings = serde_json::from_value(serde_json::json!({"version": SETTINGS_VERSION})).unwrap();
-    assert_eq!((old.builtin_presets, old.collapse_hover_open), (s.builtin_presets.clone(), true), "a file from before presets gets the defaults");
+    assert_eq!(
+        (old.builtin_presets, old.collapse_hover_open),
+        (s.builtin_presets.clone(), true),
+        "a file from before presets gets the defaults"
+    );
     assert!(serde_json::to_value(&s).unwrap().get("branchPresets").is_none(), "no presets: not written");
 
     let preset = |id: &str| BranchPreset {
@@ -700,7 +787,10 @@ fn presets_settings_default_and_round_trip() {
         name: "Mine, others folded".into(),
         color: "green".into(),
         scope: PresetScope::Repo,
-        rules: vec![Rule { action: PresetAction::Show, matcher: Matcher::CommitsBy { author: Author::Me } }, Rule { action: PresetAction::Collapse, matcher: Matcher::NameMatches { patterns: "feature/*".into() } }],
+        rules: vec![
+            Rule { action: PresetAction::Show, matcher: Matcher::CommitsBy { author: Author::Me } },
+            Rule { action: PresetAction::Collapse, matcher: Matcher::NameMatches { patterns: "feature/*".into() } },
+        ],
         otherwise: PresetAction::Hide,
         fold_merged: true,
         ghost_lines: false,
@@ -711,7 +801,11 @@ fn presets_settings_default_and_round_trip() {
         branch_preset: Some("custom".into()),
         branch_presets: vec![preset("p1")],
         custom_preset: Some(preset("custom")),
-        branch_picks: [("custom".to_string(), BranchPicks { shown: vec!["spike/x".into()], hidden: vec!["bot/y".into()], ..Default::default() })].into(),
+        branch_picks: [(
+            "custom".to_string(),
+            BranchPicks { shown: vec!["spike/x".into()], hidden: vec!["bot/y".into()], ..Default::default() },
+        )]
+        .into(),
         trunk_patterns: vec!["release/*".into()],
         ..Default::default()
     };
@@ -719,7 +813,10 @@ fn presets_settings_default_and_round_trip() {
     p.repos.insert("/r".into(), repo);
     let json = serde_json::to_value(&p).unwrap();
     assert_eq!(json["repos"]["/r"]["branchPicks"]["custom"]["hidden"], serde_json::json!(["bot/y"]));
-    assert_eq!(json["repos"]["/r"]["customPreset"]["rules"][0]["matcher"], serde_json::json!({"kind": "commitsBy", "author": {"kind": "me"}}));
+    assert_eq!(
+        json["repos"]["/r"]["customPreset"]["rules"][0]["matcher"],
+        serde_json::json!({"kind": "commitsBy", "author": {"kind": "me"}})
+    );
     assert_eq!(serde_json::from_value::<Profile>(json).unwrap(), p);
     let mut old = serde_json::to_value(preset("p2")).unwrap();
     old.as_object_mut().unwrap().remove("ghostPicks");

@@ -9,10 +9,10 @@
 use crate::api::Api;
 use crate::error::{GbError, GbErrorKind};
 use crate::git::GitInvocation;
-use crate::graph::{to_oid, Oid};
+use crate::graph::{Oid, to_oid};
 use crate::refs::read_refs;
 use crate::snapshot::graph_tips;
-use crate::walk::{walk_by_date, WalkOptions};
+use crate::walk::{WalkOptions, walk_by_date};
 use crate::worktree::list_worktrees;
 use gix::ObjectId;
 use serde::Serialize;
@@ -95,7 +95,8 @@ impl PathIndex {
         let repo = &repo;
         let mut paths = seed.map(|s| s.index.paths.clone()).unwrap_or_default();
         let mut intern = seed.map(|s| s.index.intern.clone()).unwrap_or_default();
-        let prev: HashMap<ObjectId, &Vec<u32>> = seed.map(|s| s.ids.iter().copied().zip(&s.index.by_commit).collect()).unwrap_or_default();
+        let prev: HashMap<ObjectId, &Vec<u32>> =
+            seed.map(|s| s.ids.iter().copied().zip(&s.index.by_commit).collect()).unwrap_or_default();
         let mut state = gix::diff::tree::State::default();
         let mut diffed = 0;
         let by_commit = ids
@@ -116,7 +117,9 @@ impl PathIndex {
                     .filter_map(|ch| {
                         use gix::diff::tree::recorder::Change as C;
                         let (path, mode) = match ch {
-                            C::Addition { path, entry_mode, .. } | C::Deletion { path, entry_mode, .. } | C::Modification { path, entry_mode, .. } => (path, entry_mode),
+                            C::Addition { path, entry_mode, .. }
+                            | C::Deletion { path, entry_mode, .. }
+                            | C::Modification { path, entry_mode, .. } => (path, entry_mode),
                         };
                         (!mode.is_tree()).then(|| {
                             let p = String::from_utf8_lossy(path).to_lowercase();
@@ -144,7 +147,12 @@ impl PathIndex {
     /// Positions (in the snapshot's commits) whose changed paths contain `q_lower`.
     pub fn matching(&self, q_lower: &str) -> Vec<usize> {
         let hit: Vec<bool> = self.paths.iter().map(|p| p.contains(q_lower)).collect();
-        self.by_commit.iter().enumerate().filter(|(_, ps)| ps.iter().any(|&i| hit[i as usize])).map(|(c, _)| c).collect()
+        self.by_commit
+            .iter()
+            .enumerate()
+            .filter(|(_, ps)| ps.iter().any(|&i| hit[i as usize]))
+            .map(|(c, _)| c)
+            .collect()
     }
 
     /// How many commits this index's build diffed itself.
@@ -155,7 +163,12 @@ impl PathIndex {
 
 /// Records `id`'s changes against its first parent (the empty tree for a root commit) into
 /// `recorder`, rename detection off.
-fn changed_paths(repo: &gix::Repository, id: ObjectId, state: &mut gix::diff::tree::State, recorder: &mut gix::diff::tree::Recorder) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+fn changed_paths(
+    repo: &gix::Repository,
+    id: ObjectId,
+    state: &mut gix::diff::tree::State,
+    recorder: &mut gix::diff::tree::Recorder,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let commit = repo.find_commit(id)?;
     let tree = repo.find_tree(commit.tree_id()?)?;
     let parent = match commit.parent_ids().next() {
@@ -217,7 +230,8 @@ fn commit_by_prefix(repo: &gix::Repository, hex: &str) -> ByPrefix {
     if repo.objects.lookup_prefix(prefix, Some(&mut candidates)).is_err() {
         return ByPrefix::None;
     }
-    let mut commits = candidates.into_iter().filter(|id| repo.find_header(*id).is_ok_and(|h| h.kind() == gix::object::Kind::Commit));
+    let mut commits =
+        candidates.into_iter().filter(|id| repo.find_header(*id).is_ok_and(|h| h.kind() == gix::object::Kind::Commit));
     match (commits.next(), commits.next()) {
         (Some(id), None) => ByPrefix::One(id),
         (Some(_), Some(_)) => ByPrefix::Ambiguous,
@@ -257,7 +271,12 @@ fn parse_log(out: &[u8]) -> Vec<HistoryHit> {
         .lines()
         .filter_map(|l| {
             let mut f = l.split('\0');
-            Some(HistoryHit { id: f.next()?.to_string(), time: f.next()?.parse().ok()?, author: f.next()?.to_string(), summary: f.next().unwrap_or("").to_string() })
+            Some(HistoryHit {
+                id: f.next()?.to_string(),
+                time: f.next()?.parse().ok()?,
+                author: f.next()?.to_string(),
+                summary: f.next().unwrap_or("").to_string(),
+            })
         })
         .collect()
 }
@@ -305,9 +324,11 @@ impl Api {
                 let ids = s.ids.clone();
                 let seed = s.build_seed();
                 async move {
-                    tokio::task::spawn_blocking(move || Arc::new(PathIndex::build(&repo.to_thread_local(), &ids, seed.as_ref())))
-                        .await
-                        .map_err(|e| GbError::other(format!("path index failed: {e}")))
+                    tokio::task::spawn_blocking(move || {
+                        Arc::new(PathIndex::build(&repo.to_thread_local(), &ids, seed.as_ref()))
+                    })
+                    .await
+                    .map_err(|e| GbError::other(format!("path index failed: {e}")))
                 }
             })
             .await?;
@@ -332,7 +353,9 @@ impl Api {
                 Ok(id) => id.detach(),
                 Err(_) => match commit_by_prefix(&repo, &sha) {
                     ByPrefix::One(id) => id,
-                    ByPrefix::Ambiguous => return Ok(LocateResult { found: false, limit: None, id: None, ambiguous: true }),
+                    ByPrefix::Ambiguous => {
+                        return Ok(LocateResult { found: false, limit: None, id: None, ambiguous: true });
+                    }
                     ByPrefix::None => return Err(not_found()),
                 },
             };
@@ -344,10 +367,13 @@ impl Api {
             let stash_ids: HashSet<Oid> = refs.stashes.iter().map(|x| to_oid(x.id)).collect();
             let tips = graph_tips(refs, &worktrees);
             // The order the graph's walk collects commits in: a window of `i + 1` holds commit `i`.
-            let (collected, _) = walk_by_date(&repo, &tips, &WalkOptions { limit: LOCATE_LIMIT, first_parent_only: stash_ids })?;
+            let (collected, _) =
+                walk_by_date(&repo, &tips, &WalkOptions { limit: LOCATE_LIMIT, first_parent_only: stash_ids })?;
             let wanted = to_oid(target);
             Ok(match collected.iter().position(|c| c.id == wanted) {
-                Some(i) => LocateResult { found: true, limit: Some((i + 1).max(s.ids.len()) as u32), id, ambiguous: false },
+                Some(i) => {
+                    LocateResult { found: true, limit: Some((i + 1).max(s.ids.len()) as u32), id, ambiguous: false }
+                }
                 None => LocateResult { found: false, limit: None, id, ambiguous: false },
             })
         })
@@ -370,33 +396,45 @@ impl Api {
         // so they're dropped from the results.
         let worktrees = list_worktrees(&h.workdir).await?;
         let repo = h.repo.clone();
-        let (extra_tips, stash_parts) = tokio::task::spawn_blocking(move || -> Result<(Vec<String>, HashSet<ObjectId>), GbError> {
-            let repo = repo.to_thread_local();
-            let refs = read_refs(&repo)?;
-            // HEAD by id, not by name: an unborn HEAD would make `log HEAD` fail.
-            let mut tips: Vec<String> = refs.head.target.into_iter().chain(worktrees.iter().filter_map(|w| w.head)).map(|o| o.to_string()).collect();
-            let mut parts = HashSet::new();
-            for st in &refs.stashes {
-                tips.push(st.id.to_string());
-                if let Ok(c) = repo.find_commit(st.id) {
-                    parts.extend(c.parent_ids().skip(1).map(|p| p.detach()));
+        let (extra_tips, stash_parts) =
+            tokio::task::spawn_blocking(move || -> Result<(Vec<String>, HashSet<ObjectId>), GbError> {
+                let repo = repo.to_thread_local();
+                let refs = read_refs(&repo)?;
+                // HEAD by id, not by name: an unborn HEAD would make `log HEAD` fail.
+                let mut tips: Vec<String> = refs
+                    .head
+                    .target
+                    .into_iter()
+                    .chain(worktrees.iter().filter_map(|w| w.head))
+                    .map(|o| o.to_string())
+                    .collect();
+                let mut parts = HashSet::new();
+                for st in &refs.stashes {
+                    tips.push(st.id.to_string());
+                    if let Ok(c) = repo.find_commit(st.id) {
+                        parts.extend(c.parent_ids().skip(1).map(|p| p.detach()));
+                    }
                 }
-            }
-            Ok((tips, parts))
-        })
-        .await
-        .map_err(|e| GbError::other(format!("search failed: {e}")))??;
+                Ok((tips, parts))
+            })
+            .await
+            .map_err(|e| GbError::other(format!("search failed: {e}")))??;
         // Up to the whole window can match too: ask for enough to still have HISTORY_MAX beyond it.
         let max = format!("-n{}", HISTORY_MAX + s.ids.len());
         let grep = format!("--grep={q}");
         let glob = format!(":(icase)*{}*", glob_escape(q));
-        let mut common: Vec<&str> = vec!["log", "--no-show-signature", LOG_FORMAT, max.as_str(), "--branches", "--remotes", "--tags"];
+        let mut common: Vec<&str> =
+            vec!["log", "--no-show-signature", LOG_FORMAT, max.as_str(), "--branches", "--remotes", "--tags"];
         common.extend(extra_tips.iter().map(String::as_str));
-        let by_msg = self.cli.run(GitInvocation::new(&h.workdir, common.iter().copied().chain(["-i", "-F", grep.as_str(), "--"])));
+        let by_msg = self
+            .cli
+            .run(GitInvocation::new(&h.workdir, common.iter().copied().chain(["-i", "-F", grep.as_str(), "--"])));
         let by_path = self.cli.run(GitInvocation::new(&h.workdir, common.iter().copied().chain(["--", glob.as_str()])));
         let (a, b) = tokio::join!(by_msg, by_path);
         let loaded: HashSet<ObjectId> = s.ids.iter().copied().collect();
-        let skip = |hit: &HistoryHit| ObjectId::from_hex(hit.id.as_bytes()).is_ok_and(|o| loaded.contains(&o) || stash_parts.contains(&o));
+        let skip = |hit: &HistoryHit| {
+            ObjectId::from_hex(hit.id.as_bytes()).is_ok_and(|o| loaded.contains(&o) || stash_parts.contains(&o))
+        };
         let mut seen = HashSet::new();
         let mut hits: Vec<HistoryHit> = parse_log(&a?.stdout)
             .into_iter()

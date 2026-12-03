@@ -1,21 +1,42 @@
 use crate::api::Api;
 use crate::error::GbErrorKind;
 use crate::events::AppEvent;
-use crate::testing::state::RepoState;
 use crate::testing::TestRepo;
+use crate::testing::state::RepoState;
 use crate::write::test_support::{api, call, halves, journal_step, open, open_at, repo, wt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::Path;
 
-async fn commit_at(api: &Api, id: u32, dir: &Path, summary: &str, description: &str, amend: bool, stage_all: bool) -> Result<Value, crate::error::GbError> {
+async fn commit_at(
+    api: &Api,
+    id: u32,
+    dir: &Path,
+    summary: &str,
+    description: &str,
+    amend: bool,
+    stage_all: bool,
+) -> Result<Value, crate::error::GbError> {
     call(api, "commit", json!({ "repo": id, "worktree": wt(dir), "summary": summary, "description": description, "amend": amend, "stageAll": stage_all, "expect": {} })).await
 }
 
-async fn commit(api: &Api, id: u32, r: &TestRepo, summary: &str, amend: bool, stage_all: bool) -> Result<Value, crate::error::GbError> {
+async fn commit(
+    api: &Api,
+    id: u32,
+    r: &TestRepo,
+    summary: &str,
+    amend: bool,
+    stage_all: bool,
+) -> Result<Value, crate::error::GbError> {
     commit_at(api, id, r.path(), summary, "", amend, stage_all).await
 }
 
-async fn round_trip(api: &Api, id: u32, r: &TestRepo, run: impl std::future::Future<Output = Result<Value, crate::error::GbError>>, label: &str) -> Value {
+async fn round_trip(
+    api: &Api,
+    id: u32,
+    r: &TestRepo,
+    run: impl std::future::Future<Output = Result<Value, crate::error::GbError>>,
+    label: &str,
+) -> Value {
     let before = RepoState::capture(r);
     let res = run.await.unwrap();
     assert_eq!(res["journal"]["undo"]["label"], label, "{res}");
@@ -105,7 +126,11 @@ async fn edit_head_message_amends_only_the_message() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let head = r.git(&["rev-parse", "HEAD"]);
-    let edit = call(&api, "editHeadMessage", json!({ "repo": id, "worktree": wt(r.path()), "message": "one\n\nwith a body", "expect": { "head": head } }));
+    let edit = call(
+        &api,
+        "editHeadMessage",
+        json!({ "repo": id, "worktree": wt(r.path()), "message": "one\n\nwith a body", "expect": { "head": head } }),
+    );
     round_trip(&api, id, &r, edit, "amend \"one\"").await;
     assert_eq!(r.git(&["log", "-1", "--format=%B"]), "one\n\nwith a body");
     assert_eq!(r.git(&["rev-parse", "HEAD^{tree}"]), tree);
@@ -120,7 +145,13 @@ async fn edit_head_message_checks_the_head_it_was_shown() {
     let id = open(&api, &r).await;
     let shown = r.git(&["rev-parse", "HEAD"]);
     r.commit("moved on");
-    let err = call(&api, "editHeadMessage", json!({ "repo": id, "worktree": wt(r.path()), "message": "x", "expect": { "head": shown } })).await.unwrap_err();
+    let err = call(
+        &api,
+        "editHeadMessage",
+        json!({ "repo": id, "worktree": wt(r.path()), "message": "x", "expect": { "head": shown } }),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(err.kind, GbErrorKind::RefMoved);
 }
 
@@ -194,10 +225,24 @@ async fn commits_and_amends_are_signed_and_snapshots_never_are() {
     assert_eq!(r.sign_count(), 1);
     commit(&api, id, &r, "Signed, amended", true, false).await.unwrap();
     let head = r.git(&["rev-parse", "HEAD"]);
-    call(&api, "editHeadMessage", json!({ "repo": id, "worktree": wt(r.path()), "message": "Signed again", "expect": { "head": head } })).await.unwrap();
+    call(
+        &api,
+        "editHeadMessage",
+        json!({ "repo": id, "worktree": wt(r.path()), "message": "Signed again", "expect": { "head": head } }),
+    )
+    .await
+    .unwrap();
     assert_eq!(r.sign_count(), 3);
     r.write("a.txt", "to discard\n");
-    crate::write::test_intents::run(&api, id, &wt(r.path()), Default::default(), crate::write::test_intents::TestIntent::Discard { paths: vec!["a.txt".into()] }).await.unwrap();
+    crate::write::test_intents::run(
+        &api,
+        id,
+        &wt(r.path()),
+        Default::default(),
+        crate::write::test_intents::TestIntent::Discard { paths: vec!["a.txt".into()] },
+    )
+    .await
+    .unwrap();
     assert_eq!(r.sign_count(), 3, "snapshots never sign");
 }
 
@@ -246,7 +291,9 @@ async fn hash_lines_and_inner_blank_lines_are_committed_verbatim() {
     r.git(&["add", "a.txt"]);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    commit_at(&api, id, r.path(), "#123 fix the parser", "# Why\n\nIt broke.\n\n# How\nCarefully.", false, false).await.unwrap();
+    commit_at(&api, id, r.path(), "#123 fix the parser", "# Why\n\nIt broke.\n\n# How\nCarefully.", false, false)
+        .await
+        .unwrap();
     assert_eq!(r.git(&["log", "-1", "--format=%B"]), "#123 fix the parser\n\n# Why\n\nIt broke.\n\n# How\nCarefully.");
 }
 
@@ -302,7 +349,10 @@ async fn no_commit_identity_is_none() {
     r.git(&["config", "--unset", "user.name"]);
     r.git(&["config", "--unset", "user.email"]);
     r.git(&["config", "user.useConfigOnly", "true"]);
-    let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1"), ("LC_ALL", "C")].into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+    let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1"), ("LC_ALL", "C")]
+        .into_iter()
+        .map(|(k, v)| (k.into(), v.into()))
+        .collect();
     let cli = crate::git::GitCli::new(std::sync::Arc::new(crate::log::CommandLog::new(100))).with_env(env);
     if std::env::var_os("GIT_AUTHOR_EMAIL").is_some() || std::env::var_os("EMAIL").is_some() {
         return; // this machine's environment names one
@@ -310,12 +360,18 @@ async fn no_commit_identity_is_none() {
     assert_eq!(super::identity(&cli, r.path()).await.unwrap(), None);
     r.git(&["config", "user.name", "Grace Hopper"]);
     r.git(&["config", "user.email", "grace@example.com"]);
-    assert_eq!(super::identity(&cli, r.path()).await.unwrap(), Some(super::CommitIdentity { name: "Grace Hopper".into(), email: "grace@example.com".into() }));
+    assert_eq!(
+        super::identity(&cli, r.path()).await.unwrap(),
+        Some(super::CommitIdentity { name: "Grace Hopper".into(), email: "grace@example.com".into() })
+    );
 }
 
 #[test]
 fn an_ident_line_parses() {
-    assert_eq!(super::parse_ident("A B <a@b.c> 1700000000 +0000\n"), Some(super::CommitIdentity { name: "A B".into(), email: "a@b.c".into() }));
+    assert_eq!(
+        super::parse_ident("A B <a@b.c> 1700000000 +0000\n"),
+        Some(super::CommitIdentity { name: "A B".into(), email: "a@b.c".into() })
+    );
     assert_eq!(super::parse_ident(""), None);
 }
 
@@ -388,7 +444,8 @@ async fn undoing_a_stage_all_commit_refuses_over_a_restaged_path() {
     r.write("a.txt", "a3\n");
     r.git(&["add", "a.txt"]);
     let before = RepoState::capture(&r);
-    let top = call(&api, "journalState", json!({ "repo": id, "worktree": wt(r.path()) })).await.unwrap()["undo"].clone();
+    let top =
+        call(&api, "journalState", json!({ "repo": id, "worktree": wt(r.path()) })).await.unwrap()["undo"].clone();
     assert!(journal_step(&api, id, r.path(), "undo").await.is_err());
     assert_eq!(RepoState::capture(&r), before, "nothing changed, the staged a3 included");
     let j = call(&api, "journalState", json!({ "repo": id, "worktree": wt(r.path()) })).await.unwrap();
@@ -409,7 +466,11 @@ async fn an_undo_after_an_outside_switch_leaves_that_checkout_alone() {
     journal_step(&api, id, r.path(), "undo").await.unwrap();
     assert_eq!(r.git(&["rev-parse", "main"]), parent, "main moves back");
     let after = RepoState::capture(&r);
-    assert_eq!((after.head, after.index, after.files), (before.head, before.index, before.files), "other's checkout is untouched");
+    assert_eq!(
+        (after.head, after.index, after.files),
+        (before.head, before.index, before.files),
+        "other's checkout is untouched"
+    );
     assert_eq!(r.git(&["status", "--porcelain"]), "");
 }
 
@@ -441,14 +502,26 @@ async fn a_moved_detached_head_asks_then_undo_anyway_lands_on_the_parent() {
     r.git(&["add", "a.txt"]);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let made = commit(&api, id, &r, "Detached", false, false).await.unwrap()["outcome"]["oid"].as_str().unwrap().to_string();
+    let made =
+        commit(&api, id, &r, "Detached", false, false).await.unwrap()["outcome"]["oid"].as_str().unwrap().to_string();
     let outside = r.commit("outside");
     let asked = journal_step(&api, id, r.path(), "undo").await.unwrap();
     assert_eq!(asked["outcome"]["status"], "moved", "{asked}");
     let m = &asked["outcome"]["refs"][0];
-    assert_eq!((m["name"].as_str(), m["expected"].as_str(), m["actual"].as_str(), m["target"].as_str(), m["dropped"].as_u64()), (Some("HEAD"), Some(made.as_str()), Some(outside.as_str()), Some(parent.as_str()), Some(1)));
-    let entry = call(&api, "journalState", json!({ "repo": id, "worktree": wt(r.path()) })).await.unwrap()["undo"]["entry"].clone();
-    let done = call(&api, "undo", json!({ "repo": id, "worktree": wt(r.path()), "entry": entry, "confirm": { "HEAD": outside } })).await.unwrap();
+    assert_eq!(
+        (m["name"].as_str(), m["expected"].as_str(), m["actual"].as_str(), m["target"].as_str(), m["dropped"].as_u64()),
+        (Some("HEAD"), Some(made.as_str()), Some(outside.as_str()), Some(parent.as_str()), Some(1))
+    );
+    let entry =
+        call(&api, "journalState", json!({ "repo": id, "worktree": wt(r.path()) })).await.unwrap()["undo"]["entry"]
+            .clone();
+    let done = call(
+        &api,
+        "undo",
+        json!({ "repo": id, "worktree": wt(r.path()), "entry": entry, "confirm": { "HEAD": outside } }),
+    )
+    .await
+    .unwrap();
     assert_eq!(done["outcome"]["status"], "done", "{done}");
     assert_eq!(r.git(&["rev-parse", "HEAD"]), parent);
     assert_eq!(r.git(&["rev-parse", "--symbolic-full-name", "HEAD"]), "HEAD", "still detached");
@@ -465,13 +538,23 @@ async fn a_detached_commit_undo_refuses_once_head_is_on_a_branch() {
     r.git(&["add", "a.txt"]);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let made = commit(&api, id, &r, "Detached", false, false).await.unwrap()["outcome"]["oid"].as_str().unwrap().to_string();
+    let made =
+        commit(&api, id, &r, "Detached", false, false).await.unwrap()["outcome"]["oid"].as_str().unwrap().to_string();
     r.git(&["switch", "-q", "main"]);
     let main = r.git(&["rev-parse", "main"]);
     let err = journal_step(&api, id, r.path(), "undo").await.unwrap_err();
     // The refusal says what works, not "refresh and retry".
-    assert_eq!((err.kind, err.message.as_str()), (GbErrorKind::InvalidInput, format!("HEAD is on main now: switch back to {} to undo commit \"Detached\"", &made[..7]).as_str()));
-    assert_eq!((r.git(&["rev-parse", "--symbolic-full-name", "HEAD"]), r.git(&["rev-parse", "HEAD"])), ("refs/heads/main".to_string(), main));
+    assert_eq!(
+        (err.kind, err.message.as_str()),
+        (
+            GbErrorKind::InvalidInput,
+            format!("HEAD is on main now: switch back to {} to undo commit \"Detached\"", &made[..7]).as_str()
+        )
+    );
+    assert_eq!(
+        (r.git(&["rev-parse", "--symbolic-full-name", "HEAD"]), r.git(&["rev-parse", "HEAD"])),
+        ("refs/heads/main".to_string(), main)
+    );
     // Switching back to it makes the same entry undoable.
     r.git(&["switch", "-q", "--detach", &made]);
     let done = journal_step(&api, id, r.path(), "undo").await.unwrap();
@@ -489,7 +572,11 @@ async fn edit_head_message_on_a_detached_head_round_trips() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let head = r.git(&["rev-parse", "HEAD"]);
-    let edit = call(&api, "editHeadMessage", json!({ "repo": id, "worktree": wt(r.path()), "message": "two, reworded", "expect": { "head": head } }));
+    let edit = call(
+        &api,
+        "editHeadMessage",
+        json!({ "repo": id, "worktree": wt(r.path()), "message": "two, reworded", "expect": { "head": head } }),
+    );
     round_trip(&api, id, &r, edit, "amend \"two, reworded\"").await;
     assert_eq!(r.git(&["log", "-1", "--format=%s"]), "two, reworded");
     assert_eq!(r.git(&["rev-parse", "--symbolic-full-name", "HEAD"]), "HEAD", "still detached");
@@ -507,7 +594,13 @@ async fn edit_head_message_in_a_linked_worktree() {
     let api = api(data.path());
     let id = open_at(&api, r.path()).await;
     let head = r.git_in(&side, &["rev-parse", "HEAD"]);
-    call(&api, "editHeadMessage", json!({ "repo": id, "worktree": wt(&side), "message": "side one, reworded", "expect": { "head": head } })).await.unwrap();
+    call(
+        &api,
+        "editHeadMessage",
+        json!({ "repo": id, "worktree": wt(&side), "message": "side one, reworded", "expect": { "head": head } }),
+    )
+    .await
+    .unwrap();
     assert_eq!(r.git(&["log", "-1", "--format=%s", "feature"]), "side one, reworded");
     assert_eq!(r.git(&["rev-parse", "main"]), main_head);
     let main_j = call(&api, "journalState", json!({ "repo": id, "worktree": wt(r.path()) })).await.unwrap();
@@ -545,7 +638,11 @@ async fn nothing_to_commit_is_refused() {
     let id = open(&api, &r).await;
     for stage_all in [false, true] {
         let err = commit(&api, id, &r, "x", false, stage_all).await.unwrap_err();
-        assert_eq!((err.kind, err.message.as_str()), (GbErrorKind::InvalidInput, "Nothing to commit"), "stage_all {stage_all}");
+        assert_eq!(
+            (err.kind, err.message.as_str()),
+            (GbErrorKind::InvalidInput, "Nothing to commit"),
+            "stage_all {stage_all}"
+        );
     }
     r.write("a.txt", "unstaged\n");
     let err = commit(&api, id, &r, "x", false, false).await.unwrap_err();
@@ -562,7 +659,11 @@ async fn conflicts_and_amend_in_a_merge_are_refused() {
     let id = open(&api, &r).await;
     for stage_all in [false, true] {
         let err = commit(&api, id, &r, "Merge", false, stage_all).await.unwrap_err();
-        assert_eq!((err.kind, err.message.as_str()), (GbErrorKind::InvalidInput, "Resolve 1 conflicted file first"), "stage_all {stage_all}");
+        assert_eq!(
+            (err.kind, err.message.as_str()),
+            (GbErrorKind::InvalidInput, "Resolve 1 conflicted file first"),
+            "stage_all {stage_all}"
+        );
     }
     let err = commit(&api, id, &r, "Merge", true, false).await.unwrap_err();
     assert_eq!(err.kind, GbErrorKind::InProgress);

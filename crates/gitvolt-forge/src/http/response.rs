@@ -31,7 +31,10 @@ pub fn rate_headers(get: impl Fn(&str) -> Option<String>, now: i64) -> RateHeade
 /// A 2xx that spent the last of the budget: nothing more until its reset (GitHub answers the next
 /// one 403, GitLab 429). `None` when some is left or the reset is past.
 pub fn spent_until(h: &RateHeaders, now: i64) -> Option<i64> {
-    (h.remaining == Some(0)).then_some(h.reset_at?).filter(|r| *r > now).map(|r| r.min(now.saturating_add(MAX_LIMIT_WAIT_SECS)))
+    (h.remaining == Some(0))
+        .then_some(h.reset_at?)
+        .filter(|r| *r > now)
+        .map(|r| r.min(now.saturating_add(MAX_LIMIT_WAIT_SECS)))
 }
 
 /// Until when a response means "rate limited": a 429 always; a 403 only with the limit spent
@@ -41,13 +44,18 @@ pub fn limited_until(status: u16, h: &RateHeaders, now: i64) -> Option<i64> {
     if !limited {
         return None;
     }
-    let wait = h.retry_after_secs.map(|s| s.clamp(1, MAX_LIMIT_WAIT_SECS)).or(h.reset_at.filter(|r| *r > now).map(|r| r.saturating_sub(now).min(MAX_LIMIT_WAIT_SECS))).unwrap_or(DEFAULT_LIMIT_WAIT_SECS);
+    let wait = h
+        .retry_after_secs
+        .map(|s| s.clamp(1, MAX_LIMIT_WAIT_SECS))
+        .or(h.reset_at.filter(|r| *r > now).map(|r| r.saturating_sub(now).min(MAX_LIMIT_WAIT_SECS)))
+        .unwrap_or(DEFAULT_LIMIT_WAIT_SECS);
     Some(now.saturating_add(wait))
 }
 
 pub fn rate_limited_error(host: &str, until: i64, now: i64) -> GbError {
     let mins = (until.saturating_sub(now).clamp(1, MAX_LIMIT_WAIT_SECS) + 59) / 60;
-    GbError::new(GbErrorKind::RateLimited, format!("{host} rate limit reached: try again in {mins} min")).with_detail(ErrorDetail::RateLimited { until })
+    GbError::new(GbErrorKind::RateLimited, format!("{host} rate limit reached: try again in {mins} min"))
+        .with_detail(ErrorDetail::RateLimited { until })
 }
 
 pub fn parse_next_link(link: &str) -> Option<String> {
@@ -72,7 +80,8 @@ pub fn body_message(body: &[u8]) -> Option<String> {
         serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
         // --- GitLab's validation messages come as a list of strings ---
         serde_json::Value::Array(a) if a.iter().all(|x| x.is_string()) => {
-            let parts: Vec<&str> = a.iter().filter_map(|x| x.as_str()).map(str::trim).filter(|x| !x.is_empty()).collect();
+            let parts: Vec<&str> =
+                a.iter().filter_map(|x| x.as_str()).map(str::trim).filter(|x| !x.is_empty()).collect();
             if parts.is_empty() { None } else { Some(parts.join("; ")) }
         }
         serde_json::Value::Null => None,
@@ -81,7 +90,16 @@ pub fn body_message(body: &[u8]) -> Option<String> {
     })?;
     // --- GitHub's "Validation Failed" says what failed in `errors[].message`, or in
     // `errors[]` itself as plain strings ("User can only have one pending review per pull request") ---
-    let detail: Vec<&str> = v["errors"].as_array().map(|a| a.iter().filter_map(|e| e.as_str().or_else(|| e["message"].as_str())).map(str::trim).filter(|m| !m.is_empty()).collect()).unwrap_or_default();
+    let detail: Vec<&str> = v["errors"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|e| e.as_str().or_else(|| e["message"].as_str()))
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
     let said = if detail.is_empty() { said } else { format!("{said}: {}", detail.join("; ")) };
     Some(redact(&said).chars().take(200).collect())
 }
@@ -89,10 +107,22 @@ pub fn body_message(body: &[u8]) -> Option<String> {
 pub fn status_error(host: &str, status: u16, body: &[u8]) -> GbError {
     let said = body_message(body);
     match status {
-        401 => GbError::new(GbErrorKind::AuthFailed, format!("{host} rejected the token: replace it in Settings › Accounts.")),
-        403 => GbError::new(GbErrorKind::AuthFailed, format!("{host}{REFUSED}{}", said.unwrap_or_else(|| "the token isn't allowed to do this".into()))),
+        401 => GbError::new(
+            GbErrorKind::AuthFailed,
+            format!("{host} rejected the token: replace it in Settings › Accounts."),
+        ),
+        403 => GbError::new(
+            GbErrorKind::AuthFailed,
+            format!("{host}{REFUSED}{}", said.unwrap_or_else(|| "the token isn't allowed to do this".into())),
+        ),
         404 => GbError::new(GbErrorKind::NotFound, format!("Not found on {host}")),
-        409 | 422 => GbError::new(GbErrorKind::InvalidInput, format!("{host}: {}", said.unwrap_or_else(|| format!("HTTP {status}")))),
-        _ => GbError::other(format!("{host} answered HTTP {status}{}", said.map(|m| format!(": {m}")).unwrap_or_default())),
+        409 | 422 => GbError::new(
+            GbErrorKind::InvalidInput,
+            format!("{host}: {}", said.unwrap_or_else(|| format!("HTTP {status}"))),
+        ),
+        _ => GbError::other(format!(
+            "{host} answered HTTP {status}{}",
+            said.map(|m| format!(": {m}")).unwrap_or_default()
+        )),
     }
 }

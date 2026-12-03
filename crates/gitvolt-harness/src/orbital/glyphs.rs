@@ -2,7 +2,7 @@
 //! lowercase (v2), then symbols, accents and HUD icons (v3). Every glyph is drawn by hand on the
 //! 5×9 grid of `media::font`; nothing is traced from an existing face.
 
-use crate::media::font::{ttf, FontSpec, Glyph, BASIC};
+use crate::media::font::{BASIC, FontSpec, Glyph, ttf};
 
 const fn g(ch: char, rows: [&'static str; 9]) -> Glyph {
     Glyph { ch, rows }
@@ -145,7 +145,8 @@ mod tests {
         for c in 'a'..='z' {
             assert!(chars(2).contains(c), "v2 has {c:?}");
         }
-        for c in "←↑→↓°·×ÉéèêàâçôöüñÄÖÜ\u{E000}\u{E001}\u{E002}\u{E003}\u{E004}\u{E005}".chars() {
+        for c in "←↑→↓°·×ÉéèêàâçôöüñÄÖÜ\u{E000}\u{E001}\u{E002}\u{E003}\u{E004}\u{E005}".chars()
+        {
             assert!(chars(3).contains(c), "v3 has {c:?}");
         }
         let mut all = chars(3).chars().collect::<Vec<_>>();

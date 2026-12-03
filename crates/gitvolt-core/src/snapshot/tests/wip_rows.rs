@@ -22,9 +22,15 @@ fn assert_dashed_line(g: &GraphPayload, wip: usize, head: usize) {
     assert!(start.dashed);
     let lane = start.to_lane;
     for r in wip + 1..head {
-        assert!(unpacked(&g.rows[r]).iter().any(|s| s.half == Half::Full && s.from_lane == lane && s.dashed), "row {r}: the WIP's dashed lane {lane} passes through");
+        assert!(
+            unpacked(&g.rows[r]).iter().any(|s| s.half == Half::Full && s.from_lane == lane && s.dashed),
+            "row {r}: the WIP's dashed lane {lane} passes through"
+        );
     }
-    assert!(unpacked(&g.rows[head]).iter().any(|s| s.half == Half::Top && s.from_lane == lane && s.dashed), "the dashed lane ends in the HEAD commit");
+    assert!(
+        unpacked(&g.rows[head]).iter().any(|s| s.half == Half::Top && s.from_lane == lane && s.dashed),
+        "the dashed lane ends in the HEAD commit"
+    );
 }
 
 #[tokio::test]
@@ -159,12 +165,19 @@ async fn linked_worktree_wip_docks_above_its_head_and_the_opened_worktree_is_row
     let repo = gix::ThreadSafeRepository::open(&wt).unwrap();
     let g = build_graph(repo, wt.clone(), cli(), BuildOptions::default()).await.unwrap();
     let summaries: Vec<&str> = g.rows.iter().take(5).map(|x| x.summary.as_str()).collect();
-    assert_eq!(summaries, ["// WIP", "On main: Experiment", "Hotfix: null check", "// WIP", "Merge branch 'feature/login'"]);
+    assert_eq!(
+        summaries,
+        ["// WIP", "On main: Experiment", "Hotfix: null check", "// WIP", "Merge branch 'feature/login'"]
+    );
     assert_eq!(wip_name(&g.rows[0]), Some("wt-hotfix"));
     assert_eq!(wip_name(&g.rows[3]), None);
     assert_eq!(g.rows[3].lane, 0);
     assert_dashed_line(&g, 0, 2);
-    assert_eq!(g.open_worktree.as_deref(), Some(g.rows[0].wip.as_ref().unwrap().worktree_path.as_str()), "the open worktree, spelled as its WIP row's");
+    assert_eq!(
+        g.open_worktree.as_deref(),
+        Some(g.rows[0].wip.as_ref().unwrap().worktree_path.as_str()),
+        "the open worktree, spelled as its WIP row's"
+    );
 }
 
 #[tokio::test]

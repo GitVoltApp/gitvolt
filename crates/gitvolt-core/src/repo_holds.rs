@@ -68,7 +68,9 @@ impl RepoHolds {
 
     /// Handle `id` was just opened.
     pub(crate) fn opened(&self, id: u32, h: &RepoHandle) {
-        self.inner().known.insert(id, Known { workdir: h.workdir.clone(), name: h.name.clone(), common_dir: h.common_dir.clone() });
+        self.inner()
+            .known
+            .insert(id, Known { workdir: h.workdir.clone(), name: h.name.clone(), common_dir: h.common_dir.clone() });
     }
 
     /// How many tabs hold `id`.
@@ -118,7 +120,10 @@ impl Api {
             let last = h.as_ref().filter(|h| !repos.values().any(|o| o.common_dir == h.common_dir));
             let writes = last.and_then(|h| {
                 let mut map = self.write_locks.lock().expect("write locks poisoned");
-                map.get(&h.common_dir).is_some_and(crate::write::queue::RepoWrites::idle).then(|| map.remove(&h.common_dir)).flatten()
+                map.get(&h.common_dir)
+                    .is_some_and(crate::write::queue::RepoWrites::idle)
+                    .then(|| map.remove(&h.common_dir))
+                    .flatten()
             });
             let tags = last.map(|h| h.common_dir.clone());
             (h, w, writes, tags)

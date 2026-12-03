@@ -5,13 +5,13 @@
 
 use crate::api::Api;
 use crate::blob::check_relative;
-use crate::error::{gix_err, ErrorDetail, GbError, GbErrorKind};
+use crate::error::{ErrorDetail, GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
-use crate::journal::{snapshot, UndoKind};
-use crate::status::{status, EntryKind};
+use crate::journal::{UndoKind, snapshot};
+use crate::status::{EntryKind, status};
 use crate::write::stage::nul_list;
 use crate::write::types::{Expect, WriteResult};
-use crate::write::{run_write, Plan, Pre, Staging, WriteClass, WriteCx, WriteIntent};
+use crate::write::{Plan, Pre, Staging, WriteClass, WriteCx, WriteIntent, run_write};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -50,13 +50,19 @@ async fn at_commit(root: &Path, sha: &str, path: &str) -> Result<AtCommit, GbErr
     let (root, sha, path) = (root.to_path_buf(), sha.to_string(), path.to_string());
     crate::api::blocking(move || {
         let repo = gix::open(&root).map_err(gix_err)?;
-        let id = gix::ObjectId::from_hex(sha.as_bytes()).map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {sha}")))?;
-        let commit = repo.find_commit(id).map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{}: {e}", short(&sha))))?;
+        let id = gix::ObjectId::from_hex(sha.as_bytes())
+            .map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {sha}")))?;
+        let commit =
+            repo.find_commit(id).map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{}: {e}", short(&sha))))?;
         let tree = commit.tree().map_err(gix_err)?;
         match tree.lookup_entry_by_path(path.as_str()).map_err(gix_err)? {
             None => Ok(AtCommit::Absent),
-            Some(e) if e.mode().is_tree() => Err(GbError::new(GbErrorKind::InvalidInput, format!("{path} is a directory in {}", short(&sha)))),
-            Some(e) if e.mode().is_commit() => Err(GbError::new(GbErrorKind::InvalidInput, format!("{path} is a submodule: restore it inside it"))),
+            Some(e) if e.mode().is_tree() => {
+                Err(GbError::new(GbErrorKind::InvalidInput, format!("{path} is a directory in {}", short(&sha))))
+            }
+            Some(e) if e.mode().is_commit() => {
+                Err(GbError::new(GbErrorKind::InvalidInput, format!("{path} is a submodule: restore it inside it")))
+            }
             Some(_) => Ok(AtCommit::File),
         }
     })
@@ -109,14 +115,21 @@ impl WriteIntent for Restore {
         let at = at_commit(pre.root, &self.sha, &self.path).await?;
         let meta = pre.root.join(&self.path).symlink_metadata().ok();
         if meta.as_ref().is_some_and(|m| m.is_dir()) {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{} is a directory in the working tree", self.path)));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{} is a directory in the working tree", self.path),
+            ));
         }
         if at == AtCommit::Absent && meta.is_none() {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{} isn't in the working tree: nothing to delete", self.path)));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{} isn't in the working tree: nothing to delete", self.path),
+            ));
         }
         let untracked = untracked_of(pre.root, &self.path)?;
         if !self.confirm && has_changes(pre.api, pre.root, &self.path, !untracked.is_empty()).await? {
-            return Err(GbError::new(GbErrorKind::DirtyWorktree, format!("Replace your changes to {}?", self.path)).with_detail(ErrorDetail::RestoreOverChanges { path: self.path.as_str().into() }));
+            return Err(GbError::new(GbErrorKind::DirtyWorktree, format!("Replace your changes to {}?", self.path))
+                .with_detail(ErrorDetail::RestoreOverChanges { path: self.path.as_str().into() }));
         }
         *self.label.lock().map_err(|_| poisoned())? = label_of(&self.path, &self.sha, at);
         *self.at.lock().map_err(|_| poisoned())? = Some(at);
@@ -129,7 +142,10 @@ impl WriteIntent for Restore {
         match at {
             AtCommit::File => {
                 let source = format!("--source={}", self.sha);
-                let inv = cx.git(["restore", source.as_str(), "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"]).env("GIT_LITERAL_PATHSPECS", "1").stdin(nul_list([&self.path]));
+                let inv = cx
+                    .git(["restore", source.as_str(), "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"])
+                    .env("GIT_LITERAL_PATHSPECS", "1")
+                    .stdin(nul_list([&self.path]));
                 cx.run_git(inv).await?;
             }
             AtCommit::Absent => {
@@ -148,13 +164,27 @@ impl WriteIntent for Restore {
     }
 }
 
-pub(crate) async fn restore_file(api: &Api, repo: u32, worktree: &str, sha: String, path: String, confirm: bool) -> Result<WriteResult<()>, GbError> {
+pub(crate) async fn restore_file(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    sha: String,
+    path: String,
+    confirm: bool,
+) -> Result<WriteResult<()>, GbError> {
     check_relative(&path)?;
     if sha.len() < 40 || gix::ObjectId::from_hex(sha.as_bytes()).is_err() {
         return Err(GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {sha}")));
     }
     let label = format!("restore {path} from {}", short(&sha));
-    run_write(api, repo, worktree, Expect::default(), Restore { sha, path, confirm, label: Mutex::new(label), at: Mutex::new(None) }).await
+    run_write(
+        api,
+        repo,
+        worktree,
+        Expect::default(),
+        Restore { sha, path, confirm, label: Mutex::new(label), at: Mutex::new(None) },
+    )
+    .await
 }
 #[cfg(test)]
 mod tests;

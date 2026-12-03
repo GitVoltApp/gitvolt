@@ -4,11 +4,11 @@
 //! emails only). By area: `client.rs` (the token's user, the repository, paging, GraphQL),
 //! `users.rs` (avatars, people), `pulls.rs`, `reviews.rs`, `checks.rs`, and `json.rs` (the JSON).
 
-use crate::avatar_cache::{image_at, DiskAvatarCache};
+use crate::avatar_cache::{DiskAvatarCache, image_at};
 use crate::capped::Capped;
-use crate::known_names::KnownNames;
 use crate::endpoints::HostEndpoints;
-use crate::http::{encode_component, ClientConfig, HttpClient, HttpResponse};
+use crate::http::{ClientConfig, HttpClient, HttpResponse, encode_component};
+use crate::known_names::KnownNames;
 use crate::time::unix_now;
 use gitvolt_core::avatar::AvatarPayload;
 use gitvolt_core::error::{GbError, GbErrorKind};
@@ -28,10 +28,11 @@ mod users;
 
 pub use client::ME_RETRY;
 pub use pulls::{auto_merge_error, enable_auto_merge, merge_body, update_error, update_refused};
-pub use reviews::{comment_url, SINGLE_WHILE_PENDING, THREAD_REFUSED};
+pub use reviews::{SINGLE_WHILE_PENDING, THREAD_REFUSED, comment_url};
 pub use users::{noreply_id, noreply_login};
 
-pub const GITHUB_HEADERS: [(&str, &str); 2] = [("Accept", "application/vnd.github+json"), ("X-GitHub-Api-Version", "2022-11-28")];
+pub const GITHUB_HEADERS: [(&str, &str); 2] =
+    [("Accept", "application/vnd.github+json"), ("X-GitHub-Api-Version", "2022-11-28")];
 /// GitHub's `full` media type: bodies and comments carry `body_html` (with signed image URLs).
 pub const GITHUB_FULL: &str = "application/vnd.github.full+json";
 
@@ -43,8 +44,8 @@ pub struct GitHubProvider {
     cache: Option<Arc<DiskAvatarCache>>,
     /// Lowercase email → avatar URL, from API data.
     learned: Mutex<Capped<String, String>>,
-      /// The token's user, once asked (Mine, Review requested).
-      me: Mutex<Option<ForgeUser>>,
+    /// The token's user, once asked (Mine, Review requested).
+    me: Mutex<Option<ForgeUser>>,
     /// When asking who the user is last failed (`me_soft`: not asked again for `ME_RETRY`).
     me_failed: Mutex<Option<std::time::Instant>>,
     /// The list's checks by head commit (`pipelines`): asked only for new or running heads.
@@ -73,7 +74,7 @@ pub struct GitHubProvider {
     /// Resolve takes) and states.
     threads: Mutex<Capped<(String, u64), KeptThreads>>,
     // --- end comment actions ---
-  }
+}
 
 /// Reactions URL → (`counts`, the reactions).
 type ReactionLists = Capped<String, (Vec<(String, u32)>, Vec<ForgeReaction>)>;
@@ -103,10 +104,38 @@ pub const SUBSCRIPTION_QUERY: &str = "query($owner: String!, $name: String!, $nu
 
 impl GitHubProvider {
     pub fn new(host: &str, endpoints: &HostEndpoints, token: Secret, cache: Option<Arc<DiskAvatarCache>>) -> Self {
-        let http = HttpClient::new(ClientConfig { host: host.into(), api_base: endpoints.api.trim_end_matches('/').into(), token: Some(token), headers: GITHUB_HEADERS.to_vec(), timeout: crate::http::REQUEST_TIMEOUT });
-        let avatars_base = endpoints.avatars.clone().unwrap_or_else(|| "https://avatars.githubusercontent.com".into()).trim_end_matches('/').to_string();
+        let http = HttpClient::new(ClientConfig {
+            host: host.into(),
+            api_base: endpoints.api.trim_end_matches('/').into(),
+            token: Some(token),
+            headers: GITHUB_HEADERS.to_vec(),
+            timeout: crate::http::REQUEST_TIMEOUT,
+        });
+        let avatars_base = endpoints
+            .avatars
+            .clone()
+            .unwrap_or_else(|| "https://avatars.githubusercontent.com".into())
+            .trim_end_matches('/')
+            .to_string();
         let image_bases = crate::images::default_github_image_bases(&endpoints.web, &avatars_base);
-        Self { host: host.into(), api_base: endpoints.api.trim_end_matches('/').into(), avatars_base, http, cache, learned: Mutex::default(), me: Mutex::new(None), me_failed: Mutex::new(None), checks: Default::default(), authors_asked: Mutex::default(), author_turn: tokio::sync::Mutex::new(()), names: KnownNames::default(), image_bases, subscriptions: Mutex::default(), reaction_lists: Mutex::default(), threads: Mutex::default() }
+        Self {
+            host: host.into(),
+            api_base: endpoints.api.trim_end_matches('/').into(),
+            avatars_base,
+            http,
+            cache,
+            learned: Mutex::default(),
+            me: Mutex::new(None),
+            me_failed: Mutex::new(None),
+            checks: Default::default(),
+            authors_asked: Mutex::default(),
+            author_turn: tokio::sync::Mutex::new(()),
+            names: KnownNames::default(),
+            image_bases,
+            subscriptions: Mutex::default(),
+            reaction_lists: Mutex::default(),
+            threads: Mutex::default(),
+        }
     }
 
     /// The bases Markdown images load from without asking (`images::github_route`); the harness
@@ -137,7 +166,9 @@ impl GitHubProvider {
     /// `/repos/<owner>/<repo>`; anything else isn't a GitHub repository path.
     pub fn repo_url(path: &str) -> Result<String, GbError> {
         match path.split_once('/') {
-            Some((o, r)) if !o.is_empty() && !r.is_empty() && !r.contains('/') => Ok(format!("/repos/{}/{}", encode_component(o), encode_component(r))),
+            Some((o, r)) if !o.is_empty() && !r.is_empty() && !r.contains('/') => {
+                Ok(format!("/repos/{}/{}", encode_component(o), encode_component(r)))
+            }
             _ => Err(GbError::new(GbErrorKind::InvalidInput, format!("{path} isn't an owner/repository path"))),
         }
     }
@@ -247,7 +278,11 @@ impl ForgeProvider for GitHubProvider {
         Self::avatar_for_email(self, email)
     }
 
-    fn avatar_for_email_in<'a>(&'a self, project: &'a ForgeProject, email: &'a str) -> ForgeFuture<'a, Option<AvatarPayload>> {
+    fn avatar_for_email_in<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        email: &'a str,
+    ) -> ForgeFuture<'a, Option<AvatarPayload>> {
         Self::avatar_for_email_in(self, project, email)
     }
 
@@ -255,20 +290,32 @@ impl ForgeProvider for GitHubProvider {
         Self::avatar_for_name(self, email, name)
     }
 
-        // --- reads ---
+    // --- reads ---
     fn open_mrs<'a>(&'a self, project: &'a ForgeProject, filter: MrFilter) -> ForgeFuture<'a, Fresh<Vec<ForgeMr>>> {
         Box::pin(self.list_open(project, filter, true))
     }
 
-    fn open_mrs_light<'a>(&'a self, project: &'a ForgeProject, filter: MrFilter) -> ForgeFuture<'a, Fresh<Vec<ForgeMr>>> {
+    fn open_mrs_light<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        filter: MrFilter,
+    ) -> ForgeFuture<'a, Fresh<Vec<ForgeMr>>> {
         Box::pin(self.list_open(project, filter, false))
     }
 
-    fn open_mrs_targeting<'a>(&'a self, project: &'a ForgeProject, branch: &'a str) -> ForgeFuture<'a, Fresh<Vec<ForgeMr>>> {
+    fn open_mrs_targeting<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        branch: &'a str,
+    ) -> ForgeFuture<'a, Fresh<Vec<ForgeMr>>> {
         Self::open_mrs_targeting(self, project, branch)
     }
 
-    fn mr_for_branch<'a>(&'a self, project: &'a ForgeProject, source: &'a SourceRef) -> ForgeFuture<'a, Fresh<Option<ForgeMr>>> {
+    fn mr_for_branch<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        source: &'a SourceRef,
+    ) -> ForgeFuture<'a, Fresh<Option<ForgeMr>>> {
         Self::mr_for_branch(self, project, source)
     }
 
@@ -280,7 +327,11 @@ impl ForgeProvider for GitHubProvider {
         Box::pin(self.detail(project, number, true))
     }
 
-    fn discussions<'a>(&'a self, project: &'a ForgeProject, number: u64) -> ForgeFuture<'a, Fresh<Vec<ForgeDiscussion>>> {
+    fn discussions<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+    ) -> ForgeFuture<'a, Fresh<Vec<ForgeDiscussion>>> {
         Self::discussions(self, project, number)
     }
 
@@ -288,11 +339,24 @@ impl ForgeProvider for GitHubProvider {
         Self::reply(self, project, number, note)
     }
 
-    fn react<'a>(&'a self, project: &'a ForgeProject, _number: u64, note: &'a NoteRef, name: &'a str, on: bool) -> ForgeFuture<'a, Vec<ForgeReaction>> {
+    fn react<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        _number: u64,
+        note: &'a NoteRef,
+        name: &'a str,
+        on: bool,
+    ) -> ForgeFuture<'a, Vec<ForgeReaction>> {
         Self::react(self, project, _number, note, name, on)
     }
 
-    fn edit_note<'a>(&'a self, project: &'a ForgeProject, _number: u64, note: &'a NoteRef, body: &'a str) -> ForgeFuture<'a, ForgeNote> {
+    fn edit_note<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        _number: u64,
+        note: &'a NoteRef,
+        body: &'a str,
+    ) -> ForgeFuture<'a, ForgeNote> {
         Self::edit_note(self, project, _number, note, body)
     }
 
@@ -300,7 +364,13 @@ impl ForgeProvider for GitHubProvider {
         Self::delete_note(self, project, _number, note)
     }
 
-    fn resolve<'a>(&'a self, project: &'a ForgeProject, number: u64, discussion: &'a str, resolved: bool) -> ForgeFuture<'a, ThreadState> {
+    fn resolve<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        discussion: &'a str,
+        resolved: bool,
+    ) -> ForgeFuture<'a, ThreadState> {
         Self::resolve(self, project, number, discussion, resolved)
     }
 
@@ -312,7 +382,12 @@ impl ForgeProvider for GitHubProvider {
         Self::request_changes(self, project, number, body)
     }
 
-    fn review<'a>(&'a self, project: &'a ForgeProject, number: u64, review: &'a ReviewSubmit) -> ForgeFuture<'a, ReviewOutcome> {
+    fn review<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        review: &'a ReviewSubmit,
+    ) -> ForgeFuture<'a, ReviewOutcome> {
         Self::review(self, project, number, review)
     }
 
@@ -332,11 +407,22 @@ impl ForgeProvider for GitHubProvider {
         Self::review_drafts(self, project, number)
     }
 
-    fn add_draft<'a>(&'a self, project: &'a ForgeProject, number: u64, comment: &'a NewReviewComment) -> ForgeFuture<'a, ReviewDraft> {
+    fn add_draft<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        comment: &'a NewReviewComment,
+    ) -> ForgeFuture<'a, ReviewDraft> {
         Self::add_draft(self, project, number, comment)
     }
 
-    fn edit_draft<'a>(&'a self, _project: &'a ForgeProject, _number: u64, id: &'a str, body: &'a str) -> ForgeFuture<'a, ReviewDraft> {
+    fn edit_draft<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _number: u64,
+        id: &'a str,
+        body: &'a str,
+    ) -> ForgeFuture<'a, ReviewDraft> {
         Self::edit_draft(self, _project, _number, id, body)
     }
 
@@ -344,7 +430,12 @@ impl ForgeProvider for GitHubProvider {
         Self::delete_draft(self, _project, _number, id)
     }
 
-    fn submit_review<'a>(&'a self, project: &'a ForgeProject, number: u64, review: &'a ReviewSubmit) -> ForgeFuture<'a, SubmitOutcome> {
+    fn submit_review<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        review: &'a ReviewSubmit,
+    ) -> ForgeFuture<'a, SubmitOutcome> {
         Self::submit_review(self, project, number, review)
     }
 
@@ -352,7 +443,12 @@ impl ForgeProvider for GitHubProvider {
         Self::discard_review(self, project, number)
     }
 
-    fn comment_now<'a>(&'a self, project: &'a ForgeProject, number: u64, comment: &'a NewReviewComment) -> ForgeFuture<'a, ForgeDiscussion> {
+    fn comment_now<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        comment: &'a NewReviewComment,
+    ) -> ForgeFuture<'a, ForgeDiscussion> {
         Self::comment_now(self, project, number, comment)
     }
 
@@ -360,7 +456,12 @@ impl ForgeProvider for GitHubProvider {
         Self::merge(self, project, number, opts)
     }
 
-    fn set_auto_merge<'a>(&'a self, project: &'a ForgeProject, number: u64, opts: &'a MergeOptions) -> ForgeFuture<'a, ForgeMr> {
+    fn set_auto_merge<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        opts: &'a MergeOptions,
+    ) -> ForgeFuture<'a, ForgeMr> {
         Self::set_auto_merge(self, project, number, opts)
     }
 
@@ -368,7 +469,13 @@ impl ForgeProvider for GitHubProvider {
         Self::cancel_auto_merge(self, project, number)
     }
 
-    fn update_branch<'a>(&'a self, project: &'a ForgeProject, number: u64, how: BranchUpdate, expected_sha: Option<&'a str>) -> ForgeFuture<'a, ForgeMr> {
+    fn update_branch<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        how: BranchUpdate,
+        expected_sha: Option<&'a str>,
+    ) -> ForgeFuture<'a, ForgeMr> {
         Self::update_branch(self, project, number, how, expected_sha)
     }
 
@@ -384,7 +491,13 @@ impl ForgeProvider for GitHubProvider {
         Self::create_mr(self, project, req)
     }
 
-    fn complete_create<'a>(&'a self, project: &'a ForgeProject, number: u64, req: &'a CreateMr, parts: &'a [CreatePart]) -> ForgeFuture<'a, Vec<PartFailure>> {
+    fn complete_create<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        req: &'a CreateMr,
+        parts: &'a [CreatePart],
+    ) -> ForgeFuture<'a, Vec<PartFailure>> {
         Box::pin(async move { Ok(self.follow_up(project, number, req, parts).await) })
     }
 
@@ -400,7 +513,12 @@ impl ForgeProvider for GitHubProvider {
         Self::mr_templates(self, project, branch)
     }
 
-    fn retarget<'a>(&'a self, project: &'a ForgeProject, number: u64, target_branch: &'a str) -> ForgeFuture<'a, ForgeMr> {
+    fn retarget<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        target_branch: &'a str,
+    ) -> ForgeFuture<'a, ForgeMr> {
         Self::retarget(self, project, number, target_branch)
     }
 }

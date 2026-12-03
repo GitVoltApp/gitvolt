@@ -41,7 +41,10 @@ async fn a_stash_never_deletes_a_clone_in_place_of_a_tracked_file() {
     let id = open(&env.api, &r).await;
     let shown = RepoState::capture(&r);
     let e = send(&env.api, stash_push(id, &r, "s")).await.unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "b.txt/lib is a repository in the way of the stash: move it first"));
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (GbErrorKind::InvalidInput, "b.txt/lib is a repository in the way of the stash: move it first")
+    );
     assert_eq!(RepoState::capture(&r), shown);
     assert!(r.path().join("b.txt/lib/.git").is_dir());
     assert_eq!(r.git(&["stash", "list"]), "");
@@ -69,9 +72,17 @@ async fn a_pop_never_deletes_a_populated_submodule_where_the_stash_has_a_file() 
     let id = open(&env.api, &r).await;
     let shown = RepoState::capture(&r);
     for pop in [true, false] {
-        let e = send(&env.api, json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(&r), "oid": top(&r), "pop": pop}})).await.unwrap_err();
+        let e = send(
+            &env.api,
+            json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(&r), "oid": top(&r), "pop": pop}}),
+        )
+        .await
+        .unwrap_err();
         let what = if pop { "pop" } else { "apply" };
-        assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, format!("sm is a repository in the way of the {what}: move it first").as_str()));
+        assert_eq!(
+            (e.kind, e.message.as_str()),
+            (GbErrorKind::InvalidInput, format!("sm is a repository in the way of the {what}: move it first").as_str())
+        );
     }
     assert_eq!(RepoState::capture(&r), shown);
     assert!(r.path().join("sm/.git").is_dir());
@@ -99,8 +110,16 @@ async fn undoing_a_push_never_deletes_an_ignored_clone_under_a_replaced_folder()
     assert_eq!(r.git(&["status", "--porcelain"]), "", "the clone is ignored");
     let shown = RepoState::capture(&r);
     let s = journal(&env.api, id, &r).await;
-    let e = send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}})).await.unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "vendor/lib is a repository in the way of the undo: move it first"));
+    let e = send(
+        &env.api,
+        json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (GbErrorKind::InvalidInput, "vendor/lib is a repository in the way of the undo: move it first")
+    );
     assert_eq!(RepoState::capture(&r), shown);
     assert!(r.path().join("vendor/lib/.git").is_dir());
     assert_eq!(r.git(&["stash", "list"]).lines().count(), 1);

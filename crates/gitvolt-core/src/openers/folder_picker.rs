@@ -13,7 +13,10 @@ use std::sync::Arc;
 /// Asks the folder-picker portal, starting in `start` when given. `None` means either the user
 /// cancelled, or the portal isn't available at all: a portal-less desktop simply
 /// has no picker, which the caller treats exactly like a cancel (falling back to a typed path).
-pub fn pick_folder(start: Option<&Path>, portal: impl FnOnce(Option<&Path>) -> Result<Option<PathBuf>, PortalError>) -> Option<PathBuf> {
+pub fn pick_folder(
+    start: Option<&Path>,
+    portal: impl FnOnce(Option<&Path>) -> Result<Option<PathBuf>, PortalError>,
+) -> Option<PathBuf> {
     match portal(start) {
         Ok(picked) => picked,
         Err(why) => {
@@ -32,10 +35,14 @@ pub type FolderPicker = Arc<dyn Fn(Option<&Path>) -> Option<PathBuf> + Send + Sy
 /// (`x11:<xid>`) on Linux, `win32:<hwnd in hex>` on Windows (`win32_parent`), or `""` for none.
 pub fn system_folder_picker(parent_window: impl Fn() -> String + Send + Sync + 'static) -> Option<FolderPicker> {
     #[cfg(target_os = "linux")]
-    return Some(Arc::new(move |start: Option<&Path>| pick_folder(start, |s| linux::portal_pick_folder(s, parent_window()))));
+    return Some(Arc::new(move |start: Option<&Path>| {
+        pick_folder(start, |s| linux::portal_pick_folder(s, parent_window()))
+    }));
     #[cfg(windows)]
     return Some(Arc::new(move |start: Option<&Path>| {
-        pick_folder(start, |s| super::win32::pick_folder(s, win32_parent(&parent_window())).map_err(|e| PortalError::Failed(e.message)))
+        pick_folder(start, |s| {
+            super::win32::pick_folder(s, win32_parent(&parent_window())).map_err(|e| PortalError::Failed(e.message))
+        })
     }));
     // AppKit hands the panel its window (`macos.rs`), so no parent token.
     #[cfg(target_os = "macos")]
@@ -90,7 +97,7 @@ fn percent_decode(s: &str) -> String {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::super::chooser::{linux as chooser_linux, with_timeout, PortalError};
+    use super::super::chooser::{PortalError, linux as chooser_linux, with_timeout};
     use super::uri_to_path;
     use std::collections::HashMap;
     use std::os::unix::ffi::OsStrExt;
@@ -133,10 +140,14 @@ mod linux {
             .and_then(|b| b.path(path))
             .map_err(|e| PortalError::Failed(e.to_string()))?
             .build();
-        zbus::blocking::MessageIterator::for_match_rule(rule, bus, Some(1)).map_err(|e| PortalError::Failed(e.to_string()))
+        zbus::blocking::MessageIterator::for_match_rule(rule, bus, Some(1))
+            .map_err(|e| PortalError::Failed(e.to_string()))
     }
 
-    pub(super) fn portal_pick_folder(start: Option<&Path>, parent_window: String) -> Result<Option<PathBuf>, PortalError> {
+    pub(super) fn portal_pick_folder(
+        start: Option<&Path>,
+        parent_window: String,
+    ) -> Result<Option<PathBuf>, PortalError> {
         let bus = chooser_linux::shared_bus()?;
         let start_nul: Option<Vec<u8>> = start.map(|p| {
             let mut b = p.as_os_str().as_bytes().to_vec();
@@ -150,13 +161,20 @@ mod linux {
         result
     }
 
-    fn pick_once(bus: &zbus::blocking::Connection, parent_window: &str, start: Option<&[u8]>) -> Result<Option<PathBuf>, PortalError> {
+    fn pick_once(
+        bus: &zbus::blocking::Connection,
+        parent_window: &str,
+        start: Option<&[u8]>,
+    ) -> Result<Option<PathBuf>, PortalError> {
         let token = unique_token();
         let predicted_path = request_path(bus, &token)?;
         let mut iter = subscribe(bus, &predicted_path)?;
 
-        let mut options: HashMap<&str, Value<'_>> =
-            HashMap::from([("handle_token", Value::from(token.as_str())), ("directory", Value::from(true)), ("multiple", Value::from(false))]);
+        let mut options: HashMap<&str, Value<'_>> = HashMap::from([
+            ("handle_token", Value::from(token.as_str())),
+            ("directory", Value::from(true)),
+            ("multiple", Value::from(false)),
+        ]);
         if let Some(bytes) = start {
             options.insert("current_folder", Value::from(bytes));
         }
@@ -175,17 +193,26 @@ mod linux {
         // Re-matching here narrows, but can't fully close, the window between the portal choosing
         // that path and this resubscribing on it — a response emitted in between would still be
         // missed, same as any signal-based client racing a call's own reply.
-        let actual_path: OwnedObjectPath = reply.body().deserialize().map_err(|e| PortalError::Failed(e.to_string()))?;
+        let actual_path: OwnedObjectPath =
+            reply.body().deserialize().map_err(|e| PortalError::Failed(e.to_string()))?;
         if actual_path.as_str() != predicted_path {
             iter = subscribe(bus, actual_path.as_str())?;
         }
 
-        let msg = iter.next().ok_or_else(|| PortalError::Disconnected("the folder-picker portal closed its connection".into()))?.map_err(chooser_linux::classify_zbus_error)?;
-        let (response, results): (u32, HashMap<String, OwnedValue>) = msg.body().deserialize().map_err(|e| PortalError::Failed(e.to_string()))?;
+        let msg = iter
+            .next()
+            .ok_or_else(|| PortalError::Disconnected("the folder-picker portal closed its connection".into()))?
+            .map_err(chooser_linux::classify_zbus_error)?;
+        let (response, results): (u32, HashMap<String, OwnedValue>) =
+            msg.body().deserialize().map_err(|e| PortalError::Failed(e.to_string()))?;
         if response != 0 {
             return Ok(None); // cancelled, or another non-zero portal response
         }
-        let uris: Vec<String> = results.get("uris").and_then(|v| v.try_clone().ok()).and_then(|v| Vec::<String>::try_from(v).ok()).unwrap_or_default();
+        let uris: Vec<String> = results
+            .get("uris")
+            .and_then(|v| v.try_clone().ok())
+            .and_then(|v| Vec::<String>::try_from(v).ok())
+            .unwrap_or_default();
         Ok(uris.first().and_then(|u| uri_to_path(u)))
     }
 }
@@ -209,14 +236,22 @@ mod tests {
     #[test]
     fn a_cancel_and_a_missing_portal_both_come_back_as_nothing_picked() {
         assert_eq!(pick_folder(None, |_| Ok(None)), None, "the user cancelled");
-        assert_eq!(pick_folder(None, |_| Err(PortalError::Failed("no bus".into()))), None, "no portal: R2, not an error");
+        assert_eq!(
+            pick_folder(None, |_| Err(PortalError::Failed("no bus".into()))),
+            None,
+            "no portal: R2, not an error"
+        );
         assert_eq!(pick_folder(None, |_| Err(PortalError::TimedOut)), None);
     }
 
     #[test]
     fn a_win32_parent_token_is_the_window_handle_in_hex() {
         assert_eq!(win32_parent("win32:1a2b"), Some(0x1a2b));
-        assert_eq!(win32_parent("win32:ffffffff80001234"), Some(0xffffffff80001234_u64 as isize), "a handle is pointer-sized");
+        assert_eq!(
+            win32_parent("win32:ffffffff80001234"),
+            Some(0xffffffff80001234_u64 as isize),
+            "a handle is pointer-sized"
+        );
         assert_eq!(win32_parent(""), None);
         assert_eq!(win32_parent("win32:0"), None);
         assert_eq!(win32_parent("win32:zz"), None);

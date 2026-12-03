@@ -3,9 +3,9 @@
 //! in chunks a test can slow down. Assets are made-up bytes; `SHA256SUMS` lists their real
 //! digests unless the seed asks for a wrong one.
 
-use super::{ForgeState, FakeRequest, Reply};
+use super::{FakeRequest, ForgeState, Reply};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 /// Where the releases live (core's `RELEASES_REPO`).
@@ -46,7 +46,13 @@ pub fn sums(r: &FakeRelease) -> Vec<u8> {
     r.assets
         .iter()
         .filter(|a| a.name != "SHA256SUMS")
-        .map(|a| format!("{}  {}\n", if r.bad_sums.contains(&a.name) { "0".repeat(64) } else { hex(&asset_bytes(a)) }, a.name))
+        .map(|a| {
+            format!(
+                "{}  {}\n",
+                if r.bad_sums.contains(&a.name) { "0".repeat(64) } else { hex(&asset_bytes(a)) },
+                a.name
+            )
+        })
         .collect::<String>()
         .into_bytes()
 }
@@ -83,7 +89,11 @@ pub(crate) fn api(st: &ForgeState, r: &FakeRequest) -> Option<Reply> {
 /// `/github-releases/<repo>/releases/download/<tag>/<name>`: a redirect to its storage host.
 pub(crate) fn download(r: &FakeRequest) -> Reply {
     match r.segments.as_slice() {
-        [owner, repo, releases, download, tag, name] if format!("{owner}/{repo}") == REPO && releases == "releases" && download == "download" => Reply::redirect(&format!("{}/github-objects/{tag}/{name}?signature=fake", r.base)),
+        [owner, repo, releases, download, tag, name]
+            if format!("{owner}/{repo}") == REPO && releases == "releases" && download == "download" =>
+        {
+            Reply::redirect(&format!("{}/github-objects/{tag}/{name}?signature=fake", r.base))
+        }
         _ => Reply::status(404, json!({ "message": "Not Found" })),
     }
 }

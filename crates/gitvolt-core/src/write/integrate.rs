@@ -1,7 +1,7 @@
 //! Merge, rebase and fast-forward: the Integrate request and what it answers.
 
-use crate::api::{blocking, Api};
-use crate::error::{gix_err, short_ref, GbError, GbErrorKind};
+use crate::api::{Api, blocking};
+use crate::error::{GbError, GbErrorKind, gix_err, short_ref};
 use crate::events::{ChangeKind, OpKind};
 use crate::journal::autostash::{AutostashRule, AutostashSpec};
 use crate::journal::{PausedKind, RefMove, UndoKind};
@@ -10,8 +10,8 @@ use crate::write::rebase::RebaseIntent;
 use crate::write::run_write;
 use crate::write::types::{Confirm, Expect, WriteResult};
 use crate::write::{Pause, Plan, Pre, WriteCx, WriteIntent};
-use gix::bstr::ByteSlice;
 use gix::ObjectId;
+use gix::bstr::ByteSlice;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use ts_rs::TS;
@@ -95,7 +95,10 @@ pub struct StackedBranch {
 
 /// HEAD's branch (short name), or `None` when detached or unborn.
 pub(crate) fn head_branch(repo: &gix::Repository) -> Option<String> {
-    repo.head_name().ok().flatten().and_then(|n| n.as_bstr().to_str().ok()?.strip_prefix("refs/heads/").map(str::to_string))
+    repo.head_name()
+        .ok()
+        .flatten()
+        .and_then(|n| n.as_bstr().to_str().ok()?.strip_prefix("refs/heads/").map(str::to_string))
 }
 
 /// Every local branch's full name.
@@ -149,8 +152,17 @@ pub(crate) fn branch_sets(repo: &gix::Repository, x: &str, y: ObjectId) -> Resul
 /// The stacked branches, the local branches other than `x` whose tips are on `x`'s
 /// first-parent chain in `y..x`: the ones `--update-refs` moves along. A branch merged into `x`
 /// isn't one. `elsewhere`: full branch name → the other worktree it's checked out in.
-pub(crate) fn stacked_branches(repo: &gix::Repository, x: &str, y: ObjectId, elsewhere: &HashMap<String, String>) -> Result<Vec<StackedBranch>, GbError> {
-    let mut out: Vec<StackedBranch> = branch_sets(repo, x, y)?.stacked.into_iter().map(|(name, _)| StackedBranch { name: short_ref(&name).to_string(), worktree: elsewhere.get(&name).cloned() }).collect();
+pub(crate) fn stacked_branches(
+    repo: &gix::Repository,
+    x: &str,
+    y: ObjectId,
+    elsewhere: &HashMap<String, String>,
+) -> Result<Vec<StackedBranch>, GbError> {
+    let mut out: Vec<StackedBranch> = branch_sets(repo, x, y)?
+        .stacked
+        .into_iter()
+        .map(|(name, _)| StackedBranch { name: short_ref(&name).to_string(), worktree: elsewhere.get(&name).cloned() })
+        .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
 }
@@ -159,7 +171,12 @@ pub(crate) fn stacked_branches(repo: &gix::Repository, x: &str, y: ObjectId, els
 /// its tree isn't the clean merge of its parents (a conflict resolution, or a change made in the
 /// merge itself). `--rebase-merges` remerges each one from its rewritten parents, so it would
 /// drop that change. In memory: nothing is written.
-pub(crate) async fn lossy_merge(cli: &crate::git::GitCli, root: &std::path::Path, x_tip: ObjectId, y: ObjectId) -> Result<Option<String>, GbError> {
+pub(crate) async fn lossy_merge(
+    cli: &crate::git::GitCli,
+    root: &std::path::Path,
+    x_tip: ObjectId,
+    y: ObjectId,
+) -> Result<Option<String>, GbError> {
     let merges = merges_in(cli, root, x_tip, y).await?;
     let root = root.to_path_buf();
     blocking(move || lossy_among(&gix::open(&root).map_err(gix_err)?, &merges)).await
@@ -169,10 +186,20 @@ pub(crate) async fn lossy_merge(cli: &crate::git::GitCli, root: &std::path::Path
 /// faster than anything here can, so a linear range (the usual rebase) costs one short git
 /// process and no more. Non-empty: the rebase needs `--rebase-merges` (a linear one
 /// doesn't, and its counter stays the commits' own, with no `label`/`reset` steps).
-pub(crate) async fn merges_in(cli: &crate::git::GitCli, root: &std::path::Path, x_tip: ObjectId, y: ObjectId) -> Result<Vec<ObjectId>, GbError> {
+pub(crate) async fn merges_in(
+    cli: &crate::git::GitCli,
+    root: &std::path::Path,
+    x_tip: ObjectId,
+    y: ObjectId,
+) -> Result<Vec<ObjectId>, GbError> {
     let (tip, not) = (x_tip.to_string(), format!("^{y}"));
-    let out = cli.run(crate::git::GitInvocation::new(root, ["rev-list", "--min-parents=2", tip.as_str(), not.as_str(), "--"])).await?;
-    String::from_utf8_lossy(&out.stdout).lines().map(|l| ObjectId::from_hex(l.trim().as_bytes()).map_err(gix_err)).collect()
+    let out = cli
+        .run(crate::git::GitInvocation::new(root, ["rev-list", "--min-parents=2", tip.as_str(), not.as_str(), "--"]))
+        .await?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| ObjectId::from_hex(l.trim().as_bytes()).map_err(gix_err))
+        .collect()
 }
 
 /// `lossy_merge`'s check, on merges already found.
@@ -185,13 +212,20 @@ pub(crate) fn lossy_among(repo: &gix::Repository, merges: &[ObjectId]) -> Result
         let c = repo.find_commit(id).map_err(gix_err)?;
         let parents: Vec<ObjectId> = c.parent_ids().map(|p| p.detach()).collect();
         let tree = c.tree_id().map_err(gix_err)?.detach();
-        let same = parents.len() == 2
-            && match mem.tree_merge_options().map_err(gix_err).and_then(|o| mem.merge_commits(parents[0], parents[1], Default::default(), o.into()).map_err(gix_err)) {
-                Ok(mut out) => !out.tree_merge.has_unresolved_conflicts(gix::merge::tree::TreatAsUnresolved::git()) && out.tree_merge.tree.write().ok().map(|t| t.detach()) == Some(tree),
-                Err(_) => false,
-            };
+        let same =
+            parents.len() == 2
+                && match mem.tree_merge_options().map_err(gix_err).and_then(|o| {
+                    mem.merge_commits(parents[0], parents[1], Default::default(), o.into()).map_err(gix_err)
+                }) {
+                    Ok(mut out) => {
+                        !out.tree_merge.has_unresolved_conflicts(gix::merge::tree::TreatAsUnresolved::git())
+                            && out.tree_merge.tree.write().ok().map(|t| t.detach()) == Some(tree)
+                    }
+                    Err(_) => false,
+                };
         if !same {
-            let summary = c.message_raw_sloppy().lines().next().map(|l| l.to_str_lossy().to_string()).unwrap_or_default();
+            let summary =
+                c.message_raw_sloppy().lines().next().map(|l| l.to_str_lossy().to_string()).unwrap_or_default();
             return Ok(Some(format!("{} {summary}", id.to_hex_with_len(7))));
         }
     }
@@ -200,7 +234,10 @@ pub(crate) fn lossy_among(repo: &gix::Repository, merges: &[ObjectId]) -> Result
 
 /// The refusal for a lossy merge, shared by the rebase and the preview.
 pub(crate) fn lossy_message(branch: &str, merge: &str, target: &str) -> String {
-    format!("{branch} has a merge commit with changes of its own ({merge}); a rebase would drop them. Merge {} into {branch} instead", short_ref(target))
+    format!(
+        "{branch} has a merge commit with changes of its own ({merge}); a rebase would drop them. Merge {} into {branch} instead",
+        short_ref(target)
+    )
 }
 
 /// A label naming HEAD's branch, settled when the op runs: a queued checkout ahead of it
@@ -232,7 +269,17 @@ impl BranchLabel {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn integrate(api: &Api, repo: u32, worktree: &str, kind: IntegrateKind, target: String, update_refs: Option<bool>, ff_only: Option<bool>, expect: Expect, confirm: Confirm) -> Result<WriteResult<IntegrateOutcome>, GbError> {
+pub(crate) async fn integrate(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    kind: IntegrateKind,
+    target: String,
+    update_refs: Option<bool>,
+    ff_only: Option<bool>,
+    expect: Expect,
+    confirm: Confirm,
+) -> Result<WriteResult<IntegrateOutcome>, GbError> {
     // For the queue's label only: the branch, the label and the refs settle when the op runs,
     // under the lock, and `run_write` checks the worktree. A guess needs no `worktree
     // list` of its own.
@@ -242,7 +289,14 @@ pub(crate) async fn integrate(api: &Api, repo: u32, worktree: &str, kind: Integr
     match kind {
         IntegrateKind::Rebase => {
             let label = BranchLabel::new(seen, move |b| format!("rebase {b} onto {short}"));
-            run_write(api, repo, worktree, expect, RebaseIntent { target, update_refs, fork_point: false, confirm, label, planned: Default::default() }).await
+            run_write(
+                api,
+                repo,
+                worktree,
+                expect,
+                RebaseIntent { target, update_refs, fork_point: false, confirm, label, planned: Default::default() },
+            )
+            .await
         }
         IntegrateKind::Merge | IntegrateKind::MergeCommit => {
             let label = BranchLabel::new(seen, move |b| format!("merge {short} into {b}"));
@@ -259,7 +313,9 @@ pub(crate) async fn integrate(api: &Api, repo: u32, worktree: &str, kind: Integr
 // --- merge, fast-forward, merge abort, the preview ---
 /// `(ahead, behind)`: commits in `a` not in `b`, and in `b` not in `a`.
 pub(crate) fn relation(repo: &gix::Repository, a: ObjectId, b: ObjectId) -> Result<(u32, u32), GbError> {
-    let count = |from: ObjectId, hide: ObjectId| -> Result<u32, GbError> { Ok(repo.rev_walk([from]).with_hidden([hide]).all().map_err(gix_err)?.filter(Result::is_ok).count() as u32) };
+    let count = |from: ObjectId, hide: ObjectId| -> Result<u32, GbError> {
+        Ok(repo.rev_walk([from]).with_hidden([hide]).all().map_err(gix_err)?.filter(Result::is_ok).count() as u32)
+    };
     Ok((count(a, b)?, count(b, a)?))
 }
 
@@ -295,18 +351,38 @@ impl WriteIntent for MergeIntent {
         self.confirm
     }
     async fn plan(&self, pre: &Pre<'_>) -> Result<Plan, GbError> {
-        let branch = pre.before.head.branch.as_deref().ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Check out a branch to merge into it"))?;
+        let branch = pre
+            .before
+            .head
+            .branch
+            .as_deref()
+            .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Check out a branch to merge into it"))?;
         self.label.settle(branch);
         let repo = gix::open(pre.root).map_err(gix_err)?;
-        let target = repo.rev_parse_single(self.target.as_str()).map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{}: {e}", self.target)))?.detach();
+        let target = repo
+            .rev_parse_single(self.target.as_str())
+            .map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{}: {e}", self.target)))?
+            .detach();
         // The merge checks its result out as a two-way move: a file of the target written where
         // a populated submodule or an embedded clone sits deletes it whole,
         // refused first; the same check says what the move sweeps away.
         let mut rule = AutostashRule::Merged;
         if let Some(head) = pre.before.head.oid.as_deref().and_then(|h| gix::ObjectId::from_hex(h.as_bytes()).ok()) {
-            rule = crate::write::precheck::refuse_repos_in_the_way_of_merge(&pre.api.cli, pre.root, head, target, "merge").await?.rule_over(rule);
+            rule =
+                crate::write::precheck::refuse_repos_in_the_way_of_merge(&pre.api.cli, pre.root, head, target, "merge")
+                    .await?
+                    .rule_over(rule);
         }
-        Ok(Plan { autostash: Some(AutostashSpec { rule, target: Some(target), op: format!("merge {}", self.target), target_name: Some(self.target.clone()), moved: None }), ..Plan::default() })
+        Ok(Plan {
+            autostash: Some(AutostashSpec {
+                rule,
+                target: Some(target),
+                op: format!("merge {}", self.target),
+                target_name: Some(self.target.clone()),
+                moved: None,
+            }),
+            ..Plan::default()
+        })
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<IntegrateOutcome, GbError> {
         run_merge(cx, &self.target, &self.target, self.mode).await
@@ -315,7 +391,12 @@ impl WriteIntent for MergeIntent {
 
 /// Merge into HEAD. Stopped on conflicts, it pauses
 /// with `label` as the banner's target, and `MERGE_HEAD` as the target's oid.
-pub(crate) async fn run_merge(cx: &mut WriteCx<'_>, target: &str, label: &str, mode: MergeMode) -> Result<IntegrateOutcome, GbError> {
+pub(crate) async fn run_merge(
+    cx: &mut WriteCx<'_>,
+    target: &str,
+    label: &str,
+    mode: MergeMode,
+) -> Result<IntegrateOutcome, GbError> {
     let repo = gix::open(cx.root).map_err(gix_err)?;
     let theirs = repo.rev_parse_single(target).map_err(gix_err)?.detach();
     let before = repo.head_id().map_err(gix_err)?.detach();
@@ -331,7 +412,14 @@ pub(crate) async fn run_merge(cx: &mut WriteCx<'_>, target: &str, label: &str, m
     if let Err(e) = res {
         return match crate::in_progress::read(cx.root).ok().flatten() {
             Some(crate::in_progress::InProgress::Merge { conflicted, merge_head, .. }) => {
-                cx.paused = Some(Pause { kind: PausedKind::Merge, target: label.to_string(), target_oid: Some(merge_head).filter(|m| !m.is_empty()), put_back: Vec::new(), picked: Vec::new(), irebase: None });
+                cx.paused = Some(Pause {
+                    kind: PausedKind::Merge,
+                    target: label.to_string(),
+                    target_oid: Some(merge_head).filter(|m| !m.is_empty()),
+                    put_back: Vec::new(),
+                    picked: Vec::new(),
+                    irebase: None,
+                });
                 Ok(IntegrateOutcome::Stopped { kind: PausedKind::Merge, files: conflicted, warning: None })
             }
             _ => Err(e),
@@ -368,21 +456,37 @@ impl WriteIntent for FastForwardIntent {
         let name = format!("refs/heads/{}", self.branch);
         let worktrees = crate::worktree::list_worktrees(cx.root).await?;
         if let Some(w) = worktrees.iter().find(|w| w.branch.as_deref() == Some(name.as_str())) {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{} is checked out in {}", self.branch, w.path.display())));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{} is checked out in {}", self.branch, w.path.display()),
+            ));
         }
         let repo = gix::open(cx.root).map_err(gix_err)?;
         let to = repo.rev_parse_single(self.to.as_str()).map_err(gix_err)?.detach();
-        let old = cx.before.refs.get(&name).cloned().flatten().ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("{} doesn't exist", self.branch)))?;
+        let old = cx
+            .before
+            .refs
+            .get(&name)
+            .cloned()
+            .flatten()
+            .ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("{} doesn't exist", self.branch)))?;
         let old_id = ObjectId::from_hex(old.as_bytes()).map_err(gix_err)?;
         // Already there.
         if old_id == to {
             return Ok(IntegrateOutcome::UP_TO_DATE);
         }
         if !is_ancestor(&repo, old_id, to) {
-            return Err(GbError::new(GbErrorKind::NonFastForward, format!("{} has commits {} doesn't have", self.branch, short_ref(&self.to))));
+            return Err(GbError::new(
+                GbErrorKind::NonFastForward,
+                format!("{} has commits {} doesn't have", self.branch, short_ref(&self.to)),
+            ));
         }
         let (commits, _) = relation(&repo, to, old_id)?;
-        cx.cas(&[RefMove { name, old: Some(old), new: Some(to.to_string()) }], &format!("merge {}: Fast-forward", self.to)).await?;
+        cx.cas(
+            &[RefMove { name, old: Some(old), new: Some(to.to_string()) }],
+            &format!("merge {}: Fast-forward", self.to),
+        )
+        .await?;
         cx.touch(ChangeKind::Refs);
         Ok(IntegrateOutcome::done(commits, true))
     }
@@ -443,7 +547,11 @@ pub struct IntegratePreviewPayload {
 /// memory only: nothing is written to the repository. Unrelated histories (no merge base)
 /// predict nothing. The preview uses `merge_tree` instead (faster on a big tree; a
 /// test checks the two agree).
-pub(crate) fn predicted_conflicts(repo: &gix::Repository, ours: ObjectId, theirs: ObjectId) -> Result<Vec<String>, GbError> {
+pub(crate) fn predicted_conflicts(
+    repo: &gix::Repository,
+    ours: ObjectId,
+    theirs: ObjectId,
+) -> Result<Vec<String>, GbError> {
     if !matches!(repo.merge_base(ours, theirs), Ok(Some(_))) {
         return Ok(Vec::new());
     }
@@ -451,7 +559,13 @@ pub(crate) fn predicted_conflicts(repo: &gix::Repository, ours: ObjectId, theirs
     let options = repo.tree_merge_options().map_err(gix_err)?;
     let out = repo.merge_commits(ours, theirs, Default::default(), options.into()).map_err(gix_err)?;
     let how = gix::merge::tree::TreatAsUnresolved::git();
-    let mut paths: Vec<String> = out.tree_merge.conflicts.iter().filter(|c| c.is_unresolved(how)).map(|c| c.ours.location().to_string()).collect();
+    let mut paths: Vec<String> = out
+        .tree_merge
+        .conflicts
+        .iter()
+        .filter(|c| c.is_unresolved(how))
+        .map(|c| c.ours.location().to_string())
+        .collect();
     paths.sort();
     paths.dedup();
     Ok(paths)
@@ -462,9 +576,19 @@ pub(crate) fn predicted_conflicts(repo: &gix::Repository, ours: ObjectId, theirs
 /// `quarantine`: an object directory the tree and its blobs go to instead, with the repository's
 /// store as its alternate (the preview's, `irebase::predict::Scratch`), so nothing is written to
 /// the repository. `None` when the histories are unrelated (no merge base): nothing to predict.
-pub(crate) async fn merge_tree(cli: &crate::git::GitCli, root: &std::path::Path, ours: ObjectId, theirs: ObjectId, quarantine: Option<&std::path::Path>) -> Result<Option<(ObjectId, Vec<String>)>, GbError> {
+pub(crate) async fn merge_tree(
+    cli: &crate::git::GitCli,
+    root: &std::path::Path,
+    ours: ObjectId,
+    theirs: ObjectId,
+    quarantine: Option<&std::path::Path>,
+) -> Result<Option<(ObjectId, Vec<String>)>, GbError> {
     let (o, t) = (ours.to_string(), theirs.to_string());
-    let mut inv = crate::git::GitInvocation::new(root, ["merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", o.as_str(), t.as_str()]).ok_exit(1);
+    let mut inv = crate::git::GitInvocation::new(
+        root,
+        ["merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", o.as_str(), t.as_str()],
+    )
+    .ok_exit(1);
     if let Some(objects) = quarantine {
         let r = root.to_path_buf();
         let store = blocking(move || Ok(gix::open(&r).map_err(gix_err)?.common_dir().join("objects"))).await?;
@@ -476,7 +600,8 @@ pub(crate) async fn merge_tree(cli: &crate::git::GitCli, root: &std::path::Path,
         Err(e) if e.stderr.as_deref().is_some_and(|s| s.contains("unrelated histories")) => return Ok(None),
         Err(e) => return Err(e),
     };
-    let mut fields = out.stdout.split(|b| *b == 0).filter(|f| !f.is_empty()).map(|f| String::from_utf8_lossy(f).into_owned());
+    let mut fields =
+        out.stdout.split(|b| *b == 0).filter(|f| !f.is_empty()).map(|f| String::from_utf8_lossy(f).into_owned());
     let tree = fields.next().ok_or_else(|| GbError::other("merge-tree printed no tree"))?;
     let tree = ObjectId::from_hex(tree.trim().as_bytes()).map_err(gix_err)?;
     let mut conflicts: Vec<String> = fields.collect();
@@ -493,18 +618,34 @@ pub(crate) async fn merge_tree(cli: &crate::git::GitCli, root: &std::path::Path,
 /// objects with no ref and no commit: a merge then writes the same ones itself; a rebase's (and a
 /// cancelled pull's) stay unreferenced until gc prunes them. `None` when there's no merge base
 /// or the merge can't be computed.
-pub(crate) async fn merge_result(cli: &crate::git::GitCli, root: &std::path::Path, ours: ObjectId, theirs: ObjectId) -> Option<ObjectId> {
+pub(crate) async fn merge_result(
+    cli: &crate::git::GitCli,
+    root: &std::path::Path,
+    ours: ObjectId,
+    theirs: ObjectId,
+) -> Option<ObjectId> {
     merge_tree(cli, root, ours, theirs, None).await.ok().flatten().map(|(tree, _)| tree)
 }
 
 /// The preview's conflicts: the merge of HEAD and the target, always in a quarantine. A
 /// read never writes to the repository, so the write's autostash plan merges again for itself.
-async fn preview_conflicts(api: &Api, root: &std::path::Path, head: ObjectId, y: ObjectId) -> Result<Vec<String>, GbError> {
+async fn preview_conflicts(
+    api: &Api,
+    root: &std::path::Path,
+    head: ObjectId,
+    y: ObjectId,
+) -> Result<Vec<String>, GbError> {
     let scratch = crate::write::irebase::predict::Scratch::new(api)?;
     Ok(merge_tree(&api.cli, root, head, y, Some(&scratch.objects())).await?.map(|(_, c)| c).unwrap_or_default())
 }
 
-pub(crate) async fn preview(api: &Api, repo: u32, worktree: &str, kind: IntegrateKind, target: String) -> Result<IntegratePreviewPayload, GbError> {
+pub(crate) async fn preview(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    kind: IntegrateKind,
+    target: String,
+) -> Result<IntegratePreviewPayload, GbError> {
     let h = api.handle(repo)?;
     let root = api.worktree_dir(&h, worktree).await?;
     let here = crate::platform::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
@@ -518,14 +659,30 @@ pub(crate) async fn preview(api: &Api, repo: u32, worktree: &str, kind: Integrat
     let (mut payload, head, y, rebasing) = blocking(move || {
         let r = gix::open(&rt).map_err(gix_err)?;
         let head = r.head_id().map_err(gix_err)?.detach();
-        let y = r.rev_parse_single(tn.as_str()).map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{tn}: {e}")))?.detach();
+        let y = r
+            .rev_parse_single(tn.as_str())
+            .map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{tn}: {e}")))?
+            .detach();
         let (ahead, behind) = relation(&r, head, y)?;
         let (stacked, rebasing) = match (kind, head_branch(&r)) {
             (IntegrateKind::Rebase, Some(x)) => (stacked_branches(&r, &x, y, &elsewhere)?, Some(x)),
             _ => (Vec::new(), None),
         };
         let update_refs_default = r.config_snapshot().boolean("rebase.updateRefs") != Some(false);
-        Ok((IntegratePreviewPayload { ahead, behind, merged: behind == 0, conflicts: Vec::new(), stacked, update_refs_default, lossy_merge: None }, head, y, rebasing))
+        Ok((
+            IntegratePreviewPayload {
+                ahead,
+                behind,
+                merged: behind == 0,
+                conflicts: Vec::new(),
+                stacked,
+                update_refs_default,
+                lossy_merge: None,
+            },
+            head,
+            y,
+            rebasing,
+        ))
     })
     .await?;
     if !payload.merged {
@@ -543,17 +700,22 @@ pub(crate) mod tests {
     use crate::api::Request;
     use crate::git::GitCli;
     use crate::log::CommandLog;
-    use crate::testing::{fixtures, isolated_git_env, TestRepo};
+    use crate::testing::{TestRepo, fixtures, isolated_git_env};
     use std::path::Path;
     use std::sync::Arc;
 
     fn api() -> (Api, tempfile::TempDir) {
         let data = tempfile::tempdir().unwrap();
-        (Api::new(GitCli::new(Arc::new(CommandLog::new(1000))).with_env(isolated_git_env()), None).with_data_dir(data.path().to_path_buf()), data)
+        (
+            Api::new(GitCli::new(Arc::new(CommandLog::new(1000))).with_env(isolated_git_env()), None)
+                .with_data_dir(data.path().to_path_buf()),
+            data,
+        )
     }
 
     async fn open(api: &Api, path: &Path) -> u32 {
-        api.dispatch(Request::OpenRepo { path: path.display().to_string() }).await.unwrap()["id"].as_u64().unwrap() as u32
+        api.dispatch(Request::OpenRepo { path: path.display().to_string() }).await.unwrap()["id"].as_u64().unwrap()
+            as u32
     }
 
     fn wt(p: &Path) -> String {
@@ -561,11 +723,23 @@ pub(crate) mod tests {
     }
 
     async fn merge(api: &Api, id: u32, r: &Path, target: &str) -> Result<serde_json::Value, GbError> {
-        api.dispatch(Request::Integrate { repo: id, worktree: wt(r), kind: IntegrateKind::Merge, target: target.into(), update_refs: None, expect: Default::default(), ff_only: None, confirm: Default::default() }).await
+        api.dispatch(Request::Integrate {
+            repo: id,
+            worktree: wt(r),
+            kind: IntegrateKind::Merge,
+            target: target.into(),
+            update_refs: None,
+            expect: Default::default(),
+            ff_only: None,
+            confirm: Default::default(),
+        })
+        .await
     }
 
     async fn preview(api: &Api, id: u32, r: &Path, kind: IntegrateKind, target: &str) -> serde_json::Value {
-        api.dispatch(Request::IntegratePreview { repo: id, worktree: wt(r), kind, target: target.into() }).await.unwrap()
+        api.dispatch(Request::IntegratePreview { repo: id, worktree: wt(r), kind, target: target.into() })
+            .await
+            .unwrap()
     }
 
     #[tokio::test]
@@ -579,7 +753,17 @@ pub(crate) mod tests {
         assert_eq!(res["outcome"], serde_json::json!({"status": "done", "commits": 2, "fastForward": false}));
         assert_eq!(res["journal"]["undo"]["label"], "merge clean into main");
         let entry = res["journal"]["undo"]["entry"].as_u64().unwrap();
-        api.dispatch(Request::Undo { repo: id, worktree: wt(r.path()), entry, confirm: None, confirm_autostash: None, without_index: None, confirm_discard: None }).await.unwrap();
+        api.dispatch(Request::Undo {
+            repo: id,
+            worktree: wt(r.path()),
+            entry,
+            confirm: None,
+            confirm_autostash: None,
+            without_index: None,
+            confirm_discard: None,
+        })
+        .await
+        .unwrap();
         assert_eq!(r.git(&["rev-parse", "main"]), before);
     }
 
@@ -606,7 +790,16 @@ pub(crate) mod tests {
         let source = r.git(&["rev-parse", "feature/c"]);
         let (api, _data) = api();
         let id = open(&api, r.path()).await;
-        let go = || Request::Integrate { repo: id, worktree: wt(r.path()), kind: IntegrateKind::MergeCommit, target: "feature/c".into(), update_refs: None, expect: Default::default(), ff_only: None, confirm: Default::default() };
+        let go = || Request::Integrate {
+            repo: id,
+            worktree: wt(r.path()),
+            kind: IntegrateKind::MergeCommit,
+            target: "feature/c".into(),
+            update_refs: None,
+            expect: Default::default(),
+            ff_only: None,
+            confirm: Default::default(),
+        };
         let res = api.dispatch(go()).await.unwrap();
         assert_eq!(res["outcome"], serde_json::json!({"status": "done", "commits": 3, "fastForward": false}));
         assert_eq!(r.git(&["rev-parse", "HEAD^1", "HEAD^2", "feature/c"]), format!("{before}\n{source}\n{source}"));
@@ -621,7 +814,16 @@ pub(crate) mod tests {
         r.git(&["config", "merge.ff", "false"]);
         let (api, _data) = api();
         let id = open(&api, r.path()).await;
-        let go = |t: &str| Request::Integrate { repo: id, worktree: wt(r.path()), kind: IntegrateKind::Merge, target: t.into(), update_refs: None, ff_only: Some(true), expect: Default::default(), confirm: Default::default() };
+        let go = |t: &str| Request::Integrate {
+            repo: id,
+            worktree: wt(r.path()),
+            kind: IntegrateKind::Merge,
+            target: t.into(),
+            update_refs: None,
+            ff_only: Some(true),
+            expect: Default::default(),
+            confirm: Default::default(),
+        };
         let res = api.dispatch(go("feature/c")).await.unwrap();
         assert_eq!(res["outcome"], serde_json::json!({"status": "done", "commits": 2, "fastForward": true}));
     }
@@ -640,7 +842,17 @@ pub(crate) mod tests {
         assert!(res["journal"]["paused"].is_null());
         assert_eq!(r.git(&["rev-parse", "HEAD"]), before);
         let git_dir = crate::platform::fs::canonicalize(r.path().join(".git")).unwrap();
-        assert!(crate::journal::JournalStore::new(data.path(), &git_dir, &crate::platform::fs::canonicalize(r.path()).unwrap()).load().unwrap().undo.is_empty());
+        assert!(
+            crate::journal::JournalStore::new(
+                data.path(),
+                &git_dir,
+                &crate::platform::fs::canonicalize(r.path()).unwrap()
+            )
+            .load()
+            .unwrap()
+            .undo
+            .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -650,16 +862,40 @@ pub(crate) mod tests {
         let (api, _data) = api();
         let id = open(&api, r.path()).await;
         let a = r.git(&["rev-parse", "feature/a"]);
-        let ff = |branch: &str, to: &str| Request::FastForward { repo: id, worktree: wt(r.path()), branch: branch.into(), to: to.into(), expect: Default::default() };
+        let ff = |branch: &str, to: &str| Request::FastForward {
+            repo: id,
+            worktree: wt(r.path()),
+            branch: branch.into(),
+            to: to.into(),
+            expect: Default::default(),
+        };
         let res = api.dispatch(ff("feature/a", "feature/c")).await.unwrap();
         assert_eq!(r.git(&["rev-parse", "feature/a"]), r.git(&["rev-parse", "feature/c"]));
         assert_eq!(res["journal"]["undo"]["label"], "fast-forward feature/a to feature/c");
         assert!(r.git(&["reflog", "-1", "feature/a"]).contains("merge feature/c: Fast-forward"));
         let entry = res["journal"]["undo"]["entry"].as_u64().unwrap();
-        api.dispatch(Request::Undo { repo: id, worktree: wt(r.path()), entry, confirm: None, confirm_autostash: None, without_index: None, confirm_discard: None }).await.unwrap();
+        api.dispatch(Request::Undo {
+            repo: id,
+            worktree: wt(r.path()),
+            entry,
+            confirm: None,
+            confirm_autostash: None,
+            without_index: None,
+            confirm_discard: None,
+        })
+        .await
+        .unwrap();
         assert_eq!(r.git(&["rev-parse", "feature/a"]), a);
-        assert_eq!(api.dispatch(ff("feature/c", "main")).await.unwrap_err().kind, GbErrorKind::InvalidInput, "checked out here");
-        assert_eq!(api.dispatch(ff("feature/b", "main")).await.unwrap_err().kind, GbErrorKind::NonFastForward, "has commits main doesn't");
+        assert_eq!(
+            api.dispatch(ff("feature/c", "main")).await.unwrap_err().kind,
+            GbErrorKind::InvalidInput,
+            "checked out here"
+        );
+        assert_eq!(
+            api.dispatch(ff("feature/b", "main")).await.unwrap_err().kind,
+            GbErrorKind::NonFastForward,
+            "has commits main doesn't"
+        );
         // Already there.
         let res = api.dispatch(ff("feature/a", "feature/a")).await.unwrap();
         assert_eq!(res["outcome"]["status"], "upToDate");
@@ -696,7 +932,10 @@ pub(crate) mod tests {
         let p = preview(&api, id, r.path(), IntegrateKind::Merge, "feature/x").await;
         assert_eq!(p["conflicts"], serde_json::json!(["a.txt", "gone.txt", "logo.bin"]));
         assert_eq!((p["ahead"].as_u64(), p["behind"].as_u64(), p["merged"].as_bool()), (Some(1), Some(1), Some(false)));
-        assert_eq!(preview(&api, id, r.path(), IntegrateKind::Merge, "clean").await["conflicts"], serde_json::json!([]));
+        assert_eq!(
+            preview(&api, id, r.path(), IntegrateKind::Merge, "clean").await["conflicts"],
+            serde_json::json!([])
+        );
         assert_eq!(objects(), before, "the preview wrote no object");
 
         let s = TestRepo::new();
@@ -705,7 +944,12 @@ pub(crate) mod tests {
         let id = open(&api, s.path()).await;
         let p = preview(&api, id, s.path(), IntegrateKind::Rebase, "main").await;
         assert_eq!(p["stacked"][0]["name"], "feature/a");
-        assert_eq!(p["stacked"][0]["worktree"].as_str().map(|w| crate::platform::fs::canonicalize(std::path::Path::new(w)).unwrap()), Some(crate::platform::fs::canonicalize(&elsewhere).unwrap()));
+        assert_eq!(
+            p["stacked"][0]["worktree"]
+                .as_str()
+                .map(|w| crate::platform::fs::canonicalize(std::path::Path::new(w)).unwrap()),
+            Some(crate::platform::fs::canonicalize(&elsewhere).unwrap())
+        );
         assert_eq!(p["stacked"][1], serde_json::json!({"name": "feature/b", "worktree": null}));
         assert_eq!(p["updateRefsDefault"], true);
         s.git(&["config", "rebase.updateRefs", "false"]);
@@ -726,7 +970,8 @@ pub(crate) mod tests {
         for (target, expected) in [("feature/x", vec!["a.txt", "gone.txt", "logo.bin"]), ("clean", vec![])] {
             let theirs = repo.rev_parse_single(target).unwrap().detach();
             let scratch = crate::write::irebase::predict::Scratch::new(&api).unwrap();
-            let (tree, git) = merge_tree(&api.cli, r.path(), head, theirs, Some(&scratch.objects())).await.unwrap().expect("related");
+            let (tree, git) =
+                merge_tree(&api.cli, r.path(), head, theirs, Some(&scratch.objects())).await.unwrap().expect("related");
             assert_eq!(git, expected, "{target}");
             assert_eq!(predicted_conflicts(&repo, head, theirs).unwrap(), git, "{target}: as gix's");
             assert!(!repo.has_object(tree), "{target}: the tree stayed in the quarantine");
@@ -744,14 +989,36 @@ pub(crate) mod tests {
         let (api, _data) = api();
         let id = open(&api, r.path()).await;
         // The tab's graph: the status read the handle keeps, as the watcher's in the app.
-        api.dispatch(Request::Graph { repo: id, limit: None, pin: None, rescan: Some(true), active: None, view: None, since: None }).await.unwrap();
+        api.dispatch(Request::Graph {
+            repo: id,
+            limit: None,
+            pin: None,
+            rescan: Some(true),
+            active: None,
+            view: None,
+            since: None,
+        })
+        .await
+        .unwrap();
         let objects = || r.git(&["count-objects", "-v"]);
         let before = objects();
         let merges = || api.command_log().entries().iter().filter(|e| e.args.iter().any(|a| a == "merge-tree")).count();
-        assert_eq!(preview(&api, id, r.path(), IntegrateKind::Rebase, "main").await["conflicts"], serde_json::json!([]));
+        assert_eq!(
+            preview(&api, id, r.path(), IntegrateKind::Rebase, "main").await["conflicts"],
+            serde_json::json!([])
+        );
         assert_eq!(merges(), 1);
         assert_eq!(objects(), before, "the preview wrote no object");
-        let go = Request::Integrate { repo: id, worktree: wt(r.path()), kind: IntegrateKind::Rebase, target: "main".into(), update_refs: Some(false), ff_only: None, expect: Default::default(), confirm: Default::default() };
+        let go = Request::Integrate {
+            repo: id,
+            worktree: wt(r.path()),
+            kind: IntegrateKind::Rebase,
+            target: "main".into(),
+            update_refs: Some(false),
+            ff_only: None,
+            expect: Default::default(),
+            confirm: Default::default(),
+        };
         assert_eq!(api.dispatch(go).await.unwrap()["outcome"]["status"], "done");
         assert_eq!(merges(), 2, "the write's autostash plan merged for itself");
         assert_eq!(std::fs::read_to_string(r.path().join("wip.txt")).unwrap(), "local\n");
@@ -780,14 +1047,26 @@ pub(crate) mod tests {
         let up = gix::ObjectId::from_hex(r.git(&["rev-parse", "up"]).as_bytes()).unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let predict = |rule: AutostashRule| {
-            let spec = AutostashSpec { rule, target: Some(up), op: "merge up".into(), target_name: Some("up".into()), moved: None };
-            let (api, root, tmp) = (&api, crate::platform::fs::canonicalize(r.path()).unwrap(), tmp.path().to_path_buf());
-            async move { crate::journal::autostash::plan(api, &root, &tmp, &spec).await.unwrap().expect("a stash").conflicts }
+            let spec = AutostashSpec {
+                rule,
+                target: Some(up),
+                op: "merge up".into(),
+                target_name: Some("up".into()),
+                moved: None,
+            };
+            let (api, root, tmp) =
+                (&api, crate::platform::fs::canonicalize(r.path()).unwrap(), tmp.path().to_path_buf());
+            async move {
+                crate::journal::autostash::plan(api, &root, &tmp, &spec).await.unwrap().expect("a stash").conflicts
+            }
         };
         assert_eq!(predict(AutostashRule::Merged).await, vec!["up.txt".to_string()]);
-        assert_eq!(predict(AutostashRule::AnyTracked).await, vec!["local.txt".to_string(), "up.txt".to_string()], "against the target itself, the local side's neighbour looks like a conflict");
+        assert_eq!(
+            predict(AutostashRule::AnyTracked).await,
+            vec!["local.txt".to_string(), "up.txt".to_string()],
+            "against the target itself, the local side's neighbour looks like a conflict"
+        );
     }
-
 
     /// `git clone` of a one-commit repository at `at`, with a local-only branch (what the user
     /// would lose).
@@ -798,7 +1077,11 @@ pub(crate) mod tests {
         sub.git(&["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "s"]);
         r.git(&["clone", "-q", &sub.path().display().to_string(), at]);
         let sm = r.path().join(at);
-        for args in [&["config", "user.name", "Ada Lovelace"][..], &["config", "user.email", "ada@example.com"], &["switch", "-q", "-c", "feat"]] {
+        for args in [
+            &["config", "user.name", "Ada Lovelace"][..],
+            &["config", "user.email", "ada@example.com"],
+            &["switch", "-q", "-c", "feat"],
+        ] {
             r.git_in(&sm, args);
         }
         std::fs::write(sm.join("local.txt"), "local\n").unwrap();
@@ -842,7 +1125,10 @@ pub(crate) mod tests {
         let id = open(&api, r.path()).await;
         let head = r.git(&["rev-parse", "HEAD"]);
         let e = merge(&api, id, r.path(), "up").await.unwrap_err();
-        assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "sm is a repository in the way of the merge: move it first"));
+        assert_eq!(
+            (e.kind, e.message.as_str()),
+            (GbErrorKind::InvalidInput, "sm is a repository in the way of the merge: move it first")
+        );
         assert_eq!(r.git(&["rev-parse", "HEAD"]), head);
         assert!(r.path().join("sm/.git").is_dir());
         assert_eq!(r.git(&["status", "--porcelain"]), "");
@@ -857,7 +1143,16 @@ pub(crate) mod tests {
         assert_eq!(r.git(&["status", "--porcelain"]), " M sm");
         let (api, _data) = api();
         let id = open(&api, r.path()).await;
-        let confirmed = Request::Integrate { repo: id, worktree: wt(r.path()), kind: IntegrateKind::Merge, target: "up".into(), update_refs: None, ff_only: None, expect: Default::default(), confirm: crate::write::types::Confirm { autostash: true } };
+        let confirmed = Request::Integrate {
+            repo: id,
+            worktree: wt(r.path()),
+            kind: IntegrateKind::Merge,
+            target: "up".into(),
+            update_refs: None,
+            ff_only: None,
+            expect: Default::default(),
+            confirm: crate::write::types::Confirm { autostash: true },
+        };
         let e = api.dispatch(confirmed).await.unwrap_err();
         assert_eq!(e.message, "sm is a repository in the way of the merge: move it first");
         assert!(r.path().join("sm/.git").is_dir());

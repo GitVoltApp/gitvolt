@@ -16,7 +16,8 @@ async fn ui_refresh(api: &Api, id: u32, side: bool) {
 
 /// One save: one status, one pair of numstats for the lists, and the graph the UI reloads
 /// then runs no git process at all.
-#[cfg(target_os = "linux")] // exact git-run counts in a time window: inotify's timing (Windows' notifications and macOS's FSEvents batch changes differently)
+#[cfg(target_os = "linux")]
+// exact git-run counts in a time window: inotify's timing (Windows' notifications and macOS's FSEvents batch changes differently)
 #[tokio::test(flavor = "multi_thread")]
 async fn a_single_save_runs_one_status_and_the_graph_reload_none() {
     let r = TestRepo::new();
@@ -32,7 +33,12 @@ async fn a_single_save_runs_one_status_and_the_graph_reload_none() {
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(ran_since(&api, m, "status", None), 1, "{:?}", ran_after(&api, m));
     assert_eq!(ran_since(&api, m, "diff --numstat", None), 1, "{:?}", ran_after(&api, m));
-    assert_eq!(ran_since(&api, m, "diff --numstat --cached", None), 0, "nothing staged: no staged diff: {:?}", ran_after(&api, m));
+    assert_eq!(
+        ran_since(&api, m, "diff --numstat --cached", None),
+        0,
+        "nothing staged: no staged diff: {:?}",
+        ran_after(&api, m)
+    );
     assert_eq!(ran_after(&api, m).len(), 2, "nothing else: {:?}", ran_after(&api, m));
 }
 
@@ -45,7 +51,9 @@ async fn opening_a_repository_runs_one_status() {
     fixtures::basic(&r);
     r.write("file_1.txt", "changed\n");
     let api = api();
-    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"].as_u64().unwrap() as u32;
+    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"]
+        .as_u64()
+        .unwrap() as u32;
     let m = mark(&api);
     let watch = call(&api, serde_json::json!({"method": "watchRepo", "params": {"repo": id}}));
     let graph = async {
@@ -60,7 +68,12 @@ async fn opening_a_repository_runs_one_status() {
     let unstaged = file_list(&api, id, &wt, false).await;
     assert_eq!(paths(&unstaged), ["file_1.txt"]);
     let hotfix = r.root().join("wt-hotfix");
-    assert_eq!((ran_since(&api, m, "status", Some(r.path())), ran_since(&api, m, "status", Some(&hotfix))), (1, 1), "{:?}", ran_after(&api, m));
+    assert_eq!(
+        (ran_since(&api, m, "status", Some(r.path())), ran_since(&api, m, "status", Some(&hotfix))),
+        (1, 1),
+        "{:?}",
+        ran_after(&api, m)
+    );
 }
 
 /// Showing a tab again (watch, graph, WIP lists) runs one `git status` per worktree, and
@@ -77,11 +90,17 @@ async fn showing_a_tab_again_runs_one_status() {
     let m = mark(&api);
     call(&api, serde_json::json!({"method": "watchRepo", "params": {"repo": id}})).await;
     call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await;
-    let (staged, unstaged) = futures_util::future::join(file_list(&api, id, &wt, true), file_list(&api, id, &wt, false)).await;
+    let (staged, unstaged) =
+        futures_util::future::join(file_list(&api, id, &wt, true), file_list(&api, id, &wt, false)).await;
     assert_eq!((paths(&staged), paths(&unstaged)), (vec![], vec!["file_1.txt".to_string()]));
     assert!(unstaged["version"].is_string(), "kept lists, versioned");
     let hotfix = r.root().join("wt-hotfix");
-    assert_eq!((ran_since(&api, m, "status", Some(r.path())), ran_since(&api, m, "status", Some(&hotfix))), (1, 1), "{:?}", ran_after(&api, m));
+    assert_eq!(
+        (ran_since(&api, m, "status", Some(r.path())), ran_since(&api, m, "status", Some(&hotfix))),
+        (1, 1),
+        "{:?}",
+        ran_after(&api, m)
+    );
     assert_eq!(ran_since(&api, m, "diff --numstat", None), 1, "{:?}", ran_after(&api, m));
 }
 
@@ -127,7 +146,8 @@ async fn a_growing_file_is_read_at_most_every_stream_interval() {
     let runs = ran_since(&api, m, "status", None);
     assert!((2..=7).contains(&runs), "{runs} status runs in 6 s");
     let list = file_list(&api, id, &wt, false).await;
-    let added = list["files"].as_array().unwrap().iter().find(|f| f["path"] == "app.log").expect("listed")["additions"].as_u64();
+    let added = list["files"].as_array().unwrap().iter().find(|f| f["path"] == "app.log").expect("listed")["additions"]
+        .as_u64();
     assert_eq!(added, Some(30), "the last run counted every line");
 }
 
@@ -233,9 +253,16 @@ async fn a_busy_inactive_worktree_is_throttled_and_gets_counts_only() {
     assert!(starts.len() >= 2, "{starts:?}");
     let gaps: Vec<i64> = starts.windows(2).map(|w| w[1] - w[0]).collect();
     assert!(gaps.iter().all(|g| *g >= interval.as_millis() as i64 / 2), "throttled: {gaps:?} ms apart");
-    assert_eq!(ran_since(&api, m, "diff --numstat", Some(&hotfix)) + ran_since(&api, m, "diff --numstat --cached", Some(&hotfix)), 0, "no lists for it");
+    assert_eq!(
+        ran_since(&api, m, "diff --numstat", Some(&hotfix))
+            + ran_since(&api, m, "diff --numstat --cached", Some(&hotfix)),
+        0,
+        "no lists for it"
+    );
     let g = call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await;
-    let added = g["rows"].as_array().unwrap().iter().find_map(|r| r["wip"].as_object().filter(|w| w["worktreeName"] == "wt-hotfix").map(|w| w["added"].as_u64().unwrap()));
+    let added = g["rows"].as_array().unwrap().iter().find_map(|r| {
+        r["wip"].as_object().filter(|w| w["worktreeName"] == "wt-hotfix").map(|w| w["added"].as_u64().unwrap())
+    });
     assert_eq!(added, Some(15), "the counts end right");
 }
 
@@ -310,7 +337,8 @@ async fn ignored_build_output_runs_no_git() {
 
 /// The UI reads both lists of a WIP row at once: one computation (from the status the
 /// watch kept), so one numstat and no status.
-#[cfg(target_os = "linux")] // exact git-run counts in a time window: inotify's timing (Windows' notifications and macOS's FSEvents batch changes differently)
+#[cfg(target_os = "linux")]
+// exact git-run counts in a time window: inotify's timing (Windows' notifications and macOS's FSEvents batch changes differently)
 #[tokio::test(flavor = "multi_thread")]
 async fn concurrent_reads_of_a_worktrees_lists_share_one_computation() {
     let r = TestRepo::new();
@@ -324,7 +352,8 @@ async fn concurrent_reads_of_a_worktrees_lists_share_one_computation() {
 }
 
 /// A fetch moves refs only: no status and no lists.
-#[cfg(target_os = "linux")] // exact git-run counts in a time window: inotify's timing (Windows' notifications and macOS's FSEvents batch changes differently)
+#[cfg(target_os = "linux")]
+// exact git-run counts in a time window: inotify's timing (Windows' notifications and macOS's FSEvents batch changes differently)
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refs_only_change_runs_no_status() {
     let r = TestRepo::new();

@@ -1,14 +1,20 @@
-use super::*;
 use super::media::image_redirect_followed;
+use super::*;
+use crate::test_server::{Canned, TestServer, closed_base};
 use gitvolt_core::error::ErrorDetail;
-use crate::test_server::{closed_base, Canned, TestServer};
 
 const TOKEN: &str = "glpat-FAKE-test-token";
 const NOW: i64 = 1_791_115_200;
 
 fn client(base: &str) -> HttpClient {
     HttpClient::with_clock(
-        ClientConfig { host: "gitlab.example.com".into(), api_base: format!("{base}/api/v4"), token: Some(Secret::new(TOKEN)), headers: vec![("Accept", "application/json")], timeout: Duration::from_secs(5) },
+        ClientConfig {
+            host: "gitlab.example.com".into(),
+            api_base: format!("{base}/api/v4"),
+            token: Some(Secret::new(TOKEN)),
+            headers: vec![("Accept", "application/json")],
+            timeout: Duration::from_secs(5),
+        },
         Arc::new(|| NOW),
     )
     .with_fresh_window(Duration::ZERO)
@@ -31,7 +37,9 @@ async fn sends_bearer_auth_and_the_user_agent_and_never_puts_the_token_in_errors
 async fn a_write_sends_its_json_body_and_a_read_none() {
     let s = TestServer::start(|_, _| Canned::json(200, "{}"));
     let c = client(&s.base);
-    c.send_json(Method::Post, "/projects/1/merge_requests/12/draft_notes", &serde_json::json!({"note": "Why?"})).await.unwrap();
+    c.send_json(Method::Post, "/projects/1/merge_requests/12/draft_notes", &serde_json::json!({"note": "Why?"}))
+        .await
+        .unwrap();
     c.get("/user").await.unwrap();
     assert_eq!(*s.bodies.lock().unwrap(), [r#"{"note":"Why?"}"#, ""]);
 }
@@ -42,7 +50,11 @@ async fn a_write_sends_its_json_body_and_a_read_none() {
 async fn a_304_labelled_gzip_with_no_body_answers_from_the_cache() {
     let s = TestServer::start(|n, _| match n {
         0 => Canned::json(200, r#"{"a":1}"#).header("ETag", "W/\"v1\""),
-        _ => Canned { status: 304, headers: vec![("Content-Encoding".into(), "gzip".into()), ("ETag".into(), "W/\"v1\"".into())], body: Vec::new() },
+        _ => Canned {
+            status: 304,
+            headers: vec![("Content-Encoding".into(), "gzip".into()), ("ETag".into(), "W/\"v1\"".into())],
+            body: Vec::new(),
+        },
     });
     let c = client(&s.base);
     assert!(!c.get("/repos/o/r/releases").await.unwrap().not_modified);
@@ -61,9 +73,18 @@ async fn link_pages_are_kept_across_a_restart() {
     let s = TestServer::start(move |n, _| {
         let api = format!("{}/api/v4", b.lock().unwrap());
         match n {
-            0 => Canned::json(200, "[1]").header("ETag", "\"v1\"").header("Link", &format!("<{api}/t?page=2>; rel=\"next\", <{api}/t?page=3>; rel=\"last\"")),
+            0 => Canned::json(200, "[1]")
+                .header("ETag", "\"v1\"")
+                .header("Link", &format!("<{api}/t?page=2>; rel=\"next\", <{api}/t?page=3>; rel=\"last\"")),
             1 => Canned { status: 304, headers: vec![("ETag".into(), "\"v1\"".into())], body: Vec::new() },
-            _ => Canned { status: 304, headers: vec![("ETag".into(), "\"v1\"".into()), ("Link".into(), format!("<{api}/t?page=4>; rel=\"last\""))], body: Vec::new() },
+            _ => Canned {
+                status: 304,
+                headers: vec![
+                    ("ETag".into(), "\"v1\"".into()),
+                    ("Link".into(), format!("<{api}/t?page=4>; rel=\"last\"")),
+                ],
+                body: Vec::new(),
+            },
         }
     });
     *base.lock().unwrap() = s.base.clone();
@@ -105,11 +126,23 @@ async fn a_graphql_query_keeps_what_is_fresh_and_a_mutation_ends_it() {
     let s = TestServer::start(|_, _| Canned::json(200, r#"{"a":1}"#).header("ETag", "\"v1\""));
     let c = client(&s.base).with_fresh_window(Duration::from_secs(60));
     c.get("/projects/1/merge_requests").await.unwrap();
-    c.send_json(Method::Post, "/graphql", &serde_json::json!({"query": "query($n: Int!) { a }", "variables": {"n": 1}})).await.unwrap();
+    c.send_json(
+        Method::Post,
+        "/graphql",
+        &serde_json::json!({"query": "query($n: Int!) { a }", "variables": {"n": 1}}),
+    )
+    .await
+    .unwrap();
     c.send_json(Method::Post, "/graphql", &serde_json::json!({"query": "{ viewer { login } }"})).await.unwrap();
     c.get("/projects/1/merge_requests").await.unwrap();
     assert_eq!(s.hits(), 3, "the queries read: the list is still fresh");
-    c.send_json(Method::Post, "/graphql", &serde_json::json!({"query": "mutation($id: ID!) { resolve(id: $id) { ok } }"})).await.unwrap();
+    c.send_json(
+        Method::Post,
+        "/graphql",
+        &serde_json::json!({"query": "mutation($id: ID!) { resolve(id: $id) { ok } }"}),
+    )
+    .await
+    .unwrap();
     c.get("/projects/1/merge_requests").await.unwrap();
     assert_eq!(s.hits(), 5, "a mutation writes: the read after asks");
     assert!(!is_graphql_query("http://h/api/v4/notes", br#"{"query": "query { a }"}"#), "only a GraphQL endpoint");
@@ -121,7 +154,11 @@ async fn a_graphql_query_keeps_what_is_fresh_and_a_mutation_ends_it() {
 #[tokio::test]
 async fn an_uncached_get_neither_answers_from_nor_fills_the_cache() {
     let s = TestServer::start(|_, head| {
-        if head.contains("if-none-match: \"v1\"") { Canned::json(304, "") } else { Canned::json(200, r#"{"a":1}"#).header("ETag", "\"v1\"") }
+        if head.contains("if-none-match: \"v1\"") {
+            Canned::json(304, "")
+        } else {
+            Canned::json(200, r#"{"a":1}"#).header("ETag", "\"v1\"")
+        }
     });
     let c = client(&s.base);
     c.get("/projects/1/merge_requests").await.unwrap();
@@ -140,7 +177,11 @@ async fn an_uncached_get_neither_answers_from_nor_fills_the_cache() {
 async fn a_list_of_several_megabytes_is_kept_for_its_etag() {
     let big = format!("[\"{}\"]", "x".repeat(3 * 1024 * 1024));
     let s = TestServer::start(move |_, head| {
-        if head.contains("if-none-match") { Canned::json(304, "") } else { Canned::json(200, &big).header("ETag", "\"v1\"") }
+        if head.contains("if-none-match") {
+            Canned::json(304, "")
+        } else {
+            Canned::json(200, &big).header("ETag", "\"v1\"")
+        }
     });
     let c = client(&s.base);
     assert!(!c.get("/projects/1/merge_requests").await.unwrap().not_modified);
@@ -153,15 +194,28 @@ async fn a_list_of_several_megabytes_is_kept_for_its_etag() {
 #[tokio::test]
 async fn the_core_budget_is_kept_and_a_spent_one_waits_for_its_reset() {
     let s = TestServer::start(|n, _| match n {
-        0 => Canned::json(200, "[]").header("x-ratelimit-limit", "5000").header("x-ratelimit-remaining", "100").header("x-ratelimit-reset", &(NOW + 900).to_string()).header("x-ratelimit-resource", "core"),
-        1 => Canned::json(200, "{}").header("x-ratelimit-limit", "5000").header("x-ratelimit-remaining", "3").header("x-ratelimit-resource", "graphql"),
-        _ => Canned::json(200, "[]").header("x-ratelimit-remaining", "0").header("x-ratelimit-reset", &(NOW + 600).to_string()),
+        0 => Canned::json(200, "[]")
+            .header("x-ratelimit-limit", "5000")
+            .header("x-ratelimit-remaining", "100")
+            .header("x-ratelimit-reset", &(NOW + 900).to_string())
+            .header("x-ratelimit-resource", "core"),
+        1 => Canned::json(200, "{}")
+            .header("x-ratelimit-limit", "5000")
+            .header("x-ratelimit-remaining", "3")
+            .header("x-ratelimit-resource", "graphql"),
+        _ => Canned::json(200, "[]")
+            .header("x-ratelimit-remaining", "0")
+            .header("x-ratelimit-reset", &(NOW + 600).to_string()),
     });
     let c = client(&s.base);
     c.get("/a").await.unwrap();
     c.send_json(Method::Post, "/graphql", &serde_json::json!({})).await.unwrap();
     let r = c.rate_limit();
-    assert_eq!((r.remaining, r.limit, r.reset_at, r.limited_until), (Some(100), Some(5000), Some(NOW + 900), None), "GraphQL's budget is its own");
+    assert_eq!(
+        (r.remaining, r.limit, r.reset_at, r.limited_until),
+        (Some(100), Some(5000), Some(NOW + 900), None),
+        "GraphQL's budget is its own"
+    );
     assert!(c.get("/b").await.is_ok(), "the answer that spent the last request is good");
     assert_eq!(c.rate_limit().limited_until, Some(NOW + 600));
     let e = c.get("/c").await.unwrap_err();
@@ -172,8 +226,12 @@ async fn the_core_budget_is_kept_and_a_spent_one_waits_for_its_reset() {
 #[tokio::test]
 async fn an_etag_hit_returns_the_cached_body_as_not_modified() {
     let s = TestServer::start(|n, head| {
-        if n == 0 { Canned::json(200, r#"{"a":1}"#).header("ETag", "\"v1\"").header("Poll-Interval", "30") }
-        else { assert!(head.contains("if-none-match: \"v1\""), "{head}"); Canned::json(304, "") }
+        if n == 0 {
+            Canned::json(200, r#"{"a":1}"#).header("ETag", "\"v1\"").header("Poll-Interval", "30")
+        } else {
+            assert!(head.contains("if-none-match: \"v1\""), "{head}");
+            Canned::json(304, "")
+        }
     });
     let c = client(&s.base);
     let first = c.get("/projects/1").await.unwrap();
@@ -188,7 +246,8 @@ async fn an_etag_hit_returns_the_cached_body_as_not_modified() {
 
 #[tokio::test]
 async fn a_429_limits_until_retry_after_and_fails_fast_without_a_request() {
-    let s = TestServer::start(|_, _| Canned::json(429, r#"{"message":"Too Many Requests"}"#).header("Retry-After", "120"));
+    let s =
+        TestServer::start(|_, _| Canned::json(429, r#"{"message":"Too Many Requests"}"#).header("Retry-After", "120"));
     let c = client(&s.base);
     let e = c.get("/user").await.unwrap_err();
     assert_eq!(e.kind, GbErrorKind::RateLimited);
@@ -219,9 +278,20 @@ fn github_primary_and_secondary_limits_are_403s_that_say_so() {
     assert_eq!(limited_until(403, &spent, NOW), Some(NOW + 600));
     let secondary = RateHeaders { remaining: Some(4000), retry_after_secs: Some(60), ..Default::default() };
     assert_eq!(limited_until(403, &secondary, NOW), Some(NOW + 60));
-    assert_eq!(limited_until(403, &RateHeaders { remaining: Some(10), ..Default::default() }, NOW), None, "a plain 403 is a permission problem");
+    assert_eq!(
+        limited_until(403, &RateHeaders { remaining: Some(10), ..Default::default() }, NOW),
+        None,
+        "a plain 403 is a permission problem"
+    );
     assert_eq!(limited_until(429, &RateHeaders::default(), NOW), Some(NOW + DEFAULT_LIMIT_WAIT_SECS));
-    let h = rate_headers(|n| match n { "ratelimit-remaining" => Some("7".into()), "ratelimit-reset" => Some((NOW + 30).to_string()), _ => None }, NOW);
+    let h = rate_headers(
+        |n| match n {
+            "ratelimit-remaining" => Some("7".into()),
+            "ratelimit-reset" => Some((NOW + 30).to_string()),
+            _ => None,
+        },
+        NOW,
+    );
     assert_eq!(h, RateHeaders { remaining: Some(7), reset_at: Some(NOW + 30), ..Default::default() });
     assert_eq!(spent_until(&h, NOW), None);
     let gone = RateHeaders { remaining: Some(0), reset_at: Some(NOW + 30), ..Default::default() };
@@ -240,7 +310,11 @@ async fn get_pages_follows_same_origin_next_links_up_to_the_cap() {
     let base = s.base.clone();
     let fixed = client(&s.base).with_link_rewrite(move |l: &str| l.replace("BASE", &base));
     let all = fixed.get_pages("/forks", 5).await.unwrap();
-    assert_eq!(all, vec![serde_json::json!(1), serde_json::json!(2), serde_json::json!(3)], "the cross-origin next link isn't followed");
+    assert_eq!(
+        all,
+        vec![serde_json::json!(1), serde_json::json!(2), serde_json::json!(3)],
+        "the cross-origin next link isn't followed"
+    );
     assert_eq!(s.hits(), 2);
 }
 
@@ -257,7 +331,13 @@ async fn an_unreachable_api_fails_fast_for_a_minute_then_is_tried_again() {
     let now = Arc::new(std::sync::atomic::AtomicI64::new(NOW));
     let clock = now.clone();
     let c = HttpClient::with_clock(
-        ClientConfig { host: "gitlab.example.com".into(), api_base: format!("{base}/api/v4"), token: Some(Secret::new(TOKEN)), headers: vec![], timeout: Duration::from_secs(5) },
+        ClientConfig {
+            host: "gitlab.example.com".into(),
+            api_base: format!("{base}/api/v4"),
+            token: Some(Secret::new(TOKEN)),
+            headers: vec![],
+            timeout: Duration::from_secs(5),
+        },
         Arc::new(move || clock.load(std::sync::atomic::Ordering::SeqCst)),
     );
     let first = c.get("/user").await.unwrap_err();
@@ -300,14 +380,22 @@ async fn a_slow_api_fails_the_request_but_leaves_the_gate_open() {
                 }
                 match n {
                     0 => std::thread::sleep(Duration::from_millis(1500)),
-                    1 => drop(stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{\"id\"")),
+                    1 => drop(
+                        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{\"id\""),
+                    ),
                     _ => drop(stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")),
                 }
             });
         }
     });
     let c = HttpClient::with_clock(
-        ClientConfig { host: "gitlab.example.com".into(), api_base: format!("{base}/api/v4"), token: Some(Secret::new(TOKEN)), headers: vec![], timeout: Duration::from_millis(300) },
+        ClientConfig {
+            host: "gitlab.example.com".into(),
+            api_base: format!("{base}/api/v4"),
+            token: Some(Secret::new(TOKEN)),
+            headers: vec![],
+            timeout: Duration::from_millis(300),
+        },
         Arc::new(|| NOW),
     );
     let stalled = c.get("/user").await.unwrap_err();
@@ -321,7 +409,11 @@ async fn a_slow_api_fails_the_request_but_leaves_the_gate_open() {
 
 #[tokio::test]
 async fn get_image_sends_the_token_only_under_its_own_bases() {
-    let s = TestServer::start(|_, _| Canned { status: 200, headers: vec![("Content-Type".into(), "image/png".into())], body: b"\x89PNGx".to_vec() });
+    let s = TestServer::start(|_, _| Canned {
+        status: 200,
+        headers: vec![("Content-Type".into(), "image/png".into())],
+        body: b"\x89PNGx".to_vec(),
+    });
     let c = client(&s.base);
     let web = format!("{}/web", s.base);
     let (ct, bytes) = c.get_image(&format!("{web}/uploads/a.png"), &web).await.unwrap().unwrap();
@@ -330,7 +422,11 @@ async fn get_image_sends_the_token_only_under_its_own_bases() {
     let heads = s.heads.lock().unwrap().clone();
     assert!(heads[0].contains("authorization: bearer"), "under the web base");
     assert!(!heads[1].contains("authorization"), "same host, another base: no token");
-    let other = TestServer::start(|_, _| Canned { status: 200, headers: vec![("Content-Type".into(), "image/png".into())], body: b"\x89PNGy".to_vec() });
+    let other = TestServer::start(|_, _| Canned {
+        status: 200,
+        headers: vec![("Content-Type".into(), "image/png".into())],
+        body: b"\x89PNGy".to_vec(),
+    });
     c.get_image(&format!("{}/a.png", other.base), &web).await.unwrap();
     assert!(!other.heads.lock().unwrap()[0].contains("authorization"), "another origin never gets the token");
     assert!(under("https://h/api/v4/x", "https://h/api/v4") && !under("https://h/api/v40", "https://h/api/v4"));
@@ -368,9 +464,14 @@ async fn retry_after_is_clamped_end_to_end() {
 #[tokio::test]
 async fn a_same_api_redirect_keeps_auth_and_others_are_refused() {
     let s = TestServer::start(|_, head| {
-        if head.starts_with("get /api/v4/old ") { Canned::json(302, "").header("Location", "/api/v4/new") }
-        else if head.starts_with("get /api/v4/away ") { Canned::json(302, "").header("Location", "http://127.0.0.1:1/x") }
-        else { assert!(head.contains("authorization: bearer"), "{head}"); Canned::json(200, r#"{"n":1}"#) }
+        if head.starts_with("get /api/v4/old ") {
+            Canned::json(302, "").header("Location", "/api/v4/new")
+        } else if head.starts_with("get /api/v4/away ") {
+            Canned::json(302, "").header("Location", "http://127.0.0.1:1/x")
+        } else {
+            assert!(head.contains("authorization: bearer"), "{head}");
+            Canned::json(200, r#"{"n":1}"#)
+        }
     });
     let c = client(&s.base);
     assert_eq!(c.get("/old").await.unwrap().json::<serde_json::Value>("h").unwrap()["n"], 1);
@@ -389,7 +490,11 @@ async fn a_write_never_follows_a_redirect() {
 
 #[tokio::test]
 async fn an_image_redirect_from_a_third_party_never_gains_the_token() {
-    let s = TestServer::start(|_, _| Canned { status: 200, headers: vec![("Content-Type".into(), "image/png".into())], body: b"\x89PNGz".to_vec() });
+    let s = TestServer::start(|_, _| Canned {
+        status: 200,
+        headers: vec![("Content-Type".into(), "image/png".into())],
+        body: b"\x89PNGz".to_vec(),
+    });
     let target = format!("{}/api/v4/a.png", s.base);
     let other = TestServer::start(move |_, _| Canned::json(302, "").header("Location", &target));
     let c = client(&s.base);
@@ -401,7 +506,12 @@ async fn an_image_redirect_from_a_third_party_never_gains_the_token() {
 #[tokio::test]
 async fn a_304_without_a_copy_asks_again_unconditionally_once() {
     let s = TestServer::start(|n, head| {
-        if n == 0 { Canned::json(304, "") } else { assert!(!head.contains("if-none-match"), "{head}"); Canned::json(200, r#"{"a":2}"#) }
+        if n == 0 {
+            Canned::json(304, "")
+        } else {
+            assert!(!head.contains("if-none-match"), "{head}");
+            Canned::json(200, r#"{"a":2}"#)
+        }
     });
     let r = client(&s.base).get("/x").await.unwrap();
     assert!(!r.not_modified);
@@ -411,7 +521,16 @@ async fn a_304_without_a_copy_asks_again_unconditionally_once() {
 
 #[test]
 fn the_etag_cache_is_lru_and_byte_bounded() {
-    let mk = |n: usize| Cached { etag: "e".into(), body: Arc::new(vec![0; n]), poll_interval_secs: None, next_page: None, last_page: None, oauth_scopes: None, validated_ms: Default::default(), generation: Default::default() };
+    let mk = |n: usize| Cached {
+        etag: "e".into(),
+        body: Arc::new(vec![0; n]),
+        poll_interval_secs: None,
+        next_page: None,
+        last_page: None,
+        oauth_scopes: None,
+        validated_ms: Default::default(),
+        generation: Default::default(),
+    };
     let mut c = EtagCache::default();
     c.put("a".into(), mk(1));
     c.put("b".into(), mk(1));
@@ -427,16 +546,28 @@ fn the_etag_cache_is_lru_and_byte_bounded() {
 
 #[test]
 fn pure_helpers() {
-    assert_eq!(parse_next_link(r#"<https://h/api?page=2>; rel="next", <https://h/api?page=9>; rel="last""#).as_deref(), Some("https://h/api?page=2"));
-    assert_eq!(parse_link(r#"<https://h/api?page=2>; rel="next", <https://h/api?page=9>; rel="last""#, "last").as_deref(), Some("https://h/api?page=9"));
+    assert_eq!(
+        parse_next_link(r#"<https://h/api?page=2>; rel="next", <https://h/api?page=9>; rel="last""#).as_deref(),
+        Some("https://h/api?page=2")
+    );
+    assert_eq!(
+        parse_link(r#"<https://h/api?page=2>; rel="next", <https://h/api?page=9>; rel="last""#, "last").as_deref(),
+        Some("https://h/api?page=9")
+    );
     assert_eq!(parse_next_link(r#"<https://h/api?page=1>; rel="prev""#), None);
     assert_eq!(encode_component("group/sub project@x"), "group%2Fsub%20project%40x");
     assert_eq!(encode_component("a-b_c.d~e"), "a-b_c.d~e");
     assert!(same_origin("https://GitLab.example.com/x", "https://gitlab.example.com"));
     assert!(!same_origin("https://gitlab.example.com:8443/x", "https://gitlab.example.com"));
     assert!(!same_origin("https://u@gitlab.example.com/x", "https://gitlab.example.com"));
-    assert_eq!(body_message(format!(r#"{{"message":"token glpat-{} is bad"}}"#, "a".repeat(21)).as_bytes()).as_deref(), Some("token *** is bad"));
-    assert_eq!(body_message(br#"{"error":"insufficient_scope","error_description":"needs api"}"#).as_deref(), Some("needs api"));
+    assert_eq!(
+        body_message(format!(r#"{{"message":"token glpat-{} is bad"}}"#, "a".repeat(21)).as_bytes()).as_deref(),
+        Some("token *** is bad")
+    );
+    assert_eq!(
+        body_message(br#"{"error":"insufficient_scope","error_description":"needs api"}"#).as_deref(),
+        Some("needs api")
+    );
     assert_eq!(status_error("h", 404, b"").kind, GbErrorKind::NotFound);
     assert_eq!(status_error("h", 422, br#"{"message":"Branch exists"}"#).message, "h: Branch exists");
     assert_eq!(status_error("h", 403, br#"{"message":"insufficient_scope"}"#).message, "h refused: insufficient_scope");
@@ -445,7 +576,8 @@ fn pure_helpers() {
 #[test]
 fn body_messages_join_gitlab_lists_and_githubs_validation_errors() {
     assert_eq!(
-        body_message(br#"{"message": ["Another open merge request already exists for this source branch: !1"]}"#).as_deref(),
+        body_message(br#"{"message": ["Another open merge request already exists for this source branch: !1"]}"#)
+            .as_deref(),
         Some("Another open merge request already exists for this source branch: !1")
     );
     assert_eq!(
@@ -459,7 +591,10 @@ fn body_messages_join_gitlab_lists_and_githubs_validation_errors() {
         body_message(br#"{"message": "Unprocessable Entity", "errors": ["User can only have one pending review per pull request"]}"#).as_deref(),
         Some("Unprocessable Entity: User can only have one pending review per pull request")
     );
-    assert_eq!(status_error("gitlab.example.com", 409, br#"{"message": ["a", "b"]}"#).message, "gitlab.example.com: a; b");
+    assert_eq!(
+        status_error("gitlab.example.com", 409, br#"{"message": ["a", "b"]}"#).message,
+        "gitlab.example.com: a; b"
+    );
 }
 #[tokio::test]
 async fn get_as_sends_its_own_accept_and_keeps_its_own_etag_copy() {
@@ -471,7 +606,10 @@ async fn get_as_sends_its_own_accept_and_keeps_its_own_etag_copy() {
                 Canned::json(200, r#"{"v":"plain"}"#).header("ETag", "\"p\"")
             }
             1 => {
-                assert!(full && !head.contains("if-none-match"), "another representation: not the plain copy's ETag: {head}");
+                assert!(
+                    full && !head.contains("if-none-match"),
+                    "another representation: not the plain copy's ETag: {head}"
+                );
                 Canned::json(200, r#"{"v":"full"}"#).header("ETag", "\"f\"")
             }
             _ => {
@@ -491,7 +629,11 @@ async fn get_as_sends_its_own_accept_and_keeps_its_own_etag_copy() {
 
 #[tokio::test]
 async fn get_image_within_rechecks_a_redirect_and_tells_forbidden_from_missing() {
-    let other = TestServer::start(|_, _| Canned { status: 200, headers: vec![("Content-Type".into(), "image/png".into())], body: b"\x89PNGz".to_vec() });
+    let other = TestServer::start(|_, _| Canned {
+        status: 200,
+        headers: vec![("Content-Type".into(), "image/png".into())],
+        body: b"\x89PNGz".to_vec(),
+    });
     let to = format!("{}/elsewhere.png", other.base);
     let s = TestServer::start(move |n, _| match n {
         0 => Canned { status: 302, headers: vec![("Location".into(), to.clone())], body: Vec::new() },
@@ -503,7 +645,10 @@ async fn get_image_within_rechecks_a_redirect_and_tells_forbidden_from_missing()
     let web = format!("{}/web", s.base);
     let only_web = |u: &str| under(u, &web);
     let host = other.base.trim_start_matches("http://").to_string();
-    assert_eq!(c.get_image_within(&format!("{web}/a.png"), &web, &only_web).await.unwrap(), ImageFetch::Elsewhere(host));
+    assert_eq!(
+        c.get_image_within(&format!("{web}/a.png"), &web, &only_web).await.unwrap(),
+        ImageFetch::Elsewhere(host)
+    );
     assert_eq!(other.hits(), 0, "the address off the allowlist was never asked");
     assert_eq!(c.get_image_within(&format!("{web}/b.png"), &web, &only_web).await.unwrap(), ImageFetch::Forbidden(403));
     assert_eq!(c.get_image_within(&format!("{web}/c.png"), &web, &only_web).await.unwrap(), ImageFetch::Missing(404));
@@ -519,9 +664,15 @@ async fn get_image_within_rechecks_a_redirect_and_tells_forbidden_from_missing()
 fn an_image_redirect_to_plain_http_is_asked_like_one_off_the_allowlist() {
     let anywhere = |_: &str| true;
     let nowhere = |_: &str| false;
-    assert!(!image_redirect_followed("https://github.com/a.png", "http://github.com/a.png", &anywhere), "https → http: ask, even on an allowed host");
+    assert!(
+        !image_redirect_followed("https://github.com/a.png", "http://github.com/a.png", &anywhere),
+        "https → http: ask, even on an allowed host"
+    );
     assert!(!image_redirect_followed("HTTPS://github.com/a.png", "http://cdn.example.org/a.png", &anywhere));
     assert!(image_redirect_followed("https://github.com/a.png", "HTTPS://raw.githubusercontent.com/a.png", &anywhere));
-    assert!(image_redirect_followed("http://127.0.0.1:9/a.png", "http://127.0.0.1:9/b.png", &anywhere), "the harness's plain http");
+    assert!(
+        image_redirect_followed("http://127.0.0.1:9/a.png", "http://127.0.0.1:9/b.png", &anywhere),
+        "the harness's plain http"
+    );
     assert!(!image_redirect_followed("https://github.com/a.png", "https://cdn.example.org/a.png", &nowhere));
 }

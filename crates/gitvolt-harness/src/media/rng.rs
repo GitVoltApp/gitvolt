@@ -80,9 +80,24 @@ mod tests {
 
     #[test]
     fn named_streams_are_stable_and_distinct() {
-        let a: Vec<u64> = (0..4).map({ let mut r = Rng::named(7, "asset:scout:1"); move |_| r.next_u64() }).collect();
-        let b: Vec<u64> = (0..4).map({ let mut r = Rng::named(7, "asset:scout:1"); move |_| r.next_u64() }).collect();
-        let c: Vec<u64> = (0..4).map({ let mut r = Rng::named(7, "asset:scout:2"); move |_| r.next_u64() }).collect();
+        let a: Vec<u64> = (0..4)
+            .map({
+                let mut r = Rng::named(7, "asset:scout:1");
+                move |_| r.next_u64()
+            })
+            .collect();
+        let b: Vec<u64> = (0..4)
+            .map({
+                let mut r = Rng::named(7, "asset:scout:1");
+                move |_| r.next_u64()
+            })
+            .collect();
+        let c: Vec<u64> = (0..4)
+            .map({
+                let mut r = Rng::named(7, "asset:scout:2");
+                move |_| r.next_u64()
+            })
+            .collect();
         assert_eq!(a, b);
         assert_ne!(a, c);
     }

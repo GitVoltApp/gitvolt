@@ -23,7 +23,10 @@ fn sample() -> Doc {
             Block::Bullets(vec!["Fly between stations".into(), "Trade what you carry".into()]),
             Block::Callout("Fuel is the one resource you can't buy back mid-burn.".into()),
             Block::Table(Table {
-                columns: vec![Column { title: "Ship".into(), width: 0.6, right: false }, Column { title: "Cargo".into(), width: 0.4, right: true }],
+                columns: vec![
+                    Column { title: "Ship".into(), width: 0.6, right: false },
+                    Column { title: "Cargo".into(), width: 0.4, right: true },
+                ],
                 rows: (0..80).map(|i| vec![format!("Ship {i}"), format!("{i} t")]).collect(),
                 caption: "Ship classes".into(),
             }),
@@ -88,14 +91,30 @@ fn content_flows_across_pages_and_tables_repeat_their_header() {
     assert_eq!(field("Pages:"), Some(count.to_string().as_str()), "{info}");
     let out = std::process::Command::new("pdftotext").arg(&path).arg("-").output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    for want in ["Overview", "The loop", "Fly between stations", "Ship 79", "A transfer orbit", "Burn here", &format!("Page {count} of {count}")] {
+    for want in [
+        "Overview",
+        "The loop",
+        "Fly between stations",
+        "Ship 79",
+        "A transfer orbit",
+        "Burn here",
+        &format!("Page {count} of {count}"),
+    ] {
         assert!(text.contains(want), "{want:?} in the text");
     }
     assert!(text.matches("Cargo").count() >= 2, "the table's header repeats on its second page");
 }
 
 fn bare(blocks: Vec<Block>) -> Doc {
-    Doc { title: "Orbital design".into(), subtitle: "Notes".into(), author: "Wen Castellano".into(), date: "2025-02-20".into(), meta: Vec::new(), cover: None, blocks }
+    Doc {
+        title: "Orbital design".into(),
+        subtitle: "Notes".into(),
+        author: "Wen Castellano".into(),
+        date: "2025-02-20".into(),
+        meta: Vec::new(),
+        cover: None,
+        blocks,
+    }
 }
 
 #[test]
@@ -119,13 +138,23 @@ fn a_split_table_keeps_three_rows_on_each_side_or_moves_whole() {
     // The filler's length sweeps the table's break through every row of a page.
     for rows_n in [5, 8] {
         for words in 1..700 {
-            let rows: Vec<Vec<String>> = (0..rows_n).map(|i| vec![format!("Row {i}"), "Some words in the cell".into()]).collect();
-            let columns = vec![Column { title: "Item".into(), width: 0.5, right: false }, Column { title: "Note".into(), width: 0.5, right: false }];
-            let doc = bare(vec![Block::Para("filler ".repeat(words)), Block::Table(Table { columns, rows, caption: "Sizes".into() })]);
+            let rows: Vec<Vec<String>> =
+                (0..rows_n).map(|i| vec![format!("Row {i}"), "Some words in the cell".into()]).collect();
+            let columns = vec![
+                Column { title: "Item".into(), width: 0.5, right: false },
+                Column { title: "Note".into(), width: 0.5, right: false },
+            ];
+            let doc = bare(vec![
+                Block::Para("filler ".repeat(words)),
+                Block::Table(Table { columns, rows, caption: "Sizes".into() }),
+            ]);
             let l = paginate(&doc);
             let counts: Vec<usize> = l.pages.iter().map(|p| p.0.matches("(Row ").count()).filter(|&c| c > 0).collect();
             assert_eq!(counts.iter().sum::<usize>(), rows_n, "{words} words: {counts:?}");
-            assert!(counts.len() == 1 || counts.iter().all(|&c| c >= SPLIT_MIN_ROWS), "{rows_n} rows, {words} words of filler: {counts:?}");
+            assert!(
+                counts.len() == 1 || counts.iter().all(|&c| c >= SPLIT_MIN_ROWS),
+                "{rows_n} rows, {words} words of filler: {counts:?}"
+            );
         }
     }
 }
@@ -133,7 +162,10 @@ fn a_split_table_keeps_three_rows_on_each_side_or_moves_whole() {
 #[test]
 fn info_strings_are_pdfdocencoded() {
     assert_eq!(encode_info("Orbital \u{2014} design"), "(Orbital \\204 design)");
-    assert_eq!(encode_info("\u{201C}a\u{201D} \u{2018}b\u{2019} \u{2013}\u{2022}\u{2026}"), "(\\215a\\216 \\217b\\220 \\205\\200\\203)");
+    assert_eq!(
+        encode_info("\u{201C}a\u{201D} \u{2018}b\u{2019} \u{2013}\u{2022}\u{2026}"),
+        "(\\215a\\216 \\217b\\220 \\205\\200\\203)"
+    );
     assert_eq!(encode_info("caf\u{e9} \u{4e2d}"), "(caf\\351 ?)");
     let pdf = render(&bare(vec![Block::Para("Text.".into())]));
     let mut doc = bare(vec![Block::Para("Text.".into())]);
@@ -157,5 +189,8 @@ fn info_strings_are_pdfdocencoded() {
 fn rendering_repeats_and_strings_are_escaped() {
     assert_eq!(render(&sample()), render(&sample()));
     assert_eq!(crate::media::pdf::encode("a (b) \\ é — •"), "(a \\(b\\) \\\\ \\351 \\227 \\225)");
-    assert!(crate::media::pdf::text_width(Font::Bold, 10.0, "WWW") > crate::media::pdf::text_width(Font::Regular, 10.0, "iii") * 3.0);
+    assert!(
+        crate::media::pdf::text_width(Font::Bold, 10.0, "WWW")
+            > crate::media::pdf::text_width(Font::Regular, 10.0, "iii") * 3.0
+    );
 }

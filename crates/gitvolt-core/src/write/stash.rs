@@ -22,13 +22,13 @@
 //!   as git's own does.
 //! - Drop: journaled (undo `git stash store -m <subject> <oid>`; redo drops again).
 
-use crate::api::{blocking, Api};
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::api::{Api, blocking};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::git::{GitCli, GitInvocation};
 use crate::journal::{StashMove, UndoKind};
 use crate::write::types::WriteResult;
-use crate::write::{precheck, run_write, Pre, WriteCx, WriteIntent};
+use crate::write::{Pre, WriteCx, WriteIntent, precheck, run_write};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use ts_rs::TS;
@@ -65,7 +65,10 @@ fn gone() -> GbError {
 /// `(oid, reflog subject)` of every stash, newest first (a read).
 pub(crate) async fn stash_list(cli: &GitCli, root: &Path) -> Result<Vec<(String, String)>, GbError> {
     let out = cli.run(GitInvocation::new(root, ["stash", "list", "--format=%H%x00%gs"])).await?;
-    Ok(String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.split_once('\0').map(|(o, s)| (o.to_string(), s.to_string()))).collect())
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.split_once('\0').map(|(o, s)| (o.to_string(), s.to_string())))
+        .collect())
 }
 
 /// The subject of the stash `oid` (its newest listing), or "That stash is gone".
@@ -96,7 +99,13 @@ pub(crate) async fn drop_at(cx: &mut WriteCx<'_>, n: usize, oid: &str, cancellab
     match dropped_oid(&String::from_utf8_lossy(&out.stdout)) {
         Some(other) if other != oid => {
             // Its reflog line is gone with it: the commit's subject is the same line (`On x: …`).
-            let subject = cx.api.cli.run(GitInvocation::new(cx.root, ["show", "-s", "--format=%s", other.as_str()])).await.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+            let subject = cx
+                .api
+                .cli
+                .run(GitInvocation::new(cx.root, ["show", "-s", "--format=%s", other.as_str()]))
+                .await
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default();
             let inv = cx.git_stash(["stash", "store", "-m", subject.as_str(), other.as_str()]);
             if let Err(e) = cx.run_git(inv).await {
                 tracing::warn!(target: "gitvolt_core::write", "storing back the stash {other} dropped by mistake: {e}");
@@ -109,7 +118,13 @@ pub(crate) async fn drop_at(cx: &mut WriteCx<'_>, n: usize, oid: &str, cancellab
 
 /// `Dropped refs/stash@{0} (1a2b…)` → `1a2b…`.
 fn dropped_oid(printed: &str) -> Option<String> {
-    printed.lines().find(|l| l.starts_with("Dropped "))?.rsplit_once('(')?.1.split_once(')').map(|(o, _)| o.trim().to_string())
+    printed
+        .lines()
+        .find(|l| l.starts_with("Dropped "))?
+        .rsplit_once('(')?
+        .1
+        .split_once(')')
+        .map(|(o, _)| o.trim().to_string())
 }
 
 /// `git stash drop stash@{n}`, `n` found by oid and checked again just before.
@@ -143,16 +158,31 @@ async fn unrecord_if_listed(cx: &mut WriteCx<'_>, oid: &str) -> bool {
 /// NUL-separated names from a read.
 async fn names(cli: &GitCli, root: &Path, args: &[&str]) -> Result<Vec<String>, GbError> {
     let out = cli.run(GitInvocation::new(root, args.iter().copied())).await?;
-    Ok(out.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect())
+    Ok(out
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8_lossy(s).into_owned())
+        .collect())
 }
 
 /// A `stash push -u` (the Stash button, a file's Stash, the redo of one) is refused where
 /// HEAD's file would be written over a repository (`precheck::stash_push_in_the_way`).
-pub(crate) async fn refuse_stash_push_in_the_way(pre: &Pre<'_>, what: &str, paths: Option<&[String]>) -> Result<(), GbError> {
+pub(crate) async fn refuse_stash_push_in_the_way(
+    pre: &Pre<'_>,
+    what: &str,
+    paths: Option<&[String]>,
+) -> Result<(), GbError> {
     let tracked = precheck::dirty(&pre.api.cli, pre.root).await?.tracked;
     // The check reads paths as text: a rename's other side whose name isn't UTF-8 isn't checked.
     let scope = match paths {
-        Some(p) => Some(with_renames(&pre.api.cli, pre.root, p).await?.into_iter().filter_map(|p| String::from_utf8(p).ok()).collect::<Vec<_>>()),
+        Some(p) => Some(
+            with_renames(&pre.api.cli, pre.root, p)
+                .await?
+                .into_iter()
+                .filter_map(|p| String::from_utf8(p).ok())
+                .collect::<Vec<_>>(),
+        ),
         None => None,
     };
     match Box::pin(precheck::stash_push_in_the_way(&pre.api.cli, pre.root, &tracked, scope.as_deref())).await?.first() {
@@ -189,7 +219,9 @@ async fn stash_paths(cli: &GitCli, root: &Path, oid: &str) -> Result<Vec<String>
 #[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum StashPushOutcome {
-    Stashed { oid: String },
+    Stashed {
+        oid: String,
+    },
     /// git found nothing to stash: no entry, no stash; the toast says so.
     NothingToStash,
 }
@@ -219,7 +251,9 @@ type Bytes = Vec<u8>;
 
 /// `p` is `scope`'s path or under one of its folders.
 fn within(p: &[u8], scope: &[Bytes]) -> bool {
-    scope.iter().any(|s| p == s.as_slice() || p.strip_prefix(s.as_slice()).is_some_and(|rest| rest.first() == Some(&b'/')))
+    scope
+        .iter()
+        .any(|s| p == s.as_slice() || p.strip_prefix(s.as_slice()).is_some_and(|rest| rest.first() == Some(&b'/')))
 }
 
 /// NUL-separated names from a read, as git's bytes.
@@ -235,7 +269,9 @@ fn nul_bytes(paths: &[Bytes]) -> Vec<u8> {
 
 /// A read's output, its last newline dropped.
 async fn read_text(cli: &GitCli, root: &Path, args: &[&str]) -> Result<String, GbError> {
-    Ok(String::from_utf8_lossy(&cli.run(GitInvocation::new(root, args.iter().copied())).await?.stdout).trim().to_string())
+    Ok(String::from_utf8_lossy(&cli.run(GitInvocation::new(root, args.iter().copied())).await?.stdout)
+        .trim()
+        .to_string())
 }
 
 /// `paths` and the other side of each staged rename with a side in them: a stash of one side
@@ -251,7 +287,8 @@ async fn renames_of(cli: &GitCli, root: &Path, asked: Vec<Bytes>) -> Result<Vec<
     if cli.run(GitInvocation::new(root, ["rev-parse", "--verify", "-q", "HEAD"])).await.is_err() {
         return Ok(out);
     }
-    let mut it = raw_names(cli, root, &["diff-index", "--cached", "-M", "--name-status", "-z", "HEAD"]).await?.into_iter();
+    let mut it =
+        raw_names(cli, root, &["diff-index", "--cached", "-M", "--name-status", "-z", "HEAD"]).await?.into_iter();
     while let Some(status) = it.next() {
         let Some(a) = it.next() else { break };
         if !status.starts_with(b"R") {
@@ -291,7 +328,15 @@ impl WriteIntent for StashDrop {
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<(), GbError> {
         // Written ahead of the drop: a crash between them leaves a banner.
-        cx.record_stash(StashMove { oid: self.oid.clone(), message: self.subject.clone(), created: false, without_index: false, paths: None, part: None, added: None })?;
+        cx.record_stash(StashMove {
+            oid: self.oid.clone(),
+            message: self.subject.clone(),
+            created: false,
+            without_index: false,
+            paths: None,
+            part: None,
+            added: None,
+        })?;
         if let Err(e) = drop_oid(cx, &self.oid).await {
             if unrecord_if_listed(cx, &self.oid).await {
                 // Nothing changed: no entry.
@@ -315,19 +360,40 @@ async fn request_subject(api: &Api, repo: u32, worktree: &str, oid: &str) -> Res
 
 /// `stashPush`: an empty `message` names HEAD's branch, read first (and the paths and part, if
 /// any). `into`: the part is added to that stash, the latest (`StashAdd`).
-pub(crate) async fn stash_push(api: &Api, repo: u32, worktree: &str, message: String, paths: Option<Vec<String>>, part: Option<StashPart>, into: Option<String>) -> Result<WriteResult<StashPushOutcome>, GbError> {
+pub(crate) async fn stash_push(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    message: String,
+    paths: Option<Vec<String>>,
+    part: Option<StashPart>,
+    into: Option<String>,
+) -> Result<WriteResult<StashPushOutcome>, GbError> {
     let h = api.handle(repo)?;
     let root = api.worktree_dir(&h, worktree).await?;
     let branch = blocking(move || crate::write::head_state(&gix::open(&root).map_err(gix_err)?)).await?.branch;
     let push = StashPush::new(message, branch.as_deref(), paths, part);
     let Some(into) = into else { return run_write(api, repo, worktree, Default::default(), push).await };
-    let (Some(paths), Some(part)) = (push.paths, push.part) else { return Err(GbError::new(GbErrorKind::InvalidInput, "Only some files' staged or unstaged changes can be added to a stash")) };
+    let (Some(paths), Some(part)) = (push.paths, push.part) else {
+        return Err(GbError::new(
+            GbErrorKind::InvalidInput,
+            "Only some files' staged or unstaged changes can be added to a stash",
+        ));
+    };
     let subject = request_subject(api, repo, worktree, &into).await?;
-    run_write(api, repo, worktree, Default::default(), StashAdd { into, subject, message: push.message, paths, part }).await
+    run_write(api, repo, worktree, Default::default(), StashAdd { into, subject, message: push.message, paths, part })
+        .await
 }
 
 /// `stashApply` (Apply, or Pop).
-pub(crate) async fn stash_apply(api: &Api, repo: u32, worktree: &str, oid: String, pop: bool, without_index: bool) -> Result<WriteResult<StashApplyOutcome>, GbError> {
+pub(crate) async fn stash_apply(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    oid: String,
+    pop: bool,
+    without_index: bool,
+) -> Result<WriteResult<StashApplyOutcome>, GbError> {
     let subject = request_subject(api, repo, worktree, &oid).await?;
     run_write(api, repo, worktree, Default::default(), StashApply { oid, pop, without_index, subject }).await
 }

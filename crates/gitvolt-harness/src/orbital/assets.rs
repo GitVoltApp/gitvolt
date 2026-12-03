@@ -7,8 +7,7 @@ use crate::media::palette::{TEAL, VIOLET};
 use crate::media::{audio, encoded, gif, ico, svg};
 
 pub fn bytes(path: &str, version: u16) -> Vec<u8> {
-    let named =
-        |prefix: &str, ext: &str| path.strip_prefix(prefix).and_then(|p| p.strip_suffix(ext));
+    let named = |prefix: &str, ext: &str| path.strip_prefix(prefix).and_then(|p| p.strip_suffix(ext));
     if let Some(n) = named("assets/sprites/ships/", ".png") {
         return art::ship(
             match n {
@@ -56,17 +55,10 @@ pub fn bytes(path: &str, version: u16) -> Vec<u8> {
         "assets/fonts/OrbitalHud.ttf" => glyphs::hud_font(version),
         "assets/audio/music/menu-loop.ogg" => encoded::MENU_LOOP.to_vec(),
         "docs/design/orbital-design.pdf" => design_doc::pdf(version),
-        "press/trailer.webm" => if version >= 2 {
-            encoded::TRAILER_V2
-        } else {
-            encoded::TRAILER_V1
-        }
-        .to_vec(),
+        "press/trailer.webm" => if version >= 2 { encoded::TRAILER_V2 } else { encoded::TRAILER_V1 }.to_vec(),
         "docs/devlog/img/thruster.gif" => thruster_gif(version),
         "docs/devlog/img/orbit-map.png" => scenes::screenshot("orbit", 1).to_png(),
-        "crates/orbital-game/assets/orbital.ico" => {
-            ico::ico(&[16, 32, 48, 256].map(|s| app_icon(version, s)))
-        }
+        "crates/orbital-game/assets/orbital.ico" => ico::ico(&[16, 32, 48, 256].map(|s| app_icon(version, s))),
         "saves/sample.orbsave" => data::orbsave(version),
         _ => panic!("no asset {path} v{version}"),
     }
@@ -96,28 +88,14 @@ pub fn app_icon(version: u16, size: u32) -> Canvas {
         for x in 0..size as i32 {
             let (dx, dy) = (x as f32 + 0.5 - r, y as f32 + 0.5 - r);
             if dx.hypot(dy) <= r - 0.5 {
-                c.set(
-                    x,
-                    y,
-                    tone(
-                        ramp,
-                        0.25 + 0.5 * (1.0 - y as f32 / size as f32),
-                        x,
-                        y,
-                        Dither::Bayer,
-                    ),
-                );
+                c.set(x, y, tone(ramp, 0.25 + 0.5 * (1.0 - y as f32 / size as f32), x, y, Dither::Bayer));
             }
         }
     }
     let ship = art::ship("scout", version.min(2));
     let k = (size * 2 / 3 / ship.h).max(1);
     let s = ship.scaled(k);
-    c.blit(
-        &s,
-        (size as i32 - s.w as i32) / 2,
-        (size as i32 - s.h as i32) / 2,
-    );
+    c.blit(&s, (size as i32 - s.w as i32) / 2, (size as i32 - s.h as i32) / 2);
     c
 }
 

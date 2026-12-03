@@ -64,7 +64,11 @@ impl Segment {
     pub fn pack(self) -> u32 {
         let from = u32::from(self.from_lane.min(MAX_PACKED_LANE));
         let to = u32::from(self.to_lane.min(MAX_PACKED_LANE));
-        from | (to << 10) | ((self.half as u32) << 20) | (u32::from(self.color & 0xf) << 22) | (u32::from(self.dashed) << 26) | (u32::from(self.dotted) << 27)
+        from | (to << 10)
+            | ((self.half as u32) << 20)
+            | (u32::from(self.color & 0xf) << 22)
+            | (u32::from(self.dashed) << 26)
+            | (u32::from(self.dotted) << 27)
     }
 
     pub fn unpack(v: u32) -> Self {
@@ -244,19 +248,47 @@ impl LayoutState {
         for (i, slot) in lanes.iter_mut().enumerate() {
             let Some(l) = *slot else { continue };
             if l.wait == me {
-                segments.push(Segment { from_lane: i as u16, to_lane: lane as u16, half: Half::Top, color: color_of(i), dashed: l.dashed, dotted: l.dotted });
+                segments.push(Segment {
+                    from_lane: i as u16,
+                    to_lane: lane as u16,
+                    half: Half::Top,
+                    color: color_of(i),
+                    dashed: l.dashed,
+                    dotted: l.dotted,
+                });
                 *slot = None;
             } else if l.wait == Wait::Tail(r) {
                 // Off the node: the tail's dotted end, in its own lane.
-                segments.push(Segment { from_lane: i as u16, to_lane: i as u16, half: Half::Top, color: color_of(i), dashed: false, dotted: true });
+                segments.push(Segment {
+                    from_lane: i as u16,
+                    to_lane: i as u16,
+                    half: Half::Top,
+                    color: color_of(i),
+                    dashed: false,
+                    dotted: true,
+                });
                 ending.push(i);
             } else if l.wait == Wait::Stub(r) {
                 // The stub's fork curve into the node, solid as any child's.
-                segments.push(Segment { from_lane: i as u16, to_lane: lane as u16, half: Half::Top, color: color_of(i), dashed: false, dotted: false });
+                segments.push(Segment {
+                    from_lane: i as u16,
+                    to_lane: lane as u16,
+                    half: Half::Top,
+                    color: color_of(i),
+                    dashed: false,
+                    dotted: false,
+                });
                 ending.push(i);
                 stub = Some(i as u16);
             } else {
-                segments.push(Segment { from_lane: i as u16, to_lane: i as u16, half: Half::Full, color: color_of(i), dashed: l.dashed, dotted: l.dotted });
+                segments.push(Segment {
+                    from_lane: i as u16,
+                    to_lane: i as u16,
+                    half: Half::Full,
+                    color: color_of(i),
+                    dashed: l.dashed,
+                    dotted: l.dotted,
+                });
             }
         }
 
@@ -318,7 +350,14 @@ impl LayoutState {
             if lanes[target].is_none() {
                 lanes[target] = Some(Lane::new(wait, dashed, dotted));
             }
-            segments.push(Segment { from_lane: lane as u16, to_lane: target as u16, half: Half::Bottom, color: color_of(target), dashed, dotted });
+            segments.push(Segment {
+                from_lane: lane as u16,
+                to_lane: target as u16,
+                half: Half::Bottom,
+                color: color_of(target),
+                dashed,
+                dotted,
+            });
 
             match held {
                 None => {
@@ -328,7 +367,11 @@ impl LayoutState {
                 Some((h, l)) => {
                     let mut home_now = h;
                     if k == 0 && h != lane && !l.locked && !merge && !dashed {
-                        let stash_steal = l.by_stash && !stash && own_newest != NO_TIME && l.newest != NO_TIME && own_newest > l.newest;
+                        let stash_steal = l.by_stash
+                            && !stash
+                            && own_newest != NO_TIME
+                            && l.newest != NO_TIME
+                            && own_newest > l.newest;
                         if lane < h || stash_steal {
                             lanes[h] = Some(Lane { home: false, ..l });
                             let mine = lanes[lane].as_mut().expect("bound above");
@@ -351,13 +394,24 @@ impl LayoutState {
         if let Some(next) = next.filter(|n| n.stub) {
             let awaited = next.pinned.is_some() || lanes.iter().flatten().any(|l| l.wait == Wait::Row(r + 1));
             let lands = (!awaited).then(|| first_free(lanes, next_min_free));
-            let touched = |j: usize| j == lane || segments.iter().any(|s| usize::from(s.from_lane) == j || usize::from(s.to_lane) == j);
-            let j = (min_free..).find(|&j| lanes.get(j).is_none_or(Option::is_none) && !touched(j) && Some(j) != lands).expect("lanes past the last are free");
+            let touched = |j: usize| {
+                j == lane || segments.iter().any(|s| usize::from(s.from_lane) == j || usize::from(s.to_lane) == j)
+            };
+            let j = (min_free..)
+                .find(|&j| lanes.get(j).is_none_or(Option::is_none) && !touched(j) && Some(j) != lands)
+                .expect("lanes past the last are free");
             if lanes.len() <= j {
                 lanes.resize(j + 1, None);
             }
             lanes[j] = Some(Lane::new(Wait::Stub(r + 1), false, true));
-            segments.push(Segment { from_lane: j as u16, to_lane: j as u16, half: Half::Bottom, color: color_of(j), dashed: false, dotted: true });
+            segments.push(Segment {
+                from_lane: j as u16,
+                to_lane: j as u16,
+                half: Half::Bottom,
+                color: color_of(j),
+                dashed: false,
+                dotted: true,
+            });
         }
 
         self.max_lanes = self.max_lanes.max(lanes.len());

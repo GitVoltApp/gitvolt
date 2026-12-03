@@ -3,7 +3,7 @@ use crate::graph::NodeKind;
 use crate::log::CommandLog;
 use crate::payload::{ForkDetection, ForkPayload, RefLabel, RowPayload};
 use crate::remotes::HostKind;
-use crate::testing::{fixtures, isolated_git_env, TestRepo};
+use crate::testing::{TestRepo, fixtures, isolated_git_env};
 use gitvolt_graph::{Author, BranchState, Matcher, PresetAction, Rule};
 use std::sync::Arc;
 
@@ -29,13 +29,28 @@ fn rule(action: PresetAction, matcher: Matcher) -> Rule {
 
 /// Mine: the trunk, checked-out branches and my branches shown, everything else hidden.
 fn mine_view() -> ViewSpec {
-    let rules = vec![rule(PresetAction::Show, Matcher::Trunk), rule(PresetAction::Show, Matcher::CheckedOut), rule(PresetAction::Show, Matcher::CommitsBy { author: Author::Me })];
-    ViewSpec { rules, otherwise: PresetAction::Hide, ghost_lines: true, me: vec!["you@example.com".into()], ..Default::default() }
+    let rules = vec![
+        rule(PresetAction::Show, Matcher::Trunk),
+        rule(PresetAction::Show, Matcher::CheckedOut),
+        rule(PresetAction::Show, Matcher::CommitsBy { author: Author::Me }),
+    ];
+    ViewSpec {
+        rules,
+        otherwise: PresetAction::Hide,
+        ghost_lines: true,
+        me: vec!["you@example.com".into()],
+        ..Default::default()
+    }
 }
 
 /// All, collapsed: the trunk and checked-out branches shown, everything else collapsed.
 fn all_collapsed_view() -> ViewSpec {
-    ViewSpec { rules: vec![rule(PresetAction::Show, Matcher::Trunk), rule(PresetAction::Show, Matcher::CheckedOut)], otherwise: PresetAction::Collapse, ghost_lines: true, ..Default::default() }
+    ViewSpec {
+        rules: vec![rule(PresetAction::Show, Matcher::Trunk), rule(PresetAction::Show, Matcher::CheckedOut)],
+        otherwise: PresetAction::Collapse,
+        ghost_lines: true,
+        ..Default::default()
+    }
 }
 
 /// Everything shown, merged branches folded into their merges.
@@ -62,7 +77,13 @@ fn pin(name: &str) -> BuildOptions {
 
 /// The forge's cached data: each remote → the remote its project forks.
 fn parents(pairs: &[(&str, &str)]) -> BuildOptions {
-    BuildOptions { forks: ForkFacts { parents: pairs.iter().map(|(r, p)| (r.to_string(), p.to_string())).collect(), ..Default::default() }, ..Default::default() }
+    BuildOptions {
+        forks: ForkFacts {
+            parents: pairs.iter().map(|(r, p)| (r.to_string(), p.to_string())).collect(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
 }
 
 fn unpacked(row: &RowPayload) -> Vec<crate::graph::Segment> {
@@ -266,7 +287,11 @@ async fn membership_vectors() {
                 kind: row.kind,
                 lane: row.lane,
                 color: row.color,
-                parents: row.parents.iter().map(|p| summary.get(p.as_str()).expect("parent in window").to_string()).collect(),
+                parents: row
+                    .parents
+                    .iter()
+                    .map(|p| summary.get(p.as_str()).expect("parent in window").to_string())
+                    .collect(),
             })
             .collect();
         // `checked_out` names a temp dir: left out, so the vectors stay byte-stable.
@@ -283,5 +308,9 @@ async fn membership_vectors() {
     if std::env::var_os("GITVOLT_UPDATE_TESTDATA").is_some() {
         std::fs::write(&path, &json).unwrap();
     }
-    assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), json, "testdata/graph-membership.json is stale: regenerate it (see this test's doc comment)");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap_or_default(),
+        json,
+        "testdata/graph-membership.json is stale: regenerate it (see this test's doc comment)"
+    );
 }

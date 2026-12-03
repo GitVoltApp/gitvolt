@@ -6,9 +6,9 @@
 use super::plan::Range;
 use super::run::{IrebaseIntent, Source};
 use super::types::{ChipAt, ChipPlan, RebaseRow, RebaseRowAction};
-use crate::api::{blocking, Api};
-use crate::error::{gix_err, GbError, GbErrorKind};
-use crate::write::integrate::{head_branch, IntegrateOutcome};
+use crate::api::{Api, blocking};
+use crate::error::{GbError, GbErrorKind, gix_err};
+use crate::write::integrate::{IntegrateOutcome, head_branch};
 use crate::write::run_write;
 use crate::write::types::{Confirm, Expect, WriteResult};
 use std::sync::OnceLock;
@@ -19,26 +19,43 @@ fn invalid(m: impl Into<String>) -> GbError {
 
 /// The rows and chips of a reword of `oid` in `branch`'s range: every row Pick but that one, and
 /// every chip on its own row.
-pub(crate) fn rows_for(range: &Range, branch: &str, oid: &str, message: &str) -> Result<(Vec<RebaseRow>, Vec<ChipPlan>), GbError> {
+pub(crate) fn rows_for(
+    range: &Range,
+    branch: &str,
+    oid: &str,
+    message: &str,
+) -> Result<(Vec<RebaseRow>, Vec<ChipPlan>), GbError> {
     if !range.rows.iter().any(|r| r.oid == oid) {
         return Err(invalid(format!("That commit isn't in {branch}'s history any more")));
     }
     if range.merges > 0 {
         let n = range.merges;
-        return Err(invalid(format!("This would flatten {n} merge commit{}: use the interactive rebase editor", if n == 1 { "" } else { "s" })));
+        return Err(invalid(format!(
+            "This would flatten {n} merge commit{}: use the interactive rebase editor",
+            if n == 1 { "" } else { "s" }
+        )));
     }
     if let Some(c) = range.chips.iter().find(|c| c.locked.is_some()) {
-        return Err(invalid(format!("{} can't move with the reword: {}", c.branch, c.locked.as_deref().unwrap_or_default())));
+        return Err(invalid(format!(
+            "{} can't move with the reword: {}",
+            c.branch,
+            c.locked.as_deref().unwrap_or_default()
+        )));
     }
     let rows = range
         .rows
         .iter()
         .map(|r| {
             let it = r.oid == oid;
-            RebaseRow { oid: r.oid.clone(), action: if it { RebaseRowAction::Reword } else { RebaseRowAction::Pick }, message: it.then(|| message.to_string()) }
+            RebaseRow {
+                oid: r.oid.clone(),
+                action: if it { RebaseRowAction::Reword } else { RebaseRowAction::Pick },
+                message: it.then(|| message.to_string()),
+            }
         })
         .collect();
-    let chips = range.chips.iter().map(|c| ChipPlan { branch: c.branch.clone(), at: ChipAt::Row(c.at.clone()) }).collect();
+    let chips =
+        range.chips.iter().map(|c| ChipPlan { branch: c.branch.clone(), at: ChipAt::Row(c.at.clone()) }).collect();
     Ok((rows, chips))
 }
 
@@ -49,14 +66,33 @@ fn trunk(repo: &gix::Repository) -> Option<(String, String, gix::ObjectId)> {
     let named = |full: &str| -> Option<(String, String, gix::ObjectId)> {
         let mut r = repo.try_find_reference(full).ok().flatten()?;
         let id = r.peel_to_id().ok()?.detach();
-        let local = full.strip_prefix("refs/heads/").or_else(|| full.strip_prefix("refs/remotes/").and_then(|x| x.split_once('/')).map(|(_, b)| b)).unwrap_or(full);
+        let local = full
+            .strip_prefix("refs/heads/")
+            .or_else(|| full.strip_prefix("refs/remotes/").and_then(|x| x.split_once('/')).map(|(_, b)| b))
+            .unwrap_or(full);
         Some((crate::error::short_ref(full).to_string(), local.to_string(), id))
     };
-    let origin_head = repo.try_find_reference("refs/remotes/origin/HEAD").ok().flatten().and_then(|r| r.target().try_name().map(|n| n.as_bstr().to_string()));
-    origin_head.and_then(|t| named(&t)).or_else(|| ["refs/heads/main", "refs/heads/master", "refs/remotes/origin/main", "refs/remotes/origin/master"].iter().find_map(|n| named(n)))
+    let origin_head = repo
+        .try_find_reference("refs/remotes/origin/HEAD")
+        .ok()
+        .flatten()
+        .and_then(|r| r.target().try_name().map(|n| n.as_bstr().to_string()));
+    origin_head.and_then(|t| named(&t)).or_else(|| {
+        ["refs/heads/main", "refs/heads/master", "refs/remotes/origin/main", "refs/remotes/origin/master"]
+            .iter()
+            .find_map(|n| named(n))
+    })
 }
 
-pub(crate) async fn reword_commit(api: &Api, repo: u32, worktree: &str, oid: String, message: String, expect: Expect, confirm: Confirm) -> Result<WriteResult<IntegrateOutcome>, GbError> {
+pub(crate) async fn reword_commit(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    oid: String,
+    message: String,
+    expect: Expect,
+    confirm: Confirm,
+) -> Result<WriteResult<IntegrateOutcome>, GbError> {
     let summary = message.lines().next().unwrap_or("").trim().to_string();
     if summary.is_empty() {
         return Err(invalid("Write a commit summary"));
@@ -76,7 +112,9 @@ pub(crate) async fn reword_commit(api: &Api, repo: u32, worktree: &str, oid: Str
         let on_trunk = match (commit, trunk(&repo)) {
             (Some(c), Some((name, local, tip))) if branch.as_deref() != Some(local.as_str()) => {
                 let head = repo.head_id().ok().map(|h| h.detach());
-                (head.is_some_and(|h| crate::write::is_ancestor(&repo, c.id, h)) && crate::write::is_ancestor(&repo, c.id, tip)).then_some(name)
+                (head.is_some_and(|h| crate::write::is_ancestor(&repo, c.id, h))
+                    && crate::write::is_ancestor(&repo, c.id, tip))
+                .then_some(name)
             }
             _ => None,
         };
@@ -88,19 +126,41 @@ pub(crate) async fn reword_commit(api: &Api, repo: u32, worktree: &str, oid: Str
     }
     let branch = branch.ok_or_else(|| invalid("Check out a branch to reword its commits"))?;
     if let Some(t) = on_trunk {
-        return Err(invalid(format!("That commit is on {t} too. Rewording it here would copy {t}'s history into this branch.")));
+        return Err(invalid(format!(
+            "That commit is on {t} too. Rewording it here would copy {t}'s history into this branch."
+        )));
     }
     let label = format!("reword \"{summary}\"");
-    run_write(api, repo, worktree, expect, IrebaseIntent { branch, base: format!("{oid}^"), source: Source::Reword { oid, message }, confirm, label, planned: OnceLock::new() }).await
+    run_write(
+        api,
+        repo,
+        worktree,
+        expect,
+        IrebaseIntent {
+            branch,
+            base: format!("{oid}^"),
+            source: Source::Reword { oid, message },
+            confirm,
+            label,
+            planned: OnceLock::new(),
+        },
+    )
+    .await
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::testing::{fixtures, TestRepo};
+    use crate::testing::{TestRepo, fixtures};
     use crate::write::test_support::{api, call, journal_step, open, wt};
     use serde_json::json;
 
-    async fn reword(api: &crate::api::Api, id: u32, r: &TestRepo, rev: &str, message: &str) -> Result<serde_json::Value, crate::error::GbError> {
+    async fn reword(
+        api: &crate::api::Api,
+        id: u32,
+        r: &TestRepo,
+        rev: &str,
+        message: &str,
+    ) -> Result<serde_json::Value, crate::error::GbError> {
         let oid = r.git(&["rev-parse", rev]);
         call(api, "rewordCommit", json!({ "repo": id, "worktree": wt(r.path()), "oid": oid, "message": message, "expect": { "head": r.git(&["rev-parse", "HEAD"]), "refs": {} } })).await
     }
@@ -123,7 +183,11 @@ mod tests {
         assert_eq!(res["outcome"]["status"], "done");
         assert_eq!(res["journal"]["undo"]["label"], "reword \"Work on A, reworded\"");
         assert_eq!(r.git(&["log", "-1", "--format=%B", "feature/a"]), "Work on A, reworded\n\nWhy.");
-        assert_eq!(res["outcome"]["rewritten"], r.git(&["rev-parse", "feature/a"]).as_str(), "the reworded commit's new oid");
+        assert_eq!(
+            res["outcome"]["rewritten"],
+            r.git(&["rev-parse", "feature/a"]).as_str(),
+            "the reworded commit's new oid"
+        );
         assert!(r.try_git(&["merge-base", "--is-ancestor", "feature/a", "feature/b"]).is_ok());
         assert!(r.try_git(&["merge-base", "--is-ancestor", "feature/b", "feature/c"]).is_ok());
         assert_eq!(r.git(&["rev-parse", "main"]), before[3]);
@@ -178,7 +242,10 @@ mod tests {
         let api = api(data.path());
         let id = open(&api, &r).await;
         let e = reword(&api, id, &r, "feature/x~2", "Trunk work, reworded").await.unwrap_err();
-        assert_eq!(e.message, "That commit is on main too. Rewording it here would copy main's history into this branch.");
+        assert_eq!(
+            e.message,
+            "That commit is on main too. Rewording it here would copy main's history into this branch."
+        );
         assert_eq!(r.git(&["rev-parse", "feature/x"]), before);
         let res = reword(&api, id, &r, "feature/x~1", "X1, reworded").await.unwrap();
         assert_eq!(res["outcome"]["status"], "done");
@@ -197,7 +264,10 @@ mod tests {
         let api = api(data.path());
         let id = open(&api, &r).await;
         let e = reword(&api, id, &r, "feature/x~2", "x").await.unwrap_err();
-        assert_eq!(e.message, "That commit is on origin/main too. Rewording it here would copy origin/main's history into this branch.");
+        assert_eq!(
+            e.message,
+            "That commit is on origin/main too. Rewording it here would copy origin/main's history into this branch."
+        );
         r.switch("main");
         let res = reword(&api, id, &r, "main~1", "Trunk work, reworded").await.unwrap();
         assert_eq!(res["outcome"]["status"], "done");

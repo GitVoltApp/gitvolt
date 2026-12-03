@@ -1,14 +1,14 @@
 //! The undo and redo of a push, a pop, a drop or an add (`UndoKind::Stash`).
 
+use super::add::{add, undo_add};
+use super::apply::{NO_AFTER, apply};
+use super::push::{push, relist};
+use super::{drop_oid, read_text, stash_paths, subject_of, user_message};
 use crate::error::{GbError, GbErrorKind};
 use crate::events::ChangeKind;
 use crate::git::GitInvocation;
-use crate::journal::{snapshot, JournalEntry, StashMove};
-use crate::write::{precheck, WriteCx};
-use super::{drop_oid, read_text, stash_paths, subject_of, user_message};
-use super::add::{add, undo_add};
-use super::apply::{apply, NO_AFTER};
-use super::push::{push, relist};
+use crate::journal::{JournalEntry, StashMove, snapshot};
+use crate::write::{WriteCx, precheck};
 
 /// `git stash store -m <subject> <oid>`: the stash returns at the top of the list.
 pub(super) async fn store(cx: &mut WriteCx<'_>, m: &StashMove) -> Result<(), GbError> {
@@ -36,17 +36,29 @@ pub(super) fn edit(cx: &mut WriteCx<'_>, id: u64, f: impl FnOnce(&mut JournalEnt
 /// `without_index`: "Apply without restoring what was staged?" was confirmed: the
 /// push's undo and the pop's redo ask it as Apply does. A pop made without the index redoes
 /// without it.
-pub(crate) async fn undo_stash(cx: &mut WriteCx<'_>, entry: &JournalEntry, undo: bool, label: &str, without_index: bool) -> Result<(), GbError> {
+pub(crate) async fn undo_stash(
+    cx: &mut WriteCx<'_>,
+    entry: &JournalEntry,
+    undo: bool,
+    label: &str,
+    without_index: bool,
+) -> Result<(), GbError> {
     let moved = entry.stashes.first().cloned();
     match (moved, &entry.before) {
         // An add: its own stash applied and the replaced one stored back; redo adds again.
         (Some(m), _) if m.created && m.added.is_some() => {
-            let replaced = entry.stashes.get(1).filter(|r| !r.created).ok_or_else(|| GbError::other("the replaced stash isn't recorded"))?;
+            let replaced = entry
+                .stashes
+                .get(1)
+                .filter(|r| !r.created)
+                .ok_or_else(|| GbError::other("the replaced stash isn't recorded"))?;
             let added = m.added.as_deref().unwrap_or_default();
             if undo {
                 return undo_add(cx, &m, added, replaced, without_index).await;
             }
-            let (Some(paths), Some(part)) = (&m.paths, m.part) else { return Err(GbError::other("the added files aren't recorded")) };
+            let (Some(paths), Some(part)) = (&m.paths, m.part) else {
+                return Err(GbError::other("the added files aren't recorded"));
+            };
             let full = read_text(&cx.api.cli, cx.root, &["show", "-s", "--format=%B", added]).await?;
             match add(cx, &replaced.oid, &replaced.message, user_message(&full), paths, part, Some(entry.id)).await? {
                 Some(_) => Ok(()),
@@ -65,11 +77,27 @@ pub(crate) async fn undo_stash(cx: &mut WriteCx<'_>, entry: &JournalEntry, undo:
             } else {
                 // The whole message (summary and description) from the old stash commit, which
                 // is still there (dangling); the reflog subject is only its first line.
-                let full = cx.api.cli.run(GitInvocation::new(cx.root, ["show", "-s", "--format=%B", m.oid.as_str()])).await.map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_string()).unwrap_or_else(|_| m.message.clone());
+                let full = cx
+                    .api
+                    .cli
+                    .run(GitInvocation::new(cx.root, ["show", "-s", "--format=%B", m.oid.as_str()]))
+                    .await
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_string())
+                    .unwrap_or_else(|_| m.message.clone());
                 let message = user_message(&full).to_string();
-                let Some((oid, subject)) = push(cx, &message, m.paths.as_deref(), m.part).await? else { return Err(GbError::new(GbErrorKind::InvalidInput, "Nothing to stash")) };
+                let Some((oid, subject)) = push(cx, &message, m.paths.as_deref(), m.part).await? else {
+                    return Err(GbError::new(GbErrorKind::InvalidInput, "Nothing to stash"));
+                };
                 // Written ahead of the relist's drop.
-                let new = |subject: String| StashMove { oid: oid.clone(), message: subject, created: true, without_index: false, paths: m.paths.clone(), part: m.part, added: None };
+                let new = |subject: String| StashMove {
+                    oid: oid.clone(),
+                    message: subject,
+                    created: true,
+                    without_index: false,
+                    paths: m.paths.clone(),
+                    part: m.part,
+                    added: None,
+                };
                 edit(cx, entry.id, |e| {
                     if let Some(s) = e.stashes.first_mut() {
                         *s = new(subject.clone());
@@ -103,7 +131,9 @@ pub(crate) async fn undo_stash(cx: &mut WriteCx<'_>, entry: &JournalEntry, undo:
                 cx.touch(ChangeKind::Index);
                 Ok(())
             } else {
-                let m = moved.ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "That pop kept its stash; nothing to redo"))?;
+                let m = moved.ok_or_else(|| {
+                    GbError::new(GbErrorKind::InvalidInput, "That pop kept its stash; nothing to redo")
+                })?;
                 let oid = m.oid.clone();
                 let without = without_index || m.without_index;
                 subject_of(&cx.api.cli, cx.root, &oid).await?;

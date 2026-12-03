@@ -1,7 +1,7 @@
 //! The single runner for every git CLI invocation.
 
-use crate::error::{classify_stderr, GbError, GbErrorKind};
-use crate::log::{truncate_utf8, CommandLog, CommandLogEntry, STDERR_LOG_LIMIT};
+use crate::error::{GbError, GbErrorKind, classify_stderr};
+use crate::log::{CommandLog, CommandLogEntry, STDERR_LOG_LIMIT, truncate_utf8};
 use crate::platform::fs::FileId;
 use crate::platform::process::Group;
 use crate::redact::redact;
@@ -113,16 +113,19 @@ impl GitInvocation {
         // No editor can open in any write: the env beats config for the sequence editor, and
         // the `-c` pairs cover `core.editor`/`sequence.editor` from the user's config. A caller
         // that needs a real rebase todo sets its own `GIT_SEQUENCE_EDITOR` with `.env` after.
-        let mut inv = Self::new(cwd, ["-c", "core.editor=true", "-c", "sequence.editor=true"].into_iter().chain(pins.iter().copied()))
-            .env("GIT_EDITOR", "true")
-            .env("GIT_SEQUENCE_EDITOR", "true")
-            .env("GIT_MERGE_AUTOEDIT", "no")
-            // A signing commit (`commit.gpgsign`) asks gpg-agent for the key's passphrase,
-            // and the agent shows its pinentry on the terminal gpg names in `GPG_TTY` (else the
-            // one the agent was started from). A TTY pinentry there waits on a terminal nobody
-            // looks at, forever. `/dev/null` is no terminal: a TTY pinentry fails at once with
-            // gpg's error, while a GUI one (DISPLAY, WAYLAND_DISPLAY) still asks.
-            .env("GPG_TTY", "/dev/null");
+        let mut inv = Self::new(
+            cwd,
+            ["-c", "core.editor=true", "-c", "sequence.editor=true"].into_iter().chain(pins.iter().copied()),
+        )
+        .env("GIT_EDITOR", "true")
+        .env("GIT_SEQUENCE_EDITOR", "true")
+        .env("GIT_MERGE_AUTOEDIT", "no")
+        // A signing commit (`commit.gpgsign`) asks gpg-agent for the key's passphrase,
+        // and the agent shows its pinentry on the terminal gpg names in `GPG_TTY` (else the
+        // one the agent was started from). A TTY pinentry there waits on a terminal nobody
+        // looks at, forever. `/dev/null` is no terminal: a TTY pinentry fails at once with
+        // gpg's error, while a GUI one (DISPLAY, WAYLAND_DISPLAY) still asks.
+        .env("GPG_TTY", "/dev/null");
         inv.args.extend(args.into_iter().map(Into::into));
         inv.write = true;
         inv.term_grace = Some(WRITE_TERM_GRACE);
@@ -164,7 +167,22 @@ impl GitInvocation {
         I: IntoIterator<Item = S>,
         S: Into<OsString>,
     {
-        Self { cwd: cwd.into(), args: args.into_iter().map(Into::into).collect(), timeout: Some(LOCAL_TIMEOUT), cancel: None, envs: Vec::new(), stderr_lines: None, stdout_lines: false, detach: false, write: false, refresh: false, stdin: None, term_grace: None, ok_exit: Vec::new(), stdout_limit: None }
+        Self {
+            cwd: cwd.into(),
+            args: args.into_iter().map(Into::into).collect(),
+            timeout: Some(LOCAL_TIMEOUT),
+            cancel: None,
+            envs: Vec::new(),
+            stderr_lines: None,
+            stdout_lines: false,
+            detach: false,
+            write: false,
+            refresh: false,
+            stdin: None,
+            term_grace: None,
+            ok_exit: Vec::new(),
+            stdout_limit: None,
+        }
     }
 
     /// `None` = no timeout (network operations).
@@ -246,7 +264,14 @@ enum Outcome {
 
 impl GitCli {
     pub fn new(log: Arc<CommandLog>) -> Self {
-        Self { bin: PathBuf::from("git"), env: Arc::new(Vec::new()), hook: None, log, shell_env: None, include: Arc::new(RwLock::new(None)) }
+        Self {
+            bin: PathBuf::from("git"),
+            env: Arc::new(Vec::new()),
+            hook: None,
+            log,
+            shell_env: None,
+            include: Arc::new(RwLock::new(None)),
+        }
     }
 
     /// Extra environment for every command (test isolation), over the captured login-shell env.
@@ -302,7 +327,14 @@ impl GitCli {
     /// A bare `git` with the login shell's `PATH` would make std fork to search it, which can
     /// hang the child for good in this process (platform::process module docs): the same command
     /// again, with the program found here.
-    fn command(&self, bin: &Path, git: bool, inv: &GitInvocation, shell_vars: Option<&EnvVars>, stdin: bool) -> std::process::Command {
+    fn command(
+        &self,
+        bin: &Path,
+        git: bool,
+        inv: &GitInvocation,
+        shell_vars: Option<&EnvVars>,
+        stdin: bool,
+    ) -> std::process::Command {
         let mut std_cmd = self.command_for(bin, git, inv, shell_vars, stdin);
         if let Some(found) = crate::platform::process::spawnable_program(&std_cmd, shell_vars.is_some()) {
             std_cmd = self.command_for(&found, git, inv, shell_vars, stdin);
@@ -312,7 +344,14 @@ impl GitCli {
         std_cmd
     }
 
-    fn command_for(&self, program: &Path, git: bool, inv: &GitInvocation, shell_vars: Option<&EnvVars>, stdin: bool) -> std::process::Command {
+    fn command_for(
+        &self,
+        program: &Path,
+        git: bool,
+        inv: &GitInvocation,
+        shell_vars: Option<&EnvVars>,
+        stdin: bool,
+    ) -> std::process::Command {
         let mut cmd = std::process::Command::new(program);
         if let Some(vars) = shell_vars {
             cmd.env_clear().envs(vars.iter().map(|(k, v)| (k, v)));
@@ -379,13 +418,32 @@ impl GitCli {
         crate::platform::process::own_group(&mut std_cmd);
         let mut cmd = tokio::process::Command::from(std_cmd);
         cmd.kill_on_drop(true);
-        let entry = CommandLogEntry { id, args: inv.args.iter().map(|a| redact(&a.to_string_lossy())).collect(), cwd: inv.cwd.display().to_string(), started_ms, duration_ms: 0, exit_code: None, ok: false, stderr: String::new() };
+        let entry = CommandLogEntry {
+            id,
+            args: inv.args.iter().map(|a| redact(&a.to_string_lossy())).collect(),
+            cwd: inv.cwd.display().to_string(),
+            started_ms,
+            duration_ms: 0,
+            exit_code: None,
+            ok: false,
+            stderr: String::new(),
+        };
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
                 let msg = redact(&format!("{SPAWN_FAILED}git: {e}"));
-                self.log.push(CommandLogEntry { duration_ms: started.elapsed().as_millis() as u64, stderr: truncate_utf8(&msg, STDERR_LOG_LIMIT).to_string(), ..entry });
-                return Err(GbError { kind: GbErrorKind::Io, message: msg.clone(), command_id: Some(id), stderr: Some(msg), detail: None });
+                self.log.push(CommandLogEntry {
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    stderr: truncate_utf8(&msg, STDERR_LOG_LIMIT).to_string(),
+                    ..entry
+                });
+                return Err(GbError {
+                    kind: GbErrorKind::Io,
+                    message: msg.clone(),
+                    command_id: Some(id),
+                    stderr: Some(msg),
+                    detail: None,
+                });
             }
         };
         let group = Group::of(&child);
@@ -437,7 +495,11 @@ impl GitCli {
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
-                let err_msg = if git { format!("{SPAWN_FAILED}git: {e}") } else { format!("{SPAWN_FAILED}{}: {e}", bin.display()) };
+                let err_msg = if git {
+                    format!("{SPAWN_FAILED}git: {e}")
+                } else {
+                    format!("{SPAWN_FAILED}{}: {e}", bin.display())
+                };
                 let redacted_err = redact(&err_msg);
                 self.log.push(CommandLogEntry {
                     id,
@@ -449,7 +511,13 @@ impl GitCli {
                     ok: false,
                     stderr: truncate_utf8(&redacted_err, STDERR_LOG_LIMIT).to_string(),
                 });
-                return Err(GbError { kind: GbErrorKind::Io, message: redacted_err.clone(), command_id: Some(id), stderr: Some(redacted_err), detail: None });
+                return Err(GbError {
+                    kind: GbErrorKind::Io,
+                    message: redacted_err.clone(),
+                    command_id: Some(id),
+                    stderr: Some(redacted_err),
+                    detail: None,
+                });
             }
         };
 
@@ -524,24 +592,50 @@ impl GitCli {
         let stderr_bytes = stderr_bytes.ok().and_then(Result::ok).unwrap_or_default();
 
         let (exit_code, stderr_text, result) = match outcome {
-            Outcome::Done(Ok(status)) if (status.success() || status.code().is_some_and(|c| inv.ok_exit.contains(&c))) && !pipes_closed => {
-                let msg = format!("git exited, but its output stayed open for {}s (a background process holding it); output incomplete", PIPE_GRACE.as_secs());
-                (status.code(), msg.clone(), Err(GbError { command_id: Some(id), ..GbError::new(GbErrorKind::Io, msg) }))
+            Outcome::Done(Ok(status))
+                if (status.success() || status.code().is_some_and(|c| inv.ok_exit.contains(&c))) && !pipes_closed =>
+            {
+                let msg = format!(
+                    "git exited, but its output stayed open for {}s (a background process holding it); output incomplete",
+                    PIPE_GRACE.as_secs()
+                );
+                (
+                    status.code(),
+                    msg.clone(),
+                    Err(GbError { command_id: Some(id), ..GbError::new(GbErrorKind::Io, msg) }),
+                )
             }
             Outcome::Done(Ok(status)) => {
                 let stderr = String::from_utf8_lossy(&stderr_bytes).into_owned();
                 let redacted_stderr = redact(&stderr);
                 let code = status.code();
                 if status.success() || code.is_some_and(|c| inv.ok_exit.contains(&c)) {
-                    (code, stderr.clone(), Ok(GitOutput { stdout: stdout_bytes, stderr: redacted_stderr, command_id: id }))
+                    (
+                        code,
+                        stderr.clone(),
+                        Ok(GitOutput { stdout: stdout_bytes, stderr: redacted_stderr, command_id: id }),
+                    )
                 } else {
                     (code, stderr.clone(), Err(exit_error(id, code, &stderr)))
                 }
             }
             Outcome::Done(Err(e)) => (None, e.to_string(), Err(wait_failed(id, &e))),
-            Outcome::Capped => (None, String::new(), Ok(GitOutput { stdout: stdout_bytes, stderr: String::new(), command_id: id })),
-            Outcome::Cancelled => (None, String::new(), Err(GbError { command_id: Some(id), ..GbError::new(GbErrorKind::Cancelled, "Cancelled") })),
-            Outcome::TimedOut(d) => (None, String::new(), Err(GbError { command_id: Some(id), ..GbError::other(format!("git timed out after {}s", d.as_secs_f32())) })),
+            Outcome::Capped => {
+                (None, String::new(), Ok(GitOutput { stdout: stdout_bytes, stderr: String::new(), command_id: id }))
+            }
+            Outcome::Cancelled => (
+                None,
+                String::new(),
+                Err(GbError { command_id: Some(id), ..GbError::new(GbErrorKind::Cancelled, "Cancelled") }),
+            ),
+            Outcome::TimedOut(d) => (
+                None,
+                String::new(),
+                Err(GbError {
+                    command_id: Some(id),
+                    ..GbError::other(format!("git timed out after {}s", d.as_secs_f32()))
+                }),
+            ),
         };
 
         self.log.push(CommandLogEntry {
@@ -572,7 +666,9 @@ fn exit_error(id: u64, code: Option<i32>, stderr: &str) -> GbError {
     let detail = if kind == GbErrorKind::IndexLocked { index_lock_detail(stderr) } else { None };
     GbError {
         kind,
-        message: signing_failure(&redacted_stderr).or_else(|| first_message_line(&redacted_stderr)).unwrap_or_else(|| format!("git exited with status {}", code.unwrap_or(-1))),
+        message: signing_failure(&redacted_stderr)
+            .or_else(|| first_message_line(&redacted_stderr))
+            .unwrap_or_else(|| format!("git exited with status {}", code.unwrap_or(-1))),
         command_id: Some(id),
         stderr: Some(redacted_stderr),
         detail,
@@ -620,7 +716,13 @@ impl GitStream {
             Ok(st) => (st.code(), Err(exit_error(id, st.code(), &stderr))),
             Err(e) => (None, Err(wait_failed(id, &e))),
         };
-        self.log.push(CommandLogEntry { duration_ms: self.started.elapsed().as_millis() as u64, exit_code: code, ok: result.is_ok(), stderr: truncate_utf8(&redact(&stderr), STDERR_LOG_LIMIT).to_string(), ..entry });
+        self.log.push(CommandLogEntry {
+            duration_ms: self.started.elapsed().as_millis() as u64,
+            exit_code: code,
+            ok: result.is_ok(),
+            stderr: truncate_utf8(&redact(&stderr), STDERR_LOG_LIMIT).to_string(),
+            ..entry
+        });
         result
     }
 }
@@ -633,7 +735,12 @@ impl Drop for GitStream {
         if let Some(t) = self.stderr.take() {
             t.abort();
         }
-        self.log.push(CommandLogEntry { duration_ms: self.started.elapsed().as_millis() as u64, ok: true, stderr: "stopped early: its reader was done".into(), ..entry });
+        self.log.push(CommandLogEntry {
+            duration_ms: self.started.elapsed().as_millis() as u64,
+            ok: true,
+            stderr: "stopped early: its reader was done".into(),
+            ..entry
+        });
     }
 }
 
@@ -717,7 +824,11 @@ async fn read_stderr(r: tokio::process::ChildStderr, lines: Option<UnboundedSend
 }
 
 /// Reads `r` to the end, keeping its first `keep` bytes and, with `lines`, streaming its lines.
-async fn read_lines(mut r: impl tokio::io::AsyncRead + Unpin, lines: Option<UnboundedSender<String>>, keep_max: usize) -> Vec<u8> {
+async fn read_lines(
+    mut r: impl tokio::io::AsyncRead + Unpin,
+    lines: Option<UnboundedSender<String>>,
+    keep_max: usize,
+) -> Vec<u8> {
     let mut all = Vec::new();
     let mut pending = Vec::new();
     let mut chunk = [0u8; 8192];
@@ -763,10 +874,9 @@ fn flush_line(tx: &UnboundedSender<String>, pending: &mut Vec<u8>) {
 fn first_message_line(stderr: &str) -> Option<String> {
     let mut lines = stderr.split(['\r', '\n']).map(str::trim).filter(|l| !l.is_empty() && !is_chatter(l)).peekable();
     let first_warning = lines.peek().copied();
-    lines
-        .find(|l| !l.starts_with("warning:"))
-        .or(first_warning)
-        .map(|l| l.trim_start_matches("fatal: ").trim_start_matches("error: ").trim_start_matches("warning: ").to_string())
+    lines.find(|l| !l.starts_with("warning:")).or(first_warning).map(|l| {
+        l.trim_start_matches("fatal: ").trim_start_matches("error: ").trim_start_matches("warning: ").to_string()
+    })
 }
 
 /// Not a message: a hint, progress (`Fetching origin`, a `\r`-rewritten percentage, a rebase's
@@ -798,7 +908,9 @@ fn is_transfer_count(l: &str) -> bool {
     if let Some(rest) = l.strip_prefix("Total ") {
         return counted(rest);
     }
-    l.split_once(':').is_some_and(|(phase, rest)| !phase.is_empty() && phase.chars().all(|c| c.is_ascii_alphabetic() || c == ' ') && counted(rest.trim_start()))
+    l.split_once(':').is_some_and(|(phase, rest)| {
+        !phase.is_empty() && phase.chars().all(|c| c.is_ascii_alphabetic() || c == ' ') && counted(rest.trim_start())
+    })
 }
 
 /// A fetch's per-ref summary line, other than a rejected (`!`) one.
@@ -806,13 +918,22 @@ fn is_ref_summary(l: &str) -> bool {
     if !l.contains(" -> ") {
         return false;
     }
-    let range = l.split_once(' ').is_some_and(|(r, _)| r.split_once("..").is_some_and(|(a, b)| !a.is_empty() && a.chars().all(|c| c.is_ascii_hexdigit()) && b.trim_start_matches('.').chars().all(|c| c.is_ascii_hexdigit())));
+    let range = l.split_once(' ').is_some_and(|(r, _)| {
+        r.split_once("..").is_some_and(|(a, b)| {
+            !a.is_empty()
+                && a.chars().all(|c| c.is_ascii_hexdigit())
+                && b.trim_start_matches('.').chars().all(|c| c.is_ascii_hexdigit())
+        })
+    });
     range || ["* [", "+ ", "- [", "= [", "t ["].iter().any(|p| l.starts_with(p))
 }
 
 /// A rebase's `Rebasing (2/5)` counter line.
 fn is_rebase_step(l: &str) -> bool {
-    l.strip_prefix("Rebasing (").and_then(|r| r.strip_suffix(')')).and_then(|r| r.split_once('/')).is_some_and(|(n, m)| n.parse::<u32>().is_ok() && m.parse::<u32>().is_ok())
+    l.strip_prefix("Rebasing (")
+        .and_then(|r| r.strip_suffix(')'))
+        .and_then(|r| r.split_once('/'))
+        .is_some_and(|(n, m)| n.parse::<u32>().is_ok() && m.parse::<u32>().is_ok())
 }
 
 /// A commit whose signer failed. git says `gpg failed to sign the data:`, then the
@@ -822,7 +943,11 @@ pub(crate) fn signing_failure(stderr: &str) -> Option<String> {
     let lines: Vec<&str> = stderr.split(['\r', '\n']).map(str::trim).collect();
     let at = lines.iter().position(|l| l.trim_end_matches(':').ends_with("failed to sign the data"))?;
     let head = lines[at].trim_start_matches("error: ").trim_end_matches(':');
-    let why = lines[at + 1..].iter().take_while(|l| !l.is_empty() && !["error:", "fatal:", "hint:"].iter().any(|p| l.starts_with(p))).filter(|l| !l.starts_with("[GNUPG:]")).last();
+    let why = lines[at + 1..]
+        .iter()
+        .take_while(|l| !l.is_empty() && !["error:", "fatal:", "hint:"].iter().any(|p| l.starts_with(p)))
+        .filter(|l| !l.starts_with("[GNUPG:]"))
+        .last();
     Some(match why {
         Some(w) => format!("{head}: {w}"),
         None => head.to_string(),
@@ -842,7 +967,10 @@ pub fn parse_version(s: &str) -> Option<(u32, u32, u32)> {
 /// --write-tree --merge-base`): `GitTooOld` below it, which the UI's blocking screen shows.
 pub fn require_min(v: (u32, u32, u32)) -> Result<(u32, u32, u32), GbError> {
     if v < MIN_GIT {
-        return Err(GbError::new(GbErrorKind::GitTooOld, format!("git {}.{}.{} is too old; GitVolt needs {}.{} or newer", v.0, v.1, v.2, MIN_GIT.0, MIN_GIT.1)));
+        return Err(GbError::new(
+            GbErrorKind::GitTooOld,
+            format!("git {}.{}.{} is too old; GitVolt needs {}.{} or newer", v.0, v.1, v.2, MIN_GIT.0, MIN_GIT.1),
+        ));
     }
     Ok(v)
 }

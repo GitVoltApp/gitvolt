@@ -2,13 +2,13 @@
 //! (merges flattened away), its chips, and the tips the plan expects. A read: gix, `git log` and
 //! `git worktree list`.
 
-use crate::api::{blocking, Api};
-use crate::error::{gix_err, short_ref, GbError, GbErrorKind};
+use crate::api::{Api, blocking};
+use crate::error::{GbError, GbErrorKind, gix_err, short_ref};
 use crate::git::{GitCli, GitInvocation};
 use crate::write::integrate::{branch_sets, local_branches};
 use crate::write::is_ancestor;
-use gix::bstr::ByteSlice;
 use gix::ObjectId;
+use gix::bstr::ByteSlice;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -124,7 +124,13 @@ fn parse_rows(stdout: &[u8]) -> Vec<RangeRow> {
         .collect()
 }
 
-pub(crate) async fn read_range(cli: &GitCli, root: &Path, branch: &str, base: &str, max: usize) -> Result<Range, GbError> {
+pub(crate) async fn read_range(
+    cli: &GitCli,
+    root: &Path,
+    branch: &str,
+    base: &str,
+    max: usize,
+) -> Result<Range, GbError> {
     let (r, b, s) = (root.to_path_buf(), branch.to_string(), base.to_string());
     // gix first: the tips, the base and the branch sets (no git process).
     let (head, base_oid, base_ref, base_ref_target, base_summary, sets, tips) = blocking(move || {
@@ -141,7 +147,8 @@ pub(crate) async fn read_range(cli: &GitCli, root: &Path, branch: &str, base: &s
             .object()
             .map_err(gix_err)?
             .into_commit();
-        let base_summary = commit.message_raw_sloppy().lines().next().map(|l| l.to_str_lossy().to_string()).unwrap_or_default();
+        let base_summary =
+            commit.message_raw_sloppy().lines().next().map(|l| l.to_str_lossy().to_string()).unwrap_or_default();
         let base = commit.id;
         // The ref's own value, unpeeled (an annotated tag: the tag object): what the write's ref
         // check reads, so the CAS compares like with like.
@@ -168,18 +175,33 @@ pub(crate) async fn read_range(cli: &GitCli, root: &Path, branch: &str, base: &s
     // git: the rows (one log, capped one past the limit), the merge count, the worktrees.
     let span = format!("{base_oid}..{head}");
     let cap = format!("--max-count={}", max + 1);
-    let out = cli.run(GitInvocation::new(root, ["log", "--topo-order", "--no-merges", "--no-show-signature", cap.as_str(), FORMAT, span.as_str(), "--"])).await?;
+    let out = cli
+        .run(GitInvocation::new(
+            root,
+            ["log", "--topo-order", "--no-merges", "--no-show-signature", cap.as_str(), FORMAT, span.as_str(), "--"],
+        ))
+        .await?;
     let mut rows = parse_rows(&out.stdout);
     if rows.len() > max {
-        return Err(GbError::new(GbErrorKind::InvalidInput, format!("Over {max} commits between {base} and {branch}: the editor takes up to {max}")));
+        return Err(GbError::new(
+            GbErrorKind::InvalidInput,
+            format!("Over {max} commits between {base} and {branch}: the editor takes up to {max}"),
+        ));
     }
-    let merges = cli.run(GitInvocation::new(root, ["rev-list", "--count", "--min-parents=2", span.as_str(), "--"])).await?;
+    let merges =
+        cli.run(GitInvocation::new(root, ["rev-list", "--count", "--min-parents=2", span.as_str(), "--"])).await?;
     let merges: u32 = String::from_utf8_lossy(&merges.stdout).trim().parse().unwrap_or(0);
     // Rows already in the base under another id: `=` in git's own `--cherry-mark` (the patch-ids
     // `git rebase` computes for its default todo).
     let sym = format!("{base_oid}...{head}");
-    let marks = cli.run(GitInvocation::new(root, ["rev-list", "--cherry-mark", "--right-only", "--no-merges", sym.as_str(), "--"])).await?;
-    let upstream: HashSet<String> = String::from_utf8_lossy(&marks.stdout).lines().filter_map(|l| l.strip_prefix('=')).map(|o| o.trim().to_string()).collect();
+    let marks = cli
+        .run(GitInvocation::new(root, ["rev-list", "--cherry-mark", "--right-only", "--no-merges", sym.as_str(), "--"]))
+        .await?;
+    let upstream: HashSet<String> = String::from_utf8_lossy(&marks.stdout)
+        .lines()
+        .filter_map(|l| l.strip_prefix('='))
+        .map(|o| o.trim().to_string())
+        .collect();
     for row in &mut rows {
         row.upstream = upstream.contains(&row.oid);
     }
@@ -196,7 +218,12 @@ pub(crate) async fn read_range(cli: &GitCli, root: &Path, branch: &str, base: &s
     // Chips: each branch with a tip in range sits on its row, or (a merge commit) on the newest
     // row that's an ancestor of it.
     let (r, row_oids) = (root.to_path_buf(), rows.iter().map(|x| x.oid.clone()).collect::<Vec<_>>());
-    let in_range: Vec<(String, ObjectId, bool)> = sets.stacked.iter().map(|(n, o)| (n.clone(), *o, false)).chain(sets.merged_in.iter().map(|(n, o)| (n.clone(), *o, true))).collect();
+    let in_range: Vec<(String, ObjectId, bool)> = sets
+        .stacked
+        .iter()
+        .map(|(n, o)| (n.clone(), *o, false))
+        .chain(sets.merged_in.iter().map(|(n, o)| (n.clone(), *o, true)))
+        .collect();
     let placed = blocking(move || {
         let repo = gix::open(&r).map_err(gix_err)?;
         let ids: Vec<ObjectId> = row_oids.iter().filter_map(|o| ObjectId::from_hex(o.as_bytes()).ok()).collect();
@@ -214,7 +241,10 @@ pub(crate) async fn read_range(cli: &GitCli, root: &Path, branch: &str, base: &s
         .into_iter()
         .filter(|(b, _, _)| b != branch)
         .map(|(b, at, merged)| {
-            let why = elsewhere.get(&b).map(|p| format!("checked out in {p}")).or_else(|| merged.then(|| "merged in: it stays where it is".to_string()));
+            let why = elsewhere
+                .get(&b)
+                .map(|p| format!("checked out in {p}"))
+                .or_else(|| merged.then(|| "merged in: it stays where it is".to_string()));
             if let Some(w) = &why {
                 locked.insert(b.clone(), w.clone());
             }
@@ -223,10 +253,29 @@ pub(crate) async fn read_range(cli: &GitCli, root: &Path, branch: &str, base: &s
         .collect();
     let base_hex = base_oid.to_string();
     let base_chips = tips.iter().filter(|(_, o)| **o == base_hex).map(|(b, _)| b.clone()).collect();
-    Ok(Range { head, base: base_oid, base_ref, base_ref_target, base_summary, rows, merges, behind, chips, base_chips, tips, locked })
+    Ok(Range {
+        head,
+        base: base_oid,
+        base_ref,
+        base_ref_target,
+        base_summary,
+        rows,
+        merges,
+        behind,
+        chips,
+        base_chips,
+        tips,
+        locked,
+    })
 }
 
-pub(crate) async fn rebase_plan(api: &Api, repo: u32, worktree: &str, branch: &str, base: &str) -> Result<RebasePlanPayload, GbError> {
+pub(crate) async fn rebase_plan(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    branch: &str,
+    base: &str,
+) -> Result<RebasePlanPayload, GbError> {
     let h = api.handle(repo)?;
     let root = api.worktree_dir(&h, worktree).await?;
     let range = read_range(&api.cli, &root, branch, base, MAX_ROWS).await?;
@@ -244,7 +293,19 @@ pub(crate) async fn rebase_plan(api: &Api, repo: u32, worktree: &str, branch: &s
         base_oid: range.base.to_string(),
         base_summary: range.base_summary,
         base_chips: range.base_chips,
-        rows: range.rows.into_iter().map(|r| PlanRow { oid: r.oid, summary: r.summary, message: r.message, author_name: r.author_name, author_email: r.author_email, author_time: r.author_time, upstream: r.upstream }).collect(),
+        rows: range
+            .rows
+            .into_iter()
+            .map(|r| PlanRow {
+                oid: r.oid,
+                summary: r.summary,
+                message: r.message,
+                author_name: r.author_name,
+                author_email: r.author_email,
+                author_time: r.author_time,
+                upstream: r.upstream,
+            })
+            .collect(),
         merges: range.merges,
         behind: range.behind,
         chips: range.chips,
@@ -256,7 +317,7 @@ pub(crate) async fn rebase_plan(api: &Api, repo: u32, worktree: &str, branch: &s
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{fixtures, isolated_git_env, TestRepo};
+    use crate::testing::{TestRepo, fixtures, isolated_git_env};
     use crate::write::test_support::{api, call, open, wt};
     use serde_json::json;
 
@@ -275,7 +336,13 @@ mod tests {
         fixtures::irebase(&r);
         let api = api(data.path());
         let id = open(&api, &r).await;
-        let v = call(&api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main" })).await.unwrap();
+        let v = call(
+            &api,
+            "rebasePlan",
+            json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main" }),
+        )
+        .await
+        .unwrap();
         let p: RebasePlanPayload = serde_json::from_value(v).unwrap();
         let s = subjects(&p);
         assert_eq!(s.len(), 8, "{s:?}");
@@ -327,7 +394,13 @@ mod tests {
         r.switch("feature/c");
         let api = api(data.path());
         let id = open(&api, &r).await;
-        let v = call(&api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main" })).await.unwrap();
+        let v = call(
+            &api,
+            "rebasePlan",
+            json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main" }),
+        )
+        .await
+        .unwrap();
         let p: RebasePlanPayload = serde_json::from_value(v).unwrap();
         assert_eq!(p.rows.len(), 8, "still a row");
         let marked: Vec<&str> = p.rows.iter().filter(|x| x.upstream).map(|x| x.summary.as_str()).collect();
@@ -345,7 +418,13 @@ mod tests {
         r.git(&["tag", "-a", "v1.0", "-m", "Release 1.0", "main"]);
         let api = api(data.path());
         let id = open(&api, &r).await;
-        let v = call(&api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "v1.0" })).await.unwrap();
+        let v = call(
+            &api,
+            "rebasePlan",
+            json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "v1.0" }),
+        )
+        .await
+        .unwrap();
         let p: RebasePlanPayload = serde_json::from_value(v).unwrap();
         let (tag, commit) = (r.git(&["rev-parse", "v1.0"]), r.git(&["rev-parse", "main"]));
         assert_ne!(tag, commit, "an annotated tag");

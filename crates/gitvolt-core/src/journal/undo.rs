@@ -6,13 +6,13 @@
 //! or signer runs again.
 
 use crate::api::Api;
-use crate::error::{gix_err, short_ref, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err, short_ref};
 use crate::events::{ChangeKind, OpKind};
 use crate::git::GitInvocation;
-use crate::journal::{snapshot, HeadState, JournalEntry, RefMove, UndoKind};
+use crate::journal::{HeadState, JournalEntry, RefMove, UndoKind, snapshot};
 use crate::write::refs::read_ref;
 use crate::write::types::{Expect, WriteResult};
-use crate::write::{run_write, WriteCx, WriteIntent};
+use crate::write::{WriteCx, WriteIntent, run_write};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use ts_rs::TS;
@@ -134,7 +134,8 @@ impl UndoIntent {
     // --- reset kinds ---
     /// A reset of a detached HEAD: its undo and redo move HEAD itself.
     fn detached_reset(&self) -> bool {
-        matches!(self.entry.undo, UndoKind::ResetSoft | UndoKind::ResetMixed | UndoKind::ResetHard) && self.entry.head_before.branch.is_none()
+        matches!(self.entry.undo, UndoKind::ResetSoft | UndoKind::ResetMixed | UndoKind::ResetHard)
+            && self.entry.head_before.branch.is_none()
     }
 
     /// A Switch whose HEAD was moved since (an outside `git switch`) asks first, like a moved
@@ -148,7 +149,8 @@ impl UndoIntent {
         // A discard's or a pop's snapshot was taken against HEAD as it was: restored over another
         // commit, its index entries read as a staged reversal of what was committed since. It
         // asks, never refuses ("Undo anyway" is sometimes exactly what's wanted).
-        let snapshot_restore = self.entry.undo == UndoKind::Restore || (self.entry.undo == UndoKind::Stash && self.snapshot().is_some());
+        let snapshot_restore =
+            self.entry.undo == UndoKind::Restore || (self.entry.undo == UndoKind::Stash && self.snapshot().is_some());
         if snapshot_restore {
             // Out of order, the plan checked HEAD path by path (`out_of_order_check`).
             if self.out_of_order {
@@ -161,11 +163,22 @@ impl UndoIntent {
             if from.oid == now.oid && from.branch == now.branch {
                 return Ok(None);
             }
-            let (want, have) = if from.branch == now.branch { (from.oid.clone(), now.oid.clone()) } else { (head_value(from), head_value(now)) };
+            let (want, have) = if from.branch == now.branch {
+                (from.oid.clone(), now.oid.clone())
+            } else {
+                (head_value(from), head_value(now))
+            };
             return match self.confirm.get("HEAD") {
                 Some(shown) if *shown == have => Ok(None),
                 Some(_) => Err(GbError::ref_moved("HEAD")),
-                None => Ok(Some(MovedRef { name: "HEAD".into(), expected: want, target: have.clone(), actual: have, dropped: 0, stays: true })),
+                None => Ok(Some(MovedRef {
+                    name: "HEAD".into(),
+                    expected: want,
+                    target: have.clone(),
+                    actual: have,
+                    dropped: 0,
+                    stays: true,
+                })),
             };
         }
         // --- a detached reset's HEAD ---
@@ -185,12 +198,22 @@ impl UndoIntent {
                 Direction::Undo => "undo",
                 Direction::Redo => "redo",
             };
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("HEAD is on {branch} now: switch back to {back} to {verb} {}", self.entry.label)));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("HEAD is on {branch} now: switch back to {back} to {verb} {}", self.entry.label),
+            ));
         }
         match self.confirm.get("HEAD") {
             Some(shown) if *shown == have => Ok(None),
             Some(_) => Err(GbError::ref_moved("HEAD")),
-            None => Ok(Some(MovedRef { name: "HEAD".into(), expected: want, actual: have, target: head_value(to), dropped: 0, stays: false })),
+            None => Ok(Some(MovedRef {
+                name: "HEAD".into(),
+                expected: want,
+                actual: have,
+                target: head_value(to),
+                dropped: 0,
+                stays: false,
+            })),
         }
     }
 
@@ -234,7 +257,11 @@ impl UndoIntent {
         if now != self.head_ends().0 {
             return None;
         }
-        let after = self.entry.index_after.clone().or_else(|| Some(format!("{}^{{tree}}", self.entry.head_after.oid.as_ref()?)))?;
+        let after = self
+            .entry
+            .index_after
+            .clone()
+            .or_else(|| Some(format!("{}^{{tree}}", self.entry.head_after.oid.as_ref()?)))?;
         Some(match self.dir {
             Direction::Undo => (after, before),
             Direction::Redo => (before, after),
@@ -259,8 +286,11 @@ impl UndoIntent {
             Some(Some(shown)) => Some(shown.clone()),
             _ => from.oid.clone(),
         };
-        let (Some(old), Some(to)) = (old, to.oid.clone()) else { return Err(GbError::other("nothing to move HEAD to")) };
-        let inv = cx.git(["update-ref".to_string(), "--no-deref".into(), "-m".into(), self.reflog(), "HEAD".into(), to, old]);
+        let (Some(old), Some(to)) = (old, to.oid.clone()) else {
+            return Err(GbError::other("nothing to move HEAD to"));
+        };
+        let inv =
+            cx.git(["update-ref".to_string(), "--no-deref".into(), "-m".into(), self.reflog(), "HEAD".into(), to, old]);
         cx.run_git(inv).await?;
         cx.touch(ChangeKind::Head);
         Ok(())
@@ -270,7 +300,10 @@ impl UndoIntent {
     /// on overlap; then the CAS. If the CAS fails, the reverse read-tree runs and it's RefMoved.
     async fn rewind(&self, cx: &mut WriteCx<'_>, moves: &[RefMove]) -> Result<(), GbError> {
         let checked = cx.before.head.branch.as_ref().map(|b| format!("refs/heads/{b}"));
-        let tree = moves.iter().find(|m| Some(&m.name) == checked.as_ref()).and_then(|m| Some((m.old.clone()?, m.new.clone()?)));
+        let tree = moves
+            .iter()
+            .find(|m| Some(&m.name) == checked.as_ref())
+            .and_then(|m| Some((m.old.clone()?, m.new.clone()?)));
         let Some((from, to)) = tree else { return cx.cas(moves, &self.reflog()).await };
         refresh_index(cx).await;
         let inv = cx.git(["read-tree", "-m", "-u", from.as_str(), to.as_str()]);
@@ -319,7 +352,8 @@ impl UndoIntent {
         // other ref moves first, so the branch the switch lands on is already where it belongs
         // (redo: the branch a checkout created; undo: a git flow finish's merge target).
         let leaving = cx.before.head.branch.as_ref().map(|b| format!("refs/heads/{b}"));
-        let (after, first): (Vec<RefMove>, Vec<RefMove>) = moves.iter().cloned().partition(|m| Some(&m.name) == leaving.as_ref());
+        let (after, first): (Vec<RefMove>, Vec<RefMove>) =
+            moves.iter().cloned().partition(|m| Some(&m.name) == leaving.as_ref());
         if !first.is_empty() {
             cx.cas(&first, &self.reflog()).await?;
         }
@@ -328,7 +362,10 @@ impl UndoIntent {
             // The switch failed after the first refs moved (a refused overlap, a hook): put them
             // back, each a CAS on the value just set, as `rewind` reverses its read-tree. Not
             // when HEAD did land (a post-checkout hook's failure): the branch is checked out.
-            let landed = gix::open(cx.root).ok().and_then(|r| crate::write::head_state(&r).ok()).is_some_and(|now| now.branch.is_some() && now.branch == head.branch);
+            let landed = gix::open(cx.root)
+                .ok()
+                .and_then(|r| crate::write::head_state(&r).ok())
+                .is_some_and(|now| now.branch.is_some() && now.branch == head.branch);
             // --- the put-back after an interrupted move ---
             // The paths a failed or cancelled switch rewrote go back first (a no-op when HEAD
             // moved), so step 8 restores the autostash onto the tree as it was.
@@ -336,7 +373,10 @@ impl UndoIntent {
                 e = crate::write::checkout::put_back(cx, &to, e).await;
             }
             if !first.is_empty() && !landed && !cx.repair_stopped() {
-                let back: Vec<RefMove> = first.iter().map(|m| RefMove { name: m.name.clone(), old: m.new.clone(), new: m.old.clone() }).collect();
+                let back: Vec<RefMove> = first
+                    .iter()
+                    .map(|m| RefMove { name: m.name.clone(), old: m.new.clone(), new: m.old.clone() })
+                    .collect();
                 if let Err(b) = cx.cas(&back, &self.reflog()).await {
                     tracing::warn!(target: "gitvolt_core::write", "putting back the refs of a failed {}: {b}", self.label());
                 }
@@ -419,7 +459,14 @@ impl WriteIntent for UndoIntent {
             self.out_of_order_check(pre).await?;
         }
         if let Some(removed) = &self.entry.removed_remote {
-            crate::write::remotes::check_removed_remote(&pre.api.cli, pre.root, removed, &self.entry.config, self.dir == Direction::Undo).await?;
+            crate::write::remotes::check_removed_remote(
+                &pre.api.cli,
+                pre.root,
+                removed,
+                &self.entry.config,
+                self.dir == Direction::Undo,
+            )
+            .await?;
         }
         if self.changes_nothing(pre.api, pre.root, &pre.before.head)? {
             return Ok(crate::write::Plan::default());
@@ -431,7 +478,9 @@ impl WriteIntent for UndoIntent {
         // The check also says what the move sweeps away with a directory: the autostash rule, or the hard undo's paths, carry it.
         let in_the_way = async |to: Option<gix::ObjectId>| -> Result<crate::write::precheck::MoveCheck, GbError> {
             match (to_oid(&pre.before.head.oid), to) {
-                (Some(from), Some(to)) => crate::write::precheck::refuse_repos_in_the_way(&pre.api.cli, pre.root, from, to, self.verb()).await,
+                (Some(from), Some(to)) => {
+                    crate::write::precheck::refuse_repos_in_the_way(&pre.api.cli, pre.root, from, to, self.verb()).await
+                }
                 _ => Ok(Default::default()),
             }
         };
@@ -444,7 +493,9 @@ impl WriteIntent for UndoIntent {
             let d = Box::pin(snapshot::dirs_in_the_way(&pre.api.cli, pre.root, snap)).await?;
             match d.repos.first() {
                 Some(p) => Err(crate::write::precheck::repository_in_the_way(p, self.verb())),
-                None => Ok(d.untracked.into_iter().filter(|p| !self.left().is_some_and(|l| l.paths.contains(p))).collect()),
+                None => {
+                    Ok(d.untracked.into_iter().filter(|p| !self.left().is_some_and(|l| l.paths.contains(p))).collect())
+                }
             }
         };
         let spec = match self.entry.undo {
@@ -454,7 +505,13 @@ impl WriteIntent for UndoIntent {
                     Direction::Redo => &self.entry.head_after,
                 };
                 let (rule, moved) = in_the_way(to_oid(&head.oid)).await?.into_rule(AutostashRule::Overlap);
-                Some(AutostashSpec { rule, target: to_oid(&head.oid), op: self.label(), target_name: head.branch.clone().or_else(|| head.oid.clone()), moved })
+                Some(AutostashSpec {
+                    rule,
+                    target: to_oid(&head.oid),
+                    op: self.label(),
+                    target_name: head.branch.clone().or_else(|| head.oid.clone()),
+                    moved,
+                })
             }
             UndoKind::Rewind => {
                 let checked = pre.before.head.branch.as_ref().map(|b| format!("refs/heads/{b}"));
@@ -462,7 +519,13 @@ impl WriteIntent for UndoIntent {
                 match mv {
                     Some(m) => {
                         let (rule, moved) = in_the_way(to_oid(self.ends(m).1)).await?.into_rule(AutostashRule::Overlap);
-                        Some(AutostashSpec { rule, target: to_oid(self.ends(m).1), op: self.label(), target_name: pre.before.head.branch.clone(), moved })
+                        Some(AutostashSpec {
+                            rule,
+                            target: to_oid(self.ends(m).1),
+                            op: self.label(),
+                            target_name: pre.before.head.branch.clone(),
+                            moved,
+                        })
                     }
                     None => None,
                 }
@@ -482,14 +545,23 @@ impl WriteIntent for UndoIntent {
                     // and it's left alone. What's in the way is still stashed (a repository
                     // refuses; untracked files where a file goes back).
                     let paths = restore_in_the_way(&only(s, &stopped.paths)).await?;
-                    (!paths.is_empty()).then(|| AutostashSpec { rule: AutostashRule::Paths(paths), target: None, op: self.label(), target_name: Some(self.label()), moved: None })
+                    (!paths.is_empty()).then(|| AutostashSpec {
+                        rule: AutostashRule::Paths(paths),
+                        target: None,
+                        op: self.label(),
+                        target_name: Some(self.label()),
+                        moved: None,
+                    })
                 }
                 Some(s) => {
                     // A conflicted path of P can't be stashed or restored
                     // over (only a stopped pick's Undo does that): refused in words up front.
                     let unmerged = crate::write::precheck::dirty(&pre.api.cli, pre.root).await?.unmerged;
                     if let Some(p) = unmerged.iter().find(|p| s.paths.contains(*p)) {
-                        return Err(GbError::new(GbErrorKind::InProgress, format!("{p} has merge conflicts: resolve conflicts first")));
+                        return Err(GbError::new(
+                            GbErrorKind::InProgress,
+                            format!("{p} has merge conflicts: resolve conflicts first"),
+                        ));
                     }
                     // Out of order, a change to P is refused (`out_of_order_check`, and again
                     // just before the restore), never stashed: only what's in the way is.
@@ -499,7 +571,13 @@ impl WriteIntent for UndoIntent {
                         None => s.paths.clone(),
                     };
                     paths.extend(restore_in_the_way(s).await?);
-                    (!paths.is_empty()).then(|| AutostashSpec { rule: AutostashRule::Paths(paths), target: None, op: self.label(), target_name: Some(self.label()), moved: None })
+                    (!paths.is_empty()).then(|| AutostashSpec {
+                        rule: AutostashRule::Paths(paths),
+                        target: None,
+                        op: self.label(),
+                        target_name: Some(self.label()),
+                        moved: None,
+                    })
                 }
                 None => None,
             },
@@ -508,7 +586,9 @@ impl WriteIntent for UndoIntent {
             // Undo of a hard reset rewinds the worktree and restores `before` over P: the paths
             // either touches that changed since (`dirty ∩ P`, P ∪ the tree diff). Only when the
             // reset's branch is checked out here; elsewhere `run` refuses.
-            UndoKind::ResetHard if self.dir == Direction::Undo && pre.before.head.branch == self.entry.head_before.branch => {
+            UndoKind::ResetHard
+                if self.dir == Direction::Undo && pre.before.head.branch == self.entry.head_before.branch =>
+            {
                 let mut paths: Vec<String> = self.entry.before.as_ref().map(|s| s.paths.clone()).unwrap_or_default();
                 if let (Some(old), Some(new)) = (to_oid(&self.entry.head_before.oid), to_oid(&pre.before.head.oid)) {
                     // The rewind to `old` mustn't delete a repository; what it
@@ -524,18 +604,34 @@ impl WriteIntent for UndoIntent {
                 }
                 paths.sort();
                 paths.dedup();
-                (!paths.is_empty()).then(|| AutostashSpec { rule: AutostashRule::Paths(paths), target: None, op: self.label(), target_name: Some(self.label()), moved: None })
+                (!paths.is_empty()).then(|| AutostashSpec {
+                    rule: AutostashRule::Paths(paths),
+                    target: None,
+                    op: self.label(),
+                    target_name: Some(self.label()),
+                    moved: None,
+                })
             }
             // Undo of a mixed reset reads the index back over P ∪ the tree diff: the entries
             // staged there since the reset (`dirty ∩ P` on the index side) are autostashed, which
             // asks, with or without a `before`.
-            UndoKind::ResetMixed if self.dir == Direction::Undo && pre.before.head.branch == self.entry.head_before.branch => match (&pre.before.head.oid, &self.entry.head_before.oid) {
-                (Some(now), Some(old)) => {
-                    let paths = crate::write::reset::staged_since(pre.root, now, old, self.entry.before.as_ref())?;
-                    (!paths.is_empty()).then(|| AutostashSpec { rule: AutostashRule::Paths(paths), target: None, op: self.label(), target_name: Some(self.label()), moved: None })
+            UndoKind::ResetMixed
+                if self.dir == Direction::Undo && pre.before.head.branch == self.entry.head_before.branch =>
+            {
+                match (&pre.before.head.oid, &self.entry.head_before.oid) {
+                    (Some(now), Some(old)) => {
+                        let paths = crate::write::reset::staged_since(pre.root, now, old, self.entry.before.as_ref())?;
+                        (!paths.is_empty()).then(|| AutostashSpec {
+                            rule: AutostashRule::Paths(paths),
+                            target: None,
+                            op: self.label(),
+                            target_name: Some(self.label()),
+                            moved: None,
+                        })
+                    }
+                    _ => None,
                 }
-                _ => None,
-            },
+            }
             UndoKind::ResetSoft | UndoKind::ResetMixed | UndoKind::ResetHard => None,
             // --- stashes ---
             // A pop's undo restores `before` over P, like Restore: what changed since the pop
@@ -548,14 +644,23 @@ impl WriteIntent for UndoIntent {
                 (Direction::Undo, None, _) => {
                     // An add's undo applies the added part's own stash.
                     if let Some(m) = self.entry.stashes.first().filter(|m| m.created) {
-                        crate::write::stash::refuse_stash_apply_in_the_way(pre, m.added.as_deref().unwrap_or(&m.oid), "undo").await?;
+                        crate::write::stash::refuse_stash_apply_in_the_way(
+                            pre,
+                            m.added.as_deref().unwrap_or(&m.oid),
+                            "undo",
+                        )
+                        .await?;
                     }
                     None
                 }
                 (Direction::Redo, before, _) => {
                     match self.entry.stashes.first() {
-                        Some(m) if m.created => crate::write::stash::refuse_stash_push_in_the_way(pre, "redo", m.paths.as_deref()).await?,
-                        Some(m) if before.is_some() => crate::write::stash::refuse_stash_apply_in_the_way(pre, &m.oid, "redo").await?,
+                        Some(m) if m.created => {
+                            crate::write::stash::refuse_stash_push_in_the_way(pre, "redo", m.paths.as_deref()).await?
+                        }
+                        Some(m) if before.is_some() => {
+                            crate::write::stash::refuse_stash_apply_in_the_way(pre, &m.oid, "redo").await?
+                        }
                         _ => {}
                     }
                     None
@@ -565,13 +670,22 @@ impl WriteIntent for UndoIntent {
                         Some(left) => crate::write::precheck::changed_since(&pre.api.cli, pre.root, left).await?,
                         None => {
                             if crate::write::precheck::dirty(&pre.api.cli, pre.root).await?.conflicted > 0 {
-                                return Err(GbError::new(GbErrorKind::InvalidInput, "Resolve or abort the conflicts first"));
+                                return Err(GbError::new(
+                                    GbErrorKind::InvalidInput,
+                                    "Resolve or abort the conflicts first",
+                                ));
                             }
                             s.paths.clone()
                         }
                     };
                     paths.extend(restore_in_the_way(s).await?);
-                    (!paths.is_empty()).then(|| AutostashSpec { rule: AutostashRule::Paths(paths), target: None, op: self.label(), target_name: Some(self.label()), moved: None })
+                    (!paths.is_empty()).then(|| AutostashSpec {
+                        rule: AutostashRule::Paths(paths),
+                        target: None,
+                        op: self.label(),
+                        target_name: Some(self.label()),
+                        moved: None,
+                    })
                 }
             },
         };
@@ -579,7 +693,14 @@ impl WriteIntent for UndoIntent {
         // write does: its `before` is its own objects.
         let snapshot = match (&self.entry.before, &self.entry.after) {
             (Some(b), Some(a)) if self.out_of_order && self.entry.undo == UndoKind::Restore => {
-                let paths: Vec<String> = b.paths.iter().chain(&a.paths).cloned().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+                let paths: Vec<String> = b
+                    .paths
+                    .iter()
+                    .chain(&a.paths)
+                    .cloned()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
                 let untracked = untracked_files(pre.api, pre.root, &paths).await?;
                 Some((paths, untracked))
             }
@@ -623,7 +744,10 @@ impl WriteIntent for UndoIntent {
                 Direction::Undo => drop(j.drop_through(id)),
                 Direction::Redo => j.redo.clear(),
             })?;
-            return Err(GbError::new(GbErrorKind::NotFound, format!("Undo information for {} is missing: git has garbage-collected it.", self.entry.label)));
+            return Err(GbError::new(
+                GbErrorKind::NotFound,
+                format!("Undo information for {} is missing: git has garbage-collected it.", self.entry.label),
+            ));
         }
         // A ref that isn't where the operation left it asks first.
         let current: Vec<Option<String>> = {
@@ -637,7 +761,11 @@ impl WriteIntent for UndoIntent {
             // either name reused since refuses.
             if self.entry.undo == UndoKind::Rename && now != *from {
                 let verb = if self.dir == Direction::Undo { "undone" } else { "redone" };
-                return Err(GbError::stale(format!("{} can't be {verb}: {} has changed since", self.entry.label, short_ref(&m.name))));
+                return Err(GbError::stale(format!(
+                    "{} can't be {verb}: {} has changed since",
+                    self.entry.label,
+                    short_ref(&m.name)
+                )));
             }
             if now != *from {
                 match self.confirm.get(&m.name) {
@@ -645,7 +773,14 @@ impl WriteIntent for UndoIntent {
                     Some(_) => return Err(GbError::ref_moved(&m.name)),
                     None => {
                         let dropped = dropped(cx.api, cx.root, from, &now).await;
-                        moved.push(MovedRef { name: m.name.clone(), expected: from.clone(), actual: now, target: to.clone(), dropped, stays: false });
+                        moved.push(MovedRef {
+                            name: m.name.clone(),
+                            expected: from.clone(),
+                            actual: now,
+                            target: to.clone(),
+                            dropped,
+                            stays: false,
+                        });
                         continue;
                     }
                 }
@@ -662,7 +797,11 @@ impl WriteIntent for UndoIntent {
         if !moved.is_empty() {
             // Out of order, nothing is undone "anyway" (the plan refused already).
             if self.out_of_order {
-                return Err(GbError::stale(format!("{} moved since {}; it can't be undone out of order", short_ref(&moved[0].name), self.entry.label)));
+                return Err(GbError::stale(format!(
+                    "{} moved since {}; it can't be undone out of order",
+                    short_ref(&moved[0].name),
+                    self.entry.label
+                )));
             }
             return Ok(UndoOutcome::Moved { label: self.entry.label.clone(), refs: moved });
         }
@@ -674,7 +813,10 @@ impl WriteIntent for UndoIntent {
             if let Some(after) = &self.entry.after
                 && let Some(p) = crate::write::precheck::changed_since(&cx.api.cli, cx.root, after).await?.first()
             {
-                return Err(GbError::stale(format!("{p} changed since {}; it can't be undone out of order", self.entry.label)));
+                return Err(GbError::stale(format!(
+                    "{p} changed since {}; it can't be undone out of order",
+                    self.entry.label
+                )));
             }
             cx.partial = true;
         }
@@ -691,9 +833,17 @@ impl WriteIntent for UndoIntent {
             UndoKind::MoveHead => Box::pin(self.move_head(cx)).await,
             UndoKind::Rewind => Box::pin(self.rewind(cx, &moves)).await,
             UndoKind::Switch => Box::pin(self.switch(cx, &moves)).await,
-            UndoKind::Rename => Box::pin(crate::write::branch::undo_rename(cx, &self.entry, self.dir == Direction::Undo)).await,
+            UndoKind::Rename => {
+                Box::pin(crate::write::branch::undo_rename(cx, &self.entry, self.dir == Direction::Undo)).await
+            }
             UndoKind::Restore => match snap {
-                Some(snap) => match Box::pin(snapshot::restore_with(&cx.snapshots(), &self.stopped_pick().map_or_else(|| snap.clone(), |st| only(snap, &st.paths)), self.stopped_pick().is_some())).await {
+                Some(snap) => match Box::pin(snapshot::restore_with(
+                    &cx.snapshots(),
+                    &self.stopped_pick().map_or_else(|| snap.clone(), |st| only(snap, &st.paths)),
+                    self.stopped_pick().is_some(),
+                ))
+                .await
+                {
                     Ok(()) => {
                         cx.touch(ChangeKind::Worktree);
                         cx.touch(ChangeKind::Index);
@@ -705,9 +855,21 @@ impl WriteIntent for UndoIntent {
             },
             UndoKind::Barrier => Err(GbError::new(GbErrorKind::InvalidInput, "Push can't be undone")),
             // --- stashes ---
-            UndoKind::Stash => Box::pin(crate::write::stash::undo_stash(cx, &self.entry, self.dir == Direction::Undo, &self.entry.label, self.without_index)).await,
+            UndoKind::Stash => {
+                Box::pin(crate::write::stash::undo_stash(
+                    cx,
+                    &self.entry,
+                    self.dir == Direction::Undo,
+                    &self.entry.label,
+                    self.without_index,
+                ))
+                .await
+            }
             // --- reset kinds ---
-            UndoKind::ResetSoft | UndoKind::ResetMixed | UndoKind::ResetHard => crate::write::reset::undo_reset(cx, &self.entry, &moves, self.dir == Direction::Undo, &self.reflog()).await,
+            UndoKind::ResetSoft | UndoKind::ResetMixed | UndoKind::ResetHard => {
+                crate::write::reset::undo_reset(cx, &self.entry, &moves, self.dir == Direction::Undo, &self.reflog())
+                    .await
+            }
         };
         if let Err(e) = moved_refs {
             if let Some((from, to)) = &index
@@ -720,7 +882,12 @@ impl WriteIntent for UndoIntent {
         // --- config replay, the note ---
         // Every kind replays the entry's `branch.<name>.*` changes.
         if self.out_of_order {
-            let back = self.entry.config.iter().map(|c| crate::journal::ConfigChange { key: c.key.clone(), old: c.new.clone(), new: c.old.clone() }).collect();
+            let back = self
+                .entry
+                .config
+                .iter()
+                .map(|c| crate::journal::ConfigChange { key: c.key.clone(), old: c.new.clone(), new: c.old.clone() })
+                .collect();
             cx.record_config(back)?;
         }
         crate::write::config::apply(cx, &self.entry.config, self.dir == Direction::Undo).await?;
@@ -764,7 +931,17 @@ impl WriteIntent for UndoIntent {
 
 /// `Undo` / `Redo`: the entry the toolbar showed must still be the top one.
 #[allow(clippy::too_many_arguments)] // `without_index`
-pub(crate) async fn undo_or_redo(api: &Api, repo: u32, worktree: &str, dir: Direction, entry: u64, confirm: BTreeMap<String, Option<String>>, autostash_ok: bool, without_index: bool, confirm_discard: bool) -> Result<WriteResult<UndoOutcome>, GbError> {
+pub(crate) async fn undo_or_redo(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    dir: Direction,
+    entry: u64,
+    confirm: BTreeMap<String, Option<String>>,
+    autostash_ok: bool,
+    without_index: bool,
+    confirm_discard: bool,
+) -> Result<WriteResult<UndoOutcome>, GbError> {
     let h = api.handle(repo)?;
     let root = api.worktree_dir(&h, worktree).await?;
     let journal = api.journal(&root)?.load()?;
@@ -772,9 +949,17 @@ pub(crate) async fn undo_or_redo(api: &Api, repo: u32, worktree: &str, dir: Dire
         Direction::Undo => journal.undo_top(),
         Direction::Redo => journal.redo_top(),
     };
-    let entry = top.filter(|e| e.id == entry).cloned().ok_or_else(|| GbError::stale("The undo history changed; refreshed"))?;
+    let entry =
+        top.filter(|e| e.id == entry).cloned().ok_or_else(|| GbError::stale("The undo history changed; refreshed"))?;
     let remotes_change = entry.removed_remote.is_some();
-    let done = run_write(api, repo, worktree, Expect::default(), UndoIntent { dir, entry, confirm, autostash_ok, without_index, confirm_discard, out_of_order: false }).await;
+    let done = run_write(
+        api,
+        repo,
+        worktree,
+        Expect::default(),
+        UndoIntent { dir, entry, confirm, autostash_ok, without_index, confirm_discard, out_of_order: false },
+    )
+    .await;
     // The handle's config snapshot predates the remote coming back or going again (`reopen_repo`).
     // A failed reopen is logged: the undo itself happened.
     if remotes_change && let Err(e) = api.reopen_repo(repo) {
@@ -787,7 +972,11 @@ pub(crate) async fn undo_or_redo(api: &Api, repo: u32, worktree: &str, dir: Dire
 /// Why an out-of-order undo is refused: the history changed (Stale), or a later action depends
 /// on it (the dropdown's reason).
 fn dependent(why: String) -> GbError {
-    if why.starts_with("The undo history changed") { GbError::stale(why) } else { GbError::new(GbErrorKind::InvalidInput, why) }
+    if why.starts_with("The undo history changed") {
+        GbError::stale(why)
+    } else {
+        GbError::new(GbErrorKind::InvalidInput, why)
+    }
 }
 
 /// The untracked files among `paths` themselves (a folder standing at one of them doesn't list
@@ -801,7 +990,12 @@ async fn untracked_files(api: &Api, root: &std::path::Path, paths: &[String]) ->
 /// `git config --local --get-all <key>`: its values, in order (unset: none). A read.
 async fn config_values(api: &Api, root: &std::path::Path, key: &str) -> Result<Vec<String>, GbError> {
     match api.cli.run(GitInvocation::new(root, ["config", "--local", "--null", "--get-all", key])).await {
-        Ok(out) => Ok(out.stdout.split(|b| *b == 0).filter(|v| !v.is_empty()).map(|v| String::from_utf8_lossy(v).into_owned()).collect()),
+        Ok(out) => Ok(out
+            .stdout
+            .split(|b| *b == 0)
+            .filter(|v| !v.is_empty())
+            .map(|v| String::from_utf8_lossy(v).into_owned())
+            .collect()),
         Err(e) if e.stderr.as_deref().is_some_and(|s| s.trim().is_empty()) => Ok(Vec::new()),
         Err(e) => Err(e),
     }
@@ -823,21 +1017,31 @@ impl UndoIntent {
         }
         for s in [&e.before, &e.after].into_iter().flatten() {
             if !snapshot::exists(pre.root, s) {
-                return Err(GbError::new(GbErrorKind::NotFound, format!("Undo information for {} is missing: git has garbage-collected it.", e.label)));
+                return Err(GbError::new(
+                    GbErrorKind::NotFound,
+                    format!("Undo information for {} is missing: git has garbage-collected it.", e.label),
+                ));
             }
         }
-        let changed = |what: &str| GbError::stale(format!("{what} changed since {}; it can't be undone out of order", e.label));
+        let changed =
+            |what: &str| GbError::stale(format!("{what} changed since {}; it can't be undone out of order", e.label));
         // HEAD may have moved since (a later commit of other files): its tree must hold each of
         // the entry's paths as it did, as the snapshot's index entries were taken against it.
         if e.undo == UndoKind::Restore && pre.before.head.oid != e.head_after.oid {
-            let (Some(then), Some(now)) = (e.head_after.oid.as_deref(), pre.before.head.oid.as_deref()) else { return Err(changed("HEAD")) };
+            let (Some(then), Some(now)) = (e.head_after.oid.as_deref(), pre.before.head.oid.as_deref()) else {
+                return Err(changed("HEAD"));
+            };
             let repo = gix::open(pre.root).map_err(gix_err)?;
             let id = |s: &str| gix::ObjectId::from_hex(s.as_bytes()).map_err(|_| changed("HEAD"));
             let moved = crate::write::precheck::tree_diff_paths(&repo, id(then)?, id(now)?)?;
-            let paths: std::collections::BTreeSet<&str> = e.after.iter().chain(&e.before).flat_map(|s| s.paths.iter().map(String::as_str)).collect();
+            let paths: std::collections::BTreeSet<&str> =
+                e.after.iter().chain(&e.before).flat_map(|s| s.paths.iter().map(String::as_str)).collect();
             let moved: std::collections::BTreeSet<&str> = moved.iter().map(String::as_str).collect();
             if let Some(p) = crate::journal::history::first_overlap(&paths, &moved) {
-                return Err(GbError::stale(format!("HEAD changed {p} since {}; it can't be undone out of order", e.label)));
+                return Err(GbError::stale(format!(
+                    "HEAD changed {p} since {}; it can't be undone out of order",
+                    e.label
+                )));
             }
         }
         if let Some(after) = &e.after
@@ -866,10 +1070,16 @@ impl UndoIntent {
                 let name = short_ref(&m.name);
                 for w in trees.iter().filter(|w| w.branch.as_deref() == Some(m.name.as_str())) {
                     if crate::platform::fs::canonicalize(&w.path).unwrap_or_else(|_| w.path.clone()) != here {
-                        return Err(GbError::new(GbErrorKind::InvalidInput, format!("{name} is checked out in {}", w.path.display())));
+                        return Err(GbError::new(
+                            GbErrorKind::InvalidInput,
+                            format!("{name} is checked out in {}", w.path.display()),
+                        ));
                     }
                     if m.old.is_none() {
-                        return Err(GbError::new(GbErrorKind::InvalidInput, format!("{name} is checked out: switch away from it to undo {}", e.label)));
+                        return Err(GbError::new(
+                            GbErrorKind::InvalidInput,
+                            format!("{name} is checked out: switch away from it to undo {}", e.label),
+                        ));
                     }
                 }
             }
@@ -880,15 +1090,37 @@ impl UndoIntent {
 
 /// The Undo dropdown's rows: undoes `entry` out of order, when it's independent of every
 /// later entry. The newest one is the toolbar's own Undo.
-pub(crate) async fn undo_out_of_order(api: &Api, repo: u32, worktree: &str, entry: u64, autostash_ok: bool) -> Result<WriteResult<UndoOutcome>, GbError> {
+pub(crate) async fn undo_out_of_order(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    entry: u64,
+    autostash_ok: bool,
+) -> Result<WriteResult<UndoOutcome>, GbError> {
     let h = api.handle(repo)?;
     let root = api.worktree_dir(&h, worktree).await?;
     let journal = api.journal(&root)?.load()?;
     if journal.undo_top().map(|e| e.id) == Some(entry) {
-        return undo_or_redo(api, repo, worktree, Direction::Undo, entry, BTreeMap::new(), autostash_ok, false, false).await;
+        return undo_or_redo(api, repo, worktree, Direction::Undo, entry, BTreeMap::new(), autostash_ok, false, false)
+            .await;
     }
     let found = journal.out_of_order(entry, None).map_err(dependent)?.clone();
-    run_write(api, repo, worktree, Expect::default(), UndoIntent { dir: Direction::Undo, entry: found, confirm: BTreeMap::new(), autostash_ok, without_index: false, confirm_discard: false, out_of_order: true }).await
+    run_write(
+        api,
+        repo,
+        worktree,
+        Expect::default(),
+        UndoIntent {
+            dir: Direction::Undo,
+            entry: found,
+            confirm: BTreeMap::new(),
+            autostash_ok,
+            without_index: false,
+            confirm_discard: false,
+            out_of_order: true,
+        },
+    )
+    .await
 }
 
 #[cfg(test)]

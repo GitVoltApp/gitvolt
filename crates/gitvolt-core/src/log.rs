@@ -3,8 +3,8 @@
 
 use serde::Serialize;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use ts_rs::TS;
 
 pub const STDERR_LOG_LIMIT: usize = 16 * 1024;
@@ -144,8 +144,37 @@ const VALUE_LIMIT: usize = 120;
 /// The params a summary keeps (snake_case, as the Debug text names them): ids, paths, revisions,
 /// names, numbers. Anything else (a message, a body, a file's content, a token, a query) is left out.
 const SUMMARY_KEYS: &[&str] = &[
-    "repo", "worktree", "path", "old_path", "rev", "id", "oid", "sha", "number", "remote", "branch", "base", "target", "name", "host", "kind", "url", "to", "staged",
-    "limit", "tag", "upstream", "spec", "pin", "old", "new", "mode", "scope", "entry", "background", "dest",
+    "repo",
+    "worktree",
+    "path",
+    "old_path",
+    "rev",
+    "id",
+    "oid",
+    "sha",
+    "number",
+    "remote",
+    "branch",
+    "base",
+    "target",
+    "name",
+    "host",
+    "kind",
+    "url",
+    "to",
+    "staged",
+    "limit",
+    "tag",
+    "upstream",
+    "spec",
+    "pin",
+    "old",
+    "new",
+    "mode",
+    "scope",
+    "entry",
+    "background",
+    "dest",
 ];
 
 /// A request's identifying params, from its Debug text (`Graph { repo: 3, limit: None, … }` →
@@ -186,7 +215,11 @@ pub fn params_summary(debug: &str) -> String {
         }
     }
     let out = crate::redact::redact(&out);
-    if out.chars().count() > SUMMARY_LIMIT { format!("{}…", out.chars().take(SUMMARY_LIMIT).collect::<String>()) } else { out }
+    if out.chars().count() > SUMMARY_LIMIT {
+        format!("{}…", out.chars().take(SUMMARY_LIMIT).collect::<String>())
+    } else {
+        out
+    }
 }
 
 /// Past the string literal starting at `b[i]` (a `"`).
@@ -263,7 +296,16 @@ mod tests {
     use super::*;
 
     fn entry(id: u64) -> CommandLogEntry {
-        CommandLogEntry { id, args: vec![], cwd: String::new(), started_ms: 0, duration_ms: 0, exit_code: Some(0), ok: true, stderr: String::new() }
+        CommandLogEntry {
+            id,
+            args: vec![],
+            cwd: String::new(),
+            started_ms: 0,
+            duration_ms: 0,
+            exit_code: Some(0),
+            ok: true,
+            stderr: String::new(),
+        }
     }
 
     #[test]
@@ -279,7 +321,16 @@ mod tests {
 
     // --- the request log ---
     fn request(id: u64) -> RequestLogEntry {
-        RequestLogEntry { id, method: "graph".into(), params: String::new(), started_ms: 0, duration_ms: 0.0, error: None, error_message: None, commands: vec![] }
+        RequestLogEntry {
+            id,
+            method: "graph".into(),
+            params: String::new(),
+            started_ms: 0,
+            duration_ms: 0.0,
+            error: None,
+            error_message: None,
+            commands: vec![],
+        }
     }
 
     #[test]
@@ -295,17 +346,33 @@ mod tests {
 
     #[test]
     fn a_summary_keeps_the_identifying_params() {
-        assert_eq!(params_summary(r#"Graph { repo: 3, limit: None, pin: Some(Ref { name: "main" }), rescan: Some(true), active: None }"#), "repo=3 pin=Ref name=main");
-        assert_eq!(params_summary(r#"FileContents { repo: 1, path: "src/a b.rs", rev: Some("abc123") }"#), r#"repo=1 path="src/a b.rs" rev=abc123"#);
-        assert_eq!(params_summary(r#"ForgeMrDetail { repo: 2, remote: "origin", number: 42, refresh: true }"#), "repo=2 remote=origin number=42");
+        assert_eq!(
+            params_summary(
+                r#"Graph { repo: 3, limit: None, pin: Some(Ref { name: "main" }), rescan: Some(true), active: None }"#
+            ),
+            "repo=3 pin=Ref name=main"
+        );
+        assert_eq!(
+            params_summary(r#"FileContents { repo: 1, path: "src/a b.rs", rev: Some("abc123") }"#),
+            r#"repo=1 path="src/a b.rs" rev=abc123"#
+        );
+        assert_eq!(
+            params_summary(r#"ForgeMrDetail { repo: 2, remote: "origin", number: 42, refresh: true }"#),
+            "repo=2 remote=origin number=42"
+        );
         assert_eq!(params_summary("LaunchRepo"), "");
-        assert_eq!(params_summary(r#"FileList { repo: 1, spec: Wip { worktree: "/w", staged: true } }"#), "repo=1 spec=Wip worktree=/w staged=true");
+        assert_eq!(
+            params_summary(r#"FileList { repo: 1, spec: Wip { worktree: "/w", staged: true } }"#),
+            "repo=1 spec=Wip worktree=/w staged=true"
+        );
     }
 
     #[test]
     fn a_summary_never_has_tokens_bodies_or_contents() {
         let token = format!("glpat-{}", "a".repeat(24));
-        let commit = format!(r#"Commit {{ repo: 1, worktree: "/w", summary: "secret summary path: "x"", description: "body repo: 9 {token}", amend: false }}"#);
+        let commit = format!(
+            r#"Commit {{ repo: 1, worktree: "/w", summary: "secret summary path: "x"", description: "body repo: 9 {token}", amend: false }}"#
+        );
         let s = params_summary(&commit);
         assert_eq!(s, "repo=1 worktree=/w");
         let add = r#"AddForgeAccount { host: "gitlab.example.com", kind: GitLab, token: Secret(***) }"#;

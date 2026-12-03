@@ -1,7 +1,7 @@
 use crate::error::GbErrorKind;
-use crate::testing::state::RepoState;
-use crate::testing::write::{identity, open, send, wt, WriteEnv};
 use crate::testing::TestRepo;
+use crate::testing::state::RepoState;
+use crate::testing::write::{WriteEnv, identity, open, send, wt};
 use serde_json::json;
 
 fn repo() -> TestRepo {
@@ -29,7 +29,8 @@ fn oid(r: &TestRepo, rev: &str) -> String {
 }
 
 fn origin_has(r: &TestRepo, branch: &str) -> bool {
-    r.try_git_in(&r.root().join("origin.git"), &["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")]).is_ok()
+    r.try_git_in(&r.root().join("origin.git"), &["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")])
+        .is_ok()
 }
 
 async fn state(api: &crate::api::Api, id: u32, r: &TestRepo) -> serde_json::Value {
@@ -38,7 +39,9 @@ async fn state(api: &crate::api::Api, id: u32, r: &TestRepo) -> serde_json::Valu
 
 async fn undo_top(api: &crate::api::Api, id: u32, r: &TestRepo) -> serde_json::Value {
     let s = state(api, id, r).await;
-    send(api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(r), "entry": s["undo"]["entry"]}})).await.unwrap()
+    send(api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(r), "entry": s["undo"]["entry"]}}))
+        .await
+        .unwrap()
 }
 
 fn delete(id: u32, r: &TestRepo, local: bool, remote: Option<(&str, &str)>, force: bool) -> serde_json::Value {
@@ -90,7 +93,10 @@ async fn an_unmerged_local_delete_asks_then_forces() {
     let id = open(&env.api, &r).await;
     let before = RepoState::capture(&r);
     let out = send(&env.api, delete(id, &r, true, None, false)).await.unwrap();
-    assert_eq!(out["outcome"], json!({"status": "unmerged", "branch": "feature/x", "into": "origin/feature/x", "commits": 2}));
+    assert_eq!(
+        out["outcome"],
+        json!({"status": "unmerged", "branch": "feature/x", "into": "origin/feature/x", "commits": 2})
+    );
     assert_eq!(RepoState::capture(&r), before, "asked first: nothing changed");
     assert!(state(&env.api, id, &r).await["undo"].is_null());
     send(&env.api, delete(id, &r, true, None, true)).await.unwrap();
@@ -121,7 +127,10 @@ async fn a_remote_delete_is_a_barrier() {
     let id = open(&env.api, &r).await;
     send(&env.api, delete(id, &r, false, Some(("origin", "feature/x")), false)).await.unwrap();
     assert!(!origin_has(&r, "feature/x"));
-    assert!(r.try_git(&["rev-parse", "--verify", "-q", "refs/remotes/origin/feature/x"]).is_err(), "git drops the tracking ref");
+    assert!(
+        r.try_git(&["rev-parse", "--verify", "-q", "refs/remotes/origin/feature/x"]).is_err(),
+        "git drops the tracking ref"
+    );
     assert!(r.try_git(&["rev-parse", "--verify", "-q", "refs/heads/feature/x"]).is_ok(), "the local branch stays");
     let s = state(&env.api, id, &r).await;
     assert_eq!(s["undo"]["label"], "delete origin/feature/x");
@@ -142,11 +151,17 @@ async fn both_deletes_the_remote_first_and_undo_restores_only_the_local_branch()
     assert!(!origin_has(&r, "feature/x"));
     assert!(r.try_git(&["rev-parse", "--verify", "-q", "refs/heads/feature/x"]).is_err());
     let out = undo_top(&env.api, id, &r).await;
-    assert_eq!(out["outcome"], json!({"status": "done", "label": "delete branch feature/x and origin/feature/x", "note": "origin/feature/x stays deleted"}));
+    assert_eq!(
+        out["outcome"],
+        json!({"status": "done", "label": "delete branch feature/x and origin/feature/x", "note": "origin/feature/x stays deleted"})
+    );
     assert_eq!(oid(&r, "feature/x"), tip);
     assert!(!origin_has(&r, "feature/x"));
     let s = state(&env.api, id, &r).await;
-    assert_eq!((s["undo"]["label"].as_str(), s["undoBlocked"].as_str()), (Some("delete origin/feature/x"), Some("Push can't be undone")));
+    assert_eq!(
+        (s["undo"]["label"].as_str(), s["undoBlocked"].as_str()),
+        (Some("delete origin/feature/x"), Some("Push can't be undone"))
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -228,7 +243,11 @@ async fn a_rejected_remote_delete_shows_the_servers_lines() {
     let id = open(&env.api, &r).await;
     let mut events = env.api.bus.subscribe();
     let e = send(&env.api, delete(id, &r, true, Some(("origin", "feature/x")), true)).await.unwrap_err();
-    assert!(e.stderr.as_deref().unwrap_or_default().starts_with("remote: branch feature/x is protected"), "{:?}", e.stderr);
+    assert!(
+        e.stderr.as_deref().unwrap_or_default().starts_with("remote: branch feature/x is protected"),
+        "{:?}",
+        e.stderr
+    );
     assert!(origin_has(&r, "feature/x"));
     assert!(r.try_git(&["rev-parse", "--verify", "-q", "refs/heads/feature/x"]).is_ok(), "the local branch stays");
     let mut seen = false;

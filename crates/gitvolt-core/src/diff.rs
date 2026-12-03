@@ -8,7 +8,7 @@ use crate::details::read_commit;
 use crate::error::{GbError, GbErrorKind};
 use crate::git::{GitCli, GitInvocation};
 use crate::payload::{BlobSource, FileChange, FileListPayload, SubmoduleState};
-use crate::status::{status, EntryKind, StatusEntry, SubmoduleFlags};
+use crate::status::{EntryKind, StatusEntry, SubmoduleFlags, status};
 use crate::write::queue::RefreshPermit;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -84,11 +84,25 @@ pub fn parse_raw_numstat(out: &[u8]) -> Result<Vec<RawChange>, GbError> {
         let mode = |s: &str| u32::from_str_radix(s, 8).map_err(|e| bad(format!("mode {s:?}: {e}")));
         let first = tokens.next().map(text).ok_or_else(|| bad(format!("missing path after {header:?}")))?;
         let (path, old_path) = if matches!(status, 'R' | 'C') {
-            (tokens.next().map(text).ok_or_else(|| bad(format!("missing rename target after {header:?}")))?, Some(first))
+            (
+                tokens.next().map(text).ok_or_else(|| bad(format!("missing rename target after {header:?}")))?,
+                Some(first),
+            )
         } else {
             (first, None)
         };
-        changes.push(RawChange { status, old_mode: mode(old_mode)?, new_mode: mode(new_mode)?, old_oid: old_oid.into(), new_oid: new_oid.into(), path, old_path, additions: None, deletions: None, has_numstat: false });
+        changes.push(RawChange {
+            status,
+            old_mode: mode(old_mode)?,
+            new_mode: mode(new_mode)?,
+            old_oid: old_oid.into(),
+            new_oid: new_oid.into(),
+            path,
+            old_path,
+            additions: None,
+            deletions: None,
+            has_numstat: false,
+        });
     }
     let mut stats: HashMap<String, (Option<u32>, Option<u32>)> = HashMap::new();
     while let Some(tok) = tokens.next() {
@@ -229,12 +243,21 @@ fn submodule_state(wt: &Path, f: &FileChange, flags: Option<SubmoduleFlags>) -> 
     }
     let flags = flags.unwrap_or_default();
     let uninitialized = resolve_submodule_head(wt, &f.path) == BlobSource::Absent;
-    let s = SubmoduleState { new_commits: flags.commit, modified_content: flags.modified, untracked_content: flags.untracked, uninitialized };
+    let s = SubmoduleState {
+        new_commits: flags.commit,
+        modified_content: flags.modified,
+        untracked_content: flags.untracked,
+        uninitialized,
+    };
     (s != SubmoduleState::default()).then_some(s)
 }
 
 /// Each submodule row's `submodule_state`, off the runtime (each submodule is opened).
-async fn with_submodule_states(wt: &Path, mut files: Vec<FileChange>, flags: HashMap<String, SubmoduleFlags>) -> Result<Vec<FileChange>, GbError> {
+async fn with_submodule_states(
+    wt: &Path,
+    mut files: Vec<FileChange>,
+    flags: HashMap<String, SubmoduleFlags>,
+) -> Result<Vec<FileChange>, GbError> {
     if !files.iter().any(|f| f.submodule) {
         return Ok(files);
     }
@@ -249,7 +272,11 @@ async fn with_submodule_states(wt: &Path, mut files: Vec<FileChange>, flags: Has
 }
 
 fn diff_tree(tail: &[String]) -> Vec<String> {
-    ["diff-tree", "-r", "-M", "--no-ext-diff", "--no-textconv", "--no-abbrev", "-z", "--raw", "--numstat"].iter().map(|s| s.to_string()).chain(tail.iter().cloned()).collect()
+    ["diff-tree", "-r", "-M", "--no-ext-diff", "--no-textconv", "--no-abbrev", "-z", "--raw", "--numstat"]
+        .iter()
+        .map(|s| s.to_string())
+        .chain(tail.iter().cloned())
+        .collect()
 }
 
 /// Porcelain `git diff` (index/worktree comparisons) for a read without a refresh permit.
@@ -265,7 +292,11 @@ fn diff_porcelain(extra: &[&str]) -> Vec<String> {
 /// Porcelain `git diff` as in a terminal: a stat-dirty but identical path is re-hashed and
 /// skipped, and the index refreshed for it. Only under a refresh permit (`GitInvocation::refresh_index`).
 fn diff_refreshing(extra: &[&str]) -> Vec<String> {
-    ["diff", "--no-ext-diff", "--no-textconv", "--no-abbrev", "-z", "--raw", "--numstat"].iter().chain(extra).map(|s| s.to_string()).collect()
+    ["diff", "--no-ext-diff", "--no-textconv", "--no-abbrev", "-z", "--raw", "--numstat"]
+        .iter()
+        .chain(extra)
+        .map(|s| s.to_string())
+        .collect()
 }
 
 /// Past this many bytes of paths, the unstaged diff covers the whole worktree rather than the
@@ -298,7 +329,12 @@ fn pathspec_chunks(paths: &[String]) -> Option<Vec<&[String]>> {
 
 /// The worktree-vs-index diff of `paths` (literal pathspecs), chunked, or of the whole worktree
 /// when there are too many. Refreshing as a terminal's `git diff` does under `permit`.
-async fn unstaged_raw(cli: &GitCli, wt: &Path, paths: &[String], permit: Option<&RefreshPermit<'_>>) -> Result<Vec<RawChange>, GbError> {
+async fn unstaged_raw(
+    cli: &GitCli,
+    wt: &Path,
+    paths: &[String],
+    permit: Option<&RefreshPermit<'_>>,
+) -> Result<Vec<RawChange>, GbError> {
     let permit = permit.filter(|_| !crate::status::sequence_running(wt));
     let args = |tail: &[String]| {
         let head = if permit.is_some() { diff_refreshing(&[]) } else { diff_porcelain(&[]) };
@@ -334,7 +370,13 @@ async fn unstaged_raw(cli: &GitCli, wt: &Path, paths: &[String], permit: Option<
 /// `None`) whether or not the bytes actually differ, so `has_numstat` alone can't rule out a
 /// phantom binary entry; `dirty` has to decide those too.
 fn drop_phantom_stat_dirty(raw: Vec<RawChange>, dirty: &HashSet<String>) -> Vec<RawChange> {
-    raw.into_iter().filter(|c| !(c.status == 'M' && !dirty.contains(&c.path) && (!c.has_numstat || (c.additions.is_none() && c.deletions.is_none())))).collect()
+    raw.into_iter()
+        .filter(|c| {
+            !(c.status == 'M'
+                && !dirty.contains(&c.path)
+                && (!c.has_numstat || (c.additions.is_none() && c.deletions.is_none())))
+        })
+        .collect()
 }
 
 /// Every path `git status` considers not-clean: staged, unstaged, untracked or conflicted. Used
@@ -384,7 +426,8 @@ fn count_lines(path: &Path) -> Option<u32> {
     if bytes[..bytes.len().min(BINARY_SNIFF_BYTES)].contains(&0) {
         return None;
     }
-    let lines = bytes.iter().filter(|&&b| b == b'\n').count() + usize::from(!bytes.is_empty() && !bytes.ends_with(b"\n"));
+    let lines =
+        bytes.iter().filter(|&&b| b == b'\n').count() + usize::from(!bytes.is_empty() && !bytes.ends_with(b"\n"));
     Some(lines as u32)
 }
 
@@ -396,7 +439,11 @@ async fn off_runtime<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) 
 }
 
 /// `raw` as `FileChange`s, off the runtime; for a worktree side, with dirty submodules resolved.
-async fn changes(repo: &gix::ThreadSafeRepository, raw: Vec<RawChange>, worktree: Option<(PathBuf, String)>) -> Result<Vec<FileChange>, GbError> {
+async fn changes(
+    repo: &gix::ThreadSafeRepository,
+    raw: Vec<RawChange>,
+    worktree: Option<(PathBuf, String)>,
+) -> Result<Vec<FileChange>, GbError> {
     let repo = repo.clone();
     off_runtime(move || {
         let mut files = to_changes(&repo.to_thread_local(), raw, worktree.as_ref().map(|(_, name)| name.as_str()));
@@ -484,33 +531,56 @@ async fn wip_staged(repo: &gix::ThreadSafeRepository, cli: &GitCli, wt: &Path) -
 /// takes that line count instead of being read. The diff covers only the tracked paths status
 /// found changed in the worktree: a worktree full of stat-dirty files (a fresh clone, a tool
 /// that touched them) costs what its real changes do.
-async fn wip_unstaged(repo: &gix::ThreadSafeRepository, cli: &GitCli, wt: &Path, entries: Vec<StatusEntry>, reuse: &HashMap<String, Option<u32>>, permit: Option<&RefreshPermit<'_>>) -> Result<Vec<FileChange>, GbError> {
+async fn wip_unstaged(
+    repo: &gix::ThreadSafeRepository,
+    cli: &GitCli,
+    wt: &Path,
+    entries: Vec<StatusEntry>,
+    reuse: &HashMap<String, Option<u32>>,
+    permit: Option<&RefreshPermit<'_>>,
+) -> Result<Vec<FileChange>, GbError> {
     let name = wt.to_string_lossy().into_owned();
     let dirty = worktree_dirty_paths(&entries);
-    let mut changed: Vec<String> = entries.iter().filter(|e| !matches!(e.kind, EntryKind::Untracked | EntryKind::Ignored) && e.worktree != '.').map(|e| e.path.clone()).collect();
+    let mut changed: Vec<String> = entries
+        .iter()
+        .filter(|e| !matches!(e.kind, EntryKind::Untracked | EntryKind::Ignored) && e.worktree != '.')
+        .map(|e| e.path.clone())
+        .collect();
     changed.sort();
     changed.dedup();
     // Nothing tracked changed in the worktree: the diff could only list phantoms, so it's skipped.
-    let raw = if changed.is_empty() { Vec::new() } else { drop_phantom_stat_dirty(collapse_unmerged(unstaged_raw(cli, wt, &changed, permit).await?), &dirty) };
+    let raw = if changed.is_empty() {
+        Vec::new()
+    } else {
+        drop_phantom_stat_dirty(collapse_unmerged(unstaged_raw(cli, wt, &changed, permit).await?), &dirty)
+    };
     let conflicts: HashMap<String, crate::payload::ConflictKind> = entries
         .iter()
         .filter(|e| e.kind == EntryKind::Unmerged)
         .filter_map(|e| Some((e.path.clone(), crate::payload::ConflictKind::from_xy(e.index, e.worktree)?)))
         .collect();
-    let flags: HashMap<String, SubmoduleFlags> = entries.iter().filter_map(|e| Some((e.path.clone(), e.submodule?))).collect();
-    let staged_subs: std::collections::HashSet<String> = entries.iter().filter(|e| e.submodule.is_some() && e.index != '.').map(|e| e.path.clone()).collect();
+    let flags: HashMap<String, SubmoduleFlags> =
+        entries.iter().filter_map(|e| Some((e.path.clone(), e.submodule?))).collect();
+    let staged_subs: std::collections::HashSet<String> =
+        entries.iter().filter(|e| e.submodule.is_some() && e.index != '.').map(|e| e.path.clone()).collect();
     let changed = changes(repo, raw, Some((wt.to_path_buf(), name.clone()))).await?;
     let mut files = with_submodule_states(wt, changed, flags).await?;
     // A staged submodule whose only unstaged change is inside it (edits the superproject can't
     // stage: they're committed in the submodule) stays on the staged side alone, not split in two.
-    files.retain(|f| !(staged_subs.contains(&f.path) && f.submodule_state.is_some_and(|s| !s.new_commits && !s.uninitialized)));
+    files.retain(|f| {
+        !(staged_subs.contains(&f.path) && f.submodule_state.is_some_and(|s| !s.new_commits && !s.uninitialized))
+    });
     for f in files.iter_mut().filter(|f| f.status == "U") {
         f.conflict = conflicts.get(&f.path).copied();
     }
-    let untracked: Vec<(StatusEntry, Option<Option<u32>>)> = entries.into_iter().filter(|e| e.kind == EntryKind::Untracked).map(|e| {
-        let known = reuse.get(&e.path).copied();
-        (e, known)
-    }).collect();
+    let untracked: Vec<(StatusEntry, Option<Option<u32>>)> = entries
+        .into_iter()
+        .filter(|e| e.kind == EntryKind::Untracked)
+        .map(|e| {
+            let known = reuse.get(&e.path).copied();
+            (e, known)
+        })
+        .collect();
     let wt = wt.to_path_buf();
     files.extend(
         off_runtime(move || {
@@ -546,16 +616,29 @@ async fn wip_unstaged(repo: &gix::ThreadSafeRepository, cli: &GitCli, wt: &Path,
 /// terminal; without, it changes nothing, like `file_list`.
 /// Each diff runs only when `entries` lists a change on its side: a write that leaves the
 /// worktree clean (most do) costs no diff, and a dirty one only the side it touched.
-pub(crate) async fn wip_lists(repo: &gix::ThreadSafeRepository, cli: &GitCli, wt: &Path, entries: Vec<StatusEntry>, reuse: &HashMap<String, Option<u32>>, permit: Option<&RefreshPermit<'_>>) -> Result<(FileListPayload, FileListPayload), GbError> {
-    let any_staged = entries.iter().any(|e| !matches!(e.kind, EntryKind::Untracked | EntryKind::Ignored) && e.index != '.');
-    let staged = async {
-        if any_staged { wip_staged(repo, cli, wt).await } else { Ok(Vec::new()) }
-    };
-    let (staged, unstaged) = futures_util::future::join(staged, wip_unstaged(repo, cli, wt, entries, reuse, permit)).await;
+pub(crate) async fn wip_lists(
+    repo: &gix::ThreadSafeRepository,
+    cli: &GitCli,
+    wt: &Path,
+    entries: Vec<StatusEntry>,
+    reuse: &HashMap<String, Option<u32>>,
+    permit: Option<&RefreshPermit<'_>>,
+) -> Result<(FileListPayload, FileListPayload), GbError> {
+    let any_staged =
+        entries.iter().any(|e| !matches!(e.kind, EntryKind::Untracked | EntryKind::Ignored) && e.index != '.');
+    let staged = async { if any_staged { wip_staged(repo, cli, wt).await } else { Ok(Vec::new()) } };
+    let (staged, unstaged) =
+        futures_util::future::join(staged, wip_unstaged(repo, cli, wt, entries, reuse, permit)).await;
     Ok((totals(staged?), totals(unstaged?)))
 }
 
-pub async fn file_list(repo: &gix::ThreadSafeRepository, cli: &GitCli, workdir: &Path, spec: &DiffSpec, worktree: Option<&Path>) -> Result<FileListPayload, GbError> {
+pub async fn file_list(
+    repo: &gix::ThreadSafeRepository,
+    cli: &GitCli,
+    workdir: &Path,
+    spec: &DiffSpec,
+    worktree: Option<&Path>,
+) -> Result<FileListPayload, GbError> {
     let files = match spec {
         DiffSpec::Commit { id, parent } => {
             let id = parse_oid(id)?;
@@ -567,7 +650,11 @@ pub async fn file_list(repo: &gix::ThreadSafeRepository, cli: &GitCli, workdir: 
                 None => {
                     return Err(GbError::new(
                         GbErrorKind::InvalidInput,
-                        format!("commit {id} has {} parent(s); there is no parent {}", parents.len(), u64::from(*parent) + 1),
+                        format!(
+                            "commit {id} has {} parent(s); there is no parent {}",
+                            parents.len(),
+                            u64::from(*parent) + 1
+                        ),
                     ));
                 }
             };

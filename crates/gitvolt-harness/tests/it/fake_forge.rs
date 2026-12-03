@@ -1,8 +1,8 @@
 //! The fake forge itself: what GitVolt's providers will meet in every forge test.
 
-use gitvolt_harness::fake_forge::*;
 use gitvolt_harness::Harness;
-use serde_json::{json, Value};
+use gitvolt_harness::fake_forge::*;
+use serde_json::{Value, json};
 
 /// A blocking GET on the blocking pool (the fake runs on this runtime).
 async fn get(url: String, token: Option<&'static str>, etag: Option<String>) -> (u16, Vec<(String, String)>, String) {
@@ -16,7 +16,8 @@ async fn get(url: String, token: Option<&'static str>, etag: Option<String>) -> 
             req = req.header("If-None-Match", &e);
         }
         let mut resp = req.call().unwrap();
-        let headers = resp.headers().iter().map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string())).collect();
+        let headers =
+            resp.headers().iter().map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string())).collect();
         (resp.status().as_u16(), headers, resp.body_mut().read_to_string().unwrap_or_default())
     })
     .await
@@ -61,7 +62,15 @@ async fn an_etag_turns_a_repeat_into_a_304() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_scripted_answer_is_served_the_given_number_of_times() {
     let f = FakeForge::start().await;
-    f.script(Scripted { forge: "gitlab".into(), method: "GET".into(), path: "/api/v4/user".into(), status: 429, headers: vec![("Retry-After".into(), "30".into())], body: json!({"message": "Too Many Requests"}), times: 1 });
+    f.script(Scripted {
+        forge: "gitlab".into(),
+        method: "GET".into(),
+        path: "/api/v4/user".into(),
+        status: 429,
+        headers: vec![("Retry-After".into(), "30".into())],
+        body: json!({"message": "Too Many Requests"}),
+        times: 1,
+    });
     let (status, h, _) = get(format!("{}/user", f.gitlab_api()), Some(GITLAB_TOKEN), None).await;
     assert_eq!((status, header(&h, "retry-after")), (429, Some("30")));
     assert_eq!(get(format!("{}/user", f.gitlab_api()), Some(GITLAB_TOKEN), None).await.0, 200);
@@ -70,14 +79,16 @@ async fn a_scripted_answer_is_served_the_given_number_of_times() {
 #[tokio::test(flavor = "multi_thread")]
 async fn forks_are_listed_newest_first_and_paged_with_a_next_link() {
     let f = FakeForge::start().await;
-    let (status, h, body) = get(format!("{}/projects/42/forks?per_page=1", f.gitlab_api()), Some(GITLAB_TOKEN), None).await;
+    let (status, h, body) =
+        get(format!("{}/projects/42/forks?per_page=1", f.gitlab_api()), Some(GITLAB_TOKEN), None).await;
     assert_eq!(status, 200);
     let page: Vec<Value> = serde_json::from_str(&body).unwrap();
     assert_eq!(page[0]["path_with_namespace"], "alice/project");
     assert_eq!(page[0]["forked_from_project"]["path_with_namespace"], "group/project");
     let link = header(&h, "link").unwrap();
     assert_eq!(link, format!("<{}/projects/42/forks?per_page=1&page=2>; rel=\"next\"", f.gitlab_api()));
-    let (_, h2, body2) = get(format!("{}/projects/42/forks?per_page=1&page=2", f.gitlab_api()), Some(GITLAB_TOKEN), None).await;
+    let (_, h2, body2) =
+        get(format!("{}/projects/42/forks?per_page=1&page=2", f.gitlab_api()), Some(GITLAB_TOKEN), None).await;
     assert_eq!(serde_json::from_str::<Vec<Value>>(&body2).unwrap()[0]["path_with_namespace"], "ada/project");
     assert_eq!(header(&h2, "link"), None);
 }
@@ -149,7 +160,12 @@ async fn github_304s_on_lists_stars_and_weak_tags_and_counts_rate_limits_down() 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_huge_page_number_does_not_panic() {
     let f = FakeForge::start().await;
-    let (status, _, body) = get(format!("{}/projects/42/forks?per_page=5&page=18446744073709551615", f.gitlab_api()), Some(GITLAB_TOKEN), None).await;
+    let (status, _, body) = get(
+        format!("{}/projects/42/forks?per_page=5&page=18446744073709551615", f.gitlab_api()),
+        Some(GITLAB_TOKEN),
+        None,
+    )
+    .await;
     assert_eq!((status, body.as_str()), (200, "[]"));
     assert_eq!(get(format!("{}/user", f.gitlab_api()), Some(GITLAB_TOKEN), None).await.0, 200);
 }

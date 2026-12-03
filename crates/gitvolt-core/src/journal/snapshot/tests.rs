@@ -1,6 +1,6 @@
 use super::*;
 use crate::log::CommandLog;
-use crate::testing::{isolated_git_env, TestRepo};
+use crate::testing::{TestRepo, isolated_git_env};
 use std::sync::Arc;
 
 fn cli() -> GitCli {
@@ -45,14 +45,20 @@ async fn restores_the_staged_split_and_the_untracked_files() {
     let (cli, token) = (cli(), WriteToken::for_tests());
     let cx = SnapshotCx { cli: &cli, token: &token, root: r.path(), tmp: tmp.path() };
     let before = split(&r);
-    let snap = create(&cx, "discard all changes", &strings(&["a.txt", "b.txt", "c.txt", "d.txt"]), &strings(&["c.txt"])).await.unwrap();
+    let snap =
+        create(&cx, "discard all changes", &strings(&["a.txt", "b.txt", "c.txt", "d.txt"]), &strings(&["c.txt"]))
+            .await
+            .unwrap();
     destroy(&r);
     assert_ne!(split(&r), before);
     restore(&cx, &snap).await.unwrap();
     assert_eq!(split(&r), before, "index and worktree come back separately");
     assert_eq!(std::fs::read_to_string(r.path().join("c.txt")).unwrap(), "new\n");
     assert!(!r.path().join("d.txt").exists(), "a file deleted before the op stays deleted");
-    assert!(r.git(&["log", "--all", "--format=%s"]).lines().all(|s| !s.starts_with("gitvolt snapshot")), "no ref points at it");
+    assert!(
+        r.git(&["log", "--all", "--format=%s"]).lines().all(|s| !s.starts_with("gitvolt snapshot")),
+        "no ref points at it"
+    );
     assert!(std::fs::read_dir(tmp.path()).unwrap().next().is_none(), "temp indexes are removed");
 }
 
@@ -74,9 +80,18 @@ async fn a_snapshot_never_calls_the_signer() {
     let r = dirty_repo();
     let counter = r.path().join("gpg-count");
     let fake = r.path().join("fake-gpg");
-    std::fs::write(&fake, format!("#!/bin/sh\necho sign >> '{}'\nexit 1\n", crate::platform::fs::to_git_path(&counter))).unwrap();
+    std::fs::write(
+        &fake,
+        format!("#!/bin/sh\necho sign >> '{}'\nexit 1\n", crate::platform::fs::to_git_path(&counter)),
+    )
+    .unwrap();
     crate::platform::fs::set_mode(&fake, 0o755).unwrap();
-    for (k, v) in [("gpg.format", "openpgp"), ("commit.gpgsign", "true"), ("user.signingkey", "ABCDEF"), ("gpg.program", fake.to_str().unwrap())] {
+    for (k, v) in [
+        ("gpg.format", "openpgp"),
+        ("commit.gpgsign", "true"),
+        ("user.signingkey", "ABCDEF"),
+        ("gpg.program", fake.to_str().unwrap()),
+    ] {
         r.git(&["config", k, v]);
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -404,7 +419,21 @@ async fn i_and_w_are_the_trees_git_writes() {
     r.git(&["add", "y"]);
     r.write("added/n.txt", "staged new\n");
     r.git(&["add", "added/n.txt"]);
-    let p = strings(&["added/n.txt", "both.txt", "deep/a/b/c.txt", "gone/only.txt", "img.bin", "link", "new/place.txt", "old.txt", "tool.sh", "x", "x/now.txt", "y", "y/inner.txt"]);
+    let p = strings(&[
+        "added/n.txt",
+        "both.txt",
+        "deep/a/b/c.txt",
+        "gone/only.txt",
+        "img.bin",
+        "link",
+        "new/place.txt",
+        "old.txt",
+        "tool.sh",
+        "x",
+        "x/now.txt",
+        "y",
+        "y/inner.txt",
+    ]);
     let tmp = tempfile::tempdir().unwrap();
     let (cli, token) = (cli(), WriteToken::for_tests());
     let cx = SnapshotCx { cli: &cli, token: &token, root: r.path(), tmp: tmp.path() };
@@ -434,7 +463,10 @@ async fn restore_refuses_a_repository_standing_at_a_snapshot_path() {
     r.git_in(&r.path().join("c.txt"), &["init", "-q"]);
     let before = split(&r);
     let err = restore(&cx, &snap).await.unwrap_err();
-    assert_eq!((err.kind, err.message.as_str()), (GbErrorKind::InvalidInput, "c.txt is a repository in the way of the restore: move it first"));
+    assert_eq!(
+        (err.kind, err.message.as_str()),
+        (GbErrorKind::InvalidInput, "c.txt is a repository in the way of the restore: move it first")
+    );
     assert_eq!(split(&r), before, "nothing changed");
     assert_eq!(std::fs::read_to_string(r.path().join("a.txt")).unwrap(), "a1\n", "W wasn't checked out either");
     assert!(r.path().join("c.txt/.git").is_dir());

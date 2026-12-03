@@ -41,7 +41,9 @@ fn decode_with(encoding: Option<&str>, bytes: &[u8]) -> String {
         // The replacement encoding (iso-2022-kr, hz-gb-2312 ...) would turn the whole text into one
         // U+FFFD, and UTF-16 can't be a byte-oriented commit's encoding: both read as Latin-1.
         Some(label) => match encoding_rs::Encoding::for_label_no_replacement(label.trim().as_bytes()) {
-            Some(enc) if enc != encoding_rs::UTF_16LE && enc != encoding_rs::UTF_16BE => enc.decode_without_bom_handling(bytes).0.into_owned(),
+            Some(enc) if enc != encoding_rs::UTF_16LE && enc != encoding_rs::UTF_16BE => {
+                enc.decode_without_bom_handling(bytes).0.into_owned()
+            }
             _ => bytes.iter().map(|&b| b as char).collect(),
         },
     }
@@ -67,7 +69,8 @@ pub fn parse_oid(s: &str) -> Result<ObjectId, GbError> {
     if s.len() != 40 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(GbError::new(GbErrorKind::InvalidInput, format!("not a full object id: {s:?}")));
     }
-    ObjectId::from_hex(s.as_bytes()).map_err(|e| GbError::new(GbErrorKind::InvalidInput, format!("bad object id {s:?}: {e}")))
+    ObjectId::from_hex(s.as_bytes())
+        .map_err(|e| GbError::new(GbErrorKind::InvalidInput, format!("bad object id {s:?}: {e}")))
 }
 
 pub fn parse_commit(raw: &[u8]) -> Result<ParsedCommit, GbError> {
@@ -91,9 +94,8 @@ pub fn parse_commit(raw: &[u8]) -> Result<ParsedCommit, GbError> {
             None => (line, &b""[..]),
         };
         match key {
-            b"parent" => parents.push(
-                ObjectId::from_hex(value).map_err(|e| GbError::other(format!("bad parent id in commit: {e}")))?,
-            ),
+            b"parent" => parents
+                .push(ObjectId::from_hex(value).map_err(|e| GbError::other(format!("bad parent id in commit: {e}")))?),
             b"author" => author_raw = value,
             b"committer" => committer_raw = value,
             b"encoding" => encoding = Some(decode_text(value)),

@@ -93,10 +93,17 @@ fn the_stream_watches_the_outermost_folders_and_restarts_only_when_they_change()
 
     std::fs::create_dir_all(&linked).unwrap();
     sync(&mut w, &[(&linked, flat)], &[]);
-    assert_eq!(restarts.lock().unwrap().last(), Some(&BTreeSet::from([linked.clone(), root.clone()])), "a new worktree is watched");
+    assert_eq!(
+        restarts.lock().unwrap().last(),
+        Some(&BTreeSet::from([linked.clone(), root.clone()])),
+        "a new worktree is watched"
+    );
     sync(&mut w, &[], &[&linked]);
     assert_eq!(restarts.lock().unwrap().last(), Some(&BTreeSet::from([root.clone()])));
-    assert!(matches!(w.paths_mut().add(&root.join("missing"), flat), Err(Error { kind: notify::ErrorKind::PathNotFound, .. })));
+    assert!(matches!(
+        w.paths_mut().add(&root.join("missing"), flat),
+        Err(Error { kind: notify::ErrorKind::PathNotFound, .. })
+    ));
 }
 
 /// An event is kept when a flat watch of the plan would report it (in a planned folder, or
@@ -108,22 +115,52 @@ fn events_are_kept_as_the_plans_watches_would_report_them() {
     let [src, git, refs] = dirs(&root, &["src", ".git", ".git/refs"]).try_into().unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let got = seen.clone();
-    let mut w: Covered<Fake> = Covered::new(move |res: Result<Event>| got.lock().unwrap().push(res.unwrap()), Config::default()).unwrap();
+    let mut w: Covered<Fake> =
+        Covered::new(move |res: Result<Event>| got.lock().unwrap().push(res.unwrap()), Config::default()).unwrap();
     let flat = RecursiveMode::NonRecursive;
     sync(&mut w, &[(&root, flat), (&src, flat), (&git, flat), (&refs, RecursiveMode::Recursive)], &[]);
     let fire = |w: &mut Covered<Fake>, ev: Event| w.inner.handler.handle_event(Ok(ev));
     let at = |p: PathBuf| Event::new(EventKind::Create(CreateKind::File)).add_path(p);
-    for p in [src.join("a.rs"), root.join("README.md"), src.clone(), git.join("HEAD"), refs.join("heads/main"), refs.join("remotes/origin/main")] {
+    for p in [
+        src.join("a.rs"),
+        root.join("README.md"),
+        src.clone(),
+        git.join("HEAD"),
+        refs.join("heads/main"),
+        refs.join("remotes/origin/main"),
+    ] {
         fire(&mut w, at(p));
     }
-    for p in [root.join("node_modules/pkg/index.js"), root.join("target/debug/out.o"), git.join("objects/ab/cdef"), git.join("logs/HEAD")] {
+    for p in [
+        root.join("node_modules/pkg/index.js"),
+        root.join("target/debug/out.o"),
+        git.join("objects/ab/cdef"),
+        git.join("logs/HEAD"),
+    ] {
         fire(&mut w, at(p));
     }
-    fire(&mut w, Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Any))).add_path(root.join("ignored/x")).add_path(src.join("moved.rs")));
+    fire(
+        &mut w,
+        Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Any)))
+            .add_path(root.join("ignored/x"))
+            .add_path(src.join("moved.rs")),
+    );
     fire(&mut w, Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan).add_path(root.join("target")));
     let seen = seen.lock().unwrap();
-    let paths: Vec<PathBuf> = seen.iter().filter(|e| !e.need_rescan()).map(|e| e.paths.last().unwrap().clone()).collect();
-    assert_eq!(paths, vec![src.join("a.rs"), root.join("README.md"), src.clone(), git.join("HEAD"), refs.join("heads/main"), refs.join("remotes/origin/main"), src.join("moved.rs")]);
+    let paths: Vec<PathBuf> =
+        seen.iter().filter(|e| !e.need_rescan()).map(|e| e.paths.last().unwrap().clone()).collect();
+    assert_eq!(
+        paths,
+        vec![
+            src.join("a.rs"),
+            root.join("README.md"),
+            src.clone(),
+            git.join("HEAD"),
+            refs.join("heads/main"),
+            refs.join("remotes/origin/main"),
+            src.join("moved.rs")
+        ]
+    );
     assert_eq!(seen.iter().filter(|e| e.need_rescan()).count(), 1, "a rescan next to a planned folder");
 }
 
@@ -141,7 +178,8 @@ fn a_rescan_is_kept_only_where_the_plan_has_folders_or_events_were_dropped() {
     let [src, deep, git, refs] = dirs(&root, &["src", "src/a/b", ".git", ".git/refs"]).try_into().unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let got = seen.clone();
-    let mut w: Covered<Fake> = Covered::new(move |res: Result<Event>| got.lock().unwrap().push(res.unwrap()), Config::default()).unwrap();
+    let mut w: Covered<Fake> =
+        Covered::new(move |res: Result<Event>| got.lock().unwrap().push(res.unwrap()), Config::default()).unwrap();
     let flat = RecursiveMode::NonRecursive;
     sync(&mut w, &[(&root, flat), (&src, flat), (&deep, flat), (&git, flat), (&refs, RecursiveMode::Recursive)], &[]);
     let kept = |w: &mut Covered<Fake>, ev: Event| {
@@ -149,10 +187,22 @@ fn a_rescan_is_kept_only_where_the_plan_has_folders_or_events_were_dropped() {
         w.inner.handler.handle_event(Ok(ev));
         seen.lock().unwrap().len() > before
     };
-    for p in [root.join("target/debug/build/x"), root.join("node_modules/pkg/lib"), git.join("objects/ab"), src.join("ignored/deeper")] {
+    for p in [
+        root.join("target/debug/build/x"),
+        root.join("node_modules/pkg/lib"),
+        git.join("objects/ab"),
+        src.join("ignored/deeper"),
+    ] {
         assert!(!kept(&mut w, rescan(p.clone())), "{}", p.display());
     }
-    for p in [src.clone(), src.join("a"), tmp.path().to_path_buf(), root.join("target"), refs.join("heads/feature"), git.clone()] {
+    for p in [
+        src.clone(),
+        src.join("a"),
+        tmp.path().to_path_buf(),
+        root.join("target"),
+        refs.join("heads/feature"),
+        git.clone(),
+    ] {
         assert!(kept(&mut w, rescan(p.clone())), "{}", p.display());
     }
     assert!(kept(&mut w, rescan(root.join("target/debug")).set_info("rescan: user dropped")));
@@ -168,7 +218,8 @@ fn a_folder_spelled_in_another_case_is_matched_without_case() {
     let [docs] = dirs(&root, &["Docs"]).try_into().unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let got = seen.clone();
-    let mut w: Covered<Fake> = Covered::new(move |res: Result<Event>| got.lock().unwrap().push(res.unwrap()), Config::default()).unwrap();
+    let mut w: Covered<Fake> =
+        Covered::new(move |res: Result<Event>| got.lock().unwrap().push(res.unwrap()), Config::default()).unwrap();
     w.plan.write().unwrap().fold = true;
     let flat = RecursiveMode::NonRecursive;
     // As git spells it: composed (NFC).
@@ -176,13 +227,21 @@ fn a_folder_spelled_in_another_case_is_matched_without_case() {
     std::fs::create_dir_all(&cafe).unwrap();
     sync(&mut w, &[(&root, flat), (&docs, flat), (&cafe, flat)], &[]);
     // As the disk may: decomposed (NFD), in another case.
-    w.inner.handler.handle_event(Ok(Event::new(EventKind::Create(CreateKind::File)).add_path(root.join("CAFE\u{301}/menu.txt"))));
+    w.inner
+        .handler
+        .handle_event(Ok(Event::new(EventKind::Create(CreateKind::File)).add_path(root.join("CAFE\u{301}/menu.txt"))));
     assert_eq!(seen.lock().unwrap().len(), 1, "a decomposed spelling");
-    w.inner.handler.handle_event(Ok(Event::new(EventKind::Create(CreateKind::File)).add_path(root.join("docs/guide.md"))));
-    w.inner.handler.handle_event(Ok(Event::new(EventKind::Create(CreateKind::File)).add_path(root.join("docs/sub/deep.md"))));
+    w.inner
+        .handler
+        .handle_event(Ok(Event::new(EventKind::Create(CreateKind::File)).add_path(root.join("docs/guide.md"))));
+    w.inner
+        .handler
+        .handle_event(Ok(Event::new(EventKind::Create(CreateKind::File)).add_path(root.join("docs/sub/deep.md"))));
     assert_eq!(seen.lock().unwrap().len(), 2);
     sync(&mut w, &[], &[&docs]);
-    w.inner.handler.handle_event(Ok(Event::new(EventKind::Create(CreateKind::File)).add_path(root.join("docs/guide.md"))));
+    w.inner
+        .handler
+        .handle_event(Ok(Event::new(EventKind::Create(CreateKind::File)).add_path(root.join("docs/guide.md"))));
     assert_eq!(seen.lock().unwrap().len(), 2, "unwatched again");
 }
 
@@ -196,7 +255,8 @@ fn a_folder_that_could_not_be_watched_restarts_nothing_and_a_restart_asks_for_a_
     std::fs::create_dir_all(&linked).unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let got = seen.clone();
-    let mut w: Covered<Fake> = Covered::new(move |res: Result<Event>| got.lock().unwrap().push(res.unwrap()), Config::default()).unwrap();
+    let mut w: Covered<Fake> =
+        Covered::new(move |res: Result<Event>| got.lock().unwrap().push(res.unwrap()), Config::default()).unwrap();
     let restarts = w.inner.restarts.clone();
     let flat = RecursiveMode::NonRecursive;
     sync(&mut w, &[(&root, flat), (&src, flat)], &[]);

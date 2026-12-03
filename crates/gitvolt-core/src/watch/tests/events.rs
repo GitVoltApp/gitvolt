@@ -85,8 +85,15 @@ async fn own_status_reads_emit_nothing() {
         call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null, "rescan": true}})).await;
     }
     let m = mark(&api);
-    assert!(next_change(&mut rx, Duration::from_millis(1500)).await.is_none(), "GitVolt's own reads must not trigger events");
-    assert_eq!(ran_after(&api, m), Vec::<String>::new(), "GitVolt's own status reads must not make the watcher run git");
+    assert!(
+        next_change(&mut rx, Duration::from_millis(1500)).await.is_none(),
+        "GitVolt's own reads must not trigger events"
+    );
+    assert_eq!(
+        ran_after(&api, m),
+        Vec::<String>::new(),
+        "GitVolt's own status reads must not make the watcher run git"
+    );
 }
 
 /// The WIP panel's reads (`git diff`, `check-attr`, the worktree file itself) on a
@@ -113,7 +120,10 @@ async fn own_diff_reads_emit_nothing() {
         .await;
     }
     let m = mark(&api);
-    assert!(next_change(&mut rx, Duration::from_millis(1500)).await.is_none(), "GitVolt's own diff reads must not trigger events");
+    assert!(
+        next_change(&mut rx, Duration::from_millis(1500)).await.is_none(),
+        "GitVolt's own diff reads must not trigger events"
+    );
     assert_eq!(ran_after(&api, m), Vec::<String>::new(), "GitVolt's own diff reads must not make the watcher run git");
 }
 
@@ -189,7 +199,9 @@ async fn a_change_before_the_watch_started_is_reported() {
     let r = TestRepo::new();
     fixtures::basic(&r);
     let api = api();
-    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"].as_u64().unwrap() as u32;
+    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"]
+        .as_u64()
+        .unwrap() as u32;
     call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await;
     r.write("while-inactive.txt", "x\n");
     let mut rx = api.subscribe();
@@ -251,7 +263,9 @@ async fn graph_reuses_status_only_while_watched() {
     let r = TestRepo::new();
     fixtures::basic(&r);
     let api = api();
-    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"].as_u64().unwrap() as u32;
+    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"]
+        .as_u64()
+        .unwrap() as u32;
     let graph = serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}});
     assert_eq!(main_added(&call(&api, graph.clone()).await), 0);
     r.write("unwatched.txt", "x\n");
@@ -273,7 +287,9 @@ async fn git_commands_run_outside_leave_the_wip_as_a_fresh_read_has_it() {
     fixtures::basic(&r);
     let (watched_api, id, _rx) = watched(&r).await;
     let fresh_api = api();
-    let fresh = call(&fresh_api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"].as_u64().unwrap() as u32;
+    let fresh = call(&fresh_api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"]
+        .as_u64()
+        .unwrap() as u32;
     let wt = canonical(r.path());
     let branch = r.git(&["symbolic-ref", "HEAD"]).trim().to_string();
     let steps: [(&str, &dyn Fn()); 9] = [
@@ -315,7 +331,9 @@ async fn an_unwatch_during_setup_wins() {
     let r = TestRepo::new();
     fixtures::basic(&r);
     let api = api();
-    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"].as_u64().unwrap() as u32;
+    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"]
+        .as_u64()
+        .unwrap() as u32;
     let mut rx = api.subscribe();
     tokio::join!(call(&api, serde_json::json!({"method": "watchRepo", "params": {"repo": id}})), async {
         tokio::task::yield_now().await;
@@ -345,7 +363,9 @@ async fn unwatch_all_request_stops_every_watcher() {
     fixtures::basic(&a);
     fixtures::basic(&b);
     let (api, first, mut rx) = watched(&a).await;
-    let second = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": b.path()}})).await["id"].as_u64().unwrap() as u32;
+    let second = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": b.path()}})).await["id"]
+        .as_u64()
+        .unwrap() as u32;
     call(&api, serde_json::json!({"method": "watchRepo", "params": {"repo": second}})).await;
     assert_eq!(api.watched_repos(), vec![first, second]);
     assert!(call(&api, serde_json::json!({"method": "unwatchAll"})).await.is_null());
@@ -370,7 +390,10 @@ async fn steady_events_are_batched_at_max_wait() {
         }
     });
     let start = Instant::now();
-    let events = gather((notify::Event::new(EventKind::Any), Instant::now()), &mut rx, &CancellationToken::new(), |_| false).await.unwrap();
+    let events =
+        gather((notify::Event::new(EventKind::Any), Instant::now()), &mut rx, &CancellationToken::new(), |_| false)
+            .await
+            .unwrap();
     let took = start.elapsed();
     assert!(took >= MAX_WAIT && took < MAX_WAIT + Duration::from_millis(100), "{took:?}");
     assert!(events.len() >= 10, "{}", events.len());
@@ -378,7 +401,9 @@ async fn steady_events_are_batched_at_max_wait() {
     // A single event: the batch closes after one quiet debounce.
     let (tx, mut rx) = mpsc::unbounded_channel::<notify::Event>();
     let start = Instant::now();
-    gather((notify::Event::new(EventKind::Any), Instant::now()), &mut rx, &CancellationToken::new(), |_| false).await.unwrap();
+    gather((notify::Event::new(EventKind::Any), Instant::now()), &mut rx, &CancellationToken::new(), |_| false)
+        .await
+        .unwrap();
     assert_eq!(start.elapsed(), DEBOUNCE);
     drop(tx);
 }

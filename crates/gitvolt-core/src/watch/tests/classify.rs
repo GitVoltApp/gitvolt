@@ -21,7 +21,12 @@ fn a_merge_head_changes_the_state_digest() {
 fn lock_files_alone_are_not_relevant() {
     let ev = |kind, paths: &[&str]| paths.iter().fold(notify::Event::new(kind), |e, p| e.add_path(PathBuf::from(p)));
     let lock = "/r/.git/index.lock";
-    for kind in [EventKind::Create(CreateKind::File), EventKind::Access(AccessKind::Close(AccessMode::Write)), EventKind::Modify(ModifyKind::Data(notify::event::DataChange::Any)), EventKind::Remove(RemoveKind::File)] {
+    for kind in [
+        EventKind::Create(CreateKind::File),
+        EventKind::Access(AccessKind::Close(AccessMode::Write)),
+        EventKind::Modify(ModifyKind::Data(notify::event::DataChange::Any)),
+        EventKind::Remove(RemoveKind::File),
+    ] {
         assert!(!relevant(&ev(kind, &[lock])), "{kind:?}");
     }
     assert!(relevant(&ev(EventKind::Access(AccessKind::Close(AccessMode::Write)), &["/r/.git/index"])));
@@ -33,7 +38,11 @@ fn lock_files_alone_are_not_relevant() {
 #[test]
 fn classifies_git_dir_and_worktree_paths() {
     let c = Path::new("/r/.git");
-    let wts = [wt("/r", "/r/.git"), wt("/w/hotfix", "/r/.git/worktrees/hotfix"), wt("/r/nested-wt", "/r/.git/worktrees/nested")];
+    let wts = [
+        wt("/r", "/r/.git"),
+        wt("/w/hotfix", "/r/.git/worktrees/hotfix"),
+        wt("/r/nested-wt", "/r/.git/worktrees/nested"),
+    ];
     let k = |p: &str| classify(Path::new(p), c, &wts).map(|x| (x.kind, x.worktree));
     assert_eq!(k("/r/.git/HEAD"), Some((ChangeKind::Head, Some(0))));
     assert_eq!(k("/r/.git/index"), Some((ChangeKind::Index, Some(0))));

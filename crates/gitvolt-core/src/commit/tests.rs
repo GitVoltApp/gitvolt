@@ -124,7 +124,7 @@ fn parse_oid_accepts_full_hex_only() {
 
 mod read {
     use super::super::*;
-    use crate::testing::{fixtures, TestRepo};
+    use crate::testing::{TestRepo, fixtures};
 
     fn open(r: &TestRepo) -> gix::Repository {
         gix::open(r.path()).unwrap()
@@ -136,7 +136,14 @@ mod read {
         fixtures::long_labels(&r);
         let id = r.git(&["rev-list", "--max-parents=0", "HEAD"]);
         let m = read_commit_message(&open(&r), &id).unwrap();
-        assert_eq!(m, CommitMessage { id: id.clone(), summary: "Initial commit".into(), body: "With a body line\n\nA second paragraph,\nwrapped over two lines.".into() });
+        assert_eq!(
+            m,
+            CommitMessage {
+                id: id.clone(),
+                summary: "Initial commit".into(),
+                body: "With a body line\n\nA second paragraph,\nwrapped over two lines.".into()
+            }
+        );
     }
 
     #[test]

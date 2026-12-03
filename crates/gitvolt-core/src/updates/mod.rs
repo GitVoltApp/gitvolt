@@ -19,8 +19,10 @@ pub mod version;
 use crate::error::{GbError, GbErrorKind};
 use crate::events::{AppEvent, EventBus};
 use crate::forge::ForgeFuture;
-use install::{app_bundle, bundle_replaceable, install_command, manual_command, relaunch_command, InstallCommand, InstallKind};
-use release::{asset_name, check_sum, updates_since, sha256_file, GhRelease, SumCheck, SUMS_ASSET};
+use install::{
+    InstallCommand, InstallKind, app_bundle, bundle_replaceable, install_command, manual_command, relaunch_command,
+};
+use release::{GhRelease, SUMS_ASSET, SumCheck, asset_name, check_sum, sha256_file, updates_since};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -91,7 +93,9 @@ pub enum UpdateState {
     Idle,
     Checking,
     UpToDate,
-    Available { release: UpdateRelease },
+    Available {
+        release: UpdateRelease,
+    },
     Downloading {
         release: UpdateRelease,
         #[ts(type = "number")]
@@ -100,17 +104,30 @@ pub enum UpdateState {
         total: u64,
     },
     /// Downloaded and verified.
-    Ready { release: UpdateRelease },
-    Installing { release: UpdateRelease },
+    Ready {
+        release: UpdateRelease,
+    },
+    Installing {
+        release: UpdateRelease,
+    },
     /// Installed over this one (Linux, macOS): Restart GitVolt starts the new version.
-    Installed { release: UpdateRelease },
-    Failed { message: String, release: Option<UpdateRelease> },
+    Installed {
+        release: UpdateRelease,
+    },
+    Failed {
+        message: String,
+        release: Option<UpdateRelease>,
+    },
 }
 
 impl UpdateState {
     fn release(&self) -> Option<&UpdateRelease> {
         match self {
-            Self::Available { release } | Self::Downloading { release, .. } | Self::Ready { release } | Self::Installing { release } | Self::Installed { release } => Some(release),
+            Self::Available { release }
+            | Self::Downloading { release, .. }
+            | Self::Ready { release }
+            | Self::Installing { release }
+            | Self::Installed { release } => Some(release),
             Self::Failed { release, .. } => release.as_ref(),
             Self::Idle | Self::Checking | Self::UpToDate => None,
         }
@@ -142,7 +159,13 @@ pub trait UpdateSource: Send + Sync {
     fn fetch<'a>(&'a self, url: &'a str) -> ForgeFuture<'a, Vec<u8>>;
     /// Streams `url` into `dest`, calling `progress` with the bytes so far. Once `cancel` is set
     /// it stops (`Cancelled`); on any error or cancel, `dest` is removed.
-    fn download<'a>(&'a self, url: &'a str, dest: &'a Path, progress: DownloadProgress, cancel: Arc<AtomicBool>) -> ForgeFuture<'a, u64>;
+    fn download<'a>(
+        &'a self,
+        url: &'a str,
+        dest: &'a Path,
+        progress: DownloadProgress,
+        cancel: Arc<AtomicBool>,
+    ) -> ForgeFuture<'a, u64>;
 }
 
 /// A finished command: its exit code (`None`: killed by a signal) and the end of its output.
@@ -212,7 +235,19 @@ impl Updates {
     pub fn new(cfg: UpdateConfig, current: &str, bus: EventBus) -> Self {
         // A version that doesn't parse (never, from the build) is older than every release.
         let current = Version::parse(current).unwrap_or_else(|| Version::parse("0.0.0").expect("0.0.0 parses"));
-        Self { cfg, current, bus, inner: Mutex::new(Inner { state: UpdateState::Idle, found: None, download: None, next_download: 1, last_check: None, announced: (None, 0) }) }
+        Self {
+            cfg,
+            current,
+            bus,
+            inner: Mutex::new(Inner {
+                state: UpdateState::Idle,
+                found: None,
+                download: None,
+                next_download: 1,
+                last_check: None,
+                announced: (None, 0),
+            }),
+        }
     }
 
     pub fn kind(&self) -> InstallKind {
@@ -244,7 +279,11 @@ impl Updates {
         let before = {
             let mut inner = self.lock();
             match inner.state {
-                UpdateState::Downloading { .. } | UpdateState::Ready { .. } | UpdateState::Installing { .. } | UpdateState::Installed { .. } | UpdateState::Checking => return Ok(inner.state.clone()),
+                UpdateState::Downloading { .. }
+                | UpdateState::Ready { .. }
+                | UpdateState::Installing { .. }
+                | UpdateState::Installed { .. }
+                | UpdateState::Checking => return Ok(inner.state.clone()),
                 _ => {}
             }
             let before = inner.state.clone();
@@ -279,7 +318,14 @@ impl Updates {
             release: UpdateRelease {
                 name: r.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("GitVolt {version}")),
                 version,
-                notes: newer.iter().map(|(r, v)| VersionNotes { version: v.without_build(), published_at: r.published_at.clone(), notes: r.body.clone().unwrap_or_default() }).collect(),
+                notes: newer
+                    .iter()
+                    .map(|(r, v)| VersionNotes {
+                        version: v.without_build(),
+                        published_at: r.published_at.clone(),
+                        notes: r.body.clone().unwrap_or_default(),
+                    })
+                    .collect(),
                 url: r.html_url.clone(),
                 prerelease: r.prerelease || v.is_prerelease(),
                 published_at: r.published_at.clone(),
@@ -295,8 +341,10 @@ impl Updates {
     /// outcome arrive as `updateChanged` events.
     pub fn start_download(self: &Arc<Self>) -> Result<UpdateState, GbError> {
         let mut inner = self.lock();
-        let offered = matches!(inner.state, UpdateState::Available { .. } | UpdateState::Failed { release: Some(_), .. });
-        let found = inner.found.clone().filter(|_| offered).ok_or_else(|| not_ready("There's no update to download"))?;
+        let offered =
+            matches!(inner.state, UpdateState::Available { .. } | UpdateState::Failed { release: Some(_), .. });
+        let found =
+            inner.found.clone().filter(|_| offered).ok_or_else(|| not_ready("There's no update to download"))?;
         let (Some(url), Some(asset)) = (found.asset_url.clone(), found.release.asset.clone()) else {
             return Err(not_ready("This build has no package to download: get the update from its release page"));
         };
@@ -318,7 +366,14 @@ impl Updates {
         inner.download.as_ref().is_some_and(|(d, _)| *d == id)
     }
 
-    async fn download(self: Arc<Self>, id: u64, found: Found, url: String, asset: UpdateAsset, cancel: Arc<AtomicBool>) {
+    async fn download(
+        self: Arc<Self>,
+        id: u64,
+        found: Found,
+        url: String,
+        asset: UpdateAsset,
+        cancel: Arc<AtomicBool>,
+    ) {
         let release = found.release.clone();
         let dir = self.cfg.dir.clone();
         // Its own name per download: a cancelled one still finishing never removes the next one's.
@@ -347,18 +402,44 @@ impl Updates {
             return fail(&self, format!("Couldn't download the update: {}", e.message));
         }
         let Some(sums_url) = found.sums_url.clone() else {
-            return fail(&self, format!("The release has no {SUMS_ASSET} to check the download against, so GitVolt deleted it."));
+            return fail(
+                &self,
+                format!("The release has no {SUMS_ASSET} to check the download against, so GitVolt deleted it."),
+            );
         };
         let sums = match self.cfg.source.fetch(&sums_url).await {
             Ok(b) => String::from_utf8_lossy(&b).into_owned(),
-            Err(e) => return fail(&self, format!("Couldn't get the release's {SUMS_ASSET} ({}), so GitVolt deleted the download.", e.message)),
+            Err(e) => {
+                return fail(
+                    &self,
+                    format!(
+                        "Couldn't get the release's {SUMS_ASSET} ({}), so GitVolt deleted the download.",
+                        e.message
+                    ),
+                );
+            }
         };
         let (path, name) = (part.clone(), asset.name.clone());
         let checked = tokio::task::spawn_blocking(move || check_sum(&path, &name, &sums)).await;
         let digest = match checked {
             Ok(Ok(SumCheck::Good(d))) => d,
-            Ok(Ok(SumCheck::Missing)) => return fail(&self, format!("{SUMS_ASSET} doesn't list {}, so GitVolt deleted the download and won't install it.", asset.name)),
-            Ok(Ok(SumCheck::Mismatch)) => return fail(&self, format!("The download doesn't match its checksum in {SUMS_ASSET}, so GitVolt deleted it and won't install it.")),
+            Ok(Ok(SumCheck::Missing)) => {
+                return fail(
+                    &self,
+                    format!(
+                        "{SUMS_ASSET} doesn't list {}, so GitVolt deleted the download and won't install it.",
+                        asset.name
+                    ),
+                );
+            }
+            Ok(Ok(SumCheck::Mismatch)) => {
+                return fail(
+                    &self,
+                    format!(
+                        "The download doesn't match its checksum in {SUMS_ASSET}, so GitVolt deleted it and won't install it."
+                    ),
+                );
+            }
             Ok(Err(e)) => return fail(&self, format!("Couldn't read the download to check it: {e}")),
             Err(e) => return fail(&self, format!("Couldn't check the download: {e}")),
         };
@@ -415,10 +496,13 @@ impl Updates {
             }
         };
         let path = file.clone();
-        let again = tokio::task::spawn_blocking(move || sha256_file(&path)).await.map_err(|e| GbError::other(e.to_string()))?;
+        let again =
+            tokio::task::spawn_blocking(move || sha256_file(&path)).await.map_err(|e| GbError::other(e.to_string()))?;
         if again.ok().as_deref() != Some(digest.as_str()) {
             let _ = std::fs::remove_file(&file);
-            let message = "The downloaded package changed since it was checked, so GitVolt deleted it. Download it again.".to_string();
+            let message =
+                "The downloaded package changed since it was checked, so GitVolt deleted it. Download it again."
+                    .to_string();
             let mut inner = self.lock();
             if let Some(f) = inner.found.as_mut() {
                 f.file = None;
@@ -431,15 +515,24 @@ impl Updates {
         if kind == InstallKind::Dmg {
             let cannot = match &bundle {
                 None => Some("GitVolt isn't running from GitVolt.app, so it can't replace it.".to_string()),
-                Some(b) if !bundle_replaceable(b) => Some(format!("GitVolt can't write to {}, so it can't replace itself there.", b.parent().unwrap_or(b).display())),
+                Some(b) if !bundle_replaceable(b) => Some(format!(
+                    "GitVolt can't write to {}, so it can't replace itself there.",
+                    b.parent().unwrap_or(b).display()
+                )),
                 Some(_) => None,
             };
             if let Some(why) = cannot {
-                let reason = format!("{why} Open the disk image and drag GitVolt to Applications, replacing the old one.");
-                return Ok(InstallOutcome::Manual { command: manual_command(kind, &file).unwrap_or_default(), reason, output: None });
+                let reason =
+                    format!("{why} Open the disk image and drag GitVolt to Applications, replacing the old one.");
+                return Ok(InstallOutcome::Manual {
+                    command: manual_command(kind, &file).unwrap_or_default(),
+                    reason,
+                    output: None,
+                });
             }
         }
-        let cmd = install_command(kind, &file, bundle.as_deref()).ok_or_else(|| not_ready("This build has no package to install"))?;
+        let cmd = install_command(kind, &file, bundle.as_deref())
+            .ok_or_else(|| not_ready("This build has no package to install"))?;
         {
             let mut inner = self.lock();
             self.set(&mut inner, UpdateState::Installing { release: release.clone() });
@@ -504,8 +597,15 @@ impl Updates {
     /// Starts GitVolt again once this one has quit, and quits: an installed update's Restart, or
     /// a setting read only when the window is built (Settings › Appearance › Title bar).
     pub fn relaunch(&self) -> Result<(), GbError> {
-        let exe = self.cfg.exe.as_ref().ok_or_else(|| not_ready("GitVolt doesn't know where its binary is: start it again yourself"))?;
-        self.cfg.runner.spawn(&relaunch_command(exe, std::process::id())).map_err(|e| GbError::new(GbErrorKind::Io, format!("Couldn't restart GitVolt: {e}")))?;
+        let exe = self
+            .cfg
+            .exe
+            .as_ref()
+            .ok_or_else(|| not_ready("GitVolt doesn't know where its binary is: start it again yourself"))?;
+        self.cfg
+            .runner
+            .spawn(&relaunch_command(exe, std::process::id()))
+            .map_err(|e| GbError::new(GbErrorKind::Io, format!("Couldn't restart GitVolt: {e}")))?;
         self.cfg.runner.quit();
         Ok(())
     }
@@ -560,7 +660,10 @@ impl UpdateRunner for SystemRunner {
     }
 
     fn spawn(&self, cmd: &InstallCommand) -> std::io::Result<()> {
-        let launch = crate::openers::LaunchCommand { program: cmd.program.clone().into(), args: cmd.args.iter().map(Into::into).collect() };
+        let launch = crate::openers::LaunchCommand {
+            program: cmd.program.clone().into(),
+            args: cmd.args.iter().map(Into::into).collect(),
+        };
         crate::openers::spawn_detached_with(&launch, &|c: &mut std::process::Command| {
             if let Some(dir) = &cmd.cwd {
                 c.current_dir(dir);

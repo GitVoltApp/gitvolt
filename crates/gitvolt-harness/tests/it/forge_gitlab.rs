@@ -10,7 +10,12 @@ use gitvolt_harness::fake_forge::*;
 use std::sync::Arc;
 
 fn provider(f: &FakeForge, token: &str, avatars: Option<Arc<DiskAvatarCache>>) -> GitLabProvider {
-    GitLabProvider::new(GITLAB_HOST, &HostEndpoints { api: f.gitlab_api(), web: f.gitlab_web(), avatars: None }, Secret::new(token), avatars)
+    GitLabProvider::new(
+        GITLAB_HOST,
+        &HostEndpoints { api: f.gitlab_api(), web: f.gitlab_web(), avatars: None },
+        Secret::new(token),
+        avatars,
+    )
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -18,7 +23,10 @@ async fn checks_a_token_reads_its_user_its_scope_and_the_version() {
     let f = FakeForge::start().await;
     let p = provider(&f, GITLAB_TOKEN, None);
     let check = p.check_token().await.unwrap();
-    assert_eq!((check.user.username.as_str(), check.user.name.as_str(), check.write), ("ada", "Ada Lovelace", WriteAccess::Yes));
+    assert_eq!(
+        (check.user.username.as_str(), check.user.name.as_str(), check.write),
+        ("ada", "Ada Lovelace", WriteAccess::Yes)
+    );
     assert_eq!(check.user.email.as_deref(), Some("ada@example.com"));
     assert_eq!(p.version().await.unwrap().as_deref(), Some("18.9.1-ee"));
     let ro = provider(&f, GITLAB_READONLY_TOKEN, None).check_token().await.unwrap();
@@ -42,14 +50,24 @@ async fn maps_a_project_with_its_parent_and_settings_and_rereads_it_with_an_etag
     let f = FakeForge::start().await;
     let p = provider(&f, GITLAB_TOKEN, None);
     let fork = p.project("alice/project").await.unwrap();
-    assert_eq!((fork.value.id, fork.value.fork_of.as_deref(), fork.value.default_branch.as_deref()), (77, Some("group/project"), Some("main")));
+    assert_eq!(
+        (fork.value.id, fork.value.fork_of.as_deref(), fork.value.default_branch.as_deref()),
+        (77, Some("group/project"), Some("main"))
+    );
     assert_eq!(fork.value.host, GITLAB_HOST);
     assert!(!fork.not_modified);
     let again = p.project("alice/project").await.unwrap();
     assert!(again.not_modified, "a 304 the second time");
     assert_eq!(again.value, fork.value);
     let settings = p.project_settings(&fork.value).await.unwrap();
-    assert_eq!(settings, ForgeProjectSettings { merge_methods: vec![MergeMethod::Merge], squash: SquashOption::DefaultOff, delete_source_branch: true });
+    assert_eq!(
+        settings,
+        ForgeProjectSettings {
+            merge_methods: vec![MergeMethod::Merge],
+            squash: SquashOption::DefaultOff,
+            delete_source_branch: true
+        }
+    );
     let missing = p.project("nobody/nothing").await.unwrap_err();
     assert_eq!((missing.kind, missing.message.as_str()), (GbErrorKind::NotFound, "Not found on gitlab.example.com"));
 }
@@ -99,7 +117,11 @@ async fn a_linked_avatar_comes_only_from_the_accounts_uploads_and_is_cached() {
     let uploads: Vec<_> = f.requests().into_iter().filter(|r| r.path.starts_with("/uploads/")).collect();
     assert_eq!(uploads.len(), 1);
     assert!(uploads[0].authorized, "the account's own host (a private instance's uploads)");
-    for elsewhere in [format!("{}/user", f.gitlab_api()), format!("{}/u/583231", f.github_avatars()), "https://evil.example.com/uploads/a.png".to_string()] {
+    for elsewhere in [
+        format!("{}/user", f.gitlab_api()),
+        format!("{}/u/583231", f.github_avatars()),
+        "https://evil.example.com/uploads/a.png".to_string(),
+    ] {
         assert!(p.avatar_at(&elsewhere).is_none(), "{elsewhere}");
     }
     assert_eq!(f.requests().len(), 1, "nothing else was asked");
@@ -108,7 +130,15 @@ async fn a_linked_avatar_comes_only_from_the_accounts_uploads_and_is_cached() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_scripted_429_rate_limits_the_account() {
     let f = FakeForge::start().await;
-    f.script(Scripted { forge: "gitlab".into(), method: "GET".into(), path: "/api/v4/user".into(), status: 429, headers: vec![("Retry-After".into(), "90".into())], body: serde_json::json!({"message": "Too Many Requests"}), times: 1 });
+    f.script(Scripted {
+        forge: "gitlab".into(),
+        method: "GET".into(),
+        path: "/api/v4/user".into(),
+        status: 429,
+        headers: vec![("Retry-After".into(), "90".into())],
+        body: serde_json::json!({"message": "Too Many Requests"}),
+        times: 1,
+    });
     let p = provider(&f, GITLAB_TOKEN, None);
     let e = p.current_user().await.unwrap_err();
     assert_eq!(e.kind, GbErrorKind::RateLimited);

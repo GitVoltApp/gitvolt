@@ -1,6 +1,6 @@
 //! The token's user, the version, the project and its forks, and GraphQL.
 
-use super::{json, unreadable, GitLabProvider};
+use super::{GitLabProvider, json, unreadable};
 use crate::http::Method;
 use gitvolt_core::error::{GbError, GbErrorKind};
 use gitvolt_core::forge::*;
@@ -57,18 +57,36 @@ impl GitLabProvider {
 
     pub(super) fn forks<'a>(&'a self, project: &'a ForgeProject) -> ForgeFuture<'a, Vec<ForgeProject>> {
         Box::pin(async move {
-            let path = format!("/projects/{}/forks?per_page={FORKS_PER_PAGE}&order_by=last_activity_at&sort=desc", project.id);
-            Ok(self.http.get_pages(&path, FORK_PAGES).await?.iter().filter_map(|v| json::project(&self.host, v)).collect())
+            let path =
+                format!("/projects/{}/forks?per_page={FORKS_PER_PAGE}&order_by=last_activity_at&sort=desc", project.id);
+            Ok(self
+                .http
+                .get_pages(&path, FORK_PAGES)
+                .await?
+                .iter()
+                .filter_map(|v| json::project(&self.host, v))
+                .collect())
         })
     }
 
     // --- forks paging ---
-    pub(super) fn forks_page<'a>(&'a self, project: &'a ForgeProject, page: u32, per_page: u32) -> ForgeFuture<'a, ForkPage> {
+    pub(super) fn forks_page<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        page: u32,
+        per_page: u32,
+    ) -> ForgeFuture<'a, ForkPage> {
         Box::pin(async move {
-            let path = format!("/projects/{}/forks?order_by=last_activity_at&sort=desc&per_page={per_page}&page={page}", project.id);
+            let path = format!(
+                "/projects/{}/forks?order_by=last_activity_at&sort=desc&per_page={per_page}&page={page}",
+                project.id
+            );
             let r = self.http.get(&path).await?;
             let items: Vec<Value> = r.json(&self.host)?;
-            Ok(ForkPage { forks: items.iter().filter_map(|v| json::project(&self.host, v)).collect(), next: r.next_page.is_some().then(|| page + 1) })
+            Ok(ForkPage {
+                forks: items.iter().filter_map(|v| json::project(&self.host, v)).collect(),
+                next: r.next_page.is_some().then(|| page + 1),
+            })
         })
     }
     // --- end forks paging ---
@@ -88,6 +106,9 @@ impl GitLabProvider {
 
     /// One GraphQL request (`/api/graphql`); the answer, `errors` and all.
     pub(super) async fn graphql(&self, query: &str, variables: Value) -> Result<Value, GbError> {
-        self.gql.send_json(Method::Post, &self.gql_url, &json!({ "query": query, "variables": variables })).await?.json(&self.host)
+        self.gql
+            .send_json(Method::Post, &self.gql_url, &json!({ "query": query, "variables": variables }))
+            .await?
+            .json(&self.host)
     }
 }

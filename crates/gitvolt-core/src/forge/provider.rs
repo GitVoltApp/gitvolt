@@ -17,15 +17,20 @@ pub type ForgeFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, GbError>> + 
 
 /// A method this forge (or this release) doesn't have yet.
 pub fn unsupported<'a, T: Send + 'a>(what: &'static str) -> ForgeFuture<'a, T> {
-    Box::pin(async move { Err(GbError::new(GbErrorKind::InvalidInput, format!("{what} isn't supported by this forge yet"))) })
+    Box::pin(async move {
+        Err(GbError::new(GbErrorKind::InvalidInput, format!("{what} isn't supported by this forge yet")))
+    })
 }
 
 /// Gravatar's avatar addresses, https only: a forge (GitLab) links them for users without an upload.
-pub const GRAVATAR_AVATAR_BASES: [&str; 3] = ["https://secure.gravatar.com/avatar/", "https://www.gravatar.com/avatar/", "https://gravatar.com/avatar/"];
+pub const GRAVATAR_AVATAR_BASES: [&str; 3] =
+    ["https://secure.gravatar.com/avatar/", "https://www.gravatar.com/avatar/", "https://gravatar.com/avatar/"];
 
 /// `url` is a Gravatar picture (the user's Gravatar setting decides whether GitVolt fetches it).
 pub fn is_gravatar_url(url: &str) -> bool {
-    GRAVATAR_AVATAR_BASES.iter().any(|b| url.len() > b.len() && url.get(..b.len()).is_some_and(|p| p.eq_ignore_ascii_case(b)))
+    GRAVATAR_AVATAR_BASES
+        .iter()
+        .any(|b| url.len() > b.len() && url.get(..b.len()).is_some_and(|p| p.eq_ignore_ascii_case(b)))
 }
 
 fn percent_decode(s: &str) -> Option<String> {
@@ -48,7 +53,8 @@ fn percent_decode(s: &str) -> Option<String> {
 /// `url` is `base` or below it (`base/…`, `base?…`), the scheme and host compared without case.
 fn under_base(url: &str, base: &str) -> bool {
     let base = base.trim_end_matches('/');
-    url.get(..base.len()).is_some_and(|p| p.eq_ignore_ascii_case(base)) && matches!(url.as_bytes().get(base.len()), None | Some(b'/' | b'?'))
+    url.get(..base.len()).is_some_and(|p| p.eq_ignore_ascii_case(base))
+        && matches!(url.as_bytes().get(base.len()), None | Some(b'/' | b'?'))
 }
 
 /// `url`'s scheme, authority, path and query, when its shape is one an avatar address may have:
@@ -101,7 +107,10 @@ pub fn avatar_fetch_url(url: &str, bases: &[&str]) -> Option<String> {
         return None;
     }
     if gravatar {
-        let kept = query.unwrap_or("").split('&').filter(|kv| !kv.is_empty() && !matches!(kv.split('=').next(), Some("d" | "default")));
+        let kept = query
+            .unwrap_or("")
+            .split('&')
+            .filter(|kv| !kv.is_empty() && !matches!(kv.split('=').next(), Some("d" | "default")));
         let q: Vec<&str> = kept.chain(["d=404"]).collect();
         return Some(format!("{scheme}://{authority}{path}?{}", q.join("&")));
     }
@@ -186,7 +195,11 @@ pub trait ForgeProvider: Send + Sync {
     /// linked to `email`'s commits in `project` (the repo's own forge target, so the email only
     /// goes where its commits came from). Rationed: providers answer each email at most once a
     /// session. By default there's no such lookup.
-    fn avatar_for_email_in<'a>(&'a self, _project: &'a ForgeProject, _email: &'a str) -> ForgeFuture<'a, Option<AvatarPayload>> {
+    fn avatar_for_email_in<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _email: &'a str,
+    ) -> ForgeFuture<'a, Option<AvatarPayload>> {
         Box::pin(async { Ok(None) })
     }
     // --- end GitHub commit-author avatars ---
@@ -245,19 +258,31 @@ pub trait ForgeProvider: Send + Sync {
     }
     /// `open_mrs` without pipelines or checks: the badges, which never show one, and cost no
     /// lookups per MR/PR. By default, `open_mrs` itself.
-    fn open_mrs_light<'a>(&'a self, project: &'a ForgeProject, filter: MrFilter) -> ForgeFuture<'a, Fresh<Vec<ForgeMr>>> {
+    fn open_mrs_light<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        filter: MrFilter,
+    ) -> ForgeFuture<'a, Fresh<Vec<ForgeMr>>> {
         self.open_mrs(project, filter)
     }
     /// The open MRs/PRs whose target is `branch`, all of them (the merge guard must not miss one
     /// past the general list's first page). By default, `open_mrs_light` filtered.
-    fn open_mrs_targeting<'a>(&'a self, project: &'a ForgeProject, branch: &'a str) -> ForgeFuture<'a, Fresh<Vec<ForgeMr>>> {
+    fn open_mrs_targeting<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        branch: &'a str,
+    ) -> ForgeFuture<'a, Fresh<Vec<ForgeMr>>> {
         Box::pin(async move {
             let mut r = self.open_mrs_light(project, MrFilter::All).await?;
             r.value.retain(|m| m.target_branch == branch);
             Ok(r)
         })
     }
-    fn mr_for_branch<'a>(&'a self, _project: &'a ForgeProject, _source: &'a SourceRef) -> ForgeFuture<'a, Fresh<Option<ForgeMr>>> {
+    fn mr_for_branch<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _source: &'a SourceRef,
+    ) -> ForgeFuture<'a, Fresh<Option<ForgeMr>>> {
         unsupported("Finding a branch's merge request")
     }
     fn mr_detail<'a>(&'a self, _project: &'a ForgeProject, _number: u64) -> ForgeFuture<'a, Fresh<ForgeMrDetail>> {
@@ -269,7 +294,11 @@ pub trait ForgeProvider: Send + Sync {
     fn mr_card<'a>(&'a self, project: &'a ForgeProject, number: u64) -> ForgeFuture<'a, Fresh<ForgeMrDetail>> {
         self.mr_detail(project, number)
     }
-    fn discussions<'a>(&'a self, _project: &'a ForgeProject, _number: u64) -> ForgeFuture<'a, Fresh<Vec<ForgeDiscussion>>> {
+    fn discussions<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _number: u64,
+    ) -> ForgeFuture<'a, Fresh<Vec<ForgeDiscussion>>> {
         unsupported("Reading discussions")
     }
     // --- writes ---
@@ -286,7 +315,12 @@ pub trait ForgeProvider: Send + Sync {
     /// A review from the composer. By default: Comment is a note, Approve approves (then the
     /// note, if any), Request changes is `request_changes`. GitHub posts one review; GitLab
     /// sets the requested-changes reviewer state where it can.
-    fn review<'a>(&'a self, project: &'a ForgeProject, number: u64, review: &'a ReviewSubmit) -> ForgeFuture<'a, ReviewOutcome> {
+    fn review<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        review: &'a ReviewSubmit,
+    ) -> ForgeFuture<'a, ReviewOutcome> {
         Box::pin(review_by_parts(self, project, number, review))
     }
     /// How many reviewers and assignees an MR/PR of `project` may have (`PeopleLimits`).
@@ -301,29 +335,58 @@ pub trait ForgeProvider: Send + Sync {
     // --- comment actions ---
     /// Adds (`on`) or removes the token's user's `name` reaction on a note, if not so already;
     /// the note's reactions after.
-    fn react<'a>(&'a self, _project: &'a ForgeProject, _number: u64, _note: &'a NoteRef, _name: &'a str, _on: bool) -> ForgeFuture<'a, Vec<ForgeReaction>> {
+    fn react<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _number: u64,
+        _note: &'a NoteRef,
+        _name: &'a str,
+        _on: bool,
+    ) -> ForgeFuture<'a, Vec<ForgeReaction>> {
         unsupported("Reactions")
     }
     /// The note with its new body, as the forge answered (no position or reactions: the caller
     /// keeps its own).
-    fn edit_note<'a>(&'a self, _project: &'a ForgeProject, _number: u64, _note: &'a NoteRef, _body: &'a str) -> ForgeFuture<'a, ForgeNote> {
+    fn edit_note<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _number: u64,
+        _note: &'a NoteRef,
+        _body: &'a str,
+    ) -> ForgeFuture<'a, ForgeNote> {
         unsupported("Editing a comment")
     }
     fn delete_note<'a>(&'a self, _project: &'a ForgeProject, _number: u64, _note: &'a NoteRef) -> ForgeFuture<'a, ()> {
         unsupported("Deleting a comment")
     }
     /// Resolves a resolvable thread (GitLab's discussion, GitHub's review thread), or unresolves it.
-    fn resolve<'a>(&'a self, _project: &'a ForgeProject, _number: u64, _discussion: &'a str, _resolved: bool) -> ForgeFuture<'a, ThreadState> {
+    fn resolve<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _number: u64,
+        _discussion: &'a str,
+        _resolved: bool,
+    ) -> ForgeFuture<'a, ThreadState> {
         unsupported("Resolving a thread")
     }
     // --- end comment actions ---
-    fn merge<'a>(&'a self, _project: &'a ForgeProject, _number: u64, _opts: &'a MergeOptions) -> ForgeFuture<'a, ForgeMr> {
+    fn merge<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _number: u64,
+        _opts: &'a MergeOptions,
+    ) -> ForgeFuture<'a, ForgeMr> {
         unsupported("Merging")
     }
     // --- auto-merge ---
     /// Sets it to merge once its checks pass, with `opts` (GitLab's auto-merge, GitHub's
     /// auto-merge). GitLab merges at once when they've passed already: the answer says which.
-    fn set_auto_merge<'a>(&'a self, _project: &'a ForgeProject, _number: u64, _opts: &'a MergeOptions) -> ForgeFuture<'a, ForgeMr> {
+    fn set_auto_merge<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _number: u64,
+        _opts: &'a MergeOptions,
+    ) -> ForgeFuture<'a, ForgeMr> {
         unsupported("Auto-merge")
     }
     fn cancel_auto_merge<'a>(&'a self, _project: &'a ForgeProject, _number: u64) -> ForgeFuture<'a, ForgeMr> {
@@ -335,7 +398,13 @@ pub trait ForgeProvider: Send + Sync {
     /// detail's `update.kinds`), only while its head is still `expected_sha` where the forge can
     /// check it. The forge does it in the background: this waits a while for it to finish, and
     /// answers the MR as it is then (still updating, if it took longer: the detail says so).
-    fn update_branch<'a>(&'a self, _project: &'a ForgeProject, _number: u64, _how: BranchUpdate, _expected_sha: Option<&'a str>) -> ForgeFuture<'a, ForgeMr> {
+    fn update_branch<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _number: u64,
+        _how: BranchUpdate,
+        _expected_sha: Option<&'a str>,
+    ) -> ForgeFuture<'a, ForgeMr> {
         unsupported("Updating the branch")
     }
     // --- end branch update ---
@@ -356,11 +425,22 @@ pub trait ForgeProvider: Send + Sync {
         unsupported("Commenting on lines")
     }
     /// Adds a line comment to the user's pending review (GitHub starts one when none is).
-    fn add_draft<'a>(&'a self, _project: &'a ForgeProject, _number: u64, _comment: &'a NewReviewComment) -> ForgeFuture<'a, ReviewDraft> {
+    fn add_draft<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _number: u64,
+        _comment: &'a NewReviewComment,
+    ) -> ForgeFuture<'a, ReviewDraft> {
         unsupported("Commenting on lines")
     }
     /// The draft with its new body, as the forge answered (no position: the caller keeps its own).
-    fn edit_draft<'a>(&'a self, _project: &'a ForgeProject, _number: u64, _id: &'a str, _body: &'a str) -> ForgeFuture<'a, ReviewDraft> {
+    fn edit_draft<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _number: u64,
+        _id: &'a str,
+        _body: &'a str,
+    ) -> ForgeFuture<'a, ReviewDraft> {
         unsupported("Commenting on lines")
     }
     fn delete_draft<'a>(&'a self, _project: &'a ForgeProject, _number: u64, _id: &'a str) -> ForgeFuture<'a, ()> {
@@ -368,7 +448,12 @@ pub trait ForgeProvider: Send + Sync {
     }
     /// Sends the pending review with `review`'s event and summary (without one pending: the
     /// review alone). `published` is left at 0: the hub counted the drafts before.
-    fn submit_review<'a>(&'a self, _project: &'a ForgeProject, _number: u64, _review: &'a ReviewSubmit) -> ForgeFuture<'a, SubmitOutcome> {
+    fn submit_review<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _number: u64,
+        _review: &'a ReviewSubmit,
+    ) -> ForgeFuture<'a, SubmitOutcome> {
         unsupported("Commenting on lines")
     }
     /// Deletes the pending review and its drafts: how many drafts went.
@@ -376,7 +461,12 @@ pub trait ForgeProvider: Send + Sync {
         unsupported("Commenting on lines")
     }
     /// A line comment now, outside any review: its new thread.
-    fn comment_now<'a>(&'a self, _project: &'a ForgeProject, _number: u64, _comment: &'a NewReviewComment) -> ForgeFuture<'a, ForgeDiscussion> {
+    fn comment_now<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _number: u64,
+        _comment: &'a NewReviewComment,
+    ) -> ForgeFuture<'a, ForgeDiscussion> {
         unsupported("Commenting on lines")
     }
     // --- end review comments ---
@@ -395,17 +485,33 @@ pub trait ForgeProvider: Send + Sync {
     // --- an addition to the trait, with a refusing default like the others ---
     /// Adds the parts a create's follow-up calls couldn't (GitHub: reviewers, assignees and labels
     /// on PR `number`), for the Retry of a partial failure. The parts still failing.
-    fn complete_create<'a>(&'a self, _project: &'a ForgeProject, _number: u64, _req: &'a CreateMr, _parts: &'a [CreatePart]) -> ForgeFuture<'a, Vec<PartFailure>> {
+    fn complete_create<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _number: u64,
+        _req: &'a CreateMr,
+        _parts: &'a [CreatePart],
+    ) -> ForgeFuture<'a, Vec<PartFailure>> {
         unsupported("Adding reviewers, assignees and labels afterwards")
     }
-    fn retarget<'a>(&'a self, _project: &'a ForgeProject, _number: u64, _target_branch: &'a str) -> ForgeFuture<'a, ForgeMr> {
+    fn retarget<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _number: u64,
+        _target_branch: &'a str,
+    ) -> ForgeFuture<'a, ForgeMr> {
         unsupported("Retargeting")
     }
 }
 
 /// `ForgeProvider::review`'s default, from the provider's own writes: Comment is a note,
 /// Approve approves (then the note, if any), Request changes is `request_changes`.
-pub async fn review_by_parts<P: ForgeProvider + ?Sized>(p: &P, project: &ForgeProject, number: u64, review: &ReviewSubmit) -> Result<ReviewOutcome, GbError> {
+pub async fn review_by_parts<P: ForgeProvider + ?Sized>(
+    p: &P,
+    project: &ForgeProject,
+    number: u64,
+    review: &ReviewSubmit,
+) -> Result<ReviewOutcome, GbError> {
     let note = || NewNote { discussion: None, body: review.body.clone() };
     match review.event {
         ReviewEvent::Comment => {
@@ -473,7 +579,10 @@ mod tests {
         let ok = format!("{UPLOADS}/-/system/user/avatar/7/a%20b.png");
         assert_eq!(avatar_fetch_url(&ok, &[UPLOADS]).as_deref(), Some(ok.as_str()));
         assert!(avatar_fetch_url(&format!("{GH}/u/583231?v=4"), &[GH]).is_some());
-        assert!(avatar_fetch_url("HTTPS://Avatars.GitHubUserContent.com/u/1", &[GH]).is_some(), "scheme and host without case");
+        assert!(
+            avatar_fetch_url("HTTPS://Avatars.GitHubUserContent.com/u/1", &[GH]).is_some(),
+            "scheme and host without case"
+        );
         for no in [
             "https://gitlab.example.com/api/v4/user".to_string(),
             "https://evil.example.com/uploads/a.png".to_string(),
@@ -485,15 +594,30 @@ mod tests {
         ] {
             assert_eq!(avatar_fetch_url(&no, &[UPLOADS, GH]), None, "{no}");
         }
-        assert!(avatar_fetch_url("http://127.0.0.1:9/gitlab/uploads/a.png", &["http://127.0.0.1:9/gitlab/uploads"]).is_some(), "plain http only under an http base (the harness)");
+        assert!(
+            avatar_fetch_url("http://127.0.0.1:9/gitlab/uploads/a.png", &["http://127.0.0.1:9/gitlab/uploads"])
+                .is_some(),
+            "plain http only under an http base (the harness)"
+        );
     }
 
     #[test]
     fn tricks_around_dot_segments_encodings_and_userinfo_are_refused() {
         for no in [
-            "/uploads/..?x", "/uploads/..#x", "/uploads/../api/v4/user", "/uploads/./a.png", "/uploads/..%2f..%2fapi/v4/user",
-            "/uploads/..%2F..%2Fapi", "/uploads/%2e%2e/api/v4/user", "/uploads/%2E%2E/api", "/uploads/%252e%252e/api", "/uploads/..%5capi",
-            "/uploads\\..\\api", "/uploads/a.png#frag", "/uploads/a%zz.png", "/uploads/a .png",
+            "/uploads/..?x",
+            "/uploads/..#x",
+            "/uploads/../api/v4/user",
+            "/uploads/./a.png",
+            "/uploads/..%2f..%2fapi/v4/user",
+            "/uploads/..%2F..%2Fapi",
+            "/uploads/%2e%2e/api/v4/user",
+            "/uploads/%2E%2E/api",
+            "/uploads/%252e%252e/api",
+            "/uploads/..%5capi",
+            "/uploads\\..\\api",
+            "/uploads/a.png#frag",
+            "/uploads/a%zz.png",
+            "/uploads/a .png",
         ] {
             let url = format!("https://gitlab.example.com{no}");
             assert_eq!(avatar_fetch_url(&url, &[UPLOADS]), None, "{url}");
@@ -507,10 +631,17 @@ mod tests {
     #[test]
     fn gravatars_fallback_address_becomes_a_404() {
         assert_eq!(
-            avatar_fetch_url("https://secure.gravatar.com/avatar/abc?s=80&d=https%3A%2F%2Fevil.example.com%2Fx&default=mm", &[]).as_deref(),
+            avatar_fetch_url(
+                "https://secure.gravatar.com/avatar/abc?s=80&d=https%3A%2F%2Fevil.example.com%2Fx&default=mm",
+                &[]
+            )
+            .as_deref(),
             Some("https://secure.gravatar.com/avatar/abc?s=80&d=404")
         );
-        assert_eq!(avatar_fetch_url("https://www.gravatar.com/avatar/abc", &[]).as_deref(), Some("https://www.gravatar.com/avatar/abc?d=404"));
+        assert_eq!(
+            avatar_fetch_url("https://www.gravatar.com/avatar/abc", &[]).as_deref(),
+            Some("https://www.gravatar.com/avatar/abc?d=404")
+        );
         assert_eq!(avatar_fetch_url("http://secure.gravatar.com/avatar/abc", &[]), None);
     }
 }

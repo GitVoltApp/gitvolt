@@ -2,7 +2,13 @@ use super::*;
 
 // --- Add to the latest stash ---
 
-async fn add_part(api: &crate::api::Api, id: u32, r: &TestRepo, paths: &[&str], part: &str) -> Result<serde_json::Value, crate::error::GbError> {
+async fn add_part(
+    api: &crate::api::Api,
+    id: u32,
+    r: &TestRepo,
+    paths: &[&str],
+    part: &str,
+) -> Result<serde_json::Value, crate::error::GbError> {
     send(api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(r), "message": "", "paths": paths, "part": part, "into": top(r)}})).await
 }
 
@@ -32,7 +38,11 @@ async fn parts_added_to_the_latest_stash_pop_back_where_they_were() {
         assert_eq!(status(), left, "{paths:?}: the others untouched");
         assert_eq!(list(&r), name, "{paths:?}: one stash, its name kept");
         assert_eq!(parts(&r), (held.0.to_string(), held.1.to_string()), "{paths:?}");
-        assert_eq!(r.git(&["rev-parse", "stash@{0}^1", "stash@{0}^2^"]), r.git(&["rev-parse", "HEAD", "HEAD"]), "on HEAD, as git's");
+        assert_eq!(
+            r.git(&["rev-parse", "stash@{0}^1", "stash@{0}^2^"]),
+            r.git(&["rev-parse", "HEAD", "HEAD"]),
+            "on HEAD, as git's"
+        );
     }
     assert_eq!(r.git(&["ls-tree", "-r", "--name-only", "stash@{0}^3"]), "d/y.txt\nn.txt");
     assert_eq!(journal(&env.api, id, &r).await["undo"]["label"], "add to stash \"WIP on main: s.txt (staged)\"");
@@ -53,7 +63,10 @@ async fn a_file_in_both_combines_or_refuses() {
         add_part(&env.api, id, &r, &["m.txt"], then).await.unwrap();
         assert!(!r.git(&["status", "--porcelain"]).contains("m.txt"), "{first}, then {then}: both parts stashed");
         assert_eq!(r.git(&["show", "stash@{0}^2:m.txt"]), TEN.replacen("1\n", "one\n", 1).trim_end());
-        assert_eq!(r.git(&["show", "stash@{0}:m.txt"]), TEN.replacen("1\n", "one\n", 1).replace("8\n", "eight\n").trim_end());
+        assert_eq!(
+            r.git(&["show", "stash@{0}:m.txt"]),
+            TEN.replacen("1\n", "one\n", 1).replace("8\n", "eight\n").trim_end()
+        );
         pop_top(&env.api, id, &r).await;
         assert_eq!(RepoState::capture(&r), before, "{first}, then {then}");
     }
@@ -70,9 +83,15 @@ async fn a_file_in_both_combines_or_refuses() {
     r.git(&["add", "a.txt"]);
     let before = RepoState::capture(&r);
     add_part(&env.api, id, &r, &["a.txt"], "staged").await.unwrap();
-    assert_eq!(r.git(&["show", "stash@{0}^2:a.txt"]), TEN.replacen("1\n", "one\n", 1).replace("8\n", "eight\n").trim_end(), "both staged changes");
+    assert_eq!(
+        r.git(&["show", "stash@{0}^2:a.txt"]),
+        TEN.replacen("1\n", "one\n", 1).replace("8\n", "eight\n").trim_end(),
+        "both staged changes"
+    );
     let s = journal(&env.api, id, &r).await;
-    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}})).await.unwrap();
+    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}}))
+        .await
+        .unwrap();
     assert_eq!(RepoState::capture(&r), before);
     // The same lines in both: refused, nothing changed, no entry.
     for (staged, unstaged) in [("1\n2\n", "uno\n2\n"), ("1\n2\n", "1\ntwo\n")] {
@@ -81,7 +100,14 @@ async fn a_file_in_both_combines_or_refuses() {
         let held = RepoState::capture(&r);
         let label = journal(&env.api, id, &r).await["undo"]["label"].clone();
         let e = add_part(&env.api, id, &r, &["a.txt"], "staged").await.unwrap_err();
-        assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::Conflict, "Can't add to \"WIP on main: a.txt (staged)\": a.txt has changes in both on or next to the same lines. Nothing changed"), "{unstaged:?}");
+        assert_eq!(
+            (e.kind, e.message.as_str()),
+            (
+                GbErrorKind::Conflict,
+                "Can't add to \"WIP on main: a.txt (staged)\": a.txt has changes in both on or next to the same lines. Nothing changed"
+            ),
+            "{unstaged:?}"
+        );
         assert_eq!(RepoState::capture(&r), held, "{unstaged:?}");
         assert_eq!(journal(&env.api, id, &r).await["undo"]["label"], label, "no entry");
     }
@@ -105,12 +131,17 @@ async fn untracked_files_join_the_stashs_own() {
     r.write("n.txt", "another n\n");
     let held = RepoState::capture(&r);
     let e = add_part(&env.api, id, &r, &["n.txt"], "unstaged").await.unwrap_err();
-    assert_eq!(e.message, "Can't add to \"WIP on main: n.txt (unstaged)\": n.txt is untracked in both, with different contents. Nothing changed");
+    assert_eq!(
+        e.message,
+        "Can't add to \"WIP on main: n.txt (unstaged)\": n.txt is untracked in both, with different contents. Nothing changed"
+    );
     assert_eq!(RepoState::capture(&r), held);
     std::fs::remove_file(r.path().join("n.txt")).unwrap();
     // Undo, then Pop: each step back exactly.
     let s = journal(&env.api, id, &r).await;
-    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}})).await.unwrap();
+    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}}))
+        .await
+        .unwrap();
     assert_eq!(RepoState::capture(&r), with_z);
     std::fs::remove_file(r.path().join("z.txt")).unwrap();
     pop_top(&env.api, id, &r).await;
@@ -137,7 +168,12 @@ async fn adding_undoes_and_redoes_exactly() {
         })
         .await;
         let s = journal(&env.api, id, &r).await;
-        send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}})).await.unwrap();
+        send(
+            &env.api,
+            json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}}),
+        )
+        .await
+        .unwrap();
         assert_eq!(RepoState::capture(&r), before, "{paths:?}");
     }
 }
@@ -160,13 +196,24 @@ async fn adding_is_refused_off_the_stashs_base_or_without_it() {
     let held = RepoState::capture(&r);
     let e = send(&env.api, into(&older)).await.unwrap_err();
     assert_eq!(e.message, "The latest stash changed; nothing was added");
-    let e = send(&env.api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "", "into": top(&r)}})).await.unwrap_err();
+    let e = send(
+        &env.api,
+        json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "", "into": top(&r)}}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(e.kind, GbErrorKind::InvalidInput);
     assert_eq!(RepoState::capture(&r), held);
     r.git(&["commit", "-q", "-m", "staged ones"]);
     let held = RepoState::capture(&r);
     let e = add_part(&env.api, id, &r, &["m.txt"], "unstaged").await.unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "\"WIP on main: u.txt (unstaged)\" was stashed on another commit (HEAD moved since): stash the changes on their own instead. Nothing changed"));
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (
+            GbErrorKind::InvalidInput,
+            "\"WIP on main: u.txt (unstaged)\" was stashed on another commit (HEAD moved since): stash the changes on their own instead. Nothing changed"
+        )
+    );
     assert_eq!(RepoState::capture(&r), held);
 }
 
@@ -181,11 +228,16 @@ async fn a_failed_fold_keeps_the_part_in_its_own_stash() {
     let (before, old) = (RepoState::capture(&r), top(&r));
     FOLD_FAILS.lock().unwrap().push(crate::platform::fs::canonicalize(r.path()).unwrap());
     let e = add_part(&env.api, id, &r, &["o.txt"], "staged").await.unwrap_err();
-    assert_eq!(e.message, "The changes are stashed on their own as \"WIP on main: o.txt (staged)\": they couldn't be added to \"WIP on main: s.txt (staged)\" (folding fails (test))");
+    assert_eq!(
+        e.message,
+        "The changes are stashed on their own as \"WIP on main: o.txt (staged)\": they couldn't be added to \"WIP on main: s.txt (staged)\" (folding fails (test))"
+    );
     assert_eq!(list(&r), "On main: WIP on main: o.txt (staged)\nOn main: WIP on main: s.txt (staged)");
     assert_eq!(r.git(&["rev-parse", "stash@{1}"]), old);
     let s = journal(&env.api, id, &r).await;
-    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}})).await.unwrap();
+    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}}))
+        .await
+        .unwrap();
     assert_eq!(RepoState::capture(&r), before);
 }
 

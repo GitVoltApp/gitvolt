@@ -1,7 +1,7 @@
 //! A repository's whole observable state, for the undo round trips: after an
 //! undo it must equal its value before the operation, and after a redo its value after.
 
-use super::{isolated_git_env, TestRepo};
+use super::{TestRepo, isolated_git_env};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -55,7 +55,13 @@ impl RepoState {
         } else {
             std::fs::remove_file(copy.path()).expect("no index");
         }
-        let tree = std::process::Command::new("git").current_dir(wt).envs(isolated_git_env()).env("GIT_INDEX_FILE", copy.path()).arg("write-tree").output().expect("write-tree");
+        let tree = std::process::Command::new("git")
+            .current_dir(wt)
+            .envs(isolated_git_env())
+            .env("GIT_INDEX_FILE", copy.path())
+            .arg("write-tree")
+            .output()
+            .expect("write-tree");
         let (mut all, mut modes) = (BTreeMap::new(), BTreeMap::new());
         files(wt, wt, &mut all, &mut modes);
         RepoState {

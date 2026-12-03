@@ -2,9 +2,9 @@
 //! (`tokenize_template`), its placeholders filled in per open, and the templates refused because a
 //! shell would read a placeholder as code.
 
+use super::{ArgStyle, DetectEnv, Opener, OpenerKind, resolve_program};
 use crate::error::{GbError, GbErrorKind};
 use std::path::PathBuf;
-use super::{resolve_program, ArgStyle, DetectEnv, Opener, OpenerKind};
 
 /// Splits a custom editor command template into words: whitespace-separated, with `'…'`, `"…"`
 /// and backslash escapes (a permissive shell-like quoting — this is the user's own command line,
@@ -91,14 +91,25 @@ pub(super) fn substitute_template_word(word: &str, file: &str, line: &str, repo:
 /// an absolute, executable path, or a bare name on `env`'s `PATH`); the rest keeps its
 /// placeholders for `Opener::command` to fill in per open. `repo` is baked in now because
 /// `ArgStyle::Template` carries it (see its docs).
-pub fn template_opener(id: impl Into<String>, name: impl Into<String>, template: &str, repo: impl Into<PathBuf>, env: &DetectEnv) -> Result<Opener, GbError> {
+pub fn template_opener(
+    id: impl Into<String>,
+    name: impl Into<String>,
+    template: &str,
+    repo: impl Into<PathBuf>,
+    env: &DetectEnv,
+) -> Result<Opener, GbError> {
     let mut words = tokenize_template(template)?;
     if words.is_empty() {
         return Err(GbError::new(GbErrorKind::InvalidInput, "empty editor command"));
     }
     let program_word = words.remove(0);
-    if COMMAND_LINE_PROGRAMS.contains(&program_base(&program_word).as_str()) && words.iter().any(|w| TEMPLATE_PLACEHOLDERS.iter().any(|p| w.contains(p))) {
-        return Err(GbError::new(GbErrorKind::InvalidInput, "cmd and Windows PowerShell read their arguments as a command, so they can't take {file}, {line} or {repo}"));
+    if COMMAND_LINE_PROGRAMS.contains(&program_base(&program_word).as_str())
+        && words.iter().any(|w| TEMPLATE_PLACEHOLDERS.iter().any(|p| w.contains(p)))
+    {
+        return Err(GbError::new(
+            GbErrorKind::InvalidInput,
+            "cmd and Windows PowerShell read their arguments as a command, so they can't take {file}, {line} or {repo}",
+        ));
     }
     if is_shell_program(&program_word) && shell_c_script_has_placeholder(&words) {
         return Err(GbError::new(
@@ -106,7 +117,8 @@ pub fn template_opener(id: impl Into<String>, name: impl Into<String>, template:
             "a shell or interpreter's code argument can't contain {file}, {line} or {repo}: pass them as separate arguments after the code instead",
         ));
     }
-    let program = resolve_program(env, &program_word).ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("editor command not found: {program_word}")))?;
+    let program = resolve_program(env, &program_word)
+        .ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("editor command not found: {program_word}")))?;
     Ok(Opener::new(id, name, OpenerKind::Editor, program, ArgStyle::Template { words, repo: repo.into() }))
 }
 
@@ -114,8 +126,27 @@ pub fn template_opener(id: impl Into<String>, name: impl Into<String>, template:
 /// `env` is included since `env [VAR=…] sh -c …` is a common way to invoke one indirectly; the
 /// check below finds the code flag whichever of these named it.
 const SHELL_PROGRAMS: &[&str] = &[
-    "sh", "bash", "zsh", "dash", "fish", "ksh", "mksh", "csh", "tcsh", "ash", "busybox", "env", "perl", "ruby", "node", "nodejs",
-    "php", "lua", "tclsh", "pwsh", "osascript",
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "fish",
+    "ksh",
+    "mksh",
+    "csh",
+    "tcsh",
+    "ash",
+    "busybox",
+    "env",
+    "perl",
+    "ruby",
+    "node",
+    "nodejs",
+    "php",
+    "lua",
+    "tclsh",
+    "pwsh",
+    "osascript",
 ];
 
 /// Windows: programs that join their remaining arguments into one command line and run it
@@ -133,7 +164,10 @@ fn program_base(word: &str) -> String {
         return base.to_string();
     }
     let lower = base.to_ascii_lowercase();
-    [".exe", ".com", ".cmd", ".bat"].iter().find_map(|e| lower.strip_suffix(e)).map_or_else(|| lower.clone(), str::to_string)
+    [".exe", ".com", ".cmd", ".bat"]
+        .iter()
+        .find_map(|e| lower.strip_suffix(e))
+        .map_or_else(|| lower.clone(), str::to_string)
 }
 
 fn is_shell_program(word: &str) -> bool {

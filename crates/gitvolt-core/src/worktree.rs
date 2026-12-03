@@ -1,6 +1,6 @@
 //! The worktree list, read in process (what `git worktree list --porcelain -z` prints).
 
-use crate::error::{gix_err, GbError};
+use crate::error::{GbError, gix_err};
 use gix::ObjectId;
 use std::path::{Path, PathBuf};
 
@@ -33,13 +33,41 @@ pub fn parse_worktree_list(out: &[u8]) -> Vec<Worktree> {
                 if let Some(wt) = cur.take() {
                     list.push(wt);
                 }
-                cur = Some(Worktree { path: crate::platform::fs::from_git_path(value), head: None, branch: None, is_main: list.is_empty(), bare: false, prunable: false, locked: false });
+                cur = Some(Worktree {
+                    path: crate::platform::fs::from_git_path(value),
+                    head: None,
+                    branch: None,
+                    is_main: list.is_empty(),
+                    bare: false,
+                    prunable: false,
+                    locked: false,
+                });
             }
-            "HEAD" => if let Some(wt) = cur.as_mut() { wt.head = ObjectId::from_hex(value.as_bytes()).ok().filter(|id| !id.is_null()) },
-            "branch" => if let Some(wt) = cur.as_mut() { wt.branch = Some(value.to_string()) },
-            "bare" => if let Some(wt) = cur.as_mut() { wt.bare = true },
-            "prunable" => if let Some(wt) = cur.as_mut() { wt.prunable = true },
-            "locked" => if let Some(wt) = cur.as_mut() { wt.locked = true },
+            "HEAD" => {
+                if let Some(wt) = cur.as_mut() {
+                    wt.head = ObjectId::from_hex(value.as_bytes()).ok().filter(|id| !id.is_null())
+                }
+            }
+            "branch" => {
+                if let Some(wt) = cur.as_mut() {
+                    wt.branch = Some(value.to_string())
+                }
+            }
+            "bare" => {
+                if let Some(wt) = cur.as_mut() {
+                    wt.bare = true
+                }
+            }
+            "prunable" => {
+                if let Some(wt) = cur.as_mut() {
+                    wt.prunable = true
+                }
+            }
+            "locked" => {
+                if let Some(wt) = cur.as_mut() {
+                    wt.locked = true
+                }
+            }
             _ => {}
         }
     }
@@ -68,7 +96,8 @@ pub async fn list_worktrees(cwd: &Path) -> Result<Vec<Worktree>, GbError> {
 /// its branch (the symbolic ref it ends at) and the commit, `None` while unborn. `locked`:
 /// a `locked` file; `prunable`: not locked, and its checkout's `.git` is gone.
 pub fn read_worktrees(repo: &gix::Repository) -> Result<Vec<Worktree>, GbError> {
-    let common = crate::platform::fs::canonicalize(repo.common_dir()).map_err(|e| GbError::new(crate::error::GbErrorKind::Io, format!("{}: {e}", repo.common_dir().display())))?;
+    let common = crate::platform::fs::canonicalize(repo.common_dir())
+        .map_err(|e| GbError::new(crate::error::GbErrorKind::Io, format!("{}: {e}", repo.common_dir().display())))?;
     // The repository's own config file, read now (the handle's snapshot is from its opening).
     let config = gix::config::File::from_path_no_includes(common.join("config"), gix::config::Source::Local).ok();
     let bare = config.as_ref().and_then(|c| c.boolean("core.bare").ok().flatten()).unwrap_or(false);
@@ -86,9 +115,16 @@ pub fn read_worktrees(repo: &gix::Repository) -> Result<Vec<Worktree>, GbError> 
             if dot_git.is_empty() {
                 continue;
             }
-            let dot_git = if Path::new(dot_git).is_absolute() { PathBuf::from(dot_git) } else { forgiving_realpath(&dir.join(dot_git)) };
+            let dot_git = if Path::new(dot_git).is_absolute() {
+                PathBuf::from(dot_git)
+            } else {
+                forgiving_realpath(&dir.join(dot_git))
+            };
             // (Windows: a relative one resolved above is spelled with `\`.)
-            let path = match dot_git.to_str().and_then(|s| s.strip_suffix("/.git").or_else(|| s.strip_suffix("\\.git").filter(|_| cfg!(windows)))) {
+            let path = match dot_git
+                .to_str()
+                .and_then(|s| s.strip_suffix("/.git").or_else(|| s.strip_suffix("\\.git").filter(|_| cfg!(windows))))
+            {
                 Some(p) => crate::platform::fs::from_git_path(p),
                 None => dot_git.clone(),
             };
@@ -161,14 +197,16 @@ pub(crate) async fn list_worktrees_cli(cli: &crate::git::GitCli, cwd: &Path) -> 
 mod tests {
     use super::*;
     use crate::log::CommandLog;
-    use crate::testing::{fixtures, isolated_git_env, TestRepo};
+    use crate::testing::{TestRepo, fixtures, isolated_git_env};
     use std::path::Path;
     use std::sync::Arc;
 
     #[test]
     fn parses_porcelain_z() {
         let sha = "a".repeat(40);
-        let raw = format!("worktree /r/main\0HEAD {sha}\0branch refs/heads/main\0\0worktree /r/wt x\0HEAD {sha}\0detached\0prunable gitdir file points to non-existent location\0\0");
+        let raw = format!(
+            "worktree /r/main\0HEAD {sha}\0branch refs/heads/main\0\0worktree /r/wt x\0HEAD {sha}\0detached\0prunable gitdir file points to non-existent location\0\0"
+        );
         let wts = parse_worktree_list(raw.as_bytes());
         assert_eq!(wts.len(), 2);
         assert!(wts[0].is_main && !wts[1].is_main);

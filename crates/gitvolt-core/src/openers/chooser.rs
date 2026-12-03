@@ -43,15 +43,25 @@ impl std::fmt::Display for PortalError {
 /// the connection dropping out) logs why and runs `fallback` instead; a timeout logs and does
 /// nothing further, since the portal may still open its dialog on its own (falling back
 /// here would risk a double open).
-pub fn open_with(file: &Path, portal: impl FnOnce(&Path) -> Result<(), PortalError>, fallback: impl FnOnce(&Path) -> Result<(), GbError>) -> Result<(), GbError> {
+pub fn open_with(
+    file: &Path,
+    portal: impl FnOnce(&Path) -> Result<(), PortalError>,
+    fallback: impl FnOnce(&Path) -> Result<(), GbError>,
+) -> Result<(), GbError> {
     match portal(file) {
         Ok(()) => Ok(()),
         Err(PortalError::TimedOut) => {
-            tracing::warn!("the Open With portal for {} didn't answer in time; not falling back, in case it still opens its own dialog", file.display());
+            tracing::warn!(
+                "the Open With portal for {} didn't answer in time; not falling back, in case it still opens its own dialog",
+                file.display()
+            );
             Ok(())
         }
         Err(PortalError::Failed(why)) | Err(PortalError::Disconnected(why)) => {
-            tracing::warn!("the Open With portal isn't available ({why}); opening {} with xdg-open instead", file.display());
+            tracing::warn!(
+                "the Open With portal isn't available ({why}); opening {} with xdg-open instead",
+                file.display()
+            );
             fallback(file)
         }
     }
@@ -62,7 +72,11 @@ pub fn open_with(file: &Path, portal: impl FnOnce(&Path) -> Result<(), PortalErr
 /// wedged every later "Other…" behind it; now the connect itself is timed, and the lock is held
 /// only to read or store the result, never while connecting.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn shared<T: Clone + Send + 'static>(slot: &std::sync::Mutex<Option<T>>, make: impl FnOnce() -> Result<T, PortalError> + Send + 'static, timeout: std::time::Duration) -> Result<T, PortalError> {
+pub(crate) fn shared<T: Clone + Send + 'static>(
+    slot: &std::sync::Mutex<Option<T>>,
+    make: impl FnOnce() -> Result<T, PortalError> + Send + 'static,
+    timeout: std::time::Duration,
+) -> Result<T, PortalError> {
     {
         let held = slot.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(v) = held.as_ref() {
@@ -112,7 +126,10 @@ pub(crate) fn forget_on_disconnect<T>(slot: &std::sync::Mutex<Option<T>>, why: &
 /// `PortalError::TimedOut` tells the caller not to treat a timeout the same as a definite failure
 /// (see `open_with`).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn with_timeout<T: Send + 'static>(call: impl FnOnce() -> Result<T, PortalError> + Send + 'static, timeout: std::time::Duration) -> Result<T, PortalError> {
+pub(crate) fn with_timeout<T: Send + 'static>(
+    call: impl FnOnce() -> Result<T, PortalError> + Send + 'static,
+    timeout: std::time::Duration,
+) -> Result<T, PortalError> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(call());
@@ -144,7 +161,7 @@ pub fn system_chooser(hook: super::ChildEnvHook) -> Option<Chooser> {
 
 #[cfg(target_os = "linux")]
 pub(crate) mod linux {
-    use super::super::{find_in_path, spawn_detached_with, LaunchCommand};
+    use super::super::{LaunchCommand, find_in_path, spawn_detached_with};
     use super::PortalError;
     use crate::error::{GbError, GbErrorKind};
     use std::collections::HashMap;
@@ -169,7 +186,11 @@ pub(crate) mod linux {
     /// an ordinary failure, not `PortalError::TimedOut`: no request has been
     /// made yet, so there's no in-flight dialog a fallback could race.
     pub(crate) fn shared_bus() -> Result<zbus::blocking::Connection, PortalError> {
-        super::connect_timeout_is_a_failure(super::shared(&BUS, || zbus::blocking::Connection::session().map_err(classify_zbus_error), CALL_TIMEOUT))
+        super::connect_timeout_is_a_failure(super::shared(
+            &BUS,
+            || zbus::blocking::Connection::session().map_err(classify_zbus_error),
+            CALL_TIMEOUT,
+        ))
     }
 
     pub(crate) fn forget_bus_on_disconnect(why: &PortalError) {
@@ -202,10 +223,17 @@ pub(crate) mod linux {
         let bus = shared_bus()?;
         let result = super::with_timeout(
             move || {
-                let options: HashMap<&str, Value<'_>> = HashMap::from([("ask", Value::from(true)), ("writable", Value::from(false))]);
-                bus.call_method(Some("org.freedesktop.portal.Desktop"), "/org/freedesktop/portal/desktop", Some("org.freedesktop.portal.OpenURI"), "OpenFile", &("", Fd::from(&f), options))
-                    .map(|_| ())
-                    .map_err(classify_zbus_error)
+                let options: HashMap<&str, Value<'_>> =
+                    HashMap::from([("ask", Value::from(true)), ("writable", Value::from(false))]);
+                bus.call_method(
+                    Some("org.freedesktop.portal.Desktop"),
+                    "/org/freedesktop/portal/desktop",
+                    Some("org.freedesktop.portal.OpenURI"),
+                    "OpenFile",
+                    &("", Fd::from(&f), options),
+                )
+                .map(|_| ())
+                .map_err(classify_zbus_error)
             },
             CALL_TIMEOUT,
         );
@@ -217,8 +245,12 @@ pub(crate) mod linux {
 
     /// `xdg-open <file>`: the default app, when the portal can't ask.
     pub(super) fn xdg_open(file: &Path, hook: &dyn Fn(&mut std::process::Command)) -> Result<(), GbError> {
-        let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).collect()).unwrap_or_default();
-        let program = find_in_path(&path, "xdg-open").ok_or_else(|| GbError::new(GbErrorKind::NotFound, "neither the Open With portal nor xdg-open is available"))?;
+        let path: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).collect())
+            .unwrap_or_default();
+        let program = find_in_path(&path, "xdg-open").ok_or_else(|| {
+            GbError::new(GbErrorKind::NotFound, "neither the Open With portal nor xdg-open is available")
+        })?;
         spawn_detached_with(&LaunchCommand { program, args: vec![file.into()] }, hook)
     }
 }
@@ -228,8 +260,8 @@ mod tests {
     use super::*;
     use crate::error::GbErrorKind;
     use std::cell::RefCell;
-    use std::sync::atomic::{AtomicI32, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicI32, Ordering};
 
     /// The portal cancels a caller's requests when its bus connection goes away,
     /// so the connection is made once and kept for the process lifetime. A failed
@@ -263,7 +295,11 @@ mod tests {
             *SLOT.lock().unwrap() = Some(99);
             Ok(1)
         };
-        assert_eq!(shared(&SLOT, make, std::time::Duration::from_secs(1)), Ok(99), "the value stored while we were connecting wins");
+        assert_eq!(
+            shared(&SLOT, make, std::time::Duration::from_secs(1)),
+            Ok(99),
+            "the value stored while we were connecting wins"
+        );
         assert_eq!(*SLOT.lock().unwrap(), Some(99), "our own freshly-made value (1) must not overwrite it");
     }
 
@@ -289,14 +325,24 @@ mod tests {
     fn a_connect_timeout_becomes_an_ordinary_failure() {
         assert!(matches!(connect_timeout_is_a_failure::<i32>(Err(PortalError::TimedOut)), Err(PortalError::Failed(_))));
         assert_eq!(connect_timeout_is_a_failure(Ok(5)), Ok(5));
-        assert_eq!(connect_timeout_is_a_failure::<i32>(Err(PortalError::Failed("x".into()))), Err(PortalError::Failed("x".into())));
-        assert_eq!(connect_timeout_is_a_failure::<i32>(Err(PortalError::Disconnected("x".into()))), Err(PortalError::Disconnected("x".into())), "not a connect timeout: passed through unchanged");
+        assert_eq!(
+            connect_timeout_is_a_failure::<i32>(Err(PortalError::Failed("x".into()))),
+            Err(PortalError::Failed("x".into()))
+        );
+        assert_eq!(
+            connect_timeout_is_a_failure::<i32>(Err(PortalError::Disconnected("x".into()))),
+            Err(PortalError::Disconnected("x".into())),
+            "not a connect timeout: passed through unchanged"
+        );
     }
 
     #[test]
     fn a_portal_call_that_doesnt_answer_in_time_is_given_up() {
         assert_eq!(with_timeout(|| Ok(()), std::time::Duration::from_secs(5)), Ok(()));
-        assert_eq!(with_timeout(|| Err::<(), _>(PortalError::Failed("denied".into())), std::time::Duration::from_secs(5)), Err(PortalError::Failed("denied".into())));
+        assert_eq!(
+            with_timeout(|| Err::<(), _>(PortalError::Failed("denied".into())), std::time::Duration::from_secs(5)),
+            Err(PortalError::Failed("denied".into()))
+        );
         let slow = with_timeout(
             || {
                 std::thread::sleep(std::time::Duration::from_millis(500));
@@ -312,12 +358,22 @@ mod tests {
     #[test]
     fn classify_zbus_error_keys_off_the_io_error_kind() {
         use linux::classify_zbus_error;
-        let broken = zbus::Error::InputOutput(std::sync::Arc::new(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "x")));
+        let broken =
+            zbus::Error::InputOutput(std::sync::Arc::new(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "x")));
         assert!(matches!(classify_zbus_error(broken), PortalError::Disconnected(_)));
-        let reset = zbus::Error::InputOutput(std::sync::Arc::new(std::io::Error::new(std::io::ErrorKind::ConnectionReset, "x")));
+        let reset = zbus::Error::InputOutput(std::sync::Arc::new(std::io::Error::new(
+            std::io::ErrorKind::ConnectionReset,
+            "x",
+        )));
         assert!(matches!(classify_zbus_error(reset), PortalError::Disconnected(_)));
-        let denied = zbus::Error::InputOutput(std::sync::Arc::new(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "x")));
-        assert!(matches!(classify_zbus_error(denied), PortalError::Failed(_)), "an unrelated I/O error kind isn't a disconnect");
+        let denied = zbus::Error::InputOutput(std::sync::Arc::new(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "x",
+        )));
+        assert!(
+            matches!(classify_zbus_error(denied), PortalError::Failed(_)),
+            "an unrelated I/O error kind isn't a disconnect"
+        );
         assert!(matches!(classify_zbus_error(zbus::Error::InterfaceNotFound), PortalError::Failed(_)));
     }
 
@@ -325,7 +381,18 @@ mod tests {
     fn the_portal_is_used_when_it_answers() {
         let fell_back = RefCell::new(false);
         let asked = RefCell::new(None);
-        open_with(Path::new("/w/a.php"), |f| { *asked.borrow_mut() = Some(f.to_path_buf()); Ok(()) }, |_| { *fell_back.borrow_mut() = true; Ok(()) }).unwrap();
+        open_with(
+            Path::new("/w/a.php"),
+            |f| {
+                *asked.borrow_mut() = Some(f.to_path_buf());
+                Ok(())
+            },
+            |_| {
+                *fell_back.borrow_mut() = true;
+                Ok(())
+            },
+        )
+        .unwrap();
         assert_eq!(asked.into_inner().as_deref(), Some(Path::new("/w/a.php")));
         assert!(!fell_back.into_inner());
     }
@@ -333,9 +400,22 @@ mod tests {
     #[test]
     fn without_the_portal_it_falls_back_and_reports_the_fallbacks_failure() {
         let fell_back = RefCell::new(None);
-        open_with(Path::new("/w/a.php"), |_| Err(PortalError::Failed("org.freedesktop.DBus.Error.ServiceUnknown".into())), |f| { *fell_back.borrow_mut() = Some(f.to_path_buf()); Ok(()) }).unwrap();
+        open_with(
+            Path::new("/w/a.php"),
+            |_| Err(PortalError::Failed("org.freedesktop.DBus.Error.ServiceUnknown".into())),
+            |f| {
+                *fell_back.borrow_mut() = Some(f.to_path_buf());
+                Ok(())
+            },
+        )
+        .unwrap();
         assert_eq!(fell_back.into_inner().as_deref(), Some(Path::new("/w/a.php")));
-        let err = open_with(Path::new("/w/a.php"), |_| Err(PortalError::Failed("no bus".into())), |_| Err(GbError::new(GbErrorKind::NotFound, "no xdg-open"))).unwrap_err();
+        let err = open_with(
+            Path::new("/w/a.php"),
+            |_| Err(PortalError::Failed("no bus".into())),
+            |_| Err(GbError::new(GbErrorKind::NotFound, "no xdg-open")),
+        )
+        .unwrap_err();
         assert_eq!(err.kind, GbErrorKind::NotFound);
     }
 
@@ -344,7 +424,15 @@ mod tests {
     #[test]
     fn a_disconnected_bus_also_falls_back() {
         let fell_back = RefCell::new(false);
-        open_with(Path::new("/w/a.php"), |_| Err(PortalError::Disconnected("broken pipe".into())), |_| { *fell_back.borrow_mut() = true; Ok(()) }).unwrap();
+        open_with(
+            Path::new("/w/a.php"),
+            |_| Err(PortalError::Disconnected("broken pipe".into())),
+            |_| {
+                *fell_back.borrow_mut() = true;
+                Ok(())
+            },
+        )
+        .unwrap();
         assert!(fell_back.into_inner());
     }
 
@@ -353,7 +441,15 @@ mod tests {
     #[test]
     fn a_timed_out_portal_call_never_falls_back() {
         let fell_back = RefCell::new(false);
-        open_with(Path::new("/w/a.php"), |_| Err(PortalError::TimedOut), |_| { *fell_back.borrow_mut() = true; Ok(()) }).unwrap();
+        open_with(
+            Path::new("/w/a.php"),
+            |_| Err(PortalError::TimedOut),
+            |_| {
+                *fell_back.borrow_mut() = true;
+                Ok(())
+            },
+        )
+        .unwrap();
         assert!(!fell_back.into_inner(), "a timeout must not trigger the xdg-open fallback");
     }
 

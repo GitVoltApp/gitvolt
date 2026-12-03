@@ -89,7 +89,8 @@ pub fn https_prompt_origin(prompt: &str) -> Option<String> {
 /// in the order the op reaches them. `None` when that one isn't `set-url`'s to switch.
 pub fn tied_remote<'a>(remotes: &'a [OpRemote], origin: &str) -> Option<&'a OpRemote> {
     let https = |u: &str| u.trim().get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"));
-    let first = remotes.iter().find(|r| https(&r.url) && crate::remotes::forge_host(&r.url).as_deref() == Some(origin))?;
+    let first =
+        remotes.iter().find(|r| https(&r.url) && crate::remotes::forge_host(&r.url).as_deref() == Some(origin))?;
     first.settable.then_some(first)
 }
 
@@ -246,7 +247,9 @@ impl AskpassServer {
             let mut pending = self.pending();
             match pending.get(&prompt) {
                 None => return Err(GbError::new(GbErrorKind::InvalidInput, format!("no pending prompt {prompt}"))),
-                Some(p) if p.ssh.is_none() => return Err(GbError::new(GbErrorKind::InvalidInput, "This prompt can't switch to SSH")),
+                Some(p) if p.ssh.is_none() => {
+                    return Err(GbError::new(GbErrorKind::InvalidInput, "This prompt can't switch to SSH"));
+                }
                 Some(_) => pending.remove(&prompt).expect("checked above"),
             }
         };
@@ -265,7 +268,9 @@ impl AskpassServer {
         let origin = https_prompt_origin(text)?;
         let remote = tied_remote(&entry.remotes(), &origin)?.clone();
         let forge = match self.forge_ssh_url.get() {
-            Some(f) => tokio::time::timeout(std::time::Duration::from_secs(2), f(remote.url.clone())).await.ok().flatten(),
+            Some(f) => {
+                tokio::time::timeout(std::time::Duration::from_secs(2), f(remote.url.clone())).await.ok().flatten()
+            }
             None => None,
         };
         let url = forge.or_else(|| crate::remotes::ssh_url_from_https(&remote.url))?;
@@ -327,7 +332,14 @@ impl AskpassServer {
         let id = self.next_prompt.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending().insert(id, Pending { tx, op, ssh: ssh.clone() });
-        self.bus.emit(AppEvent::AuthWaiting { prompt: id, op, repo: entry.repo, secret: is_secret(&text), text: crate::redact::redact(&text), ssh });
+        self.bus.emit(AppEvent::AuthWaiting {
+            prompt: id,
+            op,
+            repo: entry.repo,
+            secret: is_secret(&text),
+            text: crate::redact::redact(&text),
+            ssh,
+        });
         // Also runs if this future is dropped (the client hung up): the modal always closes.
         let _resolved = Resolved { server: self, id };
         tokio::select! {

@@ -1,6 +1,6 @@
 //! `forge.json` v1 and the `forge_lab` fixture.
 
-use gitvolt_core::testing::{isolated_git_env, TestRepo};
+use gitvolt_core::testing::{TestRepo, isolated_git_env};
 use gitvolt_harness::forge_seed;
 use std::path::Path;
 use std::process::Command;
@@ -17,7 +17,10 @@ fn forge_lab_has_an_mr_of_every_kind_against_its_origin() {
     let r = TestRepo::init_at(dir.path());
     gitvolt_harness::forge_lab::build(&r);
     let f = forge_seed::read(dir.path()).expect("forge.json");
-    assert_eq!((f.version, f.host.as_str(), f.project.as_str(), f.me.as_str()), (1, "gitlab.example.com", "orbital/forge-lab", "you"));
+    assert_eq!(
+        (f.version, f.host.as_str(), f.project.as_str(), f.me.as_str()),
+        (1, "gitlab.example.com", "orbital/forge-lab", "you")
+    );
     assert!(f.gitlab.tokens.is_empty(), "no token in a fixture");
     assert_eq!(git(r.path(), &["remote", "get-url", "origin"]), "https://gitlab.example.com/orbital/forge-lab.git");
     let origin = dir.path().join("origin.git");

@@ -4,7 +4,10 @@ use crate::remotes::HostKind;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub use gitvolt_graph::{ForkDetection, ForkPayload, GraphPayload, GraphWorktree, HeadPayload, RefLabel, RemoteRefLabel, RowPayload, TagAnnotation, WipPayload};
+pub use gitvolt_graph::{
+    ForkDetection, ForkPayload, GraphPayload, GraphWorktree, HeadPayload, RefLabel, RemoteRefLabel, RowPayload,
+    TagAnnotation, WipPayload,
+};
 
 /// A commit's complete message, fetched on demand (`Request::CommitMessage`) rather than carried
 /// by every graph row: the full-message tooltip and the details panel use it.
@@ -92,13 +95,21 @@ pub struct RemotePayload {
 pub enum BlobSource {
     /// The side doesn't exist (an added or deleted file).
     Absent,
-    Object { oid: String },
+    Object {
+        oid: String,
+    },
     /// A gitlink; shown as `Subproject commit <oid>`, like git.
-    Submodule { oid: String },
+    Submodule {
+        oid: String,
+    },
     /// The file at `commit` (File View of an unchanged file).
-    AtCommit { commit: String },
+    AtCommit {
+        commit: String,
+    },
     /// The file in a worktree (WIP and compare-with-working-tree).
-    Worktree { worktree: String },
+    Worktree {
+        worktree: String,
+    },
 }
 
 /// An unmerged path's conflict, from `git status`'s two-letter code.

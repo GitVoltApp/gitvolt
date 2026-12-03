@@ -1,4 +1,4 @@
-use crate::lfs::tests::{pointer_text, OID};
+use crate::lfs::tests::{OID, pointer_text};
 use crate::testing::state::RepoState;
 use crate::write::test_support::{call, journal_step, open, open_at, repo, wt};
 use serde_json::json;
@@ -63,7 +63,8 @@ fn lfs_api(dir: &Path, data: &Path, object: Option<String>) -> crate::api::Api {
     if let Some(o) = object {
         env.push(("FAKE_LFS_OBJECT".into(), o.into()));
     }
-    crate::api::Api::new(GitCli::new(std::sync::Arc::new(CommandLog::new(100))).with_env(env), None).with_data_dir(data.to_path_buf())
+    crate::api::Api::new(GitCli::new(std::sync::Arc::new(CommandLog::new(100))).with_env(env), None)
+        .with_data_dir(data.to_path_buf())
 }
 
 fn log(dir: &Path) -> String {
@@ -77,11 +78,16 @@ async fn track_and_untrack_edit_gitattributes_and_undo() {
     let r = repo();
     let id = open(&api, &r).await;
     let before = RepoState::capture(&r);
-    let res = call(&api, "lfsTrack", json!({ "repo": id, "worktree": wt(r.path()), "pattern": "*.psd" })).await.unwrap();
+    let res =
+        call(&api, "lfsTrack", json!({ "repo": id, "worktree": wt(r.path()), "pattern": "*.psd" })).await.unwrap();
     assert_eq!(res["journal"]["undo"]["label"], "track *.psd with LFS");
-    assert_eq!(std::fs::read_to_string(r.path().join(".gitattributes")).unwrap(), "*.psd filter=lfs diff=lfs merge=lfs -text\n");
+    assert_eq!(
+        std::fs::read_to_string(r.path().join(".gitattributes")).unwrap(),
+        "*.psd filter=lfs diff=lfs merge=lfs -text\n"
+    );
     assert!(r.git(&["status", "--porcelain"]).contains("?? .gitattributes"), "it shows as a change");
-    let again = call(&api, "lfsTrack", json!({ "repo": id, "worktree": wt(r.path()), "pattern": "*.psd" })).await.unwrap_err();
+    let again =
+        call(&api, "lfsTrack", json!({ "repo": id, "worktree": wt(r.path()), "pattern": "*.psd" })).await.unwrap_err();
     assert!(again.message.contains("already tracked"), "{}", again.message);
     let after = RepoState::capture(&r);
     journal_step(&api, id, r.path(), "undo").await.unwrap();
@@ -91,12 +97,17 @@ async fn track_and_untrack_edit_gitattributes_and_undo() {
 
     r.git(&["add", ".gitattributes"]);
     r.git(&["commit", "-qm", "lfs"]);
-    let res = call(&api, "lfsUntrack", json!({ "repo": id, "worktree": wt(r.path()), "pattern": "*.psd" })).await.unwrap();
+    let res =
+        call(&api, "lfsUntrack", json!({ "repo": id, "worktree": wt(r.path()), "pattern": "*.psd" })).await.unwrap();
     assert_eq!(res["journal"]["undo"]["label"], "stop tracking *.psd with LFS");
     assert_eq!(std::fs::read_to_string(r.path().join(".gitattributes")).unwrap(), "");
-    let none = call(&api, "lfsUntrack", json!({ "repo": id, "worktree": wt(r.path()), "pattern": "*.png" })).await.unwrap_err();
+    let none = call(&api, "lfsUntrack", json!({ "repo": id, "worktree": wt(r.path()), "pattern": "*.png" }))
+        .await
+        .unwrap_err();
     assert!(none.message.contains("No .gitattributes line"), "{}", none.message);
-    let bad = call(&api, "lfsTrack", json!({ "repo": id, "worktree": wt(r.path()), "pattern": "--global" })).await.unwrap_err();
+    let bad = call(&api, "lfsTrack", json!({ "repo": id, "worktree": wt(r.path()), "pattern": "--global" }))
+        .await
+        .unwrap_err();
     assert_eq!(bad.kind, crate::error::GbErrorKind::InvalidInput);
 }
 
@@ -115,19 +126,52 @@ async fn download_fetches_one_file_at_its_commits_and_checks_out_a_pointer() {
     r.git(&["commit", "-qm", "pointer"]);
     let head = r.git(&["rev-parse", "HEAD"]);
     let id = open(&api, &r).await;
-    let res = call(&api, "lfsDownload", json!({ "repo": id, "worktree": wt(r.path()), "path": "art/logo.psd", "refs": [head], "oids": [OID] })).await.unwrap();
+    let res = call(
+        &api,
+        "lfsDownload",
+        json!({ "repo": id, "worktree": wt(r.path()), "path": "art/logo.psd", "refs": [head], "oids": [OID] }),
+    )
+    .await
+    .unwrap();
     assert_eq!(res["outcome"]["missing"], json!([]));
     assert_eq!(log(tmp.path()), format!("fetch --include art/logo.psd origin {head}\ncheckout -- art/logo.psd\n"));
-    call(&api, "lfsDownload", json!({ "repo": id, "worktree": wt(r.path()), "path": "art/logo[1].psd", "refs": [head], "oids": [] })).await.unwrap();
+    call(
+        &api,
+        "lfsDownload",
+        json!({ "repo": id, "worktree": wt(r.path()), "path": "art/logo[1].psd", "refs": [head], "oids": [] }),
+    )
+    .await
+    .unwrap();
     let escaped = format!("fetch --include {p} origin {head}\ncheckout -- {p}\n", p = r"art/logo\[1\].psd");
     assert!(log(tmp.path()).ends_with(&escaped), "glob characters are escaped: {}", log(tmp.path()));
-    let comma = call(&api, "lfsDownload", json!({ "repo": id, "worktree": wt(r.path()), "path": "a,b.psd", "refs": [], "oids": [] })).await.unwrap_err();
+    let comma = call(
+        &api,
+        "lfsDownload",
+        json!({ "repo": id, "worktree": wt(r.path()), "path": "a,b.psd", "refs": [], "oids": [] }),
+    )
+    .await
+    .unwrap_err();
     assert!(comma.message.contains("comma"), "never widened to every file: {}", comma.message);
     let other = "b".repeat(64);
-    let res = call(&api, "lfsDownload", json!({ "repo": id, "worktree": wt(r.path()), "path": "a.txt", "refs": [], "oids": [other] })).await.unwrap();
+    let res = call(
+        &api,
+        "lfsDownload",
+        json!({ "repo": id, "worktree": wt(r.path()), "path": "a.txt", "refs": [], "oids": [other] }),
+    )
+    .await
+    .unwrap();
     assert_eq!(res["outcome"]["missing"], json!([other]), "the remote didn't have it");
-    assert!(log(tmp.path()).ends_with("fetch --include a.txt\n"), "no refs: HEAD's, with no remote; a.txt isn't a pointer, so no checkout");
-    let bad = call(&api, "lfsDownload", json!({ "repo": id, "worktree": wt(r.path()), "path": "a.txt", "refs": ["HEAD"], "oids": [] })).await.unwrap_err();
+    assert!(
+        log(tmp.path()).ends_with("fetch --include a.txt\n"),
+        "no refs: HEAD's, with no remote; a.txt isn't a pointer, so no checkout"
+    );
+    let bad = call(
+        &api,
+        "lfsDownload",
+        json!({ "repo": id, "worktree": wt(r.path()), "path": "a.txt", "refs": ["HEAD"], "oids": [] }),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(bad.kind, crate::error::GbErrorKind::InvalidInput, "refs are commit ids");
 }
 
@@ -142,7 +186,10 @@ async fn fetch_and_pull_run_git_lfs_and_are_not_journaled() {
     // git-lfs isn't set up here (no `git lfs install`): the pull fetches, and says the
     // checkout was skipped.
     let status = call(&api, "lfsStatus", json!({ "repo": id })).await.unwrap();
-    assert_eq!((status["used"].as_bool(), status["version"].as_str(), status["filter"].as_bool()), (Some(false), Some("3.9.9"), Some(false)));
+    assert_eq!(
+        (status["used"].as_bool(), status["version"].as_str(), status["filter"].as_bool()),
+        (Some(false), Some("3.9.9"), Some(false))
+    );
     let res = call(&api, "lfsPull", json!({ "repo": id, "worktree": wt(r.path()) })).await.unwrap();
     assert_eq!(res["outcome"]["notSetUp"], true);
     assert_eq!(log(tmp.path()), "fetch \nfetch \n");
@@ -163,7 +210,10 @@ async fn the_git_lfs_version_is_read_once_unless_rechecked() {
     assert_eq!(call(&api, "lfsStatus", json!({ "repo": id })).await.unwrap()["version"], "3.9.9");
     std::fs::remove_file(tmp.path().join("bin/git-lfs")).unwrap();
     assert_eq!(call(&api, "lfsStatus", json!({ "repo": id })).await.unwrap()["version"], "3.9.9", "cached");
-    assert!(call(&api, "lfsStatus", json!({ "repo": id, "recheck": true })).await.unwrap()["version"].is_null(), "read again: gone");
+    assert!(
+        call(&api, "lfsStatus", json!({ "repo": id, "recheck": true })).await.unwrap()["version"].is_null(),
+        "read again: gone"
+    );
     assert!(call(&api, "lfsStatus", json!({ "repo": id })).await.unwrap()["version"].is_null());
 }
 
@@ -200,16 +250,29 @@ mod real {
 
     /// Files under `d`, recursively.
     fn walk_count(d: &Path) -> usize {
-        std::fs::read_dir(d).map(|rd| rd.flatten().map(|e| if e.path().is_dir() { walk_count(&e.path()) } else { 1 }).sum()).unwrap_or(0)
+        std::fs::read_dir(d)
+            .map(|rd| rd.flatten().map(|e| if e.path().is_dir() { walk_count(&e.path()) } else { 1 }).sum())
+            .unwrap_or(0)
     }
 
     fn path_with(bin: &Path) -> std::ffi::OsString {
-        std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()))).unwrap()
+        std::env::join_paths(
+            std::iter::once(bin.to_path_buf())
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())),
+        )
+        .unwrap()
     }
 
     /// `git <args>` in `dir`, isolated, with git-lfs on PATH; its stdout, or a panic.
     fn git(bin: &Path, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
-        let out = Command::new("git").current_dir(dir).args(args).envs(crate::testing::isolated_git_env()).env("PATH", path_with(bin)).envs(env.iter().copied()).output().unwrap();
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .envs(crate::testing::isolated_git_env())
+            .env("PATH", path_with(bin))
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim_end().to_string()
     }
@@ -219,7 +282,8 @@ mod real {
         use crate::log::CommandLog;
         let mut env = crate::testing::isolated_git_env();
         env.push(("PATH".into(), path_with(bin)));
-        crate::api::Api::new(GitCli::new(std::sync::Arc::new(CommandLog::new(100))).with_env(env), None).with_data_dir(data.to_path_buf())
+        crate::api::Api::new(GitCli::new(std::sync::Arc::new(CommandLog::new(100))).with_env(env), None)
+            .with_data_dir(data.to_path_buf())
     }
 
     #[tokio::test]
@@ -235,15 +299,25 @@ mod real {
         git(&bin, r.path(), &["lfs", "install", "--local"], &[]);
         assert_eq!(call(&api, "lfsStatus", json!({ "repo": id })).await.unwrap()["filter"], true);
         call(&api, "lfsTrack", json!({ "repo": id, "worktree": wt(r.path()), "pattern": "*.psd" })).await.unwrap();
-        assert_eq!(std::fs::read_to_string(r.path().join(".gitattributes")).unwrap(), "*.psd filter=lfs diff=lfs merge=lfs -text\n");
-        let again = call(&api, "lfsTrack", json!({ "repo": id, "worktree": wt(r.path()), "pattern": "*.psd" })).await.unwrap_err();
+        assert_eq!(
+            std::fs::read_to_string(r.path().join(".gitattributes")).unwrap(),
+            "*.psd filter=lfs diff=lfs merge=lfs -text\n"
+        );
+        let again = call(&api, "lfsTrack", json!({ "repo": id, "worktree": wt(r.path()), "pattern": "*.psd" }))
+            .await
+            .unwrap_err();
         assert!(again.message.contains("already tracked"), "git-lfs exits 0 and changes nothing: {}", again.message);
-        let none = call(&api, "lfsUntrack", json!({ "repo": id, "worktree": wt(r.path()), "pattern": "*.png" })).await.unwrap_err();
+        let none = call(&api, "lfsUntrack", json!({ "repo": id, "worktree": wt(r.path()), "pattern": "*.png" }))
+            .await
+            .unwrap_err();
         assert!(none.message.contains("No .gitattributes line"), "{}", none.message);
         call(&api, "lfsUntrack", json!({ "repo": id, "worktree": wt(r.path()), "pattern": "*.psd" })).await.unwrap();
         assert_eq!(std::fs::read_to_string(r.path().join(".gitattributes")).unwrap(), "");
         journal_step(&api, id, r.path(), "undo").await.unwrap();
-        assert_eq!(std::fs::read_to_string(r.path().join(".gitattributes")).unwrap(), "*.psd filter=lfs diff=lfs merge=lfs -text\n");
+        assert_eq!(
+            std::fs::read_to_string(r.path().join(".gitattributes")).unwrap(),
+            "*.psd filter=lfs diff=lfs merge=lfs -text\n"
+        );
     }
 
     /// A published repository with three LFS files, and a clone that has them as pointers:
@@ -275,7 +349,10 @@ mod real {
         let b = root.join("b");
         git(&bin, &b, &["config", "lfs.standalonetransferagent", "lfs-standalone-file"], &[]);
         git(&bin, &b, &["lfs", "install", "--local"], &[]);
-        assert!(std::fs::read_to_string(b.join("art/logo.psd")).unwrap().starts_with("version https://git-lfs"), "cloned as pointers");
+        assert!(
+            std::fs::read_to_string(b.join("art/logo.psd")).unwrap().starts_with("version https://git-lfs"),
+            "cloned as pointers"
+        );
         let head = git(&bin, &b, &["rev-parse", "HEAD"], &[]);
         let oid = |bytes: &[u8]| sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
 
@@ -289,7 +366,10 @@ mod real {
         assert_eq!(count(), 1, "only logo[1]'s object is fetched (escaped: not logo1's)");
         assert_eq!(res["outcome"]["missing"], json!([]));
         assert_eq!(std::fs::read(b.join("art/logo[1].psd")).unwrap(), b"the other logo");
-        assert!(std::fs::read_to_string(b.join("art/logo1.psd")).unwrap().starts_with("version https://git-lfs"), "logo[1] isn't a glob for logo1");
+        assert!(
+            std::fs::read_to_string(b.join("art/logo1.psd")).unwrap().starts_with("version https://git-lfs"),
+            "logo[1] isn't a glob for logo1"
+        );
         assert!(std::fs::read_to_string(b.join("art/logo.psd")).unwrap().starts_with("version https://git-lfs"));
         let mut phases = Vec::new();
         let mut output = Vec::new();
@@ -301,7 +381,10 @@ mod real {
                 Err(_) => break,
             }
         }
-        assert!(phases.iter().any(|(p, pc)| p == "Downloading LFS objects" && pc.is_some()), "git-lfs's progress reaches opProgress: {phases:?}, output {output:?}");
+        assert!(
+            phases.iter().any(|(p, pc)| p == "Downloading LFS objects" && pc.is_some()),
+            "git-lfs's progress reaches opProgress: {phases:?}, output {output:?}"
+        );
         assert_eq!(git(&bin, &b, &["status", "--porcelain"], &[]), "", "a checked-out LFS file isn't a change");
 
         // In the store by hand (no transfer needed): checked out all the same.
@@ -309,8 +392,17 @@ mod real {
         let store = b.join(".git/lfs/objects").join(&oid(logo)[..2]).join(&oid(logo)[2..4]);
         std::fs::create_dir_all(&store).unwrap();
         std::fs::write(store.join(oid(logo)), logo).unwrap();
-        call(&api, "lfsDownload", json!({ "repo": id, "worktree": wt(&b), "path": "art/logo.psd", "refs": [], "oids": [oid(logo)] })).await.unwrap();
+        call(
+            &api,
+            "lfsDownload",
+            json!({ "repo": id, "worktree": wt(&b), "path": "art/logo.psd", "refs": [], "oids": [oid(logo)] }),
+        )
+        .await
+        .unwrap();
         assert_eq!(std::fs::read(b.join("art/logo.psd")).unwrap(), logo);
-        assert!(std::fs::read_to_string(b.join("art/logo1.psd")).unwrap().starts_with("version https://git-lfs"), "still only the one file");
+        assert!(
+            std::fs::read_to_string(b.join("art/logo1.psd")).unwrap().starts_with("version https://git-lfs"),
+            "still only the one file"
+        );
     }
 }

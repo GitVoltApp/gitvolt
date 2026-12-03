@@ -126,7 +126,11 @@ fn two_2000_path_entries_check_fast() {
     assert!(j.history(None, &None)[1].blocked.is_none());
     // This thread's own CPU time (`/proc/thread-self/schedstat`, ns), not the wall clock: every
     // test runs in parallel, and a loaded machine leaves a thread waiting. Best of 3.
-    let cpu = || std::fs::read_to_string("/proc/thread-self/schedstat").ok().and_then(|s| s.split_whitespace().next()?.parse::<u64>().ok());
+    let cpu = || {
+        std::fs::read_to_string("/proc/thread-self/schedstat")
+            .ok()
+            .and_then(|s| s.split_whitespace().next()?.parse::<u64>().ok())
+    };
     let took = (0..3)
         .map(|_| {
             let (wall, ns) = (std::time::Instant::now(), cpu());
@@ -144,23 +148,37 @@ fn two_2000_path_entries_check_fast() {
 #[test]
 fn ref_overlap_and_upstream_config_are_dependent_and_unrelated_refs_are_not() {
     let mut j = Journal::empty("/w");
-    let x = add(&mut j, "create branch x", UndoKind::MoveRefs, |e| e.refs = vec![RefMove { name: "refs/heads/x".into(), old: None, new: Some("a".into()) }]);
-    add(&mut j, "create branch y", UndoKind::MoveRefs, |e| e.refs = vec![RefMove { name: "refs/heads/y".into(), old: None, new: Some("a".into()) }]);
+    let x = add(&mut j, "create branch x", UndoKind::MoveRefs, |e| {
+        e.refs = vec![RefMove { name: "refs/heads/x".into(), old: None, new: Some("a".into()) }]
+    });
+    add(&mut j, "create branch y", UndoKind::MoveRefs, |e| {
+        e.refs = vec![RefMove { name: "refs/heads/y".into(), old: None, new: Some("a".into()) }]
+    });
     discard(&mut j, &["a.txt"]);
     assert!(j.out_of_order(x, None).is_ok(), "nothing later touched x");
-    add(&mut j, "set upstream of x", UndoKind::MoveRefs, |e| e.config = vec![ConfigChange { key: "branch.x.merge".into(), old: vec![], new: vec!["refs/heads/x".into()] }]);
+    add(&mut j, "set upstream of x", UndoKind::MoveRefs, |e| {
+        e.config = vec![ConfigChange { key: "branch.x.merge".into(), old: vec![], new: vec!["refs/heads/x".into()] }]
+    });
     let up = j.undo.last().unwrap().id;
-    add(&mut j, "move x", UndoKind::MoveRefs, |e| e.refs = vec![RefMove { name: "refs/heads/x".into(), old: Some("a".into()), new: Some("b".into()) }]);
+    add(&mut j, "move x", UndoKind::MoveRefs, |e| {
+        e.refs = vec![RefMove { name: "refs/heads/x".into(), old: Some("a".into()), new: Some("b".into()) }]
+    });
     assert_eq!(j.out_of_order(x, None).unwrap_err(), "A later action moved x");
-    add(&mut j, "set upstream again", UndoKind::MoveRefs, |e| e.config = vec![ConfigChange { key: "branch.x.merge".into(), old: vec!["refs/heads/x".into()], new: vec![] }]);
+    add(&mut j, "set upstream again", UndoKind::MoveRefs, |e| {
+        e.config = vec![ConfigChange { key: "branch.x.merge".into(), old: vec!["refs/heads/x".into()], new: vec![] }]
+    });
     assert_eq!(j.out_of_order(up, None).unwrap_err(), "A later action changed branch.x.merge");
 }
 
 #[test]
 fn a_checkout_onto_a_created_branch_depends_on_it() {
     let mut j = Journal::empty("/w");
-    let x = add(&mut j, "create branch x", UndoKind::MoveRefs, |e| e.refs = vec![RefMove { name: "refs/heads/x".into(), old: None, new: Some("a".into()) }]);
-    add(&mut j, "checkout x", UndoKind::Switch, |e| e.head_after = HeadState { branch: Some("x".into()), oid: Some("a".into()) });
+    let x = add(&mut j, "create branch x", UndoKind::MoveRefs, |e| {
+        e.refs = vec![RefMove { name: "refs/heads/x".into(), old: None, new: Some("a".into()) }]
+    });
+    add(&mut j, "checkout x", UndoKind::Switch, |e| {
+        e.head_after = HeadState { branch: Some("x".into()), oid: Some("a".into()) }
+    });
     assert_eq!(j.out_of_order(x, None).unwrap_err(), "A later action moved x");
 }
 
@@ -179,23 +197,32 @@ fn undeterminable_entries_refuse() {
     }
     let mut j = Journal::empty("/w");
     let a = discard(&mut j, &["a.txt"]);
-    j.begin(NewEntry { label: "running".into(), kind: OpKind::Commit, head_before: head("a"), undo: UndoKind::MoveRefs }, 0);
+    j.begin(
+        NewEntry { label: "running".into(), kind: OpKind::Commit, head_before: head("a"), undo: UndoKind::MoveRefs },
+        0,
+    );
     assert_eq!(j.out_of_order(a, None).unwrap_err(), "Another action is still running");
     let running = j.undo.last().unwrap().id;
     assert!(j.out_of_order(a, Some(running)).is_ok(), "its own entry is left out");
     // A checkout rewrote files it didn't list: any snapshot under it is dependent.
     let mut j = Journal::empty("/w");
     let a = discard(&mut j, &["a.txt"]);
-    add(&mut j, "checkout y", UndoKind::Switch, |e| e.head_after = HeadState { branch: Some("y".into()), oid: Some("b".into()) });
+    add(&mut j, "checkout y", UndoKind::Switch, |e| {
+        e.head_after = HeadState { branch: Some("y".into()), oid: Some("b".into()) }
+    });
     assert!(j.out_of_order(a, None).is_err());
 }
 
 #[test]
 fn only_restores_and_ref_moves_undo_out_of_order() {
     let mut j = Journal::empty("/w");
-    let sw = add(&mut j, "checkout y", UndoKind::Switch, |e| e.head_after = HeadState { branch: Some("y".into()), oid: Some("b".into()) });
+    let sw = add(&mut j, "checkout y", UndoKind::Switch, |e| {
+        e.head_after = HeadState { branch: Some("y".into()), oid: Some("b".into()) }
+    });
     let no_after = add(&mut j, "discard q", UndoKind::Restore, |e| e.before = Some(snap(&["q"])));
-    add(&mut j, "create branch z", UndoKind::MoveRefs, |e| e.refs = vec![RefMove { name: "refs/heads/z".into(), old: None, new: Some("a".into()) }]);
+    add(&mut j, "create branch z", UndoKind::MoveRefs, |e| {
+        e.refs = vec![RefMove { name: "refs/heads/z".into(), old: None, new: Some("a".into()) }]
+    });
     assert!(j.out_of_order(sw, None).is_err());
     assert!(j.out_of_order(no_after, None).is_err());
     assert_eq!(j.out_of_order(999, None).unwrap_err(), "The undo history changed; refreshed");

@@ -15,10 +15,19 @@ async fn a_named_stash_round_trips_with_its_split() {
     dirty(&r);
     let id = open(&env.api, &r).await;
     let before = RepoState::capture(&r);
-    let out = send(&env.api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "Fix x\n\nthe details"}})).await.unwrap();
+    let out = send(
+        &env.api,
+        json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "Fix x\n\nthe details"}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(out["outcome"]["status"], "stashed");
     assert_eq!(r.git(&["stash", "list", "--format=%gs"]), "On main: Fix x");
-    assert_eq!(r.git(&["show", "-s", "--format=%B", "refs/stash"]), "On main: Fix x\n\nthe details", "the stash commit keeps the whole message");
+    assert_eq!(
+        r.git(&["show", "-s", "--format=%B", "refs/stash"]),
+        "On main: Fix x\n\nthe details",
+        "the stash commit keeps the whole message"
+    );
     assert!(!r.path().join("c.txt").exists(), "untracked files are stashed too");
     assert_eq!(journal(&env.api, id, &r).await["undo"]["label"], "stash \"Fix x\"");
     undo_redo(&env.api, id, &r, &before, |after| {
@@ -29,7 +38,9 @@ async fn a_named_stash_round_trips_with_its_split() {
     .await;
     // Redo recorded the new oid: undo again applies that one.
     let s = journal(&env.api, id, &r).await;
-    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}})).await.unwrap();
+    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}}))
+        .await
+        .unwrap();
     assert_eq!(RepoState::capture(&r), before);
 }
 
@@ -38,15 +49,21 @@ async fn an_empty_message_names_the_branch_and_nothing_to_stash_is_no_entry() {
     let env = WriteEnv::new();
     let r = repo();
     let id = open(&env.api, &r).await;
-    let out = send(&env.api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": ""}})).await.unwrap();
+    let out = send(&env.api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": ""}}))
+        .await
+        .unwrap();
     assert_eq!(out["outcome"], json!({"status": "nothingToStash"}));
     assert!(journal(&env.api, id, &r).await["undo"].is_null());
     dirty(&r);
-    send(&env.api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "  "}})).await.unwrap();
+    send(&env.api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "  "}}))
+        .await
+        .unwrap();
     assert_eq!(r.git(&["stash", "list", "--format=%gs"]), "On main: WIP on main");
     r.git(&["stash", "pop", "-q", "--index"]);
     r.git(&["switch", "-q", "--detach", "HEAD"]);
-    send(&env.api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": ""}})).await.unwrap();
+    send(&env.api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": ""}}))
+        .await
+        .unwrap();
     assert!(r.git(&["stash", "list", "-1", "--format=%gs"]).ends_with(": WIP on (no branch)"));
 }
 
@@ -58,7 +75,12 @@ async fn apply_keeps_the_stash_and_isnt_journaled() {
     r.git(&["stash", "push", "-q", "--include-untracked", "-m", "keep me"]);
     let id = open(&env.api, &r).await;
     let oid = top(&r);
-    let out = send(&env.api, json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(&r), "oid": oid, "pop": false}})).await.unwrap();
+    let out = send(
+        &env.api,
+        json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(&r), "oid": oid, "pop": false}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(out["outcome"], json!({"status": "applied"}));
     assert_eq!(r.git(&["diff", "--cached", "--name-only"]), "a.txt", "the index came back");
     assert_eq!(top(&r), oid, "kept");
@@ -97,7 +119,14 @@ async fn pop_round_trips_and_a_conflicting_pop_keeps_the_stash() {
 #[test]
 fn the_pop_round_trip_fits_a_2_mb_stack() {
     const STACK: usize = 2 * 1024 * 1024;
-    let run = || tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(STACK).build().unwrap().block_on(pop_round_trip());
+    let run = || {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .thread_stack_size(STACK)
+            .build()
+            .unwrap()
+            .block_on(pop_round_trip())
+    };
     std::thread::Builder::new().stack_size(STACK).spawn(run).unwrap().join().unwrap();
 }
 
@@ -109,7 +138,12 @@ async fn pop_round_trip() {
     let id = open(&env.api, &r).await;
     let before = RepoState::capture(&r);
     let oid = top(&r);
-    send(&env.api, json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(&r), "oid": oid, "pop": true}})).await.unwrap();
+    send(
+        &env.api,
+        json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(&r), "oid": oid, "pop": true}}),
+    )
+    .await
+    .unwrap();
     assert!(r.git(&["stash", "list"]).is_empty());
     assert_eq!(journal(&env.api, id, &r).await["undo"]["label"], "pop stash \"to pop\"");
     let after = RepoState::capture(&r);
@@ -137,11 +171,21 @@ async fn undoing_a_pop_asks_before_overwriting_an_edit_made_since() {
     r.git(&["stash", "push", "-q", "--include-untracked", "-m", "to pop"]);
     let id = open(&env.api, &r).await;
     let oid = top(&r);
-    send(&env.api, json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(&r), "oid": oid, "pop": true}})).await.unwrap();
+    send(
+        &env.api,
+        json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(&r), "oid": oid, "pop": true}}),
+    )
+    .await
+    .unwrap();
     r.write("b.txt", "b edited since\n");
     let s = journal(&env.api, id, &r).await;
     let held = RepoState::capture(&r);
-    let e = send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}})).await.unwrap_err();
+    let e = send(
+        &env.api,
+        json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(serde_json::to_value(&e).unwrap()["detail"]["kind"], "autostashConflict");
     assert_eq!(serde_json::to_value(&e).unwrap()["detail"]["paths"], json!(["b.txt"]));
     assert_eq!(RepoState::capture(&r), held, "asking changes nothing");
@@ -158,7 +202,9 @@ async fn drop_round_trips_with_the_list_line_unchanged() {
     let id = open(&env.api, &r).await;
     let before = RepoState::capture(&r);
     let second = top(&r);
-    send(&env.api, json!({"method": "stashDrop", "params": {"repo": id, "worktree": wt(&r), "oid": second}})).await.unwrap();
+    send(&env.api, json!({"method": "stashDrop", "params": {"repo": id, "worktree": wt(&r), "oid": second}}))
+        .await
+        .unwrap();
     assert_eq!(r.git(&["stash", "list", "--format=%gs"]), "On main: first");
     assert_eq!(journal(&env.api, id, &r).await["undo"]["label"], "drop stash \"second\"");
     undo_redo(&env.api, id, &r, &before, |s| assert_eq!(s.stashes.lines().count(), 1)).await;
@@ -177,18 +223,43 @@ async fn popping_or_dropping_a_kept_autostash_clears_its_banner() {
         let oid = top(&r);
         let root = crate::platform::fs::canonicalize(r.path()).unwrap();
         let store = env.api.journal(&root).unwrap();
-        let record = KeptStash { id: 0, oid: Some(oid.clone()), stash_before: None, message: "autostash before checkout x".into(), label: "checkout x".into(), target: Some("x".into()), reason: KeptReason::Refused, created_ms: 0, owner: None };
+        let record = KeptStash {
+            id: 0,
+            oid: Some(oid.clone()),
+            stash_before: None,
+            message: "autostash before checkout x".into(),
+            label: "checkout x".into(),
+            target: Some("x".into()),
+            reason: KeptReason::Refused,
+            created_ms: 0,
+            owner: None,
+        };
         store.update(|j| j.keep(record.clone())).unwrap();
         let id = open(&env.api, &r).await;
         assert_eq!(journal(&env.api, id, &r).await["banners"][0]["stash"].as_str(), Some(oid.as_str()), "{method}");
         match method {
-            "pop" => send(&env.api, json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(&r), "oid": oid, "pop": true}})).await.map(drop).unwrap(),
-            "drop" => send(&env.api, json!({"method": "stashDrop", "params": {"repo": id, "worktree": wt(&r), "oid": oid}})).await.map(drop).unwrap(),
+            "pop" => send(
+                &env.api,
+                json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(&r), "oid": oid, "pop": true}}),
+            )
+            .await
+            .map(drop)
+            .unwrap(),
+            "drop" => {
+                send(&env.api, json!({"method": "stashDrop", "params": {"repo": id, "worktree": wt(&r), "oid": oid}}))
+                    .await
+                    .map(drop)
+                    .unwrap()
+            }
             _ => drop(r.git(&["stash", "drop", "-q"])),
         }
         assert_eq!(journal(&env.api, id, &r).await["banners"], json!([]), "{method}");
         let left = store.load().unwrap().kept.len();
-        assert_eq!(left, usize::from(method == "outside"), "{method}: the menus clear the record; an outside drop only hides it");
+        assert_eq!(
+            left,
+            usize::from(method == "outside"),
+            "{method}: the menus clear the record; an outside drop only hides it"
+        );
     }
 }
 
@@ -202,18 +273,27 @@ async fn an_outside_stash_between_showing_and_dropping_drops_the_right_one() {
     let shown = top(&r);
     r.write("a.txt", "outside\n");
     r.git(&["stash", "push", "-q", "-m", "outside"]);
-    send(&env.api, json!({"method": "stashDrop", "params": {"repo": id, "worktree": wt(&r), "oid": shown}})).await.unwrap();
+    send(&env.api, json!({"method": "stashDrop", "params": {"repo": id, "worktree": wt(&r), "oid": shown}}))
+        .await
+        .unwrap();
     assert_eq!(r.git(&["stash", "list", "--format=%gs"]), "On main: outside");
     let before = RepoState::capture(&r);
-    let e = send(&env.api, json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(&r), "oid": shown, "pop": true}})).await.unwrap_err();
+    let e = send(
+        &env.api,
+        json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(&r), "oid": shown, "pop": true}}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::NotFound, "That stash is gone"));
     assert_eq!(RepoState::capture(&r), before);
 }
 
-
 #[test]
 fn the_dropped_oid_is_read_from_gits_line() {
-    assert_eq!(super::super::dropped_oid("Dropped stash@{0} (ba3ceed98797445279ae20220118f8b396323d70)\n").as_deref(), Some("ba3ceed98797445279ae20220118f8b396323d70"));
+    assert_eq!(
+        super::super::dropped_oid("Dropped stash@{0} (ba3ceed98797445279ae20220118f8b396323d70)\n").as_deref(),
+        Some("ba3ceed98797445279ae20220118f8b396323d70")
+    );
     assert_eq!(super::super::dropped_oid(""), None);
 }
 
@@ -228,7 +308,12 @@ async fn a_relist_whose_store_fails_keeps_the_push_and_raises_a_banner() {
     let count = r.path().join(".git/stash-tx");
     r.hook("reference-transaction", &format!("#!/bin/sh\n[ \"$1\" = prepared ] || exit 0\ngrep -q ' refs/stash$' || exit 0\nn=$(cat {c} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {c}\n[ $n -ne 3 ]\n", c = crate::platform::fs::to_git_path(&count)));
     let id = open(&env.api, &r).await;
-    let out = send(&env.api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "Fix x\n\nbody"}})).await.unwrap();
+    let out = send(
+        &env.api,
+        json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "Fix x\n\nbody"}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(out["outcome"]["status"], "stashed");
     let oid = out["outcome"]["oid"].as_str().unwrap().to_string();
     assert_eq!(r.git(&["stash", "list"]), "", "the store was refused");
@@ -239,7 +324,9 @@ async fn a_relist_whose_store_fails_keeps_the_push_and_raises_a_banner() {
     assert_eq!((b[0]["kind"].as_str(), b[0]["stash"].as_str()), (Some("recovery"), Some(oid.as_str())));
     // Its Apply brings the changes back, split included.
     let entry = b[0]["entry"].as_u64().unwrap();
-    send(&env.api, json!({"method": "applyKeptStash", "params": {"repo": id, "worktree": wt(&r), "entry": entry}})).await.unwrap();
+    send(&env.api, json!({"method": "applyKeptStash", "params": {"repo": id, "worktree": wt(&r), "entry": entry}}))
+        .await
+        .unwrap();
     assert_eq!(r.git(&["diff", "--cached", "--name-only"]), "a.txt");
     assert!(r.path().join("c.txt").exists());
 }
@@ -266,24 +353,52 @@ async fn a_crashed_stash_op_whose_stash_is_unlisted_raises_a_banner_at_the_next_
         .journal(&root)
         .unwrap()
         .update(|j| {
-            for (oid, label, created) in [(lost.clone(), "stash \"lost\"", true), (kept.clone(), "drop stash \"kept\"", false)] {
-                let id = j.begin(NewEntry { label: label.into(), kind: crate::events::OpKind::Stash, head_before: HeadState::default(), undo: UndoKind::Stash }, now);
+            for (oid, label, created) in
+                [(lost.clone(), "stash \"lost\"", true), (kept.clone(), "drop stash \"kept\"", false)]
+            {
+                let id = j.begin(
+                    NewEntry {
+                        label: label.into(),
+                        kind: crate::events::OpKind::Stash,
+                        head_before: HeadState::default(),
+                        undo: UndoKind::Stash,
+                    },
+                    now,
+                );
                 let e = j.entry_mut(id).unwrap();
                 e.owner = Some(dead.clone());
-                e.stashes.push(StashMove { oid, message: format!("On main: {}", &label[label.find('"').unwrap() + 1..label.len() - 1]), created, without_index: false, paths: None, part: None, added: None });
+                e.stashes.push(StashMove {
+                    oid,
+                    message: format!("On main: {}", &label[label.find('"').unwrap() + 1..label.len() - 1]),
+                    created,
+                    without_index: false,
+                    paths: None,
+                    part: None,
+                    added: None,
+                });
             }
         })
         .unwrap();
     drop(first);
-    let api = crate::api::Api::new(crate::git::GitCli::new(std::sync::Arc::new(crate::log::CommandLog::new(10))).with_env(crate::testing::isolated_git_env()), None).with_data_dir(data.path().to_path_buf());
+    let api = crate::api::Api::new(
+        crate::git::GitCli::new(std::sync::Arc::new(crate::log::CommandLog::new(10)))
+            .with_env(crate::testing::isolated_git_env()),
+        None,
+    )
+    .with_data_dir(data.path().to_path_buf());
     let id = open(&api, &r).await;
     let s = journal(&api, id, &r).await;
     let b = s["banners"].as_array().unwrap();
     assert_eq!(b.len(), 1, "{b:?}");
-    assert_eq!((b[0]["kind"].as_str(), b[0]["stash"].as_str(), b[0]["stashMessage"].as_str()), (Some("recovery"), Some(lost.as_str()), Some("lost")));
+    assert_eq!(
+        (b[0]["kind"].as_str(), b[0]["stash"].as_str(), b[0]["stashMessage"].as_str()),
+        (Some("recovery"), Some(lost.as_str()), Some("lost"))
+    );
     assert!(s["undo"].is_null());
     r.git(&["stash", "drop", "-q"]);
-    send(&api, json!({"method": "applyKeptStash", "params": {"repo": id, "worktree": wt(&r), "entry": b[0]["entry"]}})).await.unwrap();
+    send(&api, json!({"method": "applyKeptStash", "params": {"repo": id, "worktree": wt(&r), "entry": b[0]["entry"]}}))
+        .await
+        .unwrap();
     assert_eq!(r.git(&["diff", "--cached", "--name-only"]), "a.txt", "the lost stash came back");
 }
 
@@ -340,7 +455,9 @@ async fn a_pushs_undo_can_apply_without_the_index() {
     let env = WriteEnv::new();
     let r = refused_index_repo();
     let id = open(&env.api, &r).await;
-    send(&env.api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "s"}})).await.unwrap();
+    send(&env.api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "s"}}))
+        .await
+        .unwrap();
     move_line_4(&r);
     let entry = journal(&env.api, id, &r).await["undo"]["entry"].clone();
     let undo = |without: bool| json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": entry, "withoutIndex": without}});
@@ -367,12 +484,15 @@ async fn a_pop_made_without_the_index_redoes_without_it() {
     send(&env.api, pop(true)).await.unwrap();
     let after = RepoState::capture(&r);
     let s = journal(&env.api, id, &r).await;
-    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}})).await.unwrap();
+    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}}))
+        .await
+        .unwrap();
     let s = journal(&env.api, id, &r).await;
-    send(&env.api, json!({"method": "redo", "params": {"repo": id, "worktree": wt(&r), "entry": s["redo"]["entry"]}})).await.unwrap();
+    send(&env.api, json!({"method": "redo", "params": {"repo": id, "worktree": wt(&r), "entry": s["redo"]["entry"]}}))
+        .await
+        .unwrap();
     assert_eq!(RepoState::capture(&r), after);
 }
-
 
 /// A crashed pop keeps its Restore banner, and its stash banner is raised
 /// once: dismissed, it doesn't come back at the next start.
@@ -380,10 +500,31 @@ async fn a_pop_made_without_the_index_redoes_without_it() {
 fn a_resolved_stash_banner_isnt_raised_again() {
     use crate::journal::{HeadState, Journal, NewEntry, Snapshot, StashMove, UndoKind};
     let mut j = Journal::empty("/r");
-    let id = j.begin(NewEntry { label: "pop stash \"x\"".into(), kind: crate::events::OpKind::Stash, head_before: HeadState::default(), undo: UndoKind::Stash }, 1);
+    let id = j.begin(
+        NewEntry {
+            label: "pop stash \"x\"".into(),
+            kind: crate::events::OpKind::Stash,
+            head_before: HeadState::default(),
+            undo: UndoKind::Stash,
+        },
+        1,
+    );
     let e = j.entry_mut(id).unwrap();
-    e.before = Some(Snapshot { commit: "c0ffee".into(), paths: vec!["a.txt".into()], untracked: Vec::new(), ..Default::default() });
-    e.stashes.push(StashMove { oid: "1a2b".into(), message: "On main: x".into(), created: false, without_index: false, paths: None, part: None, added: None });
+    e.before = Some(Snapshot {
+        commit: "c0ffee".into(),
+        paths: vec!["a.txt".into()],
+        untracked: Vec::new(),
+        ..Default::default()
+    });
+    e.stashes.push(StashMove {
+        oid: "1a2b".into(),
+        message: "On main: x".into(),
+        created: false,
+        without_index: false,
+        paths: None,
+        part: None,
+        added: None,
+    });
     j.recover_unless(|_| false);
     j.resolve_stash_moves(&[], |_| true);
     assert_eq!(j.kept.len(), 1);
@@ -406,13 +547,22 @@ async fn a_redone_push_whose_relist_store_fails_raises_a_banner() {
     let count = r.path().join(".git/stash-tx");
     r.hook("reference-transaction", &format!("#!/bin/sh\n[ \"$1\" = prepared ] || exit 0\ngrep -q ' refs/stash$' || exit 0\nn=$(cat {c} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {c}\n[ $n -ne 7 ]\n", c = crate::platform::fs::to_git_path(&count)));
     let id = open(&env.api, &r).await;
-    let out = send(&env.api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "Fix x\n\nbody"}})).await.unwrap();
+    let out = send(
+        &env.api,
+        json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "Fix x\n\nbody"}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(out["outcome"]["status"], "stashed");
     assert_eq!(r.git(&["stash", "list", "--format=%gs"]), "On main: Fix x");
     let s = journal(&env.api, id, &r).await;
-    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}})).await.unwrap();
+    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}}))
+        .await
+        .unwrap();
     let s = journal(&env.api, id, &r).await;
-    send(&env.api, json!({"method": "redo", "params": {"repo": id, "worktree": wt(&r), "entry": s["redo"]["entry"]}})).await.unwrap();
+    send(&env.api, json!({"method": "redo", "params": {"repo": id, "worktree": wt(&r), "entry": s["redo"]["entry"]}}))
+        .await
+        .unwrap();
     assert_eq!(std::fs::read_to_string(&count).unwrap().trim(), "7", "the store was the one refused");
     assert_eq!(r.git(&["stash", "list"]), "");
     let s = journal(&env.api, id, &r).await;
@@ -424,7 +574,12 @@ async fn a_redone_push_whose_relist_store_fails_raises_a_banner() {
     let root = crate::platform::fs::canonicalize(r.path()).unwrap();
     let entry = env.api.journal(&root).unwrap().load().unwrap().undo_top().cloned().unwrap();
     assert_eq!(entry.stashes[0].oid, again, "the entry records the redo's oid");
-    send(&env.api, json!({"method": "applyKeptStash", "params": {"repo": id, "worktree": wt(&r), "entry": b[0]["entry"]}})).await.unwrap();
+    send(
+        &env.api,
+        json!({"method": "applyKeptStash", "params": {"repo": id, "worktree": wt(&r), "entry": b[0]["entry"]}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(r.git(&["diff", "--cached", "--name-only"]), "a.txt");
     assert!(r.path().join("c.txt").exists());
 }

@@ -22,13 +22,7 @@ pub struct Sig<'a> {
 
 impl Sig<'_> {
     fn line(&self) -> String {
-        format!(
-            "{} <{}> {} {}",
-            self.name,
-            self.email,
-            self.time,
-            tz(self.tz_minutes)
-        )
+        format!("{} <{}> {} {}", self.name, self.email, self.time, tz(self.tz_minutes))
     }
 }
 
@@ -58,23 +52,14 @@ pub struct History {
 }
 
 fn mode_for(path: &str) -> u32 {
-    if path.ends_with(".sh") {
-        0o100755
-    } else {
-        0o100644
-    }
+    if path.ends_with(".sh") { 0o100755 } else { 0o100644 }
 }
 
 /// fast-import takes a path verbatim to the end of the line unless it starts with a quote or
 /// holds a newline.
 fn path_arg(path: &str) -> String {
     if path.starts_with('"') || path.contains('\n') {
-        format!(
-            "\"{}\"",
-            path.replace('\\', "\\\\")
-                .replace('"', "\\\"")
-                .replace('\n', "\\n")
-        )
+        format!("\"{}\"", path.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
     } else {
         path.to_string()
     }
@@ -91,8 +76,7 @@ impl History {
     }
 
     fn data(&mut self, bytes: &[u8]) {
-        self.out
-            .extend_from_slice(format!("data {}\n", bytes.len()).as_bytes());
+        self.out.extend_from_slice(format!("data {}\n", bytes.len()).as_bytes());
         self.out.extend_from_slice(bytes);
         self.out.push(b'\n');
     }
@@ -103,8 +87,7 @@ impl History {
             return m;
         }
         let m = self.mark();
-        self.out
-            .extend_from_slice(format!("blob\nmark :{m}\n").as_bytes());
+        self.out.extend_from_slice(format!("blob\nmark :{m}\n").as_bytes());
         self.data(bytes);
         self.blobs.insert(key, m);
         m
@@ -120,11 +103,7 @@ impl History {
         paths
             .into_iter()
             .map(|path| match render(&path) {
-                Some(bytes) => Change::Put {
-                    mode: mode_for(&path),
-                    blob: self.blob(&bytes),
-                    path,
-                },
+                Some(bytes) => Change::Put { mode: mode_for(&path), blob: self.blob(&bytes), path },
                 None => Change::Delete(path),
             })
             .collect()
@@ -132,17 +111,9 @@ impl History {
 
     fn header(&mut self, author: Sig, committer: Sig, message: &str) -> Mark {
         let m = self.mark();
-        let head = format!(
-            "commit {SCRATCH}\nmark :{m}\nauthor {}\ncommitter {}\n",
-            author.line(),
-            committer.line()
-        );
+        let head = format!("commit {SCRATCH}\nmark :{m}\nauthor {}\ncommitter {}\n", author.line(), committer.line());
         self.out.extend_from_slice(head.as_bytes());
-        let msg = if message.ends_with('\n') {
-            message.to_string()
-        } else {
-            format!("{message}\n")
-        };
+        let msg = if message.ends_with('\n') { message.to_string() } else { format!("{message}\n") };
         self.data(msg.as_bytes());
         m
     }
@@ -163,27 +134,17 @@ impl History {
 
     /// A commit on the given parents, the first one's tree plus `changes`. No parents makes a
     /// root commit with only `changes` in its tree.
-    pub fn commit(
-        &mut self,
-        parents: &[Mark],
-        author: Sig,
-        committer: Sig,
-        message: &str,
-        changes: &[Change],
-    ) -> Mark {
+    pub fn commit(&mut self, parents: &[Mark], author: Sig, committer: Sig, message: &str, changes: &[Change]) -> Mark {
         if parents.is_empty() {
             // Without a `from`, fast-import would build on the scratch branch's current tip.
-            self.out
-                .extend_from_slice(format!("reset {SCRATCH}\n\n").as_bytes());
+            self.out.extend_from_slice(format!("reset {SCRATCH}\n\n").as_bytes());
         }
         let m = self.header(author, committer, message);
         if let Some(first) = parents.first() {
-            self.out
-                .extend_from_slice(format!("from :{first}\n").as_bytes());
+            self.out.extend_from_slice(format!("from :{first}\n").as_bytes());
         }
         for p in parents.iter().skip(1) {
-            self.out
-                .extend_from_slice(format!("merge :{p}\n").as_bytes());
+            self.out.extend_from_slice(format!("merge :{p}\n").as_bytes());
         }
         self.body(changes);
         m
@@ -199,24 +160,20 @@ impl History {
         changes: &[Change],
     ) -> Mark {
         let m = self.header(author, committer, message);
-        self.out
-            .extend_from_slice(format!("from {parent_sha}\n").as_bytes());
+        self.out.extend_from_slice(format!("from {parent_sha}\n").as_bytes());
         self.body(changes);
         m
     }
 
     /// An annotated tag; `name` is the short name (`v0.1.0`).
     pub fn tag(&mut self, name: &str, target: Mark, tagger: Sig, message: &str) {
-        self.out.extend_from_slice(
-            format!("tag {name}\nfrom :{target}\ntagger {}\n", tagger.line()).as_bytes(),
-        );
+        self.out.extend_from_slice(format!("tag {name}\nfrom :{target}\ntagger {}\n", tagger.line()).as_bytes());
         self.data(message.as_bytes());
     }
 
     /// Points a ref (in full: `refs/heads/main`) at a commit when the import ends.
     pub fn reset(&mut self, refname: &str, target: Mark) {
-        self.out
-            .extend_from_slice(format!("reset {refname}\nfrom :{target}\n\n").as_bytes());
+        self.out.extend_from_slice(format!("reset {refname}\nfrom :{target}\n\n").as_bytes());
     }
 
     pub fn commits(&self) -> usize {
@@ -226,27 +183,16 @@ impl History {
     pub fn finish(mut self) -> Vec<u8> {
         // A null `from` deletes the scratch branch. Leaving it would also make a second stream
         // into the same repository fail when its last commit doesn't descend from the first's.
-        self.out.extend_from_slice(
-            format!("reset {SCRATCH}\nfrom {}\n\ndone\n", "0".repeat(40)).as_bytes(),
-        );
+        self.out.extend_from_slice(format!("reset {SCRATCH}\nfrom {}\n\ndone\n", "0".repeat(40)).as_bytes());
         self.out
     }
 }
 
 /// Runs `git fast-import` on `stream` in `git_dir` (a `.git` directory or a bare repository),
 /// with the user's git config kept out. On failure, the error is git's own message.
-pub fn fast_import(
-    git_dir: &Path,
-    stream: &[u8],
-    export_marks: Option<&Path>,
-) -> Result<(), String> {
+pub fn fast_import(git_dir: &Path, stream: &[u8], export_marks: Option<&Path>) -> Result<(), String> {
     let mut cmd = Command::new("git");
-    cmd.arg("--git-dir").arg(git_dir).args([
-        "fast-import",
-        "--quiet",
-        "--done",
-        "--date-format=raw",
-    ]);
+    cmd.arg("--git-dir").arg(git_dir).args(["fast-import", "--quiet", "--done", "--date-format=raw"]);
     if let Some(m) = export_marks {
         let mut arg = OsString::from("--export-marks=");
         arg.push(m);

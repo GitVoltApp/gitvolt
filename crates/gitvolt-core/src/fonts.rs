@@ -25,7 +25,8 @@ pub fn families(db: &fontdb::Database) -> Vec<FontFamily> {
         .faces()
         .filter_map(|face| {
             let name = face.families.first()?.0.trim();
-            (!name.is_empty() && !name.starts_with('.')).then(|| FontFamily { name: name.to_string(), monospace: face.monospaced })
+            (!name.is_empty() && !name.starts_with('.'))
+                .then(|| FontFamily { name: name.to_string(), monospace: face.monospaced })
         })
         .collect();
     all.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name)));

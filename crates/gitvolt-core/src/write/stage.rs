@@ -2,11 +2,11 @@
 //! log records. Paths go to git on stdin, NUL-separated and literal, never on argv.
 
 use crate::api::Api;
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::journal::UndoKind;
 use crate::write::types::{Expect, WriteResult};
-use crate::write::{run_write, Staging, WriteClass, WriteCx, WriteIntent};
+use crate::write::{Staging, WriteClass, WriteCx, WriteIntent, run_write};
 use std::path::Path;
 
 /// `paths`, NUL-terminated: what `--pathspec-from-file=- --pathspec-file-nul` reads.
@@ -39,7 +39,10 @@ pub(crate) fn stale_paths(paths: &[String]) -> impl Fn(GbError) -> GbError + '_ 
     move |e| {
         let text = e.stderr.as_deref().unwrap_or(&e.message);
         if text.contains("did not match any file") {
-            GbError::stale(format!("{} changed since it was shown", paths.first().map(String::as_str).unwrap_or("A file")))
+            GbError::stale(format!(
+                "{} changed since it was shown",
+                paths.first().map(String::as_str).unwrap_or("A file")
+            ))
         } else {
             e
         }
@@ -97,7 +100,9 @@ impl WriteIntent for StagePaths {
         let args: &[&str] = match (self.which, unborn(cx.root)?) {
             (Which::Stage, _) => &["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
             (Which::Unstage, false) => &["restore", "--staged", "--pathspec-from-file=-", "--pathspec-file-nul"],
-            (Which::Unstage, true) => &["rm", "--cached", "-f", "-q", "-r", "--pathspec-from-file=-", "--pathspec-file-nul"],
+            (Which::Unstage, true) => {
+                &["rm", "--cached", "-f", "-q", "-r", "--pathspec-from-file=-", "--pathspec-file-nul"]
+            }
         };
         let inv = cx.git(args.iter().copied()).env("GIT_LITERAL_PATHSPECS", "1").stdin(nul_list(&all));
         cx.run_git(inv).await.map_err(stale_paths(&self.paths))?;
@@ -137,7 +142,8 @@ impl WriteIntent for StageAll {
             (Which::Stage, _) => &["add", "-A"],
             (Which::Unstage, false) => &["restore", "--staged", "--", ":/"],
             (Which::Unstage, true) => {
-                let empty = gix::open(cx.root).map_err(gix_err)?.index_or_empty().map_err(gix_err)?.entries().is_empty();
+                let empty =
+                    gix::open(cx.root).map_err(gix_err)?.index_or_empty().map_err(gix_err)?.entries().is_empty();
                 if empty {
                     return Ok(());
                 }
@@ -151,7 +157,14 @@ impl WriteIntent for StageAll {
     }
 }
 
-pub(crate) async fn stage_paths(api: &Api, repo: u32, worktree: &str, which: Which, paths: Vec<String>, old_paths: Vec<String>) -> Result<WriteResult<()>, GbError> {
+pub(crate) async fn stage_paths(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    which: Which,
+    paths: Vec<String>,
+    old_paths: Vec<String>,
+) -> Result<WriteResult<()>, GbError> {
     run_write(api, repo, worktree, Expect::default(), StagePaths { which, paths, old_paths }).await
 }
 

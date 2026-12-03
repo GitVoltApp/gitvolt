@@ -1,6 +1,6 @@
 use crate::api::{Api, Request};
 use crate::log::CommandLog;
-use crate::testing::{fixtures, isolated_git_env, TestRepo};
+use crate::testing::{TestRepo, fixtures, isolated_git_env};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -17,7 +17,9 @@ async fn graph(api: &Api, id: u32, limit: Option<u32>) {
 }
 
 async fn opened(api: &Api, r: &TestRepo, limit: Option<u32>) -> u32 {
-    let id = call(api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await.unwrap()["id"].as_u64().unwrap() as u32;
+    let id = call(api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await.unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
     graph(api, id, limit).await;
     id
 }
@@ -49,7 +51,9 @@ async fn find_before_any_graph_is_invalid_input() {
     let r = TestRepo::new();
     fixtures::basic(&r);
     let api = api();
-    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await.unwrap()["id"].as_u64().unwrap() as u32;
+    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await.unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
     assert_eq!(api.find_text(id, "login").unwrap_err().kind, crate::error::GbErrorKind::InvalidInput);
 }
 
@@ -59,13 +63,21 @@ async fn the_requests_dispatch() {
     fixtures::basic(&r);
     let api = api();
     let id = opened(&api, &r, None).await;
-    let v = call(&api, serde_json::json!({"method": "findText", "params": {"repo": id, "query": "typo"}})).await.unwrap();
+    let v =
+        call(&api, serde_json::json!({"method": "findText", "params": {"repo": id, "query": "typo"}})).await.unwrap();
     assert_eq!(v, serde_json::json!([sha_of(&r, "Fix typo")]));
     let v = call(&api, serde_json::json!({"method": "findPaths", "params": {"repo": id, "query": "f"}})).await.unwrap();
     assert_eq!(v, serde_json::json!([]));
-    let v = call(&api, serde_json::json!({"method": "locateCommit", "params": {"repo": id, "sha": sha_of(&r, "Fix typo")}})).await.unwrap();
+    let v = call(
+        &api,
+        serde_json::json!({"method": "locateCommit", "params": {"repo": id, "sha": sha_of(&r, "Fix typo")}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(v, serde_json::json!({"found": true, "limit": null, "id": sha_of(&r, "Fix typo"), "ambiguous": false}));
-    let v = call(&api, serde_json::json!({"method": "searchHistory", "params": {"repo": id, "query": "typo"}})).await.unwrap();
+    let v = call(&api, serde_json::json!({"method": "searchHistory", "params": {"repo": id, "query": "typo"}}))
+        .await
+        .unwrap();
     assert_eq!(v, serde_json::json!([]), "everything is loaded");
 }
 
@@ -101,8 +113,15 @@ async fn nested_paths_are_indexed_whole_and_per_commit() {
     want.sort();
     assert_eq!(src, want);
     assert_eq!(api.find_paths(id, "src/deep/a.txt").await.unwrap(), vec![a]);
-    assert_eq!(api.find_paths(id, "c.txt").await.unwrap(), vec![c], "a path is never prefixed by the previous diff's directories");
-    assert!(api.find_paths(id, "deep/").await.unwrap().len() == 1, "directories themselves aren't entries, but their files' paths contain them");
+    assert_eq!(
+        api.find_paths(id, "c.txt").await.unwrap(),
+        vec![c],
+        "a path is never prefixed by the previous diff's directories"
+    );
+    assert!(
+        api.find_paths(id, "deep/").await.unwrap().len() == 1,
+        "directories themselves aren't entries, but their files' paths contain them"
+    );
 }
 
 #[tokio::test]
@@ -176,7 +195,10 @@ async fn older_history_follows_the_graphs_refs_not_stash_parts_or_notes() {
     r.git(&["notes", "add", "-m", "a note on c1", "HEAD~3"]);
     let api = api();
     let id = opened(&api, &r, Some(1)).await;
-    assert!(api.search_history(id, "index on main").await.unwrap().is_empty(), "a stash's index commit isn't a graph row");
+    assert!(
+        api.search_history(id, "index on main").await.unwrap().is_empty(),
+        "a stash's index commit isn't a graph row"
+    );
     assert!(api.search_history(id, "Notes added").await.unwrap().is_empty(), "refs/notes isn't searched");
     let hits = api.search_history(id, "c2").await.unwrap();
     assert_eq!(hits.iter().map(|h| h.summary.as_str()).collect::<Vec<_>>(), vec!["c2"]);
@@ -248,7 +270,8 @@ async fn an_ambiguous_short_hash_is_reported_not_picked() {
     let mut args = vec!["hash-object", "-t", "commit", "-w"];
     args.extend(files.iter().map(String::as_str));
     let mut seen = HashSet::new();
-    let shared = r.git(&args).lines().map(|id| id[..4].to_string()).find(|p| !seen.insert(p.clone())).expect("a shared prefix");
+    let shared =
+        r.git(&args).lines().map(|id| id[..4].to_string()).find(|p| !seen.insert(p.clone())).expect("a shared prefix");
     let api = api();
     let id = opened(&api, &r, None).await;
     let res = api.locate_commit(id, &shared).await.unwrap();
@@ -264,11 +287,23 @@ async fn searches_older_history_by_message_and_path() {
     let api = api();
     let id = opened(&api, &r, Some(2)).await;
     let hits = api.search_history(id, "c1 [x]").await.unwrap();
-    assert_eq!(hits.iter().map(|h| h.summary.as_str()).collect::<Vec<_>>(), vec!["c1 [x]"], "fixed-string grep; regex chars are literal");
+    assert_eq!(
+        hits.iter().map(|h| h.summary.as_str()).collect::<Vec<_>>(),
+        vec!["c1 [x]"],
+        "fixed-string grep; regex chars are literal"
+    );
     let by_path = api.search_history(id, "FILE_1").await.unwrap();
-    assert_eq!(by_path.iter().map(|h| h.summary.as_str()).collect::<Vec<_>>(), vec!["c2 [x]"], "file_1.txt came with the second commit (case-insensitive)");
+    assert_eq!(
+        by_path.iter().map(|h| h.summary.as_str()).collect::<Vec<_>>(),
+        vec!["c2 [x]"],
+        "file_1.txt came with the second commit (case-insensitive)"
+    );
     assert!(api.search_history(id, "c5 [x]").await.unwrap().is_empty(), "commits in the window are excluded");
     let all = api.search_history(id, "[x]").await.unwrap();
-    assert_eq!(all.iter().map(|h| h.summary.as_str()).collect::<Vec<_>>(), vec!["c3 [x]", "c2 [x]", "c1 [x]"], "newest first");
+    assert_eq!(
+        all.iter().map(|h| h.summary.as_str()).collect::<Vec<_>>(),
+        vec!["c3 [x]", "c2 [x]", "c1 [x]"],
+        "newest first"
+    );
     assert_eq!(all[0].id, sha_of(&r, "c3 [x]"));
 }

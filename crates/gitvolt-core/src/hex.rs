@@ -3,9 +3,9 @@
 //! `take`, a small blob from the object database, and a larger blob streamed by
 //! `git cat-file blob` with its stdout capped (gix has no streaming blob read).
 
-use crate::blob::{is_binary_head, resolve, Resolved, Side};
+use crate::blob::{Resolved, Side, is_binary_head, resolve};
 use crate::diff::{BINARY_SNIFF_BYTES, MAX_FORCED_BYTES};
-use crate::error::{gix_err, GbError};
+use crate::error::{GbError, gix_err};
 use crate::git::{GitCli, GitInvocation};
 use crate::payload::{DiffContentsPayload, HexDumpPayload, HexSide};
 use gix::ObjectId;
@@ -76,20 +76,39 @@ fn side(size: u64, mut bytes: Vec<u8>, cap: u64) -> HexSide {
 }
 
 /// A side's size and its first `cap` bytes (at most), or `None` for no such side.
-async fn side_head(repo: &gix::ThreadSafeRepository, cli: &GitCli, cwd: &Path, path: &str, s: Side, cap: u64) -> Result<Option<(u64, Vec<u8>)>, GbError> {
+async fn side_head(
+    repo: &gix::ThreadSafeRepository,
+    cli: &GitCli,
+    cwd: &Path,
+    path: &str,
+    s: Side,
+    cap: u64,
+) -> Result<Option<(u64, Vec<u8>)>, GbError> {
     let (repo, path_owned) = (repo.clone(), path.to_string());
     let head = crate::api::blocking(move || read_head(&repo.to_thread_local(), &path_owned, &s, cap)).await?;
     Ok(match head {
         None => None,
         Some(Head::Bytes { size, bytes }) => Some((size, bytes)),
         Some(Head::LargeBlob { size, oid }) => {
-            let out = cli.run(GitInvocation::new(cwd, ["cat-file".to_string(), "blob".to_string(), oid.to_string()]).stdout_limit(cap)).await?;
+            let out = cli
+                .run(
+                    GitInvocation::new(cwd, ["cat-file".to_string(), "blob".to_string(), oid.to_string()])
+                        .stdout_limit(cap),
+                )
+                .await?;
             Some((size, out.stdout))
         }
     })
 }
 
-async fn dump_side(repo: &gix::ThreadSafeRepository, cli: &GitCli, cwd: &Path, path: &str, s: Side, cap: u64) -> Result<Option<HexSide>, GbError> {
+async fn dump_side(
+    repo: &gix::ThreadSafeRepository,
+    cli: &GitCli,
+    cwd: &Path,
+    path: &str,
+    s: Side,
+    cap: u64,
+) -> Result<Option<HexSide>, GbError> {
     Ok(side_head(repo, cli, cwd, path, s, cap).await?.map(|(size, bytes)| side(size, bytes, cap)))
 }
 
@@ -99,7 +118,15 @@ async fn dump_side(repo: &gix::ThreadSafeRepository, cli: &GitCli, cwd: &Path, p
 /// `too_large` cleared. Text files, images and PDFs keep the gates, and so does media up to the forced
 /// ceiling, which "Load anyway" brings in to play; past it, media is too large to play and shows
 /// as hex, as any binary.
-pub async fn ungate_binary(repo: &gix::ThreadSafeRepository, cli: &GitCli, cwd: &Path, path: &str, old: &Side, new: &Side, c: &mut DiffContentsPayload) -> Result<(), GbError> {
+pub async fn ungate_binary(
+    repo: &gix::ThreadSafeRepository,
+    cli: &GitCli,
+    cwd: &Path,
+    path: &str,
+    old: &Side,
+    new: &Side,
+    c: &mut DiffContentsPayload,
+) -> Result<(), GbError> {
     let playable = c.media && [&c.old, &c.new].into_iter().flatten().all(|s| s.size <= MAX_FORCED_BYTES);
     if !c.too_large || c.image || c.pdf || playable {
         return Ok(());
@@ -124,7 +151,15 @@ pub async fn ungate_binary(repo: &gix::ThreadSafeRepository, cli: &GitCli, cwd: 
 
 /// Both sides of `path` as hex dumps of at most `cap` bytes each. `cwd`: where `git cat-file`
 /// runs for a large blob (the repository's working directory).
-pub async fn hex_dump(repo: &gix::ThreadSafeRepository, cli: &GitCli, cwd: &Path, path: &str, old: Side, new: Side, cap: u64) -> Result<HexDumpPayload, GbError> {
+pub async fn hex_dump(
+    repo: &gix::ThreadSafeRepository,
+    cli: &GitCli,
+    cwd: &Path,
+    path: &str,
+    old: Side,
+    new: Side,
+    cap: u64,
+) -> Result<HexDumpPayload, GbError> {
     let old = dump_side(repo, cli, cwd, path, old, cap).await?;
     let new = dump_side(repo, cli, cwd, path, new, cap).await?;
     Ok(HexDumpPayload { old, new, cap })
@@ -134,12 +169,15 @@ pub async fn hex_dump(repo: &gix::ThreadSafeRepository, cli: &GitCli, cwd: &Path
 mod tests {
     use super::*;
     use crate::log::CommandLog;
-    use crate::testing::{fixtures, TestRepo};
+    use crate::testing::{TestRepo, fixtures};
     use std::sync::Arc;
 
     #[test]
     fn lines_follow_hexdump_c() {
-        assert_eq!(hex_lines(b"Hello world\n"), "00000000  48 65 6c 6c 6f 20 77 6f  72 6c 64 0a              |Hello world.|\n");
+        assert_eq!(
+            hex_lines(b"Hello world\n"),
+            "00000000  48 65 6c 6c 6f 20 77 6f  72 6c 64 0a              |Hello world.|\n"
+        );
         let two = hex_lines(&(0u8..20).collect::<Vec<_>>());
         let lines: Vec<&str> = two.lines().collect();
         assert_eq!(lines[0], "00000000  00 01 02 03 04 05 06 07  08 09 0a 0b 0c 0d 0e 0f  |................|");
@@ -159,12 +197,16 @@ mod tests {
         fixtures::details(&r);
         let repo = gix::open(r.path()).unwrap().into_sync();
         let oid = |spec: &str| Side::Object(ObjectId::from_hex(r.git(&["rev-parse", spec]).as_bytes()).unwrap());
-        let p = hex_dump(&repo, &cli(), r.path(), "data.bin", oid("HEAD^1^1:data.bin"), oid("HEAD^1:data.bin"), HEX_CAP).await.unwrap();
+        let p =
+            hex_dump(&repo, &cli(), r.path(), "data.bin", oid("HEAD^1^1:data.bin"), oid("HEAD^1:data.bin"), HEX_CAP)
+                .await
+                .unwrap();
         let (old, new) = (p.old.unwrap(), p.new.unwrap());
         assert_eq!((old.size, old.shown, new.size, new.shown), (9, 9, 10, 10));
         assert_eq!(old.dump, "00000000  42 49 4e 00 01 02 6f 6c  64                       |BIN...old|\n");
         assert!(new.dump.ends_with("|BIN...new!|\n"));
-        let added = hex_dump(&repo, &cli(), r.path(), "data.bin", Side::Absent, oid("HEAD^1:data.bin"), HEX_CAP).await.unwrap();
+        let added =
+            hex_dump(&repo, &cli(), r.path(), "data.bin", Side::Absent, oid("HEAD^1:data.bin"), HEX_CAP).await.unwrap();
         assert!(added.old.is_none() && added.new.is_some());
         assert_eq!(added.cap, HEX_CAP);
     }
@@ -180,7 +222,11 @@ mod tests {
         assert!(p.size > 2 * 1024 * 1024, "{}", p.size);
         assert_eq!(p.shown, 64);
         assert_eq!(p.dump.lines().count(), 4);
-        assert!(p.dump.starts_with("00000000  6c 69 6e 65 20 30 30 30  30 30 20 6f 66 20 74 68  |line 00000 of th|\n"), "{}", p.dump);
+        assert!(
+            p.dump.starts_with("00000000  6c 69 6e 65 20 30 30 30  30 30 20 6f 66 20 74 68  |line 00000 of th|\n"),
+            "{}",
+            p.dump
+        );
         // A sparse worktree file far past any limit: only the head is read.
         let root = crate::platform::fs::canonicalize(r.path()).unwrap();
         std::fs::File::create(r.path().join("huge.bin")).unwrap().set_len(8 * 1024 * 1024 * 1024).unwrap();
@@ -223,7 +269,11 @@ mod tests {
             assert!(side.binary && side.text.is_none() && !side.raw);
             assert_eq!(side.size, MAX_FORCED_BYTES + 1);
         }
-        let dump = hex_dump(&repo, &cli(), r.path(), "huge.dat", Side::Absent, huge.clone(), HEX_CAP).await.unwrap().new.unwrap();
+        let dump = hex_dump(&repo, &cli(), r.path(), "huge.dat", Side::Absent, huge.clone(), HEX_CAP)
+            .await
+            .unwrap()
+            .new
+            .unwrap();
         assert_eq!((dump.size, dump.shown), (MAX_FORCED_BYTES + 1, HEX_CAP));
         // A large text file keeps its prompt.
         let mut text = diff_contents(&local, "big.txt", &Side::Absent, &big, false).unwrap();

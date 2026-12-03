@@ -7,20 +7,26 @@
 //! GitVolt's environment: there's no `Command` for `ChildEnvHook` to adjust.
 
 use crate::error::GbError;
-use std::ffi::{c_void, OsString};
+use std::ffi::{OsString, c_void};
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
-use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx,
+    CoTaskMemFree, CoUninitialize, IBindCtx,
+};
 use windows::Win32::UI::Shell::{
-    AssocIsDangerous, FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SHOpenWithDialog, ShellExecuteW, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, OAIF_EXEC, OPENASINFO,
-    SIGDN_FILESYSPATH,
+    AssocIsDangerous, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
+    IShellItem, OAIF_EXEC, OPENASINFO, SHCreateItemFromParsingName, SHOpenWithDialog, SIGDN_FILESYSPATH, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::{HSTRING, PCWSTR, w};
 
 /// Runs `f` on a new thread inside a COM single-threaded apartment.
-fn on_sta_thread<T: Send + 'static>(name: &str, f: impl FnOnce() -> T + Send + 'static) -> std::io::Result<std::thread::JoinHandle<T>> {
+fn on_sta_thread<T: Send + 'static>(
+    name: &str,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<T>> {
     std::thread::Builder::new().name(name.into()).spawn(move || {
         // SAFETY: a fresh thread; uninitialized below, on the same thread, only if this succeeded.
         let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
@@ -33,7 +39,10 @@ fn on_sta_thread<T: Send + 'static>(name: &str, f: impl FnOnce() -> T + Send + '
 }
 
 fn joined<T>(handle: std::io::Result<std::thread::JoinHandle<Result<T, GbError>>>, what: &str) -> Result<T, GbError> {
-    handle.map_err(|e| GbError::other(format!("couldn't start the {what}: {e}")))?.join().map_err(|_| GbError::other(format!("the {what} failed")))?
+    handle
+        .map_err(|e| GbError::other(format!("couldn't start the {what}: {e}")))?
+        .join()
+        .map_err(|_| GbError::other(format!("the {what} failed")))?
 }
 
 /// Opens `url` (checked: `http(s)://` or `mailto:`) with its default handler, as the shell's
@@ -45,7 +54,11 @@ pub(super) fn open_url(url: &str) -> Result<(), GbError> {
             // SAFETY: every string outlives the call; no window and no parameters.
             let done = unsafe { ShellExecuteW(None, w!("open"), &url, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
             // Above 32 is success; anything else is an error code (ShellExecuteW's docs).
-            if done.0 as isize > 32 { Ok(()) } else { Err(GbError::other(format!("couldn't open {url}: no handler answered (code {})", done.0 as isize))) }
+            if done.0 as isize > 32 {
+                Ok(())
+            } else {
+                Err(GbError::other(format!("couldn't open {url}: no handler answered (code {})", done.0 as isize)))
+            }
         }),
         "link opener",
     )
@@ -60,8 +73,13 @@ pub(super) fn open_file(file: &Path) -> Result<(), GbError> {
     joined(
         on_sta_thread("open file", move || {
             // SAFETY: every string outlives the call; no window, verb or parameters.
-            let done = unsafe { ShellExecuteW(None, PCWSTR::null(), &file, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
-            if done.0 as isize > 32 { Ok(()) } else { Err(GbError::other(format!("couldn't open {file}: no application answered (code {})", done.0 as isize))) }
+            let done =
+                unsafe { ShellExecuteW(None, PCWSTR::null(), &file, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+            if done.0 as isize > 32 {
+                Ok(())
+            } else {
+                Err(GbError::other(format!("couldn't open {file}: no application answered (code {})", done.0 as isize)))
+            }
         }),
         "file opener",
     )
@@ -83,7 +101,9 @@ pub(super) fn open_with_dialog(file: &Path) -> Result<(), GbError> {
         let info = OPENASINFO { pcszFile: PCWSTR(file.as_ptr()), pcszClass: PCWSTR::null(), oaifInFlags: OAIF_EXEC };
         // SAFETY: `info` and the string it points to live until the dialog returns.
         match unsafe { SHOpenWithDialog(None, &info) } {
-            Err(e) if e.code() != ERROR_CANCELLED.to_hresult() => tracing::warn!("the Open With dialog for {file} failed: {e}"),
+            Err(e) if e.code() != ERROR_CANCELLED.to_hresult() => {
+                tracing::warn!("the Open With dialog for {file} failed: {e}")
+            }
             _ => {}
         }
     })
@@ -95,7 +115,12 @@ pub(super) fn open_with_dialog(file: &Path) -> Result<(), GbError> {
 /// owned by the window `parent` when given. `Ok(None)` when the user cancels.
 pub(super) fn pick_folder(start: Option<&Path>, parent: Option<isize>) -> Result<Option<PathBuf>, GbError> {
     let start = start.map(Path::to_path_buf);
-    joined(on_sta_thread("folder picker", move || pick(start.as_deref(), parent).map_err(|e| GbError::other(format!("the folder picker failed: {e}")))), "folder picker")
+    joined(
+        on_sta_thread("folder picker", move || {
+            pick(start.as_deref(), parent).map_err(|e| GbError::other(format!("the folder picker failed: {e}")))
+        }),
+        "folder picker",
+    )
 }
 
 fn pick(start: Option<&Path>, parent: Option<isize>) -> windows::core::Result<Option<PathBuf>> {
@@ -105,7 +130,9 @@ fn pick(start: Option<&Path>, parent: Option<isize>) -> windows::core::Result<Op
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
         dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)?;
         // A start folder that's gone is simply not used.
-        if let Some(item) = start.and_then(|s| SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(s), None::<&IBindCtx>).ok()) {
+        if let Some(item) = start
+            .and_then(|s| SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(s), None::<&IBindCtx>).ok())
+        {
             let _ = dialog.SetFolder(&item);
         }
         match dialog.Show(parent.map(|h| HWND(h as *mut c_void))) {

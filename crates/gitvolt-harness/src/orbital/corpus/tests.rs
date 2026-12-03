@@ -43,14 +43,24 @@ fn parses_blocks_versions_and_messages() {
     let c = Corpus::from_sources(&[("sample.txt", SAMPLE)]).unwrap();
     assert_eq!(c.files.len(), 2);
     let lib = &c.files[0];
-    let kinds: Vec<(Kind, &str, usize)> = lib.blocks.iter().map(|b| (b.kind, b.name.as_str(), b.versions.len())).collect();
+    let kinds: Vec<(Kind, &str, usize)> =
+        lib.blocks.iter().map(|b| (b.kind, b.name.as_str(), b.versions.len())).collect();
     assert_eq!(
         kinds,
-        [(Kind::Header, "", 1), (Kind::Const, "SPEED", 1), (Kind::Item, "greet", 2), (Kind::Test, "greet_says_hello", 1), (Kind::Item, "old", 2)]
+        [
+            (Kind::Header, "", 1),
+            (Kind::Const, "SPEED", 1),
+            (Kind::Item, "greet", 2),
+            (Kind::Test, "greet_says_hello", 1),
+            (Kind::Item, "old", 2)
+        ]
     );
     assert_eq!(lib.blocks[2].versions[1].message.as_deref(), Some("Greet more warmly\n\nPeople asked for \"there\"."));
     assert!(lib.blocks[4].versions[1].removed);
-    assert_eq!(lib.blocks[2].versions[0].text, "pub fn greet() -> &'static str {\n    \"hello\"\n}\n", "trailing blank lines dropped");
+    assert_eq!(
+        lib.blocks[2].versions[0].text, "pub fn greet() -> &'static str {\n    \"hello\"\n}\n",
+        "trailing blank lines dropped"
+    );
     assert!(c.files[1].is_whole());
     assert_eq!(c.tagged("polish").len(), 2);
     assert_eq!(c.tagged("polish")[0], Tagged { file: 0, block: 2, version: 1 });
@@ -116,11 +126,17 @@ fn rejects_what_the_format_forbids() {
         (format!("{H}#item\n"), 4, "#item <name> v<N>"),
         (format!("{H}#header v2 @y\n//! B.\n#header v3 @z \"M\" !removed\n"), 6, "a #header can't be !removed"),
         (format!("{H}#item a v1 @x \"Add a\" !removed\n"), 4, "v1 can't be !removed"),
-        (format!("{H}#item a v1 @x \"Add a\"\nfn a() {{}}\n#item a v2 @x \"Drop a\" !removed\nfn a() {{}}\n"), 7, "!removed version has no text"),
+        (
+            format!("{H}#item a v1 @x \"Add a\"\nfn a() {{}}\n#item a v2 @x \"Drop a\" !removed\nfn a() {{}}\n"),
+            7,
+            "!removed version has no text",
+        ),
         (format!("{H}#item a v1 @x \"Add a\"\n"), 4, "has no text"),
         (format!("{H}#item a v1 @x \"Add a\"\n\nfn a() {{}}\n"), 4, "starts with a blank line"),
         (
-            format!("{H}#item a v1 @x \"Add a\"\nfn a() {{}}\n#item b v1 @x \"Add b\"\nfn b() {{}}\n#item a v2 @x \"Grow a\"\nfn a() {{}}\n"),
+            format!(
+                "{H}#item a v1 @x \"Add a\"\nfn a() {{}}\n#item b v1 @x \"Add b\"\nfn b() {{}}\n#item a v2 @x \"Grow a\"\nfn a() {{}}\n"
+            ),
             8,
             "written together",
         ),
@@ -139,14 +155,29 @@ fn rejects_what_the_format_forbids() {
         ("#file a.md\n\n#file b.md\n#whole v1 @x \"Add b\"\nb\n".into(), 1, "has no blocks"),
         ("#file a.md\n#whole v1 @x \"Add a\"\na\n#file a.md\n".into(), 4, "a.md twice"),
         ("#file /a.md\n".into(), 1, "a relative path"),
-        (format!("{H}#const FRAME v1 @x\npub const FRAME: Color = Color::rgb(1, 2, 3);\n"), 4, "typed constants like `Color` go in an #item"),
-        (format!("{H}#const SHIPS v1 @x\npub const SHIPS: [&str; 2] = [\"scout\", \"hauler\"];\n"), 4, "arrays, expressions"),
-        ("#file press/press.css\n#whole v1 @x \"Style the press page\"\nbody {}\n#header {\n".into(), 4, "use a class or `header#header`"),
+        (
+            format!("{H}#const FRAME v1 @x\npub const FRAME: Color = Color::rgb(1, 2, 3);\n"),
+            4,
+            "typed constants like `Color` go in an #item",
+        ),
+        (
+            format!("{H}#const SHIPS v1 @x\npub const SHIPS: [&str; 2] = [\"scout\", \"hauler\"];\n"),
+            4,
+            "arrays, expressions",
+        ),
+        (
+            "#file press/press.css\n#whole v1 @x \"Style the press page\"\nbody {}\n#header {\n".into(),
+            4,
+            "use a class or `header#header`",
+        ),
     ] {
         let err = parse("bad.txt", &bad).unwrap_err();
         assert!(err.starts_with(&format!("bad.txt:{line}: ")) && err.contains(why), "{bad:?}: {err}");
     }
-    let twice = Corpus::from_sources(&[("one.txt", "#file a.md\n#whole v1 @x \"Add a\"\na\n"), ("two.txt", "#file a.md\n#whole v1 @y \"Add a\"\na\n")]);
+    let twice = Corpus::from_sources(&[
+        ("one.txt", "#file a.md\n#whole v1 @x \"Add a\"\na\n"),
+        ("two.txt", "#file a.md\n#whole v1 @y \"Add a\"\na\n"),
+    ]);
     assert_eq!(twice.unwrap_err(), "two.txt:1: a.md is already in one.txt");
 }
 
@@ -203,10 +234,19 @@ fn house_style_and_fiction_checks() {
     for bad in ["soften gravity", "Soften gravity.", "feat: soften gravity", "Fix: thing", &"Long ".repeat(20)] {
         assert!(subject_ok(bad).is_err(), "{bad}");
     }
-    assert!(check_fictional("See https://gitlab.example.com/orbital/orbital/-/issues/4 or mail ilse.varga@example.com").is_ok());
+    assert!(
+        check_fictional("See https://gitlab.example.com/orbital/orbital/-/issues/4 or mail ilse.varga@example.com")
+            .is_ok()
+    );
     assert!(check_fictional("<svg xmlns=\"http://www.w3.org/2000/svg\">").is_ok());
     assert!(check_fictional("let x = n @ 1..=3;").is_ok());
-    for bad in ["https://github.com/someone/thing", "see crates.io", "mail me@realmail.net", "token glpat-abc", "http://orbital.dev/x"] {
+    for bad in [
+        "https://github.com/someone/thing",
+        "see crates.io",
+        "mail me@realmail.net",
+        "token glpat-abc",
+        "http://orbital.dev/x",
+    ] {
         assert!(check_fictional(bad).is_err(), "{bad}");
     }
 }
@@ -243,7 +283,10 @@ fn fiction_check_finds_bare_hosts_in_prose_only() {
         ("src/app.rs", "let input = ctx.io.read();\n"),
         ("src/ship.rs", "let left = fuel.de / fuel.capacity;\n"),
         ("README.md", "See README.md, e.g. Cargo.toml and lib.rs at v0.1.0, or https://orbital.example.com.\n"),
-        ("docs/x.md", "Run it on http://localhost:8080/ or mail press@orbital.example.com; assets on https://cdn.example.net/x.js"),
+        (
+            "docs/x.md",
+            "Run it on http://localhost:8080/ or mail press@orbital.example.com; assets on https://cdn.example.net/x.js",
+        ),
     ] {
         check_fictional_file(path, ok).unwrap_or_else(|e| panic!("{path} {ok:?}: {e}"));
     }
@@ -263,13 +306,17 @@ fn fiction_check_finds_bare_hosts_in_prose_only() {
 
 #[test]
 fn roadmap_order_is_checked_per_block() {
-    let features =
-        "a | feature | ilse | 3 | main | merged | A\n  > Desc\nb | feature | ilse | 5 | main | direct | B\nc | feature | teodor | 9 | main | draft | C\n";
-    let ok = Corpus::from_sources(&[("t.txt", "#file a.md\n#whole v1 @a \"Add a\"\na\n#whole v2 @b \"Grow a\"\naa\n")]).unwrap();
+    let features = "a | feature | ilse | 3 | main | merged | A\n  > Desc\nb | feature | ilse | 5 | main | direct | B\nc | feature | teodor | 9 | main | draft | C\n";
+    let ok = Corpus::from_sources(&[("t.txt", "#file a.md\n#whole v1 @a \"Add a\"\na\n#whole v2 @b \"Grow a\"\naa\n")])
+        .unwrap();
     assert!(roadmap_errors(&ok, features).is_empty());
-    let bad = Corpus::from_sources(&[("t.txt", "#file a.md\n#whole v1 @b \"Add a\"\na\n#whole v2 @a \"Grow a\"\naa\n")]).unwrap();
+    let bad =
+        Corpus::from_sources(&[("t.txt", "#file a.md\n#whole v1 @b \"Add a\"\na\n#whole v2 @a \"Grow a\"\naa\n")])
+            .unwrap();
     assert_eq!(roadmap_errors(&bad, features), ["a.md v2: @a (milestone 3) comes before v1's @b (milestone 5)"]);
-    let unmerged = Corpus::from_sources(&[("t.txt", "#file a.md\n#whole v1 @c \"Add a\"\na\n#whole v2 @a \"Grow a\"\naa\n")]).unwrap();
+    let unmerged =
+        Corpus::from_sources(&[("t.txt", "#file a.md\n#whole v1 @c \"Add a\"\na\n#whole v2 @a \"Grow a\"\naa\n")])
+            .unwrap();
     assert!(roadmap_errors(&unmerged, features).is_empty(), "a draft never lands on main, so it sets no order");
 }
 
@@ -357,7 +404,11 @@ fn the_corpus_parses_and_tags_known_features() {
 #[test]
 fn block_versions_follow_the_roadmap() {
     let errors = roadmap_errors(&Corpus::load(), FEATURES);
-    assert!(errors.is_empty(), "a block's versions on merged and direct features must come in milestone order:\n{}", errors.join("\n"));
+    assert!(
+        errors.is_empty(),
+        "a block's versions on merged and direct features must come in milestone order:\n{}",
+        errors.join("\n")
+    );
 }
 
 #[test]
@@ -370,7 +421,8 @@ fn no_version_repeats_its_predecessor() {
 fn corpus_messages_follow_the_house_style() {
     for (f, b, v) in every_version(&Corpus::load()) {
         if let Some(m) = &v.message {
-            subject_ok(m.lines().next().unwrap_or("")).unwrap_or_else(|e| panic!("{} {} v{}: {e}", f.path, b.name, v.n));
+            subject_ok(m.lines().next().unwrap_or(""))
+                .unwrap_or_else(|e| panic!("{} {} v{}: {e}", f.path, b.name, v.n));
         }
     }
 }
@@ -379,10 +431,12 @@ fn corpus_messages_follow_the_house_style() {
 fn const_literals_are_plain_numbers() {
     for (f, b, v) in every_version(&Corpus::load()) {
         if b.kind == Kind::Const && !v.removed {
-            let lit = literal_of(&v.text).unwrap_or_else(|| panic!("{} {}: no `const NAME: T = n;` line", f.path, b.name));
+            let lit =
+                literal_of(&v.text).unwrap_or_else(|| panic!("{} {}: no `const NAME: T = n;` line", f.path, b.name));
             let plain = lit.replace('_', "");
             assert!(
-                plain.parse::<i64>().is_ok() || (plain.contains('.') && plain.parse::<f64>().is_ok() && !plain.contains('e')),
+                plain.parse::<i64>().is_ok()
+                    || (plain.contains('.') && plain.parse::<f64>().is_ok() && !plain.contains('e')),
                 "{} {}: {lit}",
                 f.path,
                 b.name
@@ -399,7 +453,8 @@ fn corpus_is_fictional() {
         check_fictional_file("path.txt", &f.path).unwrap_or_else(|e| panic!("{}: {e}", f.path));
         check_fictional_file(&f.path, &v.text).unwrap_or_else(|e| panic!("{} {} v{}: {e}", f.path, b.name, v.n));
         if let Some(m) = &v.message {
-            check_fictional_file("COMMIT_EDITMSG", m).unwrap_or_else(|e| panic!("{} {} v{}'s message: {e}", f.path, b.name, v.n));
+            check_fictional_file("COMMIT_EDITMSG", m)
+                .unwrap_or_else(|e| panic!("{} {} v{}'s message: {e}", f.path, b.name, v.n));
         }
     }
 }
@@ -457,19 +512,23 @@ fn rustfmt_check(c: &Corpus) -> Result<(), String> {
             }
         }
         let children: Vec<String> = rendered.iter().flat_map(|(path, text, _)| module_files(path, text)).collect();
-        paths.extend(rendered.into_iter().filter(|(path, _, _)| !children.iter().any(|c| c == path)).map(|(_, _, p)| p));
+        paths
+            .extend(rendered.into_iter().filter(|(path, _, _)| !children.iter().any(|c| c == path)).map(|(_, _, p)| p));
     }
     if paths.is_empty() {
         return Ok(());
     }
-    let out = std::process::Command::new("rustfmt").args(["--edition", "2024", "--check"]).args(&paths).output().unwrap();
+    let out =
+        std::process::Command::new("rustfmt").args(["--edition", "2024", "--check"]).args(&paths).output().unwrap();
     if out.status.success() {
         return Ok(());
     }
     let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let trees = "a vN/ tree holds each block at its vN, or its last below that";
     if !stderr.trim().is_empty() {
-        return Err(format!("rustfmt couldn't read the rendered Rust ({trees}): a `mod` line without its file, or a syntax error?\n{stderr}{stdout}"));
+        return Err(format!(
+            "rustfmt couldn't read the rendered Rust ({trees}): a `mod` line without its file, or a syntax error?\n{stderr}{stdout}"
+        ));
     }
     Err(format!(
         "rendered Rust isn't laid out as rustfmt would ({trees}). \
@@ -484,7 +543,8 @@ fn the_rustfmt_check_sees_every_version_and_resolves_modules() {
     }
     let good = "#file src/lib.rs\n#header v1 @x\n//! Lib.\n\npub mod a;\n#file src/a.rs\n#header v1 @x\n//! A.\n#item a v1 @x \"Add a\"\npub fn a() {}\n";
     rustfmt_check(&Corpus::from_sources(&[("t.txt", good)]).unwrap()).unwrap();
-    let middle = format!("{good}#item a v2 @x \"Grow a\"\npub fn a( ) {{}}\n#item a v3 @x \"Shrink a\"\npub fn a() {{}}\n");
+    let middle =
+        format!("{good}#item a v2 @x \"Grow a\"\npub fn a( ) {{}}\n#item a v3 @x \"Shrink a\"\npub fn a() {{}}\n");
     let err = rustfmt_check(&Corpus::from_sources(&[("t.txt", &middle)]).unwrap()).unwrap_err();
     assert!(err.contains("/v2/src/a.rs") && err.contains("laid out"), "{err}");
     assert_eq!(err.matches("Diff in").count(), 1, "a.rs is checked once, through lib.rs's `mod a;`: {err}");
@@ -531,13 +591,18 @@ fn features_are_well_formed() {
             let d = line.trim_start();
             if let Some(text) = d.strip_prefix("> ") {
                 descriptions += 1;
-                assert!(text.starts_with(|c: char| c.is_ascii_uppercase()), "{line:?}: a description starts with a capital letter");
+                assert!(
+                    text.starts_with(|c: char| c.is_ascii_uppercase()),
+                    "{line:?}: a description starts with a capital letter"
+                );
                 assert!(!text.chars().any(emoji), "{line:?}: no emoji in a description");
             } else if let Some(later) = d.strip_prefix("later: ") {
                 assert!(["release", "unwritten"].contains(&later), "{line:?}: later: release or later: unwritten");
             } else {
                 assert!(d.starts_with("asset "), "detail line {line:?}");
-                if let Some(m) = d.strip_prefix("asset ").and_then(|a| a.split_once('"')).map(|(_, m)| m.trim_end_matches('"')) {
+                if let Some(m) =
+                    d.strip_prefix("asset ").and_then(|a| a.split_once('"')).map(|(_, m)| m.trim_end_matches('"'))
+                {
                     subject_ok(m).unwrap();
                 }
             }
@@ -555,7 +620,8 @@ fn features_are_well_formed() {
         assert!(KINDS.contains(&f[1]) && PEOPLE.contains(&f[2]), "{line}");
         assert!((1..=40).contains(&f[3].parse::<u32>().unwrap()), "{line}");
         assert!(["main", "release/1.0", "release/1.1", "release/1.2"].contains(&f[4]), "{line}");
-        let fate_ok = ["merged", "direct", "open", "draft", "long-lived", "diverged", "conflict", "irebase"].contains(&f[5])
+        let fate_ok = ["merged", "direct", "open", "draft", "long-lived", "diverged", "conflict", "irebase"]
+            .contains(&f[5])
             || f[5]
                 .strip_prefix("unpushed:")
                 .or_else(|| f[5].strip_prefix("remote-ahead:"))
@@ -585,7 +651,15 @@ fn features_are_well_formed() {
         "{descriptions} MR descriptions for {n} features (4 to 8 per 10)"
     );
     let msgs = Messages::load();
-    for (pool, min) in [("tune-up", 25), ("tune-down", 25), ("tune-cell", 25), ("bump-dep", 25), ("review", 25), ("review-up", 12), ("review-down", 12)] {
+    for (pool, min) in [
+        ("tune-up", 25),
+        ("tune-down", 25),
+        ("tune-cell", 25),
+        ("bump-dep", 25),
+        ("review", 25),
+        ("review-up", 12),
+        ("review-down", 12),
+    ] {
         assert!(msgs.pool(pool).len() >= min, "[{pool}]");
         for t in msgs.pool(pool) {
             let filled = fill(

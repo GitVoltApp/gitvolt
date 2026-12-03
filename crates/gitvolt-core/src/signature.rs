@@ -13,7 +13,14 @@ use std::time::{Duration, Instant, SystemTime};
 pub const SIGNATURE_FORMAT: &str = "--format=%G?%x00%GS%x00%GK%x00%GF%x00%GT";
 
 pub fn unsigned() -> SignaturePayload {
-    SignaturePayload { kind: SignatureKind::Unsigned, signer: String::new(), key: String::new(), fingerprint: String::new(), trust: String::new(), detail: None }
+    SignaturePayload {
+        kind: SignatureKind::Unsigned,
+        signer: String::new(),
+        key: String::new(),
+        fingerprint: String::new(),
+        trust: String::new(),
+        detail: None,
+    }
 }
 
 /// Parses `SIGNATURE_FORMAT`'s output. `signed` says whether the raw commit has a
@@ -25,7 +32,8 @@ pub fn parse_signature_status(stdout: &[u8], stderr: &str, signed: bool) -> Sign
     let mut next = || f.next().unwrap_or("").to_string();
     let (code, signer, key, fingerprint, trust) = (next(), next(), next(), next(), next());
     let trust = if trust == "undefined" { String::new() } else { trust };
-    let git_says = stderr.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| l.trim_start_matches("error: ").to_string());
+    let git_says =
+        stderr.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| l.trim_start_matches("error: ").to_string());
     let (kind, detail) = match code.as_str() {
         "G" => (SignatureKind::Verified, None),
         "U" => (SignatureKind::Unverified, Some("Good signature from a key that isn't trusted".to_string())),
@@ -33,8 +41,12 @@ pub fn parse_signature_status(stdout: &[u8], stderr: &str, signed: bool) -> Sign
         "R" => (SignatureKind::Bad, Some("Good signature made by a revoked key".to_string())),
         "X" => (SignatureKind::Expired, Some("Good signature that has expired".to_string())),
         "Y" => (SignatureKind::Expired, Some("Good signature made by an expired key".to_string())),
-        "E" => (SignatureKind::UnknownKey, git_says.or(Some("The signature can't be checked (missing key?)".to_string()))),
-        _ if signed => (SignatureKind::UnknownKey, git_says.or(Some("Signed, but git couldn't verify the signature".to_string()))),
+        "E" => {
+            (SignatureKind::UnknownKey, git_says.or(Some("The signature can't be checked (missing key?)".to_string())))
+        }
+        _ if signed => {
+            (SignatureKind::UnknownKey, git_says.or(Some("Signed, but git couldn't verify the signature".to_string())))
+        }
         _ => (SignatureKind::Unsigned, None),
     };
     SignaturePayload { kind, signer, key, fingerprint, trust, detail }
@@ -44,12 +56,25 @@ pub fn parse_signature_status(stdout: &[u8], stderr: &str, signed: bool) -> Sign
 /// signature and payload read in process (`verify_openpgp`); anything else (SSH, X.509), or a gpg
 /// that can't be run, goes through `git log --format=%G?…` as before. Both give the same verdict.
 /// `tmp`: a private directory for the signature file gpg reads.
-pub async fn signature_status(cli: &GitCli, cwd: &Path, tmp: &Path, id: ObjectId, signed: bool) -> Result<SignaturePayload, GbError> {
+pub async fn signature_status(
+    cli: &GitCli,
+    cwd: &Path,
+    tmp: &Path,
+    id: ObjectId,
+    signed: bool,
+) -> Result<SignaturePayload, GbError> {
     signature_status_within(cli, cwd, tmp, id, signed, GPG_TIMEOUT).await
 }
 
 /// `signature_status`, with gpg given `timeout` (tests).
-pub(crate) async fn signature_status_within(cli: &GitCli, cwd: &Path, tmp: &Path, id: ObjectId, signed: bool, timeout: Duration) -> Result<SignaturePayload, GbError> {
+pub(crate) async fn signature_status_within(
+    cli: &GitCli,
+    cwd: &Path,
+    tmp: &Path,
+    id: ObjectId,
+    signed: bool,
+    timeout: Duration,
+) -> Result<SignaturePayload, GbError> {
     if !signed {
         return Ok(unsigned());
     }
@@ -62,7 +87,9 @@ pub(crate) async fn signature_status_within(cli: &GitCli, cwd: &Path, tmp: &Path
 /// The status as `git log %G?…` reports it (git runs gpg, ssh-keygen or gpgsm itself).
 pub async fn git_signature_status(cli: &GitCli, cwd: &Path, id: ObjectId) -> Result<SignaturePayload, GbError> {
     let id = id.to_string();
-    let out = cli.run(GitInvocation::new(cwd, ["log", "-1", "--no-show-signature", SIGNATURE_FORMAT, id.as_str(), "--"])).await?;
+    let out = cli
+        .run(GitInvocation::new(cwd, ["log", "-1", "--no-show-signature", SIGNATURE_FORMAT, id.as_str(), "--"]))
+        .await?;
     Ok(parse_signature_status(&out.stdout, &out.stderr, true))
 }
 
@@ -133,7 +160,8 @@ fn last_gpg_program(config: &gix::config::File) -> Option<gix::bstr::BString> {
     let mut found = None;
     for section in config.sections() {
         let sub = section.header().subsection_name().map(|s| s.to_ascii_lowercase());
-        let ours = section.header().name().eq_ignore_ascii_case(b"gpg") && matches!(sub.as_deref(), None | Some(b"openpgp"));
+        let ours =
+            section.header().name().eq_ignore_ascii_case(b"gpg") && matches!(sub.as_deref(), None | Some(b"openpgp"));
         if ours
             && section.meta().trust == gix::sec::Trust::Full
             && let Some(v) = section.values("program").pop()
@@ -151,7 +179,11 @@ fn gpg_program(repo: &gix::Repository, include: Option<&Path>) -> std::path::Pat
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let from_include = include.and_then(|p| {
         let mut file = gix::config::File::from_path_no_includes(p.to_path_buf(), gix::config::Source::Api).ok()?;
-        let options = gix::config::file::init::Options { includes: gix::config::file::includes::Options::follow_without_conditional(home.as_deref()), lossy: true, ignore_io_errors: true };
+        let options = gix::config::file::init::Options {
+            includes: gix::config::file::includes::Options::follow_without_conditional(home.as_deref()),
+            lossy: true,
+            ignore_io_errors: true,
+        };
         let _ = file.resolve_includes(options);
         last_gpg_program(&file)
     });
@@ -169,7 +201,14 @@ fn gpg_program(repo: &gix::Repository, include: Option<&Path>) -> std::path::Pat
 /// 'E'), VALIDSIG's fingerprint, TRUST_*'s level. A good signature from a key whose validity is
 /// undefined or never is 'U' (pretty.c); marginal, full and ultimate are 'G', as git shows them.
 pub fn gpg_status_as_git_format(status: &str) -> Vec<u8> {
-    const RESULTS: [(char, &str); 6] = [('G', "GOODSIG "), ('B', "BADSIG "), ('E', "ERRSIG "), ('X', "EXPSIG "), ('Y', "EXPKEYSIG "), ('R', "REVKEYSIG ")];
+    const RESULTS: [(char, &str); 6] = [
+        ('G', "GOODSIG "),
+        ('B', "BADSIG "),
+        ('E', "ERRSIG "),
+        ('X', "EXPSIG "),
+        ('Y', "EXPKEYSIG "),
+        ('R', "REVKEYSIG "),
+    ];
     const LEVELS: [&str; 5] = ["UNDEFINED", "NEVER", "MARGINAL", "FULLY", "ULTIMATE"];
     let (mut result, mut signer, mut key, mut fingerprint, mut trust) = ('N', "", "", "", 0usize);
     let mut exclusive = 0;
@@ -215,7 +254,12 @@ struct GpgCheck {
 
 /// Blocking: opens the repository afresh (`gpg.program` may have changed since it was opened),
 /// splits the commit and writes the signature file. `Ok(None)`: not an OpenPGP signature.
-fn prepare_gpg_check(cwd: &Path, tmp: &Path, include: Option<&Path>, id: ObjectId) -> Result<Option<GpgCheck>, GbError> {
+fn prepare_gpg_check(
+    cwd: &Path,
+    tmp: &Path,
+    include: Option<&Path>,
+    id: ObjectId,
+) -> Result<Option<GpgCheck>, GbError> {
     let repo = gix::open(cwd).map_err(crate::error::gix_err)?;
     let raw = crate::details::read_commit(&repo, id)?;
     let Some((signature, payload)) = split_signed(&raw, signature_header(repo.object_hash())) else { return Ok(None) };
@@ -231,24 +275,45 @@ fn prepare_gpg_check(cwd: &Path, tmp: &Path, include: Option<&Path>, id: ObjectI
 /// "Couldn't check": gpg hung, crashed or printed no status. Not settled, so it's asked again
 /// after `UNSETTLED_TTL`.
 fn gpg_did_not_answer(why: &str) -> SignaturePayload {
-    SignaturePayload { kind: SignatureKind::UnknownKey, detail: Some(format!("gpg didn't answer ({why})")), ..unsigned() }
+    SignaturePayload {
+        kind: SignatureKind::UnknownKey,
+        detail: Some(format!("gpg didn't answer ({why})")),
+        ..unsigned()
+    }
 }
 
 /// One `gpg --verify` of an OpenPGP-signed commit, with the arguments git gives it. `None` when the
 /// commit isn't OpenPGP-signed or gpg can't be started at all: git decides then. A gpg that hangs
 /// past `timeout`, fails or prints no status gives `gpg_did_not_answer`, never a second try
 /// through git (which would run the same gpg again).
-async fn verify_openpgp(cli: &GitCli, cwd: &Path, tmp: &Path, id: ObjectId, timeout: Duration) -> Option<SignaturePayload> {
+async fn verify_openpgp(
+    cli: &GitCli,
+    cwd: &Path,
+    tmp: &Path,
+    id: ObjectId,
+    timeout: Duration,
+) -> Option<SignaturePayload> {
     let (dir, tmp_dir, include) = (cwd.to_path_buf(), tmp.to_path_buf(), cli.include_path());
-    let check = crate::api::blocking(move || prepare_gpg_check(&dir, &tmp_dir, include.as_deref(), id)).await.ok()??;
-    let args: [std::ffi::OsString; 5] = ["--keyid-format=long".into(), "--status-fd=1".into(), "--verify".into(), check.signature.path().into(), "-".into()];
+    let check =
+        crate::api::blocking(move || prepare_gpg_check(&dir, &tmp_dir, include.as_deref(), id)).await.ok()??;
+    let args: [std::ffi::OsString; 5] = [
+        "--keyid-format=long".into(),
+        "--status-fd=1".into(),
+        "--verify".into(),
+        check.signature.path().into(),
+        "-".into(),
+    ];
     // gpg exits 1 for a bad signature and 2 when it can't check one (no public key).
     let inv = GitInvocation::new(cwd, args).stdin(check.payload).ok_exit(1).ok_exit(2).timeout(Some(timeout));
     let out = match cli.run_program(&check.program, inv).await {
         Ok(out) => out,
         Err(e) if crate::git::is_spawn_failure(&e) => return None,
         Err(e) => {
-            let why = if e.message.contains("timed out") { format!("no answer in {}s", timeout.as_secs_f32()) } else { e.message };
+            let why = if e.message.contains("timed out") {
+                format!("no answer in {}s", timeout.as_secs_f32())
+            } else {
+                e.message
+            };
             return Some(gpg_did_not_answer(&why));
         }
     };
@@ -267,17 +332,27 @@ pub const UNSETTLED_TTL: Duration = Duration::from_secs(60);
 /// `gpg.ssh.allowedSignersFile`…): the repository's and its worktree's, the system and global
 /// ones, the profile include, and `loaded` (every file the repository's config was read from,
 /// includes too: `config_files`). Only metadata is read. Blocking.
-pub fn config_stamp(git_dir: &Path, common_dir: &Path, include: Option<&Path>, loaded: Vec<PathBuf>) -> Vec<Option<SystemTime>> {
+pub fn config_stamp(
+    git_dir: &Path,
+    common_dir: &Path,
+    include: Option<&Path>,
+    loaded: Vec<PathBuf>,
+) -> Vec<Option<SystemTime>> {
     let mut files = vec![common_dir.join("config"), git_dir.join("config.worktree")];
-    let truthy = |v: std::ffi::OsString| !matches!(v.to_string_lossy().to_ascii_lowercase().as_str(), "" | "0" | "false" | "no" | "off");
+    let truthy = |v: std::ffi::OsString| {
+        !matches!(v.to_string_lossy().to_ascii_lowercase().as_str(), "" | "0" | "false" | "no" | "off")
+    };
     if !std::env::var_os("GIT_CONFIG_NOSYSTEM").is_some_and(truthy) {
-        files.push(std::env::var_os("GIT_CONFIG_SYSTEM").map_or_else(|| PathBuf::from("/etc/gitconfig"), PathBuf::from));
+        files
+            .push(std::env::var_os("GIT_CONFIG_SYSTEM").map_or_else(|| PathBuf::from("/etc/gitconfig"), PathBuf::from));
     }
     match std::env::var_os("GIT_CONFIG_GLOBAL") {
         Some(global) => files.push(global.into()),
         None => {
             let home = std::env::var_os("HOME").map(PathBuf::from);
-            let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| home.as_ref().map(|h| h.join(".config")));
+            let xdg = std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| home.as_ref().map(|h| h.join(".config")));
             files.extend(xdg.map(|x| x.join("git").join("config")));
             files.extend(home.map(|h| h.join(".gitconfig")));
         }

@@ -72,16 +72,35 @@ impl ForgeHub {
     /// `user_allowed`: the user clicked "Load image from <host>": the connector's token-less
     /// fetch, no account needed. Otherwise only an address the target project's provider serves
     /// (`ForgeProvider::image`); anything else, or no target, answers `Ask` without a request.
-    pub async fn image(&self, store: &Arc<SettingsStore>, remotes: &[RemotePayload], url: &str, user_allowed: bool) -> Result<ForgeImage, GbError> {
+    pub async fn image(
+        &self,
+        store: &Arc<SettingsStore>,
+        remotes: &[RemotePayload],
+        url: &str,
+        user_allowed: bool,
+    ) -> Result<ForgeImage, GbError> {
         self.media(store, remotes, url, user_allowed, false).await
     }
 
     /// `image` for a video (`ForgeProvider::video`, the connector's `public_video`).
-    pub async fn video(&self, store: &Arc<SettingsStore>, remotes: &[RemotePayload], url: &str, user_allowed: bool) -> Result<ForgeImage, GbError> {
+    pub async fn video(
+        &self,
+        store: &Arc<SettingsStore>,
+        remotes: &[RemotePayload],
+        url: &str,
+        user_allowed: bool,
+    ) -> Result<ForgeImage, GbError> {
         self.media(store, remotes, url, user_allowed, true).await
     }
 
-    async fn media(&self, store: &Arc<SettingsStore>, remotes: &[RemotePayload], url: &str, user_allowed: bool, video: bool) -> Result<ForgeImage, GbError> {
+    async fn media(
+        &self,
+        store: &Arc<SettingsStore>,
+        remotes: &[RemotePayload],
+        url: &str,
+        user_allowed: bool,
+        video: bool,
+    ) -> Result<ForgeImage, GbError> {
         let url = url.trim();
         let got = if user_allowed {
             if video { self.connector().public_video(url).await } else { self.connector().public_image(url).await }
@@ -117,7 +136,14 @@ mod tests {
     const UPLOAD: &str = "https://gitlab.example.com/group/project/uploads/0123456789abcdef0123456789abcdef/a.png";
 
     fn origin() -> Vec<RemotePayload> {
-        vec![RemotePayload { name: "origin".into(), host: Some(HOST.into()), path: Some("group/project".into()), host_kind: HostKind::GitLab, main: false, account: None }]
+        vec![RemotePayload {
+            name: "origin".into(),
+            host: Some(HOST.into()),
+            path: Some("group/project".into()),
+            host_kind: HostKind::GitLab,
+            main: false,
+            account: None,
+        }]
     }
 
     fn png() -> ForgeImage {
@@ -160,14 +186,22 @@ mod tests {
         }
         let buf = Buf::default();
         let out = buf.clone();
-        let sub = tracing_subscriber::fmt().with_writer(move || out.clone()).with_ansi(false).with_max_level(tracing::Level::WARN).finish();
+        let sub = tracing_subscriber::fmt()
+            .with_writer(move || out.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .finish();
         let _guard = tracing::subscriber::set_default(sub);
         let (_, p, hub, store) = setup().await;
-        let signed = "https://gitlab.example.com/group/project/uploads/0123456789abcdef0123456789abcdef/b.png?sig=abc123";
+        let signed =
+            "https://gitlab.example.com/group/project/uploads/0123456789abcdef0123456789abcdef/b.png?sig=abc123";
         p.images.lock().unwrap().insert(signed.into(), ForgeImage::Missing { reason: "needs sign-in".into() });
         hub.image(&store, &origin(), signed, false).await.unwrap();
         let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
-        assert!(text.contains("WARN") && text.contains("markdown image from gitlab.example.com not loaded: needs sign-in"), "{text}");
+        assert!(
+            text.contains("WARN") && text.contains("markdown image from gitlab.example.com not loaded: needs sign-in"),
+            "{text}"
+        );
         assert!(!text.contains("0123456789abcdef") && !text.contains("abc123") && !text.contains(TOKEN), "{text}");
     }
 
@@ -202,7 +236,10 @@ mod tests {
         p.videos.lock().unwrap().insert(clip.into(), webm.clone());
         assert_eq!(hub.video(&store, &origin(), clip, false).await.unwrap(), webm);
         assert!(p.calls().contains(&format!("video {clip}")), "{:?}", p.calls());
-        assert_eq!(hub.video(&store, &origin(), "https://cdn.example.org/x.webm", false).await.unwrap(), ForgeImage::Ask { host: "cdn.example.org".into() });
+        assert_eq!(
+            hub.video(&store, &origin(), "https://cdn.example.org/x.webm", false).await.unwrap(),
+            ForgeImage::Ask { host: "cdn.example.org".into() }
+        );
         conn.public.lock().unwrap().insert("https://cdn.example.org/x.webm".into(), webm.clone());
         assert_eq!(hub.video(&store, &[], "https://cdn.example.org/x.webm", true).await.unwrap(), webm);
         assert_eq!(*conn.public_calls.lock().unwrap(), ["video https://cdn.example.org/x.webm"]);

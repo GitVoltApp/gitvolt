@@ -98,7 +98,8 @@ mod tests {
 
     #[test]
     fn shared_vectors() {
-        let vectors: Vec<Vector> = serde_json::from_str(include_str!("../../../testdata/message-refs.json")).expect("valid vectors");
+        let vectors: Vec<Vector> =
+            serde_json::from_str(include_str!("../../../testdata/message-refs.json")).expect("valid vectors");
         assert!(vectors.len() >= 8);
         for v in &vectors {
             assert_eq!(parse_message_refs(&v.message), v.refs, "message: {:?}", v.message);

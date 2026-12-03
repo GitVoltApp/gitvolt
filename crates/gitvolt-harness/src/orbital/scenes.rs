@@ -2,13 +2,13 @@
 //! sprites on a dithered sky. Every sprite is lit from the top left, so the scenes keep that
 //! light: extrusions and drop shadows fall to the bottom right.
 
-use super::{art, glyphs, SEED};
-use crate::media::canvas::{tone, Canvas, Dither};
-use crate::media::font::{draw_text, text_width, Glyph};
+use super::{SEED, art, glyphs};
+use crate::media::canvas::{Canvas, Dither, tone};
+use crate::media::font::{Glyph, draw_text, text_width};
 use crate::media::palette::{GOLD, GREEN, RED, SPACE, STEEL, TEAL, VIOLET};
 use crate::media::rng::Rng;
 use crate::media::scene::{gauge, nebula, panel, sky, starfield};
-use crate::media::sprites::{asteroid_frames, planet, PlanetSpec, Surface};
+use crate::media::sprites::{PlanetSpec, Surface, asteroid_frames, planet};
 
 fn seed(name: &str) -> u64 {
     Rng::named(SEED, name).next_u64()
@@ -80,7 +80,8 @@ fn centred(c: &mut Canvas, glyphs: &[Glyph], t: &str, cx: i32, y: i32, scale: i3
 
 /// Corner brackets around a target, the HUD's lock-on marker.
 fn bracket(c: &mut Canvas, x: i32, y: i32, w: i32, h: i32, colour: u8) {
-    for (cx, cy, dx, dy) in [(x, y, 1, 1), (x + w - 1, y, -1, 1), (x, y + h - 1, 1, -1), (x + w - 1, y + h - 1, -1, -1)] {
+    for (cx, cy, dx, dy) in [(x, y, 1, 1), (x + w - 1, y, -1, 1), (x, y + h - 1, 1, -1), (x + w - 1, y + h - 1, -1, -1)]
+    {
         for k in 0..4 {
             c.set(cx + k * dx, cy, colour);
             c.set(cx, cy + k * dy, colour);
@@ -147,7 +148,15 @@ pub fn title(version: u16) -> Canvas {
     let (gx, gy) = (372.0, 200.0);
     let near = orbit(&mut c, gx, gy, 176.0, 58.0, TEAL[3], 4);
     let ring = if v >= 2 { STEEL } else { &STEEL[..5] };
-    let giant = planet(&PlanetSpec { radius: 88, surface: Surface::Banded, ramp_a: GOLD, ramp_b: VIOLET, seed: s, ring: Some(ring), atmosphere: (v >= 2).then_some(GOLD[4]) });
+    let giant = planet(&PlanetSpec {
+        radius: 88,
+        surface: Surface::Banded,
+        ramp_a: GOLD,
+        ramp_b: VIOLET,
+        seed: s,
+        ring: Some(ring),
+        atmosphere: (v >= 2).then_some(GOLD[4]),
+    });
     c.blit(&giant, gx as i32 - giant.w as i32 / 2, gy as i32 - giant.h as i32 / 2);
     c.blit(&near, 0, 0);
 
@@ -207,7 +216,15 @@ pub fn screenshot(kind: &str, version: u16) -> Canvas {
             c.blit(&depot, dx - depot.w as i32 / 2, dy - depot.h as i32 / 2);
             bracket(&mut c, dx - 27, dy - 27, 54, 54, GOLD[4]);
             hud(&mut c, g, if v2 { "Halden Depot" } else { "HALDEN DEPOT" }, dx - 35, dy + 30, GOLD[4]);
-            let world = planet(&PlanetSpec { radius: 40, surface: Surface::Oceanic, ramp_a: TEAL, ramp_b: GREEN, seed: s, ring: None, atmosphere: Some(TEAL[4]) });
+            let world = planet(&PlanetSpec {
+                radius: 40,
+                surface: Surface::Oceanic,
+                ramp_a: TEAL,
+                ramp_b: GREEN,
+                seed: s,
+                ring: None,
+                atmosphere: Some(TEAL[4]),
+            });
             c.blit(&world, px as i32 - world.w as i32 / 2, py as i32 - world.h as i32 / 2);
             c.blit(&current, 0, 0);
             c.blit(&transfer, 0, 0);
@@ -232,9 +249,17 @@ pub fn screenshot(kind: &str, version: u16) -> Canvas {
                 gauge(&mut c, 12, 45, 88, 0.62, GOLD);
             }
             titled_panel(&mut c, g, 226, 128, 88, 46, v2.then_some("Transfer"));
-            let lines: [&str; 3] = if v2 { ["", "Burn in 0:31", "Dv 412 m/s"] } else { ["TRANSFER", "BURN IN 0:42", "DV 412 M/S"] };
+            let lines: [&str; 3] =
+                if v2 { ["", "Burn in 0:31", "Dv 412 m/s"] } else { ["TRANSFER", "BURN IN 0:42", "DV 412 M/S"] };
             for (k, line) in lines.iter().enumerate() {
-                hud(&mut c, g, line, 232, if v2 { 136 } else { 133 } + 11 * k as i32, if k == 0 { TEAL[4] } else { STEEL[4] });
+                hud(
+                    &mut c,
+                    g,
+                    line,
+                    232,
+                    if v2 { 136 } else { 133 } + 11 * k as i32,
+                    if k == 0 { TEAL[4] } else { STEEL[4] },
+                );
             }
             stat(&mut c, g, "credits", if v2 { "4,120" } else { "3,860" }, 6, 162, GOLD[4]);
             stat(&mut c, g, "cargo", "18/24", 62, 162, STEEL[4]);
@@ -316,11 +341,22 @@ pub fn screenshot(kind: &str, version: u16) -> Canvas {
 
             titled_panel(&mut c, g, 6, 128, 116, 46, v2.then_some("Docking"));
             let top = if v2 { 144 } else { 133 };
-            let lines: [(&str, u8); 2] = if v2 { [("Range 9 m", GOLD[4]), ("Closing 0.3 m/s", STEEL[4])] } else { [("DOCKING 12 M", GOLD[4]), ("CLOSING 0.4 M/S", STEEL[4])] };
+            let lines: [(&str, u8); 2] = if v2 {
+                [("Range 9 m", GOLD[4]), ("Closing 0.3 m/s", STEEL[4])]
+            } else {
+                [("DOCKING 12 M", GOLD[4]), ("CLOSING 0.4 M/S", STEEL[4])]
+            };
             for (k, (line, colour)) in lines.iter().enumerate() {
                 hud(&mut c, g, line, 12, top + 11 * k as i32, *colour);
             }
-            gauge(&mut c, 12, if v2 { 166 } else { 156 }, 104, if v2 { 0.94 } else { 0.86 }, if v2 { TEAL } else { RED });
+            gauge(
+                &mut c,
+                12,
+                if v2 { 166 } else { 156 },
+                104,
+                if v2 { 0.94 } else { 0.86 },
+                if v2 { TEAL } else { RED },
+            );
             hud(&mut c, g, if v2 { "Halden Ring" } else { "HALDEN RING" }, 222, 8, GOLD[4]);
             hud(&mut c, g, if v2 { "Port 2 clear" } else { "PORT 2 CLEAR" }, 222, 19, GREEN[2]);
             if v2 {
@@ -351,7 +387,15 @@ pub fn trailer_frame(version: u16, i: u32, n: u32) -> Canvas {
         c.blit(&stars, 0, dy);
         c.blit(&stars, 0, dy - 180);
     }
-    let world = planet(&PlanetSpec { radius: 46, surface: Surface::Oceanic, ramp_a: TEAL, ramp_b: GREEN, seed: s, ring: None, atmosphere: Some(TEAL[4]) });
+    let world = planet(&PlanetSpec {
+        radius: 46,
+        surface: Surface::Oceanic,
+        ramp_a: TEAL,
+        ramp_b: GREEN,
+        seed: s,
+        ring: None,
+        atmosphere: Some(TEAL[4]),
+    });
     // The planet slides down and out to the right, clear of the title by the time it comes up.
     let wy = 10 + (t * 200.0) as i32;
     c.blit(&world, 256 - world.w as i32 / 2, wy - world.h as i32 / 2);
@@ -390,7 +434,7 @@ pub fn trailer_frame(version: u16, i: u32, n: u32) -> Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::palette::{luma, GOLD};
+    use crate::media::palette::{GOLD, luma};
 
     #[test]
     fn title_is_rich_and_versions_differ() {
@@ -430,12 +474,15 @@ mod tests {
     fn title_v2_has_the_warm_sky_and_the_teal_mixed_case_tagline() {
         let (a, b) = (title(1), title(2));
         // The tagline band (scale 2, from y 96): v1 is steel capitals, v2 teal mixed case.
-        let count = |c: &Canvas, ink: u8| (96..112).flat_map(|y| (0..480).map(move |x| (x, y))).filter(|&(x, y)| c.get(x, y) == ink).count();
+        let count = |c: &Canvas, ink: u8| {
+            (96..112).flat_map(|y| (0..480).map(move |x| (x, y))).filter(|&(x, y)| c.get(x, y) == ink).count()
+        };
         assert!(count(&b, TEAL[4]) > count(&a, TEAL[4]) + 40, "{} vs {}", count(&b, TEAL[4]), count(&a, TEAL[4]));
         assert!(count(&a, STEEL[4]) > count(&b, STEEL[4]) + 40);
         // The sky changes tint: v1's is navy and teal, v2's plum, violet and magenta, so a swipe
         // between them splits two clearly different backdrops.
-        let warm = |c: &Canvas| c.px.iter().filter(|&&p| VIOLET.contains(&p) || RED.contains(&p) || p == STEEL[0]).count();
+        let warm =
+            |c: &Canvas| c.px.iter().filter(|&&p| VIOLET.contains(&p) || RED.contains(&p) || p == STEEL[0]).count();
         let cool = |c: &Canvas| c.px.iter().filter(|&&p| SPACE[1..].contains(&p) || TEAL.contains(&p)).count();
         assert!(cool(&a) > 4 * warm(&a), "v1: {} cool, {} warm", cool(&a), warm(&a));
         assert!(warm(&b) > 4 * cool(&b), "v2: {} warm, {} cool", warm(&b), cool(&b));
@@ -445,12 +492,18 @@ mod tests {
     fn trailer_ends_on_the_title_and_the_wipe_moves_every_frame() {
         let n = 48;
         let title_from = n - 14;
-        let band = |c: &Canvas| (40..70).flat_map(|y| (100..220).map(move |x| (x, y))).filter(|&(x, y)| GOLD.contains(&c.get(x, y))).count();
+        let band = |c: &Canvas| {
+            (40..70).flat_map(|y| (100..220).map(move |x| (x, y))).filter(|&(x, y)| GOLD.contains(&c.get(x, y))).count()
+        };
         // v2: no logo before the wipe, a growing one during it, the whole one with the tagline at the end.
         let gold: Vec<usize> = (title_from - 1..n).map(|i| band(&trailer_frame(2, i, n))).collect();
         assert_eq!(gold[0], 0, "no gold logo before the wipe");
         assert!(gold.windows(2).all(|w| w[1] >= w[0]) && gold[8] > gold[4] && gold[4] > 0, "the wipe grows: {gold:?}");
-        let (before, wipe, after) = (trailer_frame(2, title_from + 3, n), trailer_frame(2, title_from + 4, n), trailer_frame(2, title_from + 5, n));
+        let (before, wipe, after) = (
+            trailer_frame(2, title_from + 3, n),
+            trailer_frame(2, title_from + 4, n),
+            trailer_frame(2, title_from + 5, n),
+        );
         assert_ne!(wipe.px, before.px);
         assert_ne!(wipe.px, after.px);
         let last = trailer_frame(2, n - 1, n);

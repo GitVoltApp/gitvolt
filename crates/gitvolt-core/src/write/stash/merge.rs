@@ -1,13 +1,13 @@
 //! One file's 3-way merge (`merged`), and the plumbing the parts, an add and an apply share:
 //! a temp index, raw diffs, trees and commits made as git's.
 
-use crate::error::{gix_err, GbError};
+use super::parts::{bits_of, keep_bits};
+use super::{Bytes, nul_bytes, raw_names};
+use crate::error::{GbError, gix_err};
 use crate::git::{GitCli, GitInvocation};
 use crate::write::WriteCx;
 use std::ffi::OsString;
 use std::path::Path;
-use super::{nul_bytes, raw_names, Bytes};
-use super::parts::{bits_of, keep_bits};
 
 /// A file's `(mode, oid)` as git has it.
 pub(super) type Entry = (String, String);
@@ -40,7 +40,12 @@ fn pick<'a, T: PartialEq>(ours: &'a T, base: &'a T, theirs: &'a T) -> Option<&'a
 /// changed from `base` to `theirs`, the exec bit too. Contents merge with `git merge-file`, so
 /// a change lands at its own lines, never at the nearest ones its context also matches, as a
 /// patch's hunk may.
-pub(super) async fn merged(cx: &WriteCx<'_>, ours: Option<&Entry>, base: Option<&Entry>, theirs: Option<&Entry>) -> Result<Result<Option<Entry>, Clash>, GbError> {
+pub(super) async fn merged(
+    cx: &WriteCx<'_>,
+    ours: Option<&Entry>,
+    base: Option<&Entry>,
+    theirs: Option<&Entry>,
+) -> Result<Result<Option<Entry>, Clash>, GbError> {
     if let Some(e) = pick(&ours, &base, &theirs) {
         return Ok(Ok((*e).cloned()));
     }
@@ -80,7 +85,11 @@ async fn merge_file(cx: &WriteCx<'_>, ours: &str, base: &str, theirs: &str) -> R
         args.push(path.into_os_string());
     }
     match cx.api.cli.run(GitInvocation::new(cx.root, args)).await {
-        Ok(out) => Ok(Ok(String::from_utf8_lossy(&cx.api.cli.run(cx.git_stash(["hash-object", "-w", "--stdin"]).stdin(out.stdout)).await?.stdout).trim().to_string())),
+        Ok(out) => Ok(Ok(String::from_utf8_lossy(
+            &cx.api.cli.run(cx.git_stash(["hash-object", "-w", "--stdin"]).stdin(out.stdout)).await?.stdout,
+        )
+        .trim()
+        .to_string())),
         // `error: Cannot merge binary files: …`; otherwise its exit code counts the conflicts.
         Err(e) if e.stderr.as_deref().unwrap_or_default().contains("binary") => Ok(Err(Clash::Binary)),
         Err(_) => Ok(Err(Clash::Lines)),
@@ -108,14 +117,41 @@ impl TempIndex {
 
 /// Each of `paths`' files as git reads it (its blob, clean filters applied, and mode), through
 /// the temp index (its stat data fresh then); `None`: no file there.
-pub(super) async fn files_now(cx: &WriteCx<'_>, temp: &TempIndex, paths: &[Bytes]) -> Result<std::collections::HashMap<Bytes, Entry>, GbError> {
+pub(super) async fn files_now(
+    cx: &WriteCx<'_>,
+    temp: &TempIndex,
+    paths: &[Bytes],
+) -> Result<std::collections::HashMap<Bytes, Entry>, GbError> {
     // Removed, then added: hashed whatever their stat data says (the copy's own mtime would hide a
     // same-size edit made in the second the real index was written: git's racy check).
-    cx.api.cli.run(cx.git_stash(["update-index", "--force-remove", "-z", "--stdin"]).env("GIT_INDEX_FILE", &temp.path).stdin(nul_bytes(paths))).await?;
-    let there: Vec<Bytes> = paths.iter().filter(|p| std::fs::symlink_metadata(cx.root.join(crate::platform::osstr::from_bytes(p))).is_ok()).cloned().collect();
-    cx.api.cli.run(cx.git_stash(["update-index", "--add", "-z", "--stdin"]).env("GIT_INDEX_FILE", &temp.path).stdin(nul_bytes(&there))).await?;
+    cx.api
+        .cli
+        .run(
+            cx.git_stash(["update-index", "--force-remove", "-z", "--stdin"])
+                .env("GIT_INDEX_FILE", &temp.path)
+                .stdin(nul_bytes(paths)),
+        )
+        .await?;
+    let there: Vec<Bytes> = paths
+        .iter()
+        .filter(|p| std::fs::symlink_metadata(cx.root.join(crate::platform::osstr::from_bytes(p))).is_ok())
+        .cloned()
+        .collect();
+    cx.api
+        .cli
+        .run(
+            cx.git_stash(["update-index", "--add", "-z", "--stdin"])
+                .env("GIT_INDEX_FILE", &temp.path)
+                .stdin(nul_bytes(&there)),
+        )
+        .await?;
     let wanted: std::collections::HashSet<&[u8]> = paths.iter().map(Vec::as_slice).collect();
-    let listed = cx.api.cli.run(GitInvocation::new(cx.root, ["ls-files", "-s", "-z"]).env("GIT_INDEX_FILE", &temp.path)).await?.stdout;
+    let listed = cx
+        .api
+        .cli
+        .run(GitInvocation::new(cx.root, ["ls-files", "-s", "-z"]).env("GIT_INDEX_FILE", &temp.path))
+        .await?
+        .stdout;
     // `<mode> <oid> <stage>\t<path>`.
     Ok(listed
         .split(|b| *b == 0)
@@ -136,7 +172,11 @@ pub(super) async fn files_now(cx: &WriteCx<'_>, temp: &TempIndex, paths: &[Bytes
 /// writes them, through a two-way `read-tree -m -u` on the temp index: it refuses a file that
 /// changed since `files_now` read it. The other permission bits are kept.
 pub(super) async fn write_files(cx: &mut WriteCx<'_>, temp: &TempIndex, results: &[Change]) -> Result<(), GbError> {
-    let old = String::from_utf8_lossy(&cx.api.cli.run(cx.git_stash(["write-tree"]).env("GIT_INDEX_FILE", &temp.path)).await?.stdout).trim().to_string();
+    let old = String::from_utf8_lossy(
+        &cx.api.cli.run(cx.git_stash(["write-tree"]).env("GIT_INDEX_FILE", &temp.path)).await?.stdout,
+    )
+    .trim()
+    .to_string();
     let new = tree_with(cx, &old, &results.iter().collect::<Vec<_>>()).await?;
     let paths: Vec<Bytes> = results.iter().map(|(p, _)| p.clone()).collect();
     let bits = bits_of(cx.root, &paths);
@@ -189,7 +229,10 @@ pub(super) async fn tree_with(cx: &WriteCx<'_>, base: &str, changes: &[&Change])
         info.push(0);
     }
     cx.api.cli.run(cx.git_stash(["read-tree", base]).env("GIT_INDEX_FILE", &temp)).await?;
-    cx.api.cli.run(cx.git_stash(["update-index", "--replace", "-z", "--index-info"]).env("GIT_INDEX_FILE", &temp).stdin(info)).await?;
+    cx.api
+        .cli
+        .run(cx.git_stash(["update-index", "--replace", "-z", "--index-info"]).env("GIT_INDEX_FILE", &temp).stdin(info))
+        .await?;
     let out = cx.api.cli.run(cx.git_stash(["write-tree"]).env("GIT_INDEX_FILE", &temp)).await?;
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
@@ -198,18 +241,35 @@ pub(super) async fn tree_with(cx: &WriteCx<'_>, base: &str, changes: &[&Change])
 /// dates git chose for the stash (its fallback one too, when none is configured), kept.
 pub(super) async fn commit_like(cx: &WriteCx<'_>, of: &str, tree: &str, parents: &[&str]) -> Result<String, GbError> {
     let message = cx.api.cli.run(GitInvocation::new(cx.root, ["show", "-s", "--format=%B", of])).await?.stdout;
-    let mut who = cx.api.cli.run(GitInvocation::new(cx.root, ["show", "-s", "--date=raw", "--format=%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd", of])).await?.stdout;
+    let mut who = cx
+        .api
+        .cli
+        .run(GitInvocation::new(
+            cx.root,
+            ["show", "-s", "--date=raw", "--format=%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd", of],
+        ))
+        .await?
+        .stdout;
     if who.last() == Some(&b'\n') {
         who.pop();
     }
     let fields: Vec<&[u8]> = who.split(|b| *b == 0).collect();
-    let [an, ae, ad, cn, ce, cd] = fields.as_slice() else { return Err(GbError::other(format!("unreadable identity on {of}"))) };
+    let [an, ae, ad, cn, ce, cd] = fields.as_slice() else {
+        return Err(GbError::other(format!("unreadable identity on {of}")));
+    };
     let mut args = vec!["commit-tree", "--no-gpg-sign", tree, "-F", "-"];
     for p in parents {
         args.extend(["-p", p]);
     }
     let mut inv = cx.git_stash(args).stdin(message);
-    for (k, v) in [("GIT_AUTHOR_NAME", an), ("GIT_AUTHOR_EMAIL", ae), ("GIT_AUTHOR_DATE", ad), ("GIT_COMMITTER_NAME", cn), ("GIT_COMMITTER_EMAIL", ce), ("GIT_COMMITTER_DATE", cd)] {
+    for (k, v) in [
+        ("GIT_AUTHOR_NAME", an),
+        ("GIT_AUTHOR_EMAIL", ae),
+        ("GIT_AUTHOR_DATE", ad),
+        ("GIT_COMMITTER_NAME", cn),
+        ("GIT_COMMITTER_EMAIL", ce),
+        ("GIT_COMMITTER_DATE", cd),
+    ] {
         inv = inv.env(k, crate::platform::osstr::from_vec(v.to_vec()));
     }
     let out = cx.api.cli.run(inv).await?;

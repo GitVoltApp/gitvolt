@@ -19,7 +19,11 @@ fn live_git_process(lock: &Path, common_dir: &Path) -> Option<u32> {
     let me = std::process::id();
     let worktrees = linked_worktree_roots(common_dir);
     let main_root = common_dir.parent().map(Path::to_path_buf);
-    let inside = |p: &Path| p.starts_with(common_dir) || main_root.as_ref().is_some_and(|m| p.starts_with(m)) || worktrees.iter().any(|w| p.starts_with(w));
+    let inside = |p: &Path| {
+        p.starts_with(common_dir)
+            || main_root.as_ref().is_some_and(|m| p.starts_with(m))
+            || worktrees.iter().any(|w| p.starts_with(w))
+    };
     #[cfg(target_os = "macos")]
     return lsof_git_process(lock, me, &inside);
     #[cfg(not(target_os = "macos"))]
@@ -50,7 +54,9 @@ fn proc_git_process(lock: &Path, me: u32, inside: &dyn Fn(&Path) -> bool) -> Opt
             return Some(pid);
         }
         let env = std::fs::read(proc.join("environ")).unwrap_or_default();
-        if env.split(|b| *b == 0).any(|kv| kv.strip_prefix(b"GIT_DIR=").is_some_and(|v| inside(Path::new(std::str::from_utf8(v).unwrap_or(""))))) {
+        if env.split(|b| *b == 0).any(|kv| {
+            kv.strip_prefix(b"GIT_DIR=").is_some_and(|v| inside(Path::new(std::str::from_utf8(v).unwrap_or(""))))
+        }) {
             return Some(pid);
         }
     }
@@ -61,7 +67,15 @@ fn proc_git_process(lock: &Path, me: u32, inside: &dyn Fn(&Path) -> bool) -> Opt
 /// whose cwd is inside the repository. No answer (no `lsof`, or it fails) is no process.
 #[cfg(target_os = "macos")]
 fn lsof_git_process(lock: &Path, me: u32, inside: &dyn Fn(&Path) -> bool) -> Option<u32> {
-    let lsof = |args: &[&std::ffi::OsStr]| std::process::Command::new("/usr/sbin/lsof").args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let lsof = |args: &[&std::ffi::OsStr]| {
+        std::process::Command::new("/usr/sbin/lsof")
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
     let holders = lsof(&["-w".as_ref(), "-t".as_ref(), "--".as_ref(), lock.as_os_str()]).unwrap_or_default();
     if let Some(pid) = holders.lines().filter_map(|l| l.trim().parse::<u32>().ok()).find(|p| *p != me) {
         return Some(pid);
@@ -89,7 +103,14 @@ fn linked_worktree_roots(common_dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-pub(crate) async fn remove_index_lock(api: &Api, repo: u32, path: &str, mtime_ms: i64, ino: u64, dev: u64) -> Result<(), GbError> {
+pub(crate) async fn remove_index_lock(
+    api: &Api,
+    repo: u32,
+    path: &str,
+    mtime_ms: i64,
+    ino: u64,
+    dev: u64,
+) -> Result<(), GbError> {
     let h = api.handle(repo)?;
     api.check_write(&h.common_dir)?;
     let not_ours = || GbError::new(GbErrorKind::InvalidInput, "That isn't this repository's index lock");
@@ -123,9 +144,14 @@ pub(crate) async fn remove_index_lock(api: &Api, repo: u32, path: &str, mtime_ms
         return Err(GbError::stale("index.lock changed since the error; it wasn't removed"));
     }
     let (probe_lock, probe_common) = (lock.clone(), common.clone());
-    let running = tokio::task::spawn_blocking(move || live_git_process(&probe_lock, &probe_common)).await.map_err(|e| GbError::other(e.to_string()))?;
+    let running = tokio::task::spawn_blocking(move || live_git_process(&probe_lock, &probe_common))
+        .await
+        .map_err(|e| GbError::other(e.to_string()))?;
     if let Some(pid) = running {
-        return Err(GbError::new(GbErrorKind::IndexLocked, format!("a git process (pid {pid}) is still running in this repository")));
+        return Err(GbError::new(
+            GbErrorKind::IndexLocked,
+            format!("a git process (pid {pid}) is still running in this repository"),
+        ));
     }
     std::fs::remove_file(&lock)?;
     tracing::info!(target: "gitvolt_core::write", "removed a stale {}", lock.display());
@@ -138,7 +164,7 @@ mod tests {
     use crate::api::Request;
     use crate::git::GitCli;
     use crate::log::CommandLog;
-    use crate::testing::{isolated_git_env, TestRepo};
+    use crate::testing::{TestRepo, isolated_git_env};
     use std::sync::Arc;
 
     /// The lock's (mtime, ino, dev), as the error carries them.
@@ -153,7 +179,8 @@ mod tests {
     }
 
     async fn open(api: &Api, path: &Path) -> u32 {
-        api.dispatch(Request::OpenRepo { path: path.display().to_string() }).await.unwrap()["id"].as_u64().unwrap() as u32
+        api.dispatch(Request::OpenRepo { path: path.display().to_string() }).await.unwrap()["id"].as_u64().unwrap()
+            as u32
     }
 
     async fn setup() -> (TestRepo, Api, u32, PathBuf) {
@@ -206,7 +233,9 @@ mod tests {
     #[tokio::test]
     async fn the_write_guard_applies() {
         let (_r, api, id, lock) = setup().await;
-        let api = api.with_write_guard(Arc::new(|_: &Path| Err(GbError::new(GbErrorKind::InvalidInput, crate::api::FIXTURE_ONLY))));
+        let api = api.with_write_guard(Arc::new(|_: &Path| {
+            Err(GbError::new(GbErrorKind::InvalidInput, crate::api::FIXTURE_ONLY))
+        }));
         assert!(remove(&api, id, &lock).await.is_err());
         assert!(lock.exists());
     }
@@ -218,7 +247,11 @@ mod tests {
         let opened = lock.with_extension("opened");
         let mut child = std::process::Command::new("sh")
             .arg("-c")
-            .arg(format!("exec 3<'{}'; : > '{}'; exec sleep 30", crate::platform::fs::to_git_path(&lock), crate::platform::fs::to_git_path(&opened)))
+            .arg(format!(
+                "exec 3<'{}'; : > '{}'; exec sleep 30",
+                crate::platform::fs::to_git_path(&lock),
+                crate::platform::fs::to_git_path(&opened)
+            ))
             .spawn()
             .unwrap();
         for _ in 0..200 {
@@ -254,7 +287,12 @@ mod tests {
     async fn a_linked_worktrees_index_lock() {
         let (r, api, id, _lock) = setup().await;
         let wt = r.root().join("wt");
-        let out = std::process::Command::new("git").current_dir(r.path()).args(["worktree", "add", "-q", "-b", "side"]).arg(&wt).output().unwrap();
+        let out = std::process::Command::new("git")
+            .current_dir(r.path())
+            .args(["worktree", "add", "-q", "-b", "side"])
+            .arg(&wt)
+            .output()
+            .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let gitdir = std::fs::read_dir(r.path().join(".git/worktrees")).unwrap().next().unwrap().unwrap().path();
         let wlock = gitdir.join("index.lock");

@@ -1,6 +1,6 @@
 //! A git object id as 20 bytes: SHA-1, the only kind GitVolt's gix build reads.
 
-use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use std::fmt;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]

@@ -14,11 +14,11 @@
 //! - a push of the branch succeeds;
 //! - the branch is deleted, or its push target changes.
 
-use crate::error::{gix_err, GbError};
+use crate::error::{GbError, gix_err};
 use crate::journal::RefMove;
 use crate::write::is_ancestor;
 use crate::write::refs::read_ref;
-use crate::write::sync::{push_target, PushTarget};
+use crate::write::sync::{PushTarget, push_target};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -86,7 +86,11 @@ impl RewriteStore {
 
     /// No lock and no directory created: a read (the sidebar) never writes.
     pub(crate) fn peek(&self) -> Vec<RewriteMark> {
-        std::fs::read(&self.path).ok().and_then(|b| serde_json::from_slice::<Marks>(&b).ok()).map(|m| m.marks).unwrap_or_default()
+        std::fs::read(&self.path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Marks>(&b).ok())
+            .map(|m| m.marks)
+            .unwrap_or_default()
     }
 
     /// Runs `f` on the marks under the lock; writes them back only if `f` changed them.
@@ -100,7 +104,8 @@ impl RewriteStore {
         let before = marks.clone();
         let out = f(&mut marks);
         if marks != before {
-            let bytes = serde_json::to_vec_pretty(&Marks { version: VERSION, marks }).map_err(|e| GbError::other(format!("rewrite marks: {e}")))?;
+            let bytes = serde_json::to_vec_pretty(&Marks { version: VERSION, marks })
+                .map_err(|e| GbError::other(format!("rewrite marks: {e}")))?;
             crate::journal::write_private(&self.path, &bytes)?;
         }
         Ok(out)
@@ -147,7 +152,11 @@ fn rewrote(repo: &gix::Repository, old: gix::ObjectId, new: gix::ObjectId) -> bo
 /// such ref) `main`, `master` or `trunk`. A force there is never silent.
 pub(crate) fn is_default_branch(repo: &gix::Repository, remote: &str, branch: &str) -> bool {
     let head = format!("refs/remotes/{remote}/HEAD");
-    let named = repo.try_find_reference(head.as_str()).ok().flatten().and_then(|r| r.target().try_name().map(|n| n.as_bstr().to_string()));
+    let named = repo
+        .try_find_reference(head.as_str())
+        .ok()
+        .flatten()
+        .and_then(|r| r.target().try_name().map(|n| n.as_bstr().to_string()));
     match named {
         Some(full) => full.strip_prefix(&format!("refs/remotes/{remote}/")) == Some(branch),
         None => ["main", "master", "trunk"].contains(&branch),
@@ -181,11 +190,20 @@ fn all_mine(repo: &gix::Repository, me: &str, lease: gix::ObjectId, old: gix::Ob
 ///
 /// A branch rewritten again while its mark is live keeps the first lease: the remote state from
 /// before the first rewrite.
-pub(crate) fn after_write(repo: &gix::Repository, marks: &mut Vec<RewriteMark>, kind: Option<RewriteKind>, me: Option<&str>, moves: &[RefMove]) {
+pub(crate) fn after_write(
+    repo: &gix::Repository,
+    marks: &mut Vec<RewriteMark>,
+    kind: Option<RewriteKind>,
+    me: Option<&str>,
+    moves: &[RefMove],
+) {
     for m in moves {
         let Some(branch) = m.name.strip_prefix("refs/heads/") else { continue };
         let at = marks.iter().position(|x| x.branch == branch);
-        let rewrite = kind.zip(m.old.as_deref().and_then(oid)).zip(m.new.as_deref().and_then(oid)).filter(|((_, old), new)| rewrote(repo, *old, *new));
+        let rewrite = kind
+            .zip(m.old.as_deref().and_then(oid))
+            .zip(m.new.as_deref().and_then(oid))
+            .filter(|((_, old), new)| rewrote(repo, *old, *new));
         let Some(((kind, old), new)) = rewrite else {
             if let Some(i) = at
                 && !live_at(repo, &marks[i], m.new.as_deref())
@@ -194,23 +212,46 @@ pub(crate) fn after_write(repo: &gix::Repository, marks: &mut Vec<RewriteMark>, 
             }
             continue;
         };
-        let lease = at.filter(|&i| live_at(repo, &marks[i], m.old.as_deref()) && same_target(repo, &marks[i])).and_then(|i| oid(&marks[i].lease_oid));
+        let lease = at
+            .filter(|&i| live_at(repo, &marks[i], m.old.as_deref()) && same_target(repo, &marks[i]))
+            .and_then(|i| oid(&marks[i].lease_oid));
         if let Some(i) = at {
             marks.remove(i);
         }
         let Some(t) = push_target(repo, branch) else { continue };
         let remote_ref = tracking(&t);
-        let Some(lease) = lease.or_else(|| read_ref(repo, &remote_ref).ok().flatten().and_then(|h| oid(&h)).filter(|l| is_ancestor(repo, *l, old))) else { continue };
+        let Some(lease) = lease.or_else(|| {
+            read_ref(repo, &remote_ref).ok().flatten().and_then(|h| oid(&h)).filter(|l| is_ancestor(repo, *l, old))
+        }) else {
+            continue;
+        };
         // An identity with no email matches nothing: an empty author email isn't the user's.
         let Some(me) = me.filter(|m| !m.trim().is_empty()) else { continue };
-        if !is_ancestor(repo, lease, new) && !is_default_branch(repo, &t.remote, &t.branch) && all_mine(repo, me, lease, old, new) {
-            marks.push(RewriteMark { branch: branch.to_string(), remote: t.remote, remote_branch: t.branch, remote_ref, lease_oid: lease.to_string(), new_tip: new.to_string(), kind });
+        if !is_ancestor(repo, lease, new)
+            && !is_default_branch(repo, &t.remote, &t.branch)
+            && all_mine(repo, me, lease, old, new)
+        {
+            marks.push(RewriteMark {
+                branch: branch.to_string(),
+                remote: t.remote,
+                remote_branch: t.branch,
+                remote_ref,
+                lease_oid: lease.to_string(),
+                new_tip: new.to_string(),
+                kind,
+            });
         }
     }
 }
 
 /// `after_write` on the repository's file; a failure is logged, never the write's.
-pub(crate) async fn record(api: &crate::api::Api, common_dir: &Path, root: &Path, kind: Option<RewriteKind>, moves: &[RefMove]) {
+pub(crate) async fn record(
+    api: &crate::api::Api,
+    common_dir: &Path,
+    root: &Path,
+    kind: Option<RewriteKind>,
+    moves: &[RefMove],
+) {
     if !moves.iter().any(|m| m.name.starts_with("refs/heads/")) {
         return;
     }
@@ -221,9 +262,18 @@ pub(crate) async fn record(api: &crate::api::Api, common_dir: &Path, root: &Path
     }
     // Who the user commits as (the commit box's identity read): only their own commits are forced away.
     // Only a branch with a push target can get a mark: no `git var` for the rest.
-    let targeted = || gix::open(root).is_ok_and(|repo| moves.iter().filter_map(|m| m.name.strip_prefix("refs/heads/")).any(|b| push_target(&repo, b).is_some()));
+    let targeted = || {
+        gix::open(root).is_ok_and(|repo| {
+            moves.iter().filter_map(|m| m.name.strip_prefix("refs/heads/")).any(|b| push_target(&repo, b).is_some())
+        })
+    };
     let me = match kind {
-        Some(_) if targeted() => crate::write::commit::identity(&api.cli, root).await.ok().flatten().map(|i| i.email).filter(|e| !e.trim().is_empty()),
+        Some(_) if targeted() => crate::write::commit::identity(&api.cli, root)
+            .await
+            .ok()
+            .flatten()
+            .map(|i| i.email)
+            .filter(|e| !e.trim().is_empty()),
         _ => None,
     };
     let (root, moves) = (root.to_path_buf(), moves.to_vec());
@@ -240,7 +290,13 @@ pub(crate) async fn record(api: &crate::api::Api, common_dir: &Path, root: &Path
 /// Push's lease for `branch` to `target`, with the tip it checked, if it has a live mark and a
 /// plain push would be rejected (its tip doesn't contain the remote-tracking ref). A dead mark is
 /// dropped here.
-pub(crate) fn lease_for(data_dir: &Path, common_dir: &Path, repo: &gix::Repository, branch: &str, target: &PushTarget) -> Result<Option<(RewriteMark, gix::ObjectId)>, GbError> {
+pub(crate) fn lease_for(
+    data_dir: &Path,
+    common_dir: &Path,
+    repo: &gix::Repository,
+    branch: &str,
+    target: &PushTarget,
+) -> Result<Option<(RewriteMark, gix::ObjectId)>, GbError> {
     let store = RewriteStore::new(data_dir, common_dir);
     if !store.peek().iter().any(|m| m.branch == branch) {
         return Ok(None);
@@ -254,7 +310,9 @@ pub(crate) fn lease_for(data_dir: &Path, common_dir: &Path, repo: &gix::Reposito
         }
         Some(marks[i].clone())
     })?;
-    let Some(mark) = mark.filter(|m| m.remote == target.remote && m.remote_branch == target.branch) else { return Ok(None) };
+    let Some(mark) = mark.filter(|m| m.remote == target.remote && m.remote_branch == target.branch) else {
+        return Ok(None);
+    };
     let theirs = read_ref(repo, &mark.remote_ref)?.and_then(|h| oid(&h));
     let ours = tip.as_deref().and_then(oid);
     Ok(match (theirs, ours) {
@@ -278,7 +336,12 @@ pub(crate) fn pushed(data_dir: &Path, common_dir: &Path, branch: &str) {
 /// the remote-tracking ref is still the lease (moved by a fetch, the push would be refused, so
 /// the tooltip doesn't promise a force). A mark seen dead (the tip left the rewrite, the push
 /// target changed) is dropped, rechecked under the file's lock, so it can't come back later.
-pub(crate) fn annotate(data_dir: &Path, common_dir: &Path, repo: &gix::Repository, locals: &mut [crate::shelldata::LocalBranch]) {
+pub(crate) fn annotate(
+    data_dir: &Path,
+    common_dir: &Path,
+    repo: &gix::Repository,
+    locals: &mut [crate::shelldata::LocalBranch],
+) {
     let store = RewriteStore::new(data_dir, common_dir);
     let marks = store.peek();
     if marks.is_empty() {
@@ -289,7 +352,11 @@ pub(crate) fn annotate(data_dir: &Path, common_dir: &Path, repo: &gix::Repositor
     for b in locals.iter_mut() {
         b.rewritten = marks
             .iter()
-            .find(|m| m.branch == b.name && !dead(m) && read_ref(repo, &m.remote_ref).ok().flatten().as_deref() == Some(m.lease_oid.as_str()))
+            .find(|m| {
+                m.branch == b.name
+                    && !dead(m)
+                    && read_ref(repo, &m.remote_ref).ok().flatten().as_deref() == Some(m.lease_oid.as_str())
+            })
             .map(|m| Rewritten { kind: m.kind, remote: m.remote.clone() });
     }
     if marks.iter().any(dead)
@@ -302,7 +369,7 @@ pub(crate) fn annotate(data_dir: &Path, common_dir: &Path, repo: &gix::Repositor
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{fixtures, TestRepo};
+    use crate::testing::{TestRepo, fixtures};
 
     /// An identity with an empty email never matches commits whose author email
     /// is empty, so they're never forced away silently.
@@ -315,7 +382,8 @@ mod tests {
         r.push("anon");
         let old = r.git(&["rev-parse", "anon"]);
         r.git(&["commit", "-q", "--amend", "--allow-empty", "--no-edit"]);
-        let moves = [RefMove { name: "refs/heads/anon".into(), old: Some(old), new: Some(r.git(&["rev-parse", "anon"])) }];
+        let moves =
+            [RefMove { name: "refs/heads/anon".into(), old: Some(old), new: Some(r.git(&["rev-parse", "anon"])) }];
         let repo = gix::open(r.path()).unwrap();
         let mut marks = Vec::new();
         for me in [Some(""), Some("  "), None] {
@@ -327,8 +395,15 @@ mod tests {
         r.git(&["push", "-q", "-f", "origin", "anon"]);
         let old = r.git(&["rev-parse", "anon"]);
         r.git(&["commit", "-q", "--amend", "--allow-empty", "--no-edit"]);
-        let moves = [RefMove { name: "refs/heads/anon".into(), old: Some(old), new: Some(r.git(&["rev-parse", "anon"])) }];
-        after_write(&gix::open(r.path()).unwrap(), &mut marks, Some(RewriteKind::Amend), Some("ada@example.com"), &moves);
+        let moves =
+            [RefMove { name: "refs/heads/anon".into(), old: Some(old), new: Some(r.git(&["rev-parse", "anon"])) }];
+        after_write(
+            &gix::open(r.path()).unwrap(),
+            &mut marks,
+            Some(RewriteKind::Amend),
+            Some("ada@example.com"),
+            &moves,
+        );
         assert_eq!(marks.len(), 1);
     }
 }

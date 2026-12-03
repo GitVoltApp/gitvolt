@@ -5,11 +5,13 @@ use crate::git::GitCli;
 use crate::graph::{to_gix, to_oid};
 use crate::in_progress::InProgress;
 use crate::payload::{FileListPayload, GraphPayload};
-use crate::refs::{read_refs, RepoRefs};
-use crate::status::{parse_porcelain_v2, status_raw, summarize, WipCounts};
-use crate::walk::{walk_stored, CommitStore, WalkOptions, WalkResult};
-use crate::worktree::{list_worktrees, Worktree};
-use gitvolt_graph::{GraphInput, HeadIn, Oid, PresetPreview, RefIn, RefsIn, RevealPayload, StashIn, ViewSpec, WorktreeIn};
+use crate::refs::{RepoRefs, read_refs};
+use crate::status::{WipCounts, parse_porcelain_v2, status_raw, summarize};
+use crate::walk::{CommitStore, WalkOptions, WalkResult, walk_stored};
+use crate::worktree::{Worktree, list_worktrees};
+use gitvolt_graph::{
+    GraphInput, HeadIn, Oid, PresetPreview, RefIn, RefsIn, RevealPayload, StashIn, ViewSpec, WorktreeIn,
+};
 use gix::ObjectId;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -47,7 +49,18 @@ pub use gitvolt_graph::ForkFacts;
 
 impl Default for BuildOptions {
     fn default() -> Self {
-        Self { limit: DEFAULT_COMMIT_LIMIT, pinned_ref: None, no_pin: false, wip_cache: None, rescan: false, active: None, walk_cache: None, forks: ForkFacts::default(), view: None, remote_tags: Default::default() }
+        Self {
+            limit: DEFAULT_COMMIT_LIMIT,
+            pinned_ref: None,
+            no_pin: false,
+            wip_cache: None,
+            rescan: false,
+            active: None,
+            walk_cache: None,
+            forks: ForkFacts::default(),
+            view: None,
+            remote_tags: Default::default(),
+        }
     }
 }
 
@@ -74,7 +87,12 @@ pub(crate) struct Walked {
 
 impl std::fmt::Debug for WalkCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WalkCache").field("tips", &self.key.0.len()).field("limit", &self.key.1).field("commits", &self.walked.result.commits.len()).field("stored", &self.store.len()).finish()
+        f.debug_struct("WalkCache")
+            .field("tips", &self.key.0.len())
+            .field("limit", &self.key.1)
+            .field("commits", &self.walked.result.commits.len())
+            .field("stored", &self.store.len())
+            .finish()
     }
 }
 
@@ -177,7 +195,10 @@ struct WipInner {
 impl WipCache {
     /// A cache whose entries are reused only for worktrees a watcher covers.
     pub fn watched_only() -> Self {
-        Self { inner: Mutex::new(WipInner { coverage: Some((None, HashSet::new())), ..Default::default() }), ..Default::default() }
+        Self {
+            inner: Mutex::new(WipInner { coverage: Some((None, HashSet::new())), ..Default::default() }),
+            ..Default::default()
+        }
     }
 
     /// Its status reads refresh the index while no write holds `gate`.
@@ -343,7 +364,12 @@ impl WipCache {
     }
 }
 
-pub async fn build_graph(repo: gix::ThreadSafeRepository, workdir: PathBuf, cli: GitCli, opts: BuildOptions) -> Result<GraphPayload, GbError> {
+pub async fn build_graph(
+    repo: gix::ThreadSafeRepository,
+    workdir: PathBuf,
+    cli: GitCli,
+    opts: BuildOptions,
+) -> Result<GraphPayload, GbError> {
     Ok(build_graph_with_text(repo, workdir, cli, opts).await?.0)
 }
 
@@ -352,7 +378,12 @@ pub type WindowTexts = Vec<(ObjectId, Arc<str>)>;
 
 /// Like `build_graph`, plus each walked commit's lowercased full message (`summary + "\n" +
 /// body`), in walk order, for find.
-pub async fn build_graph_with_text(repo: gix::ThreadSafeRepository, workdir: PathBuf, cli: GitCli, opts: BuildOptions) -> Result<(GraphPayload, WindowTexts), GbError> {
+pub async fn build_graph_with_text(
+    repo: gix::ThreadSafeRepository,
+    workdir: PathBuf,
+    cli: GitCli,
+    opts: BuildOptions,
+) -> Result<(GraphPayload, WindowTexts), GbError> {
     let worktrees = listed_worktrees(&workdir, &opts).await?;
     let wip = collect_wip(&cli, &worktrees, opts.wip_cache.as_deref(), opts.rescan).await;
     tokio::task::spawn_blocking(move || assemble(&repo.to_thread_local(), &worktrees, wip, &workdir, &opts))
@@ -362,26 +393,49 @@ pub async fn build_graph_with_text(repo: gix::ThreadSafeRepository, workdir: Pat
 
 /// The reveal panel for `key` under `opts.view` (`gitvolt_graph::reveal`), laid out as the last
 /// graph was: on the cached walk, with the WIP counts it read (no status run).
-pub async fn reveal_graph(repo: gix::ThreadSafeRepository, workdir: PathBuf, _cli: GitCli, opts: BuildOptions, key: &str, below: bool) -> Result<Option<RevealPayload>, GbError> {
+pub async fn reveal_graph(
+    repo: gix::ThreadSafeRepository,
+    workdir: PathBuf,
+    _cli: GitCli,
+    opts: BuildOptions,
+    key: &str,
+    below: bool,
+) -> Result<Option<RevealPayload>, GbError> {
     let key = key.to_string();
     over_cached_graph(repo, workdir, opts, move |input, walked| gitvolt_graph::reveal(input, walked, &key, below)).await
 }
 
 /// The settings page's live summary of `opts.view` (`gitvolt_graph::preview`), on the cached walk.
-pub async fn preview_graph(repo: gix::ThreadSafeRepository, workdir: PathBuf, _cli: GitCli, opts: BuildOptions) -> Result<PresetPreview, GbError> {
+pub async fn preview_graph(
+    repo: gix::ThreadSafeRepository,
+    workdir: PathBuf,
+    _cli: GitCli,
+    opts: BuildOptions,
+) -> Result<PresetPreview, GbError> {
     over_cached_graph(repo, workdir, opts, gitvolt_graph::preview).await
 }
 
 /// The `expanded` key that would make `sha` a row under `opts.view` (`gitvolt_graph::hidden_owner`),
 /// on the cached walk.
-pub async fn hidden_owner(repo: gix::ThreadSafeRepository, workdir: PathBuf, _cli: GitCli, opts: BuildOptions, sha: &str) -> Result<Option<String>, GbError> {
+pub async fn hidden_owner(
+    repo: gix::ThreadSafeRepository,
+    workdir: PathBuf,
+    _cli: GitCli,
+    opts: BuildOptions,
+    sha: &str,
+) -> Result<Option<String>, GbError> {
     let sha = sha.to_string();
     over_cached_graph(repo, workdir, opts, move |input, walked| gitvolt_graph::hidden_owner(input, walked, &sha)).await
 }
 
 /// `f` over the graph's input and walk as the last graph build had them: the walk cache, and the
 /// WIP counts that build cached (a worktree it has none for has no WIP row), so no git status runs.
-async fn over_cached_graph<T: Send + 'static>(repo: gix::ThreadSafeRepository, workdir: PathBuf, opts: BuildOptions, f: impl FnOnce(&GraphInput, &WalkResult) -> T + Send + 'static) -> Result<T, GbError> {
+async fn over_cached_graph<T: Send + 'static>(
+    repo: gix::ThreadSafeRepository,
+    workdir: PathBuf,
+    opts: BuildOptions,
+    f: impl FnOnce(&GraphInput, &WalkResult) -> T + Send + 'static,
+) -> Result<T, GbError> {
     let worktrees = listed_worktrees(&workdir, &opts).await?;
     let wip = cached_wip(&worktrees, opts.wip_cache.as_deref());
     tokio::task::spawn_blocking(move || {
@@ -400,7 +454,10 @@ async fn listed_worktrees(workdir: &Path, opts: &BuildOptions) -> Result<Vec<Wor
     if let Some(active) = &opts.active {
         let wanted = canonical(active);
         if !worktrees.iter().any(|w| !w.bare && !w.prunable && canonical(&w.path) == wanted) {
-            return Err(GbError::new(crate::error::GbErrorKind::InvalidInput, format!("{} is not a worktree of this repository", active.display())));
+            return Err(GbError::new(
+                crate::error::GbErrorKind::InvalidInput,
+                format!("{} is not a worktree of this repository", active.display()),
+            ));
         }
     }
     Ok(worktrees)
@@ -425,16 +482,33 @@ pub(crate) fn graph_tips(refs: RepoRefs, worktrees: &[Worktree]) -> Vec<Oid> {
 
 fn refs_input(r: RepoRefs) -> RefsIn {
     RefsIn {
-        head: HeadIn { branch: r.head.branch, target: r.head.target.map(to_oid), detached: r.head.detached, unborn: r.head.unborn },
+        head: HeadIn {
+            branch: r.head.branch,
+            target: r.head.target.map(to_oid),
+            detached: r.head.detached,
+            unborn: r.head.unborn,
+        },
         refs: r
             .refs
             .into_iter()
-            .map(|x| RefIn { full_name: x.full_name, short_name: x.short_name, kind: x.kind, target: to_oid(x.target), upstream: x.upstream, upstream_mismatch: x.upstream_mismatch, annotation: x.annotation })
+            .map(|x| RefIn {
+                full_name: x.full_name,
+                short_name: x.short_name,
+                kind: x.kind,
+                target: to_oid(x.target),
+                upstream: x.upstream,
+                upstream_mismatch: x.upstream_mismatch,
+                annotation: x.annotation,
+            })
             .collect(),
         remote_heads: r.remote_heads,
         remote_hosts: r.remote_hosts,
         remote_host_names: r.remote_host_names,
-        stashes: r.stashes.into_iter().map(|s| StashIn { index: s.index, id: to_oid(s.id), message: s.message, time: s.time }).collect(),
+        stashes: r
+            .stashes
+            .into_iter()
+            .map(|s| StashIn { index: s.index, id: to_oid(s.id), message: s.message, time: s.time })
+            .collect(),
         push_remotes: r.push_remotes,
         remote_ids: r.remote_ids,
         compare_heads: r.compare_heads.into_iter().map(to_oid).collect(),
@@ -445,69 +519,108 @@ fn refs_input(r: RepoRefs) -> RefsIn {
 /// The known remote tags as the graph takes them (an unparsable commit is left out).
 fn remote_tags_input(known: &crate::remote_tags::Known) -> HashMap<String, HashMap<String, Oid>> {
     let oid = |hex: &String| ObjectId::from_hex(hex.as_bytes()).ok().map(to_oid);
-    known.iter().map(|(remote, tags)| (remote.clone(), tags.iter().filter_map(|(t, c)| Some((t.clone(), oid(c)?))).collect())).collect()
+    known
+        .iter()
+        .map(|(remote, tags)| (remote.clone(), tags.iter().filter_map(|(t, c)| Some((t.clone(), oid(c)?))).collect()))
+        .collect()
 }
 
 fn worktrees_input(worktrees: &[Worktree]) -> Vec<WorktreeIn> {
     worktrees
         .iter()
-        .map(|w| WorktreeIn { path: w.path.display().to_string(), canonical: canonical(&w.path).display().to_string(), head: w.head.map(to_oid), branch: w.branch.clone(), is_main: w.is_main, bare: w.bare, prunable: w.prunable, locked: w.locked })
+        .map(|w| WorktreeIn {
+            path: w.path.display().to_string(),
+            canonical: canonical(&w.path).display().to_string(),
+            head: w.head.map(to_oid),
+            branch: w.branch.clone(),
+            is_main: w.is_main,
+            bare: w.bare,
+            prunable: w.prunable,
+            locked: w.locked,
+        })
         .collect()
 }
 
 /// Each usable worktree's operation in progress, keyed by its path as its WIP row spells it.
 fn in_progress_of(worktrees: &[Worktree]) -> BTreeMap<String, InProgress> {
-    worktrees.iter().filter(|w| !w.bare && !w.prunable).filter_map(|w| Some((w.path.display().to_string(), crate::in_progress::read(&w.path).ok()??))).collect()
+    worktrees
+        .iter()
+        .filter(|w| !w.bare && !w.prunable)
+        .filter_map(|w| Some((w.path.display().to_string(), crate::in_progress::read(&w.path).ok()??)))
+        .collect()
 }
 
 /// (index into `worktrees`, counts) for every dirty, usable worktree. A worktree whose cached counts
 /// are `reusable` keeps them unless `rescan`; every status that does run refreshes the cache
 /// (`WipCache::read_status`: stamped before the read, so an older read never replaces a newer one).
-async fn collect_wip(cli: &GitCli, worktrees: &[Worktree], cache: Option<&WipCache>, rescan: bool) -> Vec<(usize, WipCounts)> {
+async fn collect_wip(
+    cli: &GitCli,
+    worktrees: &[Worktree],
+    cache: Option<&WipCache>,
+    rescan: bool,
+) -> Vec<(usize, WipCounts)> {
     // A read already running that started after this build was asked for serves it too.
     let since = cache.map(WipCache::now).unwrap_or(0);
-    let jobs = worktrees.iter().enumerate().filter(|(_, w)| !w.bare && !w.prunable && w.path.is_dir()).map(|(i, w)| async move {
-        // Still being checked out: no counts yet, and none cached (the watcher reads it once its index appears).
-        if crate::status::checkout_pending(&w.path) {
-            return None;
-        }
-        // Mid-command (a terminal's add or commit): keep what was last read, rather than blink the row out.
-        if crate::status::index_locked(&w.path) {
-            return cache.and_then(|c| c.get(&w.path)).map(|e| (i, e.counts));
-        }
-        if !rescan
-            && let Some(e) = cache.and_then(|c| c.reusable(&w.path))
-        {
-            return Some((i, e.counts));
-        }
-        let read = match cache {
-            Some(c) => c.read_status(cli, &w.path, since, true).await.map(|r| r.raw),
-            None => status_raw(cli, &w.path).await.map(Arc::new),
-        };
-        match read {
-            Ok(raw) => Some((i, WipEntry::from_raw(&raw).counts)),
-            Err(e) => {
-                tracing::warn!("status failed for worktree {}: {e}", w.path.display());
-                None
+    let jobs = worktrees.iter().enumerate().filter(|(_, w)| !w.bare && !w.prunable && w.path.is_dir()).map(
+        |(i, w)| async move {
+            // Still being checked out: no counts yet, and none cached (the watcher reads it once its index appears).
+            if crate::status::checkout_pending(&w.path) {
+                return None;
             }
-        }
-    });
+            // Mid-command (a terminal's add or commit): keep what was last read, rather than blink the row out.
+            if crate::status::index_locked(&w.path) {
+                return cache.and_then(|c| c.get(&w.path)).map(|e| (i, e.counts));
+            }
+            if !rescan && let Some(e) = cache.and_then(|c| c.reusable(&w.path)) {
+                return Some((i, e.counts));
+            }
+            let read = match cache {
+                Some(c) => c.read_status(cli, &w.path, since, true).await.map(|r| r.raw),
+                None => status_raw(cli, &w.path).await.map(Arc::new),
+            };
+            match read {
+                Ok(raw) => Some((i, WipEntry::from_raw(&raw).counts)),
+                Err(e) => {
+                    tracing::warn!("status failed for worktree {}: {e}", w.path.display());
+                    None
+                }
+            }
+        },
+    );
     // A clean worktree has no WIP row, unless it's mid-operation: the row's commit panel holds the
     // operation's Continue and Abort.
-    futures_util::future::join_all(jobs).await.into_iter().flatten().filter(|(i, c)| !c.is_empty() || crate::in_progress::mid_operation(&worktrees[*i].path)).collect()
+    futures_util::future::join_all(jobs)
+        .await
+        .into_iter()
+        .flatten()
+        .filter(|(i, c)| !c.is_empty() || crate::in_progress::mid_operation(&worktrees[*i].path))
+        .collect()
 }
 
-fn assemble(repo: &gix::Repository, worktrees: &[Worktree], wip: Vec<(usize, WipCounts)>, workdir: &Path, opts: &BuildOptions) -> Result<(GraphPayload, WindowTexts), GbError> {
+fn assemble(
+    repo: &gix::Repository,
+    worktrees: &[Worktree],
+    wip: Vec<(usize, WipCounts)>,
+    workdir: &Path,
+    opts: &BuildOptions,
+) -> Result<(GraphPayload, WindowTexts), GbError> {
     let (input, walked) = graph_input(repo, worktrees, wip, workdir, opts)?;
     // Unit tests and the harness (and so the e2e suite) verify every graph they build (the
     // `testing` feature); a violation surfaces as an ordinary error, not a panic.
-    let payload = gitvolt_graph::assemble(&input, &walked.result).map_err(|e| GbError::other(format!("graph continuity violated: {e}")))?;
+    let payload = gitvolt_graph::assemble(&input, &walked.result)
+        .map_err(|e| GbError::other(format!("graph continuity violated: {e}")))?;
     let texts = walked.result.commits.iter().zip(&walked.texts).map(|(c, t)| (to_gix(c.id), t.clone())).collect();
     Ok((payload, texts))
 }
 
 /// The graph pipeline's input for this repository, and the walk (through the walk cache).
-fn graph_input(repo: &gix::Repository, worktrees: &[Worktree], wip: Vec<(usize, WipCounts)>, workdir: &Path, opts: &BuildOptions) -> Result<(GraphInput, Arc<Walked>), GbError> {
+fn graph_input(
+    repo: &gix::Repository,
+    worktrees: &[Worktree],
+    wip: Vec<(usize, WipCounts)>,
+    workdir: &Path,
+    opts: &BuildOptions,
+) -> Result<(GraphInput, Arc<Walked>), GbError> {
     let mut refs = refs_input(read_refs(repo)?);
     refs.remote_tags = remote_tags_input(&opts.remote_tags);
     let worktrees_in = worktrees_input(worktrees);
@@ -536,17 +649,26 @@ fn graph_input(repo: &gix::Repository, worktrees: &[Worktree], wip: Vec<(usize, 
 /// stash set are the ones it last walked (commits are immutable, so nothing else can differ).
 /// Otherwise walked anew over the cache's decoded commits, with the find texts of the commits
 /// the last walk had carried over.
-fn cached_walk(repo: &gix::Repository, tips: Vec<Oid>, stash_ids: &HashSet<Oid>, opts: &BuildOptions) -> Result<Arc<Walked>, GbError> {
+fn cached_walk(
+    repo: &gix::Repository,
+    tips: Vec<Oid>,
+    stash_ids: &HashSet<Oid>,
+    opts: &BuildOptions,
+) -> Result<Arc<Walked>, GbError> {
     let mut first_parent: Vec<Oid> = stash_ids.iter().copied().collect();
     first_parent.sort();
     let key = (tips, opts.limit, first_parent);
-    let last = opts.walk_cache.as_ref().and_then(|c| c.lock().ok()?.as_ref().map(|w| (w.key == key, w.walked.clone(), w.store.clone())));
+    let last = opts
+        .walk_cache
+        .as_ref()
+        .and_then(|c| c.lock().ok()?.as_ref().map(|w| (w.key == key, w.walked.clone(), w.store.clone())));
     let (store, last) = match last {
         Some((true, walked, _)) => return Ok(walked),
         Some((false, walked, store)) => (store, Some(walked)),
         None => (Arc::default(), None),
     };
-    let (result, store) = walk_stored(repo, &key.0, &WalkOptions { limit: opts.limit, first_parent_only: stash_ids.clone() }, &store)?;
+    let (result, store) =
+        walk_stored(repo, &key.0, &WalkOptions { limit: opts.limit, first_parent_only: stash_ids.clone() }, &store)?;
     let texts = find_texts(&result, last.as_deref());
     let w = Arc::new(Walked { result, texts });
     if let Some(c) = &opts.walk_cache
@@ -560,8 +682,17 @@ fn cached_walk(repo: &gix::Repository, tips: Vec<Oid>, stash_ids: &HashSet<Oid>,
 
 /// Each walked commit's lowercased full message, taken from `last` for the commits it holds.
 fn find_texts(result: &WalkResult, last: Option<&Walked>) -> Vec<Arc<str>> {
-    let known: HashMap<Oid, &Arc<str>> = last.map(|l| l.result.commits.iter().map(|c| c.id).zip(&l.texts).collect()).unwrap_or_default();
-    result.commits.iter().map(|c| known.get(&c.id).map_or_else(|| format!("{}\n{}", c.summary, c.body).to_lowercase().into(), |t| Arc::clone(t))).collect()
+    let known: HashMap<Oid, &Arc<str>> =
+        last.map(|l| l.result.commits.iter().map(|c| c.id).zip(&l.texts).collect()).unwrap_or_default();
+    result
+        .commits
+        .iter()
+        .map(|c| {
+            known
+                .get(&c.id)
+                .map_or_else(|| format!("{}\n{}", c.summary, c.body).to_lowercase().into(), |t| Arc::clone(t))
+        })
+        .collect()
 }
 
 fn canonical(p: &Path) -> PathBuf {

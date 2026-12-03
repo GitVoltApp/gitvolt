@@ -45,7 +45,11 @@ pub struct SubmoduleFlags {
 /// `S<c><m><u>` as flags; `N...` (not a submodule) is `None`.
 fn submodule_flags(field: &str) -> Option<SubmoduleFlags> {
     let b = field.as_bytes();
-    (b.len() == 4 && b[0] == b'S').then(|| SubmoduleFlags { commit: b[1] == b'C', modified: b[2] == b'M', untracked: b[3] == b'U' })
+    (b.len() == 4 && b[0] == b'S').then(|| SubmoduleFlags {
+        commit: b[1] == b'C',
+        modified: b[2] == b'M',
+        untracked: b[3] == b'U',
+    })
 }
 
 fn xy(field: &str) -> (char, char) {
@@ -66,7 +70,14 @@ pub fn parse_porcelain_v2(out: &[u8]) -> Vec<StatusEntry> {
                 let f: Vec<&str> = line.splitn(9, ' ').collect();
                 (f.len() == 9).then(|| {
                     let (x, y) = xy(f[1]);
-                    StatusEntry { path: f[8].to_string(), orig_path: None, index: x, worktree: y, kind: EntryKind::Ordinary, submodule: submodule_flags(f[2]) }
+                    StatusEntry {
+                        path: f[8].to_string(),
+                        orig_path: None,
+                        index: x,
+                        worktree: y,
+                        kind: EntryKind::Ordinary,
+                        submodule: submodule_flags(f[2]),
+                    }
                 })
             }
             b'2' => {
@@ -74,18 +85,46 @@ pub fn parse_porcelain_v2(out: &[u8]) -> Vec<StatusEntry> {
                 let orig = tokens.next().map(|o| String::from_utf8_lossy(o).into_owned());
                 (f.len() == 10).then(|| {
                     let (x, y) = xy(f[1]);
-                    StatusEntry { path: f[9].to_string(), orig_path: orig, index: x, worktree: y, kind: EntryKind::Renamed, submodule: submodule_flags(f[2]) }
+                    StatusEntry {
+                        path: f[9].to_string(),
+                        orig_path: orig,
+                        index: x,
+                        worktree: y,
+                        kind: EntryKind::Renamed,
+                        submodule: submodule_flags(f[2]),
+                    }
                 })
             }
             b'u' => {
                 let f: Vec<&str> = line.splitn(11, ' ').collect();
                 (f.len() == 11).then(|| {
                     let (x, y) = xy(f[1]);
-                    StatusEntry { path: f[10].to_string(), orig_path: None, index: x, worktree: y, kind: EntryKind::Unmerged, submodule: submodule_flags(f[2]) }
+                    StatusEntry {
+                        path: f[10].to_string(),
+                        orig_path: None,
+                        index: x,
+                        worktree: y,
+                        kind: EntryKind::Unmerged,
+                        submodule: submodule_flags(f[2]),
+                    }
                 })
             }
-            b'?' => Some(StatusEntry { path: line[2..].to_string(), orig_path: None, index: '?', worktree: '?', kind: EntryKind::Untracked, submodule: None }),
-            b'!' => Some(StatusEntry { path: line[2..].to_string(), orig_path: None, index: '!', worktree: '!', kind: EntryKind::Ignored, submodule: None }),
+            b'?' => Some(StatusEntry {
+                path: line[2..].to_string(),
+                orig_path: None,
+                index: '?',
+                worktree: '?',
+                kind: EntryKind::Untracked,
+                submodule: None,
+            }),
+            b'!' => Some(StatusEntry {
+                path: line[2..].to_string(),
+                orig_path: None,
+                index: '!',
+                worktree: '!',
+                kind: EntryKind::Ignored,
+                submodule: None,
+            }),
             _ => None, // `# ...` headers
         };
         entries.extend(entry);
@@ -95,9 +134,8 @@ pub fn parse_porcelain_v2(out: &[u8]) -> Vec<StatusEntry> {
 
 /// Raw `git status --porcelain=v2 -z --untracked-files=all` output (the watcher digests it).
 pub async fn status_raw(cli: &GitCli, worktree: &Path) -> Result<Vec<u8>, GbError> {
-    let out = cli
-        .run(GitInvocation::new(worktree, ["status", "--porcelain=v2", "-z", "--untracked-files=all"]))
-        .await?;
+    let out =
+        cli.run(GitInvocation::new(worktree, ["status", "--porcelain=v2", "-z", "--untracked-files=all"])).await?;
     Ok(out.stdout)
 }
 
@@ -117,7 +155,8 @@ fn linked_git_dir(worktree: &Path) -> Option<std::path::PathBuf> {
 /// disk untracked. Such a worktree has no counts yet; its index appearing (watched in its git
 /// dir) triggers the read.
 pub fn checkout_pending(worktree: &Path) -> bool {
-    linked_git_dir(worktree).is_some_and(|g| !g.join("index").exists() && gix::open(worktree).is_ok_and(|r| r.head_id().is_ok()))
+    linked_git_dir(worktree)
+        .is_some_and(|g| !g.join("index").exists() && gix::open(worktree).is_ok_and(|r| r.head_id().is_ok()))
 }
 
 /// A linked worktree's index is locked (a git command is writing it, often briefly): its counts
@@ -153,7 +192,11 @@ pub(crate) fn sequence_running(worktree: &Path) -> bool {
 /// [`status_raw`], refreshing the index's stat info as `git status` does in a terminal while
 /// `permit` allows (and no multi-step command is under way there, `sequence_running`). A
 /// refresh that can't take `index.lock` at once is skipped by git, without an error.
-pub(crate) async fn status_raw_refreshing(cli: &GitCli, worktree: &Path, permit: Option<&RefreshPermit<'_>>) -> Result<Vec<u8>, GbError> {
+pub(crate) async fn status_raw_refreshing(
+    cli: &GitCli,
+    worktree: &Path,
+    permit: Option<&RefreshPermit<'_>>,
+) -> Result<Vec<u8>, GbError> {
     let inv = GitInvocation::new(worktree, ["status", "--porcelain=v2", "-z", "--untracked-files=all"]);
     let inv = match permit {
         Some(p) if !sequence_running(worktree) => inv.refresh_index(p),
@@ -204,7 +247,13 @@ impl WipCache {
     /// serves everyone who asks while it runs, if it started after their `since` (a `now()`
     /// taken when their question arose: what changed before then, it sees). Otherwise a new
     /// one starts, for later callers to share.
-    pub(crate) async fn read_status(&self, cli: &GitCli, root: &Path, since: u64, refresh: bool) -> Result<StatusRead, GbError> {
+    pub(crate) async fn read_status(
+        &self,
+        cli: &GitCli,
+        root: &Path,
+        since: u64,
+        refresh: bool,
+    ) -> Result<StatusRead, GbError> {
         let key = crate::platform::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let (stamp, read) = {
             let mut reads = self.reads.0.lock().expect("wip cache poisoned");
@@ -257,7 +306,10 @@ pub async fn status_of(cli: &GitCli, worktree: &Path, paths: &[String]) -> Resul
     if paths.iter().map(|p| p.len() + 1).sum::<usize>() > STATUS_OF_ARGV {
         return status(cli, worktree).await;
     }
-    let args = ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--"].into_iter().map(String::from).chain(paths.iter().cloned());
+    let args = ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--"]
+        .into_iter()
+        .map(String::from)
+        .chain(paths.iter().cloned());
     let out = cli.run(GitInvocation::new(worktree, args).env("GIT_LITERAL_PATHSPECS", "1")).await?;
     Ok(parse_porcelain_v2(&out.stdout))
 }

@@ -5,19 +5,19 @@
 //! worktrees never collide. The MR and PR routes are match arms in `gitlab::route` and
 //! `github::route`, and their seed fields use `#[serde(default)]`.
 
+pub mod create;
 pub mod forgejo;
 pub mod github;
-pub mod create;
 pub mod github_pulls;
 pub mod gitlab;
 pub mod gitlab_mrs;
 pub mod releases;
 
+use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::Router;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -142,16 +142,16 @@ pub struct GitHubSeed {
     pub tokens: Vec<FakeToken>,
     pub repos: Vec<FakeProject>,
     // --- pull request seed fields go here ---
-      /// Pull requests of the seed's repositories (`github_pulls.rs`).
-      pub pulls: Vec<github_pulls::FakePull>,
-      /// Users who appear in pull requests without a token of their own.
-      pub users: Vec<FakeUser>,
-      /// `/assignees`: who can be assigned or asked to review.
-      pub assignees: Vec<FakeUser>,
-      pub labels: Vec<FakeLabel>,
-      pub files: BTreeMap<String, BTreeMap<String, String>>,
-      /// Pull requests created through the API, with their reviewers, assignees and labels.
-      pub created: Vec<Value>,
+    /// Pull requests of the seed's repositories (`github_pulls.rs`).
+    pub pulls: Vec<github_pulls::FakePull>,
+    /// Users who appear in pull requests without a token of their own.
+    pub users: Vec<FakeUser>,
+    /// `/assignees`: who can be assigned or asked to review.
+    pub assignees: Vec<FakeUser>,
+    pub labels: Vec<FakeLabel>,
+    pub files: BTreeMap<String, BTreeMap<String, String>>,
+    /// Pull requests created through the API, with their reviewers, assignees and labels.
+    pub created: Vec<Value>,
     // --- GitHub commit-author avatars ---
     /// Lowercase commit-author email → the account GitHub linked it to (`None`: commits with no
     /// linked account). `/commits?author=` answers one commit for a listed email, none otherwise.
@@ -163,7 +163,7 @@ pub struct GitHubSeed {
     pub releases: Vec<releases::FakeRelease>,
     /// A release download waits this long between 64 KiB chunks (a test sees it downloading).
     pub download_chunk_delay_ms: u64,
-  }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -269,13 +269,20 @@ impl Reply {
     }
     /// A project upload at its web address: GitLab answers with the file's own type.
     pub fn upload(file: &str) -> Self {
-        let content_type = if file.ends_with(".webm") { "video/webm" } else if file.ends_with(".mp4") { "video/mp4" } else { "image/png" };
+        let content_type = if file.ends_with(".webm") {
+            "video/webm"
+        } else if file.ends_with(".mp4") {
+            "video/mp4"
+        } else {
+            "image/png"
+        };
         Self { status: 200, headers: Vec::new(), body: upload_bytes(file).to_vec(), content_type }
     }
 
     /// A file as GitLab's API sends one: an `application/octet-stream` attachment.
     pub fn attachment(name: &str, body: &[u8]) -> Self {
-        Self { status: 200, headers: Vec::new(), body: body.to_vec(), content_type: "application/octet-stream" }.header("Content-Disposition", &format!("attachment; filename=\"{name}\""))
+        Self { status: 200, headers: Vec::new(), body: body.to_vec(), content_type: "application/octet-stream" }
+            .header("Content-Disposition", &format!("attachment; filename=\"{name}\""))
     }
 
     pub fn redirect(to: &str) -> Self {
@@ -295,7 +302,11 @@ impl Reply {
         let start = (page - 1).saturating_mul(per);
         let slice: Vec<Value> = items.iter().skip(start).take(per).cloned().collect();
         let reply = Self::json(Value::Array(slice));
-        if start.saturating_add(per) < items.len() { reply.header("Link", &format!("<{url}?per_page={per}&page={}>; rel=\"next\"", page.saturating_add(1))) } else { reply }
+        if start.saturating_add(per) < items.len() {
+            reply.header("Link", &format!("<{url}?per_page={per}&page={}>; rel=\"next\"", page.saturating_add(1)))
+        } else {
+            reply
+        }
     }
 
     /// A 200 JSON answer gets an ETag; a request that sent the same one gets a 304.
@@ -352,7 +363,9 @@ fn decode(s: &str) -> String {
 fn redact_query(q: &str) -> String {
     q.split('&')
         .map(|p| match p.split_once('=') {
-            Some((k, _)) if matches!(decode(k).as_str(), "private_token" | "access_token" | "token") => format!("{k}=***"),
+            Some((k, _)) if matches!(decode(k).as_str(), "private_token" | "access_token" | "token") => {
+                format!("{k}=***")
+            }
             _ => p.to_string(),
         })
         .collect::<Vec<_>>()
@@ -360,7 +373,11 @@ fn redact_query(q: &str) -> String {
 }
 
 fn parse_query(q: &str) -> BTreeMap<String, String> {
-    q.split('&').filter(|p| !p.is_empty()).map(|p| p.split_once('=').unwrap_or((p, ""))).map(|(k, v)| (decode(&k.replace('+', " ")), decode(&v.replace('+', " ")))).collect()
+    q.split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| p.split_once('=').unwrap_or((p, "")))
+        .map(|(k, v)| (decode(&k.replace('+', " ")), decode(&v.replace('+', " "))))
+        .collect()
 }
 
 /// Days-old RFC 3339 times for the seed.
@@ -369,30 +386,71 @@ fn at(day: &str) -> String {
 }
 
 pub fn default_seed(base: &str) -> ForgeSeed {
-    let ada = FakeUser { id: 7, username: "ada".into(), name: "Ada Lovelace".into(), email: Some("ada@example.com".into()), avatar_url: Some(format!("{base}/gitlab/uploads/ada.png")) };
-    let grace = FakeUser { id: 8, username: "grace".into(), name: "Grace Hopper".into(), email: Some("grace@example.com".into()), avatar_url: None };
-    let octocat = FakeUser { id: 583231, username: "octocat".into(), name: "The Octocat".into(), email: Some("octocat@github.example".into()), avatar_url: Some(format!("{base}/github-avatars/u/583231")) };
-    let project = |id, path: &str, fork_of: Option<&str>, day: &str| FakeProject { id, path: path.into(), default_branch: Some("main".into()), fork_of: fork_of.map(str::to_string), updated_at: at(day), settings: Value::Null, ..Default::default() };
+    let ada = FakeUser {
+        id: 7,
+        username: "ada".into(),
+        name: "Ada Lovelace".into(),
+        email: Some("ada@example.com".into()),
+        avatar_url: Some(format!("{base}/gitlab/uploads/ada.png")),
+    };
+    let grace = FakeUser {
+        id: 8,
+        username: "grace".into(),
+        name: "Grace Hopper".into(),
+        email: Some("grace@example.com".into()),
+        avatar_url: None,
+    };
+    let octocat = FakeUser {
+        id: 583231,
+        username: "octocat".into(),
+        name: "The Octocat".into(),
+        email: Some("octocat@github.example".into()),
+        avatar_url: Some(format!("{base}/github-avatars/u/583231")),
+    };
+    let project = |id, path: &str, fork_of: Option<&str>, day: &str| FakeProject {
+        id,
+        path: path.into(),
+        default_branch: Some("main".into()),
+        fork_of: fork_of.map(str::to_string),
+        updated_at: at(day),
+        settings: Value::Null,
+        ..Default::default()
+    };
     ForgeSeed {
         gitlab: GitLabSeed {
             version: "18.9.1-ee".into(),
             tokens: vec![
-                FakeToken { token: GITLAB_TOKEN.into(), user: ada, scopes: vec!["api".into(), "read_user".into()], fine_grained: false },
-                FakeToken { token: GITLAB_READONLY_TOKEN.into(), user: grace, scopes: vec!["read_api".into()], fine_grained: false },
+                FakeToken {
+                    token: GITLAB_TOKEN.into(),
+                    user: ada,
+                    scopes: vec!["api".into(), "read_user".into()],
+                    fine_grained: false,
+                },
+                FakeToken {
+                    token: GITLAB_READONLY_TOKEN.into(),
+                    user: grace,
+                    scopes: vec!["read_api".into()],
+                    fine_grained: false,
+                },
             ],
             projects: vec![
                 project(42, "group/project", None, "2026-10-04"),
                 project(77, "alice/project", Some("group/project"), "2026-10-03"),
                 project(78, "ada/project", Some("group/project"), "2026-09-01"),
             ],
-            avatars: BTreeMap::from([("ada@example.com".to_string(), format!("{base}/gitlab/uploads/ada.png")), ("grace@example.com".to_string(), "https://secure.gravatar.com/avatar/0123".to_string())]),
+            avatars: BTreeMap::from([
+                ("ada@example.com".to_string(), format!("{base}/gitlab/uploads/ada.png")),
+                ("grace@example.com".to_string(), "https://secure.gravatar.com/avatar/0123".to_string()),
+            ]),
             merge_requests: gitlab_mrs::default_mrs(),
             users: gitlab_mrs::default_users(),
             members: create::seed_gitlab_members(base),
             labels: create::seed_gitlab_labels(),
             files: BTreeMap::new(),
             created: Vec::new(),
-            uploads: ["shot.png", "clip.webm", "screen.mp4", "screen-hevc.mp4"].map(|f| format!("group/project/{UPLOAD_SECRET}/{f}")).to_vec(),
+            uploads: ["shot.png", "clip.webm", "screen.mp4", "screen-hevc.mp4"]
+                .map(|f| format!("group/project/{UPLOAD_SECRET}/{f}"))
+                .to_vec(),
             no_uploads_api: false,
             private_uploads: false,
             old_graphql: false,
@@ -400,24 +458,42 @@ pub fn default_seed(base: &str) -> ForgeSeed {
         },
         github: GitHubSeed {
             tokens: vec![
-                FakeToken { token: GITHUB_TOKEN.into(), user: octocat.clone(), scopes: vec!["repo".into(), "read:user".into()], fine_grained: false },
-                FakeToken { token: GITHUB_FINE_TOKEN.into(), user: octocat.clone(), scopes: vec![], fine_grained: true },
-                FakeToken { token: GITHUB_READONLY_TOKEN.into(), user: octocat, scopes: vec!["read:user".into()], fine_grained: false },
+                FakeToken {
+                    token: GITHUB_TOKEN.into(),
+                    user: octocat.clone(),
+                    scopes: vec!["repo".into(), "read:user".into()],
+                    fine_grained: false,
+                },
+                FakeToken {
+                    token: GITHUB_FINE_TOKEN.into(),
+                    user: octocat.clone(),
+                    scopes: vec![],
+                    fine_grained: true,
+                },
+                FakeToken {
+                    token: GITHUB_READONLY_TOKEN.into(),
+                    user: octocat,
+                    scopes: vec!["read:user".into()],
+                    fine_grained: false,
+                },
             ],
-            repos: vec![project(501, "octo-org/widget", None, "2026-10-04"), project(502, "octocat/widget", Some("octo-org/widget"), "2026-10-02")],
-              pulls: github_pulls::default_pulls(),
-              users: github_pulls::default_users(),
-              assignees: create::seed_github_assignees(base),
-              labels: create::seed_github_labels(),
-              files: BTreeMap::new(),
-              created: Vec::new(),
+            repos: vec![
+                project(501, "octo-org/widget", None, "2026-10-04"),
+                project(502, "octocat/widget", Some("octo-org/widget"), "2026-10-02"),
+            ],
+            pulls: github_pulls::default_pulls(),
+            users: github_pulls::default_users(),
+            assignees: create::seed_github_assignees(base),
+            labels: create::seed_github_labels(),
+            files: BTreeMap::new(),
+            created: Vec::new(),
             // --- GitHub commit-author avatars ---
             commit_authors: github::seed_commit_authors(base),
             // --- end GitHub commit-author avatars ---
             image_jwt: "jwt-1".into(),
             releases: Vec::new(),
             download_chunk_delay_ms: 0,
-          },
+        },
         forgejo: forgejo::default_seed(base),
     }
 }
@@ -439,7 +515,17 @@ impl FakeForge {
     pub async fn start() -> Arc<Self> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind the fake forge");
         let base = format!("http://{}", listener.local_addr().expect("the fake forge's address"));
-        let state = Arc::new(Mutex::new(ForgeState { seed: default_seed(&base), scripts: Vec::new(), requests: Vec::new(), served: 0, delay_ms: 0, in_flight: 0, peak_in_flight: 0, gitlab_etags_off: false, rate: None }));
+        let state = Arc::new(Mutex::new(ForgeState {
+            seed: default_seed(&base),
+            scripts: Vec::new(),
+            requests: Vec::new(),
+            served: 0,
+            delay_ms: 0,
+            in_flight: 0,
+            peak_in_flight: 0,
+            gitlab_etags_off: false,
+            rate: None,
+        }));
         let app = Router::new().fallback(handle).with_state(Shared { state: state.clone(), base: base.clone() });
         tokio::spawn(async move {
             if let Err(e) = axum::serve(listener, app).await {
@@ -630,10 +716,21 @@ async fn handle(State(s): State<Shared>, method: Method, uri: Uri, headers: Head
         _ => &st.seed.github.tokens,
     };
     let token = bearer.as_deref().and_then(|b| tokens.iter().find(|t| t.token == b)).cloned();
-    st.requests.push(RecordedRequest { forge: forge.into(), method: method.to_string(), path: rest.to_string(), query: redact_query(&query), authorized: token.is_some(), if_none_match: header("if-none-match"), user_agent: header("user-agent"), status: 0 });
+    st.requests.push(RecordedRequest {
+        forge: forge.into(),
+        method: method.to_string(),
+        path: rest.to_string(),
+        query: redact_query(&query),
+        authorized: token.is_some(),
+        if_none_match: header("if-none-match"),
+        user_agent: header("user-agent"),
+        status: 0,
+    });
     let logged = st.requests.len() - 1;
     st.served += 1;
-    if let Some(i) = st.scripts.iter().position(|x| x.forge == forge && x.method.eq_ignore_ascii_case(method.as_str()) && x.path == rest && x.times > 0) {
+    if let Some(i) = st.scripts.iter().position(|x| {
+        x.forge == forge && x.method.eq_ignore_ascii_case(method.as_str()) && x.path == rest && x.times > 0
+    }) {
         let x = &mut st.scripts[i];
         x.times -= 1;
         let mut reply = Reply::status(x.status, x.body.clone());
@@ -652,7 +749,16 @@ async fn handle(State(s): State<Shared>, method: Method, uri: Uri, headers: Head
             None => StatusCode::NOT_FOUND.into_response(),
         };
     }
-    let req = FakeRequest { method: method.as_str(), path: rest, segments: rest.split('/').filter(|p| !p.is_empty()).map(decode).collect(), query: parse_query(&query), token, body: &body, base: &s.base, accept: header("accept") };
+    let req = FakeRequest {
+        method: method.as_str(),
+        path: rest,
+        segments: rest.split('/').filter(|p| !p.is_empty()).map(decode).collect(),
+        query: parse_query(&query),
+        token,
+        body: &body,
+        base: &s.base,
+        accept: header("accept"),
+    };
     let reply = match forge {
         "gitlab" => gitlab::route(&mut st, &req),
         "github" => github::route(&mut st, &req),
@@ -661,7 +767,11 @@ async fn handle(State(s): State<Shared>, method: Method, uri: Uri, headers: Head
         "github-releases" => releases::download(&req),
         _ => github::avatar(&req),
     };
-    let reply = if forge == "gitlab" && st.gitlab_etags_off { reply } else { reply.with_etag(header("if-none-match").as_deref()) };
+    let reply = if forge == "gitlab" && st.gitlab_etags_off {
+        reply
+    } else {
+        reply.with_etag(header("if-none-match").as_deref())
+    };
     st.requests[logged].status = reply.status;
     drop(st);
     reply.into_response()

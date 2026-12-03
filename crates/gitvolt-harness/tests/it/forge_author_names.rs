@@ -10,10 +10,10 @@ use gitvolt_core::testing::TestRepo;
 use gitvolt_forge::avatar_cache::DiskAvatarCache;
 use gitvolt_forge::endpoints::HostEndpoints;
 use gitvolt_forge::gitlab::GitLabProvider;
+use gitvolt_harness::Harness;
 use gitvolt_harness::fake_forge::gitlab_mrs::FakeMergeRequest;
 use gitvolt_harness::fake_forge::*;
-use gitvolt_harness::Harness;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// The commit author's email: not public on the forge (`/avatar?email=` has nothing for it).
@@ -21,11 +21,23 @@ const EMAIL: &str = "maren@personal.example";
 const NAME: &str = "Maren Holt";
 
 fn provider(f: &FakeForge, avatars: Option<Arc<DiskAvatarCache>>) -> GitLabProvider {
-    GitLabProvider::new(GITLAB_HOST, &HostEndpoints { api: f.gitlab_api(), web: f.gitlab_web(), avatars: None }, Secret::new(GITLAB_TOKEN), avatars).with_change_counter(f.change_counter())
+    GitLabProvider::new(
+        GITLAB_HOST,
+        &HostEndpoints { api: f.gitlab_api(), web: f.gitlab_web(), avatars: None },
+        Secret::new(GITLAB_TOKEN),
+        avatars,
+    )
+    .with_change_counter(f.change_counter())
 }
 
 fn maren(f: &FakeForge, id: u64) -> FakeUser {
-    FakeUser { id, username: format!("mham{id}"), name: NAME.into(), email: None, avatar_url: Some(format!("{}/uploads/m{id}.png", f.gitlab_web())) }
+    FakeUser {
+        id,
+        username: format!("mham{id}"),
+        name: NAME.into(),
+        email: None,
+        avatar_url: Some(format!("{}/uploads/m{id}.png", f.gitlab_web())),
+    }
 }
 
 fn authored_by(iid: u64, username: &str) -> FakeMergeRequest {
@@ -66,7 +78,12 @@ fn assert_no_email_in_queries(f: &FakeForge) {
     for r in f.requests() {
         if r.path != "/api/v4/avatar" {
             let q = r.query.to_lowercase();
-            assert!(!q.contains("personal.example") && !q.contains("maren%40") && !q.contains("maren@"), "{} {}", r.path, r.query);
+            assert!(
+                !q.contains("personal.example") && !q.contains("maren%40") && !q.contains("maren@"),
+                "{} {}",
+                r.path,
+                r.query
+            );
         }
     }
 }
@@ -167,9 +184,14 @@ async fn the_graphs_author_avatar_comes_by_name_after_the_mr_list_or_a_search() 
     let r = TestRepo::new();
     r.commit("a");
     r.git(&["remote", "add", "origin", "https://gitlab.example.com/group/project.git"]);
-    let id = call(&h.api, json!({"method": "openRepo", "params": {"path": r.path()}})).await.unwrap()["id"].as_u64().unwrap();
+    let id = call(&h.api, json!({"method": "openRepo", "params": {"path": r.path()}})).await.unwrap()["id"]
+        .as_u64()
+        .unwrap();
     let avatar = |email: &str, name: Option<&str>| {
-        let params = match name { Some(n) => json!({"email": email, "repo": id, "name": n}), None => json!({"email": email, "repo": id}) };
+        let params = match name {
+            Some(n) => json!({"email": email, "repo": id, "name": n}),
+            None => json!({"email": email, "repo": id}),
+        };
         call(&h.api, json!({"method": "avatar", "params": params}))
     };
     call(&h.api, json!({"method": "forgeMrList", "params": {"repo": id, "filter": "all"}})).await.unwrap();
@@ -178,7 +200,8 @@ async fn the_graphs_author_avatar_comes_by_name_after_the_mr_list_or_a_search() 
     assert!(searches(&h.forge).is_empty(), "learned from the MR list");
     // Asked again (with or without the name): no lookup by email or name again. Outside a tab no
     // forge is asked at all.
-    let lookups = |f: &FakeForge| f.requests().iter().filter(|r| r.path == "/api/v4/avatar" || r.path == "/api/v4/users").count();
+    let lookups =
+        |f: &FakeForge| f.requests().iter().filter(|r| r.path == "/api/v4/avatar" || r.path == "/api/v4/users").count();
     let before = lookups(&h.forge);
     assert_eq!(avatar(EMAIL, Some(NAME)).await.unwrap()["mime"], "image/png");
     assert_eq!(avatar(EMAIL, None).await.unwrap()["mime"], "image/png");
@@ -187,7 +210,13 @@ async fn the_graphs_author_avatar_comes_by_name_after_the_mr_list_or_a_search() 
 
     // An author no MR names: one search by name.
     let mut s = h.forge.current_seed();
-    s.gitlab.users.push(FakeUser { id: 40, username: "kjohnson".into(), name: "Katherine Johnson".into(), email: None, avatar_url: Some(format!("{}/uploads/k.png", h.forge.gitlab_web())) });
+    s.gitlab.users.push(FakeUser {
+        id: 40,
+        username: "kjohnson".into(),
+        name: "Katherine Johnson".into(),
+        email: None,
+        avatar_url: Some(format!("{}/uploads/k.png", h.forge.gitlab_web())),
+    });
     h.forge.seed(s);
     assert_eq!(avatar("katherine@personal.example", Some("Katherine Johnson")).await.unwrap()["mime"], "image/png");
     assert!(avatar("katherine@personal.example", Some("Katherine Johnson")).await.unwrap().is_object());
@@ -207,7 +236,12 @@ async fn a_github_pr_authors_login_names_a_commit_author_with_no_search() {
         u.avatar_url = Some(format!("{}/u/{}", f.github_avatars(), u.id));
     }
     f.seed(s);
-    let p = GitHubProvider::new(GITHUB_HOST, &HostEndpoints { api: f.github_api(), web: f.github_web(), avatars: Some(f.github_avatars()) }, Secret::new(GITHUB_TOKEN), None);
+    let p = GitHubProvider::new(
+        GITHUB_HOST,
+        &HostEndpoints { api: f.github_api(), web: f.github_web(), avatars: Some(f.github_avatars()) },
+        Secret::new(GITHUB_TOKEN),
+        None,
+    );
     let email = "mona@personal.example";
     assert_eq!(p.avatar_for_name(email, "monalisa").await.unwrap(), None, "nobody seen yet");
     assert!(f.requests().is_empty(), "and no search");

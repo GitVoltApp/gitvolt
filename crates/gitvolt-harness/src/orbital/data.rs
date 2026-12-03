@@ -51,7 +51,15 @@ fn value(s: &str) -> f64 {
 /// Scales one cell. A fraction (a chance, a volatility) stays a fraction, nothing drops to zero,
 /// and a cell with a design value stays within a factor of 1.5 of it: it goes the other way when
 /// this way would break one of those.
-fn set_at(header: &[String], mut body: Vec<Vec<String>>, delim: char, r: usize, c: usize, factor: f64, design: Option<f64>) -> Option<CellTune> {
+fn set_at(
+    header: &[String],
+    mut body: Vec<Vec<String>>,
+    delim: char,
+    r: usize,
+    c: usize,
+    factor: f64,
+    design: Option<f64>,
+) -> Option<CellTune> {
     let old = body.get(r)?.get(c)?.clone();
     if !numeric(&old) {
         return None;
@@ -62,7 +70,13 @@ fn set_at(header: &[String], mut body: Vec<Vec<String>>, delim: char, r: usize, 
         new = tune(&old, 1.0 / factor);
     }
     body[r][c] = new.clone();
-    Some(CellTune { text: join(header, &body, delim), row: label(header, &body[r]), column: header[c].clone(), old, new })
+    Some(CellTune {
+        text: join(header, &body, delim),
+        row: label(header, &body[r]),
+        column: header[c].clone(),
+        old,
+        new,
+    })
 }
 
 pub fn set_cell(text: &str, delim: char, row: &str, column: &str, factor: f64) -> Option<CellTune> {
@@ -80,7 +94,13 @@ pub fn tune_cell(text: &str, delim: char, rng: &mut Rng) -> Option<CellTune> {
 /// `tune_cell`, keeping the cell near its value in `design` (the table as written): balance
 /// passes nudge numbers, they don't walk them off. A row `held` names (by its first cell or its
 /// name) keeps its numbers: a test holds them.
-pub fn tune_cell_near(text: &str, design: &str, delim: char, held: &BTreeSet<String>, rng: &mut Rng) -> Option<CellTune> {
+pub fn tune_cell_near(
+    text: &str,
+    design: &str,
+    delim: char,
+    held: &BTreeSet<String>,
+    rng: &mut Rng,
+) -> Option<CellTune> {
     let (header, body) = rows(text, delim);
     let numeric_column = |c: usize| !body.is_empty() && body.iter().all(|r| r.get(c).is_some_and(|v| numeric(v)));
     // A zero (a planet at the origin, a belt's mass) isn't a balance number, and a small count
@@ -88,7 +108,9 @@ pub fn tune_cell_near(text: &str, design: &str, delim: char, held: &BTreeSet<Str
     let cells: Vec<(usize, usize)> = (1..header.len())
         .filter(|&c| numeric_column(c))
         .flat_map(|c| (0..body.len()).map(move |r| (r, c)))
-        .filter(|&(r, _)| !body[r].first().is_some_and(|id| held.contains(id)) && !held.contains(&label(&header, &body[r])))
+        .filter(|&(r, _)| {
+            !body[r].first().is_some_and(|id| held.contains(id)) && !held.contains(&label(&header, &body[r]))
+        })
         .filter(|&(r, c)| {
             let v = &body[r][c];
             value(v) != 0.0 && (v.contains('.') || value(v).abs() >= 5.0)
@@ -99,7 +121,16 @@ pub fn tune_cell_near(text: &str, design: &str, delim: char, held: &BTreeSet<Str
     }
     let (r, c) = *rng.pick(&cells);
     let (dh, db) = rows(design, delim);
-    let design = dh.iter().position(|h| *h == header[c]).and_then(|dc| db.get(r).filter(|row| row.first() == body[r].first()).or_else(|| db.iter().find(|row| row.first() == body[r].first()))?.get(dc)).map(|v| value(v));
+    let design = dh
+        .iter()
+        .position(|h| *h == header[c])
+        .and_then(|dc| {
+            db.get(r)
+                .filter(|row| row.first() == body[r].first())
+                .or_else(|| db.iter().find(|row| row.first() == body[r].first()))?
+                .get(dc)
+        })
+        .map(|v| value(v));
     let factor = f64::from(if rng.chance(0.5) { rng.range_f(1.05, 1.25) } else { rng.range_f(0.8, 0.95) });
     set_at(&header, body, delim, r, c, factor, design)
 }
@@ -137,8 +168,7 @@ pub fn orbsave(version: u16) -> Vec<u8> {
     }
     if version >= 3 {
         // (good, tonnes, destination station, reward, ticks left)
-        let contracts: [(u8, f32, u32, f32, u32); 2] =
-            [(3, 8.0, 3, 2_400.0, 20_400), (4, 2.0, 1, 900.0, 12_000)];
+        let contracts: [(u8, f32, u32, f32, u32); 2] = [(3, 8.0, 3, 2_400.0, 20_400), (4, 2.0, 1, 900.0, 12_000)];
         b.extend_from_slice(&(contracts.len() as u32).to_le_bytes());
         for (good, tonnes, station, reward, ticks) in contracts {
             b.push(good);
@@ -163,7 +193,10 @@ mod tests {
     fn set_cell_changes_one_cell_by_row_id_and_column() {
         let t = set_cell(TABLE, ',', "fuel_cells", "price", 1.25).unwrap();
         assert_eq!(t.text, "id,name,price,mass\nfuel_cells,Fuel cells,105,1.0\nice,Water ice,12,2.0\n");
-        assert_eq!((t.row.as_str(), t.column.as_str(), t.old.as_str(), t.new.as_str()), ("Fuel cells", "price", "84", "105"));
+        assert_eq!(
+            (t.row.as_str(), t.column.as_str(), t.old.as_str(), t.new.as_str()),
+            ("Fuel cells", "price", "84", "105")
+        );
         assert!(set_cell(TABLE, ',', "nope", "price", 1.1).is_none());
     }
 
@@ -187,7 +220,8 @@ mod tests {
         for _ in 0..200 {
             text = tune_cell_near(&text, TABLE, ',', &BTreeSet::new(), &mut rng).unwrap().text;
         }
-        let price = |t: &str, row: usize| t.lines().nth(row).unwrap().split(',').nth(2).unwrap().parse::<f64>().unwrap();
+        let price =
+            |t: &str, row: usize| t.lines().nth(row).unwrap().split(',').nth(2).unwrap().parse::<f64>().unwrap();
         assert!((84.0 / 1.5..=84.0 * 1.5).contains(&price(&text, 1)), "{text}");
         assert!((12.0 / 1.5..=12.0 * 1.5).contains(&price(&text, 2)), "{text}");
     }
@@ -220,10 +254,7 @@ mod tests {
     /// then the fields in file order, and nothing left over.
     fn decode(bytes: &[u8]) -> (u32, u64, usize, usize) {
         let (body, tail) = bytes.split_at(bytes.len() - 4);
-        assert_eq!(
-            u32::from_le_bytes(tail.try_into().unwrap()),
-            crate::media::png::crc32(body)
-        );
+        assert_eq!(u32::from_le_bytes(tail.try_into().unwrap()), crate::media::png::crc32(body));
         assert_eq!(&body[..4], b"ORBS");
         let mut at = 4;
         let mut take = |n: usize| {

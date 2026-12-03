@@ -151,7 +151,8 @@ pub fn is_gnome(current_desktop: Option<&str>) -> bool {
 
 /// The keys of `org.gnome.desktop.wm.preferences` the title bar follows.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub const GNOME_KEYS: [&str; 4] = ["button-layout", "action-double-click-titlebar", "action-middle-click-titlebar", "action-right-click-titlebar"];
+pub const GNOME_KEYS: [&str; 4] =
+    ["button-layout", "action-double-click-titlebar", "action-middle-click-titlebar", "action-right-click-titlebar"];
 
 /// Reads one of [`GNOME_KEYS`] (`None`: unset or unreadable).
 pub type SettingReader<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -267,7 +268,10 @@ mod tests {
     fn the_windows_title_bar_has_its_own_defaults() {
         let c = chrome_on("windows", true, None);
         assert_eq!((c.platform, c.layout.as_str()), ("windows", DEFAULT_LAYOUT));
-        assert_eq!((c.double_click.as_str(), c.middle_click.as_str(), c.right_click.as_str()), ("toggle-maximize", "none", "menu"));
+        assert_eq!(
+            (c.double_click.as_str(), c.middle_click.as_str(), c.right_click.as_str()),
+            ("toggle-maximize", "none", "menu")
+        );
     }
 
     /// System Settings' choice, the older switch when it's the only one set, and Zoom otherwise.
@@ -287,7 +291,10 @@ mod tests {
     fn the_mac_title_bar_has_no_buttons_of_its_own() {
         let c = macos_chrome(true, "minimize");
         assert_eq!((c.frame, c.platform, c.layout.as_str()), ("custom", "macos", ""));
-        assert_eq!((c.double_click.as_str(), c.middle_click.as_str(), c.right_click.as_str()), ("minimize", "none", "none"));
+        assert_eq!(
+            (c.double_click.as_str(), c.middle_click.as_str(), c.right_click.as_str()),
+            ("minimize", "none", "none")
+        );
         assert_eq!(macos_chrome(false, "toggle-maximize").frame, "system");
     }
 
@@ -321,14 +328,20 @@ mod tests {
     fn the_title_bar_follows_gnome_or_the_defaults() {
         let plain = chrome_on("linux", true, None);
         assert_eq!((plain.frame, plain.layout.as_str()), ("custom", DEFAULT_LAYOUT));
-        assert_eq!((plain.double_click.as_str(), plain.middle_click.as_str(), plain.right_click.as_str()), ("toggle-maximize", "lower", "menu"));
+        assert_eq!(
+            (plain.double_click.as_str(), plain.middle_click.as_str(), plain.right_click.as_str()),
+            ("toggle-maximize", "lower", "menu")
+        );
         let gnome = |key: &str| match key {
             "button-layout" => Some("appmenu:close".to_owned()),
             "action-middle-click-titlebar" => Some("none".to_owned()),
             _ => None,
         };
         let c = chrome_on("linux", false, Some(&gnome));
-        assert_eq!((c.frame, c.layout.as_str(), c.middle_click.as_str(), c.double_click.as_str()), ("system", "appmenu:close", "none", "toggle-maximize"));
+        assert_eq!(
+            (c.frame, c.layout.as_str(), c.middle_click.as_str(), c.double_click.as_str()),
+            ("system", "appmenu:close", "none", "toggle-maximize")
+        );
     }
 
     /// The page reads it as one object, in camelCase, and a value can't end the script.

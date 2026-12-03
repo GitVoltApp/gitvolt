@@ -5,17 +5,19 @@
 
 use crate::commit::decode_text;
 use crate::diff::{BINARY_SNIFF_BYTES, LARGE_FILE_BYTES, LARGE_PREVIEW_BYTES, MAX_FORCED_BYTES};
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::git::{GitCli, GitInvocation};
 use crate::payload::{BlobPayload, DiffContentsPayload, Eol};
-use gix::bstr::ByteSlice;
 use gix::ObjectId;
+use gix::bstr::ByteSlice;
 use std::path::{Component, Path, PathBuf};
 
 const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico"];
 /// Audio, video and fonts: the UI plays or previews a binary side's bytes (ui/src/media).
-const MEDIA_EXTENSIONS: [&str; 18] =
-    ["mp3", "wav", "flac", "ogg", "oga", "opus", "m4a", "aac", "weba", "webm", "ogv", "mp4", "m4v", "mov", "ttf", "otf", "woff", "woff2"];
+const MEDIA_EXTENSIONS: [&str; 18] = [
+    "mp3", "wav", "flac", "ogg", "oga", "opus", "m4a", "aac", "weba", "webm", "ogv", "mp4", "m4v", "mov", "ttf", "otf",
+    "woff", "woff2",
+];
 
 /// One side of a diff, resolved by the API layer: worktrees are already validated.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +30,12 @@ pub enum Side {
     /// set, so git's clean conversion may change its bytes (as may `core.autocrlf`, read when the
     /// file is): a diff against a stored version then compares its clean form (`clean_bytes`).
     /// `lfs`: its `filter` is `lfs` (stored with Git LFS).
-    Worktree { root: PathBuf, encoding: Option<String>, converts: bool, lfs: bool },
+    Worktree {
+        root: PathBuf,
+        encoding: Option<String>,
+        converts: bool,
+        lfs: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +81,10 @@ pub fn is_binary_head(head: &[u8], declared: Option<&str>) -> bool {
     if encoding_rs::Encoding::for_bom(head).is_some() {
         return false;
     }
-    if declared.and_then(|l| encoding_rs::Encoding::for_label(l.trim().as_bytes())).is_some_and(|e| e != encoding_rs::UTF_8) {
+    if declared
+        .and_then(|l| encoding_rs::Encoding::for_label(l.trim().as_bytes()))
+        .is_some_and(|e| e != encoding_rs::UTF_8)
+    {
         return false;
     }
     head[..head.len().min(BINARY_SNIFF_BYTES)].contains(&0)
@@ -83,7 +93,9 @@ pub fn is_binary_head(head: &[u8], declared: Option<&str>) -> bool {
 /// The blob id of these bytes, as `hash-object` gives it with no filters: the working
 /// copy's save base and `WipBase.worktree`.
 pub fn worktree_id(bytes: &[u8]) -> String {
-    gix::objs::compute_hash(gix::hash::Kind::Sha1, gix::objs::Kind::Blob, bytes).map(|id| id.to_string()).unwrap_or_default()
+    gix::objs::compute_hash(gix::hash::Kind::Sha1, gix::objs::Kind::Blob, bytes)
+        .map(|id| id.to_string())
+        .unwrap_or_default()
 }
 
 fn text_result(text: String, encoding: String) -> Decoded {
@@ -162,7 +174,8 @@ pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, GbError> {
     let parent_real = if dir.is_empty() {
         root_real.clone()
     } else {
-        crate::platform::fs::canonicalize(root_real.join(dir)).map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{rel} not found in the worktree")))?
+        crate::platform::fs::canonicalize(root_real.join(dir))
+            .map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{rel} not found in the worktree")))?
     };
     let inside = parent_real.strip_prefix(&root_real).map_err(|_| bad())?;
     if !inside.components().all(|c| matches!(c, Component::Normal(n) if !is_dotgit(&n.to_string_lossy()))) {
@@ -192,7 +205,12 @@ pub fn check_relative(rel: &str) -> Result<(), GbError> {
 pub fn side_bytes(repo: &gix::Repository, path: &str, side: &Side, limit: u64) -> Result<Vec<u8>, GbError> {
     match side {
         Side::Object(_) | Side::AtCommit(_) => {}
-        _ => return Err(GbError::new(GbErrorKind::InvalidInput, format!("{path}: only a stored version can be copied"))),
+        _ => {
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{path}: only a stored version can be copied"),
+            ));
+        }
     }
     read_side(repo, path, side, limit, "open")
 }
@@ -213,9 +231,20 @@ fn read_side(repo: &gix::Repository, path: &str, side: &Side, limit: u64, verb: 
     let size = resolved.size(repo)?;
     let mib = |n: u64| n.div_ceil(1024 * 1024);
     if size > limit {
-        return Err(GbError::new(GbErrorKind::InvalidInput, format!("{path} is too large to {verb} ({} MiB; the limit is {} MiB)", mib(size), mib(limit))));
+        return Err(GbError::new(
+            GbErrorKind::InvalidInput,
+            format!("{path} is too large to {verb} ({} MiB; the limit is {} MiB)", mib(size), mib(limit)),
+        ));
     }
-    Ok(resolved.bytes(repo, limit)?.ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, format!("{path} is too large to {verb} (the limit is {} MiB)", mib(limit))))?.0)
+    Ok(resolved
+        .bytes(repo, limit)?
+        .ok_or_else(|| {
+            GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{path} is too large to {verb} (the limit is {} MiB)", mib(limit)),
+            )
+        })?
+        .0)
 }
 
 /// `git check-attr -z working-tree-encoding -- <path>` output: `path NUL attr NUL value NUL`.
@@ -245,9 +274,13 @@ pub fn parse_worktree_attrs(out: &[u8]) -> (Option<String>, bool, bool) {
     for triple in fields.chunks(3).filter(|t| t.len() == 3) {
         let value = String::from_utf8_lossy(triple[2]).trim().to_string();
         match &*String::from_utf8_lossy(triple[1]) {
-            "working-tree-encoding" => encoding = (!matches!(value.as_str(), "" | "unspecified" | "unset" | "set")).then_some(value),
+            "working-tree-encoding" => {
+                encoding = (!matches!(value.as_str(), "" | "unspecified" | "unset" | "set")).then_some(value)
+            }
             "filter" if value == "lfs" => lfs = true,
-            attr if CONVERTING_ATTRS.contains(&attr) => converts |= !matches!(value.as_str(), "" | "unspecified" | "unset"),
+            attr if CONVERTING_ATTRS.contains(&attr) => {
+                converts |= !matches!(value.as_str(), "" | "unspecified" | "unset")
+            }
             _ => {}
         }
     }
@@ -264,7 +297,9 @@ pub async fn worktree_attrs(cli: &GitCli, root: &Path, path: &str) -> Result<(Op
 
 /// `core.autocrlf` is `true` or `input` in `repo`'s config.
 fn autocrlf_on(repo: &gix::Repository) -> bool {
-    repo.config_snapshot().string("core.autocrlf").is_some_and(|v| matches!(v.to_string().to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1" | "input"))
+    repo.config_snapshot()
+        .string("core.autocrlf")
+        .is_some_and(|v| matches!(v.to_string().to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1" | "input"))
 }
 
 /// `bytes`, a worktree file at `path`, as `git add` would store it: git's clean conversion (end of
@@ -293,7 +328,10 @@ pub fn clean_bytes(repo: &gix::Repository, path: &str, bytes: &[u8]) -> Result<O
 /// read-only). A conversion that fails (a filter command that exits non-zero, …) keeps the file's
 /// own text.
 fn clean_text(root: &Path, converts: bool, path: &str, bytes: &[u8], text: String) -> (String, bool) {
-    let clean = match gix::open(root).map_err(gix_err).and_then(|repo| if converts || autocrlf_on(&repo) { clean_bytes(&repo, path, bytes) } else { Ok(None) }) {
+    let clean = match gix::open(root)
+        .map_err(gix_err)
+        .and_then(|repo| if converts || autocrlf_on(&repo) { clean_bytes(&repo, path, bytes) } else { Ok(None) })
+    {
         // An LFS file cleans to its pointer, while the other side shows the real file (`lfs_real`).
         Ok(Some(clean)) if crate::lfs::parse_pointer(&clean).is_some() => return (text, false),
         Ok(Some(clean)) => clean,
@@ -332,7 +370,11 @@ fn submodule_text(repo: &gix::Repository, path: &str, oid: &str) -> String {
 /// folder (`safe_join` and the `is_dir` check); gix opens a registered submodule's repository
 /// where git keeps it, through whatever its folder is. Either way, only a commit's subject is read.
 fn open_submodule(repo: &gix::Repository, path: &str) -> Option<gix::Repository> {
-    let registered = repo.submodules().ok().flatten().and_then(|mut subs| subs.find(|s| s.path().is_ok_and(|p| p.as_slice() == path.as_bytes())));
+    let registered = repo
+        .submodules()
+        .ok()
+        .flatten()
+        .and_then(|mut subs| subs.find(|s| s.path().is_ok_and(|p| p.as_slice() == path.as_bytes())));
     if let Some(sub) = registered.and_then(|s| s.open().ok().flatten()) {
         return Some(sub);
     }
@@ -352,13 +394,23 @@ fn submodule_subject(repo: &gix::Repository, path: &str, oid: &str) -> Option<St
 pub(crate) enum Resolved {
     Blob(ObjectId),
     Text(String),
-    File { path: PathBuf, encoding: Option<String> },
+    File {
+        path: PathBuf,
+        encoding: Option<String>,
+    },
     Link(PathBuf),
     /// An LFS pointer (a blob, or a working-tree file checked out as one) whose real file is in
     /// the local LFS store: the side reads as that file. `raw`: the pointer's bytes.
-    Lfs { file: PathBuf, pointer: crate::lfs::Pointer, raw: Vec<u8> },
+    Lfs {
+        file: PathBuf,
+        pointer: crate::lfs::Pointer,
+        raw: Vec<u8>,
+    },
     /// An LFS pointer whose real file isn't downloaded: the side has no contents to show.
-    LfsMissing { pointer: crate::lfs::Pointer, raw: Vec<u8> },
+    LfsMissing {
+        pointer: crate::lfs::Pointer,
+        raw: Vec<u8>,
+    },
 }
 
 /// `side` reduced to where its bytes live; an LFS pointer, to its real file (`lfs_real`).
@@ -403,13 +455,25 @@ fn resolve_stored(repo: &gix::Repository, path: &str, side: &Side) -> Result<Opt
         Side::Object(oid) => Resolved::Blob(*oid),
         Side::Submodule(oid) => Resolved::Text(submodule_text(repo, path, oid)),
         Side::AtCommit(commit) => {
-            let tree = repo.find_commit(*commit).map_err(|_| not_found(format!("commit {commit} not found")))?.tree().map_err(gix_err)?;
-            let entry = tree.lookup_entry_by_path(path).map_err(gix_err)?.ok_or_else(|| not_found(format!("{path} does not exist at {commit}")))?;
-            if entry.mode().is_commit() { Resolved::Text(submodule_text(repo, path, &entry.object_id().to_string())) } else { Resolved::Blob(entry.object_id()) }
+            let tree = repo
+                .find_commit(*commit)
+                .map_err(|_| not_found(format!("commit {commit} not found")))?
+                .tree()
+                .map_err(gix_err)?;
+            let entry = tree
+                .lookup_entry_by_path(path)
+                .map_err(gix_err)?
+                .ok_or_else(|| not_found(format!("{path} does not exist at {commit}")))?;
+            if entry.mode().is_commit() {
+                Resolved::Text(submodule_text(repo, path, &entry.object_id().to_string()))
+            } else {
+                Resolved::Blob(entry.object_id())
+            }
         }
         Side::Worktree { root, encoding, .. } => {
             let file = safe_join(root, path)?;
-            let meta = std::fs::symlink_metadata(&file).map_err(|_| not_found(format!("{path} not found in the worktree")))?;
+            let meta =
+                std::fs::symlink_metadata(&file).map_err(|_| not_found(format!("{path} not found in the worktree")))?;
             if meta.file_type().is_symlink() {
                 Resolved::Link(file)
             } else if meta.is_file() {
@@ -450,7 +514,12 @@ impl Resolved {
             Resolved::LfsMissing { pointer, raw } => (pointer, raw, false),
             _ => return None,
         };
-        Some(crate::lfs::LfsSide { oid: pointer.oid.clone(), size: pointer.size, downloaded, pointer: String::from_utf8_lossy(raw).into_owned() })
+        Some(crate::lfs::LfsSide {
+            oid: pointer.oid.clone(),
+            size: pointer.size,
+            downloaded,
+            pointer: String::from_utf8_lossy(raw).into_owned(),
+        })
     }
 
     /// The bytes and declared encoding; `None` if a working-tree file has grown past `limit` since
@@ -483,14 +552,27 @@ pub(crate) fn read_bounded(path: &Path, limit: u64) -> std::io::Result<Option<Ve
     Ok((bytes.len() as u64 <= limit).then_some(bytes))
 }
 
-pub fn diff_contents(repo: &gix::Repository, path: &str, old: &Side, new: &Side, force: bool) -> Result<DiffContentsPayload, GbError> {
+pub fn diff_contents(
+    repo: &gix::Repository,
+    path: &str,
+    old: &Side,
+    new: &Side,
+    force: bool,
+) -> Result<DiffContentsPayload, GbError> {
     diff_contents_renamed(repo, path, None, old, new, force)
 }
 
 /// `diff_contents` for a rename from `old_path`. A raster image converted to an SVG (a format
 /// change, `shot.png` → `shot.svg`) is an image diff too, so its raster side carries its bytes;
 /// any other rename is read by its new path alone.
-pub fn diff_contents_renamed(repo: &gix::Repository, path: &str, old_path: Option<&str>, old: &Side, new: &Side, force: bool) -> Result<DiffContentsPayload, GbError> {
+pub fn diff_contents_renamed(
+    repo: &gix::Repository,
+    path: &str,
+    old_path: Option<&str>,
+    old: &Side,
+    new: &Side,
+    force: bool,
+) -> Result<DiffContentsPayload, GbError> {
     let to_svg = path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"));
     let image = is_image_path(path) || (to_svg && old_path.is_some_and(is_image_path));
     let media = is_media_path(path);
@@ -502,7 +584,11 @@ pub fn diff_contents_renamed(repo: &gix::Repository, path: &str, old_path: Optio
     // clean form (a symlink never goes through the filters). Not an LFS file: its clean form is
     // its pointer, and git-lfs's clean would hash it and write it into the store, during a read.
     let clean_at = |side: &Side, this: &Option<Resolved>, other: &Option<Resolved>| match side {
-        Side::Worktree { root, converts, lfs: false, .. } if matches!(this, Some(Resolved::File { .. })) && other.is_some() => Some((root.clone(), *converts)),
+        Side::Worktree { root, converts, lfs: false, .. }
+            if matches!(this, Some(Resolved::File { .. })) && other.is_some() =>
+        {
+            Some((root.clone(), *converts))
+        }
         _ => None,
     };
     let (old_clean, new_clean) = (clean_at(old_side, &old, &new), clean_at(new_side, &new, &old));
@@ -510,12 +596,20 @@ pub fn diff_contents_renamed(repo: &gix::Repository, path: &str, old_path: Optio
     let new_size = new.as_ref().map(|r| r.size(repo)).transpose()?;
     // An LFS side is its real file (or, not downloaded, nothing to show). A working-tree file
     // checked out as a pointer then shows text that isn't the file's: read-only (`filtered`).
-    let lfs_of = |side: &Side, r: &Option<Resolved>| r.as_ref().and_then(Resolved::lfs_side).map(|l| (l, matches!(side, Side::Worktree { .. })));
+    let lfs_of = |side: &Side, r: &Option<Resolved>| {
+        r.as_ref().and_then(Resolved::lfs_side).map(|l| (l, matches!(side, Side::Worktree { .. })))
+    };
     let (old_lfs, new_lfs) = (lfs_of(old_side, &old), lfs_of(new_side, &new));
     // A file shown from its raw bytes waits for "Load anyway" from a larger size than text does;
     // its sides are read up to that size, then a side that turns out to be text is held to the
     // text gate.
-    let limit = if force { MAX_FORCED_BYTES } else if is_image_path(path) || media || pdf { LARGE_PREVIEW_BYTES } else { LARGE_FILE_BYTES };
+    let limit = if force {
+        MAX_FORCED_BYTES
+    } else if is_image_path(path) || media || pdf {
+        LARGE_PREVIEW_BYTES
+    } else {
+        LARGE_FILE_BYTES
+    };
     let mut too_large = [old_size, new_size].into_iter().flatten().any(|s| s > limit);
     // Both sides' bytes first: a working-tree file that grew past `limit` since its size was
     // read makes the whole diff too large, like one that was already.
@@ -526,15 +620,23 @@ pub fn diff_contents_renamed(repo: &gix::Repository, path: &str, old_path: Optio
     // Media plays only when every side is binary: against a text side (an LFS pointer that isn't
     // downloaded; a downloaded one was resolved to its real file above) the diff is text or hex,
     // so no side's bytes are sent.
-    let text_side = [&old_bytes, &new_bytes].into_iter().any(|b| matches!(b, Some(Some((bytes, declared))) if !is_binary_head(bytes, declared.as_deref())));
+    let text_side = [&old_bytes, &new_bytes]
+        .into_iter()
+        .any(|b| matches!(b, Some(Some((bytes, declared))) if !is_binary_head(bytes, declared.as_deref())));
     let media_bytes = media && !text_side;
     // A text side of an image or media file (a Git LFS pointer) stays text, without its bytes; a
     // PDF side is read raw when it is one (its `%PDF-` header near the start), even written in
     // plain ASCII.
-    let raw_of = |bytes: &[u8], declared: Option<&str>| (is_binary_head(bytes, declared) && (image || media_bytes)) || (pdf && is_pdf_bytes(bytes));
+    let raw_of = |bytes: &[u8], declared: Option<&str>| {
+        (is_binary_head(bytes, declared) && (image || media_bytes)) || (pdf && is_pdf_bytes(bytes))
+    };
     too_large |= !force
         && [(&old_bytes, old_size), (&new_bytes, new_size)].into_iter().any(|(b, size)| matches!(b, Some(Some((bytes, declared))) if size > Some(LARGE_FILE_BYTES) && !raw_of(bytes, declared.as_deref())));
-    let load = |bytes: Option<Option<Loaded>>, size: Option<u64>, clean: Option<(PathBuf, bool)>, lfs: Option<(crate::lfs::LfsSide, bool)>| -> Option<BlobPayload> {
+    let load = |bytes: Option<Option<Loaded>>,
+                size: Option<u64>,
+                clean: Option<(PathBuf, bool)>,
+                lfs: Option<(crate::lfs::LfsSide, bool)>|
+     -> Option<BlobPayload> {
         let size = size?;
         let (lfs, pointer_file) = match lfs {
             Some((l, worktree)) => (Some(l), worktree),
@@ -545,14 +647,34 @@ pub fn diff_contents_renamed(repo: &gix::Repository, path: &str, old_path: Optio
                 Some(Some((raw, _))) => Some(worktree_id(raw)),
                 _ => None,
             };
-            return Some(BlobPayload { size: l.size, binary: false, encoding: String::new(), eol: Eol::None, text: None, raw: false, hash, filtered: pointer_file, lfs });
+            return Some(BlobPayload {
+                size: l.size,
+                binary: false,
+                encoding: String::new(),
+                eol: Eol::None,
+                text: None,
+                raw: false,
+                hash,
+                filtered: pointer_file,
+                lfs,
+            });
         }
         let (bytes, declared) = match bytes {
             Some(Some(read)) if !too_large => read,
             // A grown file is at least one byte past the limit now.
             grown_or_skipped => {
                 let size = if matches!(grown_or_skipped, Some(None)) { size.max(limit + 1) } else { size };
-                return Some(BlobPayload { size, binary: false, encoding: String::new(), eol: Eol::None, text: None, raw: false, hash: None, filtered: pointer_file, lfs });
+                return Some(BlobPayload {
+                    size,
+                    binary: false,
+                    encoding: String::new(),
+                    eol: Eol::None,
+                    text: None,
+                    raw: false,
+                    hash: None,
+                    filtered: pointer_file,
+                    lfs,
+                });
             }
         };
         let d = decode_blob(&bytes, declared.as_deref());
@@ -566,12 +688,23 @@ pub fn diff_contents_renamed(repo: &gix::Repository, path: &str, old_path: Optio
             }
             (text, _) => (text, false),
         };
-        Some(BlobPayload { size, binary: d.binary, encoding: d.encoding, eol: d.eol, text, raw, hash: Some(worktree_id(&bytes)), filtered: filtered || pointer_file, lfs })
+        Some(BlobPayload {
+            size,
+            binary: d.binary,
+            encoding: d.encoding,
+            eol: d.eol,
+            text,
+            raw,
+            hash: Some(worktree_id(&bytes)),
+            filtered: filtered || pointer_file,
+            lfs,
+        })
     };
     let old = load(old_bytes, old_size, old_clean, old_lfs);
     let new = load(new_bytes, new_size, new_clean, new_lfs);
     let eol_only = matches!((&old, &new), (Some(BlobPayload { text: Some(a), .. }), Some(BlobPayload { text: Some(b), .. })) if eol_only_change(a, b));
-    let lfs = [&old, &new].into_iter().flatten().any(|b| b.lfs.is_some()) || [old_side, new_side].into_iter().any(|s| matches!(s, Side::Worktree { lfs: true, .. }));
+    let lfs = [&old, &new].into_iter().flatten().any(|b| b.lfs.is_some())
+        || [old_side, new_side].into_iter().any(|s| matches!(s, Side::Worktree { lfs: true, .. }));
     Ok(DiffContentsPayload { old, new, too_large, eol_only, image, media, pdf, lfs })
 }
 

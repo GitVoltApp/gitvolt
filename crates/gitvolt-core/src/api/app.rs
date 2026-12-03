@@ -1,6 +1,7 @@
 //! The app's own requests: settings and profiles, logs and diagnostics, credential prompts,
 //! updates, the folder picker, scans, fonts and forwarded launches.
 
+use super::{Api, MAX_OPEN_REQUESTS, blocking};
 use crate::askpass::AskpassServer;
 use crate::error::{GbError, GbErrorKind};
 use crate::events::AppEvent;
@@ -11,7 +12,6 @@ use crate::settings::{AppSettings, Profile, ProfileMeta, StatePayload};
 use crate::updates::UpdateState;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use super::{blocking, Api, MAX_OPEN_REQUESTS};
 
 impl Api {
     /// The update state back to unchecked (the harness's reset).
@@ -22,7 +22,9 @@ impl Api {
     }
 
     pub(super) fn updates(&self) -> Result<&Arc<crate::updates::Updates>, GbError> {
-        self.updates.as_ref().ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Updates aren't available in this build"))
+        self.updates
+            .as_ref()
+            .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Updates aren't available in this build"))
     }
 
     /// The automatic update check (Settings › Updates): `FIRST_CHECK_DELAY` after startup, then
@@ -141,7 +143,11 @@ impl Api {
             return Ok(list.clone());
         }
         let source = self.font_source.clone();
-        let list = Arc::new(tokio::task::spawn_blocking(move || source()).await.map_err(|e| GbError::other(format!("couldn't list the fonts: {e}")))?);
+        let list = Arc::new(
+            tokio::task::spawn_blocking(move || source())
+                .await
+                .map_err(|e| GbError::other(format!("couldn't list the fonts: {e}")))?,
+        );
         *cached = Some(list.clone());
         Ok(list)
     }
@@ -203,13 +209,15 @@ impl Api {
     }
 
     pub(super) fn auth_answer(&self, prompt: u64, answer: Option<String>) -> Result<(), GbError> {
-        let server = self.askpass.get().ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "askpass is not running"))?;
+        let server =
+            self.askpass.get().ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "askpass is not running"))?;
         server.answer(prompt, answer)?;
         Ok(())
     }
 
     pub(super) fn auth_use_ssh(&self, prompt: u64) -> Result<(), GbError> {
-        let server = self.askpass.get().ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "askpass is not running"))?;
+        let server =
+            self.askpass.get().ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "askpass is not running"))?;
         server.use_ssh(prompt)?;
         Ok(())
     }
@@ -220,7 +228,9 @@ impl Api {
     }
 
     pub(super) fn relaunch_app(&self) -> Result<(), GbError> {
-        let updates = self.updates.as_ref().ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "GitVolt can't restart itself here: start it again yourself"))?;
+        let updates = self.updates.as_ref().ok_or_else(|| {
+            GbError::new(GbErrorKind::InvalidInput, "GitVolt can't restart itself here: start it again yourself")
+        })?;
         updates.relaunch()
     }
 
@@ -231,11 +241,22 @@ impl Api {
         Ok(picked.map(|p| p.display().to_string()))
     }
 
-    pub(super) async fn save_export(&self, suggested_name: String, contents: String) -> Result<Option<String>, GbError> {
+    pub(super) async fn save_export(
+        &self,
+        suggested_name: String,
+        contents: String,
+    ) -> Result<Option<String>, GbError> {
         crate::export::check(&suggested_name, &contents)?;
         let Some(picker) = self.folder_picker.clone() else { return Ok(Option::<String>::None) };
         let state = self.store.state();
-        let start = state.profile.repos_folders.as_ref().and_then(|f| f.first()).or(state.profile.repos_folder.as_ref()).map(PathBuf::from).filter(|p| p.is_absolute());
+        let start = state
+            .profile
+            .repos_folders
+            .as_ref()
+            .and_then(|f| f.first())
+            .or(state.profile.repos_folder.as_ref())
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute());
         let written = blocking(move || match picker(start.as_deref()) {
             Some(dir) => crate::export::write(&dir, &suggested_name, &contents).map(Some),
             None => Ok(None),
@@ -244,7 +265,11 @@ impl Api {
         Ok(written.map(|p| p.display().to_string()))
     }
 
-    pub(super) async fn git_identity(&self, repo: Option<u32>, worktree: Option<String>) -> Result<GitIdentityInfo, GbError> {
+    pub(super) async fn git_identity(
+        &self,
+        repo: Option<u32>,
+        worktree: Option<String>,
+    ) -> Result<GitIdentityInfo, GbError> {
         let root = match (repo, worktree) {
             (Some(repo), Some(worktree)) => {
                 let h = self.handle(repo)?;

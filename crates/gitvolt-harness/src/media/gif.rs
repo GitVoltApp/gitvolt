@@ -136,7 +136,8 @@ mod tests {
         let clear = 1u16 << min;
         let end = clear + 1;
         let mut dict: Vec<Vec<u8>> = (0..clear).map(|i| vec![i as u8]).chain([vec![], vec![]]).collect();
-        let (mut width, mut bits, mut nbits, mut out, mut prev): (u32, u32, u32, Vec<u8>, Option<Vec<u8>>) = (min as u32 + 1, 0, 0, Vec::new(), None);
+        let (mut width, mut bits, mut nbits, mut out, mut prev): (u32, u32, u32, Vec<u8>, Option<Vec<u8>>) =
+            (min as u32 + 1, 0, 0, Vec::new(), None);
         for &byte in data {
             bits |= (byte as u32) << nbits;
             nbits += 8;

@@ -33,7 +33,8 @@ pub(crate) fn write(dir: &Path, name: &str, contents: &str) -> Result<PathBuf, G
         std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o644);
         match opts.open(&path) {
             Ok(mut f) => {
-                f.write_all(contents.as_bytes()).map_err(|e| GbError::new(GbErrorKind::Other, format!("couldn't write {}: {e}", path.display())))?;
+                f.write_all(contents.as_bytes())
+                    .map_err(|e| GbError::new(GbErrorKind::Other, format!("couldn't write {}: {e}", path.display())))?;
                 return Ok(path);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,

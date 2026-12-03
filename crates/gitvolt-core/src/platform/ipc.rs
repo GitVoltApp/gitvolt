@@ -172,12 +172,24 @@ mod imp {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
     use tokio::net::windows::named_pipe::NamedPipeServer;
-    use windows_sys::Win32::Foundation::{LocalFree, ERROR_PIPE_BUSY, HANDLE, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
-    use windows_sys::Win32::Security::{GetLengthSid, GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER};
-    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, SECURITY_ANONYMOUS};
-    use windows_sys::Win32::System::Pipes::{CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT};
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::Foundation::{ERROR_PIPE_BUSY, HANDLE, INVALID_HANDLE_VALUE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::{
+        GetLengthSid, GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+        TokenUser,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, SECURITY_ANONYMOUS,
+    };
+    use windows_sys::Win32::System::Pipes::{
+        CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+        PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
 
     pub type Client = File;
     pub type Stream = NamedPipeServer;
@@ -211,7 +223,10 @@ mod imp {
         let mut buf = vec![0u8; 256];
         let mut len = 0u32;
         // SAFETY: the buffer is `buf.len()` bytes; `len` gets the size used (or needed).
-        while unsafe { GetTokenInformation(token.as_raw_handle(), TokenUser, buf.as_mut_ptr().cast(), buf.len() as u32, &mut len) } == 0 {
+        while unsafe {
+            GetTokenInformation(token.as_raw_handle(), TokenUser, buf.as_mut_ptr().cast(), buf.len() as u32, &mut len)
+        } == 0
+        {
             if len as usize <= buf.len() {
                 return Err(io::Error::last_os_error());
             }
@@ -248,7 +263,15 @@ mod imp {
             let sddl = wide(OsStr::new(&format!("D:P(A;;GA;;;{sid_text})")));
             let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
             // SAFETY: a NUL-terminated SDDL string; the descriptor is LocalFree'd on drop.
-            if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, std::ptr::null_mut()) } == 0 {
+            if unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut sd,
+                    std::ptr::null_mut(),
+                )
+            } == 0
+            {
                 return Err(io::Error::last_os_error());
             }
             Ok(Self(sd))
@@ -265,11 +288,16 @@ mod imp {
     /// One pipe instance, overlapped (tokio drives it), private to this user, local only.
     fn create(name: &[u16], first: bool) -> io::Result<OwnedHandle> {
         let sd = UserOnly::new()?;
-        let attrs = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd.0, bInheritHandle: 0 };
+        let attrs = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: 0,
+        };
         let open = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
         let mode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
         // SAFETY: a NUL-terminated name and valid security attributes, alive for the call.
-        let h = unsafe { CreateNamedPipeW(name.as_ptr(), open, mode, PIPE_UNLIMITED_INSTANCES, BUFFER, BUFFER, 0, &attrs) };
+        let h =
+            unsafe { CreateNamedPipeW(name.as_ptr(), open, mode, PIPE_UNLIMITED_INSTANCES, BUFFER, BUFFER, 0, &attrs) };
         if h == INVALID_HANDLE_VALUE {
             return Err(io::Error::last_os_error());
         }
@@ -305,7 +333,8 @@ mod imp {
                     // connected one over.
                     loop {
                         let connected = server.connect().await;
-                        let next = create(&name, false).and_then(|h| unsafe { NamedPipeServer::from_raw_handle(h.into_raw_handle()) });
+                        let next = create(&name, false)
+                            .and_then(|h| unsafe { NamedPipeServer::from_raw_handle(h.into_raw_handle()) });
                         let next = match next {
                             Ok(n) => n,
                             Err(e) => {
@@ -370,8 +399,15 @@ mod imp {
     pub fn connect(endpoint: &Path) -> io::Result<Client> {
         let deadline = Instant::now() + BUSY_PATIENCE;
         loop {
-            match std::fs::OpenOptions::new().read(true).write(true).security_qos_flags(SECURITY_ANONYMOUS).open(endpoint) {
-                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .security_qos_flags(SECURITY_ANONYMOUS)
+                .open(endpoint)
+            {
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
                 r => return r,
             }
         }
@@ -426,7 +462,10 @@ mod tests {
         tokio::io::BufReader::new(read).read_line(&mut line).await.unwrap();
         assert_eq!(line, "ping\n");
         write.write_all(b"pong\n").await.unwrap();
-        let reply = tokio::task::spawn_blocking(move || client.read_line_within(Some(Duration::from_secs(5)))).await.unwrap().unwrap();
+        let reply = tokio::task::spawn_blocking(move || client.read_line_within(Some(Duration::from_secs(5))))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(reply, "pong\n");
     }
 
@@ -435,7 +474,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let at = endpoint(dir.path(), &name());
         let _listener = Listener::bind(&at).unwrap();
-        let got = tokio::task::spawn_blocking(move || connect(&at).unwrap().read_line_within(Some(Duration::from_millis(200)))).await.unwrap();
+        let got = tokio::task::spawn_blocking(move || {
+            connect(&at).unwrap().read_line_within(Some(Duration::from_millis(200)))
+        })
+        .await
+        .unwrap();
         assert!(got.is_err());
     }
 

@@ -1,8 +1,8 @@
 //! Remote URL parsing and forge host detection (no network).
 
+pub use gitvolt_graph::HostKind;
 use gix::bstr::ByteSlice;
 use gix::remote::Direction;
-pub use gitvolt_graph::HostKind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteUrl {
@@ -14,7 +14,9 @@ pub struct RemoteUrl {
 /// (`has_dos_drive_prefix`); elsewhere `c:path` is host `c`.
 pub(crate) fn is_local_on_windows(url: &str) -> bool {
     let b = url.as_bytes();
-    cfg!(windows) && ((b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':') || url.split(':').next().is_some_and(|l| l.contains('\\')))
+    cfg!(windows)
+        && ((b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+            || url.split(':').next().is_some_and(|l| l.contains('\\')))
 }
 
 pub fn parse_remote_url(url: &str) -> Option<RemoteUrl> {
@@ -57,7 +59,12 @@ pub fn forge_host(url: &str) -> Option<String> {
         _ => return Some(host),
     };
     let authority = rest.split('/').next().unwrap_or("");
-    let port = authority.rsplit('@').next().and_then(|h| h.split_once(':')).map(|(_, p)| p).filter(|p| !p.is_empty() && *p != default && p.chars().all(|c| c.is_ascii_digit()));
+    let port = authority
+        .rsplit('@')
+        .next()
+        .and_then(|h| h.split_once(':'))
+        .map(|(_, p)| p)
+        .filter(|p| !p.is_empty() && *p != default && p.chars().all(|c| c.is_ascii_digit()));
     Some(match port {
         Some(p) => format!("{host}:{p}"),
         None => host,
@@ -129,7 +136,9 @@ pub fn host_kind(host: &str) -> HostKind {
         HostKind::GitHub
     } else if host == "gitlab.com" || host.split('.').any(|label| label.contains("gitlab")) {
         HostKind::GitLab
-    } else if name == "codeberg.org" || name.split('.').any(|label| label.contains("forgejo") || label.contains("gitea")) {
+    } else if name == "codeberg.org"
+        || name.split('.').any(|label| label.contains("forgejo") || label.contains("gitea"))
+    {
         HostKind::Forgejo
     } else {
         HostKind::Generic
@@ -146,7 +155,10 @@ mod tests {
 
     #[test]
     fn parses_common_remote_url_shapes() {
-        assert_eq!(p("https://gitlab.example.com/Acme/shop.git"), Some(("gitlab.example.com".into(), "Acme/shop".into())));
+        assert_eq!(
+            p("https://gitlab.example.com/Acme/shop.git"),
+            Some(("gitlab.example.com".into(), "Acme/shop".into()))
+        );
         assert_eq!(p("git@github.com:owner/repo.git"), Some(("github.com".into(), "owner/repo".into())));
         assert_eq!(p("ssh://git@gitlab.com:2222/a/b/c.git"), Some(("gitlab.com".into(), "a/b/c".into())));
         assert_eq!(p("https://user:tok@github.com/o/r/"), Some(("github.com".into(), "o/r".into())));
@@ -165,33 +177,88 @@ mod tests {
         } else {
             assert_eq!(drive, Some(("c".into(), "Users/ada/origin".into())));
         }
-        assert_eq!(p("git@github.com:owner/repo.git"), Some(("github.com".into(), "owner/repo".into())), "a host is still a host");
+        assert_eq!(
+            p("git@github.com:owner/repo.git"),
+            Some(("github.com".into(), "owner/repo".into())),
+            "a host is still a host"
+        );
     }
 
     #[test]
     fn an_https_remote_keeps_its_port_for_forge_matching_and_ssh_drops_it() {
-        assert_eq!(forge_host("https://gitlab.example.com:8443/group/project.git").as_deref(), Some("gitlab.example.com:8443"));
-        assert_eq!(forge_host("https://user:tok@GitLab.example.com:8443/group/project.git").as_deref(), Some("gitlab.example.com:8443"));
-        assert_eq!(forge_host("https://gitlab.example.com:443/group/project.git").as_deref(), Some("gitlab.example.com"));
-        assert_eq!(forge_host("http://gitlab.example.com:8080/group/project.git").as_deref(), Some("gitlab.example.com:8080"));
-        assert_eq!(forge_host("ssh://git@gitlab.example.com:2222/group/project.git").as_deref(), Some("gitlab.example.com"));
+        assert_eq!(
+            forge_host("https://gitlab.example.com:8443/group/project.git").as_deref(),
+            Some("gitlab.example.com:8443")
+        );
+        assert_eq!(
+            forge_host("https://user:tok@GitLab.example.com:8443/group/project.git").as_deref(),
+            Some("gitlab.example.com:8443")
+        );
+        assert_eq!(
+            forge_host("https://gitlab.example.com:443/group/project.git").as_deref(),
+            Some("gitlab.example.com")
+        );
+        assert_eq!(
+            forge_host("http://gitlab.example.com:8080/group/project.git").as_deref(),
+            Some("gitlab.example.com:8080")
+        );
+        assert_eq!(
+            forge_host("ssh://git@gitlab.example.com:2222/group/project.git").as_deref(),
+            Some("gitlab.example.com")
+        );
         assert_eq!(forge_host("git@gitlab.example.com:group/project.git").as_deref(), Some("gitlab.example.com"));
         assert_eq!(forge_host("/tmp/origin.git"), None);
         // Everyone else still sees the host alone.
-        assert_eq!(parse_remote_url("https://gitlab.example.com:8443/group/project.git").unwrap().host, "gitlab.example.com");
+        assert_eq!(
+            parse_remote_url("https://gitlab.example.com:8443/group/project.git").unwrap().host,
+            "gitlab.example.com"
+        );
     }
 
     #[test]
     fn an_https_url_becomes_its_ssh_url() {
         let ssh = |u: &str| ssh_url_from_https(u);
-        assert_eq!(ssh("https://gitlab.example.com/group/project.git").as_deref(), Some("git@gitlab.example.com:group/project.git"));
-        assert_eq!(ssh("https://gitlab.example.com/group/project").as_deref(), Some("git@gitlab.example.com:group/project.git"), ".git is added");
-        assert_eq!(ssh("https://ada@gitlab.example.com/group/project.git").as_deref(), Some("git@gitlab.example.com:group/project.git"), "the user goes");
-        assert_eq!(ssh("https://ada:hunter2@gitlab.example.com/group/project.git").as_deref(), Some("git@gitlab.example.com:group/project.git"), "and a password with it");
-        assert_eq!(ssh("https://gitlab.example.com:8443/group/project.git").as_deref(), Some("git@gitlab.example.com:group/project.git"), "the https port goes");
-        assert_eq!(ssh("https://gitlab.example.com/group/sub/deeper/project/").as_deref(), Some("git@gitlab.example.com:group/sub/deeper/project.git"), "nested groups stay");
+        assert_eq!(
+            ssh("https://gitlab.example.com/group/project.git").as_deref(),
+            Some("git@gitlab.example.com:group/project.git")
+        );
+        assert_eq!(
+            ssh("https://gitlab.example.com/group/project").as_deref(),
+            Some("git@gitlab.example.com:group/project.git"),
+            ".git is added"
+        );
+        assert_eq!(
+            ssh("https://ada@gitlab.example.com/group/project.git").as_deref(),
+            Some("git@gitlab.example.com:group/project.git"),
+            "the user goes"
+        );
+        assert_eq!(
+            ssh("https://ada:hunter2@gitlab.example.com/group/project.git").as_deref(),
+            Some("git@gitlab.example.com:group/project.git"),
+            "and a password with it"
+        );
+        assert_eq!(
+            ssh("https://gitlab.example.com:8443/group/project.git").as_deref(),
+            Some("git@gitlab.example.com:group/project.git"),
+            "the https port goes"
+        );
+        assert_eq!(
+            ssh("https://gitlab.example.com/group/sub/deeper/project/").as_deref(),
+            Some("git@gitlab.example.com:group/sub/deeper/project.git"),
+            "nested groups stay"
+        );
         assert_eq!(ssh("HTTPS://github.com/octo-org/widget").as_deref(), Some("git@github.com:octo-org/widget.git"));
-        for none in ["http://gitlab.example.com/group/project.git", "ssh://git@gitlab.example.com/group/project.git", "git@gitlab.example.com:group/project.git", "/srv/git/project.git", "file:///srv/git/project.git", "https://gitlab.example.com/", "https://gitlab.example.com", "https://gitlab.example.com/a/b?private_token=x", "https://-oProxyCommand=x/a/b"] {
+        for none in [
+            "http://gitlab.example.com/group/project.git",
+            "ssh://git@gitlab.example.com/group/project.git",
+            "git@gitlab.example.com:group/project.git",
+            "/srv/git/project.git",
+            "file:///srv/git/project.git",
+            "https://gitlab.example.com/",
+            "https://gitlab.example.com",
+            "https://gitlab.example.com/a/b?private_token=x",
+            "https://-oProxyCommand=x/a/b",
+        ] {
             assert_eq!(ssh(none), None, "{none}");
         }
     }
@@ -209,12 +276,19 @@ mod tests {
         let names = remote_names_in_order(&repo);
         assert_eq!(names, ["zed", "alpha", "short"]);
         let got = |d| op_remotes(&repo, &names, d).into_iter().map(|o| (o.name, o.url, o.settable)).collect::<Vec<_>>();
-        assert_eq!(got(Direction::Fetch), [
-            ("zed".into(), "https://gitlab.example.com/group/zed.git".into(), true),
-            ("alpha".into(), "https://gitlab.example.com/group/alpha.git".into(), true),
-            ("short".into(), "https://gitlab.example.com/group/short.git".into(), false),
-        ]);
-        assert_eq!(got(Direction::Push)[1], ("alpha".into(), "https://push.example.com/group/alpha.git".into(), false), "a pushurl isn't what set-url changes");
+        assert_eq!(
+            got(Direction::Fetch),
+            [
+                ("zed".into(), "https://gitlab.example.com/group/zed.git".into(), true),
+                ("alpha".into(), "https://gitlab.example.com/group/alpha.git".into(), true),
+                ("short".into(), "https://gitlab.example.com/group/short.git".into(), false),
+            ]
+        );
+        assert_eq!(
+            got(Direction::Push)[1],
+            ("alpha".into(), "https://push.example.com/group/alpha.git".into(), false),
+            "a pushurl isn't what set-url changes"
+        );
     }
 
     #[test]
@@ -246,9 +320,19 @@ mod tests {
         r.git(&["remote", "add", "backup", "https://github.com/owner/other.git"]);
         let repo = gix::open(r.path()).unwrap();
         assert_eq!(remote_url(&repo, "origin", Direction::Fetch).as_deref(), Some("https://github.com/owner/repo.git"));
-        assert_eq!(remote_url(&repo, "origin", Direction::Push).as_deref(), Some("https://github.com/owner/repo.git"), "no pushInsteadOf here: push falls back to the fetch URL");
-        assert_eq!(remote_url(&repo, "backup", Direction::Fetch).as_deref(), Some("https://github.com/owner/other.git"));
-        assert_eq!(remote_url(&repo, "backup", Direction::Push).as_deref(), Some("git@internal.example.com:owner/other.git"));
+        assert_eq!(
+            remote_url(&repo, "origin", Direction::Push).as_deref(),
+            Some("https://github.com/owner/repo.git"),
+            "no pushInsteadOf here: push falls back to the fetch URL"
+        );
+        assert_eq!(
+            remote_url(&repo, "backup", Direction::Fetch).as_deref(),
+            Some("https://github.com/owner/other.git")
+        );
+        assert_eq!(
+            remote_url(&repo, "backup", Direction::Push).as_deref(),
+            Some("git@internal.example.com:owner/other.git")
+        );
         assert_eq!(remote_url(&repo, "nope", Direction::Fetch), None);
     }
 }

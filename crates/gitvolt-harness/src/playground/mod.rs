@@ -78,7 +78,11 @@ pub fn basic(r: &TestRepo) {
     p.git("noor", &["switch", "-q", "-c", "feature/press-page"]);
     p.write("press.html", PRESS);
     p.commit("noor", "Add the press page");
-    p.write("index.html", &SITE_INDEX_V1.replace("<a href=\"news/\">News</a>", "<a href=\"news/\">News</a> <a href=\"press.html\">Press</a>"));
+    p.write(
+        "index.html",
+        &SITE_INDEX_V1
+            .replace("<a href=\"news/\">News</a>", "<a href=\"news/\">News</a> <a href=\"press.html\">Press</a>"),
+    );
     p.commit("noor", "Link the press page from the menu");
     p.git("noor", &["push", "-q", "-u", "origin", "feature/press-page"]);
     p.at(2026, 3, 6, 10, 5);
@@ -86,7 +90,10 @@ pub fn basic(r: &TestRepo) {
     p.write("news/2026-03-first-look.md", &FIRST_LOOK.replace("four months", "five months"));
     p.commit("wen", "Fix the timeline in the first look");
     p.at(2026, 3, 6, 11, 40);
-    p.git("ilse", &["merge", "-q", "--no-ff", "-m", "Merge branch 'feature/press-page' into 'main'", "feature/press-page"]);
+    p.git(
+        "ilse",
+        &["merge", "-q", "--no-ff", "-m", "Merge branch 'feature/press-page' into 'main'", "feature/press-page"],
+    );
     p.git("ilse", &["push", "-q", "origin", "main"]);
     p.at(2026, 3, 9, 8, 15);
     p.git("rafe", &["switch", "-q", "-c", "hotfix"]);
@@ -97,8 +104,12 @@ pub fn basic(r: &TestRepo) {
     p.git("ilse", &["stash", "push", "-q", "-m", "Try a darker header"]);
     let wt = std::path::absolute(r.root().join("wt-hotfix")).expect("absolute worktree");
     p.git("rafe", &["worktree", "add", "-q", wt.to_str().expect("UTF-8 path"), "hotfix"]);
-    std::fs::write(wt.join("press.html"), PRESS.replace("six people", "six people and a cat")).expect("edit the worktree");
-    p.write("news/2026-03-first-look.md", &format!("{}\nNext time: the trading screen.\n", FIRST_LOOK.replace("four months", "five months")));
+    std::fs::write(wt.join("press.html"), PRESS.replace("six people", "six people and a cat"))
+        .expect("edit the worktree");
+    p.write(
+        "news/2026-03-first-look.md",
+        &format!("{}\nNext time: the trading screen.\n", FIRST_LOOK.replace("four months", "five months")),
+    );
 }
 
 /// The origin's `post-receive` for `sync`: GitLab's merge-request boilerplate, a deploy line, and
@@ -118,10 +129,16 @@ done
 pub fn sync(r: &TestRepo) {
     let mut p = Play::new(r, 2026, 4, 6, 9);
     p.write("README.md", "# orbital-modkit\n\nMod support for Orbital: a mods folder, a manifest and Lua hooks.\n");
-    p.write("mod.toml.example", "name = \"example-mod\"\nversion = \"0.1.0\"\nauthor = \"someone\"\nhooks = [\"docking\", \"trade\"]\n");
+    p.write(
+        "mod.toml.example",
+        "name = \"example-mod\"\nversion = \"0.1.0\"\nauthor = \"someone\"\nhooks = [\"docking\", \"trade\"]\n",
+    );
     p.commit("ilse", "Initial commit");
     p.at(2026, 4, 6, 15, 20);
-    p.write("docs/manifest.md", "# The mod manifest\n\nEvery mod ships a `mod.toml` with a name, a version, an author and the hooks it uses.\n");
+    p.write(
+        "docs/manifest.md",
+        "# The mod manifest\n\nEvery mod ships a `mod.toml` with a name, a version, an author and the hooks it uses.\n",
+    );
     p.commit("wen", "Document the mod manifest");
     p.origin("ilse");
     p.git("ilse", &["push", "-q", "-u", "origin", "main"]);
@@ -150,7 +167,11 @@ pub fn sync(r: &TestRepo) {
     p.git_in(&root, "noor", &["clone", "-q", "origin.git", "elsewhere"]);
     let elsewhere = root.join("elsewhere");
     std::fs::create_dir_all(elsewhere.join("docs")).expect("docs dir");
-    std::fs::write(elsewhere.join("docs/layout.md"), "# The mod folder\n\n```\nmods/\n  my-mod/\n    mod.toml\n    main.lua\n```\n").expect("write layout");
+    std::fs::write(
+        elsewhere.join("docs/layout.md"),
+        "# The mod folder\n\n```\nmods/\n  my-mod/\n    mod.toml\n    main.lua\n```\n",
+    )
+    .expect("write layout");
     p.git_in(&elsewhere, "noor", &["add", "-A"]);
     p.git_in(&elsewhere, "noor", &["commit", "-q", "-m", "Document the mod folder layout"]);
     p.git_in(&elsewhere, "noor", &["push", "-q", "origin", "main"]);
@@ -171,7 +192,11 @@ fn commodities_csv(overrides: &[(usize, u32)]) -> String {
     for (i, item) in COMMODITIES.split(", ").enumerate() {
         let (id, name) = item.split_once(' ').expect("id and name");
         let price = overrides.iter().find(|(line, _)| *line == i + 2).map_or(10 + 13 * i as u32, |(_, p)| *p);
-        lines.push(format!("{id},{name},{price},{:.2},{:.2},yes", 0.5 + 0.25 * (i % 5) as f32, 0.05 * (1 + i % 4) as f32));
+        lines.push(format!(
+            "{id},{name},{price},{:.2},{:.2},yes",
+            0.5 + 0.25 * (i % 5) as f32,
+            0.05 * (1 + i % 4) as f32
+        ));
     }
     lines.join("\n") + "\n"
 }
@@ -181,7 +206,10 @@ pub fn conflicts(r: &TestRepo) {
     let mut p = Play::new(r, 2026, 5, 4, 9);
     p.write("data/commodities.csv", &commodities_csv(&[]));
     r.write_bytes("icons/credits.png", &credits(GOLD));
-    p.write("docs/old-pricing.md", "# Old pricing\n\nPrices were flat per station before the 1.0 economy. Kept for reference.\n");
+    p.write(
+        "docs/old-pricing.md",
+        "# Old pricing\n\nPrices were flat per station before the 1.0 economy. Kept for reference.\n",
+    );
     p.commit("wen", "Add the commodity table");
     p.at(2026, 5, 4, 14, 0);
     p.git("wen", &["switch", "-q", "-c", "balance/station-list"]);
@@ -235,7 +263,17 @@ pub fn stack(r: &TestRepo) {
     p.git("rafe", &["remote", "set-head", "origin", "main"]);
     // Named by its forge address, as Orbital's (the demo maps it to the bundled origin).
     p.git("rafe", &["remote", "set-url", "origin", &crate::forge_seed::forge_url(STACK_PROJECT)]);
-    let people: Vec<crate::fake_forge::FakeUser> = crate::orbital::people::PEOPLE.iter().enumerate().map(|(i, who)| crate::fake_forge::FakeUser { id: 101 + i as u64, username: who.handle.into(), name: who.name.into(), email: Some(who.email.into()), avatar_url: None }).collect();
+    let people: Vec<crate::fake_forge::FakeUser> = crate::orbital::people::PEOPLE
+        .iter()
+        .enumerate()
+        .map(|(i, who)| crate::fake_forge::FakeUser {
+            id: 101 + i as u64,
+            username: who.handle.into(),
+            name: who.name.into(),
+            email: Some(who.email.into()),
+            avatar_url: None,
+        })
+        .collect();
     let mut members = vec![crate::forge_seed::me()];
     members.extend(people.iter().cloned());
     let gitlab = crate::fake_forge::GitLabSeed {
@@ -246,7 +284,17 @@ pub fn stack(r: &TestRepo) {
         labels: vec![crate::fake_forge::FakeLabel { name: "stack".into(), color: "#5cb85c".into(), description: None }],
         ..Default::default()
     };
-    crate::forge_seed::write(r.root(), &crate::forge_seed::ForgeFile { version: crate::forge_seed::VERSION, host: crate::fake_forge::GITLAB_HOST.into(), project: STACK_PROJECT.into(), me: "you".into(), gitlab }).expect("write the stack's forge.json");
+    crate::forge_seed::write(
+        r.root(),
+        &crate::forge_seed::ForgeFile {
+            version: crate::forge_seed::VERSION,
+            host: crate::fake_forge::GITLAB_HOST.into(),
+            project: STACK_PROJECT.into(),
+            me: "you".into(),
+            gitlab,
+        },
+    )
+    .expect("write the stack's forge.json");
 }
 
 fn ship_rs(edited: bool) -> String {
@@ -321,14 +369,16 @@ pub fn wip_staging(r: &TestRepo) {
         "the hold fills up before the market does",
         "the tutorial skips the docking clamp",
     ];
-    let notes: Vec<String> = (0..39).map(|i| format!("- 2026-03-{:02}: {}", i % 28 + 1, observations[i % 10])).collect();
+    let notes: Vec<String> =
+        (0..39).map(|i| format!("- 2026-03-{:02}: {}", i % 28 + 1, observations[i % 10])).collect();
     p.write("NOTES.md", &format!("# Playtest notes\n{}\n", notes.join("\n")));
     p.write("old_controls.txt", "W/S: thrust\nA/D: turn\nSpace: dock\n");
     p.write("docs/release notes.md", "# Release notes\n\n- 0.4.0: trading\n");
     p.commit("ilse", "Base");
     p.at(2026, 4, 14, 10, 0);
     p.write("src/ship.rs", &ship_rs(true));
-    let mut edited: Vec<String> = std::fs::read_to_string(r.path().join("NOTES.md")).expect("notes").lines().map(String::from).collect();
+    let mut edited: Vec<String> =
+        std::fs::read_to_string(r.path().join("NOTES.md")).expect("notes").lines().map(String::from).collect();
     edited[2] = "- 2026-03-02: docking is much easier with the assist on".into();
     p.write("NOTES.md", &(edited.join("\n") + "\n"));
     p.git("ilse", &["add", "NOTES.md"]);
@@ -350,14 +400,20 @@ pub fn rebase_lab(r: &TestRepo) {
     p.write("docs/docking.md", "Approach at 1.5 m/s\nClamp at 5 m\nRelease after 3 s\n");
     p.commit("teodor", "Slow the approach to 1.5 m/s");
     p.at(2026, 4, 22, 11, 0);
-    p.write("docs/docking.md", "Approach at 1.5 m/s\nClamp at 5 m\nRelease after 3 s\nCheck alignment before the clamp closes\n");
+    p.write(
+        "docs/docking.md",
+        "Approach at 1.5 m/s\nClamp at 5 m\nRelease after 3 s\nCheck alignment before the clamp closes\n",
+    );
     p.commit("kasimir", "Note the clamp's alignment check");
     p.write("docs/docking.md", "Approach at 1.5 m/s\nClamp at 5 m\nRelease after 3 s\nCheck the alignment is within 2 degrees before the clamp closes\n");
     p.commit("kasimir", "Reword the alignment check");
     p.at(2026, 4, 23, 14, 0);
     p.write("tests/docking.rs", "use orbital::docking::State;\n\n#[test]\nfn approach_leads_to_clamp() {\n    assert_eq!(State::Approach.next(), State::Clamp);\n}\n\n#[test]\nfn release_is_final() {\n    assert_eq!(State::Release.next(), State::Release);\n}\n");
     p.commit("teodor", "Test the docking states");
-    p.write("README.md", "# orbital\n\nSee `docs/docking.md` for the docking rules and `src/docking.rs` for the state machine.\n");
+    p.write(
+        "README.md",
+        "# orbital\n\nSee `docs/docking.md` for the docking rules and `src/docking.rs` for the state machine.\n",
+    );
     p.commit("teodor", "Document docking in the README");
     p.at(2026, 4, 24, 9, 30);
     p.git("ilse", &["switch", "-q", "main"]);

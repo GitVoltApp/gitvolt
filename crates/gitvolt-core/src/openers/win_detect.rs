@@ -11,7 +11,7 @@
 //! escape safely fails the spawn). That holds whatever the shim does inside, unlike calling
 //! `Code.exe` with its `cli.js` directly, which depends on each editor's install layout.
 
-use super::{ArgStyle, Opener, OpenerKind, JETBRAINS};
+use super::{ArgStyle, JETBRAINS, Opener, OpenerKind};
 use std::path::{Path, PathBuf};
 
 /// The extensions a `Command` can start directly, in `PATHEXT`'s default order. `PATHEXT` may
@@ -36,7 +36,9 @@ impl WinEnv {
     #[cfg(windows)]
     pub fn from_system() -> Self {
         let var = |k: &str| std::env::var_os(k).map(PathBuf::from).filter(|p| p.is_absolute());
-        let path = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).collect()).unwrap_or_default();
+        let path = std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).collect())
+            .unwrap_or_default();
         let mut program_files: Vec<PathBuf> = Vec::new();
         for p in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"].into_iter().filter_map(var) {
             if !program_files.contains(&p) {
@@ -56,7 +58,8 @@ impl WinEnv {
 /// `PATHEXT`'s extensions that a `Command` can start (`RUNNABLE`), in its order; the default
 /// order when it lists none.
 pub fn runnable_exts(pathext: &str) -> Vec<String> {
-    let exts: Vec<String> = pathext.split(';').map(|e| e.trim().to_ascii_lowercase()).filter(|e| RUNNABLE.contains(&e.as_str())).collect();
+    let exts: Vec<String> =
+        pathext.split(';').map(|e| e.trim().to_ascii_lowercase()).filter(|e| RUNNABLE.contains(&e.as_str())).collect();
     if exts.is_empty() { RUNNABLE.iter().map(|e| e.to_string()).collect() } else { exts }
 }
 
@@ -65,7 +68,11 @@ pub fn runnable_exts(pathext: &str) -> Vec<String> {
 /// `bin\code`, a script for Git Bash) is never a match: Windows can't start it.
 pub fn find_program(path: &[PathBuf], exts: &[String], name: &str) -> Option<PathBuf> {
     let lower = name.to_ascii_lowercase();
-    let names: Vec<String> = if exts.iter().any(|e| lower.ends_with(e.as_str())) { vec![name.to_string()] } else { exts.iter().map(|e| format!("{name}{e}")).collect() };
+    let names: Vec<String> = if exts.iter().any(|e| lower.ends_with(e.as_str())) {
+        vec![name.to_string()]
+    } else {
+        exts.iter().map(|e| format!("{name}{e}")).collect()
+    };
     path.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())
 }
 
@@ -90,7 +97,9 @@ pub fn toolbox_state(local_app_data: &Path) -> Vec<(String, PathBuf)> {
         tools: Vec<serde_json::Value>,
     }
     let file = under(local_app_data, &["JetBrains", "Toolbox", "state.json"]);
-    let Some(state) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<State>(&b).ok()) else { return Vec::new() };
+    let Some(state) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<State>(&b).ok()) else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     for tool in state.tools.into_iter().filter_map(|t| serde_json::from_value::<Tool>(t).ok()) {
         let (Some(dir), Some(cmd)) = (tool.install_location, tool.launch_command) else { continue };
@@ -144,14 +153,30 @@ pub fn detect(env: &WinEnv) -> Vec<Opener> {
 
     let sublime = ["Sublime Text", "subl.exe"];
     let sublime3 = ["Sublime Text 3", "subl.exe"];
-    add("sublime", "Sublime Text", in_path(&["subl"]).or_else(|| installed(&sublime, &sublime)).or_else(|| installed(&sublime3, &sublime3)), ArgStyle::PathColonLine);
+    add(
+        "sublime",
+        "Sublime Text",
+        in_path(&["subl"]).or_else(|| installed(&sublime, &sublime)).or_else(|| installed(&sublime3, &sublime3)),
+        ArgStyle::PathColonLine,
+    );
     let npp = ["Notepad++", "notepad++.exe"];
-    add("notepad-plus-plus", "Notepad++", in_path(&["notepad++"]).or_else(|| installed(&npp, &npp)), ArgStyle::NotepadPlusPlus);
+    add(
+        "notepad-plus-plus",
+        "Notepad++",
+        in_path(&["notepad++"]).or_else(|| installed(&npp, &npp)),
+        ArgStyle::NotepadPlusPlus,
+    );
     add("zed", "Zed", in_path(&["zed"]), ArgStyle::PathColonLine);
     found.sort_by_key(super::rank);
 
     let explorer = env.system_root.as_ref().map_or_else(|| PathBuf::from("explorer.exe"), |r| r.join("explorer.exe"));
-    found.push(Opener::new("file-manager", "File Explorer", OpenerKind::FileManager, explorer, ArgStyle::ExplorerSelect));
+    found.push(Opener::new(
+        "file-manager",
+        "File Explorer",
+        OpenerKind::FileManager,
+        explorer,
+        ArgStyle::ExplorerSelect,
+    ));
     found
 }
 

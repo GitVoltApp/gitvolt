@@ -1,5 +1,5 @@
 use super::*;
-use crate::testing::{fixtures, TestRepo};
+use crate::testing::{TestRepo, fixtures};
 use std::collections::{HashMap, HashSet};
 
 fn oid(s: &str) -> Oid {
@@ -34,7 +34,18 @@ fn walks_fixture_in_date_order_children_first() {
     let repo = gix::open(r.path()).unwrap();
     let res = walk(&repo, &all_tips(&r), &WalkOptions { limit: 100, first_parent_only: HashSet::new() }).unwrap();
     let summaries: Vec<&str> = res.commits.iter().map(|c| c.summary.as_str()).collect();
-    assert_eq!(summaries, vec!["Hotfix: null check", "Merge branch 'feature/login'", "Fix typo", "Login validation", "Login form", "Add readme", "Initial commit"]);
+    assert_eq!(
+        summaries,
+        vec![
+            "Hotfix: null check",
+            "Merge branch 'feature/login'",
+            "Fix typo",
+            "Login validation",
+            "Login form",
+            "Add readme",
+            "Initial commit"
+        ]
+    );
     assert!(!res.truncated);
     assert_children_first(&res.commits);
     assert_eq!(res.commits[1].parents.len(), 2);
@@ -87,9 +98,15 @@ fn collection_order_sizes_the_window_under_clock_skew() {
     let opts = |limit| WalkOptions { limit, first_parent_only: HashSet::new() };
     let (collected, truncated) = walk_by_date(&repo, &tips, &opts(10)).unwrap();
     assert!(!truncated);
-    assert_eq!(collected.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>(), vec!["C1", "M", "C2 (clock behind M)"]);
+    assert_eq!(
+        collected.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>(),
+        vec!["C1", "M", "C2 (clock behind M)"]
+    );
     let topo = walk(&repo, &tips, &opts(10)).unwrap();
-    assert_eq!(topo.commits.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>(), vec!["C1", "C2 (clock behind M)", "M"]);
+    assert_eq!(
+        topo.commits.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>(),
+        vec!["C1", "C2 (clock behind M)", "M"]
+    );
     // C2 sits at 1 in the topological order, but a window of 2 doesn't hold it; one of 3 does.
     let has_c2 = |limit| walk(&repo, &tips, &opts(limit)).unwrap().commits.iter().any(|c| c.summary.starts_with("C2"));
     assert!(!has_c2(2));

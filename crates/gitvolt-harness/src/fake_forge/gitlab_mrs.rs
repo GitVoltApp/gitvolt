@@ -6,7 +6,7 @@
 use super::gitlab::{find, user_json};
 use super::{FakeRequest, FakeUser, ForgeState, Reply};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// When the fake's writes happen.
 pub const WRITE_TIME: &str = "2026-10-04T12:30:00Z";
@@ -71,7 +71,17 @@ fn me(r: &FakeRequest) -> String {
 }
 
 fn next_note_id(st: &ForgeState) -> u64 {
-    st.seed.gitlab.merge_requests.iter().flat_map(|m| m.discussions.iter()).flat_map(|d| d.notes.iter()).map(|n| n.id).max().unwrap_or(0).max(1000) + 1
+    st.seed
+        .gitlab
+        .merge_requests
+        .iter()
+        .flat_map(|m| m.discussions.iter())
+        .flat_map(|d| d.notes.iter())
+        .map(|n| n.id)
+        .max()
+        .unwrap_or(0)
+        .max(1000)
+        + 1
 }
 
 fn draft_json(st: &ForgeState, iid: u64, d: &FakeDraftNote) -> Value {
@@ -86,32 +96,49 @@ fn draft_json(st: &ForgeState, iid: u64, d: &FakeDraftNote) -> Value {
 /// with their line codes. GitLab's refusal (a 400) otherwise.
 fn check_position(m: &FakeMergeRequest, p: &Value) -> Result<FakePosition, Reply> {
     use gitvolt_core::forge::review::{commentable_lines, line_code};
-    let refused = || Reply::status(400, json!({ "message": "400 Bad request - Note {:line_code=>[\"can't be blank\", \"must be a valid line code\"]}" }));
+    let refused = || {
+        Reply::status(
+            400,
+            json!({ "message": "400 Bad request - Note {:line_code=>[\"can't be blank\", \"must be a valid line code\"]}" }),
+        )
+    };
     let s = |k: &str| p[k].as_str().unwrap_or_default().to_string();
     if s("position_type") != "text" || ["base_sha", "start_sha", "head_sha"].iter().any(|k| s(k).is_empty()) {
         return Err(refused());
     }
     // The SHAs must be the MR's own diff refs, when it has them.
-    if !m.base_sha.is_empty() && (s("base_sha") != m.base_sha || s("start_sha") != m.base_sha || s("head_sha") != m.head_sha) {
+    if !m.base_sha.is_empty()
+        && (s("base_sha") != m.base_sha || s("start_sha") != m.base_sha || s("head_sha") != m.head_sha)
+    {
         return Err(refused());
     }
     let new_path = s("new_path");
     let Some(d) = m.diffs.iter().find(|d| d.new_path == new_path) else { return Err(refused()) };
     let lines = commentable_lines(&d.diff);
     let num = |v: &Value| v.as_u64().map(|n| n as u32);
-    let find = |v: &Value| lines.iter().copied().find(|l| l.position_lines() == (num(&v["old_line"]), num(&v["new_line"])));
+    let find =
+        |v: &Value| lines.iter().copied().find(|l| l.position_lines() == (num(&v["old_line"]), num(&v["new_line"])));
     let end = find(p).ok_or_else(refused)?;
     let mut start = None;
     if !p["line_range"].is_null() {
         let (a, b) = (&p["line_range"]["start"], &p["line_range"]["end"]);
         let (first, last) = (find(a).ok_or_else(refused)?, find(b).ok_or_else(refused)?);
-        let coded = |v: &Value, l: gitvolt_core::forge::ReviewLine| v["line_code"].as_str() == Some(line_code(&new_path, &l).as_str());
+        let coded = |v: &Value, l: gitvolt_core::forge::ReviewLine| {
+            v["line_code"].as_str() == Some(line_code(&new_path, &l).as_str())
+        };
         if last != end || !coded(a, first) || !coded(b, last) {
             return Err(refused());
         }
         start = Some((num(&a["new_line"]), num(&a["old_line"])));
     }
-    Ok(FakePosition { new_path, old_path: s("old_path"), new_line: num(&p["new_line"]), old_line: num(&p["old_line"]), start, head_sha: s("head_sha") })
+    Ok(FakePosition {
+        new_path,
+        old_path: s("old_path"),
+        new_line: num(&p["new_line"]),
+        old_line: num(&p["old_line"]),
+        start,
+        head_sha: s("head_sha"),
+    })
 }
 // --- end review comments ---
 
@@ -213,14 +240,26 @@ pub struct FakeMergeRequest {
 /// A seed's merge statuses are ones GitLab sends: `merge_status` is `detailed_merge_status`, so a
 /// legacy `merge_status` value (`can_be_merged`) would show a mergeable MR as blocked.
 pub fn check_merge_statuses(mrs: &[FakeMergeRequest]) -> Result<(), String> {
-    match mrs.iter().find(|m| !m.merge_status.is_empty() && !gitvolt_forge::gitlab::json::DETAILED_MERGE_STATUSES.contains(&m.merge_status.as_str())) {
-        Some(m) => Err(format!("!{}: {:?} isn't a GitLab detailed_merge_status (mergeable, need_rebase, not_approved, …)", m.iid, m.merge_status)),
+    match mrs.iter().find(|m| {
+        !m.merge_status.is_empty()
+            && !gitvolt_forge::gitlab::json::DETAILED_MERGE_STATUSES.contains(&m.merge_status.as_str())
+    }) {
+        Some(m) => Err(format!(
+            "!{}: {:?} isn't a GitLab detailed_merge_status (mergeable, need_rebase, not_approved, …)",
+            m.iid, m.merge_status
+        )),
         None => Ok(()),
     }
 }
 
 pub fn default_users() -> Vec<FakeUser> {
-    vec![FakeUser { id: 9, username: "alice".into(), name: "Alice Fork".into(), email: Some("alice@example.com".into()), avatar_url: None }]
+    vec![FakeUser {
+        id: 9,
+        username: "alice".into(),
+        name: "Alice Fork".into(),
+        email: Some("alice@example.com".into()),
+        avatar_url: None,
+    }]
 }
 
 pub fn default_mrs() -> Vec<FakeMergeRequest> {
@@ -237,8 +276,23 @@ pub fn default_mrs() -> Vec<FakeMergeRequest> {
         updated_at: format!("{day}T10:00:00Z"),
         ..Default::default()
     };
-    let note = |id: u64, author: &str, body: &str, at: &str| FakeNote { id, author: author.into(), body: body.into(), created_at: at.into(), system: false, position: None, awards: vec![] };
-    let readme = FakePosition { new_path: "README.md".into(), old_path: "README.md".into(), new_line: Some(2), old_line: None, start: None, ..Default::default() };
+    let note = |id: u64, author: &str, body: &str, at: &str| FakeNote {
+        id,
+        author: author.into(),
+        body: body.into(),
+        created_at: at.into(),
+        system: false,
+        position: None,
+        awards: vec![],
+    };
+    let readme = FakePosition {
+        new_path: "README.md".into(),
+        old_path: "README.md".into(),
+        new_line: Some(2),
+        old_line: None,
+        start: None,
+        ..Default::default()
+    };
     vec![
         FakeMergeRequest {
             description: "Adds the dev work.\n\nCloses #3.".into(),
@@ -248,33 +302,82 @@ pub fn default_mrs() -> Vec<FakeMergeRequest> {
             merge_status: "not_approved".into(),
             labels: vec!["backend".into()],
             discussions: vec![
-                FakeDiscussion { id: "d1".into(), notes: vec![note(101, "grace", "Looks good overall.", "2026-10-04T09:00:00Z")], resolvable: false, resolved: false, resolved_by: None, resolved_at: None },
+                FakeDiscussion {
+                    id: "d1".into(),
+                    notes: vec![note(101, "grace", "Looks good overall.", "2026-10-04T09:00:00Z")],
+                    resolvable: false,
+                    resolved: false,
+                    resolved_by: None,
+                    resolved_at: None,
+                },
                 FakeDiscussion {
                     id: "d2".into(),
                     notes: vec![
-                        FakeNote { position: Some(readme), ..note(102, "grace", "Why the second line?", "2026-10-04T09:05:00Z") },
+                        FakeNote {
+                            position: Some(readme),
+                            ..note(102, "grace", "Why the second line?", "2026-10-04T09:05:00Z")
+                        },
                         // The thread's own system note, later than the thread's neighbours.
-                        FakeNote { system: true, ..note(104, "grace", "changed this line in [version 2 of the diff](/gitlab/group/project/-/merge_requests/12/diffs?diff_id=2#note_104)", "2026-10-04T09:20:00Z") },
+                        FakeNote {
+                            system: true,
+                            ..note(
+                                104,
+                                "grace",
+                                "changed this line in [version 2 of the diff](/gitlab/group/project/-/merge_requests/12/diffs?diff_id=2#note_104)",
+                                "2026-10-04T09:20:00Z",
+                            )
+                        },
                     ],
                     resolvable: true,
                     resolved: false,
                     resolved_by: None,
                     resolved_at: None,
                 },
-                FakeDiscussion { id: "d3".into(), notes: vec![FakeNote { system: true, ..note(103, "grace", "added 1 commit", "2026-10-04T09:10:00Z") }], resolvable: false, resolved: false, resolved_by: None, resolved_at: None },
+                FakeDiscussion {
+                    id: "d3".into(),
+                    notes: vec![FakeNote {
+                        system: true,
+                        ..note(103, "grace", "added 1 commit", "2026-10-04T09:10:00Z")
+                    }],
+                    resolvable: false,
+                    resolved: false,
+                    resolved_by: None,
+                    resolved_at: None,
+                },
             ],
-            diffs: vec![FakeDiff { old_path: "README.md".into(), new_path: "README.md".into(), diff: "@@ -1,1 +1,2 @@\n Readme\n+Second line\n".into() }],
+            diffs: vec![FakeDiff {
+                old_path: "README.md".into(),
+                new_path: "README.md".into(),
+                diff: "@@ -1,1 +1,2 @@\n Readme\n+Second line\n".into(),
+            }],
             ..mr(12, "Dev work", "dev", "grace", "opened", "2026-10-04")
         },
-        FakeMergeRequest { pipeline: Some("running".into()), merge_status: "draft_status".into(), diverged_commits_count: 2, ..mr(5, "Draft: Explore caching", "diverged", "ada", "opened", "2026-10-03") },
+        FakeMergeRequest {
+            pipeline: Some("running".into()),
+            merge_status: "draft_status".into(),
+            diverged_commits_count: 2,
+            ..mr(5, "Draft: Explore caching", "diverged", "ada", "opened", "2026-10-03")
+        },
         mr(9, "Old feature", "feature/old", "ada", "merged", "2026-09-20"),
-        FakeMergeRequest { source_project: "alice/project".into(), ..mr(14, "Fix from a fork", "fix", "alice", "opened", "2026-10-02") },
+        FakeMergeRequest {
+            source_project: "alice/project".into(),
+            ..mr(14, "Fix from a fork", "fix", "alice", "opened", "2026-10-02")
+        },
     ]
 }
 
 /// A username's user: a token's, else `GitLabSeed.users`, else a stand-in.
 fn person(st: &ForgeState, username: &str) -> FakeUser {
-    st.seed.gitlab.tokens.iter().map(|t| &t.user).chain(st.seed.gitlab.users.iter()).chain(st.seed.gitlab.members.iter()).find(|u| u.username == username).cloned().unwrap_or_else(|| FakeUser { id: 999, username: username.into(), name: username.into(), ..Default::default() })
+    st.seed
+        .gitlab
+        .tokens
+        .iter()
+        .map(|t| &t.user)
+        .chain(st.seed.gitlab.users.iter())
+        .chain(st.seed.gitlab.members.iter())
+        .find(|u| u.username == username)
+        .cloned()
+        .unwrap_or_else(|| FakeUser { id: 999, username: username.into(), name: username.into(), ..Default::default() })
 }
 
 fn is_draft(title: &str) -> bool {
@@ -341,15 +444,27 @@ pub(crate) fn graphql(st: &mut ForgeState, r: &FakeRequest) -> Reply {
     let b = body_of(r);
     let query = b["query"].as_str().unwrap_or_default();
     let vars = &b["variables"];
-    let missing = |field: &str, on: &str| Reply::json(json!({ "errors": [{ "message": format!("Field '{field}' doesn't exist on type '{on}'") }] }));
+    let missing = |field: &str, on: &str| {
+        Reply::json(json!({ "errors": [{ "message": format!("Field '{field}' doesn't exist on type '{on}'") }] }))
+    };
     if query.contains("allowsMultipleReviewers") {
         if st.seed.gitlab.old_graphql {
             return missing("allowsMultipleReviewers", "MergeRequest");
         }
         let path = vars["path"].as_str().unwrap_or_default();
-        let Some(p) = st.seed.gitlab.projects.iter().find(|p| p.path == path) else { return Reply::json(json!({ "data": { "project": null } })) };
+        let Some(p) = st.seed.gitlab.projects.iter().find(|p| p.path == path) else {
+            return Reply::json(json!({ "data": { "project": null } }));
+        };
         let multiple = !p.single_people;
-        let nodes: Vec<Value> = st.seed.gitlab.merge_requests.iter().filter(|m| m.project == path).take(1).map(|_| json!({ "allowsMultipleReviewers": multiple, "allowsMultipleAssignees": multiple })).collect();
+        let nodes: Vec<Value> = st
+            .seed
+            .gitlab
+            .merge_requests
+            .iter()
+            .filter(|m| m.project == path)
+            .take(1)
+            .map(|_| json!({ "allowsMultipleReviewers": multiple, "allowsMultipleAssignees": multiple }))
+            .collect();
         return Reply::json(json!({ "data": { "project": { "mergeRequests": { "nodes": nodes } } } }));
     }
     if query.contains("mergeRequestRequestChanges") {
@@ -365,7 +480,9 @@ pub(crate) fn graphql(st: &mut ForgeState, r: &FakeRequest) -> Reply {
                 }
                 Reply::json(json!({ "data": { "mergeRequestRequestChanges": { "errors": [] } } }))
             }
-            None => Reply::json(json!({ "data": { "mergeRequestRequestChanges": null }, "errors": [{ "message": "The resource that you are attempting to access does not exist" }] })),
+            None => Reply::json(
+                json!({ "data": { "mergeRequestRequestChanges": null }, "errors": [{ "message": "The resource that you are attempting to access does not exist" }] }),
+            ),
         };
     }
     // --- comment actions: every note's award emoji, one page ---
@@ -374,14 +491,17 @@ pub(crate) fn graphql(st: &mut ForgeState, r: &FakeRequest) -> Reply {
             return missing("awardEmoji", "Note");
         }
         let (path, iid) = (vars["path"].as_str().unwrap_or_default(), vars["iid"].as_str().unwrap_or_default());
-        let Some(m) = st.seed.gitlab.merge_requests.iter().find(|m| m.project == path && m.iid.to_string() == iid) else {
+        let Some(m) = st.seed.gitlab.merge_requests.iter().find(|m| m.project == path && m.iid.to_string() == iid)
+        else {
             return Reply::json(json!({ "data": { "project": { "mergeRequest": null } } }));
         };
         let nodes: Vec<Value> = m.discussions.iter().flat_map(|d| d.notes.iter()).map(|n| json!({
             "id": format!("gid://gitlab/Note/{}", n.id),
             "awardEmoji": { "nodes": n.awards.iter().map(|a| { let u = person(st, &a.user); json!({ "name": a.name, "user": { "id": format!("gid://gitlab/User/{}", u.id), "username": u.username, "name": u.name } }) }).collect::<Vec<_>>() },
         })).collect();
-        return Reply::json(json!({ "data": { "project": { "mergeRequest": { "notes": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": nodes } } } } }));
+        return Reply::json(
+            json!({ "data": { "project": { "mergeRequest": { "notes": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": nodes } } } } }),
+        );
     }
     // --- end comment actions ---
     Reply::json(json!({ "errors": [{ "message": "Unknown query" }] }))
@@ -394,7 +514,11 @@ fn award_json(st: &ForgeState, a: &FakeAward, base: &str) -> Value {
 
 /// MR `i`'s note `nid`: (discussion, note) indexes.
 fn note_at(st: &ForgeState, i: usize, nid: &str) -> Option<(usize, usize)> {
-    st.seed.gitlab.merge_requests[i].discussions.iter().enumerate().find_map(|(d, x)| x.notes.iter().position(|n| n.id.to_string() == nid).map(|n| (d, n)))
+    st.seed.gitlab.merge_requests[i]
+        .discussions
+        .iter()
+        .enumerate()
+        .find_map(|(d, x)| x.notes.iter().position(|n| n.id.to_string() == nid).map(|n| (d, n)))
 }
 
 fn forbidden() -> Reply {
@@ -417,9 +541,24 @@ fn note_route(st: &mut ForgeState, r: &FakeRequest, i: usize, nid: &str, rest: &
         ("POST", ["award_emoji"]) => {
             let Some(name) = body_of(r)["name"].as_str().map(str::to_string) else { return bad_request() };
             if at(st, i, d, n).awards.iter().any(|a| a.name == name && a.user == me) {
-                return Reply::status(404, json!({ "message": { "base": ["Award Emoji Name has already been taken"] } }));
+                return Reply::status(
+                    404,
+                    json!({ "message": { "base": ["Award Emoji Name has already been taken"] } }),
+                );
             }
-            let id = st.seed.gitlab.merge_requests.iter().flat_map(|m| m.discussions.iter()).flat_map(|d| d.notes.iter()).flat_map(|n| n.awards.iter()).map(|a| a.id).max().unwrap_or(0).max(500) + 1;
+            let id = st
+                .seed
+                .gitlab
+                .merge_requests
+                .iter()
+                .flat_map(|m| m.discussions.iter())
+                .flat_map(|d| d.notes.iter())
+                .flat_map(|n| n.awards.iter())
+                .map(|a| a.id)
+                .max()
+                .unwrap_or(0)
+                .max(500)
+                + 1;
             let a = FakeAward { id, name, user: me };
             at(st, i, d, n).awards.push(a.clone());
             Reply::status(201, award_json(st, &a, base))
@@ -482,7 +621,18 @@ fn discussion_json(st: &ForgeState, d: &FakeDiscussion, base: &str) -> Value {
     // --- comment actions: each note of a resolved discussion names who resolved it ---
     let by = d.resolved_by.as_deref().filter(|_| d.resolved).map_or(Value::Null, |u| user_json(&person(st, u), base));
     let at = d.resolved_at.as_deref().filter(|_| d.resolved).map_or(Value::Null, |t| json!(t));
-    let notes: Vec<Value> = d.notes.iter().map(|n| { let mut v = note_json(st, n, d.resolvable, d.resolved, base); if d.resolvable { v["resolved_by"] = by.clone(); v["resolved_at"] = at.clone(); } v }).collect();
+    let notes: Vec<Value> = d
+        .notes
+        .iter()
+        .map(|n| {
+            let mut v = note_json(st, n, d.resolvable, d.resolved, base);
+            if d.resolvable {
+                v["resolved_by"] = by.clone();
+                v["resolved_at"] = at.clone();
+            }
+            v
+        })
+        .collect();
     json!({ "id": d.id, "individual_note": d.notes.len() == 1 && !d.resolvable, "notes": notes })
 }
 
@@ -512,7 +662,8 @@ fn query_matches(st: &ForgeState, m: &FakeMergeRequest, r: &FakeRequest) -> bool
     let branch_ok = branch_ok && q.get("target_branch").is_none_or(|b| *b == m.target_branch);
     // `updated_after` includes its own time (RFC 3339 in UTC compares as text).
     let branch_ok = branch_ok && q.get("updated_after").is_none_or(|t| m.updated_at.as_str() >= t.as_str());
-    let reviewer_ok = q.get("reviewer_id").is_none_or(|id| m.reviewers.iter().any(|u| person(st, u).id.to_string() == *id));
+    let reviewer_ok =
+        q.get("reviewer_id").is_none_or(|id| m.reviewers.iter().any(|u| person(st, u).id.to_string() == *id));
     state_ok && branch_ok && scope_ok && reviewer_ok
 }
 
@@ -534,7 +685,18 @@ fn bad_request() -> Reply {
 fn new_note(st: &ForgeState, r: &FakeRequest) -> Option<FakeNote> {
     let body = body_of(r)["body"].as_str()?.to_string();
     let author = r.token.as_ref()?.user.username.clone();
-    let id = st.seed.gitlab.merge_requests.iter().flat_map(|m| m.discussions.iter()).flat_map(|d| d.notes.iter()).map(|n| n.id).max().unwrap_or(0).max(1000) + 1;
+    let id = st
+        .seed
+        .gitlab
+        .merge_requests
+        .iter()
+        .flat_map(|m| m.discussions.iter())
+        .flat_map(|d| d.notes.iter())
+        .map(|n| n.id)
+        .max()
+        .unwrap_or(0)
+        .max(1000)
+        + 1;
     Some(FakeNote { id, author, body, created_at: WRITE_TIME.into(), system: false, position: None, awards: vec![] })
 }
 
@@ -544,7 +706,9 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
     let project = find(&st.seed.gitlab.projects, id)?.path.clone();
     let base = r.base.to_string();
     let here = format!("{base}/gitlab{}", r.path);
-    let index = |st: &ForgeState, iid: &str| st.seed.gitlab.merge_requests.iter().position(|m| m.project == project && m.iid.to_string() == iid);
+    let index = |st: &ForgeState, iid: &str| {
+        st.seed.gitlab.merge_requests.iter().position(|m| m.project == project && m.iid.to_string() == iid)
+    };
     let reply = match (r.method, rest) {
         ("GET", ["merge_requests"]) => {
             let mut mrs: Vec<&FakeMergeRequest> = st.seed.gitlab.merge_requests.iter().filter(|m| m.project == project && query_matches(st, m, r)).collect();

@@ -7,11 +7,14 @@ async fn list_openers_returns_the_detected_ones_and_none_without_detection() {
     assert_eq!(api().dispatch(req(serde_json::json!({"method": "listOpeners"}))).await.unwrap(), serde_json::json!([]));
     let (api, _) = with_openers(api());
     let list = api.dispatch(req(serde_json::json!({"method": "listOpeners"}))).await.unwrap();
-    assert_eq!(list, serde_json::json!([
-        {"id": "vscode", "name": "VS Code", "kind": "editor"},
-        {"id": "jetbrains-phpstorm", "name": "PhpStorm", "kind": "editor"},
-        {"id": "file-manager", "name": "Files", "kind": "fileManager"},
-    ]));
+    assert_eq!(
+        list,
+        serde_json::json!([
+            {"id": "vscode", "name": "VS Code", "kind": "editor"},
+            {"id": "jetbrains-phpstorm", "name": "PhpStorm", "kind": "editor"},
+            {"id": "file-manager", "name": "Files", "kind": "fileManager"},
+        ])
+    );
 }
 
 #[tokio::test]
@@ -24,9 +27,13 @@ async fn font_families_are_listed_once_until_a_refresh() {
     }));
     let first = api.dispatch(req(serde_json::json!({"method": "fontFamilies", "params": {}}))).await.unwrap();
     assert_eq!(first, serde_json::json!([{"name": "Orbit Mono 0", "monospace": true}]));
-    assert_eq!(api.dispatch(req(serde_json::json!({"method": "fontFamilies", "params": {"refresh": false}}))).await.unwrap(), first);
+    assert_eq!(
+        api.dispatch(req(serde_json::json!({"method": "fontFamilies", "params": {"refresh": false}}))).await.unwrap(),
+        first
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let again = api.dispatch(req(serde_json::json!({"method": "fontFamilies", "params": {"refresh": true}}))).await.unwrap();
+    let again =
+        api.dispatch(req(serde_json::json!({"method": "fontFamilies", "params": {"refresh": true}}))).await.unwrap();
     assert_eq!(again, serde_json::json!([{"name": "Orbit Mono 1", "monospace": true}]));
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert!(!req(serde_json::json!({"method": "fontFamilies", "params": {}})).is_write());
@@ -40,19 +47,26 @@ async fn open_in_launches_the_opener_on_the_worktree_file() {
     let id = open(&api, &r).await;
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
     let file = wt.join("src").join("app.php"); // (native separators, as safe_join gives)
-    let open_in = |path: &str, line: Option<u32>, opener: &str| req(serde_json::json!({"method": "openIn", "params": {"repo": id, "worktree": wt, "path": path, "line": line, "opener": opener}}));
+    let open_in = |path: &str, line: Option<u32>, opener: &str| {
+        req(
+            serde_json::json!({"method": "openIn", "params": {"repo": id, "worktree": wt, "path": path, "line": line, "opener": opener}}),
+        )
+    };
     assert!(api.dispatch(open_in("src/app.php", Some(12), "vscode")).await.unwrap().is_null());
     api.dispatch(open_in("src/app.php", Some(3), "jetbrains-phpstorm")).await.unwrap();
     api.dispatch(open_in("src/app.php", None, "jetbrains-phpstorm")).await.unwrap();
     api.dispatch(open_in("src/app.php", Some(3), "file-manager")).await.unwrap();
     let got: Vec<Vec<String>> = launches.lock().unwrap().iter().map(argv).collect();
     let f = file.to_string_lossy().into_owned();
-    assert_eq!(got, [
-        vec!["/fake/code".to_string(), "-g".into(), format!("{f}:12")],
-        vec!["/fake/phpstorm".into(), "--line".into(), "3".into(), f.clone()],
-        vec!["/fake/phpstorm".into(), f.clone()],
-        vec!["/fake/nautilus".into(), wt.join("src").to_string_lossy().into_owned()],
-    ]);
+    assert_eq!(
+        got,
+        [
+            vec!["/fake/code".to_string(), "-g".into(), format!("{f}:12")],
+            vec!["/fake/phpstorm".into(), "--line".into(), "3".into(), f.clone()],
+            vec!["/fake/phpstorm".into(), f.clone()],
+            vec!["/fake/nautilus".into(), wt.join("src").to_string_lossy().into_owned()],
+        ]
+    );
 }
 
 /// File Explorer (Windows) shows the file itself, selected; once it's gone, its folder.
@@ -64,7 +78,15 @@ async fn a_file_manager_that_selects_files_gets_the_file_while_it_exists() {
     let launches: Launches = Arc::default();
     let sink = launches.clone();
     let api = api().with_openers(
-        Arc::new(|| vec![Opener::new("file-manager", "File Explorer", OpenerKind::FileManager, "/fake/explorer.exe", ArgStyle::ExplorerSelect)]),
+        Arc::new(|| {
+            vec![Opener::new(
+                "file-manager",
+                "File Explorer",
+                OpenerKind::FileManager,
+                "/fake/explorer.exe",
+                ArgStyle::ExplorerSelect,
+            )]
+        }),
         Arc::new(move |c: &crate::openers::LaunchCommand| {
             sink.lock().unwrap().push(c.clone());
             Ok(())
@@ -72,17 +94,28 @@ async fn a_file_manager_that_selects_files_gets_the_file_while_it_exists() {
     );
     let id = open(&api, &r).await;
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
-    let open_in = |path: &str| req(serde_json::json!({"method": "openIn", "params": {"repo": id, "worktree": wt, "path": path, "line": null, "opener": "file-manager"}}));
+    let open_in = |path: &str| {
+        req(
+            serde_json::json!({"method": "openIn", "params": {"repo": id, "worktree": wt, "path": path, "line": null, "opener": "file-manager"}}),
+        )
+    };
     api.dispatch(open_in("src/app.php")).await.unwrap();
     api.dispatch(open_in("src/gone.php")).await.unwrap();
     api.dispatch(open_in("src")).await.unwrap();
     let got: Vec<Vec<String>> = launches.lock().unwrap().iter().map(argv).collect();
     let src = wt.join("src").to_string_lossy().into_owned();
-    assert_eq!(got, [
-        vec!["/fake/explorer.exe".to_string(), "/select,".into(), wt.join("src").join("app.php").to_string_lossy().into_owned()],
-        vec!["/fake/explorer.exe".to_string(), src.clone()],
-        vec!["/fake/explorer.exe".to_string(), wt.to_string_lossy().into_owned()],
-    ]);
+    assert_eq!(
+        got,
+        [
+            vec![
+                "/fake/explorer.exe".to_string(),
+                "/select,".into(),
+                wt.join("src").join("app.php").to_string_lossy().into_owned()
+            ],
+            vec!["/fake/explorer.exe".to_string(), src.clone()],
+            vec!["/fake/explorer.exe".to_string(), wt.to_string_lossy().into_owned()],
+        ]
+    );
 }
 
 #[cfg(unix)] // symlinks (Windows: privileges, and core.symlinks=false there)
@@ -101,16 +134,28 @@ async fn open_in_rejects_unknown_openers_escaping_paths_foreign_worktrees_and_mi
     let (api, launches) = with_openers(api());
     let id = open(&api, &r).await;
     let wt = r.path().to_string_lossy().into_owned();
-    let open_in = |worktree: &str, path: &str, line: Option<u32>, opener: &str| req(serde_json::json!({"method": "openIn", "params": {"repo": id, "worktree": worktree, "path": path, "line": line, "opener": opener}}));
+    let open_in = |worktree: &str, path: &str, line: Option<u32>, opener: &str| {
+        req(
+            serde_json::json!({"method": "openIn", "params": {"repo": id, "worktree": worktree, "path": path, "line": line, "opener": opener}}),
+        )
+    };
     let cases = [
-        (open_in(&wt, "src/app.php", None, "/usr/bin/xterm"), GbErrorKind::InvalidInput, "an opener is an id, never a program"),
+        (
+            open_in(&wt, "src/app.php", None, "/usr/bin/xterm"),
+            GbErrorKind::InvalidInput,
+            "an opener is an id, never a program",
+        ),
         (open_in(&wt, "src/app.php", None, "sublime"), GbErrorKind::InvalidInput, "not detected"),
         (open_in(&wt, "../outside.txt", None, "vscode"), GbErrorKind::InvalidInput, "escapes the worktree"),
         (open_in(&wt, "/etc/passwd", None, "vscode"), GbErrorKind::InvalidInput, "absolute"),
         (open_in(&wt, ".git/config", None, "vscode"), GbErrorKind::InvalidInput, "inside .git"),
         (open_in(&wt, "link.txt", None, "vscode"), GbErrorKind::InvalidInput, "a symlink out of the worktree"),
         (open_in(&wt, "gitlink.txt", None, "vscode"), GbErrorKind::InvalidInput, "a symlink into .git"),
-        (open_in(&outside.path().to_string_lossy(), "secret.txt", None, "vscode"), GbErrorKind::InvalidInput, "not a worktree of this repo"),
+        (
+            open_in(&outside.path().to_string_lossy(), "secret.txt", None, "vscode"),
+            GbErrorKind::InvalidInput,
+            "not a worktree of this repo",
+        ),
         (open_in(&wt, "gone.txt", None, "vscode"), GbErrorKind::NotFound, "not in the working tree"),
         (open_in(&wt, "src/app.php", Some(0), "vscode"), GbErrorKind::InvalidInput, "lines start at 1"),
     ];
@@ -139,31 +184,58 @@ async fn a_file_at_an_old_commit_opens_as_a_read_only_copy_at_the_line() {
     let id = open(&api, &r).await;
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
     let open_in = |path: &str, line: Option<u32>, opener: &str, source: serde_json::Value| {
-        req(serde_json::json!({"method": "openIn", "params": {"repo": id, "worktree": wt, "path": path, "line": line, "opener": opener, "source": source}}))
+        req(
+            serde_json::json!({"method": "openIn", "params": {"repo": id, "worktree": wt, "path": path, "line": line, "opener": opener, "source": source}}),
+        )
     };
     // A blob (the file list's side): its bytes, under <cache>/<short oid>/<path>, 0444.
     let old = r.git(&["rev-parse", "HEAD^1^1:src/app.php"]);
-    api.dispatch(open_in("src/app.php", Some(7), "jetbrains-phpstorm", serde_json::json!({"kind": "object", "oid": old}))).await.unwrap();
+    api.dispatch(open_in(
+        "src/app.php",
+        Some(7),
+        "jetbrains-phpstorm",
+        serde_json::json!({"kind": "object", "oid": old}),
+    ))
+    .await
+    .unwrap();
     let copy = launched_file(&launches);
     assert_eq!(copy, crate::platform::fs::canonicalize(cache.path()).unwrap().join(&old[..12]).join("src/app.php"));
     assert_eq!(std::fs::read_to_string(&copy).unwrap().trim_end(), r.git(&["show", "HEAD^1^1:src/app.php"]).trim_end());
     assert_eq!(crate::platform::fs::mode(&std::fs::metadata(&copy).unwrap()) & 0o777, 0o444);
-    assert_eq!(launches.lock().unwrap().last().unwrap().args[..2], [std::ffi::OsString::from("--line"), std::ffi::OsString::from("7")], "the line is the shown version's");
+    assert_eq!(
+        launches.lock().unwrap().last().unwrap().args[..2],
+        [std::ffi::OsString::from("--line"), std::ffi::OsString::from("7")],
+        "the line is the shown version's"
+    );
     // The file at a commit (View all files).
     let head = r.git(&["rev-parse", "HEAD"]);
-    api.dispatch(open_in("latin1.txt", None, "vscode", serde_json::json!({"kind": "atCommit", "commit": head}))).await.unwrap();
+    api.dispatch(open_in("latin1.txt", None, "vscode", serde_json::json!({"kind": "atCommit", "commit": head})))
+        .await
+        .unwrap();
     assert_eq!(std::fs::read(launched_file(&launches)).unwrap(), b"caf\xe9 cr\xe8me br\xfbl\xe9e\n");
     // A deleted file opens its old blob (the UI sends the old side).
     let deleted = r.git(&["rev-parse", "HEAD^1^1:old.txt"]);
-    api.dispatch(open_in("old.txt", None, "vscode", serde_json::json!({"kind": "object", "oid": deleted}))).await.unwrap();
+    api.dispatch(open_in("old.txt", None, "vscode", serde_json::json!({"kind": "object", "oid": deleted})))
+        .await
+        .unwrap();
     assert_eq!(std::fs::read_to_string(launched_file(&launches)).unwrap(), "to be deleted\n");
     // The worktree side (and no side) opens the working-tree file itself.
-    api.dispatch(open_in("src/app.php", None, "vscode", serde_json::json!({"kind": "worktree", "worktree": wt}))).await.unwrap();
+    api.dispatch(open_in("src/app.php", None, "vscode", serde_json::json!({"kind": "worktree", "worktree": wt})))
+        .await
+        .unwrap();
     assert_eq!(launched_file(&launches), wt.join("src/app.php"));
     // Refused: an escaping path (nothing is written), an absent or submodule side.
     let before = launches.lock().unwrap().len();
-    for (path, source) in [("../x.txt", serde_json::json!({"kind": "object", "oid": old})), ("src/app.php", serde_json::json!({"kind": "absent"})), ("src/app.php", serde_json::json!({"kind": "submodule", "oid": old}))] {
-        assert_eq!(api.dispatch(open_in(path, None, "vscode", source)).await.unwrap_err().kind, GbErrorKind::InvalidInput, "{path}");
+    for (path, source) in [
+        ("../x.txt", serde_json::json!({"kind": "object", "oid": old})),
+        ("src/app.php", serde_json::json!({"kind": "absent"})),
+        ("src/app.php", serde_json::json!({"kind": "submodule", "oid": old})),
+    ] {
+        assert_eq!(
+            api.dispatch(open_in(path, None, "vscode", source)).await.unwrap_err().kind,
+            GbErrorKind::InvalidInput,
+            "{path}"
+        );
     }
     assert_eq!(launches.lock().unwrap().len(), before);
     assert!(!cache.path().join("x.txt").exists());
@@ -207,10 +279,17 @@ async fn other_is_listed_last_and_hands_the_checked_file_to_the_chooser() {
         Ok(())
     }));
     let list = api.dispatch(req(serde_json::json!({"method": "listOpeners"}))).await.unwrap();
-    assert_eq!(list.as_array().unwrap().last().unwrap(), &serde_json::json!({"id": "other", "name": "Other…", "kind": "chooser"}));
+    assert_eq!(
+        list.as_array().unwrap().last().unwrap(),
+        &serde_json::json!({"id": "other", "name": "Other…", "kind": "chooser"})
+    );
     let id = open(&api, &r).await;
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
-    let other = |path: &str| req(serde_json::json!({"method": "openIn", "params": {"repo": id, "worktree": wt, "path": path, "line": 3, "opener": "other"}}));
+    let other = |path: &str| {
+        req(
+            serde_json::json!({"method": "openIn", "params": {"repo": id, "worktree": wt, "path": path, "line": 3, "opener": "other"}}),
+        )
+    };
     api.dispatch(other("src/app.php")).await.unwrap();
     assert_eq!(*chosen.lock().unwrap(), [wt.join("src/app.php")]);
     assert_eq!(api.dispatch(other("../x")).await.unwrap_err().kind, GbErrorKind::InvalidInput);
@@ -244,7 +323,11 @@ async fn the_default_app_opens_the_file_or_an_old_versions_copy() {
     assert_eq!(list[2], serde_json::json!({"id": "default-app", "name": "Default app", "kind": "defaultApp"}));
     let id = open(&api, &r).await;
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
-    let open_in = |path: &str, source: serde_json::Value| req(serde_json::json!({"method": "openIn", "params": {"repo": id, "worktree": wt, "path": path, "line": 3, "opener": "default-app", "source": source}}));
+    let open_in = |path: &str, source: serde_json::Value| {
+        req(
+            serde_json::json!({"method": "openIn", "params": {"repo": id, "worktree": wt, "path": path, "line": 3, "opener": "default-app", "source": source}}),
+        )
+    };
     api.dispatch(open_in("src/app.php", serde_json::Value::Null)).await.unwrap();
     assert_eq!(*opened.lock().unwrap(), [wt.join("src/app.php")]);
     // A commit's version that's the working-tree file's bytes: the file itself, beside its
@@ -257,7 +340,9 @@ async fn the_default_app_opens_the_file_or_an_old_versions_copy() {
     assert_eq!(opened.lock().unwrap().last().unwrap(), &wt.join("site/index.html"));
     r.write("site/index.html", "<p>edited</p>\n");
     api.dispatch(open_in("site/index.html", serde_json::json!({"kind": "object", "oid": page}))).await.unwrap();
-    assert!(opened.lock().unwrap().last().unwrap().starts_with(crate::platform::fs::canonicalize(cache.path()).unwrap()));
+    assert!(
+        opened.lock().unwrap().last().unwrap().starts_with(crate::platform::fs::canonicalize(cache.path()).unwrap())
+    );
     // An old version: a copy named like the file, private to the user, read-only.
     let old = r.git(&["rev-parse", "HEAD^1^1:src/app.php"]);
     api.dispatch(open_in("src/app.php", serde_json::json!({"kind": "object", "oid": old}))).await.unwrap();
@@ -271,7 +356,9 @@ async fn the_default_app_opens_the_file_or_an_old_versions_copy() {
         assert_eq!(crate::platform::fs::mode(&std::fs::metadata(cache_dir.join(&old[..12])).unwrap()) & 0o777, 0o700);
     }
     // Refused: a folder, an escaping path, a missing file.
-    for (path, kind) in [("src", GbErrorKind::InvalidInput), ("../x", GbErrorKind::InvalidInput), ("gone.txt", GbErrorKind::NotFound)] {
+    for (path, kind) in
+        [("src", GbErrorKind::InvalidInput), ("../x", GbErrorKind::InvalidInput), ("gone.txt", GbErrorKind::NotFound)]
+    {
         assert_eq!(api.dispatch(open_in(path, serde_json::Value::Null)).await.unwrap_err().kind, kind, "{path}");
     }
     assert_eq!(opened.lock().unwrap().len(), 4);
@@ -288,9 +375,17 @@ async fn the_default_app_opens_the_file_or_an_old_versions_copy() {
         let req = open_in(path, source);
         async move { api.dispatch(req).await.unwrap_err() }
     };
-    for (path, source) in [("tools/install.sh", serde_json::Value::Null), ("tools/Setup.EXE", serde_json::Value::Null), ("tools/install.sh", serde_json::json!({"kind": "object", "oid": script}))] {
+    for (path, source) in [
+        ("tools/install.sh", serde_json::Value::Null),
+        ("tools/Setup.EXE", serde_json::Value::Null),
+        ("tools/install.sh", serde_json::json!({"kind": "object", "oid": script})),
+    ] {
         let err = refused(path, source).await;
-        assert_eq!((err.kind, err.message.as_str()), (GbErrorKind::InvalidInput, crate::openers::default_app::RUNS_AS_PROGRAM), "{path}");
+        assert_eq!(
+            (err.kind, err.message.as_str()),
+            (GbErrorKind::InvalidInput, crate::openers::default_app::RUNS_AS_PROGRAM),
+            "{path}"
+        );
     }
     #[cfg(unix)]
     {
@@ -299,7 +394,11 @@ async fn the_default_app_opens_the_file_or_an_old_versions_copy() {
         std::fs::set_permissions(r.path().join("tools/build"), std::fs::Permissions::from_mode(0o755)).unwrap();
         std::os::unix::fs::symlink("build", r.path().join("tools/notes.txt")).unwrap();
         for path in ["tools/build", "tools/notes.txt"] {
-            assert_eq!(refused(path, serde_json::Value::Null).await.message, crate::openers::default_app::RUNS_AS_PROGRAM, "{path}");
+            assert_eq!(
+                refused(path, serde_json::Value::Null).await.message,
+                crate::openers::default_app::RUNS_AS_PROGRAM,
+                "{path}"
+            );
         }
     }
     assert_eq!(opened.lock().unwrap().len(), 4, "nothing refused reached the OS");
@@ -342,7 +441,9 @@ async fn detection_is_cached_briefly_and_redone_for_an_opener_it_hasnt_seen() {
     // Past the interval, a listing answers from the cache at once and re-detects behind it:
     // the next listing has the new result.
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let api = super::api().with_openers(counting_detect(calls.clone()), Arc::new(|_: &crate::openers::LaunchCommand| Ok(()))).with_opener_refresh(std::time::Duration::ZERO);
+    let api = super::api()
+        .with_openers(counting_detect(calls.clone()), Arc::new(|_: &crate::openers::LaunchCommand| Ok(())))
+        .with_opener_refresh(std::time::Duration::ZERO);
     api.dispatch(list()).await.unwrap();
     assert_eq!(api.dispatch(list()).await.unwrap().as_array().unwrap().len(), 1, "the stale list, at once");
     wait_until(|| calls.load(Ordering::SeqCst) == 2).await;
@@ -373,7 +474,13 @@ async fn a_slow_redetection_doesnt_hold_up_listing_or_opening() {
                 if count.fetch_add(1, Ordering::SeqCst) > 0 {
                     let _ = gate.lock().unwrap().recv();
                 }
-                vec![Opener::new("vscode", "VS Code", OpenerKind::Editor, "/fake/code", crate::openers::ArgStyle::VsCode)]
+                vec![Opener::new(
+                    "vscode",
+                    "VS Code",
+                    OpenerKind::Editor,
+                    "/fake/code",
+                    crate::openers::ArgStyle::VsCode,
+                )]
             }),
             Arc::new(|_: &crate::openers::LaunchCommand| Ok(())),
         )
@@ -385,7 +492,9 @@ async fn a_slow_redetection_doesnt_hold_up_listing_or_opening() {
     wait_until(|| calls.load(Ordering::SeqCst) == 2).await;
     let id = open(&api, &r).await;
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
-    let open_in = req(serde_json::json!({"method": "openIn", "params": {"repo": id, "worktree": wt, "path": "src/app.php", "line": null, "opener": "vscode"}}));
+    let open_in = req(
+        serde_json::json!({"method": "openIn", "params": {"repo": id, "worktree": wt, "path": "src/app.php", "line": null, "opener": "vscode"}}),
+    );
     tokio::time::timeout(quick, api.dispatch(open_in)).await.expect("opening waited on the re-detection").unwrap();
     tokio::time::timeout(quick, api.dispatch(list())).await.expect("a second listing waited").unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 2, "one re-detection at a time");
@@ -404,14 +513,19 @@ async fn a_wip_file_opens_from_the_working_tree_or_its_stored_version_when_gone(
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
     let staged = r.git(&["rev-parse", ":src/app.php"]);
     let open_in = |fallback: serde_json::Value| {
-        req(serde_json::json!({"method": "openIn", "params": {"repo": id, "worktree": wt, "path": "src/app.php", "line": 2, "opener": "vscode", "source": {"kind": "worktree", "worktree": wt}, "fallback": fallback}}))
+        req(
+            serde_json::json!({"method": "openIn", "params": {"repo": id, "worktree": wt, "path": "src/app.php", "line": 2, "opener": "vscode", "source": {"kind": "worktree", "worktree": wt}, "fallback": fallback}}),
+        )
     };
     api.dispatch(open_in(serde_json::json!({"kind": "object", "oid": staged}))).await.unwrap();
     assert_eq!(launched_file(&launches), PathBuf::from(format!("{}:2", wt.join("src/app.php").display())));
     std::fs::remove_file(wt.join("src/app.php")).unwrap();
     api.dispatch(open_in(serde_json::json!({"kind": "object", "oid": staged}))).await.unwrap();
     let copy = launched_file(&launches).to_string_lossy().trim_end_matches(":2").to_string();
-    assert!(copy.starts_with(&crate::platform::fs::canonicalize(cache.path()).unwrap().to_string_lossy().into_owned()), "{copy}");
+    assert!(
+        copy.starts_with(&crate::platform::fs::canonicalize(cache.path()).unwrap().to_string_lossy().into_owned()),
+        "{copy}"
+    );
     assert!(std::fs::read_to_string(&copy).unwrap().ends_with("// staged tweak\n"));
     // No fallback: the missing file is an error, as before.
     assert_eq!(api.dispatch(open_in(serde_json::Value::Null)).await.unwrap_err().kind, GbErrorKind::NotFound);

@@ -1,12 +1,17 @@
 use crate::api::Api;
 use crate::error::{ErrorDetail, GbError, GbErrorKind};
-use crate::testing::state::RepoState;
 use crate::testing::TestRepo;
+use crate::testing::state::RepoState;
 use crate::write::test_support::{api, call, journal_step, open, repo, wt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 async fn restore(api: &Api, id: u32, r: &TestRepo, sha: &str, path: &str, confirm: bool) -> Result<Value, GbError> {
-    call(api, "restoreFile", json!({ "repo": id, "worktree": wt(r.path()), "sha": sha, "path": path, "confirm": confirm })).await
+    call(
+        api,
+        "restoreFile",
+        json!({ "repo": id, "worktree": wt(r.path()), "sha": sha, "path": path, "confirm": confirm }),
+    )
+    .await
 }
 fn read(r: &TestRepo, p: &str) -> String {
     std::fs::read_to_string(r.path().join(p)).unwrap()

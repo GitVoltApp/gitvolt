@@ -1,11 +1,14 @@
 use super::*;
-use crate::testing::{fixtures, TestRepo};
+use crate::testing::{TestRepo, fixtures};
 use crate::write::irebase::plan::RebasePlanPayload;
 use crate::write::test_support::{api, call, open, wt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 async fn plan(api: &Api, id: u32, r: &TestRepo) -> RebasePlanPayload {
-    let v = call(api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main" })).await.unwrap();
+    let v =
+        call(api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main" }))
+            .await
+            .unwrap();
     serde_json::from_value(v).unwrap()
 }
 
@@ -31,13 +34,19 @@ fn set(p: &RebasePlanPayload, rows: &mut [Value], name: &str, action: &str) {
 }
 
 async fn predict_rows(api: &Api, id: u32, r: &TestRepo, rows: &[Value]) -> Prediction {
-    let v = call(api, "predictRebase", json!({ "repo": id, "worktree": wt(r.path()), "base": "main", "rows": rows })).await.unwrap();
+    let v = call(api, "predictRebase", json!({ "repo": id, "worktree": wt(r.path()), "base": "main", "rows": rows }))
+        .await
+        .unwrap();
     serde_json::from_value(v).unwrap()
 }
 
 /// The scratch dirs left under `<data>/tmp`.
 fn scratch_dirs(data: &Path) -> Vec<String> {
-    let mut v: Vec<String> = std::fs::read_dir(data.join("tmp")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(PREFIX)).collect();
+    let mut v: Vec<String> = std::fs::read_dir(data.join("tmp"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(PREFIX))
+        .collect();
     v.sort();
     v
 }
@@ -110,8 +119,17 @@ async fn rows_already_on_the_base_fast_forward() {
     fixtures::irebase(&r);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let rows = vec![json!({ "oid": r.git(&["rev-parse", "feature/a"]), "action": "pick" }), json!({ "oid": r.git(&["rev-parse", "feature/a~1"]), "action": "pick" })];
-    let v = call(&api, "predictRebase", json!({ "repo": id, "worktree": wt(r.path()), "base": "feature/a~2", "rows": rows })).await.unwrap();
+    let rows = vec![
+        json!({ "oid": r.git(&["rev-parse", "feature/a"]), "action": "pick" }),
+        json!({ "oid": r.git(&["rev-parse", "feature/a~1"]), "action": "pick" }),
+    ];
+    let v = call(
+        &api,
+        "predictRebase",
+        json!({ "repo": id, "worktree": wt(r.path()), "base": "feature/a~2", "rows": rows }),
+    )
+    .await
+    .unwrap();
     let pred: Prediction = serde_json::from_value(v).unwrap();
     assert_eq!(pred.off, None);
     assert_eq!(pred.rows.len(), 2);

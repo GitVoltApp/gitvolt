@@ -1,7 +1,7 @@
 use super::*;
-use crate::testing::write::{open, send, wt, WriteEnv};
-use crate::testing::{fixtures, TestRepo};
-use serde_json::{json, Value};
+use crate::testing::write::{WriteEnv, open, send, wt};
+use crate::testing::{TestRepo, fixtures};
+use serde_json::{Value, json};
 
 async fn page(env: &WriteEnv, id: u32, r: &TestRepo, path: &str, rev: Option<&str>, skip: u32, limit: u32) -> Value {
     send(&env.api, json!({"method": "fileHistory", "params": {"repo": id, "worktree": wt(r), "path": path, "rev": rev, "skip": skip, "limit": limit}})).await.unwrap()
@@ -20,7 +20,10 @@ async fn history_follows_the_rename_with_each_rows_path() {
     let env = WriteEnv::new();
     let id = open(&env.api, &r).await;
     let p = page(&env, id, &r, "src/story.txt", None, 0, 200).await;
-    assert_eq!(col(&p, "summary"), ["Sharpen the opening", "Move the story under src", "Add the middle", "Start the story"]);
+    assert_eq!(
+        col(&p, "summary"),
+        ["Sharpen the opening", "Move the story under src", "Add the middle", "Start the story"]
+    );
     assert_eq!(col(&p, "path"), ["src/story.txt", "src/story.txt", "story.txt", "story.txt"]);
     assert_eq!(col(&p, "status"), ["M", "R", "M", "A"]);
     assert_eq!(p["rows"][1]["oldPath"], "story.txt");
@@ -87,7 +90,12 @@ async fn a_rev_or_path_that_looks_like_an_option_is_refused() {
     let id = open(&env.api, &r).await;
     let e = send(&env.api, json!({"method": "fileHistory", "params": {"repo": id, "worktree": wt(&r), "path": "src/story.txt", "rev": "--all", "skip": 0, "limit": 5}})).await.unwrap_err();
     assert_eq!(e.kind, crate::error::GbErrorKind::InvalidInput);
-    let e = send(&env.api, json!({"method": "blame", "params": {"repo": id, "worktree": wt(&r), "rev": "HEAD", "path": "../x"}})).await.unwrap_err();
+    let e = send(
+        &env.api,
+        json!({"method": "blame", "params": {"repo": id, "worktree": wt(&r), "rev": "HEAD", "path": "../x"}}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(e.kind, crate::error::GbErrorKind::InvalidInput);
 }
 
@@ -99,11 +107,36 @@ async fn blame_groups_lines_by_commit_with_their_authors() {
     let env = WriteEnv::new();
     let id = open(&env.api, &r).await;
     let head = r.git(&["rev-parse", "HEAD"]);
-    let b = send(&env.api, json!({"method": "blame", "params": {"repo": id, "worktree": wt(&r), "rev": head, "path": "src/story.txt"}})).await.unwrap();
-    let summary = |sha: &str| b["commits"].as_array().unwrap().iter().find(|c| c["sha"] == sha).unwrap()["summary"].as_str().unwrap().to_string();
-    let hunks: Vec<(String, u64, u64)> = b["hunks"].as_array().unwrap().iter().map(|h| (summary(h["sha"].as_str().unwrap()), h["start"].as_u64().unwrap(), h["lines"].as_u64().unwrap())).collect();
+    let b = send(
+        &env.api,
+        json!({"method": "blame", "params": {"repo": id, "worktree": wt(&r), "rev": head, "path": "src/story.txt"}}),
+    )
+    .await
+    .unwrap();
+    let summary = |sha: &str| {
+        b["commits"].as_array().unwrap().iter().find(|c| c["sha"] == sha).unwrap()["summary"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let hunks: Vec<(String, u64, u64)> = b["hunks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| (summary(h["sha"].as_str().unwrap()), h["start"].as_u64().unwrap(), h["lines"].as_u64().unwrap()))
+        .collect();
     let s = |x: &str| x.to_string();
-    assert_eq!(hunks, [(s("Sharpen the opening"), 1, 1), (s("Start the story"), 2, 1), (s("Add the middle"), 3, 2), (s("Start the story"), 5, 1), (s("Move the story under src"), 6, 1), (s("Start the story"), 7, 2)]);
+    assert_eq!(
+        hunks,
+        [
+            (s("Sharpen the opening"), 1, 1),
+            (s("Start the story"), 2, 1),
+            (s("Add the middle"), 3, 2),
+            (s("Start the story"), 5, 1),
+            (s("Move the story under src"), 6, 1),
+            (s("Start the story"), 7, 2)
+        ]
+    );
     assert_eq!(b["commits"].as_array().unwrap().len(), 4);
     let start = b["commits"].as_array().unwrap().iter().find(|c| c["summary"] == "Start the story").unwrap();
     assert_eq!(start["author"], "Ada Lovelace");
@@ -119,8 +152,18 @@ async fn blame_at_an_older_commit_reads_its_path() {
     let env = WriteEnv::new();
     let id = open(&env.api, &r).await;
     let middle = sha_of(&r, "Add the middle");
-    let b = send(&env.api, json!({"method": "blame", "params": {"repo": id, "worktree": wt(&r), "rev": middle, "path": "story.txt"}})).await.unwrap();
-    let spans: Vec<(u64, u64)> = b["hunks"].as_array().unwrap().iter().map(|h| (h["start"].as_u64().unwrap(), h["lines"].as_u64().unwrap())).collect();
+    let b = send(
+        &env.api,
+        json!({"method": "blame", "params": {"repo": id, "worktree": wt(&r), "rev": middle, "path": "story.txt"}}),
+    )
+    .await
+    .unwrap();
+    let spans: Vec<(u64, u64)> = b["hunks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| (h["start"].as_u64().unwrap(), h["lines"].as_u64().unwrap()))
+        .collect();
     assert_eq!(spans, [(1, 2), (3, 2), (5, 4)]);
 }
 
@@ -218,9 +261,13 @@ async fn closing_the_history_stops_its_walk() {
     page(&env, id, &r, "c.txt", None, 0, 2).await;
     assert_eq!(env.api.history_walks.len(), 1);
     // Another history's close leaves it.
-    send(&env.api, json!({"method": "fileHistoryClose", "params": {"repo": id, "worktree": wt(&r), "path": "b.txt"}})).await.unwrap();
+    send(&env.api, json!({"method": "fileHistoryClose", "params": {"repo": id, "worktree": wt(&r), "path": "b.txt"}}))
+        .await
+        .unwrap();
     assert_eq!(env.api.history_walks.len(), 1);
-    send(&env.api, json!({"method": "fileHistoryClose", "params": {"repo": id, "worktree": wt(&r), "path": "c.txt"}})).await.unwrap();
+    send(&env.api, json!({"method": "fileHistoryClose", "params": {"repo": id, "worktree": wt(&r), "path": "c.txt"}}))
+        .await
+        .unwrap();
     assert_eq!(env.api.history_walks.len(), 0);
     let log = env.api.cli.log().entries();
     let walk = log.iter().rev().find(|e| e.args.iter().any(|a| a == "--follow")).unwrap();
@@ -254,7 +301,12 @@ fn moved_and_copied(r: &TestRepo) {
     r.write("a.txt", &(block("intro", 6) + &block("outro", 6) + &block("middle", 10)));
     r.commit_all_as("Move the middle down", "Grace Hopper", "grace@example.com");
     // Most of lib.txt is copied in, between edits.
-    let mut t = block("intro", 3) + "edited\n" + &block("intro", 6)[24..] + &block("library function body line", 12)[..300] + &block("outro", 6) + &block("middle", 10);
+    let mut t = block("intro", 3)
+        + "edited\n"
+        + &block("intro", 6)[24..]
+        + &block("library function body line", 12)[..300]
+        + &block("outro", 6)
+        + &block("middle", 10);
     t.push_str("closing\n");
     r.write("a.txt", &t);
     r.commit_all_as("Copy the library in", "Lars Tidemann", "lars@example.com");
@@ -301,7 +353,10 @@ fn incremental_blame_equals_porcelain_blame() {
 fn a_record_without_a_change_keeps_the_current_path() {
     let out = b"\x1em1\0p1 p2\0Ada\0a@x\x001\0Merge\0\x1ec1\0p1\0Ada\0a@x\x002\0Edit\0\nM\0f.txt\0\x1ec0\0\0Ada\0a@x\x003\0Add\0\nR100\0old.txt\0f.txt\0";
     let rows = parse_follow_log(out, "f.txt");
-    assert_eq!(rows.iter().map(|r| (r.path.as_str(), r.status.as_str())).collect::<Vec<_>>(), [("f.txt", ""), ("f.txt", "M"), ("f.txt", "R")]);
+    assert_eq!(
+        rows.iter().map(|r| (r.path.as_str(), r.status.as_str())).collect::<Vec<_>>(),
+        [("f.txt", ""), ("f.txt", "M"), ("f.txt", "R")]
+    );
     assert_eq!(rows[0].parents, ["p1", "p2"]);
     assert!(rows[2].parents.is_empty());
     assert_eq!(rows[2].old_path.as_deref(), Some("old.txt"));

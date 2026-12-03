@@ -2,14 +2,14 @@
 //! panel's edit of the HEAD message. `git commit -F -`: git applies `commit.cleanup`, the hooks
 //! and signing; hook output streams to Activity, a failing hook is `HookFailed`.
 
-use crate::api::{blocking, Api};
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::api::{Api, blocking};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::git::{GitCli, GitInvocation};
 use crate::journal::UndoKind;
 use crate::status::EntryKind;
 use crate::write::types::{Expect, WriteResult};
-use crate::write::{head_state, run_write, Plan, Pre, WriteCx, WriteIntent};
+use crate::write::{Plan, Pre, WriteCx, WriteIntent, head_state, run_write};
 use serde::Serialize;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -110,10 +110,14 @@ impl Commit {
 
 /// "Resolve 2 conflicted files first" (the disabled reason).
 /// Amend at the "about to commit" Edit stop before any piece is committed.
-pub(crate) const AMEND_AT_EDIT_STOP: &str = "Nothing to amend yet: this commit's changes are staged. Commit them, or Continue.";
+pub(crate) const AMEND_AT_EDIT_STOP: &str =
+    "Nothing to amend yet: this commit's changes are staged. Commit them, or Continue.";
 
 fn resolve_first(n: usize) -> GbError {
-    GbError::new(GbErrorKind::InvalidInput, format!("Resolve {n} conflicted {} first", if n == 1 { "file" } else { "files" }))
+    GbError::new(
+        GbErrorKind::InvalidInput,
+        format!("Resolve {n} conflicted {} first", if n == 1 { "file" } else { "files" }),
+    )
 }
 
 impl WriteIntent for Commit {
@@ -142,7 +146,9 @@ impl WriteIntent for Commit {
         // --- an Edit stop takes commits (its pieces) ---
         let (edit_stop, edit_base) = match pre.before.in_progress {
             Some("rebase") => match crate::in_progress::read(pre.root)? {
-                Some(crate::in_progress::InProgress::Rebase { edit_stop: Some(_), conflicted: 0, edit_base, .. }) => (true, edit_base),
+                Some(crate::in_progress::InProgress::Rebase {
+                    edit_stop: Some(_), conflicted: 0, edit_base, ..
+                }) => (true, edit_base),
                 _ => (false, None),
             },
             _ => (false, None),
@@ -169,7 +175,10 @@ impl WriteIntent for Commit {
             return Err(GbError::new(GbErrorKind::InvalidInput, "Write a commit summary"));
         }
         if self.amend && (self.stage_all || pre.before.head.oid.is_none()) {
-            return Err(GbError::new(GbErrorKind::InvalidInput, if self.stage_all { "Amend doesn't stage everything" } else { "Nothing to amend" }));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                if self.stage_all { "Amend doesn't stage everything" } else { "Nothing to amend" },
+            ));
         }
         let merging = pre.before.in_progress == Some("merge");
         if merging && self.amend {
@@ -183,7 +192,8 @@ impl WriteIntent for Commit {
         }
         // A merge commits even with nothing staged (its result may equal HEAD's tree).
         if !self.amend && !merging {
-            let staged = entries.iter().any(|e| matches!(e.kind, EntryKind::Ordinary | EntryKind::Renamed) && e.index != '.');
+            let staged =
+                entries.iter().any(|e| matches!(e.kind, EntryKind::Ordinary | EntryKind::Renamed) && e.index != '.');
             let changed = entries.iter().any(|e| e.kind != EntryKind::Ignored);
             if !(staged || self.stage_all && changed) {
                 return Err(GbError::new(GbErrorKind::InvalidInput, "Nothing to commit"));
@@ -255,18 +265,42 @@ impl WriteIntent for EditHeadMessage {
         Ok(Plan::default())
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<CommitOutcome, GbError> {
-        let inv = cx.git(["commit", "-q", "--amend", "--only", "--allow-empty", "-F", "-"]).stdin(self.message.clone().into_bytes());
+        let inv = cx
+            .git(["commit", "-q", "--amend", "--only", "--allow-empty", "-F", "-"])
+            .stdin(self.message.clone().into_bytes());
         cx.run_git(inv).await?;
         Ok(CommitOutcome { oid: head_oid(cx.root)? })
     }
 }
 
 #[allow(clippy::too_many_arguments)] // the request's fields, as dispatch passes them
-pub(crate) async fn commit(api: &Api, repo: u32, worktree: &str, summary: String, description: String, amend: bool, stage_all: bool, expect: Expect) -> Result<WriteResult<CommitOutcome>, GbError> {
-    run_write(api, repo, worktree, expect, Commit { summary, description, amend, stage_all, detached: OnceLock::new(), paused: OnceLock::new() }).await
+pub(crate) async fn commit(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    summary: String,
+    description: String,
+    amend: bool,
+    stage_all: bool,
+    expect: Expect,
+) -> Result<WriteResult<CommitOutcome>, GbError> {
+    run_write(
+        api,
+        repo,
+        worktree,
+        expect,
+        Commit { summary, description, amend, stage_all, detached: OnceLock::new(), paused: OnceLock::new() },
+    )
+    .await
 }
 
-pub(crate) async fn edit_head_message(api: &Api, repo: u32, worktree: &str, message: String, expect: Expect) -> Result<WriteResult<CommitOutcome>, GbError> {
+pub(crate) async fn edit_head_message(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    message: String,
+    expect: Expect,
+) -> Result<WriteResult<CommitOutcome>, GbError> {
     run_write(api, repo, worktree, expect, EditHeadMessage { message, detached: OnceLock::new() }).await
 }
 
@@ -277,7 +311,10 @@ pub(crate) async fn head_on_upstream(root: &Path) -> Result<Option<String>, GbEr
     blocking(move || {
         let repo = gix::open(&root).map_err(gix_err)?;
         let Some(branch) = head_state(&repo)?.branch else { return Ok(None) };
-        let Some((upstream, _, _)) = crate::shelldata::upstream_ref(&crate::shelldata::fresh_config(&repo), &branch) else { return Ok(None) };
+        let Some((upstream, _, _)) = crate::shelldata::upstream_ref(&crate::shelldata::fresh_config(&repo), &branch)
+        else {
+            return Ok(None);
+        };
         let head = repo.head_id().map_err(gix_err)?.detach();
         let Some(up) = crate::write::refs::read_ref(&repo, &upstream)? else { return Ok(None) };
         let up = gix::ObjectId::from_hex(up.as_bytes()).map_err(gix_err)?;
@@ -307,7 +344,15 @@ pub(crate) async fn identity(cli: &GitCli, root: &Path) -> Result<Option<CommitI
 pub(crate) async fn identity_in(cli: &GitCli, inv: GitInvocation) -> Result<Option<CommitIdentity>, GbError> {
     match cli.run(inv).await {
         Ok(out) => Ok(parse_ident(&String::from_utf8_lossy(&out.stdout))),
-        Err(e) if e.stderr.as_deref().is_some_and(|s| ["identity unknown", "auto-detect", "empty ident", "no email was given", "no name was given"].iter().any(|m| s.contains(m))) => Ok(None),
+        Err(e)
+            if e.stderr.as_deref().is_some_and(|s| {
+                ["identity unknown", "auto-detect", "empty ident", "no email was given", "no name was given"]
+                    .iter()
+                    .any(|m| s.contains(m))
+            }) =>
+        {
+            Ok(None)
+        }
         Err(e) => Err(e),
     }
 }

@@ -46,13 +46,26 @@ fn worktree_of(gd: &Path) -> Option<String> {
 }
 
 fn mtime(p: &Path) -> i64 {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0)
+    std::fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 fn describe(dir: &Path, gd: &Path) -> ScannedRepo {
-    let branch = std::fs::read_to_string(gd.join("HEAD")).ok().and_then(|h| h.trim().strip_prefix("ref: refs/heads/").map(String::from));
+    let branch = std::fs::read_to_string(gd.join("HEAD"))
+        .ok()
+        .and_then(|h| h.trim().strip_prefix("ref: refs/heads/").map(String::from));
     let modified = ["index", "HEAD", "logs/HEAD"].iter().map(|f| mtime(&gd.join(f))).max().unwrap_or(0);
-    ScannedRepo { path: dir.display().to_string(), name: dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), branch, modified, worktree_of: worktree_of(gd) }
+    ScannedRepo {
+        path: dir.display().to_string(),
+        name: dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        branch,
+        modified,
+        worktree_of: worktree_of(gd),
+    }
 }
 
 /// Non-hidden subdirectories of `dir`, in no particular order. A directory that can't be read
@@ -163,9 +176,17 @@ mod tests {
         std::fs::create_dir_all(a.path().join(".git/modules/vendored")).unwrap();
         std::fs::write(a.path().join(".git/modules/vendored/HEAD"), "ref: refs/heads/main\n").unwrap();
         std::fs::create_dir_all(&sub).unwrap();
-        std::fs::write(sub.join(".git"), format!("gitdir: {}\n", a.path().join(".git/modules/vendored").display())).unwrap();
+        std::fs::write(sub.join(".git"), format!("gitdir: {}\n", a.path().join(".git/modules/vendored").display()))
+            .unwrap();
         let found = scan_repos(root.path());
-        let of = |end: &str| found.iter().find(|r| Path::new(&r.path).ends_with(end)).unwrap_or_else(|| panic!("{end}: {found:?}")).worktree_of.clone();
+        let of = |end: &str| {
+            found
+                .iter()
+                .find(|r| Path::new(&r.path).ends_with(end))
+                .unwrap_or_else(|| panic!("{end}: {found:?}"))
+                .worktree_of
+                .clone()
+        };
         assert_eq!(of("shop/wt-feature"), Some("repo".into()));
         assert_eq!(of("shop/repo"), None);
         assert_eq!(of("shop/vendored"), None);

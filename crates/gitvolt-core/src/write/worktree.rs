@@ -47,7 +47,9 @@ pub struct WorktreeAdded {
 pub enum WorktreeRemoveOutcome {
     Removed,
     /// git refused: uncommitted or untracked changes. The UI asks again, then sends `force`.
-    NeedsForce { reason: String },
+    NeedsForce {
+        reason: String,
+    },
 }
 
 async fn main_root(root: &Path) -> Result<PathBuf, GbError> {
@@ -91,7 +93,9 @@ impl WriteIntent for WorktreeAdd {
         if self.path.exists() && std::fs::read_dir(&self.path).map(|mut d| d.next().is_some()).unwrap_or(true) {
             return Err(GbError::new(GbErrorKind::InvalidInput, "That directory isn't empty"));
         }
-        let (WorktreeBranch::Existing { name } | WorktreeBranch::New { name, .. } | WorktreeBranch::Remote { name, .. }) = &self.branch;
+        let (WorktreeBranch::Existing { name }
+        | WorktreeBranch::New { name, .. }
+        | WorktreeBranch::Remote { name, .. }) = &self.branch;
         // Read before any await: a gix repository isn't `Send`.
         let exists = {
             let repo = gix::open(pre.root).map_err(crate::error::gix_err)?;
@@ -105,14 +109,21 @@ impl WriteIntent for WorktreeAdd {
                 let list = crate::worktree::list_worktrees(pre.root).await?;
                 let full = format!("refs/heads/{name}");
                 if let Some(w) = list.iter().find(|w| w.branch.as_deref() == Some(full.as_str())) {
-                    let main = list.iter().find(|m| m.is_main).map(|m| m.path.clone()).unwrap_or_else(|| pre.h.workdir.clone());
+                    let main = list
+                        .iter()
+                        .find(|m| m.is_main)
+                        .map(|m| m.path.clone())
+                        .unwrap_or_else(|| pre.h.workdir.clone());
                     return Err(GbError::checked_out_elsewhere(name, &display_worktree(&main, &w.path)));
                 }
             }
             WorktreeBranch::New { name, .. } | WorktreeBranch::Remote { name, .. } => {
                 valid_name(name)?;
                 if exists {
-                    return Err(GbError::new(GbErrorKind::InvalidInput, format!("A branch named {name} already exists")));
+                    return Err(GbError::new(
+                        GbErrorKind::InvalidInput,
+                        format!("A branch named {name} already exists"),
+                    ));
                 }
             }
         }
@@ -129,16 +140,34 @@ impl WriteIntent for WorktreeAdd {
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<WorktreeAdded, GbError> {
         let path = self.path.display().to_string();
         let args: Vec<String> = match &self.branch {
-            WorktreeBranch::Existing { name } => vec!["worktree".into(), "add".into(), "--".into(), path.clone(), name.clone()],
-            WorktreeBranch::New { name, at } => vec!["worktree".into(), "add".into(), "-b".into(), name.clone(), "--".into(), path.clone(), at.clone()],
-            WorktreeBranch::Remote { remote, branch, name } => vec!["worktree".into(), "add".into(), "--track".into(), "-b".into(), name.clone(), "--".into(), path.clone(), format!("refs/remotes/{remote}/{branch}")],
+            WorktreeBranch::Existing { name } => {
+                vec!["worktree".into(), "add".into(), "--".into(), path.clone(), name.clone()]
+            }
+            WorktreeBranch::New { name, at } => {
+                vec!["worktree".into(), "add".into(), "-b".into(), name.clone(), "--".into(), path.clone(), at.clone()]
+            }
+            WorktreeBranch::Remote { remote, branch, name } => vec![
+                "worktree".into(),
+                "add".into(),
+                "--track".into(),
+                "-b".into(),
+                name.clone(),
+                "--".into(),
+                path.clone(),
+                format!("refs/remotes/{remote}/{branch}"),
+            ],
         };
         let inv = cx.git(args);
         cx.run_git(inv).await?;
         for k in [ChangeKind::Head, ChangeKind::Refs, ChangeKind::Config] {
             cx.touch(k);
         }
-        Ok(WorktreeAdded { path: crate::platform::fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone()).display().to_string() })
+        Ok(WorktreeAdded {
+            path: crate::platform::fs::canonicalize(&self.path)
+                .unwrap_or_else(|_| self.path.clone())
+                .display()
+                .to_string(),
+        })
     }
 }
 
@@ -185,7 +214,12 @@ impl WriteIntent for WorktreeRemove {
         cx.touch(ChangeKind::Head);
         match cx.run_git(inv).await {
             Ok(_) => Ok(WorktreeRemoveOutcome::Removed),
-            Err(e) if !self.force && e.stderr.as_deref().is_some_and(|s| s.contains("contains modified or untracked files")) => Ok(WorktreeRemoveOutcome::NeedsForce { reason: "It has changes that aren't committed".into() }),
+            Err(e)
+                if !self.force
+                    && e.stderr.as_deref().is_some_and(|s| s.contains("contains modified or untracked files")) =>
+            {
+                Ok(WorktreeRemoveOutcome::NeedsForce { reason: "It has changes that aren't committed".into() })
+            }
             Err(e) => Err(e),
         }
     }
@@ -215,8 +249,8 @@ pub(crate) async fn shown(root: &Path, path: &Path) -> String {
 mod tests {
     use super::suggest_worktree_path;
     use crate::error::GbErrorKind;
-    use crate::testing::write::{identity, open, send, wt, WriteEnv};
     use crate::testing::TestRepo;
+    use crate::testing::write::{WriteEnv, identity, open, send, wt};
     use serde_json::json;
     use std::path::{Path, PathBuf};
 
@@ -254,13 +288,28 @@ mod tests {
         let head = r.git(&["rev-parse", "HEAD"]);
         let (a, b, c) = (r.root().join("repo-topic"), r.root().join("repo-new"), r.root().join("repo-remote-only"));
         let out = send(&env.api, add(id, &r, &a, json!({"kind": "existing", "name": "topic"}))).await.unwrap();
-        assert_eq!(out["outcome"]["path"].as_str(), Some(crate::platform::fs::canonicalize(&a).unwrap().display().to_string().as_str()));
+        assert_eq!(
+            out["outcome"]["path"].as_str(),
+            Some(crate::platform::fs::canonicalize(&a).unwrap().display().to_string().as_str())
+        );
         send(&env.api, add(id, &r, &b, json!({"kind": "new", "name": "made/here", "at": head}))).await.unwrap();
-        send(&env.api, add(id, &r, &c, json!({"kind": "remote", "remote": "origin", "branch": "remote-only", "name": "remote-only"}))).await.unwrap();
+        send(
+            &env.api,
+            add(
+                id,
+                &r,
+                &c,
+                json!({"kind": "remote", "remote": "origin", "branch": "remote-only", "name": "remote-only"}),
+            ),
+        )
+        .await
+        .unwrap();
         assert_eq!(r.git_in(&a, &["symbolic-ref", "HEAD"]), "refs/heads/topic");
         assert_eq!(r.git_in(&b, &["symbolic-ref", "HEAD"]), "refs/heads/made/here");
         assert_eq!(r.git_in(&c, &["rev-parse", "--abbrev-ref", "remote-only@{upstream}"]), "origin/remote-only");
-        let s = send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
+        let s = send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}}))
+            .await
+            .unwrap();
         assert!(s["undo"].is_null(), "worktree operations aren't journaled");
     }
 
@@ -277,10 +326,26 @@ mod tests {
         assert_ne!(r.git(&["rev-parse", "refs/heads/origin/remote-only"]), remote);
         let id = open(&env.api, &r).await;
         let c = r.root().join("repo-remote-only");
-        send(&env.api, add(id, &r, &c, json!({"kind": "remote", "remote": "origin", "branch": "remote-only", "name": "remote-only"}))).await.unwrap();
+        send(
+            &env.api,
+            add(
+                id,
+                &r,
+                &c,
+                json!({"kind": "remote", "remote": "origin", "branch": "remote-only", "name": "remote-only"}),
+            ),
+        )
+        .await
+        .unwrap();
         assert_eq!(r.git_in(&c, &["rev-parse", "HEAD"]), remote);
-        assert_eq!(r.git_in(&c, &["rev-parse", "--symbolic-full-name", "remote-only@{upstream}"]), "refs/remotes/origin/remote-only");
-        assert_eq!((r.git(&["config", "branch.remote-only.remote"]), r.git(&["config", "branch.remote-only.merge"])), ("origin".to_string(), "refs/heads/remote-only".to_string()));
+        assert_eq!(
+            r.git_in(&c, &["rev-parse", "--symbolic-full-name", "remote-only@{upstream}"]),
+            "refs/remotes/origin/remote-only"
+        );
+        assert_eq!(
+            (r.git(&["config", "branch.remote-only.remote"]), r.git(&["config", "branch.remote-only.merge"])),
+            ("origin".to_string(), "refs/heads/remote-only".to_string())
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -289,11 +354,21 @@ mod tests {
         let r = repo();
         r.add_worktree("t", "topic");
         let id = open(&env.api, &r).await;
-        let e = send(&env.api, add(id, &r, &r.root().join("again"), json!({"kind": "existing", "name": "topic"}))).await.unwrap_err();
-        assert_eq!(serde_json::to_value(&e).unwrap()["detail"], json!({"kind": "checkedOutElsewhere", "branch": "topic", "worktree": "../wt-t"}));
+        let e = send(&env.api, add(id, &r, &r.root().join("again"), json!({"kind": "existing", "name": "topic"})))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            serde_json::to_value(&e).unwrap()["detail"],
+            json!({"kind": "checkedOutElsewhere", "branch": "topic", "worktree": "../wt-t"})
+        );
         let used = r.root().join("used");
         std::fs::create_dir_all(used.join("x")).unwrap();
-        let e = send(&env.api, add(id, &r, &used, json!({"kind": "new", "name": "n", "at": r.git(&["rev-parse", "HEAD"])}))).await.unwrap_err();
+        let e = send(
+            &env.api,
+            add(id, &r, &used, json!({"kind": "new", "name": "n", "at": r.git(&["rev-parse", "HEAD"])})),
+        )
+        .await
+        .unwrap_err();
         assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "That directory isn't empty"));
         assert!(r.try_git(&["rev-parse", "--verify", "-q", "refs/heads/n"]).is_err());
     }
@@ -346,7 +421,19 @@ mod tests {
         let r = repo();
         let id = open(&env.api, &r).await;
         std::fs::create_dir_all(r.root().join("repo-feature-x")).unwrap();
-        let v = send(&env.api, json!({"method": "suggestWorktreePath", "params": {"repo": id, "branch": "feature/x"}})).await.unwrap();
-        assert_eq!(v.as_str(), Some(crate::platform::fs::canonicalize(r.root()).unwrap().join("repo-feature-x-2").display().to_string().as_str()));
+        let v = send(&env.api, json!({"method": "suggestWorktreePath", "params": {"repo": id, "branch": "feature/x"}}))
+            .await
+            .unwrap();
+        assert_eq!(
+            v.as_str(),
+            Some(
+                crate::platform::fs::canonicalize(r.root())
+                    .unwrap()
+                    .join("repo-feature-x-2")
+                    .display()
+                    .to_string()
+                    .as_str()
+            )
+        );
     }
 }

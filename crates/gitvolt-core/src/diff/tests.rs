@@ -1,6 +1,6 @@
 use super::*;
 use crate::log::CommandLog;
-use crate::testing::{fixtures, isolated_git_env, TestRepo};
+use crate::testing::{TestRepo, fixtures, isolated_git_env};
 use std::sync::Arc;
 
 fn cli() -> GitCli {
@@ -24,7 +24,11 @@ fn parses_raw_and_numstat_with_renames_binary_and_newlines() {
     let z = "0".repeat(40);
     let raw = format!(
         ":100644 100644 {a} {b} R073\0a.txt\0b new.txt\0:100644 100644 {c} {d} M\0bin.dat\0:000000 100644 {z} {e} A\0new\nline.txt\0:160000 160000 {a} {b} M\0sub\01\t0\t\0a.txt\0b new.txt\0-\t-\tbin.dat\01\t0\tnew\nline.txt\01\t1\tsub\0",
-        a = o('a'), b = o('b'), c = o('c'), d = o('d'), e = o('e'),
+        a = o('a'),
+        b = o('b'),
+        c = o('c'),
+        d = o('d'),
+        e = o('e'),
     );
     let ch = parse_raw_numstat(raw.as_bytes()).unwrap();
     assert_eq!(ch.len(), 4);
@@ -52,7 +56,18 @@ async fn rename_commit_lists_every_change_with_its_blob_sources() {
     statuses.sort();
     assert_eq!(
         statuses,
-        vec![("big.txt", "A"), ("crlf.txt", "M"), ("data.bin", "M"), ("dir with space/\u{fc}n\u{ef}.txt", "A"), ("docs/manual.txt", "R"), ("icon.svg", "M"), ("logo.png", "M"), ("old.txt", "D"), ("src/app.php", "M"), ("ws.txt", "M")]
+        vec![
+            ("big.txt", "A"),
+            ("crlf.txt", "M"),
+            ("data.bin", "M"),
+            ("dir with space/\u{fc}n\u{ef}.txt", "A"),
+            ("docs/manual.txt", "R"),
+            ("icon.svg", "M"),
+            ("logo.png", "M"),
+            ("old.txt", "D"),
+            ("src/app.php", "M"),
+            ("ws.txt", "M")
+        ]
     );
     let f = by_path(&list);
     assert_eq!(f["docs/manual.txt"].old_path.as_deref(), Some("docs/guide.txt"));
@@ -68,9 +83,11 @@ async fn rename_commit_lists_every_change_with_its_blob_sources() {
 async fn merge_commit_diffs_against_chosen_parent() {
     let (r, repo) = setup();
     let head = r.git(&["rev-parse", "HEAD"]);
-    let first = file_list(&repo, &cli(), r.path(), &DiffSpec::Commit { id: head.clone(), parent: 0 }, None).await.unwrap();
+    let first =
+        file_list(&repo, &cli(), r.path(), &DiffSpec::Commit { id: head.clone(), parent: 0 }, None).await.unwrap();
     assert_eq!(first.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["feature.txt"]);
-    let second = file_list(&repo, &cli(), r.path(), &DiffSpec::Commit { id: head.clone(), parent: 1 }, None).await.unwrap();
+    let second =
+        file_list(&repo, &cli(), r.path(), &DiffSpec::Commit { id: head.clone(), parent: 1 }, None).await.unwrap();
     assert_eq!(second.files.len(), 10);
     assert!(second.files.iter().all(|f| f.path != "feature.txt"));
     let err = file_list(&repo, &cli(), r.path(), &DiffSpec::Commit { id: head, parent: 2 }, None).await.unwrap_err();
@@ -91,13 +108,20 @@ async fn compare_matches_the_direct_diff_and_rejects_non_ids() {
     let (r, repo) = setup();
     let root = r.git(&["rev-list", "--max-parents=0", "HEAD"]);
     let rename = r.git(&["rev-parse", "HEAD^1"]);
-    let cmp = file_list(&repo, &cli(), r.path(), &DiffSpec::Compare { from: root.clone(), to: rename.clone() }, None).await.unwrap();
-    let direct = file_list(&repo, &cli(), r.path(), &DiffSpec::Commit { id: rename.clone(), parent: 0 }, None).await.unwrap();
+    let cmp = file_list(&repo, &cli(), r.path(), &DiffSpec::Compare { from: root.clone(), to: rename.clone() }, None)
+        .await
+        .unwrap();
+    let direct =
+        file_list(&repo, &cli(), r.path(), &DiffSpec::Commit { id: rename.clone(), parent: 0 }, None).await.unwrap();
     assert_eq!(cmp.files, direct.files);
-    let back = file_list(&repo, &cli(), r.path(), &DiffSpec::Compare { from: rename.clone(), to: root }, None).await.unwrap();
+    let back =
+        file_list(&repo, &cli(), r.path(), &DiffSpec::Compare { from: rename.clone(), to: root }, None).await.unwrap();
     let f = by_path(&back);
     assert_eq!((f["old.txt"].status.as_str(), f["big.txt"].status.as_str()), ("A", "D"));
-    let bad = file_list(&repo, &cli(), r.path(), &DiffSpec::Compare { from: "--output=/tmp/x".into(), to: rename }, None).await.unwrap_err();
+    let bad =
+        file_list(&repo, &cli(), r.path(), &DiffSpec::Compare { from: "--output=/tmp/x".into(), to: rename }, None)
+            .await
+            .unwrap_err();
     assert_eq!(bad.kind, GbErrorKind::InvalidInput);
 }
 
@@ -106,15 +130,26 @@ async fn wip_lists_staged_unstaged_and_untracked() {
     let (r, repo) = setup();
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
     let name = wt.to_string_lossy().into_owned();
-    let staged = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name.clone(), staged: true }, Some(&wt)).await.unwrap();
+    let staged = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name.clone(), staged: true }, Some(&wt))
+        .await
+        .unwrap();
     assert_eq!(staged.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["src/app.php"]);
     assert!(matches!(staged.files[0].new, BlobSource::Object { .. }), "the staged side is the index blob");
-    let unstaged = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name.clone(), staged: false }, Some(&wt)).await.unwrap();
-    assert_eq!(unstaged.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["docs/manual.txt", "notes.txt"]);
+    let unstaged =
+        file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name.clone(), staged: false }, Some(&wt))
+            .await
+            .unwrap();
+    assert_eq!(
+        unstaged.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        vec!["docs/manual.txt", "notes.txt"]
+    );
     let worktree = BlobSource::Worktree { worktree: name };
     assert_eq!(unstaged.files[0].new, worktree);
     assert!(matches!(unstaged.files[0].old, BlobSource::Object { .. }), "the unstaged old side is the index blob");
-    assert_eq!((unstaged.files[1].status.as_str(), unstaged.files[1].additions, &unstaged.files[1].new), ("A", Some(1), &worktree));
+    assert_eq!(
+        (unstaged.files[1].status.as_str(), unstaged.files[1].additions, &unstaged.files[1].new),
+        ("A", Some(1), &worktree)
+    );
 }
 
 /// The watcher passes the line counts it already has for untracked files nobody wrote to
@@ -142,7 +177,13 @@ async fn wip_lists_diff_only_the_sides_status_lists() {
     r.git(&["commit", "-q", "-m", "everything"]);
     let log = Arc::new(CommandLog::new(100));
     let cli = GitCli::new(log.clone()).with_env(isolated_git_env());
-    let diffs = |since: u64| log.entries().iter().filter(|e| e.id > since && e.args.iter().any(|a| a == "diff")).map(|e| e.args.contains(&"--cached".to_string())).collect::<Vec<_>>();
+    let diffs = |since: u64| {
+        log.entries()
+            .iter()
+            .filter(|e| e.id > since && e.args.iter().any(|a| a == "diff"))
+            .map(|e| e.args.contains(&"--cached".to_string()))
+            .collect::<Vec<_>>()
+    };
     let lists = async |cli: &GitCli| {
         let since = log.next_id();
         let entries = status(cli, &wt).await.unwrap();
@@ -154,9 +195,17 @@ async fn wip_lists_diff_only_the_sides_status_lists() {
     r.write("u.txt", "untracked\n");
     assert_eq!(lists(&cli).await, (vec![], vec!["u.txt".to_string()], vec![]), "untracked only: still no diff");
     r.write("src/app.php", "changed\n");
-    assert_eq!(lists(&cli).await, (vec![], vec!["src/app.php".to_string(), "u.txt".to_string()], vec![false]), "the unstaged diff alone");
+    assert_eq!(
+        lists(&cli).await,
+        (vec![], vec!["src/app.php".to_string(), "u.txt".to_string()], vec![false]),
+        "the unstaged diff alone"
+    );
     r.git(&["add", "src/app.php"]);
-    assert_eq!(lists(&cli).await, (vec!["src/app.php".to_string()], vec!["u.txt".to_string()], vec![true]), "the staged diff alone");
+    assert_eq!(
+        lists(&cli).await,
+        (vec!["src/app.php".to_string()], vec!["u.txt".to_string()], vec![true]),
+        "the staged diff alone"
+    );
 }
 
 /// The unstaged diff names the tracked paths status found changed (literally: `*` is a file
@@ -188,9 +237,20 @@ async fn the_unstaged_diff_covers_the_paths_status_found_changed() {
     assert_eq!(unstaged.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["*"]);
     let diffs: Vec<Vec<String>> = log.entries().into_iter().filter(|e| e.id >= since).map(|e| e.args).collect();
     assert_eq!(diffs.len(), 1, "{diffs:?}");
-    assert_eq!(diffs[0].iter().skip_while(|a| *a != "--").cloned().collect::<Vec<_>>(), ["--", "*"], "only the changed path");
-    assert!(!diffs[0].iter().any(|a| a.contains("autoRefreshIndex")), "a terminal's diff under a permit: {:?}", diffs[0]);
-    assert!(r.git(&["diff-files", "--name-only"]).lines().count() == 201, "the stat-dirty files weren't read: still stat-dirty, beside `*`");
+    assert_eq!(
+        diffs[0].iter().skip_while(|a| *a != "--").cloned().collect::<Vec<_>>(),
+        ["--", "*"],
+        "only the changed path"
+    );
+    assert!(
+        !diffs[0].iter().any(|a| a.contains("autoRefreshIndex")),
+        "a terminal's diff under a permit: {:?}",
+        diffs[0]
+    );
+    assert!(
+        r.git(&["diff-files", "--name-only"]).lines().count() == 201,
+        "the stat-dirty files weren't read: still stat-dirty, beside `*`"
+    );
 }
 
 #[test]
@@ -210,11 +270,17 @@ async fn commit_against_worktree_mixes_index_and_worktree_sides() {
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
     let name = wt.to_string_lossy().into_owned();
     let root = r.git(&["rev-list", "--max-parents=0", "HEAD"]);
-    let list = file_list(&repo, &cli(), r.path(), &DiffSpec::Worktree { from: root, worktree: name.clone() }, Some(&wt)).await.unwrap();
+    let list =
+        file_list(&repo, &cli(), r.path(), &DiffSpec::Worktree { from: root, worktree: name.clone() }, Some(&wt))
+            .await
+            .unwrap();
     let f = by_path(&list);
     assert_eq!(f["docs/manual.txt"].status, "R");
     assert_eq!(f["docs/manual.txt"].new, BlobSource::Worktree { worktree: name });
-    assert!(matches!(f["src/app.php"].new, BlobSource::Object { .. }), "staged and unchanged since: git names the index blob");
+    assert!(
+        matches!(f["src/app.php"].new, BlobSource::Object { .. }),
+        "staged and unchanged since: git names the index blob"
+    );
     assert!(f.contains_key("feature.txt"));
     assert!(!f.contains_key("notes.txt"), "untracked files aren't part of a commit-vs-worktree diff");
 }
@@ -247,11 +313,24 @@ async fn stat_dirty_unchanged_file_is_not_listed_and_index_is_untouched() {
     let before_bytes = std::fs::read(&index_path).unwrap();
     let before_mtime = std::fs::metadata(&index_path).unwrap().modified().unwrap();
 
-    let wip = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name.clone(), staged: false }, Some(&wt)).await.unwrap();
-    assert!(wip.files.iter().all(|f| f.path != "f.txt"), "stat-dirty but content-identical file must not be listed (Wip): {:?}", wip.files);
+    let wip = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name.clone(), staged: false }, Some(&wt))
+        .await
+        .unwrap();
+    assert!(
+        wip.files.iter().all(|f| f.path != "f.txt"),
+        "stat-dirty but content-identical file must not be listed (Wip): {:?}",
+        wip.files
+    );
 
-    let worktree_diff = file_list(&repo, &cli(), r.path(), &DiffSpec::Worktree { from: root, worktree: name }, Some(&wt)).await.unwrap();
-    assert!(worktree_diff.files.iter().all(|f| f.path != "f.txt"), "stat-dirty but content-identical file must not be listed (Worktree): {:?}", worktree_diff.files);
+    let worktree_diff =
+        file_list(&repo, &cli(), r.path(), &DiffSpec::Worktree { from: root, worktree: name }, Some(&wt))
+            .await
+            .unwrap();
+    assert!(
+        worktree_diff.files.iter().all(|f| f.path != "f.txt"),
+        "stat-dirty but content-identical file must not be listed (Worktree): {:?}",
+        worktree_diff.files
+    );
 
     let after_bytes = std::fs::read(&index_path).unwrap();
     let after_mtime = std::fs::metadata(&index_path).unwrap().modified().unwrap();
@@ -274,11 +353,24 @@ async fn stat_dirty_and_really_changed_file_is_still_listed() {
     r.write("f.txt", "hello\nworld\n");
     bump_mtime(&wt.join("f.txt"));
 
-    let wip = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name.clone(), staged: false }, Some(&wt)).await.unwrap();
-    assert_eq!(wip.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["f.txt"], "a real change must still be listed (Wip)");
+    let wip = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name.clone(), staged: false }, Some(&wt))
+        .await
+        .unwrap();
+    assert_eq!(
+        wip.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        vec!["f.txt"],
+        "a real change must still be listed (Wip)"
+    );
 
-    let worktree_diff = file_list(&repo, &cli(), r.path(), &DiffSpec::Worktree { from: root, worktree: name }, Some(&wt)).await.unwrap();
-    assert!(worktree_diff.files.iter().any(|f| f.path == "f.txt"), "a real change must still be listed (Worktree): {:?}", worktree_diff.files);
+    let worktree_diff =
+        file_list(&repo, &cli(), r.path(), &DiffSpec::Worktree { from: root, worktree: name }, Some(&wt))
+            .await
+            .unwrap();
+    assert!(
+        worktree_diff.files.iter().any(|f| f.path == "f.txt"),
+        "a real change must still be listed (Worktree): {:?}",
+        worktree_diff.files
+    );
 }
 
 /// A binary's numstat is always `-\t-\tpath` (`has_numstat` is
@@ -301,11 +393,24 @@ async fn stat_dirty_unchanged_binary_is_not_listed_and_index_is_untouched() {
     let before_bytes = std::fs::read(&index_path).unwrap();
     let before_mtime = std::fs::metadata(&index_path).unwrap().modified().unwrap();
 
-    let wip = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name.clone(), staged: false }, Some(&wt)).await.unwrap();
-    assert!(wip.files.iter().all(|f| f.path != "f.bin"), "stat-dirty but byte-identical binary must not be listed (Wip): {:?}", wip.files);
+    let wip = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name.clone(), staged: false }, Some(&wt))
+        .await
+        .unwrap();
+    assert!(
+        wip.files.iter().all(|f| f.path != "f.bin"),
+        "stat-dirty but byte-identical binary must not be listed (Wip): {:?}",
+        wip.files
+    );
 
-    let worktree_diff = file_list(&repo, &cli(), r.path(), &DiffSpec::Worktree { from: root, worktree: name }, Some(&wt)).await.unwrap();
-    assert!(worktree_diff.files.iter().all(|f| f.path != "f.bin"), "stat-dirty but byte-identical binary must not be listed (Worktree): {:?}", worktree_diff.files);
+    let worktree_diff =
+        file_list(&repo, &cli(), r.path(), &DiffSpec::Worktree { from: root, worktree: name }, Some(&wt))
+            .await
+            .unwrap();
+    assert!(
+        worktree_diff.files.iter().all(|f| f.path != "f.bin"),
+        "stat-dirty but byte-identical binary must not be listed (Worktree): {:?}",
+        worktree_diff.files
+    );
 
     let after_bytes = std::fs::read(&index_path).unwrap();
     let after_mtime = std::fs::metadata(&index_path).unwrap().modified().unwrap();
@@ -327,11 +432,24 @@ async fn stat_dirty_binary_that_really_changed_is_still_listed() {
     r.write_bytes("f.bin", b"\x00\x01\x02different binary\x00");
     bump_mtime(&wt.join("f.bin"));
 
-    let wip = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name.clone(), staged: false }, Some(&wt)).await.unwrap();
-    assert_eq!(wip.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["f.bin"], "a real binary change must still be listed (Wip)");
+    let wip = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name.clone(), staged: false }, Some(&wt))
+        .await
+        .unwrap();
+    assert_eq!(
+        wip.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        vec!["f.bin"],
+        "a real binary change must still be listed (Wip)"
+    );
 
-    let worktree_diff = file_list(&repo, &cli(), r.path(), &DiffSpec::Worktree { from: root, worktree: name }, Some(&wt)).await.unwrap();
-    assert!(worktree_diff.files.iter().any(|f| f.path == "f.bin"), "a real binary change must still be listed (Worktree): {:?}", worktree_diff.files);
+    let worktree_diff =
+        file_list(&repo, &cli(), r.path(), &DiffSpec::Worktree { from: root, worktree: name }, Some(&wt))
+            .await
+            .unwrap();
+    assert!(
+        worktree_diff.files.iter().any(|f| f.path == "f.bin"),
+        "a real binary change must still be listed (Worktree): {:?}",
+        worktree_diff.files
+    );
 }
 
 /// A binary edited in a commit after `from`, clean in the worktree: `status` calls it clean, but
@@ -347,7 +465,8 @@ async fn worktree_compare_with_an_older_commit_keeps_a_binary_changed_since() {
     let repo = gix::ThreadSafeRepository::discover(r.path()).unwrap();
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
     let name = wt.to_string_lossy().into_owned();
-    let list = file_list(&repo, &cli(), r.path(), &DiffSpec::Worktree { from, worktree: name }, Some(&wt)).await.unwrap();
+    let list =
+        file_list(&repo, &cli(), r.path(), &DiffSpec::Worktree { from, worktree: name }, Some(&wt)).await.unwrap();
     assert_eq!(list.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["f.bin"]);
 }
 
@@ -388,7 +507,9 @@ async fn unmerged_wip_path_is_listed_once() {
     let repo = gix::ThreadSafeRepository::discover(r.path()).unwrap();
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
     let name = wt.to_string_lossy().into_owned();
-    let list = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name.clone(), staged: false }, Some(&wt)).await.unwrap();
+    let list = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name.clone(), staged: false }, Some(&wt))
+        .await
+        .unwrap();
     let matches: Vec<&FileChange> = list.files.iter().filter(|f| f.path == "conflict.txt").collect();
     assert_eq!(matches.len(), 1, "the conflicted path must not appear twice: {:?}", list.files);
     let f = matches[0];
@@ -407,7 +528,8 @@ async fn unmerged_wip_rows_carry_their_conflict_kind() {
     let repo = gix::ThreadSafeRepository::open(r.path()).unwrap();
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
     let name = wt.display().to_string();
-    let list = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name, staged: false }, Some(&wt)).await.unwrap();
+    let list =
+        file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name, staged: false }, Some(&wt)).await.unwrap();
     let c = list.files.iter().find(|f| f.path == "c.txt").unwrap();
     assert_eq!(c.conflict, Some(crate::payload::ConflictKind::BothModified));
     let side = list.files.iter().find(|f| f.path == "side.txt").unwrap();
@@ -421,7 +543,12 @@ async fn dirty_submodule_resolves_to_its_checked_out_head() {
     r.commit_all_as("root", "Ada Lovelace", "ada@example.com");
     let sub_dir = r.path().join("vendor/lib");
     std::fs::create_dir_all(&sub_dir).unwrap();
-    let init = std::process::Command::new("git").args(["init", "-q", "-b", "main"]).current_dir(&sub_dir).envs(isolated_git_env()).output().unwrap();
+    let init = std::process::Command::new("git")
+        .args(["init", "-q", "-b", "main"])
+        .current_dir(&sub_dir)
+        .envs(isolated_git_env())
+        .output()
+        .unwrap();
     assert!(init.status.success(), "{}", String::from_utf8_lossy(&init.stderr));
     std::fs::write(sub_dir.join("f.txt"), "one\n").unwrap();
     commit_in(&sub_dir, "sub one");
@@ -433,10 +560,15 @@ async fn dirty_submodule_resolves_to_its_checked_out_head() {
     let repo = gix::ThreadSafeRepository::discover(r.path()).unwrap();
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
     let name = wt.to_string_lossy().into_owned();
-    let list = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name, staged: false }, Some(&wt)).await.unwrap();
+    let list =
+        file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name, staged: false }, Some(&wt)).await.unwrap();
     let f = list.files.iter().find(|f| f.path == "vendor/lib").unwrap();
     assert!(f.submodule);
-    assert_eq!(f.new, BlobSource::Submodule { oid: oid2 }, "resolved to what's actually checked out, not the null oid git printed");
+    assert_eq!(
+        f.new,
+        BlobSource::Submodule { oid: oid2 },
+        "resolved to what's actually checked out, not the null oid git printed"
+    );
 }
 
 /// A WIP submodule row says what `git status` says of it, and an uninitialised one says so.
@@ -454,11 +586,27 @@ async fn wip_submodule_rows_carry_their_state() {
     let repo = gix::ThreadSafeRepository::open(r.path()).unwrap();
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
     let name = wt.display().to_string();
-    let unstaged = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name.clone(), staged: false }, Some(&wt)).await.unwrap();
+    let unstaged =
+        file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name.clone(), staged: false }, Some(&wt))
+            .await
+            .unwrap();
     let p = unstaged.files.iter().find(|f| f.path == "vendor/parser").unwrap();
-    assert_eq!(p.submodule_state, Some(SubmoduleState { new_commits: true, modified_content: true, untracked_content: true, uninitialized: false }));
-    assert!(unstaged.files.iter().all(|f| f.path != "vendor/theme"), "an uninitialised submodule isn't changed: {:?}", unstaged.files);
-    let staged = file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name, staged: true }, Some(&wt)).await.unwrap();
+    assert_eq!(
+        p.submodule_state,
+        Some(SubmoduleState {
+            new_commits: true,
+            modified_content: true,
+            untracked_content: true,
+            uninitialized: false
+        })
+    );
+    assert!(
+        unstaged.files.iter().all(|f| f.path != "vendor/theme"),
+        "an uninitialised submodule isn't changed: {:?}",
+        unstaged.files
+    );
+    let staged =
+        file_list(&repo, &cli(), r.path(), &DiffSpec::Wip { worktree: name, staged: true }, Some(&wt)).await.unwrap();
     let t = staged.files.iter().find(|f| f.path == "vendor/theme").unwrap();
     assert_eq!(t.submodule_state, Some(SubmoduleState { uninitialized: true, ..Default::default() }));
     // Only a submodule row has a state.
@@ -476,7 +624,9 @@ async fn a_staged_submodule_with_only_edits_inside_isnt_listed_as_unstaged_too()
     let repo = gix::ThreadSafeRepository::open(r.path()).unwrap();
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
     async fn list(repo: &gix::ThreadSafeRepository, root: &Path, wt: &Path, staged: bool) -> FileListPayload {
-        file_list(repo, &cli(), root, &DiffSpec::Wip { worktree: wt.display().to_string(), staged }, Some(wt)).await.unwrap()
+        file_list(repo, &cli(), root, &DiffSpec::Wip { worktree: wt.display().to_string(), staged }, Some(wt))
+            .await
+            .unwrap()
     }
     let unstaged = list(&repo, r.path(), &wt, false).await;
     let p = unstaged.files.iter().find(|f| f.path == "vendor/parser").expect("edits inside, nothing staged: listed");
@@ -486,11 +636,20 @@ async fn a_staged_submodule_with_only_edits_inside_isnt_listed_as_unstaged_too()
     std::fs::write(parser.join("part_0.txt"), "edited\n").unwrap();
     r.git(&["add", "vendor/parser"]);
     assert!(list(&repo, r.path(), &wt, true).await.files.iter().any(|f| f.path == "vendor/parser"));
-    assert!(list(&repo, r.path(), &wt, false).await.files.iter().all(|f| f.path != "vendor/parser"), "not split across both lists");
+    assert!(
+        list(&repo, r.path(), &wt, false).await.files.iter().all(|f| f.path != "vendor/parser"),
+        "not split across both lists"
+    );
     // Moved again past what's staged: that's an unstaged change of its own.
     r.git_in(&parser, &["checkout", "-q", "--detach", "HEAD@{1}"]);
     let again = list(&repo, r.path(), &wt, false).await;
-    assert!(again.files.iter().find(|f| f.path == "vendor/parser").is_some_and(|f| f.submodule_state.is_some_and(|s| s.new_commits)));
+    assert!(
+        again
+            .files
+            .iter()
+            .find(|f| f.path == "vendor/parser")
+            .is_some_and(|f| f.submodule_state.is_some_and(|s| s.new_commits))
+    );
 }
 
 #[test]
@@ -501,7 +660,11 @@ fn submodule_head_is_absent_when_not_checked_out() {
     r.commit("root");
     let empty = r.path().join("vendor/lib");
     std::fs::create_dir_all(&empty).unwrap();
-    assert_eq!(resolve_submodule_head(r.path(), "vendor/lib"), BlobSource::Absent, "must not fall back to the superproject's own HEAD");
+    assert_eq!(
+        resolve_submodule_head(r.path(), "vendor/lib"),
+        BlobSource::Absent,
+        "must not fall back to the superproject's own HEAD"
+    );
     assert_eq!(resolve_submodule_head(r.path(), "nope"), BlobSource::Absent, "path doesn't exist");
 }
 
@@ -511,7 +674,11 @@ fn submodule_head_is_absent_for_a_symlinked_path() {
     let r = TestRepo::new();
     r.commit("root");
     std::os::unix::fs::symlink(".git", r.path().join("linked")).unwrap();
-    assert_eq!(resolve_submodule_head(r.path(), "linked"), BlobSource::Absent, "a symlinked path must not be opened, even if it points at .git");
+    assert_eq!(
+        resolve_submodule_head(r.path(), "linked"),
+        BlobSource::Absent,
+        "a symlinked path must not be opened, even if it points at .git"
+    );
 }
 
 // --- Image format changes (png → webp): one renamed row ---
@@ -523,7 +690,18 @@ fn change(path: &str, status: &str, oid: char) -> FileChange {
         "A" => (BlobSource::Absent, blob),
         _ => (blob.clone(), blob),
     };
-    FileChange { path: path.into(), old_path: None, status: status.into(), additions: None, deletions: None, old, new, submodule: false, conflict: None, submodule_state: None }
+    FileChange {
+        path: path.into(),
+        old_path: None,
+        status: status.into(),
+        additions: None,
+        deletions: None,
+        old,
+        new,
+        submodule: false,
+        conflict: None,
+        submodule_state: None,
+    }
 }
 
 fn rows(files: &[FileChange]) -> Vec<(&str, Option<&str>, &str)> {
@@ -532,18 +710,32 @@ fn rows(files: &[FileChange]) -> Vec<(&str, Option<&str>, &str)> {
 
 #[test]
 fn a_deleted_and_an_added_image_with_the_same_stem_pair_as_a_rename() {
-    let files = vec![change("docs/a.txt", "M", 'c'), change("docs/images/screenshot.png", "D", 'a'), change("docs/images/screenshot.webp", "A", 'b')];
+    let files = vec![
+        change("docs/a.txt", "M", 'c'),
+        change("docs/images/screenshot.png", "D", 'a'),
+        change("docs/images/screenshot.webp", "A", 'b'),
+    ];
     let paired = pair_image_conversions(files);
-    assert_eq!(rows(&paired), vec![("docs/a.txt", None, "M"), ("docs/images/screenshot.webp", Some("docs/images/screenshot.png"), "R")]);
+    assert_eq!(
+        rows(&paired),
+        vec![("docs/a.txt", None, "M"), ("docs/images/screenshot.webp", Some("docs/images/screenshot.png"), "R")]
+    );
     assert_eq!(paired[1].old, BlobSource::Object { oid: "a".repeat(40) }, "old: the deleted blob");
     assert_eq!(paired[1].new, BlobSource::Object { oid: "b".repeat(40) }, "new: the added blob");
 }
 
 #[test]
 fn every_image_type_the_image_diff_shows_pairs_in_any_case() {
-    for (from, to) in [("png", "webp"), ("JPG", "avif"), ("jpeg", "gif"), ("bmp", "ico"), ("svg", "png"), ("png", "SVG")] {
-        let paired = pair_image_conversions(vec![change(&format!("i.{to}"), "A", 'b'), change(&format!("i.{from}"), "D", 'a')]);
-        assert_eq!(rows(&paired), vec![(format!("i.{to}").as_str(), Some(format!("i.{from}").as_str()), "R")], "{from} → {to}");
+    for (from, to) in
+        [("png", "webp"), ("JPG", "avif"), ("jpeg", "gif"), ("bmp", "ico"), ("svg", "png"), ("png", "SVG")]
+    {
+        let paired =
+            pair_image_conversions(vec![change(&format!("i.{to}"), "A", 'b'), change(&format!("i.{from}"), "D", 'a')]);
+        assert_eq!(
+            rows(&paired),
+            vec![(format!("i.{to}").as_str(), Some(format!("i.{from}").as_str()), "R")],
+            "{from} → {to}"
+        );
     }
 }
 
@@ -558,7 +750,12 @@ fn an_svg_side_keeps_its_line_count() {
 
 #[test]
 fn images_in_different_folders_or_with_other_stems_stay_apart() {
-    let apart = vec![change("a/shot.png", "D", 'a'), change("b/shot.webp", "A", 'b'), change("x.png", "D", 'c'), change("y.webp", "A", 'd')];
+    let apart = vec![
+        change("a/shot.png", "D", 'a'),
+        change("b/shot.webp", "A", 'b'),
+        change("x.png", "D", 'c'),
+        change("y.webp", "A", 'd'),
+    ];
     assert_eq!(pair_image_conversions(apart.clone()), apart);
 }
 
@@ -614,8 +811,14 @@ async fn a_commit_converting_an_image_lists_one_renamed_row() {
     let id = r.git(&["rev-parse", "HEAD"]);
     let list = file_list(&repo, &cli(), r.path(), &DiffSpec::Commit { id, parent: 0 }, None).await.unwrap();
     assert_eq!(rows(&list.files), vec![("docs/images/screenshot.webp", Some("docs/images/screenshot.png"), "R")]);
-    assert_eq!(list.files[0].old, BlobSource::Object { oid: r.git(&["rev-parse", "HEAD^:docs/images/screenshot.png"]) });
-    assert_eq!(list.files[0].new, BlobSource::Object { oid: r.git(&["rev-parse", "HEAD:docs/images/screenshot.webp"]) });
+    assert_eq!(
+        list.files[0].old,
+        BlobSource::Object { oid: r.git(&["rev-parse", "HEAD^:docs/images/screenshot.png"]) }
+    );
+    assert_eq!(
+        list.files[0].new,
+        BlobSource::Object { oid: r.git(&["rev-parse", "HEAD:docs/images/screenshot.webp"]) }
+    );
 }
 
 #[tokio::test]
@@ -636,13 +839,19 @@ async fn wip_pairs_within_one_stage_only() {
     // b: the deletion staged, the new file not: two rows, one in each list.
     r.git(&["rm", "-q", "b.png"]);
     r.write_bytes("b.webp", &webp());
-    let (staged, unstaged) = (file_list(&repo, &c, r.path(), &wip(true), Some(&wt)).await.unwrap(), file_list(&repo, &c, r.path(), &wip(false), Some(&wt)).await.unwrap());
+    let (staged, unstaged) = (
+        file_list(&repo, &c, r.path(), &wip(true), Some(&wt)).await.unwrap(),
+        file_list(&repo, &c, r.path(), &wip(false), Some(&wt)).await.unwrap(),
+    );
     assert_eq!(rows(&staged.files), vec![("b.png", None, "D")]);
     assert_eq!(rows(&unstaged.files), vec![("a.webp", Some("a.png"), "R"), ("b.webp", None, "A")]);
     assert_eq!(unstaged.files[0].new, BlobSource::Worktree { worktree: name.clone() });
     // Staging a's two halves pairs them in the staged list instead.
     r.git(&["add", "-A", "--", "a.png", "a.webp"]);
-    let (staged, unstaged) = (file_list(&repo, &c, r.path(), &wip(true), Some(&wt)).await.unwrap(), file_list(&repo, &c, r.path(), &wip(false), Some(&wt)).await.unwrap());
+    let (staged, unstaged) = (
+        file_list(&repo, &c, r.path(), &wip(true), Some(&wt)).await.unwrap(),
+        file_list(&repo, &c, r.path(), &wip(false), Some(&wt)).await.unwrap(),
+    );
     assert_eq!(rows(&staged.files), vec![("a.webp", Some("a.png"), "R"), ("b.png", None, "D")]);
     assert_eq!(rows(&unstaged.files), vec![("b.webp", None, "A")]);
 }

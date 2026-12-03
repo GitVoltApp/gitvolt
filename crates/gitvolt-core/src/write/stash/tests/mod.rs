@@ -1,8 +1,8 @@
 use super::user_message;
 use crate::error::GbErrorKind;
-use crate::testing::state::RepoState;
-use crate::testing::write::{identity, open, send, wt, WriteEnv};
 use crate::testing::TestRepo;
+use crate::testing::state::RepoState;
+use crate::testing::write::{WriteEnv, identity, open, send, wt};
 use serde_json::json;
 
 mod add_to_latest;
@@ -44,16 +44,21 @@ async fn journal(api: &crate::api::Api, id: u32, r: &TestRepo) -> serde_json::Va
 
 async fn undo_redo(api: &crate::api::Api, id: u32, r: &TestRepo, before: &RepoState, after_check: impl Fn(&RepoState)) {
     let s = journal(api, id, r).await;
-    send(api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(r), "entry": s["undo"]["entry"]}})).await.unwrap();
+    send(api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(r), "entry": s["undo"]["entry"]}}))
+        .await
+        .unwrap();
     assert_eq!(&RepoState::capture(r), before, "undo");
     let s = journal(api, id, r).await;
-    send(api, json!({"method": "redo", "params": {"repo": id, "worktree": wt(r), "entry": s["redo"]["entry"]}})).await.unwrap();
+    send(api, json!({"method": "redo", "params": {"repo": id, "worktree": wt(r), "entry": s["redo"]["entry"]}}))
+        .await
+        .unwrap();
     after_check(&RepoState::capture(r));
 }
 
 /// The files the newest stash holds: its worktree side's and its untracked files'.
 fn stashed(r: &TestRepo) -> Vec<String> {
-    let mut out: Vec<String> = r.git(&["diff", "--name-only", "--no-renames", "stash@{0}^1", "stash@{0}"]).lines().map(String::from).collect();
+    let mut out: Vec<String> =
+        r.git(&["diff", "--name-only", "--no-renames", "stash@{0}^1", "stash@{0}"]).lines().map(String::from).collect();
     if let Ok(u) = r.try_git(&["ls-tree", "-r", "--name-only", "stash@{0}^3"]) {
         out.extend(u.lines().map(String::from));
     }
@@ -82,20 +87,37 @@ fn mixed() -> TestRepo {
     }
     r.write("n.txt", "n\n");
     r.write("d/y.txt", "y\n");
-    assert_eq!(r.git(&["status", "--porcelain", "-uall"]), "MM d/x.txt\nMM m.txt\nM  o.txt\nM  s.txt\n M u.txt\n?? d/y.txt\n?? n.txt");
+    assert_eq!(
+        r.git(&["status", "--porcelain", "-uall"]),
+        "MM d/x.txt\nMM m.txt\nM  o.txt\nM  s.txt\n M u.txt\n?? d/y.txt\n?? n.txt"
+    );
     r
 }
 
-async fn stash_part(api: &crate::api::Api, id: u32, r: &TestRepo, paths: &[&str], part: &str) -> Result<serde_json::Value, crate::error::GbError> {
+async fn stash_part(
+    api: &crate::api::Api,
+    id: u32,
+    r: &TestRepo,
+    paths: &[&str],
+    part: &str,
+) -> Result<serde_json::Value, crate::error::GbError> {
     send(api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(r), "message": "", "paths": paths, "part": part}})).await
 }
 
 async fn pop_top(api: &crate::api::Api, id: u32, r: &TestRepo) {
-    let out = send(api, json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(r), "oid": top(r), "pop": true}})).await.unwrap();
+    let out = send(
+        api,
+        json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(r), "oid": top(r), "pop": true}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(out["outcome"]["status"], "applied");
 }
 
 /// The newest stash's index part and worktree part, each as `git diff --name-status`.
 fn parts(r: &TestRepo) -> (String, String) {
-    (r.git(&["diff", "--name-status", "--no-renames", "stash@{0}^1", "stash@{0}^2"]), r.git(&["diff", "--name-status", "--no-renames", "stash@{0}^2", "stash@{0}"]))
+    (
+        r.git(&["diff", "--name-status", "--no-renames", "stash@{0}^1", "stash@{0}^2"]),
+        r.git(&["diff", "--name-status", "--no-renames", "stash@{0}^2", "stash@{0}"]),
+    )
 }

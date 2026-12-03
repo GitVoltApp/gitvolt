@@ -11,17 +11,17 @@
 //!   came first, and says which merge is left. Once the user has made that merge, Finish again
 //!   skips every target the branch is already in.
 
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::git::{GitCli, GitInvocation};
 use crate::journal::{RefMove, UndoKind};
-use crate::write::config::{self, quiet_exit, BranchConfig};
+use crate::write::config::{self, BranchConfig, quiet_exit};
 use crate::write::names::{branch_name_error, tag_name_error};
 use crate::write::precheck::display_worktree;
 use crate::write::refs::read_ref;
-use crate::write::{is_ancestor, Plan, Pre, Staging, WriteCx, WriteIntent};
-use serde::{Deserialize, Serialize};
+use crate::write::{Plan, Pre, Staging, WriteCx, WriteIntent, is_ancestor};
 use gix::bstr::ByteSlice;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::OnceLock;
 use ts_rs::TS;
@@ -55,9 +55,15 @@ impl GitflowConfig {
     /// The kind of a branch (short name) and what follows its prefix (a release's version), when
     /// it's a git flow branch.
     pub(crate) fn classify<'b>(&self, branch: &'b str) -> Option<(GitflowKind, &'b str)> {
-        [(GitflowKind::Feature, &self.feature), (GitflowKind::Release, &self.release), (GitflowKind::Hotfix, &self.hotfix)]
-            .into_iter()
-            .find_map(|(kind, prefix)| branch.strip_prefix(prefix.as_str()).filter(|rest| !rest.is_empty()).map(|rest| (kind, rest)))
+        [
+            (GitflowKind::Feature, &self.feature),
+            (GitflowKind::Release, &self.release),
+            (GitflowKind::Hotfix, &self.hotfix),
+        ]
+        .into_iter()
+        .find_map(|(kind, prefix)| {
+            branch.strip_prefix(prefix.as_str()).filter(|rest| !rest.is_empty()).map(|rest| (kind, rest))
+        })
     }
 
     /// The branches a finish merges into, in order.
@@ -98,7 +104,9 @@ impl GitflowConfig {
             if let Some(why) = branch_name_error(&format!("{prefix}x")) {
                 return Some(format!("The {what} prefix: {why}"));
             }
-            if let Some((other, _)) = prefixes[..i].iter().find(|(_, p)| p.starts_with(prefix.as_str()) || prefix.starts_with(p.as_str())) {
+            if let Some((other, _)) =
+                prefixes[..i].iter().find(|(_, p)| p.starts_with(prefix.as_str()) || prefix.starts_with(p.as_str()))
+            {
                 return Some(format!("The {what} and {other} prefixes overlap"));
             }
             if let Some(b) = [&self.master, &self.develop].into_iter().find(|b| b.starts_with(prefix.as_str())) {
@@ -154,7 +162,9 @@ pub(crate) fn read(repo: &gix::Repository) -> Option<GitflowConfig> {
 /// `read`'s settings, from the repository's own config file only (`fresh_config` falls back on
 /// the handle's snapshot, which has the global and system files too).
 fn from_config(config: &gix::config::File) -> Option<GitflowConfig> {
-    let one = |k: &str| config.string_filter(k, |m| m.source == gix::config::Source::Local).map(|v| v.to_str_lossy().into_owned());
+    let one = |k: &str| {
+        config.string_filter(k, |m| m.source == gix::config::Source::Local).map(|v| v.to_str_lossy().into_owned())
+    };
     let (master, develop) = (one("gitflow.branch.master")?, one("gitflow.branch.develop")?);
     let or = |k: &str, default: &str| one(k).unwrap_or_else(|| default.to_string());
     Some(GitflowConfig {
@@ -170,11 +180,17 @@ fn from_config(config: &gix::config::File) -> Option<GitflowConfig> {
 /// The tag an earlier finish of a release or hotfix put on production, which a finish again
 /// keeps: one on a commit of `master` that holds `branch`, the nearest. `None`: there's none, or
 /// `branch` isn't a release or hotfix.
-pub(crate) fn finished_tag(repo: &gix::Repository, config: &GitflowConfig, branch: &str) -> Result<Option<String>, GbError> {
+pub(crate) fn finished_tag(
+    repo: &gix::Repository,
+    config: &GitflowConfig,
+    branch: &str,
+) -> Result<Option<String>, GbError> {
     if !matches!(config.classify(branch), Some((GitflowKind::Release | GitflowKind::Hotfix, _))) {
         return Ok(None);
     }
-    let tip = |name: &str| -> Result<Option<gix::ObjectId>, GbError> { read_ref(repo, &heads(name))?.map(|o| gix::ObjectId::from_hex(o.as_bytes()).map_err(gix_err)).transpose() };
+    let tip = |name: &str| -> Result<Option<gix::ObjectId>, GbError> {
+        read_ref(repo, &heads(name))?.map(|o| gix::ObjectId::from_hex(o.as_bytes()).map_err(gix_err)).transpose()
+    };
     let (Some(tip), Some(master)) = (tip(branch)?, tip(&config.master)?) else { return Ok(None) };
     holding_tag(repo, tip, master)
 }
@@ -245,7 +261,10 @@ impl WriteIntent for GitflowInit {
             return Err(GbError::new(GbErrorKind::InvalidInput, why));
         }
         if pre.before.refs.get(&heads(&self.config.master)).cloned().flatten().is_none() {
-            return Err(GbError::new(GbErrorKind::NotFound, format!("There's no branch {}: create it first", self.config.master)));
+            return Err(GbError::new(
+                GbErrorKind::NotFound,
+                format!("There's no branch {}: create it first", self.config.master),
+            ));
         }
         Ok(Plan::default())
     }
@@ -253,7 +272,11 @@ impl WriteIntent for GitflowInit {
         let c = &self.config;
         if cx.before.refs.get(&heads(&c.develop)).cloned().flatten().is_none() {
             let start = cx.before.refs.get(&heads(&c.master)).cloned().flatten();
-            cx.cas(&[RefMove { name: heads(&c.develop), old: None, new: start }], &format!("branch: Created from {}", c.master)).await?;
+            cx.cas(
+                &[RefMove { name: heads(&c.develop), old: None, new: start }],
+                &format!("branch: Created from {}", c.master),
+            )
+            .await?;
             cx.touch(ChangeKind::Refs);
         }
         let before = entries(&cx.api.cli, cx.root).await?;
@@ -313,18 +336,34 @@ pub(crate) struct GitflowFinish {
 }
 
 impl GitflowFinish {
-    pub(crate) fn new(branch: String, config: GitflowConfig, tag: Option<String>, tag_message: Option<String>, keep: bool) -> Self {
+    pub(crate) fn new(
+        branch: String,
+        config: GitflowConfig,
+        tag: Option<String>,
+        tag_message: Option<String>,
+        keep: bool,
+    ) -> Self {
         Self { branch, config, tag, tag_message, keep, steps: OnceLock::new() }
     }
 
     fn kind(&self) -> Result<(GitflowKind, &str), GbError> {
-        self.config.classify(&self.branch).ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, format!("{} isn't a git flow feature, release or hotfix branch", self.branch)))
+        self.config.classify(&self.branch).ok_or_else(|| {
+            GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{} isn't a git flow feature, release or hotfix branch", self.branch),
+            )
+        })
     }
 
     fn tag_name(&self) -> Option<String> {
         match self.kind().ok()? {
             (GitflowKind::Feature, _) => None,
-            (_, version) => Some(self.tag.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| format!("{}{version}", self.config.version_tag))),
+            (_, version) => Some(
+                self.tag
+                    .clone()
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or_else(|| format!("{}{version}", self.config.version_tag)),
+            ),
         }
     }
 }
@@ -361,7 +400,13 @@ impl WriteIntent for GitflowFinish {
         if let Some(why) = self.config.error() {
             return Err(GbError::new(GbErrorKind::InvalidInput, why));
         }
-        let tip = pre.before.refs.get(&heads(&self.branch)).cloned().flatten().ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("No branch {}", self.branch)))?;
+        let tip = pre
+            .before
+            .refs
+            .get(&heads(&self.branch))
+            .cloned()
+            .flatten()
+            .ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("No branch {}", self.branch)))?;
         let oid = |o: &str| gix::ObjectId::from_hex(o.as_bytes()).map_err(gix_err);
         let tip_id = oid(&tip)?;
         // Every merge runs in this worktree: a target some other one has checked out can't be.
@@ -372,19 +417,32 @@ impl WriteIntent for GitflowFinish {
             if let Some(w) = worktrees.iter().find(|w| w.branch.as_deref() == Some(heads(name).as_str()))
                 && crate::platform::fs::canonicalize(&w.path).unwrap_or(w.path.clone()) != pre.root
             {
-                let main = worktrees.iter().find(|m| m.is_main).map(|m| m.path.clone()).unwrap_or_else(|| pre.h.workdir.clone());
+                let main = worktrees
+                    .iter()
+                    .find(|m| m.is_main)
+                    .map(|m| m.path.clone())
+                    .unwrap_or_else(|| pre.h.workdir.clone());
                 return Err(GbError::checked_out_elsewhere(name, &display_worktree(&main, &w.path)));
             }
         }
         // Each step switches branches: the changes would have to travel through every merge.
         let dirty = crate::write::precheck::dirty(&pre.api.cli, pre.root).await?;
         if !dirty.tracked.is_empty() {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("Commit or stash your changes before finishing {}", self.branch)));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("Commit or stash your changes before finishing {}", self.branch),
+            ));
         }
         let repo = gix::open(pre.root).map_err(gix_err)?;
         let mut steps = Steps { delete: !self.keep, ..Steps::default() };
         for target in &targets {
-            let at = pre.before.refs.get(&heads(target)).cloned().flatten().ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("No branch {target}")))?;
+            let at = pre
+                .before
+                .refs
+                .get(&heads(target))
+                .cloned()
+                .flatten()
+                .ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("No branch {target}")))?;
             let at = oid(&at)?;
             if is_ancestor(&repo, tip_id, at) {
                 steps.targets.push((target.to_string(), false));
@@ -404,10 +462,14 @@ impl WriteIntent for GitflowFinish {
         // holds it.
         let on_master = steps.targets.iter().any(|(t, _)| *t == self.config.master);
         let merges_master = steps.targets.iter().any(|(t, merges)| *t == self.config.master && *merges);
-        let tagged = on_master && !merges_master && {
-            let at = pre.before.refs.get(&heads(&self.config.master)).cloned().flatten().ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("No branch {}", self.config.master)))?;
-            holding_tag(&repo, tip_id, oid(&at)?)?.is_some()
-        };
+        let tagged =
+            on_master && !merges_master && {
+                let at =
+                    pre.before.refs.get(&heads(&self.config.master)).cloned().flatten().ok_or_else(|| {
+                        GbError::new(GbErrorKind::NotFound, format!("No branch {}", self.config.master))
+                    })?;
+                holding_tag(&repo, tip_id, oid(&at)?)?.is_some()
+            };
         if let Some(name) = self.tag_name().filter(|_| on_master && !tagged) {
             if let Some(why) = tag_name_error(&name) {
                 return Err(GbError::new(GbErrorKind::InvalidInput, format!("The tag {name}: {why}")));
@@ -415,9 +477,15 @@ impl WriteIntent for GitflowFinish {
             let held = match read_ref(&repo, &format!("refs/tags/{name}"))? {
                 None => false,
                 Some(_) => {
-                    let tagged = repo.rev_parse_single(format!("refs/tags/{name}^{{commit}}").as_str()).map_err(gix_err)?.detach();
+                    let tagged = repo
+                        .rev_parse_single(format!("refs/tags/{name}^{{commit}}").as_str())
+                        .map_err(gix_err)?
+                        .detach();
                     if !is_ancestor(&repo, tip_id, tagged) {
-                        return Err(GbError::new(GbErrorKind::InvalidInput, format!("A tag named {name} already exists")));
+                        return Err(GbError::new(
+                            GbErrorKind::InvalidInput,
+                            format!("A tag named {name} already exists"),
+                        ));
                     }
                     true
                 }
@@ -443,7 +511,10 @@ impl WriteIntent for GitflowFinish {
             let shown = blocked.iter().take(3).map(String::as_str).collect::<Vec<_>>().join(", ");
             let more = if blocked.len() > 3 { format!(" and {} more", blocked.len() - 3) } else { String::new() };
             let it = if blocked.len() == 1 { "it" } else { "them" };
-            return Err(GbError::new(GbErrorKind::DirtyWorktree, format!("Move or delete {shown}{more} before finishing {}: it would overwrite {it}", self.branch)));
+            return Err(GbError::new(
+                GbErrorKind::DirtyWorktree,
+                format!("Move or delete {shown}{more} before finishing {}: it would overwrite {it}", self.branch),
+            ));
         }
         let _ = self.steps.set(steps);
         Ok(Plan::default())
@@ -502,7 +573,8 @@ async fn switch_to(cx: &mut WriteCx<'_>, on: &mut Option<String>, target: &str) 
     if on.as_deref() == Some(target) {
         return Ok(());
     }
-    let to = read_ref(&gix::open(cx.root).map_err(gix_err)?, &heads(target))?.ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("No branch {target}")))?;
+    let to = read_ref(&gix::open(cx.root).map_err(gix_err)?, &heads(target))?
+        .ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("No branch {target}")))?;
     let inv = cx.git(["switch", "--no-guess", target]);
     let res = cx.run_git(inv).await;
     for k in [ChangeKind::Head, ChangeKind::Index, ChangeKind::Worktree] {
@@ -515,17 +587,27 @@ async fn switch_to(cx: &mut WriteCx<'_>, on: &mut Option<String>, target: &str) 
 
 /// The untracked files among `untracked` that checking out one of `commits` would write over:
 /// it has the file, or a file where one of its directories is.
-fn in_the_way(repo: &gix::Repository, commits: &[gix::ObjectId], untracked: &std::collections::BTreeSet<String>) -> Result<Vec<String>, GbError> {
+fn in_the_way(
+    repo: &gix::Repository,
+    commits: &[gix::ObjectId],
+    untracked: &std::collections::BTreeSet<String>,
+) -> Result<Vec<String>, GbError> {
     if untracked.is_empty() {
         return Ok(Vec::new());
     }
-    let trees = commits.iter().map(|c| repo.find_commit(*c).map_err(gix_err)?.tree().map_err(gix_err)).collect::<Result<Vec<_>, _>>()?;
+    let trees = commits
+        .iter()
+        .map(|c| repo.find_commit(*c).map_err(gix_err)?.tree().map_err(gix_err))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(untracked
         .iter()
         .filter(|path| {
             let dirs: Vec<&str> = path.match_indices('/').map(|(i, _)| &path[..i]).collect();
             trees.iter().any(|tree| {
-                tree.lookup_entry_by_path(path.as_str()).ok().flatten().is_some() || dirs.iter().any(|d| tree.lookup_entry_by_path(*d).ok().flatten().is_some_and(|e| !e.mode().is_tree()))
+                tree.lookup_entry_by_path(path.as_str()).ok().flatten().is_some()
+                    || dirs
+                        .iter()
+                        .any(|d| tree.lookup_entry_by_path(*d).ok().flatten().is_some_and(|e| !e.mode().is_tree()))
             })
         })
         .cloned()
@@ -547,11 +629,17 @@ async fn abort_merge(cx: &mut WriteCx<'_>) -> Result<Vec<String>, GbError> {
 /// The release's or hotfix's tag on `branch`'s tip: annotated (`git tag -a`, which signs per
 /// `tag.gpgSign`) with a message, else a lightweight CAS.
 async fn make_tag(cx: &mut WriteCx<'_>, name: &str, branch: &str, message: Option<&str>) -> Result<(), GbError> {
-    let at = read_ref(&gix::open(cx.root).map_err(gix_err)?, &heads(branch))?.ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("No branch {branch}")))?;
+    let at = read_ref(&gix::open(cx.root).map_err(gix_err)?, &heads(branch))?
+        .ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("No branch {branch}")))?;
     match message {
-        None => cx.cas(&[RefMove { name: format!("refs/tags/{name}"), old: None, new: Some(at) }], &format!("tag: {name}")).await?,
+        None => {
+            cx.cas(&[RefMove { name: format!("refs/tags/{name}"), old: None, new: Some(at) }], &format!("tag: {name}"))
+                .await?
+        }
         Some(m) => {
-            let inv = cx.git(["tag", "-a", "-F", "-", "--", name, at.as_str()]).stdin(format!("{}\n", m.trim_end()).into_bytes());
+            let inv = cx
+                .git(["tag", "-a", "-F", "-", "--", name, at.as_str()])
+                .stdin(format!("{}\n", m.trim_end()).into_bytes());
             cx.run_git(inv).await?;
         }
     }

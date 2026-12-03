@@ -154,7 +154,11 @@ pub fn docking_chime(version: u16) -> Vec<f32> {
         for (i, v) in out.iter_mut().enumerate().skip(start) {
             let t = (i - start) as f32 / RATE as f32;
             let attack = (t / 0.004).min(1.0);
-            *v += PARTIALS.iter().map(|&(ratio, amp, decay)| amp * (-decay * t).exp() * (TAU * f * ratio * t).sin()).sum::<f32>() * attack;
+            *v += PARTIALS
+                .iter()
+                .map(|&(ratio, amp, decay)| amp * (-decay * t).exp() * (TAU * f * ratio * t).sin())
+                .sum::<f32>()
+                * attack;
         }
     }
     normalise(edges(out, 0.0, 0.05), 0.8)
@@ -196,7 +200,10 @@ pub fn cargo_clank() -> Vec<f32> {
     let out: Vec<f32> = (0..len(0.5))
         .map(|i| {
             let t = i as f32 / RATE as f32;
-            let ring: f32 = [(320.0, 9.0), (870.0, 14.0), (1450.0, 20.0)].iter().map(|&(f, d)| (TAU * f * t).sin() * (-d * t).exp()).sum();
+            let ring: f32 = [(320.0, 9.0), (870.0, 14.0), (1450.0, 20.0)]
+                .iter()
+                .map(|&(f, d)| (TAU * f * t).sin() * (-d * t).exp())
+                .sum();
             let body = if t < 0.05 { thud.run(rng.range_f(-1.0, 1.0)) * 4.0 } else { thud.run(0.0) };
             ring * 0.5 + body
         })
@@ -219,7 +226,8 @@ pub fn menu_music() -> Vec<f32> {
         let eighth = bound(step + 1) - start;
         for i in 0..eighth {
             let t = i as f32 / RATE as f32;
-            let env = (t / 0.005).min(1.0) * (0.4 + 0.6 * (-t * 9.0).exp()) * if i > eighth - len(0.02) { 0.0 } else { 1.0 };
+            let env =
+                (t / 0.005).min(1.0) * (0.4 + 0.6 * (-t * 9.0).exp()) * if i > eighth - len(0.02) { 0.0 } else { 1.0 };
             out[start + i] += 0.35 * square(lead * t, 0.25) * env;
         }
         if step % 2 == 0 {
@@ -232,7 +240,6 @@ pub fn menu_music() -> Vec<f32> {
     }
     normalise(edges(out, 0.003, 0.03), 0.8)
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -321,10 +328,21 @@ mod tests {
     fn python_wave_decodes_every_effect() {
         let dir = tempfile::tempdir().unwrap();
         let script = "import sys, wave\nw = wave.open(sys.argv[1])\nprint(w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes())";
-        for (name, s) in [("hum", engine_hum(1)), ("laser", laser(2)), ("chime", docking_chime(2)), ("boom", explosion()), ("click", ui_click()), ("clank", cargo_clank()), ("music", menu_music())] {
+        for (name, s) in [
+            ("hum", engine_hum(1)),
+            ("laser", laser(2)),
+            ("chime", docking_chime(2)),
+            ("boom", explosion()),
+            ("click", ui_click()),
+            ("clank", cargo_clank()),
+            ("music", menu_music()),
+        ] {
             let path = dir.path().join(format!("{name}.wav"));
             std::fs::write(&path, wav(&s)).unwrap();
-            let Ok(out) = std::process::Command::new("python3").arg("-I").arg("-c").arg(script).arg(&path).output() else { return };
+            let Ok(out) = std::process::Command::new("python3").arg("-I").arg("-c").arg(script).arg(&path).output()
+            else {
+                return;
+            };
             assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
             assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), format!("1 2 {RATE} {}", s.len()), "{name}");
         }

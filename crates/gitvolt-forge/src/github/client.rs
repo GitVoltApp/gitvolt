@@ -1,7 +1,7 @@
 //! The token's user, the repository and its forks, and the request helpers: list pages and
 //! GraphQL.
 
-use super::{json, unreadable, GitHubProvider};
+use super::{GitHubProvider, json, unreadable};
 use crate::http::Method;
 use gitvolt_core::error::{GbError, GbErrorKind};
 use gitvolt_core::forge::*;
@@ -41,7 +41,8 @@ impl GitHubProvider {
     pub(super) fn project<'a>(&'a self, path: &'a str) -> ForgeFuture<'a, Fresh<ForgeProject>> {
         Box::pin(async move {
             let r = self.http.get(&Self::repo_url(path)?).await?;
-            let p = json::project(&self.host, &r.json(&self.host)?).ok_or_else(|| unreadable(&self.host, "repository"))?;
+            let p =
+                json::project(&self.host, &r.json(&self.host)?).ok_or_else(|| unreadable(&self.host, "repository"))?;
             Ok(Self::fresh(p, &r))
         })
     }
@@ -56,17 +57,31 @@ impl GitHubProvider {
     pub(super) fn forks<'a>(&'a self, project: &'a ForgeProject) -> ForgeFuture<'a, Vec<ForgeProject>> {
         Box::pin(async move {
             let path = format!("{}/forks?per_page={FORKS_PER_PAGE}&sort=newest", Self::repo_url(&project.path)?);
-            Ok(self.http.get_pages(&path, FORK_PAGES).await?.iter().filter_map(|v| json::project(&self.host, v)).collect())
+            Ok(self
+                .http
+                .get_pages(&path, FORK_PAGES)
+                .await?
+                .iter()
+                .filter_map(|v| json::project(&self.host, v))
+                .collect())
         })
     }
 
     // --- forks paging ---
-    pub(super) fn forks_page<'a>(&'a self, project: &'a ForgeProject, page: u32, per_page: u32) -> ForgeFuture<'a, ForkPage> {
+    pub(super) fn forks_page<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        page: u32,
+        per_page: u32,
+    ) -> ForgeFuture<'a, ForkPage> {
         Box::pin(async move {
             let path = format!("{}/forks?sort=newest&per_page={per_page}&page={page}", Self::repo_url(&project.path)?);
             let r = self.http.get(&path).await?;
             let items: Vec<Value> = r.json(&self.host)?;
-            Ok(ForkPage { forks: items.iter().filter_map(|v| json::project(&self.host, v)).collect(), next: r.next_page.is_some().then(|| page + 1) })
+            Ok(ForkPage {
+                forks: items.iter().filter_map(|v| json::project(&self.host, v)).collect(),
+                next: r.next_page.is_some().then(|| page + 1),
+            })
         })
     }
     // --- end forks paging ---
@@ -102,7 +117,12 @@ impl GitHubProvider {
 
     /// Every page of a list (`HttpClient::get_pages`, or `get_pages_as` with `accept`), and
     /// whether each page was a 304.
-    pub(super) async fn pages_fresh(&self, path: &str, max_pages: usize, accept: Option<&'static str>) -> Result<(Vec<Value>, bool), GbError> {
+    pub(super) async fn pages_fresh(
+        &self,
+        path: &str,
+        max_pages: usize,
+        accept: Option<&'static str>,
+    ) -> Result<(Vec<Value>, bool), GbError> {
         let (mut out, mut same) = (Vec::new(), true);
         let mut next = Some(path.to_string());
         for _ in 0..max_pages {

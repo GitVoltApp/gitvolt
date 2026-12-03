@@ -1,11 +1,18 @@
 use super::*;
-use crate::testing::state::RepoState;
-use crate::testing::write::{identity, open, send, wt, WriteEnv};
 use crate::testing::TestRepo;
+use crate::testing::state::RepoState;
+use crate::testing::write::{WriteEnv, identity, open, send, wt};
 use serde_json::json;
 
 fn config() -> GitflowConfig {
-    GitflowConfig { master: "main".into(), develop: "develop".into(), feature: "feature/".into(), release: "release/".into(), hotfix: "hotfix/".into(), version_tag: "v".into() }
+    GitflowConfig {
+        master: "main".into(),
+        develop: "develop".into(),
+        feature: "feature/".into(),
+        release: "release/".into(),
+        hotfix: "hotfix/".into(),
+        version_tag: "v".into(),
+    }
 }
 
 /// A repository with git flow set up: `main`, and `develop` one commit ahead of it.
@@ -31,12 +38,16 @@ fn exists(r: &TestRepo, name: &str) -> bool {
 
 async fn undo_top(api: &crate::api::Api, id: u32, r: &TestRepo) -> serde_json::Value {
     let s = send(api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(r)}})).await.unwrap();
-    send(api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(r), "entry": s["undo"]["entry"]}})).await.unwrap()
+    send(api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(r), "entry": s["undo"]["entry"]}}))
+        .await
+        .unwrap()
 }
 
 async fn redo_top(api: &crate::api::Api, id: u32, r: &TestRepo) -> serde_json::Value {
     let s = send(api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(r)}})).await.unwrap();
-    send(api, json!({"method": "redo", "params": {"repo": id, "worktree": wt(r), "entry": s["redo"]["entry"]}})).await.unwrap()
+    send(api, json!({"method": "redo", "params": {"repo": id, "worktree": wt(r), "entry": s["redo"]["entry"]}}))
+        .await
+        .unwrap()
 }
 
 fn finish(id: u32, r: &TestRepo, branch: &str, message: Option<&str>) -> serde_json::Value {
@@ -62,10 +73,16 @@ fn settings_that_cant_work_say_why() {
         f(&mut c);
         c.error()
     };
-    assert_eq!(with(|c| c.develop = "main".into()).as_deref(), Some("The production and development branches must differ"));
+    assert_eq!(
+        with(|c| c.develop = "main".into()).as_deref(),
+        Some("The production and development branches must differ")
+    );
     assert_eq!(with(|c| c.feature = String::new()).as_deref(), Some("Enter a feature prefix"));
     assert_eq!(with(|c| c.hotfix = "feature/".into()).as_deref(), Some("The hotfix and feature prefixes overlap"));
-    assert_eq!(with(|c| c.feature = "dev".into()).as_deref(), Some("The feature prefix would make develop a feature branch"));
+    assert_eq!(
+        with(|c| c.feature = "dev".into()).as_deref(),
+        Some("The feature prefix would make develop a feature branch")
+    );
     assert!(with(|c| c.release = "rel ease/".into()).unwrap().starts_with("The release prefix: "));
     assert!(with(|c| c.version_tag = "v..".into()).unwrap().starts_with("The version tag prefix: "));
 }
@@ -88,7 +105,10 @@ fn read_is_none_before_init_and_fills_in_default_prefixes() {
     r.git(&["config", "gitflow.branch.develop", "dev"]);
     r.git(&["config", "gitflow.prefix.feature", "feat/"]);
     let c = read(&gix::open(r.path()).unwrap()).unwrap();
-    assert_eq!((c.develop.as_str(), c.feature.as_str(), c.release.as_str(), c.version_tag.as_str()), ("dev", "feat/", "release/", ""));
+    assert_eq!(
+        (c.develop.as_str(), c.feature.as_str(), c.release.as_str(), c.version_tag.as_str()),
+        ("dev", "feat/", "release/", "")
+    );
 }
 
 /// `git flow` refuses a repository whose production or development branch is missing.
@@ -106,13 +126,24 @@ fn it_isnt_set_up_until_both_branches_exist() {
 /// `git flow init --global` would otherwise light the panel up in every repository.
 #[test]
 fn settings_from_the_global_config_dont_set_it_up() {
-    let file = |text: &str, source: gix::config::Source| gix::config::File::from_bytes_owned(&mut text.as_bytes().to_vec(), gix::config::file::Metadata::from(source), Default::default()).unwrap();
+    let file = |text: &str, source: gix::config::Source| {
+        gix::config::File::from_bytes_owned(
+            &mut text.as_bytes().to_vec(),
+            gix::config::file::Metadata::from(source),
+            Default::default(),
+        )
+        .unwrap()
+    };
     let global = "[gitflow \"branch\"]\n\tmaster = main\n\tdevelop = develop\n[gitflow \"prefix\"]\n\tfeature = f/\n";
     assert_eq!(from_config(&file(global, gix::config::Source::User)), None);
     let mut both = file(global, gix::config::Source::User);
     both.append(file("[gitflow \"branch\"]\n\tmaster = prod\n\tdevelop = dev\n", gix::config::Source::Local)).unwrap();
     let c = from_config(&both).unwrap();
-    assert_eq!((c.master.as_str(), c.develop.as_str(), c.feature.as_str()), ("prod", "dev", "feature/"), "only the repository's own keys count");
+    assert_eq!(
+        (c.master.as_str(), c.develop.as_str(), c.feature.as_str()),
+        ("prod", "dev", "feature/"),
+        "only the repository's own keys count"
+    );
 }
 
 /// The sidebar reads the settings on every refresh: in process, not a `git config` that
@@ -137,7 +168,9 @@ async fn init_creates_develop_and_writes_the_settings_and_undoes_both() {
     r.commit("one");
     let id = open(&env.api, &r).await;
     let before = RepoState::capture(&r);
-    send(&env.api, json!({"method": "gitflowInit", "params": {"repo": id, "worktree": wt(&r), "config": config()}})).await.unwrap();
+    send(&env.api, json!({"method": "gitflowInit", "params": {"repo": id, "worktree": wt(&r), "config": config()}}))
+        .await
+        .unwrap();
     assert_eq!(oid(&r, "develop"), oid(&r, "main"));
     assert_eq!(r.git(&["config", "gitflow.prefix.versiontag"]), "v");
     assert_eq!(r.git(&["branch", "--show-current"]), "main", "Init doesn't check develop out");
@@ -155,7 +188,9 @@ async fn init_refuses_a_production_branch_that_doesnt_exist() {
     r.commit("one");
     let id = open(&env.api, &r).await;
     let c = GitflowConfig { master: "master".into(), ..config() };
-    let e = send(&env.api, json!({"method": "gitflowInit", "params": {"repo": id, "worktree": wt(&r), "config": c}})).await.unwrap_err();
+    let e = send(&env.api, json!({"method": "gitflowInit", "params": {"repo": id, "worktree": wt(&r), "config": c}}))
+        .await
+        .unwrap_err();
     assert_eq!(e.message, "There's no branch master: create it first");
     assert!(!exists(&r, "refs/heads/develop"));
 }
@@ -172,12 +207,19 @@ async fn a_feature_merges_into_develop_and_goes_and_round_trips() {
     let out = send(&env.api, finish(id, &r, "feature/login", None)).await.unwrap();
     assert_eq!(out["outcome"], json!({"status": "done", "merged": ["develop"], "tag": null, "deleted": true}));
     assert_eq!(r.git(&["branch", "--show-current"]), "develop");
-    assert_eq!(r.git(&["rev-parse", "develop^1", "develop^2"]), format!("{dev}\n{feat}"), "a merge commit, even where a fast-forward would do");
+    assert_eq!(
+        r.git(&["rev-parse", "develop^1", "develop^2"]),
+        format!("{dev}\n{feat}"),
+        "a merge commit, even where a fast-forward would do"
+    );
     assert_eq!(r.git(&["log", "-1", "--format=%s", "develop"]), "Merge branch 'feature/login' into develop");
     assert!(!exists(&r, "refs/heads/feature/login"));
     undo_top(&env.api, id, &r).await;
     let undone = RepoState::capture(&r);
-    assert_eq!((undone.refs.clone(), r.git(&["branch", "--show-current"])), (before.refs.clone(), "feature/login".to_string()));
+    assert_eq!(
+        (undone.refs.clone(), r.git(&["branch", "--show-current"])),
+        (before.refs.clone(), "feature/login".to_string())
+    );
     redo_top(&env.api, id, &r).await;
     assert!(!exists(&r, "refs/heads/feature/login"));
     assert_eq!((oid(&r, "develop^2"), r.git(&["branch", "--show-current"])), (feat, "develop".to_string()));
@@ -212,7 +254,10 @@ async fn a_release_merges_into_main_tags_it_then_develop_and_round_trips() {
     let before = RepoState::capture(&r);
     let rel = oid(&r, "release/1.2.0");
     let out = send(&env.api, finish(id, &r, "release/1.2.0", Some("Release 1.2.0"))).await.unwrap();
-    assert_eq!(out["outcome"], json!({"status": "done", "merged": ["main", "develop"], "tag": "v1.2.0", "deleted": true}));
+    assert_eq!(
+        out["outcome"],
+        json!({"status": "done", "merged": ["main", "develop"], "tag": "v1.2.0", "deleted": true})
+    );
     assert_eq!(r.git(&["rev-parse", "v1.2.0^{commit}"]), oid(&r, "main"));
     assert_eq!(r.git(&["for-each-ref", "--format=%(contents:subject)", "refs/tags/v1.2.0"]), "Release 1.2.0");
     assert_eq!((oid(&r, "main^2"), oid(&r, "develop^2")), (rel.clone(), rel));
@@ -304,11 +349,15 @@ async fn an_untracked_file_a_checkout_would_overwrite_refuses_the_finish() {
     let id = open(&env.api, &r).await;
     let before = RepoState::capture(&r);
     let e = send(&env.api, finish(id, &r, "feature/x", None)).await.unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::DirtyWorktree, "Move or delete file_1.txt before finishing feature/x: it would overwrite it"));
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (GbErrorKind::DirtyWorktree, "Move or delete file_1.txt before finishing feature/x: it would overwrite it")
+    );
     assert_eq!(RepoState::capture(&r).refs, before.refs);
     assert_eq!(r.git(&["branch", "--show-current"]), "other");
     assert_eq!(std::fs::read_to_string(r.path().join("file_1.txt")).unwrap(), "mine\n");
-    let s = send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
+    let s =
+        send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
     assert!(s["undo"].is_null(), "nothing to undo");
     // The branch's own file, which its merge into develop writes.
     std::fs::remove_file(r.path().join("file_1.txt")).unwrap();
@@ -337,7 +386,10 @@ async fn a_conflicting_merge_stops_the_finish_before_it_and_finish_again_picks_u
     r.git(&["commit", "-q", "-m", "next"]);
     let id = open(&env.api, &r).await;
     let out = send(&env.api, finish(id, &r, "hotfix/1.0.1", None)).await.unwrap();
-    assert_eq!(out["outcome"], json!({"status": "conflicts", "into": "develop", "files": ["version.txt"], "merged": ["main"], "tag": "v1.0.1"}));
+    assert_eq!(
+        out["outcome"],
+        json!({"status": "conflicts", "into": "develop", "files": ["version.txt"], "merged": ["main"], "tag": "v1.0.1"})
+    );
     assert_eq!(r.git(&["branch", "--show-current"]), "main", "it stops where the last merge left it");
     assert!(exists(&r, "refs/heads/hotfix/1.0.1"), "the branch stays");
     assert_eq!(r.git(&["status", "--porcelain"]), "");
@@ -445,7 +497,8 @@ async fn a_first_merge_that_would_conflict_changes_nothing() {
     let out = send(&env.api, finish(id, &r, "feature/x", None)).await.unwrap();
     assert_eq!(out["outcome"]["status"], "conflicts");
     assert_eq!(RepoState::capture(&r), before);
-    let s = send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
+    let s =
+        send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
     assert!(s["undo"].is_null(), "nothing to undo");
 }
 
@@ -503,7 +556,10 @@ async fn a_kept_branch_stays_and_an_existing_tag_that_isnt_the_release_refuses()
     r.git(&["tag", "-d", "v2.0"]);
     let req = json!({"method": "gitflowFinish", "params": {"repo": id, "worktree": wt(&r), "branch": "release/2.0", "keep": true}});
     let out = send(&env.api, req).await.unwrap();
-    assert_eq!(out["outcome"], json!({"status": "done", "merged": ["main", "develop"], "tag": "v2.0", "deleted": false}));
+    assert_eq!(
+        out["outcome"],
+        json!({"status": "done", "merged": ["main", "develop"], "tag": "v2.0", "deleted": false})
+    );
     assert!(exists(&r, "refs/heads/release/2.0"));
     assert_eq!(r.git(&["cat-file", "-t", "v2.0"]), "commit", "no message: a lightweight tag");
 }

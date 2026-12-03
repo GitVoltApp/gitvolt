@@ -28,9 +28,9 @@
 //! (only when `GDK_BACKEND` isn't x11) a window can't place itself: only the size and the
 //! maximized state come back.
 
-use gitvolt_core::settings::{MonitorIdentity, SettingsStore, WindowGeometry, SAVE_DEBOUNCE};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use gitvolt_core::settings::{MonitorIdentity, SAVE_DEBOUNCE, SettingsStore, WindowGeometry};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{LogicalPosition, LogicalSize, Monitor, Runtime, WebviewWindow, WindowEvent};
 
@@ -82,7 +82,10 @@ impl Rect {
 
     fn same_as(&self, other: &Rect) -> bool {
         const EPS: f64 = 0.5;
-        (self.x - other.x).abs() < EPS && (self.y - other.y).abs() < EPS && (self.width - other.width).abs() < EPS && (self.height - other.height).abs() < EPS
+        (self.x - other.x).abs() < EPS
+            && (self.y - other.y).abs() < EPS
+            && (self.width - other.width).abs() < EPS
+            && (self.height - other.height).abs() < EPS
     }
 }
 
@@ -97,7 +100,13 @@ pub struct Screen {
 
 impl Screen {
     pub fn identity(&self) -> MonitorIdentity {
-        MonitorIdentity { name: self.name.clone(), x: self.bounds.x, y: self.bounds.y, width: self.bounds.width, height: self.bounds.height }
+        MonitorIdentity {
+            name: self.name.clone(),
+            x: self.bounds.x,
+            y: self.bounds.y,
+            width: self.bounds.width,
+            height: self.bounds.height,
+        }
     }
 }
 
@@ -177,7 +186,12 @@ fn centred_on(screen: &Screen, size: (f64, f64)) -> Placement {
 /// monitor is gone, or the window would be mostly off every work area, it's centred on the
 /// primary monitor with its saved size, clamped to the work area. Without `can_position`
 /// (Wayland), only its size comes back, clamped to the primary monitor.
-pub fn placement(saved: &WindowGeometry, screens: &[Screen], primary: Option<usize>, can_position: bool) -> Option<Placement> {
+pub fn placement(
+    saved: &WindowGeometry,
+    screens: &[Screen],
+    primary: Option<usize>,
+    can_position: bool,
+) -> Option<Placement> {
     let size = (saved.width, saved.height);
     if !(size.0.is_finite() && size.1.is_finite() && size.0 >= 1.0 && size.1 >= 1.0) {
         return None;
@@ -283,9 +297,17 @@ pub fn next_saved(prev: Option<&WindowGeometry>, now: Observed, default_size: (f
     }
     if !now.maximized {
         let (x, y) = now.position.unzip();
-        return Some(WindowGeometry { x, y, width: now.size.0, height: now.size.1, maximized: false, monitor: now.monitor });
+        return Some(WindowGeometry {
+            x,
+            y,
+            width: now.size.0,
+            height: now.size.1,
+            maximized: false,
+            monitor: now.monitor,
+        });
     }
-    let mut g = prev.cloned().unwrap_or(WindowGeometry { width: default_size.0, height: default_size.1, ..Default::default() });
+    let mut g =
+        prev.cloned().unwrap_or(WindowGeometry { width: default_size.0, height: default_size.1, ..Default::default() });
     g.maximized = true;
     match (&g.monitor, &now.monitor) {
         (Some(old), Some(new)) if !same_monitor(old, new) => {
@@ -330,7 +352,9 @@ pub fn fixes(place: &Placement, target: Option<&MonitorIdentity>, now: &Observed
         _ => true,
     };
     let near = |a: f64, b: f64| (a - b).abs() <= SLACK;
-    let in_place = now.position.is_some_and(|(nx, ny)| near(nx, x) && near(ny, y)) && near(now.size.0, place.size.0) && near(now.size.1, place.size.1);
+    let in_place = now.position.is_some_and(|(nx, ny)| near(nx, x) && near(ny, y))
+        && near(now.size.0, place.size.0)
+        && near(now.size.1, place.size.1);
     if on_target && (place.maximized || in_place) {
         return Vec::new();
     }
@@ -378,14 +402,22 @@ pub fn screen_of(m: &Monitor) -> Screen {
     Screen {
         name: m.name().cloned(),
         bounds: logical_rect(p.x.into(), p.y.into(), z.width.into(), z.height.into(), s),
-        work_area: logical_rect(wa.position.x.into(), wa.position.y.into(), wa.size.width.into(), wa.size.height.into(), s),
+        work_area: logical_rect(
+            wa.position.x.into(),
+            wa.position.y.into(),
+            wa.size.width.into(),
+            wa.size.height.into(),
+            s,
+        ),
     }
 }
 
 /// The monitors present now and which of them is the primary one.
 pub fn screens(available: &[Monitor], primary: Option<&Monitor>) -> (Vec<Screen>, Option<usize>) {
     let screens: Vec<Screen> = available.iter().map(screen_of).collect();
-    let primary = primary.map(screen_of).and_then(|p| screens.iter().position(|s| s.name == p.name && s.bounds.same_as(&p.bounds)));
+    let primary = primary
+        .map(screen_of)
+        .and_then(|p| screens.iter().position(|s| s.name == p.name && s.bounds.same_as(&p.bounds)));
     (screens, primary)
 }
 
@@ -405,7 +437,11 @@ struct Tracker {
 fn observe<R: Runtime>(w: &WebviewWindow<R>, can_position: bool) -> tauri::Result<Observed> {
     let scale = w.scale_factor()?;
     let scale = if scale > 0.0 { scale } else { 1.0 };
-    let position = if can_position { w.outer_position().ok().map(|p| (f64::from(p.x) / scale, f64::from(p.y) / scale)) } else { None };
+    let position = if can_position {
+        w.outer_position().ok().map(|p| (f64::from(p.x) / scale, f64::from(p.y) / scale))
+    } else {
+        None
+    };
     let size = w.inner_size()?;
     Ok(Observed {
         position,
@@ -497,7 +533,13 @@ impl Tracker {
 /// `SAVE_DEBOUNCE`) and once more when it's asked to close. And keeps it on screen when the
 /// monitors change under it (`screens`: the ones it was placed on): checked after it moves, is
 /// resized, changes scale or comes to the front, and on macOS whenever the displays change.
-pub fn track<R: Runtime>(window: &WebviewWindow<R>, store: Arc<SettingsStore>, can_position: bool, default_size: (f64, f64), screens: Vec<Screen>) {
+pub fn track<R: Runtime>(
+    window: &WebviewWindow<R>,
+    store: Arc<SettingsStore>,
+    can_position: bool,
+    default_size: (f64, f64),
+    screens: Vec<Screen>,
+) {
     let tracker = Arc::new(Tracker {
         store,
         generation: AtomicU64::new(0),
@@ -550,7 +592,12 @@ mod macos {
         // SAFETY: a notification AppKit posts on the main thread, observed on the main queue, with
         // a block that only schedules work elsewhere and is `Send`.
         let observer = unsafe {
-            center.addObserverForName_object_queue_usingBlock(Some(ns_string!("NSApplicationDidChangeScreenParametersNotification")), None, Some(&queue), &block)
+            center.addObserverForName_object_queue_usingBlock(
+                Some(ns_string!("NSApplicationDidChangeScreenParametersNotification")),
+                None,
+                Some(&queue),
+                &block,
+            )
         };
         // Observed for the app's lifetime: the center holds the block until it's removed.
         std::mem::forget(observer);
@@ -716,7 +763,8 @@ fn x11_opacity(xid: std::os::raw::c_ulong, opacity: Option<u32>) -> bool {
     let Some(x) = XLIB.as_ref() else {
         return false;
     };
-    let Some(display) = gdk4_x11::gdk::Display::default().and_then(|d| d.downcast::<gdk4_x11::X11Display>().ok()) else {
+    let Some(display) = gdk4_x11::gdk::Display::default().and_then(|d| d.downcast::<gdk4_x11::X11Display>().ok())
+    else {
         return false;
     };
     let atom = gdk4_x11::x11_get_xatom_by_name_for_display(&display, "_NET_WM_WINDOW_OPACITY");
@@ -728,7 +776,16 @@ fn x11_opacity(xid: std::os::raw::c_ulong, opacity: Option<u32>) -> bool {
         match opacity {
             Some(value) => {
                 let data = std::os::raw::c_ulong::from(value);
-                (x.XChangeProperty)(xdisplay, xid, atom, xlib::XA_CARDINAL, 32, xlib::PropModeReplace, (&raw const data).cast(), 1);
+                (x.XChangeProperty)(
+                    xdisplay,
+                    xid,
+                    atom,
+                    xlib::XA_CARDINAL,
+                    32,
+                    xlib::PropModeReplace,
+                    (&raw const data).cast(),
+                    1,
+                );
             }
             None => {
                 (x.XDeleteProperty)(xdisplay, xid, atom);
@@ -836,14 +893,20 @@ pub fn settle<R: Runtime>(window: &WebviewWindow<R>, place: Placement, screens: 
         veil,
     });
     window.on_window_event(move |event| {
-        if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::Focused(true)) && !settler.finished() {
+        if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::Focused(true))
+            && !settler.finished()
+        {
             settler.stirred();
         }
     });
 }
 
 /// Puts the window back where it was asked to go, if it isn't; the steps taken.
-fn put_back<R: Runtime>(w: &WebviewWindow<R>, place: &Placement, target: Option<&MonitorIdentity>) -> tauri::Result<Vec<Fix>> {
+fn put_back<R: Runtime>(
+    w: &WebviewWindow<R>,
+    place: &Placement,
+    target: Option<&MonitorIdentity>,
+) -> tauri::Result<Vec<Fix>> {
     let now = observe(w, true)?;
     let fixes = fixes(place, target, &now);
     tracing::debug!(

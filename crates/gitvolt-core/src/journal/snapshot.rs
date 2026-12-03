@@ -6,12 +6,12 @@
 //! cost is proportional to P. They never sign (`commit-tree --no-gpg-sign`) and carry GitVolt's
 //! own identity.
 
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::git::{GitCli, GitInvocation};
 use crate::journal::Snapshot;
 use crate::write::WriteToken;
-use gix::bstr::{BString, ByteSlice};
 use gix::ObjectId;
+use gix::bstr::{BString, ByteSlice};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::Path;
@@ -41,7 +41,10 @@ impl SnapshotCx<'_> {
         S: Into<OsString>,
     {
         // Detached: a clean filter can't block on the terminal the app started from.
-        GitInvocation::write(self.token, self.root, args).envs(IDENTITY.iter().map(|(k, v)| (OsString::from(k), OsString::from(v)))).env("GIT_LITERAL_PATHSPECS", "1").detach_terminal()
+        GitInvocation::write(self.token, self.root, args)
+            .envs(IDENTITY.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))))
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .detach_terminal()
     }
 
     fn indexed<I, S>(&self, index: &Path, args: I) -> GitInvocation
@@ -81,7 +84,11 @@ fn head_info(root: &Path) -> Result<(Option<String>, String), GbError> {
     let head = repo.head().map_err(gix_err)?;
     let branch = head.referent_name().map(|n| n.shorten().to_string()).unwrap_or_else(|| "(no branch)".into());
     let Some(id) = head.id() else { return Ok((None, format!("{branch}: (no commits)"))) };
-    let subject = repo.find_commit(id.detach()).ok().and_then(|c| c.message().ok().map(|m| m.summary().to_string())).unwrap_or_default();
+    let subject = repo
+        .find_commit(id.detach())
+        .ok()
+        .and_then(|c| c.message().ok().map(|m| m.summary().to_string()))
+        .unwrap_or_default();
     Ok((Some(id.to_string()), format!("{branch}: {} {subject}", id.to_hex_with_len(7))))
 }
 
@@ -110,10 +117,16 @@ fn check_index_with(root: &Path, paths: &[&String], unmerged_ok: bool) -> Result
                 unmerged.insert(path.to_str_lossy().into_owned());
                 continue;
             }
-            return Err(GbError::new(GbErrorKind::InProgress, format!("{path} has merge conflicts: resolve conflicts first")));
+            return Err(GbError::new(
+                GbErrorKind::InProgress,
+                format!("{path} has merge conflicts: resolve conflicts first"),
+            ));
         }
         if e.flags.contains(Flags::SKIP_WORKTREE) {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{path} is skip-worktree: a snapshot can't carry it")));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{path} is skip-worktree: a snapshot can't carry it"),
+            ));
         }
     }
     Ok(unmerged)
@@ -124,7 +137,12 @@ type Entry = (gix::objs::tree::EntryKind, ObjectId);
 
 /// The stage-0 entries of `paths` (`under`: and of every path under one of them) in the index
 /// file `index` (this worktree's real one when `None`), intent-to-add ones left out.
-fn index_entries(root: &Path, index: Option<&Path>, paths: &[&String], under: bool) -> Result<BTreeMap<String, Entry>, GbError> {
+fn index_entries(
+    root: &Path,
+    index: Option<&Path>,
+    paths: &[&String],
+    under: bool,
+) -> Result<BTreeMap<String, Entry>, GbError> {
     use gix::index::entry::Flags;
     let repo = gix::open(root).map_err(gix_err)?;
     let file;
@@ -137,7 +155,8 @@ fn index_entries(root: &Path, index: Option<&Path>, paths: &[&String], under: bo
         Some(path) => &gix::index::File::at(path, repo.object_hash(), false, Default::default()).map_err(gix_err)?,
     };
     let want: BTreeSet<&str> = paths.iter().map(|p| p.as_str()).collect();
-    let wanted = |path: &str| want.contains(path) || (under && path.match_indices('/').any(|(i, _)| want.contains(&path[..i])));
+    let wanted =
+        |path: &str| want.contains(path) || (under && path.match_indices('/').any(|(i, _)| want.contains(&path[..i])));
     let mut out = BTreeMap::new();
     for e in index.entries() {
         let path = e.path(index).to_str_lossy();
@@ -155,7 +174,12 @@ fn index_entries(root: &Path, index: Option<&Path>, paths: &[&String], under: bo
 /// then `set`'s written in, replacing a file or a folder in their way as git's index does: the
 /// tree a temp index of `tree` would write after the same changes. Only the trees on those paths
 /// are read and written, so it costs what they do, not a pass over every file of `tree`.
-fn edit_tree<'a>(root: &Path, tree: ObjectId, remove: impl IntoIterator<Item = &'a String>, set: &BTreeMap<String, Entry>) -> Result<String, GbError> {
+fn edit_tree<'a>(
+    root: &Path,
+    tree: ObjectId,
+    remove: impl IntoIterator<Item = &'a String>,
+    set: &BTreeMap<String, Entry>,
+) -> Result<String, GbError> {
     let repo = gix::open(root).map_err(gix_err)?;
     let tree = repo.find_tree(tree).map_err(|_| missing())?;
     let mut editor = tree.edit().map_err(gix_err)?.detach();
@@ -182,7 +206,9 @@ fn tree_info(root: &Path, tree: &str, paths: &[&String]) -> Result<(Vec<u8>, BTr
                 if !e.mode().is_commit() && !repo.has_object(e.object_id()) {
                     return Err(missing());
                 }
-                info.extend_from_slice(format!("{} {}\t{p}\0", e.mode().kind().as_octal_str(), e.object_id()).as_bytes());
+                info.extend_from_slice(
+                    format!("{} {}\t{p}\0", e.mode().kind().as_octal_str(), e.object_id()).as_bytes(),
+                );
                 present.insert((*p).clone());
             }
             _ => info.extend_from_slice(format!("0 {ZERO_OID}\t{p}\0").as_bytes()),
@@ -210,7 +236,11 @@ fn tree_present(root: &Path, tree: &str, paths: &[&String]) -> Result<BTreeSet<S
 /// (`ls-files --others`); a tracked one for its index entries. A tracked entry that is neither
 /// in the index nor holds any of it is a worktree-only directory the op doesn't touch: dropped.
 /// Every untracked path is in P. A path that isn't a directory stays as given.
-async fn files_only(cx: &SnapshotCx<'_>, paths: &[String], untracked: &[String]) -> Result<(Vec<String>, Vec<String>), GbError> {
+async fn files_only(
+    cx: &SnapshotCx<'_>,
+    paths: &[String],
+    untracked: &[String],
+) -> Result<(Vec<String>, Vec<String>), GbError> {
     let indexed: BTreeSet<String> = {
         let repo = gix::open(cx.root).map_err(gix_err)?;
         let index = repo.index_or_empty().map_err(gix_err)?;
@@ -223,7 +253,11 @@ async fn files_only(cx: &SnapshotCx<'_>, paths: &[String], untracked: &[String])
     let head_files: BTreeSet<String> = {
         let repo = gix::open(cx.root).map_err(gix_err)?;
         match repo.head_commit().ok().and_then(|c| c.tree().ok()) {
-            Some(tree) => paths.iter().filter(|p| tree.lookup_entry_by_path(p.as_str()).ok().flatten().is_some_and(|e| !e.mode().is_tree())).cloned().collect(),
+            Some(tree) => paths
+                .iter()
+                .filter(|p| tree.lookup_entry_by_path(p.as_str()).ok().flatten().is_some_and(|e| !e.mode().is_tree()))
+                .cloned()
+                .collect(),
             None => BTreeSet::new(),
         }
     };
@@ -232,7 +266,11 @@ async fn files_only(cx: &SnapshotCx<'_>, paths: &[String], untracked: &[String])
         let files = if is_dir(p) {
             let args = ["ls-files", "-z", "--others", "--"].into_iter().map(String::from).chain([p.clone()]);
             let out = cx.cli.run(GitInvocation::new(cx.root, args).env("GIT_LITERAL_PATHSPECS", "1")).await?;
-            out.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect()
+            out.stdout
+                .split(|b| *b == 0)
+                .filter(|s| !s.is_empty())
+                .map(|s| String::from_utf8_lossy(s).into_owned())
+                .collect()
         } else {
             vec![p.clone()]
         };
@@ -265,7 +303,12 @@ async fn files_only(cx: &SnapshotCx<'_>, paths: &[String], untracked: &[String])
 /// expanded to their files ([`files_only`]): the returned `paths` and `untracked` are what the
 /// snapshot holds, and an `after` snapshot takes the `before` one's `paths`, so both name the
 /// same files.
-pub(crate) async fn create(cx: &SnapshotCx<'_>, label: &str, paths: &[String], untracked: &[String]) -> Result<Snapshot, GbError> {
+pub(crate) async fn create(
+    cx: &SnapshotCx<'_>,
+    label: &str,
+    paths: &[String],
+    untracked: &[String],
+) -> Result<Snapshot, GbError> {
     let (paths, untracked) = files_only(cx, paths, untracked).await?;
     let (paths, untracked) = (paths.as_slice(), untracked.as_slice());
     let tracked: Vec<&String> = paths.iter().filter(|p| !untracked.contains(p)).collect();
@@ -289,7 +332,17 @@ pub(crate) async fn create(cx: &SnapshotCx<'_>, label: &str, paths: &[String], u
     //    read and wrote every file's entry several times, for a one-file discard too.
     let in_index = index_entries(cx.root, None, &tracked, false)?;
     let i_tree = edit_tree(cx.root, base_tree, tracked.iter().copied(), &in_index)?;
-    let i = cx.text(cx.git(["commit-tree", "--no-gpg-sign", i_tree.as_str(), "-p", base.as_str(), "-m", &format!("index on {title}")])).await?;
+    let i = cx
+        .text(cx.git([
+            "commit-tree",
+            "--no-gpg-sign",
+            i_tree.as_str(),
+            "-p",
+            base.as_str(),
+            "-m",
+            &format!("index on {title}"),
+        ]))
+        .await?;
 
     // 2. W-tree: I plus P's tracked worktree state (deletions included), hashed by `add`
     //    (filters, line endings, modes) in a temp index holding I's entries of the paths it adds.
@@ -298,7 +351,8 @@ pub(crate) async fn create(cx: &SnapshotCx<'_>, label: &str, paths: &[String], u
     // No file at it (gone, a file where a folder of it must be) or a folder in its place (not a
     // submodule): W has nothing there. `add` would put the folder's files in W, which then looks
     // changed against every later state, or fail on an ignored file standing in its way.
-    let gitlinks: BTreeSet<&String> = in_index.iter().filter(|(_, (kind, _))| *kind == gix::objs::tree::EntryKind::Commit).map(|(p, _)| p).collect();
+    let gitlinks: BTreeSet<&String> =
+        in_index.iter().filter(|(_, (kind, _))| *kind == gix::objs::tree::EntryKind::Commit).map(|(p, _)| p).collect();
     // Only "not found" and "not a directory" (a file where a folder of it is) mean no file: any
     // other error (permission denied) fails the snapshot, as `add` would have.
     let mut no_file = BTreeSet::new();
@@ -315,7 +369,11 @@ pub(crate) async fn create(cx: &SnapshotCx<'_>, label: &str, paths: &[String], u
     let add: Vec<&String> = tracked.iter().copied().filter(|p| !no_file.contains(*p)).collect();
     // `add` takes a file's mode from its entry where the worktree can't tell (`core.fileMode`,
     // `core.symlinks` off), so the entries it updates start as I's.
-    let seed: Vec<u8> = add.iter().filter_map(|p| in_index.get(*p).map(|(kind, id)| format!("{} {id}\t{p}\0", kind.as_octal_str()))).flat_map(String::into_bytes).collect();
+    let seed: Vec<u8> = add
+        .iter()
+        .filter_map(|p| in_index.get(*p).map(|(kind, id)| format!("{} {id}\t{p}\0", kind.as_octal_str())))
+        .flat_map(String::into_bytes)
+        .collect();
     if !seed.is_empty() {
         cx.cli.run(cx.indexed(&ti, ["update-index", "-z", "--index-info"]).stdin(seed)).await?;
     }
@@ -323,7 +381,12 @@ pub(crate) async fn create(cx: &SnapshotCx<'_>, label: &str, paths: &[String], u
     // refuses a tracked file inside an ignored folder ("paths are ignored"), and a file at a
     // HEAD path the index doesn't have (a rename's source) that's ignored.
     if !add.is_empty() {
-        cx.cli.run(cx.indexed(&ti, ["add", "-A", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"]).stdin(nul_list(add.iter().copied()))).await?;
+        cx.cli
+            .run(
+                cx.indexed(&ti, ["add", "-A", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"])
+                    .stdin(nul_list(add.iter().copied())),
+            )
+            .await?;
     }
     // W: every path of P taken out of I, then what `add` left at (or under) the ones it was
     // given put back, so a path with no file (or one `add` dropped) has nothing in W.
@@ -337,10 +400,24 @@ pub(crate) async fn create(cx: &SnapshotCx<'_>, label: &str, paths: &[String], u
         let tu = dir.path().join("untracked");
         let present: Vec<&String> = untracked.iter().filter(|p| cx.root.join(p).symlink_metadata().is_ok()).collect();
         if !present.is_empty() {
-            cx.cli.run(cx.indexed(&tu, ["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"]).stdin(nul_list(present))).await?;
+            cx.cli
+                .run(
+                    cx.indexed(&tu, ["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"])
+                        .stdin(nul_list(present)),
+                )
+                .await?;
         }
         let u_tree = cx.text(cx.indexed(&tu, ["write-tree"])).await?;
-        Some(cx.text(cx.git(["commit-tree", "--no-gpg-sign", u_tree.as_str(), "-m", &format!("untracked files on {title}")])).await?)
+        Some(
+            cx.text(cx.git([
+                "commit-tree",
+                "--no-gpg-sign",
+                u_tree.as_str(),
+                "-m",
+                &format!("untracked files on {title}"),
+            ]))
+            .await?,
+        )
     };
 
     // 4. W, the snapshot.
@@ -352,7 +429,17 @@ pub(crate) async fn create(cx: &SnapshotCx<'_>, label: &str, paths: &[String], u
     args.extend(["-m", message.as_str()]);
     let w = cx.text(cx.git(args)).await?;
     // --- permission bits ---
-    let modes = paths.iter().filter_map(|p| cx.root.join(p).symlink_metadata().ok().filter(|m| m.is_file()).map(|m| (p.clone(), crate::platform::fs::mode(&m) & 0o7777))).collect();
+    let modes = paths
+        .iter()
+        .filter_map(|p| {
+            cx.root
+                .join(p)
+                .symlink_metadata()
+                .ok()
+                .filter(|m| m.is_file())
+                .map(|m| (p.clone(), crate::platform::fs::mode(&m) & 0o7777))
+        })
+        .collect();
     Ok(Snapshot { commit: w, paths: paths.to_vec(), untracked: untracked.to_vec(), modes })
 }
 
@@ -415,7 +502,8 @@ pub(crate) async fn restore_with(cx: &SnapshotCx<'_>, snap: &Snapshot, unmerged_
     let unmerged = check_index_with(cx.root, &tracked, unmerged_ok)?;
     let (index_lines, _) = tree_info(cx.root, &i_tree, &tracked)?;
     // A mode-0 line removes every stage of its path; I's line for it follows.
-    let index_lines: Vec<u8> = unmerged.iter().flat_map(|p| format!("0 {ZERO_OID}\t{p}\0").into_bytes()).chain(index_lines).collect();
+    let index_lines: Vec<u8> =
+        unmerged.iter().flat_map(|p| format!("0 {ZERO_OID}\t{p}\0").into_bytes()).chain(index_lines).collect();
     let (_, in_w) = tree_info(cx.root, &w_tree, &tracked)?;
     let in_u = match &u_tree {
         Some(u) => tree_present(cx.root, u, &untracked)?,
@@ -450,7 +538,8 @@ pub(crate) async fn restore_with(cx: &SnapshotCx<'_>, snap: &Snapshot, unmerged_
     for p in snap.paths.iter().filter(|p| !in_w.contains(*p) && !in_u.contains(*p)) {
         let full = cx.root.join(p);
         let res = match full.symlink_metadata() {
-            Ok(m) if m.is_dir() => std::fs::remove_dir(&full).or_else(|e| if e.kind() == std::io::ErrorKind::DirectoryNotEmpty { Ok(()) } else { Err(e) }),
+            Ok(m) if m.is_dir() => std::fs::remove_dir(&full)
+                .or_else(|e| if e.kind() == std::io::ErrorKind::DirectoryNotEmpty { Ok(()) } else { Err(e) }),
             Ok(_) => std::fs::remove_file(&full),
             Err(_) => Ok(()),
         };

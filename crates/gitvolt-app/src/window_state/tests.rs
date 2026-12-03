@@ -115,7 +115,10 @@ fn unusable_or_screenless_geometry() {
     let g = WindowGeometry { width: f64::NAN, height: 700.0, ..Default::default() };
     assert_eq!(placement(&g, &[laptop()], Some(0), true), None);
     let g = saved_on(&laptop(), 10.0, 40.0, 1000.0, 700.0);
-    assert_eq!(placement(&g, &[], None, true), Some(Placement { position: None, size: (1000.0, 700.0), maximized: false }));
+    assert_eq!(
+        placement(&g, &[], None, true),
+        Some(Placement { position: None, size: (1000.0, 700.0), maximized: false })
+    );
 }
 
 /// A monitor with no panel or dock: its work area is all of it.
@@ -152,7 +155,10 @@ fn a_window_never_comes_back_as_all_of_a_monitor_with_no_panel() {
     let g = saved_on(&side, 1920.0, 0.0, 1280.0, 799.0);
     assert_eq!(placement(&g, &[laptop(), side.clone()], Some(0), true).unwrap().size, (1280.0, 799.0));
     let g = saved_on(&laptop(), 0.0, 32.0, 1920.0, 1168.0);
-    assert_eq!(placement(&g, &[laptop()], Some(0), true).unwrap(), Placement { position: Some((0.0, 32.0)), size: (1920.0, 1168.0), maximized: false });
+    assert_eq!(
+        placement(&g, &[laptop()], Some(0), true).unwrap(),
+        Placement { position: Some((0.0, 32.0)), size: (1920.0, 1168.0), maximized: false }
+    );
 }
 
 #[test]
@@ -166,7 +172,13 @@ fn a_window_put_back_on_a_monitor_with_no_panel_is_never_all_of_it() {
 }
 
 fn observed(x: f64, y: f64, w: f64, h: f64, monitor: &Screen) -> Observed {
-    Observed { position: Some((x, y)), size: (w, h), maximized: false, minimized: false, monitor: Some(monitor.identity()) }
+    Observed {
+        position: Some((x, y)),
+        size: (w, h),
+        maximized: false,
+        minimized: false,
+        monitor: Some(monitor.identity()),
+    }
 }
 
 #[test]
@@ -177,7 +189,10 @@ fn a_window_left_at_the_edge_by_an_unplugged_monitor_is_centred_on_the_primary_o
     assert_eq!(p, Placement { position: Some((160.0, 166.0)), size: (1600.0, 900.0), maximized: false });
     // Larger than what's left: fitted to its work area.
     let now = observed(1915.0, 100.0, 2400.0, 1300.0, &laptop());
-    assert_eq!(back_on_screen(&now, &[laptop()], Some(0)).unwrap(), Placement { position: Some((0.0, 32.0)), size: (1920.0, 1168.0), maximized: false });
+    assert_eq!(
+        back_on_screen(&now, &[laptop()], Some(0)).unwrap(),
+        Placement { position: Some((0.0, 32.0)), size: (1920.0, 1168.0), maximized: false }
+    );
 }
 
 #[test]
@@ -216,7 +231,17 @@ fn maximized_keeps_the_last_normal_rect() {
 fn maximized_with_nothing_saved_yet_keeps_the_default_size() {
     let now = Observed { maximized: true, ..observed(0.0, 32.0, 1920.0, 1168.0, &laptop()) };
     let g = next_saved(None, now, (1600.0, 900.0)).unwrap();
-    assert_eq!(g, WindowGeometry { x: None, y: None, width: 1600.0, height: 900.0, maximized: true, monitor: Some(laptop().identity()) });
+    assert_eq!(
+        g,
+        WindowGeometry {
+            x: None,
+            y: None,
+            width: 1600.0,
+            height: 900.0,
+            maximized: true,
+            monitor: Some(laptop().identity())
+        }
+    );
 }
 
 #[test]
@@ -282,7 +307,10 @@ fn a_window_shown_on_another_monitor_is_moved_back_then_resized() {
     // The window manager placed it on the monitor it chose, fitted to it.
     let place = asked(4620.0, 66.0, 3182.0, 1296.0);
     let now = observed(1920.0, 32.0, 2560.0, 1296.0, &external());
-    assert_eq!(fixes(&place, Some(&wide().identity()), &now), vec![Fix::Move(4620.0, 66.0), Fix::Resize(3182.0, 1296.0)]);
+    assert_eq!(
+        fixes(&place, Some(&wide().identity()), &now),
+        vec![Fix::Move(4620.0, 66.0), Fix::Resize(3182.0, 1296.0)]
+    );
 }
 
 #[test]
@@ -330,7 +358,10 @@ fn a_maximized_window_only_has_to_be_on_its_monitor() {
     let now = Observed { maximized: true, ..observed(1920.0, 32.0, 2560.0, 1408.0, &external()) };
     assert_eq!(fixes(&place, Some(&target), &now), vec![Fix::Unmaximize]);
     let now = observed(2000.0, 100.0, 2048.0, 1126.0, &external());
-    assert_eq!(fixes(&place, Some(&target), &now), vec![Fix::Move(4620.0, 66.0), Fix::Resize(3182.0, 1296.0), Fix::Maximize]);
+    assert_eq!(
+        fixes(&place, Some(&target), &now),
+        vec![Fix::Move(4620.0, 66.0), Fix::Resize(3182.0, 1296.0), Fix::Maximize]
+    );
 }
 
 #[test]
@@ -369,7 +400,10 @@ fn a_window_mutter_would_maximize_is_built_smaller_then_given_its_size() {
         assert!(w * (h + 39.0) < 0.8 * 2560.0 * 1408.0);
         // Settling then gives it its size.
         let now = observed(4580.0, 199.0, w, h, &wide());
-        assert_eq!(fixes(&place, Some(&wide().identity()), &now), vec![Fix::Move(4624.0, 76.0), Fix::Resize(3189.0, 1299.0)]);
+        assert_eq!(
+            fixes(&place, Some(&wide().identity()), &now),
+            vec![Fix::Move(4624.0, 76.0), Fix::Resize(3189.0, 1299.0)]
+        );
     } else {
         assert_eq!((w, h), place.size);
     }

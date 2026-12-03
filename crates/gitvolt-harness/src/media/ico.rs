@@ -30,7 +30,14 @@ mod tests {
     #[test]
     fn ico_holds_each_size() {
         let sizes = [16u32, 32, 48];
-        let images: Vec<Canvas> = sizes.iter().map(|&s| { let mut c = Canvas::new(s, s); c.fill_circle(s as f32 / 2.0, s as f32 / 2.0, s as f32 / 3.0, GOLD[3]); c }).collect();
+        let images: Vec<Canvas> = sizes
+            .iter()
+            .map(|&s| {
+                let mut c = Canvas::new(s, s);
+                c.fill_circle(s as f32 / 2.0, s as f32 / 2.0, s as f32 / 3.0, GOLD[3]);
+                c
+            })
+            .collect();
         let ico = ico(&images);
         assert_eq!(&ico[..6], &[0, 0, 1, 0, 3, 0]);
         for (i, s) in sizes.iter().enumerate() {

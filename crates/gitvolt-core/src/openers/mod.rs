@@ -40,9 +40,9 @@ mod win32;
 #[cfg(any(windows, test))]
 mod win_detect;
 
-pub use launch::{launch_command, spawn_detached, spawn_detached_with, system_url_opener, ChildEnvHook, PRIVATE_ENV};
-pub use template::template_opener;
+pub use launch::{ChildEnvHook, PRIVATE_ENV, launch_command, spawn_detached, spawn_detached_with, system_url_opener};
 use template::substitute_template_word;
+pub use template::template_opener;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -152,7 +152,13 @@ pub struct LaunchCommand {
 pub type Launcher = Arc<dyn Fn(&LaunchCommand) -> Result<(), GbError> + Send + Sync>;
 
 impl Opener {
-    pub fn new(id: impl Into<String>, name: impl Into<String>, kind: OpenerKind, program: impl Into<PathBuf>, style: ArgStyle) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        kind: OpenerKind,
+        program: impl Into<PathBuf>,
+        style: ArgStyle,
+    ) -> Self {
         Self { id: id.into(), name: name.into(), kind, program: program.into(), style }
     }
 
@@ -174,7 +180,10 @@ impl Opener {
             let line = line.unwrap_or(1).to_string();
             let file_str = file.to_string_lossy();
             let repo_str = repo.to_string_lossy();
-            let args = words.iter().map(|w| OsString::from(substitute_template_word(w, &file_str, &line, &repo_str))).collect();
+            let args = words
+                .iter()
+                .map(|w| OsString::from(substitute_template_word(w, &file_str, &line, &repo_str)))
+                .collect();
             return LaunchCommand { program: self.program.clone(), args };
         }
         let only_file = [ExecArg::File];
@@ -195,7 +204,9 @@ impl Opener {
                 // The file is always its own argument, never spliced into another string.
                 ExecArg::File => match (style, line.filter(|_| self.kind == OpenerKind::Editor)) {
                     (Some(LineArgs::VsCode), Some(n)) => args.extend([os("-g"), at_line(&file, n)]),
-                    (Some(LineArgs::JetBrains), Some(n)) => args.extend([os("--line"), os(&n.to_string()), file.clone()]),
+                    (Some(LineArgs::JetBrains), Some(n)) => {
+                        args.extend([os("--line"), os(&n.to_string()), file.clone()])
+                    }
                     (Some(LineArgs::PathColonLine), Some(n)) => args.push(at_line(&file, n)),
                     (Some(LineArgs::NotepadPlusPlus), Some(n)) => args.extend([os(&format!("-n{n}")), file.clone()]),
                     _ => args.push(file.clone()),
@@ -315,15 +326,24 @@ pub struct DetectEnv {
 
 impl DetectEnv {
     pub fn from_system() -> Self {
-        let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).collect()).unwrap_or_default();
+        let path: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).collect())
+            .unwrap_or_default();
         let home = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute());
-        let data_home = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| home.as_ref().map(|h| h.join(".local/share")));
+        let data_home = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| home.as_ref().map(|h| h.join(".local/share")));
         let mut data_dirs: Vec<PathBuf> = std::env::var_os("XDG_DATA_DIRS")
             .map(|d| std::env::split_paths(&d).filter(|p| p.is_absolute()).collect::<Vec<_>>())
             .filter(|d| !d.is_empty())
             .unwrap_or_else(|| vec![PathBuf::from("/usr/local/share"), PathBuf::from("/usr/share")]);
         // Flatpak's and Snap's exports, in case the session didn't add them to XDG_DATA_DIRS.
-        let exports = [home.as_ref().map(|h| h.join(".local/share/flatpak/exports/share")), Some("/var/lib/flatpak/exports/share".into()), Some("/var/lib/snapd/desktop".into())];
+        let exports = [
+            home.as_ref().map(|h| h.join(".local/share/flatpak/exports/share")),
+            Some("/var/lib/flatpak/exports/share".into()),
+            Some("/var/lib/snapd/desktop".into()),
+        ];
         for d in exports.into_iter().flatten() {
             if !data_dirs.contains(&d) {
                 data_dirs.push(d);
@@ -344,7 +364,13 @@ impl DetectEnv {
 fn query_default(xdg_mime: &Path, mime: &str) -> Option<String> {
     use std::io::Read;
     use std::process::{Command, Stdio};
-    let mut child = Command::new(xdg_mime).args(["query", "default", mime]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut child = Command::new(xdg_mime)
+        .args(["query", "default", mime])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     loop {
         match child.try_wait() {
@@ -387,7 +413,11 @@ fn resolve_program(env: &DetectEnv, program: &str) -> Option<PathBuf> {
         return (p.is_absolute() && is_executable(&p)).then_some(p);
     }
     #[cfg(windows)]
-    return win_detect::find_program(&env.path, &win_detect::runnable_exts(&std::env::var("PATHEXT").unwrap_or_default()), program);
+    return win_detect::find_program(
+        &env.path,
+        &win_detect::runnable_exts(&std::env::var("PATHEXT").unwrap_or_default()),
+        program,
+    );
     #[cfg(not(windows))]
     find_in_path(&env.path, program)
 }
@@ -409,10 +439,14 @@ const JETBRAINS: &[(&str, &str)] = &[
 ];
 
 /// The editors listed first, in this order; then the rest alphabetically.
-const KNOWN_ORDER: &[&str] = &["vscode", "vscodium", "jetbrains-", "sublime", "zed", "kate", "gedit", "gnome-text-editor"];
+const KNOWN_ORDER: &[&str] =
+    &["vscode", "vscodium", "jetbrains-", "sublime", "zed", "kate", "gedit", "gnome-text-editor"];
 
 fn rank(o: &Opener) -> (usize, usize, String) {
-    let known = KNOWN_ORDER.iter().position(|k| if k.ends_with('-') { o.id.starts_with(k) } else { o.id == *k }).unwrap_or(KNOWN_ORDER.len());
+    let known = KNOWN_ORDER
+        .iter()
+        .position(|k| if k.ends_with('-') { o.id.starts_with(k) } else { o.id == *k })
+        .unwrap_or(KNOWN_ORDER.len());
     let jb = o.id.strip_prefix("jetbrains-").and_then(|p| JETBRAINS.iter().position(|(k, _)| *k == p)).unwrap_or(0);
     (known, jb, o.name.to_lowercase())
 }
@@ -437,7 +471,12 @@ pub fn detect(env: &DetectEnv) -> Vec<Opener> {
     let toolbox = env.home.as_ref().map(|h| h.join(".local/share/JetBrains/Toolbox/scripts"));
     for (key, name) in JETBRAINS {
         let script = toolbox.as_ref().map(|t| t.join(key)).filter(|p| is_executable(p));
-        supplement(&format!("jetbrains-{key}"), name, script.or_else(|| in_path(&[key, &format!("{key}.sh")])), ArgStyle::JetBrains);
+        supplement(
+            &format!("jetbrains-{key}"),
+            name,
+            script.or_else(|| in_path(&[key, &format!("{key}.sh")])),
+            ArgStyle::JetBrains,
+        );
     }
     let opt_sublime = Some(PathBuf::from("/opt/sublime_text/sublime_text")).filter(|p| is_executable(p));
     supplement("sublime", "Sublime Text", in_path(&["subl", "sublime_text"]).or(opt_sublime), ArgStyle::PathColonLine);
@@ -447,10 +486,15 @@ pub fn detect(env: &DetectEnv) -> Vec<Opener> {
 
     // The `inode/directory` default, else `xdg-open` on the folder.
     #[cfg(unix)]
-    let manager = (env.mime_default)("inode/directory").and_then(|id| desktop::entry_opener(env, &id, "file-manager", OpenerKind::FileManager));
+    let manager = (env.mime_default)("inode/directory")
+        .and_then(|id| desktop::entry_opener(env, &id, "file-manager", OpenerKind::FileManager));
     #[cfg(not(unix))]
     let manager: Option<Opener> = None;
-    let manager = manager.or_else(|| find_in_path(&env.path, "xdg-open").map(|p| Opener::new("file-manager", "File manager", OpenerKind::FileManager, p, ArgStyle::Exec(vec![ExecArg::File]))));
+    let manager = manager.or_else(|| {
+        find_in_path(&env.path, "xdg-open").map(|p| {
+            Opener::new("file-manager", "File manager", OpenerKind::FileManager, p, ArgStyle::Exec(vec![ExecArg::File]))
+        })
+    });
     found.extend(manager);
     found
 }

@@ -4,7 +4,7 @@
 //! small in memory and a restore writes exactly what was there, with no filter in between.
 
 use crate::api::blocking;
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::write::WriteCx;
 use gix::bstr::ByteSlice;
 use std::io::Write as _;
@@ -23,9 +23,14 @@ pub(crate) struct IndexEntry {
 pub(crate) enum Disk {
     Absent,
     /// A regular file: its bytes' blob and its permission bits.
-    File { blob: String, mode: u32 },
+    File {
+        blob: String,
+        mode: u32,
+    },
     /// A symlink: its target's blob.
-    Link { blob: String },
+    Link {
+        blob: String,
+    },
     /// A directory (a submodule's folder), never written: a step over one needs it unchanged.
     Other,
 }
@@ -34,7 +39,9 @@ impl Disk {
     /// The same content: the bytes, and for a file whether it's executable (the bit git keeps).
     pub(crate) fn same(&self, other: &Disk) -> bool {
         match (self, other) {
-            (Disk::File { blob: a, mode: m }, Disk::File { blob: b, mode: n }) => a == b && (m & 0o111 != 0) == (n & 0o111 != 0),
+            (Disk::File { blob: a, mode: m }, Disk::File { blob: b, mode: n }) => {
+                a == b && (m & 0o111 != 0) == (n & 0o111 != 0)
+            }
             _ => self == other,
         }
     }
@@ -63,7 +70,9 @@ pub(crate) fn operation(root: &Path) -> Option<String> {
     use crate::in_progress::InProgress as I;
     Some(match crate::in_progress::read(root).ok()?? {
         I::Merge { merge_head, .. } => format!("merge {merge_head}"),
-        I::Rebase { onto, head_name, step, stopped_at, .. } => format!("rebase {onto} {head_name} {step} {stopped_at:?}"),
+        I::Rebase { onto, head_name, step, stopped_at, .. } => {
+            format!("rebase {onto} {head_name} {step} {stopped_at:?}")
+        }
         I::CherryPick { head, .. } => format!("cherry-pick {head:?}"),
         I::Revert { head, .. } => format!("revert {head:?}"),
         I::Other { what } => format!("other {what}"),
@@ -106,7 +115,9 @@ fn place(root: &Path, path: &str) -> Result<Place, GbError> {
         at.push(part);
         match std::fs::symlink_metadata(&at) {
             Ok(m) if m.file_type().is_dir() => {}
-            Ok(_) => return Ok(Place::InTheWay(crate::platform::fs::to_git_path(at.strip_prefix(root).unwrap_or(&at)))),
+            Ok(_) => {
+                return Ok(Place::InTheWay(crate::platform::fs::to_git_path(at.strip_prefix(root).unwrap_or(&at))));
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Place::Missing),
             Err(e) => return Err(e.into()),
         }
@@ -119,13 +130,22 @@ fn place(root: &Path, path: &str) -> Result<Place, GbError> {
 fn hash_file(kind: gix::hash::Kind, file: &Path) -> Result<String, GbError> {
     let mut f = std::fs::File::open(file)?;
     let len = f.metadata()?.len();
-    let id = gix::objs::compute_stream_hash(kind, gix::objs::Kind::Blob, &mut f, len, &mut gix::progress::Discard, &std::sync::atomic::AtomicBool::new(false))
-        .map_err(|e| GbError::other(format!("couldn't read {}: {e}", file.display())))?;
+    let id = gix::objs::compute_stream_hash(
+        kind,
+        gix::objs::Kind::Blob,
+        &mut f,
+        len,
+        &mut gix::progress::Discard,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .map_err(|e| GbError::other(format!("couldn't read {}: {e}", file.display())))?;
     Ok(id.to_string())
 }
 
 fn hash_bytes(kind: gix::hash::Kind, bytes: &[u8]) -> Result<String, GbError> {
-    gix::objs::compute_hash(kind, gix::objs::Kind::Blob, bytes).map(|id| id.to_string()).map_err(|e| GbError::other(e.to_string()))
+    gix::objs::compute_hash(kind, gix::objs::Kind::Blob, bytes)
+        .map(|id| id.to_string())
+        .map_err(|e| GbError::other(e.to_string()))
 }
 
 /// What's at the path. Beyond a symlinked folder, or a file in a folder's place: `Other`, which
@@ -170,8 +190,12 @@ pub(crate) async fn capture(cx: &WriteCx<'_>, path: &str) -> Result<PathState, G
     let (r, p) = (cx.root.to_path_buf(), path.to_string());
     let state = read(&r, &p).await?;
     let inv = match (&state.disk, place(&r, &p)?) {
-        (Disk::File { .. }, Place::At(file)) => cx.git(["hash-object".into(), "-w".into(), "--no-filters".into(), "--".into(), file.into_os_string()]),
-        (Disk::Link { .. }, Place::At(file)) => cx.git(["hash-object", "-w", "--no-filters", "--stdin"]).stdin(std::fs::read_link(&file)?.into_os_string().into_encoded_bytes()),
+        (Disk::File { .. }, Place::At(file)) => {
+            cx.git(["hash-object".into(), "-w".into(), "--no-filters".into(), "--".into(), file.into_os_string()])
+        }
+        (Disk::Link { .. }, Place::At(file)) => cx
+            .git(["hash-object", "-w", "--no-filters", "--stdin"])
+            .stdin(std::fs::read_link(&file)?.into_os_string().into_encoded_bytes()),
         _ => return Ok(state),
     };
     let out = cx.api.cli.run(inv).await?;
@@ -204,7 +228,9 @@ pub(crate) fn prepare(root: &Path, path: &str, disk: &Disk) -> Result<Ready, GbE
     let load = |oid: &str| -> Result<Vec<u8>, GbError> {
         let repo = gix::open(root).map_err(gix_err)?;
         let id = gix::ObjectId::from_hex(oid.as_bytes()).map_err(|e| GbError::other(e.to_string()))?;
-        let obj = repo.find_object(id).map_err(|_| GbError::other(format!("The kept copy of {path} is gone (git gc pruned it)")))?;
+        let obj = repo
+            .find_object(id)
+            .map_err(|_| GbError::other(format!("The kept copy of {path} is gone (git gc pruned it)")))?;
         Ok(obj.detach().data)
     };
     if let Place::InTheWay(what) = place(root, path)? {
@@ -227,7 +253,15 @@ fn make_parents(root: &Path, path: &str) -> Result<PathBuf, GbError> {
         at.push(part);
         match std::fs::symlink_metadata(&at) {
             Ok(m) if m.file_type().is_dir() => {}
-            Ok(_) => return Err(GbError::new(GbErrorKind::InvalidInput, format!("{} is in the way of {path}", crate::platform::fs::to_git_path(at.strip_prefix(root).unwrap_or(&at))))),
+            Ok(_) => {
+                return Err(GbError::new(
+                    GbErrorKind::InvalidInput,
+                    format!(
+                        "{} is in the way of {path}",
+                        crate::platform::fs::to_git_path(at.strip_prefix(root).unwrap_or(&at))
+                    ),
+                ));
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(&at)?,
             Err(e) => return Err(e.into()),
         }
@@ -242,14 +276,22 @@ fn make_parents(root: &Path, path: &str) -> Result<PathBuf, GbError> {
 /// path in one step: at every moment the path holds the old content or the new. The rename makes
 /// a new inode (as an editor's save does): hard links to the old file and its xattrs aren't
 /// carried. A crash before the rename can leave the temp file behind, untracked.
-pub(crate) fn write_disk(kind: gix::hash::Kind, root: &Path, path: &str, to: &Ready, over: &Disk) -> Result<(), GbError> {
+pub(crate) fn write_disk(
+    kind: gix::hash::Kind,
+    root: &Path,
+    path: &str,
+    to: &Ready,
+    over: &Disk,
+) -> Result<(), GbError> {
     crate::blob::check_relative(path)?;
     let changed = || GbError::stale(format!("{path} changed on disk; nothing was undone"));
     let file = match to {
         Ready::Absent => match place(root, path)? {
             Place::At(f) => f,
             Place::Missing => return Ok(()),
-            Place::InTheWay(what) => return Err(GbError::new(GbErrorKind::InvalidInput, format!("{what} is in the way of {path}"))),
+            Place::InTheWay(what) => {
+                return Err(GbError::new(GbErrorKind::InvalidInput, format!("{what} is in the way of {path}")));
+            }
         },
         _ => make_parents(root, path)?,
     };
@@ -281,7 +323,8 @@ pub(crate) fn write_disk(kind: gix::hash::Kind, root: &Path, path: &str, to: &Re
             tmp.persist(&file).map_err(|e| GbError::from(e.error))?;
         }
         Ready::Link { target } => {
-            let tmp = builder().make_in(&dir, |p| crate::platform::fs::symlink(&crate::platform::osstr::from_bytes(target), p))?;
+            let tmp = builder()
+                .make_in(&dir, |p| crate::platform::fs::symlink(&crate::platform::osstr::from_bytes(target), p))?;
             if !read_disk(kind, root, path)?.same(over) {
                 return Err(changed());
             }

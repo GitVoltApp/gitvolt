@@ -3,13 +3,13 @@
 //! WIP, the pin on and off, branch-preset views, the window's size and the active worktree. A
 //! seeded generator, so a failure names its seed and replays.
 
-use super::{apply, diff, GraphDelta};
+use super::{GraphDelta, apply, diff};
 use crate::input::{GraphInput, GraphRequest, HeadIn, RefIn, RefKind, RefsIn, StashIn, WorktreeIn};
 use crate::payload::{GraphPayload, InProgress, WipCounts};
 use crate::presets::{BranchPicks, CollapsePlacement, Matcher, PresetAction, Rule};
 use crate::view::ViewSpec;
 use crate::walk::CommitMeta;
-use crate::{build, Oid};
+use crate::{Oid, build};
 use std::collections::{BTreeMap, HashMap};
 
 struct Rng(u64);
@@ -79,8 +79,12 @@ impl World {
         self.time += if rng.one_in(12) { -500 } else { 60 };
         let email = AUTHORS[rng.below(AUTHORS.len())];
         let name = email.split('@').next().unwrap().to_string();
-        let message = if rng.one_in(3) { format!("{summary}\n\nWhy: see !{}", rng.below(90) + 1) } else { summary.to_string() };
-        self.commits.insert(id, CommitMeta::from_message(id, parents.to_vec(), name, email.into(), self.time, self.time, &message));
+        let message =
+            if rng.one_in(3) { format!("{summary}\n\nWhy: see !{}", rng.below(90) + 1) } else { summary.to_string() };
+        self.commits.insert(
+            id,
+            CommitMeta::from_message(id, parents.to_vec(), name, email.into(), self.time, self.time, &message),
+        );
         id
     }
 
@@ -266,12 +270,21 @@ impl World {
                 "worktree"
             }
             9 => {
-                let paths: Vec<String> = std::iter::once(MAIN.to_string()).chain(self.linked.iter().map(|(p, _)| p.clone())).collect();
+                let paths: Vec<String> =
+                    std::iter::once(MAIN.to_string()).chain(self.linked.iter().map(|(p, _)| p.clone())).collect();
                 let p = rng.pick(&paths).unwrap().clone();
                 if rng.one_in(3) {
                     self.wip.remove(&p);
                 } else {
-                    self.wip.insert(p, WipCounts { modified: rng.below(4) as u32, added: rng.below(3) as u32, conflicted: rng.below(2) as u32, ..Default::default() });
+                    self.wip.insert(
+                        p,
+                        WipCounts {
+                            modified: rng.below(4) as u32,
+                            added: rng.below(3) as u32,
+                            conflicted: rng.below(2) as u32,
+                            ..Default::default()
+                        },
+                    );
                 }
                 "wip"
             }
@@ -315,8 +328,17 @@ impl World {
 
     fn random_view(&self, rng: &mut Rng) -> ViewSpec {
         let actions = [PresetAction::Show, PresetAction::Hide, PresetAction::Collapse];
-        let matchers = [Matcher::NameMatches { patterns: "feat/*".into() }, Matcher::Remote, Matcher::Local, Matcher::OlderThan { days: 1 }, Matcher::MergedIntoTrunk, Matcher::CheckedOut];
-        let rules = (0..rng.below(3)).map(|_| Rule { action: actions[rng.below(3)], matcher: matchers[rng.below(matchers.len())].clone() }).collect();
+        let matchers = [
+            Matcher::NameMatches { patterns: "feat/*".into() },
+            Matcher::Remote,
+            Matcher::Local,
+            Matcher::OlderThan { days: 1 },
+            Matcher::MergedIntoTrunk,
+            Matcher::CheckedOut,
+        ];
+        let rules = (0..rng.below(3))
+            .map(|_| Rule { action: actions[rng.below(3)], matcher: matchers[rng.below(matchers.len())].clone() })
+            .collect();
         let names = self.branch_names();
         let picks = BranchPicks {
             hidden: (0..rng.below(2)).filter_map(|_| rng.pick(&names).cloned()).collect(),
@@ -348,19 +370,70 @@ impl World {
             annotation: None,
         };
         let mut refs: Vec<RefIn> = self.branches.iter().map(|(b, &t)| local(b, t)).collect();
-        refs.extend(self.remotes.iter().map(|(b, &t)| RefIn { full_name: format!("refs/remotes/origin/{b}"), short_name: format!("origin/{b}"), kind: RefKind::Remote { remote: "origin".into() }, upstream: None, ..local(b, t) }));
-        refs.extend(self.tags.iter().map(|(t, &at)| RefIn { full_name: format!("refs/tags/{t}"), short_name: t.clone(), kind: RefKind::Tag, upstream: None, ..local(t, at) }));
-        let head = HeadIn { branch: self.head.as_ref().map(|b| format!("refs/heads/{b}")), target: Some(self.head_tip()), detached: self.head.is_none(), unborn: false };
-        let stashes = self.stashes.iter().enumerate().map(|(i, &(id, _))| StashIn { index: i, id, message: format!("WIP on main: stash {i}"), time: self.commits[&id].committer_time }).collect();
-        let mut worktrees = vec![WorktreeIn { path: MAIN.into(), canonical: MAIN.into(), head: head.target, branch: head.branch.clone(), is_main: true, bare: false, prunable: false, locked: false }];
-        worktrees.extend(self.linked.iter().map(|(p, b)| WorktreeIn { path: p.clone(), canonical: p.clone(), head: Some(self.branches[b]), branch: Some(format!("refs/heads/{b}")), is_main: false, bare: false, prunable: false, locked: false }));
+        refs.extend(self.remotes.iter().map(|(b, &t)| RefIn {
+            full_name: format!("refs/remotes/origin/{b}"),
+            short_name: format!("origin/{b}"),
+            kind: RefKind::Remote { remote: "origin".into() },
+            upstream: None,
+            ..local(b, t)
+        }));
+        refs.extend(self.tags.iter().map(|(t, &at)| RefIn {
+            full_name: format!("refs/tags/{t}"),
+            short_name: t.clone(),
+            kind: RefKind::Tag,
+            upstream: None,
+            ..local(t, at)
+        }));
+        let head = HeadIn {
+            branch: self.head.as_ref().map(|b| format!("refs/heads/{b}")),
+            target: Some(self.head_tip()),
+            detached: self.head.is_none(),
+            unborn: false,
+        };
+        let stashes = self
+            .stashes
+            .iter()
+            .enumerate()
+            .map(|(i, &(id, _))| StashIn {
+                index: i,
+                id,
+                message: format!("WIP on main: stash {i}"),
+                time: self.commits[&id].committer_time,
+            })
+            .collect();
+        let mut worktrees = vec![WorktreeIn {
+            path: MAIN.into(),
+            canonical: MAIN.into(),
+            head: head.target,
+            branch: head.branch.clone(),
+            is_main: true,
+            bare: false,
+            prunable: false,
+            locked: false,
+        }];
+        worktrees.extend(self.linked.iter().map(|(p, b)| WorktreeIn {
+            path: p.clone(),
+            canonical: p.clone(),
+            head: Some(self.branches[b]),
+            branch: Some(format!("refs/heads/{b}")),
+            is_main: false,
+            bare: false,
+            prunable: false,
+            locked: false,
+        }));
         let wip = worktrees.iter().enumerate().filter_map(|(i, w)| self.wip.get(&w.path).map(|c| (i, *c))).collect();
         let mut in_progress = BTreeMap::new();
         if self.rebasing {
             in_progress.insert(MAIN.to_string(), InProgress::Other { what: "am".into() });
         }
         let input = GraphInput {
-            refs: RefsIn { head, refs, remote_heads: HashMap::from([("origin".to_string(), "main".to_string())]), stashes, ..Default::default() },
+            refs: RefsIn {
+                head,
+                refs,
+                remote_heads: HashMap::from([("origin".to_string(), "main".to_string())]),
+                stashes,
+                ..Default::default()
+            },
             worktrees,
             wip,
             in_progress,
@@ -382,7 +455,8 @@ fn json(g: &GraphPayload) -> serde_json::Value {
 /// `diff` then `apply`, checked; the delta.
 fn round_trip(old: &GraphPayload, new: &GraphPayload, what: &str) -> GraphDelta {
     let d = diff(old, new, 1, 2);
-    let applied = apply(old, &d).unwrap_or_else(|| panic!("{what}: the delta doesn't apply to the payload it was made against"));
+    let applied =
+        apply(old, &d).unwrap_or_else(|| panic!("{what}: the delta doesn't apply to the payload it was made against"));
     assert!(json(&applied) == json(new), "{what}: apply(old, diff(old, new)) != new");
     d
 }
@@ -408,7 +482,9 @@ fn applying_the_diff_of_two_payloads_gives_the_new_one() {
             old = new;
         }
     }
-    for (what, n) in [("rows inserted", inserted), ("rows removed", removed), ("rows patched", patched), ("under a preset", viewed)] {
+    for (what, n) in
+        [("rows inserted", inserted), ("rows removed", removed), ("rows patched", patched), ("under a preset", viewed)]
+    {
         assert!(n > 100, "{what}: {n} of 1200 deltas");
     }
 }

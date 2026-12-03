@@ -6,14 +6,14 @@
 //! the merged branch to its fold tail's lane. Every lane left of those is reserved, so
 //! whatever else the panel draws (branches merged into it) opens further right.
 
+use crate::Oid;
 use crate::assemble::assemble_view;
 use crate::input::GraphInput;
 use crate::layout::{Half, LayoutNode, LayoutState, NodeKind, Parent, Segment};
 use crate::payload::{RevealPayload, RevealTag, RowPayload};
 use crate::presets::BranchUnit;
-use crate::view::{branch_key, run_key, window_index, CommitState, ViewRows};
+use crate::view::{CommitState, ViewRows, branch_key, run_key, window_index};
 use crate::walk::{CommitMeta, WalkResult};
-use crate::Oid;
 use std::collections::{HashMap, HashSet};
 
 /// The panel for `key` (a run's `"branch:<unit>@<newest sha>"`, or `"fold:<merge sha>"`) under
@@ -93,7 +93,9 @@ impl Cx<'_> {
     /// it runs off the bottom into the ⋮ row; below, it comes in from the top, and so does the
     /// parent's lane when the graph has it running past the ⋮ row.
     fn run_panel(&self, name: &str, newest: Option<Oid>, below: bool) -> Option<RevealPayload> {
-        let i = self.view.plan.runs.iter().position(|r| self.view.d.units[r.unit].name == name && newest.is_none_or(|n| self.commits[r.newest].id == n))?;
+        let i = self.view.plan.runs.iter().position(|r| {
+            self.view.d.units[r.unit].name == name && newest.is_none_or(|n| self.commits[r.newest].id == n)
+        })?;
         let run = &self.view.plan.runs[i];
         let key = self.run_key(i);
         let dots = *self.dots.get(key.as_str())?;
@@ -112,7 +114,10 @@ impl Cx<'_> {
         }
         // The run's own line: the parent keeps the lane it has in the graph.
         let members: HashSet<usize> = rows.iter().copied().filter(|&c| Some(c) != parent).collect();
-        let start = self.first_parent(run.newest).filter(|c| members.contains(c)).or_else(|| run.middle.iter().copied().find(|&c| !self.stashes.contains(&self.commits[c].id)));
+        let start = self
+            .first_parent(run.newest)
+            .filter(|c| members.contains(c))
+            .or_else(|| run.middle.iter().copied().find(|&c| !self.stashes.contains(&self.commits[c].id)));
         let mut pinned = HashMap::new();
         self.pin_chain(start, &members, l, &mut pinned);
 
@@ -135,7 +140,15 @@ impl Cx<'_> {
         }
         let width = l.max(p_lane.unwrap_or(l)) + 1;
         let (rows, max_lanes) = self.lay_out(&Panel { rows, pinned, width, enter, trunk: HashSet::new() });
-        Some(RevealPayload { key, branch: name.into(), count: run.middle.len() as u32, rows, tags, entry_lane: l, max_lanes })
+        Some(RevealPayload {
+            key,
+            branch: name.into(),
+            count: run.middle.len() as u32,
+            rows,
+            tags,
+            entry_lane: l,
+            max_lanes,
+        })
     }
 
     /// A folded merge's panel, always below it: that stretch in full, in walk order. The trunk's
@@ -150,14 +163,20 @@ impl Cx<'_> {
         let t = row.lane;
         // The tail's lane, so the merge's curve stays where it is when the panel opens; without a
         // tail (the window's last row), the first lane free beside the merge.
-        let busy: HashSet<u16> = row.segments.iter().map(|&s| Segment::unpack(s)).flat_map(|s| [s.from_lane, s.to_lane]).collect();
+        let busy: HashSet<u16> =
+            row.segments.iter().map(|&s| Segment::unpack(s)).flat_map(|s| [s.from_lane, s.to_lane]).collect();
         let b = match row.fold.as_ref().and_then(|f| f.tail_lane) {
             Some(lane) => lane,
             None => (t + 1..u16::MAX).find(|l| !busy.contains(l))?,
         };
 
         let folded: HashSet<usize> = fold.commits.iter().copied().collect();
-        let outer: HashSet<usize> = fold.commits.iter().flat_map(|&c| self.commits[c].parents.iter().filter_map(|p| self.index.get(p).copied())).filter(|p| !folded.contains(p)).collect();
+        let outer: HashSet<usize> = fold
+            .commits
+            .iter()
+            .flat_map(|&c| self.commits[c].parents.iter().filter_map(|p| self.index.get(p).copied()))
+            .filter(|p| !folded.contains(p))
+            .collect();
         let last = fold.commits.iter().copied().max()?;
         let bottom = outer.iter().copied().max().unwrap_or(last).max(last);
         let mut chain = vec![];
@@ -174,15 +193,30 @@ impl Cx<'_> {
         rows.sort_unstable();
         let mut pinned: HashMap<usize, u16> = chain.iter().map(|&c| (c, t)).collect();
         let second = self.commits[merge].parents.get(1).and_then(|p| self.index.get(p)).copied();
-        let start = second.filter(|c| folded.contains(c)).or_else(|| fold.commits.iter().copied().find(|&c| !self.stashes.contains(&self.commits[c].id)));
+        let start = second
+            .filter(|c| folded.contains(c))
+            .or_else(|| fold.commits.iter().copied().find(|&c| !self.stashes.contains(&self.commits[c].id)));
         self.pin_chain(start, &folded, b, &mut pinned);
         let enter = chain.first().map(|&c| (t, c)).into_iter().chain(start.map(|s| (b, s))).collect();
 
         let trunk: HashSet<usize> = chain.into_iter().collect();
         let name = self.trunk_name(merge);
-        let tags = rows.iter().enumerate().filter(|(_, c)| trunk.contains(c)).map(|(r, _)| RevealTag { row: r as u32, text: name.clone() }).collect();
+        let tags = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| trunk.contains(c))
+            .map(|(r, _)| RevealTag { row: r as u32, text: name.clone() })
+            .collect();
         let (rows, max_lanes) = self.lay_out(&Panel { rows, pinned, width: b.max(t) + 1, enter, trunk });
-        Some(RevealPayload { key: key.into(), branch: fold.branch.clone(), count: fold.commits.len() as u32, rows, tags, entry_lane: b, max_lanes })
+        Some(RevealPayload {
+            key: key.into(),
+            branch: fold.branch.clone(),
+            count: fold.commits.len() as u32,
+            rows,
+            tags,
+            entry_lane: b,
+            max_lanes,
+        })
     }
 
     /// The display name of the trunk branch whose first-parent line holds `merge` (`origin/main`
@@ -240,7 +274,17 @@ impl Cx<'_> {
                 } else {
                     NodeKind::Commit
                 };
-                let g = state.push(r as u32, &LayoutNode { parents, kind, pinned: p.pinned.get(&ci).copied(), time: c.committer_time, stub: false }, None);
+                let g = state.push(
+                    r as u32,
+                    &LayoutNode {
+                        parents,
+                        kind,
+                        pinned: p.pinned.get(&ci).copied(),
+                        time: c.committer_time,
+                        stub: false,
+                    },
+                    None,
+                );
                 let segments = g.segments.iter().map(|s| s.pack()).collect();
                 RowPayload::commit(c, kind, &g, segments)
             })

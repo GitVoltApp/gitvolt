@@ -1,8 +1,14 @@
 //! The steps of `run_write`: queue and lock, preflight, the journal written ahead, snapshot and
 //! autostash, run, verify, restore, the entry finalized, then the events and caches.
 
-use crate::api::{blocking, Api, RepoHandle};
-use crate::error::{gix_err, GbError, GbErrorKind};
+use super::cx::WriteCx;
+use super::settle::{Completing, settle_paused};
+use super::{
+    Before, NetCx, Pre, Staging, WriteClass, WriteIntent, WriteToken, head_state, hooks, in_progress_name, refs,
+    rewrites,
+};
+use crate::api::{Api, RepoHandle, blocking};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::{AppEvent, ChangeKind, EventBus, OpOutcome};
 use crate::journal::snapshot;
 use crate::journal::{EntryState, HeadState, NewEntry, PausedOp, RefMove, UndoKind};
@@ -13,16 +19,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use super::{head_state, hooks, in_progress_name, refs, rewrites, Before, NetCx, Pre, Staging, WriteClass, WriteIntent, WriteToken};
-use super::cx::WriteCx;
-use super::settle::{settle_paused, Completing};
 
 fn read_all(repo: &gix::Repository, names: &BTreeSet<String>) -> Result<BTreeMap<String, Option<String>>, GbError> {
     names.iter().map(|n| Ok((n.clone(), refs::read_ref(repo, n)?))).collect()
 }
 
 /// Preflight, with gix only (no git process, so nothing can write).
-async fn preflight(root: &Path, expect: &Expect, extra: Vec<String>, allowed_in_progress: bool) -> Result<Before, GbError> {
+async fn preflight(
+    root: &Path,
+    expect: &Expect,
+    extra: Vec<String>,
+    allowed_in_progress: bool,
+) -> Result<Before, GbError> {
     let (root, expect) = (root.to_path_buf(), expect.clone());
     blocking(move || {
         let repo = gix::open(&root).map_err(gix_err)?;
@@ -53,7 +61,10 @@ async fn preflight(root: &Path, expect: &Expect, extra: Vec<String>, allowed_in_
 }
 
 /// HEAD and the given refs (plus HEAD's branch) as they are now.
-pub(super) async fn observe(root: &Path, mut names: BTreeSet<String>) -> Result<(HeadState, BTreeMap<String, Option<String>>), GbError> {
+pub(super) async fn observe(
+    root: &Path,
+    mut names: BTreeSet<String>,
+) -> Result<(HeadState, BTreeMap<String, Option<String>>), GbError> {
     let root = root.to_path_buf();
     blocking(move || {
         let repo = gix::open(&root).map_err(gix_err)?;
@@ -91,14 +102,34 @@ struct Ran<O> {
 
 impl<O> Ran<O> {
     fn failed(e: GbError, lock: Option<crate::write::queue::WriteGuard>, holds: Vec<crate::watch::WatchHold>) -> Self {
-        Self { result: Err(e), moves: Vec::new(), head_before: HeadState::default(), head_after: HeadState::default(), kinds: BTreeSet::new(), journal_changed: false, lock, holds }
+        Self {
+            result: Err(e),
+            moves: Vec::new(),
+            head_before: HeadState::default(),
+            head_after: HeadState::default(),
+            kinds: BTreeSet::new(),
+            journal_changed: false,
+            lock,
+            holds,
+        }
     }
 }
 
 /// Steps 2–9, under the lock (a network transfer in `run` may release it; it's taken again
 /// before verify).
 #[allow(clippy::too_many_arguments)]
-async fn steps<I: WriteIntent>(api: &Api, h: &Arc<RepoHandle>, root: &Path, expect: &Expect, intent: &I, op: &OpEntry, out: mpsc::UnboundedSender<String>, writes: Arc<RepoWrites>, lock: crate::write::queue::WriteGuard, holds: Vec<crate::watch::WatchHold>) -> Ran<I::Outcome> {
+async fn steps<I: WriteIntent>(
+    api: &Api,
+    h: &Arc<RepoHandle>,
+    root: &Path,
+    expect: &Expect,
+    intent: &I,
+    op: &OpEntry,
+    out: mpsc::UnboundedSender<String>,
+    writes: Arc<RepoWrites>,
+    lock: crate::write::queue::WriteGuard,
+    holds: Vec<crate::watch::WatchHold>,
+) -> Ran<I::Outcome> {
     // 2. Preflight (read-only).
     let before = match preflight(root, expect, intent.refs(), intent.allowed_in_progress()).await {
         Ok(b) => b,
@@ -149,7 +180,10 @@ async fn steps<I: WriteIntent>(api: &Api, h: &Arc<RepoHandle>, root: &Path, expe
     };
     macro_rules! fail {
         ($e:expr) => {
-            return Ran { journal_changed: cx.journal_changed, ..Ran::failed($e, cx.lock.take(), std::mem::take(&mut cx.holds)) }
+            return Ran {
+                journal_changed: cx.journal_changed,
+                ..Ran::failed($e, cx.lock.take(), std::mem::take(&mut cx.holds))
+            }
         };
     }
     // 2b. No merge or rebase in progress: a paused one ended outside GitVolt. It settles
@@ -165,7 +199,9 @@ async fn steps<I: WriteIntent>(api: &Api, h: &Arc<RepoHandle>, root: &Path, expe
         if let Some(label) = settled.restored
             && !intent.only_settles()
         {
-            fail!(GbError::stale(format!("The {label} ended outside GitVolt and your changes from before it are back; check them, then try again")));
+            fail!(GbError::stale(format!(
+                "The {label} ended outside GitVolt and your changes from before it are back; check them, then try again"
+            )));
         }
     }
     // The intent's own plan and run are boxed (as `steps` is): each is a different future per
@@ -190,7 +226,10 @@ async fn steps<I: WriteIntent>(api: &Api, h: &Arc<RepoHandle>, root: &Path, expe
         && !intent.confirm().autostash
     {
         let target = p.target.clone().unwrap_or_default();
-        fail!(GbError::new(GbErrorKind::Conflict, format!("Your changes conflict with {target}")).with_detail(crate::error::ErrorDetail::AutostashConflict { paths: p.conflicts.clone(), target }));
+        fail!(
+            GbError::new(GbErrorKind::Conflict, format!("Your changes conflict with {target}"))
+                .with_detail(crate::error::ErrorDetail::AutostashConflict { paths: p.conflicts.clone(), target })
+        );
     }
     // 3. Journal, write-ahead. (Pending entries are recovered once, at the first open, never here.)
     let entry = match (&store, intent.undo()) {
@@ -201,7 +240,10 @@ async fn steps<I: WriteIntent>(api: &Api, h: &Arc<RepoHandle>, root: &Path, expe
                 Err(e) => fail!(e),
             };
             let begun = s.update(|j| {
-                let id = j.begin(NewEntry { label: intent.label(), kind: intent.kind(), head_before: before.head.clone(), undo }, api.now());
+                let id = j.begin(
+                    NewEntry { label: intent.label(), kind: intent.kind(), head_before: before.head.clone(), undo },
+                    api.now(),
+                );
                 if let Some(e) = j.entry_mut(id) {
                     e.owner = Some(owner);
                 }
@@ -251,7 +293,11 @@ async fn steps<I: WriteIntent>(api: &Api, h: &Arc<RepoHandle>, root: &Path, expe
     }
     // A stage or unstage is one staging step; its `before` is the index as a tree now.
     let ran = ready.is_ok();
-    let staging_before = if ran && intent.staging() == Staging::Step { crate::journal::staging::capture(&cx).await.unwrap_or(None) } else { None };
+    let staging_before = if ran && intent.staging() == Staging::Step {
+        crate::journal::staging::capture(&cx).await.unwrap_or(None)
+    } else {
+        None
+    };
     // 6. Run.
     let mut result = match ready {
         Ok(()) => Box::pin(intent.run(&mut cx)).await,
@@ -291,7 +337,15 @@ async fn steps<I: WriteIntent>(api: &Api, h: &Arc<RepoHandle>, root: &Path, expe
     }
     // Record the step, or clear the log for a write that moved HEAD or rewrote the index.
     if ran {
-        crate::journal::staging::after_run(&cx, intent.staging(), &intent.label(), staging_before, result.is_ok(), &head_after).await;
+        crate::journal::staging::after_run(
+            &cx,
+            intent.staging(),
+            &intent.label(),
+            staging_before,
+            result.is_ok(),
+            &head_after,
+        )
+        .await;
     }
     // 8. Restore the autostash, whatever the run did (unless a merge or rebase stopped on
     //    conflicts, which waits for Continue, Commit or Abort).
@@ -301,7 +355,8 @@ async fn steps<I: WriteIntent>(api: &Api, h: &Arc<RepoHandle>, root: &Path, expe
             // It waits for Commit, Continue or Abort.
             crate::journal::autostash::keep_paused(api, root, st);
         } else {
-            let applied = match Box::pin(crate::journal::autostash::restore(&mut cx, &st.oid, &st.message, true)).await {
+            let applied = match Box::pin(crate::journal::autostash::restore(&mut cx, &st.oid, &st.message, true)).await
+            {
                 Ok(a) => a,
                 Err(e) => {
                     tracing::warn!(target: "gitvolt_core::write", "autostash restore failed: {e}");
@@ -320,35 +375,50 @@ async fn steps<I: WriteIntent>(api: &Api, h: &Arc<RepoHandle>, root: &Path, expe
     //    didn't flag a partial change) leaves no entry, not even a `before`-only or a barrier one.
     let after_snapshot = if result.is_ok() { cx.after.take() } else { None };
     // A kept autostash isn't a reason to keep the entry: it has its own banner (`Journal::kept`).
-    let unchanged_failure = result.is_err() && !unverified && moves.is_empty() && head_after == before.head && !cx.partial;
+    let unchanged_failure =
+        result.is_err() && !unverified && moves.is_empty() && head_after == before.head && !cx.partial;
     let mut journal_changed = cx.journal_changed;
     let keep_redo = cx.keep_redo;
     // A save on top of a save of the same file, with nothing changed in between, merges.
     let coalesce_into = match (&store, entry, &cx.snapshot, &after_snapshot) {
-        (Some(s), Some(id), Some(before_snap), Some(_)) if intent.coalesces() && cx.paused.is_none() && !unverified => s.load().ok().and_then(|j| {
-            let prev = j.below(id)?;
-            let same = prev.label == intent.label()
-                && prev.kind == intent.kind()
-                && prev.undo == UndoKind::Restore
-                && prev.blocked.is_none()
-                && prev.head_after == head_after
-                && prev.after.as_ref().is_some_and(|a| {
-                    a.paths == before_snap.paths && a.untracked == before_snap.untracked && a.modes == before_snap.modes && snapshot::trees(root, a).ok().is_some_and(|t| snapshot::trees(root, before_snap).ok() == Some(t))
-                });
-            same.then_some(prev.id)
-        }),
+        (Some(s), Some(id), Some(before_snap), Some(_)) if intent.coalesces() && cx.paused.is_none() && !unverified => {
+            s.load().ok().and_then(|j| {
+                let prev = j.below(id)?;
+                let same = prev.label == intent.label()
+                    && prev.kind == intent.kind()
+                    && prev.undo == UndoKind::Restore
+                    && prev.blocked.is_none()
+                    && prev.head_after == head_after
+                    && prev.after.as_ref().is_some_and(|a| {
+                        a.paths == before_snap.paths
+                            && a.untracked == before_snap.untracked
+                            && a.modes == before_snap.modes
+                            && snapshot::trees(root, a)
+                                .ok()
+                                .is_some_and(|t| snapshot::trees(root, before_snap).ok() == Some(t))
+                    });
+                same.then_some(prev.id)
+            })
+        }
         _ => None,
     };
     // What a commit, checkout or stash changed beyond its snapshots, for the Undo
     // dropdown's dependency check (read now, while the objects are at hand).
     let tree_paths = match (&store, entry) {
-        (Some(s), Some(id)) if cx.paused.is_none() && !unverified && !unchanged_failure && (head_after != before.head || intent.undo() == Some(UndoKind::Stash)) => match s.load().ok().and_then(|j| j.undo.iter().find(|e| e.id == id).cloned()) {
-            Some(mut e) => {
-                e.head_after = head_after.clone();
-                crate::journal::history::tree_paths(&api.cli, root, &e).await
+        (Some(s), Some(id))
+            if cx.paused.is_none()
+                && !unverified
+                && !unchanged_failure
+                && (head_after != before.head || intent.undo() == Some(UndoKind::Stash)) =>
+        {
+            match s.load().ok().and_then(|j| j.undo.iter().find(|e| e.id == id).cloned()) {
+                Some(mut e) => {
+                    e.head_after = head_after.clone();
+                    crate::journal::history::tree_paths(&api.cli, root, &e).await
+                }
+                None => None,
             }
-            None => None,
-        },
+        }
         _ => None,
     };
     if let (Some(s), Some(id)) = (&store, entry) {
@@ -356,7 +426,16 @@ async fn steps<I: WriteIntent>(api: &Api, h: &Arc<RepoHandle>, root: &Path, expe
             // The entry waits, with what completion compares against (`known`: preflight's
             // refs plus the old value of every ref the write CAS-moved).
             Some(p) => {
-                let paused = PausedOp { kind: p.kind, target: p.target.clone(), refs_before: known.clone(), autostash: stash.as_ref().map(|st| st.id), target_oid: p.target_oid.clone(), put_back: p.put_back.clone(), picked: p.picked.clone(), irebase: p.irebase.clone() };
+                let paused = PausedOp {
+                    kind: p.kind,
+                    target: p.target.clone(),
+                    refs_before: known.clone(),
+                    autostash: stash.as_ref().map(|st| st.id),
+                    target_oid: p.target_oid.clone(),
+                    put_back: p.put_back.clone(),
+                    picked: p.picked.clone(),
+                    irebase: p.irebase.clone(),
+                };
                 s.update(|j| {
                     if let Some(e) = j.entry_mut(id) {
                         e.state = EntryState::Paused;
@@ -394,7 +473,16 @@ async fn steps<I: WriteIntent>(api: &Api, h: &Arc<RepoHandle>, root: &Path, expe
     let rewrite = if result.is_ok() && cx.paused.is_none() { intent.rewrite() } else { None };
     rewrites::record(api, &h.common_dir, root, rewrite, &moves).await;
     let kinds = std::mem::take(&mut cx.kinds);
-    Ran { result, moves, head_before: before.head.clone(), head_after, kinds, journal_changed, lock: cx.lock.take(), holds: std::mem::take(&mut cx.holds) }
+    Ran {
+        result,
+        moves,
+        head_before: before.head.clone(),
+        head_after,
+        kinds,
+        journal_changed,
+        lock: cx.lock.take(),
+        holds: std::mem::take(&mut cx.holds),
+    }
 }
 
 /// The sidebar's submodules of `root` changed with this write (a gitlink staged, removed or
@@ -412,7 +500,15 @@ async fn submodules_changed(api: &Api, h: &RepoHandle, root: &Path) -> bool {
 /// `repoChanged` with what the write touched (and the lists' version), and
 /// `refsUpdated` when a ref moved, to every tab of the repository. Always sent, whatever the
 /// outcome: it's the refresh after every write.
-fn announce<O>(api: &Api, writes: &RepoWrites, root: &Path, ran: &Ran<O>, version: Option<&str>, submodules: bool, touched: bool) {
+fn announce<O>(
+    api: &Api,
+    writes: &RepoWrites,
+    root: &Path,
+    ran: &Ran<O>,
+    version: Option<&str>,
+    submodules: bool,
+    touched: bool,
+) {
     let mut kinds = ran.kinds.clone();
     if touched {
         kinds.extend([ChangeKind::Worktree, ChangeKind::Index]);
@@ -429,15 +525,25 @@ fn announce<O>(api: &Api, writes: &RepoWrites, root: &Path, ran: &Ran<O>, versio
     let wt = root.display().to_string();
     let versions: BTreeMap<String, String> = version.map(|v| (wt.clone(), v.to_string())).into_iter().collect();
     for id in writes.ids() {
-        api.bus.emit(AppEvent::RepoChanged { repo: id, kinds: kinds.iter().copied().collect(), worktrees: if touched { vec![wt.clone()] } else { Vec::new() }, versions: versions.clone() });
+        api.bus.emit(AppEvent::RepoChanged {
+            repo: id,
+            kinds: kinds.iter().copied().collect(),
+            worktrees: if touched { vec![wt.clone()] } else { Vec::new() },
+            versions: versions.clone(),
+        });
         if !ran.moves.is_empty() {
             api.bus.emit(AppEvent::RefsUpdated { repo: id });
         }
     }
 }
 
-
-pub(super) async fn run_write_inner<I: WriteIntent>(api: &Api, repo: u32, worktree: &str, expect: Expect, intent: I) -> Result<WriteResult<I::Outcome>, GbError> {
+pub(super) async fn run_write_inner<I: WriteIntent>(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    expect: Expect,
+    intent: I,
+) -> Result<WriteResult<I::Outcome>, GbError> {
     let h = api.handle(repo)?;
     let writes = api.repo_writes(&h);
     let (kind, label) = (intent.kind(), intent.label());
@@ -490,7 +596,9 @@ pub(super) async fn run_write_inner<I: WriteIntent>(api: &Api, repo: u32, worktr
     //     can't change the worktree or index reads none: the lists the watcher keeps stand.
     let touched = intent.touches_worktree();
     let lists = match &ran.lock {
-        Some(guard) if touched => crate::watch::keep_lists_after_write(&h.repo, &api.cli, &h.wip, &root, guard).await.ok(),
+        Some(guard) if touched => {
+            crate::watch::keep_lists_after_write(&h.repo, &api.cli, &h.wip, &root, guard).await.ok()
+        }
         _ => None,
     };
     let (lists, read) = lists.unzip();
@@ -506,12 +614,21 @@ pub(super) async fn run_write_inner<I: WriteIntent>(api: &Api, repo: u32, worktr
     if let Some(slot) = slot {
         let mut carried = ran.moves.clone();
         if ran.head_before.oid != ran.head_after.oid {
-            carried.push(RefMove { name: "HEAD".into(), old: ran.head_before.oid.clone(), new: ran.head_after.oid.clone() });
+            carried.push(RefMove {
+                name: "HEAD".into(),
+                old: ran.head_before.oid.clone(),
+                new: ran.head_after.oid.clone(),
+            });
         }
         // A failure stops only the items queued behind it; a Cancel stops nothing.
         slot.finish(ran.result.as_ref().err(), &carried);
     }
-    let wip = lists.map(|l| WipListsPayload { worktree: root.display().to_string(), version: l.version.clone(), staged: (*l.staged).clone(), unstaged: (*l.unstaged).clone() });
+    let wip = lists.map(|l| WipListsPayload {
+        worktree: root.display().to_string(),
+        version: l.version.clone(),
+        staged: (*l.staged).clone(),
+        unstaged: (*l.unstaged).clone(),
+    });
     announce(api, &writes, &root, &ran, wip.as_ref().map(|w| w.version.as_str()), submodules, touched);
     // A write that ran is never reported as failed because the journal couldn't be read after it
     // (the user might retry a commit): the state falls back to an empty one.
@@ -519,7 +636,11 @@ pub(super) async fn run_write_inner<I: WriteIntent>(api: &Api, repo: u32, worktr
         Ok(state) => {
             if ran.journal_changed {
                 for id in writes.ids() {
-                    api.bus.emit(AppEvent::JournalChanged { repo: id, worktree: root.display().to_string(), state: state.clone() });
+                    api.bus.emit(AppEvent::JournalChanged {
+                        repo: id,
+                        worktree: root.display().to_string(),
+                        state: state.clone(),
+                    });
                 }
             }
             state

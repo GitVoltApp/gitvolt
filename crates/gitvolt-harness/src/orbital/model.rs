@@ -23,17 +23,11 @@ pub struct Edit {
 
 impl Edit {
     pub fn set(key: impl Into<String>, value: Value) -> Edit {
-        Edit {
-            key: key.into(),
-            value: Some(value),
-        }
+        Edit { key: key.into(), value: Some(value) }
     }
 
     pub fn remove(key: impl Into<String>) -> Edit {
-        Edit {
-            key: key.into(),
-            value: None,
-        }
+        Edit { key: key.into(), value: None }
     }
 }
 
@@ -123,10 +117,7 @@ mod tests {
             Edit::set("src/a.rs x", Value::Version(1)),
             Edit::set("README.md", Value::Version(2)),
         ]);
-        assert_eq!(
-            touched.into_iter().collect::<Vec<_>>(),
-            ["README.md", "src/a.rs", "src/a.rs x"]
-        );
+        assert_eq!(touched.into_iter().collect::<Vec<_>>(), ["README.md", "src/a.rs", "src/a.rs x"]);
         let keys: Vec<&str> = s.under("src/a.rs").map(|(k, _)| k).collect();
         assert_eq!(keys, ["src/a.rs#header", "src/a.rs#item:go"]);
         s.apply(&[Edit::remove("src/a.rs#item:go")]);
@@ -146,29 +137,17 @@ mod tests {
         ]);
         let keys: Vec<&str> = s.under("a.rs").map(|(k, _)| k).collect();
         assert_eq!(keys, ["a.rs", "a.rs#z"]);
-        assert_eq!(
-            s.paths().into_iter().collect::<Vec<_>>(),
-            ["a.r", "a.rs", "a.rs.bak", "a.rsx"]
-        );
+        assert_eq!(s.paths().into_iter().collect::<Vec<_>>(), ["a.r", "a.rs", "a.rs.bak", "a.rsx"]);
         assert_eq!(s.get("a.rs#z"), Some(&Value::Version(1)));
     }
 
     #[test]
     fn changed_paths_compares_two_snapshots() {
         let mut a = Snapshot::default();
-        a.apply(&[
-            Edit::set("x#k", Value::Version(1)),
-            Edit::set("y", Value::Text("1".into())),
-        ]);
+        a.apply(&[Edit::set("x#k", Value::Version(1)), Edit::set("y", Value::Text("1".into()))]);
         let mut b = a.clone();
-        b.apply(&[
-            Edit::set("x#k", Value::Version(2)),
-            Edit::set("z", Value::Bytes(Rc::from(&b"z"[..]))),
-        ]);
-        assert_eq!(
-            changed_paths(&a, &b).into_iter().collect::<Vec<_>>(),
-            ["x", "z"]
-        );
+        b.apply(&[Edit::set("x#k", Value::Version(2)), Edit::set("z", Value::Bytes(Rc::from(&b"z"[..])))]);
+        assert_eq!(changed_paths(&a, &b).into_iter().collect::<Vec<_>>(), ["x", "z"]);
         assert!(changed_paths(&a, &a).is_empty());
     }
 }

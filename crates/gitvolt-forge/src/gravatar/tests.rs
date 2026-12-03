@@ -49,7 +49,11 @@ fn answer(mut stream: std::net::TcpStream, counter: &AtomicUsize, log: &Mutex<Ve
     log.lock().unwrap().push(head);
     counter.fetch_add(1, Ordering::SeqCst);
     let ok = |content_type: &str, body: &[u8]| {
-        let mut r = format!("HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).into_bytes();
+        let mut r = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
         r.extend_from_slice(body);
         r
     };
@@ -140,7 +144,9 @@ fn sends_only_the_hash_and_a_generic_user_agent() {
     let head = &heads[0];
     let request_line = head.lines().next().unwrap();
     assert_eq!(request_line, format!("GET /avatar/{}?s=80&d=404 HTTP/1.1", email_key("found@example.com")));
-    let agent = head.lines().find_map(|l| l.split_once(':').filter(|(n, _)| n.eq_ignore_ascii_case("user-agent")).map(|(_, v)| v.trim()));
+    let agent = head
+        .lines()
+        .find_map(|l| l.split_once(':').filter(|(n, _)| n.eq_ignore_ascii_case("user-agent")).map(|(_, v)| v.trim()));
     assert_eq!(agent, Some(EXPECTED_UA));
     assert_eq!(USER_AGENT, EXPECTED_UA);
     assert!(!head.contains('@') && !head.to_ascii_lowercase().contains("example.com"), "{head}");
@@ -234,7 +240,9 @@ fn concurrent_fetches_leave_a_complete_index() {
     const N: usize = 16;
     let (base, hits) = server();
     let dir = tempfile::tempdir().unwrap();
-    let seeded: HashMap<String, IndexEntry> = (0..SEEDED).map(|i| (email_key(&format!("seed{i}@example.com")), IndexEntry { ext: None, fetched: now() })).collect();
+    let seeded: HashMap<String, IndexEntry> = (0..SEEDED)
+        .map(|i| (email_key(&format!("seed{i}@example.com")), IndexEntry { ext: None, fetched: now() }))
+        .collect();
     std::fs::write(dir.path().join("index.json"), serde_json::to_vec(&seeded).unwrap()).unwrap();
     for round in 0..3 {
         let cache = Arc::new(GravatarCache::new(dir.path().to_path_buf(), &base));
@@ -251,7 +259,9 @@ fn concurrent_fetches_leave_a_complete_index() {
         for t in threads {
             assert_eq!(t.join().unwrap(), None);
         }
-        let index: HashMap<String, IndexEntry> = serde_json::from_slice(&std::fs::read(dir.path().join("index.json")).unwrap()).expect("a complete, parseable index");
+        let index: HashMap<String, IndexEntry> =
+            serde_json::from_slice(&std::fs::read(dir.path().join("index.json")).unwrap())
+                .expect("a complete, parseable index");
         assert_eq!(index.len(), SEEDED + (round + 1) * N, "round {round}: every entry persisted");
         for i in 0..N {
             assert_eq!(index[&email_key(&format!("user{round}-{i}@example.com"))].ext, None);
@@ -261,7 +271,8 @@ fn concurrent_fetches_leave_a_complete_index() {
     let again = GravatarCache::new(dir.path().to_path_buf(), &base);
     assert_eq!(again.get_blocking("user0-0@example.com").unwrap(), None);
     assert_eq!(hits.load(Ordering::SeqCst), 3 * N, "a fresh instance answers from disk");
-    let leftovers: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n != "index.json").collect();
+    let leftovers: Vec<_> =
+        std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n != "index.json").collect();
     assert!(leftovers.is_empty(), "no temp files left behind: {leftovers:?}");
 }
 
@@ -326,14 +337,28 @@ async fn a_noreply_id_gets_githubs_picture_anonymously_by_the_id_alone() {
         assert_eq!(header(head, "cookie"), None, "{head}");
         assert!(!head.to_ascii_lowercase().contains("octocat") && !head.contains("noreply"), "only the id: {head}");
     }
-    assert!(dir.path().join("github").join(format!("{}.png", email_key("583231+octocat@users.noreply.github.com"))).exists());
-    assert_eq!(g.github_noreply_avatar("583231+octocat@users.noreply.github.com").await.unwrap(), Some(found), "from disk");
+    assert!(
+        dir.path()
+            .join("github")
+            .join(format!("{}.png", email_key("583231+octocat@users.noreply.github.com")))
+            .exists()
+    );
+    assert_eq!(
+        g.github_noreply_avatar("583231+octocat@users.noreply.github.com").await.unwrap(),
+        Some(found),
+        "from disk"
+    );
     assert_eq!(hits.load(Ordering::SeqCst), 1);
 
     assert_eq!(g.github_noreply_avatar("4242+nobody@users.noreply.github.com").await.unwrap(), None, "404");
     assert_eq!(g.github_noreply_avatar("4242+nobody@users.noreply.github.com").await.unwrap(), None);
     assert_eq!(hits.load(Ordering::SeqCst), 2, "the miss is remembered");
-    for not_an_id in ["octocat@users.noreply.github.com", "583231+octo+cat@users.noreply.github.com", "found@example.com", "noreply@github.com"] {
+    for not_an_id in [
+        "octocat@users.noreply.github.com",
+        "583231+octo+cat@users.noreply.github.com",
+        "found@example.com",
+        "noreply@github.com",
+    ] {
         assert_eq!(g.github_noreply_avatar(not_an_id).await.unwrap(), None, "{not_an_id}");
     }
     assert_eq!(hits.load(Ordering::SeqCst), 2, "no id: no request (never by login)");

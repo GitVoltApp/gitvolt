@@ -4,18 +4,18 @@
 //! completes, in the same journal entry, so one Undo restores every ref it touched and the
 //! autostash.
 
-use super::plan::{read_range, Range, MAX_ROWS};
-use super::todo::{build, sh_quote, PlannedRow, Todo, TodoPlan};
+use super::plan::{MAX_ROWS, Range, read_range};
+use super::todo::{PlannedRow, Todo, TodoPlan, build, sh_quote};
 use super::types::{ChipAt, ChipPlan, RebaseRow};
 use crate::api::Api;
-use crate::error::{short_ref, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, short_ref};
 use crate::events::OpKind;
 use crate::journal::autostash::{AutostashRule, AutostashSpec};
 use crate::journal::{ConfigChange, IrebaseState, RefMove, UndoKind};
 use crate::write::integrate::IntegrateOutcome;
 use crate::write::rebase::run_rebase_stop;
 use crate::write::types::{Confirm, Expect, WriteResult};
-use crate::write::{run_write, Plan, Pre, WriteCx, WriteIntent};
+use crate::write::{Plan, Pre, WriteCx, WriteIntent, run_write};
 use gix::ObjectId;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -161,14 +161,16 @@ pub(crate) async fn delete_chips(cx: &mut WriteCx<'_>, deletes: &[(String, Strin
         many => warnings.push(format!("{} weren't deleted: they changed during the rebase", many.join(", "))),
     }
     if !unrecorded.is_empty() {
-        warnings.push(format!("Undo won't bring back {}: the journal couldn't record the delete", unrecorded.join(", ")));
+        warnings
+            .push(format!("Undo won't bring back {}: the journal couldn't record the delete", unrecorded.join(", ")));
     }
     (!warnings.is_empty()).then(|| warnings.join(". "))
 }
 
 async fn ref_now(root: &Path, full: &str) -> Result<Option<String>, GbError> {
     let (root, full) = (root.to_path_buf(), full.to_string());
-    crate::api::blocking(move || crate::write::refs::read_ref(&gix::open(&root).map_err(crate::error::gix_err)?, &full)).await
+    crate::api::blocking(move || crate::write::refs::read_ref(&gix::open(&root).map_err(crate::error::gix_err)?, &full))
+        .await
 }
 
 /// On the paused entry, as they happen: ref moves (`IrebaseState::moved`, which settle keeps in
@@ -205,7 +207,10 @@ async fn update_ref_moves(cx: &WriteCx<'_>, refs: &[(String, Option<String>)]) -
         let mut out = Vec::new();
         for (name, before) in refs {
             let now = crate::write::refs::read_ref(&repo, &name)?;
-            let ours = now.as_deref().and_then(|n| ObjectId::from_hex(n.as_bytes()).ok()).is_some_and(|n| crate::write::is_ancestor(&repo, n, tip));
+            let ours = now
+                .as_deref()
+                .and_then(|n| ObjectId::from_hex(n.as_bytes()).ok())
+                .is_some_and(|n| crate::write::is_ancestor(&repo, n, tip));
             if now != before && ours {
                 out.push(RefMove { name, old: before, new: now });
             }
@@ -236,15 +241,26 @@ pub(crate) fn hook_text(stderr: &str) -> Option<String> {
         return Some(s);
     }
     let lines: Vec<&str> = stderr.split(['\r', '\n']).map(str::trim).filter(|l| !l.is_empty()).collect();
-    let end = lines.iter().position(|l| l.starts_with("warning: execution failed:") || l.starts_with("error: execution failed:")).unwrap_or(lines.len());
+    let end = lines
+        .iter()
+        .position(|l| l.starts_with("warning: execution failed:") || l.starts_with("error: execution failed:"))
+        .unwrap_or(lines.len());
     let start = lines[..end].iter().rposition(|l| l.starts_with("Executing: ")).map_or(0, |i| i + 1);
-    let said: Vec<&str> = lines[start..end].iter().copied().filter(|l| !l.starts_with("Rebasing (") && !l.starts_with("hint:")).map(|l| l.trim_start_matches("error: ").trim_start_matches("fatal: ")).collect();
+    let said: Vec<&str> = lines[start..end]
+        .iter()
+        .copied()
+        .filter(|l| !l.starts_with("Rebasing (") && !l.starts_with("hint:"))
+        .map(|l| l.trim_start_matches("error: ").trim_start_matches("fatal: "))
+        .collect();
     (!said.is_empty()).then(|| said.join(" "))
 }
 
 /// "The new message wasn't applied: <why>. Type it again to retry, or Continue to keep the old one."
 fn not_applied(why: &str) -> String {
-    format!("The new message wasn't applied: {}. Type it again to retry, or Continue to keep the old one.", why.trim_end_matches('.'))
+    format!(
+        "The new message wasn't applied: {}. Type it again to retry, or Continue to keep the old one.",
+        why.trim_end_matches('.')
+    )
 }
 
 /// A stop of GitVolt's interactive rebase: what its plan asked of it (the stop's
@@ -261,8 +277,15 @@ fn not_applied(why: &str) -> String {
 ///   (`split::note_stop`), for an Abort.
 ///
 /// The returned warning: the new message wasn't applied.
-pub(crate) async fn at_stop(cx: &mut WriteCx<'_>, s: &IrebaseState, failed: Option<&GbError>, before: &super::split::Before) -> Option<String> {
-    use crate::in_progress::{last_done, stop_note, write_stop_note, InProgress, MESSAGE_APPLIED, MESSAGE_FAILED, REFUSED};
+pub(crate) async fn at_stop(
+    cx: &mut WriteCx<'_>,
+    s: &IrebaseState,
+    failed: Option<&GbError>,
+    before: &super::split::Before,
+) -> Option<String> {
+    use crate::in_progress::{
+        InProgress, MESSAGE_APPLIED, MESSAGE_FAILED, REFUSED, last_done, stop_note, write_stop_note,
+    };
     let root = cx.root.to_path_buf();
     let read = move || -> Result<(Option<InProgress>, PathBuf, String), GbError> {
         let repo = gix::open(&root).map_err(crate::error::gix_err)?;
@@ -289,7 +312,8 @@ pub(crate) async fn at_stop(cx: &mut WriteCx<'_>, s: &IrebaseState, failed: Opti
     // One of this session's reword scripts failed (a commit-msg hook refused the message).
     // Only the exec's own failure: a later Continue that fails at the same stop (unstaged
     // changes) isn't a refusal.
-    let fresh = stop_note(&git_dir, MESSAGE_FAILED, &at).is_none() && stop_note(&git_dir, MESSAGE_APPLIED, &at).is_none();
+    let fresh =
+        stop_note(&git_dir, MESSAGE_FAILED, &at).is_none() && stop_note(&git_dir, MESSAGE_APPLIED, &at).is_none();
     if let Some(e) = failed.filter(|_| fresh && at.starts_with("exec sh ") && at.contains(".sh")) {
         let why = e.stderr.as_deref().and_then(hook_text).unwrap_or_else(|| "a hook refused it".to_string());
         tracing::warn!(target: "gitvolt_core::write", "a reword of the interactive rebase failed: {why}");
@@ -303,9 +327,15 @@ pub(crate) async fn at_stop(cx: &mut WriteCx<'_>, s: &IrebaseState, failed: Opti
         return Some(not_applied(&why));
     }
     let row = at.split_whitespace().nth(1).map(str::to_string);
-    let is = |oid: &str| [row.as_deref(), stopped_at.as_deref()].into_iter().flatten().any(|x| x.len() >= 7 && oid.starts_with(x));
+    let is = |oid: &str| {
+        [row.as_deref(), stopped_at.as_deref()].into_iter().flatten().any(|x| x.len() >= 7 && oid.starts_with(x))
+    };
     // The Edit row's new message, once per stop: never over a message typed there since.
-    let file = if stop_note(&git_dir, MESSAGE_APPLIED, &at).is_some() { None } else { s.edit_messages.iter().find(|(oid, _)| is(oid)).map(|(_, f)| f.clone()) };
+    let file = if stop_note(&git_dir, MESSAGE_APPLIED, &at).is_some() {
+        None
+    } else {
+        s.edit_messages.iter().find(|(oid, _)| is(oid)).map(|(_, f)| f.clone())
+    };
     match edit_stop {
         // Git's own Edit stop, nothing done there yet: "about to commit", the row's new
         // message in the box.
@@ -337,7 +367,7 @@ pub(crate) async fn at_stop(cx: &mut WriteCx<'_>, s: &IrebaseState, failed: Opti
 /// A message typed at a refused reword's stop was amended in: the stop's
 /// refusal notes go, and `MESSAGE_APPLIED` keeps a later failure there from reading as one.
 pub(crate) fn refused_message_applied(git_dir: &Path) {
-    use crate::in_progress::{last_done, write_stop_note, MESSAGE_APPLIED, MESSAGE_FAILED, REFUSED};
+    use crate::in_progress::{MESSAGE_APPLIED, MESSAGE_FAILED, REFUSED, last_done, write_stop_note};
     for name in [MESSAGE_FAILED, REFUSED] {
         if let Err(e) = std::fs::remove_file(git_dir.join(name))
             && e.kind() != std::io::ErrorKind::NotFound
@@ -361,7 +391,11 @@ async fn first_parent_back(root: &Path, n: usize) -> Option<String> {
         let mut at = repo.head_id().map_err(crate::error::gix_err)?.detach();
         for _ in 0..n {
             let c = repo.find_commit(at).map_err(crate::error::gix_err)?;
-            at = c.parent_ids().next().ok_or_else(|| GbError::other("the reworded commit's history is shorter than its range"))?.detach();
+            at = c
+                .parent_ids()
+                .next()
+                .ok_or_else(|| GbError::other("the reworded commit's history is shorter than its range"))?
+                .detach();
         }
         Ok(at.to_string())
     })
@@ -371,7 +405,10 @@ async fn first_parent_back(root: &Path, n: usize) -> Option<String> {
 
 /// `InProgress::Rebase.gitvolt`: the session's mark in git's `rebase-merge/`.
 fn mark_gitvolt(root: &Path, dir: &Path) {
-    let res = gix::open(root).map_err(|e| e.to_string()).and_then(|r| std::fs::write(r.git_dir().join(crate::in_progress::GITVOLT_MARKER), format!("{}\n", dir.display())).map_err(|e| e.to_string()));
+    let res = gix::open(root).map_err(|e| e.to_string()).and_then(|r| {
+        std::fs::write(r.git_dir().join(crate::in_progress::GITVOLT_MARKER), format!("{}\n", dir.display()))
+            .map_err(|e| e.to_string())
+    });
     if let Err(e) = res {
         tracing::warn!(target: "gitvolt_core::write", "marking the interactive rebase as GitVolt's: {e}");
     }
@@ -387,7 +424,13 @@ pub(crate) fn session_of_pause(cx: &WriteCx<'_>) -> Result<Option<IrebaseState>,
 /// moves the todo's `update-ref` lines made, then the chips marked delete, all recorded on the
 /// paused entry as they happen; a chip that couldn't be deleted is the outcome's warning.
 /// Stopped again: the next stop's Edit message.
-pub(crate) async fn after_step(cx: &mut WriteCx<'_>, s: &IrebaseState, out: IntegrateOutcome, failed: Option<&GbError>, before: &super::split::Before) -> Result<IntegrateOutcome, GbError> {
+pub(crate) async fn after_step(
+    cx: &mut WriteCx<'_>,
+    s: &IrebaseState,
+    out: IntegrateOutcome,
+    failed: Option<&GbError>,
+    before: &super::split::Before,
+) -> Result<IntegrateOutcome, GbError> {
     match out {
         IntegrateOutcome::Done { commits, fast_forward, rewritten, .. } => {
             let warning = completed_step(cx, s).await;
@@ -457,7 +500,10 @@ fn check_chips(branch: &str, range: &Range, chips: &[ChipPlan]) -> Result<(), Gb
     }
     let sent: HashSet<&str> = chips.iter().map(|c| c.branch.as_str()).collect();
     if let Some(c) = range.chips.iter().find(|c| !sent.contains(c.branch.as_str())) {
-        return Err(invalid(format!("The plan doesn't match {branch}'s branches any more ({} is missing): reload it", c.branch)));
+        return Err(invalid(format!(
+            "The plan doesn't match {branch}'s branches any more ({} is missing): reload it",
+            c.branch
+        )));
     }
     Ok(())
 }
@@ -496,7 +542,10 @@ impl WriteIntent for IrebaseIntent {
                 let want: HashSet<&str> = range.rows.iter().map(|r| r.oid.as_str()).collect();
                 let got: HashSet<&str> = rows.iter().map(|r| r.oid.as_str()).collect();
                 if rows.len() != range.rows.len() || want != got {
-                    return Err(invalid(format!("The plan doesn't match {}'s commits any more: reload it", self.branch)));
+                    return Err(invalid(format!(
+                        "The plan doesn't match {}'s commits any more: reload it",
+                        self.branch
+                    )));
                 }
                 check_chips(&self.branch, &range, chips)?;
                 (rows.clone(), chips.clone())
@@ -510,15 +559,32 @@ impl WriteIntent for IrebaseIntent {
             .iter()
             .map(|r| {
                 let c = by_oid[r.oid.as_str()];
-                PlannedRow { oid: r.oid.clone(), action: r.action, message: r.message.clone(), original: c.message.clone(), guard: c.guard.clone() }
+                PlannedRow {
+                    oid: r.oid.clone(),
+                    action: r.action,
+                    message: r.message.clone(),
+                    original: c.message.clone(),
+                    guard: c.guard.clone(),
+                }
             })
             .collect();
         let dir = session_dir(pre.api);
-        let todo = build(&TodoPlan { branch: self.branch.clone(), base: range.base.to_string(), rows: planned_rows, chips, tips: range.tips.clone(), locked: range.locked.clone(), dir: dir.clone() })?;
+        let todo = build(&TodoPlan {
+            branch: self.branch.clone(),
+            base: range.base.to_string(),
+            rows: planned_rows,
+            chips,
+            tips: range.tips.clone(),
+            locked: range.locked.clone(),
+            dir: dir.clone(),
+        })?;
         let watch = todo.update_refs.iter().map(|b| (format!("refs/heads/{b}"), range.tips.get(b).cloned())).collect();
         let deletes = todo.deletes.iter().map(|b| (format!("refs/heads/{b}"), range.tips[b].clone())).collect();
         // As RebaseIntent's: the rebase checks the base out first.
-        let (rule, moved) = crate::write::precheck::refuse_repos_in_the_way(&pre.api.cli, pre.root, range.head, range.base, "rebase").await?.into_rule(AutostashRule::Rebased);
+        let (rule, moved) =
+            crate::write::precheck::refuse_repos_in_the_way(&pre.api.cli, pre.root, range.head, range.base, "rebase")
+                .await?
+                .into_rule(AutostashRule::Rebased);
         // A reword's range has no merges (`rows_for` refuses them): every row is a first parent.
         let reword_depth = match &self.source {
             Source::Reword { oid, .. } => range.rows.iter().position(|r| &r.oid == oid),
@@ -527,7 +593,16 @@ impl WriteIntent for IrebaseIntent {
         let _ = self.planned.set(Planned { base: range.base, todo, dir, watch, deletes, reword_depth });
         // A full ref (`refs/remotes/origin/main`) reads short in the autostash copy.
         let shown = short_ref(&self.base).to_string();
-        Ok(Plan { autostash: Some(AutostashSpec { rule, target: Some(range.base), op: format!("rebase onto {shown}"), target_name: Some(shown), moved }), ..Plan::default() })
+        Ok(Plan {
+            autostash: Some(AutostashSpec {
+                rule,
+                target: Some(range.base),
+                op: format!("rebase onto {shown}"),
+                target_name: Some(shown),
+                moved,
+            }),
+            ..Plan::default()
+        })
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<IntegrateOutcome, GbError> {
         let p = self.planned.get().ok_or_else(|| GbError::other("interactive rebase ran without its plan"))?;
@@ -538,11 +613,25 @@ impl WriteIntent for IrebaseIntent {
         let mut args: Vec<String> = GIT_PINS.iter().map(|s| s.to_string()).collect();
         // `--no-reschedule-failed-exec`: a message script that failed (a commit-msg hook) stops
         // the rebase once, and is never run again behind the user's back.
-        args.extend(["rebase".to_string(), "-i".into(), "--empty=drop".into(), "--no-reschedule-failed-exec".into(), p.base.to_string()]);
+        args.extend([
+            "rebase".to_string(),
+            "-i".into(),
+            "--empty=drop".into(),
+            "--no-reschedule-failed-exec".into(),
+            p.base.to_string(),
+        ]);
         let editor = format!("cp {}", sh_quote(&crate::platform::fs::to_git_path(&todo)));
         // The pause banner names the base short, as the label does.
         let mut failed = None;
-        let out = run_rebase_stop(cx, args, short_ref(&self.base), Some(p.base), vec![("GIT_SEQUENCE_EDITOR".into(), editor.into())], &mut failed).await;
+        let out = run_rebase_stop(
+            cx,
+            args,
+            short_ref(&self.base),
+            Some(p.base),
+            vec![("GIT_SEQUENCE_EDITOR".into(), editor.into())],
+            &mut failed,
+        )
+        .await;
         match out {
             Ok(IntegrateOutcome::Done { commits, fast_forward, .. }) => {
                 remove_session(&p.dir);
@@ -584,10 +673,27 @@ impl WriteIntent for IrebaseIntent {
 }
 
 #[allow(clippy::too_many_arguments)] // the request's fields, as dispatch passes them
-pub(crate) async fn interactive_rebase(api: &Api, repo: u32, worktree: &str, branch: String, base: String, expect: BTreeMap<String, String>, rows: Vec<RebaseRow>, chips: Vec<ChipPlan>, confirm: Confirm) -> Result<WriteResult<IntegrateOutcome>, GbError> {
+pub(crate) async fn interactive_rebase(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    branch: String,
+    base: String,
+    expect: BTreeMap<String, String>,
+    rows: Vec<RebaseRow>,
+    chips: Vec<ChipPlan>,
+    confirm: Confirm,
+) -> Result<WriteResult<IntegrateOutcome>, GbError> {
     let expect = Expect { head: None, refs: expect.into_iter().map(|(k, v)| (k, Some(v))).collect() };
     let label = format!("interactive rebase {branch} onto {}", short_ref(&base));
-    run_write(api, repo, worktree, expect, IrebaseIntent { branch, base, source: Source::Plan { rows, chips }, confirm, label, planned: OnceLock::new() }).await
+    run_write(
+        api,
+        repo,
+        worktree,
+        expect,
+        IrebaseIntent { branch, base, source: Source::Plan { rows, chips }, confirm, label, planned: OnceLock::new() },
+    )
+    .await
 }
 
 /// Shared with `split.rs`, `reword.rs` and `predict.rs`'s tests (`super::run::tests::*`).

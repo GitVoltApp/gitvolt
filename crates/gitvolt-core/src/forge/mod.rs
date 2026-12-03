@@ -2,19 +2,19 @@
 //! client (as `avatar.rs`): the normalized types the UI sees, the `ForgeProvider` trait
 //! `gitvolt-forge` implements per forge kind, and the token store and connector the app injects.
 
-pub mod provider;
-pub mod types;
-pub mod version;
 pub mod accounts;
-pub mod hub;
+pub mod cache;
+pub mod create;
 #[cfg(test)]
 pub(crate) mod fake;
-pub mod stack;
-pub mod create;
-pub mod mrs;
-pub mod cache;
+pub mod hub;
 pub mod image;
-pub use image::{image_host, ForgeImage};
+pub mod mrs;
+pub mod provider;
+pub mod stack;
+pub mod types;
+pub mod version;
+pub use image::{ForgeImage, image_host};
 // --- review comments ---
 pub mod review;
 // --- end review comments ---
@@ -32,26 +32,56 @@ mod tests {
 
     pub(crate) fn sample_project() -> ForgeProject {
         ForgeProject {
-            kind: ForgeKind::GitLab, id: 42, host: "gitlab.example.com".into(), path: "group/project".into(), name: "project".into(),
-            owner: "group".into(), web_url: "https://gitlab.example.com/group/project".into(), default_branch: Some("main".into()),
-            clone_https: "https://gitlab.example.com/group/project.git".into(), clone_ssh: "git@gitlab.example.com:group/project.git".into(),
-            fork_of: None, updated_at: Some(1_791_115_200), archived: false, owner_avatar_url: None,
+            kind: ForgeKind::GitLab,
+            id: 42,
+            host: "gitlab.example.com".into(),
+            path: "group/project".into(),
+            name: "project".into(),
+            owner: "group".into(),
+            web_url: "https://gitlab.example.com/group/project".into(),
+            default_branch: Some("main".into()),
+            clone_https: "https://gitlab.example.com/group/project.git".into(),
+            clone_ssh: "git@gitlab.example.com:group/project.git".into(),
+            fork_of: None,
+            updated_at: Some(1_791_115_200),
+            archived: false,
+            owner_avatar_url: None,
         }
     }
 
     /// Implements only what providers must: the rest are the defaults.
     struct Minimal;
     impl ForgeProvider for Minimal {
-        fn kind(&self) -> ForgeKind { ForgeKind::GitLab }
-        fn host(&self) -> &str { "gitlab.example.com" }
-        fn rate_limit(&self) -> RateLimitState { RateLimitState::default() }
-        fn check_token(&self) -> ForgeFuture<'_, TokenCheck> { unsupported("Checking a token") }
-        fn current_user(&self) -> ForgeFuture<'_, ForgeUser> { unsupported("Reading the user") }
-        fn version(&self) -> ForgeFuture<'_, Option<String>> { Box::pin(async { Ok(None) }) }
-        fn project<'a>(&'a self, _path: &'a str) -> ForgeFuture<'a, Fresh<ForgeProject>> { Box::pin(async { Ok(Fresh::new(sample_project(), 7)) }) }
-        fn project_settings<'a>(&'a self, _p: &'a ForgeProject) -> ForgeFuture<'a, ForgeProjectSettings> { unsupported("Project settings") }
-        fn forks<'a>(&'a self, _p: &'a ForgeProject) -> ForgeFuture<'a, Vec<ForgeProject>> { Box::pin(async { Ok(vec![]) }) }
-        fn avatar_for_email<'a>(&'a self, _e: &'a str) -> ForgeFuture<'a, Option<AvatarPayload>> { Box::pin(async { Ok(None) }) }
+        fn kind(&self) -> ForgeKind {
+            ForgeKind::GitLab
+        }
+        fn host(&self) -> &str {
+            "gitlab.example.com"
+        }
+        fn rate_limit(&self) -> RateLimitState {
+            RateLimitState::default()
+        }
+        fn check_token(&self) -> ForgeFuture<'_, TokenCheck> {
+            unsupported("Checking a token")
+        }
+        fn current_user(&self) -> ForgeFuture<'_, ForgeUser> {
+            unsupported("Reading the user")
+        }
+        fn version(&self) -> ForgeFuture<'_, Option<String>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn project<'a>(&'a self, _path: &'a str) -> ForgeFuture<'a, Fresh<ForgeProject>> {
+            Box::pin(async { Ok(Fresh::new(sample_project(), 7)) })
+        }
+        fn project_settings<'a>(&'a self, _p: &'a ForgeProject) -> ForgeFuture<'a, ForgeProjectSettings> {
+            unsupported("Project settings")
+        }
+        fn forks<'a>(&'a self, _p: &'a ForgeProject) -> ForgeFuture<'a, Vec<ForgeProject>> {
+            Box::pin(async { Ok(vec![]) })
+        }
+        fn avatar_for_email<'a>(&'a self, _e: &'a str) -> ForgeFuture<'a, Option<AvatarPayload>> {
+            Box::pin(async { Ok(None) })
+        }
     }
 
     #[tokio::test]
@@ -62,7 +92,25 @@ mod tests {
         assert_eq!(e.kind, GbErrorKind::InvalidInput);
         assert_eq!(e.message, "Listing merge requests isn't supported by this forge yet");
         assert!(p.retarget(&project, 3, "main").await.is_err());
-        assert!(p.create_mr(&project, &CreateMr { source: SourceRef { project: "group/project".into(), branch: "x".into() }, target_branch: "main".into(), title: "t".into(), description: String::new(), draft: false, reviewers: vec![], assignees: vec![], labels: vec![], squash: None, delete_source_branch: None }).await.is_err());
+        assert!(
+            p.create_mr(
+                &project,
+                &CreateMr {
+                    source: SourceRef { project: "group/project".into(), branch: "x".into() },
+                    target_branch: "main".into(),
+                    title: "t".into(),
+                    description: String::new(),
+                    draft: false,
+                    reviewers: vec![],
+                    assignees: vec![],
+                    labels: vec![],
+                    squash: None,
+                    delete_source_branch: None
+                }
+            )
+            .await
+            .is_err()
+        );
         assert_eq!(p.project("group/project").await.unwrap().fetched_at, 7);
     }
 
@@ -75,8 +123,14 @@ mod tests {
         assert_eq!(serde_json::to_value(MrState::Draft).unwrap(), "draft");
         assert_eq!(serde_json::to_value(SquashOption::DefaultOn).unwrap(), "defaultOn");
         assert_eq!(serde_json::to_value(MergeMethod::SemiLinear).unwrap(), "semiLinear");
-        assert_eq!(serde_json::to_value(WriteAccess::No { missing: "api".into() }).unwrap(), serde_json::json!({"kind": "no", "missing": "api"}));
-        assert_eq!(serde_json::to_value(MergeStatus::Blocked { reason: "Pipeline failed".into() }).unwrap(), serde_json::json!({"kind": "blocked", "reason": "Pipeline failed"}));
+        assert_eq!(
+            serde_json::to_value(WriteAccess::No { missing: "api".into() }).unwrap(),
+            serde_json::json!({"kind": "no", "missing": "api"})
+        );
+        assert_eq!(
+            serde_json::to_value(MergeStatus::Blocked { reason: "Pipeline failed".into() }).unwrap(),
+            serde_json::json!({"kind": "blocked", "reason": "Pipeline failed"})
+        );
         let v = serde_json::to_value(sample_project()).unwrap();
         assert_eq!(v["cloneHttps"], "https://gitlab.example.com/group/project.git");
         assert_eq!(v["defaultBranch"], "main");
@@ -87,7 +141,11 @@ mod tests {
 
     #[test]
     fn the_keyring_account_is_profile_slash_host_and_the_user_id_for_another_one() {
-        let k = AccountKey { profile: "default".into(), host: "gitlab.example.com".into(), id: "gitlab.example.com".into() };
+        let k = AccountKey {
+            profile: "default".into(),
+            host: "gitlab.example.com".into(),
+            id: "gitlab.example.com".into(),
+        };
         assert_eq!(k.keyring_account(), "default/gitlab.example.com", "a host's first account: 1.5.0's name");
         assert_eq!(AccountKey { id: String::new(), ..k.clone() }.keyring_account(), "default/gitlab.example.com");
         let second = AccountKey { id: "gitlab.example.com#42".into(), ..k };

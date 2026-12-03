@@ -13,14 +13,20 @@
 //!
 //! `GITVOLT_FIXTURE_CACHE=0` builds every fixture fresh (to debug one).
 
-use super::{TestRepo, BASE_TIME};
+use super::{BASE_TIME, TestRepo};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
+use std::sync::atomic::Ordering;
 
 /// What a fixture's result depends on besides git: this whole module.
-const SOURCES: [&str; 5] = [include_str!("mod.rs"), include_str!("fixtures.rs"), include_str!("cache.rs"), include_str!("state.rs"), include_str!("write.rs")];
+const SOURCES: [&str; 5] = [
+    include_str!("mod.rs"),
+    include_str!("fixtures.rs"),
+    include_str!("cache.rs"),
+    include_str!("state.rs"),
+    include_str!("write.rs"),
+];
 
 /// Larger files are copied as is: only git's small metadata files hold absolute paths.
 const REWRITE_MAX: u64 = 1 << 20;
@@ -36,10 +42,13 @@ pub(super) fn restore(r: &TestRepo, name: &str, build: fn(&TestRepo)) -> bool {
     let entry = entry(&dir, name, build);
     let state = std::fs::read_to_string(entry.join("state")).expect("read the fixture's cached state");
     let mut lines = state.lines();
-    let (Some(built_root), Some(clock), Some(counter)) = (lines.next(), lines.next(), lines.next()) else { panic!("bad fixture cache state in {}", entry.display()) };
+    let (Some(built_root), Some(clock), Some(counter)) = (lines.next(), lines.next(), lines.next()) else {
+        panic!("bad fixture cache state in {}", entry.display())
+    };
     let to = std::path::absolute(&r.root).expect("absolute fixture root");
     // A linked worktree's links get git's real path: macOS's temp dir `/var/…` is `/private/var/…`.
-    let links = rewrites(Path::new(built_root), &crate::platform::fs::canonicalize(&to).expect("canonical fixture root"));
+    let links =
+        rewrites(Path::new(built_root), &crate::platform::fs::canonicalize(&to).expect("canonical fixture root"));
     let rewrites = rewrites(Path::new(built_root), &to);
     std::fs::remove_dir_all(&r.path).expect("remove the fresh repo");
     let mut work_trees = Vec::new();
@@ -60,8 +69,15 @@ fn enabled() -> bool {
 
 /// Fresh from `init_at`: one git call, no commit, and nothing else in its folders.
 fn fresh(r: &TestRepo) -> bool {
-    let only = |dir: &Path, name: &str| std::fs::read_dir(dir).is_ok_and(|d| d.map(|e| e.map(|e| e.file_name())).collect::<Result<Vec<_>, _>>().is_ok_and(|n| n == [name]));
-    r.clock.load(Ordering::SeqCst) == BASE_TIME + 60 && r.counter.load(Ordering::SeqCst) == 0 && only(&r.root, "repo") && only(&r.path, ".git")
+    let only = |dir: &Path, name: &str| {
+        std::fs::read_dir(dir).is_ok_and(|d| {
+            d.map(|e| e.map(|e| e.file_name())).collect::<Result<Vec<_>, _>>().is_ok_and(|n| n == [name])
+        })
+    };
+    r.clock.load(Ordering::SeqCst) == BASE_TIME + 60
+        && r.counter.load(Ordering::SeqCst) == 0
+        && only(&r.root, "repo")
+        && only(&r.path, ".git")
 }
 
 /// `<target>/fixture-cache`, or `None` outside a cargo target dir.
@@ -115,7 +131,12 @@ fn entry(dir: &Path, name: &str, build: fn(&TestRepo)) -> PathBuf {
         let mut repo = TestRepo::init_at(&root);
         repo.building = true;
         build(&repo);
-        let state = format!("{}\n{}\n{}\n", root.display(), repo.clock.load(Ordering::SeqCst), repo.counter.load(Ordering::SeqCst));
+        let state = format!(
+            "{}\n{}\n{}\n",
+            root.display(),
+            repo.clock.load(Ordering::SeqCst),
+            repo.counter.load(Ordering::SeqCst)
+        );
         std::fs::write(tmp.path().join("state"), state).expect("write the fixture's state");
         std::fs::rename(tmp.keep(), &entry).expect("move the fixture into the cache");
         prune(dir, name, &entry);
@@ -128,7 +149,9 @@ fn prune(dir: &Path, name: &str, keep: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         let file_name = e.file_name();
-        let Some(rest) = file_name.to_str().and_then(|n| n.strip_prefix(name)).and_then(|n| n.strip_prefix('-')) else { continue };
+        let Some(rest) = file_name.to_str().and_then(|n| n.strip_prefix(name)).and_then(|n| n.strip_prefix('-')) else {
+            continue;
+        };
         if rest.len() == 16 && rest.bytes().all(|b| b.is_ascii_hexdigit()) && e.path() != keep {
             let _ = std::fs::remove_dir_all(e.path());
         }
@@ -154,7 +177,13 @@ fn rewrites(from: &Path, to: &Path) -> Vec<(Vec<u8>, Vec<u8>)> {
 /// Copies `from` into `to` (merging into an existing folder), with `rewrites` applied to every
 /// small file, `links` instead to a linked worktree's `.git` file and its `worktrees/*/gitdir`.
 /// Collects the work trees (folders with a `.git`).
-fn copy_tree(from: &Path, to: &Path, rewrites: &[(Vec<u8>, Vec<u8>)], links: &[(Vec<u8>, Vec<u8>)], work_trees: &mut Vec<PathBuf>) -> std::io::Result<()> {
+fn copy_tree(
+    from: &Path,
+    to: &Path,
+    rewrites: &[(Vec<u8>, Vec<u8>)],
+    links: &[(Vec<u8>, Vec<u8>)],
+    work_trees: &mut Vec<PathBuf>,
+) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     let in_worktrees = from.parent().and_then(Path::file_name).is_some_and(|n| n == "worktrees");
     for e in std::fs::read_dir(from)? {
@@ -228,12 +257,21 @@ mod tests {
     /// status, config and state; every other repo's refs and config; TestRepo's clock and counter.
     fn observe(r: &TestRepo) -> Vec<String> {
         let root = r.root().display().to_string();
-        let anon = |s: String| s.replace(&root.replace('\\', "\\\\"), "<root>").replace(&root, "<root>").replace(&crate::platform::fs::to_git_path(r.root()), "<root>");
-        let mut seen = vec![format!("clock {} counter {}", r.clock.load(Ordering::SeqCst), r.counter.load(Ordering::SeqCst))];
+        let anon = |s: String| {
+            s.replace(&root.replace('\\', "\\\\"), "<root>")
+                .replace(&root, "<root>")
+                .replace(&crate::platform::fs::to_git_path(r.root()), "<root>")
+        };
+        let mut seen =
+            vec![format!("clock {} counter {}", r.clock.load(Ordering::SeqCst), r.counter.load(Ordering::SeqCst))];
         let worktrees = r.git(&["worktree", "list", "--porcelain"]);
         for wt in worktrees.lines().filter_map(|l| l.strip_prefix("worktree ")) {
             let wt = crate::platform::fs::from_git_path(wt);
-            for args in [&["diff-files", "--name-status"][..], &["status", "--porcelain=v2", "--branch"], &["config", "--list", "--local"]] {
+            for args in [
+                &["diff-files", "--name-status"][..],
+                &["status", "--porcelain=v2", "--branch"],
+                &["config", "--list", "--local"],
+            ] {
                 seen.push(anon(r.try_git_in(&wt, args).unwrap_or_else(|e| e)));
             }
             seen.push(anon(format!("{:?}", RepoState::capture_at(r, &wt))));
@@ -298,9 +336,13 @@ mod tests {
 
     #[test]
     fn rewrite_replaces_every_spelling_and_nothing_else() {
-        let pairs = vec![(b"/old/root".to_vec(), b"/new/longer/root".to_vec()), (b"C:\\\\old".to_vec(), b"D:\\\\new".to_vec())];
+        let pairs =
+            vec![(b"/old/root".to_vec(), b"/new/longer/root".to_vec()), (b"C:\\\\old".to_vec(), b"D:\\\\new".to_vec())];
         let text = b"gitdir: /old/root/repo/.git\nurl = C:\\\\old\\\\origin.git /old/root\n";
-        assert_eq!(rewrite(text, &pairs).unwrap(), b"gitdir: /new/longer/root/repo/.git\nurl = D:\\\\new\\\\origin.git /new/longer/root\n");
+        assert_eq!(
+            rewrite(text, &pairs).unwrap(),
+            b"gitdir: /new/longer/root/repo/.git\nurl = D:\\\\new\\\\origin.git /new/longer/root\n"
+        );
         assert_eq!(rewrite(b"nothing here", &pairs), None);
     }
 }

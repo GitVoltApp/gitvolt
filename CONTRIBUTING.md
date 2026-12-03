@@ -32,7 +32,7 @@ dependencies once with `cd ui && npm ci`.
 | `just site-shots` | Retakes the website's screenshots from the demo build (on demand; commit the result) |
 | `just site-pages` | Builds the website as GitHub Pages serves it into `site/dist` (the page, the demo, the 404 page) and checks it: links, no third-party requests, sizes; see [docs/website.md](docs/website.md) |
 | `just e2e [args]` | The Playwright suite against the test harness; arguments go to Playwright (`just e2e e2e/diff.spec.ts`) |
-| `just lint` | `cargo clippy --workspace --all-targets -- -D warnings` and `tsc --noEmit` |
+| `just lint` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `tsc --noEmit` |
 | `just gen-types` | Regenerates the TypeScript types in `ui/src/api/gen/` and `ui/src/demo/gen/` from the Rust types |
 
 With [cargo-nextest](https://nexte.st) installed, you can run part of the Rust suite:
@@ -84,8 +84,9 @@ plus the e2e specs for the areas you changed.
 
 - Match the code around you: its naming, structure and level of detail.
 - Don't add comments that restate the code. A comment says why, or what isn't obvious.
-- Rust must pass `cargo clippy --workspace --all-targets -- -D warnings`; TypeScript must pass
-  `tsc --noEmit`. `just lint` runs both.
+- Rust is formatted by `cargo fmt --all` (`rustfmt.toml`: 120 columns) and must pass
+  `cargo clippy --workspace --all-targets -- -D warnings`; TypeScript must pass `tsc --noEmit`.
+  `just lint` checks all three.
 - Every write to a repository goes through the write pipeline (`run_write`, see
   [ARCHITECTURE.md](ARCHITECTURE.md#writes)). A new write method is listed in `WRITE_METHODS` in
   `crates/gitvolt-core/src/api/tests/never_writes.rs`; a new read gets a sample in the API test

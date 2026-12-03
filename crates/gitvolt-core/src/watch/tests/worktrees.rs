@@ -95,7 +95,8 @@ async fn a_deleted_worktree_directory_is_unwatched_not_polled_with_git() {
     // began before it finished can complete after): only runs that start once it is done.
     let removed_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
     let (kinds, wts) = loop {
-        let (kinds, wts) = next_change(&mut rx, Duration::from_secs(5)).await.expect("the worktree's removal is reported");
+        let (kinds, wts) =
+            next_change(&mut rx, Duration::from_secs(5)).await.expect("the worktree's removal is reported");
         if wts.contains(&want) {
             break (kinds, wts);
         }
@@ -106,7 +107,12 @@ async fn a_deleted_worktree_directory_is_unwatched_not_polled_with_git() {
     let (_, wts) = next_change(&mut rx, Duration::from_secs(5)).await.expect("the main worktree is still watched");
     assert_eq!(wts, vec![canonical(r.path())]);
     let missing = wt.display().to_string();
-    let ran: Vec<_> = api.command_log().entries().into_iter().filter(|e| e.started_ms > removed_ms && (e.cwd == missing || e.cwd == want)).collect();
+    let ran: Vec<_> = api
+        .command_log()
+        .entries()
+        .into_iter()
+        .filter(|e| e.started_ms > removed_ms && (e.cwd == missing || e.cwd == want))
+        .collect();
     assert!(ran.is_empty(), "git ran in the deleted worktree: {ran:?}");
 }
 
@@ -120,7 +126,8 @@ async fn deleting_the_opened_worktree_is_reported_once() {
     let wt = r.root().join("wt-hotfix");
     let want = canonical(&wt);
     let api = api();
-    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": wt}})).await["id"].as_u64().unwrap() as u32;
+    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": wt}})).await["id"].as_u64().unwrap()
+        as u32;
     call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await;
     call(&api, serde_json::json!({"method": "watchRepo", "params": {"repo": id}})).await;
     let mut rx = api.subscribe();
@@ -158,7 +165,9 @@ async fn a_second_watch_waits_for_the_first_to_be_ready() {
     let r = TestRepo::new();
     fixtures::basic(&r);
     let api = api();
-    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"].as_u64().unwrap() as u32;
+    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"]
+        .as_u64()
+        .unwrap() as u32;
     let watch = || call(&api, serde_json::json!({"method": "watchRepo", "params": {"repo": id}}));
     tokio::join!(watch(), async {
         tokio::task::yield_now().await;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::testing::{fixtures, TestRepo};
+use crate::testing::{TestRepo, fixtures};
 use serde_json::json;
 
 #[test]
@@ -7,16 +7,23 @@ fn parses_each_state_and_matches_the_gitlinks_paths() {
     let (a, b) = ("a".repeat(40), "b".repeat(40));
     // `vendor/x (old)` is a path of its own: the longest gitlink that fits wins, and a line no
     // gitlink matches is left out.
-    let out = format!(" {a} vendor/parser (heads/main)\n+{b} vendor/two words\n-{a} vendor/theme\nU{b} vendor/x (old) (v1.0-2-gabc)\n+{b} elsewhere/unknown\n");
-    let paths: Vec<String> = ["vendor/parser", "vendor/two words", "vendor/theme", "vendor/x", "vendor/x (old)"].map(String::from).to_vec();
+    let out = format!(
+        " {a} vendor/parser (heads/main)\n+{b} vendor/two words\n-{a} vendor/theme\nU{b} vendor/x (old) (v1.0-2-gabc)\n+{b} elsewhere/unknown\n"
+    );
+    let paths: Vec<String> =
+        ["vendor/parser", "vendor/two words", "vendor/theme", "vendor/x", "vendor/x (old)"].map(String::from).to_vec();
     let list = parse_status(&out, &paths);
-    let got: Vec<(&str, &str, SubmoduleStatus)> = list.iter().map(|s| (s.path.as_str(), s.commit.as_str(), s.status)).collect();
-    assert_eq!(got, vec![
-        ("vendor/parser", a.as_str(), SubmoduleStatus::Current),
-        ("vendor/two words", b.as_str(), SubmoduleStatus::NewCommits),
-        ("vendor/theme", a.as_str(), SubmoduleStatus::Uninitialized),
-        ("vendor/x (old)", b.as_str(), SubmoduleStatus::Conflicted),
-    ]);
+    let got: Vec<(&str, &str, SubmoduleStatus)> =
+        list.iter().map(|s| (s.path.as_str(), s.commit.as_str(), s.status)).collect();
+    assert_eq!(
+        got,
+        vec![
+            ("vendor/parser", a.as_str(), SubmoduleStatus::Current),
+            ("vendor/two words", b.as_str(), SubmoduleStatus::NewCommits),
+            ("vendor/theme", a.as_str(), SubmoduleStatus::Uninitialized),
+            ("vendor/x (old)", b.as_str(), SubmoduleStatus::Conflicted),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -33,10 +40,13 @@ async fn lists_each_submodule_with_its_state_and_writes_nothing() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let list = api.submodules(id, &wt(r.path())).await.unwrap();
-    assert_eq!(list, vec![
-        SubmoduleInfo { path: "vendor/parser".into(), commit: older, status: SubmoduleStatus::NewCommits },
-        SubmoduleInfo { path: "vendor/theme".into(), commit: theme, status: SubmoduleStatus::Uninitialized },
-    ]);
+    assert_eq!(
+        list,
+        vec![
+            SubmoduleInfo { path: "vendor/parser".into(), commit: older, status: SubmoduleStatus::NewCommits },
+            SubmoduleInfo { path: "vendor/theme".into(), commit: theme, status: SubmoduleStatus::Uninitialized },
+        ]
+    );
     assert_eq!(std::fs::read(r.path().join(".git/index")).unwrap(), index, "a read");
     let info = api.dispatch(crate::api::Request::RepoInfo { repo: id }).await.unwrap();
     assert_eq!(info["submodules"], json!({ wt(r.path()): {"unmapped": []} }));
@@ -57,15 +67,37 @@ fn the_sidebar_lists_each_submodule_with_its_url_checkout_and_state() {
     let theme = r.git(&["rev-parse", "HEAD:vendor/theme"]);
     let url = |name: &str| Some(r.root().join(name).display().to_string());
     let list = sidebar_items(&gix::open(r.path()).unwrap(), r.path());
-    assert_eq!(list, vec![
-        SubmoduleItem { path: "vendor/parser".into(), name: "vendor/parser".into(), url: url("parser-src"), recorded: recorded.clone(), head: Some(older), branch: None, status: SubmoduleStatus::NewCommits },
-        SubmoduleItem { path: "vendor/theme".into(), name: "vendor/theme".into(), url: url("theme-src"), recorded: theme, head: None, branch: None, status: SubmoduleStatus::Uninitialized },
-    ]);
+    assert_eq!(
+        list,
+        vec![
+            SubmoduleItem {
+                path: "vendor/parser".into(),
+                name: "vendor/parser".into(),
+                url: url("parser-src"),
+                recorded: recorded.clone(),
+                head: Some(older),
+                branch: None,
+                status: SubmoduleStatus::NewCommits
+            },
+            SubmoduleItem {
+                path: "vendor/theme".into(),
+                name: "vendor/theme".into(),
+                url: url("theme-src"),
+                recorded: theme,
+                head: None,
+                branch: None,
+                status: SubmoduleStatus::Uninitialized
+            },
+        ]
+    );
 
     // Back on its branch at the recorded commit: current, and the branch is named.
     r.git_in(&parser, &["checkout", "-q", "main"]);
     let parser_item = sidebar_items(&gix::open(r.path()).unwrap(), r.path()).remove(0);
-    assert_eq!((parser_item.head.as_deref(), parser_item.branch.as_deref(), parser_item.status), (Some(recorded.as_str()), Some("main"), SubmoduleStatus::Current));
+    assert_eq!(
+        (parser_item.head.as_deref(), parser_item.branch.as_deref(), parser_item.status),
+        (Some(recorded.as_str()), Some("main"), SubmoduleStatus::Current)
+    );
 }
 
 #[tokio::test]
@@ -79,8 +111,15 @@ async fn the_sidebar_payload_carries_the_submodules() {
     // Keyed by canonical worktree path; the linked worktree, its submodules not checked out,
     // lists them too, uninitialised.
     let key = |p: &std::path::Path| crate::platform::fs::canonicalize(p).unwrap().display().to_string();
-    assert_eq!(s.submodules.keys().cloned().collect::<Vec<_>>(), { let mut k = vec![key(r.path()), key(&linked)]; k.sort(); k });
-    assert_eq!(s.submodules[&key(r.path())].iter().map(|s| s.path.as_str()).collect::<Vec<_>>(), ["vendor/parser", "vendor/theme"]);
+    assert_eq!(s.submodules.keys().cloned().collect::<Vec<_>>(), {
+        let mut k = vec![key(r.path()), key(&linked)];
+        k.sort();
+        k
+    });
+    assert_eq!(
+        s.submodules[&key(r.path())].iter().map(|s| s.path.as_str()).collect::<Vec<_>>(),
+        ["vendor/parser", "vendor/theme"]
+    );
     assert!(s.submodules[&key(&linked)].iter().all(|s| s.status == SubmoduleStatus::Uninitialized));
 }
 
@@ -96,7 +135,10 @@ fn the_sidebar_opens_nothing_without_submodules() {
     let linked = plain.add_worktree("other", "other");
     let repo = gix::open(plain.path()).unwrap();
     let before = opened();
-    assert!(sidebar_by_worktree(&repo, &key(plain.path()), vec![key(plain.path()), key(&linked)], &Seen::default()).is_empty());
+    assert!(
+        sidebar_by_worktree(&repo, &key(plain.path()), vec![key(plain.path()), key(&linked)], &Seen::default())
+            .is_empty()
+    );
     assert_eq!(opened(), before, "nothing opened");
 
     // With submodules: the open handle for its own worktree, then the linked one and each

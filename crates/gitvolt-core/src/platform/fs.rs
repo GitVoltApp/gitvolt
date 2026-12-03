@@ -211,7 +211,9 @@ mod imp {
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use std::path::Path;
-    use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS};
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle,
+    };
 
     pub fn mode(meta: &Metadata) -> u32 {
         let base = if meta.is_dir() { 0o755 } else { 0o644 };
@@ -288,7 +290,10 @@ mod imp {
         if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(FileId { dev: u64::from(info.dwVolumeSerialNumber), ino: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow) })
+        Ok(FileId {
+            dev: u64::from(info.dwVolumeSerialNumber),
+            ino: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+        })
     }
 
     pub fn path_id(path: &Path) -> io::Result<FileId> {

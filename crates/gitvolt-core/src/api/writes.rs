@@ -1,6 +1,7 @@
 //! The write pipeline's side of `Api` (the journal, its owner, settling writes at exit) and
 //! the handlers of the writes that do more than `run_write`.
 
+use super::{Api, blocking};
 use crate::error::{GbError, GbErrorKind};
 use crate::write::checkout::CheckoutOutcome;
 use crate::write::conflict::SubmoduleBehind;
@@ -10,7 +11,6 @@ use crate::write::worktree::{WorktreeAdded, WorktreeRemoveOutcome};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use super::{blocking, Api};
 
 impl Api {
     /// `root`'s journal (its own git dir). It never recovers pending entries: that happens once
@@ -31,7 +31,11 @@ impl Api {
     }
 
     pub(super) fn running_writes(&self) -> Vec<Arc<crate::ops::OpEntry>> {
-        self.ops.running().into_iter().filter(|o| !matches!(o.kind, crate::events::OpKind::Fetch | crate::events::OpKind::Clone)).collect()
+        self.ops
+            .running()
+            .into_iter()
+            .filter(|o| !matches!(o.kind, crate::events::OpKind::Fetch | crate::events::OpKind::Clone))
+            .collect()
     }
 
     /// Whether a write op (anything but a fetch or a clone) is registered: queued or running.
@@ -89,10 +93,17 @@ impl Api {
         // can't read (reftable, an I/O error) hides nothing, as in `recover_journals`.
         use crate::journal::BannerKind;
         let common = repo.common_dir();
-        let listed = (!common.join("reftable").is_dir()).then(|| crate::reflog::read_reflog(common, "refs/stash").ok()).flatten();
+        let listed = (!common.join("reftable").is_dir())
+            .then(|| crate::reflog::read_reflog(common, "refs/stash").ok())
+            .flatten();
         if let Some(listed) = listed {
             let listed: std::collections::HashSet<String> = listed.into_iter().map(|e| e.new.to_string()).collect();
-            let unrestored = |k: BannerKind| matches!(k, BannerKind::AutostashRefused | BannerKind::AutostashConflicts | BannerKind::AutostashPartial);
+            let unrestored = |k: BannerKind| {
+                matches!(
+                    k,
+                    BannerKind::AutostashRefused | BannerKind::AutostashConflicts | BannerKind::AutostashPartial
+                )
+            };
             state.banners.retain(|b| !unrestored(b.kind) || b.stash.as_ref().is_none_or(|oid| listed.contains(oid)));
         }
         Ok(state)
@@ -101,7 +112,8 @@ impl Api {
     /// Holds on every live watcher of the repository (one per tab's worktree).
     pub(crate) fn watch_holds(&self, common_dir: &Path) -> Vec<crate::watch::WatchHold> {
         let ids: Vec<u32> = self.watchers.lock().expect("watchers poisoned").keys().copied().collect();
-        let mine: Vec<u32> = ids.into_iter().filter(|id| self.handle(*id).is_ok_and(|h| h.common_dir == common_dir)).collect();
+        let mine: Vec<u32> =
+            ids.into_iter().filter(|id| self.handle(*id).is_ok_and(|h| h.common_dir == common_dir)).collect();
         let watchers = self.watchers.lock().expect("watchers poisoned");
         mine.iter().filter_map(|id| watchers.get(id)).map(|w| w.hold()).collect()
     }
@@ -125,14 +137,39 @@ impl Api {
         }
     }
 
-    pub(super) async fn add_remote(&self, repo: u32, worktree: String, name: String, url: String) -> Result<WriteResult<()>, GbError> {
-        let done = crate::write::run_write(self, repo, &worktree, Default::default(), crate::write::remotes::AddRemote { name, url }).await?;
+    pub(super) async fn add_remote(
+        &self,
+        repo: u32,
+        worktree: String,
+        name: String,
+        url: String,
+    ) -> Result<WriteResult<()>, GbError> {
+        let done = crate::write::run_write(
+            self,
+            repo,
+            &worktree,
+            Default::default(),
+            crate::write::remotes::AddRemote { name, url },
+        )
+        .await?;
         self.reopen_repo(repo)?;
         Ok(done)
     }
 
-    pub(super) async fn remove_remote(&self, repo: u32, worktree: String, name: String) -> Result<WriteResult<()>, GbError> {
-        let done = crate::write::run_write(self, repo, &worktree, Default::default(), crate::write::remotes::RemoveRemote { name }).await;
+    pub(super) async fn remove_remote(
+        &self,
+        repo: u32,
+        worktree: String,
+        name: String,
+    ) -> Result<WriteResult<()>, GbError> {
+        let done = crate::write::run_write(
+            self,
+            repo,
+            &worktree,
+            Default::default(),
+            crate::write::remotes::RemoveRemote { name },
+        )
+        .await;
         // The handle's config snapshot still lists it, even after a removal that failed
         // half-way. A failed reopen doesn't make the removal a failure: the handle is
         // only stale until the next one.
@@ -142,42 +179,125 @@ impl Api {
         done
     }
 
-    pub(super) async fn switch_remote_to_ssh(&self, repo: u32, worktree: String, remote: String, url: String) -> Result<WriteResult<()>, GbError> {
-        let done = crate::write::run_write(self, repo, &worktree, Default::default(), crate::write::remotes::SwitchRemoteUrl { name: remote, ssh: Some(url) }).await?;
+    pub(super) async fn switch_remote_to_ssh(
+        &self,
+        repo: u32,
+        worktree: String,
+        remote: String,
+        url: String,
+    ) -> Result<WriteResult<()>, GbError> {
+        let done = crate::write::run_write(
+            self,
+            repo,
+            &worktree,
+            Default::default(),
+            crate::write::remotes::SwitchRemoteUrl { name: remote, ssh: Some(url) },
+        )
+        .await?;
         self.reopen_repo(repo)?;
         Ok(done)
     }
 
-    pub(super) async fn switch_remote_back(&self, repo: u32, worktree: String, remote: String) -> Result<WriteResult<()>, GbError> {
-        let done = crate::write::run_write(self, repo, &worktree, Default::default(), crate::write::remotes::SwitchRemoteUrl { name: remote, ssh: None }).await?;
+    pub(super) async fn switch_remote_back(
+        &self,
+        repo: u32,
+        worktree: String,
+        remote: String,
+    ) -> Result<WriteResult<()>, GbError> {
+        let done = crate::write::run_write(
+            self,
+            repo,
+            &worktree,
+            Default::default(),
+            crate::write::remotes::SwitchRemoteUrl { name: remote, ssh: None },
+        )
+        .await?;
         self.reopen_repo(repo)?;
         Ok(done)
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn create_branch(&self, repo: u32, worktree: String, name: String, start: String, start_ref: Option<String>, checkout: bool, expect: crate::write::types::Expect, confirm_autostash: Option<bool>) -> Result<WriteResult<()>, GbError> {
+    pub(super) async fn create_branch(
+        &self,
+        repo: u32,
+        worktree: String,
+        name: String,
+        start: String,
+        start_ref: Option<String>,
+        checkout: bool,
+        expect: crate::write::types::Expect,
+        confirm_autostash: Option<bool>,
+    ) -> Result<WriteResult<()>, GbError> {
         let confirm = crate::write::types::Confirm { autostash: confirm_autostash.unwrap_or(false) };
-        crate::write::run_write(self, repo, &worktree, expect, crate::write::branch::CreateBranch { name, start, start_ref, checkout, confirm }).await
+        crate::write::run_write(
+            self,
+            repo,
+            &worktree,
+            expect,
+            crate::write::branch::CreateBranch { name, start, start_ref, checkout, confirm },
+        )
+        .await
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn resolve_file(&self, repo: u32, worktree: String, path: String, resolution: crate::write::conflict::Resolution, base: Option<String>, confirm_markers: Option<bool>, confirm_discard: Option<bool>) -> Result<WriteResult<Option<SubmoduleBehind>>, GbError> {
+    pub(super) async fn resolve_file(
+        &self,
+        repo: u32,
+        worktree: String,
+        path: String,
+        resolution: crate::write::conflict::Resolution,
+        base: Option<String>,
+        confirm_markers: Option<bool>,
+        confirm_discard: Option<bool>,
+    ) -> Result<WriteResult<Option<SubmoduleBehind>>, GbError> {
         crate::blob::check_relative(&path)?;
-        crate::write::run_write(self, repo, &worktree, Default::default(), crate::write::conflict::ResolveIntent { path, resolution, base, confirm_markers: confirm_markers.unwrap_or(false), confirm_discard: confirm_discard.unwrap_or(false) }).await
+        crate::write::run_write(
+            self,
+            repo,
+            &worktree,
+            Default::default(),
+            crate::write::conflict::ResolveIntent {
+                path,
+                resolution,
+                base,
+                confirm_markers: confirm_markers.unwrap_or(false),
+                confirm_discard: confirm_discard.unwrap_or(false),
+            },
+        )
+        .await
     }
 
-    pub(super) async fn mark_resolved(&self, repo: u32, worktree: String, paths: Vec<String>, confirm_markers: Option<bool>) -> Result<WriteResult<()>, GbError> {
+    pub(super) async fn mark_resolved(
+        &self,
+        repo: u32,
+        worktree: String,
+        paths: Vec<String>,
+        confirm_markers: Option<bool>,
+    ) -> Result<WriteResult<()>, GbError> {
         if paths.is_empty() {
             return Err(GbError::new(GbErrorKind::InvalidInput, "no files to mark resolved"));
         }
         for p in &paths {
             crate::blob::check_relative(p)?;
         }
-        crate::write::run_write(self, repo, &worktree, Default::default(), crate::write::conflict::MarkResolvedIntent { paths, confirm_markers: confirm_markers.unwrap_or(false) }).await
+        crate::write::run_write(
+            self,
+            repo,
+            &worktree,
+            Default::default(),
+            crate::write::conflict::MarkResolvedIntent { paths, confirm_markers: confirm_markers.unwrap_or(false) },
+        )
+        .await
     }
 
     #[cfg(any(test, feature = "testing"))]
-    pub(super) async fn test_write(&self, repo: u32, worktree: String, expect: crate::write::types::Expect, intent: crate::write::test_intents::TestIntent) -> Result<super::AnyJson, GbError> {
+    pub(super) async fn test_write(
+        &self,
+        repo: u32,
+        worktree: String,
+        expect: crate::write::types::Expect,
+        intent: crate::write::test_intents::TestIntent,
+    ) -> Result<super::AnyJson, GbError> {
         // A workspace build unifies `testing` into the app's core: without a write guard
         // (only the harness sets one) a test write is refused, whatever was compiled in.
         if self.write_guard.is_none() {
@@ -186,29 +306,78 @@ impl Api {
         crate::write::test_intents::run(self, repo, &worktree, expect, intent).await.map(super::AnyJson)
     }
 
-    pub(super) async fn worktree_add(&self, repo: u32, worktree: String, path: String, branch: crate::write::worktree::WorktreeBranch) -> Result<WriteResult<WorktreeAdded>, GbError> {
+    pub(super) async fn worktree_add(
+        &self,
+        repo: u32,
+        worktree: String,
+        path: String,
+        branch: crate::write::worktree::WorktreeBranch,
+    ) -> Result<WriteResult<WorktreeAdded>, GbError> {
         let h = self.handle(repo)?;
         let root = self.worktree_dir(&h, &worktree).await?;
         let path = std::path::PathBuf::from(path);
         let shown = crate::write::worktree::shown(&root, &path).await;
-        crate::write::run_write(self, repo, &worktree, Default::default(), crate::write::worktree::WorktreeAdd { path, branch, shown }).await
+        crate::write::run_write(
+            self,
+            repo,
+            &worktree,
+            Default::default(),
+            crate::write::worktree::WorktreeAdd { path, branch, shown },
+        )
+        .await
     }
 
-    pub(super) async fn worktree_remove(&self, repo: u32, worktree: String, path: String, force: bool) -> Result<WriteResult<WorktreeRemoveOutcome>, GbError> {
+    pub(super) async fn worktree_remove(
+        &self,
+        repo: u32,
+        worktree: String,
+        path: String,
+        force: bool,
+    ) -> Result<WriteResult<WorktreeRemoveOutcome>, GbError> {
         let h = self.handle(repo)?;
         let root = self.worktree_dir(&h, &worktree).await?;
         let cwd = crate::write::worktree::remove_cwd(&root).await?.display().to_string();
         let path = std::path::PathBuf::from(path);
         let shown = crate::write::worktree::shown(&root, &path).await;
-        crate::write::run_write(self, repo, &cwd, Default::default(), crate::write::worktree::WorktreeRemove { path, force, shown }).await
+        crate::write::run_write(
+            self,
+            repo,
+            &cwd,
+            Default::default(),
+            crate::write::worktree::WorktreeRemove { path, force, shown },
+        )
+        .await
     }
 
-    pub(super) async fn checkout(&self, repo: u32, worktree: String, target: crate::write::checkout::CheckoutTarget, on_diverged: Option<crate::write::checkout::OnDiverged>, expect: crate::write::types::Expect, confirm_autostash: Option<bool>) -> Result<WriteResult<CheckoutOutcome>, GbError> {
+    pub(super) async fn checkout(
+        &self,
+        repo: u32,
+        worktree: String,
+        target: crate::write::checkout::CheckoutTarget,
+        on_diverged: Option<crate::write::checkout::OnDiverged>,
+        expect: crate::write::types::Expect,
+        confirm_autostash: Option<bool>,
+    ) -> Result<WriteResult<CheckoutOutcome>, GbError> {
         let confirm = crate::write::types::Confirm { autostash: confirm_autostash.unwrap_or(false) };
-        crate::write::run_write(self, repo, &worktree, expect, crate::write::checkout::Checkout::new(target, on_diverged, confirm)).await
+        crate::write::run_write(
+            self,
+            repo,
+            &worktree,
+            expect,
+            crate::write::checkout::Checkout::new(target, on_diverged, confirm),
+        )
+        .await
     }
 
-    pub(super) async fn reset_to(&self, repo: u32, worktree: String, to: String, mode: crate::write::reset::ResetMode, expect: crate::write::types::Expect, discard: Option<bool>) -> Result<WriteResult<()>, GbError> {
+    pub(super) async fn reset_to(
+        &self,
+        repo: u32,
+        worktree: String,
+        to: String,
+        mode: crate::write::reset::ResetMode,
+        expect: crate::write::types::Expect,
+        discard: Option<bool>,
+    ) -> Result<WriteResult<()>, GbError> {
         // `X` for the label and the question: the worktree's branch, or `HEAD`.
         let h = self.handle(repo)?;
         let root = self.worktree_dir(&h, &worktree).await?;
@@ -217,13 +386,37 @@ impl Api {
             Ok(crate::write::head_state(&repo)?.branch.unwrap_or_else(|| "HEAD".to_string()))
         })
         .await?;
-        crate::write::run_write(self, repo, &worktree, expect, crate::write::reset::Reset { to, mode, discard: discard.unwrap_or(false), x }).await
+        crate::write::run_write(
+            self,
+            repo,
+            &worktree,
+            expect,
+            crate::write::reset::Reset { to, mode, discard: discard.unwrap_or(false), x },
+        )
+        .await
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn gitflow_finish(&self, repo: u32, worktree: String, branch: String, tag: Option<String>, tag_message: Option<String>, keep: bool, expect: crate::write::types::Expect) -> Result<WriteResult<GitflowFinishOutcome>, GbError> {
+    pub(super) async fn gitflow_finish(
+        &self,
+        repo: u32,
+        worktree: String,
+        branch: String,
+        tag: Option<String>,
+        tag_message: Option<String>,
+        keep: bool,
+        expect: crate::write::types::Expect,
+    ) -> Result<WriteResult<GitflowFinishOutcome>, GbError> {
         let h = self.handle(repo)?;
-        let config = crate::write::gitflow::read(&h.repo.to_thread_local()).ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Git flow isn't set up in this repository"))?;
-        crate::write::run_write(self, repo, &worktree, expect, crate::write::gitflow::GitflowFinish::new(branch, config, tag, tag_message, keep)).await
+        let config = crate::write::gitflow::read(&h.repo.to_thread_local())
+            .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Git flow isn't set up in this repository"))?;
+        crate::write::run_write(
+            self,
+            repo,
+            &worktree,
+            expect,
+            crate::write::gitflow::GitflowFinish::new(branch, config, tag, tag_message, keep),
+        )
+        .await
     }
 }

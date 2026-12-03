@@ -3,7 +3,7 @@
 //!
 //! The tables: `cargo test -p gitvolt-harness --test it forge_view_cost:: -- --nocapture`.
 
-use crate::forge_poll_cost::{ok, open_mr, poll, print, setup, take, Setup, Step};
+use crate::forge_poll_cost::{Setup, Step, ok, open_mr, poll, print, setup, take};
 use gitvolt_core::forge::*;
 use gitvolt_core::redact::Secret;
 use gitvolt_forge::endpoints::HostEndpoints;
@@ -25,12 +25,36 @@ fn with_conversation(s: &Setup, kind: &str) {
     let mut seed = s.h.forge.current_seed();
     if kind == "gitlab" {
         let m = seed.gitlab.merge_requests.iter_mut().find(|m| m.iid == 105).unwrap();
-        let note = FakeNote { id: 9001, author: "grace".into(), body: "Why this way?".into(), created_at: "2026-10-03T08:00:00Z".into(), awards: vec![FakeAward { name: "thumbsup".into(), user: "ada".into(), ..Default::default() }], ..Default::default() };
-        m.discussions = vec![FakeDiscussion { id: "d9001".into(), notes: vec![note], resolvable: true, ..Default::default() }];
+        let note = FakeNote {
+            id: 9001,
+            author: "grace".into(),
+            body: "Why this way?".into(),
+            created_at: "2026-10-03T08:00:00Z".into(),
+            awards: vec![FakeAward { name: "thumbsup".into(), user: "ada".into(), ..Default::default() }],
+            ..Default::default()
+        };
+        m.discussions =
+            vec![FakeDiscussion { id: "d9001".into(), notes: vec![note], resolvable: true, ..Default::default() }];
     } else {
         let p = seed.github.pulls.iter_mut().find(|p| p.number == 105).unwrap();
-        p.comments = vec![FakeComment { id: 7001, user: "hubot".into(), body: "Looks good.".into(), created_at: "2026-10-03T08:00:00Z".into(), reactions: vec![FakeReaction { id: 1, user: "octocat".into(), content: "+1".into() }] }];
-        p.review_comments = vec![FakeReviewComment { id: 7002, user: "hubot".into(), body: "Why this way?".into(), created_at: "2026-10-03T08:00:00Z".into(), path: "src/lib.rs".into(), line: Some(3), side: "RIGHT".into(), diff_hunk: "@@ -1,3 +1,3 @@\n a\n b\n-c\n+d".into(), ..Default::default() }];
+        p.comments = vec![FakeComment {
+            id: 7001,
+            user: "hubot".into(),
+            body: "Looks good.".into(),
+            created_at: "2026-10-03T08:00:00Z".into(),
+            reactions: vec![FakeReaction { id: 1, user: "octocat".into(), content: "+1".into() }],
+        }];
+        p.review_comments = vec![FakeReviewComment {
+            id: 7002,
+            user: "hubot".into(),
+            body: "Why this way?".into(),
+            created_at: "2026-10-03T08:00:00Z".into(),
+            path: "src/lib.rs".into(),
+            line: Some(3),
+            side: "RIGHT".into(),
+            diff_hunk: "@@ -1,3 +1,3 @@\n a\n b\n-c\n+d".into(),
+            ..Default::default()
+        }];
     }
     s.h.forge.seed(seed);
 }
@@ -76,7 +100,12 @@ async fn an_open_mr_view_costs_a_few_304s_an_idle_minute() {
         assert!(view.total <= view_max && review.total <= review_max, "{kind}: {} and {}", view.total, review.total);
         if kind == "github" {
             assert_eq!(count(review, "/reviews"), 1, "the reviews once a minute, one representation: {:?}", review.by);
-            assert_eq!(review.by.get("GET /repos/octo-org/widget/pulls/:n").map(|(n, _)| *n), Some(1), "the PR once: {:?}", review.by);
+            assert_eq!(
+                review.by.get("GET /repos/octo-org/widget/pulls/:n").map(|(n, _)| *n),
+                Some(1),
+                "the PR once: {:?}",
+                review.by
+            );
         }
     }
 }
@@ -95,7 +124,12 @@ async fn a_hover_card_reads_the_mr_and_its_review_only() {
         let steps = [hover];
         print(&format!("{kind}: a hover card"), &steps);
         let hover = &steps[0];
-        assert_eq!((hover.total, count(hover, "graphql"), count(hover, "/commits/"), count(hover, "/labels")), (2, 0, 0, 0), "{kind}: the MR/PR and its review only: {:?}", hover.by);
+        assert_eq!(
+            (hover.total, count(hover, "graphql"), count(hover, "/commits/"), count(hover, "/labels")),
+            (2, 0, 0, 0),
+            "{kind}: the MR/PR and its review only: {:?}",
+            hover.by
+        );
     }
 }
 
@@ -122,11 +156,23 @@ async fn a_list_over_a_megabyte_is_revalidated_not_read_again() {
 }
 
 fn github(f: &FakeForge) -> GitHubProvider {
-    GitHubProvider::new(GITHUB_HOST, &HostEndpoints { api: f.github_api(), web: f.github_web(), avatars: Some(f.github_avatars()) }, Secret::new(GITHUB_TOKEN), None).with_change_counter(f.change_counter())
+    GitHubProvider::new(
+        GITHUB_HOST,
+        &HostEndpoints { api: f.github_api(), web: f.github_web(), avatars: Some(f.github_avatars()) },
+        Secret::new(GITHUB_TOKEN),
+        None,
+    )
+    .with_change_counter(f.change_counter())
 }
 
 fn gitlab(f: &FakeForge) -> GitLabProvider {
-    GitLabProvider::new(GITLAB_HOST, &HostEndpoints { api: f.gitlab_api(), web: f.gitlab_web(), avatars: None }, Secret::new(GITLAB_TOKEN), None).with_change_counter(f.change_counter())
+    GitLabProvider::new(
+        GITLAB_HOST,
+        &HostEndpoints { api: f.gitlab_api(), web: f.gitlab_web(), avatars: None },
+        Secret::new(GITLAB_TOKEN),
+        None,
+    )
+    .with_change_counter(f.change_counter())
 }
 
 /// Commit authors nobody knows, more than the ETag cache keeps entries.
@@ -146,7 +192,8 @@ async fn an_avatar_burst_leaves_the_polls_validators() {
     f.clear_requests();
     f.advance();
     p.open_mrs(&w, MrFilter::All).await.unwrap();
-    let github_after: Vec<(String, u16)> = f.requests().into_iter().filter(|r| r.path.ends_with("/pulls")).map(|r| (r.path, r.status)).collect();
+    let github_after: Vec<(String, u16)> =
+        f.requests().into_iter().filter(|r| r.path.ends_with("/pulls")).map(|r| (r.path, r.status)).collect();
 
     let g = gitlab(&f);
     let project = g.project("group/project").await.unwrap().value;
@@ -157,8 +204,11 @@ async fn an_avatar_burst_leaves_the_polls_validators() {
     f.clear_requests();
     f.advance();
     g.open_mrs(&project, MrFilter::All).await.unwrap();
-    let gitlab_after: Vec<(String, u16)> = f.requests().into_iter().filter(|r| r.path.ends_with("/merge_requests")).map(|r| (r.path, r.status)).collect();
-    eprintln!("\n=== after {AUTHORS} avatar lookups ===\n    github list: {github_after:?}\n    gitlab list: {gitlab_after:?}");
+    let gitlab_after: Vec<(String, u16)> =
+        f.requests().into_iter().filter(|r| r.path.ends_with("/merge_requests")).map(|r| (r.path, r.status)).collect();
+    eprintln!(
+        "\n=== after {AUTHORS} avatar lookups ===\n    github list: {github_after:?}\n    gitlab list: {gitlab_after:?}"
+    );
     assert!(github_after.iter().all(|(_, s)| *s == 304), "GitHub: {github_after:?}");
     assert!(gitlab_after.iter().all(|(_, s)| *s == 304), "GitLab: {gitlab_after:?}");
 }

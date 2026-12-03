@@ -11,7 +11,12 @@ use gitvolt_harness::fake_forge::github::{LINKED_AUTHOR_EMAIL, UNLINKED_AUTHOR_E
 // --- end GitHub commit-author avatars ---
 
 fn provider(f: &FakeForge, token: &str) -> GitHubProvider {
-    GitHubProvider::new(GITHUB_HOST, &HostEndpoints { api: f.github_api(), web: f.github_web(), avatars: Some(f.github_avatars()) }, Secret::new(token), None)
+    GitHubProvider::new(
+        GITHUB_HOST,
+        &HostEndpoints { api: f.github_api(), web: f.github_web(), avatars: Some(f.github_avatars()) },
+        Secret::new(token),
+        None,
+    )
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -20,7 +25,10 @@ async fn a_classic_token_needs_repo_and_a_fine_grained_one_is_taken_on_trust() {
     let check = provider(&f, GITHUB_TOKEN).check_token().await.unwrap();
     assert_eq!((check.user.username.as_str(), check.write), ("octocat", WriteAccess::Yes));
     assert_eq!(provider(&f, GITHUB_FINE_TOKEN).check_token().await.unwrap().write, WriteAccess::Unknown);
-    assert_eq!(provider(&f, GITHUB_READONLY_TOKEN).check_token().await.unwrap().write, WriteAccess::No { missing: "repo".into() });
+    assert_eq!(
+        provider(&f, GITHUB_READONLY_TOKEN).check_token().await.unwrap().write,
+        WriteAccess::No { missing: "repo".into() }
+    );
     assert_eq!(provider(&f, GITHUB_TOKEN).version().await.unwrap(), None);
     assert!(f.requests().iter().all(|r| r.path == "/user"), "one request per check");
 }
@@ -34,9 +42,15 @@ async fn maps_a_fork_to_its_parent_lists_forks_and_reads_settings() {
     let upstream = p.project("octo-org/widget").await.unwrap().value;
     let forks = p.forks(&upstream).await.unwrap();
     assert_eq!(forks.iter().map(|x| x.path.as_str()).collect::<Vec<_>>(), ["octocat/widget"]);
-    assert_eq!(p.project_settings(&upstream).await.unwrap().merge_methods, vec![MergeMethod::Merge, MergeMethod::Squash]);
+    assert_eq!(
+        p.project_settings(&upstream).await.unwrap().merge_methods,
+        vec![MergeMethod::Merge, MergeMethod::Squash]
+    );
     let e = p.project("group/sub/project").await.unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "group/sub/project isn't an owner/repository path"));
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (GbErrorKind::InvalidInput, "group/sub/project isn't an owner/repository path")
+    );
     assert!(f.requests().iter().all(|r| r.path != "/repos/group/sub/project"), "never sent");
 }
 
@@ -49,7 +63,11 @@ async fn a_linked_avatar_comes_only_from_githubs_avatar_host_without_the_token()
     let hits: Vec<_> = f.requests().into_iter().filter(|r| r.forge == "github-avatars").collect();
     assert_eq!(hits.len(), 1);
     assert!(!hits[0].authorized, "an avatar CDN never gets the token");
-    for elsewhere in [format!("{}/user", f.github_api()), format!("{}/octocat.png", f.github_web()), "https://evil.example.com/u/1".to_string()] {
+    for elsewhere in [
+        format!("{}/user", f.github_api()),
+        format!("{}/octocat.png", f.github_web()),
+        "https://evil.example.com/u/1".to_string(),
+    ] {
         assert!(p.avatar_at(&elsewhere).is_none(), "{elsewhere}");
     }
     assert_eq!(f.requests().len(), 1, "nothing else was asked");
@@ -60,12 +78,23 @@ async fn avatars_from_noreply_ids_and_learned_emails_only() {
     let f = FakeForge::start().await;
     let p = provider(&f, GITHUB_TOKEN);
     assert_eq!(p.avatar_for_email("583231+octocat@users.noreply.github.com").await.unwrap().unwrap().mime, "image/png");
-    assert_eq!(p.avatar_for_email("oldstyle@users.noreply.github.com").await.unwrap().unwrap().mime, "image/png", "the older form, by login");
+    assert_eq!(
+        p.avatar_for_email("oldstyle@users.noreply.github.com").await.unwrap().unwrap().mime,
+        "image/png",
+        "the older form, by login"
+    );
     assert_eq!(p.avatar_for_email("octocat@github.example").await.unwrap(), None, "not learned yet: no request");
     p.current_user().await.unwrap();
-    assert_eq!(p.avatar_for_email("octocat@github.example").await.unwrap().unwrap().mime, "image/png", "learned from the account's own user");
+    assert_eq!(
+        p.avatar_for_email("octocat@github.example").await.unwrap().unwrap().mime,
+        "image/png",
+        "learned from the account's own user"
+    );
     assert_eq!(p.avatar_for_email("someone@example.com").await.unwrap(), None);
-    assert!(f.requests().iter().all(|r| !r.path.contains("search")), "never a user search by email (30/min, public emails only)");
+    assert!(
+        f.requests().iter().all(|r| !r.path.contains("search")),
+        "never a user search by email (30/min, public emails only)"
+    );
     let avatar_hits: Vec<_> = f.requests().into_iter().filter(|r| r.forge == "github-avatars").collect();
     assert_eq!(avatar_hits.len(), 3);
     assert!(avatar_hits.iter().any(|r| r.path.ends_with("/oldstyle")), "asked by login");
@@ -77,7 +106,15 @@ async fn githubs_403_with_no_requests_left_is_a_rate_limit() {
     let f = FakeForge::start().await;
     // The client clamps a wait to an hour, so the reset must be near for it to be reported as given.
     let reset = gitvolt_forge::time::unix_now() + 1800;
-    f.script(Scripted { forge: "github".into(), method: "GET".into(), path: "/user".into(), status: 403, headers: vec![("x-ratelimit-remaining".into(), "0".into()), ("x-ratelimit-reset".into(), reset.to_string())], body: serde_json::json!({"message": "API rate limit exceeded"}), times: 1 });
+    f.script(Scripted {
+        forge: "github".into(),
+        method: "GET".into(),
+        path: "/user".into(),
+        status: 403,
+        headers: vec![("x-ratelimit-remaining".into(), "0".into()), ("x-ratelimit-reset".into(), reset.to_string())],
+        body: serde_json::json!({"message": "API rate limit exceeded"}),
+        times: 1,
+    });
     let p = provider(&f, GITHUB_TOKEN);
     let e = p.current_user().await.unwrap_err();
     assert_eq!(e.kind, GbErrorKind::RateLimited);
@@ -86,12 +123,20 @@ async fn githubs_403_with_no_requests_left_is_a_rate_limit() {
 
 // --- GitHub commit-author avatars ---
 fn author_lookups(f: &FakeForge) -> usize {
-    f.requests().iter().filter(|r| r.forge == "github" && r.path.ends_with("/commits") && r.query.contains("author=")).count()
+    f.requests()
+        .iter()
+        .filter(|r| r.forge == "github" && r.path.ends_with("/commits") && r.query.contains("author="))
+        .count()
 }
 
 fn cached_provider(f: &FakeForge, dir: &std::path::Path) -> GitHubProvider {
     let cache = std::sync::Arc::new(gitvolt_forge::avatar_cache::DiskAvatarCache::new(dir.join(GITHUB_HOST)));
-    GitHubProvider::new(GITHUB_HOST, &HostEndpoints { api: f.github_api(), web: f.github_web(), avatars: Some(f.github_avatars()) }, Secret::new(GITHUB_TOKEN), Some(cache))
+    GitHubProvider::new(
+        GITHUB_HOST,
+        &HostEndpoints { api: f.github_api(), web: f.github_web(), avatars: Some(f.github_avatars()) },
+        Secret::new(GITHUB_TOKEN),
+        Some(cache),
+    )
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -149,7 +194,18 @@ async fn no_commit_author_lookup_under_500_requests_left() {
     let p = provider(&f, GITHUB_TOKEN);
     let project = p.project("octo-org/widget").await.unwrap().value;
     let user = serde_json::json!({"id": 583231, "login": "octocat", "name": null, "avatar_url": null, "html_url": "x", "email": null});
-    f.script(Scripted { forge: "github".into(), method: "GET".into(), path: "/user".into(), status: 200, headers: vec![("x-ratelimit-remaining".into(), "499".into()), ("x-ratelimit-reset".into(), "4102444800".into())], body: user, times: 1 });
+    f.script(Scripted {
+        forge: "github".into(),
+        method: "GET".into(),
+        path: "/user".into(),
+        status: 200,
+        headers: vec![
+            ("x-ratelimit-remaining".into(), "499".into()),
+            ("x-ratelimit-reset".into(), "4102444800".into()),
+        ],
+        body: user,
+        times: 1,
+    });
     p.current_user().await.unwrap();
     assert_eq!(p.avatar_for_email_in(&project, LINKED_AUTHOR_EMAIL).await.unwrap(), None);
     assert_eq!(author_lookups(&f), 0, "the budget is kept for the rest");

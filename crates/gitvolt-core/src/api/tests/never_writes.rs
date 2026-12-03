@@ -231,25 +231,72 @@ fn read_samples(id: u32, r: &TestRepo) -> Vec<serde_json::Value> {
 }
 
 /// The methods that write (`is_write`), which the never-write test leaves out.
-const WRITE_METHODS: &[&str] = &["fetch", "dropCompareRefs", "clone", "testWrite", "undo", "redo", "undoEntry","applyKeptStash", "removeIndexLock", "stage", "unstage", "stageAll", "unstageAll", "stagingUndo", "stagingRedo", "writeWorktreeFile", "createWorktreeFile", "applySuggestion", "commit", "editHeadMessage", "settlePaused", "worktreeAdd", "worktreeRemove", "deleteBranch", "stagePatch", "createBranch", "renameBranch", "setUpstream", "push",
-    "addRemote", "removeRemote", "switchRemoteToSsh", "switchRemoteBack",
-    "submoduleUpdate", "submoduleSync", "submoduleAdd", "submoduleRemove",
+const WRITE_METHODS: &[&str] = &[
+    "fetch",
+    "dropCompareRefs",
+    "clone",
+    "testWrite",
+    "undo",
+    "redo",
+    "undoEntry",
+    "applyKeptStash",
+    "removeIndexLock",
+    "stage",
+    "unstage",
+    "stageAll",
+    "unstageAll",
+    "stagingUndo",
+    "stagingRedo",
+    "writeWorktreeFile",
+    "createWorktreeFile",
+    "applySuggestion",
+    "commit",
+    "editHeadMessage",
+    "settlePaused",
+    "worktreeAdd",
+    "worktreeRemove",
+    "deleteBranch",
+    "stagePatch",
+    "createBranch",
+    "renameBranch",
+    "setUpstream",
+    "push",
+    "addRemote",
+    "removeRemote",
+    "switchRemoteToSsh",
+    "switchRemoteBack",
+    "submoduleUpdate",
+    "submoduleSync",
+    "submoduleAdd",
+    "submoduleRemove",
     // --- checkout ---
     "checkout",
-    "stashPush", "stashApply", "stashDrop",
+    "stashPush",
+    "stashApply",
+    "stashDrop",
     // --- reset ---
     "reset",
     "discard",
-    "integrate", "rebaseControl", "fastForward", "mergeAbort",
+    "integrate",
+    "rebaseControl",
+    "fastForward",
+    "mergeAbort",
     "pull",
     "resolveFile",
     "markResolved",
     // A cherry-pick or revert's Continue / Skip / Abort
     "pickControl",
     "restoreFile",
-    "lfsFetch", "lfsPull", "lfsDownload", "lfsTrack", "lfsUntrack",
-    "createTag", "deleteTag", "pushTags",
-    "gitflowInit", "gitflowFinish",
+    "lfsFetch",
+    "lfsPull",
+    "lfsDownload",
+    "lfsTrack",
+    "lfsUntrack",
+    "createTag",
+    "deleteTag",
+    "pushTags",
+    "gitflowInit",
+    "gitflowFinish",
     "interactiveRebase",
     "rewordCommit",
     "cherryPick",
@@ -356,7 +403,67 @@ fn write_samples(id: u32, r: &TestRepo) -> Vec<serde_json::Value> {
 /// Samples that fail by design here: the harness-less `Api` has no log folder, URL opener,
 /// openers or askpass, and the profile samples name no existing profile. Each refusal comes
 /// before any repository access.
-const EXPECTED_FAILURES: &[&str] = &["openLogsFolder", "openUrl", "openIn", "switchProfile", "deleteProfile", "authAnswer", "authUseSsh", "saveProfile", "addForgeAccount", "removeForgeAccount", "forgeProjectSettings", "forgeForks", "forgeMrList", "forgeBranchMrs", "forgeMrDetail", "forgeMrCard", "forgeRefresh", "forgeMrDiscussions", "forgeProjectByPath", "forgeReply", "forgeApprove", "forgeRequestChanges", "forgeMerge", "forgeEditMr", "forgeSetDraft", "forgeSetAutoMerge", "forgeCancelAutoMerge", "forgeUpdateBranch", "forgeReview", "forgePeopleLimits", "forgeSetSubscribed", "forgeReact", "forgeEditNote", "forgeDeleteNote", "forgeResolve", "forgeReviewDiff", "forgeReviewDrafts", "forgeAddDraft", "forgeEditDraft", "forgeDeleteDraft", "forgeSubmitReview", "forgeDiscardReview", "forgeCommentNow", "forgeCreateContext", "forgeSearchUsers", "forgeLabels", "forgeCreateMr", "forgeCompleteCreate", "forgeStack", "forgeSyncStack", "forgeRetarget", "forgeImage", "forgeVideo", "forgeOpenVideo", "updateCheck", "updateDownload", "updateInstall", "updateRestart", "relaunchApp"];
+const EXPECTED_FAILURES: &[&str] = &[
+    "openLogsFolder",
+    "openUrl",
+    "openIn",
+    "switchProfile",
+    "deleteProfile",
+    "authAnswer",
+    "authUseSsh",
+    "saveProfile",
+    "addForgeAccount",
+    "removeForgeAccount",
+    "forgeProjectSettings",
+    "forgeForks",
+    "forgeMrList",
+    "forgeBranchMrs",
+    "forgeMrDetail",
+    "forgeMrCard",
+    "forgeRefresh",
+    "forgeMrDiscussions",
+    "forgeProjectByPath",
+    "forgeReply",
+    "forgeApprove",
+    "forgeRequestChanges",
+    "forgeMerge",
+    "forgeEditMr",
+    "forgeSetDraft",
+    "forgeSetAutoMerge",
+    "forgeCancelAutoMerge",
+    "forgeUpdateBranch",
+    "forgeReview",
+    "forgePeopleLimits",
+    "forgeSetSubscribed",
+    "forgeReact",
+    "forgeEditNote",
+    "forgeDeleteNote",
+    "forgeResolve",
+    "forgeReviewDiff",
+    "forgeReviewDrafts",
+    "forgeAddDraft",
+    "forgeEditDraft",
+    "forgeDeleteDraft",
+    "forgeSubmitReview",
+    "forgeDiscardReview",
+    "forgeCommentNow",
+    "forgeCreateContext",
+    "forgeSearchUsers",
+    "forgeLabels",
+    "forgeCreateMr",
+    "forgeCompleteCreate",
+    "forgeStack",
+    "forgeSyncStack",
+    "forgeRetarget",
+    "forgeImage",
+    "forgeVideo",
+    "forgeOpenVideo",
+    "updateCheck",
+    "updateDownload",
+    "updateInstall",
+    "updateRestart",
+    "relaunchApp",
+];
 
 #[tokio::test(flavor = "multi_thread")]
 async fn no_read_request_writes_to_the_repository() {
@@ -401,13 +508,17 @@ async fn no_read_request_writes_to_the_repository() {
 fn the_never_write_samples_cover_every_read_request() {
     // From the Rust type itself (not the generated file, which may be stale).
     let ts = <Request as TS>::decl(&ts_rs::Config::default());
-    let methods: std::collections::BTreeSet<String> = regex::Regex::new(r#""method": "(\w+)""#).unwrap().captures_iter(&ts).map(|c| c[1].to_string()).collect();
+    let methods: std::collections::BTreeSet<String> =
+        regex::Regex::new(r#""method": "(\w+)""#).unwrap().captures_iter(&ts).map(|c| c[1].to_string()).collect();
     assert!(methods.len() > 40, "{ts}");
     let r = TestRepo::new();
     fixtures::basic(&r);
-    let sampled: std::collections::BTreeSet<String> = read_samples(1, &r).iter().map(|s| s["method"].as_str().unwrap().to_string()).collect();
-    let missing: Vec<&String> = methods.iter().filter(|m| !sampled.contains(*m) && !WRITE_METHODS.contains(&m.as_str())).collect();
+    let sampled: std::collections::BTreeSet<String> =
+        read_samples(1, &r).iter().map(|s| s["method"].as_str().unwrap().to_string()).collect();
+    let missing: Vec<&String> =
+        methods.iter().filter(|m| !sampled.contains(*m) && !WRITE_METHODS.contains(&m.as_str())).collect();
     assert!(missing.is_empty(), "read requests the never-write test doesn't dispatch: {missing:?}");
-    let writes: std::collections::BTreeSet<String> = write_samples(1, &r).iter().map(|s| s["method"].as_str().unwrap().to_string()).collect();
+    let writes: std::collections::BTreeSet<String> =
+        write_samples(1, &r).iter().map(|s| s["method"].as_str().unwrap().to_string()).collect();
     assert_eq!(writes, WRITE_METHODS.iter().map(|m| m.to_string()).collect(), "one sample per write method");
 }

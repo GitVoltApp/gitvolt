@@ -37,14 +37,18 @@ impl Font {
 /// Advance widths of ASCII 32–126 in thousandths of the size (the faces' published metrics;
 /// Helvetica-Oblique shares Helvetica's).
 const HELVETICA: [u16; 95] = [
-    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015,
-    667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333,
-    556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556,
+    556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833,
+    722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556,
+    556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334,
+    260, 334, 584,
 ];
 const HELVETICA_BOLD: [u16; 95] = [
-    278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975,
-    722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556, 333,
-    556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
+    278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556,
+    556, 556, 556, 333, 333, 584, 584, 584, 611, 975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833,
+    722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556, 611,
+    556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389,
+    280, 389, 584,
 ];
 
 pub fn text_width(font: Font, size: f32, s: &str) -> f32 {
@@ -56,8 +60,20 @@ pub fn text_width(font: Font, size: f32, s: &str) -> f32 {
             (_, ' '..='~') => (if bold { &HELVETICA_BOLD } else { &HELVETICA })[ch as usize - 32] as u32,
             (_, '\u{2014}' | '\u{2026}') => 1000,
             (_, '\u{2022}') => 350,
-            (_, '\u{2018}' | '\u{2019}') => if bold { 278 } else { 222 },
-            (_, '\u{201C}' | '\u{201D}') => if bold { 500 } else { 333 },
+            (_, '\u{2018}' | '\u{2019}') => {
+                if bold {
+                    278
+                } else {
+                    222
+                }
+            }
+            (_, '\u{201C}' | '\u{201D}') => {
+                if bold {
+                    500
+                } else {
+                    333
+                }
+            }
             (_, '\u{00D7}') => 584,
             (_, '\u{00B0}') => 400,
             (_, '\u{00B7}') => 278,
@@ -180,10 +196,22 @@ impl Ops {
         self.0 += &format!(
             "{} m {} l {} {} {} c {} l {} {} {} c {} l {} {} {} c {} l {} {} {} c h {}\n",
             p(x + r, y),
-            p(x1 - r, y), p(x1 - k, y), p(x1, y + k), p(x1, y + r),
-            p(x1, y1 - r), p(x1, y1 - k), p(x1 - k, y1), p(x1 - r, y1),
-            p(x + r, y1), p(x + k, y1), p(x, y1 - k), p(x, y1 - r),
-            p(x, y + r), p(x, y + k), p(x + k, y), p(x + r, y),
+            p(x1 - r, y),
+            p(x1 - k, y),
+            p(x1, y + k),
+            p(x1, y + r),
+            p(x1, y1 - r),
+            p(x1, y1 - k),
+            p(x1 - k, y1),
+            p(x1 - r, y1),
+            p(x + r, y1),
+            p(x + k, y1),
+            p(x, y1 - k),
+            p(x, y1 - r),
+            p(x, y + r),
+            p(x, y + k),
+            p(x + k, y),
+            p(x + r, y),
             paint.op()
         );
     }
@@ -197,10 +225,18 @@ impl Ops {
         self.0 += &format!(
             "{} m {} {} {} c {} {} {} c {} {} {} c {} {} {} c {}\n",
             p(cx + rx, cy),
-            p(cx + rx, cy + ky), p(cx + kx, cy + ry), p(cx, cy + ry),
-            p(cx - kx, cy + ry), p(cx - rx, cy + ky), p(cx - rx, cy),
-            p(cx - rx, cy - ky), p(cx - kx, cy - ry), p(cx, cy - ry),
-            p(cx + kx, cy - ry), p(cx + rx, cy - ky), p(cx + rx, cy),
+            p(cx + rx, cy + ky),
+            p(cx + kx, cy + ry),
+            p(cx, cy + ry),
+            p(cx - kx, cy + ry),
+            p(cx - rx, cy + ky),
+            p(cx - rx, cy),
+            p(cx - rx, cy - ky),
+            p(cx - kx, cy - ry),
+            p(cx, cy - ry),
+            p(cx + kx, cy - ry),
+            p(cx + rx, cy - ky),
+            p(cx + rx, cy),
             paint.op()
         );
     }
@@ -258,7 +294,13 @@ impl Pdf {
         for o in offsets {
             out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
         }
-        out.extend_from_slice(format!("trailer\n<< /Size {} /Root {root} 0 R /Info {info} 0 R >>\nstartxref\n{xref}\n%%EOF\n", self.objects.len() + 1).as_bytes());
+        out.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root {root} 0 R /Info {info} 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                self.objects.len() + 1
+            )
+            .as_bytes(),
+        );
         out
     }
 }
@@ -268,7 +310,12 @@ pub fn image_object(c: &Canvas) -> Vec<u8> {
     let lookup: String = PALETTE.iter().map(|p| format!("{:02x}{:02x}{:02x}", p[0], p[1], p[2])).collect();
     let pixels: Vec<u8> = c.px.iter().map(|&p| if p == 0 { SPACE[1] } else { p }).collect();
     Pdf::stream(
-        &format!("/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace [/Indexed /DeviceRGB {} <{lookup}>] /BitsPerComponent 8 /Interpolate false", c.w, c.h, PALETTE.len() - 1),
+        &format!(
+            "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace [/Indexed /DeviceRGB {} <{lookup}>] /BitsPerComponent 8 /Interpolate false",
+            c.w,
+            c.h,
+            PALETTE.len() - 1
+        ),
         &pixels,
     )
 }

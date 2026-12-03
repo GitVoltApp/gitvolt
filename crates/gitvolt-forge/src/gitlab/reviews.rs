@@ -1,8 +1,8 @@
 //! The discussions and reviews: notes, award emoji, resolving, approvals, request changes,
 //! and the review's draft notes.
 
-use super::{json, unreadable, GitLabProvider, KeptAwards, AWARDS_REFRESH};
-use crate::http::{encode_component, Method};
+use super::{AWARDS_REFRESH, GitLabProvider, KeptAwards, json, unreadable};
+use crate::http::{Method, encode_component};
 use crate::time::unix_now;
 use gitvolt_core::error::{GbError, GbErrorKind};
 use gitvolt_core::forge::*;
@@ -82,7 +82,11 @@ pub const AWARD_PAGES: usize = 3;
 pub const REQUEST_CHANGES_MUTATION: &str = "mutation($path: ID!, $iid: String!) { mergeRequestRequestChanges(input: {projectPath: $path, iid: $iid}) { errors } }";
 
 impl GitLabProvider {
-    pub(super) fn discussions<'a>(&'a self, project: &'a ForgeProject, number: u64) -> ForgeFuture<'a, Fresh<Vec<ForgeDiscussion>>> {
+    pub(super) fn discussions<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+    ) -> ForgeFuture<'a, Fresh<Vec<ForgeDiscussion>>> {
         Box::pin(async move {
             let url = Self::mr_url(project, number);
             // Every page, and whether each was a 304 (what `fill_awards` keeps by).
@@ -98,7 +102,8 @@ impl GitLabProvider {
             let mut ds: Vec<ForgeDiscussion> = raw.iter().filter_map(json::discussion).collect();
             if ds.iter().any(|d| d.notes.iter().any(|n| n.position.is_some())) {
                 // The snippets come from the MR's own diffs: best effort (no `/diffs` before GitLab 15.7).
-                let diffs = self.http.get_pages(&format!("{url}/diffs?per_page=100"), DIFF_PAGES).await.unwrap_or_default();
+                let diffs =
+                    self.http.get_pages(&format!("{url}/diffs?per_page=100"), DIFF_PAGES).await.unwrap_or_default();
                 json::fill_snippets(&mut ds, &diffs);
             }
             self.fill_awards(project, number, &mut ds, same).await;
@@ -108,7 +113,12 @@ impl GitLabProvider {
     }
 
     // --- writes ---
-    pub(super) fn reply<'a>(&'a self, project: &'a ForgeProject, number: u64, note: &'a NewNote) -> ForgeFuture<'a, ForgeNote> {
+    pub(super) fn reply<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        note: &'a NewNote,
+    ) -> ForgeFuture<'a, ForgeNote> {
         Box::pin(async move {
             let url = Self::mr_url(project, number);
             let path = match &note.discussion {
@@ -122,7 +132,9 @@ impl GitLabProvider {
 
     pub(super) fn approve<'a>(&'a self, project: &'a ForgeProject, number: u64) -> ForgeFuture<'a, ()> {
         Box::pin(async move {
-            self.http.send_json(Method::Post, &format!("{}/approve", Self::mr_url(project, number)), &json!({})).await?;
+            self.http
+                .send_json(Method::Post, &format!("{}/approve", Self::mr_url(project, number)), &json!({}))
+                .await?;
             Ok(())
         })
     }
@@ -131,7 +143,12 @@ impl GitLabProvider {
     /// reviewer state set to requested changes (GraphQL's `mergeRequestRequestChanges`); a
     /// server without it (or one that refuses it) leaves it at that: the outcome says so.
     /// Comment and Approve are the default's.
-    pub(super) fn review<'a>(&'a self, project: &'a ForgeProject, number: u64, review: &'a ReviewSubmit) -> ForgeFuture<'a, ReviewOutcome> {
+    pub(super) fn review<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        review: &'a ReviewSubmit,
+    ) -> ForgeFuture<'a, ReviewOutcome> {
         Box::pin(async move {
             if review.event != ReviewEvent::RequestChanges {
                 return review_by_parts(self, project, number, review).await;
@@ -145,12 +162,20 @@ impl GitLabProvider {
     // --- comment actions ---
     /// The note's award emoji, read first (GitLab refuses a second of the same, and removing
     /// one takes its id); then the one asked for added or removed, unless it's so already.
-    pub(super) fn react<'a>(&'a self, project: &'a ForgeProject, number: u64, note: &'a NoteRef, name: &'a str, on: bool) -> ForgeFuture<'a, Vec<ForgeReaction>> {
+    pub(super) fn react<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        note: &'a NoteRef,
+        name: &'a str,
+        on: bool,
+    ) -> ForgeFuture<'a, Vec<ForgeReaction>> {
         Box::pin(async move {
             let url = format!("{}/award_emoji", Self::note_url(project, number, note)?);
             let me = self.me().await?;
             let mut list = self.http.get_pages(&format!("{url}?per_page=100"), AWARD_PAGES).await?;
-            let mine = list.iter().position(|a| a["name"].as_str() == Some(name) && a["user"]["id"].as_u64() == Some(me.id));
+            let mine =
+                list.iter().position(|a| a["name"].as_str() == Some(name) && a["user"]["id"].as_u64() == Some(me.id));
             match (on, mine) {
                 (true, None) => {
                     let r = self.http.send_json(Method::Post, &url, &json!({ "name": name })).await?;
@@ -167,23 +192,47 @@ impl GitLabProvider {
         })
     }
 
-    pub(super) fn edit_note<'a>(&'a self, project: &'a ForgeProject, number: u64, note: &'a NoteRef, body: &'a str) -> ForgeFuture<'a, ForgeNote> {
+    pub(super) fn edit_note<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        note: &'a NoteRef,
+        body: &'a str,
+    ) -> ForgeFuture<'a, ForgeNote> {
         Box::pin(async move {
-            let r = self.http.send_json(Method::Put, &Self::note_url(project, number, note)?, &json!({ "body": body })).await?;
+            let r = self
+                .http
+                .send_json(Method::Put, &Self::note_url(project, number, note)?, &json!({ "body": body }))
+                .await?;
             json::note(&r.json(&self.host)?).ok_or_else(|| unreadable(&self.host, "note"))
         })
     }
 
-    pub(super) fn delete_note<'a>(&'a self, project: &'a ForgeProject, number: u64, note: &'a NoteRef) -> ForgeFuture<'a, ()> {
+    pub(super) fn delete_note<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        note: &'a NoteRef,
+    ) -> ForgeFuture<'a, ()> {
         Box::pin(async move {
             self.http.delete(&Self::note_url(project, number, note)?).await?;
             Ok(())
         })
     }
 
-    pub(super) fn resolve<'a>(&'a self, project: &'a ForgeProject, number: u64, discussion: &'a str, resolved: bool) -> ForgeFuture<'a, ThreadState> {
+    pub(super) fn resolve<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        discussion: &'a str,
+        resolved: bool,
+    ) -> ForgeFuture<'a, ThreadState> {
         Box::pin(async move {
-            let url = format!("{}/discussions/{}?resolved={resolved}", Self::mr_url(project, number), encode_component(discussion));
+            let url = format!(
+                "{}/discussions/{}?resolved={resolved}",
+                Self::mr_url(project, number),
+                encode_component(discussion)
+            );
             let r = self.http.send_json(Method::Put, &url, &json!({})).await?;
             let d = json::discussion(&r.json(&self.host)?).ok_or_else(|| unreadable(&self.host, "discussion"))?;
             Ok(ThreadState { resolved: d.resolved, resolved_by: d.resolved_by })
@@ -196,7 +245,12 @@ impl GitLabProvider {
         Box::pin(async move {
             let url = Self::mr_url(project, number);
             let mr: Value = self.http.get(&url).await?.json(&self.host)?;
-            let refs = json::diff_refs(&mr).ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, format!("GitLab hasn't worked out !{number}'s diff yet: try again in a moment")))?;
+            let refs = json::diff_refs(&mr).ok_or_else(|| {
+                GbError::new(
+                    GbErrorKind::InvalidInput,
+                    format!("GitLab hasn't worked out !{number}'s diff yet: try again in a moment"),
+                )
+            })?;
             let diffs = self.http.get_pages(&format!("{url}/diffs?per_page=100"), REVIEW_DIFF_PAGES).await?;
             Ok(ReviewDiff { refs, files: json::review_files(&diffs) })
         })
@@ -211,23 +265,48 @@ impl GitLabProvider {
             let refs = json::diff_refs(&mr);
             let list = match self.http.get_pages(&format!("{url}/draft_notes?per_page=100"), DRAFT_PAGES).await {
                 Ok(list) => list,
-                Err(e) if e.kind == GbErrorKind::NotFound => return Ok(ReviewDrafts { refs, drafts: Vec::new(), pending_review: None, can_draft: false }),
+                Err(e) if e.kind == GbErrorKind::NotFound => {
+                    return Ok(ReviewDrafts { refs, drafts: Vec::new(), pending_review: None, can_draft: false });
+                }
                 Err(e) => return Err(e),
             };
-            Ok(ReviewDrafts { refs, drafts: list.iter().filter_map(json::draft).collect(), pending_review: None, can_draft: true })
+            Ok(ReviewDrafts {
+                refs,
+                drafts: list.iter().filter_map(json::draft).collect(),
+                pending_review: None,
+                can_draft: true,
+            })
         })
     }
 
     /// A draft note with the comment's position. A GitLab that drops the position (before 16.3)
     /// keeps a general draft instead: that one is deleted again and the write refused.
-    pub(super) fn add_draft<'a>(&'a self, project: &'a ForgeProject, number: u64, comment: &'a NewReviewComment) -> ForgeFuture<'a, ReviewDraft> {
+    pub(super) fn add_draft<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        comment: &'a NewReviewComment,
+    ) -> ForgeFuture<'a, ReviewDraft> {
         Box::pin(async move {
             let url = format!("{}/draft_notes", Self::mr_url(project, number));
-            let r = self.http.send_json(Method::Post, &url, &json!({ "note": comment.body, "position": json::position_json(comment) })).await.map_err(line_refused)?;
+            let r = self
+                .http
+                .send_json(
+                    Method::Post,
+                    &url,
+                    &json!({ "note": comment.body, "position": json::position_json(comment) }),
+                )
+                .await
+                .map_err(line_refused)?;
             let d = json::draft(&r.json(&self.host)?).ok_or_else(|| unreadable(&self.host, "draft note"))?;
             if d.position.is_none() {
                 if let Err(e) = self.http.delete(&format!("{url}/{}", d.id)).await {
-                    tracing::warn!("couldn't take back draft {} on {}, kept without its line: {}", d.id, self.host, e.message);
+                    tracing::warn!(
+                        "couldn't take back draft {} on {}, kept without its line: {}",
+                        d.id,
+                        self.host,
+                        e.message
+                    );
                 }
                 return Err(GbError::new(GbErrorKind::InvalidInput, gitvolt_core::forge::review::OLD_GITLAB_DRAFTS));
             }
@@ -236,15 +315,29 @@ impl GitLabProvider {
     }
 
     /// No position in the answer, as GitHub's: the caller keeps its own (an edit doesn't move it).
-    pub(super) fn edit_draft<'a>(&'a self, project: &'a ForgeProject, number: u64, id: &'a str, body: &'a str) -> ForgeFuture<'a, ReviewDraft> {
+    pub(super) fn edit_draft<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        id: &'a str,
+        body: &'a str,
+    ) -> ForgeFuture<'a, ReviewDraft> {
         Box::pin(async move {
-            let r = self.http.send_json(Method::Put, &Self::draft_url(project, number, id)?, &json!({ "note": body })).await?;
+            let r = self
+                .http
+                .send_json(Method::Put, &Self::draft_url(project, number, id)?, &json!({ "note": body }))
+                .await?;
             let d = json::draft(&r.json(&self.host)?).ok_or_else(|| unreadable(&self.host, "draft note"))?;
             Ok(ReviewDraft { position: None, ..d })
         })
     }
 
-    pub(super) fn delete_draft<'a>(&'a self, project: &'a ForgeProject, number: u64, id: &'a str) -> ForgeFuture<'a, ()> {
+    pub(super) fn delete_draft<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        id: &'a str,
+    ) -> ForgeFuture<'a, ()> {
         Box::pin(async move {
             self.http.delete(&Self::draft_url(project, number, id)?).await?;
             Ok(())
@@ -254,9 +347,20 @@ impl GitLabProvider {
     /// `bulk_publish`, then the event as the composer sends it (`review`): approve, request
     /// changes, the summary. Once the drafts are in, a refused event is said in the outcome, not
     /// as a failure (the drafts can't be sent twice).
-    pub(super) fn submit_review<'a>(&'a self, project: &'a ForgeProject, number: u64, review: &'a ReviewSubmit) -> ForgeFuture<'a, SubmitOutcome> {
+    pub(super) fn submit_review<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        review: &'a ReviewSubmit,
+    ) -> ForgeFuture<'a, SubmitOutcome> {
         Box::pin(async move {
-            self.http.send_json(Method::Post, &format!("{}/draft_notes/bulk_publish", Self::mr_url(project, number)), &json!({})).await?;
+            self.http
+                .send_json(
+                    Method::Post,
+                    &format!("{}/draft_notes/bulk_publish", Self::mr_url(project, number)),
+                    &json!({}),
+                )
+                .await?;
             let mut out = SubmitOutcome::default();
             let has_body = !review.body.trim().is_empty();
             if review.event == ReviewEvent::Comment && !has_body {
@@ -280,7 +384,9 @@ impl GitLabProvider {
                             out.body_posted = true;
                         }
                     }
-                    ReviewEvent::RequestChanges => self.request_changes_steps(project, number, &review.body, true, &mut out).await?,
+                    ReviewEvent::RequestChanges => {
+                        self.request_changes_steps(project, number, &review.body, true, &mut out).await?
+                    }
                 }
                 Ok(())
             }
@@ -295,20 +401,42 @@ impl GitLabProvider {
     pub(super) fn discard_review<'a>(&'a self, project: &'a ForgeProject, number: u64) -> ForgeFuture<'a, u32> {
         Box::pin(async move {
             let url = format!("{}/draft_notes", Self::mr_url(project, number));
-            let ids: Vec<u64> = self.http.get_pages(&format!("{url}?per_page=100"), DRAFT_PAGES).await?.iter().filter_map(|d| d["id"].as_u64()).collect();
+            let ids: Vec<u64> = self
+                .http
+                .get_pages(&format!("{url}?per_page=100"), DRAFT_PAGES)
+                .await?
+                .iter()
+                .filter_map(|d| d["id"].as_u64())
+                .collect();
             for (done, id) in ids.iter().enumerate() {
                 if let Err(e) = self.http.delete(&format!("{url}/{id}")).await {
-                    return Err(GbError::new(e.kind, format!("Deleted {done} of {} pending comments: {}", ids.len(), e.message)));
+                    return Err(GbError::new(
+                        e.kind,
+                        format!("Deleted {done} of {} pending comments: {}", ids.len(), e.message),
+                    ));
                 }
             }
             Ok(ids.len() as u32)
         })
     }
 
-    pub(super) fn comment_now<'a>(&'a self, project: &'a ForgeProject, number: u64, comment: &'a NewReviewComment) -> ForgeFuture<'a, ForgeDiscussion> {
+    pub(super) fn comment_now<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        number: u64,
+        comment: &'a NewReviewComment,
+    ) -> ForgeFuture<'a, ForgeDiscussion> {
         Box::pin(async move {
             let url = format!("{}/discussions", Self::mr_url(project, number));
-            let r = self.http.send_json(Method::Post, &url, &json!({ "body": comment.body, "position": json::position_json(comment) })).await.map_err(line_refused)?;
+            let r = self
+                .http
+                .send_json(
+                    Method::Post,
+                    &url,
+                    &json!({ "body": comment.body, "position": json::position_json(comment) }),
+                )
+                .await
+                .map_err(line_refused)?;
             json::discussion(&r.json(&self.host)?).ok_or_else(|| unreadable(&self.host, "discussion"))
         })
     }
@@ -331,7 +459,14 @@ impl GitLabProvider {
     /// that: `fallback`). `out` says which parts went in, so after a refused step a retry sends
     /// only what's left. The composer's review, the pending review's submit and the plain
     /// request changes all go through here.
-    pub(super) async fn request_changes_steps(&self, project: &ForgeProject, number: u64, body: &str, set_state: bool, out: &mut SubmitOutcome) -> Result<(), GbError> {
+    pub(super) async fn request_changes_steps(
+        &self,
+        project: &ForgeProject,
+        number: u64,
+        body: &str,
+        set_state: bool,
+        out: &mut SubmitOutcome,
+    ) -> Result<(), GbError> {
         let url = Self::mr_url(project, number);
         if !body.trim().is_empty() {
             self.http.send_json(Method::Post, &format!("{url}/notes"), &json!({ "body": body })).await?;
@@ -344,7 +479,9 @@ impl GitLabProvider {
         }
         out.event_sent = true;
         if set_state {
-            let set = self.graphql(REQUEST_CHANGES_MUTATION, json!({ "path": project.path, "iid": number.to_string() })).await;
+            let set = self
+                .graphql(REQUEST_CHANGES_MUTATION, json!({ "path": project.path, "iid": number.to_string() }))
+                .await;
             out.fallback = !set.is_ok_and(|v| json::mutation_ok(&v, "mergeRequestRequestChanges"));
         }
         Ok(())
@@ -361,7 +498,9 @@ impl GitLabProvider {
         }
         let kept = {
             let kept = self.awards.lock().expect("awards poisoned");
-            kept.get(&(project.id, number)).filter(|k| rest_same && k.writes == self.http.writes() && k.at.elapsed() < AWARDS_REFRESH).map(|k| k.found.clone())
+            kept.get(&(project.id, number))
+                .filter(|k| rest_same && k.writes == self.http.writes() && k.at.elapsed() < AWARDS_REFRESH)
+                .map(|k| k.found.clone())
         };
         let mut found = match kept {
             Some(f) => f,
@@ -384,7 +523,10 @@ impl GitLabProvider {
         let mut found: HashMap<String, Vec<ForgeReaction>> = HashMap::new();
         let mut after: Option<String> = None;
         for _ in 0..AWARD_PAGES {
-            let v = self.graphql(NOTE_AWARDS_QUERY, json!({ "path": project.path, "iid": number.to_string(), "after": after })).await.ok()?;
+            let v = self
+                .graphql(NOTE_AWARDS_QUERY, json!({ "path": project.path, "iid": number.to_string(), "after": after }))
+                .await
+                .ok()?;
             let (page, next) = json::note_awards(&v, me)?;
             found.extend(page);
             match next {
@@ -392,7 +534,10 @@ impl GitLabProvider {
                 None => break,
             }
         }
-        self.awards.lock().expect("awards poisoned").insert((project.id, number), KeptAwards { found: found.clone(), at: std::time::Instant::now(), writes });
+        self.awards
+            .lock()
+            .expect("awards poisoned")
+            .insert((project.id, number), KeptAwards { found: found.clone(), at: std::time::Instant::now(), writes });
         Some(found)
     }
 

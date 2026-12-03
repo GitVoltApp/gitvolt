@@ -5,7 +5,7 @@
 
 use super::{FakeRequest, FakeUser, ForgeState, Reply};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub const WRITE_TIME: &str = "2026-10-04T12:30:00Z";
 
@@ -188,20 +188,8 @@ pub struct FakeAutoMerge {
 
 pub fn default_users() -> Vec<FakeUser> {
     vec![
-        FakeUser {
-            id: 2,
-            username: "monalisa".into(),
-            name: "Mona Lisa".into(),
-            email: None,
-            avatar_url: None,
-        },
-        FakeUser {
-            id: 3,
-            username: "hubot".into(),
-            name: "Hubot".into(),
-            email: None,
-            avatar_url: None,
-        },
+        FakeUser { id: 2, username: "monalisa".into(), name: "Mona Lisa".into(), email: None, avatar_url: None },
+        FakeUser { id: 3, username: "hubot".into(), name: "Hubot".into(), email: None, avatar_url: None },
     ]
 }
 
@@ -226,22 +214,21 @@ pub fn default_pulls() -> Vec<FakePull> {
         conclusion: conclusion.map(str::to_string),
     };
     let hunk = "@@ -1 +1,2 @@\n Readme\n+Second line";
-    let comment =
-        |id: u64, user: &str, body: &str, at: &str, reply: Option<u64>| FakeReviewComment {
-            id,
-            user: user.into(),
-            body: body.into(),
-            created_at: at.into(),
-            path: "README.md".into(),
-            line: Some(2),
-            side: "RIGHT".into(),
-            diff_hunk: hunk.into(),
-            in_reply_to: reply,
-            reactions: vec![],
-            start_line: None,
-            start_side: None,
-            review: None,
-        };
+    let comment = |id: u64, user: &str, body: &str, at: &str, reply: Option<u64>| FakeReviewComment {
+        id,
+        user: user.into(),
+        body: body.into(),
+        created_at: at.into(),
+        path: "README.md".into(),
+        line: Some(2),
+        side: "RIGHT".into(),
+        diff_hunk: hunk.into(),
+        in_reply_to: reply,
+        reactions: vec![],
+        start_line: None,
+        start_side: None,
+        review: None,
+    };
     vec![
         FakePull {
             body: "Adds the dev work.".into(),
@@ -274,22 +261,14 @@ pub fn default_pulls() -> Vec<FakePull> {
                 reactions: vec![FakeReaction { id: 701, content: "heart".into(), user: "hubot".into() }],
             }],
             review_comments: vec![
-                comment(
-                    51,
-                    "hubot",
-                    "Why the second line?",
-                    "2026-10-03T08:01:00Z",
-                    None,
-                ),
-                comment(
-                    52,
-                    "monalisa",
-                    "It documents the setup.",
-                    "2026-10-03T09:00:00Z",
-                    Some(51),
-                ),
+                comment(51, "hubot", "Why the second line?", "2026-10-03T08:01:00Z", None),
+                comment(52, "monalisa", "It documents the setup.", "2026-10-03T09:00:00Z", Some(51)),
             ],
-            files: vec![FakePrFile { filename: "README.md".into(), previous_filename: None, patch: Some("@@ -1 +1,2 @@\n Readme\n+Second line".into()) }],
+            files: vec![FakePrFile {
+                filename: "README.md".into(),
+                previous_filename: None,
+                patch: Some("@@ -1 +1,2 @@\n Readme\n+Second line".into()),
+            }],
             ..pull(3, "Dev work", "dev", "monalisa", "2026-10-04")
         },
         FakePull {
@@ -297,10 +276,7 @@ pub fn default_pulls() -> Vec<FakePull> {
             mergeable: None,
             mergeable_state: "draft".into(),
             checks: vec![check("in_progress", None)],
-            statuses: vec![FakeStatus {
-                context: "ci/legacy".into(),
-                state: "pending".into(),
-            }],
+            statuses: vec![FakeStatus { context: "ci/legacy".into(), state: "pending".into() }],
             ..pull(6, "Explore caching", "diverged", "octocat", "2026-10-03")
         },
         FakePull {
@@ -328,12 +304,7 @@ fn person(st: &ForgeState, login: &str) -> FakeUser {
         .chain(st.seed.github.assignees.iter())
         .find(|u| u.username == login)
         .cloned()
-        .unwrap_or_else(|| FakeUser {
-            id: 999,
-            username: login.into(),
-            name: login.into(),
-            ..Default::default()
-        })
+        .unwrap_or_else(|| FakeUser { id: 999, username: login.into(), name: login.into(), ..Default::default() })
 }
 
 /// GitHub's simple user (no name: the client shows the login).
@@ -343,11 +314,7 @@ fn user_json(st: &ForgeState, login: &str, base: &str) -> Value {
 }
 
 fn head_repo(p: &FakePull) -> &str {
-    if p.head_repo.is_empty() {
-        &p.repo
-    } else {
-        &p.head_repo
-    }
+    if p.head_repo.is_empty() { &p.repo } else { &p.head_repo }
 }
 
 /// One PR as GitHub answers it; `single`: a GET of that PR (with `mergeable`).
@@ -423,27 +390,61 @@ fn reaction_json(st: &ForgeState, r: &FakeReaction, base: &str) -> Value {
 
 /// A conversation comment (`issues`) or a review comment (`pulls`) of `repo`, by id: its author,
 /// its reactions and its body, to change.
-fn comment_parts<'a>(st: &'a mut ForgeState, repo: &str, kind: &str, id: &str) -> Option<(&'a str, &'a mut Vec<FakeReaction>, &'a mut String)> {
+fn comment_parts<'a>(
+    st: &'a mut ForgeState,
+    repo: &str,
+    kind: &str,
+    id: &str,
+) -> Option<(&'a str, &'a mut Vec<FakeReaction>, &'a mut String)> {
     let pulls = st.seed.github.pulls.iter_mut().filter(|p| p.repo == repo);
     if kind == "issues" {
-        pulls.flat_map(|p| p.comments.iter_mut()).find(|c| c.id.to_string() == id).map(|c| (c.user.as_str(), &mut c.reactions, &mut c.body))
+        pulls
+            .flat_map(|p| p.comments.iter_mut())
+            .find(|c| c.id.to_string() == id)
+            .map(|c| (c.user.as_str(), &mut c.reactions, &mut c.body))
     } else {
-        pulls.flat_map(|p| p.review_comments.iter_mut()).find(|c| c.id.to_string() == id).map(|c| (c.user.as_str(), &mut c.reactions, &mut c.body))
+        pulls
+            .flat_map(|p| p.review_comments.iter_mut())
+            .find(|c| c.id.to_string() == id)
+            .map(|c| (c.user.as_str(), &mut c.reactions, &mut c.body))
     }
 }
 
 /// `/{issues|pulls}/comments/<id>[/reactions[/<rid>]]`: anyone reacts (GitHub answers 200 with the
 /// one already there), only a reaction's user removes it, only the author edits or deletes.
-fn comment_route(st: &mut ForgeState, r: &FakeRequest, repo: &str, kind: &str, id: &str, rest: &[&str], base: &str) -> Reply {
+fn comment_route(
+    st: &mut ForgeState,
+    r: &FakeRequest,
+    repo: &str,
+    kind: &str,
+    id: &str,
+    rest: &[&str],
+    base: &str,
+) -> Reply {
     let me = login(r);
-    let next = st.seed.github.pulls.iter().flat_map(|p| p.comments.iter().map(|c| &c.reactions).chain(p.review_comments.iter().map(|c| &c.reactions))).flatten().map(|x| x.id).max().unwrap_or(0).max(800) + 1;
+    let next = st
+        .seed
+        .github
+        .pulls
+        .iter()
+        .flat_map(|p| p.comments.iter().map(|c| &c.reactions).chain(p.review_comments.iter().map(|c| &c.reactions)))
+        .flatten()
+        .map(|x| x.id)
+        .max()
+        .unwrap_or(0)
+        .max(800)
+        + 1;
     let Some((author, reactions, body)) = comment_parts(st, repo, kind, id) else { return not_found() };
     let author = author.to_string();
     let forbidden = || Reply::status(403, json!({ "message": "Must have admin rights to Repository." }));
     match (r.method, rest) {
         ("GET", ["reactions"]) => {
             let items = reactions.clone();
-            Reply::page(items.iter().map(|x| reaction_json(st, x, base)).collect(), r, &format!("{base}/github{}", r.path))
+            Reply::page(
+                items.iter().map(|x| reaction_json(st, x, base)).collect(),
+                r,
+                &format!("{base}/github{}", r.path),
+            )
         }
         ("POST", ["reactions"]) => {
             let content = body_of(r)["content"].as_str().unwrap_or_default().to_string();
@@ -466,18 +467,45 @@ fn comment_route(st: &mut ForgeState, r: &FakeRequest, repo: &str, kind: &str, i
             None => not_found(),
         },
         ("PATCH", []) if author == me => {
-            let Some(b) = body_of(r)["body"].as_str().map(str::to_string) else { return Reply::status(422, json!({ "message": "Validation Failed" })) };
+            let Some(b) = body_of(r)["body"].as_str().map(str::to_string) else {
+                return Reply::status(422, json!({ "message": "Validation Failed" }));
+            };
             *body = b;
-            let pull = st.seed.github.pulls.iter().find(|p| p.repo == repo && (p.comments.iter().any(|c| c.id.to_string() == id) || p.review_comments.iter().any(|c| c.id.to_string() == id))).map(|p| pull_url(p, base)).unwrap_or_default();
+            let pull = st
+                .seed
+                .github
+                .pulls
+                .iter()
+                .find(|p| {
+                    p.repo == repo
+                        && (p.comments.iter().any(|c| c.id.to_string() == id)
+                            || p.review_comments.iter().any(|c| c.id.to_string() == id))
+                })
+                .map(|p| pull_url(p, base))
+                .unwrap_or_default();
             let p = st.seed.github.pulls.iter().find(|p| pull_url(p, base) == pull).expect("found above");
             match kind {
-                "issues" => Reply::json(comment_json(st, p.comments.iter().find(|c| c.id.to_string() == id).expect("found"), base, &pull)),
-                _ => Reply::json(review_comment_json(st, p.review_comments.iter().find(|c| c.id.to_string() == id).expect("found"), base, &pull)),
+                "issues" => Reply::json(comment_json(
+                    st,
+                    p.comments.iter().find(|c| c.id.to_string() == id).expect("found"),
+                    base,
+                    &pull,
+                )),
+                _ => Reply::json(review_comment_json(
+                    st,
+                    p.review_comments.iter().find(|c| c.id.to_string() == id).expect("found"),
+                    base,
+                    &pull,
+                )),
             }
         }
         ("DELETE", []) if author == me => {
             for p in st.seed.github.pulls.iter_mut().filter(|p| p.repo == repo) {
-                if kind == "issues" { p.comments.retain(|c| c.id.to_string() != id) } else { p.review_comments.retain(|c| c.id.to_string() != id) }
+                if kind == "issues" {
+                    p.comments.retain(|c| c.id.to_string() != id)
+                } else {
+                    p.review_comments.retain(|c| c.id.to_string() != id)
+                }
             }
             Reply::no_content()
         }
@@ -520,7 +548,9 @@ pub fn fake_body_html(body: &str, base: &str, jwt: &str) -> String {
         if uuid.len() == 36 {
             n += 1;
             let url = format!("{base}/github-images/583231/{}-{uuid}.png?jwt={jwt}", 400_000 + n);
-            out.push_str(&format!("<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"{url}\"><img src=\"{url}\" alt=\"image\"></a>"));
+            out.push_str(&format!(
+                "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"{url}\"><img src=\"{url}\" alt=\"image\"></a>"
+            ));
         }
         rest = &after[uuid.len()..];
     }
@@ -565,7 +595,15 @@ fn login(r: &FakeRequest) -> String {
 
 /// The next free id among a PR's comments, review comments and reviews (from 1000).
 fn next_id(p: &FakePull) -> u64 {
-    p.comments.iter().map(|c| c.id).chain(p.review_comments.iter().map(|c| c.id)).chain(p.reviews.iter().map(|r| r.id)).max().unwrap_or(0).max(1000) + 1
+    p.comments
+        .iter()
+        .map(|c| c.id)
+        .chain(p.review_comments.iter().map(|c| c.id))
+        .chain(p.reviews.iter().map(|r| r.id))
+        .max()
+        .unwrap_or(0)
+        .max(1000)
+        + 1
 }
 
 /// GitHub's two draft mutations, by the PR's `node_id`.
@@ -573,9 +611,12 @@ fn next_id(p: &FakePull) -> u64 {
 fn rollups(st: &ForgeState, vars: &Value) -> Reply {
     let repo = format!("{}/{}", vars["owner"].as_str().unwrap_or_default(), vars["name"].as_str().unwrap_or_default());
     if !st.seed.github.repos.iter().any(|p| p.path == repo) {
-        return Reply::json(json!({ "data": { "repository": null }, "errors": [{ "type": "NOT_FOUND", "message": format!("Could not resolve to a Repository with the name '{repo}'.") }] }));
+        return Reply::json(
+            json!({ "data": { "repository": null }, "errors": [{ "type": "NOT_FOUND", "message": format!("Could not resolve to a Repository with the name '{repo}'.") }] }),
+        );
     }
-    let mut open: Vec<&FakePull> = st.seed.github.pulls.iter().filter(|p| p.repo == repo && p.state == "open").collect();
+    let mut open: Vec<&FakePull> =
+        st.seed.github.pulls.iter().filter(|p| p.repo == repo && p.state == "open").collect();
     open.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     let nodes: Vec<Value> = open
         .iter()
@@ -601,12 +642,20 @@ fn auto_merge(st: &mut ForgeState, r: &FakeRequest, vars: &Value, enable: bool) 
     let Some(i) = st.seed.github.pulls.iter().position(|p| format!("PR_{}", p.number) == id) else {
         return err(&format!("Could not resolve to a node with the global id of '{id}'"));
     };
-    let allowed = st.seed.github.repos.iter().find(|x| x.path == st.seed.github.pulls[i].repo).is_none_or(|x| x.settings["allow_auto_merge"].as_bool() != Some(false));
+    let allowed = st
+        .seed
+        .github
+        .repos
+        .iter()
+        .find(|x| x.path == st.seed.github.pulls[i].repo)
+        .is_none_or(|x| x.settings["allow_auto_merge"].as_bool() != Some(false));
     let p = &mut st.seed.github.pulls[i];
     if !enable {
         p.auto_merge = None;
         p.updated_at = WRITE_TIME.into();
-        return Reply::json(json!({ "data": { "disablePullRequestAutoMerge": { "pullRequest": { "number": p.number } } } }));
+        return Reply::json(
+            json!({ "data": { "disablePullRequestAutoMerge": { "pullRequest": { "number": p.number } } } }),
+        );
     }
     let finished = p.checks.iter().all(|c| c.status == "completed") && p.statuses.iter().all(|x| x.state != "pending");
     if !allowed {
@@ -641,7 +690,9 @@ fn auto_merge(st: &mut ForgeState, r: &FakeRequest, vars: &Value, enable: bool) 
 fn in_diff(p: &FakePull, path: &str, side: &str, line: u32) -> bool {
     use gitvolt_core::forge::DiffSide;
     let want = if side == "LEFT" { DiffSide::Old } else { DiffSide::New };
-    let Some(patch) = p.files.iter().find(|f| f.filename == path).and_then(|f| f.patch.as_deref()) else { return false };
+    let Some(patch) = p.files.iter().find(|f| f.filename == path).and_then(|f| f.patch.as_deref()) else {
+        return false;
+    };
     gitvolt_core::forge::review::commentable_lines(patch).iter().any(|l| l.side() == want && l.number() == line)
 }
 
@@ -674,42 +725,80 @@ fn review_mutation(st: &mut ForgeState, r: &FakeRequest, query: &str, v: &Value)
     let pulls = &mut st.seed.github.pulls;
     if query.contains("addPullRequestReviewThread") {
         let rid = num(s("review"), "PRR_");
-        let Some(p) = pulls.iter_mut().find(|p| p.reviews.iter().any(|x| my_pending(x, rid, &me))) else { return Some(unknown(s("review"))) };
+        let Some(p) = pulls.iter_mut().find(|p| p.reviews.iter().any(|x| my_pending(x, rid, &me))) else {
+            return Some(unknown(s("review")));
+        };
         let (path, side) = (s("path"), s("side"));
         let line = v["line"].as_u64().unwrap_or(0) as u32;
         let start = v["startLine"].as_u64().map(|n| n as u32);
         let start_side = v["startSide"].as_str().map(str::to_string);
         // As GitHub: no thread, and the review it was for stays, even one just started for it.
-        if !in_diff(p, &path, &side, line) || start.is_some_and(|n| !in_diff(p, &path, start_side.as_deref().unwrap_or(&side), n)) {
-            return Some(Reply::json(json!({ "data": { "addPullRequestReviewThread": { "thread": null } }, "errors": [{ "message": "Pull request review thread line must be part of the diff" }] })));
+        if !in_diff(p, &path, &side, line)
+            || start.is_some_and(|n| !in_diff(p, &path, start_side.as_deref().unwrap_or(&side), n))
+        {
+            return Some(Reply::json(
+                json!({ "data": { "addPullRequestReviewThread": { "thread": null } }, "errors": [{ "message": "Pull request review thread line must be part of the diff" }] }),
+            ));
         }
-        let c = FakeReviewComment { id: next_id(p), user: me.clone(), body: s("body"), created_at: WRITE_TIME.into(), path: path.clone(), line: Some(line), side: side.clone(), diff_hunk: patch_of(p, &path), in_reply_to: None, start_line: start, start_side: start_side.clone(), reactions: vec![], review: rid };
+        let c = FakeReviewComment {
+            id: next_id(p),
+            user: me.clone(),
+            body: s("body"),
+            created_at: WRITE_TIME.into(),
+            path: path.clone(),
+            line: Some(line),
+            side: side.clone(),
+            diff_hunk: patch_of(p, &path),
+            in_reply_to: None,
+            start_line: start,
+            start_side: start_side.clone(),
+            reactions: vec![],
+            review: rid,
+        };
         p.review_comments.push(c.clone());
         let start_diff_side = start.map(|_| start_side.clone().unwrap_or_else(|| side.clone()));
         let thread = json!({ "id": format!("PRRT_{}", c.id), "path": path, "line": line, "startLine": start, "diffSide": side, "startDiffSide": start_diff_side, "isOutdated": false, "comments": { "nodes": [{ "id": format!("PRRC_{}", c.id), "body": c.body }] } });
         return Some(Reply::json(json!({ "data": { "addPullRequestReviewThread": { "thread": thread } } })));
     }
     if query.contains("addPullRequestReview") {
-        let Some(p) = pulls.iter_mut().find(|p| format!("PR_{}", p.number) == s("pr")) else { return Some(unknown(s("pr"))) };
+        let Some(p) = pulls.iter_mut().find(|p| format!("PR_{}", p.number) == s("pr")) else {
+            return Some(unknown(s("pr")));
+        };
         if p.reviews.iter().any(|x| x.state == "PENDING" && x.user == me) {
             return Some(gql_error("User can only have one pending review per pull request"));
         }
         let id = next_id(p);
-        p.reviews.push(FakeReview { id, user: me.clone(), state: "PENDING".into(), commit_id: s("commit"), ..Default::default() });
-        return Some(Reply::json(json!({ "data": { "addPullRequestReview": { "pullRequestReview": { "id": format!("PRR_{id}") } } } })));
+        p.reviews.push(FakeReview {
+            id,
+            user: me.clone(),
+            state: "PENDING".into(),
+            commit_id: s("commit"),
+            ..Default::default()
+        });
+        return Some(Reply::json(
+            json!({ "data": { "addPullRequestReview": { "pullRequestReview": { "id": format!("PRR_{id}") } } } }),
+        ));
     }
     if query.contains("updatePullRequestReviewComment") {
         let cid = num(s("id"), "PRRC_");
-        let Some(c) = pulls.iter_mut().flat_map(|p| p.review_comments.iter_mut()).find(|c| Some(c.id) == cid && c.user == me) else { return Some(unknown(s("id"))) };
+        let Some(c) =
+            pulls.iter_mut().flat_map(|p| p.review_comments.iter_mut()).find(|c| Some(c.id) == cid && c.user == me)
+        else {
+            return Some(unknown(s("id")));
+        };
         c.body = s("body");
-        return Some(Reply::json(json!({ "data": { "updatePullRequestReviewComment": { "pullRequestReviewComment": { "id": s("id"), "body": c.body } } } })));
+        return Some(Reply::json(
+            json!({ "data": { "updatePullRequestReviewComment": { "pullRequestReviewComment": { "id": s("id"), "body": c.body } } } }),
+        ));
     }
     if query.contains("deletePullRequestReviewComment") {
         let cid = num(s("id"), "PRRC_");
         for p in pulls.iter_mut() {
             if let Some(k) = p.review_comments.iter().position(|c| Some(c.id) == cid && c.user == me) {
                 p.review_comments.remove(k);
-                return Some(Reply::json(json!({ "data": { "deletePullRequestReviewComment": { "clientMutationId": null } } })));
+                return Some(Reply::json(
+                    json!({ "data": { "deletePullRequestReviewComment": { "clientMutationId": null } } }),
+                ));
             }
         }
         return Some(unknown(s("id")));
@@ -720,7 +809,9 @@ fn review_mutation(st: &mut ForgeState, r: &FakeRequest, query: &str, v: &Value)
             if let Some(k) = p.reviews.iter().position(|x| my_pending(x, rid, &me)) {
                 p.reviews.remove(k);
                 p.review_comments.retain(|c| c.review != rid);
-                return Some(Reply::json(json!({ "data": { "deletePullRequestReview": { "clientMutationId": null } } })));
+                return Some(Reply::json(
+                    json!({ "data": { "deletePullRequestReview": { "clientMutationId": null } } }),
+                ));
             }
         }
         return Some(unknown(s("review")));
@@ -731,7 +822,11 @@ fn review_mutation(st: &mut ForgeState, r: &FakeRequest, query: &str, v: &Value)
             "APPROVE" => "APPROVED",
             "REQUEST_CHANGES" => "CHANGES_REQUESTED",
             "COMMENT" => "COMMENTED",
-            _ => return Some(gql_error("Argument 'event' on InputObject 'SubmitPullRequestReviewInput' has an invalid value")),
+            _ => {
+                return Some(gql_error(
+                    "Argument 'event' on InputObject 'SubmitPullRequestReviewInput' has an invalid value",
+                ));
+            }
         };
         for p in pulls.iter_mut() {
             if let Some(x) = p.reviews.iter_mut().find(|x| my_pending(x, rid, &me)) {
@@ -740,7 +835,9 @@ fn review_mutation(st: &mut ForgeState, r: &FakeRequest, query: &str, v: &Value)
                 x.submitted_at = WRITE_TIME.into();
                 p.requested_reviewers.retain(|u| *u != me);
                 p.updated_at = WRITE_TIME.into();
-                return Some(Reply::json(json!({ "data": { "submitPullRequestReview": { "pullRequestReview": { "id": s("review"), "state": state } } } })));
+                return Some(Reply::json(
+                    json!({ "data": { "submitPullRequestReview": { "pullRequestReview": { "id": s("review"), "state": state } } } }),
+                ));
             }
         }
         return Some(unknown(s("review")));
@@ -767,8 +864,16 @@ fn graphql(st: &mut ForgeState, r: &FakeRequest) -> Reply {
         let field = if on { "resolveReviewThread" } else { "unresolveReviewThread" };
         let me = login(r);
         let root = id.strip_prefix("PRRT_").and_then(|x| x.parse::<u64>().ok());
-        let Some(p) = st.seed.github.pulls.iter_mut().find(|p| p.review_comments.iter().any(|c| Some(c.id) == root && c.in_reply_to.is_none())) else {
-            return Reply::json(json!({ "errors": [{ "message": format!("Could not resolve to a node with the global id of '{id}'") }] }));
+        let Some(p) = st
+            .seed
+            .github
+            .pulls
+            .iter_mut()
+            .find(|p| p.review_comments.iter().any(|c| Some(c.id) == root && c.in_reply_to.is_none()))
+        else {
+            return Reply::json(
+                json!({ "errors": [{ "message": format!("Could not resolve to a node with the global id of '{id}'") }] }),
+            );
         };
         let root = root.expect("found");
         p.resolved_threads.retain(|t| t.root != root);
@@ -788,7 +893,9 @@ fn graphql(st: &mut ForgeState, r: &FakeRequest) -> Reply {
             let res = p.resolved_threads.iter().find(|t| t.root == c.id);
             json!({ "id": format!("PRRT_{}", c.id), "isResolved": res.is_some(), "resolvedBy": res.map_or(Value::Null, |t| json!({ "login": t.by })), "comments": { "nodes": [{ "databaseId": c.id }] } })
         }).collect()).unwrap_or_default();
-        return Reply::json(json!({ "data": { "repository": { "pullRequest": pr.map(|_| json!({ "reviewThreads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": nodes } })) } } }));
+        return Reply::json(
+            json!({ "data": { "repository": { "pullRequest": pr.map(|_| json!({ "reviewThreads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": nodes } })) } } }),
+        );
     }
     // --- end comment actions ---
     // --- notifications ---
@@ -802,16 +909,22 @@ fn graphql(st: &mut ForgeState, r: &FakeRequest) -> Reply {
                 if on {
                     p.subscribers.push(me.clone());
                 }
-                Reply::json(json!({ "data": { "updateSubscription": { "subscribable": { "viewerSubscription": state(p) } } } }))
+                Reply::json(
+                    json!({ "data": { "updateSubscription": { "subscribable": { "viewerSubscription": state(p) } } } }),
+                )
             }
-            None => Reply::json(json!({ "errors": [{ "message": format!("Could not resolve to a node with the global id of '{id}'") }] })),
+            None => Reply::json(
+                json!({ "errors": [{ "message": format!("Could not resolve to a node with the global id of '{id}'") }] }),
+            ),
         };
     }
     if query.contains("viewerSubscription") {
         let v = &b["variables"];
         let repo = format!("{}/{}", v["owner"].as_str().unwrap_or_default(), v["name"].as_str().unwrap_or_default());
         let pr = st.seed.github.pulls.iter().find(|p| p.repo == repo && Some(p.number) == v["number"].as_u64());
-        return Reply::json(json!({ "data": { "repository": { "pullRequest": pr.map(|p| json!({ "viewerSubscription": state(p) })) } } }));
+        return Reply::json(
+            json!({ "data": { "repository": { "pullRequest": pr.map(|p| json!({ "viewerSubscription": state(p) })) } } }),
+        );
     }
     // --- auto-merge ---
     if query.contains("enablePullRequestAutoMerge") || query.contains("disablePullRequestAutoMerge") {
@@ -824,10 +937,16 @@ fn graphql(st: &mut ForgeState, r: &FakeRequest) -> Reply {
         let method = v["method"].as_str().unwrap_or("MERGE").to_ascii_lowercase();
         return match st.seed.github.pulls.iter_mut().find(|p| format!("PR_{}", p.number) == id) {
             Some(p) => match update_branch(p, v["sha"].as_str(), &method) {
-                Ok(()) => Reply::json(json!({ "data": { "updatePullRequestBranch": { "pullRequest": { "number": p.number } } } })),
-                Err(m) => Reply::json(json!({ "data": { "updatePullRequestBranch": null }, "errors": [{ "type": "UNPROCESSABLE", "message": m }] })),
+                Ok(()) => Reply::json(
+                    json!({ "data": { "updatePullRequestBranch": { "pullRequest": { "number": p.number } } } }),
+                ),
+                Err(m) => Reply::json(
+                    json!({ "data": { "updatePullRequestBranch": null }, "errors": [{ "type": "UNPROCESSABLE", "message": m }] }),
+                ),
             },
-            None => Reply::json(json!({ "errors": [{ "message": format!("Could not resolve to a node with the global id of '{id}'") }] })),
+            None => Reply::json(
+                json!({ "errors": [{ "message": format!("Could not resolve to a node with the global id of '{id}'") }] }),
+            ),
         };
     }
     // --- end branch update ---
@@ -846,7 +965,9 @@ fn graphql(st: &mut ForgeState, r: &FakeRequest) -> Reply {
             data.insert(field.into(), json!({ "pullRequest": { "isDraft": draft } }));
             Reply::json(json!({ "data": data }))
         }
-        None => Reply::json(json!({ "errors": [{ "message": format!("Could not resolve to a node with the global id of '{id}'") }] })),
+        None => Reply::json(
+            json!({ "errors": [{ "message": format!("Could not resolve to a node with the global id of '{id}'") }] }),
+        ),
     }
 }
 
@@ -868,15 +989,13 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
     }
     let here = format!("{base}/github{}", r.path);
     let index = |st: &ForgeState, num: &str| {
-        st.seed
-            .github
-            .pulls
-            .iter()
-            .position(|p| p.repo == repo && p.number.to_string() == num)
+        st.seed.github.pulls.iter().position(|p| p.repo == repo && p.number.to_string() == num)
     };
     let reply = match (r.method, rest) {
         // --- comment actions ---
-        (_, [kind @ ("issues" | "pulls"), "comments", id, more @ ..]) if id.bytes().all(|b| b.is_ascii_digit()) => comment_route(st, r, &repo, kind, id, more, &base),
+        (_, [kind @ ("issues" | "pulls"), "comments", id, more @ ..]) if id.bytes().all(|b| b.is_ascii_digit()) => {
+            comment_route(st, r, &repo, kind, id, more, &base)
+        }
         // --- end comment actions ---
         ("GET", ["pulls"]) => {
             let state = r.query.get("state").map(String::as_str).unwrap_or("open");
@@ -891,20 +1010,12 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
                 .filter(|p| r.query.get("base").is_none_or(|b| *b == p.base_ref))
                 .filter(|p| {
                     head.is_none_or(|h| {
-                        *h == format!(
-                            "{}:{}",
-                            head_repo(p).split('/').next().unwrap_or_default(),
-                            p.head_ref
-                        )
+                        *h == format!("{}:{}", head_repo(p).split('/').next().unwrap_or_default(), p.head_ref)
                     })
                 })
                 .collect();
             ps.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-            Reply::page(
-                ps.iter().map(|p| pull_json(st, p, &base, false)).collect(),
-                r,
-                &here,
-            )
+            Reply::page(ps.iter().map(|p| pull_json(st, p, &base, false)).collect(), r, &here)
         }
         ("GET", ["pulls", num]) => match index(st, num) {
             Some(i) => Reply::json(pull_json(st, &st.seed.github.pulls[i], &base, true)),
@@ -932,7 +1043,15 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
                 let me = login(r);
                 let p = &st.seed.github.pulls[i];
                 let url = pull_url(p, &base);
-                Reply::page(p.review_comments.iter().filter(|c| visible(p, c, &me)).map(|x| review_comment_json(st, x, &base, &url)).collect(), r, &here)
+                Reply::page(
+                    p.review_comments
+                        .iter()
+                        .filter(|c| visible(p, c, &me))
+                        .map(|x| review_comment_json(st, x, &base, &url))
+                        .collect(),
+                    r,
+                    &here,
+                )
             }
             None => not_found(),
         },
@@ -969,10 +1088,7 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
                 .filter(|p| p.repo == repo && p.head_sha == *sha)
                 .flat_map(|p| p.statuses.iter())
                 .collect();
-            let combined = if statuses
-                .iter()
-                .any(|s| s.state == "failure" || s.state == "error")
-            {
+            let combined = if statuses.iter().any(|s| s.state == "failure" || s.state == "error") {
                 "failure"
             } else if statuses.iter().any(|s| s.state == "pending") {
                 "pending"
@@ -1000,9 +1116,21 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
             Some(i) => {
                 let me = login(r);
                 let p = &st.seed.github.pulls[i];
-                let Some(rv) = p.reviews.iter().find(|x| x.id.to_string() == *rid && (x.state != "PENDING" || x.user == me)) else { return Some(not_found()) };
+                let Some(rv) =
+                    p.reviews.iter().find(|x| x.id.to_string() == *rid && (x.state != "PENDING" || x.user == me))
+                else {
+                    return Some(not_found());
+                };
                 let url = pull_url(p, &base);
-                Reply::page(p.review_comments.iter().filter(|c| c.review == Some(rv.id)).map(|x| review_comment_json(st, x, &base, &url)).collect(), r, &here)
+                Reply::page(
+                    p.review_comments
+                        .iter()
+                        .filter(|c| c.review == Some(rv.id))
+                        .map(|x| review_comment_json(st, x, &base, &url))
+                        .collect(),
+                    r,
+                    &here,
+                )
             }
             None => not_found(),
         },
@@ -1013,23 +1141,47 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
             Some(i) => {
                 let b = body_of(r);
                 let me = login(r);
-                let invalid = |m: &str| Reply::status(422, json!({ "message": "Validation Failed", "errors": [{ "message": m }] }));
+                let invalid = |m: &str| {
+                    Reply::status(422, json!({ "message": "Validation Failed", "errors": [{ "message": m }] }))
+                };
                 let p = &st.seed.github.pulls[i];
                 // github.com lists this reason as a plain string, not an `{message}` object.
                 if p.reviews.iter().any(|x| x.state == "PENDING" && x.user == me) {
-                    return Some(Reply::status(422, json!({ "message": "Unprocessable Entity", "errors": ["User can only have one pending review per pull request"] })));
+                    return Some(Reply::status(
+                        422,
+                        json!({ "message": "Unprocessable Entity", "errors": ["User can only have one pending review per pull request"] }),
+                    ));
                 }
-                let (Some(body), Some(path), Some(line)) = (b["body"].as_str(), b["path"].as_str(), b["line"].as_u64()) else { return Some(invalid("body, path and line are required")) };
+                let (Some(body), Some(path), Some(line)) = (b["body"].as_str(), b["path"].as_str(), b["line"].as_u64())
+                else {
+                    return Some(invalid("body, path and line are required"));
+                };
                 if b["commit_id"].as_str().is_none_or(str::is_empty) {
                     return Some(invalid("commit_id is required"));
                 }
                 let (line, side) = (line as u32, b["side"].as_str().unwrap_or("RIGHT").to_string());
                 let start = b["start_line"].as_u64().map(|n| n as u32);
                 let start_side = b["start_side"].as_str().map(str::to_string);
-                if !in_diff(p, path, &side, line) || start.is_some_and(|n| !in_diff(p, path, start_side.as_deref().unwrap_or(&side), n)) {
+                if !in_diff(p, path, &side, line)
+                    || start.is_some_and(|n| !in_diff(p, path, start_side.as_deref().unwrap_or(&side), n))
+                {
                     return Some(invalid("pull_request_review_thread.line must be part of the diff"));
                 }
-                let c = FakeReviewComment { id: next_id(p), user: me, body: body.into(), created_at: WRITE_TIME.into(), path: path.into(), line: Some(line), side, diff_hunk: patch_of(p, path), in_reply_to: None, start_line: start, start_side, reactions: vec![], review: None };
+                let c = FakeReviewComment {
+                    id: next_id(p),
+                    user: me,
+                    body: body.into(),
+                    created_at: WRITE_TIME.into(),
+                    path: path.into(),
+                    line: Some(line),
+                    side,
+                    diff_hunk: patch_of(p, path),
+                    in_reply_to: None,
+                    start_line: start,
+                    start_side,
+                    reactions: vec![],
+                    review: None,
+                };
                 st.seed.github.pulls[i].review_comments.push(c.clone());
                 st.seed.github.pulls[i].updated_at = WRITE_TIME.into();
                 Reply::status(201, review_comment_json(st, &c, &base, &pull_url(&st.seed.github.pulls[i], &base)))
@@ -1039,9 +1191,17 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
         // --- end review comments ---
         ("POST", ["issues", num, "comments"]) => match index(st, num) {
             Some(i) => {
-                let Some(body) = body_of(r)["body"].as_str().map(str::to_string) else { return Some(Reply::status(422, json!({ "message": "Validation Failed" }))) };
+                let Some(body) = body_of(r)["body"].as_str().map(str::to_string) else {
+                    return Some(Reply::status(422, json!({ "message": "Validation Failed" })));
+                };
                 let p = &mut st.seed.github.pulls[i];
-                let c = FakeComment { id: next_id(p), user: login(r), body, created_at: WRITE_TIME.into(), reactions: vec![] };
+                let c = FakeComment {
+                    id: next_id(p),
+                    user: login(r),
+                    body,
+                    created_at: WRITE_TIME.into(),
+                    reactions: vec![],
+                };
                 p.comments.push(c.clone());
                 Reply::status(201, comment_json(st, &c, &base, &pull_url(&st.seed.github.pulls[i], &base)))
             }
@@ -1049,10 +1209,22 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
         },
         ("POST", ["pulls", num, "comments", root, "replies"]) => match index(st, num) {
             Some(i) => {
-                let Some(body) = body_of(r)["body"].as_str().map(str::to_string) else { return Some(Reply::status(422, json!({ "message": "Validation Failed" }))) };
+                let Some(body) = body_of(r)["body"].as_str().map(str::to_string) else {
+                    return Some(Reply::status(422, json!({ "message": "Validation Failed" })));
+                };
                 let p = &mut st.seed.github.pulls[i];
-                let Some(first) = p.review_comments.iter().find(|c| c.id.to_string() == *root).cloned() else { return Some(not_found()) };
-                let c = FakeReviewComment { id: next_id(p), user: login(r), body, created_at: WRITE_TIME.into(), in_reply_to: Some(first.id), reactions: vec![], ..first };
+                let Some(first) = p.review_comments.iter().find(|c| c.id.to_string() == *root).cloned() else {
+                    return Some(not_found());
+                };
+                let c = FakeReviewComment {
+                    id: next_id(p),
+                    user: login(r),
+                    body,
+                    created_at: WRITE_TIME.into(),
+                    in_reply_to: Some(first.id),
+                    reactions: vec![],
+                    ..first
+                };
                 p.review_comments.push(c.clone());
                 Reply::status(201, review_comment_json(st, &c, &base, &pull_url(&st.seed.github.pulls[i], &base)))
             }
@@ -1064,14 +1236,31 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
                 let body = b["body"].as_str().unwrap_or_default().to_string();
                 let state = match b["event"].as_str() {
                     Some("APPROVE") => "APPROVED",
-                    Some("REQUEST_CHANGES") if body.trim().is_empty() => return Some(Reply::status(422, json!({ "message": "Unprocessable Entity", "errors": ["Review Can not request changes on pull request without a body"] }))),
+                    Some("REQUEST_CHANGES") if body.trim().is_empty() => {
+                        return Some(Reply::status(
+                            422,
+                            json!({ "message": "Unprocessable Entity", "errors": ["Review Can not request changes on pull request without a body"] }),
+                        ));
+                    }
                     Some("REQUEST_CHANGES") => "CHANGES_REQUESTED",
-                    Some("COMMENT") if body.trim().is_empty() => return Some(Reply::status(422, json!({ "message": "Unprocessable Entity", "errors": ["Review Can not comment on pull request without a body"] }))),
+                    Some("COMMENT") if body.trim().is_empty() => {
+                        return Some(Reply::status(
+                            422,
+                            json!({ "message": "Unprocessable Entity", "errors": ["Review Can not comment on pull request without a body"] }),
+                        ));
+                    }
                     _ => "COMMENTED",
                 };
                 let me = login(r);
                 let p = &mut st.seed.github.pulls[i];
-                let review = FakeReview { id: next_id(p), user: me.clone(), state: state.into(), body, submitted_at: WRITE_TIME.into(), ..Default::default() };
+                let review = FakeReview {
+                    id: next_id(p),
+                    user: me.clone(),
+                    state: state.into(),
+                    body,
+                    submitted_at: WRITE_TIME.into(),
+                    ..Default::default()
+                };
                 p.reviews.push(review.clone());
                 p.requested_reviewers.retain(|u| *u != me);
                 Reply::json(review_json(st, &review, &base))
@@ -1088,7 +1277,10 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
                 if let Some(sha) = b["sha"].as_str()
                     && sha != p.head_sha
                 {
-                    return Some(Reply::status(409, json!({ "message": "Head branch was modified. Review and try the merge again." })));
+                    return Some(Reply::status(
+                        409,
+                        json!({ "message": "Head branch was modified. Review and try the merge again." }),
+                    ));
                 }
                 p.merged = true;
                 p.state = "closed".into();
@@ -1098,7 +1290,9 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
                 p.merge_message = b["commit_message"].as_str().map(str::to_string);
                 // --- end auto-merge ---
                 p.updated_at = WRITE_TIME.into();
-                Reply::json(json!({ "sha": "m".repeat(40), "merged": true, "message": "Pull Request successfully merged" }))
+                Reply::json(
+                    json!({ "sha": "m".repeat(40), "merged": true, "message": "Pull Request successfully merged" }),
+                )
             }
             None => not_found(),
         },
@@ -1107,8 +1301,14 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
             Some(i) => {
                 let b = body_of(r);
                 match update_branch(&mut st.seed.github.pulls[i], b["expected_head_sha"].as_str(), "merge") {
-                    Ok(()) => Reply::status(202, json!({ "message": "Updating pull request branch.", "url": format!("{base}/github/repos/{repo}/pulls/{num}") })),
-                    Err(m) => Reply::status(422, json!({ "message": m, "documentation_url": "https://docs.github.com/rest/pulls/pulls#update-a-pull-request-branch" })),
+                    Ok(()) => Reply::status(
+                        202,
+                        json!({ "message": "Updating pull request branch.", "url": format!("{base}/github/repos/{repo}/pulls/{num}") }),
+                    ),
+                    Err(m) => Reply::status(
+                        422,
+                        json!({ "message": m, "documentation_url": "https://docs.github.com/rest/pulls/pulls#update-a-pull-request-branch" }),
+                    ),
                 }
             }
             None => not_found(),
@@ -1135,7 +1335,12 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
         },
         ("PUT", ["issues", num, "labels"]) => match index(st, num) {
             Some(i) => {
-                let labels: Vec<String> = body_of(r)["labels"].as_array().into_iter().flatten().filter_map(|l| l.as_str().map(str::to_string)).collect();
+                let labels: Vec<String> = body_of(r)["labels"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|l| l.as_str().map(str::to_string))
+                    .collect();
                 st.seed.github.pulls[i].labels = labels.clone();
                 Reply::json(Value::Array(labels.iter().map(|l| json!({ "name": l })).collect()))
             }
@@ -1143,7 +1348,9 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
         },
         // --- create and its follow-up calls, people, labels, contents ---
         ("POST", ["pulls"]) => super::create::github_post_pull(st, r, &repo),
-        ("POST" | "DELETE", ["pulls", num, "requested_reviewers"]) => super::create::github_reviewers(st, r, &repo, num),
+        ("POST" | "DELETE", ["pulls", num, "requested_reviewers"]) => {
+            super::create::github_reviewers(st, r, &repo, num)
+        }
         ("POST" | "DELETE", ["issues", num, "assignees"]) => super::create::github_assignees_change(st, r, &repo, num),
         ("POST", ["issues", num, "labels"]) => super::create::github_add_labels(st, r, &repo, num),
         ("GET", ["assignees"]) => super::create::github_assignees(st, r, &repo),

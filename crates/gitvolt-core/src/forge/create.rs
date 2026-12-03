@@ -80,7 +80,10 @@ pub fn is_template_path(kind: ForgeKind, path: &str) -> bool {
     }
     match kind {
         ForgeKind::GitLab => dir == GITLAB_TEMPLATE_DIR,
-        ForgeKind::GitHub => (dir == GITHUB_DIR && file.eq_ignore_ascii_case(GITHUB_TEMPLATE_FILE)) || dir.eq_ignore_ascii_case(&format!("{GITHUB_DIR}/{GITHUB_TEMPLATE_DIR}")),
+        ForgeKind::GitHub => {
+            (dir == GITHUB_DIR && file.eq_ignore_ascii_case(GITHUB_TEMPLATE_FILE))
+                || dir.eq_ignore_ascii_case(&format!("{GITHUB_DIR}/{GITHUB_TEMPLATE_DIR}"))
+        }
         ForgeKind::Forgejo => FORGEJO_TEMPLATES.contains(&path),
     }
 }
@@ -143,28 +146,50 @@ async fn first_existing(cli: &GitCli, root: &Path, revs: &[String]) -> Result<Op
 }
 
 /// `branch`'s first commit since the first of `bases` that exists.
-pub async fn first_commit(cli: &GitCli, root: &Path, branch: &str, bases: &[String]) -> Result<Option<FirstCommit>, GbError> {
+pub async fn first_commit(
+    cli: &GitCli,
+    root: &Path,
+    branch: &str,
+    bases: &[String],
+) -> Result<Option<FirstCommit>, GbError> {
     let Some(base) = first_existing(cli, root, bases).await? else { return Ok(None) };
     let span = format!("{base}..refs/heads/{branch}");
     let flags = ["--first-parent", "--no-merges"];
-    let count = cli.run(GitInvocation::new(root, ["rev-list", "--count"].into_iter().chain(flags).chain([span.as_str(), "--"]))).await?;
+    let count = cli
+        .run(GitInvocation::new(root, ["rev-list", "--count"].into_iter().chain(flags).chain([span.as_str(), "--"])))
+        .await?;
     let count: u32 = String::from_utf8_lossy(&count.stdout).trim().parse().unwrap_or(0);
     if count == 0 {
         return Ok(None);
     }
     // The oldest is the last of the newest-first list: skip all but one.
     let skip = (count - 1).to_string();
-    let out = cli.run(GitInvocation::new(root, ["rev-list", "--skip", skip.as_str(), "-1"].into_iter().chain(flags).chain([span.as_str(), "--"]))).await?;
+    let out = cli
+        .run(GitInvocation::new(
+            root,
+            ["rev-list", "--skip", skip.as_str(), "-1"].into_iter().chain(flags).chain([span.as_str(), "--"]),
+        ))
+        .await?;
     let text = String::from_utf8_lossy(&out.stdout);
     let Some(first) = text.lines().map(str::trim).find(|l| !l.is_empty()) else { return Ok(None) };
-    let msg = cli.run(GitInvocation::new(root, ["log", "-1", "--no-show-signature", "--format=%B", first, "--"]).stdout_limit(MAX_READ_BYTES)).await?;
+    let msg = cli
+        .run(
+            GitInvocation::new(root, ["log", "-1", "--no-show-signature", "--format=%B", first, "--"])
+                .stdout_limit(MAX_READ_BYTES),
+        )
+        .await?;
     let (summary, body) = split_message(&String::from_utf8_lossy(&msg.stdout));
     Ok(Some(FirstCommit { summary, body, count }))
 }
 
 /// `kind`'s templates in the first of `revs` that exists (the local copy of the
 /// target branch, never the working directory).
-pub async fn local_templates(cli: &GitCli, root: &Path, kind: ForgeKind, revs: &[String]) -> Result<Vec<MrTemplate>, GbError> {
+pub async fn local_templates(
+    cli: &GitCli,
+    root: &Path,
+    kind: ForgeKind,
+    revs: &[String],
+) -> Result<Vec<MrTemplate>, GbError> {
     let Some(rev) = first_existing(cli, root, revs).await? else { return Ok(Vec::new()) };
     // Only regular files count: a symlink or submodule named `Foo.md` is skipped. Forgejo's are
     // single files, listed by name.
@@ -176,15 +201,30 @@ pub async fn local_templates(cli: &GitCli, root: &Path, kind: ForgeKind, revs: &
     let mut paths: Vec<String> = Vec::new();
     while let Some(listed) = dirs.pop() {
         let dir = listed.first().cloned().unwrap_or_default();
-        let out = cli.run(GitInvocation::new(root, ["ls-tree", "-z", rev.as_str(), "--"].into_iter().chain(listed.iter().map(String::as_str))).stdout_limit(MAX_READ_BYTES)).await?;
+        let out = cli
+            .run(
+                GitInvocation::new(
+                    root,
+                    ["ls-tree", "-z", rev.as_str(), "--"].into_iter().chain(listed.iter().map(String::as_str)),
+                )
+                .stdout_limit(MAX_READ_BYTES),
+            )
+            .await?;
         // A capped listing's last record may be cut short: only whole (NUL-ended) records count.
         let whole = &out.stdout[..out.stdout.iter().rposition(|b| *b == 0).unwrap_or(0)];
         for rec in whole.split(|b| *b == 0).filter_map(|r| std::str::from_utf8(r).ok()) {
             let Some((meta, path)) = rec.split_once('\t') else { continue };
             let mode = meta.split(' ').next().unwrap_or("");
-            if mode == "040000" && kind == ForgeKind::GitHub && dir == format!("{GITHUB_DIR}/") && path.eq_ignore_ascii_case(&format!("{GITHUB_DIR}/{GITHUB_TEMPLATE_DIR}")) {
+            if mode == "040000"
+                && kind == ForgeKind::GitHub
+                && dir == format!("{GITHUB_DIR}/")
+                && path.eq_ignore_ascii_case(&format!("{GITHUB_DIR}/{GITHUB_TEMPLATE_DIR}"))
+            {
                 dirs.push(vec![format!("{path}/")]);
-            } else if (mode == "100644" || mode == "100755") && is_template_path(kind, path) && paths.len() < MAX_TEMPLATES {
+            } else if (mode == "100644" || mode == "100755")
+                && is_template_path(kind, path)
+                && paths.len() < MAX_TEMPLATES
+            {
                 paths.push(path.to_string());
             }
         }
@@ -192,7 +232,12 @@ pub async fn local_templates(cli: &GitCli, root: &Path, kind: ForgeKind, revs: &
     let mut list = Vec::with_capacity(paths.len());
     for path in paths {
         let spec = format!("{rev}:{path}");
-        let Ok(blob) = cli.run(GitInvocation::new(root, ["cat-file", "blob", spec.as_str()]).stdout_limit(MAX_TEMPLATE_BYTES as u64)).await else { continue };
+        let Ok(blob) = cli
+            .run(GitInvocation::new(root, ["cat-file", "blob", spec.as_str()]).stdout_limit(MAX_TEMPLATE_BYTES as u64))
+            .await
+        else {
+            continue;
+        };
         list.push(MrTemplate { name: template_name(&path), body: clip_template(&blob.stdout), path });
     }
     Ok(if kind == ForgeKind::Forgejo { forgejo_template(list) } else { sort_templates(list) })
@@ -202,7 +247,7 @@ pub async fn local_templates(cli: &GitCli, root: &Path, kind: ForgeKind, revs: &
 mod tests {
     use super::*;
     use crate::log::CommandLog;
-    use crate::testing::{isolated_git_env, TestRepo};
+    use crate::testing::{TestRepo, isolated_git_env};
     use std::sync::Arc;
 
     fn cli() -> GitCli {
@@ -227,11 +272,19 @@ mod tests {
         assert!(!is_template_path(ForgeKind::GitHub, ".github/PULL_REQUEST_TEMPLATE/a/b.md"));
         assert!(!is_template_path(ForgeKind::GitHub, ".github/workflows/ci.yml"));
         assert!(!is_template_path(ForgeKind::GitHub, "docs/pull_request_template.md"));
-        for p in [".forgejo/pull_request_template.md", ".gitea/PULL_REQUEST_TEMPLATE.md", ".github/pull_request_template.md", "PULL_REQUEST_TEMPLATE.md"] {
+        for p in [
+            ".forgejo/pull_request_template.md",
+            ".gitea/PULL_REQUEST_TEMPLATE.md",
+            ".github/pull_request_template.md",
+            "PULL_REQUEST_TEMPLATE.md",
+        ] {
             assert!(is_template_path(ForgeKind::Forgejo, p), "{p}");
         }
         assert!(!is_template_path(ForgeKind::Forgejo, ".github/PULL_REQUEST_TEMPLATE/feature.md"), "a single template");
-        assert!(!is_template_path(ForgeKind::Forgejo, ".forgejo/Pull_Request_Template.md"), "Forgejo's two spellings only");
+        assert!(
+            !is_template_path(ForgeKind::Forgejo, ".forgejo/Pull_Request_Template.md"),
+            "Forgejo's two spellings only"
+        );
         assert!(!is_template_path(ForgeKind::Forgejo, "docs/pull_request_template.md"));
     }
 
@@ -255,7 +308,10 @@ mod tests {
 
     #[test]
     fn a_message_splits_into_title_and_body() {
-        assert_eq!(split_message("Add login\r\n\r\n\r\nWhy.\n\n  - indented\n\n"), ("Add login".into(), "Why.\n\n  - indented".into()));
+        assert_eq!(
+            split_message("Add login\r\n\r\n\r\nWhy.\n\n  - indented\n\n"),
+            ("Add login".into(), "Why.\n\n  - indented".into())
+        );
         assert_eq!(split_message("One line\n"), ("One line".into(), String::new()));
         assert_eq!(split_message("Title\n\n   \n"), ("Title".into(), String::new()));
         assert_eq!(clip_template(b"## Why\r\n"), "## Why\n");
@@ -285,7 +341,11 @@ mod tests {
         assert_eq!(first, FirstCommit { summary: "Add login".into(), body: "Why it matters.".into(), count: 2 });
         let fallback = ["refs/remotes/origin/nope".to_string(), "refs/heads/main".to_string()];
         assert_eq!(first_commit(&cli(), r.path(), "feature", &fallback).await.unwrap().unwrap().summary, "Add login");
-        assert_eq!(first_commit(&cli(), r.path(), "feature", &["refs/heads/nope".to_string()]).await.unwrap(), None, "no local copy of the target");
+        assert_eq!(
+            first_commit(&cli(), r.path(), "feature", &["refs/heads/nope".to_string()]).await.unwrap(),
+            None,
+            "no local copy of the target"
+        );
         assert_eq!(first_commit(&cli(), r.path(), "main", &bases).await.unwrap(), None, "nothing since the target");
     }
 
@@ -319,7 +379,12 @@ mod tests {
         assert_eq!(list[0].body, "## Why\n");
         assert_eq!(list[0].path, ".gitlab/merge_request_templates/Default.md");
         assert!(local_templates(&cli(), r.path(), ForgeKind::GitHub, &revs).await.unwrap().is_empty());
-        assert!(local_templates(&cli(), r.path(), ForgeKind::GitLab, &["refs/heads/nope".to_string()]).await.unwrap().is_empty());
+        assert!(
+            local_templates(&cli(), r.path(), ForgeKind::GitLab, &["refs/heads/nope".to_string()])
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -331,11 +396,18 @@ mod tests {
         r.git(&["add", "-A"]);
         r.git(&["commit", "-q", "-m", "templates"]);
         let list = local_templates(&cli(), r.path(), ForgeKind::Forgejo, &["HEAD".to_string()]).await.unwrap();
-        assert_eq!(list.iter().map(|t| (t.name.as_str(), t.path.as_str(), t.body.as_str())).collect::<Vec<_>>(), [("Default", ".forgejo/pull_request_template.md", "forgejo\n")]);
+        assert_eq!(
+            list.iter().map(|t| (t.name.as_str(), t.path.as_str(), t.body.as_str())).collect::<Vec<_>>(),
+            [("Default", ".forgejo/pull_request_template.md", "forgejo\n")]
+        );
         r.write("PULL_REQUEST_TEMPLATE.md", "root\n");
         r.git(&["add", "-A"]);
         r.git(&["commit", "-q", "-m", "root"]);
-        assert_eq!(local_templates(&cli(), r.path(), ForgeKind::Forgejo, &["HEAD".to_string()]).await.unwrap()[0].path, "PULL_REQUEST_TEMPLATE.md", "the repository's root first");
+        assert_eq!(
+            local_templates(&cli(), r.path(), ForgeKind::Forgejo, &["HEAD".to_string()]).await.unwrap()[0].path,
+            "PULL_REQUEST_TEMPLATE.md",
+            "the repository's root first"
+        );
         assert!(forgejo_template(vec![]).is_empty());
     }
 

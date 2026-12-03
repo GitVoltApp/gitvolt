@@ -136,9 +136,19 @@ pub fn presets(r: &TestRepo) {
     r.switch("main");
 
     r.switch_new("feature/payments");
-    let payments = ["ledger model", "card form", "currency rounding", "refunds", "invoice export", "fraud checks", "retry failed charges", "receipts"];
+    let payments = [
+        "ledger model",
+        "card form",
+        "currency rounding",
+        "refunds",
+        "invoice export",
+        "fraud checks",
+        "retry failed charges",
+        "receipts",
+    ];
     for (i, what) in payments.iter().enumerate() {
-        let (name, email) = if i % 3 == 1 { ("Noor Amari", "noor@example.com") } else { ("Teodor Brandt", "teodor@example.com") };
+        let (name, email) =
+            if i % 3 == 1 { ("Noor Amari", "noor@example.com") } else { ("Teodor Brandt", "teodor@example.com") };
         r.commit_as(&format!("Payments: {what}"), name, email);
     }
     r.push("feature/payments");
@@ -189,7 +199,11 @@ pub fn unborn(_r: &TestRepo) {}
 /// full-message tooltip.
 pub fn long_labels(r: &TestRepo) {
     cached!(r, long_labels);
-    r.commit_as("Initial commit\n\nWith a body line\n\nA second paragraph,\nwrapped over two lines.", "Ada Lovelace", "ada@example.com");
+    r.commit_as(
+        "Initial commit\n\nWith a body line\n\nA second paragraph,\nwrapped over two lines.",
+        "Ada Lovelace",
+        "ada@example.com",
+    );
     r.switch_new("feature/this-is-an-extremely-long-branch-name-designed-to-overflow-the-label-chip-and-force-truncation-in-the-commit-graph-ui");
     let tip = r.commit_as("Long label commit", "Ada Lovelace", "ada@example.com");
     r.tag("also-tagged-here", &tip);
@@ -209,7 +223,11 @@ fn php_source(v2: bool) -> String {
         "declare(strict_types=1);".into(),
         format!("// {}", "long line ".repeat(30)),
         String::new(),
-        if v2 { "enum Suit: string { case Hearts = 'H'; case Spades = 'S'; }".into() } else { "enum Suit { case Hearts; case Spades; }".into() },
+        if v2 {
+            "enum Suit: string { case Hearts = 'H'; case Spades = 'S'; }".into()
+        } else {
+            "enum Suit { case Hearts; case Spades; }".into()
+        },
         String::new(),
         "#[Attribute]".into(),
         "final class Card {".into(),
@@ -217,7 +235,11 @@ fn php_source(v2: bool) -> String {
         "}".into(),
     ];
     lines.extend((11..=54).map(|i| format!("function filler{i}(): int {{ return {i}; }}")));
-    lines.push(if v2 { "$label = match ($card?->suit) { Suit::Hearts => 'red', default => 'black' };".into() } else { "$label = 'unknown';".into() });
+    lines.push(if v2 {
+        "$label = match ($card?->suit) { Suit::Hearts => 'red', default => 'black' };".into()
+    } else {
+        "$label = 'unknown';".into()
+    });
     lines.extend((56..=60).map(|i| format!("function tail{i}(): never {{ exit({i}); }}")));
     lines.join("\n") + "\n"
 }
@@ -320,7 +342,10 @@ pub fn details(r: &TestRepo) {
 
     r.write("src/app.php", &format!("{}// staged tweak\n", php_source(true)));
     r.git(&["add", "src/app.php"]);
-    r.write("docs/manual.txt", &format!("Guide\n\nStep one.\nStep two, revised.\nStep three.\n{GUIDE_PADDING}Step four (unstaged).\n"));
+    r.write(
+        "docs/manual.txt",
+        &format!("Guide\n\nStep one.\nStep two, revised.\nStep three.\n{GUIDE_PADDING}Step four (unstaged).\n"),
+    );
     r.write("notes.txt", "untracked notes\n");
 }
 
@@ -433,14 +458,20 @@ pub fn wip_staging(r: &TestRepo) {
     r.write("gone.txt", "bye\n");
     r.write("space name.txt", "one\n");
     r.commit_all_as("Base", "Ada Lovelace", "ada@example.com");
-    r.write("src/app.txt", &lines(&|i| if matches!(i, 5 | 20 | 35) { format!("app {i:02} changed") } else { format!("app {i:02}") }));
+    r.write(
+        "src/app.txt",
+        &lines(&|i| if matches!(i, 5 | 20 | 35) { format!("app {i:02} changed") } else { format!("app {i:02}") }),
+    );
     r.write("notes.txt", &lines(&|i| if i == 3 { "note 03 staged".into() } else { format!("note {i:02}") }));
     r.git(&["add", "notes.txt"]);
-    r.write("notes.txt", &lines(&|i| match i {
-        3 => "note 03 staged".into(),
-        30 => "note 30 unstaged".into(),
-        _ => format!("note {i:02}"),
-    }));
+    r.write(
+        "notes.txt",
+        &lines(&|i| match i {
+            3 => "note 03 staged".into(),
+            30 => "note 30 unstaged".into(),
+            _ => format!("note {i:02}"),
+        }),
+    );
     std::fs::remove_file(r.path().join("gone.txt")).expect("remove gone.txt");
     r.write("space name.txt", "one\ntwo\n");
     r.write("new.txt", "fresh 1\nfresh 2\nfresh 3\n");
@@ -455,7 +486,11 @@ pub fn wip_crlf(r: &TestRepo) {
     cached!(r, wip_crlf);
     r.git(&["config", "user.name", "Ada Lovelace"]);
     r.git(&["config", "user.email", "ada@example.com"]);
-    let lines = |eol: &str, edited: bool| (1..=10).map(|i| if edited && i == 5 { format!("line 05 edited{eol}") } else { format!("line {i:02}{eol}") }).collect::<String>();
+    let lines = |eol: &str, edited: bool| {
+        (1..=10)
+            .map(|i| if edited && i == 5 { format!("line 05 edited{eol}") } else { format!("line {i:02}{eol}") })
+            .collect::<String>()
+    };
     r.write(".gitattributes", "raw.txt -text\n");
     r.write("auto.txt", &lines("\n", false));
     r.write("same.txt", &lines("\n", false));
@@ -477,7 +512,16 @@ pub fn wip_crlf(r: &TestRepo) {
 pub fn file_history(r: &TestRepo) {
     cached!(r, file_history);
     let story = |lines: [&str; 8]| lines.iter().map(|l| format!("{l}\n")).collect::<String>();
-    let mut v = ["Once upon a time", "there was a repository.", "It had a few commits", "and a branch or two.", "Nobody blamed anyone,", "until the day it moved.", "The end.", "(really)"];
+    let mut v = [
+        "Once upon a time",
+        "there was a repository.",
+        "It had a few commits",
+        "and a branch or two.",
+        "Nobody blamed anyone,",
+        "until the day it moved.",
+        "The end.",
+        "(really)",
+    ];
     r.write("story.txt", &story(v));
     r.commit_all_as("Start the story", "Ada Lovelace", "ada@example.com");
     r.write("other.txt", "unrelated\n");
@@ -752,7 +796,11 @@ mod tests {
         assert_eq!(r.git(&["show", ":auto.txt"]).lines().next(), Some("line 01"));
         assert!(!r.git(&["show", ":auto.txt"]).contains('\r'));
         assert!(std::fs::read_to_string(r.path().join("same.txt")).unwrap().contains("\r\n"));
-        assert_eq!(r.git(&["status", "--porcelain"]), " M auto.txt\n M raw.txt", "a CRLF-only difference isn't a change");
+        assert_eq!(
+            r.git(&["status", "--porcelain"]),
+            " M auto.txt\n M raw.txt",
+            "a CRLF-only difference isn't a change"
+        );
     }
 
     #[test]
@@ -784,7 +832,12 @@ mod tests {
         std::fs::write(other.join("t.txt"), "t\n").unwrap();
         r.git_in(&other, &["add", "t.txt"]);
         r.git_in(&other, &["commit", "-q", "-m", "talk"]);
-        let out = std::process::Command::new("git").current_dir(&other).args(["push", "origin", "dev"]).envs(crate::testing::isolated_git_env()).output().unwrap();
+        let out = std::process::Command::new("git")
+            .current_dir(&other)
+            .args(["push", "origin", "dev"])
+            .envs(crate::testing::isolated_git_env())
+            .output()
+            .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains("remote: To create a merge request for dev, visit:"), "{stderr}");
         assert!(stderr.contains("remote: integration: rebase onto dev failed: conflict in a.txt"), "{stderr}");
@@ -797,7 +850,11 @@ mod tests {
         assert!(r.try_git(&["merge", "--no-edit", "feature/x"]).is_err());
         let unmerged = r.git(&["diff", "--name-only", "--diff-filter=U"]);
         assert_eq!(unmerged.lines().collect::<Vec<_>>(), ["a.txt", "gone.txt", "logo.bin"]);
-        assert_eq!(std::fs::read_to_string(r.path().join("a.txt")).unwrap().matches("<<<<<<<").count(), 2, "two regions");
+        assert_eq!(
+            std::fs::read_to_string(r.path().join("a.txt")).unwrap().matches("<<<<<<<").count(),
+            2,
+            "two regions"
+        );
         r.git(&["merge", "--abort"]);
         r.git(&["merge", "--no-edit", "clean"]);
     }
@@ -819,8 +876,10 @@ mod tests {
         let r = TestRepo::new();
         file_history(&r);
         let log = r.git(&["log", "--follow", "--format=%s", "--", "src/story.txt"]);
-        assert_eq!(log.lines().collect::<Vec<_>>(), ["Sharpen the opening", "Move the story under src", "Add the middle", "Start the story"]);
+        assert_eq!(
+            log.lines().collect::<Vec<_>>(),
+            ["Sharpen the opening", "Move the story under src", "Add the middle", "Start the story"]
+        );
         assert!(r.git(&["status", "--porcelain"]).is_empty());
     }
 }
-

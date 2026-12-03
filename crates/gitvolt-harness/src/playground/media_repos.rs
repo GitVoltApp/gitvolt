@@ -52,7 +52,8 @@ pub fn previews(r: &TestRepo) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(r.path().join("scripts/pack-assets.sh"), std::fs::Permissions::from_mode(0o755)).expect("chmod the script");
+        std::fs::set_permissions(r.path().join("scripts/pack-assets.sh"), std::fs::Permissions::from_mode(0o755))
+            .expect("chmod the script");
     }
     p.git("noor", &["update-index", "--add", "--chmod=+x", "scripts/pack-assets.sh"]);
     p.commit("noor", "Add the press kit");
@@ -94,12 +95,33 @@ pub fn submodules(r: &TestRepo) {
         p.git_in(dir, who, &["commit", "-q", "-m", subject]);
     };
     let netcode = source(&mut p, "netcode-src");
-    add(&mut p, &netcode, "kasimir", "Cargo.toml", "[package]\nname = \"netcode\"\nversion = \"0.1.0\"\nedition = \"2021\"\n", "Start the netcode crate");
+    add(
+        &mut p,
+        &netcode,
+        "kasimir",
+        "Cargo.toml",
+        "[package]\nname = \"netcode\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        "Start the netcode crate",
+    );
     std::fs::create_dir_all(netcode.join("src")).expect("src dir");
     std::fs::write(netcode.join("src/snapshot.rs"), "/// The world at one tick.\npub struct Snapshot {\n    pub tick: u64,\n    pub ships: Vec<(u32, [f32; 2])>,\n}\n\nimpl Snapshot {\n    pub fn encode(&self) -> Vec<u8> {\n        let mut out = self.tick.to_le_bytes().to_vec();\n        for (id, pos) in &self.ships {\n            out.extend(id.to_le_bytes());\n            out.extend(pos[0].to_le_bytes());\n            out.extend(pos[1].to_le_bytes());\n        }\n        out\n    }\n}\n").expect("write snapshot.rs");
-    add(&mut p, &netcode, "kasimir", "src/lib.rs", "//! Orbital's client/server protocol.\n\npub mod snapshot;\n\n/// How often the server sends the world.\npub const TICK_HZ: u32 = 10;\n", "Serialize snapshots");
+    add(
+        &mut p,
+        &netcode,
+        "kasimir",
+        "src/lib.rs",
+        "//! Orbital's client/server protocol.\n\npub mod snapshot;\n\n/// How often the server sends the world.\npub const TICK_HZ: u32 = 10;\n",
+        "Serialize snapshots",
+    );
     let shaders = source(&mut p, "shaders-src");
-    add(&mut p, &shaders, "teodor", "starfield.wgsl", "// Parallax stars, three layers deep.\n@fragment\nfn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {\n    return vec4<f32>(uv, 0.2, 1.0);\n}\n", "Add the starfield shader");
+    add(
+        &mut p,
+        &shaders,
+        "teodor",
+        "starfield.wgsl",
+        "// Parallax stars, three layers deep.\n@fragment\nfn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {\n    return vec4<f32>(uv, 0.2, 1.0);\n}\n",
+        "Add the starfield shader",
+    );
 
     p.write("README.md", "# orbital-server\n\nThe authoritative server for Orbital's multiplayer: the netcode and the shaders its replays render with are submodules.\n");
     p.commit("ilse", "Start the server");
@@ -113,7 +135,14 @@ pub fn submodules(r: &TestRepo) {
     // A commit that moves the netcode pointer: its diff names both commits.
     let sub = r.path().join("libs/netcode");
     p.at(2026, 6, 3, 11, 0);
-    add(&mut p, &netcode, "kasimir", "src/lib.rs", "//! Orbital's client/server protocol.\n\npub mod snapshot;\n\n/// How often the server sends the world.\npub const TICK_HZ: u32 = 20;\n", "Send snapshots at 20 Hz");
+    add(
+        &mut p,
+        &netcode,
+        "kasimir",
+        "src/lib.rs",
+        "//! Orbital's client/server protocol.\n\npub mod snapshot;\n\n/// How often the server sends the world.\npub const TICK_HZ: u32 = 20;\n",
+        "Send snapshots at 20 Hz",
+    );
     p.git_in(&sub, "teodor", &[FILE_OK[0], FILE_OK[1], "fetch", "-q", "origin"]);
     p.git_in(&sub, "teodor", &["checkout", "-q", "--detach", "origin/main"]);
     p.git("teodor", &["add", "libs/netcode"]);
@@ -121,7 +150,14 @@ pub fn submodules(r: &TestRepo) {
 
     // The working copy: netcode checked out past the recorded commit, with an edited file.
     p.at(2026, 6, 5, 15, 0);
-    add(&mut p, &netcode, "kasimir", "src/compress.rs", "/// Run-length encodes a snapshot's bytes.\npub fn compress(bytes: &[u8]) -> Vec<u8> {\n    let mut out = Vec::new();\n    let mut i = 0;\n    while i < bytes.len() {\n        let run = bytes[i..].iter().take(255).take_while(|b| **b == bytes[i]).count();\n        out.extend([run as u8, bytes[i]]);\n        i += run;\n    }\n    out\n}\n", "Compress snapshots");
+    add(
+        &mut p,
+        &netcode,
+        "kasimir",
+        "src/compress.rs",
+        "/// Run-length encodes a snapshot's bytes.\npub fn compress(bytes: &[u8]) -> Vec<u8> {\n    let mut out = Vec::new();\n    let mut i = 0;\n    while i < bytes.len() {\n        let run = bytes[i..].iter().take(255).take_while(|b| **b == bytes[i]).count();\n        out.extend([run as u8, bytes[i]]);\n        i += run;\n    }\n    out\n}\n",
+        "Compress snapshots",
+    );
     p.git_in(&sub, "teodor", &[FILE_OK[0], FILE_OK[1], "fetch", "-q", "origin"]);
     p.git_in(&sub, "teodor", &["checkout", "-q", "--detach", "origin/main"]);
     std::fs::write(sub.join("src/lib.rs"), "//! Orbital's client/server protocol.\n\npub mod compress;\npub mod snapshot;\n\n/// How often the server sends the world.\npub const TICK_HZ: u32 = 30;\n").expect("edit netcode");
@@ -183,16 +219,40 @@ mod tests {
         previews(&r);
         assert_eq!(r.git(&["log", "--format=%s"]), "Refresh the press kit for 1.1\nAdd the press kit");
         let changed = r.git(&["diff", "--name-only", "HEAD~1", "HEAD"]);
-        for f in ["images/scout.png", "images/title.png", "images/thruster.gif", "images/orbital.ico", "images/fuel.svg", "audio/laser.wav", "media/trailer.webm", "fonts/OrbitalHud.ttf", "docs/design.pdf", "site/index.html", "site/style.css", "data/commodities.csv", "data/stations.tsv", "notes/devlog.md", "saves/slot1.orbsave"] {
+        for f in [
+            "images/scout.png",
+            "images/title.png",
+            "images/thruster.gif",
+            "images/orbital.ico",
+            "images/fuel.svg",
+            "audio/laser.wav",
+            "media/trailer.webm",
+            "fonts/OrbitalHud.ttf",
+            "docs/design.pdf",
+            "site/index.html",
+            "site/style.css",
+            "data/commodities.csv",
+            "data/stations.tsv",
+            "notes/devlog.md",
+            "saves/slot1.orbsave",
+        ] {
             assert!(changed.lines().any(|l| l == f), "{f} changes in the second commit");
         }
         let all = r.git(&["ls-tree", "-r", "--name-only", "HEAD"]);
-        for f in ["audio/menu-loop.ogg", "audio/docking-chime.opus", "site/hero.png", "site/leaderboard.html", "scripts/pack-assets.sh", "README.md"] {
+        for f in [
+            "audio/menu-loop.ogg",
+            "audio/docking-chime.opus",
+            "site/hero.png",
+            "site/leaderboard.html",
+            "scripts/pack-assets.sh",
+            "README.md",
+        ] {
             assert!(all.lines().any(|l| l == f), "{f} is at HEAD");
         }
         assert!(r.git(&["ls-files", "-s", "scripts/pack-assets.sh"]).starts_with("100755"));
         assert!(r.git(&["status", "--porcelain"]).is_empty());
-        let size: u64 = r.git(&["count-objects", "-v"]).lines().find_map(|l| l.strip_prefix("size: ")).unwrap().parse().unwrap();
+        let size: u64 =
+            r.git(&["count-objects", "-v"]).lines().find_map(|l| l.strip_prefix("size: ")).unwrap().parse().unwrap();
         assert!(size < 1_500, "the repository stays under 1.5 MB: {size} KiB");
         assert!(!r.git(&["log", "--format=%an %cn"]).contains("Ada"), "Orbital's people");
     }
@@ -207,9 +267,15 @@ mod tests {
         let sub = r.path().join("libs/netcode");
         assert_eq!(r.git_in(&sub, &["log", "-1", "--format=%s"]), "Compress snapshots");
         assert!(!r.git_in(&sub, &["status", "--porcelain"]).is_empty());
-        assert!(r.git(&["show", "--format=%s", "--submodule=log", "HEAD"]).starts_with("Update netcode to Send snapshots at 20 Hz"));
+        assert!(
+            r.git(&["show", "--format=%s", "--submodule=log", "HEAD"])
+                .starts_with("Update netcode to Send snapshots at 20 Hz")
+        );
         for name in ["libs/netcode", "libs/shaders"] {
-            assert!(r.git(&["config", "-f", ".gitmodules", &format!("submodule.{name}.url")]).starts_with("../"), "{name}'s URL is relative");
+            assert!(
+                r.git(&["config", "-f", ".gitmodules", &format!("submodule.{name}.url")]).starts_with("../"),
+                "{name}'s URL is relative"
+            );
         }
     }
 
@@ -217,16 +283,23 @@ mod tests {
     fn lfs_has_stored_and_missing_objects() {
         let r = TestRepo::new();
         lfs(&r);
-        let pointer = |rev: &str, path: &str| gitvolt_core::lfs::parse_pointer(r.git(&["show", &format!("{rev}:{path}")]).as_bytes()).expect("a pointer");
+        let pointer = |rev: &str, path: &str| {
+            gitvolt_core::lfs::parse_pointer(r.git(&["show", &format!("{rev}:{path}")]).as_bytes()).expect("a pointer")
+        };
         let store = r.path().join(".git/lfs");
         for rev in ["HEAD", "HEAD~1"] {
             let title = pointer(rev, "art/title.png");
-            assert_eq!(std::fs::metadata(gitvolt_core::lfs::object_path(&store, &title.oid)).map(|m| m.len()).ok(), Some(title.size), "{rev}'s title is downloaded");
+            assert_eq!(
+                std::fs::metadata(gitvolt_core::lfs::object_path(&store, &title.oid)).map(|m| m.len()).ok(),
+                Some(title.size),
+                "{rev}'s title is downloaded"
+            );
             assert!(!gitvolt_core::lfs::object_path(&store, &pointer(rev, "art/ships.psd").oid).exists());
         }
         assert_ne!(pointer("HEAD", "art/title.png"), pointer("HEAD~1", "art/title.png"));
         assert_eq!(r.git(&["status", "--porcelain"]), " M art/title.png");
-        let wip = gitvolt_core::lfs::parse_pointer(std::fs::read(r.path().join("art/title.png")).unwrap().as_slice()).expect("a pointer");
+        let wip = gitvolt_core::lfs::parse_pointer(std::fs::read(r.path().join("art/title.png")).unwrap().as_slice())
+            .expect("a pointer");
         assert_ne!(wip, pointer("HEAD", "art/title.png"));
         assert!(gitvolt_core::lfs::object_path(&store, &wip.oid).exists(), "the working-tree version is downloaded");
     }

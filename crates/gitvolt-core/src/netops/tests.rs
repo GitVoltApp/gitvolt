@@ -3,7 +3,7 @@ use crate::api::{Api, Request};
 use crate::events::AppEvent;
 use crate::git::GitCli;
 use crate::log::CommandLog;
-use crate::testing::{fixtures, isolated_git_env, TestRepo};
+use crate::testing::{TestRepo, fixtures, isolated_git_env};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,7 +12,13 @@ fn api() -> Api {
 }
 
 async fn open(api: &Api, r: &TestRepo) -> u32 {
-    let v = api.dispatch(serde_json::from_value::<Request>(serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).unwrap()).await.unwrap();
+    let v = api
+        .dispatch(
+            serde_json::from_value::<Request>(serde_json::json!({"method": "openRepo", "params": {"path": r.path()}}))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     v["id"].as_u64().unwrap() as u32
 }
 
@@ -46,15 +52,22 @@ fn only_an_auth_failure_after_a_dismissed_prompt_is_cancelled() {
     assert_eq!(user_cancelled(auth(), &op).kind, GbErrorKind::AuthFailed, "no prompt was dismissed");
     op.note_prompt_cancelled();
     assert_eq!(user_cancelled(auth(), &op).kind, GbErrorKind::Cancelled);
-    assert_eq!(user_cancelled(GbError::new(GbErrorKind::NonFastForward, "rejected"), &op).kind, GbErrorKind::NonFastForward);
+    assert_eq!(
+        user_cancelled(GbError::new(GbErrorKind::NonFastForward, "rejected"), &op).kind,
+        GbErrorKind::NonFastForward
+    );
     assert_eq!(user_cancelled(GbError::new(GbErrorKind::HookFailed, "pre-receive"), &op).kind, GbErrorKind::HookFailed);
     assert_eq!(user_cancelled(auth(), &op).detail, None, "a plain Cancel");
     // "Use SSH instead": the Cancel says which remotes to switch, each once.
-    let offer = crate::askpass::SshOffer { remote: "origin".into(), url: "git@gitlab.example.com:group/project.git".into() };
+    let offer =
+        crate::askpass::SshOffer { remote: "origin".into(), url: "git@gitlab.example.com:group/project.git".into() };
     op.note_ssh_switch(offer.clone());
     op.note_ssh_switch(offer.clone());
     let e = user_cancelled(auth(), &op);
-    assert_eq!((e.kind, e.detail), (GbErrorKind::Cancelled, Some(crate::error::ErrorDetail::UseSsh { remotes: vec![offer] })));
+    assert_eq!(
+        (e.kind, e.detail),
+        (GbErrorKind::Cancelled, Some(crate::error::ErrorDetail::UseSsh { remotes: vec![offer] }))
+    );
 }
 
 /// A user's fetch notes the remotes it reaches, for a prompt's "Use SSH instead"; a
@@ -130,11 +143,21 @@ async fn a_burst_of_progress_sends_each_phases_last_state() {
     }
     drop(tx);
     task.await.unwrap();
-    let events: Vec<_> = drain(&mut rx).into_iter().map(|e| match e {
-        AppEvent::OpProgress { op: 7, phase, percent, .. } => (phase, percent),
-        e => panic!("{e:?}"),
-    }).collect();
-    assert_eq!(events, [("Counting objects".to_string(), Some(0)), ("Counting objects".to_string(), Some(100)), ("Receiving objects".to_string(), Some(100))]);
+    let events: Vec<_> = drain(&mut rx)
+        .into_iter()
+        .map(|e| match e {
+            AppEvent::OpProgress { op: 7, phase, percent, .. } => (phase, percent),
+            e => panic!("{e:?}"),
+        })
+        .collect();
+    assert_eq!(
+        events,
+        [
+            ("Counting objects".to_string(), Some(0)),
+            ("Counting objects".to_string(), Some(100)),
+            ("Receiving objects".to_string(), Some(100))
+        ]
+    );
     let mut sent = Vec::new();
     while let Ok(l) = out_rx.try_recv() {
         sent.push(l);
@@ -150,10 +173,15 @@ async fn progress_goes_out_at_most_once_a_tick() {
     let bus = EventBus::new();
     let mut rx = bus.subscribe();
     let (tx, task) = forward_progress(bus, 7);
-    let percents = |rx: &mut tokio::sync::broadcast::Receiver<AppEvent>| drain(rx).into_iter().map(|e| match e {
-        AppEvent::OpProgress { percent, .. } => percent.unwrap(),
-        e => panic!("{e:?}"),
-    }).collect::<Vec<_>>();
+    let percents = |rx: &mut tokio::sync::broadcast::Receiver<AppEvent>| {
+        drain(rx)
+            .into_iter()
+            .map(|e| match e {
+                AppEvent::OpProgress { percent, .. } => percent.unwrap(),
+                e => panic!("{e:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
     let lines = progress_lines("Receiving objects");
     tx.send(lines[0].clone()).unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -197,9 +225,14 @@ async fn an_mr_head_is_fetched_into_a_ref_of_its_own_that_a_pruning_fetch_keeps(
     api.fetch(id, true).await.unwrap();
     assert_eq!(r.git(&["rev-parse", "refs/gitvolt/compare/origin/mr/7"]), head);
     let repo = gix::open(r.path()).unwrap();
-    assert_eq!(crate::refs::read_refs(&repo).unwrap().compare_heads.iter().map(|h| h.to_string()).collect::<Vec<_>>(), std::slice::from_ref(&head));
+    assert_eq!(
+        crate::refs::read_refs(&repo).unwrap().compare_heads.iter().map(|h| h.to_string()).collect::<Vec<_>>(),
+        std::slice::from_ref(&head)
+    );
     // Another MR's Compare: its head replaces the one before.
-    api.fetch_remote(id, false, Some("origin".into()), Some(MrHead { kind: ForgeKind::GitHub, number: 8 })).await.unwrap();
+    api.fetch_remote(id, false, Some("origin".into()), Some(MrHead { kind: ForgeKind::GitHub, number: 8 }))
+        .await
+        .unwrap();
     assert_eq!(r.git(&["rev-parse", "refs/gitvolt/compare/origin/pr/8"]), head);
     assert_eq!(r.git(&["for-each-ref", "--format=%(refname)", "refs/gitvolt"]), "refs/gitvolt/compare/origin/pr/8");
     let e = api.fetch_remote(id, false, None, Some(gitlab)).await.unwrap_err();
@@ -226,7 +259,11 @@ async fn opening_a_repository_drops_the_compare_refs_an_earlier_session_left() {
     r.git(&["update-ref", "refs/gitvolt/other", &head]);
     let api = api();
     open(&api, &r).await;
-    assert_eq!(r.git(&["for-each-ref", "--format=%(refname)", "refs/gitvolt"]), "refs/gitvolt/other", "only Compare's own refs go");
+    assert_eq!(
+        r.git(&["for-each-ref", "--format=%(refname)", "refs/gitvolt"]),
+        "refs/gitvolt/other",
+        "only Compare's own refs go"
+    );
     // No other ref of GitVolt's own is a graph tip.
     let refs = crate::refs::read_refs(&gix::open(r.path()).unwrap()).unwrap();
     assert!(refs.compare_heads.is_empty());
@@ -296,14 +333,25 @@ async fn fetch_runs_gits_own_maintenance() {
     let api = Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(env), None);
     let id = open(&api, &r).await;
     push_from_elsewhere(&r, "lands");
-    let spawned_maintenance = || std::fs::read_to_string(&trace).unwrap_or_default().lines().any(|l| l.contains("\"child_start\"") && l.contains("\"maintenance\""));
+    let spawned_maintenance = || {
+        std::fs::read_to_string(&trace)
+            .unwrap_or_default()
+            .lines()
+            .any(|l| l.contains("\"child_start\"") && l.contains("\"maintenance\""))
+    };
     let _ = std::fs::remove_file(&trace);
     let out = api.fetch(id, true).await.unwrap();
     assert!(matches!(out, FetchOutcome::Done { changed: true, .. }), "{out:?}");
     assert!(spawned_maintenance(), "GitVolt's fetch runs git's auto maintenance");
     let args = api.cli.log().entries().into_iter().find(|e| e.args.iter().any(|a| a == "fetch")).unwrap().args;
-    assert!(!args.contains(&"--no-auto-maintenance".to_string()) && !args.contains(&"--no-write-commit-graph".to_string()), "{args:?}");
-    assert!(args.contains(&"--no-write-fetch-head".to_string()), "a background fetch leaves FETCH_HEAD alone: {args:?}");
+    assert!(
+        !args.contains(&"--no-auto-maintenance".to_string()) && !args.contains(&"--no-write-commit-graph".to_string()),
+        "{args:?}"
+    );
+    assert!(
+        args.contains(&"--no-write-fetch-head".to_string()),
+        "a background fetch leaves FETCH_HEAD alone: {args:?}"
+    );
     assert!(!r.path().join(".git/FETCH_HEAD").exists(), "no FETCH_HEAD written by a background fetch");
 }
 
@@ -311,7 +359,10 @@ async fn fetch_runs_gits_own_maintenance() {
 fn failed_remotes_name_each_failing_remote_with_a_short_reason() {
     let err = "Fetching a\nfatal: unable to access 'https://tok:sekrit@git.example.com/x.git/': Could not resolve host: git.example.com\nerror: Could not fetch a\nFetching ok\nFetching b\nfatal: Authentication failed for 'https://h/x.git/'\nerror: Could not fetch b\n";
     let got = failed_remotes(err);
-    assert_eq!(got.iter().map(|f| (f.name.as_str(), f.reason.as_str())).collect::<Vec<_>>(), [("a", "couldn't reach git.example.com"), ("b", "authentication failed")]);
+    assert_eq!(
+        got.iter().map(|f| (f.name.as_str(), f.reason.as_str())).collect::<Vec<_>>(),
+        [("a", "couldn't reach git.example.com"), ("b", "authentication failed")]
+    );
     assert!(!format!("{got:?}").contains("sekrit"));
 }
 
@@ -324,7 +375,10 @@ async fn a_failing_remote_is_named_in_the_error() {
     let api = api();
     let id = open(&api, &r).await;
     let e = api.fetch(id, false).await.unwrap_err();
-    assert!(matches!(&e.detail, Some(crate::error::ErrorDetail::FetchFailed { remotes }) if remotes.len() == 1 && remotes[0].name == "gone"), "{e:?}");
+    assert!(
+        matches!(&e.detail, Some(crate::error::ErrorDetail::FetchFailed { remotes }) if remotes.len() == 1 && remotes[0].name == "gone"),
+        "{e:?}"
+    );
 }
 
 /// `opStarted` says whether the op is the user's, so the UI can keep background ops out
@@ -338,7 +392,13 @@ async fn op_started_says_whether_the_op_is_interactive() {
     let mut rx = api.subscribe();
     api.fetch(id, true).await.unwrap();
     api.fetch(id, false).await.unwrap();
-    let flags: Vec<bool> = drain(&mut rx).into_iter().filter_map(|e| match e { AppEvent::OpStarted { interactive, .. } => Some(interactive), _ => None }).collect();
+    let flags: Vec<bool> = drain(&mut rx)
+        .into_iter()
+        .filter_map(|e| match e {
+            AppEvent::OpStarted { interactive, .. } => Some(interactive),
+            _ => None,
+        })
+        .collect();
     assert_eq!(flags, vec![false, true]);
 }
 
@@ -366,7 +426,11 @@ async fn a_user_op_cancels_a_running_background_fetch() {
     r.git(&["remote", "set-url", "origin", "ssh://fake/never.git"]);
     // The stand-in ssh marks that the fetch's transfer is running, then hangs.
     let started = r.root().join("ssh-started");
-    r.git(&["config", "core.sshCommand", &format!("touch '{}'; sleep 10; false", crate::platform::fs::to_git_path(&started))]);
+    r.git(&[
+        "config",
+        "core.sshCommand",
+        &format!("touch '{}'; sleep 10; false", crate::platform::fs::to_git_path(&started)),
+    ]);
     let api = Arc::new(api());
     let id = open(&api, &r).await;
     let mut rx = api.subscribe();
@@ -407,7 +471,14 @@ async fn a_cancelled_fetch_leaves_no_ref_lock_behind() {
     std::fs::create_dir_all(&hooks).unwrap();
     let started = r.root().join("tx-prepared");
     let hook = hooks.join("reference-transaction");
-    std::fs::write(&hook, format!("#!/bin/sh\nif [ \"$1\" = prepared ]; then touch '{}'; sleep 30; fi\nexit 0\n", crate::platform::fs::to_git_path(&started))).unwrap();
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = prepared ]; then touch '{}'; sleep 30; fi\nexit 0\n",
+            crate::platform::fs::to_git_path(&started)
+        ),
+    )
+    .unwrap();
     crate::platform::fs::set_mode(&hook, 0o755).unwrap();
     r.git(&["config", "core.hooksPath", hooks.to_str().unwrap()]);
     let api = Arc::new(api());
@@ -440,7 +511,8 @@ async fn a_cancelled_fetch_leaves_no_ref_lock_behind() {
     assert!(!locks(&git_dir).is_empty(), "the hook runs with the ref locks held");
     let w = api.repo_writes(&api.handle(id).unwrap());
     let ticket = w.queue.enqueue("commit", OpKind::Commit, 99);
-    let out = tokio::time::timeout(Duration::from_secs(5), fetch).await.expect("stopped within the grace").unwrap().unwrap();
+    let out =
+        tokio::time::timeout(Duration::from_secs(5), fetch).await.expect("stopped within the grace").unwrap().unwrap();
     assert_eq!(out, FetchOutcome::Skipped { reason: SkipReason::Busy });
     assert_eq!(locks(&git_dir), Vec::<std::path::PathBuf>::new(), "git removed its locks on SIGTERM");
     w.queue.turn(ticket).await.unwrap().finish(None, &[]);
@@ -470,15 +542,23 @@ async fn a_queued_fetch_cancelled_before_its_turn_leaves_the_queue_at_once() {
     .await
     .expect("the fetch is queued");
     let later = w.queue.enqueue("later", OpKind::Commit, 100);
-    let cancel = serde_json::from_value::<Request>(serde_json::json!({"method": "cancelOp", "params": {"op": op}})).unwrap();
+    let cancel =
+        serde_json::from_value::<Request>(serde_json::json!({"method": "cancelOp", "params": {"op": op}})).unwrap();
     api.dispatch(cancel).await.unwrap();
-    let err = tokio::time::timeout(Duration::from_secs(3), fetch).await.expect("no waiting for the running op").unwrap().unwrap_err();
+    let err = tokio::time::timeout(Duration::from_secs(3), fetch)
+        .await
+        .expect("no waiting for the running op")
+        .unwrap()
+        .unwrap_err();
     assert_eq!(err.kind, GbErrorKind::Cancelled);
     let s = w.queue.state();
     assert_eq!(s.queued.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["later"], "the fetch is gone");
     assert_eq!(s.running.map(|i| i.op), Some(99), "the running op carries on");
     assert!(s.stopped.is_none(), "the queue doesn't stop");
-    assert!(!drain(&mut rx).iter().any(|e| matches!(e, AppEvent::OpStarted { .. } | AppEvent::OpFinished { .. })), "no op started");
+    assert!(
+        !drain(&mut rx).iter().any(|e| matches!(e, AppEvent::OpStarted { .. } | AppEvent::OpFinished { .. })),
+        "no op started"
+    );
     running.finish(None, &[]);
     w.queue.turn(later).await.unwrap().finish(None, &[]);
 }
@@ -529,7 +609,10 @@ async fn a_failing_fetch_is_an_error_and_finishes_its_op_as_failed() {
     let id = open(&api, &r).await;
     let mut rx = api.subscribe();
     assert!(api.fetch(id, true).await.is_err());
-    assert!(drain(&mut rx).iter().any(|e| matches!(e, AppEvent::OpFinished { outcome: crate::events::OpOutcome::Failed, message: Some(_), .. })));
+    assert!(drain(&mut rx).iter().any(|e| matches!(
+        e,
+        AppEvent::OpFinished { outcome: crate::events::OpOutcome::Failed, message: Some(_), .. }
+    )));
 }
 
 /// A user's fetch that fails with nothing queued behind it leaves the queue open: no
@@ -544,7 +627,8 @@ async fn a_failed_users_fetch_with_nothing_queued_doesnt_stop_the_queue() {
     assert!(api.fetch(id, false).await.is_err());
     let w = api.repo_writes(&api.handle(id).unwrap());
     assert_eq!(w.queue.state(), crate::write::types::QueueStatePayload::default());
-    let retry = tokio::time::timeout(Duration::from_secs(10), api.fetch(id, false)).await.expect("the retry runs at once");
+    let retry =
+        tokio::time::timeout(Duration::from_secs(10), api.fetch(id, false)).await.expect("the retry runs at once");
     assert!(retry.is_err(), "and fails the same way");
 }
 
@@ -588,7 +672,10 @@ async fn ssh_runs_with_our_askpass_forced_and_no_terminal() {
     let no_display: crate::git::CommandHook = Arc::new(|c| {
         c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
     });
-    let api = Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()).with_command_hook(no_display), None);
+    let api = Api::new(
+        GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()).with_command_hook(no_display),
+        None,
+    );
     let dir = tempfile::tempdir().unwrap();
     api.start_askpass(dir.path(), "/bin/false".into()).await.unwrap();
     let id = open(&api, &r).await;
@@ -606,7 +693,11 @@ async fn ssh_runs_with_our_askpass_forced_and_no_terminal() {
     // The session id comes from /proc (Linux only); its own only when the app has a terminal.
     #[cfg(target_os = "linux")]
     if crate::platform::process::detaches_by_setsid() {
-        assert_ne!(get("SID"), Some(nix::unistd::getsid(None).unwrap().as_raw().to_string()), "ssh runs in its own session");
+        assert_ne!(
+            get("SID"),
+            Some(nix::unistd::getsid(None).unwrap().as_raw().to_string()),
+            "ssh runs in its own session"
+        );
     }
 }
 
@@ -626,7 +717,10 @@ async fn a_dead_agent_fetch_fails_with_sshs_message() {
     let err = api.fetch(id, false).await.unwrap_err();
     assert_eq!(err.kind, GbErrorKind::AuthFailed, "{err:?}");
     assert_eq!(err.message, "fake: Permission denied (publickey).");
-    let finished = drain(&mut rx).into_iter().find_map(|e| match e { AppEvent::OpFinished { outcome, message, .. } => Some((outcome, message)), _ => None });
+    let finished = drain(&mut rx).into_iter().find_map(|e| match e {
+        AppEvent::OpFinished { outcome, message, .. } => Some((outcome, message)),
+        _ => None,
+    });
     assert_eq!(finished, Some((crate::events::OpOutcome::Failed, Some("fake: Permission denied (publickey).".into()))));
 }
 
@@ -637,7 +731,11 @@ async fn a_failed_fetchs_error_and_activity_message_are_redacted() {
     let r = TestRepo::new();
     fixtures::basic(&r);
     let script = r.root().join("leaky-ssh");
-    std::fs::write(&script, "#!/bin/sh\necho \"fatal: repository 'ssh://ada:hunter2@fake/x' not found\" >&2\nexit 128\n").unwrap();
+    std::fs::write(
+        &script,
+        "#!/bin/sh\necho \"fatal: repository 'ssh://ada:hunter2@fake/x' not found\" >&2\nexit 128\n",
+    )
+    .unwrap();
     crate::platform::fs::set_mode(&script, 0o755).unwrap();
     ssh_origin(&r, &crate::platform::fs::to_git_path(&script));
     let api = api();
@@ -646,7 +744,13 @@ async fn a_failed_fetchs_error_and_activity_message_are_redacted() {
     let err = api.fetch(id, false).await.unwrap_err();
     assert_eq!(err.message, "repository 'ssh://***@fake/x' not found");
     assert!(!err.stderr.unwrap_or_default().contains("hunter2"));
-    let messages: Vec<String> = drain(&mut rx).into_iter().filter_map(|e| match e { AppEvent::OpFinished { message, .. } => message, _ => None }).collect();
+    let messages: Vec<String> = drain(&mut rx)
+        .into_iter()
+        .filter_map(|e| match e {
+            AppEvent::OpFinished { message, .. } => message,
+            _ => None,
+        })
+        .collect();
     assert_eq!(messages, vec!["repository 'ssh://***@fake/x' not found".to_string()]);
 }
 
@@ -659,12 +763,24 @@ async fn an_op_records_its_command_redacted() {
     let id = open(&api, &r).await;
     let mut rx = api.subscribe();
     api.fetch(id, false).await.unwrap();
-    let cmds: Vec<Option<String>> = drain(&mut rx).into_iter().filter_map(|e| match e { AppEvent::OpFinished { command, .. } => Some(command), _ => None }).collect();
+    let cmds: Vec<Option<String>> = drain(&mut rx)
+        .into_iter()
+        .filter_map(|e| match e {
+            AppEvent::OpFinished { command, .. } => Some(command),
+            _ => None,
+        })
+        .collect();
     assert_eq!(cmds.len(), 1);
     assert!(cmds[0].as_deref().unwrap().starts_with("git fetch --prune"), "{cmds:?}");
     let dest = r.root().join("clone-dest");
     let _ = api.clone_repo("ssh://ada:hunter2@127.0.0.1:1/x".into(), dest.to_str().unwrap().into()).await;
-    let cmds: Vec<Option<String>> = drain(&mut rx).into_iter().filter_map(|e| match e { AppEvent::OpFinished { command, .. } => Some(command), _ => None }).collect();
+    let cmds: Vec<Option<String>> = drain(&mut rx)
+        .into_iter()
+        .filter_map(|e| match e {
+            AppEvent::OpFinished { command, .. } => Some(command),
+            _ => None,
+        })
+        .collect();
     let c = cmds[0].clone().unwrap();
     assert!(c.starts_with("git clone") && !c.contains("hunter2"), "{c}");
 }
@@ -705,7 +821,9 @@ async fn clone_opens_the_new_repo_and_reports_progress() {
     assert_eq!(summary.name, "fresh");
     assert!(dest.join(".git").is_dir());
     let events = drain(&mut rx);
-    assert!(events.iter().any(|e| matches!(e, AppEvent::OpStarted { label, .. } if *label == dest.display().to_string())));
+    assert!(
+        events.iter().any(|e| matches!(e, AppEvent::OpStarted { label, .. } if *label == dest.display().to_string()))
+    );
     assert!(events.iter().any(|e| matches!(e, AppEvent::OpProgress { .. })), "{events:?}");
     assert!(events.iter().any(|e| matches!(e, AppEvent::OpFinished { outcome: crate::events::OpOutcome::Ok, .. })));
     // An empty existing directory is fine too.
@@ -738,7 +856,10 @@ async fn clone_refuses_a_non_empty_destination_and_cleans_up_after_failure() {
     let empty = r.root().join("was-empty");
     std::fs::create_dir(&empty).unwrap();
     api.clone_repo("file:///nonexistent/repo.git".into(), empty.display().to_string()).await.unwrap_err();
-    assert!(empty.is_dir() && std::fs::read_dir(&empty).unwrap().next().is_none(), "an existing empty folder is kept, empty");
+    assert!(
+        empty.is_dir() && std::fs::read_dir(&empty).unwrap().next().is_none(),
+        "an existing empty folder is kept, empty"
+    );
 
     // Only folders the clone made, and only while empty: another clone next to it survives.
     let shared = r.root().join("shared");
@@ -755,7 +876,10 @@ async fn clone_refuses_a_non_empty_destination_and_cleans_up_after_failure() {
     assert_eq!(api.clone_repo("u".into(), "relative/path".into()).await.unwrap_err().kind, GbErrorKind::InvalidInput);
     let file = r.root().join("a-file");
     std::fs::write(&file, "x").unwrap();
-    assert_eq!(api.clone_repo("u".into(), file.display().to_string()).await.unwrap_err().kind, GbErrorKind::InvalidInput);
+    assert_eq!(
+        api.clone_repo("u".into(), file.display().to_string()).await.unwrap_err().kind,
+        GbErrorKind::InvalidInput
+    );
 }
 
 /// The cleanup removes the clone's own folder, then only the (now empty) folders it created
@@ -793,7 +917,11 @@ async fn the_ext_transport_is_never_allowed() {
     let r = TestRepo::new();
     r.commit("a");
     let mut env = isolated_git_env();
-    env.extend([("GIT_CONFIG_COUNT".into(), "1".into()), ("GIT_CONFIG_KEY_0".into(), "protocol.ext.allow".into()), ("GIT_CONFIG_VALUE_0".into(), "always".into())]);
+    env.extend([
+        ("GIT_CONFIG_COUNT".into(), "1".into()),
+        ("GIT_CONFIG_KEY_0".into(), "protocol.ext.allow".into()),
+        ("GIT_CONFIG_VALUE_0".into(), "always".into()),
+    ]);
     let api = Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(env), None);
     let marker = r.root().join("ran");
     let url = format!("ext::sh -c touch% {}", crate::platform::fs::to_git_path(&marker));
@@ -823,7 +951,15 @@ async fn a_plain_fetch_counts_no_server_output() {
 
 /// The graph's rows, as the UI's refresh asks for them.
 async fn graph_rows(api: &Api, id: u32) -> Vec<serde_json::Value> {
-    let g = api.dispatch(serde_json::from_value::<Request>(serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).unwrap()).await.unwrap();
+    let g = api
+        .dispatch(
+            serde_json::from_value::<Request>(
+                serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}}),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
     g["rows"].as_array().unwrap().clone()
 }
 
@@ -913,7 +1049,18 @@ async fn a_handle_short_of_object_store_slots_is_reopened() {
         let h = repos[&id].clone();
         let few = gix::open::Options::default().object_store_slots(gix::odb::store::init::Slots::Given(8));
         let repo = gix::ThreadSafeRepository::open_opts(&h.workdir, few).unwrap();
-        let short = crate::api::RepoHandle { repo, workdir: h.workdir.clone(), name: h.name.clone(), common_dir: h.common_dir.clone(), wip: h.wip.clone(), snapshot: Default::default(), walk: Default::default(), graphs: Default::default(), me_email: Default::default(), config: h.config };
+        let short = crate::api::RepoHandle {
+            repo,
+            workdir: h.workdir.clone(),
+            name: h.name.clone(),
+            common_dir: h.common_dir.clone(),
+            wip: h.wip.clone(),
+            snapshot: Default::default(),
+            walk: Default::default(),
+            graphs: Default::default(),
+            me_email: Default::default(),
+            config: h.config,
+        };
         repos.insert(id, Arc::new(short));
     }
     let other = r.clone_origin("elsewhere");
@@ -936,7 +1083,9 @@ async fn remotes_changed_outside_gitvolt_show_at_the_next_read() {
     fixtures::basic(&r);
     let api = api();
     let id = open(&api, &r).await;
-    let names = |v: &serde_json::Value| v["remotes"].as_array().unwrap().iter().map(|g| g["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let names = |v: &serde_json::Value| {
+        v["remotes"].as_array().unwrap().iter().map(|g| g["name"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
     let read = || async {
         let sidebar = api.dispatch(Request::Sidebar { repo: id }).await.unwrap();
         let info = api.dispatch(Request::RepoInfo { repo: id }).await.unwrap();
@@ -947,10 +1096,16 @@ async fn remotes_changed_outside_gitvolt_show_at_the_next_read() {
     let origin = r.root().join("origin.git");
     r.git(&["remote", "add", "upstream", origin.to_str().unwrap()]);
     r.git(&["fetch", "-q", "upstream"]);
-    assert_eq!(read().await, (vec!["origin".to_string(), "upstream".to_string()], vec!["origin".to_string(), "upstream".to_string()]));
+    assert_eq!(
+        read().await,
+        (vec!["origin".to_string(), "upstream".to_string()], vec!["origin".to_string(), "upstream".to_string()])
+    );
 
     r.git(&["remote", "rename", "upstream", "mirror"]);
-    assert_eq!(read().await, (vec!["mirror".to_string(), "origin".to_string()], vec!["origin".to_string(), "mirror".to_string()]));
+    assert_eq!(
+        read().await,
+        (vec!["mirror".to_string(), "origin".to_string()], vec!["origin".to_string(), "mirror".to_string()])
+    );
 
     r.git(&["remote", "remove", "mirror"]);
     assert_eq!(read().await, (vec!["origin".to_string()], vec!["origin".to_string()]));
@@ -962,7 +1117,11 @@ async fn remotes_changed_outside_gitvolt_show_at_the_next_read() {
 fn gated_ssh(r: &TestRepo, started: &Path, go: &Path) -> String {
     let script = r.root().join("gated-ssh");
     let (started, go) = (crate::platform::fs::to_git_path(started), crate::platform::fs::to_git_path(go));
-    std::fs::write(&script, format!("#!/bin/sh\ntouch '{started}'\nwhile [ ! -e '{go}' ]; do sleep 0.05; done\nshift\neval \"exec $*\"\n")).unwrap();
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ntouch '{started}'\nwhile [ ! -e '{go}' ]; do sleep 0.05; done\nshift\neval \"exec $*\"\n"),
+    )
+    .unwrap();
     crate::platform::fs::set_mode(&script, 0o755).unwrap();
     crate::platform::fs::to_git_path(&script)
 }
@@ -1002,7 +1161,10 @@ async fn a_user_write_cancels_a_background_fetch_and_runs_at_once() {
     let a2 = api.clone();
     let fetch = tokio::spawn(async move { a2.fetch(id, true).await });
     wait_for(&started).await;
-    tokio::time::timeout(Duration::from_secs(5), create_branch(&api, &r, id, "topic")).await.expect("the write doesn't wait for the fetch").unwrap();
+    tokio::time::timeout(Duration::from_secs(5), create_branch(&api, &r, id, "topic"))
+        .await
+        .expect("the write doesn't wait for the fetch")
+        .unwrap();
     assert_eq!(r.git(&["branch", "--list", "topic"]).trim_start_matches(['*', ' ']), "topic");
     let out = tokio::time::timeout(Duration::from_secs(5), fetch).await.unwrap().unwrap().unwrap();
     assert_eq!(out, FetchOutcome::Skipped { reason: SkipReason::Busy }, "cancelled: the scheduler retries it");

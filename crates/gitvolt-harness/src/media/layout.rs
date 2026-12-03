@@ -4,7 +4,7 @@
 //! "Page n of N".
 
 use super::canvas::Canvas;
-use super::pdf::{encode_info, image_object, text_width, Font, Ops, Paint, Pdf, Rgb};
+use super::pdf::{Font, Ops, Paint, Pdf, Rgb, encode_info, image_object, text_width};
 
 pub const INK: Rgb = [24, 33, 58];
 pub const MUTED: Rgb = [100, 108, 128];
@@ -158,9 +158,26 @@ fn darker(c: Rgb, k: f32) -> Rgb {
 
 /// "2025-02-20" as "20 February 2025" (anything else as given).
 fn long_date(date: &str) -> String {
-    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
     let parts: Vec<&str> = date.split('-').collect();
-    match (parts.as_slice(), parts.get(1).and_then(|m| m.parse::<usize>().ok()), parts.get(2).and_then(|d| d.parse::<u32>().ok())) {
+    match (
+        parts.as_slice(),
+        parts.get(1).and_then(|m| m.parse::<usize>().ok()),
+        parts.get(2).and_then(|d| d.parse::<u32>().ok()),
+    ) {
         ([y, _, _], Some(m @ 1..=12), Some(d)) => format!("{d} {} {y}", MONTHS[m - 1]),
         _ => date.to_string(),
     }
@@ -186,7 +203,17 @@ pub fn render(doc: &Doc) -> Vec<u8> {
 }
 
 fn paginate(doc: &Doc) -> Layout {
-    let mut l = Layout { pages: Vec::new(), sections: Vec::new(), section: String::new(), y: TOP, h1: 0, h2: 0, figures: 0, tables: 0, images: Vec::new() };
+    let mut l = Layout {
+        pages: Vec::new(),
+        sections: Vec::new(),
+        section: String::new(),
+        y: TOP,
+        h1: 0,
+        h2: 0,
+        figures: 0,
+        tables: 0,
+        images: Vec::new(),
+    };
     cover(&mut l, doc);
     l.new_page();
     for (i, block) in doc.blocks.iter().enumerate() {
@@ -345,7 +372,9 @@ fn lead_in(block: &Block) -> f32 {
         Block::Para(_) | Block::Bullets(_) => 2.0 * LEAD,
         Block::Table(_) => 16.0 + HEADER_ROW + 2.0 * (CELL_LEAD + 8.0),
         Block::Diagram(d) => d.height + 34.0,
-        Block::Image { canvas, scale, .. } => (canvas.w as f32 * scale).min(CONTENT_W) * canvas.h as f32 / canvas.w as f32 + 34.0,
+        Block::Image { canvas, scale, .. } => {
+            (canvas.w as f32 * scale).min(CONTENT_W) * canvas.h as f32 / canvas.w as f32 + 34.0
+        }
         Block::Callout(text) => wrap(Font::Regular, 10.0, text, CONTENT_W - 32.0).len() as f32 * 14.0 + 22.0,
         Block::H1(_) | Block::H2(_) | Block::PageBreak => 0.0,
     }
@@ -440,8 +469,15 @@ fn breaks(heights: &[f32], first: f32, cont: f32) -> Vec<usize> {
 fn table(l: &mut Layout, t: &Table) {
     let total: f32 = t.columns.iter().map(|c| c.width).sum();
     let widths: Vec<f32> = t.columns.iter().map(|c| c.width / total * CONTENT_W).collect();
-    let rows: Vec<Vec<Vec<String>>> = t.rows.iter().map(|row| row.iter().zip(&widths).map(|(cell, w)| wrap(Font::Regular, CELL, cell, w - 2.0 * CELL_PAD)).collect()).collect();
-    let height = |cells: &Vec<Vec<String>>| cells.iter().map(Vec::len).max().unwrap_or(1).max(1) as f32 * CELL_LEAD + 8.0;
+    let rows: Vec<Vec<Vec<String>>> = t
+        .rows
+        .iter()
+        .map(|row| {
+            row.iter().zip(&widths).map(|(cell, w)| wrap(Font::Regular, CELL, cell, w - 2.0 * CELL_PAD)).collect()
+        })
+        .collect();
+    let height =
+        |cells: &Vec<Vec<String>>| cells.iter().map(Vec::len).max().unwrap_or(1).max(1) as f32 * CELL_LEAD + 8.0;
     l.tables += 1;
     let n = l.tables;
     let open = |l: &mut Layout, continued: bool| {
@@ -499,7 +535,8 @@ fn table(l: &mut Layout, t: &Table) {
         let mut x = LEFT;
         for ((lines, w), col) in cells.iter().zip(&widths).zip(&t.columns) {
             for (i, line) in lines.iter().enumerate() {
-                let tx = if col.right { x + w - CELL_PAD - text_width(Font::Regular, CELL, line) } else { x + CELL_PAD };
+                let tx =
+                    if col.right { x + w - CELL_PAD - text_width(Font::Regular, CELL, line) } else { x + CELL_PAD };
                 p.text(Font::Regular, CELL, tx, y - 13.0 - i as f32 * CELL_LEAD, line);
             }
             x += w;
@@ -553,7 +590,14 @@ fn diagram(l: &mut Layout, d: &Diagram) {
                 p.width(1.2);
                 p.line(x0, y0, x1 - dx * 6.0, y1 - dy * 6.0);
                 p.fill(*colour);
-                p.polygon(&[(x1, y1), (x1 - dx * 8.0 - dy * 3.5, y1 - dy * 8.0 + dx * 3.5), (x1 - dx * 8.0 + dy * 3.5, y1 - dy * 8.0 - dx * 3.5)], Paint::Fill);
+                p.polygon(
+                    &[
+                        (x1, y1),
+                        (x1 - dx * 8.0 - dy * 3.5, y1 - dy * 8.0 + dx * 3.5),
+                        (x1 - dx * 8.0 + dy * 3.5, y1 - dy * 8.0 - dx * 3.5),
+                    ],
+                    Paint::Fill,
+                );
             }
             Shape::Line { from, to, colour, dashed } => {
                 p.stroke(*colour);
@@ -580,7 +624,9 @@ fn assemble(doc: &Doc, l: Layout) -> Vec<u8> {
     let pages_id = pdf.reserve();
     let fonts: Vec<usize> = [Font::Regular, Font::Bold, Font::Italic, Font::Mono]
         .iter()
-        .map(|f| pdf.add(format!("<< /Type /Font /Subtype /Type1 /BaseFont /{} /Encoding /WinAnsiEncoding >>", f.base())))
+        .map(|f| {
+            pdf.add(format!("<< /Type /Font /Subtype /Type1 /BaseFont /{} /Encoding /WinAnsiEncoding >>", f.base()))
+        })
         .collect();
     let mut xobjects = String::new();
     if let Some(c) = &doc.cover {
@@ -589,7 +635,10 @@ fn assemble(doc: &Doc, l: Layout) -> Vec<u8> {
     for (name, c) in &l.images {
         xobjects += &format!("{name} {} 0 R ", pdf.add(image_object(c)));
     }
-    let resources = pdf.add(format!("<< /Font << /F1 {} 0 R /F2 {} 0 R /F3 {} 0 R /F4 {} 0 R >> /XObject << {xobjects}>> >>", fonts[0], fonts[1], fonts[2], fonts[3]));
+    let resources = pdf.add(format!(
+        "<< /Font << /F1 {} 0 R /F2 {} 0 R /F3 {} 0 R /F4 {} 0 R >> /XObject << {xobjects}>> >>",
+        fonts[0], fonts[1], fonts[2], fonts[3]
+    ));
     let mut kids = Vec::new();
     for page in l.pages {
         let content = pdf.add(Pdf::stream("", page.0.as_bytes()));
@@ -597,7 +646,10 @@ fn assemble(doc: &Doc, l: Layout) -> Vec<u8> {
         kids.push(format!("{id} 0 R"));
     }
     pdf.set(pages_id, format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), kids.len()));
-    pdf.set(catalog, format!("<< /Type /Catalog /Pages {pages_id} 0 R /Lang (en) /ViewerPreferences << /DisplayDocTitle true >> >>"));
+    pdf.set(
+        catalog,
+        format!("<< /Type /Catalog /Pages {pages_id} 0 R /Lang (en) /ViewerPreferences << /DisplayDocTitle true >> >>"),
+    );
     let date = format!("(D:{}120000Z)", doc.date.replace('-', ""));
     let info = pdf.add(format!(
         "<< /Title {} /Author {} /Subject {} /Creator (Orbital docs) /Producer (GitVolt showcase) /CreationDate {date} /ModDate {date} >>",

@@ -1,9 +1,9 @@
 //! Every file in a commit's tree ("View all files"; the palette's `/` files).
 
 use crate::details::read_commit;
-use crate::error::{gix_err, GbError};
-use gix::bstr::ByteSlice;
+use crate::error::{GbError, gix_err};
 use gix::ObjectId;
+use gix::bstr::ByteSlice;
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -15,7 +15,12 @@ pub fn tree_files(repo: &gix::Repository, commit: ObjectId) -> Result<Vec<String
     let tree = repo.find_commit(commit).map_err(gix_err)?.tree().map_err(gix_err)?;
     let mut recorder = gix::traverse::tree::Recorder::default();
     tree.traverse().breadthfirst(&mut recorder).map_err(gix_err)?;
-    let mut paths: Vec<String> = recorder.records.into_iter().filter(|e| !e.mode.is_tree()).map(|e| e.filepath.to_str_lossy().into_owned()).collect();
+    let mut paths: Vec<String> = recorder
+        .records
+        .into_iter()
+        .filter(|e| !e.mode.is_tree())
+        .map(|e| e.filepath.to_str_lossy().into_owned())
+        .collect();
     paths.sort();
     Ok(paths)
 }
@@ -67,7 +72,7 @@ pub fn path_kind(root: &std::path::Path, rel: &str) -> Result<Option<PathKind>, 
 mod tests {
     use super::*;
     use crate::error::GbErrorKind;
-    use crate::testing::{fixtures, TestRepo};
+    use crate::testing::{TestRepo, fixtures};
 
     #[test]
     fn lists_every_file_at_a_commit_sorted() {
@@ -77,7 +82,19 @@ mod tests {
         let rename = ObjectId::from_hex(r.git(&["rev-parse", "HEAD^1"]).as_bytes()).unwrap();
         assert_eq!(
             tree_files(&repo, rename).unwrap(),
-            vec!["big.txt", "crlf.txt", "data.bin", "dir with space/\u{fc}n\u{ef}.txt", "docs/manual.txt", "icon.svg", "latin1.txt", "logo.png", "src/app.php", "utf16.txt", "ws.txt"]
+            vec![
+                "big.txt",
+                "crlf.txt",
+                "data.bin",
+                "dir with space/\u{fc}n\u{ef}.txt",
+                "docs/manual.txt",
+                "icon.svg",
+                "latin1.txt",
+                "logo.png",
+                "src/app.php",
+                "utf16.txt",
+                "ws.txt"
+            ]
         );
         let head = ObjectId::from_hex(r.git(&["rev-parse", "HEAD"]).as_bytes()).unwrap();
         assert!(tree_files(&repo, head).unwrap().contains(&"feature.txt".to_string()));

@@ -7,12 +7,12 @@
 //! snapshots of it, as a restore is.
 
 use crate::api::Api;
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
-use crate::journal::{snapshot, UndoKind};
+use crate::journal::{UndoKind, snapshot};
 use crate::write::restore::untracked_of;
 use crate::write::types::{Expect, WriteResult};
-use crate::write::{run_write, NetCx, Plan, Pre, Staging, WriteClass, WriteCx, WriteIntent};
+use crate::write::{NetCx, Plan, Pre, Staging, WriteClass, WriteCx, WriteIntent, run_write};
 use serde::Serialize;
 use std::path::Path;
 use ts_rs::TS;
@@ -56,7 +56,8 @@ impl LfsTransfer {
             args.extend(["--include".into(), crate::lfs::include_pattern(path)?]);
             if !refs.is_empty() {
                 let repo = gix::open(root).map_err(gix_err)?;
-                let remote = crate::lfs::default_remote(&repo).ok_or_else(|| GbError::new(GbErrorKind::NotFound, "There's no remote to download it from"))?;
+                let remote = crate::lfs::default_remote(&repo)
+                    .ok_or_else(|| GbError::new(GbErrorKind::NotFound, "There's no remote to download it from"))?;
                 args.push(remote);
                 args.extend(refs.iter().cloned());
             }
@@ -110,14 +111,19 @@ impl WriteIntent for LfsTransfer {
             // Only a working-tree file that's still a pointer is checked out, and only it.
             Transfer::Download { path, .. } => {
                 let file = crate::blob::safe_join(cx.root, path).ok();
-                let pointer = file.and_then(|f| crate::blob::read_bounded(&f, crate::lfs::POINTER_MAX - 1).ok().flatten()).is_some_and(|b| crate::lfs::parse_pointer(&b).is_some());
+                let pointer = file
+                    .and_then(|f| crate::blob::read_bounded(&f, crate::lfs::POINTER_MAX - 1).ok().flatten())
+                    .is_some_and(|b| crate::lfs::parse_pointer(&b).is_some());
                 if pointer { Some(vec!["--".to_string(), crate::lfs::include_pattern(path)?]) } else { None }
             }
         };
         let not_set_up = checkout.is_some() && !crate::lfs::filter_configured(&gix::open(cx.root).map_err(gix_err)?);
         if let Some(patterns) = checkout.filter(|_| !not_set_up) {
             cx.partial = true;
-            let inv = cx.git(["lfs".to_string(), "checkout".into()].into_iter().chain(patterns)).env(FORCE_PROGRESS.0, FORCE_PROGRESS.1).stream_stdout_too();
+            let inv = cx
+                .git(["lfs".to_string(), "checkout".into()].into_iter().chain(patterns))
+                .env(FORCE_PROGRESS.0, FORCE_PROGRESS.1)
+                .stream_stdout_too();
             cx.run_git(inv).await?;
             cx.touch(ChangeKind::Worktree);
         }
@@ -125,7 +131,10 @@ impl WriteIntent for LfsTransfer {
             Transfer::Download { oids, .. } => {
                 let repo = gix::open(cx.root).map_err(gix_err)?;
                 let storage = crate::lfs::storage_dir(&repo);
-                oids.iter().filter(|o| crate::lfs::stored(&crate::lfs::object_path(&storage, o)).is_none()).cloned().collect()
+                oids.iter()
+                    .filter(|o| crate::lfs::stored(&crate::lfs::object_path(&storage, o)).is_none())
+                    .cloned()
+                    .collect()
             }
             _ => Vec::new(),
         };
@@ -139,7 +148,11 @@ fn check_hex(s: &str, len: usize, what: &str) -> Result<(), GbError> {
     if ok { Ok(()) } else { Err(GbError::new(GbErrorKind::InvalidInput, format!("not {what}: {s:?}"))) }
 }
 
-pub(crate) async fn lfs_fetch(api: &Api, repo: u32, worktree: &str) -> Result<WriteResult<LfsTransferOutcome>, GbError> {
+pub(crate) async fn lfs_fetch(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+) -> Result<WriteResult<LfsTransferOutcome>, GbError> {
     run_write(api, repo, worktree, Expect::default(), LfsTransfer { what: Transfer::Fetch }).await
 }
 
@@ -147,7 +160,14 @@ pub(crate) async fn lfs_pull(api: &Api, repo: u32, worktree: &str) -> Result<Wri
     run_write(api, repo, worktree, Expect::default(), LfsTransfer { what: Transfer::Pull }).await
 }
 
-pub(crate) async fn lfs_download(api: &Api, repo: u32, worktree: &str, path: String, refs: Vec<String>, oids: Vec<String>) -> Result<WriteResult<LfsTransferOutcome>, GbError> {
+pub(crate) async fn lfs_download(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    path: String,
+    refs: Vec<String>,
+    oids: Vec<String>,
+) -> Result<WriteResult<LfsTransferOutcome>, GbError> {
     crate::blob::check_relative(&path)?;
     crate::lfs::include_pattern(&path)?;
     for r in &refs {
@@ -156,7 +176,8 @@ pub(crate) async fn lfs_download(api: &Api, repo: u32, worktree: &str, path: Str
     for o in &oids {
         check_hex(o, 64, "an LFS object id")?;
     }
-    run_write(api, repo, worktree, Expect::default(), LfsTransfer { what: Transfer::Download { path, refs, oids } }).await
+    run_write(api, repo, worktree, Expect::default(), LfsTransfer { what: Transfer::Download { path, refs, oids } })
+        .await
 }
 
 /// Track (`git lfs track`) or stop tracking (`git lfs untrack`) `*.<ext>`: an edit of the
@@ -174,7 +195,11 @@ impl WriteIntent for LfsTrack {
         OpKind::Lfs
     }
     fn label(&self) -> String {
-        if self.untrack { format!("stop tracking {} with LFS", self.pattern) } else { format!("track {} with LFS", self.pattern) }
+        if self.untrack {
+            format!("stop tracking {} with LFS", self.pattern)
+        } else {
+            format!("track {} with LFS", self.pattern)
+        }
     }
     fn class(&self) -> WriteClass {
         WriteClass::Immediate
@@ -187,7 +212,10 @@ impl WriteIntent for LfsTrack {
         Staging::Keep
     }
     async fn plan(&self, pre: &Pre<'_>) -> Result<Plan, GbError> {
-        Ok(Plan { snapshot: Some((vec![ATTRIBUTES.to_string()], untracked_of(pre.root, ATTRIBUTES)?)), ..Plan::default() })
+        Ok(Plan {
+            snapshot: Some((vec![ATTRIBUTES.to_string()], untracked_of(pre.root, ATTRIBUTES)?)),
+            ..Plan::default()
+        })
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<(), GbError> {
         let snap = cx.snapshot.clone().ok_or_else(|| GbError::other("the LFS track has no snapshot"))?;
@@ -199,16 +227,28 @@ impl WriteIntent for LfsTrack {
         cx.run_git(inv).await?;
         if std::fs::read(&file).ok() == before {
             cx.partial = false;
-            let message = if self.untrack { format!("No .gitattributes line tracks {} with LFS", self.pattern) } else { format!("{} is already tracked with LFS", self.pattern) };
+            let message = if self.untrack {
+                format!("No .gitattributes line tracks {} with LFS", self.pattern)
+            } else {
+                format!("{} is already tracked with LFS", self.pattern)
+            };
             return Err(GbError::new(GbErrorKind::InvalidInput, message));
         }
-        cx.after = Some(snapshot::create(&cx.snapshots(), &self.label(), &snap.paths, &untracked_of(cx.root, ATTRIBUTES)?).await?);
+        cx.after = Some(
+            snapshot::create(&cx.snapshots(), &self.label(), &snap.paths, &untracked_of(cx.root, ATTRIBUTES)?).await?,
+        );
         cx.touch(ChangeKind::Worktree);
         Ok(())
     }
 }
 
-pub(crate) async fn lfs_track(api: &Api, repo: u32, worktree: &str, pattern: String, untrack: bool) -> Result<WriteResult<()>, GbError> {
+pub(crate) async fn lfs_track(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    pattern: String,
+    untrack: bool,
+) -> Result<WriteResult<()>, GbError> {
     crate::lfs::check_pattern(&pattern)?;
     run_write(api, repo, worktree, Expect::default(), LfsTrack { pattern, untrack }).await
 }

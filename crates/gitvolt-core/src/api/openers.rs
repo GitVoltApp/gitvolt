@@ -1,16 +1,18 @@
 //! "Open in…": the detected openers, the file an opener gets, and the open requests.
 
-use crate::blob::{is_dotgit, safe_join, Side};
+use super::{Api, RepoHandle, blocking};
+use crate::blob::{Side, is_dotgit, safe_join};
 use crate::commit::parse_oid;
 use crate::error::{GbError, GbErrorKind};
 use crate::links::validate_web_url;
-use crate::openers::{template_opener, DetectEnv, Opener, OpenerKind, OpenerPayload, CHOOSER_ID, CUSTOM_ID, DEFAULT_APP_ID};
+use crate::openers::{
+    CHOOSER_ID, CUSTOM_ID, DEFAULT_APP_ID, DetectEnv, Opener, OpenerKind, OpenerPayload, template_opener,
+};
 use crate::payload::BlobSource;
 use crate::settings::EditorChoice;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use super::{blocking, Api, RepoHandle};
 
 /// The file "Open in…" hands an editor or the chooser: the working-tree file for a worktree
 /// source (or none), which must exist and resolve inside the worktree, outside `.git` (a
@@ -23,7 +25,8 @@ use super::{blocking, Api, RepoHandle};
 pub(super) fn worktree_file(root: &Path, path: &str) -> Result<PathBuf, GbError> {
     let escaped = || GbError::new(GbErrorKind::InvalidInput, format!("{path} points outside the worktree"));
     let joined = safe_join(root, path)?;
-    let real = crate::platform::fs::canonicalize(&joined).map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{path} isn't in the working tree")))?;
+    let real = crate::platform::fs::canonicalize(&joined)
+        .map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{path} isn't in the working tree")))?;
     let inside = real.strip_prefix(root).map_err(|_| escaped())?;
     if !inside.components().all(|c| matches!(c, Component::Normal(n) if !is_dotgit(&n.to_string_lossy()))) {
         return Err(escaped());
@@ -61,7 +64,9 @@ impl Api {
         let root = root.to_path_buf();
         blocking(move || {
             let mut env = DetectEnv::from_system();
-            if let Some(path) = captured.as_ref().and_then(|vars| vars.iter().find(|(k, _)| k == "PATH")).map(|(_, v)| v.clone()) {
+            if let Some(path) =
+                captured.as_ref().and_then(|vars| vars.iter().find(|(k, _)| k == "PATH")).map(|(_, v)| v.clone())
+            {
                 env.path = std::env::split_paths(&path).filter(|d| d.is_absolute()).collect();
             }
             template_opener(CUSTOM_ID, "Custom", &template, root, &env)
@@ -82,7 +87,10 @@ impl Api {
         if self.default_app.is_some() {
             // After the editors, before the file manager: it opens the file, not its folder.
             let at = list.iter().position(|o| o.kind != OpenerKind::Editor).unwrap_or(list.len());
-            list.insert(at, OpenerPayload { id: DEFAULT_APP_ID.into(), name: "Default app".into(), kind: OpenerKind::DefaultApp });
+            list.insert(
+                at,
+                OpenerPayload { id: DEFAULT_APP_ID.into(), name: "Default app".into(), kind: OpenerKind::DefaultApp },
+            );
         }
         if self.chooser.is_some() {
             list.push(OpenerPayload { id: CHOOSER_ID.into(), name: "Other…".into(), kind: OpenerKind::Chooser });
@@ -114,10 +122,21 @@ impl Api {
     /// file (`source` absent or a worktree), or a read-only copy of the stored version. A
     /// working-tree file that's gone (a WIP file staged, then deleted there) opens `fallback`,
     /// the version its list has, when there is one.
-    pub(super) async fn open_in_file(&self, h: &Arc<RepoHandle>, root: &Path, path: &str, source: Option<BlobSource>, fallback: Option<BlobSource>) -> Result<PathBuf, GbError> {
+    pub(super) async fn open_in_file(
+        &self,
+        h: &Arc<RepoHandle>,
+        root: &Path,
+        path: &str,
+        source: Option<BlobSource>,
+        fallback: Option<BlobSource>,
+    ) -> Result<PathBuf, GbError> {
         match source {
             None | Some(BlobSource::Worktree { .. }) => match (worktree_file(root, path), fallback) {
-                (Err(e), Some(stored @ (BlobSource::Object { .. } | BlobSource::AtCommit { .. }))) if e.kind == GbErrorKind::NotFound => self.stored_copy(h, path, stored).await,
+                (Err(e), Some(stored @ (BlobSource::Object { .. } | BlobSource::AtCommit { .. })))
+                    if e.kind == GbErrorKind::NotFound =>
+                {
+                    self.stored_copy(h, path, stored).await
+                }
                 (found, _) => found,
             },
             // The working-tree file itself when it's the same bytes as that version (it usually
@@ -130,12 +149,23 @@ impl Api {
     }
 
     /// A read-only copy of `path`'s stored version `source`.
-    pub(super) async fn stored_copy(&self, h: &Arc<RepoHandle>, path: &str, source: BlobSource) -> Result<PathBuf, GbError> {
+    pub(super) async fn stored_copy(
+        &self,
+        h: &Arc<RepoHandle>,
+        path: &str,
+        source: BlobSource,
+    ) -> Result<PathBuf, GbError> {
         self.stored_or_same(h, path, source, None).await
     }
 
     /// `same` (a working-tree file) when its bytes are that version's, else the stored copy.
-    pub(super) async fn stored_or_same(&self, h: &Arc<RepoHandle>, path: &str, source: BlobSource, same: Option<PathBuf>) -> Result<PathBuf, GbError> {
+    pub(super) async fn stored_or_same(
+        &self,
+        h: &Arc<RepoHandle>,
+        path: &str,
+        source: BlobSource,
+        same: Option<PathBuf>,
+    ) -> Result<PathBuf, GbError> {
         let (side, oid) = match source {
             BlobSource::Worktree { .. } => return Err(GbError::new(GbErrorKind::InvalidInput, "not a stored version")),
             BlobSource::Object { oid } => {
@@ -146,14 +176,26 @@ impl Api {
                 let commit = parse_oid(&commit)?;
                 (Side::AtCommit(commit), commit)
             }
-            BlobSource::Absent | BlobSource::Submodule { .. } => return Err(GbError::new(GbErrorKind::InvalidInput, format!("{path} has no file to open on that side"))),
+            BlobSource::Absent | BlobSource::Submodule { .. } => {
+                return Err(GbError::new(
+                    GbErrorKind::InvalidInput,
+                    format!("{path} has no file to open on that side"),
+                ));
+            }
         };
         crate::blob::check_relative(path)?;
-        let cache = self.open_cache.clone().ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "old versions can't be opened here"))?;
+        let cache = self
+            .open_cache
+            .clone()
+            .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "old versions can't be opened here"))?;
         let (h, path) = (h.clone(), path.to_string());
         blocking(move || {
-            let bytes = crate::blob::side_bytes(&h.repo.to_thread_local(), &path, &side, crate::diff::MAX_FORCED_BYTES)?;
-            if let Some(file) = same.filter(|f| std::fs::metadata(f).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64) && std::fs::read(f).is_ok_and(|b| b == bytes)) {
+            let bytes =
+                crate::blob::side_bytes(&h.repo.to_thread_local(), &path, &side, crate::diff::MAX_FORCED_BYTES)?;
+            if let Some(file) = same.filter(|f| {
+                std::fs::metadata(f).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+                    && std::fs::read(f).is_ok_and(|b| b == bytes)
+            }) {
                 return Ok(file);
             }
             crate::open_copy::write_copy(&cache, &oid.to_hex_with_len(12).to_string(), &path, &bytes)
@@ -162,12 +204,22 @@ impl Api {
     }
 
     pub(super) async fn open_logs_folder(&self) -> Result<(), GbError> {
-        let dir = self.log.as_ref().map(|h| h.dir().to_path_buf()).ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "no log folder in this build"))?;
-        let launcher = self.openers.as_ref().ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "opening folders isn't available here"))?.launcher.clone();
+        let dir = self
+            .log
+            .as_ref()
+            .map(|h| h.dir().to_path_buf())
+            .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "no log folder in this build"))?;
+        let launcher = self
+            .openers
+            .as_ref()
+            .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "opening folders isn't available here"))?
+            .launcher
+            .clone();
         let find = |list: &[Opener]| list.iter().find(|o| o.kind == OpenerKind::FileManager).cloned();
         let manager = match find(&self.openers(false).await?) {
             Some(o) => o,
-            None => find(&self.openers(true).await?).ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "no file manager on this machine"))?,
+            None => find(&self.openers(true).await?)
+                .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "no file manager on this machine"))?,
         };
         let cmd = manager.command(&dir, None);
         blocking(move || launcher(&cmd)).await?;
@@ -178,7 +230,9 @@ impl Api {
         let captured = self.cli.child_env().await;
         blocking(move || {
             let mut env = DetectEnv::from_system();
-            if let Some(path) = captured.as_ref().and_then(|vars| vars.iter().find(|(k, _)| k == "PATH")).map(|(_, v)| v.clone()) {
+            if let Some(path) =
+                captured.as_ref().and_then(|vars| vars.iter().find(|(k, _)| k == "PATH")).map(|(_, v)| v.clone())
+            {
                 env.path = std::env::split_paths(&path).filter(|d| d.is_absolute()).collect();
             }
             template_opener(CUSTOM_ID, "Custom", &template, "/", &env).map(|_| ())
@@ -188,7 +242,16 @@ impl Api {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn open_in(&self, repo: u32, worktree: String, path: String, line: Option<u32>, opener: String, source: Option<BlobSource>, fallback: Option<BlobSource>) -> Result<(), GbError> {
+    pub(super) async fn open_in(
+        &self,
+        repo: u32,
+        worktree: String,
+        path: String,
+        line: Option<u32>,
+        opener: String,
+        source: Option<BlobSource>,
+        fallback: Option<BlobSource>,
+    ) -> Result<(), GbError> {
         let h = self.handle(repo)?;
         if line == Some(0) {
             return Err(GbError::new(GbErrorKind::InvalidInput, "lines start at 1"));
@@ -227,15 +290,21 @@ impl Api {
             let find = |list: &[Opener]| list.iter().find(|o| o.id == opener).cloned();
             match find(&self.openers(false).await?) {
                 Some(o) => o,
-                None => find(&self.openers(true).await?).ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, format!("no opener {opener:?} on this machine")))?,
+                None => find(&self.openers(true).await?).ok_or_else(|| {
+                    GbError::new(GbErrorKind::InvalidInput, format!("no opener {opener:?} on this machine"))
+                })?,
             }
         };
         // A file manager that can show the file selected (File Explorer) gets the file
         // while it's in the working tree; the others, or a file that's gone, its folder.
-        let reveal = (o.kind == OpenerKind::FileManager).then(|| worktree_file(&root, &path).ok().filter(|f| f.is_file()).and_then(|f| o.reveal_command(&f))).flatten();
+        let reveal = (o.kind == OpenerKind::FileManager)
+            .then(|| worktree_file(&root, &path).ok().filter(|f| f.is_file()).and_then(|f| o.reveal_command(&f)))
+            .flatten();
         let target = match o.kind {
             OpenerKind::FileManager => folder_target(&root, &path)?,
-            OpenerKind::Editor | OpenerKind::Chooser | OpenerKind::DefaultApp => self.open_in_file(&h, &root, &path, source, fallback).await?,
+            OpenerKind::Editor | OpenerKind::Chooser | OpenerKind::DefaultApp => {
+                self.open_in_file(&h, &root, &path, source, fallback).await?
+            }
         };
         if o.kind == OpenerKind::Editor {
             // Editors start with the login shell's environment, which the

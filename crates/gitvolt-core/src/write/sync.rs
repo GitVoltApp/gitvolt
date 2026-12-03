@@ -3,12 +3,12 @@
 //! the lock (`transfer_first`), so it never runs with an autostash out.
 
 use crate::api::Api;
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::journal::UndoKind;
 use crate::write::remote_output::{self, RemoteSummary};
 use crate::write::types::{Expect, WriteResult};
-use crate::write::{run_write, WriteCx, WriteIntent};
+use crate::write::{WriteCx, WriteIntent, run_write};
 use gix::bstr::ByteSlice;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -68,10 +68,14 @@ pub(crate) fn push_target(repo: &gix::Repository, branch: &str) -> Option<PushTa
 
 /// `push_target`, and whether it's implied: no upstream is configured, so Push sets it (`-u`).
 pub(crate) fn resolve_push_target(repo: &gix::Repository, branch: &str) -> Option<(PushTarget, bool)> {
-    if let Some(remote) = config(repo, &format!("branch.{branch}.pushRemote")).or_else(|| config(repo, "remote.pushDefault")) {
+    if let Some(remote) =
+        config(repo, &format!("branch.{branch}.pushRemote")).or_else(|| config(repo, "remote.pushDefault"))
+    {
         return Some((PushTarget { remote, branch: branch.to_string() }, false));
     }
-    let Some(remote) = config(repo, &format!("branch.{branch}.remote")) else { return implied_target(repo, branch).map(|t| (t, true)) };
+    let Some(remote) = config(repo, &format!("branch.{branch}.remote")) else {
+        return implied_target(repo, branch).map(|t| (t, true));
+    };
     let merge = config(repo, &format!("branch.{branch}.merge")).filter(|_| remote != ".")?;
     Some((PushTarget { remote, branch: merge.strip_prefix("refs/heads/").unwrap_or(&merge).to_string() }, false))
 }
@@ -80,8 +84,11 @@ pub(crate) fn resolve_push_target(repo: &gix::Repository, branch: &str) -> Optio
 /// `-u`, which the graph shows as one chip): `origin`'s, else the only remote's. Two other
 /// remotes having it is a real choice, left to the "Push to" panel.
 fn implied_target(repo: &gix::Repository, branch: &str) -> Option<PushTarget> {
-    let has = |remote: &str| repo.try_find_reference(format!("refs/remotes/{remote}/{branch}").as_str()).ok().flatten().is_some();
-    let remotes: Vec<String> = repo.remote_names().into_iter().map(|n| n.to_str_lossy().into_owned()).filter(|r| has(r)).collect();
+    let has = |remote: &str| {
+        repo.try_find_reference(format!("refs/remotes/{remote}/{branch}").as_str()).ok().flatten().is_some()
+    };
+    let remotes: Vec<String> =
+        repo.remote_names().into_iter().map(|n| n.to_str_lossy().into_owned()).filter(|r| has(r)).collect();
     let remote = match remotes.as_slice() {
         [one] => one.clone(),
         many => many.iter().find(|r| *r == "origin")?.clone(),
@@ -123,7 +130,8 @@ impl WriteIntent for PushIntent {
     }
     fn refs(&self) -> Vec<String> {
         let mut refs = vec![format!("refs/heads/{}", self.branch)];
-        let now = self.target.clone().or_else(|| gix::open(&self.root).ok().and_then(|r| push_target(&r, &self.branch)));
+        let now =
+            self.target.clone().or_else(|| gix::open(&self.root).ok().and_then(|r| push_target(&r, &self.branch)));
         if let Some(t) = &now {
             refs.push(format!("refs/remotes/{}/{}", t.remote, t.branch));
         }
@@ -134,14 +142,22 @@ impl WriteIntent for PushIntent {
         let (data, common, explicit) = (cx.api.data_dir.clone(), cx.h.common_dir.clone(), self.lease.is_some());
         let (target, mark) = crate::api::blocking(move || {
             let repo = gix::open(&root).map_err(gix_err)?;
-            let Some(target) = given.map(|t| (t, false)).or_else(|| resolve_push_target(&repo, &branch)) else { return Ok((None, None)) };
+            let Some(target) = given.map(|t| (t, false)).or_else(|| resolve_push_target(&repo, &branch)) else {
+                return Ok((None, None));
+            };
             // A branch GitVolt rewrote since its last push forces with the lease recorded
             // then, when a plain push would be rejected. An explicit force keeps its own lease.
-            let mark = if explicit { None } else { crate::write::rewrites::lease_for(&data, &common, &repo, &branch, &target.0)? };
+            let mark = if explicit {
+                None
+            } else {
+                crate::write::rewrites::lease_for(&data, &common, &repo, &branch, &target.0)?
+            };
             Ok::<_, GbError>((Some(target), mark))
         })
         .await?;
-        let (target, implied) = target.ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, format!("{} has no upstream; set one from Push ▾", self.branch)))?;
+        let (target, implied) = target.ok_or_else(|| {
+            GbError::new(GbErrorKind::InvalidInput, format!("{} has no upstream; set one from Push ▾", self.branch))
+        })?;
         // The remote's branch of the same name, with no upstream configured: it becomes the upstream.
         let set_upstream = self.set_upstream || implied;
         let mut args = vec!["push".to_string(), "--progress".into()];
@@ -153,7 +169,11 @@ impl WriteIntent for PushIntent {
             args.push("--follow-tags".into());
         }
         if let Some(lease) = &self.lease {
-            args.push(format!("--force-with-lease=refs/heads/{}:{}", target.branch, lease.oid.clone().unwrap_or_default()));
+            args.push(format!(
+                "--force-with-lease=refs/heads/{}:{}",
+                target.branch,
+                lease.oid.clone().unwrap_or_default()
+            ));
         }
         // Never a force without a lease: the mark's is the remote-tracking oid at rewrite time,
         // never the one a later fetch left (that would overwrite commits the user never saw).
@@ -180,7 +200,10 @@ impl WriteIntent for PushIntent {
             // The mark's lease failed (someone pushed since the rewrite): today's rejected push,
             // so the user picks Pull or Force push.
             // Only git's lease rejection: a ref-lock failure keeps its own error.
-            let stale = [e.stderr.as_deref(), Some(e.message.as_str())].into_iter().flatten().any(|t| t.contains("(stale info)"));
+            let stale = [e.stderr.as_deref(), Some(e.message.as_str())]
+                .into_iter()
+                .flatten()
+                .any(|t| t.contains("(stale info)"));
             if mark.is_some() && e.kind == GbErrorKind::RefMoved && stale {
                 e.kind = GbErrorKind::NonFastForward;
             }
@@ -194,17 +217,37 @@ impl WriteIntent for PushIntent {
         // `network` already emitted `opRemote`; the toast's count comes from the same lines.
         let server = remote_output::summarize(&remote_output::parse(&out.stderr));
         let forced = mark.map(|(m, _)| m.kind);
-        Ok(PushOutcome { op: cx.op.id, branch: self.branch.clone(), remote: target.remote, dst: target.branch, up_to_date: out.stderr.contains("Everything up-to-date"), server, forced })
+        Ok(PushOutcome {
+            op: cx.op.id,
+            branch: self.branch.clone(),
+            remote: target.remote,
+            dst: target.branch,
+            up_to_date: out.stderr.contains("Everything up-to-date"),
+            server,
+            forced,
+        })
     }
 }
 
 /// Resolves the click's target (refusing when there is none), then pushes.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn push(api: &Api, repo: u32, worktree: &str, branch: String, target: Option<PushTarget>, set_upstream: bool, lease: Option<Lease>, expect: Expect) -> Result<WriteResult<PushOutcome>, GbError> {
+pub(crate) async fn push(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    branch: String,
+    target: Option<PushTarget>,
+    set_upstream: bool,
+    lease: Option<Lease>,
+    expect: Expect,
+) -> Result<WriteResult<PushOutcome>, GbError> {
     let h = api.handle(repo)?;
     let root = api.worktree_dir(&h, worktree).await?;
     let (b, t, wroot) = (branch.clone(), target.clone(), root.clone());
-    let shown = crate::api::blocking(move || Ok::<_, GbError>(t.or_else(|| gix::open(&root).ok().and_then(|r| push_target(&r, &b))))).await?;
+    let shown = crate::api::blocking(move || {
+        Ok::<_, GbError>(t.or_else(|| gix::open(&root).ok().and_then(|r| push_target(&r, &b))))
+    })
+    .await?;
     if shown.is_none() {
         return Err(GbError::new(GbErrorKind::InvalidInput, format!("{branch} has no upstream; set one from Push ▾")));
     }
@@ -226,12 +269,24 @@ pub enum PullMode {
 #[ts(export)]
 pub enum PullResult {
     /// "main is up to date" (or "… 2 ahead: push").
-    UpToDate { ahead: u32 },
-    FastForward { commits: u32 },
-    Merged { commits: u32 },
-    Rebased { commits: u32 },
+    UpToDate {
+        ahead: u32,
+    },
+    FastForward {
+        commits: u32,
+    },
+    Merged {
+        commits: u32,
+    },
+    Rebased {
+        commits: u32,
+    },
     /// FfOnly only: the diverged dialog. `conflicts`: a merge's predicted count.
-    Diverged { ahead: u32, behind: u32, conflicts: u32 },
+    Diverged {
+        ahead: u32,
+        behind: u32,
+        conflicts: u32,
+    },
     Stopped {
         kind: PausedKind,
         files: u32,
@@ -287,16 +342,44 @@ impl PullIntent {
     fn new(branch: String, mode: PullMode, remote: String, short: &str, confirm: Confirm, checked_out: bool) -> Self {
         let upstream_ref = format!("refs/remotes/{remote}/{short}");
         let label = BranchLabel::fixed(format!("pull {branch}"));
-        let rebase = RebaseIntent { target: upstream_ref.clone(), update_refs: None, fork_point: true, confirm, label, planned: Default::default() };
-        Self { upstream: format!("{remote}/{short}"), upstream_ref, remote, branch, mode, confirm, checked_out, planned: OnceLock::new(), rebase, server: Mutex::default() }
+        let rebase = RebaseIntent {
+            target: upstream_ref.clone(),
+            update_refs: None,
+            fork_point: true,
+            confirm,
+            label,
+            planned: Default::default(),
+        };
+        Self {
+            upstream: format!("{remote}/{short}"),
+            upstream_ref,
+            remote,
+            branch,
+            mode,
+            confirm,
+            checked_out,
+            planned: OnceLock::new(),
+            rebase,
+            server: Mutex::default(),
+        }
     }
 
     fn local(&self) -> String {
         format!("refs/heads/{}", self.branch)
     }
 
-    fn autostash(&self, (rule, moved): (AutostashRule, Option<crate::write::precheck::Moved>), upstream: gix::ObjectId) -> AutostashSpec {
-        AutostashSpec { rule, target: Some(upstream), op: format!("pull {}", self.upstream), target_name: Some(self.upstream.clone()), moved }
+    fn autostash(
+        &self,
+        (rule, moved): (AutostashRule, Option<crate::write::precheck::Moved>),
+        upstream: gix::ObjectId,
+    ) -> AutostashSpec {
+        AutostashSpec {
+            rule,
+            target: Some(upstream),
+            op: format!("pull {}", self.upstream),
+            target_name: Some(self.upstream.clone()),
+            moved,
+        }
     }
 }
 
@@ -307,7 +390,10 @@ async fn checked_out_elsewhere(root: &std::path::Path, branch: &str) -> Result<O
     Ok(crate::worktree::list_worktrees(root)
         .await?
         .into_iter()
-        .find(|w| w.branch.as_deref() == Some(full.as_str()) && crate::platform::fs::canonicalize(&w.path).unwrap_or_else(|_| w.path.clone()) != here)
+        .find(|w| {
+            w.branch.as_deref() == Some(full.as_str())
+                && crate::platform::fs::canonicalize(&w.path).unwrap_or_else(|_| w.path.clone()) != here
+        })
         .map(|w| w.path))
 }
 
@@ -361,13 +447,27 @@ impl WriteIntent for PullIntent {
         let prune = if net.api.store.state().settings.prune { "--prune" } else { "--no-prune" };
         let args = ["fetch", self.remote.as_str(), prune, "--no-prune-tags"].into_iter().chain(["--progress"]);
         let (tx, progress) = crate::netops::forward_progress_to(net.api.bus.clone(), net.op.id, Some(net.output()));
-        crate::netops::note_op_remotes(net.op, net.root, Some(std::slice::from_ref(&self.remote)), gix::remote::Direction::Fetch);
+        crate::netops::note_op_remotes(
+            net.op,
+            net.root,
+            Some(std::slice::from_ref(&self.remote)),
+            gix::remote::Direction::Fetch,
+        );
         let inv = net.git(args).stream_stderr(tx);
         let mut res = net.api.cli.run(inv).await;
         let _ = progress.await;
         *self.server.lock().unwrap_or_else(|e| e.into_inner()) = remote_output::capture(net.api, net.op.id, &mut res);
         // The remote's tags, as every fetch lists them (remote_tags.rs).
-        let tags_changed = res.is_ok() && net.api.refresh_remote_tags(net.h, net.op.repo.unwrap_or_default(), std::slice::from_ref(&self.remote), &net.op.cancel).await;
+        let tags_changed = res.is_ok()
+            && net
+                .api
+                .refresh_remote_tags(
+                    net.h,
+                    net.op.repo.unwrap_or_default(),
+                    std::slice::from_ref(&self.remote),
+                    &net.op.cancel,
+                )
+                .await;
         // Even a failed fetch may have moved some.
         if tags_changed || crate::netops::ref_state_async(net.h.repo.clone()).await.is_ok_and(|after| after != before) {
             for id in net.api.repo_writes(net.h).ids() {
@@ -393,7 +493,9 @@ impl WriteIntent for PullIntent {
         let (local, upstream, ahead, behind) = {
             let repo = gix::open(pre.root).map_err(gix_err)?;
             let oid = |name: &str| -> Result<gix::ObjectId, GbError> {
-                let hex = read_ref(&repo, name)?.ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("{} doesn't exist", crate::error::short_ref(name))))?;
+                let hex = read_ref(&repo, name)?.ok_or_else(|| {
+                    GbError::new(GbErrorKind::NotFound, format!("{} doesn't exist", crate::error::short_ref(name)))
+                })?;
                 gix::ObjectId::from_hex(hex.as_bytes()).map_err(gix_err)
             };
             let (local, upstream) = (oid(&self.local())?, oid(&self.upstream_ref)?);
@@ -411,21 +513,27 @@ impl WriteIntent for PullIntent {
         use crate::write::precheck::{refuse_repos_in_the_way, refuse_repos_in_the_way_of_merge};
         match (ahead, self.mode) {
             (0, _) => {
-                let rule = refuse_repos_in_the_way(&pre.api.cli, pre.root, local, upstream, "pull").await?.into_rule(AutostashRule::Overlap);
+                let rule = refuse_repos_in_the_way(&pre.api.cli, pre.root, local, upstream, "pull")
+                    .await?
+                    .into_rule(AutostashRule::Overlap);
                 Ok(Plan { autostash: Some(self.autostash(rule, upstream)), ..Plan::default() })
             }
             (_, PullMode::FfOnly) => Ok(Plan::default()),
             // `Merged`: the prediction runs against the merge, so a dirty file only the local
             // side changed isn't a predicted conflict.
             (_, PullMode::FfOrMerge) => {
-                let rule = refuse_repos_in_the_way_of_merge(&pre.api.cli, pre.root, local, upstream, "pull").await?.into_rule(AutostashRule::Merged);
+                let rule = refuse_repos_in_the_way_of_merge(&pre.api.cli, pre.root, local, upstream, "pull")
+                    .await?
+                    .into_rule(AutostashRule::Merged);
                 Ok(Plan { autostash: Some(self.autostash(rule, upstream)), ..Plan::default() })
             }
             (_, PullMode::Rebase) => {
                 // The rebase intent's checks (the lossy-merge refusal, `--rebase-merges`, the repository in the
                 // way of the upstream's checkout), with pull's stash.
                 let mut plan = self.rebase.plan(pre).await?;
-                let rule = refuse_repos_in_the_way(&pre.api.cli, pre.root, local, upstream, "pull").await?.into_rule(AutostashRule::Rebased);
+                let rule = refuse_repos_in_the_way(&pre.api.cli, pre.root, local, upstream, "pull")
+                    .await?
+                    .into_rule(AutostashRule::Rebased);
                 plan.autostash = Some(self.autostash(rule, upstream));
                 Ok(plan)
             }
@@ -433,13 +541,18 @@ impl WriteIntent for PullIntent {
     }
     /// 3. The integrate step, by the mode and the relation.
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<PullOutcome, GbError> {
-        let PullPlan { checked_out, local, upstream, ahead, behind } = *self.planned.get().ok_or_else(|| GbError::new(GbErrorKind::Other, "pull ran without its plan"))?;
+        let PullPlan { checked_out, local, upstream, ahead, behind } =
+            *self.planned.get().ok_or_else(|| GbError::new(GbErrorKind::Other, "pull ran without its plan"))?;
         let result = match (ahead, behind) {
             (_, 0) => PullResult::UpToDate { ahead },
             // The Sync row on a branch that isn't checked out: a CAS.
             (0, _) if !checked_out => {
                 let msg = format!("pull {}: Fast-forward", self.upstream);
-                cx.cas(&[RefMove { name: self.local(), old: Some(local.to_string()), new: Some(upstream.to_string()) }], &msg).await?;
+                cx.cas(
+                    &[RefMove { name: self.local(), old: Some(local.to_string()), new: Some(upstream.to_string()) }],
+                    &msg,
+                )
+                .await?;
                 cx.touch(ChangeKind::Refs);
                 PullResult::FastForward { commits: behind }
             }
@@ -454,7 +567,11 @@ impl WriteIntent for PullIntent {
             }
             _ if !checked_out || self.mode == PullMode::FfOnly => {
                 let root = cx.root.to_path_buf();
-                let conflicts = crate::api::blocking(move || Ok(integrate::predicted_conflicts(&gix::open(&root).map_err(gix_err)?, local, upstream)?.len() as u32)).await?;
+                let conflicts = crate::api::blocking(move || {
+                    Ok(integrate::predicted_conflicts(&gix::open(&root).map_err(gix_err)?, local, upstream)?.len()
+                        as u32)
+                })
+                .await?;
                 PullResult::Diverged { ahead, behind, conflicts }
             }
             _ => {
@@ -467,13 +584,20 @@ impl WriteIntent for PullIntent {
                         }
                         out?
                     }
-                    _ => integrate::run_merge(cx, &self.upstream_ref, &self.upstream, integrate::MergeMode::Default).await?,
+                    _ => {
+                        integrate::run_merge(cx, &self.upstream_ref, &self.upstream, integrate::MergeMode::Default)
+                            .await?
+                    }
                 };
                 match done {
                     IntegrateOutcome::Stopped { kind, files, warning } => PullResult::Stopped { kind, files, warning },
-                    IntegrateOutcome::Done { commits, .. } if self.mode == PullMode::Rebase => PullResult::Rebased { commits },
+                    IntegrateOutcome::Done { commits, .. } if self.mode == PullMode::Rebase => {
+                        PullResult::Rebased { commits }
+                    }
                     IntegrateOutcome::Done { commits, .. } => PullResult::Merged { commits },
-                    IntegrateOutcome::UpToDate { .. } | IntegrateOutcome::Aborted { .. } => PullResult::UpToDate { ahead },
+                    IntegrateOutcome::UpToDate { .. } | IntegrateOutcome::Aborted { .. } => {
+                        PullResult::UpToDate { ahead }
+                    }
                 }
             }
         };
@@ -485,7 +609,15 @@ impl WriteIntent for PullIntent {
 /// Pull: `branch` (default HEAD's) from its upstream. Refused before anything runs when
 /// there is none, and when a branch that isn't checked out would need more than a
 /// fast-forward, or is checked out in another worktree.
-pub(crate) async fn pull(api: &Api, repo: u32, worktree: &str, branch: Option<String>, mode: PullMode, expect: Expect, confirm: Confirm) -> Result<WriteResult<PullOutcome>, GbError> {
+pub(crate) async fn pull(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    branch: Option<String>,
+    mode: PullMode,
+    expect: Expect,
+    confirm: Confirm,
+) -> Result<WriteResult<PullOutcome>, GbError> {
     let h = api.handle(repo)?;
     let root = api.worktree_dir(&h, worktree).await?;
     let r = root.clone();
@@ -498,12 +630,20 @@ pub(crate) async fn pull(api: &Api, repo: u32, worktree: &str, branch: Option<St
         }
         let head = integrate::head_branch(&g);
         let name = branch.or_else(|| head.clone());
-        let up = name.as_deref().and_then(|b| Some((config(&g, &format!("branch.{b}.remote")).filter(|x| x != ".")?, config(&g, &format!("branch.{b}.merge"))?)));
+        let up = name.as_deref().and_then(|b| {
+            Some((
+                config(&g, &format!("branch.{b}.remote")).filter(|x| x != ".")?,
+                config(&g, &format!("branch.{b}.merge"))?,
+            ))
+        });
         Ok::<_, GbError>((head, name, up))
     })
     .await?;
-    let branch = branch.ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "HEAD is detached; check out a branch to pull"))?;
-    let (remote, merge) = upstream.ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, format!("{branch} has no upstream; set one from Push ▾")))?;
+    let branch = branch
+        .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "HEAD is detached; check out a branch to pull"))?;
+    let (remote, merge) = upstream.ok_or_else(|| {
+        GbError::new(GbErrorKind::InvalidInput, format!("{branch} has no upstream; set one from Push ▾"))
+    })?;
     let checked_out = head.as_deref() == Some(branch.as_str());
     if !checked_out {
         if mode != PullMode::FfOnly {

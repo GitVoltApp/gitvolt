@@ -19,7 +19,11 @@ async fn switches_a_remote_to_ssh_and_back_without_a_journal_entry() {
     assert_eq!(e.kind, GbErrorKind::InvalidInput, "never switched");
     let to = |url: &str| json!({"repo": id, "worktree": w, "remote": "origin", "url": url});
     for bad in ["https://gitlab.example.com/group/project.git", "-oProxyCommand=x", "/srv/git/project.git"] {
-        assert_eq!(call(&api, "switchRemoteToSsh", to(bad)).await.unwrap_err().kind, GbErrorKind::InvalidInput, "{bad}");
+        assert_eq!(
+            call(&api, "switchRemoteToSsh", to(bad)).await.unwrap_err().kind,
+            GbErrorKind::InvalidInput,
+            "{bad}"
+        );
     }
     let res = call(&api, "switchRemoteToSsh", to("git@gitlab.example.com:group/project.git")).await.unwrap();
     assert!(res["outcome"].is_null() && res["journal"]["undo"].is_null(), "not journaled: {res}");
@@ -49,7 +53,9 @@ async fn adds_a_remote_without_a_journal_entry_and_fetches_only_it() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let url = fork.path().display().to_string();
-    let res = call(&api, "addRemote", json!({"repo": id, "worktree": wt(r.path()), "name": "alice", "url": url})).await.unwrap();
+    let res = call(&api, "addRemote", json!({"repo": id, "worktree": wt(r.path()), "name": "alice", "url": url}))
+        .await
+        .unwrap();
     assert!(res["outcome"].is_null());
     assert_eq!(r.git(&["remote", "get-url", "alice"]), url);
     assert!(res["journal"]["undo"].is_null(), "not journaled");
@@ -58,7 +64,13 @@ async fn adds_a_remote_without_a_journal_entry_and_fetches_only_it() {
     assert_eq!(r.git(&["rev-parse", &format!("refs/remotes/alice/{fork_branch}")]), fork.git(&["rev-parse", "HEAD"]));
     // The handle was reopened: the sidebar knows the new remote and lists its branch.
     let sidebar = call(&api, "sidebar", json!({"repo": id})).await.unwrap();
-    let alice = sidebar["remotes"].as_array().unwrap().iter().find(|g| g["name"] == "alice").cloned().unwrap_or_else(|| panic!("{sidebar}"));
+    let alice = sidebar["remotes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["name"] == "alice")
+        .cloned()
+        .unwrap_or_else(|| panic!("{sidebar}"));
     assert_eq!(alice["branches"][0]["name"], fork_branch.as_str());
     let remotes = call(&api, "remotes", json!({"repo": id})).await.unwrap();
     assert!(remotes.as_array().unwrap().iter().any(|r| r["name"] == "alice"), "{remotes}");
@@ -83,7 +95,9 @@ async fn refuses_a_taken_name_a_bad_name_and_an_option_like_or_broken_url() {
         ("ok", "https://gitlab.example.com/a b.git", "A remote URL can't contain spaces or control characters"),
         ("ok", "https://gitlab.example.com/a.git\n", "A remote URL can't contain spaces or control characters"),
     ] {
-        let e = call(&api, "addRemote", json!({"repo": id, "worktree": wt(r.path()), "name": name, "url": url})).await.unwrap_err();
+        let e = call(&api, "addRemote", json!({"repo": id, "worktree": wt(r.path()), "name": name, "url": url}))
+            .await
+            .unwrap_err();
         assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, why), "{name:?} {url:?}");
     }
     assert_eq!(r.git(&["config", "--local", "--list"]), before, "nothing written");
@@ -161,7 +175,8 @@ async fn round_trip(packed: bool) {
     let fetch = r.git(&["config", "--get-all", "remote.origin.fetch"]);
     assert!(refs_before.contains("refs/remotes/origin/HEAD"), "{refs_before}");
 
-    let res = call(&api, "removeRemote", json!({"repo": id, "worktree": wt(r.path()), "name": "origin"})).await.unwrap();
+    let res =
+        call(&api, "removeRemote", json!({"repo": id, "worktree": wt(r.path()), "name": "origin"})).await.unwrap();
     assert_eq!(res["journal"]["undo"]["label"], "remove remote origin", "{res}");
     let left = r.git(&["config", "--local", "--list"]);
     assert!(!left.contains("origin"), "every origin key and upstream went: {left}");
@@ -177,7 +192,10 @@ async fn round_trip(packed: bool) {
     assert_eq!(r.git(&["config", "--get-all", "remote.origin.fetch"]), fetch, "the refspecs in their order");
     assert_eq!(refs(&r), refs_before, "every ref back, the HEAD symref as a symref");
     let sidebar = call(&api, "sidebar", json!({"repo": id})).await.unwrap();
-    assert!(sidebar["remotes"].as_array().unwrap().iter().any(|g| g["name"] == "origin"), "the handle knows it again: {sidebar}");
+    assert!(
+        sidebar["remotes"].as_array().unwrap().iter().any(|g| g["name"] == "origin"),
+        "the handle knows it again: {sidebar}"
+    );
 
     journal_step(&api, id, r.path(), "redo").await.unwrap();
     assert_eq!((sorted_config(&r), refs(&r)), removed);
@@ -195,7 +213,10 @@ async fn undo_refuses_when_a_remote_of_that_name_is_back() {
     call(&api, "removeRemote", json!({"repo": id, "worktree": wt(r.path()), "name": "origin"})).await.unwrap();
     r.git(&["remote", "add", "origin", "/nonexistent/other.git"]);
     let e = journal_step(&api, id, r.path(), "undo").await.unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "A remote named origin exists again; remove it to undo"));
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (GbErrorKind::InvalidInput, "A remote named origin exists again; remove it to undo")
+    );
     assert_eq!(r.git(&["config", "--get-all", "remote.origin.url"]), "/nonexistent/other.git", "untouched");
 }
 
@@ -211,7 +232,10 @@ async fn undo_refuses_when_an_upstream_it_restores_was_set_since() {
     r.git(&["branch", "-q", "-u", "up/side", &main]);
     let before = (r.git(&["config", "--local", "--list"]), r.git(&["for-each-ref"]));
     let e = journal_step(&api, id, r.path(), "undo").await.unwrap_err();
-    assert_eq!((e.kind, e.message), (GbErrorKind::InvalidInput, format!("branch.{main}.remote changed since the remote was removed")));
+    assert_eq!(
+        (e.kind, e.message),
+        (GbErrorKind::InvalidInput, format!("branch.{main}.remote changed since the remote was removed"))
+    );
     assert_eq!((r.git(&["config", "--local", "--list"]), r.git(&["for-each-ref"])), before, "nothing replayed");
 }
 
@@ -226,8 +250,13 @@ async fn a_missing_remote_is_not_found_and_an_option_like_name_is_a_name() {
     let id = open(&api, &r).await;
     let before = r.git(&["config", "--local", "--list"]);
     for name in ["nope", "-v", "--help", "or", ""] {
-        let e = call(&api, "removeRemote", json!({"repo": id, "worktree": wt(r.path()), "name": name})).await.unwrap_err();
-        assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::NotFound, format!("No remote {name}").as_str()), "{name:?}");
+        let e =
+            call(&api, "removeRemote", json!({"repo": id, "worktree": wt(r.path()), "name": name})).await.unwrap_err();
+        assert_eq!(
+            (e.kind, e.message.as_str()),
+            (GbErrorKind::NotFound, format!("No remote {name}").as_str()),
+            "{name:?}"
+        );
     }
     assert_eq!(r.git(&["config", "--local", "--list"]), before, "nothing written");
     let state = call(&api, "journalState", json!({"repo": id, "worktree": wt(r.path())})).await.unwrap();
@@ -242,13 +271,18 @@ async fn a_missing_remote_is_not_found_and_an_option_like_name_is_a_name() {
 async fn a_remote_from_an_included_file_is_removed_there() {
     let data = tempfile::tempdir().unwrap();
     let r = tracked();
-    std::fs::write(r.path().join(".git/shared.config"), "[remote \"shared\"]\n\turl = /nonexistent/shared.git\n").unwrap();
+    std::fs::write(r.path().join(".git/shared.config"), "[remote \"shared\"]\n\turl = /nonexistent/shared.git\n")
+        .unwrap();
     r.git(&["config", "include.path", "shared.config"]);
     assert_eq!(r.git(&["remote", "get-url", "shared"]), "/nonexistent/shared.git");
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let e = call(&api, "removeRemote", json!({"repo": id, "worktree": wt(r.path()), "name": "shared"})).await.unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "shared is defined outside this repository's config; remove it there"));
+    let e =
+        call(&api, "removeRemote", json!({"repo": id, "worktree": wt(r.path()), "name": "shared"})).await.unwrap_err();
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (GbErrorKind::InvalidInput, "shared is defined outside this repository's config; remove it there")
+    );
     assert_eq!(r.git(&["remote", "get-url", "shared"]), "/nonexistent/shared.git", "untouched");
 }
 
@@ -256,7 +290,11 @@ async fn a_remote_from_an_included_file_is_removed_there() {
 fn a_key_with_no_value_reads_as_true() {
     let list = super::parse_config_list(b"remote.o.url\n/x.git\0remote.o.prune\0remote.o.mirror\0remote.o.tagopt\n\0");
     let pairs: Vec<(&str, &str)> = list.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    assert_eq!(pairs, [("remote.o.url", "/x.git"), ("remote.o.prune", "true"), ("remote.o.mirror", "true"), ("remote.o.tagopt", "")], "an empty value (`=`) stays empty");
+    assert_eq!(
+        pairs,
+        [("remote.o.url", "/x.git"), ("remote.o.prune", "true"), ("remote.o.mirror", "true"), ("remote.o.tagopt", "")],
+        "an empty value (`=`) stays empty"
+    );
 }
 
 /// A key written with no `=` in the file: undo writes it back as true, which git reads alike.
@@ -266,7 +304,8 @@ async fn a_valueless_key_comes_back_as_true() {
     let data = tempfile::tempdir().unwrap();
     let r = tracked();
     let config = r.path().join(".git/config");
-    let text = std::fs::read_to_string(&config).unwrap().replace("[remote \"origin\"]\n", "[remote \"origin\"]\n\tprune\n");
+    let text =
+        std::fs::read_to_string(&config).unwrap().replace("[remote \"origin\"]\n", "[remote \"origin\"]\n\tprune\n");
     std::fs::write(&config, text).unwrap();
     assert_eq!(r.git(&["config", "--bool", "remote.origin.prune"]), "true");
     let api = api(data.path());
@@ -279,7 +318,14 @@ async fn a_valueless_key_comes_back_as_true() {
 #[test]
 fn config_changes_keep_file_order_and_each_keys_values() {
     let kv = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
-    let before = kv(&[("core.bare", "false"), ("remote.o.url", "u"), ("remote.o.fetch", "a"), ("remote.o.pushurl", "p"), ("remote.o.fetch", "b"), ("branch.m.remote", "o")]);
+    let before = kv(&[
+        ("core.bare", "false"),
+        ("remote.o.url", "u"),
+        ("remote.o.fetch", "a"),
+        ("remote.o.pushurl", "p"),
+        ("remote.o.fetch", "b"),
+        ("branch.m.remote", "o"),
+    ]);
     let after = kv(&[("core.bare", "false")]);
     let c = super::config_changes(&before, &after);
     let keys: Vec<&str> = c.iter().map(|c| c.key.as_str()).collect();
@@ -290,7 +336,16 @@ fn config_changes_keep_file_order_and_each_keys_values() {
     assert!(!super::is_remote_key("remote.o.x.url", "o"), "remote o.x's");
     assert!(super::is_remote_key("remote.o.x.url", "o.x"));
     assert!(!super::is_remote_key("remote.or.url", "o"));
-    for (key, ok) in [("remote.o.fetch", true), ("remote.pushdefault", true), ("branch.a.b.remote", true), ("branch.x.merge", true), ("branch.x.pushremote", true), ("branch.x.rebase", false), ("remote.up.url", false), ("core.bare", false)] {
+    for (key, ok) in [
+        ("remote.o.fetch", true),
+        ("remote.pushdefault", true),
+        ("branch.a.b.remote", true),
+        ("branch.x.merge", true),
+        ("branch.x.pushremote", true),
+        ("branch.x.rebase", false),
+        ("remote.up.url", false),
+        ("core.bare", false),
+    ] {
         assert_eq!(super::removal_key(key, "o"), ok, "{key}");
     }
 }
@@ -370,6 +425,8 @@ async fn a_truly_missing_remote_is_not_found() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     // Names are exact and case-sensitive.
-    let e = call(&api, "removeRemote", json!({"repo": id, "worktree": wt(r.path()), "name": "staleremote"})).await.unwrap_err();
+    let e = call(&api, "removeRemote", json!({"repo": id, "worktree": wt(r.path()), "name": "staleremote"}))
+        .await
+        .unwrap_err();
     assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::NotFound, "No remote staleremote"));
 }

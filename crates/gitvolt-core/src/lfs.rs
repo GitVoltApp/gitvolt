@@ -41,7 +41,9 @@ pub fn parse_pointer(bytes: &[u8]) -> Option<Pointer> {
     let (mut oid, mut size) = (None, None);
     for line in lines {
         let (key, value) = line.split_once(' ')?;
-        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.') {
+        if key.is_empty()
+            || !key.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+        {
             return None;
         }
         match key {
@@ -93,12 +95,13 @@ pub fn names_lfs(attributes: &[u8]) -> bool {
 pub fn lfs_patterns(attributes: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(attributes);
     let rules = text.lines().map(str::trim).filter(|l| !l.starts_with('#'));
-    rules.filter_map(|l| {
-        let mut words = l.split_whitespace();
-        let pattern = words.next()?;
-        words.any(|a| a == "filter=lfs").then(|| pattern.to_string())
-    })
-    .collect()
+    rules
+        .filter_map(|l| {
+            let mut words = l.split_whitespace();
+            let pattern = words.next()?;
+            words.any(|a| a == "filter=lfs").then(|| pattern.to_string())
+        })
+        .collect()
 }
 
 /// The working tree's top `.gitattributes`' LFS patterns (`lfs_patterns`): where `git lfs track`
@@ -123,7 +126,8 @@ pub fn uses_lfs(repo: &gix::Repository) -> bool {
             }
         }
     }
-    let files = [repo.workdir().map(|w| w.join(".gitattributes")), Some(repo.common_dir().join("info").join("attributes"))];
+    let files =
+        [repo.workdir().map(|w| w.join(".gitattributes")), Some(repo.common_dir().join("info").join("attributes"))];
     if files.into_iter().flatten().any(|f| std::fs::read(f).is_ok_and(|b| names_lfs(&b))) {
         return true;
     }
@@ -137,7 +141,11 @@ pub fn default_remote(repo: &gix::Repository) -> Option<String> {
     let names: Vec<String> = repo.remote_names().into_iter().map(|n| n.to_string()).collect();
     let known = |n: String| names.contains(&n).then_some(n);
     let config = repo.config_snapshot();
-    let branch_remote = || crate::write::integrate::head_branch(repo).and_then(|b| config.string(format!("branch.{b}.remote").as_str())).map(|s| s.to_string());
+    let branch_remote = || {
+        crate::write::integrate::head_branch(repo)
+            .and_then(|b| config.string(format!("branch.{b}.remote").as_str()))
+            .map(|s| s.to_string())
+    };
     config
         .string("remote.lfsdefault")
         .map(|s| s.to_string())
@@ -205,7 +213,11 @@ pub struct LfsSide {
 /// whose `filter` is `lfs`.
 pub fn lfs_paths(out: &[u8]) -> Vec<String> {
     let fields: Vec<&[u8]> = out.split(|b| *b == 0).collect();
-    fields.chunks(3).filter(|t| t.len() == 3 && t[1] == b"filter" && t[2] == b"lfs").map(|t| String::from_utf8_lossy(t[0]).into_owned()).collect()
+    fields
+        .chunks(3)
+        .filter(|t| t.len() == 3 && t[1] == b"filter" && t[2] == b"lfs")
+        .map(|t| String::from_utf8_lossy(t[0]).into_owned())
+        .collect()
 }
 
 /// Which of `paths` LFS stores, by the worktree's attributes: one `check-attr` for them all.
@@ -229,8 +241,14 @@ pub async fn tracked(cli: &GitCli, root: &Path, paths: &[String]) -> Result<Vec<
 /// path, a glob with `/`, a leading `-` git-lfs would read as an option) is refused.
 pub fn check_pattern(pattern: &str) -> Result<(), GbError> {
     let ext = pattern.strip_prefix("*.").unwrap_or("");
-    let ok = !ext.is_empty() && ext.len() <= 64 && !ext.chars().any(|c| c.is_whitespace() || c.is_control() || "/\\*?[]!#\"'".contains(c));
-    if ok { Ok(()) } else { Err(GbError::new(GbErrorKind::InvalidInput, format!("not an extension pattern: {pattern:?}"))) }
+    let ok = !ext.is_empty()
+        && ext.len() <= 64
+        && !ext.chars().any(|c| c.is_whitespace() || c.is_control() || "/\\*?[]!#\"'".contains(c));
+    if ok {
+        Ok(())
+    } else {
+        Err(GbError::new(GbErrorKind::InvalidInput, format!("not an extension pattern: {pattern:?}")))
+    }
 }
 
 /// `path` as a git-lfs pattern (`--include`, `checkout`) that matches it alone: its wildmatch
@@ -238,7 +256,10 @@ pub fn check_pattern(pattern: &str) -> Result<(), GbError> {
 /// such a path is refused rather than widened to every file.
 pub fn include_pattern(path: &str) -> Result<String, GbError> {
     if path.is_empty() || path.contains(',') {
-        return Err(GbError::new(GbErrorKind::InvalidInput, format!("git-lfs can't download {path} on its own: its name has a comma")));
+        return Err(GbError::new(
+            GbErrorKind::InvalidInput,
+            format!("git-lfs can't download {path} on its own: its name has a comma"),
+        ));
     }
     let mut out = String::with_capacity(path.len() + 4);
     for c in path.chars() {
@@ -265,7 +286,8 @@ pub(crate) mod tests {
     fn parses_pointers_and_nothing_else() {
         let p = parse_pointer(pointer_text(OID, 12345).as_bytes()).unwrap();
         assert_eq!((p.oid.as_str(), p.size), (OID, 12345));
-        let ext = format!("version https://git-lfs.github.com/spec/v1\next-0-foo sha256:{OID}\noid sha256:{OID}\nsize 3\n");
+        let ext =
+            format!("version https://git-lfs.github.com/spec/v1\next-0-foo sha256:{OID}\noid sha256:{OID}\nsize 3\n");
         assert_eq!(parse_pointer(ext.as_bytes()).unwrap().size, 3, "extension lines are allowed");
         let hawser = format!("version https://hawser.github.com/spec/v1\noid sha256:{OID}\nsize 1\n");
         assert!(parse_pointer(hawser.as_bytes()).is_some());
@@ -357,8 +379,12 @@ pub(crate) mod tests {
     fn parses_versions_and_check_attr_output() {
         assert_eq!(parse_version("git-lfs/3.4.1 (GitHub; linux amd64; go 1.21.5)\n").as_deref(), Some("3.4.1"));
         assert_eq!(parse_version("git: 'lfs' is not a git command."), None);
-        assert_eq!(lfs_paths(b"a.psd\0filter\0lfs\0b.txt\0filter\0unspecified\0c.bin\0filter\0lfs\0"), ["a.psd", "c.bin"]);
-        let attrs = b"# *.zip filter=lfs\n*.psd filter=lfs diff=lfs merge=lfs -text\n*.txt text\n  assets/** filter=lfs\n";
+        assert_eq!(
+            lfs_paths(b"a.psd\0filter\0lfs\0b.txt\0filter\0unspecified\0c.bin\0filter\0lfs\0"),
+            ["a.psd", "c.bin"]
+        );
+        let attrs =
+            b"# *.zip filter=lfs\n*.psd filter=lfs diff=lfs merge=lfs -text\n*.txt text\n  assets/** filter=lfs\n";
         assert_eq!(lfs_patterns(attrs), ["*.psd", "assets/**"]);
         assert!(lfs_paths(b"").is_empty());
     }
@@ -382,10 +408,14 @@ pub(crate) mod tests {
     async fn tracked_paths_come_from_check_attr() {
         let r = TestRepo::new();
         r.write(".gitattributes", "*.psd filter=lfs diff=lfs merge=lfs -text\nassets/** filter=lfs\n");
-        let cli = GitCli::new(std::sync::Arc::new(crate::log::CommandLog::new(10))).with_env(crate::testing::isolated_git_env());
+        let cli = GitCli::new(std::sync::Arc::new(crate::log::CommandLog::new(10)))
+            .with_env(crate::testing::isolated_git_env());
         let paths = ["a.psd", "b.txt", "assets/x.bin", "deep/c.psd"].map(String::from);
         assert_eq!(tracked(&cli, r.path(), &paths).await.unwrap(), ["a.psd", "assets/x.bin", "deep/c.psd"]);
         assert!(tracked(&cli, r.path(), &[]).await.unwrap().is_empty());
-        assert_eq!(tracked(&cli, r.path(), &["../x.psd".to_string()]).await.unwrap_err().kind, GbErrorKind::InvalidInput);
+        assert_eq!(
+            tracked(&cli, r.path(), &["../x.psd".to_string()]).await.unwrap_err().kind,
+            GbErrorKind::InvalidInput
+        );
     }
 }

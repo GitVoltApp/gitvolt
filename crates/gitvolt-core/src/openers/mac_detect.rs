@@ -9,7 +9,7 @@
 //! Plain file checks only, so the tests run on any Unix (on fake folders); `MacEnv::from_system`
 //! reads the real environment on macOS.
 
-use super::{find_in_path, is_executable, ArgStyle, ExecArg, Opener, OpenerKind, JETBRAINS};
+use super::{ArgStyle, ExecArg, JETBRAINS, Opener, OpenerKind, find_in_path, is_executable};
 use std::path::PathBuf;
 
 /// Where detection looks. `from_system` reads the real environment; tests build their own.
@@ -28,9 +28,15 @@ pub struct MacEnv {
 impl MacEnv {
     #[cfg(target_os = "macos")]
     pub fn from_system() -> Self {
-        let path = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).collect()).unwrap_or_default();
+        let path = std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).collect())
+            .unwrap_or_default();
         let home = crate::paths::home_dir();
-        let applications = home.iter().map(|h| h.join("Applications")).chain(["/Applications".into(), "/System/Applications".into()]).collect();
+        let applications = home
+            .iter()
+            .map(|h| h.join("Applications"))
+            .chain(["/Applications".into(), "/System/Applications".into()])
+            .collect();
         Self { path, home, applications, open: "/usr/bin/open".into() }
     }
 }
@@ -53,7 +59,8 @@ fn jetbrains_bundles(env: &MacEnv) -> Vec<(&'static str, PathBuf)> {
     let mut out: Vec<(&'static str, PathBuf)> = Vec::new();
     for dir in &env.applications {
         let Ok(entries) = std::fs::read_dir(dir) else { continue };
-        let mut apps: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "app")).collect();
+        let mut apps: Vec<PathBuf> =
+            entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "app")).collect();
         apps.sort();
         for app in apps {
             for (key, _) in JETBRAINS {
@@ -79,9 +86,24 @@ pub fn detect(env: &MacEnv) -> Vec<Opener> {
     fn electron_bin(name: &str) -> [&str; 5] {
         ["Contents", "Resources", "app", "bin", name]
     }
-    add("vscode", "VS Code", in_path(&["code"]).or_else(|| in_bundle(env, "Visual Studio Code.app", &electron_bin("code"))), ArgStyle::VsCode);
-    add("cursor", "Cursor", in_path(&["cursor"]).or_else(|| in_bundle(env, "Cursor.app", &electron_bin("cursor"))), ArgStyle::VsCode);
-    add("vscodium", "VSCodium", in_path(&["codium"]).or_else(|| in_bundle(env, "VSCodium.app", &electron_bin("codium"))), ArgStyle::VsCode);
+    add(
+        "vscode",
+        "VS Code",
+        in_path(&["code"]).or_else(|| in_bundle(env, "Visual Studio Code.app", &electron_bin("code"))),
+        ArgStyle::VsCode,
+    );
+    add(
+        "cursor",
+        "Cursor",
+        in_path(&["cursor"]).or_else(|| in_bundle(env, "Cursor.app", &electron_bin("cursor"))),
+        ArgStyle::VsCode,
+    );
+    add(
+        "vscodium",
+        "VSCodium",
+        in_path(&["codium"]).or_else(|| in_bundle(env, "VSCodium.app", &electron_bin("codium"))),
+        ArgStyle::VsCode,
+    );
 
     // JetBrains: the Toolbox's shell scripts (when enabled), else a launcher on PATH, else the
     // IDE's own bundle.
@@ -90,22 +112,51 @@ pub fn detect(env: &MacEnv) -> Vec<Opener> {
     for (key, name) in JETBRAINS {
         let script = scripts.as_ref().map(|s| s.join(key)).filter(|p| is_executable(p));
         let from_bundle = || bundles.iter().find(|(k, _)| k == key).map(|(_, exe)| exe.clone());
-        add(&format!("jetbrains-{key}"), name, script.or_else(|| in_path(&[key])).or_else(from_bundle), ArgStyle::JetBrains);
+        add(
+            &format!("jetbrains-{key}"),
+            name,
+            script.or_else(|| in_path(&[key])).or_else(from_bundle),
+            ArgStyle::JetBrains,
+        );
     }
 
-    add("sublime", "Sublime Text", in_path(&["subl"]).or_else(|| in_bundle(env, "Sublime Text.app", &["Contents", "SharedSupport", "bin", "subl"])), ArgStyle::PathColonLine);
-    add("zed", "Zed", in_path(&["zed"]).or_else(|| in_bundle(env, "Zed.app", &["Contents", "MacOS", "cli"])), ArgStyle::PathColonLine);
+    add(
+        "sublime",
+        "Sublime Text",
+        in_path(&["subl"])
+            .or_else(|| in_bundle(env, "Sublime Text.app", &["Contents", "SharedSupport", "bin", "subl"])),
+        ArgStyle::PathColonLine,
+    );
+    add(
+        "zed",
+        "Zed",
+        in_path(&["zed"]).or_else(|| in_bundle(env, "Zed.app", &["Contents", "MacOS", "cli"])),
+        ArgStyle::PathColonLine,
+    );
 
     // No launcher: `open -a <bundle> <file>`, no line.
-    for (id, name, app) in [("bbedit", "BBEdit", "BBEdit.app"), ("nova", "Nova", "Nova.app"), ("textmate", "TextMate", "TextMate.app"), ("textedit", "TextEdit", "TextEdit.app")] {
-        let args = |b: PathBuf| ArgStyle::Exec(vec![ExecArg::Literal("-a".into()), ExecArg::Literal(b.into_os_string()), ExecArg::File]);
+    for (id, name, app) in [
+        ("bbedit", "BBEdit", "BBEdit.app"),
+        ("nova", "Nova", "Nova.app"),
+        ("textmate", "TextMate", "TextMate.app"),
+        ("textedit", "TextEdit", "TextEdit.app"),
+    ] {
+        let args = |b: PathBuf| {
+            ArgStyle::Exec(vec![ExecArg::Literal("-a".into()), ExecArg::Literal(b.into_os_string()), ExecArg::File])
+        };
         if let Some(b) = bundle(env, app).filter(|_| !found.iter().any(|o| o.id == id)) {
             found.push(Opener::new(id, name, OpenerKind::Editor, env.open.clone(), args(b)));
         }
     }
     found.sort_by_key(super::rank);
 
-    found.push(Opener::new("file-manager", "Finder", OpenerKind::FileManager, env.open.clone(), ArgStyle::FinderReveal));
+    found.push(Opener::new(
+        "file-manager",
+        "Finder",
+        OpenerKind::FileManager,
+        env.open.clone(),
+        ArgStyle::FinderReveal,
+    ));
     found
 }
 
@@ -119,7 +170,11 @@ mod tests {
         MacEnv {
             path: vec![root.join("bin")],
             home: Some(root.join("home")),
-            applications: vec![root.join("home/Applications"), root.join("Applications"), root.join("System/Applications")],
+            applications: vec![
+                root.join("home/Applications"),
+                root.join("Applications"),
+                root.join("System/Applications"),
+            ],
             open: "/usr/bin/open".into(),
         }
     }
@@ -157,15 +212,18 @@ mod tests {
         // A bundle without its launcher (a damaged install) isn't an editor.
         app(&root.join("Applications/VSCodium.app"));
         let found = detect(&env(root));
-        assert_eq!(summary(&found), [
-            ("vscode", "VS Code", root.join("bin/code")),
-            ("sublime", "Sublime Text", root.join("Applications/Sublime Text.app/Contents/SharedSupport/bin/subl")),
-            ("zed", "Zed", root.join("Applications/Zed.app/Contents/MacOS/cli")),
-            ("cursor", "Cursor", root.join("home/Applications/Cursor.app/Contents/Resources/app/bin/cursor")),
-            ("nova", "Nova", PathBuf::from("/usr/bin/open")),
-            ("textedit", "TextEdit", PathBuf::from("/usr/bin/open")),
-            ("file-manager", "Finder", PathBuf::from("/usr/bin/open")),
-        ]);
+        assert_eq!(
+            summary(&found),
+            [
+                ("vscode", "VS Code", root.join("bin/code")),
+                ("sublime", "Sublime Text", root.join("Applications/Sublime Text.app/Contents/SharedSupport/bin/subl")),
+                ("zed", "Zed", root.join("Applications/Zed.app/Contents/MacOS/cli")),
+                ("cursor", "Cursor", root.join("home/Applications/Cursor.app/Contents/Resources/app/bin/cursor")),
+                ("nova", "Nova", PathBuf::from("/usr/bin/open")),
+                ("textedit", "TextEdit", PathBuf::from("/usr/bin/open")),
+                ("file-manager", "Finder", PathBuf::from("/usr/bin/open")),
+            ]
+        );
     }
 
     #[test]
@@ -177,7 +235,8 @@ mod tests {
         executable(&root.join("bin/subl"));
         app(&root.join("System/Applications/TextEdit.app"));
         let found = detect(&env(root));
-        let open = |id: &str, line| args(&found.iter().find(|o| o.id == id).unwrap().command(Path::new("/r/a b.php"), line));
+        let open =
+            |id: &str, line| args(&found.iter().find(|o| o.id == id).unwrap().command(Path::new("/r/a b.php"), line));
         assert_eq!(open("vscode", Some(12)), ["-g", "/r/a b.php:12"]);
         assert_eq!(open("jetbrains-phpstorm", Some(7)), ["--line", "7", "/r/a b.php"]);
         assert_eq!(open("sublime", Some(3)), ["/r/a b.php:3"]);
@@ -199,12 +258,19 @@ mod tests {
         executable(&root.join("Applications/IntelliJ IDEA CE.app/Contents/MacOS/idea"));
         executable(&root.join("Applications/PyCharm CE.app/Contents/MacOS/pycharm"));
         let found = detect(&env(root));
-        assert_eq!(summary(&found), [
-            ("jetbrains-idea", "IntelliJ IDEA", root.join("home/Applications/IntelliJ IDEA Ultimate.app/Contents/MacOS/idea")),
-            ("jetbrains-phpstorm", "PhpStorm", scripts.join("phpstorm")),
-            ("jetbrains-webstorm", "WebStorm", root.join("bin/webstorm")),
-            ("jetbrains-pycharm", "PyCharm", root.join("Applications/PyCharm CE.app/Contents/MacOS/pycharm")),
-            ("file-manager", "Finder", PathBuf::from("/usr/bin/open")),
-        ]);
+        assert_eq!(
+            summary(&found),
+            [
+                (
+                    "jetbrains-idea",
+                    "IntelliJ IDEA",
+                    root.join("home/Applications/IntelliJ IDEA Ultimate.app/Contents/MacOS/idea")
+                ),
+                ("jetbrains-phpstorm", "PhpStorm", scripts.join("phpstorm")),
+                ("jetbrains-webstorm", "WebStorm", root.join("bin/webstorm")),
+                ("jetbrains-pycharm", "PyCharm", root.join("Applications/PyCharm CE.app/Contents/MacOS/pycharm")),
+                ("file-manager", "Finder", PathBuf::from("/usr/bin/open")),
+            ]
+        );
     }
 }

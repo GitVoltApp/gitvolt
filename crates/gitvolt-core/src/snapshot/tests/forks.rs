@@ -24,7 +24,14 @@ async fn fork(r: &TestRepo, opts: BuildOptions) -> Option<ForkPayload> {
     build(r, opts).await.fork
 }
 
-fn fork_payload_of(fork: &str, original: &str, detected_by: ForkDetection, trunk: Option<&str>, fork_trunk: &str, trunk_branches: &[&str]) -> Option<ForkPayload> {
+fn fork_payload_of(
+    fork: &str,
+    original: &str,
+    detected_by: ForkDetection,
+    trunk: Option<&str>,
+    fork_trunk: &str,
+    trunk_branches: &[&str],
+) -> Option<ForkPayload> {
     Some(ForkPayload {
         fork: fork.into(),
         original: original.into(),
@@ -48,14 +55,32 @@ async fn in_a_fork_the_original_projects_trunk_is_pinned_not_the_forks() {
     r.git(&["remote", "add", "upstream", r.root().join("upstream.git").to_str().unwrap()]);
     // upstream not fetched yet: no trunk of its own to pin, so origin's as before.
     assert_eq!(pins(&r, BuildOptions::default()).await, ["refs/heads/main", "refs/remotes/origin/main"]);
-    let unfetched = fork_payload_of("origin", "upstream", ForkDetection::UpstreamRemote, None, "refs/remotes/origin/main", &["refs/heads/main"]);
+    let unfetched = fork_payload_of(
+        "origin",
+        "upstream",
+        ForkDetection::UpstreamRemote,
+        None,
+        "refs/remotes/origin/main",
+        &["refs/heads/main"],
+    );
     assert_eq!(fork(&r, BuildOptions::default()).await, unfetched);
 
     r.git(&["update-ref", "refs/remotes/upstream/main", "HEAD"]);
     let upstream_pair = ["refs/remotes/upstream/main", "refs/heads/main"];
-    assert_eq!(pins(&r, BuildOptions::default()).await, upstream_pair, "main tracking origin/main pairs with upstream/main");
+    assert_eq!(
+        pins(&r, BuildOptions::default()).await,
+        upstream_pair,
+        "main tracking origin/main pairs with upstream/main"
+    );
     r.git(&["branch", "-q", "--track", "feature", "origin/main"]);
-    let expected = fork_payload_of("origin", "upstream", ForkDetection::UpstreamRemote, Some("refs/remotes/upstream/main"), "refs/remotes/origin/main", &["refs/heads/feature", "refs/heads/main"]);
+    let expected = fork_payload_of(
+        "origin",
+        "upstream",
+        ForkDetection::UpstreamRemote,
+        Some("refs/remotes/upstream/main"),
+        "refs/remotes/origin/main",
+        &["refs/heads/feature", "refs/heads/main"],
+    );
     assert_eq!(fork(&r, BuildOptions::default()).await, expected);
     // Explicit pins are unchanged: origin/main pairs with main, which tracks it.
     assert_eq!(pins(&r, pin("refs/remotes/origin/main")).await, ["refs/heads/main", "refs/remotes/origin/main"]);
@@ -70,7 +95,14 @@ async fn in_a_fork_the_original_projects_trunk_is_pinned_not_the_forks() {
     r.switch("feature");
     r.git(&["branch", "-q", "-D", "main"]);
     assert_eq!(pins(&r, BuildOptions::default()).await, ["refs/remotes/upstream/main"]);
-    let no_main = fork_payload_of("origin", "upstream", ForkDetection::UpstreamRemote, Some("refs/remotes/upstream/main"), "refs/remotes/origin/main", &["refs/heads/feature"]);
+    let no_main = fork_payload_of(
+        "origin",
+        "upstream",
+        ForkDetection::UpstreamRemote,
+        Some("refs/remotes/upstream/main"),
+        "refs/remotes/origin/main",
+        &["refs/heads/feature"],
+    );
     assert_eq!(fork(&r, BuildOptions::default()).await, no_main);
 }
 
@@ -87,7 +119,17 @@ async fn a_fork_by_the_forges_data_pins_the_parent_remotes_trunk() {
     assert_eq!(fork(&r, BuildOptions::default()).await, None);
     let opts = || parents(&[("origin", "project")]);
     assert_eq!(pins(&r, opts()).await, ["refs/remotes/project/main", "refs/heads/main"]);
-    assert_eq!(fork(&r, opts()).await, fork_payload_of("origin", "project", ForkDetection::Forge, Some("refs/remotes/project/main"), "refs/remotes/origin/main", &["refs/heads/main"]));
+    assert_eq!(
+        fork(&r, opts()).await,
+        fork_payload_of(
+            "origin",
+            "project",
+            ForkDetection::Forge,
+            Some("refs/remotes/project/main"),
+            "refs/remotes/origin/main",
+            &["refs/heads/main"]
+        )
+    );
 }
 
 /// A maintainer's clone: origin is the project, `alice` a contributor's fork of it. The forge
@@ -181,5 +223,8 @@ async fn cached_fork_data_makes_the_parent_remote_the_root() {
     assert_eq!(pins(&r, parents(&[("upstream", "origin")])).await, ["refs/remotes/origin/main", "refs/heads/main"]);
     // A parent that isn't one of the remotes changes nothing: upstream is the root, and `up`
     // tracks upstream/main.
-    assert_eq!(pins(&r, parents(&[("upstream", "someone-else")])).await, ["refs/remotes/upstream/main", "refs/heads/up"]);
+    assert_eq!(
+        pins(&r, parents(&[("upstream", "someone-else")])).await,
+        ["refs/remotes/upstream/main", "refs/heads/up"]
+    );
 }

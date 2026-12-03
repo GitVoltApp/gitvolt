@@ -1,5 +1,5 @@
 use super::*;
-use crate::orbital::corpus::{subject_ok, FEATURES};
+use crate::orbital::corpus::{FEATURES, subject_ok};
 
 const CORPUS: &str = r#"#file crates/x/src/lib.rs
 #header v1 @first
@@ -59,13 +59,22 @@ fn features_parse_with_assets_and_descriptions() {
     assert_eq!(f.len(), 3);
     assert_eq!((f[0].fate.clone(), f[0].branch()), (Fate::Direct, "chore/first".to_string()));
     assert_eq!(f[1].description, ["Faster now.", "Really."]);
-    assert_eq!((f[0].assets[0].path.as_str(), f[0].assets[0].version, f[0].assets[0].message.as_str()), ("assets/a.png", 1, "Draw a"));
+    assert_eq!(
+        (f[0].assets[0].path.as_str(), f[0].assets[0].version, f[0].assets[0].message.as_str()),
+        ("assets/a.png", 1, "Draw a")
+    );
     assert_eq!(f[1].author, "teodor");
     assert_eq!(f[1].branch(), "feature/second");
     assert!(parse_features("x | feature | nobody | 1 | main | merged | T\n").is_err());
     assert!(parse_features("x | feature | ilse | 1 | main | sideways | T\n").is_err());
-    assert!(parse_features("x | feature | ilse | 1 | main | merged | T\nx | fix | ilse | 2 | main | merged | U\n").unwrap_err().contains("twice"));
-    assert!(parse_features("x | feature | ilse | 1 | main | merged | T\n  later: soon\n").unwrap_err().contains("later"));
+    assert!(
+        parse_features("x | feature | ilse | 1 | main | merged | T\nx | fix | ilse | 2 | main | merged | U\n")
+            .unwrap_err()
+            .contains("twice")
+    );
+    assert!(
+        parse_features("x | feature | ilse | 1 | main | merged | T\n  later: soon\n").unwrap_err().contains("later")
+    );
     assert_eq!(parse_features("x | feature | ilse | 1 | main | unpushed:2 | T\n").unwrap()[0].fate, Fate::Unpushed(2));
 }
 
@@ -73,7 +82,10 @@ fn features_parse_with_assets_and_descriptions() {
 fn headers_and_constants_ride_with_the_next_messaged_step() {
     let p = plans();
     assert_eq!(subjects(&p[0]), ["Add go", "Draw a", "Write the readme"]);
-    assert_eq!(keys(&p[0].steps[0]), ["crates/x/src/lib.rs#header", "crates/x/src/lib.rs#const:SPEED", "crates/x/src/lib.rs#item:go"]);
+    assert_eq!(
+        keys(&p[0].steps[0]),
+        ["crates/x/src/lib.rs#header", "crates/x/src/lib.rs#const:SPEED", "crates/x/src/lib.rs#item:go"]
+    );
     assert_eq!(p[0].steps[1].edits[0].value, Some(Value::Bytes(stub("assets/a.png", 1))));
     let second = &p[1].steps;
     assert_eq!(second.len(), 1, "no constant of its own, so no review step");
@@ -104,7 +116,10 @@ fn a_review_step_retunes_one_of_the_features_constants() {
 fn a_review_keeps_the_features_direction_and_skips_quoted_and_sizing_constants() {
     let corpus = "#file a.rs\n#header v1 @start\n//! A.\n#const RANGE v1 @start\npub const RANGE: u32 = 400;\n#const RANGE v2 @f\npub const RANGE: u32 = 300;\n#const BELT v1 @f\npub const BELT: u32 = 24;\n#const BUFFER_CAPACITY v1 @f\npub const BUFFER_CAPACITY: u32 = 64;\n#item a v1 @start \"Add a\"\npub fn a() {}\n#item a v2 @f \"Thin the belt to 24 rocks\"\npub fn a() {\n    1;\n}\n";
     let corpus = Corpus::from_sources(&[("t.txt", corpus)]).unwrap();
-    let features = parse_features("start | chore | ilse | 1 | main | direct | Start\nf | feature | ilse | 1 | main | merged | F\n").unwrap();
+    let features = parse_features(
+        "start | chore | ilse | 1 | main | direct | Start\nf | feature | ilse | 1 | main | merged | F\n",
+    )
+    .unwrap();
     let messages = Messages::parse(REVIEW).unwrap();
     let mut seen = 0;
     for seed in 0..60 {
@@ -131,15 +146,25 @@ fn features_built_elsewhere_plan_no_steps() {
     let features = "tag-v010 | chore | rafe | 4 | main | merged | Tag v0.1.0\n  later: release\nroute-stops | feature | wen | 38 | main | merged | Show the next stop\n  later: unwritten\nhud-polish | feature | kasimir | 39 | main | irebase | Polish the HUD\nfirst | chore | ilse | 1 | main | direct | Start X\n";
     let p = plan_of(CORPUS, features).unwrap();
     let deferred: Vec<(Option<Deferred>, usize)> = p.iter().map(|p| (p.feature.deferred(), p.steps.len())).collect();
-    assert_eq!(deferred, [(Some(Deferred::Release), 0), (Some(Deferred::Unwritten), 0), (Some(Deferred::Special), 0), (None, 2)]);
+    assert_eq!(
+        deferred,
+        [(Some(Deferred::Release), 0), (Some(Deferred::Unwritten), 0), (Some(Deferred::Special), 0), (None, 2)]
+    );
     assert!(p[..3].iter().all(|p| p.keys.is_empty()));
-    assert!(plan_of(CORPUS, "tag-v020 | chore | rafe | 7 | main | merged | Tag v0.2.0\n").is_err(), "an empty feature needs its later: line");
+    assert!(
+        plan_of(CORPUS, "tag-v020 | chore | rafe | 7 | main | merged | Tag v0.2.0\n").is_err(),
+        "an empty feature needs its later: line"
+    );
 }
 
 #[test]
 fn versions_sharing_a_subject_make_one_commit_across_files() {
     let corpus = "#file a.rs\n#header v1 @f\n//! A.\n#item one v1 @f \"Add the pair\"\npub fn one() {}\n#item two v1 @f \"Add two\"\npub fn two() {}\n#file b.md\n#whole v1 @f \"Add the pair\\n\\nWith a body.\"\nb\n";
-    let p = plan_of(corpus, &format!("{F}  asset c.png v1 \"Add the pair\"\n  asset d.png v1 \"Draw d\"\n  asset d.png v2 \"Draw d\"\n")).unwrap();
+    let p = plan_of(
+        corpus,
+        &format!("{F}  asset c.png v1 \"Add the pair\"\n  asset d.png v1 \"Draw d\"\n  asset d.png v2 \"Draw d\"\n"),
+    )
+    .unwrap();
     assert_eq!(subjects(&p[0]), ["Add the pair", "Draw d", "Add two"]);
     assert_eq!(p[0].steps[0].message, "Add the pair\n\nWith a body.", "the message with a body wins");
     assert_eq!(keys(&p[0].steps[0]), ["a.rs#header", "a.rs#item:one", "b.md", "c.png"]);
@@ -153,7 +178,11 @@ fn a_blocks_versions_keep_their_order_across_steps() {
     let corpus = "#file a.rs\n#header v1 @f\n//! A.\n#item q v1 @f \"Second\"\npub fn q() {}\n#item p v1 @f \"First\"\npub fn p() {}\n#item p v2 @f \"Second\"\npub fn p() {\n    q();\n}\n";
     let p = plan_of(corpus, F).unwrap();
     assert_eq!(subjects(&p[0]), ["First", "Second"]);
-    assert_eq!(keys(&p[0].steps[0]), ["a.rs#header", "a.rs#item:p"], "the header rides with the first step in its file");
+    assert_eq!(
+        keys(&p[0].steps[0]),
+        ["a.rs#header", "a.rs#item:p"],
+        "the header rides with the first step in its file"
+    );
     // Two blocks whose versions need the steps in opposite orders can't be planned.
     let tangled = "#file a.rs\n#header v1 @f\n//! A.\n#item p v1 @f \"One\"\npub fn p() {}\n#item p v2 @f \"Two\"\npub fn p() {\n    1;\n}\n#item q v1 @f \"Two\"\npub fn q() {}\n#item q v2 @f \"One\"\npub fn q() {\n    1;\n}\n";
     let err = plan_of(tangled, F).unwrap_err();
@@ -165,8 +194,15 @@ fn a_step_comes_after_the_items_modules_and_crates_it_uses() {
     let corpus = "#file crates/g/Cargo.toml\n#whole v1 @start \"Add the manifest\"\n[dependencies]\nglam = { workspace = true }\n#whole v2 @f \"Add gilrs\"\n[dependencies]\ngilrs = { workspace = true }\nglam = { workspace = true }\n#file crates/g/src/main.rs\n#header v1 @start\n//! G.\n#header v2 @f\n//! G.\n\nmod pad;\n\nuse gilrs::Gilrs;\nuse pad::Stick;\n#item run v1 @start \"Run\"\nfn run() {}\n#item run v2 @f \"Steer with the stick\"\nfn run() {\n    let _ = Stick::read(Gilrs::new());\n}\n#file crates/g/src/pad.rs\n#header v1 @f\n//! The pad.\n#item Stick v1 @f \"Read the stick\"\npub struct Stick;\n";
     let p = plan_of(corpus, &format!("start | chore | ilse | 1 | main | direct | Start\n{F}")).unwrap();
     assert_eq!(subjects(&p[1]), ["Add gilrs", "Read the stick", "Steer with the stick"]);
-    assert_eq!(keys(&p[1].steps[1]), ["crates/g/src/main.rs#header", "crates/g/src/pad.rs#header", "crates/g/src/pad.rs#item:Stick"]);
-    assert_eq!(p[1].steps[1].edits[0].value, Some(Value::Tuned(2, "//! G.\n\nmod pad;\n".into())), "`mod pad;` comes with pad.rs, nothing else yet");
+    assert_eq!(
+        keys(&p[1].steps[1]),
+        ["crates/g/src/main.rs#header", "crates/g/src/pad.rs#header", "crates/g/src/pad.rs#item:Stick"]
+    );
+    assert_eq!(
+        p[1].steps[1].edits[0].value,
+        Some(Value::Tuned(2, "//! G.\n\nmod pad;\n".into())),
+        "`mod pad;` comes with pad.rs, nothing else yet"
+    );
     assert_eq!(p[1].steps[2].edits[0].value, Some(Value::Version(2)), "the imports come with their first use");
 }
 
@@ -195,10 +231,13 @@ fn messageless_versions_alone_make_one_step_named_by_the_feature() {
 
 #[test]
 fn headers_parse_and_cut_back_to_shape() {
-    let h = parse_header("//! X.\n\npub mod a;\n\npub use a::{A, B};\nuse crate::b::{self, C as D};\nuse glam::Vec2;\n");
+    let h =
+        parse_header("//! X.\n\npub mod a;\n\npub use a::{A, B};\nuse crate::b::{self, C as D};\nuse glam::Vec2;\n");
     assert!(matches!(&h[2], Line::Mod { name: "a", .. }));
     assert!(matches!(&h[4], Line::Use { public: true, prefix: "a", names, .. } if names == &["A", "B"]));
-    assert!(matches!(&h[5], Line::Use { public: false, prefix: "crate::b", names, .. } if names == &["self", "C as D"]));
+    assert!(
+        matches!(&h[5], Line::Use { public: false, prefix: "crate::b", names, .. } if names == &["self", "C as D"])
+    );
     assert_eq!((bound("crate::b", "self"), bound("crate::b", "C as D")), ("b", "D"));
     assert_eq!(use_line(false, "glam", &["Vec2"]), "use glam::Vec2;");
     assert_eq!(use_line(true, "a", &["A", "B"]), "pub use a::{A, B};");
@@ -206,7 +245,10 @@ fn headers_parse_and_cut_back_to_shape() {
     assert_eq!(module_of("crates/x/src/ship.rs"), Some(("crates/x/src/", "ship")));
     assert_eq!(module_of("crates/x/src/lib.rs"), None);
     assert_eq!(module_paths("crates/g/src/app.rs", "hud"), ["crates/g/src/app/hud.rs", "crates/g/src/app/hud/mod.rs"]);
-    assert_eq!(deps("[package]\nname = \"x\"\n\n[dependencies]\norbital-core = { workspace = true }\nlog.workspace = true\n"), BTreeSet::from(["orbital_core".to_string(), "log".to_string()]));
+    assert_eq!(
+        deps("[package]\nname = \"x\"\n\n[dependencies]\norbital-core = { workspace = true }\nlog.workspace = true\n"),
+        BTreeSet::from(["orbital_core".to_string(), "log".to_string()])
+    );
 }
 
 #[test]
@@ -264,10 +306,17 @@ fn a_new_feature_leaves_the_others_reviews_alone() {
     let messages = Messages::load();
     let features = parse_features(FEATURES).unwrap();
     let mut more = features.clone();
-    more.insert(3, parse_features("extra | feature | ilse | 1 | main | merged | Add an extra\n  later: unwritten\n").unwrap().remove(0));
+    more.insert(
+        3,
+        parse_features("extra | feature | ilse | 1 | main | merged | Add an extra\n  later: unwritten\n")
+            .unwrap()
+            .remove(0),
+    );
     let a = plan(&corpus, &features, &messages, &stub, &mut Rng::new(9)).unwrap();
     let b = plan(&corpus, &more, &messages, &stub, &mut Rng::new(9)).unwrap();
-    let show = |p: &[FeaturePlan]| p.iter().filter(|p| p.feature.slug != "extra").map(|p| format!("{:?}", p.steps)).collect::<Vec<_>>();
+    let show = |p: &[FeaturePlan]| {
+        p.iter().filter(|p| p.feature.slug != "extra").map(|p| format!("{:?}", p.steps)).collect::<Vec<_>>()
+    };
     assert_eq!(show(&a), show(&b));
 }
 
@@ -302,7 +351,8 @@ fn every_intermediate_step_resolves() {
                 if k > 0 && per_step[k - 1].contains(prob) {
                     continue;
                 }
-                let line = format!("{} [step {}/{} {:?}]: {prob}", f.slug, k + 1, p.steps.len(), subject(&p.steps[k].message));
+                let line =
+                    format!("{} [step {}/{} {:?}]: {prob}", f.slug, k + 1, p.steps.len(), subject(&p.steps[k].message));
                 if end.contains(prob) { persistent.push(line) } else { transient.push(line) }
             }
         }
@@ -311,7 +361,12 @@ fn every_intermediate_step_resolves() {
         }
     }
     assert!(transient.is_empty(), "steps that don't build ({}):\n  {}", transient.len(), transient.join("\n  "));
-    assert!(persistent.is_empty(), "features that leave main not building ({}):\n  {}", persistent.len(), persistent.join("\n  "));
+    assert!(
+        persistent.is_empty(),
+        "features that leave main not building ({}):\n  {}",
+        persistent.len(),
+        persistent.join("\n  ")
+    );
 }
 
 #[test]

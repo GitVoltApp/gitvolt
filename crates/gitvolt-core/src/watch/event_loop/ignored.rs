@@ -4,13 +4,13 @@
 //! asked about once (`git check-ignore`); an ignored one's writes are dropped from then on, as
 //! they arrive (`Shared::all_ignored`), so an idle app neither runs git nor wakes for them.
 
-use crate::git::GitInvocation;
+use super::{Batch, Loop};
 use crate::events::ChangeKind;
+use crate::git::GitInvocation;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::time::Instant;
-use super::{Batch, Loop};
 
 /// How long an answer holds: a global excludes file or `info/exclude` changes unseen, so an
 /// ignored file is asked about again this often while its writes keep coming.
@@ -34,9 +34,12 @@ impl Loop {
             return;
         }
         let now = Instant::now();
-        let stale = batch.excludes || batch.topology || batch.kinds.contains(&ChangeKind::Config) || !batch.urgent.is_empty();
+        let stale =
+            batch.excludes || batch.topology || batch.kinds.contains(&ChangeKind::Config) || !batch.urgent.is_empty();
         let before = self.ignore.len();
-        self.ignore.retain(|_, a| !stale && a.ignored.len() <= IGNORE_MAX && a.since.is_none_or(|t| now.duration_since(t) < IGNORE_TTL));
+        self.ignore.retain(|_, a| {
+            !stale && a.ignored.len() <= IGNORE_MAX && a.since.is_none_or(|t| now.duration_since(t) < IGNORE_TTL)
+        });
         let mut changed = self.ignore.len() != before;
         for (root, touched) in batch.touched.clone() {
             if batch.urgent.contains(&root) {
@@ -44,7 +47,10 @@ impl Loop {
             }
             let ran = self.runs.get(&root).map(|r| &r.touched);
             let answers = self.ignore.entry(root.clone()).or_default();
-            let ask: Vec<&String> = touched.iter().filter(|p| !p.is_empty() && !answers.ignored.contains_key(*p) && ran.is_some_and(|r| r.contains(*p))).collect();
+            let ask: Vec<&String> = touched
+                .iter()
+                .filter(|p| !p.is_empty() && !answers.ignored.contains_key(*p) && ran.is_some_and(|r| r.contains(*p)))
+                .collect();
             if !ask.is_empty() {
                 let found = check_ignore(&self.cli, &root, &ask).await;
                 let answers = self.ignore.entry(root.clone()).or_default();
@@ -55,7 +61,8 @@ impl Loop {
                 changed = true;
             }
             let answers = &self.ignore[&root];
-            let kept: BTreeSet<String> = touched.into_iter().filter(|p| answers.ignored.get(p) != Some(&true)).collect();
+            let kept: BTreeSet<String> =
+                touched.into_iter().filter(|p| answers.ignored.get(p) != Some(&true)).collect();
             if kept.is_empty() {
                 batch.touched.remove(&root);
                 batch.status.remove(&root);
@@ -68,7 +75,11 @@ impl Loop {
             batch.kinds.remove(&ChangeKind::Worktree);
         }
         if changed {
-            let files: HashSet<PathBuf> = self.ignore.iter().flat_map(|(root, a)| a.ignored.iter().filter(|(_, i)| **i).map(move |(p, _)| native(root, p))).collect();
+            let files: HashSet<PathBuf> = self
+                .ignore
+                .iter()
+                .flat_map(|(root, a)| a.ignored.iter().filter(|(_, i)| **i).map(move |(p, _)| native(root, p)))
+                .collect();
             *self.shared.ignored.write().expect("ignored poisoned") = files;
         }
     }
@@ -85,7 +96,12 @@ async fn check_ignore(cli: &crate::git::GitCli, root: &Path, paths: &[&String]) 
     // Exit 1: none of them is ignored.
     let inv = GitInvocation::new(root, ["check-ignore", "-z", "--stdin"]).stdin(input).ok_exit(1);
     match cli.run(inv).await {
-        Ok(out) => out.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect(),
+        Ok(out) => out
+            .stdout
+            .split(|b| *b == 0)
+            .filter(|p| !p.is_empty())
+            .map(|p| String::from_utf8_lossy(p).into_owned())
+            .collect(),
         Err(e) => {
             tracing::debug!("check-ignore in {} failed: {}", root.display(), e.message);
             HashSet::new()

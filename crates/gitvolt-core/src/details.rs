@@ -1,21 +1,22 @@
 //! Commit details for the right panel, and the parsed remotes that forge links are
 //! built from (no network). The message itself is `commit::read_commit_message`.
 
-use crate::commit::{parse_commit, Signature};
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::commit::{Signature, parse_commit};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::payload::{CoAuthor, CommitDetailsPayload, PersonPayload, RemotePayload};
-use crate::remotes::{host_kind, parse_remote_url, remote_url, HostKind};
+use crate::remotes::{HostKind, host_kind, parse_remote_url, remote_url};
+use gix::ObjectId;
 use gix::bstr::ByteSlice;
 use gix::remote::Direction;
-use gix::ObjectId;
 use regex::Regex;
-use std::collections::HashSet;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::sync::LazyLock;
 use ts_rs::TS;
 
-static CO_AUTHOR: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?im)^[ \t]*co-authored-by:[ \t]*(.*?)[ \t]*<([^<>\s]+)>[ \t]*$").expect("valid regex"));
+static CO_AUTHOR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?im)^[ \t]*co-authored-by:[ \t]*(.*?)[ \t]*<([^<>\s]+)>[ \t]*$").expect("valid regex")
+});
 
 /// `Co-authored-by: Name <email>` trailers, case-insensitive, deduplicated by email.
 pub fn co_authors(message: &str) -> Vec<CoAuthor> {
@@ -30,7 +31,10 @@ pub fn co_authors(message: &str) -> Vec<CoAuthor> {
 /// The raw bytes of commit `id`, read in-process with gix (read-only). A missing object is
 /// `NotFound`; an object that isn't a commit is `InvalidInput`.
 pub fn read_commit(repo: &gix::Repository, id: ObjectId) -> Result<Vec<u8>, GbError> {
-    let obj = repo.try_find_object(id).map_err(gix_err)?.ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("no such commit: {id}")))?;
+    let obj = repo
+        .try_find_object(id)
+        .map_err(gix_err)?
+        .ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("no such commit: {id}")))?;
     if obj.kind != gix::object::Kind::Commit {
         return Err(GbError::new(GbErrorKind::InvalidInput, format!("not a commit: {id}")));
     }
@@ -63,7 +67,14 @@ pub fn remotes(repo: &gix::Repository) -> Vec<RemotePayload> {
             let name = n.to_str_lossy().into_owned();
             let parsed = remote_url(repo, &name, Direction::Fetch).and_then(|u| parse_remote_url(&u));
             let host_kind = parsed.as_ref().map(|u| host_kind(&u.host)).unwrap_or(HostKind::Generic);
-            RemotePayload { host: parsed.as_ref().map(|u| u.host.clone()), path: parsed.map(|u| u.path), host_kind, name, main: false, account: None }
+            RemotePayload {
+                host: parsed.as_ref().map(|u| u.host.clone()),
+                path: parsed.map(|u| u.path),
+                host_kind,
+                name,
+                main: false,
+                account: None,
+            }
         })
         .collect();
     out.sort_by(|a, b| (a.name != "origin", &a.name).cmp(&(b.name != "origin", &b.name)));
@@ -103,7 +114,7 @@ pub fn forge_remotes(repo: &gix::Repository) -> Vec<RemotePayload> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{fixtures, TestRepo};
+    use crate::testing::{TestRepo, fixtures};
 
     fn oid(s: &str) -> ObjectId {
         ObjectId::from_hex(s.as_bytes()).unwrap()
@@ -129,7 +140,10 @@ mod tests {
         r.switch_new("topic/x");
         let peek = peek_repo(r.path()).unwrap();
         assert_eq!(peek.branch.as_deref(), Some("topic/x"));
-        assert_eq!(peek.remotes.iter().map(|x| (x.name.as_str(), x.host.as_deref(), x.path.as_deref())).collect::<Vec<_>>(), vec![("origin", Some("gitlab.example.com"), Some("group/project"))]);
+        assert_eq!(
+            peek.remotes.iter().map(|x| (x.name.as_str(), x.host.as_deref(), x.path.as_deref())).collect::<Vec<_>>(),
+            vec![("origin", Some("gitlab.example.com"), Some("group/project"))]
+        );
         r.git(&["checkout", "-q", "--detach"]);
         assert_eq!(peek_repo(r.path()).unwrap().branch, None);
         let empty = tempfile::tempdir().unwrap();
@@ -147,7 +161,10 @@ mod tests {
         assert_eq!((d.author.name.as_str(), d.author.email.as_str()), ("Grace Hopper", "grace@example.com"));
         assert_eq!(d.committer.name, "Ada Lovelace");
         assert!(d.committer.time >= d.author.time);
-        assert_eq!(d.co_authors.iter().map(|c| c.email.as_str()).collect::<Vec<_>>(), vec!["maren@example.com", "lars@example.com"]);
+        assert_eq!(
+            d.co_authors.iter().map(|c| c.email.as_str()).collect::<Vec<_>>(),
+            vec!["maren@example.com", "lars@example.com"]
+        );
         assert_eq!(d.parents, vec![r.git(&["rev-parse", "HEAD^1^1"])]);
         assert!(!d.signed);
         // The message itself is served by `commitMessage`; the fixture's round-trips exactly.
@@ -181,8 +198,28 @@ mod tests {
         r.git(&["remote", "add", "backup", "/tmp/nowhere.git"]);
         let repo = gix::open(r.path()).unwrap();
         let list = remotes(&repo);
-        assert_eq!(list[0], RemotePayload { name: "origin".into(), host: Some("gitlab.example.com".into()), path: Some("group/project".into()), host_kind: HostKind::GitLab, main: false, account: None });
-        assert_eq!(list[1], RemotePayload { name: "backup".into(), host: None, path: None, host_kind: HostKind::Generic, main: false, account: None });
+        assert_eq!(
+            list[0],
+            RemotePayload {
+                name: "origin".into(),
+                host: Some("gitlab.example.com".into()),
+                path: Some("group/project".into()),
+                host_kind: HostKind::GitLab,
+                main: false,
+                account: None
+            }
+        );
+        assert_eq!(
+            list[1],
+            RemotePayload {
+                name: "backup".into(),
+                host: None,
+                path: None,
+                host_kind: HostKind::Generic,
+                main: false,
+                account: None
+            }
+        );
     }
 
     /// A remote configured through an `insteadOf` alias still gets a
@@ -196,6 +233,16 @@ mod tests {
         r.git(&["remote", "add", "origin", "gh:owner/repo.git"]);
         let repo = gix::open(r.path()).unwrap();
         let list = remotes(&repo);
-        assert_eq!(list, vec![RemotePayload { name: "origin".into(), host: Some("github.com".into()), path: Some("owner/repo".into()), host_kind: HostKind::GitHub, main: false, account: None }]);
+        assert_eq!(
+            list,
+            vec![RemotePayload {
+                name: "origin".into(),
+                host: Some("github.com".into()),
+                path: Some("owner/repo".into()),
+                host_kind: HostKind::GitHub,
+                main: false,
+                account: None
+            }]
+        );
     }
 }

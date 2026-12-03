@@ -1,6 +1,9 @@
 //! Launching: the argv an opener's command runs as (`launch_command`: no shell, GitVolt's own
 //! variables removed, then the app's hook), detached, and this OS's URL opener.
 
+#[cfg(windows)]
+use super::win32;
+use super::{LaunchCommand, find_in_path};
 use crate::error::{GbError, GbErrorKind};
 use crate::links::UrlOpener;
 #[cfg(any(windows, test))]
@@ -9,9 +12,6 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
-use super::{find_in_path, LaunchCommand};
-#[cfg(windows)]
-use super::win32;
 
 /// This OS's URL opener (links in the default browser), or `None` where there's none
 /// yet. `hook` adjusts the launch's environment exactly as an opener's or the chooser's
@@ -24,7 +24,9 @@ use super::win32;
 pub fn system_url_opener(hook: ChildEnvHook) -> Option<UrlOpener> {
     #[cfg(target_os = "linux")]
     {
-        let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).collect()).unwrap_or_default();
+        let path: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).collect())
+            .unwrap_or_default();
         url_opener_using(&path, hook)
     }
     // Windows: the shell's `open` verb (`ShellExecuteW`), which starts the default browser or
@@ -55,7 +57,9 @@ pub(super) fn url_opener_using(path: &[PathBuf], hook: ChildEnvHook) -> Option<U
 /// `program <url>`, launched like an opener (`hook`, detached).
 #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 fn url_opener_with(program: PathBuf, hook: ChildEnvHook) -> UrlOpener {
-    Arc::new(move |url: &str| spawn_detached_with(&LaunchCommand { program: program.clone(), args: vec![url.into()] }, &*hook))
+    Arc::new(move |url: &str| {
+        spawn_detached_with(&LaunchCommand { program: program.clone(), args: vec![url.into()] }, &*hook)
+    })
 }
 
 /// GitVolt's own environment variables, which must not leak into any child process it starts —
@@ -128,7 +132,9 @@ pub fn spawn_detached(cmd: &LaunchCommand) -> Result<(), GbError> {
 /// zombie.
 pub fn spawn_detached_with(cmd: &LaunchCommand, hook: &dyn Fn(&mut std::process::Command)) -> Result<(), GbError> {
     let mut c = launch_command(cmd, hook);
-    let mut child = c.spawn().map_err(|e| GbError::new(GbErrorKind::Io, format!("couldn't start {}: {e}", cmd.program.display())))?;
+    let mut child = c
+        .spawn()
+        .map_err(|e| GbError::new(GbErrorKind::Io, format!("couldn't start {}: {e}", cmd.program.display())))?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });

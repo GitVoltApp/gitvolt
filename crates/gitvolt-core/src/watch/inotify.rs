@@ -5,8 +5,8 @@
 //! Here reads wake nothing, and there is no thread: the inotify descriptor is read by a tokio
 //! task. Events come out as `notify` events, as `notify`'s backend spells them.
 
-use futures_util::StreamExt;
 use ::inotify::{EventMask, Inotify, WatchDescriptor, WatchMask, Watches};
+use futures_util::StreamExt;
 use notify::event::{CreateKind, DataChange, MetadataKind, ModifyKind, RemoveKind, RenameMode};
 use notify::{Config, Error, ErrorKind, Event, EventHandler, EventKind, RecursiveMode, Result, Watcher, WatcherKind};
 use std::collections::HashMap;
@@ -116,7 +116,11 @@ impl Watcher for QuietInotify {
 
     fn unwatch(&mut self, path: &Path) -> Result<()> {
         let mut state = self.state.lock().expect("inotify state poisoned");
-        if state.remove(&mut self.watches, path) { Ok(()) } else { Err(Error::watch_not_found().add_path(path.to_path_buf())) }
+        if state.remove(&mut self.watches, path) {
+            Ok(())
+        } else {
+            Err(Error::watch_not_found().add_path(path.to_path_buf()))
+        }
     }
 
     fn kind() -> WatcherKind {
@@ -124,7 +128,12 @@ impl Watcher for QuietInotify {
     }
 }
 
-async fn read_events<F: EventHandler>(mut stream: ::inotify::EventStream<[u8; 4096]>, mut watches: Watches, state: Arc<Mutex<State>>, mut handler: F) {
+async fn read_events<F: EventHandler>(
+    mut stream: ::inotify::EventStream<[u8; 4096]>,
+    mut watches: Watches,
+    state: Arc<Mutex<State>>,
+    mut handler: F,
+) {
     // The last `MOVED_FROM`, for a `MOVED_TO` with its cookie to pair with.
     let mut moved_from: Option<(u32, PathBuf)> = None;
     while let Some(ev) = stream.next().await {
@@ -143,7 +152,13 @@ async fn read_events<F: EventHandler>(mut stream: ::inotify::EventStream<[u8; 40
 
 /// `ev` as `notify` events, keeping the watches in step: folders created or moved under a
 /// recursive watch are watched, folders deleted or moved away are unwatched.
-fn translate<F: EventHandler>(ev: &::inotify::Event<OsString>, watches: &mut Watches, state: &Mutex<State>, moved_from: &mut Option<(u32, PathBuf)>, handler: &mut F) -> Vec<Event> {
+fn translate<F: EventHandler>(
+    ev: &::inotify::Event<OsString>,
+    watches: &mut Watches,
+    state: &Mutex<State>,
+    moved_from: &mut Option<(u32, PathBuf)>,
+    handler: &mut F,
+) -> Vec<Event> {
     let m = ev.mask;
     if m.contains(EventMask::Q_OVERFLOW) {
         return vec![Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan)];
@@ -178,11 +193,24 @@ fn translate<F: EventHandler>(ev: &::inotify::Event<OsString>, watches: &mut Wat
             state.remove(watches, &path);
         }
         *moved_from = Some((ev.cookie, path.clone()));
-        out.push(Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::From))).add_path(path.clone()).set_tracker(ev.cookie as usize));
+        out.push(
+            Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::From)))
+                .add_path(path.clone())
+                .set_tracker(ev.cookie as usize),
+        );
     } else if m.contains(EventMask::MOVED_TO) {
-        out.push(Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::To))).add_path(path.clone()).set_tracker(ev.cookie as usize));
+        out.push(
+            Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::To)))
+                .add_path(path.clone())
+                .set_tracker(ev.cookie as usize),
+        );
         if let Some((_, from)) = moved_from.take_if(|(cookie, _)| *cookie == ev.cookie) {
-            out.push(Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both))).add_path(from).add_path(path.clone()).set_tracker(ev.cookie as usize));
+            out.push(
+                Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
+                    .add_path(from)
+                    .add_path(path.clone())
+                    .set_tracker(ev.cookie as usize),
+            );
         }
         watch_new(&mut state, watches);
     }
@@ -190,11 +218,17 @@ fn translate<F: EventHandler>(ev: &::inotify::Event<OsString>, watches: &mut Wat
         out.push(Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::From))).add_path(path.clone()));
     }
     if m.contains(EventMask::CREATE) {
-        out.push(Event::new(EventKind::Create(if is_dir { CreateKind::Folder } else { CreateKind::File })).add_path(path.clone()));
+        out.push(
+            Event::new(EventKind::Create(if is_dir { CreateKind::Folder } else { CreateKind::File }))
+                .add_path(path.clone()),
+        );
         watch_new(&mut state, watches);
     }
     if m.contains(EventMask::DELETE) {
-        out.push(Event::new(EventKind::Remove(if is_dir { RemoveKind::Folder } else { RemoveKind::File })).add_path(path.clone()));
+        out.push(
+            Event::new(EventKind::Remove(if is_dir { RemoveKind::Folder } else { RemoveKind::File }))
+                .add_path(path.clone()),
+        );
         if state.paths.contains_key(&path) {
             state.remove(watches, &path);
         }
@@ -207,7 +241,10 @@ fn translate<F: EventHandler>(ev: &::inotify::Event<OsString>, watches: &mut Wat
         out.push(Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any))).add_path(path.clone()));
     }
     if m.contains(EventMask::CLOSE_WRITE) {
-        out.push(Event::new(EventKind::Access(notify::event::AccessKind::Close(notify::event::AccessMode::Write))).add_path(path.clone()));
+        out.push(
+            Event::new(EventKind::Access(notify::event::AccessKind::Close(notify::event::AccessMode::Write)))
+                .add_path(path.clone()),
+        );
     }
     if m.contains(EventMask::ATTRIB) {
         out.push(Event::new(EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any))).add_path(path));
@@ -228,7 +265,8 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut w = {
             let _rt = rt.enter();
-            QuietInotify::new(move |e: Result<Event>| tx.send(e.expect("no watch error")).unwrap(), Config::default()).unwrap()
+            QuietInotify::new(move |e: Result<Event>| tx.send(e.expect("no watch error")).unwrap(), Config::default())
+                .unwrap()
         };
         for (d, mode) in dirs {
             w.watch(d, *mode).unwrap();
@@ -255,7 +293,10 @@ mod tests {
         let (root, refs) = (tmp.path().join("work"), tmp.path().join("refs"));
         std::fs::create_dir_all(refs.join("heads/feature")).unwrap();
         std::fs::create_dir_all(&root).unwrap();
-        let files: Vec<PathBuf> = (0..10).map(|i| root.join(format!("f{i}.txt"))).chain((0..10).map(|i| refs.join(format!("heads/feature/t{i}")))).collect();
+        let files: Vec<PathBuf> = (0..10)
+            .map(|i| root.join(format!("f{i}.txt")))
+            .chain((0..10).map(|i| refs.join(format!("heads/feature/t{i}"))))
+            .collect();
         for f in &files {
             std::fs::write(f, "x\n").unwrap();
         }
@@ -286,10 +327,16 @@ mod tests {
         assert!(kinds_for(&evs, &a).contains(&EventKind::Create(CreateKind::File)), "{evs:?}");
         assert!(kinds_for(&evs, &a).contains(&EventKind::Modify(ModifyKind::Data(DataChange::Any))), "{evs:?}");
         std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(kinds_for(&events(&rx, QUIET), &a), vec![EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any))]);
+        assert_eq!(
+            kinds_for(&events(&rx, QUIET), &a),
+            vec![EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any))]
+        );
         std::fs::rename(&a, &b).unwrap();
         let evs = events(&rx, QUIET);
-        assert_eq!(evs.iter().map(|e| e.kind).collect::<Vec<_>>(), [RenameMode::From, RenameMode::To, RenameMode::Both].map(|m| EventKind::Modify(ModifyKind::Name(m))));
+        assert_eq!(
+            evs.iter().map(|e| e.kind).collect::<Vec<_>>(),
+            [RenameMode::From, RenameMode::To, RenameMode::Both].map(|m| EventKind::Modify(ModifyKind::Name(m)))
+        );
         assert_eq!(evs[2].paths, vec![a.clone(), b.clone()]);
         std::fs::remove_file(&b).unwrap();
         assert_eq!(kinds_for(&events(&rx, QUIET), &b), vec![EventKind::Remove(RemoveKind::File)]);
@@ -316,7 +363,10 @@ mod tests {
         assert!(kinds_for(&events(&rx, QUIET), &deep).contains(&EventKind::Create(CreateKind::File)));
         std::fs::rename(refs.join("heads"), elsewhere.join("heads")).unwrap();
         events(&rx, QUIET);
-        assert!(!w.state.lock().unwrap().paths.keys().any(|p| p.starts_with(refs.join("heads"))), "the moved folders' watches are dropped");
+        assert!(
+            !w.state.lock().unwrap().paths.keys().any(|p| p.starts_with(refs.join("heads"))),
+            "the moved folders' watches are dropped"
+        );
         std::fs::write(elsewhere.join("heads/feature/topic"), "y\n").unwrap();
         assert_eq!(events(&rx, QUIET), Vec::new());
     }

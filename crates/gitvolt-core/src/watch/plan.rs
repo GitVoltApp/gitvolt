@@ -1,12 +1,12 @@
 //! What to watch: the plan of directories (`plan_capped`, from the tracked and the untracked
 //! files), and the watches in place (`Watches`).
 
-use crate::status::{parse_porcelain_v2, EntryKind};
+use super::classify::WatchedWorktree;
+use super::{Backend, MAX_FLAT_DIRS};
+use crate::status::{EntryKind, parse_porcelain_v2};
 use notify::{RecursiveMode, Watcher};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use super::{Backend, MAX_FLAT_DIRS};
-use super::classify::WatchedWorktree;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct WatchPlan {
@@ -107,7 +107,13 @@ impl Watches {
     /// Unwatches what `next` drops and watches what it adds (until the limit, if hit), as one
     /// batch: FSEvents (macOS) restarts its stream once per batch rather than once per path.
     pub(super) fn sync(&mut self, next: &WatchPlan) {
-        let gone: Vec<PathBuf> = self.applied.recursive.difference(&next.recursive).chain(self.applied.flat.difference(&next.flat)).cloned().collect();
+        let gone: Vec<PathBuf> = self
+            .applied
+            .recursive
+            .difference(&next.recursive)
+            .chain(self.applied.flat.difference(&next.flat))
+            .cloned()
+            .collect();
         let recursive: Vec<PathBuf> = next.recursive.difference(&self.applied.recursive).cloned().collect();
         let flat: Vec<PathBuf> = next.flat.difference(&self.applied.flat).cloned().collect();
         if gone.is_empty() && ((recursive.is_empty() && flat.is_empty()) || self.full) {
@@ -139,7 +145,14 @@ impl Watches {
     /// them, so they're dropped here, and the next `sync` watches a folder again if it's back.
     pub(super) fn forget<'a>(&mut self, gone: impl IntoIterator<Item = &'a PathBuf>) {
         let gone: Vec<&PathBuf> = gone.into_iter().collect();
-        let dead: Vec<PathBuf> = self.applied.flat.iter().chain(&self.applied.recursive).filter(|p| gone.iter().any(|g| p.starts_with(g))).cloned().collect();
+        let dead: Vec<PathBuf> = self
+            .applied
+            .flat
+            .iter()
+            .chain(&self.applied.recursive)
+            .filter(|p| gone.iter().any(|g| p.starts_with(g)))
+            .cloned()
+            .collect();
         if dead.is_empty() {
             return;
         }
@@ -157,7 +170,14 @@ impl Watches {
 
 /// Watches `p` in `paths`' batch, unless the watch limit was hit (`full`, or `watched` reached
 /// the test knob `max`).
-fn add(paths: &mut dyn notify::PathsMut, full: &mut bool, watched: usize, max: Option<usize>, p: &Path, mode: RecursiveMode) -> bool {
+fn add(
+    paths: &mut dyn notify::PathsMut,
+    full: &mut bool,
+    watched: usize,
+    max: Option<usize>,
+    p: &Path,
+    mode: RecursiveMode,
+) -> bool {
     if *full {
         return false;
     }

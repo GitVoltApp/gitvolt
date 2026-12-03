@@ -1,14 +1,15 @@
 //! gix `Repository::state()` for one worktree, plus what the banner and the merge tool's
 //! labels need, read from that worktree's git dir. Read-only.
 
-use crate::error::{gix_err, GbError};
+use crate::error::{GbError, gix_err};
+pub use gitvolt_graph::InProgress;
 use serde::Serialize;
 use std::path::Path;
-pub use gitvolt_graph::InProgress;
 
 fn unmerged_paths(repo: &gix::Repository) -> u32 {
     let Ok(index) = repo.index_or_empty() else { return 0 };
-    let mut paths: Vec<&gix::bstr::BStr> = index.entries().iter().filter(|e| e.stage_raw() != 0).map(|e| e.path(&index)).collect();
+    let mut paths: Vec<&gix::bstr::BStr> =
+        index.entries().iter().filter(|e| e.stage_raw() != 0).map(|e| e.path(&index)).collect();
     paths.dedup();
     paths.len() as u32
 }
@@ -31,7 +32,9 @@ pub fn mid_operation(worktree: &Path) -> bool {
         let Some(dir) = text.lines().find_map(|l| l.strip_prefix("gitdir:")).map(str::trim) else { return false };
         worktree.join(dir)
     };
-    ["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD"].iter().any(|n| git_dir.join(n).exists())
+    ["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD"]
+        .iter()
+        .any(|n| git_dir.join(n).exists())
 }
 
 /// GitVolt's interactive rebase marks its `rebase-merge/` (the session's
@@ -162,17 +165,25 @@ pub fn read(root: &Path) -> Result<Option<InProgress>, GbError> {
             // the parent's message (the box keeps a stop's first message).
             let head_commit = if edit_stop.is_some() { repo.head_commit().ok() } else { None };
             let head = head_commit.as_ref().map(|c| c.id.to_string());
-            let staged = if edit_stop.is_some() && git_dir.join(GITVOLT_MARKER).is_file() { edit_staged(&git_dir).filter(|s| head.as_deref() != Some(s.amend.as_str())) } else { None };
+            let staged = if edit_stop.is_some() && git_dir.join(GITVOLT_MARKER).is_file() {
+                edit_staged(&git_dir).filter(|s| head.as_deref() != Some(s.amend.as_str()))
+            } else {
+                None
+            };
             let edit_changed = staged.as_ref().is_some_and(|s| index_differs(&repo, &s.amend));
             let message = if let Some(s) = &staged {
                 s.message.clone()
             } else if edit_stop.is_some() {
-                head_commit.as_ref().and_then(|c| c.message_raw().ok().map(|m| normalise(&m.to_string()))).unwrap_or_default()
+                head_commit
+                    .as_ref()
+                    .and_then(|c| c.message_raw().ok().map(|m| normalise(&m.to_string())))
+                    .unwrap_or_default()
             } else {
                 message(&format!("{dir}/{}", if merge { "message" } else { "final-commit" }))
             };
             let last = if merge { last_done(&git_dir) } else { None };
-            let edit_conflict = edit_stop.is_none() && last.as_deref().is_some_and(|l| matches!(l.split_whitespace().next(), Some("edit" | "e")));
+            let edit_conflict = edit_stop.is_none()
+                && last.as_deref().is_some_and(|l| matches!(l.split_whitespace().next(), Some("edit" | "e")));
             let message_failed = last.as_deref().and_then(|at| stop_note(&git_dir, MESSAGE_FAILED, at));
             // The refused message prefills the box: retrying is one edit.
             let message = match message_failed.as_ref().and_then(|_| refused(&git_dir)) {
@@ -196,8 +207,12 @@ pub fn read(root: &Path) -> Result<Option<InProgress>, GbError> {
                 message,
             }
         }
-        S::CherryPick | S::CherryPickSequence => InProgress::CherryPick { head: text("CHERRY_PICK_HEAD"), message: message("MERGE_MSG"), conflicted },
-        S::Revert | S::RevertSequence => InProgress::Revert { head: text("REVERT_HEAD"), message: message("MERGE_MSG"), conflicted },
+        S::CherryPick | S::CherryPickSequence => {
+            InProgress::CherryPick { head: text("CHERRY_PICK_HEAD"), message: message("MERGE_MSG"), conflicted }
+        }
+        S::Revert | S::RevertSequence => {
+            InProgress::Revert { head: text("REVERT_HEAD"), message: message("MERGE_MSG"), conflicted }
+        }
         S::ApplyMailbox => InProgress::Other { what: "am".into() },
         S::Bisect => return Ok(None),
     }))

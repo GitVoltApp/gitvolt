@@ -1,8 +1,8 @@
 //! The open PRs' checks: one GraphQL query for the list, REST's check runs and statuses per
 //! commit.
 
-use super::{json, GitHubProvider};
-use crate::http::{is_forbidden, Method};
+use super::{GitHubProvider, json};
+use crate::http::{Method, is_forbidden};
 use crate::time::unix_now;
 use gitvolt_core::error::{GbError, GbErrorKind};
 use gitvolt_core::forge::*;
@@ -32,7 +32,10 @@ impl GitHubProvider {
                     self.checks.put(sha, found.get(&sha.to_ascii_lowercase()).cloned().flatten(), *stamp, now);
                 }
             }
-            Err(e) if matches!(e.kind, GbErrorKind::RateLimited | GbErrorKind::AuthFailed | GbErrorKind::Network) && !is_forbidden(&e) => {
+            Err(e)
+                if matches!(e.kind, GbErrorKind::RateLimited | GbErrorKind::AuthFailed | GbErrorKind::Network)
+                    && !is_forbidden(&e) =>
+            {
                 tracing::debug!("checks from {}: {}", self.host, e.message);
             }
             Err(e) => {
@@ -50,8 +53,17 @@ impl GitHubProvider {
 
     /// Every open PR's checks in one GraphQL query: head commit → its pipeline (`None`: none).
     async fn rollups(&self, project: &ForgeProject) -> Result<HashMap<String, Option<ForgePipeline>>, GbError> {
-        let (owner, name) = project.path.split_once('/').ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, format!("{} isn't an owner/repository path", project.path)))?;
-        let r = self.http.send_json(Method::Post, "/graphql", &json!({ "query": ROLLUP_QUERY, "variables": { "owner": owner, "name": name } })).await?;
+        let (owner, name) = project.path.split_once('/').ok_or_else(|| {
+            GbError::new(GbErrorKind::InvalidInput, format!("{} isn't an owner/repository path", project.path))
+        })?;
+        let r = self
+            .http
+            .send_json(
+                Method::Post,
+                "/graphql",
+                &json!({ "query": ROLLUP_QUERY, "variables": { "owner": owner, "name": name } }),
+            )
+            .await?;
         let v: Value = r.json(&self.host)?;
         let Some(nodes) = v["data"]["repository"]["pullRequests"]["nodes"].as_array() else {
             let said = v["errors"][0]["message"].as_str().unwrap_or("no data");
@@ -62,7 +74,10 @@ impl GitHubProvider {
             for c in pr["commits"]["nodes"].as_array().into_iter().flatten() {
                 let Some(sha) = c["commit"]["oid"].as_str() else { continue };
                 let web = format!("{}/commit/{sha}", project.web_url);
-                out.insert(sha.to_ascii_lowercase(), json::rollup(&c["commit"]["statusCheckRollup"]["contexts"]["nodes"], &web));
+                out.insert(
+                    sha.to_ascii_lowercase(),
+                    json::rollup(&c["commit"]["statusCheckRollup"]["contexts"]["nodes"], &web),
+                );
             }
         }
         Ok(out)
@@ -70,7 +85,11 @@ impl GitHubProvider {
 
     /// `checks`, but a token that can't read them (a 403 without a rate limit, or a 404) just has
     /// no pipeline; rate limits, a rejected token (401) and network errors still fail.
-    pub(super) async fn checks_soft(&self, project: &ForgeProject, sha: &str) -> Result<(Option<ForgePipeline>, bool), GbError> {
+    pub(super) async fn checks_soft(
+        &self,
+        project: &ForgeProject,
+        sha: &str,
+    ) -> Result<(Option<ForgePipeline>, bool), GbError> {
         match self.checks(project, sha).await {
             Err(e) if e.kind == GbErrorKind::NotFound || crate::http::is_forbidden(&e) => Ok((None, false)),
             r => r,
@@ -83,6 +102,13 @@ impl GitHubProvider {
         let runs = self.http.get(&format!("{repo}/commits/{sha}/check-runs?per_page=100")).await?;
         let statuses = self.http.get(&format!("{repo}/commits/{sha}/status")).await?;
         let same = runs.not_modified && statuses.not_modified;
-        Ok((json::checks(&runs.json(&self.host)?, &statuses.json(&self.host)?, &format!("{}/commit/{sha}", project.web_url)), same))
+        Ok((
+            json::checks(
+                &runs.json(&self.host)?,
+                &statuses.json(&self.host)?,
+                &format!("{}/commit/{sha}", project.web_url),
+            ),
+            same,
+        ))
     }
 }

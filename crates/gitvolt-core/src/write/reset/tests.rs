@@ -1,7 +1,7 @@
 use crate::error::GbErrorKind;
-use crate::testing::state::RepoState;
-use crate::testing::write::{identity, open, send, wt, WriteEnv};
 use crate::testing::TestRepo;
+use crate::testing::state::RepoState;
+use crate::testing::write::{WriteEnv, identity, open, send, wt};
 use serde_json::json;
 
 /// Three commits on main; HEAD~1 is the reset target.
@@ -31,10 +31,14 @@ fn reset_to(id: u32, r: &TestRepo, mode: &str, discard: bool, rev: &str) -> serd
 
 async fn round_trip(api: &crate::api::Api, id: u32, r: &TestRepo, before: &RepoState, after: &RepoState) {
     let s = send(api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(r)}})).await.unwrap();
-    send(api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(r), "entry": s["undo"]["entry"]}})).await.unwrap();
+    send(api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(r), "entry": s["undo"]["entry"]}}))
+        .await
+        .unwrap();
     assert_eq!(&RepoState::capture(r), before, "undo");
     let s = send(api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(r)}})).await.unwrap();
-    send(api, json!({"method": "redo", "params": {"repo": id, "worktree": wt(r), "entry": s["redo"]["entry"]}})).await.unwrap();
+    send(api, json!({"method": "redo", "params": {"repo": id, "worktree": wt(r), "entry": s["redo"]["entry"]}}))
+        .await
+        .unwrap();
     assert_eq!(&RepoState::capture(r), after, "redo");
 }
 
@@ -57,11 +61,20 @@ async fn soft_mixed_and_hard_round_trip_through_undo_and_redo() {
         let before = RepoState::capture(&r);
         send(&env.api, reset(id, &r, mode, true)).await.unwrap();
         assert_eq!(r.git(&["rev-parse", "HEAD"]), r.git(&["rev-parse", "HEAD@{1}~1"]), "{mode}");
-        let s = send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
-        assert!(s["undo"]["label"].as_str().unwrap().starts_with("reset main to ") && s["undo"]["label"].as_str().unwrap().ends_with(label));
+        let s = send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}}))
+            .await
+            .unwrap();
+        assert!(
+            s["undo"]["label"].as_str().unwrap().starts_with("reset main to ")
+                && s["undo"]["label"].as_str().unwrap().ends_with(label)
+        );
         let after = RepoState::capture(&r);
         if mode == "hard" {
-            assert_eq!(std::fs::read_to_string(r.path().join("u.txt")).unwrap(), "untracked\n", "hard leaves untracked files alone");
+            assert_eq!(
+                std::fs::read_to_string(r.path().join("u.txt")).unwrap(),
+                "untracked\n",
+                "hard leaves untracked files alone"
+            );
         }
         round_trip(&env.api, id, &r, &before, &after).await;
     }
@@ -75,8 +88,11 @@ async fn mixed_undo_brings_back_the_pre_reset_staged_split() {
     let (cached, unstaged) = (r.git(&["diff", "--cached"]), r.git(&["diff"]));
     let id = open(&env.api, &r).await;
     send(&env.api, reset(id, &r, "mixed", false)).await.unwrap();
-    let s = send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
-    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}})).await.unwrap();
+    let s =
+        send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
+    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}}))
+        .await
+        .unwrap();
     assert_eq!((r.git(&["diff", "--cached"]), r.git(&["diff"])), (cached, unstaged));
 }
 
@@ -91,8 +107,18 @@ async fn hard_over_changes_asks_first_and_soft_mixed_never_do() {
     assert_eq!(e.kind, GbErrorKind::DirtyWorktree);
     let v = serde_json::to_value(&e).unwrap();
     assert_eq!(v["detail"]["kind"], "resetDiscards");
-    assert_eq!((v["detail"]["branch"].as_str(), v["detail"]["files"].as_u64()), (Some("main"), Some(2)), "a and b; the untracked file doesn't count");
-    assert_eq!(e.message, format!("Reset main to {} and discard changes to 2 files? You can undo this.", r.git(&["rev-parse", "--short=7", "HEAD~1"])));
+    assert_eq!(
+        (v["detail"]["branch"].as_str(), v["detail"]["files"].as_u64()),
+        (Some("main"), Some(2)),
+        "a and b; the untracked file doesn't count"
+    );
+    assert_eq!(
+        e.message,
+        format!(
+            "Reset main to {} and discard changes to 2 files? You can undo this.",
+            r.git(&["rev-parse", "--short=7", "HEAD~1"])
+        )
+    );
     assert_eq!(RepoState::capture(&r), before);
     for mode in ["soft", "mixed"] {
         let other = repo();
@@ -132,7 +158,8 @@ async fn a_detached_reset_moves_head_and_undo_moves_it_back() {
     let id = open(&env.api, &r).await;
     let before = RepoState::capture(&r);
     send(&env.api, reset(id, &r, "soft", false)).await.unwrap();
-    let s = send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
+    let s =
+        send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
     assert!(s["undo"]["label"].as_str().unwrap().starts_with("reset HEAD to "));
     let after = RepoState::capture(&r);
     round_trip(&env.api, id, &r, &before, &after).await;
@@ -156,19 +183,33 @@ async fn redo_on_another_branch_is_refused() {
     let r = repo();
     let id = open(&env.api, &r).await;
     send(&env.api, reset(id, &r, "mixed", false)).await.unwrap();
-    let s = send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
-    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}})).await.unwrap();
+    let s =
+        send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
+    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}}))
+        .await
+        .unwrap();
     r.git(&["switch", "-q", "-c", "other"]);
     let before = RepoState::capture(&r);
-    let s = send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
-    let e = send(&env.api, json!({"method": "redo", "params": {"repo": id, "worktree": wt(&r), "entry": s["redo"]["entry"]}})).await.unwrap_err();
+    let s =
+        send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
+    let e = send(
+        &env.api,
+        json!({"method": "redo", "params": {"repo": id, "worktree": wt(&r), "entry": s["redo"]["entry"]}}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(e.message, "Check out main again to redo this reset");
     assert_eq!(RepoState::capture(&r), before);
 }
 
 // --- Directories, files and modes in the way ---
 
-async fn undo_top(api: &crate::api::Api, id: u32, r: &TestRepo, confirm: bool) -> Result<serde_json::Value, crate::error::GbError> {
+async fn undo_top(
+    api: &crate::api::Api,
+    id: u32,
+    r: &TestRepo,
+    confirm: bool,
+) -> Result<serde_json::Value, crate::error::GbError> {
     let s = send(api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(r)}})).await.unwrap();
     send(api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(r), "entry": s["undo"]["entry"], "confirmAutostash": confirm}})).await
 }
@@ -212,12 +253,18 @@ async fn hard_round_trip(r: &TestRepo, files: u64, undone: impl Fn(&TestRepo)) {
     assert_eq!(RepoState::capture(r), before, "asking changes nothing");
     send(&env.api, reset(id, r, "hard", true)).await.unwrap();
     let after = RepoState::capture(r);
-    assert_ne!((&after.files, &after.modes), (&before.files, &before.modes), "the reset destroyed what the test protects");
+    assert_ne!(
+        (&after.files, &after.modes),
+        (&before.files, &before.modes),
+        "the reset destroyed what the test protects"
+    );
     undo_top(&env.api, id, r, false).await.unwrap();
     assert_eq!(RepoState::capture(r), before, "undo");
     undone(r);
     let s = send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(r)}})).await.unwrap();
-    send(&env.api, json!({"method": "redo", "params": {"repo": id, "worktree": wt(r), "entry": s["redo"]["entry"]}})).await.unwrap();
+    send(&env.api, json!({"method": "redo", "params": {"repo": id, "worktree": wt(r), "entry": s["redo"]["entry"]}}))
+        .await
+        .unwrap();
     assert_eq!(RepoState::capture(r), after, "redo");
 }
 
@@ -234,7 +281,13 @@ async fn hard_asks_and_restores_a_directory_where_the_target_has_a_file() {
     r.write("d/inner.txt", "precious\n");
     r.write("d/sub/deep.txt", "deep\n");
     r.write("d/keep.log", "ignored\n");
-    hard_round_trip(&r, 3, |r| assert_eq!((read(r, "d/inner.txt"), read(r, "d/sub/deep.txt"), read(r, "d/keep.log")), ("precious\n".into(), "deep\n".into(), "ignored\n".into()))).await;
+    hard_round_trip(&r, 3, |r| {
+        assert_eq!(
+            (read(r, "d/inner.txt"), read(r, "d/sub/deep.txt"), read(r, "d/keep.log")),
+            ("precious\n".into(), "deep\n".into(), "ignored\n".into())
+        )
+    })
+    .await;
 }
 
 /// An untracked file where the target has a directory.
@@ -287,7 +340,10 @@ async fn hard_undo_brings_back_an_exec_bit_change() {
     // `chmod +x`, as the umask left it (git checks files out the same way).
     let mode = crate::platform::fs::mode(&std::fs::metadata(r.path().join("a.txt")).unwrap());
     crate::platform::fs::set_mode(r.path().join("a.txt"), mode | 0o111).unwrap();
-    hard_round_trip(&r, 1, |r| assert_eq!(crate::platform::fs::mode(&std::fs::metadata(r.path().join("a.txt")).unwrap()) & 0o111, 0o111)).await;
+    hard_round_trip(&r, 1, |r| {
+        assert_eq!(crate::platform::fs::mode(&std::fs::metadata(r.path().join("a.txt")).unwrap()) & 0o111, 0o111)
+    })
+    .await;
 }
 
 /// What was staged after a mixed reset, outside P, stays staged through its undo.
@@ -394,7 +450,10 @@ async fn a_hard_reset_never_deletes_an_embedded_repository() {
     let before = RepoState::capture(&r);
     for discard in [false, true] {
         let e = send(&env.api, reset_to(id, &r, "hard", discard, "HEAD~2")).await.unwrap_err();
-        assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "sm is a repository in the way of the reset: move it first"));
+        assert_eq!(
+            (e.kind, e.message.as_str()),
+            (GbErrorKind::InvalidInput, "sm is a repository in the way of the reset: move it first")
+        );
     }
     assert_eq!(RepoState::capture(&r), before);
     assert!(r.path().join("sm/.git").is_dir());
@@ -494,7 +553,8 @@ async fn a_hard_undo_whose_restore_fails_rolls_back() {
     };
     assert!(res.is_err(), "{res:?}");
     assert_eq!(RepoState::capture(&r), after, "the move and the rewind went back");
-    let s = send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
+    let s =
+        send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
     assert!(s["undo"]["label"].as_str().unwrap().starts_with("reset main to "), "{s}");
     undo_top(&env.api, id, &r, false).await.unwrap();
     assert_eq!(read(&r, "dir/f.txt"), "f dirty\n");
@@ -535,7 +595,10 @@ async fn a_hard_undo_never_deletes_a_repository_put_in_place_of_a_file() {
     let shown = RepoState::capture(&r);
     for confirm in [false, true] {
         let e = undo_top(&env.api, id, &r, confirm).await.unwrap_err();
-        assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "sm is a repository in the way of the undo: move it first"));
+        assert_eq!(
+            (e.kind, e.message.as_str()),
+            (GbErrorKind::InvalidInput, "sm is a repository in the way of the undo: move it first")
+        );
     }
     assert_eq!(RepoState::capture(&r), shown);
     assert!(r.path().join("sm/.git").is_dir());
@@ -616,7 +679,8 @@ async fn a_rewind_undo_never_deletes_a_repository() {
     r.git(&["switch", "-q", "-f", "main"]);
     let env = WriteEnv::new();
     let id = open(&env.api, &r).await;
-    let intent: crate::write::test_intents::TestIntent = serde_json::from_value(json!({"op": "fastForward", "target": "g"})).unwrap();
+    let intent: crate::write::test_intents::TestIntent =
+        serde_json::from_value(json!({"op": "fastForward", "target": "g"})).unwrap();
     crate::write::test_intents::run(&env.api, id, &wt(&r), Default::default(), intent).await.unwrap();
     assert!(r.path().join("sm").is_dir());
     std::fs::remove_dir(r.path().join("sm")).unwrap();
@@ -649,7 +713,10 @@ async fn a_hard_reset_never_deletes_a_staged_clone_where_the_trees_agree() {
     let shown = RepoState::capture(&r);
     for discard in [false, true] {
         let e = send(&env.api, reset(id, &r, "hard", discard)).await.unwrap_err();
-        assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "sm is a repository in the way of the reset: move it first"));
+        assert_eq!(
+            (e.kind, e.message.as_str()),
+            (GbErrorKind::InvalidInput, "sm is a repository in the way of the reset: move it first")
+        );
     }
     assert_eq!(RepoState::capture(&r), shown);
     assert!(r.path().join("sm/.git").is_dir());
@@ -699,7 +766,10 @@ async fn a_hard_undo_never_deletes_a_repository_cloned_into_a_restored_files_dir
     let shown = RepoState::capture(&r);
     for confirm in [false, true] {
         let e = undo_top(&env.api, id, &r, confirm).await.unwrap_err();
-        assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "vendor/lib is a repository in the way of the undo: move it first"));
+        assert_eq!(
+            (e.kind, e.message.as_str()),
+            (GbErrorKind::InvalidInput, "vendor/lib is a repository in the way of the undo: move it first")
+        );
     }
     assert_eq!(RepoState::capture(&r), shown);
     assert!(r.path().join("vendor/lib/.git").is_dir());
@@ -754,7 +824,9 @@ async fn with_submodule_recurse_a_hard_reset_and_discard_all_leave_the_submodule
     assert_eq!(read(&r, "sm/s.txt"), "WIP in submodule\n", "the hard reset didn't recurse");
     // Discard all beside a dirty submodule.
     r.write("x", "x edited\n");
-    send(&env.api, json!({"method": "discard", "params": {"repo": id, "worktree": wt(&r), "scope": {"kind": "all"}}})).await.unwrap();
+    send(&env.api, json!({"method": "discard", "params": {"repo": id, "worktree": wt(&r), "scope": {"kind": "all"}}}))
+        .await
+        .unwrap();
     assert_eq!(read(&r, "x"), "x\n");
     assert_eq!(read(&r, "sm/s.txt"), "WIP in submodule\n", "Discard all didn't recurse");
 }

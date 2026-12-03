@@ -16,7 +16,9 @@ fn dirtier(r: &TestRepo) {
 }
 
 async fn stash_some(api: &crate::api::Api, id: u32, r: &TestRepo, paths: &[&str]) -> serde_json::Value {
-    send(api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(r), "message": "", "paths": paths}})).await.unwrap()
+    send(api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(r), "message": "", "paths": paths}}))
+        .await
+        .unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -33,7 +35,12 @@ async fn a_stash_of_some_files_leaves_the_others_and_their_staged_state() {
         (vec!["b.txt"], vec!["b.txt"], "M  a.txt\n M d/x.txt\nM  e.txt\n?? c.txt\n?? d/y.txt", "WIP on main: b.txt"),
         (vec!["c.txt"], vec!["c.txt"], "M  a.txt\n M b.txt\n M d/x.txt\nM  e.txt\n?? d/y.txt", "WIP on main: c.txt"),
         (vec!["d"], vec!["d/x.txt", "d/y.txt"], "M  a.txt\n M b.txt\nM  e.txt\n?? c.txt", "WIP on main: d"),
-        (vec!["a.txt", "c.txt"], vec!["a.txt", "c.txt"], " M b.txt\n M d/x.txt\nM  e.txt\n?? d/y.txt", "WIP on main: a.txt and 1 more"),
+        (
+            vec!["a.txt", "c.txt"],
+            vec!["a.txt", "c.txt"],
+            " M b.txt\n M d/x.txt\nM  e.txt\n?? d/y.txt",
+            "WIP on main: a.txt and 1 more",
+        ),
     ] {
         let out = stash_some(&env.api, id, &r, &paths).await;
         assert_eq!(out["outcome"]["status"], "stashed", "{paths:?}");
@@ -48,7 +55,12 @@ async fn a_stash_of_some_files_leaves_the_others_and_their_staged_state() {
         })
         .await;
         let s = journal(&env.api, id, &r).await;
-        send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}})).await.unwrap();
+        send(
+            &env.api,
+            json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}}),
+        )
+        .await
+        .unwrap();
         assert_eq!(RepoState::capture(&r), before, "{paths:?}: undo applies it back, staged as it was");
     }
 }
@@ -87,7 +99,12 @@ async fn a_stash_of_unchanged_files_is_nothing_to_stash() {
         assert_eq!(out["outcome"], json!({"status": "nothingToStash"}), "{paths:?}");
     }
     assert!(journal(&env.api, id, &r).await["undo"].is_null());
-    let e = send(&env.api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "", "paths": []}})).await.unwrap_err();
+    let e = send(
+        &env.api,
+        json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "", "paths": []}}),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(serde_json::to_value(&e).unwrap()["kind"], "InvalidInput", "an empty list never stashes everything");
     assert_eq!(RepoState::capture(&r), held);
 }
@@ -113,7 +130,13 @@ async fn a_stash_of_a_staged_deletion_keeps_it_staged() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pop_keeps_the_other_files_staged() {
     let env = WriteEnv::new();
-    let pop = async |r: &TestRepo, id: u32| send(&env.api, json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(r), "oid": top(r), "pop": true}})).await;
+    let pop = async |r: &TestRepo, id: u32| {
+        send(
+            &env.api,
+            json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(r), "oid": top(r), "pop": true}}),
+        )
+        .await
+    };
     // Some paths, the other file staged all along.
     let r = repo();
     dirty(&r);
@@ -162,10 +185,17 @@ async fn undoing_a_stash_of_some_paths_applies_what_it_holds() {
     let id = open(&env.api, &r).await;
     stash_some(&env.api, id, &r, &["a.txt"]).await;
     let root = std::fs::canonicalize(r.path()).unwrap();
-    let stale = crate::journal::Snapshot { commit: older, paths: vec!["a.txt".into()], untracked: vec![], modes: Default::default() };
+    let stale = crate::journal::Snapshot {
+        commit: older,
+        paths: vec!["a.txt".into()],
+        untracked: vec![],
+        modes: Default::default(),
+    };
     env.api.journal(&root).unwrap().update(|j| j.undo.last_mut().unwrap().before = Some(stale)).unwrap();
     let s = journal(&env.api, id, &r).await;
-    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}})).await.unwrap();
+    send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}}))
+        .await
+        .unwrap();
     assert_eq!(std::fs::read_to_string(r.path().join("a.txt")).unwrap(), "autosaved\n");
     assert_eq!(r.git(&["status", "--porcelain"]), " M a.txt\nM  b.txt");
 }
@@ -175,15 +205,20 @@ async fn undoing_a_stash_of_some_paths_applies_what_it_holds() {
 async fn a_stash_of_some_paths_narrows_without_an_identity() {
     use crate::git::GitCli;
     use std::sync::Arc;
-    const IDENT: [&str; 5] = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"];
-    let env: Vec<_> = crate::testing::isolated_git_env().into_iter().filter(|(k, _)| !IDENT.iter().any(|i| k == i)).collect();
+    const IDENT: [&str; 5] =
+        ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"];
+    let env: Vec<_> =
+        crate::testing::isolated_git_env().into_iter().filter(|(k, _)| !IDENT.iter().any(|i| k == i)).collect();
     // Nobody named, but what a command is given itself.
-    let cli = GitCli::new(Arc::new(crate::log::CommandLog::new(100))).with_env(env).with_command_hook(Arc::new(|cmd: &mut std::process::Command| {
-        let given: Vec<String> = cmd.get_envs().filter(|(_, v)| v.is_some()).map(|(k, _)| k.to_string_lossy().into_owned()).collect();
-        for var in IDENT.into_iter().filter(|v| !given.iter().any(|g| g == v)) {
-            cmd.env_remove(var);
-        }
-    }));
+    let cli = GitCli::new(Arc::new(crate::log::CommandLog::new(100))).with_env(env).with_command_hook(Arc::new(
+        |cmd: &mut std::process::Command| {
+            let given: Vec<String> =
+                cmd.get_envs().filter(|(_, v)| v.is_some()).map(|(k, _)| k.to_string_lossy().into_owned()).collect();
+            for var in IDENT.into_iter().filter(|v| !given.iter().any(|g| g == v)) {
+                cmd.env_remove(var);
+            }
+        },
+    ));
     let data = tempfile::tempdir().unwrap();
     let api = crate::api::Api::new(cli, None).with_data_dir(data.path().to_path_buf());
     let r = TestRepo::new();
@@ -238,7 +273,12 @@ async fn a_stash_git_stored_before_failing_is_recorded() {
     std::fs::write(r.path().join(".git/info/attributes"), "a.txt filter=flaky\n").unwrap();
     r.write("a.txt", "a edited\n");
     let id = open(&env.api, &r).await;
-    let e = send(&env.api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "", "paths": ["a.txt"]}})).await.unwrap_err();
+    let e = send(
+        &env.api,
+        json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "", "paths": ["a.txt"]}}),
+    )
+    .await
+    .unwrap_err();
     assert!(e.message.starts_with("git stored the stash \"WIP on main: a.txt\", then failed"), "{}", e.message);
     assert_eq!(r.git(&["stash", "list", "--format=%gs"]), "On main: WIP on main: a.txt");
     assert_eq!(journal(&env.api, id, &r).await["undo"]["label"], "stash \"WIP on main: a.txt\"");

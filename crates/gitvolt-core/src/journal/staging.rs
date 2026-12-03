@@ -5,13 +5,13 @@
 //! (a folder's Mark resolved: each of its paths', in one step).
 
 use crate::api::Api;
-use crate::error::{gix_err, GbError};
+use crate::error::{GbError, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::journal::resolve_step::{self, PathState};
 use crate::journal::{HeadState, UndoKind};
 use crate::write::stage::nul_list;
 use crate::write::types::{Expect, StagingUndoState, WriteResult};
-use crate::write::{run_write, Staging, WriteClass, WriteCx, WriteIntent};
+use crate::write::{Staging, WriteClass, WriteCx, WriteIntent, run_write};
 use gix::bstr::ByteSlice;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -55,7 +55,9 @@ pub(crate) struct ResolvedPath {
 impl ResolvedPath {
     /// A step worth keeping: the path was conflicted, changed, and can be put back.
     pub(crate) fn recordable(&self) -> bool {
-        self.before.conflicted() && !self.before.same(&self.after) && resolve_step::restorable(&self.before, &self.after)
+        self.before.conflicted()
+            && !self.before.same(&self.after)
+            && resolve_step::restorable(&self.before, &self.after)
     }
 }
 
@@ -103,7 +105,11 @@ impl StagingLog {
     pub(crate) fn state(&self, off: Option<&str>) -> StagingUndoState {
         match off {
             Some(why) => StagingUndoState { undo: None, redo: None, off: Some(why.to_string()) },
-            None => StagingUndoState { undo: self.undo.last().map(|s| s.label.clone()), redo: self.redo.last().map(|s| s.label.clone()), off: None },
+            None => StagingUndoState {
+                undo: self.undo.last().map(|s| s.label.clone()),
+                redo: self.redo.last().map(|s| s.label.clone()),
+                off: None,
+            },
         }
     }
 }
@@ -184,13 +190,24 @@ pub(crate) async fn capture(cx: &WriteCx<'_>) -> Result<Option<Captured>, GbErro
 }
 
 /// After a write ran: a `Step` is recorded, a `Clear` empties the log.
-pub(crate) async fn after_run(cx: &WriteCx<'_>, effect: Staging, label: &str, before: Option<Captured>, ok: bool, head: &HeadState) {
+pub(crate) async fn after_run(
+    cx: &WriteCx<'_>,
+    effect: Staging,
+    label: &str,
+    before: Option<Captured>,
+    ok: bool,
+    head: &HeadState,
+) {
     let root = cx.root.to_path_buf();
     match effect {
         Staging::Step if ok => {
             let after = capture(cx).await.ok().flatten();
             cx.api.staging.with(&root, |log| match (before, after) {
-                (Some(b), Some(a)) if b != a => log.record(StagingStep { label: label.to_string(), head: head.oid.clone(), change: Change::Tree { before: b.tree, after: a.tree, ita_before: b.ita, ita_after: a.ita } }),
+                (Some(b), Some(a)) if b != a => log.record(StagingStep {
+                    label: label.to_string(),
+                    head: head.oid.clone(),
+                    change: Change::Tree { before: b.tree, after: a.tree, ita_before: b.ita, ita_after: a.ita },
+                }),
                 (Some(_), Some(_)) => {} // it changed nothing
                 // Conflicted, or the tree couldn't be read: not recorded, and only the
                 // resolutions, which check their own path, stay undoable.
@@ -213,11 +230,7 @@ pub(crate) fn state(api: &Api, root: &Path, conflicted: bool) -> StagingUndoStat
             return log.state(None);
         }
         log.keep_resolves();
-        if log.undo.is_empty() && log.redo.is_empty() {
-            log.state(Some(CONFLICTED_OFF))
-        } else {
-            log.state(None)
-        }
+        if log.undo.is_empty() && log.redo.is_empty() { log.state(Some(CONFLICTED_OFF)) } else { log.state(None) }
     })
 }
 
@@ -311,7 +324,14 @@ impl WriteIntent for StagingUndo {
 }
 
 impl StagingUndo {
-    async fn tree(&self, cx: &mut WriteCx<'_>, step: &StagingStep, want: &str, to: &str, ita: &[String]) -> Result<(), GbError> {
+    async fn tree(
+        &self,
+        cx: &mut WriteCx<'_>,
+        step: &StagingStep,
+        want: &str,
+        to: &str,
+        ita: &[String],
+    ) -> Result<(), GbError> {
         let root = cx.root.to_path_buf();
         let now = capture(cx).await?;
         let outside = now.as_ref().is_none_or(|c| c.tree != want) || cx.before.head.oid != step.head;
@@ -323,7 +343,10 @@ impl StagingUndo {
         cx.run_git(inv).await?;
         let present: Vec<&String> = ita.iter().filter(|p| root.join(p).symlink_metadata().is_ok()).collect();
         if !present.is_empty() {
-            let inv = cx.git(["add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul"]).env("GIT_LITERAL_PATHSPECS", "1").stdin(nul_list(present));
+            let inv = cx
+                .git(["add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul"])
+                .env("GIT_LITERAL_PATHSPECS", "1")
+                .stdin(nul_list(present));
             cx.run_git(inv).await?;
         }
         cx.touch(ChangeKind::Index);
@@ -334,7 +357,13 @@ impl StagingUndo {
     /// HEAD and operation stop, or nothing is touched and the log is cleared (as an outside
     /// `git add` clears it). Then the files go back, byte for byte, with their permission bits,
     /// then their entries (one `update-index --index-info`, every stage of each out first).
-    async fn resolve(&self, cx: &mut WriteCx<'_>, step: &StagingStep, paths: &[ResolvedPath], op: &Option<String>) -> Result<(), GbError> {
+    async fn resolve(
+        &self,
+        cx: &mut WriteCx<'_>,
+        step: &StagingStep,
+        paths: &[ResolvedPath],
+        op: &Option<String>,
+    ) -> Result<(), GbError> {
         let root = cx.root.to_path_buf();
         let refuse = |why: String| {
             cx.api.staging.with(&root, StagingLog::clear);
@@ -362,17 +391,26 @@ impl StagingUndo {
                 None
             } else {
                 let (r, path, d, b) = (root.clone(), p.path.clone(), to.disk.clone(), now.disk.clone());
-                Some(crate::api::blocking(move || Ok((resolve_step::prepare(&r, &path, &d)?, resolve_step::prepare(&r, &path, &b)?))).await?)
+                Some(
+                    crate::api::blocking(move || {
+                        Ok((resolve_step::prepare(&r, &path, &d)?, resolve_step::prepare(&r, &path, &b)?))
+                    })
+                    .await?,
+                )
             };
             plan.push((p.path.clone(), want, to, now, ready));
         }
         // The files first (each a temp file, then one rename, over the bytes just checked), then
         // the index; a failure puts back the files already written.
         let mut written: Vec<(String, resolve_step::Ready, resolve_step::Disk)> = Vec::new();
-        let put_back = |written: Vec<(String, resolve_step::Ready, resolve_step::Disk)>, root: std::path::PathBuf, e: String| async move {
+        let put_back = |written: Vec<(String, resolve_step::Ready, resolve_step::Disk)>,
+                        root: std::path::PathBuf,
+                        e: String| async move {
             for (path, back, over) in written {
                 let (r, p) = (root.clone(), path.clone());
-                if let Err(re) = crate::api::blocking(move || resolve_step::write_disk(kind, &r, &p, &back, &over)).await {
+                if let Err(re) =
+                    crate::api::blocking(move || resolve_step::write_disk(kind, &r, &p, &back, &over)).await
+                {
                     tracing::error!(target: "gitvolt_core::write", "{path}: the undo failed ({e}) and the file couldn't be put back: {re}");
                 }
             }
@@ -412,7 +450,11 @@ pub(crate) async fn staging_undo(api: &Api, repo: u32, worktree: &str, dir: Dir)
         Dir::Redo => l.redo.last().map(|s| s.label.clone()),
     });
     let Some(label) = label else {
-        return Err(GbError::stale(if dir == Dir::Undo { "Nothing to undo in staging" } else { "Nothing to redo in staging" }));
+        return Err(GbError::stale(if dir == Dir::Undo {
+            "Nothing to undo in staging"
+        } else {
+            "Nothing to redo in staging"
+        }));
     };
     run_write(api, repo, worktree, Expect::default(), StagingUndo { dir, label }).await
 }

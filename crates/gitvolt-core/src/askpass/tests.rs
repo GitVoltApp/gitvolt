@@ -29,7 +29,11 @@ fn classifies_https_credential_prompts() {
     assert_eq!(origin("Password for 'https://ada@GitLab.example.com': ").as_deref(), Some("gitlab.example.com"));
     assert_eq!(origin("Username for 'https://gitlab.example.com:8443': ").as_deref(), Some("gitlab.example.com:8443"));
     assert_eq!(origin("Username for 'https://gitlab.example.com:443': ").as_deref(), Some("gitlab.example.com"));
-    assert_eq!(origin("Username for 'https://gitlab.example.com/group/project.git': ").as_deref(), Some("gitlab.example.com"), "credential.useHttpPath");
+    assert_eq!(
+        origin("Username for 'https://gitlab.example.com/group/project.git': ").as_deref(),
+        Some("gitlab.example.com"),
+        "credential.useHttpPath"
+    );
     for none in [
         "Username for 'http://gitlab.example.com': ",
         "Enter passphrase for key '/home/ada/.ssh/id_ed25519': ",
@@ -71,19 +75,33 @@ async fn an_https_prompt_offers_ssh_and_use_ssh_cancels_it_onto_the_op() {
     op.set_remotes(vec![op_remote("origin", "https://gitlab.example.com/group/project.git", true)]);
     let s2 = s.clone();
     let answering = tokio::spawn(async move {
-        let AppEvent::AuthWaiting { prompt, ssh, .. } = rx.recv().await.unwrap() else { panic!("expected authWaiting") };
-        assert_eq!(ssh, Some(SshOffer { remote: "origin".into(), url: "git@gitlab.example.com:group/project.git".into() }));
+        let AppEvent::AuthWaiting { prompt, ssh, .. } = rx.recv().await.unwrap() else {
+            panic!("expected authWaiting")
+        };
+        assert_eq!(
+            ssh,
+            Some(SshOffer { remote: "origin".into(), url: "git@gitlab.example.com:group/project.git".into() })
+        );
         s2.use_ssh(prompt).unwrap();
         assert_eq!(rx.recv().await.unwrap(), AppEvent::AuthResolved { prompt });
         // An ssh question offers nothing, and can't be switched.
-        let AppEvent::AuthWaiting { prompt, ssh, .. } = rx.recv().await.unwrap() else { panic!("expected authWaiting") };
+        let AppEvent::AuthWaiting { prompt, ssh, .. } = rx.recv().await.unwrap() else {
+            panic!("expected authWaiting")
+        };
         assert_eq!(ssh, None);
         assert_eq!(s2.use_ssh(prompt).unwrap_err().kind, GbErrorKind::InvalidInput);
         s2.answer(prompt, None).unwrap();
     });
-    assert_eq!(ask(&s, &s.token, op.id, "Username for 'https://gitlab.example.com': ").await, 1, "the prompt is cancelled");
+    assert_eq!(
+        ask(&s, &s.token, op.id, "Username for 'https://gitlab.example.com': ").await,
+        1,
+        "the prompt is cancelled"
+    );
     assert!(op.prompt_cancelled());
-    assert_eq!(op.ssh_switches(), [SshOffer { remote: "origin".into(), url: "git@gitlab.example.com:group/project.git".into() }]);
+    assert_eq!(
+        op.ssh_switches(),
+        [SshOffer { remote: "origin".into(), url: "git@gitlab.example.com:group/project.git".into() }]
+    );
     assert_eq!(ask(&s, &s.token, op.id, "Enter passphrase for key '/home/ada/.ssh/id_ed25519': ").await, 1);
     answering.await.unwrap();
     assert!(s.use_ssh(9999).is_err(), "unknown prompt ids are rejected");
@@ -92,15 +110,24 @@ async fn an_https_prompt_offers_ssh_and_use_ssh_cancels_it_onto_the_op() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_forges_ssh_url_comes_first() {
     let (_d, s, ops, bus) = server().await;
-    s.set_forge_ssh_url(Arc::new(|url: String| Box::pin(async move { url.contains("group/project").then(|| "ssh://git@gitlab.example.com:2222/group/project.git".to_string()) })));
+    s.set_forge_ssh_url(Arc::new(|url: String| {
+        Box::pin(async move {
+            url.contains("group/project").then(|| "ssh://git@gitlab.example.com:2222/group/project.git".to_string())
+        })
+    }));
     let mut rx = bus.subscribe();
     let op = ops.begin(OpKind::Fetch, Some(1), true);
-    op.set_remotes(vec![op_remote("origin", "https://gitlab.example.com/group/project.git", true), op_remote("other", "https://gitlab.other.example/x/y", true)]);
+    op.set_remotes(vec![
+        op_remote("origin", "https://gitlab.example.com/group/project.git", true),
+        op_remote("other", "https://gitlab.other.example/x/y", true),
+    ]);
     let s2 = s.clone();
     let answering = tokio::spawn(async move {
         let mut offers = Vec::new();
         for _ in 0..2 {
-            let AppEvent::AuthWaiting { prompt, ssh, .. } = rx.recv().await.unwrap() else { panic!("expected authWaiting") };
+            let AppEvent::AuthWaiting { prompt, ssh, .. } = rx.recv().await.unwrap() else {
+                panic!("expected authWaiting")
+            };
             offers.push(ssh.map(|o| o.url));
             s2.answer(prompt, None).unwrap();
             rx.recv().await.unwrap();
@@ -109,7 +136,14 @@ async fn the_forges_ssh_url_comes_first() {
     });
     ask(&s, &s.token, op.id, "Username for 'https://gitlab.example.com': ").await;
     ask(&s, &s.token, op.id, "Password for 'https://ada@gitlab.other.example': ").await;
-    assert_eq!(answering.await.unwrap(), [Some("ssh://git@gitlab.example.com:2222/group/project.git".into()), Some("git@gitlab.other.example:x/y.git".into())], "the forge's, else derived");
+    assert_eq!(
+        answering.await.unwrap(),
+        [
+            Some("ssh://git@gitlab.example.com:2222/group/project.git".into()),
+            Some("git@gitlab.other.example:x/y.git".into())
+        ],
+        "the forge's, else derived"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -164,7 +198,9 @@ async fn interactive_prompt_round_trip() {
     let op = ops.begin(OpKind::Clone, None, true);
     let s2 = s.clone();
     let answering = tokio::spawn(async move {
-        let AppEvent::AuthWaiting { prompt, text, secret, op: op_id, .. } = rx.recv().await.unwrap() else { panic!("expected authWaiting") };
+        let AppEvent::AuthWaiting { prompt, text, secret, op: op_id, .. } = rx.recv().await.unwrap() else {
+            panic!("expected authWaiting")
+        };
         assert_eq!(text, "Password for 'https://***@h': ", "the prompt's userinfo is redacted");
         assert!(secret);
         s2.answer(prompt, Some("s3cret".into())).unwrap();

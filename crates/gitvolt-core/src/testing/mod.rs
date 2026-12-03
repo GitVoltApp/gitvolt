@@ -57,7 +57,15 @@ pub unsafe fn isolate_this_process() {
 /// Where git finds a repository, when something git runs runs us: `git bisect run`, `rebase
 /// --exec` or a hook puts these in the environment, and every fixture's `git init`/`commit` would
 /// then write to that repository (a bisect over the e2e suite set `core.bare` in this one's).
-const REPO_ENV: [&str; 7] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX"];
+const REPO_ENV: [&str; 7] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+];
 
 /// Drops `REPO_ENV` from this process's environment, so no git it spawns inherits them.
 ///
@@ -141,7 +149,11 @@ impl GpgHome {
         std::fs::create_dir(&home).expect("gpg home");
         crate::platform::fs::set_mode(&home, 0o700).expect("chmod gpg home");
         let program = dir.path().join("gpg.sh");
-        std::fs::write(&program, format!("#!/bin/sh\nexec gpg --homedir {} \"$@\"\n", crate::platform::fs::to_git_path(&home))).expect("gpg wrapper");
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\nexec gpg --homedir {} \"$@\"\n", crate::platform::fs::to_git_path(&home)),
+        )
+        .expect("gpg wrapper");
         crate::platform::fs::set_mode(&program, 0o755).expect("chmod gpg wrapper");
         Self { dir, program }
     }
@@ -152,7 +164,13 @@ impl GpgHome {
     }
 
     pub fn gpg(&self, args: &[&str]) -> std::process::Output {
-        Command::new("gpg").arg("--homedir").arg(self.home()).args(["--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase", ""]).args(args).output().expect("gpg")
+        Command::new("gpg")
+            .arg("--homedir")
+            .arg(self.home())
+            .args(["--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase", ""])
+            .args(args)
+            .output()
+            .expect("gpg")
     }
 }
 
@@ -363,7 +381,10 @@ impl TestRepo {
         let dir = self.root.join(name);
         if !dir.exists() {
             let origin = self.root.join("origin.git");
-            self.git_in(&self.root, &["clone", "-q", origin.to_str().expect("utf-8 path"), dir.to_str().expect("utf-8 path")]);
+            self.git_in(
+                &self.root,
+                &["clone", "-q", origin.to_str().expect("utf-8 path"), dir.to_str().expect("utf-8 path")],
+            );
             self.git_in(&dir, &["config", "user.name", "Grace Hopper"]);
             self.git_in(&dir, &["config", "user.email", "grace@example.com"]);
         }
@@ -396,14 +417,25 @@ impl TestRepo {
             return false;
         }
         let key = self.root.join("signing_key");
-        let made = Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", "ada@example.com", "-f"]).arg(&key).status().expect("ssh-keygen");
+        let made = Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", "ada@example.com", "-f"])
+            .arg(&key)
+            .status()
+            .expect("ssh-keygen");
         assert!(made.success(), "ssh-keygen failed");
         let public = std::fs::read_to_string(key.with_extension("pub")).expect("public key");
         let allowed = self.root.join("allowed_signers");
         std::fs::write(&allowed, format!("ada@example.com {public}")).expect("allowed signers");
         let wrapper = self.root.join("count-sign");
         let counter = self.root.join("sign-count");
-        std::fs::write(&wrapper, format!("#!/bin/sh\ncase \"$*\" in *\"-Y sign\"*) echo sign >> '{}';; esac\nexec ssh-keygen \"$@\"\n", crate::platform::fs::to_git_path(&counter))).expect("wrapper");
+        std::fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in *\"-Y sign\"*) echo sign >> '{}';; esac\nexec ssh-keygen \"$@\"\n",
+                crate::platform::fs::to_git_path(&counter)
+            ),
+        )
+        .expect("wrapper");
         crate::platform::fs::set_mode(&wrapper, 0o755).expect("chmod wrapper");
         for (k, v) in [
             ("gpg.format", "ssh".to_string()),
@@ -429,13 +461,21 @@ impl TestRepo {
         let home = GpgHome::new();
         let made = home.gpg(&["--quick-generate-key", "Ada Lovelace <ada@example.com>", "ed25519", "sign", "never"]);
         if !made.status.success() {
-            eprintln!("skipping GPG signing: gpg can't make a key here ({})", String::from_utf8_lossy(&made.stderr).trim());
+            eprintln!(
+                "skipping GPG signing: gpg can't make a key here ({})",
+                String::from_utf8_lossy(&made.stderr).trim()
+            );
             return None;
         }
         let listing = String::from_utf8_lossy(&home.gpg(&["--list-secret-keys", "--with-colons"]).stdout).into_owned();
         let fpr = listing.lines().find(|l| l.starts_with("fpr:"))?.split(':').nth(9)?.to_string();
         let program = home.program.to_str()?.to_string();
-        for (k, v) in [("gpg.format", "openpgp"), ("commit.gpgsign", "true"), ("user.signingkey", fpr.as_str()), ("gpg.program", program.as_str())] {
+        for (k, v) in [
+            ("gpg.format", "openpgp"),
+            ("commit.gpgsign", "true"),
+            ("user.signingkey", fpr.as_str()),
+            ("gpg.program", program.as_str()),
+        ] {
             self.git(&["config", k, v]);
         }
         Some(home)
@@ -523,11 +563,29 @@ mod tests {
         let mixed = r.git(&["diff", "HEAD~1", "HEAD", "--", "mixed.txt"]);
         assert!(mixed.contains("-long 050 "), "long deleted lines: {mixed}");
         assert!(mixed.contains("-    row 120\n") && mixed.contains("+\trow 120\n"), "re-indented block: {mixed}");
-        assert!(r.git(&["diff", "-w", "HEAD~1", "HEAD", "--", "mixed.txt"]).lines().all(|l| !l.contains("row 12")), "whitespace-only");
-        assert!(mixed.contains("-    row 150\n") && mixed.contains("+\trow 153\n"), "second re-indented block: {mixed}");
-        assert!(r.git(&["diff", "-w", "HEAD~1", "HEAD", "--", "mixed.txt"]).lines().all(|l| !l.contains("row 15")), "whitespace-only too");
-        assert!(mixed.contains("+row 135 changed\n") && mixed.contains("+row 175 changed\n"), "real changes after each re-indent: {mixed}");
-        assert!(std::fs::read_to_string(r.path().join("mixed.txt")).unwrap().starts_with(&format!("{}long 020 wrapping", (1..20).map(|i| format!("row {i:03}\n")).collect::<String>())), "a long unchanged line 20");
+        assert!(
+            r.git(&["diff", "-w", "HEAD~1", "HEAD", "--", "mixed.txt"]).lines().all(|l| !l.contains("row 12")),
+            "whitespace-only"
+        );
+        assert!(
+            mixed.contains("-    row 150\n") && mixed.contains("+\trow 153\n"),
+            "second re-indented block: {mixed}"
+        );
+        assert!(
+            r.git(&["diff", "-w", "HEAD~1", "HEAD", "--", "mixed.txt"]).lines().all(|l| !l.contains("row 15")),
+            "whitespace-only too"
+        );
+        assert!(
+            mixed.contains("+row 135 changed\n") && mixed.contains("+row 175 changed\n"),
+            "real changes after each re-indent: {mixed}"
+        );
+        assert!(
+            std::fs::read_to_string(r.path().join("mixed.txt")).unwrap().starts_with(&format!(
+                "{}long 020 wrapping",
+                (1..20).map(|i| format!("row {i:03}\n")).collect::<String>()
+            )),
+            "a long unchanged line 20"
+        );
     }
 
     #[test]
@@ -547,7 +605,12 @@ mod tests {
         let marker = r.root().join("hook-ran");
         r.hook("post-commit", &format!("#!/bin/sh\ntouch {}\n", crate::platform::fs::to_git_path(&marker)));
         // TestRepo's own git runs no hooks (core.hooksPath=/dev/null); plain git does.
-        std::process::Command::new("git").current_dir(r.path()).envs(isolated_git_env()).args(["-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"]).status().unwrap();
+        std::process::Command::new("git")
+            .current_dir(r.path())
+            .envs(isolated_git_env())
+            .args(["-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"])
+            .status()
+            .unwrap();
         assert!(marker.exists());
     }
 
@@ -560,7 +623,12 @@ mod tests {
             return;
         }
         assert_eq!(r.sign_count(), 0, "the fixture's own commits stay unsigned");
-        let out = std::process::Command::new("git").current_dir(r.path()).envs(isolated_git_env()).args(["commit", "-q", "--allow-empty", "-m", "signed"]).output().unwrap();
+        let out = std::process::Command::new("git")
+            .current_dir(r.path())
+            .envs(isolated_git_env())
+            .args(["commit", "-q", "--allow-empty", "-m", "signed"])
+            .output()
+            .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(r.sign_count(), 1);
         let verdict = r.git(&["log", "-1", "--format=%G?"]);

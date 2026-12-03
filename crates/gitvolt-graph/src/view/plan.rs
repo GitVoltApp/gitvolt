@@ -1,11 +1,11 @@
 //! Which commits a preset shows, collapses into a ⋮ row, folds into a trunk merge, and hides: one
 //! pass over the window in walk order (children first), then one over the commits' reach sets.
 
+use crate::Oid;
 use crate::payload::{BranchState, DecidedBy};
 use crate::presets::{BranchUnit, CollapsePlacement, Decision, PresetAction, ReachSets};
 use crate::view::ViewSpec;
 use crate::walk::CommitMeta;
-use crate::Oid;
 use std::collections::{HashMap, HashSet};
 
 /// A collapsed run needs at least this many commits between its newest and its oldest.
@@ -17,9 +17,13 @@ pub(crate) enum CommitState {
     Visible,
     /// In the middle of collapsed run `run` (an index into `ViewPlan::runs`): its ⋮ row stands
     /// for it.
-    Run { run: usize },
+    Run {
+        run: usize,
+    },
     /// Folded into the trunk merge at walk index `merge`.
-    Folded { merge: usize },
+    Folded {
+        merge: usize,
+    },
     Hidden,
 }
 
@@ -195,7 +199,13 @@ pub(crate) fn plan(w: &Window, spec: &ViewSpec) -> ViewPlan {
         for &c in middle {
             state[c] = CommitState::Run { run: runs.len() };
         }
-        runs.push(Run { unit: member[newest].expect("a line's commits are members"), newest, middle: middle.to_vec(), oldest, pulled: pull });
+        runs.push(Run {
+            unit: member[newest].expect("a line's commits are members"),
+            newest,
+            middle: middle.to_vec(),
+            oldest,
+            pulled: pull,
+        });
     }
     if several {
         keep_lines_downward(w, &mut state, &mut runs);
@@ -284,7 +294,8 @@ fn lines(w: &Window, member: &[Option<usize>]) -> Vec<Vec<usize>> {
     let mut out = Vec::new();
     for unit in units {
         let mine = |c: usize| member[c] == Some(unit);
-        let mut tips: Vec<usize> = w.units[unit].tips.iter().filter_map(|t| w.index.get(t).copied()).filter(|&c| mine(c)).collect();
+        let mut tips: Vec<usize> =
+            w.units[unit].tips.iter().filter_map(|t| w.index.get(t).copied()).filter(|&c| mine(c)).collect();
         tips.sort_unstable();
         tips.dedup();
         // Each tip's first-parent line (`on_line`), newest tip first, down to where it meets a line
@@ -300,7 +311,11 @@ fn lines(w: &Window, member: &[Option<usize>]) -> Vec<Vec<usize>> {
         }
         let mut starts: HashSet<usize> = tips.iter().copied().collect();
         for (&c, &k) in &on_line {
-            let crossing = w.commits[c].parents.iter().filter_map(|p| w.index.get(p)).filter(|p| on_line.get(p).is_some_and(|&j| j != k));
+            let crossing = w.commits[c]
+                .parents
+                .iter()
+                .filter_map(|p| w.index.get(p))
+                .filter(|p| on_line.get(p).is_some_and(|&j| j != k));
             starts.extend(crossing);
         }
         // In walk order, a commit no line has reached yet starts one (a start, or a stray with no
@@ -340,7 +355,8 @@ fn lines(w: &Window, member: &[Option<usize>]) -> Vec<Vec<usize>> {
 fn keep_lines_downward(w: &Window, state: &mut [CommitState], runs: &mut Vec<Run>) {
     let mut kept = vec![true; runs.len()];
     loop {
-        let pulled: HashMap<usize, usize> = runs.iter().enumerate().filter(|&(r, run)| kept[r] && run.pulled).map(|(r, run)| (run.oldest, r)).collect();
+        let pulled: HashMap<usize, usize> =
+            runs.iter().enumerate().filter(|&(r, run)| kept[r] && run.pulled).map(|(r, run)| (run.oldest, r)).collect();
         // A row's place: a commit's own (a pulled-together oldest's under its ⋮ row), a run's ⋮ row's.
         let place = |c: usize| match state[c] {
             CommitState::Visible => Some(pulled.get(&c).map_or((c, 0), |&r| (runs[r].newest, 2))),
@@ -375,7 +391,17 @@ fn keep_lines_downward(w: &Window, state: &mut [CommitState], runs: &mut Vec<Run
         return;
     }
     let mut next = 0;
-    let renumber: Vec<usize> = kept.iter().map(|&k| if k { next += 1; next - 1 } else { usize::MAX }).collect();
+    let renumber: Vec<usize> = kept
+        .iter()
+        .map(|&k| {
+            if k {
+                next += 1;
+                next - 1
+            } else {
+                usize::MAX
+            }
+        })
+        .collect();
     for s in state.iter_mut() {
         if let CommitState::Run { run } = s {
             *run = renumber[*run];
@@ -399,7 +425,8 @@ fn fold_branch(w: &Window, tips_at: &[Vec<usize>], merge: usize, commits: &[usiz
 /// The branch a merge's summary names: `Merge branch 'x'` (and `… into 'main'`), `Merge pull
 /// request #n from owner/x`, `Merge remote-tracking branch 'origin/x'`.
 pub(crate) fn merged_branch_name(summary: &str) -> Option<String> {
-    let quoted = |rest: &str| rest.strip_prefix('\'').and_then(|r| r.split_once('\'')).map(|(name, _)| name.to_string());
+    let quoted =
+        |rest: &str| rest.strip_prefix('\'').and_then(|r| r.split_once('\'')).map(|(name, _)| name.to_string());
     let after_slash = |s: &str| s.split_once('/').map(|(_, b)| b.to_string()).filter(|b| !b.is_empty());
     if let Some(rest) = summary.strip_prefix("Merge branch ") {
         return quoted(rest).filter(|b| !b.is_empty());
@@ -437,7 +464,12 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn unit(name: &str, tips: &[u8]) -> BranchUnit {
-        BranchUnit { name: name.into(), refs: vec![format!("refs/heads/{name}")], tips: tips.iter().map(|&t| id(t)).collect(), has_local: true }
+        BranchUnit {
+            name: name.into(),
+            refs: vec![format!("refs/heads/{name}")],
+            tips: tips.iter().map(|&t| id(t)).collect(),
+            has_local: true,
+        }
     }
 
     pub(crate) fn by_rule(action: PresetAction) -> Decision {
@@ -458,7 +490,8 @@ pub(crate) mod tests {
         pub(crate) fn new(commits: Vec<CommitMeta>, units: Vec<BranchUnit>, decisions: Vec<Decision>) -> Hand {
             let index: HashMap<Oid, usize> = commits.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
             let n = commits.len();
-            let parents = |c: usize| -> Vec<usize> { commits[c].parents.iter().filter_map(|p| index.get(p).copied()).collect() };
+            let parents =
+                |c: usize| -> Vec<usize> { commits[c].parents.iter().filter_map(|p| index.get(p).copied()).collect() };
             let reaching = |u: &BranchUnit| -> Vec<bool> {
                 let mut r = vec![false; n];
                 let mut stack: Vec<usize> = u.tips.iter().filter_map(|t| index.get(t).copied()).collect();
@@ -471,7 +504,8 @@ pub(crate) mod tests {
             };
             let trunk_reach = units.first().map(reaching).unwrap_or_else(|| vec![false; n]);
             let per_unit: Vec<Vec<bool>> = units.iter().map(reaching).collect();
-            let per_commit: Vec<Vec<usize>> = (0..n).map(|c| (0..units.len()).filter(|&u| per_unit[u][c]).collect()).collect();
+            let per_commit: Vec<Vec<usize>> =
+                (0..n).map(|c| (0..units.len()).filter(|&u| per_unit[u][c]).collect()).collect();
             let per_commit_refs: Vec<&[usize]> = per_commit.iter().map(Vec::as_slice).collect();
             let mut trunk_fp = vec![false; n];
             for t in units.first().map(|u| u.tips.clone()).unwrap_or_default() {
@@ -482,7 +516,19 @@ pub(crate) mod tests {
                 }
             }
             let units_len = units.len();
-            Hand { reach: reach(&per_commit_refs, &trunk_reach), index, units, decisions, trunk_fp, detached: vec![], heads: vec![], checked_out: vec![false; units_len], stash: vec![false; n], tag_hidden: vec![false; n], commits }
+            Hand {
+                reach: reach(&per_commit_refs, &trunk_reach),
+                index,
+                units,
+                decisions,
+                trunk_fp,
+                detached: vec![],
+                heads: vec![],
+                checked_out: vec![false; units_len],
+                stash: vec![false; n],
+                tag_hidden: vec![false; n],
+                commits,
+            }
         }
 
         pub(crate) fn window(&self) -> Window<'_> {
@@ -561,7 +607,16 @@ pub(crate) mod tests {
     fn a_collapsed_branch_keeps_its_newest_and_oldest() {
         let h = branch_off_main(6, Collapse);
         let p = h.plan(&spec());
-        assert_eq!(p.runs, [Run { unit: 1, newest: h.at(15), middle: [14, 13, 12, 11].map(|n| h.at(n)).to_vec(), oldest: h.at(10), pulled: false }]);
+        assert_eq!(
+            p.runs,
+            [Run {
+                unit: 1,
+                newest: h.at(15),
+                middle: [14, 13, 12, 11].map(|n| h.at(n)).to_vec(),
+                oldest: h.at(10),
+                pulled: false
+            }]
+        );
         assert_eq!(h.states(&p, &[15, 14, 11, 10]), [Visible, InRun { run: 0 }, InRun { run: 0 }, Visible]);
         assert_eq!(p.unit_state[1], BranchState::Collapsed);
     }
@@ -580,8 +635,18 @@ pub(crate) mod tests {
     fn diverged_local_and_remote_branches_collapse_apart() {
         let h = diverged();
         let p = h.plan(&spec());
-        let run = |newest: u8, middle: [u8; 4], oldest: u8| Run { unit: 1, newest: h.at(newest), middle: middle.map(|n| h.at(n)).to_vec(), oldest: h.at(oldest), pulled: false };
-        assert_eq!(p.runs, [run(35, [34, 33, 32, 31], 30), run(25, [24, 23, 22, 21], 20), run(15, [14, 13, 12, 11], 10)], "each side, then the shared part");
+        let run = |newest: u8, middle: [u8; 4], oldest: u8| Run {
+            unit: 1,
+            newest: h.at(newest),
+            middle: middle.map(|n| h.at(n)).to_vec(),
+            oldest: h.at(oldest),
+            pulled: false,
+        };
+        assert_eq!(
+            p.runs,
+            [run(35, [34, 33, 32, 31], 30), run(25, [24, 23, 22, 21], 20), run(15, [14, 13, 12, 11], 10)],
+            "each side, then the shared part"
+        );
         assert_eq!(h.states(&p, &[35, 30, 25, 20, 15, 10]), [Visible; 6], "both tips, each run's ends");
         assert_eq!(h.states(&p, &[34, 24, 14]), [InRun { run: 0 }, InRun { run: 1 }, InRun { run: 2 }]);
         // Sides too short to collapse stay rows; the shared part still collapses.
@@ -589,7 +654,11 @@ pub(crate) mod tests {
         cs.extend(chain(2, 10, 15));
         cs.extend(chain(15, 20, 21));
         cs.extend(chain(15, 30, 31));
-        let h = Hand::new(newest_first(cs), vec![unit("main", &[3]), unit("x", &[21, 31])], vec![trunk(), by_rule(Collapse)]);
+        let h = Hand::new(
+            newest_first(cs),
+            vec![unit("main", &[3]), unit("x", &[21, 31])],
+            vec![trunk(), by_rule(Collapse)],
+        );
         let p = h.plan(&spec());
         assert_eq!(p.runs.iter().map(|r| (r.newest, r.oldest)).collect::<Vec<_>>(), [(h.at(15), h.at(10))]);
         assert_eq!(h.states(&p, &[31, 30, 21, 20]), [Visible; 4]);
@@ -600,16 +669,37 @@ pub(crate) mod tests {
         // x: 10..=15 from 2, its remote one commit ahead at 16.
         let mut cs = vec![c(1, &[], "Initial commit"), c(2, &[1], "c2"), c(3, &[2], "c3")];
         cs.extend(chain(2, 10, 16));
-        let h = Hand::new(newest_first(cs), vec![unit("main", &[3]), unit("x", &[15, 16])], vec![trunk(), by_rule(Collapse)]);
+        let h = Hand::new(
+            newest_first(cs),
+            vec![unit("main", &[3]), unit("x", &[15, 16])],
+            vec![trunk(), by_rule(Collapse)],
+        );
         let p = h.plan(&spec());
-        assert_eq!(p.runs, [Run { unit: 1, newest: h.at(15), middle: [14, 13, 12, 11].map(|n| h.at(n)).to_vec(), oldest: h.at(10), pulled: false }]);
+        assert_eq!(
+            p.runs,
+            [Run {
+                unit: 1,
+                newest: h.at(15),
+                middle: [14, 13, 12, 11].map(|n| h.at(n)).to_vec(),
+                oldest: h.at(10),
+                pulled: false
+            }]
+        );
         assert_eq!(h.states(&p, &[16, 15, 10]), [Visible; 3]);
         // Ahead of it instead: the remote's tip is a row, and starts a line of its own.
         let mut cs = vec![c(1, &[], "Initial commit"), c(2, &[1], "c2"), c(3, &[2], "c3")];
         cs.extend(chain(2, 10, 19));
-        let h = Hand::new(newest_first(cs), vec![unit("main", &[3]), unit("x", &[19, 13])], vec![trunk(), by_rule(Collapse)]);
+        let h = Hand::new(
+            newest_first(cs),
+            vec![unit("main", &[3]), unit("x", &[19, 13])],
+            vec![trunk(), by_rule(Collapse)],
+        );
         let p = h.plan(&spec());
-        assert_eq!(p.runs.iter().map(|r| (r.newest, r.oldest)).collect::<Vec<_>>(), [(h.at(19), h.at(14))], "13, 12, 11, 10: too few");
+        assert_eq!(
+            p.runs.iter().map(|r| (r.newest, r.oldest)).collect::<Vec<_>>(),
+            [(h.at(19), h.at(14))],
+            "13, 12, 11, 10: too few"
+        );
         assert_eq!(h.states(&p, &[14, 13, 12, 11, 10]), [Visible; 5]);
     }
 
@@ -624,10 +714,18 @@ pub(crate) mod tests {
         let at = cs.len() - 5;
         cs[at] = c(33, &[32, 23], "Merge remote-tracking branch 'origin/x' into x");
         cs.extend(chain(23, 40, 44));
-        let h = Hand::new(newest_first(cs), vec![unit("main", &[3]), unit("x", &[37, 44])], vec![trunk(), by_rule(Collapse)]);
+        let h = Hand::new(
+            newest_first(cs),
+            vec![unit("main", &[3]), unit("x", &[37, 44])],
+            vec![trunk(), by_rule(Collapse)],
+        );
         let p = h.plan(&spec());
         let ends: Vec<(usize, usize)> = p.runs.iter().map(|r| (r.newest, r.oldest)).collect();
-        assert_eq!(ends, [(h.at(44), h.at(40)), (h.at(37), h.at(30)), (h.at(15), h.at(10))], "23, where the local line merged it, starts one of its own (too short)");
+        assert_eq!(
+            ends,
+            [(h.at(44), h.at(40)), (h.at(37), h.at(30)), (h.at(15), h.at(10))],
+            "23, where the local line merged it, starts one of its own (too short)"
+        );
         assert_eq!(h.states(&p, &[23, 22, 21, 20]), [Visible; 4]);
     }
 
@@ -645,7 +743,11 @@ pub(crate) mod tests {
         let at = cs.len() - 4;
         cs[at] = c(44, &[43, 31], "Merge branch 'side' into x");
         cs.extend(chain(23, 60, 63));
-        let h = Hand::new(newest_first(cs), vec![unit("main", &[3]), unit("x", &[47, 63])], vec![trunk(), by_rule(Collapse)]);
+        let h = Hand::new(
+            newest_first(cs),
+            vec![unit("main", &[3]), unit("x", &[47, 63])],
+            vec![trunk(), by_rule(Collapse)],
+        );
         let p = h.plan(&spec());
         let ends: Vec<(usize, usize)> = p.runs.iter().map(|r| (r.newest, r.oldest)).collect();
         assert_eq!(ends, [(h.at(47), h.at(30)), (h.at(15), h.at(10))]);
@@ -660,8 +762,17 @@ pub(crate) mod tests {
         // and the remote's 16, below its ⋮ row, would reach up into its middle at 13.
         let mut cs = vec![c(1, &[], "Initial commit"), c(2, &[1], "c2"), c(3, &[2], "c3"), c(10, &[2], "c10")];
         cs.extend(chain(10, 11, 13));
-        cs.extend([c(14, &[10], "c14"), c(15, &[10], "c15"), c(16, &[14, 13], "Merge branch 'side'"), c(17, &[15, 13], "Merge branch 'side'")]);
-        let h = Hand::new(newest_first(cs), vec![unit("main", &[3]), unit("x", &[17, 16])], vec![trunk(), by_rule(Collapse)]);
+        cs.extend([
+            c(14, &[10], "c14"),
+            c(15, &[10], "c15"),
+            c(16, &[14, 13], "Merge branch 'side'"),
+            c(17, &[15, 13], "Merge branch 'side'"),
+        ]);
+        let h = Hand::new(
+            newest_first(cs),
+            vec![unit("main", &[3]), unit("x", &[17, 16])],
+            vec![trunk(), by_rule(Collapse)],
+        );
         for placement in [CollapsePlacement::KeepDateOrder, CollapsePlacement::PullTogether] {
             let p = h.plan(&ViewSpec { placement, ..spec() });
             assert!(p.runs.is_empty(), "{placement:?}");
@@ -683,7 +794,11 @@ pub(crate) mod tests {
         let mut cs = vec![c(1, &[], "Initial commit"), c(2, &[1], "c2"), c(3, &[2], "c3")];
         cs.extend(chain(2, 10, 15));
         cs.extend(chain(13, 20, 25));
-        Hand::new(newest_first(cs), vec![unit("main", &[3]), unit("x", &[15]), unit("y", &[25])], vec![trunk(), by_rule(x), by_rule(y)])
+        Hand::new(
+            newest_first(cs),
+            vec![unit("main", &[3]), unit("x", &[15]), unit("y", &[25])],
+            vec![trunk(), by_rule(x), by_rule(y)],
+        )
     }
 
     #[test]
@@ -727,9 +842,17 @@ pub(crate) mod tests {
         let h = merged(Some(12), otherwise(Show), "Merge branch 'other'");
         let p = h.plan(&folding());
         assert_eq!(h.states(&p, &[10, 11, 12]), [Folded { merge: h.at(30) }; 3]);
-        assert_eq!(p.folds, [Fold { merge: h.at(30), commits: [12, 11, 10].map(|n| h.at(n)).to_vec(), branch: "feature/x".into() }], "named from the ref");
+        assert_eq!(
+            p.folds,
+            [Fold { merge: h.at(30), commits: [12, 11, 10].map(|n| h.at(n)).to_vec(), branch: "feature/x".into() }],
+            "named from the ref"
+        );
         assert_eq!(p.unit_state, [BranchState::Shown, BranchState::Folded]);
-        assert_eq!(h.states(&merged(Some(12), otherwise(Show), "m").plan(&spec()), &[10, 11, 12]), [Visible; 3], "nothing folds without the option");
+        assert_eq!(
+            h.states(&merged(Some(12), otherwise(Show), "m").plan(&spec()), &[10, 11, 12]),
+            [Visible; 3],
+            "nothing folds without the option"
+        );
     }
 
     #[test]
@@ -749,7 +872,12 @@ pub(crate) mod tests {
     #[test]
     fn a_branch_merged_twice_belongs_to_the_older_merge() {
         // main: 1 ← 2 ← M1(30, merging 11) ← M2(31, merging 13); x: 10 ← 11 ← 12 ← 13.
-        let mut cs = vec![c(1, &[], "Initial commit"), c(2, &[1], "c2"), c(30, &[2, 11], "Merge branch 'x'"), c(31, &[30, 13], "Merge branch 'x'")];
+        let mut cs = vec![
+            c(1, &[], "Initial commit"),
+            c(2, &[1], "c2"),
+            c(30, &[2, 11], "Merge branch 'x'"),
+            c(31, &[30, 13], "Merge branch 'x'"),
+        ];
         cs.extend(chain(1, 10, 13));
         let h = Hand::new(newest_first(cs), vec![unit("main", &[31])], vec![trunk()]);
         let p = h.plan(&folding());
@@ -791,7 +919,8 @@ pub(crate) mod tests {
         let mut cs = vec![c(1, &[], "Initial commit"), c(2, &[1], "c2"), c(30, &[2, 12], "m"), c(31, &[30], "c31")];
         cs.extend(chain(1, 10, 12));
         cs.extend(chain(11, 20, 25));
-        let h = Hand::new(newest_first(cs), vec![unit("main", &[31]), unit("y", &[25])], vec![trunk(), by_rule(Collapse)]);
+        let h =
+            Hand::new(newest_first(cs), vec![unit("main", &[31]), unit("y", &[25])], vec![trunk(), by_rule(Collapse)]);
         let p = h.plan(&folding());
         assert_eq!(h.states(&p, &[10, 11, 12]), [Visible, Visible, Folded { merge: h.at(30) }]);
         assert_eq!((p.runs[0].newest, p.runs[0].oldest), (h.at(25), h.at(20)));
@@ -811,9 +940,17 @@ pub(crate) mod tests {
     #[test]
     fn stash_on_a_collapsed_commit_goes_into_the_run_and_lines_stay_continuous() {
         // A stash (40) on x's 12; one (41) on x's oldest; one (42) on its newest.
-        let mut cs = vec![c(1, &[], "Initial commit"), c(2, &[1], "c2"), c(3, &[2], "c3"), c(40, &[12], "On x: wip"), c(41, &[10], "On x: old"), c(42, &[15], "On x: new")];
+        let mut cs = vec![
+            c(1, &[], "Initial commit"),
+            c(2, &[1], "c2"),
+            c(3, &[2], "c3"),
+            c(40, &[12], "On x: wip"),
+            c(41, &[10], "On x: old"),
+            c(42, &[15], "On x: new"),
+        ];
         cs.extend(chain(2, 10, 15));
-        let mut h = Hand::new(newest_first(cs), vec![unit("main", &[3]), unit("x", &[15])], vec![trunk(), by_rule(Collapse)]);
+        let mut h =
+            Hand::new(newest_first(cs), vec![unit("main", &[3]), unit("x", &[15])], vec![trunk(), by_rule(Collapse)]);
         for n in [40, 41, 42] {
             let i = h.at(n);
             h.stash[i] = true;
@@ -859,7 +996,13 @@ pub(crate) mod tests {
     #[test]
     fn tag_only_history_stays() {
         // 20 ← 21 reached by no branch (a tag's), on hidden x's 10.
-        let mut cs = vec![c(1, &[], "Initial commit"), c(2, &[1], "c2"), c(3, &[2], "c3"), c(20, &[10], "c20"), c(21, &[20], "c21")];
+        let mut cs = vec![
+            c(1, &[], "Initial commit"),
+            c(2, &[1], "c2"),
+            c(3, &[2], "c3"),
+            c(20, &[10], "c20"),
+            c(21, &[20], "c21"),
+        ];
         cs.extend(chain(2, 10, 12));
         let h = Hand::new(newest_first(cs), vec![unit("main", &[3]), unit("x", &[12])], vec![trunk(), by_rule(Hide)]);
         let p = h.plan(&spec());

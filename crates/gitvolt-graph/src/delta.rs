@@ -118,7 +118,19 @@ fn kept(matched: &[Option<usize>]) -> Vec<(usize, usize)> {
 
 /// Every field but the rows. Spelled out, so a new field can't be left out.
 fn without_rows(g: &GraphPayload) -> GraphPayload {
-    let GraphPayload { rows: _, labels, max_lanes, pinned_refs, head, truncated, open_worktree, worktrees, in_progress, fork, view } = g;
+    let GraphPayload {
+        rows: _,
+        labels,
+        max_lanes,
+        pinned_refs,
+        head,
+        truncated,
+        open_worktree,
+        worktrees,
+        in_progress,
+        fork,
+        view,
+    } = g;
     GraphPayload {
         rows: vec![],
         labels: labels.clone(),
@@ -165,9 +177,9 @@ mod props;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testkit::{commit, local, request, worktree};
     use crate::build;
     use crate::layout::{GraphRow, NodeKind};
+    use crate::testkit::{commit, local, request, worktree};
     use crate::walk::CommitMeta;
 
     fn json(g: &GraphPayload) -> serde_json::Value {
@@ -176,7 +188,11 @@ mod tests {
 
     #[test]
     fn a_commit_on_top_is_one_inserted_row_and_its_parent_patched() {
-        let history = [commit(1, &[], 100, "ada@example.com", "Initial"), commit(2, &[1], 200, "ada@example.com", "Second"), commit(3, &[2], 300, "ada@example.com", "Third")];
+        let history = [
+            commit(1, &[], 100, "ada@example.com", "Initial"),
+            commit(2, &[1], 200, "ada@example.com", "Second"),
+            commit(3, &[2], 300, "ada@example.com", "Third"),
+        ];
         let (req, commits) = request([local("main", 2)], [worktree("/demo/x", 2, "main", true)], history.clone(), 10);
         let old = build(&req, &commits).unwrap();
         let (req, commits) = request([local("main", 3)], [worktree("/demo/x", 3, "main", true)], history, 10);
@@ -194,7 +210,12 @@ mod tests {
 
     #[test]
     fn an_equal_payload_is_an_empty_delta() {
-        let (req, commits) = request([local("main", 2)], [worktree("/demo/x", 2, "main", true)], [commit(1, &[], 100, "ada@example.com", "Initial"), commit(2, &[1], 200, "ada@example.com", "Second")], 10);
+        let (req, commits) = request(
+            [local("main", 2)],
+            [worktree("/demo/x", 2, "main", true)],
+            [commit(1, &[], 100, "ada@example.com", "Initial"), commit(2, &[1], 200, "ada@example.com", "Second")],
+            10,
+        );
         let g = build(&req, &commits).unwrap();
         let d = diff(&g, &g, 4, 5);
         assert!(d.splices.is_empty() && d.patched.is_empty());
@@ -221,8 +242,24 @@ mod tests {
     }
 
     fn row(id: &str) -> RowPayload {
-        let c = CommitMeta::from_message(crate::Oid::NULL, vec![], "Mara Quill".into(), "mara@example.com".into(), 100, 100, id);
-        RowPayload { id: id.into(), ..RowPayload::commit(&c, NodeKind::Commit, &GraphRow { lane: 0, color: 0, segments: vec![], stub: None, tail: None }, vec![]) }
+        let c = CommitMeta::from_message(
+            crate::Oid::NULL,
+            vec![],
+            "Mara Quill".into(),
+            "mara@example.com".into(),
+            100,
+            100,
+            id,
+        );
+        RowPayload {
+            id: id.into(),
+            ..RowPayload::commit(
+                &c,
+                NodeKind::Commit,
+                &GraphRow { lane: 0, color: 0, segments: vec![], stub: None, tail: None },
+                vec![],
+            )
+        }
     }
 
     fn with(ids: &[&str]) -> GraphPayload {

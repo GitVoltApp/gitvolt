@@ -22,7 +22,10 @@ async fn basic_fixture_rows_kinds_and_pinning() {
     for s in ["Login form", "Login validation", "Hotfix: null check", "On main: Experiment"] {
         assert_ne!(lane(s), 0, "{s} is off-trunk");
     }
-    assert_eq!(g.rows[0].lane, 0, "main's WIP row is row 0, on the pinned trunk lane down to its HEAD (the pinned tip)");
+    assert_eq!(
+        g.rows[0].lane, 0,
+        "main's WIP row is row 0, on the pinned trunk lane down to its HEAD (the pinned tip)"
+    );
     assert!(!g.truncated);
     assert!(g.head.branch.as_deref() == Some("refs/heads/main") && !g.head.unborn);
 }
@@ -35,7 +38,11 @@ async fn presets_fixture_shape() {
     let count = |k: NodeKind| g.rows.iter().filter(|x| x.kind == k).count();
     assert_eq!(count(NodeKind::Commit) + count(NodeKind::Merge), 25, "{}", g.ascii());
     assert_eq!((count(NodeKind::Stash), count(NodeKind::Wip), count(NodeKind::Merge)), (1, 0, 2), "{}", g.ascii());
-    let mut refs: Vec<&str> = g.labels.iter().flat_map(|l| l.local.iter().map(String::as_str).chain(l.remotes.iter().map(|x| x.full_name.as_str()))).collect();
+    let mut refs: Vec<&str> = g
+        .labels
+        .iter()
+        .flat_map(|l| l.local.iter().map(String::as_str).chain(l.remotes.iter().map(|x| x.full_name.as_str())))
+        .collect();
     refs.sort();
     assert_eq!(
         refs,
@@ -75,7 +82,12 @@ async fn wip_rows_carry_worktree_and_counts() {
     let main = g.rows[0].wip.as_ref().unwrap();
     assert_eq!(main.worktree_name, None);
     assert_eq!(main.modified, 1);
-    let out: Vec<_> = g.rows[2].segments.iter().map(|&s| crate::graph::Segment::unpack(s)).filter(|s| s.half == crate::graph::Half::Bottom).collect();
+    let out: Vec<_> = g.rows[2]
+        .segments
+        .iter()
+        .map(|&s| crate::graph::Segment::unpack(s))
+        .filter(|s| s.half == crate::graph::Half::Bottom)
+        .collect();
     assert!(!out.is_empty() && out.iter().all(|s| s.dashed), "WIP outgoing segments are dashed");
 }
 
@@ -163,7 +175,10 @@ async fn detached_head_gets_a_head_label() {
     // Beside wt-hotfix, HEAD's chip is the main worktree's, named by its folder.
     let head = g.labels.iter().find(|l| l.is_head).unwrap();
     let main = g.worktrees.iter().find(|w| w.is_main).unwrap();
-    assert_eq!((head.local.as_deref(), head.name.as_str()), (None, std::path::Path::new(&main.path).file_name().unwrap().to_str().unwrap()));
+    assert_eq!(
+        (head.local.as_deref(), head.name.as_str()),
+        (None, std::path::Path::new(&main.path).file_name().unwrap().to_str().unwrap())
+    );
     assert_eq!(head.checked_out.as_deref(), Some(main.path.as_str()));
     assert_eq!(g.rows[head.row as usize].summary, "Fix typo");
     assert!(!g.labels.iter().any(|l| l.name == "HEAD"), "no plain HEAD chip as well");
@@ -208,11 +223,22 @@ async fn merge_lock_fixture_keeps_the_trunk_lane() {
     let summaries: Vec<&str> = g.rows.iter().map(|x| x.summary.as_str()).collect();
     assert_eq!(
         summaries,
-        ["// WIP", "Spike: streaming", "Merge branch 'feature/parser' into dev", "Spike: tokens", "Parser", "Retry policy", "Config loader", "Initial commit"]
+        [
+            "// WIP",
+            "Spike: streaming",
+            "Merge branch 'feature/parser' into dev",
+            "Spike: tokens",
+            "Parser",
+            "Retry policy",
+            "Config loader",
+            "Initial commit"
+        ]
     );
     let lanes: Vec<u16> = g.rows.iter().map(|x| x.lane).collect();
     assert_eq!(lanes, [0, 1, 2, 1, 3, 1, 2, 0]);
-    let from_left = |row: usize| unpacked(&g.rows[row]).iter().any(|s| s.half == crate::graph::Half::Top && s.from_lane < s.to_lane);
+    let from_left = |row: usize| {
+        unpacked(&g.rows[row]).iter().any(|s| s.half == crate::graph::Half::Top && s.from_lane < s.to_lane)
+    };
     assert!(from_left(4), "Spike: tokens' lane curves right into Parser");
     assert!(from_left(6), "Retry policy's lane curves right into Config loader");
     assert_eq!(g.max_lanes, 4);
@@ -255,15 +281,34 @@ async fn a_walk_over_the_commit_store_builds_what_a_cold_walk_does_at_every_reba
     let wip = Arc::new(WipCache::default());
     // Each pin without a view, and each view under the default pin.
     let release = Some("refs/heads/release/1.2".to_string());
-    let shapes = [(None, false, None), (None, true, None), (release, false, None), (None, false, Some(mine_view())), (None, false, Some(all_collapsed_view())), (None, false, Some(fold_view()))];
+    let shapes = [
+        (None, false, None),
+        (None, true, None),
+        (release, false, None),
+        (None, false, Some(mine_view())),
+        (None, false, Some(all_collapsed_view())),
+        (None, false, Some(fold_view())),
+    ];
     let limits = [DEFAULT_COMMIT_LIMIT, 10];
     let warm: Vec<Arc<Mutex<Option<WalkCache>>>> = limits.iter().map(|_| Arc::default()).collect();
     let check = async |step: &str| {
         for (limit, cache) in limits.iter().zip(&warm) {
             for (pinned_ref, no_pin, view) in &shapes {
-                let opts = |walk_cache| BuildOptions { limit: *limit, pinned_ref: pinned_ref.clone(), no_pin: *no_pin, view: view.clone(), wip_cache: Some(wip.clone()), walk_cache, ..Default::default() };
-                let (g, texts) = build_graph_with_text(repo.clone(), r.path().to_path_buf(), cli(), opts(Some(cache.clone()))).await.unwrap();
-                let (cold, cold_texts) = build_graph_with_text(repo.clone(), r.path().to_path_buf(), cli(), opts(None)).await.unwrap();
+                let opts = |walk_cache| BuildOptions {
+                    limit: *limit,
+                    pinned_ref: pinned_ref.clone(),
+                    no_pin: *no_pin,
+                    view: view.clone(),
+                    wip_cache: Some(wip.clone()),
+                    walk_cache,
+                    ..Default::default()
+                };
+                let (g, texts) =
+                    build_graph_with_text(repo.clone(), r.path().to_path_buf(), cli(), opts(Some(cache.clone())))
+                        .await
+                        .unwrap();
+                let (cold, cold_texts) =
+                    build_graph_with_text(repo.clone(), r.path().to_path_buf(), cli(), opts(None)).await.unwrap();
                 let what = format!("{step}, limit {limit}, pin {pinned_ref:?}/{no_pin}, view {}", view.is_some());
                 assert_eq!(serde_json::to_value(&g).unwrap(), serde_json::to_value(&cold).unwrap(), "{what}");
                 assert_eq!(texts, cold_texts, "{what}");
@@ -271,7 +316,8 @@ async fn a_walk_over_the_commit_store_builds_what_a_cold_walk_does_at_every_reba
         }
     };
     check("before").await;
-    let replayed: Vec<String> = r.git(&["rev-list", "--reverse", "main..feature/payments"]).lines().map(String::from).collect();
+    let replayed: Vec<String> =
+        r.git(&["rev-list", "--reverse", "main..feature/payments"]).lines().map(String::from).collect();
     r.git(&["switch", "-q", "--detach", "release/1.2"]);
     check("detached").await;
     for (i, c) in replayed.iter().enumerate() {
@@ -281,7 +327,12 @@ async fn a_walk_over_the_commit_store_builds_what_a_cold_walk_does_at_every_reba
     r.git(&["switch", "-q", "-C", "feature/payments"]);
     check("branch moved").await;
     assert!(walks(&warm[0]) > replayed.len(), "each step walked anew");
-    assert!(stored_commits(&warm[1]) <= 2 * limits[1], "{} stored for a window of {}", stored_commits(&warm[1]), limits[1]);
+    assert!(
+        stored_commits(&warm[1]) <= 2 * limits[1],
+        "{} stored for a window of {}",
+        stored_commits(&warm[1]),
+        limits[1]
+    );
 }
 
 /// The store holds what the last walk loaded (its window and frontier), not every commit
@@ -291,7 +342,12 @@ async fn the_commit_store_keeps_one_window_and_its_frontier() {
     let r = TestRepo::new();
     fixtures::long_history(&r);
     let cache: Arc<Mutex<Option<WalkCache>>> = Arc::default();
-    let opts = || BuildOptions { limit: 10, walk_cache: Some(cache.clone()), wip_cache: Some(Arc::new(WipCache::default())), ..Default::default() };
+    let opts = || BuildOptions {
+        limit: 10,
+        walk_cache: Some(cache.clone()),
+        wip_cache: Some(Arc::new(WipCache::default())),
+        ..Default::default()
+    };
     for i in 0..25 {
         r.commit(&format!("Step {i}"));
         let g = build(&r, opts()).await;
@@ -383,7 +439,10 @@ async fn local_label_merges_every_same_named_remote_at_its_commit() {
     let m = mains[0];
     assert_eq!(m.local.as_deref(), Some("refs/heads/main"));
     assert!(m.is_head, "HEAD stays on the local label");
-    assert_eq!(m.remotes.iter().map(|x| x.full_name.as_str()).collect::<Vec<_>>(), vec!["refs/remotes/origin/main", "refs/remotes/upstream/main"]);
+    assert_eq!(
+        m.remotes.iter().map(|x| x.full_name.as_str()).collect::<Vec<_>>(),
+        vec!["refs/remotes/origin/main", "refs/remotes/upstream/main"]
+    );
     assert!(g.labels.iter().any(|l| l.tag && l.name == "v1.0"), "tags stay separate labels");
 }
 
@@ -399,10 +458,16 @@ async fn local_label_takes_only_the_remotes_at_its_commit() {
     let mains: Vec<&RefLabel> = g.labels.iter().filter(|l| l.name == "main").collect();
     assert_eq!(mains.len(), 2, "{:?}", g.labels);
     let local = mains.iter().find(|l| l.local.is_some()).unwrap();
-    assert_eq!(local.remotes.iter().map(|x| x.full_name.as_str()).collect::<Vec<_>>(), vec!["refs/remotes/origin/main"]);
+    assert_eq!(
+        local.remotes.iter().map(|x| x.full_name.as_str()).collect::<Vec<_>>(),
+        vec!["refs/remotes/origin/main"]
+    );
     assert_eq!(g.rows[local.row as usize].summary, "Merge branch 'feature/login'");
     let lagging = mains.iter().find(|l| l.local.is_none()).unwrap();
-    assert_eq!(lagging.remotes.iter().map(|x| x.full_name.as_str()).collect::<Vec<_>>(), vec!["refs/remotes/upstream/main"]);
+    assert_eq!(
+        lagging.remotes.iter().map(|x| x.full_name.as_str()).collect::<Vec<_>>(),
+        vec!["refs/remotes/upstream/main"]
+    );
     assert_eq!(g.rows[lagging.row as usize].summary, "Fix typo");
 }
 

@@ -2,17 +2,22 @@
 //! with their names, and an index.html. `gitvolt-harness media preview <dir>`.
 
 use super::canvas::Canvas;
-use super::font::{draw_text, BASIC};
+use super::font::{BASIC, draw_text};
 use super::palette::{SPACE, STEEL};
 use std::path::Path;
 
 pub fn write(dir: &Path, items: &[(String, Canvas, u32)]) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    let mut html = String::from("<!doctype html>\n<meta charset=\"utf-8\">\n<title>Orbital art</title>\n<style>body { background: #0e1424; color: #b4bccb; font: 13px system-ui; } figure { display: inline-block; margin: 12px; vertical-align: top; } img { image-rendering: pixelated; }</style>\n");
+    let mut html = String::from(
+        "<!doctype html>\n<meta charset=\"utf-8\">\n<title>Orbital art</title>\n<style>body { background: #0e1424; color: #b4bccb; font: 13px system-ui; } figure { display: inline-block; margin: 12px; vertical-align: top; } img { image-rendering: pixelated; }</style>\n",
+    );
     let scaled: Vec<(String, Canvas)> = items.iter().map(|(n, c, k)| (n.clone(), c.scaled(*k))).collect();
     for (name, c) in &scaled {
         std::fs::write(dir.join(format!("{name}.png")), c.to_png())?;
-        html.push_str(&format!("<figure><img src=\"{name}.png\" width=\"{}\" height=\"{}\"><figcaption>{name}</figcaption></figure>\n", c.w, c.h));
+        html.push_str(&format!(
+            "<figure><img src=\"{name}.png\" width=\"{}\" height=\"{}\"><figcaption>{name}</figcaption></figure>\n",
+            c.w, c.h
+        ));
     }
     std::fs::write(dir.join("index.html"), html)?;
     // Contact sheet: rows up to 1,200 px wide, a 2× label under each. A wider item widens the

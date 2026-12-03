@@ -53,11 +53,17 @@ pub fn check_continuity(layout: &Layout, nodes: &[LayoutNode]) -> Result<(), Str
             match s.half {
                 // Off the node: only a fold tail's dotted end.
                 Half::Top if s.to_lane != l && !off_node(s, l) => {
-                    return Err(format!("row {r} lane {}: Top segment must land on the node's own lane {l}", s.to_lane));
+                    return Err(format!(
+                        "row {r} lane {}: Top segment must land on the node's own lane {l}",
+                        s.to_lane
+                    ));
                 }
                 // Off the node: only a stub's dotted start.
                 Half::Bottom if s.from_lane != l && !off_node(s, l) => {
-                    return Err(format!("row {r} lane {}: Bottom segment must originate at the node's own lane {l}", s.from_lane));
+                    return Err(format!(
+                        "row {r} lane {}: Bottom segment must originate at the node's own lane {l}",
+                        s.from_lane
+                    ));
                 }
                 Half::Full if s.from_lane != s.to_lane => {
                     return Err(format!(
@@ -79,7 +85,10 @@ pub fn check_continuity(layout: &Layout, nodes: &[LayoutNode]) -> Result<(), Str
         let stubs = row.segments.iter().filter(|s| s.half == Half::Bottom && off_node(s, l)).count();
         let wants = nodes.get(r + 1).is_some_and(|n| n.stub);
         if stubs != usize::from(wants) {
-            return Err(format!("row {r}: {stubs} stubs start here, for a next row with{} one", if wants { "" } else { "out" }));
+            return Err(format!(
+                "row {r}: {stubs} stubs start here, for a next row with{} one",
+                if wants { "" } else { "out" }
+            ));
         }
         if r == 0 && nodes[r].stub {
             return Err("row 0: a stub has no row above to start in".to_string());
@@ -89,12 +98,18 @@ pub fn check_continuity(layout: &Layout, nodes: &[LayoutNode]) -> Result<(), Str
     // Builds a lane -> dashed map for a row's exit (or enter) set, erroring out instead of
     // silently overwriting when two segments disagree on a lane's dash state — that's the
     // same bug class as a solid merge line quietly landing on a dashed WIP lane.
-    fn boundary_map(r: usize, side: &str, entries: impl Iterator<Item = (u16, bool)>) -> Result<HashMap<u16, bool>, String> {
+    fn boundary_map(
+        r: usize,
+        side: &str,
+        entries: impl Iterator<Item = (u16, bool)>,
+    ) -> Result<HashMap<u16, bool>, String> {
         let mut m = HashMap::new();
         for (lane, dashed) in entries {
             match m.get(&lane) {
                 Some(&existing) if existing != dashed => {
-                    return Err(format!("row {r} lane {lane}: conflicting dash state in the {side} set (one segment dashed, another solid)"));
+                    return Err(format!(
+                        "row {r} lane {lane}: conflicting dash state in the {side} set (one segment dashed, another solid)"
+                    ));
                 }
                 _ => {
                     m.insert(lane, dashed);
@@ -151,7 +166,10 @@ pub fn check_continuity(layout: &Layout, nodes: &[LayoutNode]) -> Result<(), Str
             e.sort_unstable();
             let mut n: Vec<_> = enter_lanes.iter().copied().collect();
             n.sort_unstable();
-            return Err(format!("row {r} -> {}: exit lanes {e:?} do not match enter lanes {n:?} (a line broke or gapped)", r + 1));
+            return Err(format!(
+                "row {r} -> {}: exit lanes {e:?} do not match enter lanes {n:?} (a line broke or gapped)",
+                r + 1
+            ));
         }
         for (&lane, &dashed) in exit {
             if enter.get(&lane) != Some(&dashed) {
@@ -175,8 +193,14 @@ pub fn check_continuity(layout: &Layout, nodes: &[LayoutNode]) -> Result<(), Str
     // that row.
     let mut open: HashMap<u16, Vec<(usize, Parent)>> = HashMap::new();
     for (q, row) in layout.rows.iter().enumerate() {
-        let tops: HashSet<u16> = row.segments.iter().filter(|s| s.half == Half::Top && !off_node(s, row.lane)).map(|s| s.from_lane).collect();
-        let ends: HashSet<u16> = row.segments.iter().filter(|s| s.half == Half::Top && off_node(s, row.lane)).map(|s| s.from_lane).collect();
+        let tops: HashSet<u16> = row
+            .segments
+            .iter()
+            .filter(|s| s.half == Half::Top && !off_node(s, row.lane))
+            .map(|s| s.from_lane)
+            .collect();
+        let ends: HashSet<u16> =
+            row.segments.iter().filter(|s| s.half == Half::Top && off_node(s, row.lane)).map(|s| s.from_lane).collect();
         let fulls: HashSet<u16> = row.segments.iter().filter(|s| s.half == Half::Full).map(|s| s.from_lane).collect();
         let mut arrived = Vec::new();
         for (&lane, edges) in &open {
@@ -184,16 +208,28 @@ pub fn check_continuity(layout: &Layout, nodes: &[LayoutNode]) -> Result<(), Str
                 for &(r, parent) in edges {
                     match parent {
                         Parent::Row(p) if p as usize == q => {}
-                        Parent::Row(p) => return Err(format!("row {r}: the edge to parent row {p} on lane {lane} enters the node at row {q} instead")),
-                        Parent::Outside(_) => return Err(format!("row {r}: the edge to an outside parent on lane {lane} enters the node at row {q}")),
-                        Parent::Tail(_) => return Err(format!("row {r}: the fold tail on lane {lane} enters the node at row {q}")),
+                        Parent::Row(p) => {
+                            return Err(format!(
+                                "row {r}: the edge to parent row {p} on lane {lane} enters the node at row {q} instead"
+                            ));
+                        }
+                        Parent::Outside(_) => {
+                            return Err(format!(
+                                "row {r}: the edge to an outside parent on lane {lane} enters the node at row {q}"
+                            ));
+                        }
+                        Parent::Tail(_) => {
+                            return Err(format!("row {r}: the fold tail on lane {lane} enters the node at row {q}"));
+                        }
                     }
                 }
                 arrived.push(lane);
             } else if ends.contains(&lane) {
                 for &(r, parent) in edges {
                     if parent != Parent::Tail(q as u32) {
-                        return Err(format!("row {r}: the edge on lane {lane} ends off the node at row {q}, where no fold tail of it ends"));
+                        return Err(format!(
+                            "row {r}: the edge on lane {lane} ends off the node at row {q}, where no fold tail of it ends"
+                        ));
                     }
                 }
                 arrived.push(lane);
@@ -209,7 +245,8 @@ pub fn check_continuity(layout: &Layout, nodes: &[LayoutNode]) -> Result<(), Str
             open.remove(&lane);
         }
 
-        let bottoms: Vec<&Segment> = row.segments.iter().filter(|s| s.half == Half::Bottom && !off_node(s, row.lane)).collect();
+        let bottoms: Vec<&Segment> =
+            row.segments.iter().filter(|s| s.half == Half::Bottom && !off_node(s, row.lane)).collect();
         if bottoms.len() != nodes[q].parents.len() {
             return Err(format!("row {q}: {} Bottom segments but {} parents", bottoms.len(), nodes[q].parents.len()));
         }
@@ -223,8 +260,16 @@ pub fn check_continuity(layout: &Layout, nodes: &[LayoutNode]) -> Result<(), Str
     for (lane, edges) in &open {
         for &(r, parent) in edges {
             match parent {
-                Parent::Row(p) => return Err(format!("row {r}: the edge to parent row {p} on lane {lane} runs off the bottom of the window")),
-                Parent::Tail(n) => return Err(format!("row {r}: the fold tail on lane {lane} runs off the bottom of the window before row {n}")),
+                Parent::Row(p) => {
+                    return Err(format!(
+                        "row {r}: the edge to parent row {p} on lane {lane} runs off the bottom of the window"
+                    ));
+                }
+                Parent::Tail(n) => {
+                    return Err(format!(
+                        "row {r}: the fold tail on lane {lane} runs off the bottom of the window before row {n}"
+                    ));
+                }
                 Parent::Outside(_) => {}
             }
         }

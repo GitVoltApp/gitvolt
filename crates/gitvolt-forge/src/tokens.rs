@@ -8,11 +8,11 @@
 //! logs, prints or formats a token: errors name the host, and `Debug` names the file only.
 
 use gitvolt_core::error::GbError;
-use gitvolt_core::forge::{AccountKey, TokenStorage, TokenStore, KEYRING_SERVICE};
-use gitvolt_core::redact::{redact, Secret};
+use gitvolt_core::forge::{AccountKey, KEYRING_SERVICE, TokenStorage, TokenStore};
+use gitvolt_core::platform::fs as pfs;
+use gitvolt_core::redact::{Secret, redact};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use gitvolt_core::platform::fs as pfs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -132,10 +132,15 @@ impl FileTokenStore {
         let fail = |e| io_err("read", &self.path, e);
         match std::fs::symlink_metadata(&self.path) {
             Ok(m) if m.file_type().is_symlink() => {
-                return Err(GbError::other(format!("{} is a symbolic link, so it won't be used for tokens", self.path.display())));
+                return Err(GbError::other(format!(
+                    "{} is a symbolic link, so it won't be used for tokens",
+                    self.path.display()
+                )));
             }
             Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(TokenFile { version: 1, tokens: BTreeMap::new() }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(TokenFile { version: 1, tokens: BTreeMap::new() });
+            }
             Err(e) => return Err(fail(e)),
         }
         let bytes = std::fs::read(&self.path).map_err(fail)?;
@@ -143,14 +148,17 @@ impl FileTokenStore {
         if pfs::mode(&std::fs::metadata(&self.path).map_err(fail)?) & 0o077 != 0 {
             pfs::set_mode(&self.path, 0o600).map_err(fail)?;
         }
-        serde_json::from_slice(&bytes).map_err(|_| GbError::other(format!("{} isn't a token file that can be read", self.path.display())))
+        serde_json::from_slice(&bytes)
+            .map_err(|_| GbError::other(format!("{} isn't a token file that can be read", self.path.display())))
     }
 
     /// Unique O_EXCL 0600 temp file in the same directory, renamed over the token file.
     fn write(&self, dir: &Path, file: &TokenFile) -> Result<(), GbError> {
         let fail = |e| io_err("write", &self.path, e);
         let json = serde_json::to_vec(file).map_err(|e| GbError::other(format!("token file: {e}")))?;
-        let mut tmp = pfs::private_temp(tempfile::Builder::new().prefix(".forge-tokens.").suffix(".tmp")).tempfile_in(dir).map_err(fail)?;
+        let mut tmp = pfs::private_temp(tempfile::Builder::new().prefix(".forge-tokens.").suffix(".tmp"))
+            .tempfile_in(dir)
+            .map_err(fail)?;
         tmp.write_all(&json).map_err(fail)?;
         tmp.as_file().sync_all().map_err(fail)?;
         tmp.persist(&self.path).map_err(|e| fail(e.error))?;
@@ -165,8 +173,10 @@ impl FileTokenStore {
         // Another process (a second app instance) is held off by a sidecar flock.
         let lock_path = self.path.with_extension("lock");
         // A planted symlink (or a FIFO, which would block the open) is refused, never followed.
-        let lock_file = pfs::no_follow(pfs::private_file(std::fs::OpenOptions::new().create(true).truncate(false).write(true)))
-            .open(&lock_path).map_err(|e| io_err("open", &lock_path, e))?;
+        let lock_file =
+            pfs::no_follow(pfs::private_file(std::fs::OpenOptions::new().create(true).truncate(false).write(true)))
+                .open(&lock_path)
+                .map_err(|e| io_err("open", &lock_path, e))?;
         // `flock` (`LockFileEx` on Windows), released when the file closes.
         lock_file.lock().map_err(|e| io_err("lock", &lock_path, e))?;
         let _flock = lock_file;
@@ -229,11 +239,19 @@ impl TokenStore for SystemTokenStore {
                 Ok(()) => {
                     // A copy from a time the keyring was away goes: one place per token.
                     if let Err(e) = self.file.delete(key) {
-                        tracing::warn!("forge token for {} saved to the keyring, but the old file copy wasn't removed: {}", key.host, e.message);
+                        tracing::warn!(
+                            "forge token for {} saved to the keyring, but the old file copy wasn't removed: {}",
+                            key.host,
+                            e.message
+                        );
                     }
                     return Ok(TokenStorage::Keyring);
                 }
-                Err(e) => tracing::warn!("forge token for {} goes to the file: the system keyring refused it ({})", key.host, e.reason()),
+                Err(e) => tracing::warn!(
+                    "forge token for {} goes to the file: the system keyring refused it ({})",
+                    key.host,
+                    e.reason()
+                ),
             }
         }
         self.file.put(key, token)
@@ -251,10 +269,19 @@ impl TokenStore for SystemTokenStore {
                 }
             },
             TokenStorage::Keyring => {
-                let k = self.keyring.as_ref().ok_or_else(|| GbError::other(format!("Couldn't read the token for {} from the system keyring: this build has none", key.host)))?;
+                let k = self.keyring.as_ref().ok_or_else(|| {
+                    GbError::other(format!(
+                        "Couldn't read the token for {} from the system keyring: this build has none",
+                        key.host
+                    ))
+                })?;
                 match k.get(&key.keyring_account()) {
                     Ok(t) => Ok(t.map(Secret::new)),
-                    Err(e) => Err(GbError::other(format!("Couldn't read the token for {} from the system keyring: {}", key.host, e.reason()))),
+                    Err(e) => Err(GbError::other(format!(
+                        "Couldn't read the token for {} from the system keyring: {}",
+                        key.host,
+                        e.reason()
+                    ))),
                 }
             }
         }
@@ -266,13 +293,17 @@ impl TokenStore for SystemTokenStore {
             match k.delete(&key.keyring_account()) {
                 Ok(()) => {}
                 // No store at all: nothing is kept there.
-                Err(BackendError::Unavailable(r)) => tracing::warn!("forge token for {} not deleted from the keyring: {}", key.host, r),
+                Err(BackendError::Unavailable(r)) => {
+                    tracing::warn!("forge token for {} not deleted from the keyring: {}", key.host, r)
+                }
                 Err(BackendError::Other(r)) => refused = Some(r),
             }
         }
         self.file.delete(key)?;
         match refused {
-            Some(r) => Err(GbError::other(format!("Couldn't delete the token for {} from the system keyring: {r}", key.host))),
+            Some(r) => {
+                Err(GbError::other(format!("Couldn't delete the token for {} from the system keyring: {r}", key.host)))
+            }
             None => Ok(()),
         }
     }
@@ -285,11 +316,17 @@ impl TokenStore for SystemTokenStore {
             let moved = k.get(&key.keyring_account()).ok().flatten().is_some();
             return Ok(moved.then_some(TokenStorage::Keyring));
         };
-        k.set(&key.keyring_account(), token.expose()).map_err(|e| GbError::other(format!("Couldn't move the token for {} to the system keyring: {}", key.host, e.reason())))?;
+        k.set(&key.keyring_account(), token.expose()).map_err(|e| {
+            GbError::other(format!("Couldn't move the token for {} to the system keyring: {}", key.host, e.reason()))
+        })?;
         // The keyring has it: one place per token. A copy left behind is still found by `get`
         // and goes with `delete`.
         if let Err(e) = self.file.delete(key) {
-            tracing::warn!("forge token for {} moved to the keyring, but the file copy wasn't removed: {}", key.host, e.message);
+            tracing::warn!(
+                "forge token for {} moved to the keyring, but the file copy wasn't removed: {}",
+                key.host,
+                e.message
+            );
         }
         Ok(Some(TokenStorage::Keyring))
     }

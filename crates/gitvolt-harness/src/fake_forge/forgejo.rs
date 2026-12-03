@@ -13,7 +13,7 @@
 
 use super::{FakeLabel, FakeProject, FakeRequest, FakeToken, FakeUser, ForgeState, Reply};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub const FORGEJO_HOST: &str = "forgejo.example.com";
 pub const FORGEJO_TOKEN: &str = "forgejo-FAKE-e2e-ada";
@@ -116,7 +116,13 @@ pub struct FakeCodeComment {
 const T: &str = "2026-10-01T10:00:00Z";
 
 pub fn default_users(base: &str) -> Vec<FakeUser> {
-    let u = |id, login: &str, name: &str| FakeUser { id, username: login.into(), name: name.into(), email: Some(format!("{login}@forgejo.example.com")), avatar_url: Some(format!("{base}/forgejo/avatars/{login}")) };
+    let u = |id, login: &str, name: &str| FakeUser {
+        id,
+        username: login.into(),
+        name: name.into(),
+        email: Some(format!("{login}@forgejo.example.com")),
+        avatar_url: Some(format!("{base}/forgejo/avatars/{login}")),
+    };
     vec![u(7, "ada", "Ada Lovelace"), u(8, "grace", "Grace Hopper"), u(9, "joan", "Joan Clarke")]
 }
 
@@ -140,7 +146,12 @@ pub fn default_seed(base: &str) -> ForgejoSeed {
         mergeable: true,
         status: "success".into(),
         diff: readme.into(),
-        comments: vec![FakeComment { id: 31, author: "grace".into(), body: "Looks good overall.".into(), created_at: T.into() }],
+        comments: vec![FakeComment {
+            id: 31,
+            author: "grace".into(),
+            body: "Looks good overall.".into(),
+            created_at: T.into(),
+        }],
         reviews: vec![FakeReview {
             id: 41,
             author: "joan".into(),
@@ -148,7 +159,16 @@ pub fn default_seed(base: &str) -> ForgejoSeed {
             body: String::new(),
             commit_id: "d".repeat(40),
             submitted_at: T.into(),
-            comments: vec![FakeCodeComment { id: 42, author: "joan".into(), path: "README.md".into(), new_line: 2, body: "Say what the second line is for.".into(), commit_id: "d".repeat(40), created_at: T.into(), ..Default::default() }],
+            comments: vec![FakeCodeComment {
+                id: 42,
+                author: "joan".into(),
+                path: "README.md".into(),
+                new_line: 2,
+                body: "Say what the second line is for.".into(),
+                commit_id: "d".repeat(40),
+                created_at: T.into(),
+                ..Default::default()
+            }],
         }],
         timeline: vec![json!({"type": "comment", "user": {"id": 8, "login": "grace", "full_name": "Grace Hopper"}})],
         updated_at: T.into(),
@@ -171,10 +191,25 @@ pub fn default_seed(base: &str) -> ForgejoSeed {
     };
     ForgejoSeed {
         version: "11.0.1+gitea-1.22.0".into(),
-        tokens: vec![FakeToken { token: FORGEJO_TOKEN.into(), user: users[0].clone(), scopes: vec!["write:repository".into(), "write:issue".into(), "read:user".into()], fine_grained: false }],
-        repos: vec![FakeProject { id: 901, path: "team/gadget".into(), default_branch: Some("main".into()), updated_at: T.into(), settings: json!({"default_delete_branch_after_merge": true}), ..Default::default() }],
+        tokens: vec![FakeToken {
+            token: FORGEJO_TOKEN.into(),
+            user: users[0].clone(),
+            scopes: vec!["write:repository".into(), "write:issue".into(), "read:user".into()],
+            fine_grained: false,
+        }],
+        repos: vec![FakeProject {
+            id: 901,
+            path: "team/gadget".into(),
+            default_branch: Some("main".into()),
+            updated_at: T.into(),
+            settings: json!({"default_delete_branch_after_merge": true}),
+            ..Default::default()
+        }],
         users,
-        labels: vec![FakeLabel { name: "backend".into(), color: "0075ca".into(), description: None }, FakeLabel { name: "docs".into(), color: "a2eeef".into(), description: Some("Words".into()) }],
+        labels: vec![
+            FakeLabel { name: "backend".into(), color: "0075ca".into(), description: None },
+            FakeLabel { name: "docs".into(), color: "a2eeef".into(), description: Some("Words".into()) },
+        ],
         pulls: vec![dev, draft],
         next_id: 100,
         no_resolve_api: false,
@@ -182,7 +217,13 @@ pub fn default_seed(base: &str) -> ForgejoSeed {
 }
 
 fn user_of(st: &ForgejoSeed, login: &str) -> FakeUser {
-    st.tokens.iter().map(|t| &t.user).chain(st.users.iter()).find(|u| u.username == login).cloned().unwrap_or(FakeUser { username: login.into(), name: login.into(), ..Default::default() })
+    st.tokens
+        .iter()
+        .map(|t| &t.user)
+        .chain(st.users.iter())
+        .find(|u| u.username == login)
+        .cloned()
+        .unwrap_or(FakeUser { username: login.into(), name: login.into(), ..Default::default() })
 }
 
 fn user_json(u: &FakeUser, base: &str) -> Value {
@@ -225,7 +266,12 @@ fn listed_reviewers(p: &FakePull) -> Vec<String> {
 }
 
 fn pull_json(st: &ForgejoSeed, p: &FakePull, base: &str) -> Value {
-    let label = |n: &String| st.labels.iter().find(|l| &l.name == n).map(|l| json!({ "id": label_id(st, n), "name": l.name, "color": l.color }));
+    let label = |n: &String| {
+        st.labels
+            .iter()
+            .find(|l| &l.name == n)
+            .map(|l| json!({ "id": label_id(st, n), "name": l.name, "color": l.color }))
+    };
     json!({
         "id": 1000 + p.number, "number": p.number, "title": p.title, "body": p.body, "state": p.state, "merged": p.merged,
         "merged_at": p.merged.then_some(&p.updated_at), "user": login_json(st, &p.author, base),
@@ -305,7 +351,9 @@ fn review_event(event: &str, body: &str, has_comments: bool, author: &str, me: &
         "APPROVED" if author == me => Err("approve your own pull is not allowed".into()),
         "APPROVED" => Ok(event),
         "REQUEST_CHANGES" if author == me => Err("reject your own pull is not allowed".into()),
-        "REQUEST_CHANGES" | "PENDING" | "" if empty => Err(format!("review event {} requires a body", if event.is_empty() { "PENDING" } else { &event })),
+        "REQUEST_CHANGES" | "PENDING" | "" if empty => {
+            Err(format!("review event {} requires a body", if event.is_empty() { "PENDING" } else { &event }))
+        }
         "COMMENT" if empty && !has_comments => Err("review event COMMENT requires a body or a comment".into()),
         "REQUEST_CHANGES" | "COMMENT" => Ok(event),
         _ => Ok("PENDING".into()),
@@ -336,7 +384,16 @@ pub(crate) fn route(state: &mut ForgeState, r: &FakeRequest) -> Reply {
                 _ => true,
             };
             let mut seen = Vec::new();
-            let data: Vec<Value> = all.iter().filter(|u| hit(u) && !seen.contains(&u.username) && { seen.push(u.username.clone()); true }).map(|u| user_json(u, base)).collect();
+            let data: Vec<Value> = all
+                .iter()
+                .filter(|u| {
+                    hit(u) && !seen.contains(&u.username) && {
+                        seen.push(u.username.clone());
+                        true
+                    }
+                })
+                .map(|u| user_json(u, base))
+                .collect();
             Reply::json(json!({ "ok": true, "data": data }))
         }
         (_, ["repos", o, n, rest @ ..]) => {
@@ -350,7 +407,9 @@ pub(crate) fn route(state: &mut ForgeState, r: &FakeRequest) -> Reply {
 
 fn repo_route(st: &mut ForgejoSeed, r: &FakeRequest, me: &str, repo: &FakeProject, rest: &[&str], url: &str) -> Reply {
     let base = r.base;
-    let pull_at = |st: &ForgejoSeed, n: &str| st.pulls.iter().position(|p| p.repo == repo.path && n.parse::<u64>().ok() == Some(p.number));
+    let pull_at = |st: &ForgejoSeed, n: &str| {
+        st.pulls.iter().position(|p| p.repo == repo.path && n.parse::<u64>().ok() == Some(p.number))
+    };
     match (r.method, rest) {
         ("GET", []) => Reply::json(repo_json(repo, base)),
         ("GET", ["forks"]) => paged(Vec::new(), r, &format!("{url}/forks")),
@@ -498,11 +557,19 @@ fn repo_route(st: &mut ForgejoSeed, r: &FakeRequest, me: &str, repo: &FakeProjec
 /// there's none), then the review is submitted with the event, or stays pending; either way a
 /// `review` entry joins the timeline.
 fn create_review(st: &mut ForgejoSeed, r: &FakeRequest, me: &str, n: &str, repo: &str) -> Reply {
-    let Some(i) = st.pulls.iter().position(|p| p.repo == repo && n.parse::<u64>().ok() == Some(p.number)) else { return not_found() };
+    let Some(i) = st.pulls.iter().position(|p| p.repo == repo && n.parse::<u64>().ok() == Some(p.number)) else {
+        return not_found();
+    };
     let b = body_of(r);
     let comments = b["comments"].as_array().cloned().unwrap_or_default();
     let body = b["body"].as_str().unwrap_or_default().to_string();
-    let event = match review_event(b["event"].as_str().unwrap_or_default(), &body, !comments.is_empty(), &st.pulls[i].author, me) {
+    let event = match review_event(
+        b["event"].as_str().unwrap_or_default(),
+        &body,
+        !comments.is_empty(),
+        &st.pulls[i].author,
+        me,
+    ) {
         Ok(e) => e,
         Err(m) => return refuse(m),
     };
@@ -531,7 +598,13 @@ fn create_review(st: &mut ForgejoSeed, r: &FakeRequest, me: &str, n: &str, repo:
             let id = st.next_id + 1;
             st.next_id = id;
             let p = &mut st.pulls[i];
-            p.reviews.push(FakeReview { id, author: me.into(), state: "PENDING".into(), commit_id: commit.clone(), ..Default::default() });
+            p.reviews.push(FakeReview {
+                id,
+                author: me.into(),
+                state: "PENDING".into(),
+                commit_id: commit.clone(),
+                ..Default::default()
+            });
             p.reviews.len() - 1
         }
     };
@@ -555,15 +628,20 @@ fn create_review(st: &mut ForgejoSeed, r: &FakeRequest, me: &str, n: &str, repo:
 
 /// `POST /pulls/{n}/reviews/{id}`: a pending review of the user's, submitted with the event.
 fn submit_review(st: &mut ForgejoSeed, r: &FakeRequest, me: &str, n: &str, id: &str, repo: &str) -> Reply {
-    let Some(i) = st.pulls.iter().position(|p| p.repo == repo && n.parse::<u64>().ok() == Some(p.number)) else { return not_found() };
+    let Some(i) = st.pulls.iter().position(|p| p.repo == repo && n.parse::<u64>().ok() == Some(p.number)) else {
+        return not_found();
+    };
     let author = st.pulls[i].author.clone();
-    let Some(x) = st.pulls[i].reviews.iter_mut().find(|x| x.id.to_string() == id && x.author == me) else { return not_found() };
+    let Some(x) = st.pulls[i].reviews.iter_mut().find(|x| x.id.to_string() == id && x.author == me) else {
+        return not_found();
+    };
     if x.state != "PENDING" {
         return refuse("only a pending review can be submitted");
     }
     let b = body_of(r);
     let body = b["body"].as_str().unwrap_or_default().to_string();
-    let event = match review_event(b["event"].as_str().unwrap_or_default(), &body, !x.comments.is_empty(), &author, me) {
+    let event = match review_event(b["event"].as_str().unwrap_or_default(), &body, !x.comments.is_empty(), &author, me)
+    {
         Ok(e) if e == "PENDING" => return refuse("review stay pending"),
         Ok(e) => e,
         Err(m) => return refuse(m),
@@ -585,7 +663,9 @@ fn submit_review(st: &mut ForgejoSeed, r: &FakeRequest, me: &str, n: &str, id: &
 /// `POST /pulls/{n}/merge`: merged now, or scheduled (`merge_when_checks_succeed` while its
 /// checks haven't passed). The head branch goes only when `delete_branch_after_merge` says so.
 fn merge(st: &mut ForgejoSeed, r: &FakeRequest, me: &str, n: &str, repo: &str) -> Reply {
-    let Some(i) = st.pulls.iter().position(|p| p.repo == repo && n.parse::<u64>().ok() == Some(p.number)) else { return not_found() };
+    let Some(i) = st.pulls.iter().position(|p| p.repo == repo && n.parse::<u64>().ok() == Some(p.number)) else {
+        return not_found();
+    };
     let b = body_of(r);
     let who = login_json(st, me, r.base);
     let p = &mut st.pulls[i];

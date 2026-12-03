@@ -15,7 +15,11 @@ pub(crate) struct Canned {
 
 impl Canned {
     pub fn json(status: u16, body: &str) -> Self {
-        Self { status, headers: vec![("Content-Type".into(), "application/json".into())], body: body.as_bytes().to_vec() }
+        Self {
+            status,
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: body.as_bytes().to_vec(),
+        }
     }
 
     pub fn header(mut self, k: &str, v: &str) -> Self {
@@ -74,7 +78,8 @@ impl TestServer {
                     bodies.lock().unwrap().push(String::from_utf8_lossy(&body).into_owned());
                     drop(heads);
                     let c = answer(n, &head);
-                    let mut out = format!("HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n", c.status, c.body.len());
+                    let mut out =
+                        format!("HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n", c.status, c.body.len());
                     for (k, v) in &c.headers {
                         out.push_str(&format!("{k}: {v}\r\n"));
                     }

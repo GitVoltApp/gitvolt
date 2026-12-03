@@ -3,15 +3,15 @@
 //! features commit on main; tuning fillers land on main between them; releases tag main or their
 //! release branch, which merges back. Everything goes out through one `History`.
 
-use super::calendar::{civil, iso_date, milestone_start, next_work_time, unix, END, START};
+use super::calendar::{END, START, civil, iso_date, milestone_start, next_work_time, unix};
 use super::content::Content;
-use super::corpus::{fill, literal_of, subject_ok, tune, Corpus, Kind as BlockKind, Messages};
+use super::corpus::{Corpus, Kind as BlockKind, Messages, fill, literal_of, subject_ok, tune};
 use super::data;
 use super::history::{History, Mark};
-use super::model::{changed_paths, path_of, Edit, Render, Snapshot, Value};
-use super::people::{person, Person, PEOPLE};
-use super::releases::{self, semver, Entry, Release, Section, EARLY_CUTS};
-use super::story::{builds_on, human, Deferred, Derive, Fate, FeaturePlan, Kind, Step};
+use super::model::{Edit, Render, Snapshot, Value, changed_paths, path_of};
+use super::people::{PEOPLE, Person, person};
+use super::releases::{self, EARLY_CUTS, Entry, Release, Section, semver};
+use super::story::{Deferred, Derive, Fate, FeaturePlan, Kind, Step, builds_on, human};
 use crate::media::rng::Rng;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -55,17 +55,39 @@ enum Filler {
 
 #[derive(Clone, Copy, Debug)]
 enum Event {
-    Step { f: usize, i: usize },
-    Merge { f: usize },
-    Pull { f: usize },
-    Forced { f: usize },
-    Filler { who: &'static str, kind: Filler },
-    Balance { b: usize },
-    BalanceMerge { b: usize },
+    Step {
+        f: usize,
+        i: usize,
+    },
+    Merge {
+        f: usize,
+    },
+    Pull {
+        f: usize,
+    },
+    Forced {
+        f: usize,
+    },
+    Filler {
+        who: &'static str,
+        kind: Filler,
+    },
+    Balance {
+        b: usize,
+    },
+    BalanceMerge {
+        b: usize,
+    },
     /// A release branch cut from main ahead of its release.
-    Cut { branch: &'static str },
-    Release { r: usize },
-    MergeBack { r: usize },
+    Cut {
+        branch: &'static str,
+    },
+    Release {
+        r: usize,
+    },
+    MergeBack {
+        r: usize,
+    },
 }
 
 /// A balance pass: a playtest's tunes on a branch of their own, merged before the release.
@@ -116,7 +138,10 @@ fn releaser(plans: &[FeaturePlan], r: &Release) -> &'static Person {
     for p in &tags {
         *counts.entry(p.feature.author).or_default() += 1;
     }
-    counts.into_iter().max_by_key(|&(h, n)| (n, std::cmp::Reverse(h))).map_or_else(|| person("rafe"), |(h, _)| person(h))
+    counts
+        .into_iter()
+        .max_by_key(|&(h, n)| (n, std::cmp::Reverse(h)))
+        .map_or_else(|| person("rafe"), |(h, _)| person(h))
 }
 
 /// The release a feature on a release branch ships in: the branch's first at or after its
@@ -217,7 +242,13 @@ fn follows_on(p: &FeaturePlan, state: &Snapshot) {
             Some(Value::Version(h) | Value::Tuned(h, _)) => *h,
             _ => 0,
         };
-        assert!(have + 1 == *n, "{} sets {} to v{n} on {}, which has v{have}: what it follows landed on main after the cut", p.feature.slug, e.key, p.feature.target);
+        assert!(
+            have + 1 == *n,
+            "{} sets {} to v{n} on {}, which has v{have}: what it follows landed on main after the cut",
+            p.feature.slug,
+            e.key,
+            p.feature.target
+        );
     }
 }
 
@@ -252,7 +283,13 @@ fn committer(corpus: &Corpus, step: &Step, author: &str) -> &'static Person {
         .unwrap_or_else(|| person(author))
 }
 
-fn timings(plans: &[FeaturePlan], corpus: &Corpus, releases: &[Release], rt: &mut ReleaseTimes, rng: &mut Rng) -> Vec<Option<Timing>> {
+fn timings(
+    plans: &[FeaturePlan],
+    corpus: &Corpus,
+    releases: &[Release],
+    rt: &mut ReleaseTimes,
+    rng: &mut Rng,
+) -> Vec<Option<Timing>> {
     let deps = builds_on(corpus, plans);
     let mut order: Vec<usize> = (0..plans.len()).filter(|&i| scheduled(&plans[i])).collect();
     order.sort_by_key(|&i| (plans[i].feature.milestone, i));
@@ -268,7 +305,8 @@ fn timings(plans: &[FeaturePlan], corpus: &Corpus, releases: &[Release], rt: &mu
     // early cut waits for its earlier milestones instead.)
     let mut deadline: Vec<i64> = vec![i64::MAX / 2; plans.len()];
     let takes = |p: &FeaturePlan| (p.steps.len() as i64 / 3 + 3) * 86_400;
-    let lands_on_main = |j: usize| plans[j].feature.target == "main" && matches!(plans[j].feature.fate, Fate::Merged | Fate::Direct);
+    let lands_on_main =
+        |j: usize| plans[j].feature.target == "main" && matches!(plans[j].feature.fate, Fate::Merged | Fate::Direct);
     for (n, &i) in order.iter().enumerate().rev() {
         let p = &plans[i];
         if let Some(&cut) = rt.cuts.get(p.feature.target.as_str())
@@ -309,7 +347,9 @@ fn timings(plans: &[FeaturePlan], corpus: &Corpus, releases: &[Release], rt: &mu
             false
         });
         // A release branch's fix starts early in its milestone, once the branch is cut.
-        let cut = (target != "main").then(|| *rt.cuts.get(target).unwrap_or_else(|| panic!("{} targets {target}, which no release cuts", p.feature.slug)));
+        let cut = (target != "main").then(|| {
+            *rt.cuts.get(target).unwrap_or_else(|| panic!("{} targets {target}, which no release cuts", p.feature.slug))
+        });
         let window = if cut.is_some() { span * 3 / 10 } else { span * 6 / 10 };
         let mut planned = if n == 0 { START } else { milestone_start(p.feature.milestone) + rng.range(0, window) };
         let due = if cut.is_some() { i64::MAX / 2 } else { deadline[i] };
@@ -319,13 +359,24 @@ fn timings(plans: &[FeaturePlan], corpus: &Corpus, releases: &[Release], rt: &mu
         // After the root, after the features it builds on have landed, and after every feature
         // sharing one of its keys has landed. One that never lands doesn't hold anything up: its
         // branch just falls behind main there (fillers still leave its keys alone).
-        let landed = deps[i].iter().filter_map(|&d| out[d].as_ref().map(|t: &Timing| if plans[d].feature.target == target { t.lands } else { t.held.1 }));
+        let landed = deps[i].iter().filter_map(|&d| {
+            out[d].as_ref().map(|t: &Timing| if plans[d].feature.target == target { t.lands } else { t.held.1 })
+        });
         let held = p.keys.iter().filter_map(|k| busy.get(&(target, k.as_str())).copied());
-        let free = landed.chain(held).chain((n > 0).then_some(root)).chain(cut).max().map_or(planned, |t| planned.max(t + 3_600));
+        let free = landed
+            .chain(held)
+            .chain((n > 0).then_some(root))
+            .chain(cut)
+            .max()
+            .map_or(planned, |t| planned.max(t + 3_600));
         let by: Vec<&Person> = p.steps.iter().map(|s| committer(corpus, s, p.feature.author)).collect();
         let floor = |k: usize, rng: &mut Rng| not_before(corpus, &p.steps[k], by[k]).map(|t| at_work(by[k], t, rng));
         let start = at_work(by[0], free, rng).max(floor(0, rng).unwrap_or(START));
-        assert!(start < LATE, "feature {} can't start before the end: the features it waits for land too late", p.feature.slug);
+        assert!(
+            start < LATE,
+            "feature {} can't start before the end: the features it waits for land too late",
+            p.feature.slug
+        );
         if n == 0 {
             root = start;
         }
@@ -341,7 +392,8 @@ fn timings(plans: &[FeaturePlan], corpus: &Corpus, releases: &[Release], rt: &mu
             steps = vec![start];
             for (k, &who) in by.iter().enumerate().skip(1) {
                 let prev = *steps.last().expect("a first step");
-                let t = after(who, prev, (gap.0, (gap.1 / squeeze).max(gap.0 + 1)), rng).max(floor(k, rng).unwrap_or(START));
+                let t = after(who, prev, (gap.0, (gap.1 / squeeze).max(gap.0 + 1)), rng)
+                    .max(floor(k, rng).unwrap_or(START));
                 steps.push(t);
             }
             if steps.last().is_some_and(|&t| t <= LATE.min(due - 12 * 3_600)) {
@@ -373,7 +425,13 @@ fn timings(plans: &[FeaturePlan], corpus: &Corpus, releases: &[Release], rt: &mu
             Fate::Direct => last,
             _ => i64::MAX / 2,
         };
-        assert!(lands <= due, "{} lands on main on {}, after a release branch it's part of is cut ({})", p.feature.slug, iso_date(lands), iso_date(due));
+        assert!(
+            lands <= due,
+            "{} lands on main on {}, after a release branch it's part of is cut ({})",
+            p.feature.slug,
+            iso_date(lands),
+            iso_date(due)
+        );
         if matches!(p.feature.fate, Fate::Merged | Fate::Direct) {
             for k in &p.keys {
                 busy.insert((target, k), lands);
@@ -384,8 +442,14 @@ fn timings(plans: &[FeaturePlan], corpus: &Corpus, releases: &[Release], rt: &mu
         let (mut held_from, mut held_until) = (start, lands);
         if let Some(cut) = cut {
             held_from = cut;
-            let r = ships_in(releases, target, p.feature.milestone).unwrap_or_else(|| panic!("{} targets {target}, which no later release tags", p.feature.slug));
-            assert!(lands < rt.tagged[r], "{} merges into {target} after v{} is tagged", p.feature.slug, releases[r].version);
+            let r = ships_in(releases, target, p.feature.milestone)
+                .unwrap_or_else(|| panic!("{} targets {target}, which no later release tags", p.feature.slug));
+            assert!(
+                lands < rt.tagged[r],
+                "{} merges into {target} after v{} is tagged",
+                p.feature.slug,
+                releases[r].version
+            );
             held_until = rt.back[r].unwrap_or(i64::MAX / 2);
             for k in &p.keys {
                 let until = busy.entry(("main", k)).or_default();
@@ -419,7 +483,11 @@ fn crate_dir(path: &str) -> &str {
 
 /// A literal's value: `1_200.0` is 1200, `0.35_f32` is 0.35.
 fn value_of(literal: &str) -> Option<f64> {
-    let digits: String = literal.chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '_' || *c == '-').filter(|c| *c != '_').collect();
+    let digits: String = literal
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '_' || *c == '-')
+        .filter(|c| *c != '_')
+        .collect();
     digits.trim_end_matches('.').parse::<f64>().ok().map(|v| v + 0.0)
 }
 
@@ -429,7 +497,13 @@ fn numbers(text: &str) -> impl Iterator<Item = f64> + '_ {
     let b = text.as_bytes();
     let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
     (0..b.len()).filter(move |&i| b[i].is_ascii_digit() && (i == 0 || !ident(b[i - 1]))).filter_map(move |i| {
-        let end = (i..b.len()).find(|&j| !(b[j].is_ascii_digit() || b[j] == b'_' || (b[j] == b'.' && b.get(j + 1).is_some_and(u8::is_ascii_digit)))).unwrap_or(b.len());
+        let end = (i..b.len())
+            .find(|&j| {
+                !(b[j].is_ascii_digit()
+                    || b[j] == b'_'
+                    || (b[j] == b'.' && b.get(j + 1).is_some_and(u8::is_ascii_digit)))
+            })
+            .unwrap_or(b.len());
         value_of(&text[i..end])
     })
 }
@@ -451,10 +525,14 @@ fn test_numbers(corpus: &Corpus) -> BTreeMap<String, BTreeSet<u64>> {
 /// may hold a constant to a relation (`EFFECTS_GAIN / MUSIC_VOLUME` is 6 dB) that no single value
 /// shows, so no filler retunes a constant a test names.
 pub(crate) fn test_names(corpus: &Corpus) -> BTreeSet<String> {
-    let tests = corpus.files.iter().flat_map(|f| &f.blocks).filter(|b| b.kind == BlockKind::Test).flat_map(|b| &b.versions);
+    let tests =
+        corpus.files.iter().flat_map(|f| &f.blocks).filter(|b| b.kind == BlockKind::Test).flat_map(|b| &b.versions);
     tests
         .flat_map(|v| v.text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')))
-        .filter(|w| w.starts_with(|c: char| c.is_ascii_uppercase()) && w.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+        .filter(|w| {
+            w.starts_with(|c: char| c.is_ascii_uppercase())
+                && w.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        })
         .map(str::to_string)
         .collect()
 }
@@ -462,19 +540,31 @@ pub(crate) fn test_names(corpus: &Corpus) -> BTreeSet<String> {
 /// Every string literal any version of any test writes: a test that reads a table and looks up
 /// a row by name (`"scout"`, `"Verdant"`) holds that row's numbers.
 fn test_strings(corpus: &Corpus) -> BTreeSet<String> {
-    let tests = corpus.files.iter().flat_map(|f| &f.blocks).filter(|b| b.kind == BlockKind::Test).flat_map(|b| &b.versions);
+    let tests =
+        corpus.files.iter().flat_map(|f| &f.blocks).filter(|b| b.kind == BlockKind::Test).flat_map(|b| &b.versions);
     tests.flat_map(|v| v.text.split('"').skip(1).step_by(2).map(str::to_string).collect::<Vec<_>>()).collect()
 }
 
 /// Whether a test names the constant, or a test of its crate writes its value (as it stands, or as
 /// any version of the corpus wrote it): retuning it could fail that test.
-fn pinned_by(corpus: &Corpus, named: &BTreeSet<String>, tested: &BTreeMap<String, BTreeSet<u64>>, key: &str, literal: &str) -> bool {
+fn pinned_by(
+    corpus: &Corpus,
+    named: &BTreeSet<String>,
+    tested: &BTreeMap<String, BTreeSet<u64>>,
+    key: &str,
+    literal: &str,
+) -> bool {
     if key.rsplit_once("#const:").is_some_and(|(_, name)| named.contains(name)) {
         return true;
     }
     let Some(tested) = tested.get(crate_dir(path_of(key))) else { return false };
     let path = path_of(key);
-    let designed = corpus.file(path).and_then(|f| f.blocks.iter().find(|b| b.key(path) == key)).into_iter().flat_map(|b| &b.versions).filter_map(|v| literal_of(&v.text));
+    let designed = corpus
+        .file(path)
+        .and_then(|f| f.blocks.iter().find(|b| b.key(path) == key))
+        .into_iter()
+        .flat_map(|b| &b.versions)
+        .filter_map(|v| literal_of(&v.text));
     designed.chain([literal]).filter_map(value_of).any(|v| tested.contains(&v.abs().to_bits()))
 }
 
@@ -579,7 +669,13 @@ impl Timeline<'_> {
     fn merge(&mut self, source: &str, target: &str, message: &str, who: &'static Person, t: i64, keep: bool) -> Mark {
         let src = if keep {
             let b = &self.branches[source];
-            Branch { tip: b.tip, state: b.state.clone(), log: b.log.clone(), base: Snapshot::default(), merged: BTreeMap::new() }
+            Branch {
+                tip: b.tip,
+                state: b.state.clone(),
+                log: b.log.clone(),
+                base: Snapshot::default(),
+                merged: BTreeMap::new(),
+            }
         } else {
             self.branches.remove(source).expect("the source branch")
         };
@@ -601,7 +697,8 @@ impl Timeline<'_> {
         let main = &self.branches["main"];
         let (main_tip, theirs) = (main.tip, main.state.clone());
         let b = self.branches.get_mut(branch).expect("the long-lived branch");
-        let mut edits: Vec<Edit> = b.base.keys().filter(|(k, _)| b.state.get(k).is_none()).map(|(k, _)| Edit::remove(k.clone())).collect();
+        let mut edits: Vec<Edit> =
+            b.base.keys().filter(|(k, _)| b.state.get(k).is_none()).map(|(k, _)| Edit::remove(k.clone())).collect();
         let mut own: Vec<(String, Value)> = Vec::new();
         for (k, mine) in b.state.keys() {
             let base = b.base.get(k);
@@ -632,27 +729,58 @@ impl Timeline<'_> {
     }
 
     /// A tune of a constant or a table cell on `on`'s state, leaving alone the keys `avoid` names.
-    fn tune_step(&self, on: &str, who: &Person, kind: Filler, avoid: &dyn Fn(&str) -> bool, rng: &mut Rng) -> Option<Step> {
+    fn tune_step(
+        &self,
+        on: &str,
+        who: &Person,
+        kind: Filler,
+        avoid: &dyn Fn(&str) -> bool,
+        rng: &mut Rng,
+    ) -> Option<Step> {
         let main = &self.branches[on].state;
         let free = |k: &str| !avoid(k);
         // A template whose subject keeps the house style (72 characters at most) with these values.
-        let fitting = |pool: &str, vars: &[(&str, &str)], rng: &mut Rng| (0..8).map(|_| fill(&self.messages.pick(pool, rng), vars)).find(|m| subject_ok(m).is_ok());
+        let fitting = |pool: &str, vars: &[(&str, &str)], rng: &mut Rng| {
+            (0..8).map(|_| fill(&self.messages.pick(pool, rng), vars)).find(|m| subject_ok(m).is_ok())
+        };
         let step = match kind {
             Filler::Cell => {
-                let tables: Vec<String> = main.paths().into_iter().filter(|p| data::delimiter(p).is_some() && free(p)).collect();
+                let tables: Vec<String> =
+                    main.paths().into_iter().filter(|p| data::delimiter(p).is_some() && free(p)).collect();
                 if tables.is_empty() {
                     return None;
                 }
                 let path = rng.pick(&tables).clone();
                 let text = self.content.render(&path, main).and_then(|b| String::from_utf8(b.to_vec()).ok())?;
                 // The table as last written, for the values a balance pass stays near.
-                let design = self.content.corpus.file(&path).and_then(|f| f.blocks.first()?.versions.iter().rev().find(|v| !v.removed)).map_or(text.as_str(), |v| v.text.as_str());
-                let c = data::tune_cell_near(&text, design, data::delimiter(&path).expect("a table"), &self.pins.rows, rng)?;
-                let message = fitting("tune-cell", &[("row", &c.row), ("column", &c.column.replace('_', " ")), ("old", &c.old), ("new", &c.new)], rng)?;
+                let design = self
+                    .content
+                    .corpus
+                    .file(&path)
+                    .and_then(|f| f.blocks.first()?.versions.iter().rev().find(|v| !v.removed))
+                    .map_or(text.as_str(), |v| v.text.as_str());
+                let c = data::tune_cell_near(
+                    &text,
+                    design,
+                    data::delimiter(&path).expect("a table"),
+                    &self.pins.rows,
+                    rng,
+                )?;
+                let message = fitting(
+                    "tune-cell",
+                    &[("row", &c.row), ("column", &c.column.replace('_', " ")), ("old", &c.old), ("new", &c.new)],
+                    rng,
+                )?;
                 Step::new(message, vec![Edit::set(path, Value::Bytes(Rc::from(c.text.into_bytes())))])
             }
             Filler::Dep if main.keys().any(|(k, _)| k.starts_with("Cargo.toml#dep:")) => {
-                let deps: Vec<&String> = main.keys().map(|(k, _)| k).filter(|k| k.starts_with("Cargo.toml#dep:") && free(k) && releases::next_version(main, k).is_some()).collect();
+                let deps: Vec<&String> = main
+                    .keys()
+                    .map(|(k, _)| k)
+                    .filter(|k| {
+                        k.starts_with("Cargo.toml#dep:") && free(k) && releases::next_version(main, k).is_some()
+                    })
+                    .collect();
                 if deps.is_empty() {
                     return None;
                 }
@@ -676,7 +804,8 @@ impl Timeline<'_> {
                     })
                     .collect();
                 let preferred: Vec<&(&String, u16, String)> = consts.iter().filter(|c| c.0.starts_with(area)).collect();
-                let pool: Vec<&(&String, u16, String)> = if preferred.is_empty() { consts.iter().collect() } else { preferred };
+                let pool: Vec<&(&String, u16, String)> =
+                    if preferred.is_empty() { consts.iter().collect() } else { preferred };
                 if pool.is_empty() {
                     return None;
                 }
@@ -685,10 +814,23 @@ impl Timeline<'_> {
                 let number = |s: &str| s.replace('_', "").parse::<f64>().unwrap_or(0.0);
                 // Nudged, not walked off: within a factor of 1.5 of the value as written, never
                 // down to zero, and a ratio stays on its side of one.
-                let design = self.content.corpus.file(path_of(key)).and_then(|f| f.blocks.iter().find(|b| b.key(path_of(key)) == **key)).and_then(|b| literal_of(&b.versions[usize::from(*n) - 1].text)).map(number);
-                let strays = |lit: &str| design.is_some_and(|d| d != 0.0 && (!(1.0 / 1.5..=1.5).contains(&(number(lit) / d)) || !sensible_tune(d, number(lit))));
+                let design = self
+                    .content
+                    .corpus
+                    .file(path_of(key))
+                    .and_then(|f| f.blocks.iter().find(|b| b.key(path_of(key)) == **key))
+                    .and_then(|b| literal_of(&b.versions[usize::from(*n) - 1].text))
+                    .map(number);
+                let strays = |lit: &str| {
+                    design.is_some_and(|d| {
+                        d != 0.0 && (!(1.0 / 1.5..=1.5).contains(&(number(lit) / d)) || !sensible_tune(d, number(lit)))
+                    })
+                };
                 // This way or the other; a value with no room either way waits for another day.
-                let new = [factor, 1.0 / factor].into_iter().map(|f| tune(old, f)).find(|x| !strays(x) && number(x) != 0.0)?;
+                let new = [factor, 1.0 / factor]
+                    .into_iter()
+                    .map(|f| tune(old, f))
+                    .find(|x| !strays(x) && number(x) != 0.0)?;
                 let pool_name = if number(&new) > number(old) { "tune-up" } else { "tune-down" };
                 let name = key.rsplit_once("#const:").map_or("", |x| x.1);
                 let message = fitting(pool_name, &[("what", &human(name)), ("old", old), ("new", &new)], rng)?;
@@ -733,7 +875,9 @@ fn run_of(line: &str) -> Option<&'static str> {
 /// within a sorted run). Anything that isn't text (an item, a constant) keeps mine.
 fn merge_value(corpus: &Corpus, key: &str, base: Option<&Value>, theirs: Option<&Value>, mine: &Value) -> Value {
     let text = |v: Option<&Value>| v.map_or(Some(String::new()), |v| text_of(corpus, key, v));
-    let (Some(base), Some(theirs), Some(own)) = (text(base), text(theirs), text_of(corpus, key, mine)) else { return mine.clone() };
+    let (Some(base), Some(theirs), Some(own)) = (text(base), text(theirs), text_of(corpus, key, mine)) else {
+        return mine.clone();
+    };
     let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
     let (base, theirs, own) = (lines(&base), lines(&theirs), lines(&own));
     let dropped = |l: &String| !l.trim().is_empty() && base.contains(l) && !own.contains(l);
@@ -772,12 +916,25 @@ pub(crate) fn const_literal(content: &Content, key: &str, state: &Snapshot) -> O
 /// Whether a filler may retune the constant: a gameplay or feel number, not a size, slot, tick
 /// count, format, seed or physical constant, and not zero (scaling would only step it away).
 fn tunable(key: &str, literal: &str) -> bool {
-    const FIXED: [&str; 18] = ["CAPACITY", "SLOT", "TICK", "VERSION", "SEED", "SIZE", "EPSILON", "PORT", "PACKET", "BYTES", "GLYPH", "DIGIT", "ROW_", "WARP_", "PEERS", "LEVEL", "TONNES", "KN_PER"];
+    const FIXED: [&str; 18] = [
+        "CAPACITY", "SLOT", "TICK", "VERSION", "SEED", "SIZE", "EPSILON", "PORT", "PACKET", "BYTES", "GLYPH", "DIGIT",
+        "ROW_", "WARP_", "PEERS", "LEVEL", "TONNES", "KN_PER",
+    ];
     let name = key.rsplit_once("#const:").map_or("", |x| x.1);
-    name != "G" && !FIXED.iter().any(|w| name.contains(w)) && literal.replace('_', "").parse::<f64>().is_ok_and(|v| v != 0.0)
+    name != "G"
+        && !FIXED.iter().any(|w| name.contains(w))
+        && literal.replace('_', "").parse::<f64>().is_ok_and(|v| v != 0.0)
 }
 
-pub fn run(plans: &[FeaturePlan], content: &Content, messages: &Messages, hist: &mut History, rng: &mut Rng, releases: &[Release], target: usize) -> Outcome {
+pub fn run(
+    plans: &[FeaturePlan],
+    content: &Content,
+    messages: &Messages,
+    hist: &mut History,
+    rng: &mut Rng,
+    releases: &[Release],
+    target: usize,
+) -> Outcome {
     run_observed(plans, content, messages, hist, rng, releases, target, &mut |_, _, _| {})
 }
 
@@ -795,7 +952,16 @@ fn before(who: &Person, lo: i64, hi: i64, rng: &mut Rng) -> i64 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_observed(plans: &[FeaturePlan], content: &Content, messages: &Messages, hist: &mut History, rng: &mut Rng, releases: &[Release], target: usize, observe: &mut dyn FnMut(&str, &Snapshot, &str)) -> Outcome {
+fn run_observed(
+    plans: &[FeaturePlan],
+    content: &Content,
+    messages: &Messages,
+    hist: &mut History,
+    rng: &mut Rng,
+    releases: &[Release],
+    target: usize,
+    observe: &mut dyn FnMut(&str, &Snapshot, &str),
+) -> Outcome {
     let mut rt = release_times(plans, releases, rng);
     let times = timings(plans, content.corpus, releases, &mut rt, rng);
     let mut events: Vec<(i64, usize, Event)> = Vec::new();
@@ -834,16 +1000,38 @@ fn run_observed(plans: &[FeaturePlan], content: &Content, messages: &Messages, h
     // playtest; the rest land on main, half of them in the playtests too. Two a day at most.
     let budget = target.saturating_sub(events.len() - cuts).clamp((target / 4).min(40), MAX_FILLERS);
     let windows = playtests(releases);
-    let (direct, per_pass) = if windows.is_empty() { (budget, 0) } else { (budget / 4, (budget - budget / 4).div_ceil(2 * windows.len()).clamp(2, 8)) };
+    let (direct, per_pass) = if windows.is_empty() {
+        (budget, 0)
+    } else {
+        (budget / 4, (budget - budget / 4).div_ceil(2 * windows.len()).clamp(2, 8))
+    };
     let mut per_day: BTreeMap<i64, u32> = BTreeMap::new();
     let mut balances: Vec<Balance> = Vec::new();
-    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
     for (w, &(from, to)) in windows.iter().enumerate() {
         let (y, mo, _) = civil(to);
         let month = MONTHS[mo as usize - 1];
         let passes = [
             ("wen", Filler::Cell, "tables", format!("Rebalance the tables after the {month} playtest")),
-            (["ilse", "teodor", "kasimir", "rafe"][w % 4], Filler::Const, "numbers", format!("Retune the numbers after the {month} playtest")),
+            (
+                ["ilse", "teodor", "kasimir", "rafe"][w % 4],
+                Filler::Const,
+                "numbers",
+                format!("Retune the numbers after the {month} playtest"),
+            ),
         ];
         for (who, kind, what, title) in passes {
             let p = person(who);
@@ -870,7 +1058,14 @@ fn run_observed(plans: &[FeaturePlan], content: &Content, messages: &Messages, h
                     merge = t;
                 }
             }
-            balances.push(Balance { name: format!("balance/playtest-{y}-{mo:02}-{what}"), title, author: who, kind, steps, merge });
+            balances.push(Balance {
+                name: format!("balance/playtest-{y}-{mo:02}-{what}"),
+                title,
+                author: who,
+                kind,
+                steps,
+                merge,
+            });
         }
     }
     for (b, bal) in balances.iter().enumerate() {
@@ -913,7 +1108,17 @@ fn run_observed(plans: &[FeaturePlan], content: &Content, messages: &Messages, h
     events.sort_by_key(|e| (e.0, e.1));
 
     let root = if releases.is_empty() { Vec::new() } else { releases::initial_edits() };
-    let mut tl = Timeline { content, messages, hist, branches: BTreeMap::new(), mrs: Vec::new(), commits: vec![Vec::new(); plans.len()], observe, root, pins: Pins::of(content.corpus) };
+    let mut tl = Timeline {
+        content,
+        messages,
+        hist,
+        branches: BTreeMap::new(),
+        mrs: Vec::new(),
+        commits: vec![Vec::new(); plans.len()],
+        observe,
+        root,
+        pins: Pins::of(content.corpus),
+    };
     tl.branches.insert("main".into(), Branch::new(0, Snapshot::default()));
     // Each branch's merge requests since its last release (or since it was cut), and each
     // release's merge back.
@@ -923,7 +1128,12 @@ fn run_observed(plans: &[FeaturePlan], content: &Content, messages: &Messages, h
     // Each balance pass's merge request and the keys it has tuned.
     let mut passes: Vec<(Option<u32>, BTreeSet<String>)> = vec![(None, BTreeSet::new()); balances.len()];
     let holding = |from: i64, to: i64| -> BTreeSet<&str> {
-        plans.iter().zip(&times).filter(|(_, tm)| tm.as_ref().is_some_and(|tm| tm.held.0 < to && from < tm.held.1)).flat_map(|(p, _)| p.keys.iter().map(String::as_str)).collect()
+        plans
+            .iter()
+            .zip(&times)
+            .filter(|(_, tm)| tm.as_ref().is_some_and(|tm| tm.held.0 < to && from < tm.held.1))
+            .flat_map(|(p, _)| p.keys.iter().map(String::as_str))
+            .collect()
     };
     let mut last_time = START;
     for (t, _, e) in events {
@@ -939,7 +1149,10 @@ fn run_observed(plans: &[FeaturePlan], content: &Content, messages: &Messages, h
                 }
                 let name = p.feature.branch();
                 if i == 0 {
-                    let base = tl.branches.get(&p.feature.target).unwrap_or_else(|| panic!("{} forks from {}, which doesn't exist yet", name, p.feature.target));
+                    let base = tl
+                        .branches
+                        .get(&p.feature.target)
+                        .unwrap_or_else(|| panic!("{} forks from {}, which doesn't exist yet", name, p.feature.target));
                     if p.feature.target != "main" {
                         follows_on(p, &base.state);
                     }
@@ -982,12 +1195,19 @@ fn run_observed(plans: &[FeaturePlan], content: &Content, messages: &Messages, h
                 let name = p.feature.branch();
                 let closes = if rng.chance(0.4) { format!("Closes #{}\n\n", rng.range(1, 400)) } else { String::new() };
                 let iid = tl.mrs.iter().find(|m| m.source == name).expect("its merge request").iid;
-                let message = format!("Merge branch '{name}' into '{}'\n\n{}\n\n{closes}See merge request orbital/orbital!{iid}", p.feature.target, p.feature.title);
+                let message = format!(
+                    "Merge branch '{name}' into '{}'\n\n{}\n\n{closes}See merge request orbital/orbital!{iid}",
+                    p.feature.target, p.feature.title
+                );
                 let m = tl.merge(&name, &p.feature.target, &message, merger(p.feature.author), t, false);
                 let mr = tl.mrs.iter_mut().find(|m| m.iid == iid).expect("its merge request");
                 mr.state = MrState::Merged;
                 mr.merged = Some((t, m));
-                unreleased.entry(p.feature.target.clone()).or_default().push(Entry { kind: p.feature.kind, title: p.feature.title.clone(), iid });
+                unreleased.entry(p.feature.target.clone()).or_default().push(Entry {
+                    kind: p.feature.kind,
+                    title: p.feature.title.clone(),
+                    iid,
+                });
             }
             Event::Pull { f } => tl.pull_main(&plans[f].feature.branch(), person(plans[f].feature.author), t),
             Event::Forced { f } => {
@@ -997,8 +1217,15 @@ fn run_observed(plans: &[FeaturePlan], content: &Content, messages: &Messages, h
             Event::Filler { who, kind } => {
                 // Not a key a feature or an open balance pass holds.
                 let held = holding(t, t + 1);
-                let open: BTreeSet<&str> = balances.iter().zip(&passes).filter(|(b, _)| tl.branches.contains_key(&b.name)).flat_map(|(_, (_, keys))| keys.iter().map(String::as_str)).collect();
-                if let Some(step) = tl.tune_step("main", person(who), kind, &|k| held.contains(k) || open.contains(k), rng) {
+                let open: BTreeSet<&str> = balances
+                    .iter()
+                    .zip(&passes)
+                    .filter(|(b, _)| tl.branches.contains_key(&b.name))
+                    .flat_map(|(_, (_, keys))| keys.iter().map(String::as_str))
+                    .collect();
+                if let Some(step) =
+                    tl.tune_step("main", person(who), kind, &|k| held.contains(k) || open.contains(k), rng)
+                {
                     tl.commit("main", &step, person(who), t);
                 }
             }
@@ -1040,12 +1267,19 @@ fn run_observed(plans: &[FeaturePlan], content: &Content, messages: &Messages, h
             Event::BalanceMerge { b } => {
                 let bal = &balances[b];
                 let Some(iid) = passes[b].0 else { continue };
-                let message = format!("Merge branch '{}' into 'main'\n\n{}\n\nSee merge request orbital/orbital!{iid}", bal.name, bal.title);
+                let message = format!(
+                    "Merge branch '{}' into 'main'\n\n{}\n\nSee merge request orbital/orbital!{iid}",
+                    bal.name, bal.title
+                );
                 let m = tl.merge(&bal.name, "main", &message, merger(bal.author), t, false);
                 let mr = tl.mrs.iter_mut().find(|m| m.iid == iid).expect("its merge request");
                 mr.state = MrState::Merged;
                 mr.merged = Some((t, m));
-                unreleased.entry("main".into()).or_default().push(Entry { kind: Kind::Balance, title: bal.title.clone(), iid });
+                unreleased.entry("main".into()).or_default().push(Entry {
+                    kind: Kind::Balance,
+                    title: bal.title.clone(),
+                    iid,
+                });
             }
             Event::Cut { branch } => {
                 let main = &tl.branches["main"];
@@ -1056,13 +1290,30 @@ fn run_observed(plans: &[FeaturePlan], content: &Content, messages: &Messages, h
             }
             Event::Release { r } => {
                 let (rel, by) = (&releases[r], rt.by[r]);
-                assert!(tl.branches.contains_key(rel.branch), "v{} is tagged on {}, which doesn't exist yet", rel.version, rel.branch);
-                let section = Section { version: rel.version.to_string(), date: iso_date(t), entries: unreleased.remove(rel.branch).unwrap_or_default() };
-                let notes: String = releases::ordered(&section).iter().take(3).map(|e| format!("- {}\n", e.title)).collect();
-                let note = if notes.is_empty() { format!("Orbital {}\n", rel.version) } else { format!("Orbital {}\n\n{notes}", rel.version) };
+                assert!(
+                    tl.branches.contains_key(rel.branch),
+                    "v{} is tagged on {}, which doesn't exist yet",
+                    rel.version,
+                    rel.branch
+                );
+                let section = Section {
+                    version: rel.version.to_string(),
+                    date: iso_date(t),
+                    entries: unreleased.remove(rel.branch).unwrap_or_default(),
+                };
+                let notes: String =
+                    releases::ordered(&section).iter().take(3).map(|e| format!("- {}\n", e.title)).collect();
+                let note = if notes.is_empty() {
+                    format!("Orbital {}\n", rel.version)
+                } else {
+                    format!("Orbital {}\n\n{notes}", rel.version)
+                };
                 content.sections.borrow_mut().push(section);
                 let version = Value::Text(Rc::from(rel.version));
-                let step = Step::new(format!("Release v{}", rel.version), vec![Edit::set("Cargo.toml#version", version.clone()), Edit::set("CHANGELOG.md#version", version)]);
+                let step = Step::new(
+                    format!("Release v{}", rel.version),
+                    vec![Edit::set("Cargo.toml#version", version.clone()), Edit::set("CHANGELOG.md#version", version)],
+                );
                 let m = tl.commit(rel.branch, &step, by, t);
                 tl.hist.tag(&format!("v{}", rel.version), m, by.sig(t + 300), &note);
                 if let Some(branch) = rel.cuts {
@@ -1092,10 +1343,17 @@ fn run_observed(plans: &[FeaturePlan], content: &Content, messages: &Messages, h
                 // Main hasn't touched what the branch changed (the fixes' keys are held there),
                 // so the merge only brings the branch's work.
                 let (main, branch) = (&tl.branches["main"], &tl.branches[rel.branch]);
-                if let Some(e) = branch.log.iter().find(|e| !e.key.ends_with("#version") && main.state.get(&e.key) != branch.base.get(&e.key)) {
+                if let Some(e) = branch
+                    .log
+                    .iter()
+                    .find(|e| !e.key.ends_with("#version") && main.state.get(&e.key) != branch.base.get(&e.key))
+                {
                     panic!("main changed {} since {} was cut: merging it back would undo that", e.key, rel.branch);
                 }
-                let message = format!("Merge branch '{}' into 'main'\n\nBring {} back into main\n\nSee merge request orbital/orbital!{iid}", rel.branch, rel.version);
+                let message = format!(
+                    "Merge branch '{}' into 'main'\n\nBring {} back into main\n\nSee merge request orbital/orbital!{iid}",
+                    rel.branch, rel.version
+                );
                 let m = tl.merge(rel.branch, "main", &message, rt.by[r], t, true);
                 let mr = tl.mrs.iter_mut().find(|m| m.iid == iid).expect("its merge request");
                 mr.state = MrState::Merged;

@@ -41,9 +41,11 @@ pub fn build(r: &gitvolt_core::testing::TestRepo) {
     specials::apply(&mut plans, &corpus).expect("the special branches");
     let content = content::Content { corpus: &corpus, sections: Default::default() };
     let mut hist = history::History::new();
-    let outcome = schedule::run(&plans, &content, &messages, &mut hist, &mut rng, &releases::RELEASES, schedule::TARGET_COMMITS);
+    let outcome =
+        schedule::run(&plans, &content, &messages, &mut hist, &mut rng, &releases::RELEASES, schedule::TARGET_COMMITS);
     let marks_file = r.root().join(".orbital-marks");
-    history::fast_import(&r.path().join(".git"), &hist.finish(), Some(&marks_file)).expect("fast-import Orbital's history");
+    history::fast_import(&r.path().join(".git"), &hist.finish(), Some(&marks_file))
+        .expect("fast-import Orbital's history");
     let marks = history::read_marks(&marks_file);
     std::fs::remove_file(&marks_file).expect("remove the marks file");
     finish::finish(r, &outcome, &marks, &content).expect("finish Orbital");

@@ -7,7 +7,7 @@ use gitvolt_core::events::{AppEvent, OpKind};
 use gitvolt_core::git::{GitCli, GitInvocation};
 use gitvolt_core::log::CommandLog;
 use gitvolt_core::testing::isolated_git_env;
-use gitvolt_harness::{serve, Harness, HarnessOptions};
+use gitvolt_harness::{Harness, HarnessOptions, serve};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,7 +15,11 @@ use std::time::Duration;
 async fn start() -> (SocketAddr, Arc<Api>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let harness = Harness::new(HarnessOptions { askpass_exe: Some(env!("CARGO_BIN_EXE_gitvolt-harness").into()), ..Default::default() }).await;
+    let harness = Harness::new(HarnessOptions {
+        askpass_exe: Some(env!("CARGO_BIN_EXE_gitvolt-harness").into()),
+        ..Default::default()
+    })
+    .await;
     let api = harness.api.clone();
     tokio::spawn(serve(listener, harness));
     (addr, api)
@@ -99,11 +103,19 @@ async fn cancelling_while_waiting_kills_git() {
     assert!(tokio::time::timeout(Duration::from_secs(5), resolved).await.unwrap().unwrap());
 }
 
-async fn open_repo_with_auth_remote(addr: SocketAddr, api: &Api) -> (gitvolt_core::testing::TestRepo, serde_json::Value) {
+async fn open_repo_with_auth_remote(
+    addr: SocketAddr,
+    api: &Api,
+) -> (gitvolt_core::testing::TestRepo, serde_json::Value) {
     let r = gitvolt_core::testing::TestRepo::new();
     r.commit("a");
     r.git(&["remote", "add", "origin", &format!("http://{addr}/test/auth/x.git")]);
-    let opened = api.dispatch(serde_json::from_value(serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).unwrap()).await.unwrap();
+    let opened = api
+        .dispatch(
+            serde_json::from_value(serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).unwrap(),
+        )
+        .await
+        .unwrap();
     let id = opened["id"].clone();
     (r, id)
 }
@@ -113,7 +125,13 @@ async fn background_fetch_needing_auth_is_skipped() {
     let (addr, api) = start().await;
     let (_r, id) = open_repo_with_auth_remote(addr, &api).await;
     let mut rx = api.subscribe();
-    let out = api.dispatch(serde_json::from_value(serde_json::json!({"method": "fetch", "params": {"repo": id, "background": true}})).unwrap()).await.unwrap();
+    let out = api
+        .dispatch(
+            serde_json::from_value(serde_json::json!({"method": "fetch", "params": {"repo": id, "background": true}}))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(out, serde_json::json!({"status": "skipped", "reason": "authRequired"}));
     let mut finished = false;
     while let Ok(ev) = rx.try_recv() {
@@ -134,7 +152,13 @@ async fn cancelling_a_user_fetch_at_its_prompt_cancels_it() {
         loop {
             let ev = rx.recv().await.unwrap();
             if let AppEvent::AuthWaiting { op, .. } = &ev {
-                canceller.dispatch(serde_json::from_value(serde_json::json!({"method": "cancelOp", "params": {"op": op}})).unwrap()).await.unwrap();
+                canceller
+                    .dispatch(
+                        serde_json::from_value(serde_json::json!({"method": "cancelOp", "params": {"op": op}}))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
             }
             let done = matches!(ev, AppEvent::OpFinished { .. });
             seen.push(ev);
@@ -143,11 +167,20 @@ async fn cancelling_a_user_fetch_at_its_prompt_cancels_it() {
             }
         }
     });
-    let err = api.dispatch(serde_json::from_value(serde_json::json!({"method": "fetch", "params": {"repo": id, "background": false}})).unwrap()).await.unwrap_err();
+    let err = api
+        .dispatch(
+            serde_json::from_value(serde_json::json!({"method": "fetch", "params": {"repo": id, "background": false}}))
+                .unwrap(),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(err.kind, GbErrorKind::Cancelled, "{err:?}");
     let seen = tokio::time::timeout(Duration::from_secs(5), events).await.unwrap().unwrap();
     assert!(seen.iter().any(|e| matches!(e, AppEvent::AuthResolved { .. })), "the modal closes: {seen:?}");
-    assert!(matches!(seen.last(), Some(AppEvent::OpFinished { outcome: gitvolt_core::events::OpOutcome::Cancelled, .. })), "{seen:?}");
+    assert!(
+        matches!(seen.last(), Some(AppEvent::OpFinished { outcome: gitvolt_core::events::OpOutcome::Cancelled, .. })),
+        "{seen:?}"
+    );
 }
 
 /// Cancelling a clone at its credential prompt kills git and removes the folders it created.
@@ -162,7 +195,13 @@ async fn a_clone_cancelled_at_its_prompt_leaves_nothing_behind() {
         loop {
             match rx.recv().await.unwrap() {
                 AppEvent::AuthWaiting { op, .. } => {
-                    canceller.dispatch(serde_json::from_value(serde_json::json!({"method": "cancelOp", "params": {"op": op}})).unwrap()).await.unwrap();
+                    canceller
+                        .dispatch(
+                            serde_json::from_value(serde_json::json!({"method": "cancelOp", "params": {"op": op}}))
+                                .unwrap(),
+                        )
+                        .await
+                        .unwrap();
                 }
                 AppEvent::OpFinished { outcome, .. } => return outcome,
                 _ => {}
@@ -172,7 +211,10 @@ async fn a_clone_cancelled_at_its_prompt_leaves_nothing_behind() {
     let req = serde_json::json!({"method": "clone", "params": {"url": format!("http://{addr}/test/auth/x.git"), "dest": dest}});
     let err = api.dispatch(serde_json::from_value(req).unwrap()).await.unwrap_err();
     assert_eq!(err.kind, GbErrorKind::Cancelled, "{err:?}");
-    assert_eq!(tokio::time::timeout(Duration::from_secs(5), events).await.unwrap().unwrap(), gitvolt_core::events::OpOutcome::Cancelled);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), events).await.unwrap().unwrap(),
+        gitvolt_core::events::OpOutcome::Cancelled
+    );
     assert!(!tmp.path().join("created").exists(), "every folder the clone made is gone");
     assert!(tmp.path().is_dir());
 }
@@ -186,7 +228,10 @@ async fn an_ssh_passphrase_prompt_reaches_the_modal_without_a_display() {
     let no_display: gitvolt_core::git::CommandHook = Arc::new(|c| {
         c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
     });
-    let api = Arc::new(Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()).with_command_hook(no_display), None));
+    let api = Arc::new(Api::new(
+        GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()).with_command_hook(no_display),
+        None,
+    ));
     let runtime = tempfile::tempdir().unwrap();
     api.start_askpass(runtime.path(), env!("CARGO_BIN_EXE_gitvolt-harness").into()).await.unwrap();
     let r = gitvolt_core::testing::TestRepo::new();
@@ -196,11 +241,17 @@ async fn an_ssh_passphrase_prompt_reaches_the_modal_without_a_display() {
     let origin_path = gitvolt_core::platform::fs::to_git_path(&origin);
     let sep = if origin_path.starts_with('/') { "" } else { "/" };
     r.git(&["remote", "set-url", "origin", &format!("ssh://fake{sep}{origin_path}")]);
-    let fake_ssh = gitvolt_core::platform::fs::to_git_path(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/fake-ssh"));
+    let fake_ssh =
+        gitvolt_core::platform::fs::to_git_path(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/fake-ssh"));
     r.git(&["config", "core.sshCommand", &format!("{fake_ssh} --passphrase testpass")]);
     r.git(&["config", "ssh.variant", "simple"]);
     r.git_in(&origin, &["branch", "over-ssh", "main"]);
-    let opened = api.dispatch(serde_json::from_value(serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).unwrap()).await.unwrap();
+    let opened = api
+        .dispatch(
+            serde_json::from_value(serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).unwrap(),
+        )
+        .await
+        .unwrap();
     let mut rx = api.subscribe();
     let server = api.askpass().unwrap().clone();
     let asked = tokio::spawn(async move {
@@ -211,7 +262,15 @@ async fn an_ssh_passphrase_prompt_reaches_the_modal_without_a_display() {
             }
         }
     });
-    let out = api.dispatch(serde_json::from_value(serde_json::json!({"method": "fetch", "params": {"repo": opened["id"], "background": false}})).unwrap()).await.unwrap();
+    let out = api
+        .dispatch(
+            serde_json::from_value(
+                serde_json::json!({"method": "fetch", "params": {"repo": opened["id"], "background": false}}),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
     // A done fetch also carries its op id and the server output summary.
     assert_eq!((&out["status"], &out["changed"]), (&serde_json::json!("done"), &serde_json::json!(true)), "{out}");
     let (text, secret) = tokio::time::timeout(Duration::from_secs(5), asked).await.unwrap().unwrap();
@@ -236,9 +295,18 @@ async fn a_fetch_whose_prompt_the_user_cancels_reports_cancelled() {
             }
         }
     });
-    let err = api.dispatch(serde_json::from_value(serde_json::json!({"method": "fetch", "params": {"repo": id, "background": false}})).unwrap()).await.unwrap_err();
+    let err = api
+        .dispatch(
+            serde_json::from_value(serde_json::json!({"method": "fetch", "params": {"repo": id, "background": false}}))
+                .unwrap(),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(err.kind, GbErrorKind::Cancelled, "{err:?}");
-    assert_eq!(tokio::time::timeout(Duration::from_secs(5), events).await.unwrap().unwrap(), gitvolt_core::events::OpOutcome::Cancelled);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), events).await.unwrap().unwrap(),
+        gitvolt_core::events::OpOutcome::Cancelled
+    );
 }
 
 /// `Harness::for_tests()` needs no `askpass_exe`: git runs the harness binary, not the test's.
@@ -264,7 +332,10 @@ async fn for_tests_prompts_through_the_harness_binary() {
         }
     });
     ls_remote(addr, &api, &op).await;
-    assert!(tokio::time::timeout(Duration::from_secs(5), answerer).await.unwrap().unwrap(), "the prompt reached the UI");
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), answerer).await.unwrap().unwrap(),
+        "the prompt reached the UI"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

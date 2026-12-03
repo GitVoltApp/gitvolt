@@ -2,14 +2,16 @@
 //! lane layout and the labels. Moved from the core's snapshot.rs, which now reads the repository
 //! and calls `assemble`.
 
+use crate::Oid;
 use crate::input::{GraphInput, GraphRequest, RefsIn, WorktreeIn};
 use crate::labels::{build_labels, worktree_name};
-use crate::layout::{layout, LayoutNode, NodeKind, Parent};
-use crate::payload::{GraphPayload, GraphWorktree, HeadPayload, InProgress, PresetPreview, RevealPayload, RowPayload, WipPayload};
+use crate::layout::{LayoutNode, NodeKind, Parent, layout};
+use crate::payload::{
+    GraphPayload, GraphWorktree, HeadPayload, InProgress, PresetPreview, RevealPayload, RowPayload, WipPayload,
+};
 use crate::pins::{fork_of, fork_payload, pinned_chains, trunk_names};
-use crate::view::{plan_window, Decided, ViewRows, ViewSpec};
-use crate::walk::{walk, walk_by_date, CommitMeta, WalkOptions, WalkResult};
-use crate::Oid;
+use crate::view::{Decided, ViewRows, ViewSpec, plan_window};
+use crate::walk::{CommitMeta, WalkOptions, WalkResult, walk, walk_by_date};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -23,7 +25,14 @@ use std::path::Path;
 pub fn graph_tips(refs: &RefsIn, worktrees: &[WorktreeIn]) -> Vec<Oid> {
     let mut tips = Vec::new();
     let mut seen = HashSet::new();
-    let candidates = refs.head.target.into_iter().chain(refs.refs.iter().map(|r| r.target)).chain(worktrees.iter().filter_map(|w| w.head)).chain(refs.stashes.iter().map(|s| s.id)).chain(refs.compare_heads.iter().copied());
+    let candidates = refs
+        .head
+        .target
+        .into_iter()
+        .chain(refs.refs.iter().map(|r| r.target))
+        .chain(worktrees.iter().filter_map(|w| w.head))
+        .chain(refs.stashes.iter().map(|s| s.id))
+        .chain(refs.compare_heads.iter().copied());
     for id in candidates {
         if seen.insert(id) {
             tips.push(id);
@@ -49,13 +58,20 @@ pub fn assemble(input: &GraphInput, walked: &WalkResult) -> Result<GraphPayload,
 }
 
 /// `assemble`, and the rows `input.view` left, which a reveal panel lines up with.
-pub(crate) fn assemble_view(input: &GraphInput, walked: &WalkResult) -> Result<(GraphPayload, Option<ViewRows>), String> {
+pub(crate) fn assemble_view(
+    input: &GraphInput,
+    walked: &WalkResult,
+) -> Result<(GraphPayload, Option<ViewRows>), String> {
     assemble_with(input, walked, |spec, index| crate::view::decide_window(input, spec, &walked.commits, index))
 }
 
 /// `assemble_view`, with `decide` standing for the rule engine when `input.view` is set (tests
 /// decide by hand).
-pub(crate) fn assemble_with(input: &GraphInput, walked: &WalkResult, decide: impl FnOnce(&ViewSpec, &HashMap<Oid, usize>) -> Decided) -> Result<(GraphPayload, Option<ViewRows>), String> {
+pub(crate) fn assemble_with(
+    input: &GraphInput,
+    walked: &WalkResult,
+    decide: impl FnOnce(&ViewSpec, &HashMap<Oid, usize>) -> Decided,
+) -> Result<(GraphPayload, Option<ViewRows>), String> {
     let refs = &input.refs;
     let worktrees = &input.worktrees;
     let wip = &input.wip;
@@ -175,7 +191,18 @@ pub(crate) fn assemble_with(input: &GraphInput, walked: &WalkResult, decide: imp
         })
         .collect();
     // Lane 0 for the whole window; a diverged pair's lane 1 through its chain's last row.
-    let reserved: Vec<u32> = reserve_trunk.then_some(u32::MAX).into_iter().chain(pinned.iter().filter(|&(_, &lane)| lane == 1).map(|(&ci, _)| row_of_commit[ci]).filter(|&r| r != NO_ROW).max()).collect();
+    let reserved: Vec<u32> = reserve_trunk
+        .then_some(u32::MAX)
+        .into_iter()
+        .chain(
+            pinned
+                .iter()
+                .filter(|&(_, &lane)| lane == 1)
+                .map(|(&ci, _)| row_of_commit[ci])
+                .filter(|&r| r != NO_ROW)
+                .max(),
+        )
+        .collect();
     let nodes: Vec<LayoutNode> = entries
         .iter()
         .map(|e| match e {
@@ -183,10 +210,24 @@ pub(crate) fn assemble_with(input: &GraphInput, walked: &WalkResult, decide: imp
                 let c = &commits[*ci];
                 LayoutNode {
                     parents: match &view {
-                        None => c.parents.iter().map(|p| index.get(p).map(|&pi| Parent::Row(row_of_commit[pi])).unwrap_or(Parent::Outside(*p))).collect(),
-                        Some(v) => v.parents(*ci, commits, &index, &row_of_commit, &collapsed_row, entries.len() as u32),
+                        None => c
+                            .parents
+                            .iter()
+                            .map(|p| {
+                                index.get(p).map(|&pi| Parent::Row(row_of_commit[pi])).unwrap_or(Parent::Outside(*p))
+                            })
+                            .collect(),
+                        Some(v) => {
+                            v.parents(*ci, commits, &index, &row_of_commit, &collapsed_row, entries.len() as u32)
+                        }
                     },
-                    kind: if stash_ids.contains(&c.id) { NodeKind::Stash } else if c.parents.len() > 1 { NodeKind::Merge } else { NodeKind::Commit },
+                    kind: if stash_ids.contains(&c.id) {
+                        NodeKind::Stash
+                    } else if c.parents.len() > 1 {
+                        NodeKind::Merge
+                    } else {
+                        NodeKind::Commit
+                    },
                     pinned: pinned.get(ci).copied(),
                     time: c.committer_time,
                     // Row 0 has no row above for a stub to start in.
@@ -194,8 +235,25 @@ pub(crate) fn assemble_with(input: &GraphInput, walked: &WalkResult, decide: imp
                 }
             }
             // A WIP docks on its HEAD's row (a preset never hides the HEAD of a worktree with a WIP row).
-            Entry::Wip(k) => LayoutNode { parents: head_of(*k).map(|h| row_of_commit[h]).filter(|&r| r != NO_ROW).map(Parent::Row).into_iter().collect(), kind: NodeKind::Wip, pinned: pinned_wip.get(k).copied(), time: i64::MAX, stub: false },
-            Entry::Collapsed(r) => view.as_ref().expect("a ⋮ row comes from a view").collapsed_node(*r, commits, &index, &row_of_commit, &collapsed_row),
+            Entry::Wip(k) => LayoutNode {
+                parents: head_of(*k)
+                    .map(|h| row_of_commit[h])
+                    .filter(|&r| r != NO_ROW)
+                    .map(Parent::Row)
+                    .into_iter()
+                    .collect(),
+                kind: NodeKind::Wip,
+                pinned: pinned_wip.get(k).copied(),
+                time: i64::MAX,
+                stub: false,
+            },
+            Entry::Collapsed(r) => view.as_ref().expect("a ⋮ row comes from a view").collapsed_node(
+                *r,
+                commits,
+                &index,
+                &row_of_commit,
+                &collapsed_row,
+            ),
         })
         .collect();
     let lay = layout(&nodes, &reserved);
@@ -212,15 +270,18 @@ pub(crate) fn assemble_with(input: &GraphInput, walked: &WalkResult, decide: imp
         .map(|((e, g), n)| {
             let segments = g.segments.iter().map(|s| s.pack()).collect();
             match e {
-                Entry::Commit(ci) => {
-                    RowPayload {
-                        fold: view.as_ref().and_then(|v| v.fold_mark(*ci, commits, g.tail)),
-                        ghosts: view.as_ref().map(|v| v.ghosts(*ci, g.lane, g.stub, commits, &index)).unwrap_or_default(),
-                        stub_lane: g.stub,
-                        ..RowPayload::commit(&commits[*ci], n.kind, g, segments)
-                    }
-                }
-                Entry::Collapsed(r) => RowPayload::collapsed(view.as_ref().expect("a ⋮ row comes from a view").collapsed_row(*r, commits), g.lane, g.color, segments),
+                Entry::Commit(ci) => RowPayload {
+                    fold: view.as_ref().and_then(|v| v.fold_mark(*ci, commits, g.tail)),
+                    ghosts: view.as_ref().map(|v| v.ghosts(*ci, g.lane, g.stub, commits, &index)).unwrap_or_default(),
+                    stub_lane: g.stub,
+                    ..RowPayload::commit(&commits[*ci], n.kind, g, segments)
+                },
+                Entry::Collapsed(r) => RowPayload::collapsed(
+                    view.as_ref().expect("a ⋮ row comes from a view").collapsed_row(*r, commits),
+                    g.lane,
+                    g.color,
+                    segments,
+                ),
                 Entry::Wip(k) => {
                     let (wt_idx, counts) = wip[*k];
                     let wt = &worktrees[wt_idx];
@@ -270,7 +331,14 @@ pub(crate) fn assemble_with(input: &GraphInput, walked: &WalkResult, decide: imp
                 InProgress::Revert { .. } => "revert".to_string(),
                 InProgress::Other { what } => what.clone(),
             });
-            GraphWorktree { path: w.path.clone(), branch: w.branch.clone(), head: w.head.map(|h| h.to_string()), is_main: w.is_main, locked: w.locked, in_progress }
+            GraphWorktree {
+                path: w.path.clone(),
+                branch: w.branch.clone(),
+                head: w.head.map(|h| h.to_string()),
+                is_main: w.is_main,
+                locked: w.locked,
+                in_progress,
+            }
         })
         .collect();
     let payload = GraphPayload {
@@ -279,7 +347,12 @@ pub(crate) fn assemble_with(input: &GraphInput, walked: &WalkResult, decide: imp
         labels: build_labels(refs, &head, worktrees, here, &index, &row_of_commit, &hidden),
         max_lanes: lay.max_lanes,
         pinned_refs,
-        head: HeadPayload { branch: head.branch.clone(), target: head.target.map(|t| t.to_string()), detached: head.detached, unborn: head.unborn },
+        head: HeadPayload {
+            branch: head.branch.clone(),
+            target: head.target.map(|t| t.to_string()),
+            detached: head.detached,
+            unborn: head.unborn,
+        },
         truncated: walked.truncated,
         open_worktree: worktrees.iter().find(|w| !w.bare && !w.prunable && w.canonical == here).map(|w| w.path.clone()),
         worktrees: worktrees_out,
@@ -293,7 +366,8 @@ pub(crate) fn assemble_with(input: &GraphInput, walked: &WalkResult, decide: imp
 fn walk_request(request: &GraphRequest, commits: &HashMap<Oid, CommitMeta>) -> WalkResult {
     let input = &request.input;
     let tips = graph_tips(&input.refs, &input.worktrees);
-    let opts = WalkOptions { limit: request.limit, first_parent_only: input.refs.stashes.iter().map(|s| s.id).collect() };
+    let opts =
+        WalkOptions { limit: request.limit, first_parent_only: input.refs.stashes.iter().map(|s| s.id).collect() };
     match walk(&tips, &opts, |id| Ok::<_, std::convert::Infallible>(commits.get(&id).cloned())) {
         Ok(w) => w,
         Err(never) => match never {},
@@ -307,7 +381,12 @@ pub fn build(request: &GraphRequest, commits: &HashMap<Oid, CommitMeta>) -> Resu
 }
 
 /// `crate::reveal` over commits in memory (the website demo's), on `build`'s walk.
-pub fn build_reveal(request: &GraphRequest, commits: &HashMap<Oid, CommitMeta>, key: &str, below: bool) -> Option<RevealPayload> {
+pub fn build_reveal(
+    request: &GraphRequest,
+    commits: &HashMap<Oid, CommitMeta>,
+    key: &str,
+    below: bool,
+) -> Option<RevealPayload> {
     crate::view::reveal(&request.input, &walk_request(request, commits), key, below)
 }
 
@@ -327,7 +406,8 @@ pub fn build_hidden_owner(request: &GraphRequest, commits: &HashMap<Oid, CommitM
 pub fn walk_order(request: &GraphRequest, commits: &HashMap<Oid, CommitMeta>) -> Vec<Oid> {
     let input = &request.input;
     let tips = graph_tips(&input.refs, &input.worktrees);
-    let opts = WalkOptions { limit: request.limit, first_parent_only: input.refs.stashes.iter().map(|s| s.id).collect() };
+    let opts =
+        WalkOptions { limit: request.limit, first_parent_only: input.refs.stashes.iter().map(|s| s.id).collect() };
     match walk_by_date(&tips, &opts, |id| Ok::<_, std::convert::Infallible>(commits.get(&id).cloned())) {
         Ok((collected, _)) => collected.into_iter().map(|c| c.id).collect(),
         Err(never) => match never {},

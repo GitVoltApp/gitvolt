@@ -1,15 +1,25 @@
 use crate::error::GbErrorKind;
-use crate::testing::{fixtures, TestRepo};
+use crate::testing::{TestRepo, fixtures};
 use crate::write::test_support::{api, call, journal_step, open, wt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub(crate) async fn plan(api: &crate::api::Api, id: u32, r: &TestRepo) -> Value {
-    call(api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main" })).await.unwrap()
+    call(api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main" }))
+        .await
+        .unwrap()
 }
 
 /// The plan's oid for the row whose summary starts with `prefix` ("A3").
 pub(crate) fn oid(p: &Value, prefix: &str) -> String {
-    p["rows"].as_array().unwrap().iter().find(|r| r["summary"].as_str().unwrap().starts_with(prefix)).unwrap_or_else(|| panic!("{prefix}"))["oid"].as_str().unwrap().to_string()
+    p["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["summary"].as_str().unwrap().starts_with(prefix))
+        .unwrap_or_else(|| panic!("{prefix}"))["oid"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 /// The plan's rows, newest first, every one Pick.
@@ -33,7 +43,12 @@ pub(crate) fn set(p: &Value, rows: &mut [Value], prefix: &str, action: &str, mes
 
 /// Every chip where the plan has it.
 pub(crate) fn stay(p: &Value) -> Vec<Value> {
-    p["chips"].as_array().unwrap().iter().map(|c| json!({ "branch": c["branch"], "at": { "kind": "row", "oid": c["at"] } })).collect()
+    p["chips"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| json!({ "branch": c["branch"], "at": { "kind": "row", "oid": c["at"] } }))
+        .collect()
 }
 
 pub(crate) fn chip(chips: &mut Vec<Value>, branch: &str, at: Value) {
@@ -41,7 +56,14 @@ pub(crate) fn chip(chips: &mut Vec<Value>, branch: &str, at: Value) {
     chips.push(json!({ "branch": branch, "at": at }));
 }
 
-pub(crate) async fn start(api: &crate::api::Api, id: u32, r: &TestRepo, p: &Value, rows: Vec<Value>, chips: Vec<Value>) -> Result<Value, crate::error::GbError> {
+pub(crate) async fn start(
+    api: &crate::api::Api,
+    id: u32,
+    r: &TestRepo,
+    p: &Value,
+    rows: Vec<Value>,
+    chips: Vec<Value>,
+) -> Result<Value, crate::error::GbError> {
     call(api, "interactiveRebase", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main", "expect": p["expect"], "rows": rows, "chips": chips })).await
 }
 
@@ -72,8 +94,23 @@ async fn reorder_squash_and_a_moved_chip_in_one_rebase_and_one_undo() {
     set(&p, &mut rows, "A3", "squash", None);
     let res = start(&api, id, &r, &p, rows, stay(&p)).await.unwrap();
     assert_eq!(res["outcome"]["status"], "done");
-    assert_eq!(subjects(&r, "main..feature/c"), ["C1 Edit notes again", "C2 Polish", "B2 Refine lexer", "S1 Side work", "B1 Add lexer", "A2 Edit notes", "A1 Add parser"]);
-    assert_eq!(r.git(&["log", "-1", "--format=%B", "feature/a"]), "A2 Edit notes\n\nA3 Add tests", "the merged default; feature/a followed A3 into A2's group");
+    assert_eq!(
+        subjects(&r, "main..feature/c"),
+        [
+            "C1 Edit notes again",
+            "C2 Polish",
+            "B2 Refine lexer",
+            "S1 Side work",
+            "B1 Add lexer",
+            "A2 Edit notes",
+            "A1 Add parser"
+        ]
+    );
+    assert_eq!(
+        r.git(&["log", "-1", "--format=%B", "feature/a"]),
+        "A2 Edit notes\n\nA3 Add tests",
+        "the merged default; feature/a followed A3 into A2's group"
+    );
     assert_eq!(r.git(&["log", "-1", "--format=%s", "feature/b"]), "B2 Refine lexer");
     assert_eq!(r.git(&["rev-list", "--merges", "main..feature/c"]), "", "flattened");
     assert_eq!(res["journal"]["undo"]["label"], "interactive rebase feature/c onto main");
@@ -107,7 +144,10 @@ async fn reword_with_quotes_and_a_new_and_a_deleted_chip() {
     assert!(r.try_git(&["rev-parse", "--verify", "refs/heads/feature/a"]).is_err(), "feature/a deleted");
     journal_step(&api, id, r.path(), "undo").await.unwrap();
     assert_eq!(tips(&r), before);
-    assert!(r.try_git(&["rev-parse", "--verify", "refs/heads/feature/new"]).is_err(), "the new branch goes with the Undo");
+    assert!(
+        r.try_git(&["rev-parse", "--verify", "refs/heads/feature/new"]).is_err(),
+        "the new branch goes with the Undo"
+    );
 }
 
 /// Drop and Fixup; a dirty file is autostashed and restored.
@@ -137,7 +177,13 @@ async fn the_users_rebase_config_doesnt_change_the_plan() {
     let data = tempfile::tempdir().unwrap();
     let r = TestRepo::new();
     fixtures::irebase(&r);
-    for (k, v) in [("rebase.missingCommitsCheck", "error"), ("core.commentChar", ";"), ("rebase.autoSquash", "true"), ("rebase.updateRefs", "true"), ("rebase.abbreviateCommands", "true")] {
+    for (k, v) in [
+        ("rebase.missingCommitsCheck", "error"),
+        ("core.commentChar", ";"),
+        ("rebase.autoSquash", "true"),
+        ("rebase.updateRefs", "true"),
+        ("rebase.abbreviateCommands", "true"),
+    ] {
         r.git(&["config", k, v]);
     }
     let api = api(data.path());
@@ -264,13 +310,23 @@ async fn an_annotated_tag_base_passes_the_ref_check() {
     r.git(&["tag", "-a", "v1.0", "-m", "Release 1.0", "main"]);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let p = call(&api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "v1.0" })).await.unwrap();
+    let p = call(
+        &api,
+        "rebasePlan",
+        json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "v1.0" }),
+    )
+    .await
+    .unwrap();
     assert_ne!(p["expect"]["refs/tags/v1.0"], r.git(&["rev-parse", "main"]).as_str(), "the tag object, not the commit");
     let mut rows = picks(&p);
     set(&p, &mut rows, "C2", "drop", None);
     let res = call(&api, "interactiveRebase", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "v1.0", "expect": p["expect"], "rows": rows, "chips": stay(&p) })).await.unwrap();
     assert_eq!(res["outcome"]["status"], "done");
-    assert_eq!(r.git(&["merge-base", "feature/c", "main"]), r.git(&["rev-parse", "main"]), "onto the commit v1.0 peels to");
+    assert_eq!(
+        r.git(&["merge-base", "feature/c", "main"]),
+        r.git(&["rev-parse", "main"]),
+        "onto the commit v1.0 peels to"
+    );
     assert_eq!(r.git(&["log", "-1", "--format=%s", "feature/c"]), "C1 Edit notes again");
     assert_eq!(res["journal"]["undo"]["label"], "interactive rebase feature/c onto v1.0");
 }
@@ -284,7 +340,13 @@ async fn a_full_base_ref_reads_short_in_the_pause_banner() {
     fixtures::irebase(&r);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let p = call(&api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "refs/heads/main" })).await.unwrap();
+    let p = call(
+        &api,
+        "rebasePlan",
+        json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "refs/heads/main" }),
+    )
+    .await
+    .unwrap();
     let rows = order(&p, &["C2", "B2", "S1", "B1", "A3", "A2", "C1", "A1"]);
     let res = call(&api, "interactiveRebase", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "refs/heads/main", "expect": p["expect"], "rows": rows, "chips": stay(&p) })).await.unwrap();
     assert_eq!(res["outcome"]["status"], "stopped", "{res}");
@@ -479,7 +541,13 @@ async fn a_chip_only_delete_runs_when_git_has_nothing_to_replay() {
     let a = r.git(&["rev-parse", "feature/a"]);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let p = call(&api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main~1" })).await.unwrap();
+    let p = call(
+        &api,
+        "rebasePlan",
+        json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main~1" }),
+    )
+    .await
+    .unwrap();
     let mut chips = stay(&p);
     chip(&mut chips, "feature/a", json!({ "kind": "delete" }));
     let res = call(&api, "interactiveRebase", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main~1", "expect": p["expect"], "rows": picks(&p), "chips": chips })).await.unwrap();
@@ -495,10 +563,19 @@ async fn a_chip_only_delete_runs_when_git_has_nothing_to_replay() {
 /// The stack fixture's plan from `main~1` (Base): every row already on its base, so git
 /// fast-forwards each pick and the branch's tip stays where it was.
 async fn base_plan(api: &crate::api::Api, id: u32, r: &TestRepo) -> Value {
-    call(api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main~1" })).await.unwrap()
+    call(api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main~1" }))
+        .await
+        .unwrap()
 }
 
-async fn base_start(api: &crate::api::Api, id: u32, r: &TestRepo, p: &Value, rows: Vec<Value>, chips: Vec<Value>) -> Value {
+async fn base_start(
+    api: &crate::api::Api,
+    id: u32,
+    r: &TestRepo,
+    p: &Value,
+    rows: Vec<Value>,
+    chips: Vec<Value>,
+) -> Value {
     call(api, "interactiveRebase", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main~1", "expect": p["expect"], "rows": rows, "chips": chips })).await.unwrap()
 }
 
@@ -592,11 +669,15 @@ async fn a_stay_chip_is_never_moved() {
     r.switch("main");
     r.git(&["cherry-pick", "feature/a"]);
     r.switch("feature/c");
-    let before: Vec<String> = ["feature/a", "feature/b", "feature/c"].iter().map(|b| r.git(&["rev-parse", b])).collect();
+    let before: Vec<String> =
+        ["feature/a", "feature/b", "feature/c"].iter().map(|b| r.git(&["rev-parse", b])).collect();
     let api = api(data.path());
     let id = open(&api, &r).await;
     let p = plan(&api, id, &r).await;
-    assert_eq!(p["rows"].as_array().unwrap().iter().find(|x| x["summary"] == "Work on feature/a").unwrap()["upstream"], true);
+    assert_eq!(
+        p["rows"].as_array().unwrap().iter().find(|x| x["summary"] == "Work on feature/a").unwrap()["upstream"],
+        true
+    );
     let mut chips = stay(&p);
     chip(&mut chips, "feature/a", json!({ "kind": "stay" }));
     let res = start(&api, id, &r, &p, picks(&p), chips).await.unwrap();
@@ -625,7 +706,13 @@ async fn a_non_member_branch_sent_as_stay_stays() {
     let main = r.git(&["rev-parse", "main"]);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let p = call(&api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/x", "base": "origin/main" })).await.unwrap();
+    let p = call(
+        &api,
+        "rebasePlan",
+        json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/x", "base": "origin/main" }),
+    )
+    .await
+    .unwrap();
     assert!(p["chips"].as_array().unwrap().iter().any(|c| c["branch"] == "main"), "{p}");
     let mut rows = picks(&p);
     set(&p, &mut rows, "Local main work", "reword", Some("Local main work, reworded"));
@@ -653,7 +740,13 @@ async fn a_locked_non_member_sent_as_stay_stays() {
     let main = r.git(&["rev-parse", "main"]);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let p = call(&api, "rebasePlan", json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/x", "base": "origin/main" })).await.unwrap();
+    let p = call(
+        &api,
+        "rebasePlan",
+        json!({ "repo": id, "worktree": wt(r.path()), "branch": "feature/x", "base": "origin/main" }),
+    )
+    .await
+    .unwrap();
     let locked = p["chips"].as_array().unwrap().iter().find(|c| c["branch"] == "main").cloned().unwrap_or_default();
     assert!(locked["locked"].as_str().is_some_and(|w| w.starts_with("checked out in")), "{p}");
     let mut rows = picks(&p);
@@ -674,9 +767,15 @@ async fn a_locked_non_member_sent_as_stay_stays() {
 /// `Range::base_ref_target`, never from `base`).
 async fn stack_rebase(api: &crate::api::Api, id: u32, r: &TestRepo) {
     let lower = ["feature/a", "feature/b"];
-    let p = call(api, "rebasePlan", json!({"repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main"})).await.unwrap();
+    let p =
+        call(api, "rebasePlan", json!({"repo": id, "worktree": wt(r.path()), "branch": "feature/c", "base": "main"}))
+            .await
+            .unwrap();
     let rows = p["rows"].as_array().unwrap();
-    let send: Vec<Value> = rows.iter().map(|x| json!({"oid": x["oid"], "action": if x["upstream"] == true { "drop" } else { "pick" }})).collect();
+    let send: Vec<Value> = rows
+        .iter()
+        .map(|x| json!({"oid": x["oid"], "action": if x["upstream"] == true { "drop" } else { "pick" }}))
+        .collect();
     let chips: Vec<Value> = p["chips"]
         .as_array()
         .unwrap()
@@ -736,12 +835,16 @@ async fn a_stack_member_already_in_the_base_stays_put() {
 }
 
 async fn control_with(api: &crate::api::Api, id: u32, r: &TestRepo, action: &str, message: &str) -> Value {
-    call(api, "rebaseControl", json!({ "repo": id, "worktree": wt(r.path()), "action": action, "message": message })).await.unwrap()
+    call(api, "rebaseControl", json!({ "repo": id, "worktree": wt(r.path()), "action": action, "message": message }))
+        .await
+        .unwrap()
 }
 
 fn rebase_state(r: &TestRepo) -> (bool, Option<String>, u32, String) {
     match in_progress(r) {
-        crate::in_progress::InProgress::Rebase { edit_conflict, message_failed, conflicted, message, .. } => (edit_conflict, message_failed, conflicted, message),
+        crate::in_progress::InProgress::Rebase { edit_conflict, message_failed, conflicted, message, .. } => {
+            (edit_conflict, message_failed, conflicted, message)
+        }
         other => panic!("{other:?}"),
     }
 }
@@ -765,13 +868,21 @@ async fn an_edit_row_that_conflicts_keeps_its_new_message() {
     assert!(edit_conflict && conflicted > 0 && failed.is_none());
     assert_eq!(message.trim_end(), "C1, edited at its conflict\n\nWhy.", "the panel prefills the new message");
     // A Continue with the conflict unresolved: the message typed there stays.
-    let _ = call(&api, "rebaseControl", json!({ "repo": id, "worktree": wt(r.path()), "action": "continue", "message": "C1, typed at the stop" })).await;
+    let _ = call(
+        &api,
+        "rebaseControl",
+        json!({ "repo": id, "worktree": wt(r.path()), "action": "continue", "message": "C1, typed at the stop" }),
+    )
+    .await;
     assert_eq!(rebase_state(&r).3.trim_end(), "C1, typed at the stop", "never overwritten by the row's message");
     r.write("notes.txt", "one\ntwo, revised\nthree\n");
     r.git(&["add", "notes.txt"]);
     let res = control_with(&api, id, &r, "continue", "C1, edited at its conflict\n\nWhy.").await;
     assert_ne!(res["outcome"]["status"], "aborted", "{res}");
-    assert_eq!(r.git(&["log", "--format=%B", "--grep=^C1", "-1", "HEAD"]).trim_end(), "C1, edited at its conflict\n\nWhy.");
+    assert_eq!(
+        r.git(&["log", "--format=%B", "--grep=^C1", "-1", "HEAD"]).trim_end(),
+        "C1, edited at its conflict\n\nWhy."
+    );
 }
 
 /// The message as the stop has it: resolve and Continue without touching the box.
@@ -811,7 +922,11 @@ async fn a_staged_fix_and_an_edited_message_at_an_edit_stop_both_reach_the_commi
     assert_eq!(res["outcome"]["status"], "done", "{res}");
     assert_eq!(r.git(&["log", "-1", "--format=%B", "feature/b"]), "B2 Refine lexer, fixed\n\nWith the fix.");
     assert_eq!(r.git(&["show", "feature/b:fix.txt"]), "the fix");
-    assert_eq!(r.git(&["rev-list", "--count", "main..feature/c"]), p["rows"].as_array().unwrap().len().to_string(), "amended, not a commit of its own");
+    assert_eq!(
+        r.git(&["rev-list", "--count", "main..feature/c"]),
+        p["rows"].as_array().unwrap().len().to_string(),
+        "amended, not a commit of its own"
+    );
 }
 
 const REFUSE_BAD: &str = "#!/bin/sh\nif grep -q BAD \"$1\"; then echo 'Rejected: no BAD messages.' >&2; exit 1; fi\n";
@@ -831,7 +946,10 @@ async fn a_reword_refused_by_a_hook_says_why() {
     set(&p, &mut rows, "C2", "reword", Some("C2 BAD"));
     let res = start(&api, id, &r, &p, rows, stay(&p)).await.unwrap();
     assert_eq!(res["outcome"]["status"], "stopped", "{res}");
-    assert_eq!(res["outcome"]["warning"], "The new message wasn't applied: Rejected: no BAD messages. Type it again to retry, or Continue to keep the old one.");
+    assert_eq!(
+        res["outcome"]["warning"],
+        "The new message wasn't applied: Rejected: no BAD messages. Type it again to retry, or Continue to keep the old one."
+    );
     let (_, failed, conflicted, _) = rebase_state(&r);
     assert_eq!((failed.as_deref(), conflicted), (Some("Rejected: no BAD messages."), 0));
     let res = control(&api, id, &r, "continue").await;
@@ -857,7 +975,11 @@ async fn a_message_typed_at_a_refused_reword_stop_reaches_the_commit() {
     let res = control_with(&api, id, &r, "continue", "B2 Refine the lexer\n\nRetried.").await;
     assert_eq!(res["outcome"]["status"], "done", "{res}");
     assert_eq!(r.git(&["log", "-1", "--format=%B", "feature/b"]), "B2 Refine the lexer\n\nRetried.");
-    assert_eq!(r.git(&["rev-list", "--count", "main..feature/c"]), p["rows"].as_array().unwrap().len().to_string(), "amended, not a commit of its own");
+    assert_eq!(
+        r.git(&["rev-list", "--count", "main..feature/c"]),
+        p["rows"].as_array().unwrap().len().to_string(),
+        "amended, not a commit of its own"
+    );
 }
 
 /// A refused reword's stop with a reason already noted.
@@ -903,7 +1025,10 @@ async fn a_retried_reword_message_leaves_staged_changes_staged() {
     assert_eq!(res["outcome"]["status"], "stopped", "{res}");
     // Git's own reason for the pause, never the refusal's.
     let why = res["outcome"]["warning"].as_str().unwrap_or_default();
-    assert!(why.starts_with("The rebase stopped: ") && why.contains("staged changes") && !why.contains("wasn't applied"), "not a refusal: {res}");
+    assert!(
+        why.starts_with("The rebase stopped: ") && why.contains("staged changes") && !why.contains("wasn't applied"),
+        "not a refusal: {res}"
+    );
     assert_eq!(r.git(&["log", "-1", "--format=%s", "HEAD"]), "B2 Retried");
     assert_eq!(r.git(&["rev-parse", "HEAD^{tree}"]), head_tree, "the message alone");
     assert_eq!(r.git(&["diff", "--cached", "--name-only"]), "fix.txt", "still staged");
@@ -925,6 +1050,9 @@ async fn a_later_failure_at_a_refused_stop_isnt_a_refusal() {
     assert_eq!(res["outcome"]["status"], "stopped", "{res}");
     // Git's own reason for the pause, never the refusal's.
     let why = res["outcome"]["warning"].as_str().unwrap_or_default();
-    assert_eq!(why, "The rebase stopped: it can't go on with unstaged changes. Stage or discard them, then Continue", "{res}");
+    assert_eq!(
+        why, "The rebase stopped: it can't go on with unstaged changes. Stage or discard them, then Continue",
+        "{res}"
+    );
     assert_eq!(rebase_state(&r).1.as_deref(), Some("Rejected: no BAD messages."));
 }

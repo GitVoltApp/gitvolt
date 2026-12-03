@@ -389,6 +389,7 @@ uninstall-desktop:
     echo "Removed GitVolt's desktop entry and icons from $data"
 
 lint:
+    cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
     cd ui && npx tsc --noEmit
     cd site && npx tsc --noEmit

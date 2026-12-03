@@ -9,7 +9,7 @@
 //! than open (`runs_as_program`: a launcher or script by its name, an executable by its mode on
 //! Unix, a dangerous type by the shell's own list on Windows) is refused before anything starts.
 
-use super::{find_in_path, LaunchCommand};
+use super::{LaunchCommand, find_in_path};
 use crate::error::{GbError, GbErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,10 +25,48 @@ pub const RUNS_AS_PROGRAM: &str = "Runs as a program: open it in an editor, or u
 /// Unix desktops' and macOS's launchers and scripts. Lowercase, without the dot.
 pub const PROGRAM_EXTENSIONS: &[&str] = &[
     // Windows
-    "exe", "bat", "cmd", "com", "scr", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "msi", "msp", "cpl", "lnk", "url", "reg", "jar", "ps1", "psm1", "scf", "pif",
-    "application", "appref-ms",
+    "exe",
+    "bat",
+    "cmd",
+    "com",
+    "scr",
+    "vbs",
+    "vbe",
+    "js",
+    "jse",
+    "wsf",
+    "wsh",
+    "hta",
+    "msi",
+    "msp",
+    "cpl",
+    "lnk",
+    "url",
+    "reg",
+    "jar",
+    "ps1",
+    "psm1",
+    "scf",
+    "pif",
+    "application",
+    "appref-ms",
     // Unix desktops and macOS
-    "desktop", "sh", "bash", "zsh", "command", "tool", "terminal", "app", "appimage", "run", "fileloc", "inetloc", "webloc", "scpt", "applescript", "workflow",
+    "desktop",
+    "sh",
+    "bash",
+    "zsh",
+    "command",
+    "tool",
+    "terminal",
+    "app",
+    "appimage",
+    "run",
+    "fileloc",
+    "inetloc",
+    "webloc",
+    "scpt",
+    "applescript",
+    "workflow",
 ];
 
 /// The OSes with a default-app launch. On Linux, whether GitVolt runs in a Flatpak or Snap
@@ -80,7 +118,8 @@ pub fn sandboxed(var_set: impl Fn(&str) -> bool, flatpak_info: bool) -> bool {
 /// Refuses `target` (the file about to be opened; `shown` its repository path) when this OS
 /// would run it (`runs_as_program`), checked on what it resolves to.
 pub fn check_not_a_program(shown: &Path, target: &Path) -> Result<(), GbError> {
-    let real = crate::platform::fs::canonicalize(target).map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{} isn't there", shown.display())))?;
+    let real = crate::platform::fs::canonicalize(target)
+        .map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{} isn't there", shown.display())))?;
     #[cfg(unix)]
     let mode = std::fs::metadata(&real).ok().map(|m| crate::platform::fs::mode(&m));
     #[cfg(not(unix))]
@@ -113,11 +152,16 @@ pub fn launch_for(os: Os, file: &Path, path: &[PathBuf]) -> Result<Launch, GbErr
     let host = || {
         find_in_path(path, "xdg-open")
             .map(|program| LaunchCommand { program, args: vec![file.clone().into()] })
-            .or_else(|| find_in_path(path, "gio").map(|program| LaunchCommand { program, args: vec!["open".into(), file.clone().into()] }))
+            .or_else(|| {
+                find_in_path(path, "gio")
+                    .map(|program| LaunchCommand { program, args: vec!["open".into(), file.clone().into()] })
+            })
     };
     Ok(match os {
         Os::Linux { sandboxed: true } => Launch::Portal { fallback: host(), file },
-        Os::Linux { sandboxed: false } => Launch::Command(host().ok_or_else(|| GbError::new(GbErrorKind::NotFound, "neither xdg-open nor gio is available"))?),
+        Os::Linux { sandboxed: false } => Launch::Command(
+            host().ok_or_else(|| GbError::new(GbErrorKind::NotFound, "neither xdg-open nor gio is available"))?,
+        ),
         Os::MacOs => Launch::Command(LaunchCommand { program: "/usr/bin/open".into(), args: vec![file.into()] }),
         Os::Windows => Launch::ShellOpen(file),
     })
@@ -147,13 +191,22 @@ pub fn run(
         Launch::Portal { file, fallback } => match portal(&file) {
             PortalReply::Opened => Ok(()),
             PortalReply::TimedOut => {
-                tracing::warn!("the OpenURI portal for {} didn't answer in time; not opening it a second way", file.display());
+                tracing::warn!(
+                    "the OpenURI portal for {} didn't answer in time; not opening it a second way",
+                    file.display()
+                );
                 Ok(())
             }
             PortalReply::Refused(why) => Err(GbError::other(format!("couldn't open {}: {why}", file.display()))),
             PortalReply::Absent(why) => {
-                tracing::warn!("the OpenURI portal isn't available ({why}); opening {} on the host instead", file.display());
-                fallback.as_ref().map_or_else(|| Err(GbError::new(GbErrorKind::NotFound, "neither the OpenURI portal nor xdg-open is available")), spawn)
+                tracing::warn!(
+                    "the OpenURI portal isn't available ({why}); opening {} on the host instead",
+                    file.display()
+                );
+                fallback.as_ref().map_or_else(
+                    || Err(GbError::new(GbErrorKind::NotFound, "neither the OpenURI portal nor xdg-open is available")),
+                    spawn,
+                )
             }
         },
         Launch::Command(cmd) => spawn(&cmd),
@@ -166,7 +219,11 @@ pub fn run(
 pub fn is_absent_error(name: &str) -> bool {
     matches!(
         name,
-        "org.freedesktop.DBus.Error.ServiceUnknown" | "org.freedesktop.DBus.Error.NameHasNoOwner" | "org.freedesktop.DBus.Error.UnknownInterface" | "org.freedesktop.DBus.Error.UnknownMethod" | "org.freedesktop.DBus.Error.UnknownObject"
+        "org.freedesktop.DBus.Error.ServiceUnknown"
+            | "org.freedesktop.DBus.Error.NameHasNoOwner"
+            | "org.freedesktop.DBus.Error.UnknownInterface"
+            | "org.freedesktop.DBus.Error.UnknownMethod"
+            | "org.freedesktop.DBus.Error.UnknownObject"
     )
 }
 
@@ -177,16 +234,27 @@ pub fn system_default_app(hook: super::ChildEnvHook) -> Option<DefaultApp> {
     let no_shell = |_: &Path| -> Result<(), GbError> { Err(GbError::other("no shell verb here")) };
     #[cfg(target_os = "linux")]
     return Some(Arc::new(move |f: &Path| {
-        let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).collect()).unwrap_or_default();
+        let path: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).collect())
+            .unwrap_or_default();
         run(launch_for(this_os(), f, &path)?, linux::portal_open_file, &spawn, no_shell)
     }));
     #[cfg(target_os = "macos")]
-    return Some(Arc::new(move |f: &Path| run(launch_for(Os::MacOs, f, &[])?, |_| PortalReply::Absent("no portal here".into()), &spawn, no_shell)));
+    return Some(Arc::new(move |f: &Path| {
+        run(launch_for(Os::MacOs, f, &[])?, |_| PortalReply::Absent("no portal here".into()), &spawn, no_shell)
+    }));
     // The shell starts the handler, so there's no command for `hook` to adjust.
     #[cfg(windows)]
     {
         let _ = (spawn, no_shell);
-        Some(Arc::new(move |f: &Path| run(launch_for(Os::Windows, f, &[])?, |_| PortalReply::Absent("no portal here".into()), |_| Err(GbError::other("no command here")), super::win32::open_file)))
+        Some(Arc::new(move |f: &Path| {
+            run(
+                launch_for(Os::Windows, f, &[])?,
+                |_| PortalReply::Absent("no portal here".into()),
+                |_| Err(GbError::other("no command here")),
+                super::win32::open_file,
+            )
+        }))
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
@@ -197,8 +265,8 @@ pub fn system_default_app(hook: super::ChildEnvHook) -> Option<DefaultApp> {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::super::chooser::{linux as chooser_linux, with_timeout, PortalError};
-    use super::{is_absent_error, PortalReply};
+    use super::super::chooser::{PortalError, linux as chooser_linux, with_timeout};
+    use super::{PortalReply, is_absent_error};
     use std::collections::HashMap;
     use std::path::Path;
     use zbus::zvariant::{Fd, Value};
@@ -216,10 +284,18 @@ mod linux {
         let reply = with_timeout(
             move || {
                 let options: HashMap<&str, Value<'_>> = HashMap::from([("writable", Value::from(false))]);
-                Ok(match bus.call_method(Some("org.freedesktop.portal.Desktop"), "/org/freedesktop/portal/desktop", Some("org.freedesktop.portal.OpenURI"), "OpenFile", &("", Fd::from(&f), options)) {
-                    Ok(_) => PortalReply::Opened,
-                    Err(e) => classify(e),
-                })
+                Ok(
+                    match bus.call_method(
+                        Some("org.freedesktop.portal.Desktop"),
+                        "/org/freedesktop/portal/desktop",
+                        Some("org.freedesktop.portal.OpenURI"),
+                        "OpenFile",
+                        &("", Fd::from(&f), options),
+                    ) {
+                        Ok(_) => PortalReply::Opened,
+                        Err(e) => classify(e),
+                    },
+                )
             },
             chooser_linux::CALL_TIMEOUT,
         );
@@ -229,7 +305,14 @@ mod linux {
     fn classify(e: zbus::Error) -> PortalReply {
         let absent = match &e {
             zbus::Error::MethodError(name, _, _) => is_absent_error(name.as_str()),
-            zbus::Error::FDO(f) => matches!(**f, zbus::fdo::Error::ServiceUnknown(_) | zbus::fdo::Error::NameHasNoOwner(_) | zbus::fdo::Error::UnknownInterface(_) | zbus::fdo::Error::UnknownMethod(_) | zbus::fdo::Error::UnknownObject(_)),
+            zbus::Error::FDO(f) => matches!(
+                **f,
+                zbus::fdo::Error::ServiceUnknown(_)
+                    | zbus::fdo::Error::NameHasNoOwner(_)
+                    | zbus::fdo::Error::UnknownInterface(_)
+                    | zbus::fdo::Error::UnknownMethod(_)
+                    | zbus::fdo::Error::UnknownObject(_)
+            ),
             _ => false,
         };
         if absent {
@@ -251,7 +334,9 @@ mod tests {
     use std::cell::RefCell;
 
     fn argv(c: &LaunchCommand) -> Vec<String> {
-        std::iter::once(c.program.to_string_lossy().into_owned()).chain(c.args.iter().map(|a| a.to_string_lossy().into_owned())).collect()
+        std::iter::once(c.program.to_string_lossy().into_owned())
+            .chain(c.args.iter().map(|a| a.to_string_lossy().into_owned()))
+            .collect()
     }
 
     const LINUX: Os = Os::Linux { sandboxed: false };
@@ -267,12 +352,18 @@ mod tests {
         let (xdg_dir, gio_dir) = (tmp.path().join("x"), tmp.path().join("g"));
         let xdg = super::super::tests::executable(&xdg_dir.join("xdg-open"));
         let gio = super::super::tests::executable(&gio_dir.join("gio"));
-        let Launch::Command(cmd) = launch_for(LINUX, file, &[xdg_dir.clone(), gio_dir.clone()]).unwrap() else { panic!("xdg-open on the host") };
+        let Launch::Command(cmd) = launch_for(LINUX, file, &[xdg_dir.clone(), gio_dir.clone()]).unwrap() else {
+            panic!("xdg-open on the host")
+        };
         assert_eq!(argv(&cmd), [xdg.to_string_lossy().into_owned(), "/w/docs/-a $b.html".into()]);
-        let Launch::Command(cmd) = launch_for(LINUX, file, std::slice::from_ref(&gio_dir)).unwrap() else { panic!("gio open without xdg-open") };
+        let Launch::Command(cmd) = launch_for(LINUX, file, std::slice::from_ref(&gio_dir)).unwrap() else {
+            panic!("gio open without xdg-open")
+        };
         assert_eq!(argv(&cmd), [gio.to_string_lossy().into_owned(), "open".into(), "/w/docs/-a $b.html".into()]);
         assert_eq!(launch_for(LINUX, file, &[]).unwrap_err().kind, GbErrorKind::NotFound);
-        let Launch::Portal { file: f, fallback: Some(cmd) } = launch_for(FLATPAK, file, &[xdg_dir]).unwrap() else { panic!("the portal in a sandbox") };
+        let Launch::Portal { file: f, fallback: Some(cmd) } = launch_for(FLATPAK, file, &[xdg_dir]).unwrap() else {
+            panic!("the portal in a sandbox")
+        };
         assert_eq!(f, file);
         assert_eq!(argv(&cmd)[0], xdg.to_string_lossy());
         assert_eq!(launch_for(FLATPAK, file, &[]).unwrap(), Launch::Portal { file: file.into(), fallback: None });
@@ -303,15 +394,41 @@ mod tests {
             Ok(())
         };
         let asked = RefCell::new(None);
-        run(launch(), |f| { *asked.borrow_mut() = Some(f.to_path_buf()); PortalReply::Opened }, spawn, |_| unreachable!()).unwrap();
+        run(
+            launch(),
+            |f| {
+                *asked.borrow_mut() = Some(f.to_path_buf());
+                PortalReply::Opened
+            },
+            spawn,
+            |_| unreachable!(),
+        )
+        .unwrap();
         assert_eq!(asked.into_inner().as_deref(), Some(Path::new("/w/a.png")));
         run(launch(), |_| PortalReply::TimedOut, spawn, |_| unreachable!()).unwrap();
-        assert!(run(launch(), |_| PortalReply::Refused("org.freedesktop.portal.Error.NotAllowed".into()), spawn, |_| unreachable!()).is_err());
+        assert!(
+            run(
+                launch(),
+                |_| PortalReply::Refused("org.freedesktop.portal.Error.NotAllowed".into()),
+                spawn,
+                |_| unreachable!()
+            )
+            .is_err()
+        );
         assert!(spawned.borrow().is_empty(), "no fallback after an answer, a timeout or a refusal");
-        run(launch(), |_| PortalReply::Absent("org.freedesktop.DBus.Error.ServiceUnknown".into()), spawn, |_| unreachable!()).unwrap();
+        run(
+            launch(),
+            |_| PortalReply::Absent("org.freedesktop.DBus.Error.ServiceUnknown".into()),
+            spawn,
+            |_| unreachable!(),
+        )
+        .unwrap();
         assert_eq!(*spawned.borrow(), [["/usr/bin/xdg-open", "/w/a.png"]]);
         let none = Launch::Portal { file: "/w/a.png".into(), fallback: None };
-        assert_eq!(run(none, |_| PortalReply::Absent("no bus".into()), spawn, |_| unreachable!()).unwrap_err().kind, GbErrorKind::NotFound);
+        assert_eq!(
+            run(none, |_| PortalReply::Absent("no bus".into()), spawn, |_| unreachable!()).unwrap_err().kind,
+            GbErrorKind::NotFound
+        );
     }
 
     #[test]
@@ -323,10 +440,20 @@ mod tests {
         };
         let cmd = LaunchCommand { program: "/usr/bin/xdg-open".into(), args: vec!["/w/a.pdf".into()] };
         run(Launch::Command(cmd), |_| unreachable!(), spawn, |_| unreachable!()).unwrap();
-        run(launch_for(Os::MacOs, Path::new("/w/a.pdf"), &[]).unwrap(), |_| unreachable!(), spawn, |_| unreachable!()).unwrap();
+        run(launch_for(Os::MacOs, Path::new("/w/a.pdf"), &[]).unwrap(), |_| unreachable!(), spawn, |_| unreachable!())
+            .unwrap();
         assert_eq!(*spawned.borrow(), [["/usr/bin/xdg-open", "/w/a.pdf"], ["/usr/bin/open", "/w/a.pdf"]]);
         let shelled = RefCell::new(None);
-        run(launch_for(Os::Windows, Path::new(r"C:\w\a.pdf"), &[]).unwrap(), |_| unreachable!(), |_| unreachable!(), |f| { *shelled.borrow_mut() = Some(f.to_path_buf()); Ok(()) }).unwrap();
+        run(
+            launch_for(Os::Windows, Path::new(r"C:\w\a.pdf"), &[]).unwrap(),
+            |_| unreachable!(),
+            |_| unreachable!(),
+            |f| {
+                *shelled.borrow_mut() = Some(f.to_path_buf());
+                Ok(())
+            },
+        )
+        .unwrap();
         assert_eq!(shelled.into_inner().as_deref(), Some(Path::new(r"C:\w\a.pdf")));
     }
 
@@ -336,7 +463,19 @@ mod tests {
         let never = |_: &str| false;
         let p = |s: &str| PathBuf::from(s);
         for os in [LINUX, FLATPAK, Os::MacOs, Os::Windows] {
-            for name in ["setup.exe", "a/Run.BAT", "x.lnk", "go.desktop", "build.sh", "Tool.command", "app.AppImage", "site.webloc", "evil.exe.", "evil.exe  ", "a.ps1"] {
+            for name in [
+                "setup.exe",
+                "a/Run.BAT",
+                "x.lnk",
+                "go.desktop",
+                "build.sh",
+                "Tool.command",
+                "app.AppImage",
+                "site.webloc",
+                "evil.exe.",
+                "evil.exe  ",
+                "a.ps1",
+            ] {
                 assert!(runs_as_program(os, &[&p(name)], Some(0o644), &never), "{os:?} {name}");
             }
             for name in ["readme.md", "index.html", "photo.png", "Makefile", ".bashrc", "a.sh.txt", "exe"] {

@@ -11,7 +11,7 @@ use crate::git::GitCli;
 use crate::redact::redact;
 use crate::reflog::read_reflog;
 use crate::refs::remote_for;
-use crate::remotes::{host_kind, parse_remote_url, remote_url, HostKind};
+use crate::remotes::{HostKind, host_kind, parse_remote_url, remote_url};
 use crate::worktree::list_worktrees;
 use gix::bstr::ByteSlice;
 use gix::remote::Direction;
@@ -256,7 +256,16 @@ pub(crate) struct RefRow {
 
 impl Default for RefRow {
     fn default() -> Self {
-        Self { full: String::new(), symref: None, tag_object: None, target: gix::ObjectId::null(gix::hash::Kind::Sha1), tip_time: 0, summary: String::new(), author: String::new(), upstream: None }
+        Self {
+            full: String::new(),
+            symref: None,
+            tag_object: None,
+            target: gix::ObjectId::null(gix::hash::Kind::Sha1),
+            tip_time: 0,
+            summary: String::new(),
+            author: String::new(),
+            upstream: None,
+        }
     }
 }
 
@@ -278,7 +287,8 @@ pub(crate) struct Upstream {
 /// The repository's own config file read now (a handle's snapshot is from when it opened, so an
 /// upstream set since would be missed), else the snapshot's.
 pub(crate) fn fresh_config(repo: &gix::Repository) -> gix::config::File {
-    gix::config::File::from_path_no_includes(repo.common_dir().join("config"), gix::config::Source::Local).unwrap_or_else(|_| repo.config_snapshot().plumbing().clone())
+    gix::config::File::from_path_no_includes(repo.common_dir().join("config"), gix::config::Source::Local)
+        .unwrap_or_else(|_| repo.config_snapshot().plumbing().clone())
 }
 
 /// What `fetch` refspec of `remote` maps `name` to (git's `remote_find_tracking`): the first
@@ -288,7 +298,10 @@ fn tracking_ref(config: &gix::config::File, remote: &str, name: &str) -> Option<
     let specs: Vec<String> = specs.iter().map(|s| s.to_str_lossy().trim().to_string()).collect();
     let matches = |pattern: &str| -> Option<String> {
         match pattern.split_once('*') {
-            Some((pre, post)) => (name.len() >= pre.len() + post.len() && name.starts_with(pre) && name.ends_with(post)).then(|| name[pre.len()..name.len() - post.len()].to_string()),
+            Some((pre, post)) => {
+                (name.len() >= pre.len() + post.len() && name.starts_with(pre) && name.ends_with(post))
+                    .then(|| name[pre.len()..name.len() - post.len()].to_string())
+            }
             None => (pattern == name).then(String::new),
         }
     };
@@ -462,7 +475,11 @@ pub(crate) fn ref_rows(repo: &gix::Repository) -> Result<Vec<RefRow>, GbError> {
             let full = reference.name().as_bstr().to_str_lossy().into_owned();
             let direct = match reference.target() {
                 gix::refs::TargetRef::Symbolic(t) => {
-                    rows.push(RefRow { full, symref: Some(t.as_bstr().to_str_lossy().into_owned()), ..Default::default() });
+                    rows.push(RefRow {
+                        full,
+                        symref: Some(t.as_bstr().to_str_lossy().into_owned()),
+                        ..Default::default()
+                    });
                     continue;
                 }
                 gix::refs::TargetRef::Object(id) => id.to_owned(),
@@ -475,7 +492,13 @@ pub(crate) fn ref_rows(repo: &gix::Repository) -> Result<Vec<RefRow>, GbError> {
     Ok(rows)
 }
 
-fn object_row(repo: &gix::Repository, config: &gix::config::File, ancestry: &mut Ancestry<'_>, full: String, direct: gix::ObjectId) -> Option<RefRow> {
+fn object_row(
+    repo: &gix::Repository,
+    config: &gix::config::File,
+    ancestry: &mut Ancestry<'_>,
+    full: String,
+    direct: gix::ObjectId,
+) -> Option<RefRow> {
     let obj = repo.find_object(direct).ok()?;
     let (tag_object, tag_subject, commit) = match obj.kind {
         gix::object::Kind::Commit => (None, None, obj.into_commit()),
@@ -491,18 +514,19 @@ fn object_row(repo: &gix::Repository, config: &gix::config::File, ancestry: &mut
     let tip_time = c.committer().ok().map_or(0, |s| s.seconds());
     let author = c.author().ok().map(|a| a.name.to_str_lossy().into_owned()).unwrap_or_default();
     let summary = tag_subject.filter(|s| !s.is_empty()).unwrap_or_else(|| subject(c.message));
-    let upstream = full.strip_prefix("refs/heads/").and_then(|branch| upstream_ref(config, branch)).map(|(up, remote, merge)| {
-        let tip = repo.find_reference(up.as_str()).ok().and_then(|mut r| r.peel_to_id().ok()).map(|id| id.detach());
-        let (ahead, behind, gone) = match tip {
-            None => (0, 0, true),
-            Some(t) if t == target => (0, 0, false),
-            Some(t) => {
-                let (ahead, behind) = ancestry.ahead_behind(target, t);
-                (ahead, behind, false)
-            }
-        };
-        Upstream { full: up, ahead, behind, gone, remote, merge }
-    });
+    let upstream =
+        full.strip_prefix("refs/heads/").and_then(|branch| upstream_ref(config, branch)).map(|(up, remote, merge)| {
+            let tip = repo.find_reference(up.as_str()).ok().and_then(|mut r| r.peel_to_id().ok()).map(|id| id.detach());
+            let (ahead, behind, gone) = match tip {
+                None => (0, 0, true),
+                Some(t) if t == target => (0, 0, false),
+                Some(t) => {
+                    let (ahead, behind) = ancestry.ahead_behind(target, t);
+                    (ahead, behind, false)
+                }
+            };
+            Upstream { full: up, ahead, behind, gone, remote, merge }
+        });
     Some(RefRow { full, symref: None, tag_object, target, tip_time, summary, author, upstream })
 }
 
@@ -510,7 +534,12 @@ fn object_row(repo: &gix::Repository, config: &gix::config::File, ancestry: &mut
 #[cfg(test)]
 pub(crate) async fn ref_rows_cli(cli: &GitCli, workdir: &Path) -> Result<Vec<RefRow>, GbError> {
     let format = format!("--format={}", FIELDS.join("%00"));
-    let out = cli.run(crate::git::GitInvocation::new(workdir, ["for-each-ref", format.as_str(), "refs/heads", "refs/remotes", "refs/tags"])).await?;
+    let out = cli
+        .run(crate::git::GitInvocation::new(
+            workdir,
+            ["for-each-ref", format.as_str(), "refs/heads", "refs/remotes", "refs/tags"],
+        ))
+        .await?;
     let mut rows = Vec::new();
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let f: Vec<&str> = line.split('\0').collect();
@@ -528,7 +557,14 @@ pub(crate) async fn ref_rows_cli(cli: &GitCli, workdir: &Path) -> Result<Vec<Ref
         let pick = |a: &str, b: &str| if a.is_empty() { b.to_string() } else { a.to_string() };
         let upstream = (!f[6].is_empty()).then(|| {
             let (ahead, behind, gone) = parse_track(f[7]);
-            Upstream { full: f[6].to_string(), ahead, behind, gone, remote: f[14].to_string(), merge: f[15].to_string() }
+            Upstream {
+                full: f[6].to_string(),
+                ahead,
+                behind,
+                gone,
+                remote: f[14].to_string(),
+                merge: f[15].to_string(),
+            }
         });
         rows.push(RefRow {
             full: f[0].to_string(),
@@ -546,9 +582,22 @@ pub(crate) async fn ref_rows_cli(cli: &GitCli, workdir: &Path) -> Result<Vec<Ref
 
 #[cfg(test)]
 const FIELDS: [&str; 16] = [
-    "%(refname)", "%(symref)", "%(objecttype)", "%(objectname)", "%(*objecttype)", "%(*objectname)", "%(upstream)",
-    "%(upstream:track,nobracket)", "%(committerdate:unix)", "%(*committerdate:unix)", "%(subject)", "%(*subject)", "%(authorname)", "%(*authorname)",
-    "%(upstream:remotename)", "%(upstream:remoteref)",
+    "%(refname)",
+    "%(symref)",
+    "%(objecttype)",
+    "%(objectname)",
+    "%(*objecttype)",
+    "%(*objectname)",
+    "%(upstream)",
+    "%(upstream:track,nobracket)",
+    "%(committerdate:unix)",
+    "%(*committerdate:unix)",
+    "%(subject)",
+    "%(*subject)",
+    "%(authorname)",
+    "%(*authorname)",
+    "%(upstream:remotename)",
+    "%(upstream:remoteref)",
 ];
 
 fn canonical(p: &Path) -> std::path::PathBuf {
@@ -560,18 +609,28 @@ fn canonical(p: &Path) -> std::path::PathBuf {
 /// opens no other one in a repository without submodules. With them, it opens each submodule's
 /// checkout, and a linked worktree that has a `.gitmodules` (`submodules::sidebar_by_worktree`,
 /// which records in `seen` what it listed).
-pub async fn sidebar(repo: &gix::ThreadSafeRepository, workdir: &Path, seen: &Arc<crate::submodules::Seen>) -> Result<SidebarPayload, GbError> {
+pub async fn sidebar(
+    repo: &gix::ThreadSafeRepository,
+    workdir: &Path,
+    seen: &Arc<crate::submodules::Seen>,
+) -> Result<SidebarPayload, GbError> {
     let shared = repo.clone();
-    let rows = tokio::task::spawn_blocking(move || ref_rows(&shared.to_thread_local())).await.map_err(|e| GbError::other(format!("sidebar read failed: {e}")))??;
-    let worktrees = list_worktrees(workdir).await?;
-    let roots: Vec<std::path::PathBuf> = worktrees.iter().filter(|w| !w.bare && !w.prunable).map(|w| canonical(&w.path)).collect();
-    let (shared, here, seen) = (repo.clone(), canonical(workdir), seen.clone());
-    let submodules = tokio::task::spawn_blocking(move || crate::submodules::sidebar_by_worktree(&shared.to_thread_local(), &here, roots, &seen))
+    let rows = tokio::task::spawn_blocking(move || ref_rows(&shared.to_thread_local()))
         .await
-        .map_err(|e| GbError::other(format!("sidebar read failed: {e}")))?;
+        .map_err(|e| GbError::other(format!("sidebar read failed: {e}")))??;
+    let worktrees = list_worktrees(workdir).await?;
+    let roots: Vec<std::path::PathBuf> =
+        worktrees.iter().filter(|w| !w.bare && !w.prunable).map(|w| canonical(&w.path)).collect();
+    let (shared, here, seen) = (repo.clone(), canonical(workdir), seen.clone());
+    let submodules = tokio::task::spawn_blocking(move || {
+        crate::submodules::sidebar_by_worktree(&shared.to_thread_local(), &here, roots, &seen)
+    })
+    .await
+    .map_err(|e| GbError::other(format!("sidebar read failed: {e}")))?;
     let local = repo.to_thread_local();
     let remote_names: Vec<String> = local.remote_names().into_iter().map(|n| n.to_str_lossy().into_owned()).collect();
-    let host_of = |remote: &str| remote_url(&local, remote, Direction::Fetch).and_then(|u| parse_remote_url(&u)).map(|u| u.host);
+    let host_of =
+        |remote: &str| remote_url(&local, remote, Direction::Fetch).and_then(|u| parse_remote_url(&u)).map(|u| u.host);
     let host_kind_of = |remote: &str| host_of(remote).map(|h| host_kind(&h)).unwrap_or(HostKind::Generic);
     let head_branch = local.head_name().ok().flatten().map(|n| n.as_bstr().to_string());
     let here = canonical(workdir);
@@ -580,8 +639,17 @@ pub async fn sidebar(repo: &gix::ThreadSafeRepository, workdir: &Path, seen: &Ar
         .filter(|w| canonical(&w.path) != here)
         .filter_map(|w| w.branch.clone().map(|b| (b, w.path.display().to_string())))
         .collect();
-    let checked_out: std::collections::HashMap<String, String> = worktrees.iter().filter_map(|w| w.branch.clone().map(|b| (b, w.path.display().to_string()))).collect();
-    let mut s = SidebarPayload { locals: vec![], remotes: vec![], worktrees: vec![], stashes: vec![], tags: vec![], submodules, gitflow: crate::write::gitflow::read(&local) };
+    let checked_out: std::collections::HashMap<String, String> =
+        worktrees.iter().filter_map(|w| w.branch.clone().map(|b| (b, w.path.display().to_string()))).collect();
+    let mut s = SidebarPayload {
+        locals: vec![],
+        remotes: vec![],
+        worktrees: vec![],
+        stashes: vec![],
+        tags: vec![],
+        submodules,
+        gitflow: crate::write::gitflow::read(&local),
+    };
     let mut defaults: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for row in rows {
         if let Some(sym) = row.symref {
@@ -616,10 +684,23 @@ pub async fn sidebar(repo: &gix::ThreadSafeRepository, workdir: &Path, seen: &Ar
             });
         } else if let Some(rest) = full.strip_prefix("refs/remotes/") {
             let Some(remote) = remote_for(rest, &remote_names) else { continue };
-            let branch = RemoteBranch { name: rest[remote.len() + 1..].to_string(), full_name: full.clone(), target, tip_time, summary, author };
+            let branch = RemoteBranch {
+                name: rest[remote.len() + 1..].to_string(),
+                full_name: full.clone(),
+                target,
+                tip_time,
+                summary,
+                author,
+            };
             match s.remotes.iter_mut().find(|g| g.name == remote) {
                 Some(g) => g.branches.push(branch),
-                None => s.remotes.push(RemoteGroup { host: host_of(&remote), host_kind: host_kind_of(&remote), name: remote, branches: vec![branch], default_branch: None }),
+                None => s.remotes.push(RemoteGroup {
+                    host: host_of(&remote),
+                    host_kind: host_kind_of(&remote),
+                    name: remote,
+                    branches: vec![branch],
+                    default_branch: None,
+                }),
             }
         } else if let Some(name) = full.strip_prefix("refs/tags/") {
             // An annotated tag (`objecttype` tag): its message, read in process and cached by object.
@@ -680,10 +761,14 @@ pub fn last_push(repo: &gix::ThreadSafeRepository, remote_ref: &str) -> Result<O
         return Err(GbError::new(GbErrorKind::InvalidInput, format!("not a remote-tracking ref: {remote_ref}")));
     }
     let entries = read_reflog(repo.to_thread_local().common_dir(), remote_ref)?;
-    let find = |prefix: &str, kind| entries.iter().find(|e| e.message.starts_with(prefix)).map(|e| LastPushPayload { time: e.time, kind });
+    let find = |prefix: &str, kind| {
+        entries.iter().find(|e| e.message.starts_with(prefix)).map(|e| LastPushPayload { time: e.time, kind })
+    };
     // `git pull` (fetch + merge) records its remote-tracking-ref update with a "pull" reflog
     // message, not "fetch": it's still just "last seen on remote", the same as a plain fetch.
-    Ok(find("update by push", LastPushKind::Push).or_else(|| find("fetch", LastPushKind::Fetch)).or_else(|| find("pull", LastPushKind::Fetch)))
+    Ok(find("update by push", LastPushKind::Push)
+        .or_else(|| find("fetch", LastPushKind::Fetch))
+        .or_else(|| find("pull", LastPushKind::Fetch)))
 }
 
 /// Every remote with its redacted URL and parsed host, and (for a linked worktree)
@@ -709,18 +794,31 @@ pub async fn repo_info(repo: &gix::ThreadSafeRepository, workdir: &Path) -> Resu
         Err(e) if linked => return Err(e),
         Err(_) => Vec::new(),
     };
-    let main_worktree = if linked { worktrees.iter().find(|w| w.is_main).map(|w| canonical(&w.path).display().to_string()) } else { None };
+    let main_worktree = if linked {
+        worktrees.iter().find(|w| w.is_main).map(|w| canonical(&w.path).display().to_string())
+    } else {
+        None
+    };
     // Each worktree's own index and `.gitmodules`, off the runtime.
-    let mut paths: Vec<std::path::PathBuf> = worktrees.into_iter().filter(|w| !w.bare && !w.prunable).map(|w| canonical(&w.path)).collect();
+    let mut paths: Vec<std::path::PathBuf> =
+        worktrees.into_iter().filter(|w| !w.bare && !w.prunable).map(|w| canonical(&w.path)).collect();
     if paths.is_empty() {
         paths.push(canonical(workdir));
     }
-    let submodules = crate::api::blocking(move || Ok(paths.into_iter().filter_map(|p| Some((p.display().to_string(), crate::submodules::support(&p)?))).collect())).await?;
+    let submodules = crate::api::blocking(move || {
+        Ok(paths.into_iter().filter_map(|p| Some((p.display().to_string(), crate::submodules::support(&p)?))).collect())
+    })
+    .await?;
     Ok(RepoInfoPayload { remotes, main_worktree, common_dir: common_dir.display().to_string(), submodules })
 }
 
 /// `AppInfoPayload` for a git version already known (e.g. `Api`'s cached `check_version`).
-pub fn app_info_payload(git_version: (u32, u32, u32), app_version: &str, install_kind: crate::updates::install::InstallKind, home: Option<&std::path::Path>) -> AppInfoPayload {
+pub fn app_info_payload(
+    git_version: (u32, u32, u32),
+    app_version: &str,
+    install_kind: crate::updates::install::InstallKind,
+    home: Option<&std::path::Path>,
+) -> AppInfoPayload {
     let (a, b, c) = git_version;
     let parsed = crate::updates::version::Version::parse(app_version);
     AppInfoPayload {
@@ -736,7 +834,12 @@ pub fn app_info_payload(git_version: (u32, u32, u32), app_version: &str, install
 /// callers that already cache the version (as `Api` does, for the process lifetime) should build
 /// the payload from that cache with `app_info_payload` instead of calling this every time.
 pub async fn app_info(cli: &GitCli) -> Result<AppInfoPayload, GbError> {
-    Ok(app_info_payload(cli.check_version().await?, env!("CARGO_PKG_VERSION"), crate::updates::install::InstallKind::Unpackaged, crate::paths::home_dir().as_deref()))
+    Ok(app_info_payload(
+        cli.check_version().await?,
+        env!("CARGO_PKG_VERSION"),
+        crate::updates::install::InstallKind::Unpackaged,
+        crate::paths::home_dir().as_deref(),
+    ))
 }
 
 #[cfg(test)]

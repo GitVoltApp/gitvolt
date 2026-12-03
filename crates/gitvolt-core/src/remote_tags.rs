@@ -83,7 +83,12 @@ fn file_of(data_dir: &Path, common_dir: &Path) -> PathBuf {
 }
 
 fn load(path: &Path) -> Known {
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<File>(&b).ok()).filter(|f| f.version == VERSION).map(|f| f.remotes).unwrap_or_default()
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<File>(&b).ok())
+        .filter(|f| f.version == VERSION)
+        .map(|f| f.remotes)
+        .unwrap_or_default()
 }
 
 fn save(data_dir: &Path, path: &Path, known: &Known) -> Result<(), crate::error::GbError> {
@@ -91,7 +96,8 @@ fn save(data_dir: &Path, path: &Path, known: &Known) -> Result<(), crate::error:
     if let Some(dir) = path.parent() {
         crate::paths::private_dir(dir)?;
     }
-    let bytes = serde_json::to_vec(&File { version: VERSION, remotes: known.clone() }).map_err(|e| crate::error::GbError::other(format!("remote tags: {e}")))?;
+    let bytes = serde_json::to_vec(&File { version: VERSION, remotes: known.clone() })
+        .map_err(|e| crate::error::GbError::other(format!("remote tags: {e}")))?;
     crate::journal::write_private(path, &bytes)
 }
 
@@ -134,7 +140,10 @@ impl RemoteTags {
 
     /// Notes `remote`'s list as listed at `at`.
     fn mark_listed(&self, common_dir: &Path, remote: &str, at: Instant) {
-        self.listed.lock().unwrap_or_else(|e| e.into_inner()).insert((common_dir.to_path_buf(), remote.to_string()), at);
+        self.listed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert((common_dir.to_path_buf(), remote.to_string()), at);
     }
 
     /// Moves every remote's last listing `by` into the past.
@@ -150,7 +159,11 @@ impl RemoteTags {
         let listed = self.listed.lock().unwrap_or_else(|e| e.into_inner());
         remotes
             .into_iter()
-            .filter(|r| listed.get(&(common_dir.to_path_buf(), r.clone())).is_none_or(|at| now.saturating_duration_since(*at) >= STALE_AFTER))
+            .filter(|r| {
+                listed
+                    .get(&(common_dir.to_path_buf(), r.clone()))
+                    .is_none_or(|at| now.saturating_duration_since(*at) >= STALE_AFTER)
+            })
             .collect()
     }
 }
@@ -196,7 +209,13 @@ impl Api {
     /// credentials nothing supplies without asking (the fetch just asked) stays as it was. A
     /// failed listing keeps that remote's last known list, and is only logged: it never fails
     /// the fetch. Whether anything changed.
-    pub(crate) async fn refresh_remote_tags(&self, h: &RepoHandle, repo: u32, remotes: &[String], cancel: &CancellationToken) -> bool {
+    pub(crate) async fn refresh_remote_tags(
+        &self,
+        h: &RepoHandle,
+        repo: u32,
+        remotes: &[String],
+        cancel: &CancellationToken,
+    ) -> bool {
         if remotes.is_empty() {
             return false;
         }
@@ -206,14 +225,21 @@ impl Api {
             if cancel.is_cancelled() {
                 break;
             }
-            let args = crate::netops::NO_EXT.into_iter().chain(["ls-remote", "--tags", "--end-of-options", remote.as_str()]);
-            let inv = crate::git::GitInvocation::new(&h.workdir, args).timeout(None).cancel(cancel.clone()).detach_terminal().envs(self.net_env(quiet.id));
+            let args =
+                crate::netops::NO_EXT.into_iter().chain(["ls-remote", "--tags", "--end-of-options", remote.as_str()]);
+            let inv = crate::git::GitInvocation::new(&h.workdir, args)
+                .timeout(None)
+                .cancel(cancel.clone())
+                .detach_terminal()
+                .envs(self.net_env(quiet.id));
             match self.cli.run(inv).await {
                 Ok(out) => {
                     self.remote_tags.mark_listed(&h.common_dir, remote, Instant::now());
                     listed.push((remote.clone(), parse_ls_remote(&String::from_utf8_lossy(&out.stdout))));
                 }
-                Err(e) => tracing::warn!("couldn't list {remote}'s tags after a fetch: {}", crate::redact::redact(&e.message)),
+                Err(e) => {
+                    tracing::warn!("couldn't list {remote}'s tags after a fetch: {}", crate::redact::redact(&e.message))
+                }
             }
         }
         self.remote_tags.update(&self.data_dir, &h.common_dir, |known| known.extend(listed))
@@ -222,7 +248,12 @@ impl Api {
     /// A tag push or delete through GitVolt succeeded: on `remote`, each tag now peels to its
     /// commit (`None`: it's gone). Only a remote whose list is known: an unknown one stays
     /// unknown, since one tag doesn't tell the rest. Whether anything changed.
-    pub(crate) fn note_remote_tags(&self, common_dir: &Path, remote: &str, tags: Vec<(String, Option<String>)>) -> bool {
+    pub(crate) fn note_remote_tags(
+        &self,
+        common_dir: &Path,
+        remote: &str,
+        tags: Vec<(String, Option<String>)>,
+    ) -> bool {
         self.remote_tags.update(&self.data_dir, common_dir, |known| {
             let Some(list) = known.get_mut(remote) else { return };
             for (tag, commit) in tags {

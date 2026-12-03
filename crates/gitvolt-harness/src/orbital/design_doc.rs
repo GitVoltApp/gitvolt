@@ -35,7 +35,8 @@ pub fn design_doc(version: u16) -> Doc {
     b.push(para("Ships never fly in straight lines. Thrust changes your orbit, and the orbit decides where you'll be. The map shows the path your ship will follow if you do nothing, and how a burn would bend it."));
     b.push(Block::Diagram(Diagram {
         height: 190.0,
-        caption: "A transfer between two circular orbits: burn prograde at A, coast half an orbit, burn again at B".into(),
+        caption: "A transfer between two circular orbits: burn prograde at A, coast half an orbit, burn again at B"
+            .into(),
         shapes: vec![
             Shape::Disc { cx: 233.0, cy: 95.0, r: 22.0, colour: TEAL },
             Shape::Ellipse { cx: 233.0, cy: 95.0, rx: 60.0, ry: 60.0, colour: MUTED, dashed: false },
@@ -76,16 +77,37 @@ pub fn design_doc(version: u16) -> Doc {
         "There are six ship classes. Each one does a single job better than the others, and the design is only right if no ship is the obvious choice for everything. The numbers are first-draft estimates, to be tuned in the playtest."
     }));
     let stats: [[&str; 5]; 6] = if v2 {
-        [["4", "1", "95", "2", "12,500"], ["18", "26", "60", "8", "88,000"], ["9", "0", "260", "3", "71,000"], ["22", "18", "45", "10", "99,000"], ["7", "6", "165", "4", "61,000"], ["60", "96", "30", "25", "325,000"]]
+        [
+            ["4", "1", "95", "2", "12,500"],
+            ["18", "26", "60", "8", "88,000"],
+            ["9", "0", "260", "3", "71,000"],
+            ["22", "18", "45", "10", "99,000"],
+            ["7", "6", "165", "4", "61,000"],
+            ["60", "96", "30", "25", "325,000"],
+        ]
     } else {
-        [["4", "1", "90", "2", "12,000"], ["18", "24", "60", "8", "84,000"], ["9", "0", "240", "3", "65,000"], ["22", "16", "45", "10", "96,000"], ["7", "6", "150", "4", "58,000"], ["60", "90", "30", "25", "310,000"]]
+        [
+            ["4", "1", "90", "2", "12,000"],
+            ["18", "24", "60", "8", "84,000"],
+            ["9", "0", "240", "3", "65,000"],
+            ["22", "16", "45", "10", "96,000"],
+            ["7", "6", "150", "4", "58,000"],
+            ["60", "90", "30", "25", "310,000"],
+        ]
     };
-    let roles = ["Surveys, short couriers", "Bulk cargo", "Escort and pursuit", "Ore runs", "Fast contracts", "Deep bulk"];
+    let roles =
+        ["Surveys, short couriers", "Bulk cargo", "Escort and pursuit", "Ore runs", "Fast contracts", "Deep bulk"];
     let mut columns = vec![col("Class", 0.18, false)];
     if v2 {
         columns.push(col("Role", 0.26, false));
     }
-    columns.extend([col("Mass (t)", 0.11, true), col("Cargo (t)", 0.12, true), col("Thrust (kN)", 0.13, true), col("Fuel (t)", 0.1, true), col("Price (cr)", 0.14, true)]);
+    columns.extend([
+        col("Mass (t)", 0.11, true),
+        col("Cargo (t)", 0.12, true),
+        col("Thrust (kN)", 0.13, true),
+        col("Fuel (t)", 0.1, true),
+        col("Price (cr)", 0.14, true),
+    ]);
     let ship_rows = art::SHIPS
         .iter()
         .zip(stats)
@@ -99,7 +121,11 @@ pub fn design_doc(version: u16) -> Doc {
             cells
         })
         .collect();
-    b.push(Block::Table(Table { columns, rows: ship_rows, caption: if v2 { "Ship classes, revision 0.7".into() } else { "Ship classes, first draft".into() } }));
+    b.push(Block::Table(Table {
+        columns,
+        rows: ship_rows,
+        caption: if v2 { "Ship classes, revision 0.7".into() } else { "Ship classes, first draft".into() },
+    }));
     b.push(para(if v2 {
         "Upgrades are fitted at docks and take cargo space, so a faster ship is also a smaller one. The interceptor gained thrust in this revision because pursuit was the only role that felt slow."
     } else {
@@ -115,18 +141,43 @@ pub fn design_doc(version: u16) -> Doc {
 
     b.push(Block::H1("Stations".into()));
     b.push(para("Three stations orbit the star. Each is a small world with its own prices, its own faction and its own reason to be visited."));
-    let board = if v2 { "Bulletin board: rumours, warnings and contracts" } else { "Bulletin board: rumours and warnings" };
-    b.push(bullets(&["Refuel: fuel cells at the station price, with a discount for full tanks", "Repair: hull and thruster repair, priced by the damage done", "Dock and trade: the market, with a list of goods the station is short of", "Upgrades: fittings for the ship in the bay", board]));
+    let board =
+        if v2 { "Bulletin board: rumours, warnings and contracts" } else { "Bulletin board: rumours and warnings" };
+    b.push(bullets(&[
+        "Refuel: fuel cells at the station price, with a discount for full tanks",
+        "Repair: hull and thruster repair, priced by the damage done",
+        "Dock and trade: the market, with a list of goods the station is short of",
+        "Upgrades: fittings for the ship in the bay",
+        board,
+    ]));
     if v2 {
         b.push(table(
-            vec![col("Station", 0.2, false), col("Orbit (AU)", 0.14, true), col("Services", 0.36, false), col("Faction", 0.3, false)],
-            vec![row(&["Kestrel Ring", "1.00", "Trade, refuel, contracts", "Ring Concord"]), row(&["Halden Depot", "1.35", "Trade, repair, upgrades", "Halden Guild"]), row(&["Outpost Vire", "2.10", "Refuel, contracts, fittings", "Vire Independents"])],
+            vec![
+                col("Station", 0.2, false),
+                col("Orbit (AU)", 0.14, true),
+                col("Services", 0.36, false),
+                col("Faction", 0.3, false),
+            ],
+            vec![
+                row(&["Kestrel Ring", "1.00", "Trade, refuel, contracts", "Ring Concord"]),
+                row(&["Halden Depot", "1.35", "Trade, repair, upgrades", "Halden Guild"]),
+                row(&["Outpost Vire", "2.10", "Refuel, contracts, fittings", "Vire Independents"]),
+            ],
             "The three stations, revision 0.7",
         ));
     } else {
         b.push(table(
-            vec![col("Station", 0.2, false), col("Orbit (AU)", 0.14, true), col("Services", 0.36, false), col("Faction", 0.3, false)],
-            vec![row(&["Kestrel Ring", "1.00", "Trade, refuel", "Ring Concord"]), row(&["Halden Depot", "1.35", "Trade, repair, upgrades", "Halden Guild"]), row(&["Outpost Vire", "2.10", "Refuel, fittings", "Vire Independents"])],
+            vec![
+                col("Station", 0.2, false),
+                col("Orbit (AU)", 0.14, true),
+                col("Services", 0.36, false),
+                col("Faction", 0.3, false),
+            ],
+            vec![
+                row(&["Kestrel Ring", "1.00", "Trade, refuel", "Ring Concord"]),
+                row(&["Halden Depot", "1.35", "Trade, repair, upgrades", "Halden Guild"]),
+                row(&["Outpost Vire", "2.10", "Refuel, fittings", "Vire Independents"]),
+            ],
             "The three stations, first draft",
         ));
     }
@@ -137,8 +188,19 @@ pub fn design_doc(version: u16) -> Doc {
         b.push(Block::Diagram(contract_diagram()));
         b.push(para("A delivered contract pays its reward in full. A failed one, by deadline or by a lost hold, pays nothing and damages the station's standing with its faction, which is what keeps contract routes from being abandoned in the middle of a run."));
         b.push(table(
-            vec![col("Type", 0.26, false), col("Cargo", 0.24, false), col("Reward (cr)", 0.2, true), col("Deadline (days)", 0.3, true)],
-            vec![row(&["Medical run", "Medkits", "2,400", "6"]), row(&["Ore consignment", "Iron ore", "3,900", "10"]), row(&["Fuel for the dark", "Fuel cells", "1,800", "4"]), row(&["Reactor swap", "Reactor parts", "7,500", "12"]), row(&["Circuitry rush", "Circuitry", "5,200", "5"])],
+            vec![
+                col("Type", 0.26, false),
+                col("Cargo", 0.24, false),
+                col("Reward (cr)", 0.2, true),
+                col("Deadline (days)", 0.3, true),
+            ],
+            vec![
+                row(&["Medical run", "Medkits", "2,400", "6"]),
+                row(&["Ore consignment", "Iron ore", "3,900", "10"]),
+                row(&["Fuel for the dark", "Fuel cells", "1,800", "4"]),
+                row(&["Reactor swap", "Reactor parts", "7,500", "12"]),
+                row(&["Circuitry rush", "Circuitry", "5,200", "5"]),
+            ],
             "Contract types and rewards",
         ));
     }
@@ -147,7 +209,11 @@ pub fn design_doc(version: u16) -> Doc {
     b.push(para("Everything is pixel art on a 32-colour palette, drawn at native size and shown at integer scale. Outlines are selective: a ship keeps a dark edge where it meets the void and loses it where it meets another part of itself, so the sprites read at a glance."));
     b.push(Block::Diagram(palette_diagram()));
     b.push(para("The title screen is the first thing a player sees and the cover of this document. It uses the same five lane colours as the palette, so a screenshot never fights the logo."));
-    b.push(Block::Image { canvas: scenes::title(version), scale: 0.9, caption: format!("The title screen, version {}", if v2 { "0.7" } else { "0.4" }) });
+    b.push(Block::Image {
+        canvas: scenes::title(version),
+        scale: 0.9,
+        caption: format!("The title screen, version {}", if v2 { "0.7" } else { "0.4" }),
+    });
 
     b.push(Block::H1("Roadmap".into()));
     b.push(para(if v2 {
@@ -198,7 +264,12 @@ pub fn design_doc(version: u16) -> Doc {
 fn economy_v1(b: &mut Vec<Block>) {
     b.push(para("Eight commodities move between the stations. Each station posts a base price per tonne for every one of them, and the first draft holds those prices fixed. A station buys below its sell price, so a round trip with the same cargo always loses money, which keeps the player moving."));
     b.push(table(
-        vec![col("Commodity", 0.28, false), col("Kestrel Ring", 0.24, true), col("Halden Depot", 0.24, true), col("Outpost Vire", 0.24, true)],
+        vec![
+            col("Commodity", 0.28, false),
+            col("Kestrel Ring", 0.24, true),
+            col("Halden Depot", 0.24, true),
+            col("Outpost Vire", 0.24, true),
+        ],
         vec![
             row(&["Fuel cells", "120", "110", "150"]),
             row(&["Water ice", "40", "35", "60"]),
@@ -219,7 +290,12 @@ fn economy_v2(b: &mut Vec<Block>) {
     b.push(Block::Diagram(economy_diagram()));
     b.push(para("The loop has three parts, and each one can be tuned on its own. Supply is what the stations hold and what the player brings. Price is what the station quotes. Demand is what the station's population and industry want, and it falls as the price rises, so a high price is a signal to sell and not a permanent state."));
     b.push(table(
-        vec![col("Commodity", 0.3, false), col("Elasticity", 0.18, true), col("Restock (days)", 0.22, true), col("Shock cap", 0.3, true)],
+        vec![
+            col("Commodity", 0.3, false),
+            col("Elasticity", 0.18, true),
+            col("Restock (days)", 0.22, true),
+            col("Shock cap", 0.3, true),
+        ],
         vec![
             row(&["Fuel cells", "0.4", "2", "35%"]),
             row(&["Water ice", "0.6", "4", "40%"]),
@@ -266,7 +342,14 @@ fn economy_diagram() -> Diagram {
         Shape::Arrow { from: (300.0, 128.0), to: (170.0, 128.0), colour: INK },
         Shape::Arrow { from: (111.0, 108.0), to: (196.0, 44.0), colour: INK },
         Shape::Label { x: 318.0, y: 72.0, text: "stock is sold".into(), size: 8.0, colour: MUTED, bold: false },
-        Shape::Label { x: 176.0, y: 158.0, text: "high price lowers demand".into(), size: 8.0, colour: MUTED, bold: false },
+        Shape::Label {
+            x: 176.0,
+            y: 158.0,
+            text: "high price lowers demand".into(),
+            size: 8.0,
+            colour: MUTED,
+            bold: false,
+        },
         Shape::Label { x: 52.0, y: 72.0, text: "demand pulls stock".into(), size: 8.0, colour: MUTED, bold: false },
     ];
     Diagram { height: 160.0, caption: "The economy's feedback loop, revision 0.7".into(), shapes }
@@ -274,7 +357,10 @@ fn economy_diagram() -> Diagram {
 
 fn contract_diagram() -> Diagram {
     let main = [(4.0, "Offered", VIOLET), (128.0, "Accepted", VIOLET), (252.0, "Loaded", VIOLET)];
-    let mut shapes: Vec<Shape> = main.iter().map(|(x, label, fill)| Shape::Box { x: *x, y: 52.0, w: 88.0, h: 36.0, fill: *fill, label: (*label).into() }).collect();
+    let mut shapes: Vec<Shape> = main
+        .iter()
+        .map(|(x, label, fill)| Shape::Box { x: *x, y: 52.0, w: 88.0, h: 36.0, fill: *fill, label: (*label).into() })
+        .collect();
     shapes.push(Shape::Box { x: 376.0, y: 14.0, w: 88.0, h: 30.0, fill: TEAL, label: "Delivered".into() });
     shapes.push(Shape::Box { x: 376.0, y: 92.0, w: 88.0, h: 30.0, fill: RED, label: "Failed".into() });
     shapes.push(Shape::Arrow { from: (94.0, 70.0), to: (124.0, 70.0), colour: INK });
@@ -285,7 +371,13 @@ fn contract_diagram() -> Diagram {
 }
 
 fn palette_diagram() -> Diagram {
-    let swatches = [(GOLD, "Gold", "prices"), (TEAL, "Teal", "trade"), (VIOLET, "Violet", "contracts"), (RED, "Red", "danger"), (NAVY, "Navy", "space")];
+    let swatches = [
+        (GOLD, "Gold", "prices"),
+        (TEAL, "Teal", "trade"),
+        (VIOLET, "Violet", "contracts"),
+        (RED, "Red", "danger"),
+        (NAVY, "Navy", "space"),
+    ];
     let mut shapes = Vec::new();
     for (i, (colour, name, use_)) in swatches.into_iter().enumerate() {
         let cx = 50.0 + i as f32 * 90.0;
@@ -347,7 +439,10 @@ mod tests {
     #[test]
     fn the_revision_keeps_the_skeleton_and_changes_the_substance() {
         let (a, b) = (h1s(1), h1s(2));
-        assert_eq!(a, ["Overview", "Core loop", "Orbital flight", "Ships", "Economy", "Stations", "Art direction", "Roadmap"]);
+        assert_eq!(
+            a,
+            ["Overview", "Core loop", "Orbital flight", "Ships", "Economy", "Stations", "Art direction", "Roadmap"]
+        );
         assert!(b.contains(&"Contracts".to_string()) && !a.contains(&"Contracts".to_string()));
         assert!(a.iter().filter(|h| b.contains(h)).count() >= 7);
         let tables = |v| design_doc(v).blocks.into_iter().filter(|b| matches!(b, Block::Table(_))).count();

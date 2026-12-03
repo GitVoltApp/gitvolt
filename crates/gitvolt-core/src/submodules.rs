@@ -4,7 +4,7 @@
 //! `write::submodules`.
 
 use crate::api::Api;
-use crate::error::{gix_err, GbError};
+use crate::error::{GbError, gix_err};
 use crate::git::GitInvocation;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -91,7 +91,12 @@ pub(crate) fn open_checkout(root: &Path, path: &str) -> Option<gix::Repository> 
 /// has a `.gitmodules` (so its gitlinks without one, an embedded repository staged by hand,
 /// aren't listed). Each submodule's checkout is opened for its HEAD. `seen` records what was
 /// listed. Call it off the runtime.
-pub fn sidebar_by_worktree(repo: &gix::Repository, here: &Path, roots: Vec<PathBuf>, seen: &Seen) -> BTreeMap<String, Vec<SubmoduleItem>> {
+pub fn sidebar_by_worktree(
+    repo: &gix::Repository,
+    here: &Path,
+    roots: Vec<PathBuf>,
+    seen: &Seen,
+) -> BTreeMap<String, Vec<SubmoduleItem>> {
     let mut out = BTreeMap::new();
     for root in roots {
         let items = worktree_items(repo, here, &root);
@@ -180,7 +185,16 @@ pub fn sidebar_items(repo: &gix::Repository, root: &Path) -> Vec<SubmoduleItem> 
         .submodules()
         .ok()
         .flatten()
-        .map(|subs| subs.filter_map(|s| Some((s.path().ok()?.to_string(), s.name().to_string(), s.url().ok().map(|u| crate::redact::redact(&u.to_bstring().to_string()))))).collect())
+        .map(|subs| {
+            subs.filter_map(|s| {
+                Some((
+                    s.path().ok()?.to_string(),
+                    s.name().to_string(),
+                    s.url().ok().map(|u| crate::redact::redact(&u.to_bstring().to_string())),
+                ))
+            })
+            .collect()
+        })
         .unwrap_or_default();
     links
         .into_iter()
@@ -198,7 +212,15 @@ pub fn sidebar_items(repo: &gix::Repository, root: &Path) -> Vec<SubmoduleItem> 
                     Some(_) => SubmoduleStatus::NewCommits,
                 }
             };
-            SubmoduleItem { name: entry.map_or_else(|| path.clone(), |(_, n, _)| n.clone()), url: entry.and_then(|(_, _, u)| u.clone()), path, recorded, head, branch, status }
+            SubmoduleItem {
+                name: entry.map_or_else(|| path.clone(), |(_, n, _)| n.clone()),
+                url: entry.and_then(|(_, _, u)| u.clone()),
+                path,
+                recorded,
+                head,
+                branch,
+                status,
+            }
         })
         .collect()
 }
@@ -233,7 +255,12 @@ pub fn support(root: &Path) -> Option<SubmoduleSupport> {
     if links.is_empty() && !root.join(".gitmodules").is_file() {
         return None;
     }
-    let mapped: Vec<String> = repo.submodules().ok().flatten().map(|subs| subs.filter_map(|s| s.path().ok().map(|p| p.to_string())).collect()).unwrap_or_default();
+    let mapped: Vec<String> = repo
+        .submodules()
+        .ok()
+        .flatten()
+        .map(|subs| subs.filter_map(|s| s.path().ok().map(|p| p.to_string())).collect())
+        .unwrap_or_default();
     Some(SubmoduleSupport { unmapped: links.into_iter().map(|(p, _)| p).filter(|p| !mapped.contains(p)).collect() })
 }
 
@@ -251,7 +278,10 @@ pub fn parse_status(out: &str, paths: &[String]) -> Vec<SubmoduleInfo> {
                 _ => return None,
             };
             let (commit, rest) = line[1..].split_once(' ')?;
-            let path = paths.iter().filter(|p| rest == p.as_str() || rest.strip_prefix(p.as_str()).is_some_and(|d| d.starts_with(" ("))).max_by_key(|p| p.len())?;
+            let path = paths
+                .iter()
+                .filter(|p| rest == p.as_str() || rest.strip_prefix(p.as_str()).is_some_and(|d| d.starts_with(" (")))
+                .max_by_key(|p| p.len())?;
             Some(SubmoduleInfo { path: path.clone(), commit: commit.to_string(), status })
         })
         .collect()
@@ -264,12 +294,12 @@ impl Api {
         let h = self.handle(repo)?;
         let root = self.worktree_dir(&h, worktree).await?;
         let r = root.clone();
-        let paths: Vec<String> = crate::api::blocking(move || gitlinks(&r)).await?.into_iter().map(|(p, _)| p).collect();
+        let paths: Vec<String> =
+            crate::api::blocking(move || gitlinks(&r)).await?.into_iter().map(|(p, _)| p).collect();
         let out = self.cli.run(GitInvocation::new(&root, ["submodule", "status"])).await?;
         Ok(parse_status(&String::from_utf8_lossy(&out.stdout), &paths))
     }
 }
-
 
 #[cfg(test)]
 mod tests;

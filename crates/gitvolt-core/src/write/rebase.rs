@@ -14,17 +14,17 @@
 //! file every 40 ms while git runs, sending `refsUpdated` when it moved, so the graph shows each
 //! pick's commit as it lands.
 
-use crate::api::{blocking, Api};
-use crate::error::{gix_err, short_ref, GbError, GbErrorKind};
+use crate::api::{Api, blocking};
+use crate::error::{GbError, GbErrorKind, gix_err, short_ref};
 use crate::events::{AppEvent, ChangeKind, OpKind};
 use crate::git::GitInvocation;
 use crate::in_progress::InProgress;
 use crate::journal::autostash::{AutostashRule, AutostashSpec};
 use crate::journal::{PausedKind, RefMove, UndoKind};
-use crate::write::integrate::{branch_sets, lossy_among, lossy_message, merges_in, BranchLabel, IntegrateOutcome};
+use crate::write::integrate::{BranchLabel, IntegrateOutcome, branch_sets, lossy_among, lossy_message, merges_in};
 use crate::write::progress;
 use crate::write::types::{Confirm, WriteResult};
-use crate::write::{is_ancestor, run_write, Pause, Plan, Pre, WriteCx, WriteIntent};
+use crate::write::{Pause, Plan, Pre, WriteCx, WriteIntent, is_ancestor, run_write};
 use gix::ObjectId;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -34,7 +34,12 @@ use ts_rs::TS;
 /// every tab of the repository reloads its graph (`refsUpdated`), so each pick's commit appears
 /// and the rebasing chip moves. A read of HEAD's file (and a loose branch ref): no repository
 /// open, lock or git process per poll.
-fn head_ticker(bus: crate::events::EventBus, ids: Vec<u32>, root: &Path, head: Option<String>) -> impl FnMut() + Send + 'static {
+fn head_ticker(
+    bus: crate::events::EventBus,
+    ids: Vec<u32>,
+    root: &Path,
+    head: Option<String>,
+) -> impl FnMut() + Send + 'static {
     let dirs = gix::open(root).ok().map(|r| (r.git_dir().to_path_buf(), r.common_dir().to_path_buf()));
     let root = root.to_path_buf();
     let mut last = head;
@@ -55,7 +60,8 @@ fn head_ticker(bus: crate::events::EventBus, ids: Vec<u32>, root: &Path, head: O
 /// HEAD's commit from its file: detached (as through a rebase) it's the oid itself, on a
 /// branch the branch's loose ref. `None` for anything else (a packed ref): ask gix.
 fn read_head(git_dir: &Path, common: &Path) -> Option<String> {
-    let hex = |s: &str| Some(s.trim().to_string()).filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    let hex =
+        |s: &str| Some(s.trim().to_string()).filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
     let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
     match head.trim().strip_prefix("ref: ") {
         Some(name) => hex(&std::fs::read_to_string(common.join(name)).ok()?),
@@ -89,7 +95,14 @@ fn oid(hex: &str) -> Option<ObjectId> {
 /// extra environment for git (the interactive rebase's sequence editor). A stop that came
 /// with git failing (a conflict, a failed `exec`) leaves git's error in `failed`
 /// (a reword script's hook output).
-pub(crate) async fn run_rebase_stop(cx: &mut WriteCx<'_>, args: Vec<String>, target: &str, onto: Option<ObjectId>, envs: Vec<(std::ffi::OsString, std::ffi::OsString)>, failed: &mut Option<GbError>) -> Result<IntegrateOutcome, GbError> {
+pub(crate) async fn run_rebase_stop(
+    cx: &mut WriteCx<'_>,
+    args: Vec<String>,
+    target: &str,
+    onto: Option<ObjectId>,
+    envs: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    failed: &mut Option<GbError>,
+) -> Result<IntegrateOutcome, GbError> {
     // Preflight read both, under this lock: no git process, no repository open.
     let head_before = cx.before.head.oid.clone();
     let resumed = cx.before.in_progress == Some("rebase");
@@ -104,7 +117,9 @@ pub(crate) async fn run_rebase_stop(cx: &mut WriteCx<'_>, args: Vec<String>, tar
     let ticker = head_ticker(cx.api.bus.clone(), cx.api.repo_writes(cx.h).ids(), cx.root, head_before.clone());
     // The branch the status bar names: HEAD's, or (a Continue, HEAD detached) the one being rebased.
     let branch = cx.before.head.branch.clone().or_else(|| match crate::in_progress::read(cx.root).ok().flatten() {
-        Some(InProgress::Rebase { head_name, .. }) => Some(head_name.strip_prefix("refs/heads/").unwrap_or(&head_name).to_string()),
+        Some(InProgress::Rebase { head_name, .. }) => {
+            Some(head_name.strip_prefix("refs/heads/").unwrap_or(&head_name).to_string())
+        }
         _ => None,
     });
     let tap = progress::tap(cx.api.bus.clone(), cx.op.id, "Rebasing", branch, cx.output(), progress::HEAD_POLL, ticker);
@@ -129,7 +144,14 @@ pub(crate) async fn run_rebase_stop(cx: &mut WriteCx<'_>, args: Vec<String>, tar
         Err(_) => None,
     };
     if let Some((conflicted, onto)) = stopped {
-        cx.paused = Some(Pause { kind: PausedKind::Rebase, target: target.to_string(), target_oid: Some(onto).filter(|o| !o.is_empty()), put_back: Vec::new(), picked: Vec::new(), irebase: None });
+        cx.paused = Some(Pause {
+            kind: PausedKind::Rebase,
+            target: target.to_string(),
+            target_oid: Some(onto).filter(|o| !o.is_empty()),
+            put_back: Vec::new(),
+            picked: Vec::new(),
+            irebase: None,
+        });
         return Ok(IntegrateOutcome::Stopped { kind: PausedKind::Rebase, files: conflicted, warning: None });
     }
     match res {
@@ -155,26 +177,48 @@ pub(crate) async fn run_rebase_stop(cx: &mut WriteCx<'_>, args: Vec<String>, tar
             // From the history, not git's counter, which also counts the picks it
             // dropped ("patch contents already upstream") and `update-ref` steps. One short
             // read, where a walk here would cost a debug build ~10 ms.
-            let commits = crate::write::precheck::commits_not_in(&cx.api.cli, cx.root, &new.to_string(), &from.to_string()).await?;
+            let commits =
+                crate::write::precheck::commits_not_in(&cx.api.cli, cx.root, &new.to_string(), &from.to_string())
+                    .await?;
             Ok(IntegrateOutcome::done(commits, ff.is_some()))
         }
         Err(e) => {
             let cancelled = e.kind == GbErrorKind::Cancelled || cx.op.cancel.is_cancelled();
             let mut e = e;
-            if cancelled && !resumed && matches!(crate::in_progress::read(cx.root).ok().flatten(), Some(InProgress::Rebase { .. })) {
+            if cancelled
+                && !resumed
+                && matches!(crate::in_progress::read(cx.root).ok().flatten(), Some(InProgress::Rebase { .. }))
+            {
                 // Its own invocation: the op's cancel token has fired.
-                let abort = GitInvocation::write(&cx.token, cx.root, ["rebase", "--abort"]).detach_terminal().stream_stderr(cx.output());
+                let abort = GitInvocation::write(&cx.token, cx.root, ["rebase", "--abort"])
+                    .detach_terminal()
+                    .stream_stderr(cx.output());
                 match cx.api.cli.run(abort).await {
                     Ok(_) => return Err(e),
                     // Still in progress, so it pauses below: the autostash stays
                     // (never restored into a rebase), and the banner offers Continue and Abort.
-                    Err(a) => e = GbError::new(a.kind, format!("Cancelled, but the rebase couldn't be aborted ({}): it's paused, so Continue or Abort it", a.message)),
+                    Err(a) => {
+                        e = GbError::new(
+                            a.kind,
+                            format!(
+                                "Cancelled, but the rebase couldn't be aborted ({}): it's paused, so Continue or Abort it",
+                                a.message
+                            ),
+                        )
+                    }
                 }
             }
             match crate::in_progress::read(cx.root).ok().flatten() {
                 Some(InProgress::Rebase { .. }) if cancelled && resumed => Err(e),
                 Some(InProgress::Rebase { conflicted, onto, .. }) => {
-                    cx.paused = Some(Pause { kind: PausedKind::Rebase, target: target.to_string(), target_oid: Some(onto).filter(|o| !o.is_empty()), put_back: Vec::new(), picked: Vec::new(), irebase: None });
+                    cx.paused = Some(Pause {
+                        kind: PausedKind::Rebase,
+                        target: target.to_string(),
+                        target_oid: Some(onto).filter(|o| !o.is_empty()),
+                        put_back: Vec::new(),
+                        picked: Vec::new(),
+                        irebase: None,
+                    });
                     if cancelled {
                         Err(e)
                     } else {
@@ -197,9 +241,15 @@ pub(crate) async fn run_rebase_stop(cx: &mut WriteCx<'_>, args: Vec<String>, tar
 async fn stop_reason(cx: &WriteCx<'_>, e: &GbError) -> String {
     let said = e.message.trim().trim_end_matches('.');
     if said.starts_with("git exited with status") {
-        let unstaged = cx.api.cli.run(GitInvocation::new(cx.root, ["diff", "--name-only", "-z"])).await.is_ok_and(|o| !o.stdout.is_empty());
+        let unstaged = cx
+            .api
+            .cli
+            .run(GitInvocation::new(cx.root, ["diff", "--name-only", "-z"]))
+            .await
+            .is_ok_and(|o| !o.stdout.is_empty());
         if unstaged {
-            return "The rebase stopped: it can't go on with unstaged changes. Stage or discard them, then Continue".to_string();
+            return "The rebase stopped: it can't go on with unstaged changes. Stage or discard them, then Continue"
+                .to_string();
         }
     }
     format!("The rebase stopped: {said}")
@@ -257,7 +307,13 @@ async fn failed_pick(cx: &WriteCx<'_>) -> Result<Option<FailedPick>, GbError> {
     let done = std::fs::read_to_string(merge.join("done")).unwrap_or_default();
     let rebase_head = std::fs::read_to_string(git_dir.join("REBASE_HEAD")).unwrap_or_default().trim().to_string();
     let (first, last) = (first_command(&todo), last_command(&done));
-    let staged = !cx.api.cli.run(GitInvocation::new(cx.root, ["diff", "--cached", "--name-only", "-z"])).await?.stdout.is_empty();
+    let staged = !cx
+        .api
+        .cli
+        .run(GitInvocation::new(cx.root, ["diff", "--cached", "--name-only", "-z"]))
+        .await?
+        .stdout
+        .is_empty();
     // Rescheduled: git's own evidence names the commit.
     if let Some(line) = first
         && let Some(oid) = replayed(line, true)
@@ -303,7 +359,8 @@ fn without_last(text: &str, line: &str) -> String {
 /// `text` with its first (`first`) or last line equal to `from` replaced by `to`.
 fn replace_line(text: &str, from: &str, to: &str, first: bool) -> Option<String> {
     let lines: Vec<&str> = text.lines().collect();
-    let at = if first { lines.iter().position(|l| l.trim() == from) } else { lines.iter().rposition(|l| l.trim() == from) }?;
+    let at =
+        if first { lines.iter().position(|l| l.trim() == from) } else { lines.iter().rposition(|l| l.trim() == from) }?;
     Some(lines.iter().enumerate().map(|(i, l)| format!("{}\n", if i == at { to } else { l })).collect())
 }
 
@@ -396,7 +453,10 @@ impl Repicked {
 async fn skip_failed_commit(cx: &mut WriteCx<'_>) -> Result<bool, GbError> {
     let Some(f) = failed_pick(cx).await? else { return Ok(false) };
     if !f.exact {
-        return Err(GbError::new(GbErrorKind::InvalidInput, "Skip would also throw away changes you staged yourself. Unstage them first"));
+        return Err(GbError::new(
+            GbErrorKind::InvalidInput,
+            "Skip would also throw away changes you staged yourself. Unstage them first",
+        ));
     }
     if replayed(&f.line, false).is_none() {
         return Ok(false); // a fixup or squash: git's own skip
@@ -408,7 +468,10 @@ async fn skip_failed_commit(cx: &mut WriteCx<'_>) -> Result<bool, GbError> {
         let todo = std::fs::read_to_string(&todo_path).unwrap_or_default();
         let done = std::fs::read_to_string(&done_path).unwrap_or_default();
         if last_command(&done) != Some(f.line.as_str()) {
-            write_state(&done_path, &format!("{done}{}{}\n", if done.is_empty() || done.ends_with('\n') { "" } else { "\n" }, f.line))?;
+            write_state(
+                &done_path,
+                &format!("{done}{}{}\n", if done.is_empty() || done.ends_with('\n') { "" } else { "\n" }, f.line),
+            )?;
         }
         let mut lines: Vec<&str> = todo.lines().collect();
         if let Some(i) = lines.iter().position(|l| l.trim() == f.line) {
@@ -472,8 +535,23 @@ async fn head_is_pick_of(cx: &WriteCx<'_>, oid: &str) -> bool {
     if !same_author {
         return false;
     }
-    let run = |args: Vec<String>| async move { cx.api.cli.run(GitInvocation::new(cx.root, args)).await.ok().map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or_default().trim().to_string()) };
-    let picked = run(vec!["merge-tree".into(), "--write-tree".into(), "--merge-base".into(), format!("{oid}^"), "HEAD^".into(), oid.to_string()]).await;
+    let run = |args: Vec<String>| async move {
+        cx.api
+            .cli
+            .run(GitInvocation::new(cx.root, args))
+            .await
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or_default().trim().to_string())
+    };
+    let picked = run(vec![
+        "merge-tree".into(),
+        "--write-tree".into(),
+        "--merge-base".into(),
+        format!("{oid}^"),
+        "HEAD^".into(),
+        oid.to_string(),
+    ])
+    .await;
     let head = run(vec!["rev-parse".into(), "HEAD^{tree}".into()]).await;
     match (picked, head) {
         (Some(p), Some(h)) if !p.is_empty() && !h.is_empty() => p == h,
@@ -483,12 +561,26 @@ async fn head_is_pick_of(cx: &WriteCx<'_>, oid: &str) -> bool {
 
 /// The index holds exactly what picking `oid` onto HEAD makes (git's merge, no conflict).
 async fn pick_result_staged(cx: &WriteCx<'_>, oid: &str) -> bool {
-    let Ok(out) = cx.api.cli.run(GitInvocation::new(cx.root, ["merge-tree", "--write-tree", "--merge-base", &format!("{oid}^"), "HEAD", oid])).await else { return false };
+    let Ok(out) = cx
+        .api
+        .cli
+        .run(GitInvocation::new(
+            cx.root,
+            ["merge-tree", "--write-tree", "--merge-base", &format!("{oid}^"), "HEAD", oid],
+        ))
+        .await
+    else {
+        return false;
+    };
     let tree = String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or_default().trim().to_string();
     if tree.is_empty() {
         return false;
     }
-    cx.api.cli.run(GitInvocation::new(cx.root, ["diff", "--cached", "--name-only", "-z", &tree])).await.is_ok_and(|o| o.stdout.is_empty())
+    cx.api
+        .cli
+        .run(GitInvocation::new(cx.root, ["diff", "--cached", "--name-only", "-z", &tree]))
+        .await
+        .is_ok_and(|o| o.stdout.is_empty())
 }
 
 /// Git keeps a rebase's signing from its start (`rebase-merge/gpg_sign_opt`, `-S` from
@@ -504,7 +596,8 @@ async fn sign_as_configured(cx: &WriteCx<'_>) -> Result<(), GbError> {
     }
     // Only an explicit `false`: unset, or `true` from an include that doesn't match
     // on the rebase's detached HEAD (`includeIf "onbranch:…"`), keeps git's `-S`.
-    let out = cx.api.cli.run(GitInvocation::new(cx.root, ["config", "--bool", "--get", "commit.gpgsign"]).ok_exit(1)).await?;
+    let out =
+        cx.api.cli.run(GitInvocation::new(cx.root, ["config", "--bool", "--get", "commit.gpgsign"]).ok_exit(1)).await?;
     if String::from_utf8_lossy(&out.stdout).trim() != "false" {
         return Ok(());
     }
@@ -513,7 +606,12 @@ async fn sign_as_configured(cx: &WriteCx<'_>) -> Result<(), GbError> {
 }
 
 /// `run_rebase_stop`, git's environment as the write sets it.
-pub(crate) async fn run_rebase(cx: &mut WriteCx<'_>, args: Vec<String>, target: &str, onto: Option<ObjectId>) -> Result<IntegrateOutcome, GbError> {
+pub(crate) async fn run_rebase(
+    cx: &mut WriteCx<'_>,
+    args: Vec<String>,
+    target: &str,
+    onto: Option<ObjectId>,
+) -> Result<IntegrateOutcome, GbError> {
     run_rebase_stop(cx, args, target, onto, Vec::new(), &mut None).await
 }
 
@@ -524,14 +622,24 @@ fn pre_rebase_refused(e: GbError) -> GbError {
         return e;
     }
     let first = e.stderr.as_deref().and_then(|s| s.lines().map(str::trim).find(|l| !l.is_empty())).map(str::to_string);
-    GbError { kind: GbErrorKind::HookFailed, message: first.unwrap_or_else(|| "pre-rebase hook failed".into()), detail: Some(crate::error::ErrorDetail::Hook { hook: "pre-rebase".into() }), ..e }
+    GbError {
+        kind: GbErrorKind::HookFailed,
+        message: first.unwrap_or_else(|| "pre-rebase hook failed".into()),
+        detail: Some(crate::error::ErrorDetail::Hook { hook: "pre-rebase".into() }),
+        ..e
+    }
 }
 
 /// What `--update-refs` moves, read when the op runs (under the lock): the stacked
 /// branches, and the merged-in ones it would move too but mustn't. Neither holds a
 /// branch checked out in any worktree: git never moves those.
-async fn update_ref_sets(cx: &WriteCx<'_>, branch: &str, target: ObjectId) -> Result<(Vec<(String, ObjectId)>, Vec<(String, ObjectId)>), GbError> {
-    let out: std::collections::HashSet<String> = crate::worktree::list_worktrees(cx.root).await?.into_iter().filter_map(|w| w.branch).collect();
+async fn update_ref_sets(
+    cx: &WriteCx<'_>,
+    branch: &str,
+    target: ObjectId,
+) -> Result<(Vec<(String, ObjectId)>, Vec<(String, ObjectId)>), GbError> {
+    let out: std::collections::HashSet<String> =
+        crate::worktree::list_worktrees(cx.root).await?.into_iter().filter_map(|w| w.branch).collect();
     let (root, branch) = (cx.root.to_path_buf(), branch.to_string());
     blocking(move || {
         let repo = gix::open(&root).map_err(gix_err)?;
@@ -557,7 +665,9 @@ fn drop_update_refs(root: &Path, keep: &[(String, ObjectId)]) -> Result<bool, Gb
         return Ok(false);
     };
     let tmp = path.with_extension("gitvolt.tmp");
-    std::fs::write(&tmp, kept).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| GbError::new(GbErrorKind::Io, format!("{}: {e}", path.display())))?;
+    std::fs::write(&tmp, kept)
+        .and_then(|_| std::fs::rename(&tmp, &path))
+        .map_err(|e| GbError::new(GbErrorKind::Io, format!("{}: {e}", path.display())))?;
     Ok(true)
 }
 
@@ -565,8 +675,15 @@ fn drop_update_refs(root: &Path, keep: &[(String, ObjectId)]) -> Result<bool, Gb
 fn pruned_update_refs(text: &str, keep: &[(String, ObjectId)]) -> Option<String> {
     let lines: Vec<&str> = text.lines().collect();
     let is_oid = |l: &str| matches!(l.len(), 40 | 64) && l.bytes().all(|b| b.is_ascii_hexdigit());
-    let shaped = lines.len().is_multiple_of(3) && lines.chunks(3).all(|c| c[0].starts_with("refs/") && is_oid(c[1]) && is_oid(c[2]));
-    shaped.then(|| lines.chunks(3).filter(|c| !keep.iter().any(|(n, _)| c[0] == n)).flat_map(|c| c.iter().map(|l| format!("{l}\n"))).collect())
+    let shaped = lines.len().is_multiple_of(3)
+        && lines.chunks(3).all(|c| c[0].starts_with("refs/") && is_oid(c[1]) && is_oid(c[2]));
+    shaped.then(|| {
+        lines
+            .chunks(3)
+            .filter(|c| !keep.iter().any(|(n, _)| c[0] == n))
+            .flat_map(|c| c.iter().map(|l| format!("{l}\n")))
+            .collect()
+    })
 }
 
 /// The merged-in branches GitVolt's paused rebase couldn't prune from git's update list,
@@ -574,7 +691,9 @@ fn pruned_update_refs(text: &str, keep: &[(String, ObjectId)]) -> Option<String>
 /// GitVolt has no paused entry, so its `--update-refs` moves are the user's and stay.
 fn put_back_of_pause(cx: &WriteCx<'_>) -> Result<Vec<(String, ObjectId)>, GbError> {
     let journal = cx.api.journal(cx.root)?.load()?;
-    let Some(op) = journal.paused().and_then(|e| e.paused.as_ref()).filter(|p| p.kind == PausedKind::Rebase) else { return Ok(Vec::new()) };
+    let Some(op) = journal.paused().and_then(|e| e.paused.as_ref()).filter(|p| p.kind == PausedKind::Rebase) else {
+        return Ok(Vec::new());
+    };
     Ok(op.put_back.iter().filter_map(|(n, o)| Some((n.clone(), oid(o)?))).collect())
 }
 
@@ -592,7 +711,16 @@ async fn put_back(cx: &mut WriteCx<'_>, keep: &[(String, ObjectId)]) -> Result<(
             continue;
         }
         let m = RefMove { name: name.clone(), old: Some(at.to_string()), new: Some(old.to_string()) };
-        if let Err(e) = crate::write::refs::cas(&cx.api.cli, &cx.token, &cx.h.repo, cx.root, &[m], &format!("rebase: keep {} where it was (merged in, not stacked)", short_ref(name))).await {
+        if let Err(e) = crate::write::refs::cas(
+            &cx.api.cli,
+            &cx.token,
+            &cx.h.repo,
+            cx.root,
+            &[m],
+            &format!("rebase: keep {} where it was (merged in, not stacked)", short_ref(name)),
+        )
+        .await
+        {
             tracing::warn!(target: "gitvolt_core::write", "putting {name} back after the rebase: {e}; the entry records the move instead");
             cx.watch_refs([(name.clone(), Some(old.to_string()))]);
         }
@@ -662,12 +790,20 @@ impl WriteIntent for RebaseIntent {
         self.confirm
     }
     async fn plan(&self, pre: &Pre<'_>) -> Result<Plan, GbError> {
-        let branch = pre.before.head.branch.as_deref().ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Check out a branch to rebase it"))?;
+        let branch = pre
+            .before
+            .head
+            .branch
+            .as_deref()
+            .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Check out a branch to rebase it"))?;
         self.label.settle(branch);
         // One open and one `y..x` walk, shared with `run`; the merge check runs only
         // on merges that walk found.
         let repo = gix::open(pre.root).map_err(gix_err)?;
-        let target = repo.rev_parse_single(self.target.as_str()).map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{}: {e}", self.target)))?.detach();
+        let target = repo
+            .rev_parse_single(self.target.as_str())
+            .map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{}: {e}", self.target)))?
+            .detach();
         let merges = match pre.before.head.oid.as_deref().and_then(oid) {
             Some(tip) => merges_in(&pre.api.cli, pre.root, tip, target).await?,
             None => Vec::new(),
@@ -676,22 +812,45 @@ impl WriteIntent for RebaseIntent {
         if let Some(merge) = lossy_among(&repo, &merges)? {
             return Err(GbError::new(GbErrorKind::InvalidInput, lossy_message(branch, &merge, &self.target)));
         }
-        let _ = self.planned.set(Planned { target, merges: !merges.is_empty(), update_refs_config: repo.config_snapshot().boolean("rebase.updateRefs") });
+        let _ = self.planned.set(Planned {
+            target,
+            merges: !merges.is_empty(),
+            update_refs_config: repo.config_snapshot().boolean("rebase.updateRefs"),
+        });
         // The rebase's first step checks the target out, a two-way move from HEAD: a file of
         // the target written where a populated submodule or an embedded clone sits deletes it
         // whole, refused first; the same check says what the move sweeps
         // away.
         let (mut rule, mut moved) = (AutostashRule::Rebased, None);
         if let Some(tip) = pre.before.head.oid.as_deref().and_then(oid) {
-            (rule, moved) = crate::write::precheck::refuse_repos_in_the_way(&pre.api.cli, pre.root, tip, target, "rebase").await?.into_rule(rule);
+            (rule, moved) =
+                crate::write::precheck::refuse_repos_in_the_way(&pre.api.cli, pre.root, tip, target, "rebase")
+                    .await?
+                    .into_rule(rule);
         }
-        Ok(Plan { autostash: Some(AutostashSpec { rule, target: Some(target), op: format!("rebase onto {}", self.target), target_name: Some(self.target.clone()), moved }), ..Plan::default() })
+        Ok(Plan {
+            autostash: Some(AutostashSpec {
+                rule,
+                target: Some(target),
+                op: format!("rebase onto {}", self.target),
+                target_name: Some(self.target.clone()),
+                moved,
+            }),
+            ..Plan::default()
+        })
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<IntegrateOutcome, GbError> {
-        let branch = cx.before.head.branch.clone().ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Check out a branch to rebase it"))?;
-        let Planned { target, merges, update_refs_config } = *self.planned.get().ok_or_else(|| GbError::new(GbErrorKind::Other, "rebase ran without its plan"))?;
+        let branch = cx
+            .before
+            .head
+            .branch
+            .clone()
+            .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Check out a branch to rebase it"))?;
+        let Planned { target, merges, update_refs_config } =
+            *self.planned.get().ok_or_else(|| GbError::new(GbErrorKind::Other, "rebase ran without its plan"))?;
         let wanted = self.update_refs.or(update_refs_config).unwrap_or(false);
-        let (stacked, keep) = if wanted { update_ref_sets(cx, &branch, target).await? } else { (Vec::new(), Vec::new()) };
+        let (stacked, keep) =
+            if wanted { update_ref_sets(cx, &branch, target).await? } else { (Vec::new(), Vec::new()) };
         // Merges stay merges; the update-refs flag is always explicit, so git's own
         // `rebase.updateRefs` can't move a merged-in branch either.
         let mut args = vec!["rebase".to_string()];
@@ -783,7 +942,11 @@ async fn use_message(cx: &mut WriteCx<'_>, message: &str) -> Result<(), GbError>
         let nothing_staged = staged.stdout.iter().all(u8::is_ascii_whitespace);
         let at_stop = head.as_deref() == Some(amend.trim());
         if at_stop && !head_message.as_deref().is_some_and(same) {
-            let args: &[&str] = if nothing_staged || refused { &["commit", "-q", "--amend", "--only", "--allow-empty", "-F", "-"] } else { &["commit", "-q", "--amend", "--allow-empty", "-F", "-"] };
+            let args: &[&str] = if nothing_staged || refused {
+                &["commit", "-q", "--amend", "--only", "--allow-empty", "-F", "-"]
+            } else {
+                &["commit", "-q", "--amend", "--allow-empty", "-F", "-"]
+            };
             let inv = cx.git(args.iter().copied()).stdin(text.into_bytes());
             cx.run_git(inv).await?;
             cx.touch(ChangeKind::Head);
@@ -837,7 +1000,11 @@ impl WriteIntent for RebaseControl {
         // Its session (Edit messages, chip deletes), and its pins: git re-reads the saved todo
         // (`# dropped` lines included) with the comment char of this invocation.
         let session = crate::write::irebase::run::session_of_pause(cx)?;
-        let pins: Vec<String> = if session.is_some() { crate::write::irebase::run::GIT_PINS.iter().map(|s| s.to_string()).collect() } else { Vec::new() };
+        let pins: Vec<String> = if session.is_some() {
+            crate::write::irebase::run::GIT_PINS.iter().map(|s| s.to_string()).collect()
+        } else {
+            Vec::new()
+        };
         match self.action {
             RebaseAction::Continue | RebaseAction::Skip => {
                 let mut step = if self.action == RebaseAction::Continue { "--continue" } else { "--skip" };
@@ -847,14 +1014,19 @@ impl WriteIntent for RebaseControl {
                 // The stop this step starts at; a stop it makes has another key.
                 let at = crate::write::irebase::split::stop_key(cx.root);
                 // The message the user typed in the box (the UI sends one only when edited).
-                let typed = self.message.as_deref().filter(|m| self.action == RebaseAction::Continue && !m.trim().is_empty());
+                let typed =
+                    self.message.as_deref().filter(|m| self.action == RebaseAction::Continue && !m.trim().is_empty());
                 // --- a stop where the commit failed (the signer) can go on ---
                 let ours = !self.target.is_empty();
                 // --- GitVolt's Edit stop is "about to commit" ---
-                let staged_stop = if session.is_some() { crate::write::irebase::edit::staged_stop(cx).await? } else { None };
+                let staged_stop =
+                    if session.is_some() { crate::write::irebase::edit::staged_stop(cx).await? } else { None };
                 if staged_stop.is_some() && self.action == RebaseAction::Skip {
                     // git's `--skip` would reset the stop's changes away, the user's own with them.
-                    return Err(GbError::new(GbErrorKind::InvalidInput, "Skip isn't offered at an Edit stop: discard its changes to leave the commit out, then Continue"));
+                    return Err(GbError::new(
+                        GbErrorKind::InvalidInput,
+                        "Skip isn't offered at an Edit stop: discard its changes to leave the commit out, then Continue",
+                    ));
                 }
                 if ours {
                     sign_as_configured(cx).await?;
@@ -880,40 +1052,49 @@ impl WriteIntent for RebaseControl {
                 let mut args = pins;
                 args.extend(["rebase".to_string(), step.into()]);
                 let mut failed = None;
-                use crate::write::irebase::edit::{restage, AtStop};
+                use crate::write::irebase::edit::{AtStop, restage};
                 let first = match at_edit {
                     // A cancel before git moves past the stop can't be timed from a test: its hook.
                     #[cfg(test)]
-                    Some(AtStop::Restored) if crate::write::irebase::edit::test_hook::cancels(cx.root) => Err(GbError::new(GbErrorKind::Cancelled, "Cancelled")),
+                    Some(AtStop::Restored) if crate::write::irebase::edit::test_hook::cancels(cx.root) => {
+                        Err(GbError::new(GbErrorKind::Cancelled, "Cancelled"))
+                    }
                     _ => run_rebase_stop(cx, args.clone(), &self.target, None, Vec::new(), &mut failed).await,
                 };
                 // Back on git's commit, and git didn't get past it (a cancel, a failure): the
                 // stop is staged again.
-                if let (Some(st), Some(AtStop::Restored), Err(_) | Ok(IntegrateOutcome::Stopped { .. })) = (&staged_stop, at_edit, &first) {
+                if let (Some(st), Some(AtStop::Restored), Err(_) | Ok(IntegrateOutcome::Stopped { .. })) =
+                    (&staged_stop, at_edit, &first)
+                {
                     restage(cx, st).await;
                 }
                 // --- the typed message reaches the re-picked commit ---
                 let out = match (&repicked, typed) {
                     (Some(r), Some(m)) => match first {
-                        Ok(IntegrateOutcome::Stopped { kind, files, warning }) => match typed_message_at_stop(cx, m).await {
-                            Ok(true) if r.was_edit() => Ok(IntegrateOutcome::Stopped { kind, files, warning }),
-                            // It was a pick (or a reword): no stop of the user's own here.
-                            Ok(true) => {
-                                failed = None;
-                                run_rebase_stop(cx, args, &self.target, None, Vec::new(), &mut failed).await
+                        Ok(IntegrateOutcome::Stopped { kind, files, warning }) => {
+                            match typed_message_at_stop(cx, m).await {
+                                Ok(true) if r.was_edit() => Ok(IntegrateOutcome::Stopped { kind, files, warning }),
+                                // It was a pick (or a reword): no stop of the user's own here.
+                                Ok(true) => {
+                                    failed = None;
+                                    run_rebase_stop(cx, args, &self.target, None, Vec::new(), &mut failed).await
+                                }
+                                Ok(false) => {
+                                    r.restore(cx.root);
+                                    Ok(IntegrateOutcome::Stopped { kind, files, warning })
+                                }
+                                // The amend failed (the signer again): paused at the commit, which a
+                                // Continue with the message amends then.
+                                Err(e) => {
+                                    r.restore(cx.root);
+                                    let why = format!(
+                                        "The typed message wasn't applied: {}. Continue with it to retry, or without it to keep the old one",
+                                        e.message.trim_end_matches('.')
+                                    );
+                                    Ok(IntegrateOutcome::Stopped { kind, files, warning: Some(why) })
+                                }
                             }
-                            Ok(false) => {
-                                r.restore(cx.root);
-                                Ok(IntegrateOutcome::Stopped { kind, files, warning })
-                            }
-                            // The amend failed (the signer again): paused at the commit, which a
-                            // Continue with the message amends then.
-                            Err(e) => {
-                                r.restore(cx.root);
-                                let why = format!("The typed message wasn't applied: {}. Continue with it to retry, or without it to keep the old one", e.message.trim_end_matches('.'));
-                                Ok(IntegrateOutcome::Stopped { kind, files, warning: Some(why) })
-                            }
-                        },
+                        }
                         other => {
                             // A cancel, a failure, or done without the stop: no stray `edit`.
                             r.restore(cx.root);
@@ -984,16 +1165,26 @@ impl WriteIntent for RebaseControl {
     }
 }
 
-pub(crate) async fn control(api: &Api, repo: u32, worktree: &str, action: RebaseAction, message: Option<String>) -> Result<WriteResult<IntegrateOutcome>, GbError> {
+pub(crate) async fn control(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    action: RebaseAction,
+    message: Option<String>,
+) -> Result<WriteResult<IntegrateOutcome>, GbError> {
     let h = api.handle(repo)?;
     let root = api.worktree_dir(&h, worktree).await?;
-    let target = api.journal(&root)?.load()?.paused().and_then(|e| e.paused.as_ref().map(|p| p.target.clone())).unwrap_or_default();
+    let target = api
+        .journal(&root)?
+        .load()?
+        .paused()
+        .and_then(|e| e.paused.as_ref().map(|p| p.target.clone()))
+        .unwrap_or_default();
     run_write(api, repo, worktree, Default::default(), RebaseControl { action, target, message }).await
 }
 
 #[cfg(test)]
 mod tests;
-
 
 // --- commit signing at a rebase's commits ---
 /// Signing the way the user's global config does it (`commit.gpgsign`, `gpg.program`), with a

@@ -1,15 +1,15 @@
 //! Repository handles: opening one, its id, reopening it when its config or object store
 //! moved on, its worktrees and its write queue.
 
+use super::Api;
 use crate::error::{GbError, GbErrorKind};
 use crate::events::AppEvent;
 use crate::payload::RepoSummary;
 use crate::worktree::list_worktrees;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::Ordering;
-use super::Api;
+use std::sync::{Arc, Mutex};
 
 pub(crate) struct RepoHandle {
     pub(crate) repo: gix::ThreadSafeRepository,
@@ -61,7 +61,8 @@ pub(crate) fn config_stamp(common_dir: &Path) -> Option<FileStamp> {
 /// read as missing, and the graph drops a fetched tip, or a fetched commit's parents. So twice
 /// the indices, at least 128, and a fresh handle once fewer than a quarter are free
 /// (`odb_nearly_full`, checked by `Api::handle`).
-pub(super) const ODB_SLOTS: gix::odb::store::init::Slots = gix::odb::store::init::Slots::AsNeededByDiskState { multiplier: 2.0, minimum: 128 };
+pub(super) const ODB_SLOTS: gix::odb::store::init::Slots =
+    gix::odb::store::init::Slots::AsNeededByDiskState { multiplier: 2.0, minimum: 128 };
 
 /// How a repository handle opens (`ODB_SLOTS`).
 pub(crate) fn open_options() -> gix::open::Options {
@@ -71,7 +72,10 @@ pub(crate) fn open_options() -> gix::open::Options {
 /// `open_options`, for discovery's trust levels.
 pub(super) fn discover_options() -> gix::sec::trust::Mapping<gix::open::Options> {
     let gix::sec::trust::Mapping { full, reduced } = gix::sec::trust::Mapping::<gix::open::Options>::default();
-    gix::sec::trust::Mapping { full: full.object_store_slots(ODB_SLOTS), reduced: reduced.object_store_slots(ODB_SLOTS) }
+    gix::sec::trust::Mapping {
+        full: full.object_store_slots(ODB_SLOTS),
+        reduced: reduced.object_store_slots(ODB_SLOTS),
+    }
 }
 
 /// Fewer than a quarter of `repo`'s object-store slots are free (`ODB_SLOTS`): time to reopen.
@@ -102,7 +106,13 @@ impl Api {
         let mut worktrees: std::collections::BTreeMap<PathBuf, PathBuf> = std::collections::BTreeMap::new();
         let canonical = |p: &Path| crate::platform::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         // The main worktree: gix lists only the linked ones. Its git dir is the common dir.
-        let main_root = gix::open(common_dir).ok().and_then(|m| m.workdir().map(Path::to_path_buf)).or_else(|| common_dir.file_name().is_some_and(|n| n == ".git").then(|| common_dir.parent().map(Path::to_path_buf)).flatten());
+        let main_root = gix::open(common_dir).ok().and_then(|m| m.workdir().map(Path::to_path_buf)).or_else(|| {
+            common_dir
+                .file_name()
+                .is_some_and(|n| n == ".git")
+                .then(|| common_dir.parent().map(Path::to_path_buf))
+                .flatten()
+        });
         if let Some(main_root) = main_root {
             worktrees.insert(canonical(common_dir), canonical(&main_root));
         }
@@ -123,11 +133,15 @@ impl Api {
         let stashes: Option<Vec<(String, String)>> = if common_dir.join("reftable").is_dir() {
             None
         } else {
-            crate::reflog::read_reflog(common_dir, "refs/stash").ok().map(|l| l.into_iter().map(|e| (e.new.to_string(), e.message)).collect())
+            crate::reflog::read_reflog(common_dir, "refs/stash")
+                .ok()
+                .map(|l| l.into_iter().map(|e| (e.new.to_string(), e.message)).collect())
         };
         // --- a recorded stash's commit, listed or not ---
         let objects = gix::open(common_dir).ok();
-        let exists = |oid: &str| objects.as_ref().zip(gix::ObjectId::from_hex(oid.as_bytes()).ok()).is_some_and(|(r, id)| r.has_object(id));
+        let exists = |oid: &str| {
+            objects.as_ref().zip(gix::ObjectId::from_hex(oid.as_bytes()).ok()).is_some_and(|(r, id)| r.has_object(id))
+        };
         for (git_dir, root) in worktrees {
             let store = crate::journal::JournalStore::new(&data, &git_dir, &root);
             if let Err(e) = store.update(|j| {
@@ -233,18 +247,36 @@ impl Api {
         let config = config_stamp(&common_dir);
         // One handle per repository: whichever worktree opens,
         // it's the handle of its common dir, and the summary names the worktree opened.
-        let summary = |id: u32, h: &RepoHandle| RepoSummary { id, path: h.workdir.display().to_string(), name: h.name.clone(), worktree: opened.display().to_string() };
-        let open = |repos: &HashMap<u32, Arc<RepoHandle>>| repos.iter().find(|(_, h)| h.common_dir == common_dir).map(|(&id, h)| (id, h.clone()));
+        let summary = |id: u32, h: &RepoHandle| RepoSummary {
+            id,
+            path: h.workdir.display().to_string(),
+            name: h.name.clone(),
+            worktree: opened.display().to_string(),
+        };
+        let open = |repos: &HashMap<u32, Arc<RepoHandle>>| {
+            repos.iter().find(|(_, h)| h.common_dir == common_dir).map(|(&id, h)| (id, h.clone()))
+        };
         if let Some((id, h)) = open(&self.repos.lock().expect("repos poisoned")) {
             return Ok(summary(id, &h));
         }
         // The handle lives in the main worktree; a bare main keeps the one opened. Read with git
         // itself (once per open, not per refresh): its ownership check (`safe.directory`) refuses
         // a repository owned by another user exactly as in a terminal.
-        let main = crate::worktree::list_worktrees_cli(&self.cli, &opened).await?.into_iter().find(|w| w.is_main && !w.bare && w.path.is_dir()).map(|w| crate::platform::fs::canonicalize(&w.path).unwrap_or(w.path));
+        let main = crate::worktree::list_worktrees_cli(&self.cli, &opened)
+            .await?
+            .into_iter()
+            .find(|w| w.is_main && !w.bare && w.path.is_dir())
+            .map(|w| crate::platform::fs::canonicalize(&w.path).unwrap_or(w.path));
         let workdir = main.unwrap_or_else(|| opened.clone());
-        let repo = if workdir == opened { repo } else { gix::ThreadSafeRepository::open_opts(&workdir, open_options()).map_err(crate::error::gix_err)? };
-        let name = workdir.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| workdir.display().to_string());
+        let repo = if workdir == opened {
+            repo
+        } else {
+            gix::ThreadSafeRepository::open_opts(&workdir, open_options()).map_err(crate::error::gix_err)?
+        };
+        let name = workdir
+            .file_name()
+            .map(|f| f.to_string_lossy().into_owned())
+            .unwrap_or_else(|| workdir.display().to_string());
         // Lock order: `repos`, then `write_locks` (nothing takes them the other way round).
         self.recover_journals(&workdir, &common_dir);
         let (id, h) = {
@@ -259,7 +291,9 @@ impl Api {
                 workdir,
                 name,
                 common_dir: common_dir.clone(),
-                wip: Arc::new(crate::snapshot::WipCache::watched_only().gated(self.writes_for(&common_dir).refresh_gate.clone())),
+                wip: Arc::new(
+                    crate::snapshot::WipCache::watched_only().gated(self.writes_for(&common_dir).refresh_gate.clone()),
+                ),
                 snapshot: Mutex::new(None),
                 walk: Arc::default(),
                 graphs: Arc::default(),
@@ -295,7 +329,12 @@ impl Api {
             .or_insert_with(|| {
                 let bus = self.bus.clone();
                 Arc::new(crate::write::queue::RepoWrites::new(move |repo, s| {
-                    bus.emit(AppEvent::QueueChanged { repo, running: s.running.clone(), queued: s.queued.clone(), stopped: s.stopped.clone() });
+                    bus.emit(AppEvent::QueueChanged {
+                        repo,
+                        running: s.running.clone(),
+                        queued: s.queued.clone(),
+                        stopped: s.stopped.clone(),
+                    });
                 }))
             })
             .clone()
@@ -305,7 +344,8 @@ impl Api {
     /// request that reads a worktree goes through this, so a UI bug or a crafted request can't
     /// point GitVolt at an arbitrary directory.
     pub(crate) async fn worktree_dir(&self, h: &RepoHandle, worktree: &str) -> Result<PathBuf, GbError> {
-        let invalid = || GbError::new(GbErrorKind::InvalidInput, format!("{worktree} is not a worktree of this repository"));
+        let invalid =
+            || GbError::new(GbErrorKind::InvalidInput, format!("{worktree} is not a worktree of this repository"));
         let wanted = crate::platform::fs::canonicalize(Path::new(worktree)).map_err(|_| invalid())?;
         // --- the main worktree needs no `worktree list` ---
         if crate::platform::fs::canonicalize(&h.workdir).is_ok_and(|w| w == wanted) {

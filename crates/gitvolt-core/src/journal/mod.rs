@@ -22,8 +22,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ts_rs::TS;
 
 pub use owner::{Owner, OwnerLock};
-pub(crate) use store::{lock_exclusive, write_private};
 pub use store::JournalStore;
+pub(crate) use store::{lock_exclusive, write_private};
 
 /// 2: kept stashes moved from the entries (`autostash`) to `Journal::kept` (v1 files migrate).
 /// 3: `EntryState::Paused`, `JournalEntry.paused`, `KeptReason::Paused`; v2 files load
@@ -408,7 +408,8 @@ impl JournalEntry {
     /// It holds git objects that expire with `gc.pruneExpire`.
     fn holds_objects(&self) -> bool {
         self.before.is_some() || self.after.is_some()
-    }}
+    }
+}
 
 /// What `run_write` knows when it writes an entry ahead.
 pub struct NewEntry {

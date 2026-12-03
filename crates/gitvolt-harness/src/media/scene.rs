@@ -1,6 +1,6 @@
 //! Backgrounds and HUD pieces for Orbital's scenes.
 
-use super::canvas::{bayer4, tone, Canvas, Dither};
+use super::canvas::{Canvas, Dither, bayer4, tone};
 use super::noise;
 use super::palette::{GOLD, SPACE, STEEL, TEAL};
 use super::rng::Rng;
@@ -9,7 +9,9 @@ use super::rng::Rng;
 pub fn sky(c: &mut Canvas, seed: u64) {
     for y in 0..c.h as i32 {
         for x in 0..c.w as i32 {
-            let t = 0.15 + 0.45 * y as f32 / c.h as f32 + 0.1 * (noise::fbm(seed, x as f32 / 90.0, y as f32 / 90.0, 2) - 0.5);
+            let t = 0.15
+                + 0.45 * y as f32 / c.h as f32
+                + 0.1 * (noise::fbm(seed, x as f32 / 90.0, y as f32 / 90.0, 2) - 0.5);
             c.set(x, y, tone(&SPACE[..3], t, x, y, Dither::Bayer));
         }
     }
@@ -95,7 +97,10 @@ mod tests {
         let mut c = Canvas::new(64, 64);
         sky(&mut c, 3);
         assert!(c.px.iter().all(|p| SPACE.contains(p)));
-        let mean = |rows: std::ops::Range<usize>| rows.clone().flat_map(|y| c.px[y * 64..y * 64 + 64].iter().map(|&p| p as f32)).sum::<f32>() / (rows.len() * 64) as f32;
+        let mean = |rows: std::ops::Range<usize>| {
+            rows.clone().flat_map(|y| c.px[y * 64..y * 64 + 64].iter().map(|&p| p as f32)).sum::<f32>()
+                / (rows.len() * 64) as f32
+        };
         assert!(mean(48..64) > mean(0..16));
     }
 

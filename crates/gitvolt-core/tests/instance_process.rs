@@ -3,7 +3,7 @@
 //! this test binary re-run as `helper` (ignored, so it never runs on its own), always against
 //! temp runtime and config dirs: never the user's own instance.
 
-use gitvolt_core::instance::{claim, instance_paths, Claim};
+use gitvolt_core::instance::{Claim, claim, instance_paths};
 use std::io::BufRead;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -88,7 +88,10 @@ fn a_killed_instances_socket_is_taken_over() {
     let rt = tempfile::tempdir().unwrap();
     let cfg = rt.path().join("cfg");
     let mut child = spawn_helper(rt.path(), &cfg, "hold");
-    let found = std::io::BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok).find(|l| l.contains(PRIMARY_MARK));
+    let found = std::io::BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+        .find(|l| l.contains(PRIMARY_MARK));
     assert!(found.is_some(), "the helper became the first instance");
     child.kill().unwrap();
     child.wait().unwrap();

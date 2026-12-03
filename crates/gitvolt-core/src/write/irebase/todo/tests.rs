@@ -9,7 +9,13 @@ fn oid(c: char) -> String {
 /// Row `c` ("C" for 'c'), its message "C\n", authored at a distinct time.
 fn row(c: char, action: A) -> PlannedRow {
     let s = c.to_ascii_uppercase();
-    PlannedRow { oid: oid(c), action, message: None, original: format!("{s}\n"), guard: format!("ada@example.com {} {s}", c as u32) }
+    PlannedRow {
+        oid: oid(c),
+        action,
+        message: None,
+        original: format!("{s}\n"),
+        guard: format!("ada@example.com {} {s}", c as u32),
+    }
 }
 
 fn chip(branch: &str, at: ChipAt) -> ChipPlan {
@@ -19,7 +25,15 @@ fn chip(branch: &str, at: ChipAt) -> ChipPlan {
 /// Rows newest first; branches `a`, `b`, `c` (the rebased one) at rows 'a', 'b', 'c'.
 fn plan(rows: Vec<PlannedRow>, chips: Vec<ChipPlan>) -> TodoPlan {
     let tips = [("a", 'a'), ("b", 'b'), ("c", 'c')].iter().map(|(b, c)| (b.to_string(), oid(*c))).collect();
-    TodoPlan { branch: "c".into(), base: oid('0'), rows, chips, tips, locked: Default::default(), dir: "/data dir/s1".into() }
+    TodoPlan {
+        branch: "c".into(),
+        base: oid('0'),
+        rows,
+        chips,
+        tips,
+        locked: Default::default(),
+        dir: "/data dir/s1".into(),
+    }
 }
 
 /// The todo's lines after its header comment.
@@ -46,10 +60,16 @@ fn a_reword_amends_through_its_guarded_script() {
     b.message = Some("B, reworded\n\nBody".into());
     let t = build(&plan(vec![row('c', A::Pick), b, row('a', A::Pick)], vec![])).unwrap();
     assert_eq!(body(&t), [pick('a'), pick('b'), EXEC_1.to_string(), pick('c')]);
-    let file = |name: &str| t.files.iter().find(|(p, _)| p.ends_with(name)).unwrap_or_else(|| panic!("{name}")).1.clone();
+    let file =
+        |name: &str| t.files.iter().find(|(p, _)| p.ends_with(name)).unwrap_or_else(|| panic!("{name}")).1.clone();
     assert_eq!(file("1.msg"), "B, reworded\n\nBody\n");
     let script = file("1.sh");
-    assert!(script.contains("[ \"$(git log -1 --no-show-signature --format='%ae %at %s')\" = 'ada@example.com 98 B' ] || exit 0"), "{script}");
+    assert!(
+        script.contains(
+            "[ \"$(git log -1 --no-show-signature --format='%ae %at %s')\" = 'ada@example.com 98 B' ] || exit 0"
+        ),
+        "{script}"
+    );
     assert!(script.contains("exec git commit -q --amend --only --allow-empty -F '/data dir/s1/1.msg'"), "{script}");
 }
 
@@ -69,7 +89,14 @@ fn a_squash_group_merges_its_messages_and_skips_fixups_and_drops() {
     let t = build(&plan(rows, vec![])).unwrap();
     assert_eq!(
         body(&t),
-        [pick('a'), format!("fixup {} B", oid('b')), format!("# dropped {} C", oid('c')), format!("fixup {} D", oid('d')), format!("fixup {} E", oid('e')), EXEC_1.to_string()]
+        [
+            pick('a'),
+            format!("fixup {} B", oid('b')),
+            format!("# dropped {} C", oid('c')),
+            format!("fixup {} D", oid('d')),
+            format!("fixup {} E", oid('e')),
+            EXEC_1.to_string()
+        ]
     );
     assert_eq!(t.files.iter().find(|(p, _)| p.ends_with("1.msg")).unwrap().1, "A\n\nB\n\nE\n");
     // The script guards on the target's author and subject: after the fixups HEAD keeps A's.
@@ -167,9 +194,17 @@ fn deletes_new_branches_and_locked_chips() {
     assert!(err(vec![chip("gone", ChipAt::Row(oid('a')))], &[]).unwrap_err().contains("doesn't exist"));
     assert!(err(vec![chip("a", ChipAt::Row(oid('9')))], &[]).unwrap_err().contains("isn't one of the rebased commits"));
     // A locked chip on its own tip stays where it is, with no line; anything else is refused.
-    assert_eq!(err(vec![chip("a", ChipAt::Row(oid('a')))], &[("a", "checked out in /w")]).unwrap(), [pick('a'), pick('b'), pick('c')]);
-    assert_eq!(err(vec![chip("a", ChipAt::Delete)], &[("a", "checked out in /w")]).unwrap_err(), "a can't move: checked out in /w");
-    assert!(err(vec![chip("b", ChipAt::Row(oid('b'))), chip("b", ChipAt::Delete)], &[]).unwrap_err().contains("two chips"));
+    assert_eq!(
+        err(vec![chip("a", ChipAt::Row(oid('a')))], &[("a", "checked out in /w")]).unwrap(),
+        [pick('a'), pick('b'), pick('c')]
+    );
+    assert_eq!(
+        err(vec![chip("a", ChipAt::Delete)], &[("a", "checked out in /w")]).unwrap_err(),
+        "a can't move: checked out in /w"
+    );
+    assert!(
+        err(vec![chip("b", ChipAt::Row(oid('b'))), chip("b", ChipAt::Delete)], &[]).unwrap_err().contains("two chips")
+    );
 }
 
 /// Stay: no line, no delete, locked or not; a branch that doesn't exist is refused.
@@ -189,16 +224,31 @@ fn a_stay_chip_gets_no_line() {
 /// gets no line, and anywhere else, Delete or a second chip is refused.
 #[test]
 fn the_rebased_branchs_chip_stays_on_top() {
-    let run = |rows: Vec<PlannedRow>, chips: Vec<ChipPlan>| build(&plan(rows, chips)).map(|t| body(&t)).map_err(|e| e.message);
+    let run = |rows: Vec<PlannedRow>, chips: Vec<ChipPlan>| {
+        build(&plan(rows, chips)).map(|t| body(&t)).map_err(|e| e.message)
+    };
     let picks = || vec![row('c', A::Pick), row('b', A::Pick), row('a', A::Pick)];
     assert_eq!(run(picks(), vec![chip("c", ChipAt::Row(oid('c')))]).unwrap(), [pick('a'), pick('b'), pick('c')]);
     // The effective top: a dropped or folded newest row belongs to the last group.
-    assert!(run(vec![row('c', A::Drop), row('b', A::Pick), row('a', A::Pick)], vec![chip("c", ChipAt::Row(oid('c')))]).is_ok());
-    assert!(run(vec![row('c', A::Fixup), row('b', A::Pick), row('a', A::Pick)], vec![chip("c", ChipAt::Row(oid('b')))]).is_ok());
+    assert!(
+        run(vec![row('c', A::Drop), row('b', A::Pick), row('a', A::Pick)], vec![chip("c", ChipAt::Row(oid('c')))])
+            .is_ok()
+    );
+    assert!(
+        run(vec![row('c', A::Fixup), row('b', A::Pick), row('a', A::Pick)], vec![chip("c", ChipAt::Row(oid('b')))])
+            .is_ok()
+    );
     for at in [ChipAt::Row(oid('b')), ChipAt::Row(oid('0')), ChipAt::Delete, ChipAt::New(oid('c'))] {
-        assert_eq!(run(picks(), vec![chip("c", at)]).unwrap_err(), "c is the rebased branch: it stays on the top commit");
+        assert_eq!(
+            run(picks(), vec![chip("c", at)]).unwrap_err(),
+            "c is the rebased branch: it stays on the top commit"
+        );
     }
-    assert!(run(picks(), vec![chip("c", ChipAt::Row(oid('c'))), chip("c", ChipAt::Row(oid('c')))]).unwrap_err().contains("two chips"));
+    assert!(
+        run(picks(), vec![chip("c", ChipAt::Row(oid('c'))), chip("c", ChipAt::Row(oid('c')))])
+            .unwrap_err()
+            .contains("two chips")
+    );
 }
 
 #[test]

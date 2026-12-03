@@ -1,9 +1,9 @@
 use crate::api::Api;
 use crate::error::GbErrorKind;
-use crate::testing::state::RepoState;
 use crate::testing::TestRepo;
+use crate::testing::state::RepoState;
 use crate::write::test_support::{api, call, journal_step, open, repo, wt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 async fn discard(api: &Api, id: u32, r: &TestRepo, scope: Value) -> Result<Value, crate::error::GbError> {
@@ -23,7 +23,11 @@ fn modes(r: &TestRepo) -> BTreeMap<String, u32> {
             if m.is_dir() {
                 walk(root, &p, out);
             } else {
-                let mode = if m.file_type().is_symlink() { 0o120000 } else { 0o100000 | (crate::platform::fs::mode(&m) & 0o7777) };
+                let mode = if m.file_type().is_symlink() {
+                    0o120000
+                } else {
+                    0o100000 | (crate::platform::fs::mode(&m) & 0o7777)
+                };
                 out.insert(p.strip_prefix(root).unwrap().display().to_string(), mode);
             }
         }
@@ -110,7 +114,8 @@ async fn discarding_an_image_format_change_round_trips() {
     r.write_bytes("img/shot.webp", b"RIFF\0\0\0\0WEBP\0webp-bytes");
     let api = api(data.path());
     let id = open(&api, &r).await;
-    round_trip(&api, id, &r, json!({ "kind": "paths", "paths": ["img/shot.webp", "img/shot.png"] }), "discard 2 files").await;
+    round_trip(&api, id, &r, json!({ "kind": "paths", "paths": ["img/shot.webp", "img/shot.png"] }), "discard 2 files")
+        .await;
     assert_eq!(r.git(&["status", "--porcelain"]), "", "after the redo: the old image is back and the new one gone");
 }
 
@@ -258,7 +263,11 @@ async fn a_filtered_file_discards_lines_through_its_filter() {
     let id = open(&api, &r).await;
     let scope = json!({ "kind": "patch", "path": "x.up", "selection": { "kind": "lines", "old": [], "new": [{ "start": 4, "end": 4 }] }, "base": base(&r, "x.up") });
     round_trip(&api, id, &r, scope, "discard 1 line in x.up").await;
-    assert_eq!(std::fs::read_to_string(r.path().join("x.up")).unwrap(), "one\ntwo\nthree\n", "smudged back to lower case");
+    assert_eq!(
+        std::fs::read_to_string(r.path().join("x.up")).unwrap(),
+        "one\ntwo\nthree\n",
+        "smudged back to lower case"
+    );
 }
 
 #[tokio::test]
@@ -271,7 +280,14 @@ async fn a_stale_patch_discard_changes_nothing() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let before = RepoState::capture(&r);
-    let err = discard(&api, id, &r, json!({ "kind": "patch", "path": "a.txt", "selection": { "kind": "hunks", "hunks": [0] }, "base": shown })).await.unwrap_err();
+    let err = discard(
+        &api,
+        id,
+        &r,
+        json!({ "kind": "patch", "path": "a.txt", "selection": { "kind": "hunks", "hunks": [0] }, "base": shown }),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(err.kind, crate::error::GbErrorKind::Stale);
     assert_eq!(RepoState::capture(&r), before);
     let j = call(&api, "journalState", json!({ "repo": id, "worktree": wt(r.path()) })).await.unwrap();
@@ -289,7 +305,9 @@ async fn awkward_paths_discard_literally() {
     r.write("keep.txt", "a glob must not reach me\n");
     let api = api(data.path());
     let id = open(&api, &r).await;
-    discard(&api, id, &r, json!({ "kind": "paths", "paths": ["*.txt", "sp ace.txt", "-dash.txt", "é.txt"] })).await.unwrap();
+    discard(&api, id, &r, json!({ "kind": "paths", "paths": ["*.txt", "sp ace.txt", "-dash.txt", "é.txt"] }))
+        .await
+        .unwrap();
     assert!(r.path().join("keep.txt").exists());
     assert!(!r.path().join("*.txt").exists() && !r.path().join("-dash.txt").exists());
     journal_step(&api, id, r.path(), "undo").await.unwrap();
@@ -307,7 +325,10 @@ async fn hunk_and_line_staging_round_trip_through_staging_undo() {
     r.write("f.txt", &thirty(&[3, 20]));
     let api = api(data.path());
     let id = open(&api, &r).await;
-    for selection in [json!({ "kind": "hunks", "hunks": [1] }), json!({ "kind": "lines", "old": [{ "start": 3, "end": 3 }], "new": [] })] {
+    for selection in [
+        json!({ "kind": "hunks", "hunks": [1] }),
+        json!({ "kind": "lines", "old": [{ "start": 3, "end": 3 }], "new": [] }),
+    ] {
         let before = RepoState::capture(&r);
         call(&api, "stagePatch", json!({ "repo": id, "worktree": wt(r.path()), "path": "f.txt", "staged": false, "selection": selection, "base": base(&r, "f.txt") })).await.unwrap();
         let after = RepoState::capture(&r);
@@ -457,10 +478,21 @@ async fn modes_round_trip() {
     chmod(&r, "secret.txt", 0o600);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    round_trip(&api, id, &r, json!({ "kind": "paths", "paths": ["tool.sh", "a.txt", "secret.txt"] }), "discard 3 files").await;
+    round_trip(
+        &api,
+        id,
+        &r,
+        json!({ "kind": "paths", "paths": ["tool.sh", "a.txt", "secret.txt"] }),
+        "discard 3 files",
+    )
+    .await;
     assert_eq!(modes(&r)["a.txt"] & 0o111, 0, "the chmod is discarded");
     journal_step(&api, id, r.path(), "undo").await.unwrap();
-    assert_eq!((modes(&r)["secret.txt"], modes(&r)["tool.sh"], modes(&r)["a.txt"]), (0o100600, 0o100755, 0o100755), "full modes come back");
+    assert_eq!(
+        (modes(&r)["secret.txt"], modes(&r)["tool.sh"], modes(&r)["a.txt"]),
+        (0o100600, 0o100755, 0o100755),
+        "full modes come back"
+    );
 }
 
 /// With `core.fileMode=false` git keeps no exec bit, but the snapshot's own record does.
@@ -561,7 +593,9 @@ async fn an_intent_to_add_file_is_refused() {
     let id = open(&api, &r).await;
     let before = RepoState::capture(&r);
     let patch = json!({ "kind": "patch", "path": "n.txt", "selection": { "kind": "hunks", "hunks": [0] }, "base": base(&r, "n.txt") });
-    for scope in [json!({ "kind": "paths", "paths": ["n.txt"] }), patch, json!({ "kind": "unstaged" }), json!({ "kind": "all" })] {
+    for scope in
+        [json!({ "kind": "paths", "paths": ["n.txt"] }), patch, json!({ "kind": "unstaged" }), json!({ "kind": "all" })]
+    {
         let err = discard(&api, id, &r, scope.clone()).await.unwrap_err();
         assert_eq!(err.kind, crate::error::GbErrorKind::InvalidInput, "{scope}: {}", err.message);
         assert!(err.message.contains("n.txt"), "{}", err.message);
@@ -592,7 +626,13 @@ async fn a_tracked_file_in_an_ignored_folder_round_trips() {
 fn make_repo(dir: &std::path::Path, file: &str) {
     std::fs::create_dir_all(dir).unwrap();
     let g = |args: &[&str]| {
-        let out = std::process::Command::new("git").current_dir(dir).envs(crate::testing::isolated_git_env()).args(["-c", "user.name=x", "-c", "user.email=x@x", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+        let out = std::process::Command::new("git")
+            .current_dir(dir)
+            .envs(crate::testing::isolated_git_env())
+            .args(["-c", "user.name=x", "-c", "user.email=x@x", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap();
         assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
     };
     g(&["init", "-q", "-b", "main"]);
@@ -606,7 +646,9 @@ fn make_repo(dir: &std::path::Path, file: &str) {
 #[tokio::test]
 async fn a_repository_where_a_deleted_file_was_is_refused() {
     for gitfile in [false, true] {
-        for scope in [json!({ "kind": "paths", "paths": ["d"] }), json!({ "kind": "unstaged" }), json!({ "kind": "all" })] {
+        for scope in
+            [json!({ "kind": "paths", "paths": ["d"] }), json!({ "kind": "unstaged" }), json!({ "kind": "all" })]
+        {
             let data = tempfile::tempdir().unwrap();
             let r = repo();
             r.write("d", "tracked d\n");
@@ -617,7 +659,8 @@ async fn a_repository_where_a_deleted_file_was_is_refused() {
             if gitfile {
                 make_repo(&ext.path().join("x"), "e.txt");
                 std::fs::create_dir_all(r.path().join("d")).unwrap();
-                std::fs::write(r.path().join("d/.git"), format!("gitdir: {}\n", ext.path().join("x/.git").display())).unwrap();
+                std::fs::write(r.path().join("d/.git"), format!("gitdir: {}\n", ext.path().join("x/.git").display()))
+                    .unwrap();
                 std::fs::write(r.path().join("d/e.txt"), "uncommitted work in d\n").unwrap();
             } else {
                 make_repo(&r.path().join("d"), "e.txt");
@@ -627,7 +670,11 @@ async fn a_repository_where_a_deleted_file_was_is_refused() {
             let id = open(&api, &r).await;
             let before = RepoState::capture(&r);
             let err = discard(&api, id, &r, scope.clone()).await.unwrap_err();
-            assert_eq!((err.kind, err.message.as_str()), (crate::error::GbErrorKind::InvalidInput, "d is a repository in the way: move it first"), "gitfile={gitfile} {scope}");
+            assert_eq!(
+                (err.kind, err.message.as_str()),
+                (crate::error::GbErrorKind::InvalidInput, "d is a repository in the way: move it first"),
+                "gitfile={gitfile} {scope}"
+            );
             assert!(r.path().join("d/.git").exists() && r.path().join("d/e.txt").exists(), "gitfile={gitfile} {scope}");
             assert_eq!(RepoState::capture(&r), before, "gitfile={gitfile} {scope}");
         }
@@ -651,7 +698,11 @@ async fn a_dirty_submodule_beside_an_edit_discards_and_round_trips() {
         let label = if scope == "all" { "discard all changes" } else { "discard unstaged changes" };
         round_trip(&api, id, &r, json!({ "kind": scope }), label).await;
         assert_eq!(std::fs::read_to_string(r.path().join("a.txt")).unwrap(), "a\n", "{scope}");
-        assert_eq!(std::fs::read_to_string(r.path().join("emb/e.txt")).unwrap(), "dirty inside\n", "{scope}: never inside");
+        assert_eq!(
+            std::fs::read_to_string(r.path().join("emb/e.txt")).unwrap(),
+            "dirty inside\n",
+            "{scope}: never inside"
+        );
     }
     // Named alone, the submodule's row says why nothing can be discarded there.
     let data = tempfile::tempdir().unwrap();
@@ -709,7 +760,10 @@ async fn a_folder_replaced_by_a_symlink_is_refused() {
             let api = api(data.path());
             let id = open(&api, &r).await;
             let err = discard(&api, id, &r, scope.clone()).await.unwrap_err();
-            assert_eq!(err.message, "s is a symbolic link where a folder of s/f.txt was: move it first", "unborn={unborn} {scope}");
+            assert_eq!(
+                err.message, "s is a symbolic link where a folder of s/f.txt was: move it first",
+                "unborn={unborn} {scope}"
+            );
             assert_eq!(std::fs::read_to_string(ext.path().join("f.txt")).unwrap(), "OUTSIDE\n");
         }
     }
@@ -732,14 +786,22 @@ async fn undo_after_head_moved_asks_then_undo_anyway_restores() {
     let before = RepoState::capture(&r);
     let asked = journal_step(&api, id, r.path(), "undo").await.unwrap();
     assert_eq!(asked["outcome"]["status"], "moved", "{asked}");
-    assert_eq!((asked["outcome"]["refs"][0]["name"].as_str(), asked["outcome"]["refs"][0]["actual"].as_str()), (Some("HEAD"), Some(head.as_str())));
+    assert_eq!(
+        (asked["outcome"]["refs"][0]["name"].as_str(), asked["outcome"]["refs"][0]["actual"].as_str()),
+        (Some("HEAD"), Some(head.as_str()))
+    );
     // HEAD stays where it is; the prompt never says the undo moves it.
-    assert_eq!((asked["outcome"]["refs"][0]["target"].as_str(), asked["outcome"]["refs"][0]["stays"].as_bool()), (Some(head.as_str()), Some(true)));
+    assert_eq!(
+        (asked["outcome"]["refs"][0]["target"].as_str(), asked["outcome"]["refs"][0]["stays"].as_bool()),
+        (Some(head.as_str()), Some(true))
+    );
     assert_eq!(RepoState::capture(&r), before, "asking changes nothing");
     let state = call(&api, "journalState", json!({ "repo": id, "worktree": wt(r.path()) })).await.unwrap();
     let entry = state["undo"]["entry"].as_u64().unwrap();
     let shown = asked["outcome"]["refs"][0]["actual"].clone();
-    call(&api, "undo", json!({ "repo": id, "worktree": wt(r.path()), "entry": entry, "confirm": { "HEAD": shown } })).await.unwrap();
+    call(&api, "undo", json!({ "repo": id, "worktree": wt(r.path()), "entry": entry, "confirm": { "HEAD": shown } }))
+        .await
+        .unwrap();
     assert_eq!(std::fs::read_to_string(r.path().join("a.txt")).unwrap(), "a edited\n", "undone anyway");
     assert_eq!(r.git(&["rev-parse", "HEAD"]), head, "HEAD itself never moves");
 }
@@ -762,8 +824,16 @@ async fn undo_after_a_branch_switch_asks_by_branch() {
         (m["expected"].as_str(), m["actual"].as_str(), m["target"].as_str(), m["stays"].as_bool()),
         (Some("refs/heads/main"), Some("refs/heads/feature"), Some("refs/heads/feature"), Some(true))
     );
-    let entry = call(&api, "journalState", json!({ "repo": id, "worktree": wt(r.path()) })).await.unwrap()["undo"]["entry"].clone();
-    let done = call(&api, "undo", json!({ "repo": id, "worktree": wt(r.path()), "entry": entry, "confirm": { "HEAD": m["actual"] } })).await.unwrap();
+    let entry =
+        call(&api, "journalState", json!({ "repo": id, "worktree": wt(r.path()) })).await.unwrap()["undo"]["entry"]
+            .clone();
+    let done = call(
+        &api,
+        "undo",
+        json!({ "repo": id, "worktree": wt(r.path()), "entry": entry, "confirm": { "HEAD": m["actual"] } }),
+    )
+    .await
+    .unwrap();
     assert_eq!(done["outcome"]["status"], "done", "{done}");
     assert_eq!(std::fs::read_to_string(r.path().join("a.txt")).unwrap(), "a edited\n");
     assert_eq!(r.git(&["rev-parse", "--symbolic-full-name", "HEAD"]), "refs/heads/feature", "HEAD stays");
@@ -779,7 +849,11 @@ async fn the_label_counts_what_plan_found() {
     let id = open(&api, &r).await;
     let h = api.handle(id).unwrap();
     let root = crate::platform::fs::canonicalize(r.path()).unwrap();
-    let d = super::Discard { scope: super::DiscardScope::Paths { paths: vec!["dir".into()] }, label: std::sync::Mutex::new("discard dir".into()), targets: std::sync::Mutex::new(None) };
+    let d = super::Discard {
+        scope: super::DiscardScope::Paths { paths: vec!["dir".into()] },
+        label: std::sync::Mutex::new("discard dir".into()),
+        targets: std::sync::Mutex::new(None),
+    };
     let before = crate::write::Before { head: Default::default(), refs: Default::default(), in_progress: None };
     let pre = crate::write::Pre { api: &api, h: &h, root: &root, expect: &Default::default(), before: &before };
     d.plan(&pre).await.unwrap();

@@ -17,11 +17,11 @@ use gitvolt_forge::endpoints::HostEndpoints;
 use gitvolt_forge::gravatar::Gravatar;
 use gitvolt_forge::tokens::FileTokenStore;
 use gitvolt_harness::fake_forge::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 async fn call(api: &Api, v: Value) -> Value {
@@ -83,7 +83,8 @@ async fn details_latency() {
         return;
     };
     let commits: usize = std::env::var("GITVOLT_LATENCY_COMMITS").ok().and_then(|n| n.parse().ok()).unwrap_or(300);
-    let net = Duration::from_millis(std::env::var("GITVOLT_LATENCY_NET_MS").ok().and_then(|n| n.parse().ok()).unwrap_or(150));
+    let net =
+        Duration::from_millis(std::env::var("GITVOLT_LATENCY_NET_MS").ok().and_then(|n| n.parse().ok()).unwrap_or(150));
     let tmp = tempfile::tempdir().unwrap();
     let gnupg = tmp.path().join("gnupg");
     std::fs::create_dir_all(&gnupg).unwrap();
@@ -92,8 +93,15 @@ async fn details_latency() {
     env.push(("GNUPGHOME".into(), gnupg.clone().into()));
 
     let forge = FakeForge::start().await;
-    let overrides = std::collections::HashMap::from([(GITHUB_HOST.to_string(), HostEndpoints { api: forge.github_api(), web: forge.github_web(), avatars: Some(forge.github_avatars()) })]);
-    let connector = Arc::new(Forge::new(ForgeConfig { overrides, only_overrides: true, avatar_dir: Some(tmp.path().join("forge-avatars")) }));
+    let overrides = std::collections::HashMap::from([(
+        GITHUB_HOST.to_string(),
+        HostEndpoints { api: forge.github_api(), web: forge.github_web(), avatars: Some(forge.github_avatars()) },
+    )]);
+    let connector = Arc::new(Forge::new(ForgeConfig {
+        overrides,
+        only_overrides: true,
+        avatar_dir: Some(tmp.path().join("forge-avatars")),
+    }));
     let (gravatar_base, gravatar_hits) = slow_gravatar(net);
     let gravatar: Arc<dyn AvatarProvider> = Arc::new(Gravatar::new(tmp.path().join("avatars"), gravatar_base));
     let log = Arc::new(CommandLog::new(100_000));
@@ -104,7 +112,11 @@ async fn details_latency() {
         .with_forge(connector, Arc::new(FileTokenStore::new(tmp.path().join("tokens"))));
     let id = call(&api, json!({"method": "openRepo", "params": {"path": repo}})).await["id"].as_u64().unwrap();
 
-    let out = std::process::Command::new("git").args(["-C", &repo, "rev-list", "--all", "-n", &commits.to_string()]).env("GIT_OPTIONAL_LOCKS", "0").output().unwrap();
+    let out = std::process::Command::new("git")
+        .args(["-C", &repo, "rev-list", "--all", "-n", &commits.to_string()])
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .output()
+        .unwrap();
     let ids: Vec<String> = String::from_utf8(out.stdout).unwrap().lines().map(str::to_string).collect();
     println!("\n== {} commits of {repo}; avatar network latency {} ms", ids.len(), net.as_millis());
 
@@ -155,7 +167,12 @@ async fn details_latency() {
     uniq.sort();
     uniq.dedup();
     let noreply = uniq.iter().filter(|e| e.ends_with("noreply.github.com") || *e == "noreply@github.com").count();
-    println!("details-only people: {} asks, {} distinct emails ({} GitHub noreply forms)", people.len(), uniq.len(), noreply);
+    println!(
+        "details-only people: {} asks, {} distinct emails ({} GitHub noreply forms)",
+        people.len(),
+        uniq.len(),
+        noreply
+    );
 
     for forge_on in [false, true] {
         if forge_on {
@@ -174,15 +191,29 @@ async fn details_latency() {
         println!("-- {label}");
         stats("  avatar, first ask (per distinct email)", cold);
         stats("  avatar, second ask", warm);
-        println!("  gravatar requests {}, forge requests {}", gravatar_hits.load(Ordering::SeqCst) - hits0, forge.requests().len() - forge0);
+        println!(
+            "  gravatar requests {}, forge requests {}",
+            gravatar_hits.load(Ordering::SeqCst) - hits0,
+            forge.requests().len() - forge0
+        );
 
         // The graph's queue: 4 unknown emails in flight on the network, then one already-cached
         // details email.
         let api_ref = &api;
-        let busy: Vec<_> = (0..4).map(|n| async move { call(api_ref, json!({"method": "avatar", "params": {"email": format!("graph-{forge_on}-{n}@example.com")}})).await }).collect();
+        let busy: Vec<_> = (0..4)
+            .map(|n| async move {
+                call(
+                    api_ref,
+                    json!({"method": "avatar", "params": {"email": format!("graph-{forge_on}-{n}@example.com")}}),
+                )
+                .await
+            })
+            .collect();
         let probe = async {
             tokio::time::sleep(Duration::from_millis(5)).await;
-            timed(api_ref, json!({"method": "avatar", "params": {"email": uniq.first().cloned().unwrap_or_default()}})).await.0
+            timed(api_ref, json!({"method": "avatar", "params": {"email": uniq.first().cloned().unwrap_or_default()}}))
+                .await
+                .0
         };
         let (_, t) = tokio::join!(futures_util::future::join_all(busy), probe);
         println!("  a cached details email while 4 graph emails wait on the network: {:.2} ms", ms(t));

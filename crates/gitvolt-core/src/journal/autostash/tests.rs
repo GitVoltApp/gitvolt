@@ -2,18 +2,27 @@ use super::*;
 use crate::api::Request;
 use crate::git::GitCli;
 use crate::log::CommandLog;
-use crate::testing::{isolated_git_env, TestRepo};
+use crate::testing::{TestRepo, isolated_git_env};
 use crate::write::test_intents::{self, TestIntent};
 use crate::write::types::{Confirm, Expect};
 use std::path::Path;
 use std::sync::Arc;
 
 fn api(data: &Path) -> Api {
-    Api::new(GitCli::new(Arc::new(CommandLog::new(500))).with_env(isolated_git_env()), None).with_data_dir(data.to_path_buf())
+    Api::new(GitCli::new(Arc::new(CommandLog::new(500))).with_env(isolated_git_env()), None)
+        .with_data_dir(data.to_path_buf())
 }
 
 fn lines(n: usize, edits: &[(usize, &str)]) -> String {
-    (1..=n).map(|i| edits.iter().find(|(at, _)| *at == i).map(|(_, s)| format!("{s}\n")).unwrap_or_else(|| format!("line {i}\n"))).collect()
+    (1..=n)
+        .map(|i| {
+            edits
+                .iter()
+                .find(|(at, _)| *at == i)
+                .map(|(_, s)| format!("{s}\n"))
+                .unwrap_or_else(|| format!("line {i}\n"))
+        })
+        .collect()
 }
 
 /// main: a, b (12 lines), d (20 lines). other: d's line 20 changed, and a.txt's first line.
@@ -34,7 +43,8 @@ fn repo() -> TestRepo {
 }
 
 async fn open(api: &Api, r: &TestRepo) -> u32 {
-    api.dispatch(Request::OpenRepo { path: r.path().display().to_string() }).await.unwrap()["id"].as_u64().unwrap() as u32
+    api.dispatch(Request::OpenRepo { path: r.path().display().to_string() }).await.unwrap()["id"].as_u64().unwrap()
+        as u32
 }
 
 fn wt(r: &TestRepo) -> String {
@@ -42,7 +52,14 @@ fn wt(r: &TestRepo) -> String {
 }
 
 async fn switch(api: &Api, id: u32, r: &TestRepo, branch: &str, autostash: bool) -> Result<serde_json::Value, GbError> {
-    test_intents::run(api, id, &wt(r), Expect::default(), TestIntent::Switch { branch: branch.into(), confirm: Confirm { autostash }, create: false }).await
+    test_intents::run(
+        api,
+        id,
+        &wt(r),
+        Expect::default(),
+        TestIntent::Switch { branch: branch.into(), confirm: Confirm { autostash }, create: false },
+    )
+    .await
 }
 
 fn stashes(r: &TestRepo) -> String {
@@ -63,7 +80,8 @@ async fn the_staged_split_survives_an_autostashed_checkout() {
     r.write("b.txt", &lines(12, &[(1, "b staged"), (12, "b unstaged")]));
     r.write("c.txt", "untracked\n");
     r.write("d.txt", &lines(20, &[(1, "mine")]));
-    let split = |r: &TestRepo| (r.git(&["diff", "--cached", "--", "a.txt", "b.txt"]), r.git(&["diff", "--", "a.txt", "b.txt"]));
+    let split =
+        |r: &TestRepo| (r.git(&["diff", "--cached", "--", "a.txt", "b.txt"]), r.git(&["diff", "--", "a.txt", "b.txt"]));
     let before = split(&r);
     let api = api(data.path());
     let id = open(&api, &r).await;
@@ -71,7 +89,11 @@ async fn the_staged_split_survives_an_autostashed_checkout() {
     assert_eq!(r.git(&["rev-parse", "--abbrev-ref", "HEAD"]), "other");
     assert_eq!(split(&r), before, "the staged/unstaged split comes back (--index)");
     assert_eq!(std::fs::read_to_string(r.path().join("c.txt")).unwrap(), "untracked\n");
-    assert_eq!(std::fs::read_to_string(r.path().join("d.txt")).unwrap(), lines(20, &[(1, "mine"), (20, "other")]), "merged onto the target");
+    assert_eq!(
+        std::fs::read_to_string(r.path().join("d.txt")).unwrap(),
+        lines(20, &[(1, "mine"), (20, "other")]),
+        "merged onto the target"
+    );
     assert_eq!(stashes(&r), "", "a clean restore drops the stash");
     assert!(res["journal"]["banners"].as_array().unwrap().is_empty());
 }
@@ -90,7 +112,13 @@ async fn the_plan_reuses_the_move_checks_diff_of_the_same_two_trees() {
     // A made-up diff that says b.txt changes: only a reused one makes the overlap.
     let plan = |from: gix::ObjectId| {
         let moved = Some(precheck::Moved { from, to: other, paths: ["b.txt".to_string()].into() });
-        let spec = AutostashSpec { rule: AutostashRule::Overlap, target: Some(other), op: "checkout other".into(), target_name: Some("other".into()), moved };
+        let spec = AutostashSpec {
+            rule: AutostashRule::Overlap,
+            target: Some(other),
+            op: "checkout other".into(),
+            target_name: Some("other".into()),
+            moved,
+        };
         let (api, root, tmp) = (&api, root.clone(), data.path().to_path_buf());
         async move { plan(api, &root, &tmp, &spec).await.unwrap().is_some() }
     };
@@ -118,7 +146,16 @@ async fn an_autostashed_rebase_restores_everything_with_two_status_reads() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let from = api.command_log().next_id();
-    let go = Request::Integrate { repo: id, worktree: wt(&r), kind: crate::write::integrate::IntegrateKind::Rebase, target: "other".into(), update_refs: None, ff_only: None, expect: Expect::default(), confirm: Confirm { autostash: true } };
+    let go = Request::Integrate {
+        repo: id,
+        worktree: wt(&r),
+        kind: crate::write::integrate::IntegrateKind::Rebase,
+        target: "other".into(),
+        update_refs: None,
+        ff_only: None,
+        expect: Expect::default(),
+        confirm: Confirm { autostash: true },
+    };
     let res = api.dispatch(go).await.unwrap();
     assert_eq!(res["outcome"]["status"], "done");
     assert_eq!(r.git(&["log", "-1", "--format=%s", "HEAD~"]), "other edits d", "rebased");
@@ -126,7 +163,8 @@ async fn an_autostashed_rebase_restores_everything_with_two_status_reads() {
     assert_eq!(std::fs::read_to_string(r.path().join("c.txt")).unwrap(), "untracked\n");
     assert_eq!(stashes(&r), "", "a clean restore drops the stash");
     assert!(res["journal"]["banners"].as_array().unwrap().is_empty());
-    let ran: Vec<String> = api.command_log().entries().iter().filter(|e| e.id > from).map(|e| e.args.join(" ")).collect();
+    let ran: Vec<String> =
+        api.command_log().entries().iter().filter(|e| e.id > from).map(|e| e.args.join(" ")).collect();
     assert!(ran.iter().any(|c| c.contains("stash apply --index")), "{ran:?}");
     assert_eq!(ran.iter().filter(|c| c.starts_with("status")).count(), 2, "{ran:?}");
 }
@@ -143,7 +181,16 @@ async fn an_autostashed_rebase_whose_restore_conflicts_reports_it() {
     r.write("d.txt", &lines(20, &[(20, "mine")]));
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let go = Request::Integrate { repo: id, worktree: wt(&r), kind: crate::write::integrate::IntegrateKind::Rebase, target: "other".into(), update_refs: None, ff_only: None, expect: Expect::default(), confirm: Confirm { autostash: true } };
+    let go = Request::Integrate {
+        repo: id,
+        worktree: wt(&r),
+        kind: crate::write::integrate::IntegrateKind::Rebase,
+        target: "other".into(),
+        update_refs: None,
+        ff_only: None,
+        expect: Expect::default(),
+        confirm: Confirm { autostash: true },
+    };
     let res = api.dispatch(go).await.unwrap();
     assert_eq!(res["outcome"]["status"], "done");
     assert_eq!(stashes(&r), "On main: autostash before rebase onto other", "kept");
@@ -177,7 +224,10 @@ async fn a_predicted_conflict_asks_first_and_changes_nothing() {
     let id = open(&api, &r).await;
     let err = switch(&api, id, &r, "other", false).await.unwrap_err();
     assert_eq!(err.kind, GbErrorKind::Conflict);
-    assert_eq!(err.detail, Some(crate::error::ErrorDetail::AutostashConflict { paths: vec!["d.txt".into()], target: "other".into() }));
+    assert_eq!(
+        err.detail,
+        Some(crate::error::ErrorDetail::AutostashConflict { paths: vec!["d.txt".into()], target: "other".into() })
+    );
     assert_eq!(r.git(&["rev-parse", "--abbrev-ref", "HEAD"]), "main");
     assert_eq!(stashes(&r), "");
 }
@@ -215,7 +265,16 @@ async fn a_refused_restore_is_applied_later_from_the_banner() {
     let entry = banner["entry"].as_u64().unwrap();
     // Back where the stash came from (outside GitVolt), the stash applies cleanly.
     r.git(&["switch", "-q", "main"]);
-    let applied = api.dispatch(Request::ApplyKeptStash { repo: id, worktree: wt(&r), entry, without_index: Some(false), confirm_autostash: None }).await.unwrap();
+    let applied = api
+        .dispatch(Request::ApplyKeptStash {
+            repo: id,
+            worktree: wt(&r),
+            entry,
+            without_index: Some(false),
+            confirm_autostash: None,
+        })
+        .await
+        .unwrap();
     assert!(applied["journal"]["banners"].as_array().unwrap().is_empty());
     assert_eq!(stashes(&r), "", "a clean apply drops it");
     assert_eq!(r.git(&["diff", "--cached", "--name-only"]), "d.txt", "with what was staged");
@@ -231,10 +290,31 @@ async fn apply_asks_before_dropping_what_was_staged() {
     let id = open(&api, &r).await;
     let res = switch(&api, id, &r, "other", true).await.unwrap();
     let entry = res["journal"]["banners"][0]["entry"].as_u64().unwrap();
-    let err = api.dispatch(Request::ApplyKeptStash { repo: id, worktree: wt(&r), entry, without_index: Some(false), confirm_autostash: None }).await.unwrap_err();
+    let err = api
+        .dispatch(Request::ApplyKeptStash {
+            repo: id,
+            worktree: wt(&r),
+            entry,
+            without_index: Some(false),
+            confirm_autostash: None,
+        })
+        .await
+        .unwrap_err();
     assert_eq!(err.detail, Some(crate::error::ErrorDetail::ApplyWithoutIndex), "git refused the index again: ask");
-    let res = api.dispatch(Request::ApplyKeptStash { repo: id, worktree: wt(&r), entry, without_index: Some(true), confirm_autostash: None }).await.unwrap();
-    assert_eq!(res["journal"]["banners"][0]["kind"], "autostashConflicts", "applied without the index, with conflicts: the stash stays");
+    let res = api
+        .dispatch(Request::ApplyKeptStash {
+            repo: id,
+            worktree: wt(&r),
+            entry,
+            without_index: Some(true),
+            confirm_autostash: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        res["journal"]["banners"][0]["kind"], "autostashConflicts",
+        "applied without the index, with conflicts: the stash stays"
+    );
 }
 
 #[tokio::test]
@@ -246,7 +326,10 @@ async fn dismiss_keeps_the_stash_and_drop_stash_drops_it() {
     let id = open(&api, &r).await;
     let res = switch(&api, id, &r, "other", true).await.unwrap();
     let entry = res["journal"]["banners"][0]["entry"].as_u64().unwrap();
-    let state = api.dispatch(Request::DismissBanner { repo: id, worktree: wt(&r), entry, drop_stash: Some(false) }).await.unwrap();
+    let state = api
+        .dispatch(Request::DismissBanner { repo: id, worktree: wt(&r), entry, drop_stash: Some(false) })
+        .await
+        .unwrap();
     assert!(state["banners"].as_array().unwrap().is_empty());
     assert_eq!(stashes(&r), "On main: autostash before checkout other", "× is explicit: the stash stays");
     // Another conflicted autostash; its Drop stash drops it.
@@ -257,7 +340,10 @@ async fn dismiss_keeps_the_stash_and_drop_stash_drops_it() {
     let res = switch(&api, id, &r, "other", true).await.unwrap();
     assert_eq!(res["journal"]["banners"][0]["kind"], "autostashConflicts");
     let entry = res["journal"]["banners"][0]["entry"].as_u64().unwrap();
-    let state = api.dispatch(Request::DismissBanner { repo: id, worktree: wt(&r), entry, drop_stash: Some(true) }).await.unwrap();
+    let state = api
+        .dispatch(Request::DismissBanner { repo: id, worktree: wt(&r), entry, drop_stash: Some(true) })
+        .await
+        .unwrap();
     assert!(state["banners"].as_array().unwrap().is_empty());
     assert_eq!(stashes(&r), "");
 }
@@ -274,7 +360,10 @@ async fn drop_stash_is_refused_for_a_stash_that_was_never_applied() {
     let res = switch(&api, id, &r, "other", true).await.unwrap();
     assert_eq!(res["journal"]["banners"][0]["kind"], "autostashRefused");
     let entry = res["journal"]["banners"][0]["entry"].as_u64().unwrap();
-    let err = api.dispatch(Request::DismissBanner { repo: id, worktree: wt(&r), entry, drop_stash: Some(true) }).await.unwrap_err();
+    let err = api
+        .dispatch(Request::DismissBanner { repo: id, worktree: wt(&r), entry, drop_stash: Some(true) })
+        .await
+        .unwrap_err();
     assert_eq!(err.kind, GbErrorKind::InvalidInput);
     assert_eq!(stashes(&r), "On main: autostash before checkout other");
 }
@@ -289,19 +378,42 @@ async fn a_recovery_restore_keeps_edits_made_after_the_restart() {
     r.write("b.txt", &lines(12, &[(1, "unrelated")]));
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let res = test_intents::run(&api, id, &wt(&r), Expect::default(), TestIntent::Discard { paths: vec!["a.txt".into()] }).await.unwrap();
+    let res =
+        test_intents::run(&api, id, &wt(&r), Expect::default(), TestIntent::Discard { paths: vec!["a.txt".into()] })
+            .await
+            .unwrap();
     let entry = res["journal"]["undo"]["entry"].as_u64().unwrap();
     // As if GitVolt had stopped mid-operation: the entry waits in recovery.
-    api.journal(&crate::platform::fs::canonicalize(r.path()).unwrap()).unwrap().update(|j| {
-        let e = j.undo.pop().unwrap();
-        j.recovery.push(e);
-    }).unwrap();
+    api.journal(&crate::platform::fs::canonicalize(r.path()).unwrap())
+        .unwrap()
+        .update(|j| {
+            let e = j.undo.pop().unwrap();
+            j.recovery.push(e);
+        })
+        .unwrap();
     r.write("a.txt", "edited after the restart\n");
     let unrelated = std::fs::metadata(r.path().join("b.txt")).unwrap().modified().unwrap();
-    let apply = |confirm| Request::ApplyKeptStash { repo: id, worktree: wt(&r), entry, without_index: None, confirm_autostash: confirm };
+    let apply = |confirm| Request::ApplyKeptStash {
+        repo: id,
+        worktree: wt(&r),
+        entry,
+        without_index: None,
+        confirm_autostash: confirm,
+    };
     let err = api.dispatch(apply(None)).await.unwrap_err();
-    assert_eq!(err.detail, Some(crate::error::ErrorDetail::AutostashConflict { paths: vec!["a.txt".into()], target: "discard a.txt".into() }), "ask first");
-    assert_eq!(std::fs::read_to_string(r.path().join("a.txt")).unwrap(), "edited after the restart\n", "asking changes nothing");
+    assert_eq!(
+        err.detail,
+        Some(crate::error::ErrorDetail::AutostashConflict {
+            paths: vec!["a.txt".into()],
+            target: "discard a.txt".into()
+        }),
+        "ask first"
+    );
+    assert_eq!(
+        std::fs::read_to_string(r.path().join("a.txt")).unwrap(),
+        "edited after the restart\n",
+        "asking changes nothing"
+    );
     let res = api.dispatch(apply(Some(true))).await.unwrap();
     assert_eq!(std::fs::read_to_string(r.path().join("a.txt")).unwrap(), "before the crash\n", "the snapshot is back");
     assert_eq!(r.git(&["show", "stash@{0}:a.txt"]), "edited after the restart", "the edit is kept");
@@ -408,9 +520,15 @@ async fn a_partial_restore_keeps_the_stash_and_refuses_drop() {
     let res = switch(&api, id, &r, "adds", true).await.unwrap();
     let b = &res["journal"]["banners"][0];
     assert_eq!((b["kind"].as_str(), b["canDrop"].as_bool()), (Some("autostashPartial"), Some(false)), "{b}");
-    assert!(std::fs::read_to_string(r.path().join("d.txt")).unwrap().starts_with("mine\n"), "the tracked change came back");
+    assert!(
+        std::fs::read_to_string(r.path().join("d.txt")).unwrap().starts_with("mine\n"),
+        "the tracked change came back"
+    );
     let entry = b["entry"].as_u64().unwrap();
-    let err = api.dispatch(Request::DismissBanner { repo: id, worktree: wt(&r), entry, drop_stash: Some(true) }).await.unwrap_err();
+    let err = api
+        .dispatch(Request::DismissBanner { repo: id, worktree: wt(&r), entry, drop_stash: Some(true) })
+        .await
+        .unwrap_err();
     assert_eq!(err.kind, GbErrorKind::InvalidInput);
     assert_eq!(r.git(&["show", "stash@{0}^3:u.txt"]), "untracked here", "the stash still has the only copy");
 }
@@ -433,7 +551,11 @@ async fn a_binary_conflict_is_flagged() {
     let id = open(&api, &r).await;
     let res = switch(&api, id, &r, "bin2", true).await.unwrap();
     let b = &res["journal"]["banners"][0];
-    assert_eq!((b["kind"].as_str(), b["binary"].as_bool(), b["canDrop"].as_bool()), (Some("autostashConflicts"), Some(true), Some(true)), "{b}");
+    assert_eq!(
+        (b["kind"].as_str(), b["binary"].as_bool(), b["canDrop"].as_bool()),
+        (Some("autostashConflicts"), Some(true), Some(true)),
+        "{b}"
+    );
 }
 
 /// GitVolt died right after git stored the stash, before it heard back. The
@@ -444,12 +566,26 @@ async fn a_crash_right_after_the_push_raises_the_banner_at_the_next_start() {
     let data = tempfile::tempdir().unwrap();
     let r = repo();
     let dead = crate::journal::Owner { pid: 1, start: 0, instance: u64::MAX };
-    let record = |message: &str| KeptStash { id: 0, oid: None, stash_before: None, message: message.into(), label: "checkout other".into(), target: Some("other".into()), reason: KeptReason::Pending, created_ms: 1, owner: Some(dead.clone()) };
+    let record = |message: &str| KeptStash {
+        id: 0,
+        oid: None,
+        stash_before: None,
+        message: message.into(),
+        label: "checkout other".into(),
+        target: Some("other".into()),
+        reason: KeptReason::Pending,
+        created_ms: 1,
+        owner: Some(dead.clone()),
+    };
     let root = crate::platform::fs::canonicalize(r.path()).unwrap();
     let (found, gone) = {
         let first = api(data.path());
         let store = first.journal(&root).unwrap();
-        store.update(|j| (j.keep(record("autostash before checkout other")), j.keep(record("autostash before checkout nothing")))).unwrap()
+        store
+            .update(|j| {
+                (j.keep(record("autostash before checkout other")), j.keep(record("autostash before checkout nothing")))
+            })
+            .unwrap()
     };
     r.write("d.txt", &lines(20, &[(1, "mine")]));
     r.git(&["stash", "push", "-q", "--include-untracked", "-m", "autostash before checkout other"]);
@@ -458,10 +594,21 @@ async fn a_crash_right_after_the_push_raises_the_banner_at_the_next_start() {
     let id = open(&api, &r).await;
     let b = banners(&state(&api, id, &r).await);
     assert_eq!(b.len(), 1, "{b:?}");
-    assert_eq!((b[0]["kind"].as_str(), b[0]["entry"].as_u64(), b[0]["stash"].as_str()), (Some("recovery"), Some(found), Some(oid.as_str())));
+    assert_eq!(
+        (b[0]["kind"].as_str(), b[0]["entry"].as_u64(), b[0]["stash"].as_str()),
+        (Some("recovery"), Some(found), Some(oid.as_str()))
+    );
     assert!(api.journal(&root).unwrap().load().unwrap().kept_mut(gone).is_none());
     // Its Apply brings the changes back.
-    api.dispatch(Request::ApplyKeptStash { repo: id, worktree: wt(&r), entry: found, without_index: None, confirm_autostash: None }).await.unwrap();
+    api.dispatch(Request::ApplyKeptStash {
+        repo: id,
+        worktree: wt(&r),
+        entry: found,
+        without_index: None,
+        confirm_autostash: None,
+    })
+    .await
+    .unwrap();
     assert!(std::fs::read_to_string(r.path().join("d.txt")).unwrap().starts_with("mine\n"));
     assert_eq!(stashes(&r), "");
 }
@@ -499,7 +646,10 @@ async fn a_stop_during_the_push_keeps_the_stash_and_skips_the_op() {
     let stop = async {
         loop {
             let Ok(ev) = tokio::time::timeout(std::time::Duration::from_secs(20), rx.recv()).await else { return };
-            if let Ok(crate::events::AppEvent::OpStashStep { op, step: Some(crate::events::StashStep::Saving), .. }) = ev {
+            if let Ok(crate::events::AppEvent::OpStashStep {
+                op, step: Some(crate::events::StashStep::Saving), ..
+            }) = ev
+            {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 api.dispatch(Request::CancelOp { op }).await.unwrap();
                 return;
@@ -537,7 +687,13 @@ async fn the_limit_stops_a_hung_restore() {
     let b = banners(&state(&api, id, &r).await);
     assert_eq!((b[0]["kind"].as_str(), b[0]["canDrop"].as_bool()), (Some("autostashPartial"), Some(false)));
     let entry = b[0]["entry"].as_u64().unwrap();
-    assert_eq!(api.dispatch(Request::DismissBanner { repo: id, worktree: wt(&r), entry, drop_stash: Some(true) }).await.unwrap_err().kind, GbErrorKind::InvalidInput);
+    assert_eq!(
+        api.dispatch(Request::DismissBanner { repo: id, worktree: wt(&r), entry, drop_stash: Some(true) })
+            .await
+            .unwrap_err()
+            .kind,
+        GbErrorKind::InvalidInput
+    );
 }
 
 /// A stash whose write is still running can't be applied or dismissed.
@@ -551,11 +707,35 @@ async fn a_running_writes_stash_is_left_alone() {
     let entry = api
         .journal(&crate::platform::fs::canonicalize(r.path()).unwrap())
         .unwrap()
-        .update(|j| j.keep(KeptStash { id: 0, oid: Some("a".repeat(40)), stash_before: None, message: "autostash before checkout x".into(), label: "checkout x".into(), target: None, reason: KeptReason::Pending, created_ms: 1, owner: Some(owner) }))
+        .update(|j| {
+            j.keep(KeptStash {
+                id: 0,
+                oid: Some("a".repeat(40)),
+                stash_before: None,
+                message: "autostash before checkout x".into(),
+                label: "checkout x".into(),
+                target: None,
+                reason: KeptReason::Pending,
+                created_ms: 1,
+                owner: Some(owner),
+            })
+        })
         .unwrap();
-    let err = api.dispatch(Request::ApplyKeptStash { repo: id, worktree: wt(&r), entry, without_index: None, confirm_autostash: None }).await.unwrap_err();
+    let err = api
+        .dispatch(Request::ApplyKeptStash {
+            repo: id,
+            worktree: wt(&r),
+            entry,
+            without_index: None,
+            confirm_autostash: None,
+        })
+        .await
+        .unwrap_err();
     assert_eq!(err.kind, GbErrorKind::InvalidInput);
-    let err = api.dispatch(Request::DismissBanner { repo: id, worktree: wt(&r), entry, drop_stash: Some(false) }).await.unwrap_err();
+    let err = api
+        .dispatch(Request::DismissBanner { repo: id, worktree: wt(&r), entry, drop_stash: Some(false) })
+        .await
+        .unwrap_err();
     assert_eq!(err.kind, GbErrorKind::InvalidInput);
 }
 

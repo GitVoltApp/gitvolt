@@ -141,12 +141,19 @@ mod tests {
     #[test]
     fn changes_list_every_key_that_differs() {
         let before: BranchConfig = [("branch.x.remote".to_string(), vec!["origin".to_string()])].into();
-        let after: BranchConfig = [("branch.x.remote".to_string(), vec!["up".to_string()]), ("branch.x.merge".to_string(), vec!["refs/heads/x".to_string()])].into();
+        let after: BranchConfig = [
+            ("branch.x.remote".to_string(), vec!["up".to_string()]),
+            ("branch.x.merge".to_string(), vec!["refs/heads/x".to_string()]),
+        ]
+        .into();
         let c = changes(&before, &after);
-        assert_eq!(c, vec![
-            ConfigChange { key: "branch.x.remote".into(), old: vec!["origin".into()], new: vec!["up".into()] },
-            ConfigChange { key: "branch.x.merge".into(), old: vec![], new: vec!["refs/heads/x".into()] },
-        ]);
+        assert_eq!(
+            c,
+            vec![
+                ConfigChange { key: "branch.x.remote".into(), old: vec!["origin".into()], new: vec!["up".into()] },
+                ConfigChange { key: "branch.x.merge".into(), old: vec![], new: vec!["refs/heads/x".into()] },
+            ]
+        );
         assert!(changes(&after, &after).is_empty());
         assert_eq!(changes(&after, &BranchConfig::new()).len(), 2, "a removed section: every key goes");
     }
@@ -156,7 +163,10 @@ mod tests {
     #[test]
     fn only_a_quiet_exit_means_no_keys() {
         use crate::error::GbErrorKind;
-        let with = |stderr: Option<&str>| GbError { stderr: stderr.map(str::to_string), ..GbError::new(GbErrorKind::Other, "git config failed") };
+        let with = |stderr: Option<&str>| GbError {
+            stderr: stderr.map(str::to_string),
+            ..GbError::new(GbErrorKind::Other, "git config failed")
+        };
         assert!(quiet_exit(&with(Some(""))));
         assert!(quiet_exit(&with(Some("\n"))));
         assert!(!quiet_exit(&with(None)), "cancelled, timed out: an error");
@@ -168,7 +178,8 @@ mod tests {
     async fn branch_config_reads_one_branch_and_is_empty_when_none() {
         let r = crate::testing::TestRepo::new();
         r.commit("c");
-        let cli = crate::git::GitCli::new(std::sync::Arc::new(crate::log::CommandLog::new(50))).with_env(crate::testing::isolated_git_env());
+        let cli = crate::git::GitCli::new(std::sync::Arc::new(crate::log::CommandLog::new(50)))
+            .with_env(crate::testing::isolated_git_env());
         assert!(branch_config(&cli, r.path(), "x").await.unwrap().is_empty());
         r.git(&["config", "branch.x.remote", "origin"]);
         r.git(&["config", "branch.x.merge", "refs/heads/x"]);

@@ -5,8 +5,8 @@
 //! store is never written either. It's only a hint: a real conflict always pauses.
 
 use super::types::{RebaseRow, RebaseRowAction};
-use crate::api::{blocking, Api};
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::api::{Api, blocking};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::git::GitInvocation;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -73,7 +73,8 @@ impl Scratch {
         sweep(&tmp);
         let scratch = Scratch(tmp.join(format!("{PREFIX}{}", crate::random::random_hex(8))));
         let objects = scratch.objects();
-        std::fs::create_dir_all(&objects).map_err(|e| GbError::new(GbErrorKind::Io, format!("{}: {e}", objects.display())))?;
+        std::fs::create_dir_all(&objects)
+            .map_err(|e| GbError::new(GbErrorKind::Io, format!("{}: {e}", objects.display())))?;
         Ok(scratch)
     }
 
@@ -102,14 +103,21 @@ fn remove(dir: &Path) {
 fn sweep(tmp: &Path) {
     let Ok(entries) = std::fs::read_dir(tmp) else { return };
     for e in entries.flatten() {
-        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > STALE);
+        let old =
+            e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > STALE);
         if old && e.file_name().to_string_lossy().starts_with(PREFIX) {
             remove(&e.path());
         }
     }
 }
 
-pub(crate) async fn predict(api: &Api, repo: u32, worktree: &str, base: &str, rows: Vec<RebaseRow>) -> Result<Prediction, GbError> {
+pub(crate) async fn predict(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    base: &str,
+    rows: Vec<RebaseRow>,
+) -> Result<Prediction, GbError> {
     let h = api.handle(repo)?;
     let root = api.worktree_dir(&h, worktree).await?;
     if rows.len() > LIMIT {
@@ -132,16 +140,29 @@ pub(crate) async fn predict(api: &Api, repo: u32, worktree: &str, base: &str, ro
     }
 }
 
-async fn simulate(api: &Api, root: &Path, base: &str, rows: &[RebaseRow], scratch: &Path, live: impl Fn() -> bool) -> Result<Option<Vec<RowPrediction>>, GbError> {
+async fn simulate(
+    api: &Api,
+    root: &Path,
+    base: &str,
+    rows: &[RebaseRow],
+    scratch: &Path,
+    live: impl Fn() -> bool,
+) -> Result<Option<Vec<RowPrediction>>, GbError> {
     let objects = scratch.join("objects");
-    std::fs::create_dir_all(&objects).map_err(|e| GbError::new(GbErrorKind::Io, format!("{}: {e}", objects.display())))?;
+    std::fs::create_dir_all(&objects)
+        .map_err(|e| GbError::new(GbErrorKind::Io, format!("{}: {e}", objects.display())))?;
     // Replay order, drops left out: what git would apply, one after the other.
-    let replay: Vec<String> = rows.iter().rev().filter(|r| r.action != RebaseRowAction::Drop).map(|r| r.oid.clone()).collect();
+    let replay: Vec<String> =
+        rows.iter().rev().filter(|r| r.action != RebaseRowAction::Drop).map(|r| r.oid.clone()).collect();
     let (r, b) = (root.to_path_buf(), base.to_string());
     // gix: the base's commit, each row's first parent, the repository's object directory.
     let (start, steps, store): (String, Vec<(String, Option<String>)>, PathBuf) = blocking(move || {
         let repo = gix::open(&r).map_err(gix_err)?;
-        let start = repo.rev_parse_single(format!("{b}^{{commit}}").as_str()).map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{b}: {e}")))?.detach().to_string();
+        let start = repo
+            .rev_parse_single(format!("{b}^{{commit}}").as_str())
+            .map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{b}: {e}")))?
+            .detach()
+            .to_string();
         let steps = replay
             .into_iter()
             .map(|o| {
@@ -181,16 +202,36 @@ async fn simulate(api: &Api, root: &Path, base: &str, rows: &[RebaseRow], scratc
             continue;
         }
         let merge_base = format!("--merge-base={parent}");
-        let inv = env(GitInvocation::new(root, ["merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", merge_base.as_str(), at.as_str(), oid.as_str()]).ok_exit(1));
+        let inv = env(GitInvocation::new(
+            root,
+            [
+                "merge-tree",
+                "--write-tree",
+                "-z",
+                "--name-only",
+                "--no-messages",
+                merge_base.as_str(),
+                at.as_str(),
+                oid.as_str(),
+            ],
+        )
+        .ok_exit(1));
         let res = api.cli.run(inv).await?;
-        let mut fields = res.stdout.split(|b| *b == 0).filter(|f| !f.is_empty()).map(|f| String::from_utf8_lossy(f).into_owned());
+        let mut fields =
+            res.stdout.split(|b| *b == 0).filter(|f| !f.is_empty()).map(|f| String::from_utf8_lossy(f).into_owned());
         let tree = fields.next().ok_or_else(|| GbError::other("merge-tree printed no tree"))?;
         let mut conflicts: Vec<String> = fields.collect();
         conflicts.sort();
         conflicts.dedup();
         if conflicts.is_empty() {
             // `--no-gpg-sign`: a `commit.gpgSign` config would otherwise sign each step commit.
-            let c = api.cli.run(env(GitInvocation::new(root, ["commit-tree", "--no-gpg-sign", tree.as_str(), "-p", at.as_str(), "-m", "gitvolt prediction"]))).await?;
+            let c = api
+                .cli
+                .run(env(GitInvocation::new(
+                    root,
+                    ["commit-tree", "--no-gpg-sign", tree.as_str(), "-p", at.as_str(), "-m", "gitvolt prediction"],
+                )))
+                .await?;
             at = String::from_utf8_lossy(&c.stdout).trim().to_string();
         }
         // A conflicting row: the rows after it continue from its "ours" side (`at` stays).

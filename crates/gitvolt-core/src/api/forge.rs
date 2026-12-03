@@ -1,5 +1,6 @@
 //! The forge and avatar requests' handlers, and the remotes a repository's forge calls see.
 
+use super::{Api, RepoHandle, blocking};
 use crate::avatar::AvatarPayload;
 use crate::error::{GbError, GbErrorKind};
 use crate::events::AppEvent;
@@ -8,10 +9,13 @@ use crate::forge::hub::RepoProjects;
 use crate::forge::image::ForgeImage;
 use crate::forge::mrs::{BranchMrs, CachedMrs, MrList};
 use crate::forge::stack::{StackSync, StackView};
-use crate::forge::types::{CreateOutcome, ForgeDiscussion, ForgeLabel, ForgeMr, ForgeMrDetail, ForgeNote, ForgeProject, ForgeProjectSettings, ForgeReaction, ForgeUser, ForkPage, Fresh, PartFailure, PeopleLimits, ReviewDiff, ReviewDraft, ReviewDrafts, ReviewOutcome, SubmitOutcome, ThreadState};
+use crate::forge::types::{
+    CreateOutcome, ForgeDiscussion, ForgeLabel, ForgeMr, ForgeMrDetail, ForgeNote, ForgeProject, ForgeProjectSettings,
+    ForgeReaction, ForgeUser, ForkPage, Fresh, PartFailure, PeopleLimits, ReviewDiff, ReviewDraft, ReviewDrafts,
+    ReviewOutcome, SubmitOutcome, ThreadState,
+};
 use crate::remotes::HostKind;
 use std::sync::Arc;
-use super::{blocking, Api, RepoHandle};
 
 impl Api {
     /// The repo's remotes for the forge, the chosen main remote (when it still exists) flagged,
@@ -35,7 +39,9 @@ impl Api {
     }
 
     pub(crate) fn forge_hub(&self) -> Result<&Arc<crate::forge::hub::ForgeHub>, GbError> {
-        self.forge.as_ref().ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Forge accounts aren't available here"))
+        self.forge
+            .as_ref()
+            .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Forge accounts aren't available here"))
     }
 
     /// Harness reset: forgets cached providers, statuses and projects.
@@ -45,7 +51,12 @@ impl Api {
         }
     }
 
-    pub(super) async fn avatar(&self, email: String, repo: Option<u32>, name: Option<String>) -> Result<Option<AvatarPayload>, GbError> {
+    pub(super) async fn avatar(
+        &self,
+        email: String,
+        repo: Option<u32>,
+        name: Option<String>,
+    ) -> Result<Option<AvatarPayload>, GbError> {
         // --- the forges first ---
         // Only the asking tab's own forge: the email never goes to an unrelated account.
         let forge_avatars = self.store.state().settings.forge_avatars;
@@ -69,7 +80,8 @@ impl Api {
         if forge_avatars
             && let (Some(hub), Some(repo)) = (&self.forge, repo)
             && let Ok(h) = self.handle(repo)
-            && let Some(found) = hub.author_avatar(&self.store, &self.forge_remotes_of(&h), &email, name.as_deref()).await
+            && let Some(found) =
+                hub.author_avatar(&self.store, &self.forge_remotes_of(&h), &email, name.as_deref()).await
         {
             return Ok(Some(found));
         }
@@ -106,17 +118,23 @@ impl Api {
 
     pub(super) async fn forge_open_video(&self, repo: u32, url: String, user_allowed: bool) -> Result<(), GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
-        let cache = self.open_cache.clone().ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "videos can't be opened here"))?;
+        let cache = self
+            .open_cache
+            .clone()
+            .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "videos can't be opened here"))?;
         let opener = self.url_opener.clone().ok_or_else(|| GbError::other("opening files isn't available here"))?;
         let (mime, base64) = match self.forge_hub()?.video(&self.store, &list, &url, user_allowed).await? {
             crate::forge::ForgeImage::Found { mime, base64 } => (mime, base64),
-            crate::forge::ForgeImage::Missing { reason } => return Err(GbError::new(GbErrorKind::NotFound, format!("Couldn't load the video: {reason}"))),
+            crate::forge::ForgeImage::Missing { reason } => {
+                return Err(GbError::new(GbErrorKind::NotFound, format!("Couldn't load the video: {reason}")));
+            }
             _ => return Err(GbError::new(GbErrorKind::NotFound, "Couldn't load the video")),
         };
         let (key, name) = (crate::forge::image::video_key(&url), crate::forge::image::video_file_name(&url, &mime));
         let path = blocking(move || {
             use base64::Engine;
-            let bytes = base64::engine::general_purpose::STANDARD.decode(base64).map_err(|e| GbError::other(e.to_string()))?;
+            let bytes =
+                base64::engine::general_purpose::STANDARD.decode(base64).map_err(|e| GbError::other(e.to_string()))?;
             crate::open_copy::write_copy(&cache, &key, &name, &bytes)
         })
         .await?;
@@ -140,7 +158,12 @@ impl Api {
         })
     }
 
-    pub(super) fn forge_token_page(&self, host: String, kind: crate::forge::ForgeKind, classic: bool) -> Result<String, GbError> {
+    pub(super) fn forge_token_page(
+        &self,
+        host: String,
+        kind: crate::forge::ForgeKind,
+        classic: bool,
+    ) -> Result<String, GbError> {
         let host = crate::forge::accounts::normalize_host(&host)?;
         crate::forge::accounts::check_kind_host(kind, &host)?;
         Ok(crate::forge::accounts::token_page_url_for(kind, &host, classic))
@@ -164,12 +187,22 @@ impl Api {
         }
     }
 
-    pub(super) async fn forge_project_settings(&self, repo: u32, remote: String) -> Result<ForgeProjectSettings, GbError> {
+    pub(super) async fn forge_project_settings(
+        &self,
+        repo: u32,
+        remote: String,
+    ) -> Result<ForgeProjectSettings, GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         self.forge_hub()?.project_settings(&self.store, &list, &remote).await
     }
 
-    pub(super) async fn forge_forks(&self, repo: u32, remote: String, page: u32, per_page: u32) -> Result<ForkPage, GbError> {
+    pub(super) async fn forge_forks(
+        &self,
+        repo: u32,
+        remote: String,
+        page: u32,
+        per_page: u32,
+    ) -> Result<ForkPage, GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         self.forge_hub()?.forks_page(&self.store, &list, &remote, page, per_page).await
     }
@@ -185,19 +218,28 @@ impl Api {
         // Off the async workers (it reads every ref); a failure costs only the tips (no
         // merged/closed badge this poll) and the stack-base skip, never the poll.
         let (repo_h, asked) = (h.clone(), refs.clone());
-        let tips = blocking(move || crate::forge::mrs::badge_refs(&repo_h.repo.to_thread_local(), &asked)).await.unwrap_or_else(|e| {
-            tracing::warn!("forge badges: couldn't read the refs' tips: {}", e.message);
-            Default::default()
-        });
+        let tips = blocking(move || crate::forge::mrs::badge_refs(&repo_h.repo.to_thread_local(), &asked))
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!("forge badges: couldn't read the refs' tips: {}", e.message);
+                Default::default()
+            });
         self.forge_hub()?.branch_mrs(&self.store, &list, &refs, &tips).await
     }
 
-    pub(super) async fn forge_cached_mrs(&self, repo: u32, refs: Vec<String>, filter: crate::forge::MrFilter) -> Result<Option<CachedMrs>, GbError> {
+    pub(super) async fn forge_cached_mrs(
+        &self,
+        repo: u32,
+        refs: Vec<String>,
+        filter: crate::forge::MrFilter,
+    ) -> Result<Option<CachedMrs>, GbError> {
         let Some(hub) = self.forge.clone() else { return Ok(None::<crate::forge::mrs::CachedMrs>) };
         let h = self.handle(repo)?;
         let list = self.forge_remotes_of(&h);
         let (repo_h, asked) = (h.clone(), refs.clone());
-        let tips = blocking(move || crate::forge::mrs::badge_refs(&repo_h.repo.to_thread_local(), &asked)).await.unwrap_or_default();
+        let tips = blocking(move || crate::forge::mrs::badge_refs(&repo_h.repo.to_thread_local(), &asked))
+            .await
+            .unwrap_or_default();
         Ok(hub.cached_mrs(&self.store, &list, &refs, &tips, filter))
     }
 
@@ -217,7 +259,11 @@ impl Api {
         Ok(())
     }
 
-    pub(super) async fn forge_mr_discussions(&self, repo: u32, number: u64) -> Result<Fresh<Vec<ForgeDiscussion>>, GbError> {
+    pub(super) async fn forge_mr_discussions(
+        &self,
+        repo: u32,
+        number: u64,
+    ) -> Result<Fresh<Vec<ForgeDiscussion>>, GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         self.forge_hub()?.mr_discussions(&self.store, &list, number).await
     }
@@ -227,7 +273,13 @@ impl Api {
         self.forge_hub()?.project_by_path(&self.store, &list, &path).await
     }
 
-    pub(super) async fn forge_reply(&self, repo: u32, number: u64, discussion: Option<String>, body: String) -> Result<ForgeNote, GbError> {
+    pub(super) async fn forge_reply(
+        &self,
+        repo: u32,
+        number: u64,
+        discussion: Option<String>,
+        body: String,
+    ) -> Result<ForgeNote, GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         self.forge_hub()?.reply(&self.store, &list, number, crate::forge::NewNote { discussion, body }).await
     }
@@ -244,7 +296,12 @@ impl Api {
         Ok(())
     }
 
-    pub(super) async fn forge_review(&self, repo: u32, number: u64, review: crate::forge::ReviewSubmit) -> Result<ReviewOutcome, GbError> {
+    pub(super) async fn forge_review(
+        &self,
+        repo: u32,
+        number: u64,
+        review: crate::forge::ReviewSubmit,
+    ) -> Result<ReviewOutcome, GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         self.forge_hub()?.review(&self.store, &list, number, review).await
     }
@@ -259,23 +316,47 @@ impl Api {
         self.forge_hub()?.set_subscribed(&self.store, &list, number, on).await
     }
 
-    pub(super) async fn forge_react(&self, repo: u32, number: u64, note: crate::forge::NoteRef, name: String, on: bool) -> Result<Vec<ForgeReaction>, GbError> {
+    pub(super) async fn forge_react(
+        &self,
+        repo: u32,
+        number: u64,
+        note: crate::forge::NoteRef,
+        name: String,
+        on: bool,
+    ) -> Result<Vec<ForgeReaction>, GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         self.forge_hub()?.react(&self.store, &list, number, note, name, on).await
     }
 
-    pub(super) async fn forge_edit_note(&self, repo: u32, number: u64, note: crate::forge::NoteRef, body: String) -> Result<ForgeNote, GbError> {
+    pub(super) async fn forge_edit_note(
+        &self,
+        repo: u32,
+        number: u64,
+        note: crate::forge::NoteRef,
+        body: String,
+    ) -> Result<ForgeNote, GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         self.forge_hub()?.edit_note(&self.store, &list, number, note, body).await
     }
 
-    pub(super) async fn forge_delete_note(&self, repo: u32, number: u64, note: crate::forge::NoteRef) -> Result<(), GbError> {
+    pub(super) async fn forge_delete_note(
+        &self,
+        repo: u32,
+        number: u64,
+        note: crate::forge::NoteRef,
+    ) -> Result<(), GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         self.forge_hub()?.delete_note(&self.store, &list, number, note).await?;
         Ok(())
     }
 
-    pub(super) async fn forge_resolve(&self, repo: u32, number: u64, discussion: String, resolved: bool) -> Result<ThreadState, GbError> {
+    pub(super) async fn forge_resolve(
+        &self,
+        repo: u32,
+        number: u64,
+        discussion: String,
+        resolved: bool,
+    ) -> Result<ThreadState, GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         self.forge_hub()?.resolve(&self.store, &list, number, discussion, resolved).await
     }
@@ -290,12 +371,23 @@ impl Api {
         self.forge_hub()?.review_drafts(&self.store, &list, number).await
     }
 
-    pub(super) async fn forge_add_draft(&self, repo: u32, number: u64, comment: crate::forge::NewReviewComment) -> Result<ReviewDraft, GbError> {
+    pub(super) async fn forge_add_draft(
+        &self,
+        repo: u32,
+        number: u64,
+        comment: crate::forge::NewReviewComment,
+    ) -> Result<ReviewDraft, GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         self.forge_hub()?.add_draft(&self.store, &list, number, comment).await
     }
 
-    pub(super) async fn forge_edit_draft(&self, repo: u32, number: u64, id: String, body: String) -> Result<ReviewDraft, GbError> {
+    pub(super) async fn forge_edit_draft(
+        &self,
+        repo: u32,
+        number: u64,
+        id: String,
+        body: String,
+    ) -> Result<ReviewDraft, GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         self.forge_hub()?.edit_draft(&self.store, &list, number, id, body).await
     }
@@ -306,7 +398,12 @@ impl Api {
         Ok(())
     }
 
-    pub(super) async fn forge_submit_review(&self, repo: u32, number: u64, review: crate::forge::ReviewSubmit) -> Result<SubmitOutcome, GbError> {
+    pub(super) async fn forge_submit_review(
+        &self,
+        repo: u32,
+        number: u64,
+        review: crate::forge::ReviewSubmit,
+    ) -> Result<SubmitOutcome, GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         self.forge_hub()?.submit_review(&self.store, &list, number, review).await
     }
@@ -316,12 +413,22 @@ impl Api {
         self.forge_hub()?.discard_review(&self.store, &list, number).await
     }
 
-    pub(super) async fn forge_comment_now(&self, repo: u32, number: u64, comment: crate::forge::NewReviewComment) -> Result<ForgeDiscussion, GbError> {
+    pub(super) async fn forge_comment_now(
+        &self,
+        repo: u32,
+        number: u64,
+        comment: crate::forge::NewReviewComment,
+    ) -> Result<ForgeDiscussion, GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         self.forge_hub()?.comment_now(&self.store, &list, number, comment).await
     }
 
-    pub(super) async fn forge_merge(&self, repo: u32, number: u64, options: crate::forge::MergeOptions) -> Result<ForgeMr, GbError> {
+    pub(super) async fn forge_merge(
+        &self,
+        repo: u32,
+        number: u64,
+        options: crate::forge::MergeOptions,
+    ) -> Result<ForgeMr, GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         // --- dependents first, so deleting the branch can't close them ---
         let hub = self.forge_hub()?;
@@ -333,7 +440,12 @@ impl Api {
         }
     }
 
-    pub(super) async fn forge_edit_mr(&self, repo: u32, number: u64, edit: crate::forge::MrEdit) -> Result<ForgeMr, GbError> {
+    pub(super) async fn forge_edit_mr(
+        &self,
+        repo: u32,
+        number: u64,
+        edit: crate::forge::MrEdit,
+    ) -> Result<ForgeMr, GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         self.forge_hub()?.edit_mr(&self.store, &list, number, edit).await
     }
@@ -343,7 +455,12 @@ impl Api {
         self.forge_hub()?.set_draft(&self.store, &list, number, draft).await
     }
 
-    pub(super) async fn forge_set_auto_merge(&self, repo: u32, number: u64, options: crate::forge::MergeOptions) -> Result<ForgeMr, GbError> {
+    pub(super) async fn forge_set_auto_merge(
+        &self,
+        repo: u32,
+        number: u64,
+        options: crate::forge::MergeOptions,
+    ) -> Result<ForgeMr, GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         self.forge_hub()?.set_auto_merge(&self.store, &list, number, options).await
     }
@@ -353,44 +470,90 @@ impl Api {
         self.forge_hub()?.cancel_auto_merge(&self.store, &list, number).await
     }
 
-    pub(super) async fn forge_update_branch(&self, repo: u32, number: u64, how: crate::forge::BranchUpdate, expected_sha: Option<String>) -> Result<ForgeMr, GbError> {
+    pub(super) async fn forge_update_branch(
+        &self,
+        repo: u32,
+        number: u64,
+        how: crate::forge::BranchUpdate,
+        expected_sha: Option<String>,
+    ) -> Result<ForgeMr, GbError> {
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         self.forge_hub()?.update_branch(&self.store, &list, number, how, expected_sha).await
     }
 
-    pub(super) async fn forge_create_context(&self, repo: u32, remote: String, source_remote: String, branch: String, target: String) -> Result<CreateContext, GbError> {
+    pub(super) async fn forge_create_context(
+        &self,
+        repo: u32,
+        remote: String,
+        source_remote: String,
+        branch: String,
+        target: String,
+    ) -> Result<CreateContext, GbError> {
         let hub = self.forge_hub()?;
         let h = self.handle(repo)?;
         let list = self.forge_remotes_of(&h);
-        let ask = crate::forge::hub::CreateAsk { remote: &remote, source_remote: &source_remote, branch: &branch, target: &target };
+        let ask = crate::forge::hub::CreateAsk {
+            remote: &remote,
+            source_remote: &source_remote,
+            branch: &branch,
+            target: &target,
+        };
         hub.create_context(&self.store, &self.cli, &h.workdir, &list, ask).await
     }
 
-    pub(super) async fn forge_search_users(&self, repo: u32, remote: String, query: String) -> Result<Vec<ForgeUser>, GbError> {
+    pub(super) async fn forge_search_users(
+        &self,
+        repo: u32,
+        remote: String,
+        query: String,
+    ) -> Result<Vec<ForgeUser>, GbError> {
         let hub = self.forge_hub()?;
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         hub.search_users(&self.store, &list, &remote, &query).await
     }
 
-    pub(super) async fn forge_labels(&self, repo: u32, remote: String, query: String) -> Result<Vec<ForgeLabel>, GbError> {
+    pub(super) async fn forge_labels(
+        &self,
+        repo: u32,
+        remote: String,
+        query: String,
+    ) -> Result<Vec<ForgeLabel>, GbError> {
         let hub = self.forge_hub()?;
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         hub.labels(&self.store, &list, &remote, &query).await
     }
 
-    pub(super) async fn forge_create_mr(&self, repo: u32, remote: String, req: crate::forge::CreateMr) -> Result<CreateOutcome, GbError> {
+    pub(super) async fn forge_create_mr(
+        &self,
+        repo: u32,
+        remote: String,
+        req: crate::forge::CreateMr,
+    ) -> Result<CreateOutcome, GbError> {
         let hub = self.forge_hub()?;
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         hub.create_mr(&self.store, &list, &remote, &req).await
     }
 
-    pub(super) async fn forge_complete_create(&self, repo: u32, remote: String, number: u64, req: crate::forge::CreateMr, parts: Vec<crate::forge::CreatePart>) -> Result<Vec<PartFailure>, GbError> {
+    pub(super) async fn forge_complete_create(
+        &self,
+        repo: u32,
+        remote: String,
+        number: u64,
+        req: crate::forge::CreateMr,
+        parts: Vec<crate::forge::CreatePart>,
+    ) -> Result<Vec<PartFailure>, GbError> {
         let hub = self.forge_hub()?;
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         hub.complete_create(&self.store, &list, &remote, number, &req, &parts).await
     }
 
-    pub(super) async fn forge_stack(&self, repo: u32, branches: Vec<String>, base: String, base_ref: String) -> Result<StackView, GbError> {
+    pub(super) async fn forge_stack(
+        &self,
+        repo: u32,
+        branches: Vec<String>,
+        base: String,
+        base_ref: String,
+    ) -> Result<StackView, GbError> {
         let hub = self.forge_hub()?;
         // Read the repository before any await: no gix handle crosses one.
         let (list, prefills) = {
@@ -401,7 +564,12 @@ impl Api {
         hub.stack_view(&self.store, &list, &branches, &base, prefills).await
     }
 
-    pub(super) async fn forge_sync_stack(&self, repo: u32, branches: Vec<String>, base: String) -> Result<StackSync, GbError> {
+    pub(super) async fn forge_sync_stack(
+        &self,
+        repo: u32,
+        branches: Vec<String>,
+        base: String,
+    ) -> Result<StackSync, GbError> {
         let hub = self.forge_hub()?;
         let list = self.forge_remotes_of(&*self.handle(repo)?);
         hub.sync_stack(&self.store, &list, &branches, &base).await

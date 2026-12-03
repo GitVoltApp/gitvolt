@@ -42,7 +42,22 @@ fn a_stopped_rebase() {
     r.switch("feature");
     assert!(r.try_git(&["rebase", "main"]).is_err());
     match read(r.path()).unwrap() {
-        Some(InProgress::Rebase { onto, head_name, step, total, stopped_at, edit_stop, edit_base, edit_added, edit_changed, edit_conflict, message_failed, gitvolt, conflicted, message }) => {
+        Some(InProgress::Rebase {
+            onto,
+            head_name,
+            step,
+            total,
+            stopped_at,
+            edit_stop,
+            edit_base,
+            edit_added,
+            edit_changed,
+            edit_conflict,
+            message_failed,
+            gitvolt,
+            conflicted,
+            message,
+        }) => {
             assert_eq!((edit_base, edit_added.len(), edit_changed), (None, 0, false), "not an Edit stop");
             assert!(!gitvolt, "started in a terminal");
             assert!(!edit_conflict && message_failed.is_none(), "a pick's conflict, no note");
@@ -104,7 +119,11 @@ fn an_edit_stop_being_staged_never_shows_the_parents_message() {
     let git_dir = r.path().join(".git");
     std::fs::write(git_dir.join(GITVOLT_MARKER), "x\n").unwrap();
     let at = last_done(&git_dir).unwrap();
-    write_edit_staged(&git_dir, &EditStaged { at, amend: made.clone(), base: base.clone(), added: Vec::new(), message: "second\n".into() }).unwrap();
+    write_edit_staged(
+        &git_dir,
+        &EditStaged { at, amend: made.clone(), base: base.clone(), added: Vec::new(), message: "second\n".into() },
+    )
+    .unwrap();
     // HEAD flips between git's commit and its parent (atomically, as git's lock-and-rename
     // does), as the stop's reset moves it, while the stop is read.
     let stop = std::sync::Arc::new(AtomicBool::new(false));

@@ -2,7 +2,7 @@
 //! naming one gets only what changed (`gitvolt_graph::GraphReply`). Every tab on the repository
 //! shares them: a version names one payload, whichever tab, worktree or view it was laid out for.
 
-use gitvolt_graph::{diff_payloads, GraphFull, GraphPayload, GraphReply};
+use gitvolt_graph::{GraphFull, GraphPayload, GraphReply, diff_payloads};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -31,7 +31,9 @@ impl GraphVersions {
             (k.last, k.payloads.iter().find(|(v, _)| *v == since && since != 0).map(|(_, p)| p.clone()))
         };
         let (json, payload) = match base {
-            Some(base) => (serde_json::to_value(GraphReply::Delta(diff_payloads(&base, &payload, since, version)))?, payload),
+            Some(base) => {
+                (serde_json::to_value(GraphReply::Delta(diff_payloads(&base, &payload, since, version)))?, payload)
+            }
             None => {
                 let reply = GraphReply::Full(GraphFull { version, graph: payload });
                 let json = serde_json::to_value(&reply)?;
@@ -53,13 +55,27 @@ mod tests {
     use super::*;
 
     fn payload(rows: usize) -> GraphPayload {
-        let row = |i: usize| serde_json::json!({
-            "id": format!("{i:040x}"), "kind": "commit", "lane": 0, "color": 0, "segments": [], "summary": format!("c{i}"),
-            "bodyFirstLine": "", "authorName": "Mara Quill", "authorEmail": "mara@example.com", "authorTime": 0, "committerTime": 0,
-            "parents": [], "mrRefs": [], "wip": null
-        });
+        let row = |i: usize| {
+            serde_json::json!({
+                "id": format!("{i:040x}"), "kind": "commit", "lane": 0, "color": 0, "segments": [], "summary": format!("c{i}"),
+                "bodyFirstLine": "", "authorName": "Mara Quill", "authorEmail": "mara@example.com", "authorTime": 0, "committerTime": 0,
+                "parents": [], "mrRefs": [], "wip": null
+            })
+        };
         let rows = (0..rows).map(|i| serde_json::from_value(row(i)).unwrap()).collect();
-        GraphPayload { rows, labels: vec![], max_lanes: 1, pinned_refs: vec![], head: Default::default(), truncated: false, open_worktree: None, worktrees: vec![], in_progress: Default::default(), fork: None, view: None }
+        GraphPayload {
+            rows,
+            labels: vec![],
+            max_lanes: 1,
+            pinned_refs: vec![],
+            head: Default::default(),
+            truncated: false,
+            open_worktree: None,
+            worktrees: vec![],
+            in_progress: Default::default(),
+            fork: None,
+            view: None,
+        }
     }
 
     #[test]
@@ -69,7 +85,10 @@ mod tests {
         assert_eq!((first["kind"].as_str(), first["version"].as_u64()), (Some("full"), Some(1)));
         assert_eq!(first["graph"]["rows"].as_array().unwrap().len(), 3);
         let second = v.reply(payload(4), 1).unwrap();
-        assert_eq!((second["kind"].as_str(), second["version"].as_u64(), second["since"].as_u64()), (Some("delta"), Some(2), Some(1)));
+        assert_eq!(
+            (second["kind"].as_str(), second["version"].as_u64(), second["since"].as_u64()),
+            (Some("delta"), Some(2), Some(1))
+        );
         assert_eq!(second["splices"].as_array().unwrap().len(), 1, "one row more");
         assert_eq!(v.reply(payload(4), 99).unwrap()["kind"], "full", "unknown");
         for _ in 0..KEPT {

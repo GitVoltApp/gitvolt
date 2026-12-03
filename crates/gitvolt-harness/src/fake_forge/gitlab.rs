@@ -1,7 +1,7 @@
 //! GitLab REST v4, the subset GitVolt uses. User, token, version, projects, forks, avatars.
 
-use super::{FakeProject, FakeRequest, ForgeState, FakeUser, Reply, GITLAB_HOST};
-use serde_json::{json, Value};
+use super::{FakeProject, FakeRequest, FakeUser, ForgeState, GITLAB_HOST, Reply};
+use serde_json::{Value, json};
 
 pub fn user_json(u: &FakeUser, base: &str) -> Value {
     json!({ "id": u.id, "username": u.username, "name": u.name, "avatar_url": u.avatar_url, "web_url": format!("{base}/gitlab/{}", u.username), "public_email": u.email, "email": u.email, "commit_email": u.email })
@@ -39,11 +39,18 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Reply {
         && let Some(reply) = super::gitlab_mrs::route(st, r)
     {
         let (remaining, reset) = st.rate_headers(2000);
-        return reply.header("RateLimit-Limit", "2000").header("RateLimit-Remaining", &remaining).header("RateLimit-Reset", &reset);
+        return reply
+            .header("RateLimit-Limit", "2000")
+            .header("RateLimit-Remaining", &remaining)
+            .header("RateLimit-Reset", &reset);
     }
     // --- GraphQL ---
     if r.method == "POST" && r.segments.iter().map(String::as_str).eq(["api", "graphql"]) {
-        return if r.token.is_some() { super::gitlab_mrs::graphql(st, r) } else { Reply::status(401, json!({ "message": "401 Unauthorized" })) };
+        return if r.token.is_some() {
+            super::gitlab_mrs::graphql(st, r)
+        } else {
+            Reply::status(401, json!({ "message": "401 Unauthorized" }))
+        };
     }
     let segs: Vec<&str> = r.segments.iter().map(String::as_str).collect();
     let projects = &st.seed.gitlab.projects;
@@ -60,7 +67,12 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Reply {
                 Reply::status(404, json!({ "message": "404 Not Found" }))
             }
         }
-        ("GET", ["users", "sign_in"]) => Reply { status: 200, headers: Vec::new(), body: b"<!doctype html><title>Sign in</title>".to_vec(), content_type: "text/html" },
+        ("GET", ["users", "sign_in"]) => Reply {
+            status: 200,
+            headers: Vec::new(),
+            body: b"<!doctype html><title>Sign in</title>".to_vec(),
+            content_type: "text/html",
+        },
         ("GET", ["api", "v4", "avatar"]) => {
             let email = r.query.get("email").map(|e| e.to_lowercase()).unwrap_or_default();
             Reply::json(json!({ "avatar_url": st.seed.gitlab.avatars.get(&email) }))
@@ -87,14 +99,17 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Reply {
             Reply::json(Value::Array(found))
         }
         // --- end commit-author avatars by name ---
-        ("GET", ["api", "v4", "version"]) => Reply::json(json!({ "version": st.seed.gitlab.version, "revision": "fake" })),
+        ("GET", ["api", "v4", "version"]) => {
+            Reply::json(json!({ "version": st.seed.gitlab.version, "revision": "fake" }))
+        }
         ("GET", ["api", "v4", "projects", id]) => match find(projects, id) {
             Some(p) => Reply::json(project_json(p, projects, r.base)),
             None => Reply::status(404, json!({ "message": "404 Project Not Found" })),
         },
         ("GET", ["api", "v4", "projects", id, "forks"]) => match find(projects, id) {
             Some(p) => {
-                let mut forks: Vec<&FakeProject> = projects.iter().filter(|f| f.fork_of.as_deref() == Some(p.path.as_str())).collect();
+                let mut forks: Vec<&FakeProject> =
+                    projects.iter().filter(|f| f.fork_of.as_deref() == Some(p.path.as_str())).collect();
                 forks.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
                 let items = forks.iter().map(|f| project_json(f, projects, r.base)).collect();
                 Reply::page(items, r, &format!("{}/gitlab{}", r.base, r.path))

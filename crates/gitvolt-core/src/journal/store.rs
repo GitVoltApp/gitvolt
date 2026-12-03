@@ -1,14 +1,14 @@
 //! One worktree's journal file: read and migrated, updated under its `flock`, written
 //! atomically and privately.
 
+use super::{JOURNAL_VERSION, Journal};
 use crate::error::GbError;
-use sha2::{Digest, Sha256};
 use crate::platform::fs::private_file;
+use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use super::{Journal, JOURNAL_VERSION};
 
 /// One worktree's journal file.
 pub struct JournalStore {
@@ -27,7 +27,12 @@ impl JournalStore {
     pub fn new(data_dir: &Path, git_dir: &Path, worktree: &Path) -> Self {
         let name = &Self::hex(&Sha256::digest(git_dir.as_os_str().as_encoded_bytes()))[..16];
         let dir = data_dir.join("journal");
-        Self { path: dir.join(format!("{name}.json")), lock: dir.join(format!("{name}.lock")), dir, worktree: worktree.display().to_string() }
+        Self {
+            path: dir.join(format!("{name}.json")),
+            lock: dir.join(format!("{name}.lock")),
+            dir,
+            worktree: worktree.display().to_string(),
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -121,8 +126,11 @@ fn migrate_v1(v: &mut serde_json::Value) {
     for stack in ["undo", "redo", "recovery"] {
         let Some(entries) = v.get_mut(stack).and_then(|s| s.as_array_mut()) else { continue };
         for e in entries {
-            let (label, at) = (e.get("label").cloned().unwrap_or(json!("")), e.get("atMs").cloned().unwrap_or(json!(0)));
-            let Some(a) = e.as_object_mut().and_then(|o| o.remove("autostash")).filter(|a| a.is_object()) else { continue };
+            let (label, at) =
+                (e.get("label").cloned().unwrap_or(json!("")), e.get("atMs").cloned().unwrap_or(json!(0)));
+            let Some(a) = e.as_object_mut().and_then(|o| o.remove("autostash")).filter(|a| a.is_object()) else {
+                continue;
+            };
             let status = a["outcome"]["status"].as_str().unwrap_or("pending");
             if a["dismissed"] == json!(true) || status == "restored" {
                 continue;
@@ -146,7 +154,8 @@ fn migrate_v1(v: &mut serde_json::Value) {
 /// `path` opened (created 0600) under an exclusive `flock` (`LockFileEx` on Windows), waiting
 /// for it; closing the file releases it.
 pub(crate) fn lock_exclusive(path: &Path) -> Result<std::fs::File, GbError> {
-    let file = private_file(std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)).open(path)?;
+    let file =
+        private_file(std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)).open(path)?;
     file.lock()?;
     Ok(file)
 }

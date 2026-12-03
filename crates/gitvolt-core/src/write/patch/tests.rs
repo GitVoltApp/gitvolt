@@ -64,7 +64,10 @@ fn the_no_newline_marker_stays_with_its_line() {
     let diff = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,3 @@\n a\n-b\n\\ No newline at end of file\n+b\n+c\n\\ No newline at end of file\n";
     // Stage only "+b": "-b" (no newline) is then picked too, and "+c" dropped.
     let out = text(partial_patch(diff.as_bytes(), &lines(&[], &[(2, 2)]), Dir::Forward));
-    assert_eq!(out, "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+b\n");
+    assert_eq!(
+        out,
+        "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+b\n"
+    );
     // Stage both: the markers ride along.
     let out = text(partial_patch(diff.as_bytes(), &StageSelection::Hunks { hunks: vec![0] }, Dir::Forward));
     assert!(out.ends_with("-b\n\\ No newline at end of file\n+b\n+c\n\\ No newline at end of file\n"), "{out}");
@@ -75,7 +78,10 @@ fn the_no_newline_marker_stays_with_its_line() {
 fn the_no_newline_tie_stages_the_pair() {
     let diff = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+c\n\\ No newline at end of file\n";
     let out = text(partial_patch(diff.as_bytes(), &lines(&[], &[(2, 2)]), Dir::Forward));
-    assert!(out.ends_with("@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+c\n\\ No newline at end of file\n"), "{out}");
+    assert!(
+        out.ends_with("@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+c\n\\ No newline at end of file\n"),
+        "{out}"
+    );
     // Staging only "-b": "+c" is dropped, "b" goes (the new side ends at "a").
     let out = text(partial_patch(diff.as_bytes(), &lines(&[(2, 2)], &[]), Dir::Forward));
     assert!(out.ends_with("@@ -1,2 +1,1 @@\n a\n-b\n\\ No newline at end of file\n"), "{out}");
@@ -116,7 +122,12 @@ fn a_partial_forward_of_a_deletion_becomes_a_modification() {
     assert_eq!(out, "diff --git a/d b/d\n--- a/d\n+++ b/d\n@@ -1,2 +1,1 @@\n-one\n two\n");
     // The whole deletion keeps its header: git apply removes the file.
     let out = text(partial_patch(diff.as_bytes(), &StageSelection::Hunks { hunks: vec![0] }, Dir::Forward));
-    assert!(out.contains("deleted file mode 100644\n") && out.contains("+++ /dev/null\n") && out.ends_with("@@ -1,2 +0,0 @@\n-one\n-two\n"), "{out}");
+    assert!(
+        out.contains("deleted file mode 100644\n")
+            && out.contains("+++ /dev/null\n")
+            && out.ends_with("@@ -1,2 +0,0 @@\n-one\n-two\n"),
+        "{out}"
+    );
     // Unstaging part of a staged deletion (Reverse): the unpicked "-" is dropped, so the
     // reversed patch re-creates the file with the picked line only.
     let out = text(partial_patch(diff.as_bytes(), &lines(&[(2, 2)], &[]), Dir::Reverse));
@@ -136,7 +147,10 @@ fn a_whole_new_file_keeps_its_header() {
 fn a_rename_keeps_its_header() {
     let diff = "diff --git a/old b/new\nsimilarity index 80%\nrename from old\nrename to new\nindex 1111111..2222222 100644\n--- a/old\n+++ b/new\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n";
     let out = text(partial_patch(diff.as_bytes(), &lines(&[], &[(2, 2)]), Dir::Forward));
-    assert_eq!(out, "diff --git a/old b/new\nsimilarity index 80%\nrename from old\nrename to new\nindex 1111111..2222222 100644\n--- a/old\n+++ b/new\n@@ -1,3 +1,4 @@\n a\n b\n+B\n c\n");
+    assert_eq!(
+        out,
+        "diff --git a/old b/new\nsimilarity index 80%\nrename from old\nrename to new\nindex 1111111..2222222 100644\n--- a/old\n+++ b/new\n@@ -1,3 +1,4 @@\n a\n b\n+B\n c\n"
+    );
 }
 
 /// CRLF lines keep their `\r` byte for byte.
@@ -197,14 +211,21 @@ fn labels_count_hunks_and_changed_lines_only() {
 #[test]
 fn a_mode_change_never_rides_along() {
     let diff = "diff --git a/m b/m\nold mode 100644\nnew mode 100755\nindex 1111111..2222222\n--- a/m\n+++ b/m\n@@ -1,3 +1,3 @@\n 1\n-2\n+TWO\n 3\n";
-    for (sel, dir) in [(StageSelection::Hunks { hunks: vec![0] }, Dir::Forward), (lines(&[], &[(2, 2)]), Dir::Forward), (StageSelection::Hunks { hunks: vec![0] }, Dir::Reverse)] {
+    for (sel, dir) in [
+        (StageSelection::Hunks { hunks: vec![0] }, Dir::Forward),
+        (lines(&[], &[(2, 2)]), Dir::Forward),
+        (StageSelection::Hunks { hunks: vec![0] }, Dir::Reverse),
+    ] {
         let out = text(partial_patch(diff.as_bytes(), &sel, dir));
         assert!(!out.contains("old mode") && !out.contains("new mode"), "{out}");
         assert!(out.starts_with("diff --git a/m b/m\nindex 1111111..2222222\n--- a/m\n+++ b/m\n@@ -1,3 +1,"), "{out}");
     }
     assert!(!parse(diff.as_bytes()).mode_only());
     let only = "diff --git a/m b/m\nold mode 100644\nnew mode 100755\n";
-    assert!(parse(only.as_bytes()).mode_only() && partial_patch(only.as_bytes(), &StageSelection::Hunks { hunks: vec![0] }, Dir::Forward).is_none());
+    assert!(
+        parse(only.as_bytes()).mode_only()
+            && partial_patch(only.as_bytes(), &StageSelection::Hunks { hunks: vec![0] }, Dir::Forward).is_none()
+    );
 }
 
 /// A second section (a typechange's add after its delete) is header, not content.

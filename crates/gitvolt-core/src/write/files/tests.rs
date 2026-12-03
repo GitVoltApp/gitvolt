@@ -3,10 +3,22 @@ use crate::api::Api;
 use crate::payload::Eol;
 use crate::testing::TestRepo;
 use crate::write::test_support::{api, call, journal_step, open, repo, wt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-async fn save(api: &Api, id: u32, r: &TestRepo, path: &str, text: &str, base: &str) -> Result<Value, crate::error::GbError> {
-    call(api, "writeWorktreeFile", json!({ "repo": id, "worktree": wt(r.path()), "path": path, "text": text, "base": base })).await
+async fn save(
+    api: &Api,
+    id: u32,
+    r: &TestRepo,
+    path: &str,
+    text: &str,
+    base: &str,
+) -> Result<Value, crate::error::GbError> {
+    call(
+        api,
+        "writeWorktreeFile",
+        json!({ "repo": id, "worktree": wt(r.path()), "path": path, "text": text, "base": base }),
+    )
+    .await
 }
 
 fn base(r: &TestRepo, path: &str) -> String {
@@ -39,10 +51,15 @@ async fn a_save_writes_atomically_keeps_the_mode_and_returns_the_new_hash() {
     assert_eq!(std::fs::read(r.path().join("run.sh")).unwrap(), b"#!/bin/sh\r\necho bye\r\n", "CRLF kept");
     assert_eq!(crate::platform::fs::mode(&std::fs::metadata(r.path().join("run.sh")).unwrap()) & 0o777, 0o755);
     assert_eq!(res["outcome"]["hash"], base(&r, "run.sh"));
-    let unstaged: Vec<&str> = res["wip"]["unstaged"]["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    let unstaged: Vec<&str> =
+        res["wip"]["unstaged"]["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
     assert_eq!(unstaged, ["run.sh"], "the response's lists refresh the panel");
     assert_eq!(res["journal"]["undo"]["label"], "save run.sh", "a save is journaled (G.2)");
-    let leftovers: Vec<_> = std::fs::read_dir(r.path()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(".gitvolt-save")).collect();
+    let leftovers: Vec<_> = std::fs::read_dir(r.path())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".gitvolt-save"))
+        .collect();
     assert!(leftovers.is_empty());
 }
 
@@ -153,7 +170,13 @@ async fn an_applied_suggestion_is_its_own_undo_step() {
     let r = repo();
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let apply = |text: &'static str, base: String| call(&api, "applySuggestion", json!({ "repo": id, "worktree": wt(r.path()), "path": "a.txt", "text": text, "base": base, "expect": { "head": null, "refs": {} } }));
+    let apply = |text: &'static str, base: String| {
+        call(
+            &api,
+            "applySuggestion",
+            json!({ "repo": id, "worktree": wt(r.path()), "path": "a.txt", "text": text, "base": base, "expect": { "head": null, "refs": {} } }),
+        )
+    };
     let saved = save(&api, id, &r, "a.txt", "one\n", &base(&r, "a.txt")).await.unwrap();
     let applied = apply("two\n", base(&r, "a.txt")).await.unwrap();
     assert_eq!(applied["journal"]["undo"]["label"], "apply the suggestion to a.txt");
@@ -222,9 +245,15 @@ async fn a_symlink_or_a_binary_file_is_never_written() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let link_base = crate::blob::worktree_id(b"a.txt");
-    assert_eq!(save(&api, id, &r, "link.txt", "x", &link_base).await.unwrap_err().kind, crate::error::GbErrorKind::InvalidInput);
+    assert_eq!(
+        save(&api, id, &r, "link.txt", "x", &link_base).await.unwrap_err().kind,
+        crate::error::GbErrorKind::InvalidInput
+    );
     assert!(std::fs::symlink_metadata(r.path().join("link.txt")).unwrap().file_type().is_symlink(), "still a link");
-    assert_eq!(save(&api, id, &r, "b.bin", "x", &base(&r, "b.bin")).await.unwrap_err().kind, crate::error::GbErrorKind::InvalidInput);
+    assert_eq!(
+        save(&api, id, &r, "b.bin", "x", &base(&r, "b.bin")).await.unwrap_err().kind,
+        crate::error::GbErrorKind::InvalidInput
+    );
 }
 
 #[tokio::test]
@@ -240,7 +269,13 @@ async fn a_bom_and_utf16_file_round_trips() {
 
 #[test]
 fn a_save_leaves_the_staging_log_alone() {
-    let s = WriteWorktreeFile { path: "a".into(), text: String::new(), base: String::new(), suggestion: false, checked: Default::default() };
+    let s = WriteWorktreeFile {
+        path: "a".into(),
+        text: String::new(),
+        base: String::new(),
+        suggestion: false,
+        checked: Default::default(),
+    };
     assert_eq!(s.staging(), Staging::Keep);
 }
 
@@ -295,7 +330,8 @@ async fn a_created_file_and_its_new_folders_undo_and_redo() {
     assert_eq!(std::fs::read(r.path().join("docs/new/deep/x.md")).unwrap(), b"");
     assert_eq!(res["outcome"]["hash"], crate::blob::worktree_id(b""));
     assert_eq!(res["journal"]["undo"]["label"], "create docs/new/deep/x.md");
-    let unstaged: Vec<&str> = res["wip"]["unstaged"]["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    let unstaged: Vec<&str> =
+        res["wip"]["unstaged"]["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
     assert!(unstaged.contains(&"docs/new/deep/x.md"), "{unstaged:?}");
     journal_step(&api, id, r.path(), "undo").await.unwrap();
     assert!(!r.path().join("docs/new").exists(), "undo removes the file and the folders it made");
@@ -338,7 +374,19 @@ async fn create_refuses_existing_outside_and_git_paths() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let abs = outside.path().join("x").display().to_string();
-    for p in ["a.txt", "../x", "a/../../x", abs.as_str(), ".git/x", "sub/.git/x", "linkdir/x", "a.txt/x", "inner/x", "", "d/"] {
+    for p in [
+        "a.txt",
+        "../x",
+        "a/../../x",
+        abs.as_str(),
+        ".git/x",
+        "sub/.git/x",
+        "linkdir/x",
+        "a.txt/x",
+        "inner/x",
+        "",
+        "d/",
+    ] {
         let err = create(&api, id, &r, p).await.unwrap_err();
         assert_eq!(err.kind, crate::error::GbErrorKind::InvalidInput, "{p}: {}", err.message);
     }

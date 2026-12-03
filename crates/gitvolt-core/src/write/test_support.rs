@@ -4,13 +4,14 @@ use crate::api::{Api, Request};
 use crate::error::GbError;
 use crate::git::GitCli;
 use crate::log::CommandLog;
-use crate::testing::{isolated_git_env, TestRepo};
-use serde_json::{json, Value};
+use crate::testing::{TestRepo, isolated_git_env};
+use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 
 pub(crate) fn api(data: &Path) -> Api {
-    Api::new(GitCli::new(Arc::new(CommandLog::new(500))).with_env(isolated_git_env()), None).with_data_dir(data.to_path_buf())
+    Api::new(GitCli::new(Arc::new(CommandLog::new(500))).with_env(isolated_git_env()), None)
+        .with_data_dir(data.to_path_buf())
 }
 
 /// A repository with an identity and one commit of `a.txt` ("a\n").
@@ -39,7 +40,8 @@ pub(crate) fn wt(dir: &Path) -> String {
 
 /// One request, written as the UI sends it, so the serde names are pinned too.
 pub(crate) async fn call(api: &Api, method: &str, params: Value) -> Result<Value, GbError> {
-    let req: Request = serde_json::from_value(json!({ "method": method, "params": params })).unwrap_or_else(|e| panic!("{method}: {e}"));
+    let req: Request = serde_json::from_value(json!({ "method": method, "params": params }))
+        .unwrap_or_else(|e| panic!("{method}: {e}"));
     // Boxed, as `testing::write::send`: the dispatch future is the whole write pipeline.
     Box::pin(api.dispatch(req)).await
 }

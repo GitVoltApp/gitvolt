@@ -120,7 +120,8 @@ pub(crate) fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = path.with_file_name(format!(".{name}.{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let tmp =
+        path.with_file_name(format!(".{name}.{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let written = std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -150,7 +151,14 @@ impl GravatarCache {
             .user_agent(USER_AGENT)
             .build()
             .into();
-        Self { dir, base_url: base_url.into(), agent, index: Mutex::new(None), backoff_until: Mutex::new(None), backoff: NETWORK_BACKOFF }
+        Self {
+            dir,
+            base_url: base_url.into(),
+            agent,
+            index: Mutex::new(None),
+            backoff_until: Mutex::new(None),
+            backoff: NETWORK_BACKOFF,
+        }
     }
 
     /// How long a network error silences further requests (tests shorten it).
@@ -167,7 +175,10 @@ impl GravatarCache {
 
     /// Reads the index, dropping entries (and their images) older than `PRUNE_AFTER_SECS`.
     fn load_pruned(&self) -> HashMap<String, IndexEntry> {
-        let mut index: HashMap<String, IndexEntry> = std::fs::read(self.dir.join("index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut index: HashMap<String, IndexEntry> = std::fs::read(self.dir.join("index.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
         let cutoff = now() - PRUNE_AFTER_SECS;
         let stale: Vec<String> = index.iter().filter(|(_, e)| e.fetched < cutoff).map(|(k, _)| k.clone()).collect();
         for key in &stale {
@@ -229,7 +240,9 @@ impl GravatarCache {
         }
         match entry.ext {
             None => Some(None),
-            Some(ext) => std::fs::read(self.dir.join(format!("{key}.{ext}"))).ok().map(|bytes| Some(payload(&ext, &bytes))),
+            Some(ext) => {
+                std::fs::read(self.dir.join(format!("{key}.{ext}"))).ok().map(|bytes| Some(payload(&ext, &bytes)))
+            }
         }
     }
 
@@ -244,8 +257,14 @@ impl GravatarCache {
         match resp.status().as_u16() {
             200 => {
                 let content_type = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("");
-                let ext = ext_for(content_type).ok_or_else(|| format!("avatar server answered a non-image ({content_type:?})"))?;
-                let bytes = resp.body_mut().with_config().limit(MAX_AVATAR_BYTES).read_to_vec().map_err(|e| format!("avatar body: {e}"))?;
+                let ext = ext_for(content_type)
+                    .ok_or_else(|| format!("avatar server answered a non-image ({content_type:?})"))?;
+                let bytes = resp
+                    .body_mut()
+                    .with_config()
+                    .limit(MAX_AVATAR_BYTES)
+                    .read_to_vec()
+                    .map_err(|e| format!("avatar body: {e}"))?;
                 ensure_private_dir(&self.dir).map_err(|e| e.to_string())?;
                 write_atomic(&self.dir.join(format!("{key}.{ext}")), &bytes).map_err(|e| e.to_string())?;
                 self.remember(key, Some(ext));
@@ -273,7 +292,12 @@ pub struct Gravatar {
 impl Gravatar {
     pub fn new(dir: PathBuf, base_url: impl Into<String>) -> Self {
         let github = Arc::new(GravatarCache::new(dir.join("github"), GITHUB_AVATARS_URL));
-        Self { cache: Arc::new(GravatarCache::new(dir, base_url)), github, enabled: AtomicBool::new(true), permits: Semaphore::new(PARALLEL_REQUESTS) }
+        Self {
+            cache: Arc::new(GravatarCache::new(dir, base_url)),
+            github,
+            enabled: AtomicBool::new(true),
+            permits: Semaphore::new(PARALLEL_REQUESTS),
+        }
     }
 
     /// Another GitHub avatar host (tests).
@@ -285,7 +309,12 @@ impl Gravatar {
     /// Off: `None` at once. A cached answer never waits for a permit: those are for requests, and
     /// a cached answer (the details panel's committer) mustn't queue behind the graph's rows
     /// waiting on the network. Network failures are `None` too (the UI shows initials).
-    async fn lookup(&self, cache: &Arc<GravatarCache>, email: &str, fetch: fn(&GravatarCache, &str) -> Result<Option<AvatarPayload>, String>) -> Result<Option<AvatarPayload>, GbError> {
+    async fn lookup(
+        &self,
+        cache: &Arc<GravatarCache>,
+        email: &str,
+        fetch: fn(&GravatarCache, &str) -> Result<Option<AvatarPayload>, String>,
+    ) -> Result<Option<AvatarPayload>, GbError> {
         if !self.enabled.load(Ordering::Relaxed) {
             return Ok(None);
         }

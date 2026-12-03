@@ -152,10 +152,7 @@ fn interleaved_hole_reuse() {
     assert_eq!(l.rows[6].lane, 0, "d");
     assert_eq!(l.max_lanes, 3, "three lanes are simultaneously open at e's/c's row");
 
-    assert_eq!(
-        render(&l, &nodes, spec),
-        "*      a\n| *    b\n| | *  e\n| * |  c\n| * |  g\n| | *  f\n*-/    d in:1\n"
-    );
+    assert_eq!(render(&l, &nodes, spec), "*      a\n| *    b\n| | *  e\n| * |  c\n| * |  g\n| | *  f\n*-/    d in:1\n");
 }
 
 /// The same interleaved shape, but with the trunk root `d` pinned. Lane 0 is now reserved
@@ -197,13 +194,17 @@ fn pinned_commits_own_lane_zero_even_when_a_feature_is_newer() {
 /// remote's tip. Below the remote's last commit lane 1 frees up: the tip `s` takes it.
 #[test]
 fn a_diverged_pair_pins_lanes_zero_and_one() {
-    let spec: &[(&str, &[&str])] = &[("t", &["b"]), ("o2", &["o1"]), ("m1", &["b"]), ("o1", &["b"]), ("b", &["a"]), ("s", &["a"]), ("a", &[])];
+    let spec: &[(&str, &[&str])] =
+        &[("t", &["b"]), ("o2", &["o1"]), ("m1", &["b"]), ("o1", &["b"]), ("b", &["a"]), ("s", &["a"]), ("a", &[])];
     let nodes = build_pair(spec, &["m1", "b", "a"], &["o2", "o1"]);
     assert_eq!(reserves_trunk(&nodes), [u32::MAX, 3]);
     let l = checked_layout(&nodes);
     let lanes: Vec<u16> = l.rows.iter().map(|r| r.lane).collect();
     assert_eq!(lanes, [2, 1, 0, 1, 0, 1, 0]);
-    assert_eq!(render(&l, &nodes, spec), "    *  t\n  * |  o2\n* | |  m1\n| * |  o1\n*-/-/  b in:1,2\n| *    s\n*-/    a in:1\n");
+    assert_eq!(
+        render(&l, &nodes, spec),
+        "    *  t\n  * |  o2\n* | |  m1\n| * |  o1\n*-/-/  b in:1,2\n| *    s\n*-/    a in:1\n"
+    );
 }
 
 /// A pinned pair whose tips are one chain (behind or ahead): one pinned chain from the newer
@@ -255,7 +256,10 @@ fn merge_second_parent_avoids_wip_dashed_lane() {
 fn outside_parents_run_to_the_bottom() {
     let spec: &[(&str, &[&str])] = &[("a", &["missing"]), ("b", &[])];
     let l = checked_layout(&build(spec, &[]));
-    assert!(l.rows[1].segments.iter().any(|s| s.half == Half::Full && s.from_lane == 0), "lane of `a` continues past `b`");
+    assert!(
+        l.rows[1].segments.iter().any(|s| s.half == Half::Full && s.from_lane == 0),
+        "lane of `a` continues past `b`"
+    );
     assert_eq!(l.rows[1].lane, 1);
 }
 
@@ -335,7 +339,13 @@ fn check_rejects_an_edge_that_lands_on_the_wrong_node() {
     let lay = Layout {
         rows: vec![
             GraphRow { lane: 0, color: 0, segments: vec![seg(0, 0, Half::Bottom)], stub: None, tail: None },
-            GraphRow { lane: 0, color: 0, segments: vec![seg(0, 0, Half::Top), seg(0, 0, Half::Bottom)], stub: None, tail: None },
+            GraphRow {
+                lane: 0,
+                color: 0,
+                segments: vec![seg(0, 0, Half::Top), seg(0, 0, Half::Bottom)],
+                stub: None,
+                tail: None,
+            },
             GraphRow { lane: 1, color: 1, segments: vec![seg(0, 0, Half::Full)], stub: None, tail: None },
         ],
         max_lanes: 2,
@@ -351,7 +361,13 @@ fn check_rejects_an_outside_edge_that_enters_a_node() {
     let lay = Layout {
         rows: vec![
             GraphRow { lane: 0, color: 0, segments: vec![seg(0, 0, Half::Bottom)], stub: None, tail: None },
-            GraphRow { lane: 0, color: 0, segments: vec![seg(0, 0, Half::Top), seg(0, 0, Half::Bottom)], stub: None, tail: None },
+            GraphRow {
+                lane: 0,
+                color: 0,
+                segments: vec![seg(0, 0, Half::Top), seg(0, 0, Half::Bottom)],
+                stub: None,
+                tail: None,
+            },
         ],
         max_lanes: 1,
     };
@@ -400,7 +416,8 @@ fn random_dag(seed: u64) -> Vec<LayoutNode> {
                 Parent::Outside(outside[rng.below(3) as usize])
             } else {
                 // Favor near parents, like real histories.
-                let k = if rng.chance(60) { rng.below(below.len().min(4) as u32) } else { rng.below(below.len() as u32) };
+                let k =
+                    if rng.chance(60) { rng.below(below.len().min(4) as u32) } else { rng.below(below.len() as u32) };
                 Parent::Row(below[k as usize] as u32)
             };
             if !ps.contains(&p) {
@@ -425,7 +442,8 @@ fn random_dag(seed: u64) -> Vec<LayoutNode> {
     // Sometimes a diverged pair: a second tip off the trunk's chain pins its own first-parent
     // chain in lane 1, down to where it meets the trunk's.
     let off_trunk: Vec<usize> = tips.iter().copied().filter(|&i| pinned[i].is_none()).collect();
-    let tip2 = (tip.is_some() && !off_trunk.is_empty() && rng.chance(50)).then(|| off_trunk[rng.below(off_trunk.len() as u32) as usize]);
+    let tip2 = (tip.is_some() && !off_trunk.is_empty() && rng.chance(50))
+        .then(|| off_trunk[rng.below(off_trunk.len() as u32) as usize]);
     let mut cur = tip2;
     while let Some(i) = cur.filter(|&i| pinned[i].is_none()) {
         pinned[i] = Some(1);
@@ -439,7 +457,8 @@ fn random_dag(seed: u64) -> Vec<LayoutNode> {
     // worktrees' WIP rows docked directly above their HEAD commit. The topmost WIP on the pinned
     // tip is pinned.
     let current = (!tips.is_empty() && rng.chance(30)).then(|| tips[rng.below(tips.len() as u32) as usize]);
-    let wips: Vec<usize> = (0..n).map(|i| if !stash[i] && rng.chance(8) { 1 + rng.below(2) as usize } else { 0 }).collect();
+    let wips: Vec<usize> =
+        (0..n).map(|i| if !stash[i] && rng.chance(8) { 1 + rng.below(2) as usize } else { 0 }).collect();
     let mut row_of = vec![0u32; n];
     let mut row = u32::from(current.is_some());
     for i in 0..n {
@@ -454,7 +473,13 @@ fn random_dag(seed: u64) -> Vec<LayoutNode> {
         if let Some(k) = lane {
             tip_wip_pinned[k] = true;
         }
-        nodes.push(LayoutNode { parents: vec![Parent::Row(row_of[i])], kind: NodeKind::Wip, pinned: lane.map(|k| k as u16), time: i64::MAX, stub: false });
+        nodes.push(LayoutNode {
+            parents: vec![Parent::Row(row_of[i])],
+            kind: NodeKind::Wip,
+            pinned: lane.map(|k| k as u16),
+            time: i64::MAX,
+            stub: false,
+        });
     };
     if let Some(c) = current {
         wip_on(c, &mut nodes);
@@ -463,11 +488,20 @@ fn random_dag(seed: u64) -> Vec<LayoutNode> {
         for _ in 0..wips[i] {
             wip_on(i, &mut nodes);
         }
-        let ps: Vec<Parent> = parents[i].iter().map(|p| match *p {
-            Parent::Row(j) => Parent::Row(row_of[j as usize]),
-            o => o,
-        }).collect();
-        let kind = if stash[i] { NodeKind::Stash } else if ps.len() > 1 { NodeKind::Merge } else { NodeKind::Commit };
+        let ps: Vec<Parent> = parents[i]
+            .iter()
+            .map(|p| match *p {
+                Parent::Row(j) => Parent::Row(row_of[j as usize]),
+                o => o,
+            })
+            .collect();
+        let kind = if stash[i] {
+            NodeKind::Stash
+        } else if ps.len() > 1 {
+            NodeKind::Merge
+        } else {
+            NodeKind::Commit
+        };
         nodes.push(LayoutNode { parents: ps, kind, pinned: pinned[i], time: (n - i) as i64, stub: false });
     }
     nodes
@@ -491,7 +525,10 @@ fn fuzz_random_dags_keep_every_line_continuous() {
         }
     }
     // The generator really exercises every node kind, pinned WIP rows and diverged pairs.
-    assert!(kinds.iter().all(|&k| k > 0) && pinned_wip > 0, "node kinds generated: {kinds:?}, pinned WIP rows: {pinned_wip}");
+    assert!(
+        kinds.iter().all(|&k| k > 0) && pinned_wip > 0,
+        "node kinds generated: {kinds:?}, pinned WIP rows: {pinned_wip}"
+    );
     assert!(pairs > 100, "{pairs} diverged pairs");
 }
 
@@ -511,7 +548,8 @@ fn a_lower_non_merge_first_parent_child_takes_over_the_home() {
 /// merge's line curves in from the left.
 #[test]
 fn a_merge_never_takes_over_its_first_parent() {
-    let spec: &[(&str, &[&str])] = &[("z", &["y"]), ("f", &["t"]), ("y", &[]), ("m", &["t", "x"]), ("x", &["t"]), ("t", &[])];
+    let spec: &[(&str, &[&str])] =
+        &[("z", &["y"]), ("f", &["t"]), ("y", &[]), ("m", &["t", "x"]), ("x", &["t"]), ("t", &[])];
     let nodes = build(spec, &[]);
     let l = checked_layout(&nodes);
     assert_eq!(l.rows[5].lane, 1, "t stays in the lane f reserved for it");
@@ -523,7 +561,8 @@ fn a_merge_never_takes_over_its_first_parent() {
 /// branches forked under it.
 #[test]
 fn a_merge_child_locks_the_home_against_a_lower_fork() {
-    let spec: &[(&str, &[&str])] = &[("o", &["q"]), ("m", &["t", "x"]), ("q", &[]), ("f", &["t"]), ("x", &["t"]), ("t", &[])];
+    let spec: &[(&str, &[&str])] =
+        &[("o", &["q"]), ("m", &["t", "x"]), ("q", &[]), ("f", &["t"]), ("x", &["t"]), ("t", &[])];
     let nodes = build(spec, &[]);
     let l = checked_layout(&nodes);
     assert_eq!(l.rows[5].lane, 1, "t stays under its merge child m");
@@ -557,7 +596,8 @@ fn a_trunk_of_merges_stays_straight() {
 /// the stash, even from a higher lane, so the branch's line stays straight.
 #[test]
 fn a_newer_branch_takes_a_commit_back_from_a_stash() {
-    let spec: &[(&str, &[&str])] = &[("z", &["y"]), ("c2", &["c1"]), ("y", &[]), ("stash", &["p"]), ("c1", &["p"]), ("p", &[])];
+    let spec: &[(&str, &[&str])] =
+        &[("z", &["y"]), ("c2", &["c1"]), ("y", &[]), ("stash", &["p"]), ("c1", &["p"]), ("p", &[])];
     let l = checked_layout(&build(spec, &[]));
     assert_eq!(l.rows[3].lane, 0, "the stash sits in the freed lane 0");
     assert_eq!(l.rows[5].lane, 1, "p lands in the branch's lane, not the stash's");
@@ -645,7 +685,9 @@ fn reference_columns(nodes: &[LayoutNode], reserved: &[u32]) -> Vec<usize> {
                     res.insert(p, Res { col: line, stash, newest });
                 }
                 Some(c) if k == 0 && c.col != col && !wip && !merge_child.contains(&p) => {
-                    let stash_steal = c.stash && !stash && matches!((s.and_then(|s| s.newest), c.newest), (Some(a), Some(b)) if a > b);
+                    let stash_steal = c.stash
+                        && !stash
+                        && matches!((s.and_then(|s| s.newest), c.newest), (Some(a), Some(b)) if a > b);
                     if c.col > col || stash_steal {
                         res.insert(p, Res { col, stash, newest: s.and_then(|s| s.newest) });
                     }
@@ -755,7 +797,8 @@ fn a_truncated_window_is_the_prefix_of_the_whole() {
 /// `p` in the stash's lane.
 #[test]
 fn an_older_branch_leaves_a_commit_with_its_stash() {
-    let spec: &[(&str, &[&str])] = &[("z", &["y"]), ("c2", &["c1"]), ("y", &[]), ("stash", &["p"]), ("c1", &["p"]), ("p", &[])];
+    let spec: &[(&str, &[&str])] =
+        &[("z", &["y"]), ("c2", &["c1"]), ("y", &[]), ("stash", &["p"]), ("c1", &["p"]), ("p", &[])];
     let mut nodes = build(spec, &[]);
     nodes[1].time = 0; // c2's chain is older than the stash (clock skew)
     let l = checked_layout(&nodes);
@@ -766,7 +809,15 @@ fn an_older_branch_leaves_a_commit_with_its_stash() {
 /// A merge child locks the stash's home too: the newer branch can't take `p` back.
 #[test]
 fn a_merge_child_blocks_the_stash_takeover() {
-    let spec: &[(&str, &[&str])] = &[("z", &["y"]), ("c2", &["c1"]), ("y", &[]), ("stash", &["p"]), ("m", &["q", "p"]), ("c1", &["p"]), ("p", &[])];
+    let spec: &[(&str, &[&str])] = &[
+        ("z", &["y"]),
+        ("c2", &["c1"]),
+        ("y", &[]),
+        ("stash", &["p"]),
+        ("m", &["q", "p"]),
+        ("c1", &["p"]),
+        ("p", &[]),
+    ];
     let l = checked_layout(&build(spec, &[]));
     assert_eq!(l.rows[3].lane, 0);
     assert_eq!(l.rows[6].lane, 0, "the merge locked p in the stash's lane");
@@ -781,7 +832,9 @@ fn crossings(l: &Layout) -> usize {
             row.segments
                 .iter()
                 .filter(|s| s.half != Half::Full && s.from_lane != s.to_lane)
-                .map(|s| fulls.iter().filter(|&&f| f > s.from_lane.min(s.to_lane) && f < s.from_lane.max(s.to_lane)).count())
+                .map(|s| {
+                    fulls.iter().filter(|&&f| f > s.from_lane.min(s.to_lane) && f < s.from_lane.max(s.to_lane)).count()
+                })
                 .sum::<usize>()
         })
         .sum()

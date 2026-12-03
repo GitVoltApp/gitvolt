@@ -11,15 +11,17 @@ mod spec;
 pub(crate) use plan::{CommitState, ViewPlan};
 pub use reveal::reveal;
 pub(crate) use rows::ViewRows;
-pub(crate) use spec::{branch_key, run_key};
 pub use spec::ViewSpec;
+pub(crate) use spec::{branch_key, run_key};
 
+use crate::Oid;
 use crate::input::{GraphInput, RefKind};
 use crate::payload::{BranchState, PresetPreview};
 use crate::pins::{fork_of, trunk_names};
-use crate::presets::{branch_units, decide, tag_hidden, trunk_flags, unit_facts, BranchUnit, Decision, Facts, PresetAction};
+use crate::presets::{
+    BranchUnit, Decision, Facts, PresetAction, branch_units, decide, tag_hidden, trunk_flags, unit_facts,
+};
 use crate::walk::{CommitMeta, WalkResult};
-use crate::Oid;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
@@ -45,17 +47,28 @@ impl Decided {
     /// The full names of the hidden units' refs and of the hidden tags: they have no chip, and a
     /// worktree on a hidden branch has no WIP row.
     pub(crate) fn hidden_refs(&self) -> HashSet<&str> {
-        let units = self.units.iter().zip(&self.decisions).filter(|(_, d)| d.action == PresetAction::Hide).flat_map(|(u, _)| u.refs.iter().map(String::as_str));
+        let units = self
+            .units
+            .iter()
+            .zip(&self.decisions)
+            .filter(|(_, d)| d.action == PresetAction::Hide)
+            .flat_map(|(u, _)| u.refs.iter().map(String::as_str));
         units.chain(self.hidden_tags.iter().map(|t| t.full_name.as_str())).collect()
     }
 }
 
 /// Runs the rule engine on `spec` over the window, and the hand picks on its tags.
-pub(crate) fn decide_window(input: &GraphInput, spec: &ViewSpec, commits: &[CommitMeta], index: &HashMap<Oid, usize>) -> Decided {
+pub(crate) fn decide_window(
+    input: &GraphInput,
+    spec: &ViewSpec,
+    commits: &[CommitMeta],
+    index: &HashMap<Oid, usize>,
+) -> Decided {
     let units = branch_units(&input.refs);
     let fork = fork_of(&input.refs, &input.forks);
     let trunk = trunk_flags(&units, &trunk_names(input, fork.as_ref()), &spec.trunk_patterns);
-    let facts = unit_facts(&units, &trunk, commits, index, &input.worktrees, input.open_head().branch.as_deref(), &spec.me);
+    let facts =
+        unit_facts(&units, &trunk, commits, index, &input.worktrees, input.open_head().branch.as_deref(), &spec.me);
     let decisions = decide(spec, &units, &facts);
     let hidden_tags = input
         .refs
@@ -70,7 +83,12 @@ pub(crate) fn decide_window(input: &GraphInput, spec: &ViewSpec, commits: &[Comm
 /// Per commit: a hidden tag reaches it, and no other ref but a branch does (a shown tag, a compare
 /// head, `refs/remotes/<r>/HEAD`). `plan` hides such a commit when no branch reaches it either:
 /// what only hidden tags keep (an archived branch's commits) goes with them.
-fn kept_by_hidden_tags_only(input: &GraphInput, d: &Decided, commits: &[CommitMeta], index: &HashMap<Oid, usize>) -> Vec<bool> {
+fn kept_by_hidden_tags_only(
+    input: &GraphInput,
+    d: &Decided,
+    commits: &[CommitMeta],
+    index: &HashMap<Oid, usize>,
+) -> Vec<bool> {
     let n = commits.len();
     if d.hidden_tags.is_empty() {
         return vec![false; n];
@@ -97,7 +115,13 @@ fn kept_by_hidden_tags_only(input: &GraphInput, d: &Decided, commits: &[CommitMe
 }
 
 /// `plan` over the window, with what it reads from the worktrees, the stashes and the trunk.
-pub(crate) fn plan_window(input: &GraphInput, spec: &ViewSpec, commits: &[CommitMeta], index: &HashMap<Oid, usize>, d: &Decided) -> ViewPlan {
+pub(crate) fn plan_window(
+    input: &GraphInput,
+    spec: &ViewSpec,
+    commits: &[CommitMeta],
+    index: &HashMap<Oid, usize>,
+    d: &Decided,
+) -> ViewPlan {
     let n = commits.len();
     let mut trunk_fp = vec![false; n];
     for unit in d.units.iter().zip(&d.trunk).filter(|(_, t)| **t).map(|(u, _)| u) {
@@ -111,10 +135,21 @@ pub(crate) fn plan_window(input: &GraphInput, spec: &ViewSpec, commits: &[Commit
     }
     let at = |id: &Option<Oid>| id.as_ref().and_then(|h| index.get(h)).copied();
     let head = &input.refs.head;
-    let detached: Vec<usize> = input.worktrees.iter().filter(|w| w.branch.is_none()).filter_map(|w| at(&w.head)).chain(head.detached.then(|| at(&head.target)).flatten()).collect();
+    let detached: Vec<usize> = input
+        .worktrees
+        .iter()
+        .filter(|w| w.branch.is_none())
+        .filter_map(|w| at(&w.head))
+        .chain(head.detached.then(|| at(&head.target)).flatten())
+        .collect();
     // A worktree on a hidden branch has no WIP row (`assemble`).
     let hidden = d.hidden_refs();
-    let heads: Vec<usize> = input.worktrees.iter().filter(|w| !w.branch.as_deref().is_some_and(|b| hidden.contains(b))).filter_map(|w| at(&w.head)).collect();
+    let heads: Vec<usize> = input
+        .worktrees
+        .iter()
+        .filter(|w| !w.branch.as_deref().is_some_and(|b| hidden.contains(b)))
+        .filter_map(|w| at(&w.head))
+        .collect();
     let branches: HashSet<&str> = input.worktrees.iter().filter_map(|w| w.branch.as_deref()).collect();
     let checked_out: Vec<bool> = d.units.iter().map(|u| u.refs.iter().any(|r| branches.contains(r.as_str()))).collect();
     let mut stash = vec![false; n];
@@ -157,7 +192,13 @@ pub(crate) fn preview_of(spec: &ViewSpec, d: &Decided, plan: &ViewPlan) -> Prese
         rules[i] += 1;
     }
     let count = |s: BranchState| plan.unit_state.iter().filter(|&&x| x == s).count() as u32;
-    PresetPreview { rules, shown: count(BranchState::Shown), collapsed: count(BranchState::Collapsed), hidden: count(BranchState::Hidden), folded: plan.folds.len() as u32 }
+    PresetPreview {
+        rules,
+        shown: count(BranchState::Shown),
+        collapsed: count(BranchState::Collapsed),
+        hidden: count(BranchState::Hidden),
+        folded: plan.folds.len() as u32,
+    }
 }
 
 /// What holds `sha`, a loaded commit that isn't a row under `input.view`: its collapsed run's key
@@ -176,7 +217,14 @@ pub fn hidden_owner(input: &GraphInput, walked: &WalkResult, sha: &str) -> Optio
     hidden_owner_of(commits, &index, &d, &plan, &stashes, ci)
 }
 
-pub(crate) fn hidden_owner_of(commits: &[CommitMeta], index: &HashMap<Oid, usize>, d: &Decided, plan: &ViewPlan, stashes: &HashSet<Oid>, ci: usize) -> Option<String> {
+pub(crate) fn hidden_owner_of(
+    commits: &[CommitMeta],
+    index: &HashMap<Oid, usize>,
+    d: &Decided,
+    plan: &ViewPlan,
+    stashes: &HashSet<Oid>,
+    ci: usize,
+) -> Option<String> {
     match plan.state[ci] {
         CommitState::Visible => None,
         CommitState::Run { run } => {
@@ -186,14 +234,24 @@ pub(crate) fn hidden_owner_of(commits: &[CommitMeta], index: &HashMap<Oid, usize
         CommitState::Folded { merge } => Some(format!("fold:{}", commits[merge].id)),
         CommitState::Hidden => {
             // A stash hides with its base commit.
-            let target = if stashes.contains(&commits[ci].id) { commits[ci].parents.first().and_then(|p| index.get(p)).copied()? } else { ci };
+            let target = if stashes.contains(&commits[ci].id) {
+                commits[ci].parents.first().and_then(|p| index.get(p)).copied()?
+            } else {
+                ci
+            };
             let hidden = d.facts.reach.units_reaching(target).filter(|&u| d.decisions[u].action == PresetAction::Hide);
-            if let Some(u) = hidden.max_by_key(|&u| (newest_tip(&d.units[u], commits, index).map(|t| commits[t].committer_time), Reverse(u))) {
+            if let Some(u) = hidden.max_by_key(|&u| {
+                (newest_tip(&d.units[u], commits, index).map(|t| commits[t].committer_time), Reverse(u))
+            }) {
                 return Some(format!("branch:{}", d.units[u].name));
             }
             // No branch reaches it: hidden tags keep it, the one on the newest commit names it.
-            let tag = d.hidden_tags.iter().filter(|t| index.get(&t.target).is_some_and(|&c| reaches(commits, index, c, target)));
-            let tag = tag.max_by_key(|t| (index.get(&t.target).map(|&c| commits[c].committer_time), Reverse(&t.name)))?;
+            let tag = d
+                .hidden_tags
+                .iter()
+                .filter(|t| index.get(&t.target).is_some_and(|&c| reaches(commits, index, c, target)));
+            let tag =
+                tag.max_by_key(|t| (index.get(&t.target).map(|&c| commits[c].committer_time), Reverse(&t.name)))?;
             Some(format!("tag:{}", tag.name))
         }
     }
@@ -208,7 +266,9 @@ fn reaches(commits: &[CommitMeta], index: &HashMap<Oid, usize>, from: usize, to:
             return true;
         }
         // Walk order puts a commit before its parents: nothing past `to` leads back to it.
-        todo.extend(commits[c].parents.iter().filter_map(|p| index.get(p).copied()).filter(|&p| p <= to && seen.insert(p)));
+        todo.extend(
+            commits[c].parents.iter().filter_map(|p| index.get(p).copied()).filter(|&p| p <= to && seen.insert(p)),
+        );
     }
     false
 }

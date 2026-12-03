@@ -6,25 +6,40 @@ async fn forge_account_requests_round_trip_and_the_token_never_shows() {
     use crate::forge::{ForgeKind, TokenStorage};
     const TOKEN: &str = "glpat-FAKE-test-token";
     let tokens = MemTokens::new(TokenStorage::File);
-    let api = api().with_forge(FakeConnector::with(TOKEN, FakeProvider::new(ForgeKind::GitLab, "gitlab.example.com")), tokens.clone());
+    let api = api().with_forge(
+        FakeConnector::with(TOKEN, FakeProvider::new(ForgeKind::GitLab, "gitlab.example.com")),
+        tokens.clone(),
+    );
     let req: Request = serde_json::from_value(serde_json::json!({"method": "addForgeAccount", "params": {"host": "gitlab.example.com", "kind": "gitlab", "token": TOKEN}})).unwrap();
     assert!(!format!("{req:?}").contains(TOKEN), "Request's Debug (the dispatch log) never shows a token");
     let added = api.dispatch(req).await.unwrap();
     assert_eq!(added["account"]["storage"], "file");
     assert!(!added.to_string().contains(TOKEN));
-    let list = api.dispatch(serde_json::from_value(serde_json::json!({"method": "forgeAccounts"})).unwrap()).await.unwrap();
+    let list =
+        api.dispatch(serde_json::from_value(serde_json::json!({"method": "forgeAccounts"})).unwrap()).await.unwrap();
     assert_eq!(list[0]["account"]["user"]["username"], "ada");
     assert_eq!(list[0]["status"]["kind"], "ok");
     let page = api.dispatch(serde_json::from_value(serde_json::json!({"method": "forgeTokenPage", "params": {"host": "https://gitlab.example.com/", "kind": "gitlab"}})).unwrap()).await.unwrap();
     assert!(page.as_str().unwrap().starts_with("https://gitlab.example.com/-/user_settings/personal_access_tokens?"));
     // A host's forge: by its name, else as the connector asked it (the fake asks no host).
-    let kind = |host: &str| serde_json::from_value::<Request>(serde_json::json!({"method": "detectForge", "params": {"host": host}})).unwrap();
+    let kind = |host: &str| {
+        serde_json::from_value::<Request>(serde_json::json!({"method": "detectForge", "params": {"host": host}}))
+            .unwrap()
+    };
     assert_eq!(api.dispatch(kind("https://Codeberg.org/")).await.unwrap(), "forgejo");
     assert_eq!(api.dispatch(kind("git.example.dev")).await.unwrap(), "generic");
     assert_eq!(api.dispatch(kind("not a host")).await.unwrap_err().kind, GbErrorKind::InvalidInput);
-    api.dispatch(serde_json::from_value(serde_json::json!({"method": "removeForgeAccount", "params": {"host": "gitlab.example.com"}})).unwrap()).await.unwrap();
+    api.dispatch(
+        serde_json::from_value(
+            serde_json::json!({"method": "removeForgeAccount", "params": {"host": "gitlab.example.com"}}),
+        )
+        .unwrap(),
+    )
+    .await
+    .unwrap();
     assert!(tokens.map.lock().unwrap().is_empty());
-    let none = api.dispatch(serde_json::from_value(serde_json::json!({"method": "forgeAccounts"})).unwrap()).await.unwrap();
+    let none =
+        api.dispatch(serde_json::from_value(serde_json::json!({"method": "forgeAccounts"})).unwrap()).await.unwrap();
     assert_eq!(none, serde_json::json!([]));
 }
 
@@ -34,8 +49,14 @@ async fn deleting_a_profile_deletes_its_tokens() {
     use crate::forge::{ForgeKind, TokenStorage};
     const TOKEN: &str = "glpat-FAKE-test-token";
     let tokens = MemTokens::new(TokenStorage::Keyring);
-    let api = api().with_forge(FakeConnector::with(TOKEN, FakeProvider::new(ForgeKind::GitLab, "gitlab.example.com")), tokens.clone());
-    let work = api.dispatch(req(serde_json::json!({"method": "createProfile", "params": {"name": "Work", "color": "#336699"}}))).await.unwrap();
+    let api = api().with_forge(
+        FakeConnector::with(TOKEN, FakeProvider::new(ForgeKind::GitLab, "gitlab.example.com")),
+        tokens.clone(),
+    );
+    let work = api
+        .dispatch(req(serde_json::json!({"method": "createProfile", "params": {"name": "Work", "color": "#336699"}})))
+        .await
+        .unwrap();
     let id = work["id"].as_str().unwrap().to_string();
     api.dispatch(req(serde_json::json!({"method": "switchProfile", "params": {"id": id}}))).await.unwrap();
     let added = api.dispatch(req(serde_json::json!({"method": "addForgeAccount", "params": {"host": "gitlab.example.com", "kind": "gitlab", "token": TOKEN}}))).await.unwrap();
@@ -51,7 +72,10 @@ async fn forge_avatars_come_before_gravatar_and_follow_their_setting() {
     use crate::forge::{ForgeKind, TokenStorage};
     const TOKEN: &str = "glpat-FAKE-test-token";
     let mut p = FakeProvider::new(ForgeKind::GitLab, "gitlab.example.com");
-    p.avatars.insert("grace@example.com".into(), crate::avatar::AvatarPayload { mime: "image/png".into(), base64: "Rk9SR0U=".into() });
+    p.avatars.insert(
+        "grace@example.com".into(),
+        crate::avatar::AvatarPayload { mime: "image/png".into(), base64: "Rk9SR0U=".into() },
+    );
     let conn = Arc::new(FakeConnector::default());
     let fake = conn.add(TOKEN, p);
     let api = api().with_avatars(Arc::new(FakeAvatars)).with_forge(conn, MemTokens::new(TokenStorage::Keyring));
@@ -66,15 +90,25 @@ async fn forge_avatars_come_before_gravatar_and_follow_their_setting() {
     let other = open(&api, &elsewhere).await as u32;
     let asked = || fake.calls().iter().filter(|c| c.starts_with("avatar ")).count();
     // Not the tab's own forge (or no tab): the email isn't sent to the account.
-    for params in [serde_json::json!({"email": "grace@example.com", "repo": other}), serde_json::json!({"email": "grace@example.com"})] {
-        assert!(api.dispatch(req(serde_json::json!({"method": "avatar", "params": params}))).await.unwrap().is_null(), "Gravatar has none");
+    for params in [
+        serde_json::json!({"email": "grace@example.com", "repo": other}),
+        serde_json::json!({"email": "grace@example.com"}),
+    ] {
+        assert!(
+            api.dispatch(req(serde_json::json!({"method": "avatar", "params": params}))).await.unwrap().is_null(),
+            "Gravatar has none"
+        );
     }
     assert_eq!(asked(), 0);
-    let ask = |email: &'static str| api.dispatch(req(serde_json::json!({"method": "avatar", "params": {"email": email, "repo": id}})));
+    let ask = |email: &'static str| {
+        api.dispatch(req(serde_json::json!({"method": "avatar", "params": {"email": email, "repo": id}})))
+    };
     assert_eq!(ask("grace@example.com").await.unwrap()["base64"], "Rk9SR0U=", "the forge's first");
     assert_eq!(asked(), 1);
     assert_eq!(ask("ada@example.com").await.unwrap()["base64"], "iVBO", "then Gravatar");
-    api.dispatch(req(serde_json::json!({"method": "saveSettings", "params": {"settings": {"forgeAvatars": false}}}))).await.unwrap();
+    api.dispatch(req(serde_json::json!({"method": "saveSettings", "params": {"settings": {"forgeAvatars": false}}})))
+        .await
+        .unwrap();
     assert!(ask("grace@example.com").await.unwrap().is_null(), "off: the forge isn't asked");
     assert_eq!(ask("ada@example.com").await.unwrap()["base64"], "iVBO");
 }
@@ -83,7 +117,7 @@ async fn forge_avatars_come_before_gravatar_and_follow_their_setting() {
 /// lookup that learns a fork relationship refreshes the graph once.
 #[tokio::test]
 async fn the_default_trunk_follows_the_fork_root_once_the_forge_says_so() {
-    use crate::forge::fake::{project, FakeConnector, FakeProvider, MemTokens};
+    use crate::forge::fake::{FakeConnector, FakeProvider, MemTokens, project};
     use crate::forge::{ForgeKind, TokenStorage};
     const TOKEN: &str = "glpat-FAKE-test-token";
     const HOST: &str = "gitlab.example.com";
@@ -92,7 +126,11 @@ async fn the_default_trunk_follows_the_fork_root_once_the_forge_says_so() {
     p.projects.lock().unwrap().insert("group/project".into(), project(HOST, "group/project", None, 1));
     p.projects.lock().unwrap().insert("ada/project".into(), project(HOST, "ada/project", Some("group/project"), 1));
     let api = api().with_forge(FakeConnector::with(TOKEN, p), MemTokens::new(TokenStorage::Keyring));
-    api.dispatch(req(serde_json::json!({"method": "addForgeAccount", "params": {"host": HOST, "kind": "gitlab", "token": TOKEN}}))).await.unwrap();
+    api.dispatch(req(
+        serde_json::json!({"method": "addForgeAccount", "params": {"host": HOST, "kind": "gitlab", "token": TOKEN}}),
+    ))
+    .await
+    .unwrap();
     let r = TestRepo::new();
     r.commit("base");
     r.git(&["remote", "add", "origin", &format!("https://{HOST}/group/project.git")]);
@@ -104,22 +142,43 @@ async fn the_default_trunk_follows_the_fork_root_once_the_forge_says_so() {
     // main pushes to upstream: that fork is yours (`snapshot::fork_of`).
     r.git(&["config", "branch.main.pushRemote", "upstream"]);
     let id = open(&api, &r).await as u32;
-    let pinned =|| async { api.dispatch(req(serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}}))).await.unwrap() };
+    let pinned = || async {
+        api.dispatch(req(serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}}))).await.unwrap()
+    };
     let trunk = |g: serde_json::Value| g["pinnedRefs"].clone();
     let first = pinned().await;
-    assert_eq!(trunk(first.clone()), serde_json::json!(["refs/heads/up", "refs/remotes/upstream/main"]), "no forge data yet: upstream is the root by convention");
+    assert_eq!(
+        trunk(first.clone()),
+        serde_json::json!(["refs/heads/up", "refs/remotes/upstream/main"]),
+        "no forge data yet: upstream is the root by convention"
+    );
     assert!(first["fork"].is_null(), "an account covers origin's host: no fork until the forge says so");
     let mut events = api.subscribe();
-    let projects = || api.dispatch(req(serde_json::json!({"method": "forgeRepoProjects", "params": {"repo": id, "refresh": false}})));
+    let projects = || {
+        api.dispatch(req(serde_json::json!({"method": "forgeRepoProjects", "params": {"repo": id, "refresh": false}})))
+    };
     projects().await.unwrap();
-    let refreshes = |rx: &mut broadcast::Receiver<AppEvent>| std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(e, AppEvent::RefsUpdated { repo } if *repo == id)).count();
+    let refreshes = |rx: &mut broadcast::Receiver<AppEvent>| {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|e| matches!(e, AppEvent::RefsUpdated { repo } if *repo == id))
+            .count()
+    };
     assert_eq!(refreshes(&mut events), 1, "the fork data moved the trunk: one refresh");
     let known = pinned().await;
-    assert_eq!(trunk(known.clone()), serde_json::json!(["refs/remotes/origin/main", "refs/heads/main"]), "origin is the root, its main first: main, tracking it, with it");
+    assert_eq!(
+        trunk(known.clone()),
+        serde_json::json!(["refs/remotes/origin/main", "refs/heads/main"]),
+        "origin is the root, its main first: main, tracking it, with it"
+    );
     let fork = serde_json::json!({"fork": "upstream", "original": "origin", "host": HOST, "hostKind": "gitlab", "detectedBy": "forge", "trunk": "refs/remotes/origin/main", "forkTrunk": "refs/remotes/upstream/main", "trunkBranches": ["refs/heads/main", "refs/heads/up"]});
     assert_eq!(known["fork"], fork);
     // Whatever the pin: the commit panel's notice needs it.
-    let off = api.dispatch(req(serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null, "pin": {"kind": "off"}}}))).await.unwrap();
+    let off = api
+        .dispatch(req(
+            serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null, "pin": {"kind": "off"}}}),
+        ))
+        .await
+        .unwrap();
     assert_eq!(off["fork"], fork);
     projects().await.unwrap();
     assert_eq!(refreshes(&mut events), 0, "nothing new: no refresh");
@@ -127,14 +186,17 @@ async fn the_default_trunk_follows_the_fork_root_once_the_forge_says_so() {
 
 #[tokio::test]
 async fn a_video_opens_with_the_default_app_from_a_private_copy_in_the_cache() {
-    use crate::forge::fake::{project, FakeConnector, FakeProvider, MemTokens};
+    use crate::forge::fake::{FakeConnector, FakeProvider, MemTokens, project};
     use crate::forge::{ForgeImage, ForgeKind, TokenStorage};
     const TOKEN: &str = "glpat-FAKE-test-token";
     const HOST: &str = "gitlab.example.com";
     let clip = "https://gitlab.example.com/group/project/uploads/0123456789abcdef0123456789abcdef/screen.mp4";
     let p = FakeProvider::new(ForgeKind::GitLab, HOST);
     p.projects.lock().unwrap().insert("group/project".into(), project(HOST, "group/project", None, 1));
-    p.videos.lock().unwrap().insert(clip.into(), ForgeImage::Found { mime: "video/mp4".into(), base64: "AAAAIGZ0eXBpc29t".into() });
+    p.videos
+        .lock()
+        .unwrap()
+        .insert(clip.into(), ForgeImage::Found { mime: "video/mp4".into(), base64: "AAAAIGZ0eXBpc29t".into() });
     p.videos.lock().unwrap().insert(format!("{clip}2"), ForgeImage::Missing { reason: "larger than 100 MB".into() });
     let cache = tempfile::tempdir().unwrap();
     let opened = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -146,12 +208,20 @@ async fn a_video_opens_with_the_default_app_from_a_private_copy_in_the_cache() {
             seen.lock().unwrap().push(u.to_string());
             Ok(())
         }));
-    api.dispatch(req(serde_json::json!({"method": "addForgeAccount", "params": {"host": HOST, "kind": "gitlab", "token": TOKEN}}))).await.unwrap();
+    api.dispatch(req(
+        serde_json::json!({"method": "addForgeAccount", "params": {"host": HOST, "kind": "gitlab", "token": TOKEN}}),
+    ))
+    .await
+    .unwrap();
     let r = TestRepo::new();
     r.commit("base");
     r.git(&["remote", "add", "origin", &format!("https://{HOST}/group/project.git")]);
     let id = open(&api, &r).await as u32;
-    let open_video = |url: String| api.dispatch(req(serde_json::json!({"method": "forgeOpenVideo", "params": {"repo": id, "url": url, "userAllowed": false}})));
+    let open_video = |url: String| {
+        api.dispatch(req(
+            serde_json::json!({"method": "forgeOpenVideo", "params": {"repo": id, "url": url, "userAllowed": false}}),
+        ))
+    };
     open_video(clip.into()).await.unwrap();
     let path = std::path::PathBuf::from(opened.lock().unwrap()[0].clone());
     // Canonical: macOS's temp dir is behind a symlink (`/var` is `/private/var`).
@@ -170,12 +240,18 @@ async fn repo_projects_without_a_forge_list_the_remotes_unmapped() {
     r.git(&["remote", "add", "origin", "https://gitlab.example.com/group/project.git"]);
     let api = api();
     let id = open(&api, &r).await as u32;
-    let rp = api.dispatch(req(serde_json::json!({"method": "forgeRepoProjects", "params": {"repo": id, "refresh": false}}))).await.unwrap();
-    assert_eq!(rp, serde_json::json!({"remotes": [{"remote": "origin", "host": "gitlab.example.com", "path": "group/project", "account": null, "accountId": null, "project": null, "error": null}], "target": null, "targetChosen": false}));
+    let rp = api
+        .dispatch(req(serde_json::json!({"method": "forgeRepoProjects", "params": {"repo": id, "refresh": false}})))
+        .await
+        .unwrap();
+    assert_eq!(
+        rp,
+        serde_json::json!({"remotes": [{"remote": "origin", "host": "gitlab.example.com", "path": "group/project", "account": null, "accountId": null, "project": null, "error": null}], "target": null, "targetChosen": false})
+    );
 }
 #[tokio::test]
 async fn a_repository_uses_the_forge_account_it_chose() {
-    use crate::forge::fake::{project, FakeConnector, FakeProvider, MemTokens};
+    use crate::forge::fake::{FakeConnector, FakeProvider, MemTokens, project};
     use crate::forge::{ForgeKind, ForgeUser, TokenStorage};
     const TOKEN1: &str = "glpat-FAKE-private-token";
     const TOKEN2: &str = "glpat-FAKE-work-token";
@@ -184,12 +260,20 @@ async fn a_repository_uses_the_forge_account_it_chose() {
     let private = FakeProvider::new(ForgeKind::GitLab, HOST);
     private.projects.lock().unwrap().insert("group/project".into(), project(HOST, "group/project", None, 1));
     // Work's GitLab takes native stacked MRs (19.1); the private account's (18.9) doesn't.
-    let work = FakeProvider { user: ForgeUser { id: 2, ..crate::forge::fake::user("Grace") }, version: Some("19.1.0-ee".into()), ..FakeProvider::new(ForgeKind::GitLab, HOST) };
+    let work = FakeProvider {
+        user: ForgeUser { id: 2, ..crate::forge::fake::user("Grace") },
+        version: Some("19.1.0-ee".into()),
+        ..FakeProvider::new(ForgeKind::GitLab, HOST)
+    };
     work.projects.lock().unwrap().insert("group/project".into(), project(HOST, "group/project", None, 2));
     conn.add(TOKEN1, private);
     conn.add(TOKEN2, work);
     let api = api().with_forge(conn, MemTokens::new(TokenStorage::Keyring));
-    api.dispatch(req(serde_json::json!({"method": "addForgeAccount", "params": {"host": HOST, "kind": "gitlab", "token": TOKEN1}}))).await.unwrap();
+    api.dispatch(req(
+        serde_json::json!({"method": "addForgeAccount", "params": {"host": HOST, "kind": "gitlab", "token": TOKEN1}}),
+    ))
+    .await
+    .unwrap();
     let work = api.dispatch(req(serde_json::json!({"method": "addForgeAccount", "params": {"host": HOST, "kind": "gitlab", "token": TOKEN2}}))).await.unwrap();
     let work_id = work["account"]["id"].as_str().unwrap().to_string();
     let r = TestRepo::new();
@@ -198,11 +282,23 @@ async fn a_repository_uses_the_forge_account_it_chose() {
     let id = open(&api, &r).await as u32;
     let path = crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string();
     let mut profile = api.store().active_profile();
-    profile.repos.insert(path, crate::settings::RepoSettings { forge_account: Some(work_id.clone()), ..Default::default() });
+    profile
+        .repos
+        .insert(path, crate::settings::RepoSettings { forge_account: Some(work_id.clone()), ..Default::default() });
     api.store().save_profile(profile).unwrap();
-    let rp = api.dispatch(req(serde_json::json!({"method": "forgeRepoProjects", "params": {"repo": id, "refresh": false}}))).await.unwrap();
-    assert_eq!((rp["remotes"][0]["accountId"].as_str(), rp["remotes"][0]["project"]["id"].as_u64()), (Some(work_id.as_str()), Some(2)), "{rp}");
-    let list = api.dispatch(req(serde_json::json!({"method": "forgeMrList", "params": {"repo": id, "filter": "all"}}))).await.unwrap();
+    let rp = api
+        .dispatch(req(serde_json::json!({"method": "forgeRepoProjects", "params": {"repo": id, "refresh": false}})))
+        .await
+        .unwrap();
+    assert_eq!(
+        (rp["remotes"][0]["accountId"].as_str(), rp["remotes"][0]["project"]["id"].as_u64()),
+        (Some(work_id.as_str()), Some(2)),
+        "{rp}"
+    );
+    let list = api
+        .dispatch(req(serde_json::json!({"method": "forgeMrList", "params": {"repo": id, "filter": "all"}})))
+        .await
+        .unwrap();
     assert_eq!(list["project"]["id"].as_u64(), Some(2), "the chosen account's provider answered");
     let stack = api.dispatch(req(serde_json::json!({"method": "forgeStack", "params": {"repo": id, "branches": [], "base": "main", "baseRef": "refs/heads/main"}}))).await.unwrap();
     assert_eq!(stack["mode"], "native", "stacked MRs use the chosen account too: {stack}");
@@ -210,15 +306,35 @@ async fn a_repository_uses_the_forge_account_it_chose() {
 
 #[tokio::test]
 async fn forge_mr_requests_reach_the_repos_target_project() {
-    use crate::forge::fake::{mr, project, FakeConnector, FakeProvider, MemTokens};
+    use crate::forge::fake::{FakeConnector, FakeProvider, MemTokens, mr, project};
     use crate::forge::{ForgeKind, MrState, TokenStorage};
     const TOKEN: &str = "glpat-FAKE-test-token";
     let mut p = FakeProvider::new(ForgeKind::GitLab, "gitlab.example.com");
     p.projects.lock().unwrap().insert("group/project".into(), project("gitlab.example.com", "group/project", None, 1));
     p.mrs.lock().unwrap().push(mr(12, "group/project", "dev", MrState::Open));
     // --- the merge guard reads the MR and the project's default ---
-    p.settings = Some(crate::forge::ForgeProjectSettings { merge_methods: vec![], squash: crate::forge::SquashOption::DefaultOff, delete_source_branch: false });
-    p.details.lock().unwrap().insert(12, crate::forge::ForgeMrDetail { mr: mr(12, "group/project", "dev", MrState::Open), description: String::new(), reviewers: vec![], assignees: vec![], merge_status: crate::forge::MergeStatus::Mergeable, squash: None, delete_source_branch: None, body_html: None, base_sha: None, subscribed: None, update: None, merged_sha: None });
+    p.settings = Some(crate::forge::ForgeProjectSettings {
+        merge_methods: vec![],
+        squash: crate::forge::SquashOption::DefaultOff,
+        delete_source_branch: false,
+    });
+    p.details.lock().unwrap().insert(
+        12,
+        crate::forge::ForgeMrDetail {
+            mr: mr(12, "group/project", "dev", MrState::Open),
+            description: String::new(),
+            reviewers: vec![],
+            assignees: vec![],
+            merge_status: crate::forge::MergeStatus::Mergeable,
+            squash: None,
+            delete_source_branch: None,
+            body_html: None,
+            base_sha: None,
+            subscribed: None,
+            update: None,
+            merged_sha: None,
+        },
+    );
     let conn = Arc::new(FakeConnector::default());
     let fake = conn.add(TOKEN, p);
     let api = api().with_forge(conn, MemTokens::new(TokenStorage::Keyring));
@@ -227,8 +343,14 @@ async fn forge_mr_requests_reach_the_repos_target_project() {
     r.commit("a");
     r.git(&["remote", "add", "origin", "https://gitlab.example.com/group/project.git"]);
     let id = open(&api, &r).await as u32;
-    let list = api.dispatch(req(serde_json::json!({"method": "forgeMrList", "params": {"repo": id, "filter": "all"}}))).await.unwrap();
-    assert_eq!((list["kind"].as_str(), list["remote"].as_str(), list["mrs"][0]["number"].as_u64()), (Some("gitlab"), Some("origin"), Some(12)));
+    let list = api
+        .dispatch(req(serde_json::json!({"method": "forgeMrList", "params": {"repo": id, "filter": "all"}})))
+        .await
+        .unwrap();
+    assert_eq!(
+        (list["kind"].as_str(), list["remote"].as_str(), list["mrs"][0]["number"].as_u64()),
+        (Some("gitlab"), Some("origin"), Some(12))
+    );
     let badges = api.dispatch(req(serde_json::json!({"method": "forgeBranchMrs", "params": {"repo": id, "refs": ["refs/remotes/origin/dev"]}}))).await.unwrap();
     assert_eq!(badges["mrs"][0]["remoteRef"], "refs/remotes/origin/dev");
     let e = api.dispatch(req(serde_json::json!({"method": "forgeReply", "params": {"repo": id, "number": 12, "discussion": null, "body": " "}}))).await.unwrap_err();
@@ -240,11 +362,24 @@ async fn forge_mr_requests_reach_the_repos_target_project() {
     let e = api.dispatch(req(serde_json::json!({"method": "forgeEditNote", "params": {"repo": id, "number": 12, "note": note, "body": "  "}}))).await.unwrap_err();
     assert_eq!(e.message, "A comment can't be empty: delete it instead");
     let reacted = api.dispatch(req(serde_json::json!({"method": "forgeReact", "params": {"repo": id, "number": 12, "note": note, "name": "thumbsup", "on": true}}))).await.unwrap();
-    assert_eq!((reacted[0]["name"].as_str(), reacted[0]["count"].as_u64(), reacted[0]["mine"].as_bool()), (Some("thumbsup"), Some(1), Some(true)));
+    assert_eq!(
+        (reacted[0]["name"].as_str(), reacted[0]["count"].as_u64(), reacted[0]["mine"].as_bool()),
+        (Some("thumbsup"), Some(1), Some(true))
+    );
     let edited = api.dispatch(req(serde_json::json!({"method": "forgeEditNote", "params": {"repo": id, "number": 12, "note": note, "body": "Better"}}))).await.unwrap();
     assert_eq!(edited["body"], "Better");
-    api.dispatch(req(serde_json::json!({"method": "forgeDeleteNote", "params": {"repo": id, "number": 12, "note": note}}))).await.unwrap();
-    assert!(["react 12 101 thumbsup true", "edit_note 12 101 Better", "delete_note 12 101"].iter().all(|c| fake.calls().iter().any(|x| x == c)), "{:?}", fake.calls());
+    api.dispatch(req(
+        serde_json::json!({"method": "forgeDeleteNote", "params": {"repo": id, "number": 12, "note": note}}),
+    ))
+    .await
+    .unwrap();
+    assert!(
+        ["react 12 101 thumbsup true", "edit_note 12 101 Better", "delete_note 12 101"]
+            .iter()
+            .all(|c| fake.calls().iter().any(|x| x == c)),
+        "{:?}",
+        fake.calls()
+    );
     assert!(!fake.calls().iter().any(|c| c.contains("<b>")));
     let state = api.dispatch(req(serde_json::json!({"method": "forgeResolve", "params": {"repo": id, "number": 12, "discussion": "d2", "resolved": true}}))).await.unwrap();
     assert_eq!(state["resolved"], true);
@@ -258,7 +393,7 @@ async fn forge_mr_requests_reach_the_repos_target_project() {
 // --- review comments ---
 #[tokio::test]
 async fn forge_review_requests_reach_the_repos_target_project() {
-    use crate::forge::fake::{fake_refs, project, FakeConnector, FakeProvider, MemTokens};
+    use crate::forge::fake::{FakeConnector, FakeProvider, MemTokens, fake_refs, project};
     use crate::forge::{ForgeKind, TokenStorage};
     use serde_json::json;
     const TOKEN: &str = "glpat-FAKE-test-token";
@@ -273,24 +408,47 @@ async fn forge_review_requests_reach_the_repos_target_project() {
     r.git(&["remote", "add", "origin", "https://gitlab.example.com/group/project.git"]);
     let id = open(&api, &r).await as u32;
     let comment = |body: &str| json!({"anchor": {"path": "README.md", "oldPath": "README.md", "start": null, "end": {"kind": "added", "oldLine": 2, "newLine": 2}}, "body": body, "refs": serde_json::to_value(fake_refs()).unwrap()});
-    let draft = api.dispatch(req(json!({"method": "forgeAddDraft", "params": {"repo": id, "number": 12, "comment": comment("Why?")}}))).await.unwrap();
+    let draft = api
+        .dispatch(req(
+            json!({"method": "forgeAddDraft", "params": {"repo": id, "number": 12, "comment": comment("Why?")}}),
+        ))
+        .await
+        .unwrap();
     assert_eq!(draft["position"]["line"], 2);
-    let state = api.dispatch(req(json!({"method": "forgeReviewDrafts", "params": {"repo": id, "number": 12}}))).await.unwrap();
+    let state =
+        api.dispatch(req(json!({"method": "forgeReviewDrafts", "params": {"repo": id, "number": 12}}))).await.unwrap();
     assert_eq!((state["drafts"].as_array().unwrap().len(), state["canDraft"].as_bool()), (1, Some(true)));
     let out = api.dispatch(req(json!({"method": "forgeSubmitReview", "params": {"repo": id, "number": 12, "review": {"event": "comment", "body": ""}}}))).await.unwrap();
-    assert_eq!(out, json!({"published": 1, "eventError": null, "bodyPosted": false, "eventSent": false, "fallback": false}));
-    let e = api.dispatch(req(json!({"method": "forgeCommentNow", "params": {"repo": id, "number": 12, "comment": comment(" ")}}))).await.unwrap_err();
+    assert_eq!(
+        out,
+        json!({"published": 1, "eventError": null, "bodyPosted": false, "eventSent": false, "fallback": false})
+    );
+    let e = api
+        .dispatch(req(
+            json!({"method": "forgeCommentNow", "params": {"repo": id, "number": 12, "comment": comment(" ")}}),
+        ))
+        .await
+        .unwrap_err();
     assert_eq!(e.message, "Write a comment first");
-    assert_eq!(api.dispatch(req(json!({"method": "forgeDiscardReview", "params": {"repo": id, "number": 12}}))).await.unwrap(), json!(0));
-    assert!(["add_draft 12 README.md:2 Why?", "submit_review 12 Comment "].iter().all(|c| fake.calls().iter().any(|x| x == c)), "{:?}", fake.calls());
+    assert_eq!(
+        api.dispatch(req(json!({"method": "forgeDiscardReview", "params": {"repo": id, "number": 12}}))).await.unwrap(),
+        json!(0)
+    );
+    assert!(
+        ["add_draft 12 README.md:2 Why?", "submit_review 12 Comment "]
+            .iter()
+            .all(|c| fake.calls().iter().any(|x| x == c)),
+        "{:?}",
+        fake.calls()
+    );
 }
 // --- end review comments ---
 
 mod create_mr {
     use super::*;
-    use crate::forge::fake::{project, FakeConnector, FakeProvider, MemTokens};
+    use crate::forge::fake::{FakeConnector, FakeProvider, MemTokens, project};
     use crate::forge::*;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     const TOKEN: &str = "glpat-FAKE-test-token";
     const HOST: &str = "gitlab.example.com";
@@ -320,8 +478,16 @@ mod create_mr {
 
     fn provider() -> FakeProvider {
         FakeProvider {
-            settings: Some(ForgeProjectSettings { merge_methods: vec![MergeMethod::Merge], squash: SquashOption::DefaultOn, delete_source_branch: true }),
-            templates: Some(vec![MrTemplate { name: "Default".into(), path: ".gitlab/merge_request_templates/Default.md".into(), body: "## From the forge".into() }]),
+            settings: Some(ForgeProjectSettings {
+                merge_methods: vec![MergeMethod::Merge],
+                squash: SquashOption::DefaultOn,
+                delete_source_branch: true,
+            }),
+            templates: Some(vec![MrTemplate {
+                name: "Default".into(),
+                path: ".gitlab/merge_request_templates/Default.md".into(),
+                body: "## From the forge".into(),
+            }]),
             ..FakeProvider::new(ForgeKind::GitLab, HOST)
         }
     }
@@ -348,7 +514,10 @@ mod create_mr {
         assert_eq!(v["project"]["path"], "group/project");
         assert_eq!(v["sourceProject"], "group/project");
         assert_eq!(v["settings"]["squash"], "defaultOn");
-        assert_eq!((v["templates"][0]["body"].as_str(), v["templatesLocal"].as_bool()), (Some("## From the forge"), Some(false)));
+        assert_eq!(
+            (v["templates"][0]["body"].as_str(), v["templatesLocal"].as_bool()),
+            (Some("## From the forge"), Some(false))
+        );
         assert_eq!(v["firstCommit"], json!({"summary": "Add login", "body": "Why it matters.", "count": 2}));
         assert!(fake.calls().contains(&"templates main".to_string()), "{:?}", fake.calls());
     }
@@ -367,7 +536,13 @@ mod create_mr {
     async fn an_unknown_source_remote_says_so() {
         let r = branched(false);
         let (api, _, id) = setup(provider(), &r).await;
-        let e = ask(&api, "forgeCreateContext", json!({"repo": id, "remote": "origin", "sourceRemote": "fork", "branch": "feature", "target": "main"})).await.unwrap_err();
+        let e = ask(
+            &api,
+            "forgeCreateContext",
+            json!({"repo": id, "remote": "origin", "sourceRemote": "fork", "branch": "feature", "target": "main"}),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(e.message, "No remote fork");
     }
 
@@ -376,16 +551,27 @@ mod create_mr {
         let r = branched(false);
         r.git(&["remote", "add", "elsewhere", "https://github.com/someone/project.git"]);
         let (api, _, id) = setup(provider(), &r).await;
-        let e = ask(&api, "forgeCreateContext", json!({"repo": id, "remote": "origin", "sourceRemote": "elsewhere", "branch": "feature", "target": "main"})).await.unwrap_err();
+        let e = ask(
+            &api,
+            "forgeCreateContext",
+            json!({"repo": id, "remote": "origin", "sourceRemote": "elsewhere", "branch": "feature", "target": "main"}),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(e.message, "elsewhere isn't on gitlab.example.com: choose a remote on the same forge");
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn people_and_labels_are_asked_of_the_target_project() {
         let r = branched(false);
-        let p = FakeProvider { people: vec![crate::forge::fake::user("Grace")], label_list: vec![ForgeLabel { name: "bug".into(), color: None, description: None }], ..provider() };
+        let p = FakeProvider {
+            people: vec![crate::forge::fake::user("Grace")],
+            label_list: vec![ForgeLabel { name: "bug".into(), color: None, description: None }],
+            ..provider()
+        };
         let (api, fake, id) = setup(p, &r).await;
-        let people = ask(&api, "forgeSearchUsers", json!({"repo": id, "remote": "origin", "query": "gra"})).await.unwrap();
+        let people =
+            ask(&api, "forgeSearchUsers", json!({"repo": id, "remote": "origin", "query": "gra"})).await.unwrap();
         assert_eq!(people[0]["username"], "grace");
         let labels = ask(&api, "forgeLabels", json!({"repo": id, "remote": "origin", "query": "b"})).await.unwrap();
         assert_eq!(labels[0]["name"], "bug");
@@ -396,23 +582,39 @@ mod create_mr {
     async fn a_create_reports_failed_parts_and_a_retry_completes_them() {
         let r = branched(false);
         let p = provider();
-        *p.fail_parts.lock().unwrap() = vec![PartFailure { part: CreatePart::Reviewers, message: "not a collaborator".into() }];
+        *p.fail_parts.lock().unwrap() =
+            vec![PartFailure { part: CreatePart::Reviewers, message: "not a collaborator".into() }];
         let (api, fake, id) = setup(p, &r).await;
         let req = json!({"source": {"project": "group/project", "branch": "feature"}, "targetBranch": "main", "title": "Add login", "description": "Why it matters.", "draft": false, "reviewers": [8], "assignees": [], "labels": ["bug"], "squash": true, "deleteSourceBranch": true});
         let out = ask(&api, "forgeCreateMr", json!({"repo": id, "remote": "origin", "req": req})).await.unwrap();
-        assert_eq!((out["mr"]["number"].as_u64(), out["mr"]["targetProject"].as_str()), (Some(1), Some("group/project")));
+        assert_eq!(
+            (out["mr"]["number"].as_u64(), out["mr"]["targetProject"].as_str()),
+            (Some(1), Some("group/project"))
+        );
         assert_eq!(out["failed"], json!([{"part": "reviewers", "message": "not a collaborator"}]));
         assert_eq!(fake.created.lock().unwrap()[0].labels, ["bug"]);
-        let still = ask(&api, "forgeCompleteCreate", json!({"repo": id, "remote": "origin", "number": 1, "req": req, "parts": ["reviewers"]})).await.unwrap();
+        let still = ask(
+            &api,
+            "forgeCompleteCreate",
+            json!({"repo": id, "remote": "origin", "number": 1, "req": req, "parts": ["reviewers"]}),
+        )
+        .await
+        .unwrap();
         assert_eq!(still, json!([]));
         assert!(fake.calls().contains(&"complete 1 [Reviewers]".to_string()), "{:?}", fake.calls());
     }
 }
 #[tokio::test]
 async fn the_stack_requests_round_trip_with_prefills_from_the_repository() {
-    use crate::forge::fake::{stack_mr, MemTokens, Solo, StackFake};
+    use crate::forge::fake::{MemTokens, Solo, StackFake, stack_mr};
     use crate::forge::{MrState, TokenStorage};
-    let fake = Arc::new(StackFake::new("18.9.1-ee", vec![(stack_mr(1, "feature/a", "main", MrState::Open, "A"), ""), (stack_mr(2, "feature/b", "main", MrState::Open, "B"), "")]));
+    let fake = Arc::new(StackFake::new(
+        "18.9.1-ee",
+        vec![
+            (stack_mr(1, "feature/a", "main", MrState::Open, "A"), ""),
+            (stack_mr(2, "feature/b", "main", MrState::Open, "B"), ""),
+        ],
+    ));
     let api = api().with_forge(Arc::new(Solo(fake.clone())), MemTokens::new(TokenStorage::Keyring));
     api.dispatch(req(serde_json::json!({"method": "addForgeAccount", "params": {"host": "gitlab.example.com", "kind": "gitlab", "token": "glpat-FAKE-test-token"}}))).await.unwrap();
     let r = TestRepo::new();
@@ -421,10 +623,18 @@ async fn the_stack_requests_round_trip_with_prefills_from_the_repository() {
     let id = open(&api, &r).await;
     let branches = serde_json::json!(["feature/a", "feature/b", "feature/c"]);
     let v = api.dispatch(req(serde_json::json!({"method": "forgeStack", "params": {"repo": id, "branches": branches, "base": "main", "baseRef": "refs/heads/main"}}))).await.unwrap();
-    assert_eq!((v["mode"].as_str(), v["kind"].as_str(), v["remote"].as_str()), (Some("managed"), Some("gitlab"), Some("origin")));
+    assert_eq!(
+        (v["mode"].as_str(), v["kind"].as_str(), v["remote"].as_str()),
+        (Some("managed"), Some("gitlab"), Some("origin"))
+    );
     assert_eq!(v["members"][1]["targetBranch"], "feature/a");
     assert_eq!(v["members"][2]["prefill"]["title"], "Work on feature/c");
-    let m = api.dispatch(req(serde_json::json!({"method": "forgeRetarget", "params": {"repo": id, "number": 2, "target": "feature/a"}}))).await.unwrap();
+    let m = api
+        .dispatch(req(
+            serde_json::json!({"method": "forgeRetarget", "params": {"repo": id, "number": 2, "target": "feature/a"}}),
+        ))
+        .await
+        .unwrap();
     assert_eq!(m["targetBranch"], "feature/a");
     let s = api.dispatch(req(serde_json::json!({"method": "forgeSyncStack", "params": {"repo": id, "branches": branches, "base": "main"}}))).await.unwrap();
     assert_eq!(s["edited"], serde_json::json!([1, 2]));

@@ -1,5 +1,5 @@
 use super::*;
-use crate::testing::{fixtures, TestRepo};
+use crate::testing::{TestRepo, fixtures};
 
 fn oid(s: &str) -> ObjectId {
     ObjectId::from_hex(s.as_bytes()).unwrap()
@@ -49,34 +49,62 @@ fn parses_check_attr_output() {
     for v in ["unspecified", "unset", "set"] {
         assert_eq!(parse_check_attr(format!("a.txt\0working-tree-encoding\0{v}\0").as_bytes()), None);
     }
-    let attrs = |text: &str, filter: &str| format!("a.txt\0working-tree-encoding\0UTF-16LE\0a.txt\0text\0{text}\0a.txt\0eol\0unspecified\0a.txt\0crlf\0unspecified\0a.txt\0ident\0unspecified\0a.txt\0filter\0{filter}\0");
-    assert_eq!(parse_worktree_attrs(attrs("unspecified", "unspecified").as_bytes()), (Some("UTF-16LE".into()), false, false));
+    let attrs = |text: &str, filter: &str| {
+        format!(
+            "a.txt\0working-tree-encoding\0UTF-16LE\0a.txt\0text\0{text}\0a.txt\0eol\0unspecified\0a.txt\0crlf\0unspecified\0a.txt\0ident\0unspecified\0a.txt\0filter\0{filter}\0"
+        )
+    };
+    assert_eq!(
+        parse_worktree_attrs(attrs("unspecified", "unspecified").as_bytes()),
+        (Some("UTF-16LE".into()), false, false)
+    );
     assert!(!parse_worktree_attrs(attrs("unset", "unspecified").as_bytes()).1, "-text converts nothing");
     for (text, filter) in [("set", "unspecified"), ("auto", "unspecified"), ("unspecified", "redact")] {
         assert!(parse_worktree_attrs(attrs(text, filter).as_bytes()).1, "{text} {filter}");
     }
-    assert_eq!(parse_worktree_attrs(attrs("unset", "lfs").as_bytes()), (Some("UTF-16LE".into()), false, true), "an LFS file is compared as it is");
+    assert_eq!(
+        parse_worktree_attrs(attrs("unset", "lfs").as_bytes()),
+        (Some("UTF-16LE".into()), false, true),
+        "an LFS file is compared as it is"
+    );
 }
 
 #[test]
 fn text_eol_image_and_binary_sides_of_the_rename_commit() {
     let (r, repo) = setup();
-    let text = diff_contents(&repo, "docs/manual.txt", &object(&r, "HEAD^1^1:docs/guide.txt"), &object(&r, "HEAD^1:docs/manual.txt"), false).unwrap();
+    let text = diff_contents(
+        &repo,
+        "docs/manual.txt",
+        &object(&r, "HEAD^1^1:docs/guide.txt"),
+        &object(&r, "HEAD^1:docs/manual.txt"),
+        false,
+    )
+    .unwrap();
     let new = text.new.unwrap();
-    assert_eq!((new.encoding.as_str(), new.eol, new.binary, text.image, text.eol_only), ("UTF-8", Eol::Lf, false, false, false));
+    assert_eq!(
+        (new.encoding.as_str(), new.eol, new.binary, text.image, text.eol_only),
+        ("UTF-8", Eol::Lf, false, false, false)
+    );
     assert!(new.text.unwrap().contains("Step two, revised."));
 
-    let crlf = diff_contents(&repo, "crlf.txt", &object(&r, "HEAD^1^1:crlf.txt"), &object(&r, "HEAD^1:crlf.txt"), false).unwrap();
+    let crlf =
+        diff_contents(&repo, "crlf.txt", &object(&r, "HEAD^1^1:crlf.txt"), &object(&r, "HEAD^1:crlf.txt"), false)
+            .unwrap();
     assert!(crlf.eol_only);
     assert_eq!((crlf.old.unwrap().eol, crlf.new.unwrap().eol), (Eol::Crlf, Eol::Lf));
 
-    let png = diff_contents(&repo, "logo.png", &object(&r, "HEAD^1^1:logo.png"), &object(&r, "HEAD^1:logo.png"), false).unwrap();
+    let png = diff_contents(&repo, "logo.png", &object(&r, "HEAD^1^1:logo.png"), &object(&r, "HEAD^1:logo.png"), false)
+        .unwrap();
     assert!(png.image);
     let new = png.new.unwrap();
     assert!(new.binary && new.text.is_none() && new.raw);
-    assert_eq!(&raw_bytes(&repo, "logo.png", &object(&r, "HEAD^1:logo.png"), MAX_FORCED_BYTES).unwrap()[..4], b"\x89PNG");
+    assert_eq!(
+        &raw_bytes(&repo, "logo.png", &object(&r, "HEAD^1:logo.png"), MAX_FORCED_BYTES).unwrap()[..4],
+        b"\x89PNG"
+    );
 
-    let bin = diff_contents(&repo, "data.bin", &object(&r, "HEAD^1^1:data.bin"), &object(&r, "HEAD^1:data.bin"), false).unwrap();
+    let bin = diff_contents(&repo, "data.bin", &object(&r, "HEAD^1^1:data.bin"), &object(&r, "HEAD^1:data.bin"), false)
+        .unwrap();
     let (old, new) = (bin.old.unwrap(), bin.new.unwrap());
     assert!(old.binary && !old.raw, "only images are read raw");
     assert_eq!((old.size, new.size), (9, 10));
@@ -176,7 +204,10 @@ fn at_commit_reads_the_tree_and_decodes_legacy_encodings() {
     assert_eq!(too_big.kind, GbErrorKind::InvalidInput);
     assert!(too_big.message.contains("too large"), "{}", too_big.message);
     let latin1 = diff_contents(&repo, "latin1.txt", &Side::Absent, &Side::AtCommit(head), false).unwrap().new.unwrap();
-    assert_eq!((latin1.text.as_deref(), latin1.encoding.as_str()), (Some("caf\u{e9} cr\u{e8}me br\u{fb}l\u{e9}e\n"), "ISO-8859-1"));
+    assert_eq!(
+        (latin1.text.as_deref(), latin1.encoding.as_str()),
+        (Some("caf\u{e9} cr\u{e8}me br\u{fb}l\u{e9}e\n"), "ISO-8859-1")
+    );
     let utf16 = diff_contents(&repo, "utf16.txt", &Side::Absent, &Side::AtCommit(head), false).unwrap().new.unwrap();
     assert_eq!((utf16.text.as_deref(), utf16.encoding.as_str()), (Some("h\u{e9}llo w\u{f6}rld\n"), "UTF-16LE"));
     let missing = diff_contents(&repo, "nope.txt", &Side::Absent, &Side::AtCommit(head), false).unwrap_err();
@@ -200,7 +231,8 @@ fn submodule_sides_name_their_commits_subjects() {
     let repo = gix::open(r.path()).unwrap();
     let parser = r.path().join("vendor/parser");
     let (new, old) = (r.git_in(&parser, &["rev-parse", "HEAD"]), r.git_in(&parser, &["rev-parse", "HEAD~1"]));
-    let c = diff_contents(&repo, "vendor/parser", &Side::Submodule(old.clone()), &Side::Submodule(new.clone()), false).unwrap();
+    let c = diff_contents(&repo, "vendor/parser", &Side::Submodule(old.clone()), &Side::Submodule(new.clone()), false)
+        .unwrap();
     assert_eq!(c.old.unwrap().text, Some(format!("Subproject commit {old}\nStart the parser\n")));
     assert_eq!(c.new.unwrap().text, Some(format!("Subproject commit {new}\nParse the header\n")));
     // At a commit: the gitlink in its tree.
@@ -219,7 +251,12 @@ fn submodule_sides_name_their_commits_subjects() {
 fn worktree_side_reads_files_and_rejects_escapes() {
     let (r, repo) = setup();
     let root = crate::platform::fs::canonicalize(r.path()).unwrap();
-    let wt = |enc: Option<&str>| Side::Worktree { root: root.clone(), encoding: enc.map(str::to_string), converts: false, lfs: false };
+    let wt = |enc: Option<&str>| Side::Worktree {
+        root: root.clone(),
+        encoding: enc.map(str::to_string),
+        converts: false,
+        lfs: false,
+    };
     let manual = diff_contents(&repo, "docs/manual.txt", &Side::Absent, &wt(None), false).unwrap();
     assert!(manual.new.unwrap().text.unwrap().contains("Step four (unstaged)."));
 
@@ -284,7 +321,11 @@ fn safe_join_rejects_git_dir_aliases_and_malformed_paths() {
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink("docs", r.path().join("d")).unwrap();
-        assert_eq!(safe_join(&root, "d/manual.txt").unwrap(), root.join("docs/manual.txt"), "the returned path walks real directories");
+        assert_eq!(
+            safe_join(&root, "d/manual.txt").unwrap(),
+            root.join("docs/manual.txt"),
+            "the returned path walks real directories"
+        );
     }
     // Windows spellings: a backslash `..`, a drive, a drive-relative path.
     for bad in ["docs\\..\\..\\outside.txt", "C:\\x", "C:x"] {
@@ -292,7 +333,11 @@ fn safe_join_rejects_git_dir_aliases_and_malformed_paths() {
             assert_eq!(safe_join(&root, bad).unwrap_err().kind, GbErrorKind::InvalidInput, "{bad:?}");
         }
     }
-    assert_eq!(safe_join(&root, ".gitignore-like.txt").unwrap(), root.join(".gitignore-like.txt"), "only .git itself is special");
+    assert_eq!(
+        safe_join(&root, ".gitignore-like.txt").unwrap(),
+        root.join(".gitignore-like.txt"),
+        "only .git itself is special"
+    );
 }
 
 /// The size check reads `metadata`, then the read happens; a file growing in
@@ -312,9 +357,9 @@ fn worktree_reads_are_bounded_after_the_size_check() {
 /// What git compares a worktree file as: its clean form (`git add`'s), through the requests
 /// the diff viewer sends.
 mod clean {
-    use crate::testing::{fixtures, TestRepo};
+    use crate::testing::{TestRepo, fixtures};
     use crate::write::test_support::{api, call, open, repo, wt};
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     async fn wip_contents(r: &TestRepo, path: &str) -> Value {
         let data = tempfile::tempdir().unwrap();
@@ -325,7 +370,9 @@ mod clean {
     }
 
     fn lines(eol: &str, edited: bool) -> String {
-        (1..=10).map(|i| if edited && i == 5 { format!("line 05 edited{eol}") } else { format!("line {i:02}{eol}") }).collect()
+        (1..=10)
+            .map(|i| if edited && i == 5 { format!("line 05 edited{eol}") } else { format!("line {i:02}{eol}") })
+            .collect()
     }
 
     /// The text git compares: only the edited line differs from the index. The side still
@@ -424,7 +471,10 @@ mod clean {
         r.write_bytes("w16.txt", &utf16("h\u{e9}\r\nyo!\r\n"));
         let c = wip_contents(&r, "w16.txt").await;
         assert_eq!(c["old"]["text"], "h\u{e9}\nyo\n");
-        assert_eq!((c["new"]["text"].as_str(), c["new"]["encoding"].as_str()), (Some("h\u{e9}\nyo!\n"), Some("UTF-16LE")));
+        assert_eq!(
+            (c["new"]["text"].as_str(), c["new"]["encoding"].as_str()),
+            (Some("h\u{e9}\nyo!\n"), Some("UTF-16LE"))
+        );
         assert_eq!(c["new"].get("filtered"), None);
     }
 
@@ -432,7 +482,7 @@ mod clean {
     /// are the real file, so only the edit shows, and the side stays editable.
     #[tokio::test]
     async fn an_lfs_files_worktree_side_is_compared_as_it_is() {
-        use crate::lfs::tests::{pointer_text, OID};
+        use crate::lfs::tests::{OID, pointer_text};
         let r = repo();
         r.write(".gitattributes", "*.psd filter=lfs diff=lfs merge=lfs -text\n");
         r.write("art.psd", &pointer_text(OID, 5));
@@ -454,7 +504,7 @@ mod clean {
     #[cfg(unix)]
     #[tokio::test]
     async fn an_lfs_file_is_never_cleaned_even_with_autocrlf() {
-        use crate::lfs::tests::{pointer_text, OID};
+        use crate::lfs::tests::{OID, pointer_text};
         let r = repo();
         let mark = r.root().join("cleaned");
         r.write(".gitattributes", "*.psd filter=lfs diff=lfs merge=lfs -text\n");
@@ -483,8 +533,25 @@ mod clean {
         let data = tempfile::tempdir().unwrap();
         let api = api(data.path());
         let id = open(&api, &r).await;
-        let list = call(&api, "fileList", json!({ "repo": id, "spec": { "kind": "wip", "worktree": wt(r.path()), "staged": false } })).await.unwrap();
-        let rows: Vec<(String, u64, u64)> = list["files"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap().to_string(), f["additions"].as_u64().unwrap(), f["deletions"].as_u64().unwrap())).collect();
+        let list = call(
+            &api,
+            "fileList",
+            json!({ "repo": id, "spec": { "kind": "wip", "worktree": wt(r.path()), "staged": false } }),
+        )
+        .await
+        .unwrap();
+        let rows: Vec<(String, u64, u64)> = list["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                (
+                    f["path"].as_str().unwrap().to_string(),
+                    f["additions"].as_u64().unwrap(),
+                    f["deletions"].as_u64().unwrap(),
+                )
+            })
+            .collect();
         assert_eq!(rows, [("auto.txt".to_string(), 1, 1), ("raw.txt".to_string(), 1, 1)]);
     }
 }
@@ -493,7 +560,7 @@ mod clean {
 /// "not downloaded", never a player for the pointer); a downloaded one carries its real bytes.
 #[test]
 fn an_lfs_media_file_carries_its_real_bytes_only() {
-    use crate::lfs::tests::{pointer_text, OID};
+    use crate::lfs::tests::{OID, pointer_text};
     let r = TestRepo::new();
     let real = b"ID3\x00\x01real audio";
     r.write(".gitattributes", "*.mp3 filter=lfs diff=lfs merge=lfs -text\n");
@@ -506,7 +573,11 @@ fn an_lfs_media_file_carries_its_real_bytes_only() {
     let side = missing.new.unwrap();
     assert!(missing.media && missing.lfs);
     assert_eq!((side.raw, side.text, side.lfs.map(|l| l.downloaded)), (false, None, Some(false)));
-    assert_eq!(raw_bytes(&repo, "song.mp3", &stored, MAX_FORCED_BYTES).unwrap_err().kind, GbErrorKind::NotFound, "never the pointer as the file");
+    assert_eq!(
+        raw_bytes(&repo, "song.mp3", &stored, MAX_FORCED_BYTES).unwrap_err().kind,
+        GbErrorKind::NotFound,
+        "never the pointer as the file"
+    );
     let object = crate::lfs::object_path(&crate::lfs::storage_dir(&repo), OID);
     std::fs::create_dir_all(object.parent().unwrap()).unwrap();
     std::fs::write(&object, real).unwrap();
@@ -519,7 +590,7 @@ fn an_lfs_media_file_carries_its_real_bytes_only() {
 /// downloaded carries nothing but its LFS facts.
 #[test]
 fn an_lfs_pdf_carries_its_real_bytes_only() {
-    use crate::lfs::tests::{pointer_text, OID};
+    use crate::lfs::tests::{OID, pointer_text};
     let r = TestRepo::new();
     let real = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<>>\nendobj\n";
     r.write(".gitattributes", "*.pdf filter=lfs diff=lfs merge=lfs -text\n");
@@ -544,7 +615,7 @@ fn an_lfs_pdf_carries_its_real_bytes_only() {
 /// from the local store; not downloaded, it has no contents, only its LFS facts.
 #[test]
 fn lfs_pointers_read_as_their_real_files() {
-    use crate::lfs::tests::{pointer_text, OID};
+    use crate::lfs::tests::{OID, pointer_text};
     let r = TestRepo::new();
     let real = "the real file\n";
     r.write("art.psd", &pointer_text(OID, real.len() as u64));
@@ -552,7 +623,8 @@ fn lfs_pointers_read_as_their_real_files() {
     r.git(&["commit", "-q", "-m", "pointer"]);
     let stored = object(&r, "HEAD:art.psd");
     // A repository that doesn't use LFS: a pointer is just a file, shown as its text.
-    let plain = diff_contents(&gix::open(r.path()).unwrap(), "art.psd", &Side::Absent, &stored, false).unwrap().new.unwrap();
+    let plain =
+        diff_contents(&gix::open(r.path()).unwrap(), "art.psd", &Side::Absent, &stored, false).unwrap().new.unwrap();
     assert_eq!((plain.text, plain.lfs), (Some(pointer_text(OID, real.len() as u64)), None));
     r.write(".gitattributes", "*.psd filter=lfs diff=lfs merge=lfs -text\n");
     r.git(&["add", ".gitattributes"]);
@@ -566,7 +638,11 @@ fn lfs_pointers_read_as_their_real_files() {
     let lfs = missing.lfs.unwrap();
     assert_eq!((lfs.oid.as_str(), lfs.downloaded), (OID, false));
     assert!(lfs.pointer.contains(&format!("oid sha256:{OID}")));
-    assert_eq!(side_bytes(&repo, "art.psd", &Side::AtCommit(oid(&r.git(&["rev-parse", "HEAD"]))), 1024).unwrap_err().kind, GbErrorKind::NotFound, "never the pointer as the file");
+    assert_eq!(
+        side_bytes(&repo, "art.psd", &Side::AtCommit(oid(&r.git(&["rev-parse", "HEAD"]))), 1024).unwrap_err().kind,
+        GbErrorKind::NotFound,
+        "never the pointer as the file"
+    );
 
     let object = crate::lfs::object_path(&crate::lfs::storage_dir(&repo), OID);
     std::fs::create_dir_all(object.parent().unwrap()).unwrap();
@@ -574,7 +650,10 @@ fn lfs_pointers_read_as_their_real_files() {
     let got = diff_contents(&repo, "art.psd", &Side::Absent, &stored, false).unwrap().new.unwrap();
     assert_eq!((got.text.as_deref(), got.filtered), (Some(real), false));
     assert!(got.lfs.unwrap().downloaded);
-    assert_eq!(side_bytes(&repo, "art.psd", &Side::AtCommit(oid(&r.git(&["rev-parse", "HEAD"]))), 1024).unwrap(), real.as_bytes());
+    assert_eq!(
+        side_bytes(&repo, "art.psd", &Side::AtCommit(oid(&r.git(&["rev-parse", "HEAD"]))), 1024).unwrap(),
+        real.as_bytes()
+    );
     // The working tree has the pointer (git-lfs isn't installed): the real file, read-only.
     let file = diff_contents(&repo, "art.psd", &stored, &wt, false).unwrap().new.unwrap();
     assert_eq!((file.text.as_deref(), file.filtered), (Some(real), true));
@@ -622,5 +701,9 @@ fn previews_have_a_larger_gate_than_text() {
     r.write("notes.txt", &"x".repeat(LARGE_FILE_BYTES as usize + 1));
     assert!(diff_contents(&repo, "notes.txt", &Side::Absent, &wt, false).unwrap().too_large);
     assert_eq!(raw_bytes(&repo, "missing.png", &wt, MAX_FORCED_BYTES).unwrap_err().kind, GbErrorKind::NotFound);
-    assert_eq!(raw_bytes(&repo, "shot.png", &wt, 1024).unwrap_err().kind, GbErrorKind::InvalidInput, "over the limit, refused before it's read");
+    assert_eq!(
+        raw_bytes(&repo, "shot.png", &wt, 1024).unwrap_err().kind,
+        GbErrorKind::InvalidInput,
+        "over the limit, refused before it's read"
+    );
 }

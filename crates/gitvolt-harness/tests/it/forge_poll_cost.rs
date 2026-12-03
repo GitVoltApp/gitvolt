@@ -8,11 +8,11 @@
 use gitvolt_core::api::{Api, Request};
 use gitvolt_core::error::GbError;
 use gitvolt_core::testing::TestRepo;
-use gitvolt_harness::fake_forge::gitlab_mrs::FakeMergeRequest;
-use gitvolt_harness::fake_forge::github_pulls::{FakeCheck, FakePull, FakeReview};
-use gitvolt_harness::fake_forge::*;
 use gitvolt_harness::Harness;
-use serde_json::{json, Value};
+use gitvolt_harness::fake_forge::github_pulls::{FakeCheck, FakePull, FakeReview};
+use gitvolt_harness::fake_forge::gitlab_mrs::FakeMergeRequest;
+use gitvolt_harness::fake_forge::*;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub const OPEN: u64 = 40;
@@ -91,7 +91,10 @@ pub fn gitlab_seed(seed: &mut ForgeSeed, head: &str, running: bool) {
         });
     }
     for i in 0..MERGED {
-        mrs.push(FakeMergeRequest { head_sha: if i % 2 == 0 { head.to_string() } else { format!("{:0>40}", 60 + i) }, ..mr(60 + i, format!("old-{i:02}"), "merged") });
+        mrs.push(FakeMergeRequest {
+            head_sha: if i % 2 == 0 { head.to_string() } else { format!("{:0>40}", 60 + i) },
+            ..mr(60 + i, format!("old-{i:02}"), "merged")
+        });
     }
     for i in 0..CLOSED {
         mrs.push(mr(80 + i, format!("gone-{i:02}"), "closed"));
@@ -117,19 +120,38 @@ pub fn github_seed(seed: &mut ForgeSeed, head: &str, running: bool) {
         updated_at: format!("2026-10-{:02}T10:{:02}:00Z", 1 + number % 4, number % 60),
         ..Default::default()
     };
-    let check = |running: bool| FakeCheck { name: "build".into(), status: if running { "in_progress" } else { "completed" }.into(), conclusion: if running { None } else { Some("success".into()) } };
+    let check = |running: bool| FakeCheck {
+        name: "build".into(),
+        status: if running { "in_progress" } else { "completed" }.into(),
+        conclusion: if running { None } else { Some("success".into()) },
+    };
     let mut pulls = Vec::new();
     for i in 0..OPEN {
         pulls.push(FakePull {
             checks: vec![check(running && i % 8 == 0)],
             requested_reviewers: if i % 4 == 0 { vec!["octocat".into()] } else { vec!["hubot".into()] },
-            reviews: if i % 3 == 0 { vec![FakeReview { id: 1000 + i, user: "hubot".into(), state: "APPROVED".into(), body: String::new(), submitted_at: "2026-10-03T08:00:00Z".into(), ..Default::default() }] } else { vec![] },
+            reviews: if i % 3 == 0 {
+                vec![FakeReview {
+                    id: 1000 + i,
+                    user: "hubot".into(),
+                    state: "APPROVED".into(),
+                    body: String::new(),
+                    submitted_at: "2026-10-03T08:00:00Z".into(),
+                    ..Default::default()
+                }]
+            } else {
+                vec![]
+            },
             labels: vec!["backend".into()],
             ..pull(100 + i, format!("feat-{i:02}"), "open")
         });
     }
     for i in 0..MERGED {
-        pulls.push(FakePull { merged: true, head_sha: if i % 2 == 0 { head.to_string() } else { format!("{:0>40}", 60 + i) }, ..pull(60 + i, format!("old-{i:02}"), "closed") });
+        pulls.push(FakePull {
+            merged: true,
+            head_sha: if i % 2 == 0 { head.to_string() } else { format!("{:0>40}", 60 + i) },
+            ..pull(60 + i, format!("old-{i:02}"), "closed")
+        });
     }
     for i in 0..CLOSED {
         pulls.push(pull(80 + i, format!("gone-{i:02}"), "closed"));
@@ -159,7 +181,11 @@ pub async fn setup(kind: &'static str, running: bool) -> Setup {
     ok(&h.api, json!({"method": "addForgeAccount", "params": {"host": host, "kind": kind, "token": token}})).await;
     let (repo, head) = big_repo(url);
     let mut seed = h.forge.current_seed();
-    if kind == "gitlab" { gitlab_seed(&mut seed, &head, running) } else { github_seed(&mut seed, &head, running) }
+    if kind == "gitlab" {
+        gitlab_seed(&mut seed, &head, running)
+    } else {
+        github_seed(&mut seed, &head, running)
+    }
     h.forge.seed(seed);
     let id = ok(&h.api, json!({"method": "openRepo", "params": {"path": repo.path()}})).await["id"].as_u64().unwrap();
     h.forge.clear_requests();
@@ -173,7 +199,8 @@ pub async fn poll(s: &Setup, reason: &str, filter: &str, open: Option<u64>) {
     // Polls are at least 20 s apart: nothing is fresh from the last one.
     s.h.forge.advance();
     if reason != "fast" {
-        ok(api, json!({"method": "forgeRepoProjects", "params": {"repo": s.id, "refresh": reason == "activate"}})).await;
+        ok(api, json!({"method": "forgeRepoProjects", "params": {"repo": s.id, "refresh": reason == "activate"}}))
+            .await;
         ok(api, json!({"method": "forgeBranchMrs", "params": {"repo": s.id, "refs": remote_refs()}})).await;
     }
     ok(api, json!({"method": "forgeMrList", "params": {"repo": s.id, "filter": filter}})).await;
@@ -215,10 +242,18 @@ pub fn grouped(reqs: &[RecordedRequest]) -> BTreeMap<String, (usize, usize)> {
             .query
             .split('&')
             .filter_map(|kv| kv.split_once('='))
-            .filter(|(k, _)| ["state", "source_branch", "head", "scope", "reviewer_id", "target_branch", "base", "updated_after"].contains(k))
+            .filter(|(k, _)| {
+                ["state", "source_branch", "head", "scope", "reviewer_id", "target_branch", "base", "updated_after"]
+                    .contains(k)
+            })
             .map(|(k, v)| if k == "state" { format!("{k}={v}") } else { k.to_string() })
             .collect();
-        let key = format!("{} {}{}", r.method, path.join("/").replace("/api/v4/projects/group%2Fproject", "/api/v4/projects/:path"), if keys.is_empty() { String::new() } else { format!("?{}", keys.join("&")) });
+        let key = format!(
+            "{} {}{}",
+            r.method,
+            path.join("/").replace("/api/v4/projects/group%2Fproject", "/api/v4/projects/:path"),
+            if keys.is_empty() { String::new() } else { format!("?{}", keys.join("&")) }
+        );
         let e = out.entry(key).or_default();
         e.0 += 1;
         e.1 += usize::from(r.status == 304);
@@ -238,7 +273,12 @@ pub fn take(s: &Setup, name: &str) -> Step {
     let reqs = s.h.forge.requests();
     s.h.forge.clear_requests();
     let by = grouped(&reqs);
-    Step { name: name.to_string(), total: reqs.len(), not_modified: reqs.iter().filter(|r| r.status == 304).count(), by }
+    Step {
+        name: name.to_string(),
+        total: reqs.len(),
+        not_modified: reqs.iter().filter(|r| r.status == 304).count(),
+        by,
+    }
 }
 
 pub fn print(kind: &str, steps: &[Step]) {
@@ -329,10 +369,27 @@ fn count(step: &Step, part: &str) -> usize {
 /// one request (the list, a 304); one detail request for an opened MR/PR.
 fn assert_cheap(kind: &str, steps: &[Step], lookup: &str, detail: &str) {
     let [a, a2, b, c, d, e, idle, running] = steps else { panic!("{kind}: {} steps", steps.len()) };
-    assert!(count(a, lookup) <= gitvolt_core::forge::mrs::BRANCH_LOOKUPS && a.total <= gitvolt_core::forge::mrs::BRANCH_LOOKUPS + 5, "{kind} (a): {:?}", a.by);
+    assert!(
+        count(a, lookup) <= gitvolt_core::forge::mrs::BRANCH_LOOKUPS
+            && a.total <= gitvolt_core::forge::mrs::BRANCH_LOOKUPS + 5,
+        "{kind} (a): {:?}",
+        a.by
+    );
     assert_eq!(count(a, "/commits/") + count(a, "/approvals"), 0, "{kind} (a): nothing per MR/PR");
-    assert_eq!(count(a, lookup) + count(a2, lookup), usize::try_from(crate::forge_poll_cost::MERGED + crate::forge_poll_cost::CLOSED + crate::forge_poll_cost::NO_MR).unwrap(), "{kind}: each branch without an open MR/PR asked once");
-    assert_eq!((b.total, b.not_modified, count(b, lookup)), (1, 1, 0), "{kind} (b): one list request, a 304: {:?}", b.by);
+    assert_eq!(
+        count(a, lookup) + count(a2, lookup),
+        usize::try_from(
+            crate::forge_poll_cost::MERGED + crate::forge_poll_cost::CLOSED + crate::forge_poll_cost::NO_MR
+        )
+        .unwrap(),
+        "{kind}: each branch without an open MR/PR asked once"
+    );
+    assert_eq!(
+        (b.total, b.not_modified, count(b, lookup)),
+        (1, 1, 0),
+        "{kind} (b): one list request, a 304: {:?}",
+        b.by
+    );
     assert!(c.total <= 2 && count(c, lookup) == 0, "{kind} (c): {:?}", c.by);
     assert!(d.total <= 4 && count(d, "/commits/") == 0 && count(d, "/pipelines") <= 1, "{kind} (d): {:?}", d.by);
     assert_eq!(e.by.get(detail).map(|(n, _)| *n), Some(1), "{kind} (e): one detail request: {:?}", e.by);
@@ -362,15 +419,24 @@ async fn the_list_carries_the_rate_limit_and_a_spent_budget_waits_for_its_reset(
         s.h.forge.set_rate(150, reset);
         let list = ok(&s.h.api, json!({"method": "forgeMrList", "params": {"repo": s.id, "filter": "all"}})).await;
         let limit = if kind == "gitlab" { 2000 } else { 5000 };
-        assert_eq!(list["rateLimit"], json!({"limitedUntil": null, "remaining": 150, "resetAt": reset, "limit": limit}), "{kind}");
+        assert_eq!(
+            list["rateLimit"],
+            json!({"limitedUntil": null, "remaining": 150, "resetAt": reset, "limit": limit}),
+            "{kind}"
+        );
         // The last of the budget: that answer is good, the next request waits for the reset.
         s.h.forge.set_rate(0, reset);
         s.h.forge.advance();
         let list = ok(&s.h.api, json!({"method": "forgeMrList", "params": {"repo": s.id, "filter": "all"}})).await;
-        assert!(list["rateLimit"]["limitedUntil"].as_i64().is_some(), "{kind}: the list says until when the next waits: {list}");
+        assert!(
+            list["rateLimit"]["limitedUntil"].as_i64().is_some(),
+            "{kind}: the list says until when the next waits: {list}"
+        );
         s.h.forge.clear_requests();
         s.h.forge.advance();
-        let e = call(&s.h.api, json!({"method": "forgeMrList", "params": {"repo": s.id, "filter": "all"}})).await.unwrap_err();
+        let e = call(&s.h.api, json!({"method": "forgeMrList", "params": {"repo": s.id, "filter": "all"}}))
+            .await
+            .unwrap_err();
         assert_eq!(e.kind, gitvolt_core::error::GbErrorKind::RateLimited, "{kind}");
         assert!(s.h.forge.requests().is_empty(), "{kind}: no request until the reset");
     }
@@ -385,11 +451,20 @@ async fn never_more_than_four_requests_in_flight_per_account() {
         s.h.forge.set_delay_ms(40);
         s.h.forge.clear_requests();
         let api = &s.h.api;
-        let asks = (100..112).flat_map(|n| [json!({"method": "forgeMrDetail", "params": {"repo": s.id, "number": n}}), json!({"method": "forgeMrDiscussions", "params": {"repo": s.id, "number": n}})]);
+        let asks = (100..112).flat_map(|n| {
+            [
+                json!({"method": "forgeMrDetail", "params": {"repo": s.id, "number": n}}),
+                json!({"method": "forgeMrDiscussions", "params": {"repo": s.id, "number": n}}),
+            ]
+        });
         let all = futures_util::future::join_all(asks.map(|v| call(api, v))).await;
         assert!(all.iter().all(|r| r.is_ok()), "{kind}: every one answered");
         let peak = s.h.forge.peak_in_flight();
-        assert!((2..=gitvolt_forge::http::PARALLEL).contains(&peak), "{kind}: at most {} at once, saw {peak}", gitvolt_forge::http::PARALLEL);
+        assert!(
+            (2..=gitvolt_forge::http::PARALLEL).contains(&peak),
+            "{kind}: at most {} at once, saw {peak}",
+            gitvolt_forge::http::PARALLEL
+        );
         s.h.forge.set_delay_ms(0);
     }
 }

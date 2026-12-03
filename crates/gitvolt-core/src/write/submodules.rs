@@ -73,12 +73,18 @@ async fn orphaned(api: &crate::api::Api, root: &Path, only: Option<&str>) -> Res
 fn orphans_question(orphans: &[(String, u32)]) -> String {
     let commits = |n: u32| if n == 1 { "1 commit".to_string() } else { format!("{n} commits") };
     match orphans {
-        [(path, n)] => format!("Update {path}? Its {} not on any branch will be left behind (still in its reflog)", commits(*n)),
+        [(path, n)] => {
+            format!("Update {path}? Its {} not on any branch will be left behind (still in its reflog)", commits(*n))
+        }
         _ => {
             let total = orphans.iter().map(|(_, n)| n).sum();
             let paths: Vec<&str> = orphans.iter().map(|(p, _)| p.as_str()).collect();
             let (last, rest) = paths.split_last().expect("several");
-            format!("Update the submodules? {} not on any branch in {} and {last} will be left behind (still in their reflogs)", commits(total), rest.join(", "))
+            format!(
+                "Update the submodules? {} not on any branch in {} and {last} will be left behind (still in their reflogs)",
+                commits(total),
+                rest.join(", ")
+            )
         }
     }
 }
@@ -96,7 +102,6 @@ impl UpdateSubmodules {
         args
     }
 }
-
 
 impl WriteIntent for UpdateSubmodules {
     type Outcome = SubmoduleOutcome;
@@ -130,7 +135,8 @@ impl WriteIntent for UpdateSubmodules {
             if !orphans.is_empty() {
                 let commits = orphans.iter().map(|(_, n)| n).sum();
                 let paths = orphans.iter().map(|(p, _)| p.clone()).collect();
-                return Err(GbError::new(GbErrorKind::DirtyWorktree, orphans_question(&orphans)).with_detail(ErrorDetail::SubmoduleOrphans { paths, commits }));
+                return Err(GbError::new(GbErrorKind::DirtyWorktree, orphans_question(&orphans))
+                    .with_detail(ErrorDetail::SubmoduleOrphans { paths, commits }));
             }
         }
         Ok(Plan::default())
@@ -271,7 +277,8 @@ struct AddLeftovers {
 /// `submodule.<path>.url` is in the repository's config.
 async fn has_config(cx: &WriteCx<'_>, path: &str) -> Result<bool, GbError> {
     let key = format!("submodule.{path}.url");
-    let out = cx.api.cli.run(GitInvocation::new(cx.root, ["config", "--local", "--get", key.as_str()]).ok_exit(1)).await?;
+    let out =
+        cx.api.cli.run(GitInvocation::new(cx.root, ["config", "--local", "--get", key.as_str()]).ok_exit(1)).await?;
     Ok(!out.stdout.is_empty())
 }
 
@@ -313,7 +320,8 @@ impl AddLeftovers {
         if !self.config && has_config(cx, &self.path).await.unwrap_or(false) {
             // Not `cx.git`: a cancelled add's token would stop this too.
             let section = format!("submodule.{}", self.path);
-            let inv = GitInvocation::write(&cx.token, cx.root, ["config", "--local", "--remove-section", section.as_str()]);
+            let inv =
+                GitInvocation::write(&cx.token, cx.root, ["config", "--local", "--remove-section", section.as_str()]);
             errors.extend(cx.run_git(inv).await.err().map(|e| e.message));
         }
         let gitmodules = cx.root.join(".gitmodules");

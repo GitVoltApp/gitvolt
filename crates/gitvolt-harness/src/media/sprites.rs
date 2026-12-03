@@ -2,9 +2,9 @@
 //! explosions, thruster flames and icons, and sheets of frames. One light, from the top left;
 //! ramps with cool shadows; dithering only at band seams; selective outlines.
 
-use super::canvas::{tone, Canvas, Dither};
+use super::canvas::{Canvas, Dither, tone};
 use super::noise;
-use super::palette::{outline_for, ramp_of, GOLD, GREEN, RED, STEEL, TEAL, VIOLET};
+use super::palette::{GOLD, GREEN, RED, STEEL, TEAL, VIOLET, outline_for, ramp_of};
 use super::rng::Rng;
 use std::f32::consts::{PI, TAU};
 
@@ -118,10 +118,18 @@ pub fn ship(spec: &ShipSpec) -> Canvas {
                     let first = canopy_rows.first().copied().unwrap_or(y);
                     let down = (y - first) as f32 / canopy_rows.len().max(1) as f32;
                     let glint = at(x - 1, y) != b'c' && at(x, y - 1) != b'c' && x as f32 <= cx;
-                    if glint { spec.canopy[spec.canopy.len() - 1] } else { tone(&spec.canopy[1..], 0.62 - 0.3 * down - 0.25 * side.max(0.0), x, y, Dither::None) }
+                    if glint {
+                        spec.canopy[spec.canopy.len() - 1]
+                    } else {
+                        tone(&spec.canopy[1..], 0.62 - 0.3 * down - 0.25 * side.max(0.0), x, y, Dither::None)
+                    }
                 }
                 b'e' => {
-                    if x as f32 <= cx { spec.hull[2] } else { spec.hull[1] }
+                    if x as f32 <= cx {
+                        spec.hull[2]
+                    } else {
+                        spec.hull[1]
+                    }
                 }
                 // Port red, starboard green, as on any vessel; a lone centre light is amber.
                 b'l' if (x as f32) < cx => RED[2],
@@ -168,7 +176,9 @@ pub fn planet(spec: &PlanetSpec) -> Canvas {
     }
     let mut rng = Rng::named(spec.seed, "planet");
     let craters: Vec<(f32, f32, f32)> = match spec.surface {
-        Surface::Rocky { craters } => (0..craters).map(|_| (rng.range_f(-1.3, 1.1), rng.range_f(-1.0, 1.0), rng.range_f(0.14, 0.36))).collect(),
+        Surface::Rocky { craters } => {
+            (0..craters).map(|_| (rng.range_f(-1.3, 1.1), rng.range_f(-1.0, 1.0), rng.range_f(0.14, 0.36))).collect()
+        }
         // The banded giant's storm.
         Surface::Banded => vec![(rng.range_f(-0.7, 0.3), rng.range_f(-0.5, -0.2), 0.0)],
         _ => Vec::new(),
@@ -200,7 +210,15 @@ pub fn planet(spec: &PlanetSpec) -> Canvas {
                 // Brightest where the limb faces the light, fading a step at a time round to
                 // the terminator.
                 let facing = (dx * LIGHT2.0 + dy * LIGHT2.1) / d;
-                let steps = if facing > 0.55 { 0 } else if facing > 0.15 { 1 } else if facing > -0.2 { 2 } else { continue };
+                let steps = if facing > 0.55 {
+                    0
+                } else if facing > 0.15 {
+                    1
+                } else if facing > -0.2 {
+                    2
+                } else {
+                    continue;
+                };
                 if steps <= top {
                     c.set(x, y, glow[top - steps]);
                 }
@@ -224,7 +242,11 @@ fn surface_colour(spec: &PlanetSpec, spots: &[(f32, f32, f32)], u: f32, v: f32, 
             let storm = ((u - su) / 0.4).powi(2) + ((v - sv) / 0.18).powi(2);
             if storm < 1.0 {
                 // A pale eye in a dark collar.
-                return if storm > 0.45 { tone(spec.ramp_b, t * 0.5, x, y, Dither::None) } else { tone(spec.ramp_a, 0.2 + t, x, y, Dither::None) };
+                return if storm > 0.45 {
+                    tone(spec.ramp_b, t * 0.5, x, y, Dither::None)
+                } else {
+                    tone(spec.ramp_a, 0.2 + t, x, y, Dither::None)
+                };
             }
             let ramp = if band > 0.55 { spec.ramp_b } else { spec.ramp_a };
             tone(ramp, t * (0.8 + 0.3 * band), x, y, seam)
@@ -245,7 +267,11 @@ fn surface_colour(spec: &PlanetSpec, spots: &[(f32, f32, f32)], u: f32, v: f32, 
                 tone(STEEL, 0.25 + 0.75 * t, x, y, seam)
             } else if wisp {
                 // Bright on the day side; towards the night only a haze over the sea.
-                if t > 0.4 { tone(&STEEL[3..], (t - 0.4) * 2.0, x, y, Dither::None) } else { tone(spec.ramp_a, t * 1.2 + 0.12, x, y, Dither::None) }
+                if t > 0.4 {
+                    tone(&STEEL[3..], (t - 0.4) * 2.0, x, y, Dither::None)
+                } else {
+                    tone(spec.ramp_a, t * 1.2 + 0.12, x, y, Dither::None)
+                }
             } else if height > 0.53 {
                 tone(spec.ramp_b, t * (0.85 + 0.4 * (height - 0.53)), x, y, seam)
             } else if height > 0.49 {
@@ -268,7 +294,13 @@ fn surface_colour(spec: &PlanetSpec, spots: &[(f32, f32, f32)], u: f32, v: f32, 
                 let toward = (ou * LIGHT2.0 + ov * LIGHT2.1) / d.max(0.01);
                 let crater = if d < 0.75 {
                     // The bowl: its near wall in shadow, its far wall facing the light.
-                    if d > 0.3 && toward > 0.25 { t - 0.32 } else if d > 0.3 && toward < -0.25 { t + 0.06 } else { t - 0.14 }
+                    if d > 0.3 && toward > 0.25 {
+                        t - 0.32
+                    } else if d > 0.3 && toward < -0.25 {
+                        t + 0.06
+                    } else {
+                        t - 0.14
+                    }
                 } else if toward > 0.0 {
                     // The raised rim catches the light on its lit side.
                     t + 0.16
@@ -281,7 +313,11 @@ fn surface_colour(spec: &PlanetSpec, spots: &[(f32, f32, f32)], u: f32, v: f32, 
         }
         Surface::Icy => {
             let crack = (noise::fbm(seed, u * 2.4 + 1.0, v * 2.4 + 1.0, 3) - 0.5).abs() < 0.018;
-            if crack { tone(spec.ramp_b, 0.2 + t * 0.6, x, y, Dither::None) } else { tone(spec.ramp_a, 0.18 + 0.82 * t, x, y, seam) }
+            if crack {
+                tone(spec.ramp_b, 0.2 + t * 0.6, x, y, Dither::None)
+            } else {
+                tone(spec.ramp_a, 0.18 + 0.82 * t, x, y, seam)
+            }
         }
         Surface::Molten => {
             let lava = (noise::fbm(seed, u * 2.2 + 2.0, v * 2.2 + 2.0, 3) - 0.5).abs();
@@ -334,7 +370,9 @@ pub fn asteroid_frames(seed: u64, size: u32, frames: u32, ramp: &[u8]) -> Vec<Ca
     let r0 = size as f32 / 2.0 - 1.5;
     let mut rng = Rng::named(seed, "asteroid");
     let stretch = rng.range_f(0.7, 0.85);
-    let craters: Vec<(f32, f32, f32)> = (0..3 + rng.below(3)).map(|_| (rng.range_f(-0.55, 0.55), rng.range_f(-0.45, 0.45), rng.range_f(0.14, 0.26))).collect();
+    let craters: Vec<(f32, f32, f32)> = (0..3 + rng.below(3))
+        .map(|_| (rng.range_f(-0.55, 0.55), rng.range_f(-0.45, 0.45), rng.range_f(0.14, 0.26)))
+        .collect();
     (0..frames)
         .map(|k| {
             let rot = k as f32 / frames as f32 * TAU;
@@ -580,7 +618,11 @@ pub fn thruster_frames(seed: u64, w: u32, h: u32, frames: u32, ramp: &[u8]) -> V
                         continue;
                     }
                     let core = 1.0 - off / half.max(0.5);
-                    let colour = if core > 0.55 && fall > 0.55 { ramp[ramp.len() - 1] } else { tone(ramp, 0.25 + 0.75 * fall * (0.4 + 0.6 * core), x, y, SEAM) };
+                    let colour = if core > 0.55 && fall > 0.55 {
+                        ramp[ramp.len() - 1]
+                    } else {
+                        tone(ramp, 0.25 + 0.75 * fall * (0.4 + 0.6 * core), x, y, SEAM)
+                    };
                     c.set(x, y, colour);
                 }
             }
@@ -600,7 +642,8 @@ pub fn icon(mask: &[&str], ramp: &[u8]) -> Canvas {
     // Empty space reachable from the edge is outside; the rest of the '.'s are engraved, and
     // the body's relief runs over them as if they were flat.
     let mut outside = vec![false; (w * h) as usize];
-    let mut todo: Vec<(i32, i32)> = (0..w).flat_map(|x| [(x, 0), (x, h - 1)]).chain((0..h).flat_map(|y| [(0, y), (w - 1, y)])).collect();
+    let mut todo: Vec<(i32, i32)> =
+        (0..w).flat_map(|x| [(x, 0), (x, h - 1)]).chain((0..h).flat_map(|y| [(0, y), (w - 1, y)])).collect();
     while let Some((x, y)) = todo.pop() {
         if x < 0 || y < 0 || x >= w || y >= h || outside[(y * w + x) as usize] || at(x, y) != b'.' {
             continue;
@@ -641,57 +684,172 @@ pub fn sheet(frames: &[Canvas], cols: u32) -> Canvas {
 
 /// One of each kind, for the preview and the tests (Orbital's own sprites are `orbital::art`).
 pub fn specimens() -> Vec<(String, Canvas, u32)> {
-    const SCOUT: &[&str] = &[".....#", "....##", "....#c", "...##c", "...#cc", "...###", "..#a##", ".##a##", "###a##", "##.###", "#..###", "...#ee"];
+    const SCOUT: &[&str] = &[
+        ".....#", "....##", "....#c", "...##c", "...#cc", "...###", "..#a##", ".##a##", "###a##", "##.###", "#..###",
+        "...#ee",
+    ];
     const HAULER: &[&str] = &[
-        "........#", ".......##", ".......#c", "......##c", "......#cc", "......#cc", ".....###c", ".....####", ".....##a#", "....###a#", "...####a#", "..#####a#",
-        ".######a#", "#######a#", "l######a#", "#..#####.", "...#ee#..", "...#ee#..",
+        "........#",
+        ".......##",
+        ".......#c",
+        "......##c",
+        "......#cc",
+        "......#cc",
+        ".....###c",
+        ".....####",
+        ".....##a#",
+        "....###a#",
+        "...####a#",
+        "..#####a#",
+        ".######a#",
+        "#######a#",
+        "l######a#",
+        "#..#####.",
+        "...#ee#..",
+        "...#ee#..",
     ];
     let mut out = vec![
         ("ship".to_string(), ship(&ShipSpec { half: SCOUT, hull: STEEL, accent: GOLD, canopy: TEAL }), 6),
         ("ship-hauler".to_string(), ship(&ShipSpec { half: HAULER, hull: STEEL, accent: TEAL, canopy: GOLD }), 6),
     ];
     let planets = [
-        ("planet-oceanic", PlanetSpec { radius: 24, surface: Surface::Oceanic, ramp_a: TEAL, ramp_b: GREEN, seed: 7, ring: None, atmosphere: Some(TEAL[4]) }),
-        ("planet-banded", PlanetSpec { radius: 24, surface: Surface::Banded, ramp_a: GOLD, ramp_b: VIOLET, seed: 7, ring: Some(STEEL), atmosphere: Some(GOLD[4]) }),
-        ("planet-rocky", PlanetSpec { radius: 24, surface: Surface::Rocky { craters: 9 }, ramp_a: STEEL, ramp_b: STEEL, seed: 7, ring: None, atmosphere: None }),
-        ("planet-icy", PlanetSpec { radius: 24, surface: Surface::Icy, ramp_a: STEEL, ramp_b: TEAL, seed: 7, ring: None, atmosphere: Some(TEAL[3]) }),
-        ("planet-molten", PlanetSpec { radius: 24, surface: Surface::Molten, ramp_a: RED, ramp_b: GOLD, seed: 7, ring: None, atmosphere: Some(GOLD[3]) }),
+        (
+            "planet-oceanic",
+            PlanetSpec {
+                radius: 24,
+                surface: Surface::Oceanic,
+                ramp_a: TEAL,
+                ramp_b: GREEN,
+                seed: 7,
+                ring: None,
+                atmosphere: Some(TEAL[4]),
+            },
+        ),
+        (
+            "planet-banded",
+            PlanetSpec {
+                radius: 24,
+                surface: Surface::Banded,
+                ramp_a: GOLD,
+                ramp_b: VIOLET,
+                seed: 7,
+                ring: Some(STEEL),
+                atmosphere: Some(GOLD[4]),
+            },
+        ),
+        (
+            "planet-rocky",
+            PlanetSpec {
+                radius: 24,
+                surface: Surface::Rocky { craters: 9 },
+                ramp_a: STEEL,
+                ramp_b: STEEL,
+                seed: 7,
+                ring: None,
+                atmosphere: None,
+            },
+        ),
+        (
+            "planet-icy",
+            PlanetSpec {
+                radius: 24,
+                surface: Surface::Icy,
+                ramp_a: STEEL,
+                ramp_b: TEAL,
+                seed: 7,
+                ring: None,
+                atmosphere: Some(TEAL[3]),
+            },
+        ),
+        (
+            "planet-molten",
+            PlanetSpec {
+                radius: 24,
+                surface: Surface::Molten,
+                ramp_a: RED,
+                ramp_b: GOLD,
+                seed: 7,
+                ring: None,
+                atmosphere: Some(GOLD[3]),
+            },
+        ),
     ];
     for (name, spec) in &planets {
         out.push((name.to_string(), planet(spec), 4));
     }
     out.push(("asteroids".to_string(), sheet(&asteroid_frames(3, 24, 8, STEEL), 8), 4));
-    let lit = |lights_on| station(&StationSpec { size: 56, spokes: 6, panels: true, hull: STEEL, glass: TEAL, lights_on });
+    let lit =
+        |lights_on| station(&StationSpec { size: 56, spokes: 6, panels: true, hull: STEEL, glass: TEAL, lights_on });
     out.push(("station".to_string(), sheet(&[lit(true), lit(false)], 2), 4));
     out.push(("explosion".to_string(), sheet(&explosion_frames(5, 32, 6), 6), 4));
     out.push(("thruster".to_string(), sheet(&thruster_frames(6, 8, 12, 4, GOLD), 4), 6));
     const COIN: &[&str] = &[
-        "............", "....####....", "..#oo#####..", "..#o....##..", ".##.####.##.", ".##.####.##.", ".##.####.##.", ".##.####.##.", "..##....##..", "..########..",
-        "....####....", "............",
+        "............",
+        "....####....",
+        "..#oo#####..",
+        "..#o....##..",
+        ".##.####.##.",
+        ".##.####.##.",
+        ".##.####.##.",
+        ".##.####.##.",
+        "..##....##..",
+        "..########..",
+        "....####....",
+        "............",
     ];
     const CRATE: &[&str] = &[
-        "............", ".oooooooooo.", ".##########.", ".##.####.##.", ".###.##.###.", ".####..####.", ".####..####.", ".###.##.###.", ".##.####.##.", ".##########.",
-        ".##########.", "............",
+        "............",
+        ".oooooooooo.",
+        ".##########.",
+        ".##.####.##.",
+        ".###.##.###.",
+        ".####..####.",
+        ".####..####.",
+        ".###.##.###.",
+        ".##.####.##.",
+        ".##########.",
+        ".##########.",
+        "............",
     ];
     const GEM: &[&str] = &[
-        "............", "....####....", "...#oo###...", "..#oo#####..", ".##o#######.", ".##########.", "..########..", "...######...", "....####....", ".....##.....",
-        "............", "............",
+        "............",
+        "....####....",
+        "...#oo###...",
+        "..#oo#####..",
+        ".##o#######.",
+        ".##########.",
+        "..########..",
+        "...######...",
+        "....####....",
+        ".....##.....",
+        "............",
+        "............",
     ];
-    out.push(("icons".to_string(), sheet(&[icon(COIN, GOLD), icon(CRATE, STEEL), icon(GEM, TEAL), icon(GEM, VIOLET)], 4), 6));
+    out.push((
+        "icons".to_string(),
+        sheet(&[icon(COIN, GOLD), icon(CRATE, STEEL), icon(GEM, TEAL), icon(GEM, VIOLET)], 4),
+        6,
+    ));
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::palette::{luma, RAMPS, STEEL, TEAL, GOLD, GREEN, VIOLET};
+    use crate::media::palette::{GOLD, GREEN, RAMPS, STEEL, TEAL, VIOLET, luma};
 
     const TEST_SHIP: &[&str] = &[
-        ".....#", "....##", "....#c", "...##c", "...#cc", "...###", "..#a##", ".##a##", "###a##", "##.###", "#..###", "...#ee",
+        ".....#", "....##", "....#c", "...##c", "...#cc", "...###", "..#a##", ".##a##", "###a##", "##.###", "#..###",
+        "...#ee",
     ];
 
     fn mean_luma(c: &Canvas, xs: std::ops::Range<i32>, ys: std::ops::Range<i32>) -> f32 {
-        let px: Vec<f32> = ys.flat_map(|y| xs.clone().map(move |x| (x, y))).map(|(x, y)| c.get(x, y)).filter(|&p| p != 0).map(luma).collect();
+        let px: Vec<f32> = ys
+            .flat_map(|y| xs.clone().map(move |x| (x, y)))
+            .map(|(x, y)| c.get(x, y))
+            .filter(|&p| p != 0)
+            .map(luma)
+            .collect();
         px.iter().sum::<f32>() / px.len().max(1) as f32
     }
 
@@ -701,7 +859,9 @@ mod tests {
         (0..c.h as i32).all(|y| {
             (0..c.w as i32).all(|x| {
                 let p = c.get(x, y);
-                p == 0 || darkest.contains(&p) || [(0, -1), (-1, 0), (1, 0), (0, 1)].iter().all(|(dx, dy)| c.get(x + dx, y + dy) != 0)
+                p == 0
+                    || darkest.contains(&p)
+                    || [(0, -1), (-1, 0), (1, 0), (0, 1)].iter().all(|(dx, dy)| c.get(x + dx, y + dy) != 0)
             })
         })
     }
@@ -724,14 +884,31 @@ mod tests {
 
     #[test]
     fn planets_are_lit_from_the_top_left_and_ringed_ones_are_wider() {
-        for surface in [Surface::Rocky { craters: 6 }, Surface::Oceanic, Surface::Banded, Surface::Icy, Surface::Molten] {
-            let c = planet(&PlanetSpec { radius: 20, surface, ramp_a: TEAL, ramp_b: GREEN, seed: 5, ring: None, atmosphere: Some(TEAL[4]) });
+        for surface in [Surface::Rocky { craters: 6 }, Surface::Oceanic, Surface::Banded, Surface::Icy, Surface::Molten]
+        {
+            let c = planet(&PlanetSpec {
+                radius: 20,
+                surface,
+                ramp_a: TEAL,
+                ramp_b: GREEN,
+                seed: 5,
+                ring: None,
+                atmosphere: Some(TEAL[4]),
+            });
             let (w, h) = (c.w as i32, c.h as i32);
             assert!(mean_luma(&c, 0..w / 2, 0..h / 2) > mean_luma(&c, w / 2..w, h / 2..h), "{surface:?}");
             assert!(c.colours() >= 4, "{surface:?}");
             assert_eq!(c.get(0, 0), 0);
         }
-        let ringed = planet(&PlanetSpec { radius: 20, surface: Surface::Banded, ramp_a: GOLD, ramp_b: VIOLET, seed: 2, ring: Some(STEEL), atmosphere: None });
+        let ringed = planet(&PlanetSpec {
+            radius: 20,
+            surface: Surface::Banded,
+            ramp_a: GOLD,
+            ramp_b: VIOLET,
+            seed: 2,
+            ring: Some(STEEL),
+            atmosphere: None,
+        });
         let filled_cols = (0..ringed.w as i32).filter(|&x| (0..ringed.h as i32).any(|y| ringed.get(x, y) != 0)).count();
         assert!(filled_cols > 48, "the ring reaches past the disc: {filled_cols}");
     }
@@ -758,10 +935,27 @@ mod tests {
     #[test]
     fn stations_icons_and_sheets() {
         let on = station(&StationSpec { size: 48, spokes: 4, panels: true, hull: STEEL, glass: TEAL, lights_on: true });
-        let off = station(&StationSpec { size: 48, spokes: 4, panels: true, hull: STEEL, glass: TEAL, lights_on: false });
+        let off =
+            station(&StationSpec { size: 48, spokes: 4, panels: true, hull: STEEL, glass: TEAL, lights_on: false });
         assert!(on.colours() >= 8 && outlined(&on));
         assert_ne!(on.px, off.px, "the docking lights blink");
-        let i = icon(&["....##......", "...####.....", "..##oo##....", "..######....", "...####.....", "....##......", "............", "............", "............", "............", "............", "............"], GOLD);
+        let i = icon(
+            &[
+                "....##......",
+                "...####.....",
+                "..##oo##....",
+                "..######....",
+                "...####.....",
+                "....##......",
+                "............",
+                "............",
+                "............",
+                "............",
+                "............",
+                "............",
+            ],
+            GOLD,
+        );
         assert_eq!((i.w, i.h), (12, 12));
         assert!(outlined(&i));
         let s = sheet(&[on.clone(), off.clone(), on.clone()], 2);

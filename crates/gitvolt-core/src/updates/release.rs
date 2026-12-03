@@ -52,7 +52,11 @@ impl GhRelease {
 /// Every release newer than `current`, newest first, each with its version. Drafts never count; a
 /// pre-release only with `include_pre` or when `current` is one itself (a pre-release build
 /// always sees the next pre-release). A tag that isn't a version is skipped.
-pub fn updates_since<'a>(releases: &'a [GhRelease], current: &Version, include_pre: bool) -> Vec<(&'a GhRelease, Version)> {
+pub fn updates_since<'a>(
+    releases: &'a [GhRelease],
+    current: &Version,
+    include_pre: bool,
+) -> Vec<(&'a GhRelease, Version)> {
     let pre_ok = include_pre || current.is_prerelease();
     let mut newer: Vec<_> = releases
         .iter()
@@ -66,7 +70,11 @@ pub fn updates_since<'a>(releases: &'a [GhRelease], current: &Version, include_p
 }
 
 /// The newest release that's newer than `current`, with its version (the first of `updates_since`).
-pub fn newest_update<'a>(releases: &'a [GhRelease], current: &Version, include_pre: bool) -> Option<(&'a GhRelease, Version)> {
+pub fn newest_update<'a>(
+    releases: &'a [GhRelease],
+    current: &Version,
+    include_pre: bool,
+) -> Option<(&'a GhRelease, Version)> {
     updates_since(releases, current, include_pre).into_iter().next()
 }
 
@@ -104,7 +112,8 @@ pub fn parse_sums(text: &str) -> HashMap<String, String> {
             let (hash, name) = line.trim_end().split_once(char::is_whitespace)?;
             let name = name.trim_start();
             let name = name.strip_prefix('*').unwrap_or(name);
-            (hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) && !name.is_empty()).then(|| (name.to_string(), hash.to_ascii_lowercase()))
+            (hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) && !name.is_empty())
+                .then(|| (name.to_string(), hash.to_ascii_lowercase()))
         })
         .collect()
 }
@@ -146,7 +155,16 @@ mod tests {
     use super::*;
 
     fn release(tag: &str, pre: bool, draft: bool) -> GhRelease {
-        GhRelease { tag_name: tag.into(), name: Some(format!("GitVolt {}", tag.trim_start_matches('v'))), body: None, draft, prerelease: pre, html_url: format!("https://github.example/r/{tag}"), published_at: None, assets: Vec::new() }
+        GhRelease {
+            tag_name: tag.into(),
+            name: Some(format!("GitVolt {}", tag.trim_start_matches('v'))),
+            body: None,
+            draft,
+            prerelease: pre,
+            html_url: format!("https://github.example/r/{tag}"),
+            published_at: None,
+            assets: Vec::new(),
+        }
     }
 
     fn v(s: &str) -> Version {
@@ -202,7 +220,8 @@ mod tests {
             release("v0.2.0", false, false),
             release("v0.2.3", false, false),
         ];
-        let tags = |pre| updates_since(&list, &v("0.2.0"), pre).iter().map(|(r, _)| r.tag_name.clone()).collect::<Vec<_>>();
+        let tags =
+            |pre| updates_since(&list, &v("0.2.0"), pre).iter().map(|(r, _)| r.tag_name.clone()).collect::<Vec<_>>();
         // The running version is out; the pre-release, the draft and the non-version tag are skipped; the target is in.
         assert_eq!(tags(false), ["v0.3.0", "v0.2.3", "v0.2.2"]);
         assert_eq!(tags(true), ["v0.3.0", "v0.2.3", "v0.2.2", "v0.2.1-rc.1"]);
@@ -226,7 +245,8 @@ mod tests {
         assert_eq!(asset_name(InstallKind::Rpm, &rc).as_deref(), Some("GitVolt-0.3.0-rc.1-1.x86_64.rpm"));
         assert_eq!(asset_name(InstallKind::Nsis, &rel).as_deref(), Some("GitVolt_0.3.0_x64-setup.exe"));
         assert_eq!(asset_name(InstallKind::Msi, &rel).as_deref(), Some("GitVolt_0.3.0_x64.msi"));
-        let dmg = if cfg!(target_arch = "aarch64") { "GitVolt_0.3.0-rc.1_aarch64.dmg" } else { "GitVolt_0.3.0-rc.1_x64.dmg" };
+        let dmg =
+            if cfg!(target_arch = "aarch64") { "GitVolt_0.3.0-rc.1_aarch64.dmg" } else { "GitVolt_0.3.0-rc.1_x64.dmg" };
         assert_eq!(asset_name(InstallKind::Dmg, &rc).as_deref(), Some(dmg));
         assert_eq!(asset_name(InstallKind::Unpackaged, &rel), None);
     }
@@ -235,7 +255,10 @@ mod tests {
     fn reads_sha256sum_output() {
         let a = "a".repeat(64);
         let b = "B".repeat(64);
-        let sums = parse_sums(&format!("{a}  GitVolt_0.3.0_amd64.deb\n{b} *GitVolt-0.3.0-1-x86_64.pkg.tar.zst\nnot a line\n{}  short\n", "c".repeat(10)));
+        let sums = parse_sums(&format!(
+            "{a}  GitVolt_0.3.0_amd64.deb\n{b} *GitVolt-0.3.0-1-x86_64.pkg.tar.zst\nnot a line\n{}  short\n",
+            "c".repeat(10)
+        ));
         assert_eq!(sums.len(), 2);
         assert_eq!(sums["GitVolt_0.3.0_amd64.deb"], a);
         assert_eq!(sums["GitVolt-0.3.0-1-x86_64.pkg.tar.zst"], "b".repeat(64));
@@ -248,8 +271,19 @@ mod tests {
         std::fs::write(&file, b"hello").unwrap();
         // sha256("hello")
         let good = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
-        assert_eq!(check_sum(&file, "GitVolt_0.3.0_amd64.deb", &format!("{good}  GitVolt_0.3.0_amd64.deb\n")).unwrap(), SumCheck::Good(good.into()));
-        assert_eq!(check_sum(&file, "GitVolt_0.3.0_amd64.deb", &format!("{}  GitVolt_0.3.0_amd64.deb\n", "0".repeat(64))).unwrap(), SumCheck::Mismatch);
-        assert_eq!(check_sum(&file, "GitVolt_0.3.0_amd64.deb", &format!("{good}  GitVolt-0.3.0-1-x86_64.pkg.tar.zst\n")).unwrap(), SumCheck::Missing);
+        assert_eq!(
+            check_sum(&file, "GitVolt_0.3.0_amd64.deb", &format!("{good}  GitVolt_0.3.0_amd64.deb\n")).unwrap(),
+            SumCheck::Good(good.into())
+        );
+        assert_eq!(
+            check_sum(&file, "GitVolt_0.3.0_amd64.deb", &format!("{}  GitVolt_0.3.0_amd64.deb\n", "0".repeat(64)))
+                .unwrap(),
+            SumCheck::Mismatch
+        );
+        assert_eq!(
+            check_sum(&file, "GitVolt_0.3.0_amd64.deb", &format!("{good}  GitVolt-0.3.0-1-x86_64.pkg.tar.zst\n"))
+                .unwrap(),
+            SumCheck::Missing
+        );
     }
 }

@@ -73,12 +73,25 @@ fn fuel_rework(p: &mut FeaturePlan, corpus: &Corpus) {
     let mut main = test.clone();
     main.push(fuel_icon(4));
     p.steps = vec![
-        derived("Burn less fuel per unit of thrust and charge more for it", test, vec![tune_const(FUEL_KEY, 0.6), tune_fuel("base_price", 1.25)]),
+        derived(
+            "Burn less fuel per unit of thrust and charge more for it",
+            test,
+            vec![tune_const(FUEL_KEY, 0.6), tune_fuel("base_price", 1.25)],
+        ),
         Step::new("Show a fuel cell in the HUD instead of a drop", vec![fuel_icon(3)]),
         derived("Make fuel cell prices more volatile", Vec::new(), vec![tune_fuel("volatility", 1.5)]),
     ];
-    p.forced_main = Some((26, "wen", derived("Balance fuel for the long hauls", main, vec![tune_const(FUEL_KEY, 1.3), tune_fuel("base_price", 0.8)])));
-    p.keys = p.steps.iter().flat_map(|s| s.edits.iter().map(|e| e.key.clone())).chain([FUEL_KEY, COMMODITIES].map(String::from)).collect();
+    p.forced_main = Some((
+        26,
+        "wen",
+        derived("Balance fuel for the long hauls", main, vec![tune_const(FUEL_KEY, 1.3), tune_fuel("base_price", 0.8)]),
+    ));
+    p.keys = p
+        .steps
+        .iter()
+        .flat_map(|s| s.edits.iter().map(|e| e.key.clone()))
+        .chain([FUEL_KEY, COMMODITIES].map(String::from))
+        .collect();
 }
 
 fn hud_polish(p: &mut FeaturePlan, corpus: &Corpus) -> Result<(), String> {
@@ -104,21 +117,37 @@ fn hud_polish(p: &mut FeaturePlan, corpus: &Corpus) -> Result<(), String> {
         Step::new("Tweak the gauge colours again", vec![v("gauge_colour", 3)?]),
         Step::new("Remove the debug prints", vec![v("draw_gauge_frame", 3)?]),
     ];
-    p.forced_main = Some((20, "kasimir", derived("Tighten the HUD margins on small screens", Vec::new(), vec![tune_const(HUD_MARGIN_KEY, 0.6)])));
-    p.keys = p.steps.iter().flat_map(|s| s.edits.iter().map(|e| e.key.clone())).chain([HUD_MARGIN_KEY.to_string()]).collect();
+    p.forced_main = Some((
+        20,
+        "kasimir",
+        derived("Tighten the HUD margins on small screens", Vec::new(), vec![tune_const(HUD_MARGIN_KEY, 0.6)]),
+    ));
+    p.keys = p
+        .steps
+        .iter()
+        .flat_map(|s| s.edits.iter().map(|e| e.key.clone()))
+        .chain([HUD_MARGIN_KEY.to_string()])
+        .collect();
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orbital::corpus::{Messages, FEATURES};
+    use crate::orbital::corpus::{FEATURES, Messages};
     use crate::orbital::story::{parse_features, plan};
 
     fn plans() -> Vec<FeaturePlan> {
         let corpus = Corpus::load();
         let features = parse_features(FEATURES).unwrap();
-        let mut plans = plan(&corpus, &features, &Messages::load(), &|_: &str, _| Rc::from(&b"x"[..]), &mut crate::media::rng::Rng::new(1)).unwrap();
+        let mut plans = plan(
+            &corpus,
+            &features,
+            &Messages::load(),
+            &|_: &str, _| Rc::from(&b"x"[..]),
+            &mut crate::media::rng::Rng::new(1),
+        )
+        .unwrap();
         apply(&mut plans, &corpus).unwrap();
         plans
     }
@@ -128,8 +157,22 @@ mod tests {
         let plans = plans();
         let p = plans.iter().find(|p| p.feature.slug == "hud-polish").unwrap();
         let subjects: Vec<&str> = p.steps.iter().map(|s| s.message.as_str()).collect();
-        assert_eq!(subjects, ["Draw the HUD gauges with a shared frame", "WIP", "Add the fuel gague", "fixup! Draw the HUD gauges with a shared frame", "Test the gauge layout", "Tweak the gauge colours again", "Remove the debug prints"]);
-        assert!(p.steps[0].edits.iter().any(|e| e.key == "crates/orbital-game/src/main.rs#header"), "the mod line rides with the first commit");
+        assert_eq!(
+            subjects,
+            [
+                "Draw the HUD gauges with a shared frame",
+                "WIP",
+                "Add the fuel gague",
+                "fixup! Draw the HUD gauges with a shared frame",
+                "Test the gauge layout",
+                "Tweak the gauge colours again",
+                "Remove the debug prints"
+            ]
+        );
+        assert!(
+            p.steps[0].edits.iter().any(|e| e.key == "crates/orbital-game/src/main.rs#header"),
+            "the mod line rides with the first commit"
+        );
         assert!(matches!(&p.steps[1].derived[..], [Derive::TuneConst { key, .. }] if key == HUD_MARGIN_KEY));
         let (hours, who, step) = p.forced_main.as_ref().unwrap();
         assert_eq!((*hours, *who, step.message.as_str()), (20, "kasimir", "Tighten the HUD margins on small screens"));
@@ -145,8 +188,15 @@ mod tests {
         assert_eq!(*who, "wen");
         assert!(main.edits.iter().any(|e| e.key == FUEL_ICON));
         assert!(main.derived.iter().any(|d| matches!(d, Derive::TuneConst { key, .. } if key == FUEL_KEY)));
-        assert!(main.derived.iter().any(|d| matches!(d, Derive::TuneCell { path, row, .. } if path == COMMODITIES && row == "fuel_cells")));
-        assert!(p.steps[0].edits.iter().all(|e| main.edits.contains(e)), "the rewritten test is the same on both sides, so it merges cleanly");
+        assert!(
+            main.derived
+                .iter()
+                .any(|d| matches!(d, Derive::TuneCell { path, row, .. } if path == COMMODITIES && row == "fuel_cells"))
+        );
+        assert!(
+            p.steps[0].edits.iter().all(|e| main.edits.contains(e)),
+            "the rewritten test is the same on both sides, so it merges cleanly"
+        );
         for k in [FUEL_KEY, COMMODITIES, FUEL_ICON] {
             assert!(p.keys.contains(k), "{k} held");
         }

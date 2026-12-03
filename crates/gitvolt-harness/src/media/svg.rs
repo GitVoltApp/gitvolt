@@ -6,7 +6,10 @@ use super::palette::PALETTE;
 pub fn from_canvas(c: &Canvas, scale: u32) -> String {
     let mut s = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\" shape-rendering=\"crispEdges\">\n",
-        c.w * scale, c.h * scale, c.w, c.h
+        c.w * scale,
+        c.h * scale,
+        c.w,
+        c.h
     );
     for y in 0..c.h as i32 {
         let mut x = 0;
@@ -18,7 +21,10 @@ pub fn from_canvas(c: &Canvas, scale: u32) -> String {
             }
             if p != 0 {
                 let [r, g, b, _] = PALETTE[p as usize];
-                s.push_str(&format!("  <rect x=\"{start}\" y=\"{y}\" width=\"{}\" height=\"1\" fill=\"#{r:02x}{g:02x}{b:02x}\"/>\n", x - start));
+                s.push_str(&format!(
+                    "  <rect x=\"{start}\" y=\"{y}\" width=\"{}\" height=\"1\" fill=\"#{r:02x}{g:02x}{b:02x}\"/>\n",
+                    x - start
+                ));
             }
         }
     }
@@ -53,7 +59,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("probe.svg");
         std::fs::write(&path, &s).unwrap();
-        let script = "import sys\nimport xml.etree.ElementTree as ET\nr = ET.parse(sys.argv[1]).getroot()\nprint(len(list(r)))";
+        let script =
+            "import sys\nimport xml.etree.ElementTree as ET\nr = ET.parse(sys.argv[1]).getroot()\nprint(len(list(r)))";
         match std::process::Command::new("python3").arg("-I").arg("-c").arg(script).arg(&path).output() {
             Ok(o) if o.status.success() => assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "2"),
             Ok(o) => panic!("not well-formed XML: {}", String::from_utf8_lossy(&o.stderr)),

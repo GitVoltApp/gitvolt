@@ -4,7 +4,7 @@
 //! the core's answers. Shared by Orbital and `forge_lab`.
 
 use crate::fake_forge::gitlab_mrs::FakeDiff;
-use crate::fake_forge::{FakeProject, FakeUser, GitLabSeed, GITLAB_HOST};
+use crate::fake_forge::{FakeProject, FakeUser, GITLAB_HOST, GitLabSeed};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -24,7 +24,13 @@ pub struct ForgeFile {
 }
 
 pub fn me() -> FakeUser {
-    FakeUser { id: 100, username: "you".into(), name: "You".into(), email: Some("you@example.com".into()), avatar_url: None }
+    FakeUser {
+        id: 100,
+        username: "you".into(),
+        name: "You".into(),
+        email: Some("you@example.com".into()),
+        avatar_url: None,
+    }
 }
 
 pub fn forge_url(project: &str) -> String {
@@ -44,7 +50,12 @@ pub fn project(id: u64, path: &str, updated_at: &str) -> FakeProject {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new("git").current_dir(dir).args(args).envs(gitvolt_core::testing::isolated_git_env()).output().map_err(|e| e.to_string())?;
+    let out = std::process::Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .envs(gitvolt_core::testing::isolated_git_env())
+        .output()
+        .map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(format!("git {args:?}: {}", String::from_utf8_lossy(&out.stderr)));
     }
@@ -54,14 +65,18 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 /// GitLab's `diffs` of `base..head`: one per file, each from its first `@@` line (empty for a pure
 /// rename), renames found as `git diff -M` finds them.
 pub fn diffs(repo: &Path, base: &str, head: &str) -> Result<Vec<FakeDiff>, String> {
-    let text = git(repo, &["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-M", "-U3", base, head])?;
+    let text =
+        git(repo, &["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-M", "-U3", base, head])?;
     let mut out: Vec<FakeDiff> = Vec::new();
     for chunk in text.split("\ndiff --git ").map(|c| c.strip_prefix("diff --git ").unwrap_or(c)) {
         if chunk.trim().is_empty() {
             continue;
         }
         let header = chunk.lines().next().unwrap_or_default();
-        let (old, new) = header.split_once(" b/").map(|(a, b)| (a.trim_start_matches("a/").to_string(), b.to_string())).ok_or("a diff header")?;
+        let (old, new) = header
+            .split_once(" b/")
+            .map(|(a, b)| (a.trim_start_matches("a/").to_string(), b.to_string()))
+            .ok_or("a diff header")?;
         let old = chunk.lines().find_map(|l| l.strip_prefix("rename from ")).map(str::to_string).unwrap_or(old);
         let new = chunk.lines().find_map(|l| l.strip_prefix("rename to ")).map(str::to_string).unwrap_or(new);
         let diff = chunk.find("\n@@").map(|i| chunk[i + 1..].to_string()).unwrap_or_default();
@@ -103,10 +118,17 @@ pub fn write(root: &Path, f: &ForgeFile) -> Result<(), String> {
 pub fn load(root: &Path) -> Result<Option<ForgeFile>, String> {
     let path = root.join(FORGE_JSON);
     let Ok(text) = std::fs::read_to_string(&path) else { return Ok(None) };
-    let doc: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: unparsable: {e}", path.display()))?;
+    let doc: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: unparsable: {e}", path.display()))?;
     match doc.get("version").and_then(serde_json::Value::as_u64) {
-        Some(v) if v == u64::from(VERSION) => serde_json::from_value(doc).map(Some).map_err(|e| format!("{}: unparsable as v{VERSION}: {e}", path.display())),
-        v => Err(format!("{}: version {}, expected {VERSION}", path.display(), v.map_or("missing".to_string(), |v| v.to_string()))),
+        Some(v) if v == u64::from(VERSION) => serde_json::from_value(doc)
+            .map(Some)
+            .map_err(|e| format!("{}: unparsable as v{VERSION}: {e}", path.display())),
+        v => Err(format!(
+            "{}: version {}, expected {VERSION}",
+            path.display(),
+            v.map_or("missing".to_string(), |v| v.to_string())
+        )),
     }
 }
 

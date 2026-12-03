@@ -2,14 +2,14 @@
 //! optional switch), rename (always `git branch -m`, which keeps the reflog and moves
 //! `branch.<name>`), and set upstream (not journaled).
 
-use crate::error::{gix_err, short_ref, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err, short_ref};
 use crate::events::{ChangeKind, OpKind};
 use crate::git::GitInvocation;
 use crate::journal::autostash::{AutostashRule, AutostashSpec};
 use crate::journal::{RefMove, UndoKind};
 use crate::write::names::branch_name_error;
 use crate::write::types::Confirm;
-use crate::write::{config, Plan, Pre, WriteCx, WriteIntent};
+use crate::write::{Plan, Pre, WriteCx, WriteIntent, config};
 use gix::bstr::ByteSlice;
 use serde::Deserialize;
 use ts_rs::TS;
@@ -19,7 +19,8 @@ fn heads(name: &str) -> String {
 }
 
 fn parse_oid(oid: &str) -> Result<gix::ObjectId, GbError> {
-    gix::ObjectId::from_hex(oid.as_bytes()).map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {oid}")))
+    gix::ObjectId::from_hex(oid.as_bytes())
+        .map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {oid}")))
 }
 
 /// `branch.autoSetupMerge` (a read): `true` or unset tracks remote-tracking starts, `always`
@@ -81,12 +82,18 @@ impl WriteIntent for CreateBranch {
             return Err(GbError::new(GbErrorKind::InvalidInput, why));
         }
         if pre.before.refs.get(&heads(&self.name)).cloned().flatten().is_some() {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("A branch named {} already exists", self.name)));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("A branch named {} already exists", self.name),
+            ));
         }
         let target = parse_oid(&self.start)?;
         let repo = gix::open(pre.root).map_err(gix_err)?;
         if !repo.find_object(target).is_ok_and(|o| o.kind == gix::object::Kind::Commit) {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{} isn't a commit in this repository", self.start)));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{} isn't a commit in this repository", self.start),
+            ));
         }
         // A checkout that moves the worktree autostashes on overlap.
         let moves_tree = self.checkout && pre.before.head.oid.as_deref() != Some(self.start.as_str());
@@ -94,10 +101,21 @@ impl WriteIntent for CreateBranch {
         // a populated submodule or an embedded clone sits deletes it whole,
         // refused first; the same check says what the move sweeps away.
         let (mut rule, mut moved) = (AutostashRule::Overlap, None);
-        if moves_tree && let Some(head) = pre.before.head.oid.as_deref().and_then(|h| gix::ObjectId::from_hex(h.as_bytes()).ok()) {
-            (rule, moved) = crate::write::precheck::refuse_repos_in_the_way(&pre.api.cli, pre.root, head, target, "checkout").await?.into_rule(rule);
+        if moves_tree
+            && let Some(head) = pre.before.head.oid.as_deref().and_then(|h| gix::ObjectId::from_hex(h.as_bytes()).ok())
+        {
+            (rule, moved) =
+                crate::write::precheck::refuse_repos_in_the_way(&pre.api.cli, pre.root, head, target, "checkout")
+                    .await?
+                    .into_rule(rule);
         }
-        let autostash = moves_tree.then(|| AutostashSpec { rule, target: Some(target), op: format!("checkout {}", self.name), target_name: Some(self.name.clone()), moved });
+        let autostash = moves_tree.then(|| AutostashSpec {
+            rule,
+            target: Some(target),
+            op: format!("checkout {}", self.name),
+            target_name: Some(self.name.clone()),
+            moved,
+        });
         Ok(Plan { autostash, ..Plan::default() })
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<(), GbError> {
@@ -105,7 +123,11 @@ impl WriteIntent for CreateBranch {
             Some(r) => short_ref(r).to_string(),
             None => self.start[..self.start.len().min(7)].to_string(),
         };
-        cx.cas(&[RefMove { name: heads(&self.name), old: None, new: Some(self.start.clone()) }], &format!("branch: Created from {from}")).await?;
+        cx.cas(
+            &[RefMove { name: heads(&self.name), old: None, new: Some(self.start.clone()) }],
+            &format!("branch: Created from {from}"),
+        )
+        .await?;
         if let Some(up) = upstream_for(cx, self.start_ref.as_deref()).await? {
             let before = config::branch_config(&cx.api.cli, cx.root, &self.name).await?;
             let inv = cx.git(["branch", &format!("--set-upstream-to={up}"), self.name.as_str()]);
@@ -183,9 +205,22 @@ pub(crate) async fn rename(cx: &mut WriteCx<'_>, from: &str, to: &str) -> Result
 /// Rename's undo (`UndoKind::Rename`): `git branch -m` back (undo) or again (redo). The recorded
 /// moves are the old name's delete (`new: None`) and the new name's create (`old: None`); the
 /// moved-ref check before this already saw the source at its oid and the target absent.
-pub(crate) async fn undo_rename(cx: &mut WriteCx<'_>, entry: &crate::journal::JournalEntry, undo: bool) -> Result<(), GbError> {
-    let name = |want_deleted: bool| entry.refs.iter().find(|m| if want_deleted { m.new.is_none() } else { m.old.is_none() }).and_then(|m| m.name.strip_prefix("refs/heads/")).map(str::to_string);
-    let (Some(old), Some(new)) = (name(true), name(false)) else { return Err(GbError::other("the rename's names aren't recorded")) };
+pub(crate) async fn undo_rename(
+    cx: &mut WriteCx<'_>,
+    entry: &crate::journal::JournalEntry,
+    undo: bool,
+) -> Result<(), GbError> {
+    let name = |want_deleted: bool| {
+        entry
+            .refs
+            .iter()
+            .find(|m| if want_deleted { m.new.is_none() } else { m.old.is_none() })
+            .and_then(|m| m.name.strip_prefix("refs/heads/"))
+            .map(str::to_string)
+    };
+    let (Some(old), Some(new)) = (name(true), name(false)) else {
+        return Err(GbError::other("the rename's names aren't recorded"));
+    };
     if undo { rename(cx, &new, &old).await } else { rename(cx, &old, &new).await }
 }
 
@@ -231,7 +266,8 @@ impl WriteIntent for SetUpstream {
             if let Some(why) = branch_name_error(&up.branch) {
                 return Err(GbError::new(GbErrorKind::InvalidInput, why));
             }
-            if up.remote.starts_with('-') || !repo.remote_names().iter().any(|n| n.to_str_lossy() == up.remote.as_str()) {
+            if up.remote.starts_with('-') || !repo.remote_names().iter().any(|n| n.to_str_lossy() == up.remote.as_str())
+            {
                 return Err(GbError::new(GbErrorKind::NotFound, format!("No remote {}", up.remote)));
             }
         }
@@ -255,7 +291,8 @@ impl WriteIntent for SetUpstream {
             cx.run_git(inv).await?;
         } else {
             // A branch the next push creates.
-            let (remote_key, merge_key) = (format!("branch.{}.remote", self.branch), format!("branch.{}.merge", self.branch));
+            let (remote_key, merge_key) =
+                (format!("branch.{}.remote", self.branch), format!("branch.{}.merge", self.branch));
             let merge = format!("refs/heads/{}", up.branch);
             let inv = cx.git(["config", "--local", remote_key.as_str(), up.remote.as_str()]);
             cx.run_git(inv).await?;

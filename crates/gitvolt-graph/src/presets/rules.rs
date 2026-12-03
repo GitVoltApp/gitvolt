@@ -1,8 +1,8 @@
 //! Deciding each unit from a preset's rules, its picks and the session's expansions.
 
 use crate::payload::DecidedBy;
-use crate::presets::{name_matches, Author, BranchUnit, Decision, Facts, Matcher, PresetAction, UnitFacts};
-use crate::view::{branch_key, ViewSpec};
+use crate::presets::{Author, BranchUnit, Decision, Facts, Matcher, PresetAction, UnitFacts, name_matches};
+use crate::view::{ViewSpec, branch_key};
 
 /// One decision per unit. The trunk shows; then an expansion this session shows; then a pick of
 /// the branch shows or hides; then the pick of its nearest folder (`deployed-commit/`); then the
@@ -32,7 +32,11 @@ pub(crate) fn decide(spec: &ViewSpec, units: &[BranchUnit], facts: &Facts) -> Ve
                 (spec.otherwise, DecidedBy::Otherwise)
             };
             let kept = f.open || (f.checked_out && by != DecidedBy::Picked);
-            let (action, by) = if action == PresetAction::Hide && kept { (PresetAction::Show, DecidedBy::CheckedOut) } else { (action, by) };
+            let (action, by) = if action == PresetAction::Hide && kept {
+                (PresetAction::Show, DecidedBy::CheckedOut)
+            } else {
+                (action, by)
+            };
             Decision { action, by, rule }
         })
         .collect()
@@ -44,10 +48,12 @@ pub(crate) fn decide(spec: &ViewSpec, units: &[BranchUnit], facts: &Facts) -> Ve
 /// chip goes.
 pub(crate) fn tag_hidden(spec: &ViewSpec, name: &str) -> bool {
     let picks = &spec.picks;
-    if spec.expanded.iter().any(|k| k.strip_prefix("tag:") == Some(name)) || picks.shown_tags.iter().any(|t| t == name) {
+    if spec.expanded.iter().any(|k| k.strip_prefix("tag:") == Some(name)) || picks.shown_tags.iter().any(|t| t == name)
+    {
         false
     } else {
-        picks.hidden_tags.iter().any(|t| t == name) || folder_pick(&picks.shown_tags, &picks.hidden_tags, name) == Some(PresetAction::Hide)
+        picks.hidden_tags.iter().any(|t| t == name)
+            || folder_pick(&picks.shown_tags, &picks.hidden_tags, name) == Some(PresetAction::Hide)
     }
 }
 

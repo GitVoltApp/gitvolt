@@ -222,7 +222,12 @@ impl<T> Fresh<T> {
     }
 
     pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Fresh<U> {
-        Fresh { value: f(self.value), not_modified: self.not_modified, poll_interval_secs: self.poll_interval_secs, fetched_at: self.fetched_at }
+        Fresh {
+            value: f(self.value),
+            not_modified: self.not_modified,
+            poll_interval_secs: self.poll_interval_secs,
+            fetched_at: self.fetched_at,
+        }
     }
 }
 
@@ -396,7 +401,9 @@ pub enum MergeStatus {
     /// The forge is still computing it.
     Checking,
     /// Why Merge is disabled ("disabled with the reason").
-    Blocked { reason: String },
+    Blocked {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -566,7 +573,11 @@ pub const GITHUB_REACTIONS: [&str; 8] = ["+1", "-1", "laugh", "hooray", "confuse
 
 /// `reactions` grouped by name, in first-seen order (GitHub's: its own order): `(name, user id,
 /// display name)` each, `me` the token's user.
-pub fn group_reactions<'a>(items: impl IntoIterator<Item = (&'a str, u64, &'a str)>, me: Option<u64>, github: bool) -> Vec<ForgeReaction> {
+pub fn group_reactions<'a>(
+    items: impl IntoIterator<Item = (&'a str, u64, &'a str)>,
+    me: Option<u64>,
+    github: bool,
+) -> Vec<ForgeReaction> {
     let mut out: Vec<ForgeReaction> = Vec::new();
     for (name, id, who) in items {
         let r = match out.iter_mut().find(|r| r.name == name) {
@@ -1034,9 +1045,14 @@ mod tests {
     fn labels_come_as_names_or_objects_with_colours() {
         let (names, colors) = labels_of(&json!(["a", "b"]));
         assert_eq!((names, colors.len()), (vec!["a".to_string(), "b".to_string()], 0), "GitLab without details");
-        let (names, colors) = labels_of(&json!([{"name": "feature :gear:", "color": "a2eeef"}, {"name": "docs", "color": "#0075CA"}, {"name": "x", "color": null}]));
+        let (names, colors) = labels_of(
+            &json!([{"name": "feature :gear:", "color": "a2eeef"}, {"name": "docs", "color": "#0075CA"}, {"name": "x", "color": null}]),
+        );
         assert_eq!(names, ["feature :gear:", "docs", "x"]);
-        assert_eq!(colors.into_iter().collect::<Vec<_>>(), [("docs".to_string(), "#0075ca".to_string()), ("feature :gear:".to_string(), "#a2eeef".to_string())]);
+        assert_eq!(
+            colors.into_iter().collect::<Vec<_>>(),
+            [("docs".to_string(), "#0075ca".to_string()), ("feature :gear:".to_string(), "#a2eeef".to_string())]
+        );
         // An MR from an older GitVolt's cache (no `labelColors`) still loads.
         let old = r#"{"number":1,"title":"t","state":"open","author":{"id":1,"username":"a","name":"A"},"sourceProject":"p","sourceBranch":"b","targetProject":"p","targetBranch":"main","headSha":null,"webUrl":"","pipeline":null,"review":{"decision":"none","approvals":0,"approvalsRequired":null,"reviews":[]},"conflicts":null,"labels":["a"],"updatedAt":0}"#;
         assert!(serde_json::from_str::<ForgeMr>(old).unwrap().label_colors.is_empty());
@@ -1044,8 +1060,26 @@ mod tests {
 
     #[test]
     fn body_html_is_sent_only_when_the_forge_gave_one() {
-        let author = ForgeUser { id: 1, username: "ada".into(), name: "Ada".into(), avatar_url: None, web_url: "https://x/ada".into(), email: None, emails: vec![] };
-        let mut n = ForgeNote { id: "1".into(), author, body: "b".into(), created_at: 0, system: false, position: None, body_html: None, reactions: vec![], web_url: None };
+        let author = ForgeUser {
+            id: 1,
+            username: "ada".into(),
+            name: "Ada".into(),
+            avatar_url: None,
+            web_url: "https://x/ada".into(),
+            email: None,
+            emails: vec![],
+        };
+        let mut n = ForgeNote {
+            id: "1".into(),
+            author,
+            body: "b".into(),
+            created_at: 0,
+            system: false,
+            position: None,
+            body_html: None,
+            reactions: vec![],
+            web_url: None,
+        };
         assert!(serde_json::to_value(&n).unwrap().get("bodyHtml").is_none());
         n.body_html = Some("<p>b</p>".into());
         assert_eq!(serde_json::to_value(&n).unwrap()["bodyHtml"], "<p>b</p>");
@@ -1057,12 +1091,19 @@ mod tests {
     #[test]
     fn reactions_group_by_name_with_mine_and_who() {
         let g = group_reactions([("heart", 1, "Ada"), ("+1", 2, "Grace"), ("heart", 2, "Grace")], Some(2), false);
-        assert_eq!(g, [
-            ForgeReaction { name: "heart".into(), count: 2, mine: true, users: vec!["Ada".into(), "Grace".into()] },
-            ForgeReaction { name: "+1".into(), count: 1, mine: true, users: vec!["Grace".into()] },
-        ]);
+        assert_eq!(
+            g,
+            [
+                ForgeReaction { name: "heart".into(), count: 2, mine: true, users: vec!["Ada".into(), "Grace".into()] },
+                ForgeReaction { name: "+1".into(), count: 1, mine: true, users: vec!["Grace".into()] },
+            ]
+        );
         let g = group_reactions([("eyes", 1, "a"), ("heart", 1, "a"), ("+1", 3, "c")], Some(9), true);
-        assert_eq!(g.iter().map(|r| (r.name.as_str(), r.mine)).collect::<Vec<_>>(), [("+1", false), ("heart", false), ("eyes", false)], "GitHub's order");
+        assert_eq!(
+            g.iter().map(|r| (r.name.as_str(), r.mine)).collect::<Vec<_>>(),
+            [("+1", false), ("heart", false), ("eyes", false)],
+            "GitHub's order"
+        );
     }
 
     #[test]
@@ -1080,17 +1121,36 @@ mod tests {
         let l = ReviewLine { kind: LineKind::Context, old_line: 3, new_line: 4 };
         assert_eq!(serde_json::to_value(l).unwrap(), json!({"kind": "context", "oldLine": 3, "newLine": 4}));
         assert_eq!(serde_json::to_value(DiffSide::Old).unwrap(), "old");
-        let p: DiffPosition = serde_json::from_value(json!({"path": "a", "oldPath": null, "line": 1, "oldLine": null, "snippet": null})).unwrap();
-        assert_eq!((p.head_sha.clone(), p.outdated), (None, false), "a position from an older GitVolt's cache still loads");
+        let p: DiffPosition =
+            serde_json::from_value(json!({"path": "a", "oldPath": null, "line": 1, "oldLine": null, "snippet": null}))
+                .unwrap();
+        assert_eq!(
+            (p.head_sha.clone(), p.outdated),
+            (None, false),
+            "a position from an older GitVolt's cache still loads"
+        );
         let v = serde_json::to_value(&p).unwrap();
         assert!(v.get("headSha").is_none() && v.get("outdated").is_none(), "{v}");
-        let out = SubmitOutcome { published: 2, event_error: Some("refused".into()), body_posted: true, event_sent: false, fallback: false };
-        assert_eq!(serde_json::to_value(out).unwrap(), json!({"published": 2, "eventError": "refused", "bodyPosted": true, "eventSent": false, "fallback": false}));
+        let out = SubmitOutcome {
+            published: 2,
+            event_error: Some("refused".into()),
+            body_posted: true,
+            event_sent: false,
+            fallback: false,
+        };
+        assert_eq!(
+            serde_json::to_value(out).unwrap(),
+            json!({"published": 2, "eventError": "refused", "bodyPosted": true, "eventSent": false, "fallback": false})
+        );
     }
 
     #[test]
     fn a_line_is_on_its_own_side_and_a_position_names_only_its_sides() {
-        let (add, del, ctx) = (ReviewLine { kind: LineKind::Added, old_line: 3, new_line: 2 }, ReviewLine { kind: LineKind::Removed, old_line: 2, new_line: 2 }, ReviewLine { kind: LineKind::Context, old_line: 3, new_line: 4 });
+        let (add, del, ctx) = (
+            ReviewLine { kind: LineKind::Added, old_line: 3, new_line: 2 },
+            ReviewLine { kind: LineKind::Removed, old_line: 2, new_line: 2 },
+            ReviewLine { kind: LineKind::Context, old_line: 3, new_line: 4 },
+        );
         assert_eq!((add.side(), add.number(), add.position_lines()), (DiffSide::New, 2, (None, Some(2))));
         assert_eq!((del.side(), del.number(), del.position_lines()), (DiffSide::Old, 2, (Some(2), None)));
         assert_eq!((ctx.side(), ctx.number(), ctx.position_lines()), (DiffSide::New, 4, (Some(3), Some(4))));
@@ -1109,7 +1169,10 @@ mod tests {
     fn an_edit_without_people_reads_as_before() {
         let e: MrEdit = serde_json::from_value(json!({"title": "t", "description": null, "labels": null})).unwrap();
         assert_eq!((e.reviewers, e.assignees), (None, None));
-        let e: MrEdit = serde_json::from_value(json!({"title": null, "description": null, "labels": null, "reviewers": {"add": [7], "remove": []}})).unwrap();
+        let e: MrEdit = serde_json::from_value(
+            json!({"title": null, "description": null, "labels": null, "reviewers": {"add": [7], "remove": []}}),
+        )
+        .unwrap();
         assert_eq!(e.reviewers, Some(PeopleEdit { add: vec![7], remove: vec![] }));
     }
 }

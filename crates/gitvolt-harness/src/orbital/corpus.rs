@@ -257,7 +257,8 @@ fn tokens(rest: &str) -> Result<Vec<(String, bool)>, String> {
 }
 
 fn is_ident(s: &str) -> bool {
-    s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 fn is_slug(s: &str) -> bool {
@@ -273,7 +274,8 @@ fn parse_directive(kind: Kind, rest: &str) -> Result<Directive, String> {
     };
     let name = if kind.named() { word("the block's name")? } else { String::new() };
     if kind == Kind::Const
-        && !(name.starts_with(|c: char| c.is_ascii_uppercase()) && name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'))
+        && !(name.starts_with(|c: char| c.is_ascii_uppercase())
+            && name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'))
     {
         return Err(format!("`{name}` isn't an UPPER_CASE constant name"));
     }
@@ -281,7 +283,8 @@ fn parse_directive(kind: Kind, rest: &str) -> Result<Directive, String> {
         return Err(format!("`{name}` isn't a Rust identifier"));
     }
     let v = word("v<N>")?;
-    let version: u16 = v.strip_prefix('v').and_then(|n| n.parse().ok()).ok_or_else(|| format!("expected v<N>, found `{v}`"))?;
+    let version: u16 =
+        v.strip_prefix('v').and_then(|n| n.parse().ok()).ok_or_else(|| format!("expected v<N>, found `{v}`"))?;
     if version == 0 {
         return Err("versions are numbered from v1".into());
     }
@@ -328,8 +331,10 @@ fn unknown_directive(line: &str) -> Option<&str> {
     let words: Vec<&str> = line.split(' ').collect();
     let kw = words[0].strip_prefix('#')?;
     let looks = !kw.is_empty() && kw.bytes().all(|b| b.is_ascii_lowercase());
-    let versioned =
-        words.windows(2).any(|w| w[0].strip_prefix('v').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) && w[1].starts_with('@'));
+    let versioned = words.windows(2).any(|w| {
+        w[0].strip_prefix('v').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            && w[1].starts_with('@')
+    });
     (looks && versioned).then_some(words[0])
 }
 
@@ -368,7 +373,10 @@ fn check_text(block: &Block, v: &Version) -> Result<(), String> {
             };
             let lines: Vec<&str> = v.text.lines().collect();
             let (last, docs) = lines.split_last().expect("not empty");
-            if !docs.iter().all(|l| l.starts_with("///")) || !last.starts_with(&format!("pub const {name}: ")) || !last.ends_with(';') {
+            if !docs.iter().all(|l| l.starts_with("///"))
+                || !last.starts_with(&format!("pub const {name}: "))
+                || !last.ends_with(';')
+            {
                 return Err(shape());
             }
             let lit = literal_of(last).ok_or_else(shape)?;
@@ -382,7 +390,9 @@ fn check_text(block: &Block, v: &Version) -> Result<(), String> {
         Kind::Test => {
             let name = &block.name;
             if !v.text.lines().any(|l| l == "#[test]") || !v.text.contains(&format!("fn {name}(")) {
-                return Err(format!("a #test {name} block is a `#[test]` fn: it needs a `#[test]` line and `fn {name}(`"));
+                return Err(format!(
+                    "a #test {name} block is a `#[test]` fn: it needs a `#[test]` line and `fn {name}(`"
+                ));
             }
         }
         _ => {}
@@ -472,13 +482,19 @@ impl Parser {
                 return Err(at("a whole file has one #whole block and nothing else".into()));
             }
             if kind != Kind::Whole && !file.path.ends_with(".rs") {
-                return Err(at(format!("#header, #const, #item and #test blocks go only in a .rs file; {} takes one #whole block", file.path)));
+                return Err(at(format!(
+                    "#header, #const, #item and #test blocks go only in a .rs file; {} takes one #whole block",
+                    file.path
+                )));
             }
             let what = label(kind, &d.name);
             let bi = match file.blocks.iter().position(|b| b.kind == kind && b.name == d.name) {
                 Some(b) if b + 1 != file.blocks.len() => {
                     let had = file.blocks[b].versions.len();
-                    return Err(at(format!("{what} v{}: versions of a block are written together, right after its v{had}", d.version)));
+                    return Err(at(format!(
+                        "{what} v{}: versions of a block are written together, right after its v{had}",
+                        d.version
+                    )));
                 }
                 Some(b) => b,
                 None => {
@@ -489,17 +505,28 @@ impl Parser {
             let block = &mut file.blocks[bi];
             let had = block.versions.len();
             if d.version as usize != had + 1 {
-                return Err(at(format!("{what} v{} follows v{had}: versions are numbered from 1 with no gaps", d.version)));
+                return Err(at(format!(
+                    "{what} v{} follows v{had}: versions are numbered from 1 with no gaps",
+                    d.version
+                )));
             }
             if d.removed && d.version == 1 {
                 return Err(at(format!("{what} v1 can't be !removed: a block starts with its text")));
             }
-            block.versions.push(Version { n: d.version, feature: d.feature, message: d.message, removed: d.removed, text: String::new() });
+            block.versions.push(Version {
+                n: d.version,
+                feature: d.feature,
+                message: d.message,
+                removed: d.removed,
+                text: String::new(),
+            });
             self.open = Some((fi, bi, n));
             return Ok(());
         }
         if let Some(kw) = unknown_directive(line) {
-            return Err(at(format!("unknown directive {kw} (directives are #file, #header, #const, #item, #test and #whole)")));
+            return Err(at(format!(
+                "unknown directive {kw} (directives are #file, #header, #const, #item, #test and #whole)"
+            )));
         }
         match self.open {
             Some((f, b, _)) => {
@@ -540,7 +567,10 @@ impl Corpus {
         for (name, text) in sources {
             for f in parse(name, text)? {
                 if let Some(other) = files.iter().find(|g| g.path == f.path) {
-                    let line = text.lines().position(|l| l.strip_prefix("#file ").map(str::trim) == Some(f.path.as_str())).map_or(0, |i| i + 1);
+                    let line = text
+                        .lines()
+                        .position(|l| l.strip_prefix("#file ").map(str::trim) == Some(f.path.as_str()))
+                        .map_or(0, |i| i + 1);
                     return Err(format!("{name}:{line}: {} is already in {}", f.path, other.source));
                 }
                 files.push(f);
@@ -633,7 +663,9 @@ impl Corpus {
 }
 
 fn const_line(text: &str) -> Option<&str> {
-    text.lines().find(|l| !l.trim_start().starts_with("//") && l.contains("const ") && l.contains(" = ") && l.trim_end().ends_with(';'))
+    text.lines().find(|l| {
+        !l.trim_start().starts_with("//") && l.contains("const ") && l.contains(" = ") && l.trim_end().ends_with(';')
+    })
 }
 
 /// A `#const` block's literal: `40` in `pub const MAX: u32 = 40;`.
@@ -707,7 +739,11 @@ pub fn tune(literal: &str, factor: f64) -> String {
 
 /// The first column of each feature line (not comments, not indented detail lines).
 pub fn feature_slugs(features: &str) -> Vec<String> {
-    features.lines().filter(|l| !l.is_empty() && !l.starts_with(['#', ' ', '\t'])).filter_map(|l| l.split('|').next().map(|s| s.trim().to_string())).collect()
+    features
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with(['#', ' ', '\t']))
+        .filter_map(|l| l.split('|').next().map(|s| s.trim().to_string()))
+        .collect()
 }
 
 /// The placeholders a message template may use.
@@ -743,7 +779,10 @@ impl Messages {
             for (start, _) in line.match_indices('{') {
                 let name = line[start + 1..].split('}').next().unwrap_or("");
                 if !PLACEHOLDERS.contains(&name) {
-                    return Err(at(format!("unknown placeholder {{{name}}} (use {})", PLACEHOLDERS.map(|p| format!("{{{p}}}")).join(" "))));
+                    return Err(at(format!(
+                        "unknown placeholder {{{name}}} (use {})",
+                        PLACEHOLDERS.map(|p| format!("{{{p}}}")).join(" ")
+                    )));
                 }
             }
             pools.get_mut(pool).expect("the open pool").push(line.to_string());
@@ -797,18 +836,35 @@ pub fn subject_ok(subject: &str) -> Result<(), String> {
     Ok(())
 }
 
-const DENIED: [&str; 12] =
-    ["github.com", "gitlab.com", "crates.io", "docs.rs", "rust-lang.org", "glpat-", "ghp_", "github_pat_", "xoxb-", "xoxp-", "AKIA", "PRIVATE KEY"];
+const DENIED: [&str; 12] = [
+    "github.com",
+    "gitlab.com",
+    "crates.io",
+    "docs.rs",
+    "rust-lang.org",
+    "glpat-",
+    "ghp_",
+    "github_pat_",
+    "xoxb-",
+    "xoxp-",
+    "AKIA",
+    "PRIVATE KEY",
+];
 
 /// XML namespaces are names, not links.
 const NAMESPACES: [&str; 2] = ["http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink"];
 
 /// Top-level domains a bare host name in prose (`itch.io`, `orbital.dev`) ends in. Ones that are
 /// also file extensions (`.sh`, `.rs`, `.app`) are left out.
-const TLDS: [&str; 17] = ["com", "org", "net", "io", "dev", "gg", "edu", "gov", "co", "uk", "de", "fr", "eu", "us", "tv", "me", "xyz"];
+const TLDS: [&str; 17] =
+    ["com", "org", "net", "io", "dev", "gg", "edu", "gov", "co", "uk", "de", "fr", "eu", "us", "tv", "me", "xyz"];
 
 fn made_up_host(host: &str) -> bool {
-    host == "example.com" || host.ends_with(".example.com") || host == "cdn.example.net" || host == "localhost" || host == "127.0.0.1"
+    host == "example.com"
+        || host.ends_with(".example.com")
+        || host == "cdn.example.net"
+        || host == "localhost"
+        || host == "127.0.0.1"
 }
 
 fn host_char(c: char) -> bool {
@@ -834,7 +890,8 @@ pub fn check_fictional(text: &str) -> Result<(), String> {
         let before = at.checked_sub(1).map(|i| bytes[i]);
         let after: String = text[at + 1..].chars().take_while(|&c| host_char(c)).collect();
         let after = after.trim_end_matches('.');
-        let is_email = before.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-') && after.contains('.');
+        let is_email = before.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+            && after.contains('.');
         if is_email && after != "example.com" && !after.ends_with(".example.com") {
             return Err(format!("an email at {after} (emails are @example.com)"));
         }
@@ -880,7 +937,9 @@ fn bare_hosts(text: &str) -> Result<(), String> {
         let after_link = start > 0 && matches!(bytes[start - 1], b'/' | b'@');
         let method = bytes.get(start + run.len()) == Some(&b'(');
         let labels: Vec<&str> = run.split('.').collect();
-        let named = labels.len() >= 2 && labels.iter().all(|l| !l.is_empty()) && TLDS.contains(labels.last().expect("two labels"));
+        let named = labels.len() >= 2
+            && labels.iter().all(|l| !l.is_empty())
+            && TLDS.contains(labels.last().expect("two labels"));
         if named && !after_link && !method && !made_up_host(run) {
             return Err(format!("names the host {run} (made-up hosts end in example.com)"));
         }

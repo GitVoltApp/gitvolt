@@ -4,7 +4,8 @@
 
 use gitvolt_core::testing::TestRepo;
 
-pub const NAMES: [&str; 10] = ["orbital", "basic", "sync", "conflicts", "stack", "wip_staging", "rebase_lab", "previews", "submodules", "lfs"];
+pub const NAMES: [&str; 10] =
+    ["orbital", "basic", "sync", "conflicts", "stack", "wip_staging", "rebase_lab", "previews", "submodules", "lfs"];
 
 /// Builds showcase `name` into `r`; false if it isn't one (yet).
 pub fn build(name: &str, r: &TestRepo) -> bool {

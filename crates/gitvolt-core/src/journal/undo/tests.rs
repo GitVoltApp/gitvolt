@@ -3,15 +3,16 @@ use crate::api::Request;
 use crate::git::GitCli;
 use crate::log::CommandLog;
 use crate::testing::state::RepoState;
-use crate::testing::{isolated_git_env, TestRepo};
+use crate::testing::{TestRepo, isolated_git_env};
 use crate::write::test_intents::{self, TestIntent};
 use crate::write::types::Confirm;
 use std::path::Path;
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 fn api(data: &Path) -> Api {
-    Api::new(GitCli::new(Arc::new(CommandLog::new(500))).with_env(isolated_git_env()), None).with_data_dir(data.to_path_buf())
+    Api::new(GitCli::new(Arc::new(CommandLog::new(500))).with_env(isolated_git_env()), None)
+        .with_data_dir(data.to_path_buf())
 }
 
 fn repo() -> TestRepo {
@@ -43,7 +44,8 @@ fn side_repo() -> TestRepo {
 }
 
 async fn open(api: &Api, r: &TestRepo) -> u32 {
-    api.dispatch(Request::OpenRepo { path: r.path().display().to_string() }).await.unwrap()["id"].as_u64().unwrap() as u32
+    api.dispatch(Request::OpenRepo { path: r.path().display().to_string() }).await.unwrap()["id"].as_u64().unwrap()
+        as u32
 }
 
 fn wt(r: &TestRepo) -> String {
@@ -60,8 +62,23 @@ async fn op(api: &Api, id: u32, r: &TestRepo, expect: Expect, intent: TestIntent
     res["journal"]["undo"]["entry"].as_u64().expect("journaled")
 }
 
-async fn undo(api: &Api, id: u32, r: &TestRepo, entry: u64, confirm: Option<BTreeMap<String, Option<String>>>) -> Result<serde_json::Value, GbError> {
-    api.dispatch(Request::Undo { repo: id, worktree: wt(r), entry, confirm, confirm_autostash: None, without_index: None, confirm_discard: None }).await
+async fn undo(
+    api: &Api,
+    id: u32,
+    r: &TestRepo,
+    entry: u64,
+    confirm: Option<BTreeMap<String, Option<String>>>,
+) -> Result<serde_json::Value, GbError> {
+    api.dispatch(Request::Undo {
+        repo: id,
+        worktree: wt(r),
+        entry,
+        confirm,
+        confirm_autostash: None,
+        without_index: None,
+        confirm_discard: None,
+    })
+    .await
 }
 
 async fn redo(api: &Api, id: u32, r: &TestRepo, entry: u64) -> Result<serde_json::Value, GbError> {
@@ -95,9 +112,30 @@ async fn ref_creates_moves_and_deletes_round_trip() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let (c1, c2) = (r.git(&["rev-parse", "HEAD~1"]), r.git(&["rev-parse", "HEAD"]));
-    round_trip(&api, id, &r, expect_ref("refs/heads/x", None), TestIntent::MoveRef { name: "refs/heads/x".into(), to: Some(c1.clone()) }).await;
-    round_trip(&api, id, &r, expect_ref("refs/heads/x", Some(&c1)), TestIntent::MoveRef { name: "refs/heads/x".into(), to: Some(c2.clone()) }).await;
-    round_trip(&api, id, &r, expect_ref("refs/heads/x", Some(&c2)), TestIntent::MoveRef { name: "refs/heads/x".into(), to: None }).await;
+    round_trip(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/x", None),
+        TestIntent::MoveRef { name: "refs/heads/x".into(), to: Some(c1.clone()) },
+    )
+    .await;
+    round_trip(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/x", Some(&c1)),
+        TestIntent::MoveRef { name: "refs/heads/x".into(), to: Some(c2.clone()) },
+    )
+    .await;
+    round_trip(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/x", Some(&c2)),
+        TestIntent::MoveRef { name: "refs/heads/x".into(), to: None },
+    )
+    .await;
 }
 
 /// Commit: the changes come back staged; redo replays the ref move, so no hook runs again.
@@ -111,7 +149,8 @@ async fn a_commit_round_trips_and_redo_runs_no_hook() {
     r.hook("post-commit", &format!("#!/bin/sh\necho x >> {}\n", crate::platform::fs::to_git_path(&count)));
     let api = api(data.path());
     let id = open(&api, &r).await;
-    round_trip(&api, id, &r, Expect::default(), TestIntent::Commit { message: "Add a".into(), allow_empty: false }).await;
+    round_trip(&api, id, &r, Expect::default(), TestIntent::Commit { message: "Add a".into(), allow_empty: false })
+        .await;
     assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 1);
 }
 
@@ -125,7 +164,14 @@ async fn a_discard_round_trips_through_both_snapshots() {
     r.write("new.txt", "untracked\n");
     let api = api(data.path());
     let id = open(&api, &r).await;
-    round_trip(&api, id, &r, Expect::default(), TestIntent::Discard { paths: vec!["file_0.txt".into(), "new.txt".into()] }).await;
+    round_trip(
+        &api,
+        id,
+        &r,
+        Expect::default(),
+        TestIntent::Discard { paths: vec!["file_0.txt".into(), "new.txt".into()] },
+    )
+    .await;
 }
 
 /// Rewind carries local changes that don't overlap (`read-tree -m -u`).
@@ -183,8 +229,23 @@ async fn a_rewind_over_overlapping_changes_autostashes_them() {
     let entry = op(&api, id, &r, Expect::default(), TestIntent::FastForward { target: "ahead".into() }).await;
     r.write("file_2.txt", "edited after the fast-forward\n");
     let err = undo(&api, id, &r, entry, None).await.unwrap_err();
-    assert_eq!(err.detail, Some(crate::error::ErrorDetail::AutostashConflict { paths: vec!["file_2.txt".into()], target: "main".into() }), "the undo deletes a file you changed: ask");
-    let res = api.dispatch(Request::Undo { repo: id, worktree: wt(&r), entry, confirm: None, confirm_autostash: Some(true), without_index: None, confirm_discard: None }).await.unwrap();
+    assert_eq!(
+        err.detail,
+        Some(crate::error::ErrorDetail::AutostashConflict { paths: vec!["file_2.txt".into()], target: "main".into() }),
+        "the undo deletes a file you changed: ask"
+    );
+    let res = api
+        .dispatch(Request::Undo {
+            repo: id,
+            worktree: wt(&r),
+            entry,
+            confirm: None,
+            confirm_autostash: Some(true),
+            without_index: None,
+            confirm_discard: None,
+        })
+        .await
+        .unwrap();
     assert!(done(&res));
     assert_eq!(r.git(&["rev-parse", "main"]), r.git(&["rev-parse", "ahead~1"]), "rewound");
     assert!(r.git(&["stash", "list", "--format=%gs"]).contains("autostash before undo fast-forward to ahead"));
@@ -208,11 +269,32 @@ async fn undoing_a_discard_autostashes_what_changed_since() {
     let mtime = |f: &str| std::fs::metadata(r.path().join(f)).unwrap().modified().unwrap();
     let (m1, m2) = (mtime("file_1.txt"), mtime("untracked.txt"));
     let err = undo(&api, id, &r, entry, None).await.unwrap_err();
-    assert_eq!(err.detail, Some(crate::error::ErrorDetail::AutostashConflict { paths: vec!["file_0.txt".into()], target: "undo discard file_0.txt".into() }));
-    let res = api.dispatch(Request::Undo { repo: id, worktree: wt(&r), entry, confirm: None, confirm_autostash: Some(true), without_index: None, confirm_discard: None }).await.unwrap();
+    assert_eq!(
+        err.detail,
+        Some(crate::error::ErrorDetail::AutostashConflict {
+            paths: vec!["file_0.txt".into()],
+            target: "undo discard file_0.txt".into()
+        })
+    );
+    let res = api
+        .dispatch(Request::Undo {
+            repo: id,
+            worktree: wt(&r),
+            entry,
+            confirm: None,
+            confirm_autostash: Some(true),
+            without_index: None,
+            confirm_discard: None,
+        })
+        .await
+        .unwrap();
     assert!(done(&res));
     assert_eq!(r.git(&["stash", "list", "--format=%gs"]), "On main: autostash before undo discard file_0.txt");
-    assert_eq!(r.git(&["stash", "show", "--include-untracked", "--name-only", "stash@{0}"]), "file_0.txt", "only the path the restore overwrites");
+    assert_eq!(
+        r.git(&["stash", "show", "--include-untracked", "--name-only", "stash@{0}"]),
+        "file_0.txt",
+        "only the path the restore overwrites"
+    );
     assert_eq!(res["journal"]["banners"][0]["kind"], "autostashRefused");
     assert_eq!(std::fs::read_to_string(r.path().join("file_0.txt")).unwrap(), "dirty\n", "the snapshot is back");
     assert_eq!((mtime("file_1.txt"), mtime("untracked.txt")), (m1, m2), "unrelated files untouched");
@@ -233,11 +315,29 @@ async fn undoing_a_directory_discard_stashes_a_file_edited_inside_it() {
     r.write("dir/a.txt", "edited after the discard\n");
     let err = undo(&api, id, &r, entry, None).await.unwrap_err();
     assert_eq!(err.kind, GbErrorKind::Conflict, "the restore overwrites a file you changed: ask");
-    let res = api.dispatch(Request::Undo { repo: id, worktree: wt(&r), entry, confirm: None, confirm_autostash: Some(true), without_index: None, confirm_discard: None }).await.unwrap();
+    let res = api
+        .dispatch(Request::Undo {
+            repo: id,
+            worktree: wt(&r),
+            entry,
+            confirm: None,
+            confirm_autostash: Some(true),
+            without_index: None,
+            confirm_discard: None,
+        })
+        .await
+        .unwrap();
     assert!(done(&res));
-    assert_eq!(r.git(&["stash", "show", "--include-untracked", "--name-only", "stash@{0}"]), "dir/a.txt", "only the edited file");
+    assert_eq!(
+        r.git(&["stash", "show", "--include-untracked", "--name-only", "stash@{0}"]),
+        "dir/a.txt",
+        "only the edited file"
+    );
     assert_eq!(r.git(&["show", "stash@{0}^3:dir/a.txt"]), "edited after the discard", "the edit is kept in the stash");
-    assert_eq!(res["journal"]["banners"][0]["kind"], "autostashPartial", "git won't apply the stash over the restored file: it's kept, with its banner");
+    assert_eq!(
+        res["journal"]["banners"][0]["kind"], "autostashPartial",
+        "git won't apply the stash over the restored file: it's kept, with its banner"
+    );
     assert_eq!(std::fs::read_to_string(r.path().join("dir/a.txt")).unwrap(), "untracked a\n", "the snapshot is back");
     assert_eq!(std::fs::read_to_string(r.path().join("dir/sub/b.txt")).unwrap(), "untracked b\n");
 }
@@ -284,13 +384,33 @@ async fn an_undo_autostash_beside_another_kept_stash_keeps_both_banners() {
     r.git(&["add", "d.txt"]);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let res = test_intents::run(&api, id, &wt(&r), Expect::default(), TestIntent::Switch { branch: "other".into(), confirm: Confirm { autostash: true }, create: false }).await.unwrap();
+    let res = test_intents::run(
+        &api,
+        id,
+        &wt(&r),
+        Expect::default(),
+        TestIntent::Switch { branch: "other".into(), confirm: Confirm { autostash: true }, create: false },
+    )
+    .await
+    .unwrap();
     assert_eq!(res["journal"]["banners"][0]["kind"], "autostashRefused");
     let entry = res["journal"]["undo"]["entry"].as_u64().unwrap();
     r.write("d.txt", &d_lines(Some("again")));
-    let res = api.dispatch(Request::Undo { repo: id, worktree: wt(&r), entry, confirm: None, confirm_autostash: Some(true), without_index: None, confirm_discard: None }).await.unwrap();
+    let res = api
+        .dispatch(Request::Undo {
+            repo: id,
+            worktree: wt(&r),
+            entry,
+            confirm: None,
+            confirm_autostash: Some(true),
+            without_index: None,
+            confirm_discard: None,
+        })
+        .await
+        .unwrap();
     assert!(done(&res));
-    let kinds: Vec<&str> = res["journal"]["banners"].as_array().unwrap().iter().map(|b| b["kind"].as_str().unwrap()).collect();
+    let kinds: Vec<&str> =
+        res["journal"]["banners"].as_array().unwrap().iter().map(|b| b["kind"].as_str().unwrap()).collect();
     assert_eq!(kinds, ["autostashRefused", "autostashConflicts"]);
     assert_eq!(r.git(&["stash", "list", "--format=%gs"]).lines().count(), 2);
 }
@@ -305,10 +425,25 @@ async fn a_kept_banner_survives_an_undo_and_a_new_op() {
     r.git(&["add", "d.txt"]);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let res = test_intents::run(&api, id, &wt(&r), Expect::default(), TestIntent::Switch { branch: "other".into(), confirm: Confirm { autostash: true }, create: false }).await.unwrap();
+    let res = test_intents::run(
+        &api,
+        id,
+        &wt(&r),
+        Expect::default(),
+        TestIntent::Switch { branch: "other".into(), confirm: Confirm { autostash: true }, create: false },
+    )
+    .await
+    .unwrap();
     let entry = res["journal"]["undo"]["entry"].as_u64().unwrap();
     assert!(done(&undo(&api, id, &r, entry, None).await.unwrap()));
-    op(&api, id, &r, expect_ref("refs/heads/n", None), TestIntent::MoveRef { name: "refs/heads/n".into(), to: Some(c1) }).await;
+    op(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/n", None),
+        TestIntent::MoveRef { name: "refs/heads/n".into(), to: Some(c1) },
+    )
+    .await;
     let state = journal(&api, id, &r).await;
     assert!(state["redo"].is_null());
     assert_eq!(state["banners"][0]["kind"], "autostashRefused");
@@ -321,7 +456,14 @@ async fn a_switch_undo_autostashes_on_overlap() {
     let r = side_repo();
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let entry = op(&api, id, &r, Expect::default(), TestIntent::Switch { branch: "other".into(), confirm: Default::default(), create: false }).await;
+    let entry = op(
+        &api,
+        id,
+        &r,
+        Expect::default(),
+        TestIntent::Switch { branch: "other".into(), confirm: Default::default(), create: false },
+    )
+    .await;
     let mut edited = d_lines(Some("other"));
     edited.replace_range(..5, "mine\n");
     r.write("d.txt", &edited);
@@ -343,11 +485,21 @@ async fn a_switch_undo_after_an_outside_switch_asks() {
     r.git(&["branch", "third"]);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let entry = op(&api, id, &r, Expect::default(), TestIntent::Switch { branch: "other".into(), confirm: Default::default(), create: false }).await;
+    let entry = op(
+        &api,
+        id,
+        &r,
+        Expect::default(),
+        TestIntent::Switch { branch: "other".into(), confirm: Default::default(), create: false },
+    )
+    .await;
     r.switch("third");
     let asked = undo(&api, id, &r, entry, None).await.unwrap();
     assert_eq!(asked["outcome"]["status"], "moved");
-    assert_eq!((asked["outcome"]["refs"][0]["name"].as_str(), asked["outcome"]["refs"][0]["actual"].as_str()), (Some("HEAD"), Some("refs/heads/third")));
+    assert_eq!(
+        (asked["outcome"]["refs"][0]["name"].as_str(), asked["outcome"]["refs"][0]["actual"].as_str()),
+        (Some("HEAD"), Some("refs/heads/third"))
+    );
     assert_eq!(r.git(&["rev-parse", "--abbrev-ref", "HEAD"]), "third");
     let shown: BTreeMap<String, Option<String>> = [("HEAD".to_string(), Some("refs/heads/third".to_string()))].into();
     assert!(done(&undo(&api, id, &r, entry, Some(shown)).await.unwrap()));
@@ -367,10 +519,31 @@ async fn an_ignored_file_a_restore_overwrites_is_stashed_first() {
     r.write("new.txt", "made again, then ignored\n");
     std::fs::write(r.path().join(".git/info/exclude"), "new.txt\n").unwrap();
     let err = undo(&api, id, &r, entry, None).await.unwrap_err();
-    assert_eq!(err.detail, Some(crate::error::ErrorDetail::AutostashConflict { paths: vec!["new.txt".into()], target: "undo discard new.txt".into() }));
-    let res = api.dispatch(Request::Undo { repo: id, worktree: wt(&r), entry, confirm: None, confirm_autostash: Some(true), without_index: None, confirm_discard: None }).await.unwrap();
+    assert_eq!(
+        err.detail,
+        Some(crate::error::ErrorDetail::AutostashConflict {
+            paths: vec!["new.txt".into()],
+            target: "undo discard new.txt".into()
+        })
+    );
+    let res = api
+        .dispatch(Request::Undo {
+            repo: id,
+            worktree: wt(&r),
+            entry,
+            confirm: None,
+            confirm_autostash: Some(true),
+            without_index: None,
+            confirm_discard: None,
+        })
+        .await
+        .unwrap();
     assert!(done(&res));
-    assert_eq!(std::fs::read_to_string(r.path().join("new.txt")).unwrap(), "untracked, discarded\n", "the snapshot is back");
+    assert_eq!(
+        std::fs::read_to_string(r.path().join("new.txt")).unwrap(),
+        "untracked, discarded\n",
+        "the snapshot is back"
+    );
     assert_eq!(r.git(&["show", "stash@{0}^3:new.txt"]), "made again, then ignored", "the ignored file is in the stash");
 }
 
@@ -387,7 +560,17 @@ async fn an_expired_undo_stashes_nothing() {
     let entry = op(&api, id, &r, Expect::default(), TestIntent::Discard { paths: vec!["file_0.txt".into()] }).await;
     r.write("file_0.txt", "edited since\n");
     now.store(1_000 + crate::journal::SNAPSHOT_TTL_MS + 1, Ordering::SeqCst);
-    let res = api.dispatch(Request::Undo { repo: id, worktree: wt(&r), entry, confirm: None, confirm_autostash: Some(true), without_index: None, confirm_discard: None }).await;
+    let res = api
+        .dispatch(Request::Undo {
+            repo: id,
+            worktree: wt(&r),
+            entry,
+            confirm: None,
+            confirm_autostash: Some(true),
+            without_index: None,
+            confirm_discard: None,
+        })
+        .await;
     assert_eq!(res.unwrap_err().kind, GbErrorKind::Stale);
     assert_eq!(r.git(&["stash", "list"]), "");
     assert_eq!(std::fs::read_to_string(r.path().join("file_0.txt")).unwrap(), "edited since\n");
@@ -403,7 +586,14 @@ async fn a_switch_round_trips() {
     r.write("file_0.txt", "local, untouched by the switch\n");
     let api = api(data.path());
     let id = open(&api, &r).await;
-    round_trip(&api, id, &r, Expect::default(), TestIntent::Switch { branch: "side".into(), confirm: Default::default(), create: false }).await;
+    round_trip(
+        &api,
+        id,
+        &r,
+        Expect::default(),
+        TestIntent::Switch { branch: "side".into(), confirm: Default::default(), create: false },
+    )
+    .await;
 }
 
 /// A branch that moved since asks first; "Undo anyway" uses the value it showed.
@@ -414,13 +604,23 @@ async fn an_outside_move_asks_then_undo_anyway_uses_the_value_shown() {
     let (c1, c2) = (r.git(&["rev-parse", "HEAD~1"]), r.git(&["rev-parse", "HEAD"]));
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let entry = op(&api, id, &r, expect_ref("refs/heads/x", None), TestIntent::MoveRef { name: "refs/heads/x".into(), to: Some(c1.clone()) }).await;
+    let entry = op(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/x", None),
+        TestIntent::MoveRef { name: "refs/heads/x".into(), to: Some(c1.clone()) },
+    )
+    .await;
     r.git(&["update-ref", "refs/heads/x", &c2]);
     let before = RepoState::capture(&r);
     let asked = undo(&api, id, &r, entry, None).await.unwrap();
     assert_eq!(asked["outcome"]["status"], "moved");
     let m = &asked["outcome"]["refs"][0];
-    assert_eq!((m["name"].as_str(), m["expected"].as_str(), m["actual"].as_str(), m["target"].clone(), m["dropped"].as_u64()), (Some("refs/heads/x"), Some(c1.as_str()), Some(c2.as_str()), serde_json::Value::Null, Some(1)));
+    assert_eq!(
+        (m["name"].as_str(), m["expected"].as_str(), m["actual"].as_str(), m["target"].clone(), m["dropped"].as_u64()),
+        (Some("refs/heads/x"), Some(c1.as_str()), Some(c2.as_str()), serde_json::Value::Null, Some(1))
+    );
     assert_eq!(RepoState::capture(&r), before, "asking changes nothing");
     // The prompt showed c2; something moved it again meanwhile: RefMoved.
     r.git(&["update-ref", "refs/heads/x", &c1]);
@@ -439,13 +639,25 @@ async fn a_push_barrier_blocks_undo_but_newer_entries_are_undoable() {
     let c1 = r.git(&["rev-parse", "HEAD~1"]);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let barrier = op(&api, id, &r, Expect::default(), TestIntent::Barrier { label: "push main to origin/main".into() }).await;
+    let barrier =
+        op(&api, id, &r, Expect::default(), TestIntent::Barrier { label: "push main to origin/main".into() }).await;
     assert_eq!(journal(&api, id, &r).await["undoBlocked"], "Push can't be undone");
     let err = undo(&api, id, &r, barrier, None).await.unwrap_err();
     assert_eq!((err.kind, err.message.as_str()), (GbErrorKind::InvalidInput, "Push can't be undone"));
-    let newer = op(&api, id, &r, expect_ref("refs/heads/y", None), TestIntent::MoveRef { name: "refs/heads/y".into(), to: Some(c1) }).await;
+    let newer = op(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/y", None),
+        TestIntent::MoveRef { name: "refs/heads/y".into(), to: Some(c1) },
+    )
+    .await;
     assert!(done(&undo(&api, id, &r, newer, None).await.unwrap()));
-    assert_eq!(journal(&api, id, &r).await["undoBlocked"], "Push can't be undone", "nothing older than the push can be undone");
+    assert_eq!(
+        journal(&api, id, &r).await["undoBlocked"],
+        "Push can't be undone",
+        "nothing older than the push can be undone"
+    );
 }
 
 #[tokio::test]
@@ -455,7 +667,14 @@ async fn undo_is_refused_mid_rebase() {
     let c1 = r.git(&["rev-parse", "HEAD~1"]);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let entry = op(&api, id, &r, expect_ref("refs/heads/side", None), TestIntent::MoveRef { name: "refs/heads/side".into(), to: Some(c1) }).await;
+    let entry = op(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/side", None),
+        TestIntent::MoveRef { name: "refs/heads/side".into(), to: Some(c1) },
+    )
+    .await;
     r.write("c.txt", "base\n");
     r.git(&["add", "c.txt"]);
     r.git(&["commit", "-q", "-m", "c base"]);
@@ -479,12 +698,26 @@ async fn a_snapshot_git_garbage_collected_says_so_and_drops_older_entries_too() 
     r.write("file_0.txt", "dirty\n");
     let api = api(data.path());
     let id = open(&api, &r).await;
-    op(&api, id, &r, expect_ref("refs/heads/z", None), TestIntent::MoveRef { name: "refs/heads/z".into(), to: Some(c1) }).await;
+    op(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/z", None),
+        TestIntent::MoveRef { name: "refs/heads/z".into(), to: Some(c1) },
+    )
+    .await;
     let discard = op(&api, id, &r, Expect::default(), TestIntent::Discard { paths: vec!["file_0.txt".into()] }).await;
     r.git(&["gc", "-q", "--prune=now"]);
     let err = undo(&api, id, &r, discard, None).await.unwrap_err();
-    assert_eq!((err.kind, err.message.as_str()), (GbErrorKind::NotFound, "Undo information for discard file_0.txt is missing: git has garbage-collected it."));
-    assert_eq!(journal(&api, id, &r).await["undoBlocked"], "Nothing to undo", "the entry and every older one are dropped");
+    assert_eq!(
+        (err.kind, err.message.as_str()),
+        (GbErrorKind::NotFound, "Undo information for discard file_0.txt is missing: git has garbage-collected it.")
+    );
+    assert_eq!(
+        journal(&api, id, &r).await["undoBlocked"],
+        "Nothing to undo",
+        "the entry and every older one are dropped"
+    );
 }
 
 #[tokio::test]
@@ -494,10 +727,24 @@ async fn a_new_operation_clears_redo() {
     let (c1, c2) = (r.git(&["rev-parse", "HEAD~1"]), r.git(&["rev-parse", "HEAD"]));
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let entry = op(&api, id, &r, expect_ref("refs/heads/a", None), TestIntent::MoveRef { name: "refs/heads/a".into(), to: Some(c1) }).await;
+    let entry = op(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/a", None),
+        TestIntent::MoveRef { name: "refs/heads/a".into(), to: Some(c1) },
+    )
+    .await;
     undo(&api, id, &r, entry, None).await.unwrap();
     assert!(journal(&api, id, &r).await["redo"].is_object());
-    op(&api, id, &r, expect_ref("refs/heads/b", None), TestIntent::MoveRef { name: "refs/heads/b".into(), to: Some(c2) }).await;
+    op(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/b", None),
+        TestIntent::MoveRef { name: "refs/heads/b".into(), to: Some(c2) },
+    )
+    .await;
     assert!(journal(&api, id, &r).await["redo"].is_null());
 }
 
@@ -524,7 +771,14 @@ async fn the_journal_survives_an_api_restart() {
     let c1 = r.git(&["rev-parse", "HEAD~1"]);
     let first = api(data.path());
     let id = open(&first, &r).await;
-    let entry = op(&first, id, &r, expect_ref("refs/heads/k", None), TestIntent::MoveRef { name: "refs/heads/k".into(), to: Some(c1) }).await;
+    let entry = op(
+        &first,
+        id,
+        &r,
+        expect_ref("refs/heads/k", None),
+        TestIntent::MoveRef { name: "refs/heads/k".into(), to: Some(c1) },
+    )
+    .await;
     drop(first);
     let second = api(data.path());
     let id = open(&second, &r).await;
@@ -540,7 +794,14 @@ async fn undo_and_redo_replay_branch_config() {
     r.git(&["config", "branch.main.remote", "origin"]);
     let id = open(&env.api, &r).await;
     let before = RepoState::capture(&r);
-    let entry = op(&env.api, id, &r, Expect::default(), TestIntent::BranchConfig { branch: "main".into(), key: "remote".into(), value: Some("up".into()), note: None }).await;
+    let entry = op(
+        &env.api,
+        id,
+        &r,
+        Expect::default(),
+        TestIntent::BranchConfig { branch: "main".into(), key: "remote".into(), value: Some("up".into()), note: None },
+    )
+    .await;
     let after = RepoState::capture(&r);
     assert_ne!(before.branch_config, after.branch_config);
     undo(&env.api, id, &r, entry, None).await.unwrap();
@@ -555,7 +816,14 @@ async fn redo_of_a_switch_that_created_a_branch_creates_it_before_switching() {
     let r = repo();
     let id = open(&env.api, &r).await;
     let before = RepoState::capture(&r);
-    let entry = op(&env.api, id, &r, Expect::default(), TestIntent::Switch { branch: "made".into(), confirm: Confirm::default(), create: true }).await;
+    let entry = op(
+        &env.api,
+        id,
+        &r,
+        Expect::default(),
+        TestIntent::Switch { branch: "made".into(), confirm: Confirm::default(), create: true },
+    )
+    .await;
     let after = RepoState::capture(&r);
     assert!(after.head.starts_with("refs/heads/made "));
     undo(&env.api, id, &r, entry, None).await.unwrap();
@@ -571,7 +839,14 @@ async fn a_redo_whose_switch_fails_deletes_the_branch_it_created() {
     let env = crate::testing::write::WriteEnv::new();
     let r = repo();
     let id = open(&env.api, &r).await;
-    let entry = op(&env.api, id, &r, Expect::default(), TestIntent::Switch { branch: "made".into(), confirm: Confirm::default(), create: true }).await;
+    let entry = op(
+        &env.api,
+        id,
+        &r,
+        Expect::default(),
+        TestIntent::Switch { branch: "made".into(), confirm: Confirm::default(), create: true },
+    )
+    .await;
     undo(&env.api, id, &r, entry, None).await.unwrap();
     let before = RepoState::capture(&r);
     let lock = r.path().join(".git/index.lock");
@@ -579,7 +854,11 @@ async fn a_redo_whose_switch_fails_deletes_the_branch_it_created() {
     let res = redo(&env.api, id, &r, entry).await;
     std::fs::remove_file(&lock).unwrap();
     assert!(res.is_err(), "{res:?}");
-    assert_eq!(r.try_git(&["rev-parse", "--verify", "-q", "refs/heads/made"]).ok(), None, "the created branch is gone again");
+    assert_eq!(
+        r.try_git(&["rev-parse", "--verify", "-q", "refs/heads/made"]).ok(),
+        None,
+        "the created branch is gone again"
+    );
     assert_eq!(RepoState::capture(&r), before);
     assert!(done(&redo(&env.api, id, &r, entry).await.unwrap()), "still redoable");
 }
@@ -590,9 +869,19 @@ async fn the_entry_note_reaches_the_undo_outcome() {
     let r = repo();
     let id = open(&env.api, &r).await;
     let note = Some("origin/x stays deleted".to_string());
-    let entry = op(&env.api, id, &r, Expect::default(), TestIntent::BranchConfig { branch: "main".into(), key: "remote".into(), value: Some("x".into()), note }).await;
+    let entry = op(
+        &env.api,
+        id,
+        &r,
+        Expect::default(),
+        TestIntent::BranchConfig { branch: "main".into(), key: "remote".into(), value: Some("x".into()), note },
+    )
+    .await;
     let out = undo(&env.api, id, &r, entry, None).await.unwrap();
-    assert_eq!(out["outcome"], serde_json::json!({"status": "done", "label": "set branch.main.remote", "note": "origin/x stays deleted"}));
+    assert_eq!(
+        out["outcome"],
+        serde_json::json!({"status": "done", "label": "set branch.main.remote", "note": "origin/x stays deleted"})
+    );
 }
 
 #[tokio::test]
@@ -620,13 +909,26 @@ async fn undoing_a_discard_over_a_repository_at_the_path_is_refused_in_words() {
     r.git_in(&r.path().join("file_0.txt"), &["init", "-q"]);
     let shown = RepoState::capture(&r);
     let err = undo(&api, id, &r, entry, None).await.unwrap_err();
-    assert_eq!((err.kind, err.message.as_str()), (GbErrorKind::InvalidInput, "file_0.txt is a repository in the way of the undo: move it first"));
+    assert_eq!(
+        (err.kind, err.message.as_str()),
+        (GbErrorKind::InvalidInput, "file_0.txt is a repository in the way of the undo: move it first")
+    );
     assert_eq!(RepoState::capture(&r), shown);
     assert!(r.path().join("file_0.txt/.git").is_dir());
 }
 
 async fn undo_confirmed(api: &Api, id: u32, r: &TestRepo, entry: u64) -> serde_json::Value {
-    api.dispatch(Request::Undo { repo: id, worktree: wt(r), entry, confirm: None, confirm_autostash: Some(true), without_index: None, confirm_discard: None }).await.unwrap()
+    api.dispatch(Request::Undo {
+        repo: id,
+        worktree: wt(r),
+        entry,
+        confirm: None,
+        confirm_autostash: Some(true),
+        without_index: None,
+        confirm_discard: None,
+    })
+    .await
+    .unwrap()
 }
 
 /// A discarded folder's undo writes `notes/a.txt` back, and `checkout-index
@@ -643,7 +945,13 @@ async fn undoing_a_folder_discard_asks_about_a_file_now_standing_at_its_path() {
     r.write("notes", "my new notes, never committed\n");
     let shown = RepoState::capture(&r);
     let err = undo(&api, id, &r, entry, None).await.unwrap_err();
-    assert_eq!(err.detail, Some(crate::error::ErrorDetail::AutostashConflict { paths: vec!["notes".into()], target: "undo discard notes".into() }));
+    assert_eq!(
+        err.detail,
+        Some(crate::error::ErrorDetail::AutostashConflict {
+            paths: vec!["notes".into()],
+            target: "undo discard notes".into()
+        })
+    );
     assert_eq!(RepoState::capture(&r), shown, "asking changes nothing");
     assert!(done(&undo_confirmed(&api, id, &r, entry).await));
     assert_eq!(std::fs::read_to_string(r.path().join("notes/a.txt")).unwrap(), "discarded a\n");
@@ -667,7 +975,13 @@ async fn undoing_a_discard_asks_about_index_entries_under_a_folder_in_its_way() 
     assert_eq!(r.git(&["status", "--porcelain"]), "AM notes/a.txt");
     let shown = RepoState::capture(&r);
     let err = undo(&api, id, &r, entry, None).await.unwrap_err();
-    assert_eq!(err.detail, Some(crate::error::ErrorDetail::AutostashConflict { paths: vec!["notes/a.txt".into()], target: "undo discard notes".into() }));
+    assert_eq!(
+        err.detail,
+        Some(crate::error::ErrorDetail::AutostashConflict {
+            paths: vec!["notes/a.txt".into()],
+            target: "undo discard notes".into()
+        })
+    );
     assert_eq!(RepoState::capture(&r), shown, "asking changes nothing");
     assert!(done(&undo_confirmed(&api, id, &r, entry).await));
     assert_eq!(std::fs::read_to_string(r.path().join("notes")).unwrap(), "discarded notes\n");
@@ -683,7 +997,10 @@ async fn undo_entry(api: &Api, id: u32, r: &TestRepo, entry: u64) -> Result<serd
 
 async fn save(api: &Api, id: u32, r: &TestRepo, path: &str, text: &str) -> u64 {
     let base = crate::blob::worktree_id(&std::fs::read(r.path().join(path)).unwrap());
-    let res = api.dispatch(Request::WriteWorktreeFile { repo: id, worktree: wt(r), path: path.into(), text: text.into(), base }).await.unwrap();
+    let res = api
+        .dispatch(Request::WriteWorktreeFile { repo: id, worktree: wt(r), path: path.into(), text: text.into(), base })
+        .await
+        .unwrap();
     res["journal"]["undo"]["entry"].as_u64().unwrap()
 }
 
@@ -746,11 +1063,18 @@ async fn a_dependent_entry_is_refused_and_nothing_changes() {
     r.write("file_0.txt", "second\n");
     op(&api, id, &r, Expect::default(), TestIntent::Discard { paths: vec!["file_0.txt".into()] }).await;
     assert_eq!(history(&api, id, &r).await[1]["blocked"], "A later action changed file_0.txt");
-    let (state, file) = (RepoState::capture(&r), std::fs::read(api.journal(&crate::platform::fs::canonicalize(r.path()).unwrap()).unwrap().path()).unwrap());
+    let (state, file) = (
+        RepoState::capture(&r),
+        std::fs::read(api.journal(&crate::platform::fs::canonicalize(r.path()).unwrap()).unwrap().path()).unwrap(),
+    );
     let err = undo_entry(&api, id, &r, first).await.unwrap_err();
     assert_eq!((err.kind, err.message.as_str()), (GbErrorKind::InvalidInput, "A later action changed file_0.txt"));
     assert_eq!(RepoState::capture(&r), state, "nothing changed");
-    assert_eq!(std::fs::read(api.journal(&crate::platform::fs::canonicalize(r.path()).unwrap()).unwrap().path()).unwrap(), file, "the journal is untouched");
+    assert_eq!(
+        std::fs::read(api.journal(&crate::platform::fs::canonicalize(r.path()).unwrap()).unwrap().path()).unwrap(),
+        file,
+        "the journal is untouched"
+    );
 }
 
 /// The CAS at run time: a path the entry restores changed since (outside GitVolt), though
@@ -798,20 +1122,42 @@ async fn a_created_branch_undoes_out_of_order_and_refuses_once_moved() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let (c1, c2) = (r.git(&["rev-parse", "HEAD~1"]), r.git(&["rev-parse", "HEAD"]));
-    let x = op(&api, id, &r, expect_ref("refs/heads/x", None), TestIntent::MoveRef { name: "refs/heads/x".into(), to: Some(c1.clone()) }).await;
-    let y = op(&api, id, &r, expect_ref("refs/heads/y", None), TestIntent::MoveRef { name: "refs/heads/y".into(), to: Some(c1.clone()) }).await;
+    let x = op(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/x", None),
+        TestIntent::MoveRef { name: "refs/heads/x".into(), to: Some(c1.clone()) },
+    )
+    .await;
+    let y = op(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/y", None),
+        TestIntent::MoveRef { name: "refs/heads/y".into(), to: Some(c1.clone()) },
+    )
+    .await;
     op(&api, id, &r, Expect::default(), TestIntent::Discard { paths: vec!["file_0.txt".into()] }).await;
     r.git(&["update-ref", "refs/heads/y", &c2]);
     let state = RepoState::capture(&r);
     let err = undo_entry(&api, id, &r, y).await.unwrap_err();
     assert_eq!(err.kind, GbErrorKind::Stale);
-    assert!(err.message.starts_with("y changed since ") && err.message.ends_with("; it can't be undone out of order"), "{}", err.message);
+    assert!(
+        err.message.starts_with("y changed since ") && err.message.ends_with("; it can't be undone out of order"),
+        "{}",
+        err.message
+    );
     assert_eq!(RepoState::capture(&r), state);
     assert!(done(&undo_entry(&api, id, &r, x).await.unwrap()));
     assert!(r.try_git(&["rev-parse", "--verify", "-q", "refs/heads/x"]).is_err(), "x is gone");
     assert_eq!(r.git(&["status", "--porcelain"]), "", "the discard stays");
     let s = history(&api, id, &r).await;
-    let n = s.as_array().unwrap().iter().find(|row| row["label"].as_str().is_some_and(|l| l.starts_with("undo "))).unwrap()["entry"].as_u64().unwrap();
+    let n =
+        s.as_array().unwrap().iter().find(|row| row["label"].as_str().is_some_and(|l| l.starts_with("undo "))).unwrap()
+            ["entry"]
+            .as_u64()
+            .unwrap();
     assert!(done(&undo_entry(&api, id, &r, n).await.unwrap()), "its undo is undoable in turn");
     assert_eq!(r.git(&["rev-parse", "refs/heads/x"]), c1);
 }
@@ -868,7 +1214,14 @@ async fn an_outside_commit_of_the_file_refuses_at_run_time() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let discard = op(&api, id, &r, Expect::default(), TestIntent::Discard { paths: vec!["file_0.txt".into()] }).await;
-    op(&api, id, &r, expect_ref("refs/heads/y", None), TestIntent::MoveRef { name: "refs/heads/y".into(), to: Some(r.git(&["rev-parse", "HEAD"])) }).await;
+    op(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/y", None),
+        TestIntent::MoveRef { name: "refs/heads/y".into(), to: Some(r.git(&["rev-parse", "HEAD"])) },
+    )
+    .await;
     // HEAD's file_0.txt changes; its index entry and file stay as the discard left them.
     r.write("file_0.txt", "committed outside\n");
     r.git(&["commit", "-q", "-am", "outside"]);
@@ -898,7 +1251,14 @@ async fn the_undos_entry_has_its_own_snapshots_and_a_full_term() {
     let day = 24 * 60 * 60 * 1000;
     let undone_at = 1_000 + 13 * day;
     now.store(undone_at, Ordering::SeqCst);
-    let y = op(&api, id, &r, expect_ref("refs/heads/y", None), TestIntent::MoveRef { name: "refs/heads/y".into(), to: Some(r.git(&["rev-parse", "HEAD"])) }).await;
+    let y = op(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/y", None),
+        TestIntent::MoveRef { name: "refs/heads/y".into(), to: Some(r.git(&["rev-parse", "HEAD"])) },
+    )
+    .await;
     assert!(done(&undo_entry(&api, id, &r, discard).await.unwrap()));
     let n = store.load().unwrap().undo[0].clone();
     assert_eq!(n.at_ms, undone_at);
@@ -908,11 +1268,13 @@ async fn the_undos_entry_has_its_own_snapshots_and_a_full_term() {
     assert_eq!(r.git(&["show", &format!("{}:file_0.txt", na.commit)]), "dirty A", "after: A as restored");
     // Past the target's term: it stays, and stays undoable.
     now.store(1_000 + crate::journal::SNAPSHOT_TTL_MS + 1, Ordering::SeqCst);
-    let rows: Vec<u64> = history(&api, id, &r).await.as_array().unwrap().iter().map(|r| r["entry"].as_u64().unwrap()).collect();
+    let rows: Vec<u64> =
+        history(&api, id, &r).await.as_array().unwrap().iter().map(|r| r["entry"].as_u64().unwrap()).collect();
     assert_eq!(rows, vec![y, n.id], "its full term");
     // Past its own: gone.
     now.store(undone_at + crate::journal::SNAPSHOT_TTL_MS + 1, Ordering::SeqCst);
-    let rows: Vec<u64> = history(&api, id, &r).await.as_array().unwrap().iter().map(|r| r["entry"].as_u64().unwrap()).collect();
+    let rows: Vec<u64> =
+        history(&api, id, &r).await.as_array().unwrap().iter().map(|r| r["entry"].as_u64().unwrap()).collect();
     assert_eq!(rows, vec![y]);
 }
 
@@ -931,9 +1293,20 @@ async fn a_restore_failing_midway_keeps_the_new_entry() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let discard = op(&api, id, &r, Expect::default(), TestIntent::Discard { paths: vec!["t.lock".into()] }).await;
-    op(&api, id, &r, expect_ref("refs/heads/y", None), TestIntent::MoveRef { name: "refs/heads/y".into(), to: Some(r.git(&["rev-parse", "HEAD"])) }).await;
+    op(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/y", None),
+        TestIntent::MoveRef { name: "refs/heads/y".into(), to: Some(r.git(&["rev-parse", "HEAD"])) },
+    )
+    .await;
     let lock = r.path().join(".git/index.lock");
-    r.git(&["config", "filter.locker.smudge", &format!("sh -c 'touch {}; cat'", crate::platform::fs::to_git_path(&lock))]);
+    r.git(&[
+        "config",
+        "filter.locker.smudge",
+        &format!("sh -c 'touch {}; cat'", crate::platform::fs::to_git_path(&lock)),
+    ]);
     r.git(&["config", "filter.locker.clean", "cat"]);
     assert!(undo_entry(&api, id, &r, discard).await.is_err(), "update-index meets the lock");
     assert!(lock.exists());
@@ -962,12 +1335,23 @@ async fn a_stop_restoring_the_autostash_keeps_the_new_entry() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let discard = op(&api, id, &r, Expect::default(), TestIntent::Discard { paths: vec!["notes".into()] }).await;
-    op(&api, id, &r, expect_ref("refs/heads/y", None), TestIntent::MoveRef { name: "refs/heads/y".into(), to: Some(r.git(&["rev-parse", "HEAD"])) }).await;
+    op(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/y", None),
+        TestIntent::MoveRef { name: "refs/heads/y".into(), to: Some(r.git(&["rev-parse", "HEAD"])) },
+    )
+    .await;
     r.write("notes/a.txt", "in the way\n");
     // The restore of `notes` makes t.slow stat-dirty; the stash apply's index refresh then
     // cleans it, and its clean filter hangs when `git stash apply` runs it, until the Stop.
     let t_slow = r.path().join("t.slow");
-    r.git(&["config", "filter.toucher.smudge", &format!("touch -t 200101010000 {}; cat", crate::platform::fs::to_git_path(&t_slow))]);
+    r.git(&[
+        "config",
+        "filter.toucher.smudge",
+        &format!("touch -t 200101010000 {}; cat", crate::platform::fs::to_git_path(&t_slow)),
+    ]);
     r.git(&["config", "filter.toucher.clean", "cat"]);
     r.git(&["config", "filter.slow.clean", "if [ -r /proc/$PPID/cmdline ]; then c=$(tr '\\0' ' ' < /proc/$PPID/cmdline); else c=$(ps -o command= -p $PPID); fi; case \"$c\" in *\"stash apply\"*) sleep 30;; esac; cat"]);
     r.git(&["config", "filter.slow.smudge", "cat"]);
@@ -975,7 +1359,12 @@ async fn a_stop_restoring_the_autostash_keeps_the_new_entry() {
     let stop = async {
         loop {
             let Ok(ev) = tokio::time::timeout(std::time::Duration::from_secs(20), rx.recv()).await else { return };
-            if let Ok(crate::events::AppEvent::OpStashStep { op, step: Some(crate::events::StashStep::Restoring), .. }) = ev {
+            if let Ok(crate::events::AppEvent::OpStashStep {
+                op,
+                step: Some(crate::events::StashStep::Restoring),
+                ..
+            }) = ev
+            {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 api.dispatch(Request::CancelOp { op }).await.unwrap();
                 return;
@@ -983,16 +1372,24 @@ async fn a_stop_restoring_the_autostash_keeps_the_new_entry() {
         }
     };
     let started = std::time::Instant::now();
-    let run = api.dispatch(Request::UndoEntry { repo: id, worktree: wt(&r), entry: discard, confirm_autostash: Some(true) });
+    let run =
+        api.dispatch(Request::UndoEntry { repo: id, worktree: wt(&r), entry: discard, confirm_autostash: Some(true) });
     let (res, ()) = tokio::join!(run, stop);
     assert!(started.elapsed() < std::time::Duration::from_secs(20), "stopped: {res:?}");
     let err = res.unwrap_err();
     assert!(err.message.starts_with("Stopped restoring your changes"), "{}", err.message);
     assert_eq!(read(&r, "notes"), "my notes\n", "the restore ran");
     let j = api.journal(&crate::platform::fs::canonicalize(r.path()).unwrap()).unwrap().load().unwrap();
-    assert!(j.undo.iter().any(|e| e.label == "undo discard notes" && e.before.is_some()), "the new entry stays: {:?}", j.undo.iter().map(|e| &e.label).collect::<Vec<_>>());
+    assert!(
+        j.undo.iter().any(|e| e.label == "undo discard notes" && e.before.is_some()),
+        "the new entry stays: {:?}",
+        j.undo.iter().map(|e| &e.label).collect::<Vec<_>>()
+    );
     assert!(!j.undo.iter().any(|e| e.id == discard), "in the undone entry's place");
-    assert!(r.git(&["stash", "list", "--format=%gs"]).contains("autostash before undo discard notes"), "the stash is kept");
+    assert!(
+        r.git(&["stash", "list", "--format=%gs"]).contains("autostash before undo discard notes"),
+        "the stash is kept"
+    );
 }
 
 /// A change to P between the plan's check and the restore (an editor's autosave)
@@ -1012,12 +1409,24 @@ async fn a_change_after_the_plan_is_refused_before_the_restore() {
     r.write("b.flt", "dirty b\n");
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let discard = op(&api, id, &r, Expect::default(), TestIntent::Discard { paths: vec!["a.txt".into(), "b.flt".into()] }).await;
-    op(&api, id, &r, expect_ref("refs/heads/y", None), TestIntent::MoveRef { name: "refs/heads/y".into(), to: Some(r.git(&["rev-parse", "HEAD"])) }).await;
+    let discard =
+        op(&api, id, &r, Expect::default(), TestIntent::Discard { paths: vec!["a.txt".into(), "b.flt".into()] }).await;
+    op(
+        &api,
+        id,
+        &r,
+        expect_ref("refs/heads/y", None),
+        TestIntent::MoveRef { name: "refs/heads/y".into(), to: Some(r.git(&["rev-parse", "HEAD"])) },
+    )
+    .await;
     // Hashing b.flt (after a.txt, in P's order) "autosaves" a.txt: the plan's check has read
     // a.txt by then; the check before the restore hasn't.
     let a = r.path().join("a.txt");
-    r.git(&["config", "filter.autosave.clean", &format!("sh -c 'printf autosaved > {}; cat'", crate::platform::fs::to_git_path(&a))]);
+    r.git(&[
+        "config",
+        "filter.autosave.clean",
+        &format!("sh -c 'printf autosaved > {}; cat'", crate::platform::fs::to_git_path(&a)),
+    ]);
     r.git(&["config", "filter.autosave.smudge", "cat"]);
     let jfile = api.journal(&crate::platform::fs::canonicalize(r.path()).unwrap()).unwrap();
     let err = undo_entry(&api, id, &r, discard).await.unwrap_err();
@@ -1026,7 +1435,10 @@ async fn a_change_after_the_plan_is_refused_before_the_restore() {
     assert_eq!(read(&r, "a.txt"), "autosaved", "the autosave stands");
     assert_eq!(read(&r, "b.flt"), "b\n", "nothing restored");
     let j = jfile.load().unwrap();
-    assert!(j.undo.iter().any(|e| e.id == discard) && !j.undo.iter().any(|e| e.label.starts_with("undo ")), "no new entry");
+    assert!(
+        j.undo.iter().any(|e| e.id == discard) && !j.undo.iter().any(|e| e.label.starts_with("undo ")),
+        "no new entry"
+    );
     assert_eq!(r.git(&["stash", "list"]), "");
 }
 

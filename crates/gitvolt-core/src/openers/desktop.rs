@@ -2,7 +2,7 @@
 //! `$XDG_DATA_HOME` and `$XDG_DATA_DIRS` (Flatpak's and Snap's exports are among them), filtered
 //! to text editors and IDEs.
 
-use super::{parse_exec, resolve_program, ArgStyle, DetectEnv, ExecArg, LineArgs, Opener, OpenerKind, JETBRAINS};
+use super::{ArgStyle, DetectEnv, ExecArg, JETBRAINS, LineArgs, Opener, OpenerKind, parse_exec, resolve_program};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -112,8 +112,20 @@ const EDITOR_CATEGORIES: &[&str] = &["TextEditor", "IDE"];
 /// Apps that list text or source types without being editors (browsers, mail, office, media,
 /// terminals, git clients, file managers).
 const NOT_EDITORS: &[&str] = &[
-    "WebBrowser", "Email", "Office", "WordProcessor", "Spreadsheet", "Presentation", "AudioVideo", "Audio", "Video", "Player", "Graphics",
-    "TerminalEmulator", "RevisionControl", "FileManager",
+    "WebBrowser",
+    "Email",
+    "Office",
+    "WordProcessor",
+    "Spreadsheet",
+    "Presentation",
+    "AudioVideo",
+    "Audio",
+    "Video",
+    "Player",
+    "Graphics",
+    "TerminalEmulator",
+    "RevisionControl",
+    "FileManager",
 ];
 
 fn source_mime(m: &str) -> bool {
@@ -121,9 +133,22 @@ fn source_mime(m: &str) -> bool {
         || m.starts_with("text/x-")
         || matches!(
             m,
-            "text/markdown" | "text/css" | "text/javascript" | "application/javascript" | "application/x-javascript" | "application/json" | "application/x-php"
-                | "application/x-shellscript" | "application/x-sh" | "application/x-ruby" | "application/x-perl" | "application/x-python" | "application/toml"
-                | "application/x-yaml" | "application/yaml" | "application/typescript"
+            "text/markdown"
+                | "text/css"
+                | "text/javascript"
+                | "application/javascript"
+                | "application/x-javascript"
+                | "application/json"
+                | "application/x-php"
+                | "application/x-shellscript"
+                | "application/x-sh"
+                | "application/x-ruby"
+                | "application/x-perl"
+                | "application/x-python"
+                | "application/toml"
+                | "application/x-yaml"
+                | "application/yaml"
+                | "application/typescript"
         )
 }
 
@@ -138,7 +163,11 @@ fn is_editor(e: &Entry) -> bool {
 /// (snap), `IntelliJ-IDEA-Community` (Flatpak), `pycharm-professional`.
 fn jetbrains_key(product: &str) -> Option<&'static str> {
     let p = product.to_ascii_lowercase();
-    let p = p.trim_end_matches("-ultimate").trim_end_matches("-community").trim_end_matches("-professional").trim_end_matches("-eap");
+    let p = p
+        .trim_end_matches("-ultimate")
+        .trim_end_matches("-community")
+        .trim_end_matches("-professional")
+        .trim_end_matches("-eap");
     let p = if p == "intellij-idea" || p == "intellij" { "idea" } else { p };
     JETBRAINS.iter().find(|(k, _)| *k == p).map(|(k, _)| *k)
 }
@@ -149,9 +178,15 @@ fn jetbrains_key(product: &str) -> Option<&'static str> {
 fn known(stem: &str) -> Option<(String, &'static str, Option<LineArgs>)> {
     let fixed = |id: &str, name: &'static str, line| Some((id.to_string(), name, line));
     match stem {
-        "code" | "com.visualstudio.code" | "code_code" | "visual-studio-code" => return fixed("vscode", "VS Code", Some(LineArgs::VsCode)),
-        "codium" | "vscodium" | "com.vscodium.codium" | "codium_codium" => return fixed("vscodium", "VSCodium", Some(LineArgs::VsCode)),
-        "sublime_text" | "com.sublimetext.three" | "sublime-text_subl" | "sublime-text" => return fixed("sublime", "Sublime Text", Some(LineArgs::PathColonLine)),
+        "code" | "com.visualstudio.code" | "code_code" | "visual-studio-code" => {
+            return fixed("vscode", "VS Code", Some(LineArgs::VsCode));
+        }
+        "codium" | "vscodium" | "com.vscodium.codium" | "codium_codium" => {
+            return fixed("vscodium", "VSCodium", Some(LineArgs::VsCode));
+        }
+        "sublime_text" | "com.sublimetext.three" | "sublime-text_subl" | "sublime-text" => {
+            return fixed("sublime", "Sublime Text", Some(LineArgs::PathColonLine));
+        }
         "dev.zed.Zed" | "zed" | "zed_zed" => return fixed("zed", "Zed", Some(LineArgs::PathColonLine)),
         "org.kde.kate" | "kate" | "kate_kate" => return fixed("kate", "Kate", None),
         "org.gnome.gedit" | "gedit" | "gedit_gedit" => return fixed("gedit", "gedit", None),
@@ -217,7 +252,12 @@ pub(super) fn editors(env: &DetectEnv) -> Vec<Opener> {
         }
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         let e = parse_entry(&text);
-        if e.hidden || e.no_display || e.terminal || e.kind.as_deref().is_some_and(|k| k != "Application") || !is_editor(&e) {
+        if e.hidden
+            || e.no_display
+            || e.terminal
+            || e.kind.as_deref().is_some_and(|k| k != "Application")
+            || !is_editor(&e)
+        {
             continue;
         }
         let Some((program, args)) = runnable(env, &e) else { continue };
@@ -277,7 +317,10 @@ mod tests {
         let env = DetectEnv {
             path: vec![root.join("bin")],
             home: Some(root.join("home")),
-            data_dirs: ["home/.local/share", "flatpak/exports/share", "usr/share", "snapd/desktop"].iter().map(|d| root.join(d)).collect(),
+            data_dirs: ["home/.local/share", "flatpak/exports/share", "usr/share", "snapd/desktop"]
+                .iter()
+                .map(|d| root.join(d))
+                .collect(),
             mime_default: Box::new(|_| None),
             self_exe: Some(root.join("opt/gitvolt/gitvolt")),
         };
@@ -292,63 +335,186 @@ mod tests {
     fn editors_come_from_categories_or_source_mime_types_and_the_rest_are_skipped() {
         let t = tree();
         let (r, home, sys) = (&t.root, t.root.join("home/.local/share"), t.root.join("usr/share"));
-        for p in ["bin/mousepad", "bin/beta", "bin/firefox", "bin/vim", "bin/hidden", "bin/nodisplay", "bin/sysprof", "bin/zz", "opt/gitvolt/gitvolt", "bin/kitty"] {
+        for p in [
+            "bin/mousepad",
+            "bin/beta",
+            "bin/firefox",
+            "bin/vim",
+            "bin/hidden",
+            "bin/nodisplay",
+            "bin/sysprof",
+            "bin/zz",
+            "opt/gitvolt/gitvolt",
+            "bin/kitty",
+        ] {
             executable(&r.join(p));
         }
-        desktop(&sys, "org.xfce.mousepad.desktop", &format!("[Desktop Entry]\nName=Mousepad\nExec=mousepad %U\n{EDITOR}"));
+        desktop(
+            &sys,
+            "org.xfce.mousepad.desktop",
+            &format!("[Desktop Entry]\nName=Mousepad\nExec=mousepad %U\n{EDITOR}"),
+        );
         // No editor category, but it opens source files.
-        desktop(&sys, "beta.desktop", "[Desktop Entry]\nType=Application\nName=Beta Editor\nExec=beta %F\nCategories=Utility;\nMimeType=image/png;text/x-python;\n");
+        desktop(
+            &sys,
+            "beta.desktop",
+            "[Desktop Entry]\nType=Application\nName=Beta Editor\nExec=beta %F\nCategories=Utility;\nMimeType=image/png;text/x-python;\n",
+        );
         // Opens text/plain, but it's a browser.
-        desktop(&sys, "firefox.desktop", "[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox %u\nCategories=Network;WebBrowser;\nMimeType=text/html;text/plain;\n");
+        desktop(
+            &sys,
+            "firefox.desktop",
+            "[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox %u\nCategories=Network;WebBrowser;\nMimeType=text/html;text/plain;\n",
+        );
         // Development alone isn't an editor.
-        desktop(&sys, "org.gnome.Sysprof.desktop", "[Desktop Entry]\nType=Application\nName=Sysprof\nExec=sysprof\nCategories=Development;GTK;\n");
+        desktop(
+            &sys,
+            "org.gnome.Sysprof.desktop",
+            "[Desktop Entry]\nType=Application\nName=Sysprof\nExec=sysprof\nCategories=Development;GTK;\n",
+        );
         // Skipped: terminal-only, NoDisplay, Hidden, a missing TryExec, a missing program, not an
         // application, GitVolt itself (by id and by program).
         desktop(&sys, "vim.desktop", &format!("[Desktop Entry]\nName=Vim\nExec=vim %F\nTerminal=true\n{EDITOR}"));
-        desktop(&sys, "nodisplay.desktop", &format!("[Desktop Entry]\nName=Handler\nExec=nodisplay %u\nNoDisplay=true\n{EDITOR}"));
-        desktop(&sys, "hidden.desktop", &format!("[Desktop Entry]\nName=Hidden\nExec=hidden %u\nHidden=true\n{EDITOR}"));
-        desktop(&sys, "tryexec.desktop", &format!("[Desktop Entry]\nName=Try\nExec=mousepad %F\nTryExec=/nope/try\n{EDITOR}"));
+        desktop(
+            &sys,
+            "nodisplay.desktop",
+            &format!("[Desktop Entry]\nName=Handler\nExec=nodisplay %u\nNoDisplay=true\n{EDITOR}"),
+        );
+        desktop(
+            &sys,
+            "hidden.desktop",
+            &format!("[Desktop Entry]\nName=Hidden\nExec=hidden %u\nHidden=true\n{EDITOR}"),
+        );
+        desktop(
+            &sys,
+            "tryexec.desktop",
+            &format!("[Desktop Entry]\nName=Try\nExec=mousepad %F\nTryExec=/nope/try\n{EDITOR}"),
+        );
         desktop(&sys, "gone.desktop", &format!("[Desktop Entry]\nName=Gone\nExec=/nope/gone %F\n{EDITOR}"));
         desktop(&sys, "link.desktop", "[Desktop Entry]\nType=Link\nName=Link\nURL=https://x\nCategories=TextEditor;\n");
         desktop(&sys, "gitvolt.desktop", &format!("[Desktop Entry]\nName=GitVolt\nExec=mousepad\n{EDITOR}"));
-        desktop(&sys, "bolt-alias.desktop", &format!("[Desktop Entry]\nName=Alias\nExec={}/opt/gitvolt/gitvolt %F\n{EDITOR}", r.display()));
-        desktop(&sys, "kitty-open.desktop", "[Desktop Entry]\nType=Application\nName=kitty\nExec=kitty %U\nCategories=System;TerminalEmulator;\nMimeType=text/*;\n");
+        desktop(
+            &sys,
+            "bolt-alias.desktop",
+            &format!("[Desktop Entry]\nName=Alias\nExec={}/opt/gitvolt/gitvolt %F\n{EDITOR}", r.display()),
+        );
+        desktop(
+            &sys,
+            "kitty-open.desktop",
+            "[Desktop Entry]\nType=Application\nName=kitty\nExec=kitty %U\nCategories=System;TerminalEmulator;\nMimeType=text/*;\n",
+        );
         // A subdirectory's entries have `dir-name` ids.
         desktop(&sys, "vendor/zz.desktop", &format!("[Desktop Entry]\nName=Zz Edit\nExec=zz %f\n{EDITOR}"));
         // Only [Desktop Entry] counts, and the unlocalized Name.
-        desktop(&home, "localized.desktop", &format!("[Desktop Entry]\nName[fr]=Éditeur\nName=Local Edit\nExec=mousepad %F\n{EDITOR}[Desktop Action x]\nName=Other\nExec=nope\n"));
+        desktop(
+            &home,
+            "localized.desktop",
+            &format!(
+                "[Desktop Entry]\nName[fr]=Éditeur\nName=Local Edit\nExec=mousepad %F\n{EDITOR}[Desktop Action x]\nName=Other\nExec=nope\n"
+            ),
+        );
         let found = detect(&t.env);
         let names: Vec<&str> = found.iter().map(|o| o.name.as_str()).collect();
         assert_eq!(names, ["Beta Editor", "Local Edit", "Mousepad", "Zz Edit"], "alphabetical after the known editors");
-        assert_eq!(ids(&found), ["desktop:beta", "desktop:localized", "desktop:org.xfce.mousepad", "desktop:vendor-zz"]);
+        assert_eq!(
+            ids(&found),
+            ["desktop:beta", "desktop:localized", "desktop:org.xfce.mousepad", "desktop:vendor-zz"]
+        );
         assert_eq!(found[2].program(), r.join("bin/mousepad"));
-        assert_eq!(args(&found[2].command(Path::new("/w/a b.txt"), Some(4))), ["/w/a b.txt"], "no line for an unknown editor");
+        assert_eq!(
+            args(&found[2].command(Path::new("/w/a b.txt"), Some(4))),
+            ["/w/a b.txt"],
+            "no line for an unknown editor"
+        );
     }
 
     #[test]
     fn known_editors_are_recognised_whatever_their_packaging_deduplicated_and_sorted_first() {
         let t = tree();
-        let (r, home, flat, sys, snap) = (&t.root, t.root.join("home/.local/share"), t.root.join("flatpak/exports/share"), t.root.join("usr/share"), t.root.join("snapd/desktop"));
-        for p in ["opt/code/code", "usr/bin/flatpak", "snap/bin/phpstorm", "bin/gnome-text-editor", "bin/gedit", "bin/zeditor", "bin/code", "opt/mousepad"] {
+        let (r, home, flat, sys, snap) = (
+            &t.root,
+            t.root.join("home/.local/share"),
+            t.root.join("flatpak/exports/share"),
+            t.root.join("usr/share"),
+            t.root.join("snapd/desktop"),
+        );
+        for p in [
+            "opt/code/code",
+            "usr/bin/flatpak",
+            "snap/bin/phpstorm",
+            "bin/gnome-text-editor",
+            "bin/gedit",
+            "bin/zeditor",
+            "bin/code",
+            "opt/mousepad",
+        ] {
             executable(&r.join(p));
         }
         executable(&r.join("home/.local/share/JetBrains/Toolbox/scripts/phpstorm"));
         executable(&r.join("home/.local/share/JetBrains/Toolbox/apps/webstorm/bin/webstorm"));
         let dev = "Type=Application\nCategories=Development;IDE;\n";
-        desktop(&home, "code.desktop", &format!("[Desktop Entry]\nName=Visual Studio Code\nExec={}/opt/code/code %F\n{dev}", r.display()));
+        desktop(
+            &home,
+            "code.desktop",
+            &format!("[Desktop Entry]\nName=Visual Studio Code\nExec={}/opt/code/code %F\n{dev}", r.display()),
+        );
         // The same apps packaged again: the first data directory's copy wins.
-        desktop(&flat, "com.visualstudio.code.desktop", &format!("[Desktop Entry]\nName=Visual Studio Code\nExec={}/usr/bin/flatpak run --command=code com.visualstudio.code @@ %F @@\n{dev}", r.display()));
-        desktop(&snap, "code_code.desktop", &format!("[Desktop Entry]\nName=Visual Studio Code\nExec=/snap/bin/code %F\n{dev}"));
+        desktop(
+            &flat,
+            "com.visualstudio.code.desktop",
+            &format!(
+                "[Desktop Entry]\nName=Visual Studio Code\nExec={}/usr/bin/flatpak run --command=code com.visualstudio.code @@ %F @@\n{dev}",
+                r.display()
+            ),
+        );
+        desktop(
+            &snap,
+            "code_code.desktop",
+            &format!("[Desktop Entry]\nName=Visual Studio Code\nExec=/snap/bin/code %F\n{dev}"),
+        );
         // A snap PhpStorm and the Toolbox script: the desktop entry is preferred.
-        desktop(&snap, "phpstorm_phpstorm.desktop", &format!("[Desktop Entry]\nName=PhpStorm\nExec={}/snap/bin/phpstorm %f\n{dev}", r.display()));
-        desktop(&home, "jetbrains-webstorm-51c3.desktop", &format!("[Desktop Entry]\nName=WebStorm 2026.2\nExec=\"{}/home/.local/share/JetBrains/Toolbox/apps/webstorm/bin/webstorm\" %u\n{dev}", r.display()));
-        desktop(&sys, "org.gnome.TextEditor.desktop", &format!("[Desktop Entry]\nName=Text Editor\nExec=gnome-text-editor %U\n{EDITOR}MimeType=text/plain;\n"));
+        desktop(
+            &snap,
+            "phpstorm_phpstorm.desktop",
+            &format!("[Desktop Entry]\nName=PhpStorm\nExec={}/snap/bin/phpstorm %f\n{dev}", r.display()),
+        );
+        desktop(
+            &home,
+            "jetbrains-webstorm-51c3.desktop",
+            &format!(
+                "[Desktop Entry]\nName=WebStorm 2026.2\nExec=\"{}/home/.local/share/JetBrains/Toolbox/apps/webstorm/bin/webstorm\" %u\n{dev}",
+                r.display()
+            ),
+        );
+        desktop(
+            &sys,
+            "org.gnome.TextEditor.desktop",
+            &format!("[Desktop Entry]\nName=Text Editor\nExec=gnome-text-editor %U\n{EDITOR}MimeType=text/plain;\n"),
+        );
         // A user override hides the system gedit.
-        desktop(&home, "org.gnome.gedit.desktop", &format!("[Desktop Entry]\nName=gedit\nExec=gedit %U\nHidden=true\n{EDITOR}"));
+        desktop(
+            &home,
+            "org.gnome.gedit.desktop",
+            &format!("[Desktop Entry]\nName=gedit\nExec=gedit %U\nHidden=true\n{EDITOR}"),
+        );
         desktop(&sys, "org.gnome.gedit.desktop", &format!("[Desktop Entry]\nName=gedit\nExec=gedit %U\n{EDITOR}"));
-        desktop(&sys, "org.xfce.mousepad.desktop", &format!("[Desktop Entry]\nName=Mousepad\nExec={}/opt/mousepad %U\n{EDITOR}", r.display()));
+        desktop(
+            &sys,
+            "org.xfce.mousepad.desktop",
+            &format!("[Desktop Entry]\nName=Mousepad\nExec={}/opt/mousepad %U\n{EDITOR}", r.display()),
+        );
         let found = detect(&t.env);
-        assert_eq!(ids(&found), ["vscode", "jetbrains-phpstorm", "jetbrains-webstorm", "zed", "gnome-text-editor", "desktop:org.xfce.mousepad"]);
+        assert_eq!(
+            ids(&found),
+            [
+                "vscode",
+                "jetbrains-phpstorm",
+                "jetbrains-webstorm",
+                "zed",
+                "gnome-text-editor",
+                "desktop:org.xfce.mousepad"
+            ]
+        );
         let names: Vec<&str> = found.iter().map(|o| o.name.as_str()).collect();
         assert_eq!(names, ["VS Code", "PhpStorm", "WebStorm", "Zed", "Text Editor", "Mousepad"]);
         // The .desktop Exec is what runs, with the line where the IDE's CLI takes it.
@@ -370,7 +536,14 @@ mod tests {
         let t = tree();
         let flat = t.root.join("flatpak/exports/share");
         executable(&t.root.join("usr/bin/flatpak"));
-        desktop(&flat, "com.jetbrains.IntelliJ-IDEA-Ultimate.desktop", &format!("[Desktop Entry]\nType=Application\nName=IntelliJ IDEA Ultimate\nExec={}/usr/bin/flatpak run --command=idea com.jetbrains.IntelliJ-IDEA-Ultimate @@u %U @@\nCategories=Development;IDE;\n", t.root.display()));
+        desktop(
+            &flat,
+            "com.jetbrains.IntelliJ-IDEA-Ultimate.desktop",
+            &format!(
+                "[Desktop Entry]\nType=Application\nName=IntelliJ IDEA Ultimate\nExec={}/usr/bin/flatpak run --command=idea com.jetbrains.IntelliJ-IDEA-Ultimate @@u %U @@\nCategories=Development;IDE;\n",
+                t.root.display()
+            ),
+        );
         let found = detect(&t.env);
         assert_eq!(ids(&found), ["jetbrains-idea"]);
         assert_eq!(found[0].name, "IntelliJ IDEA");
@@ -378,7 +551,10 @@ mod tests {
         assert_eq!(c.program, t.root.join("usr/bin/flatpak"));
         // The `@@u … @@`-wrapped file goes in as a `file://` URI, not a bare path, so
         // the document portal can export it into the sandbox.
-        assert_eq!(args(&c), ["run", "--command=idea", "com.jetbrains.IntelliJ-IDEA-Ultimate", "@@u", "file:///w/a.kt", "@@"]);
+        assert_eq!(
+            args(&c),
+            ["run", "--command=idea", "com.jetbrains.IntelliJ-IDEA-Ultimate", "@@u", "file:///w/a.kt", "@@"]
+        );
     }
 
     /// A plain `@@ … @@` span (from `%f`/`%F`) is untouched: only `@@u` spans become URIs.
@@ -387,7 +563,14 @@ mod tests {
         let t = tree();
         let flat = t.root.join("flatpak/exports/share");
         executable(&t.root.join("usr/bin/flatpak"));
-        desktop(&flat, "com.visualstudio.code.desktop", &format!("[Desktop Entry]\nType=Application\nName=Visual Studio Code\nExec={}/usr/bin/flatpak run --command=code com.visualstudio.code @@ %F @@\nCategories=Development;IDE;\n", t.root.display()));
+        desktop(
+            &flat,
+            "com.visualstudio.code.desktop",
+            &format!(
+                "[Desktop Entry]\nType=Application\nName=Visual Studio Code\nExec={}/usr/bin/flatpak run --command=code com.visualstudio.code @@ %F @@\nCategories=Development;IDE;\n",
+                t.root.display()
+            ),
+        );
         let found = detect(&t.env);
         assert_eq!(ids(&found), ["vscode"]);
         let c = found[0].command(Path::new("/w/a.kt"), Some(5));

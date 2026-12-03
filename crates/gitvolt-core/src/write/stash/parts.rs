@@ -1,6 +1,10 @@
 //! A WIP list's part of some paths' changes (`StashPart`): Unstaged's push keeps the staged
 //! part staged (`keep_staged`); Staged's stash is built here (`push_staged`).
 
+use super::merge::{
+    Change, Clash, Pair, TempIndex, changes, commit_like, files_now, merged, pairs, tree_with, write_files,
+};
+use super::{Bytes, StashPart, drop_at, nul_bytes, raw_names, read_text, within};
 use crate::error::{GbError, GbErrorKind};
 use crate::events::ChangeKind;
 use crate::git::{GitCli, GitInvocation};
@@ -8,15 +12,19 @@ use crate::journal::StashMove;
 use crate::write::WriteCx;
 use std::ffi::OsString;
 use std::path::Path;
-use super::{drop_at, nul_bytes, raw_names, read_text, within, Bytes, StashPart};
-use super::merge::{changes, commit_like, files_now, merged, pairs, tree_with, write_files, Change, Clash, Pair, TempIndex};
 
 /// The files under `scope` with unstaged changes, and its untracked files (`stash -u`'s).
 pub(super) async fn unstaged_in(cli: &GitCli, root: &Path, scope: &[Bytes]) -> Result<Vec<Bytes>, GbError> {
     let read = async |args: &[&str]| {
-        let args: Vec<OsString> = args.iter().map(OsString::from).chain(scope.iter().map(|p| crate::platform::osstr::from_vec(p.clone()))).collect();
+        let args: Vec<OsString> = args
+            .iter()
+            .map(OsString::from)
+            .chain(scope.iter().map(|p| crate::platform::osstr::from_vec(p.clone())))
+            .collect();
         let out = cli.run(GitInvocation::new(root, args).env("GIT_LITERAL_PATHSPECS", "1")).await?;
-        Ok::<_, GbError>(out.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(<[u8]>::to_vec).collect::<Vec<_>>())
+        Ok::<_, GbError>(
+            out.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(<[u8]>::to_vec).collect::<Vec<_>>(),
+        )
     };
     // `diff`, not `diff-files`: a file whose stat alone changed isn't listed.
     let mut out = read(&["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-color", "--"]).await?;
@@ -33,17 +41,29 @@ pub(super) async fn unstaged_in(cli: &GitCli, root: &Path, scope: &[Bytes]) -> R
 /// the index before the push (`gone`) is deleted again instead: git's own index part, kept when
 /// narrowing fails, has that file. The stash holds them as its index part, which a Pop finds
 /// staged already (`Route::Rebased`): it brings back the unstaged changes only.
-pub(super) async fn keep_staged(cx: &mut WriteCx<'_>, stash: &str, staged: &[Change], gone: &[Bytes], bits: &[(Bytes, u32)]) -> Result<(), GbError> {
+pub(super) async fn keep_staged(
+    cx: &mut WriteCx<'_>,
+    stash: &str,
+    staged: &[Change],
+    gone: &[Bytes],
+    bits: &[(Bytes, u32)],
+) -> Result<(), GbError> {
     let paths: Vec<Bytes> = staged.iter().map(|(p, _)| p.clone()).filter(|p| !gone.contains(p)).collect();
     if !paths.is_empty() {
         let index = format!("{stash}^2");
-        let inv = cx.git_stash(["checkout", "--no-overlay", index.as_str(), "--pathspec-from-file=-", "--pathspec-file-nul"]).env("GIT_LITERAL_PATHSPECS", "1").stdin(nul_bytes(&paths));
+        let inv = cx
+            .git_stash(["checkout", "--no-overlay", index.as_str(), "--pathspec-from-file=-", "--pathspec-file-nul"])
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .stdin(nul_bytes(&paths));
         cx.run_git(inv).await?;
         keep_bits(cx.root, bits);
     }
     if !gone.is_empty() {
         // git's cleanup wrote HEAD's file back: `rm` (no `-f`) deletes it only while it's HEAD's.
-        let inv = cx.git_stash(["rm", "-q", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"]).env("GIT_LITERAL_PATHSPECS", "1").stdin(nul_bytes(gone));
+        let inv = cx
+            .git_stash(["rm", "-q", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"])
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .stdin(nul_bytes(gone));
         cx.run_git(inv).await?;
     }
     Ok(())
@@ -103,7 +123,11 @@ pub(super) fn keep_bits(root: &Path, bits: &[(Bytes, u32)]) {
 /// HEAD; each file is merged from its staged version to HEAD's, keeping its unstaged edits, and
 /// unstaged. Every file is merged before anything changes: a clash refuses, nothing stashed.
 /// The commits' identity and message are those of git's `stash create`, run first.
-pub(super) async fn push_staged(cx: &mut WriteCx<'_>, message: &str, scope: &[Bytes]) -> Result<Option<(String, String)>, GbError> {
+pub(super) async fn push_staged(
+    cx: &mut WriteCx<'_>,
+    message: &str,
+    scope: &[Bytes],
+) -> Result<Option<(String, String)>, GbError> {
     let (cli, root) = (&cx.api.cli, cx.root);
     let Ok(head) = read_text(cli, root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"]).await else {
         return Err(GbError::new(GbErrorKind::InvalidInput, "You do not have the initial commit yet"));
@@ -111,7 +135,11 @@ pub(super) async fn push_staged(cx: &mut WriteCx<'_>, message: &str, scope: &[By
     if !raw_names(cli, root, &["ls-files", "-u", "-z"]).await?.is_empty() {
         return Err(GbError::new(GbErrorKind::InvalidInput, "Resolve the conflicted files first"));
     }
-    let both: Vec<Pair> = pairs(cli, root, &["diff-index", "--cached", "-r", "-z", "--no-renames", &head]).await?.into_iter().filter(|(p, _, _)| within(p, scope)).collect();
+    let both: Vec<Pair> = pairs(cli, root, &["diff-index", "--cached", "-r", "-z", "--no-renames", &head])
+        .await?
+        .into_iter()
+        .filter(|(p, _, _)| within(p, scope))
+        .collect();
     if both.is_empty() {
         return Ok(None);
     }
@@ -159,7 +187,13 @@ pub(super) async fn push_staged(cx: &mut WriteCx<'_>, message: &str, scope: &[By
     // From here a failure puts back what changed and drops the stash: nothing is stashed.
     if let Err(e) = write_files(cx, &temp, &left).await {
         unstash(cx, &stash).await;
-        return Err(GbError { message: format!("The staged changes couldn't be taken out of the files ({}); nothing was stashed", e.message), ..e });
+        return Err(GbError {
+            message: format!(
+                "The staged changes couldn't be taken out of the files ({}); nothing was stashed",
+                e.message
+            ),
+            ..e
+        });
     }
     cx.partial = true;
     cx.touch(ChangeKind::Worktree);
@@ -170,11 +204,28 @@ pub(super) async fn push_staged(cx: &mut WriteCx<'_>, message: &str, scope: &[By
             // Both are in the stash: the files' unstaged edits, the index its staged changes.
             Err(put) => {
                 tracing::warn!(target: "gitvolt_core::write", "putting the staged changes back in the files: {put}");
-                cx.record_stash(StashMove { oid: stash, message: subject, created: true, without_index: false, paths: None, part: Some(StashPart::Staged), added: None })?;
-                return Err(GbError { message: format!("The staged changes are stashed and out of the files, but still staged ({}): unstage them, or Undo", e.message), ..e });
+                cx.record_stash(StashMove {
+                    oid: stash,
+                    message: subject,
+                    created: true,
+                    without_index: false,
+                    paths: None,
+                    part: Some(StashPart::Staged),
+                    added: None,
+                })?;
+                return Err(GbError {
+                    message: format!(
+                        "The staged changes are stashed and out of the files, but still staged ({}): unstage them, or Undo",
+                        e.message
+                    ),
+                    ..e
+                });
             }
         }
-        return Err(GbError { message: format!("The staged changes couldn't be unstaged ({}); nothing was stashed", e.message), ..e });
+        return Err(GbError {
+            message: format!("The staged changes couldn't be unstaged ({}); nothing was stashed", e.message),
+            ..e
+        });
     }
     cx.touch(ChangeKind::Index);
     Ok(Some((stash, subject)))
@@ -189,11 +240,19 @@ async fn refusal(cx: &WriteCx<'_>, path: &[u8], staged: bool, in_head: bool, cla
         Clash::Binary => format!("{name} is a binary file with unstaged edits"),
         Clash::Link => format!("{name} is a symbolic link with an unstaged change"),
         Clash::Kind => format!("{name} has an unstaged change between a file and a symbolic link"),
-        Clash::Submodule => return GbError::new(GbErrorKind::Conflict, format!("Can't stash the staged changes alone: {name} is a submodule. Nothing was stashed")),
+        Clash::Submodule => {
+            return GbError::new(
+                GbErrorKind::Conflict,
+                format!("Can't stash the staged changes alone: {name} is a submodule. Nothing was stashed"),
+            );
+        }
         Clash::Whole if !staged => format!("{name} is staged as deleted, but there's a file there again"),
         Clash::Whole if !in_head => {
             // A rename's new side, or a new file: the edits would have no file to stay in.
-            let listed = raw_names(&cx.api.cli, cx.root, &["diff-index", "--cached", "-M", "--name-status", "-z", "HEAD"]).await.unwrap_or_default();
+            let listed =
+                raw_names(&cx.api.cli, cx.root, &["diff-index", "--cached", "-M", "--name-status", "-z", "HEAD"])
+                    .await
+                    .unwrap_or_default();
             // `<status>`, `<path>`, and a rename's (or copy's) new path.
             let (mut it, mut renamed) = (listed.iter(), false);
             while let (Some(status), Some(_)) = (it.next(), it.next()) {
@@ -206,13 +265,21 @@ async fn refusal(cx: &WriteCx<'_>, path: &[u8], staged: bool, in_head: bool, cla
         }
         Clash::Whole => format!("{name} is deleted, unstaged"),
     };
-    GbError::new(GbErrorKind::Conflict, format!("Can't stash the staged changes alone: {why}. Stash its unstaged changes first, or stage them. Nothing was stashed"))
+    GbError::new(
+        GbErrorKind::Conflict,
+        format!(
+            "Can't stash the staged changes alone: {why}. Stash its unstaged changes first, or stage them. Nothing was stashed"
+        ),
+    )
 }
 
 /// `git reset -q -- <paths>`, retrying a moment on another process's `index.lock`.
 async fn unstage(cx: &mut WriteCx<'_>, paths: &[Bytes]) -> Result<(), GbError> {
     for tries in 1.. {
-        let inv = cx.git_stash(["reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"]).env("GIT_LITERAL_PATHSPECS", "1").stdin(nul_bytes(paths));
+        let inv = cx
+            .git_stash(["reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"])
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .stdin(nul_bytes(paths));
         match cx.run_git(inv).await {
             Ok(_) => return Ok(()),
             Err(_) if tries < 5 => tokio::time::sleep(std::time::Duration::from_millis(100 * tries)).await,
@@ -232,13 +299,23 @@ async fn unstash(cx: &mut WriteCx<'_>, oid: &str) {
 /// Stages `gone`'s deletions again, retrying a moment on another process's `index.lock`.
 pub(super) async fn stage_deletions(cx: &mut WriteCx<'_>, gone: &[Bytes]) -> Result<(), GbError> {
     for tries in 1.. {
-        let inv = cx.git_stash(["rm", "--cached", "-q", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"]).env("GIT_LITERAL_PATHSPECS", "1").stdin(nul_bytes(gone));
+        let inv = cx
+            .git_stash(["rm", "--cached", "-q", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"])
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .stdin(nul_bytes(gone));
         match cx.run_git(inv).await {
             Ok(_) => return Ok(()),
             Err(_) if tries < 5 => tokio::time::sleep(std::time::Duration::from_millis(100 * tries)).await,
             Err(e) => {
                 let names: Vec<_> = gone.iter().map(|p| String::from_utf8_lossy(p)).collect();
-                return Err(GbError { message: format!("The deletion of {} is no longer staged; stage it again ({})", names.join(", "), e.message), ..e });
+                return Err(GbError {
+                    message: format!(
+                        "The deletion of {} is no longer staged; stage it again ({})",
+                        names.join(", "),
+                        e.message
+                    ),
+                    ..e
+                });
             }
         }
     }

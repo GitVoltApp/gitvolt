@@ -149,7 +149,13 @@ pub struct ForgeCache {
 
 impl ForgeCache {
     pub fn new(clock: Clock) -> Self {
-        Self { clock, dir: Mutex::default(), projects: Mutex::default(), written: Mutex::default(), serialized: Default::default() }
+        Self {
+            clock,
+            dir: Mutex::default(),
+            projects: Mutex::default(),
+            written: Mutex::default(),
+            serialized: Default::default(),
+        }
     }
 
     fn now(&self) -> i64 {
@@ -210,7 +216,13 @@ impl ForgeCache {
         let Ok(mut bytes) = serde_json::to_vec(&c) else { return };
         // The time alone changing isn't a change.
         let hash = hash_of(&bytes);
-        if self.written.lock().expect("forge cache poisoned").get(key).is_some_and(|(h, at)| *h == hash && now.saturating_sub(*at) < REWRITE_SECS) {
+        if self
+            .written
+            .lock()
+            .expect("forge cache poisoned")
+            .get(key)
+            .is_some_and(|(h, at)| *h == hash && now.saturating_sub(*at) < REWRITE_SECS)
+        {
             return;
         }
         c.saved_at = now;
@@ -238,7 +250,12 @@ impl ForgeCache {
     /// `REWRITE_SECS` old (written again so it doesn't age out in use) or was never written.
     pub fn renew(&self, key: &CacheKey) {
         let now = self.now();
-        let due = self.written.lock().expect("forge cache poisoned").get(key).is_none_or(|(_, at)| now.saturating_sub(*at) >= REWRITE_SECS);
+        let due = self
+            .written
+            .lock()
+            .expect("forge cache poisoned")
+            .get(key)
+            .is_none_or(|(_, at)| now.saturating_sub(*at) >= REWRITE_SECS);
         if due {
             self.save(key);
         }
@@ -309,7 +326,10 @@ fn prune(dir: &Path, now: i64) {
         for a in accounts.flatten() {
             let Ok(files) = std::fs::read_dir(a.path()) else { continue };
             for f in files.flatten() {
-                let stale = std::fs::read(f.path()).ok().and_then(|b| serde_json::from_slice::<ProjectCache>(&b).ok()).is_none_or(|c| c.version != CACHE_VERSION || now.saturating_sub(c.saved_at) >= TTL_SECS);
+                let stale = std::fs::read(f.path())
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<ProjectCache>(&b).ok())
+                    .is_none_or(|c| c.version != CACHE_VERSION || now.saturating_sub(c.saved_at) >= TTL_SECS);
                 if stale {
                     let _ = std::fs::remove_file(f.path());
                 }
@@ -385,7 +405,10 @@ mod tests {
         c.with(&second, |p| p.open_refs.insert("second".into()));
         c.save(&first);
         c.save(&second);
-        let (first_dir, second_dir) = (tmp.path().join("default").join("gitlab.example.com"), tmp.path().join("default").join("gitlab.example.com%232"));
+        let (first_dir, second_dir) = (
+            tmp.path().join("default").join("gitlab.example.com"),
+            tmp.path().join("default").join("gitlab.example.com%232"),
+        );
         assert!(first_dir.join("group%2Fsub%2Fproject.json").is_file());
         assert!(second_dir.join("group%2Fproject.json").is_file());
         c.drop_account(&second_account);
@@ -403,8 +426,20 @@ mod tests {
 
     #[test]
     fn a_file_too_big_drops_its_stored_responses_first() {
-        let mut c = ProjectCache { lists: BTreeMap::from([("all".to_string(), StoredList { mrs: vec![], fetched_at: 1 })]), ..Default::default() };
-        c.responses = (0..3).map(|i| StoredResponse { key: format!("k{i}"), etag: "e".into(), body: "x".repeat(MAX_FILE_BYTES / 2), next_page: None, last_page: None, poll_interval_secs: None }).collect();
+        let mut c = ProjectCache {
+            lists: BTreeMap::from([("all".to_string(), StoredList { mrs: vec![], fetched_at: 1 })]),
+            ..Default::default()
+        };
+        c.responses = (0..3)
+            .map(|i| StoredResponse {
+                key: format!("k{i}"),
+                etag: "e".into(),
+                body: "x".repeat(MAX_FILE_BYTES / 2),
+                next_page: None,
+                last_page: None,
+                poll_interval_secs: None,
+            })
+            .collect();
         shrink(&mut c);
         assert!(serde_json::to_vec(&c).unwrap().len() <= MAX_FILE_BYTES);
         assert_eq!((c.responses.len(), c.lists.len()), (1, 1));
@@ -413,7 +448,14 @@ mod tests {
     /// A big open list (long descriptions) is kept over smaller responses: the lookups go first.
     #[test]
     fn a_file_too_big_keeps_the_open_list_over_the_other_responses() {
-        let response = |key: &str, n: usize| StoredResponse { key: key.into(), etag: "e".into(), body: "x".repeat(n), next_page: None, last_page: None, poll_interval_secs: None };
+        let response = |key: &str, n: usize| StoredResponse {
+            key: key.into(),
+            etag: "e".into(),
+            body: "x".repeat(n),
+            next_page: None,
+            last_page: None,
+            poll_interval_secs: None,
+        };
         let responses = vec![
             response("https://h/api/v4/projects/1/merge_requests?state=opened&per_page=100", MAX_FILE_BYTES / 2),
             response("https://h/api/v4/projects/1/merge_requests?source_branch=a&state=all", MAX_FILE_BYTES / 3),
@@ -422,7 +464,13 @@ mod tests {
         let mut c = ProjectCache { responses, ..Default::default() };
         shrink(&mut c);
         let kept: Vec<&str> = c.responses.iter().map(|r| r.key.as_str()).collect();
-        assert_eq!(kept, ["https://h/api/v4/projects/1/merge_requests?source_branch=b&state=all", "https://h/api/v4/projects/1/merge_requests?state=opened&per_page=100"]);
+        assert_eq!(
+            kept,
+            [
+                "https://h/api/v4/projects/1/merge_requests?source_branch=b&state=all",
+                "https://h/api/v4/projects/1/merge_requests?state=opened&per_page=100"
+            ]
+        );
     }
 
     #[test]

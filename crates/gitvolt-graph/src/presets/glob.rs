@@ -44,5 +44,9 @@ pub(crate) fn glob_match(pattern: &str, text: &str) -> bool {
 /// name or one of its remote refs as `remote/name` (`origin/*`).
 pub(crate) fn name_matches(patterns: &str, unit: &BranchUnit) -> bool {
     let remote_names = || unit.refs.iter().filter_map(|r| r.strip_prefix("refs/remotes/"));
-    patterns.split(',').map(str::trim).filter(|p| !p.is_empty()).any(|p| glob_match(p, &unit.name) || remote_names().any(|r| glob_match(p, r)))
+    patterns
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .any(|p| glob_match(p, &unit.name) || remote_names().any(|r| glob_match(p, r)))
 }

@@ -1,12 +1,12 @@
 //! What a graph is built from, as plain data: the caller reads it from the repository (gix in the
 //! core, isomorphic-git in the website demo, which sends it as JSON).
 
+use crate::Oid;
 use crate::payload::{HostKind, InProgress, TagAnnotation, WipCounts};
 use crate::view::ViewSpec;
-use crate::Oid;
 use serde::Deserialize;
-use ts_rs::TS;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use ts_rs::TS;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -161,7 +161,12 @@ impl GraphInput {
     /// The open worktree's HEAD: the active worktree's, else the handle's own.
     pub(crate) fn open_head(&self) -> HeadIn {
         match self.active.as_deref().and_then(|a| self.worktrees.iter().find(|w| w.canonical == a)) {
-            Some(w) => HeadIn { branch: w.branch.clone(), target: w.head, detached: w.branch.is_none() && w.head.is_some(), unborn: w.head.is_none() },
+            Some(w) => HeadIn {
+                branch: w.branch.clone(),
+                target: w.head,
+                detached: w.branch.is_none() && w.head.is_some(),
+                unborn: w.head.is_none(),
+            },
             None => self.refs.head.clone(),
         }
     }
@@ -211,7 +216,10 @@ mod tests {
                 "worktrees": [{{"path": "/demo/x", "canonical": "/demo/x", "head": "{a}", "branch": "refs/heads/main", "isMain": true, "bare": false, "prunable": false, "locked": false}}]}}"#
         );
         let r: GraphRequest = serde_json::from_str(&json).unwrap();
-        assert_eq!((r.limit, r.input.workdir.as_str(), r.input.no_pin, r.input.active.clone()), (5, "/demo/x", true, None));
+        assert_eq!(
+            (r.limit, r.input.workdir.as_str(), r.input.no_pin, r.input.active.clone()),
+            (5, "/demo/x", true, None)
+        );
         assert_eq!(r.input.wip, [(0, WipCounts { modified: 2, ..Default::default() })]);
         assert_eq!(r.input.refs.refs[0].kind, RefKind::Remote { remote: "origin".into() });
         assert_eq!(r.input.refs.refs[1].kind, RefKind::Tag);

@@ -33,11 +33,7 @@ pub const APPLICATION_NAME: &str = "GitVolt";
 ///
 /// `get` reads the process environment (a snapshot in tests).
 pub fn input_method_env(get: impl Fn(&str) -> Option<OsString>) -> Vec<(&'static str, &'static str)> {
-    if get(IBUS_SYNC_OPT_IN).is_some_and(|v| v == "1") {
-        vec![(IBUS_SYNC, "1")]
-    } else {
-        vec![]
-    }
+    if get(IBUS_SYNC_OPT_IN).is_some_and(|v| v == "1") { vec![(IBUS_SYNC, "1")] } else { vec![] }
 }
 
 const IBUS_SYNC: &str = "IBUS_ENABLE_SYNC_MODE";

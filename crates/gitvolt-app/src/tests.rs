@@ -8,7 +8,10 @@ fn ipc_replies_are_json_or_raw_bytes() {
     use tauri::ipc::{InvokeResponseBody, IpcResponse};
     let body = |r: Reply| ipc_reply(r).body().unwrap();
     match body(Reply::Json(serde_json::json!({"size": 4, "raw": true}))) {
-        InvokeResponseBody::Json(text) => assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap(), serde_json::json!({"size": 4, "raw": true})),
+        InvokeResponseBody::Json(text) => assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            serde_json::json!({"size": 4, "raw": true})
+        ),
         InvokeResponseBody::Raw(_) => panic!("JSON sent as bytes"),
     }
     let png = b"\x89PNG\r\n\x1a\n\0\xff".to_vec();
@@ -33,7 +36,10 @@ fn askpass_comes_before_the_instance_check_and_a_forwarded_launch_exits_0() {
     assert_eq!(startup(|| None, claim).err(), Some(0));
     assert!(claimed.get());
     assert!(matches!(startup(|| None, || Claim::Unguarded(None)), Ok(Claim::Unguarded(None))));
-    assert!(matches!(startup(|| None, || Claim::Unguarded(Some("no runtime dir".into()))), Ok(Claim::Unguarded(Some(_)))));
+    assert!(matches!(
+        startup(|| None, || Claim::Unguarded(Some("no runtime dir".into()))),
+        Ok(Claim::Unguarded(Some(_)))
+    ));
     let rt = std::env::temp_dir().join(format!("gitvolt-app-instance-{}", std::process::id()));
     std::fs::create_dir_all(&rt).unwrap();
     let first = startup(|| None, || instance::claim(&rt, &rt.join("cfg"), None));
@@ -50,7 +56,11 @@ fn askpass_comes_before_the_instance_check_and_a_forwarded_launch_exits_0() {
 #[test]
 fn chromium_requests_to_google_services_are_off() {
     let cef = format!("{:?}", cef_runtime());
-    for switch in ["\"--disable-component-update\", None", "\"--disable-background-networking\", None", "\"--host-resolver-rules\", Some(\"MAP * ~NOTFOUND, EXCLUDE localhost\")"] {
+    for switch in [
+        "\"--disable-component-update\", None",
+        "\"--disable-background-networking\", None",
+        "\"--host-resolver-rules\", Some(\"MAP * ~NOTFOUND, EXCLUDE localhost\")",
+    ] {
         assert!(cef.contains(switch), "{switch} in {cef}");
     }
     for pref in ["(\"safebrowsing.enabled\", Bool(false))", "(\"net.network_prediction_options\", Number(2))"] {
@@ -100,7 +110,11 @@ fn spell_check_uses_the_bundled_english_dictionary() {
     let cef = format!("{:?}", cef_runtime());
     let ours = Path::new(env!("CARGO_MANIFEST_DIR")).join("dictionaries").join(DICTIONARY);
     assert!(cef.contains(&format!("bundled_dictionaries: [{:?}]", ours)), "{ours:?} in {cef}");
-    for pref in ["(\"spellcheck.dictionaries\", Array [String(\"en-US\")])", "(\"browser.enable_spellchecking\", Bool(true))", "(\"spellcheck.use_spelling_service\", Bool(false))"] {
+    for pref in [
+        "(\"spellcheck.dictionaries\", Array [String(\"en-US\")])",
+        "(\"browser.enable_spellchecking\", Bool(true))",
+        "(\"spellcheck.use_spelling_service\", Bool(false))",
+    ] {
         assert!(cef.contains(pref), "{pref} in {cef}");
     }
 }
@@ -134,7 +148,8 @@ fn the_dictionary_beside_the_binary_comes_first() {
 #[test]
 fn the_resources_are_beside_the_binary_or_in_the_bundles_resources() {
     let exe = Path::new("/x/GitVolt.app/Contents/MacOS/GitVolt");
-    let want = if cfg!(target_os = "macos") { "/x/GitVolt.app/Contents/Resources" } else { "/x/GitVolt.app/Contents/MacOS" };
+    let want =
+        if cfg!(target_os = "macos") { "/x/GitVolt.app/Contents/Resources" } else { "/x/GitVolt.app/Contents/MacOS" };
     assert_eq!(resources_dir(exe), Some(PathBuf::from(want)));
 }
 
@@ -147,7 +162,13 @@ fn only_folders_handed_over_by_file_url_open() {
     std::fs::write(&file, "x").unwrap();
     let url = |p: &Path| tauri::Url::from_file_path(p).unwrap();
     let folder: tauri::Url = format!("{}/", url(&dir)).parse().unwrap();
-    let urls = [folder, url(&file), url(&dir.join("gone")), "https://example.com/repo".parse().unwrap(), "gitvolt://open".parse().unwrap()];
+    let urls = [
+        folder,
+        url(&file),
+        url(&dir.join("gone")),
+        "https://example.com/repo".parse().unwrap(),
+        "gitvolt://open".parse().unwrap(),
+    ];
     let got = opened_folders(&urls);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(got, [dir]);
@@ -166,7 +187,11 @@ async fn open_url_goes_through_the_child_env_hook() {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let out = bin.join("out");
-    std::fs::write(bin.join("xdg-open"), format!("#!/bin/sh\nprintf '%s|%s' \"$1\" \"${{GDK_BACKEND-unset}}\" > '{}'\n", out.display())).unwrap();
+    std::fs::write(
+        bin.join("xdg-open"),
+        format!("#!/bin/sh\nprintf '%s|%s' \"$1\" \"${{GDK_BACKEND-unset}}\" > '{}'\n", out.display()),
+    )
+    .unwrap();
     gitvolt_core::platform::fs::set_mode(bin.join("xdg-open"), 0o755).unwrap();
 
     let session = desktop::EnvSnapshot::capture(|k| (k == "GDK_BACKEND").then(|| OsString::from("wayland")));
@@ -217,7 +242,8 @@ fn an_opener_launch_gets_the_sessions_own_environment_back() {
     let dir = std::env::temp_dir().join(format!("gitvolt-app-launch-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("env");
-    let script = format!("printf '%s|%s' \"${{GDK_BACKEND-unset}}\" \"${{IBUS_ENABLE_SYNC_MODE-unset}}\" > '{}'", out.display());
+    let script =
+        format!("printf '%s|%s' \"${{GDK_BACKEND-unset}}\" \"${{IBUS_ENABLE_SYNC_MODE-unset}}\" > '{}'", out.display());
     launcher(hook, None)(&LaunchCommand { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()] }).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut got = String::new();
@@ -249,8 +275,12 @@ async fn an_opener_launch_starts_from_the_login_shells_environment() {
     let dir = std::env::temp_dir().join(format!("gitvolt-app-login-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("env");
-    let script = format!("printf '%s|%s|%s' \"${{GB_FROM_LOGIN-unset}}\" \"${{GDK_BACKEND-unset}}\" \"${{CARGO_PKG_NAME-unset}}\" > '{}'", out.display());
-    launcher(hook, Some(shell))(&LaunchCommand { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()] }).unwrap();
+    let script = format!(
+        "printf '%s|%s|%s' \"${{GB_FROM_LOGIN-unset}}\" \"${{GDK_BACKEND-unset}}\" \"${{CARGO_PKG_NAME-unset}}\" > '{}'",
+        out.display()
+    );
+    launcher(hook, Some(shell))(&LaunchCommand { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()] })
+        .unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut got = String::new();
     while std::time::Instant::now() < deadline {

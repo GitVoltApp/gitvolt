@@ -1,11 +1,11 @@
 //! The request log (Debug → Requests) and the log line of a failed write.
 
+#[cfg(test)]
+use super::Request;
+use super::{Api, Reply};
 use crate::error::{GbError, GbErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use super::{Api, Reply};
-#[cfg(test)]
-use super::Request;
 
 /// A logged request's error message, at most (bytes).
 pub(super) const REQUEST_ERROR_LIMIT: usize = 2000;
@@ -25,8 +25,10 @@ pub(super) fn name_in(debug: &str) -> String {
 /// A write request's repository id and worktree, read from its Debug text (writes name them
 /// `repo: 3` and `worktree: "/abs/path"`): what a failure's message is made relative to.
 pub(super) fn write_scope(debug: &str) -> (Option<u32>, Option<PathBuf>) {
-    static REPO: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\brepo: (\d+)").unwrap());
-    static WORKTREE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r#"\bworktree: (?:Some\()?"((?:[^"\\]|\\.)*)""#).unwrap());
+    static REPO: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\brepo: (\d+)").unwrap());
+    static WORKTREE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r#"\bworktree: (?:Some\()?"((?:[^"\\]|\\.)*)""#).unwrap());
     let repo = REPO.captures(debug).and_then(|c| c[1].parse().ok());
     let worktree = WORKTREE.captures(debug).map(|c| PathBuf::from(c[1].replace("\\\"", "\"").replace("\\\\", "\\")));
     (repo, worktree)
@@ -81,7 +83,15 @@ pub(super) fn wire_method(variant: &str) -> String {
 impl Api {
     /// One request in the request log: its method, identifying params (`params_summary`: no
     /// token, body or content), timing, outcome and the git commands it ran.
-    pub(super) fn record_request(&self, variant: &str, debug: &str, started: Instant, started_ms: i64, res: &Result<Reply, GbError>, commands: Vec<u64>) {
+    pub(super) fn record_request(
+        &self,
+        variant: &str,
+        debug: &str,
+        started: Instant,
+        started_ms: i64,
+        res: &Result<Reply, GbError>,
+        commands: Vec<u64>,
+    ) {
         let err = res.as_ref().err();
         self.requests.push(crate::log::RequestLogEntry {
             id: self.requests.next_id(),
@@ -90,7 +100,9 @@ impl Api {
             started_ms,
             duration_ms: started.elapsed().as_micros() as f64 / 1000.0,
             error: err.map(|e| e.kind),
-            error_message: err.map(|e| crate::log::truncate_utf8(&crate::redact::redact(&e.message), REQUEST_ERROR_LIMIT).to_string()),
+            error_message: err.map(|e| {
+                crate::log::truncate_utf8(&crate::redact::redact(&e.message), REQUEST_ERROR_LIMIT).to_string()
+            }),
             commands,
         });
     }
@@ -103,7 +115,11 @@ impl Api {
         let (repo, worktree) = write_scope(debug);
         let handle = repo.and_then(|id| self.handle(id).ok());
         let roots: Vec<PathBuf> = worktree.into_iter().chain(handle.as_ref().map(|h| h.workdir.clone())).collect();
-        let message = relative_message(crate::log::truncate_utf8(&e.message, crate::log::STDERR_LOG_LIMIT), &roots, handle.as_ref().map(|h| h.common_dir.as_path()));
+        let message = relative_message(
+            crate::log::truncate_utf8(&e.message, crate::log::STDERR_LOG_LIMIT),
+            &roots,
+            handle.as_ref().map(|h| h.common_dir.as_path()),
+        );
         if e.kind == GbErrorKind::Cancelled {
             tracing::info!(target: "gitvolt_core::write", method = %method, kind = %kind, "write cancelled: {message}");
         } else {

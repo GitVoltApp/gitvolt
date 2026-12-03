@@ -1,5 +1,5 @@
 use crate::log::CommandLog;
-use crate::testing::{isolated_git_env, TestRepo};
+use crate::testing::{TestRepo, isolated_git_env};
 use std::sync::Arc;
 
 fn cli() -> super::super::git::GitCli {
@@ -33,7 +33,10 @@ async fn parses_weird_paths_and_renames() {
     let untracked = entries.iter().find(|e| e.path == "a\nb.txt").unwrap();
     assert_eq!(untracked.kind, super::EntryKind::Untracked);
 
-    assert_eq!(super::summarize(&entries), super::WipCounts { modified: 1, added: 2, deleted: 1, renamed: 1, conflicted: 0 });
+    assert_eq!(
+        super::summarize(&entries),
+        super::WipCounts { modified: 1, added: 2, deleted: 1, renamed: 1, conflicted: 0 }
+    );
 }
 
 #[tokio::test]
@@ -141,7 +144,10 @@ async fn no_refresh_while_a_write_runs_or_a_sequence_is_under_way() {
     assert!(reading.is_some());
     let write = writes.acquire();
     tokio::pin!(write);
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(50), &mut write).await.is_err(), "a write waits for a refresh running");
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(50), &mut write).await.is_err(),
+        "a write waits for a refresh running"
+    );
     drop(reading);
     let guard = write.await;
     assert!(crate::write::queue::RefreshPermit::try_read(&writes.refresh_gate).is_none(), "none while a write runs");
@@ -184,7 +190,11 @@ async fn reads_of_a_worktree_share_a_status_started_late_enough() {
     let statuses = || log.entries().iter().filter(|e| e.args.iter().any(|a| a == "status")).count();
     let wip = crate::snapshot::WipCache::default();
     let since = wip.now();
-    let (a, b) = futures_util::future::join(wip.read_status(&cli, r.path(), since, true), wip.read_status(&cli, r.path(), since, true)).await;
+    let (a, b) = futures_util::future::join(
+        wip.read_status(&cli, r.path(), since, true),
+        wip.read_status(&cli, r.path(), since, true),
+    )
+    .await;
     assert_eq!(a.unwrap().stamp, b.unwrap().stamp, "the same read");
     assert_eq!(statuses(), 1);
     let first = wip.read_status(&cli, r.path(), wip.now(), true);
@@ -202,7 +212,8 @@ async fn reads_of_a_worktree_share_a_status_started_late_enough() {
 #[test]
 fn ignores_headers_and_handles_unmerged_record() {
     let h = "0".repeat(40);
-    let raw = format!("# branch.oid {h}\0# branch.head main\0u UU N... 100644 100644 100644 100644 {h} {h} {h} x y.txt\0");
+    let raw =
+        format!("# branch.oid {h}\0# branch.head main\0u UU N... 100644 100644 100644 100644 {h} {h} {h} x y.txt\0");
     let e = super::parse_porcelain_v2(raw.as_bytes());
     assert_eq!(e.len(), 1);
     assert_eq!(e[0].path, "x y.txt");
@@ -213,7 +224,9 @@ fn ignores_headers_and_handles_unmerged_record() {
 #[test]
 fn reads_a_submodules_state_field() {
     let h = "0".repeat(40);
-    let raw = format!("1 .M SCMU 160000 160000 160000 {h} {h} vendor/lib\x001 .M S.M. 160000 160000 160000 {h} {h} vendor/other\x001 .M N... 100644 100644 100644 {h} {h} a.txt\0");
+    let raw = format!(
+        "1 .M SCMU 160000 160000 160000 {h} {h} vendor/lib\x001 .M S.M. 160000 160000 160000 {h} {h} vendor/other\x001 .M N... 100644 100644 100644 {h} {h} a.txt\0"
+    );
     let e = super::parse_porcelain_v2(raw.as_bytes());
     assert_eq!(e[0].submodule, Some(super::SubmoduleFlags { commit: true, modified: true, untracked: true }));
     assert_eq!(e[1].submodule, Some(super::SubmoduleFlags { commit: false, modified: true, untracked: false }));

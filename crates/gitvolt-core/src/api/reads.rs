@@ -1,19 +1,23 @@
 //! The read requests' handlers: the graph, commits, file lists and diffs, the sidebar, LFS
 //! and the staging tools' reads.
 
-use crate::blob::{diff_contents_renamed, safe_join, worktree_attrs, Side};
+use super::{Api, Bytes, RepoHandle, blocking};
+use crate::blob::{Side, diff_contents_renamed, safe_join, worktree_attrs};
 use crate::commit::{parse_commit, parse_oid, read_commit_message};
 use crate::details::{commit_details, read_commit, remotes};
-use crate::diff::{file_list, DiffSpec};
+use crate::diff::{DiffSpec, file_list};
 use crate::error::{GbError, GbErrorKind};
 use crate::hunks::HunksPayload;
 use crate::lfs::LfsStatusPayload;
-use crate::payload::{BlobSource, CommitDetailsPayload, CommitMessage, DiffContentsPayload, FileListPayload, HexDumpPayload, RemotePayload, SignaturePayload};
+use crate::payload::{
+    BlobSource, CommitDetailsPayload, CommitMessage, DiffContentsPayload, FileListPayload, HexDumpPayload,
+    RemotePayload, SignaturePayload,
+};
 use crate::settings::PinSetting;
 use crate::shelldata::{LastPushPayload, RepoInfoPayload, SidebarPayload};
 use crate::signature::signature_status;
-use crate::snapshot::{build_graph_with_text, BuildOptions};
-use crate::tree::{tree_files, PathKind};
+use crate::snapshot::{BuildOptions, build_graph_with_text};
+use crate::tree::{PathKind, tree_files};
 use crate::write::commit::CommitIdentity;
 use crate::write::stage_patch::SelectionLines;
 use crate::write::types::StagingUndoState;
@@ -21,7 +25,6 @@ use gitvolt_graph::{GraphPayload, PresetPreview, RevealPayload};
 use serde::Serialize;
 use std::path::Path;
 use std::sync::Arc;
-use super::{blocking, Api, Bytes, RepoHandle};
 use ts_rs::TS;
 
 /// `graph`'s reply: the plain payload, or with `since` the versioned `GraphReply`, serialized
@@ -41,10 +44,16 @@ pub(super) fn merge_base(repo: &gix::Repository, a: &str, b: &str) -> Result<Opt
     let oid = |s: &str| -> Result<gix::ObjectId, GbError> {
         let s = s.trim();
         if s.starts_with("refs/") {
-            let mut r = repo.find_reference(s).map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{s} doesn't exist")))?;
-            return r.peel_to_id().map(|id| id.detach()).map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{s} doesn't point at a commit")));
+            let mut r = repo
+                .find_reference(s)
+                .map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{s} doesn't exist")))?;
+            return r
+                .peel_to_id()
+                .map(|id| id.detach())
+                .map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{s} doesn't point at a commit")));
         }
-        gix::ObjectId::from_hex(s.as_bytes()).map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("{s} isn't a commit id")))
+        gix::ObjectId::from_hex(s.as_bytes())
+            .map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("{s} isn't a commit id")))
     };
     let (a, b) = (oid(a)?, oid(b)?);
     Ok(repo.merge_base(a, b).ok().flatten().map(|m| m.detach().to_string()))
@@ -54,11 +63,20 @@ impl Api {
     /// How the graph reads (`graph`, `graphReveal`, `branchPresetPreview`, `graphHiddenOwner`)
     /// lay `h` out: the window, the pin, the active worktree and the forks, and the view with
     /// `now` filled in. `rescan` is left off.
-    pub(crate) async fn build_options(&self, h: &RepoHandle, limit: Option<u32>, pin: Option<PinSetting>, active: Option<String>, view: Option<gitvolt_graph::ViewSpec>) -> Result<BuildOptions, GbError> {
+    pub(crate) async fn build_options(
+        &self,
+        h: &RepoHandle,
+        limit: Option<u32>,
+        pin: Option<PinSetting>,
+        active: Option<String>,
+        view: Option<gitvolt_graph::ViewSpec>,
+    ) -> Result<BuildOptions, GbError> {
         // Checked against the build's own `git worktree list` (`build_graph_with_text`), so a
         // switch's relayout runs one git process, not two.
         let active = match active {
-            Some(a) => Some(crate::platform::fs::canonicalize(Path::new(&a)).map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("{a} is not a worktree of this repository")))?),
+            Some(a) => Some(crate::platform::fs::canonicalize(Path::new(&a)).map_err(|_| {
+                GbError::new(GbErrorKind::InvalidInput, format!("{a} is not a worktree of this repository"))
+            })?),
             None => None,
         };
         let (pinned_ref, no_pin) = match pin {
@@ -76,7 +94,12 @@ impl Api {
         let mut view = view.map(|v| gitvolt_graph::ViewSpec { now: self.now(), ..v });
         // The git process runs only for a view with a "commits by me" rule, and not when the
         // caller sent `me` itself.
-        if let Some(v) = view.as_mut().filter(|v| v.me.is_empty() && v.rules.iter().any(|r| matches!(&r.matcher, gitvolt_graph::Matcher::CommitsBy { author: gitvolt_graph::Author::Me }))) {
+        if let Some(v) = view.as_mut().filter(|v| {
+            v.me.is_empty()
+                && v.rules.iter().any(|r| {
+                    matches!(&r.matcher, gitvolt_graph::Matcher::CommitsBy { author: gitvolt_graph::Author::Me })
+                })
+        }) {
             v.me = self.me_emails(h).await;
         }
         Ok(BuildOptions {
@@ -113,7 +136,16 @@ impl Api {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn graph(&self, repo: u32, limit: Option<u32>, pin: Option<PinSetting>, rescan: Option<bool>, active: Option<String>, view: Option<gitvolt_graph::ViewSpec>, since: Option<u32>) -> Result<GraphRead, GbError> {
+    pub(super) async fn graph(
+        &self,
+        repo: u32,
+        limit: Option<u32>,
+        pin: Option<PinSetting>,
+        rescan: Option<bool>,
+        active: Option<String>,
+        view: Option<gitvolt_graph::ViewSpec>,
+        since: Option<u32>,
+    ) -> Result<GraphRead, GbError> {
         let h = self.handle(repo)?;
         let mut opts = self.build_options(&h, limit, pin, active, view).await?;
         // The watcher keeps the worktree shown responsive (the others throttled).
@@ -132,25 +164,52 @@ impl Api {
             *snapshot = Some(Arc::new(next));
         }
         match since {
-            Some(since) => h.graphs.reply(payload, since).map(GraphRead::Versioned).map_err(|e| GbError::other(format!("serialize: {e}"))),
+            Some(since) => h
+                .graphs
+                .reply(payload, since)
+                .map(GraphRead::Versioned)
+                .map_err(|e| GbError::other(format!("serialize: {e}"))),
             None => Ok(GraphRead::Plain(Box::new(payload))),
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn graph_reveal(&self, repo: u32, limit: Option<u32>, pin: Option<PinSetting>, active: Option<String>, view: gitvolt_graph::ViewSpec, key: String, below: bool) -> Result<Option<RevealPayload>, GbError> {
+    pub(super) async fn graph_reveal(
+        &self,
+        repo: u32,
+        limit: Option<u32>,
+        pin: Option<PinSetting>,
+        active: Option<String>,
+        view: gitvolt_graph::ViewSpec,
+        key: String,
+        below: bool,
+    ) -> Result<Option<RevealPayload>, GbError> {
         let h = self.handle(repo)?;
         let opts = self.build_options(&h, limit, pin, active, Some(view)).await?;
         crate::snapshot::reveal_graph(h.repo.clone(), h.workdir.clone(), self.cli.clone(), opts, &key, below).await
     }
 
-    pub(super) async fn branch_preset_preview(&self, repo: u32, limit: Option<u32>, pin: Option<PinSetting>, view: gitvolt_graph::ViewSpec) -> Result<PresetPreview, GbError> {
+    pub(super) async fn branch_preset_preview(
+        &self,
+        repo: u32,
+        limit: Option<u32>,
+        pin: Option<PinSetting>,
+        view: gitvolt_graph::ViewSpec,
+    ) -> Result<PresetPreview, GbError> {
         let h = self.handle(repo)?;
         let opts = self.build_options(&h, limit, pin, None, Some(view)).await?;
         crate::snapshot::preview_graph(h.repo.clone(), h.workdir.clone(), self.cli.clone(), opts).await
     }
 
-    pub(super) async fn graph_hidden_owner(&self, repo: u32, limit: Option<u32>, pin: Option<PinSetting>, active: Option<String>, view: gitvolt_graph::ViewSpec, sha: String) -> Result<Option<String>, GbError> {
+    pub(super) async fn graph_hidden_owner(
+        &self,
+        repo: u32,
+        limit: Option<u32>,
+        pin: Option<PinSetting>,
+        active: Option<String>,
+        view: gitvolt_graph::ViewSpec,
+        sha: String,
+    ) -> Result<Option<String>, GbError> {
         let h = self.handle(repo)?;
         let opts = self.build_options(&h, limit, pin, active, Some(view)).await?;
         crate::snapshot::hidden_owner(h.repo.clone(), h.workdir.clone(), self.cli.clone(), opts, &sha).await
@@ -188,7 +247,15 @@ impl Api {
                     let _computing = h.wip.list_read(Path::new(worktree)).await;
                     match h.wip.fresh_lists(Path::new(worktree)) {
                         Some(l) => l,
-                        None => crate::watch::read_and_keep_lists(&h.repo, &self.cli, &h.wip, &crate::platform::fs::canonicalize(Path::new(worktree))?).await?,
+                        None => {
+                            crate::watch::read_and_keep_lists(
+                                &h.repo,
+                                &self.cli,
+                                &h.wip,
+                                &crate::platform::fs::canonicalize(Path::new(worktree))?,
+                            )
+                            .await?
+                        }
                     }
                 }
             };
@@ -197,24 +264,42 @@ impl Api {
             return Ok(if *staged { lists.staged.clone() } else { lists.unstaged.clone() });
         }
         let wt = match &spec {
-            DiffSpec::Worktree { worktree, .. } | DiffSpec::Wip { worktree, .. } => Some(self.worktree_dir(&h, worktree).await?),
+            DiffSpec::Worktree { worktree, .. } | DiffSpec::Wip { worktree, .. } => {
+                Some(self.worktree_dir(&h, worktree).await?)
+            }
             DiffSpec::Commit { .. } | DiffSpec::Compare { .. } => None,
         };
         Ok(Arc::new(file_list(&h.repo, &self.cli, &h.workdir, &spec, wt.as_deref()).await?))
     }
 
-    pub(super) async fn diff_contents(&self, repo: u32, path: String, old: BlobSource, new: BlobSource, force: bool, old_path: Option<String>) -> Result<DiffContentsPayload, GbError> {
+    pub(super) async fn diff_contents(
+        &self,
+        repo: u32,
+        path: String,
+        old: BlobSource,
+        new: BlobSource,
+        force: bool,
+        old_path: Option<String>,
+    ) -> Result<DiffContentsPayload, GbError> {
         let h = self.handle(repo)?;
         let old = self.resolve_side(&h, &path, old).await?;
         let new = self.resolve_side(&h, &path, new).await?;
         let (repo, p, o, n) = (h.repo.clone(), path.clone(), old.clone(), new.clone());
-        let mut c = blocking(move || diff_contents_renamed(&repo.to_thread_local(), &p, old_path.as_deref(), &o, &n, force)).await?;
+        let mut c =
+            blocking(move || diff_contents_renamed(&repo.to_thread_local(), &p, old_path.as_deref(), &o, &n, force))
+                .await?;
         // A binary shows as a capped hex dump: no large-file prompt, whatever its size.
         crate::hex::ungate_binary(&h.repo, &self.cli, &h.workdir, &path, &old, &new, &mut c).await?;
         Ok(c)
     }
 
-    pub(super) async fn hex_dump(&self, repo: u32, path: String, old: BlobSource, new: BlobSource) -> Result<HexDumpPayload, GbError> {
+    pub(super) async fn hex_dump(
+        &self,
+        repo: u32,
+        path: String,
+        old: BlobSource,
+        new: BlobSource,
+    ) -> Result<HexDumpPayload, GbError> {
         let h = self.handle(repo)?;
         let old = self.resolve_side(&h, &path, old).await?;
         let new = self.resolve_side(&h, &path, new).await?;
@@ -233,7 +318,12 @@ impl Api {
         blocking(move || crate::tree::worktree_files(&root)).await
     }
 
-    pub(super) async fn worktree_path_kind(&self, repo: u32, worktree: String, path: String) -> Result<Option<PathKind>, GbError> {
+    pub(super) async fn worktree_path_kind(
+        &self,
+        repo: u32,
+        worktree: String,
+        path: String,
+    ) -> Result<Option<PathKind>, GbError> {
         let h = self.handle(repo)?;
         let root = self.worktree_dir(&h, &worktree).await?;
         blocking(move || crate::tree::path_kind(&root, &path)).await
@@ -246,7 +336,12 @@ impl Api {
         let (repo_handle, include) = (h.repo.clone(), self.cli.include_path());
         let stamp = blocking(move || {
             let repo = repo_handle.to_thread_local();
-            Ok(crate::signature::config_stamp(repo.git_dir(), repo.common_dir(), include.as_deref(), crate::signature::config_files(&repo)))
+            Ok(crate::signature::config_stamp(
+                repo.git_dir(),
+                repo.common_dir(),
+                include.as_deref(),
+                crate::signature::config_files(&repo),
+            ))
         })
         .await?;
         if let Some(s) = self.signatures.lock().expect("signatures poisoned").get(&cache_key, &stamp) {
@@ -279,7 +374,11 @@ impl Api {
         let h = self.handle(repo)?;
         let r = h.repo.clone();
         let used = blocking(move || Ok(crate::lfs::uses_lfs(&r.to_thread_local()))).await?;
-        let cached = if recheck.unwrap_or(false) { None } else { self.lfs_version.lock().unwrap_or_else(|e| e.into_inner()).clone() };
+        let cached = if recheck.unwrap_or(false) {
+            None
+        } else {
+            self.lfs_version.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        };
         let version = match cached {
             Some(v) => v,
             None => {
@@ -291,10 +390,21 @@ impl Api {
         let patterns = crate::lfs::top_patterns(&h.workdir);
         // A fresh read of the config: `git lfs install` may have run since the repo opened.
         let filter = gix::open(&h.workdir).is_ok_and(|r| crate::lfs::filter_configured(&r));
-        Ok(crate::lfs::LfsStatusPayload { used, version, install_url: crate::lfs::INSTALL_URL.into(), patterns, filter })
+        Ok(crate::lfs::LfsStatusPayload {
+            used,
+            version,
+            install_url: crate::lfs::INSTALL_URL.into(),
+            patterns,
+            filter,
+        })
     }
 
-    pub(super) async fn lfs_tracked(&self, repo: u32, worktree: String, paths: Vec<String>) -> Result<Vec<String>, GbError> {
+    pub(super) async fn lfs_tracked(
+        &self,
+        repo: u32,
+        worktree: String,
+        paths: Vec<String>,
+    ) -> Result<Vec<String>, GbError> {
         let h = self.handle(repo)?;
         let root = self.worktree_dir(&h, &worktree).await?;
         crate::lfs::tracked(&self.cli, &root, &paths).await
@@ -323,13 +433,26 @@ impl Api {
         crate::write::commit::identity(&self.cli, &root).await
     }
 
-    pub(super) async fn wip_hunks(&self, repo: u32, worktree: String, path: String, staged: bool) -> Result<HunksPayload, GbError> {
+    pub(super) async fn wip_hunks(
+        &self,
+        repo: u32,
+        worktree: String,
+        path: String,
+        staged: bool,
+    ) -> Result<HunksPayload, GbError> {
         let h = self.handle(repo)?;
         let root = self.worktree_dir(&h, &worktree).await?;
         crate::hunks::wip_hunks(&self.cli, &root, &path, staged).await
     }
 
-    pub(super) async fn selection_lines(&self, repo: u32, worktree: String, path: String, staged: bool, selection: crate::write::patch::StageSelection) -> Result<SelectionLines, GbError> {
+    pub(super) async fn selection_lines(
+        &self,
+        repo: u32,
+        worktree: String,
+        path: String,
+        staged: bool,
+        selection: crate::write::patch::StageSelection,
+    ) -> Result<SelectionLines, GbError> {
         let h = self.handle(repo)?;
         let root = self.worktree_dir(&h, &worktree).await?;
         crate::write::stage_patch::selection_lines(&self.cli, &root, &path, staged, &selection).await
@@ -337,13 +460,18 @@ impl Api {
 
     pub(super) fn gitflow_finished_tag(&self, repo: u32, branch: String) -> Result<Option<String>, GbError> {
         let local = self.handle(repo)?.repo.to_thread_local();
-        Ok(crate::write::gitflow::read(&local).map(|c| crate::write::gitflow::finished_tag(&local, &c, &branch)).transpose()?.flatten())
+        Ok(crate::write::gitflow::read(&local)
+            .map(|c| crate::write::gitflow::finished_tag(&local, &c, &branch))
+            .transpose()?
+            .flatten())
     }
 
     pub(super) async fn blob_bytes(&self, repo: u32, path: String, side: BlobSource) -> Result<Bytes, GbError> {
         let h = self.handle(repo)?;
         let side = self.resolve_side(&h, &path, side).await?;
         let repo = h.repo.clone();
-        blocking(move || crate::blob::raw_bytes(&repo.to_thread_local(), &path, &side, crate::diff::MAX_FORCED_BYTES)).await.map(Bytes)
+        blocking(move || crate::blob::raw_bytes(&repo.to_thread_local(), &path, &side, crate::diff::MAX_FORCED_BYTES))
+            .await
+            .map(Bytes)
     }
 }

@@ -25,16 +25,16 @@
 //! submodules, as undo's Rewind; `git reset --keep` without recursion is the same.
 
 use crate::api::blocking;
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::git::GitInvocation;
 use crate::journal::autostash::{AutostashRule, AutostashSpec};
 use crate::journal::{RefMove, UndoKind};
 use crate::write::precheck::{ahead_behind, display_worktree};
 use crate::write::types::Confirm;
-use crate::write::{config, Plan, Pre, WriteCx, WriteIntent};
-use gix::objs::tree::EntryKind;
+use crate::write::{Plan, Pre, WriteCx, WriteIntent, config};
 use gix::ObjectId;
+use gix::objs::tree::EntryKind;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -44,7 +44,9 @@ use ts_rs::TS;
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum CheckoutTarget {
-    Branch { name: String },
+    Branch {
+        name: String,
+    },
     /// `remote` and `branch` are separate: a remote's name may hold `/`.
     Remote {
         remote: String,
@@ -55,7 +57,9 @@ pub enum CheckoutTarget {
         local: Option<String>,
     },
     /// A commit id (hex, 4 to 64 digits).
-    Detached { oid: String },
+    Detached {
+        oid: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, TS)]
@@ -69,12 +73,21 @@ pub enum OnDiverged {
 #[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum CheckoutOutcome {
-    Done { branch: Option<String> },
+    Done {
+        branch: Option<String>,
+    },
     /// Nothing changed. The UI asks "<local> and <remote> have diverged (2 ahead, 3 behind)."
     /// [Reset <local> to <remote>] [Cancel], and Reset sends again with `on_diverged: reset` and
     /// `expect.refs` = { `refs/heads/<local>`: `localOid`, `refs/remotes/<remote>`: `remoteOid` }
     /// A commit or fetch since the dialog is RefMoved, never a bigger reset.
-    Diverged { local: String, remote: String, ahead: u32, behind: u32, local_oid: String, remote_oid: String },
+    Diverged {
+        local: String,
+        remote: String,
+        ahead: u32,
+        behind: u32,
+        local_oid: String,
+        remote_oid: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -141,7 +154,10 @@ async fn elsewhere(pre: &Pre<'_>, full: &str) -> Result<Option<String>, GbError>
     let main = worktrees.iter().find(|w| w.is_main).map(|w| w.path.clone()).unwrap_or_else(|| pre.h.workdir.clone());
     Ok(worktrees
         .iter()
-        .find(|w| w.branch.as_deref() == Some(full) && crate::platform::fs::canonicalize(&w.path).unwrap_or_else(|_| w.path.clone()) != pre.root)
+        .find(|w| {
+            w.branch.as_deref() == Some(full)
+                && crate::platform::fs::canonicalize(&w.path).unwrap_or_else(|_| w.path.clone()) != pre.root
+        })
         .map(|w| display_worktree(&main, &w.path)))
 }
 
@@ -155,7 +171,10 @@ async fn commit_oid(pre: &Pre<'_>, given: &str) -> Result<String, GbError> {
     let (root, spec) = (pre.root.to_path_buf(), given.to_ascii_lowercase());
     blocking(move || {
         let repo = gix::open(&root).map_err(gix_err)?;
-        let found = repo.rev_parse_single(spec.as_str()).ok().and_then(|id| id.object().ok()?.peel_to_commit().ok().map(|c| c.id.to_string()));
+        let found = repo
+            .rev_parse_single(spec.as_str())
+            .ok()
+            .and_then(|id| id.object().ok()?.peel_to_commit().ok().map(|c| c.id.to_string()));
         found.ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("No commit {}", short(&spec))))
     })
     .await
@@ -170,7 +189,10 @@ async fn switch_after_move(cx: &mut WriteCx<'_>, name: &str, moved: &RefMove, me
     let res = cx.run_git(inv).await;
     touch_all(cx);
     if let Err(mut e) = res {
-        let landed = gix::open(cx.root).ok().and_then(|r| crate::write::head_state(&r).ok()).is_some_and(|now| now.branch.as_deref() == Some(name));
+        let landed = gix::open(cx.root)
+            .ok()
+            .and_then(|r| crate::write::head_state(&r).ok())
+            .is_some_and(|now| now.branch.as_deref() == Some(name));
         if !landed {
             if let Some(to) = &moved.new {
                 e = put_back(cx, to, e).await;
@@ -262,7 +284,8 @@ enum Found {
 /// entry is also blocked with the reason, since undoing it would act on a half-switched tree.
 pub(crate) async fn put_back(cx: &mut WriteCx<'_>, to: &str, failure: GbError) -> GbError {
     let what = if failure.kind == GbErrorKind::Cancelled { "cancelled" } else { "failed" };
-    let res = if cx.repair_stopped() { Err(GbError::other("Stopped restoring files")) } else { put_back_inner(cx, to).await };
+    let res =
+        if cx.repair_stopped() { Err(GbError::other("Stopped restoring files")) } else { put_back_inner(cx, to).await };
     let (left, problem) = match res {
         Ok(left) => (left, None),
         Err(e) => (Vec::new(), Some(e)),
@@ -273,7 +296,9 @@ pub(crate) async fn put_back(cx: &mut WriteCx<'_>, to: &str, failure: GbError) -
     cx.partial = true;
     let mut details: Vec<String> = Vec::new();
     let message = if cx.repair_stopped() {
-        let why = format!("Restoring files after the {what} checkout was stopped: some files may still be as it left them. Check the working copy");
+        let why = format!(
+            "Restoring files after the {what} checkout was stopped: some files may still be as it left them. Check the working copy"
+        );
         if let Err(e) = cx.edit_entry(|entry| entry.blocked = Some(why.clone())) {
             tracing::warn!(target: "gitvolt_core::write", "blocking the entry of a stopped put-back: {e}");
         }
@@ -286,7 +311,12 @@ pub(crate) async fn put_back(cx: &mut WriteCx<'_>, to: &str, failure: GbError) -
     } else {
         let shown: Vec<&str> = left.iter().take(3).map(String::as_str).collect();
         let more = if left.len() > 3 { format!(" and {} more", left.len() - 3) } else { String::new() };
-        format!("The checkout was {what}; {} left as it wrote {}: {}{more}", plural(left.len(), "file was", "files were"), if left.len() == 1 { "it" } else { "them" }, shown.join(", "))
+        format!(
+            "The checkout was {what}; {} left as it wrote {}: {}{more}",
+            plural(left.len(), "file was", "files were"),
+            if left.len() == 1 { "it" } else { "them" },
+            shown.join(", ")
+        )
     };
     if !left.is_empty() {
         details.push("Left as the interrupted checkout wrote them:".into());
@@ -302,7 +332,11 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 fn tree_entry(tree: &gix::Tree<'_>, path: &str) -> Option<Entry> {
-    tree.lookup_entry_by_path(path).ok().flatten().filter(|e| !e.mode().is_tree()).map(|e| (e.object_id(), e.mode().kind()))
+    tree.lookup_entry_by_path(path)
+        .ok()
+        .flatten()
+        .filter(|e| !e.mode().is_tree())
+        .map(|e| (e.object_id(), e.mode().kind()))
 }
 
 /// The paths it left alone.
@@ -311,7 +345,8 @@ async fn put_back_inner(cx: &mut WriteCx<'_>, to: &str) -> Result<Vec<String>, G
     let (root, before) = (cx.root.to_path_buf(), cx.before.head.clone());
     let (rows, hash_kind, file_mode) = blocking(move || {
         let repo = gix::open(&root).map_err(gix_err)?;
-        let (hash_kind, file_mode) = (repo.object_hash(), repo.config_snapshot().boolean("core.fileMode").unwrap_or(true));
+        let (hash_kind, file_mode) =
+            (repo.object_hash(), repo.config_snapshot().boolean("core.fileMode").unwrap_or(true));
         // HEAD moved: the step landed (a hook failed after it), and nothing goes back.
         if crate::write::head_state(&repo)? != before {
             return Ok((Vec::new(), hash_kind, file_mode));
@@ -326,7 +361,9 @@ async fn put_back_inner(cx: &mut WriteCx<'_>, to: &str) -> Result<Vec<String>, G
             .map(|p| Touched {
                 head: tree_entry(&head_tree, &p),
                 target: tree_entry(&to_tree, &p),
-                index: index.entry_by_path(p.as_str().into()).and_then(|e| Some((e.id, e.mode.to_tree_entry_mode()?.kind()))),
+                index: index
+                    .entry_by_path(p.as_str().into())
+                    .and_then(|e| Some((e.id, e.mode.to_tree_entry_mode()?.kind()))),
                 path: p,
             })
             .collect();
@@ -339,10 +376,12 @@ async fn put_back_inner(cx: &mut WriteCx<'_>, to: &str) -> Result<Vec<String>, G
     // Without core.fileMode, the executable bit isn't tracked.
     let norm = |k: EntryKind| if !file_mode && k == EntryKind::BlobExecutable { EntryKind::Blob } else { k };
     let found = worktree_ids(cx, &rows, hash_kind).await?;
-    let (mut left, mut unstage, mut checkout, mut remove, mut dirs) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut left, mut unstage, mut checkout, mut remove, mut dirs) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (row, found) in rows.iter().zip(found) {
         // Content as HEAD or the target has it (the mode is put back either way).
-        let ours = |e: Option<Entry>| e.map(|e| e.0) == row.head.map(|e| e.0) || e.map(|e| e.0) == row.target.map(|e| e.0);
+        let ours =
+            |e: Option<Entry>| e.map(|e| e.0) == row.head.map(|e| e.0) || e.map(|e| e.0) == row.target.map(|e| e.0);
         let file_ok = match found {
             Found::Missing | Found::Dir => true,
             Found::Blob(e) => ours(Some(e)),
@@ -369,7 +408,10 @@ async fn put_back_inner(cx: &mut WriteCx<'_>, to: &str) -> Result<Vec<String>, G
     let nul = |paths: &[String]| paths.iter().flat_map(|p| p.bytes().chain([0])).collect::<Vec<u8>>();
     // 1. The index entries the step wrote go back to HEAD's.
     if !unstage.is_empty() {
-        let inv = cx.git_repair(["reset", "-q", "HEAD", "--pathspec-from-file=-", "--pathspec-file-nul"]).env("GIT_LITERAL_PATHSPECS", "1").stdin(nul(&unstage));
+        let inv = cx
+            .git_repair(["reset", "-q", "HEAD", "--pathspec-from-file=-", "--pathspec-file-nul"])
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .stdin(nul(&unstage));
         cx.run_repair(inv).await?;
         cx.touch(ChangeKind::Index);
     }
@@ -420,21 +462,37 @@ fn prune_empty(root: &Path, mut dir: Option<&Path>) {
 /// Each touched path's file as git would store it (clean filters applied, nothing written:
 /// `hash-object --stdin-paths` without `-w`, a repair step so a Stop ends a hung filter); a
 /// symlink hashes its target.
-async fn worktree_ids(cx: &mut WriteCx<'_>, rows: &[Touched], hash_kind: gix::hash::Kind) -> Result<Vec<Found>, GbError> {
+async fn worktree_ids(
+    cx: &mut WriteCx<'_>,
+    rows: &[Touched],
+    hash_kind: gix::hash::Kind,
+) -> Result<Vec<Found>, GbError> {
     let mut found = vec![Found::Unknown; rows.len()];
     let mut regular: Vec<(usize, EntryKind)> = Vec::new();
     for (i, row) in rows.iter().enumerate() {
         let full = cx.root.join(&row.path);
         found[i] = match full.symlink_metadata() {
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => Found::Missing,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
+                Found::Missing
+            }
             Err(_) => Found::Unknown,
             Ok(m) if m.file_type().is_symlink() => match std::fs::read_link(&full) {
-                Ok(t) => gix::objs::compute_hash(hash_kind, gix::objs::Kind::Blob, &t.into_os_string().into_encoded_bytes()).map_or(Found::Unknown, |id| Found::Blob((id, EntryKind::Link))),
+                Ok(t) => {
+                    gix::objs::compute_hash(hash_kind, gix::objs::Kind::Blob, &t.into_os_string().into_encoded_bytes())
+                        .map_or(Found::Unknown, |id| Found::Blob((id, EntryKind::Link)))
+                }
                 Err(_) => Found::Unknown,
             },
             Ok(m) if m.is_dir() => Found::Dir,
             Ok(m) if m.is_file() && !row.path.contains('\n') => {
-                regular.push((i, if crate::platform::fs::mode(&m) & 0o111 != 0 { EntryKind::BlobExecutable } else { EntryKind::Blob }));
+                regular.push((
+                    i,
+                    if crate::platform::fs::mode(&m) & 0o111 != 0 {
+                        EntryKind::BlobExecutable
+                    } else {
+                        EntryKind::Blob
+                    },
+                ));
                 Found::Unknown
             }
             Ok(_) => Found::Unknown,
@@ -442,8 +500,11 @@ async fn worktree_ids(cx: &mut WriteCx<'_>, rows: &[Touched], hash_kind: gix::ha
     }
     if !regular.is_empty() {
         let list: String = regular.iter().map(|(i, _)| format!("{}\n", rows[*i].path)).collect();
-        let out = cx.run_repair(GitInvocation::new(cx.root, ["hash-object", "--stdin-paths"]).stdin(list.into_bytes())).await?;
-        let ids: Vec<ObjectId> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| oid_of(l.trim())).collect();
+        let out = cx
+            .run_repair(GitInvocation::new(cx.root, ["hash-object", "--stdin-paths"]).stdin(list.into_bytes()))
+            .await?;
+        let ids: Vec<ObjectId> =
+            String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| oid_of(l.trim())).collect();
         if ids.len() == regular.len() {
             for ((i, kind), id) in regular.into_iter().zip(ids) {
                 found[i] = Found::Blob((id, kind));
@@ -473,7 +534,9 @@ impl WriteIntent for Checkout {
     fn refs(&self) -> Vec<String> {
         match &self.target {
             CheckoutTarget::Branch { name } => vec![heads(name)],
-            CheckoutTarget::Remote { remote, branch, local } => vec![heads(local.as_ref().unwrap_or(branch)), format!("refs/remotes/{remote}/{branch}")],
+            CheckoutTarget::Remote { remote, branch, local } => {
+                vec![heads(local.as_ref().unwrap_or(branch)), format!("refs/remotes/{remote}/{branch}")]
+            }
             CheckoutTarget::Detached { .. } => Vec::new(),
         }
     }
@@ -519,12 +582,24 @@ impl WriteIntent for Checkout {
                             (0, _) if here => Case::MergeFfOnly { remote: shown_remote, remote_ref, to },
                             (0, _) => Case::FastForward { name: lname.clone(), remote: shown_remote, from: local, to },
                             (ahead, behind) => match self.on_diverged {
-                                None => Case::Diverged { name: lname.clone(), remote: shown_remote, ahead, behind, local_oid: local, remote_oid: to },
+                                None => Case::Diverged {
+                                    name: lname.clone(),
+                                    remote: shown_remote,
+                                    ahead,
+                                    behind,
+                                    local_oid: local,
+                                    remote_oid: to,
+                                },
                                 Some(OnDiverged::Reset) => {
                                     // The Reset is the one the dialog showed. Preflight
                                     // compared `expect` with the refs (RefMoved when they moved).
-                                    if !pre.expect.refs.contains_key(&heads(lname)) || !pre.expect.refs.contains_key(&remote_ref) {
-                                        return Err(GbError::new(GbErrorKind::InvalidInput, format!("Reset {lname} needs the commits the question showed")));
+                                    if !pre.expect.refs.contains_key(&heads(lname))
+                                        || !pre.expect.refs.contains_key(&remote_ref)
+                                    {
+                                        return Err(GbError::new(
+                                            GbErrorKind::InvalidInput,
+                                            format!("Reset {lname} needs the commits the question showed"),
+                                        ));
                                     }
                                     Case::Reset { name: lname.clone(), from: local, to, here }
                                 }
@@ -538,7 +613,11 @@ impl WriteIntent for Checkout {
         // Autostash on overlap with the commit the worktree moves to.
         let moves_to = match &case {
             Case::Noop { .. } | Case::Diverged { .. } => None,
-            Case::Switch { to, .. } | Case::Track { to, .. } | Case::MergeFfOnly { to, .. } | Case::FastForward { to, .. } | Case::Reset { to, .. } => Some(to.clone()),
+            Case::Switch { to, .. }
+            | Case::Track { to, .. }
+            | Case::MergeFfOnly { to, .. }
+            | Case::FastForward { to, .. }
+            | Case::Reset { to, .. } => Some(to.clone()),
             Case::Detach { oid } => Some(oid.clone()),
         };
         // Every case that moves the worktree (`git switch`, `--track`, `--detach`, `merge
@@ -548,18 +627,31 @@ impl WriteIntent for Checkout {
         // never sees it. Refused before anything runs.
         // The same check says what the move sweeps away with a directory: the autostash rule carries it.
         let (mut rule, mut moved) = (AutostashRule::Overlap, None);
-        if let (Some(from), Some(to)) = (pre.before.head.oid.as_deref().and_then(oid_of), moves_to.as_deref().and_then(oid_of)) {
-            (rule, moved) = crate::write::precheck::refuse_repos_in_the_way(&pre.api.cli, pre.root, from, to, "checkout").await?.into_rule(rule);
+        if let (Some(from), Some(to)) =
+            (pre.before.head.oid.as_deref().and_then(oid_of), moves_to.as_deref().and_then(oid_of))
+        {
+            (rule, moved) =
+                crate::write::precheck::refuse_repos_in_the_way(&pre.api.cli, pre.root, from, to, "checkout")
+                    .await?
+                    .into_rule(rule);
         }
         let _ = self.case.set(case);
-        let autostash = moves_to.and_then(|t| oid_of(&t)).map(|t| AutostashSpec { rule, target: Some(t), op: self.label(), target_name: Some(self.target_name()), moved });
+        let autostash = moves_to.and_then(|t| oid_of(&t)).map(|t| AutostashSpec {
+            rule,
+            target: Some(t),
+            op: self.label(),
+            target_name: Some(self.target_name()),
+            moved,
+        });
         Ok(Plan { autostash, ..Plan::default() })
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<CheckoutOutcome, GbError> {
         let done = |name: Option<&str>| CheckoutOutcome::Done { branch: name.map(str::to_string) };
         match self.case()?.clone() {
             Case::Noop { name } => Ok(done(Some(&name))),
-            Case::Diverged { name, remote, ahead, behind, local_oid, remote_oid } => Ok(CheckoutOutcome::Diverged { local: name, remote, ahead, behind, local_oid, remote_oid }),
+            Case::Diverged { name, remote, ahead, behind, local_oid, remote_oid } => {
+                Ok(CheckoutOutcome::Diverged { local: name, remote, ahead, behind, local_oid, remote_oid })
+            }
             Case::Switch { name, to } => {
                 let inv = cx.git(["switch", "--no-guess", name.as_str()]);
                 let res = cx.run_git(inv).await;
@@ -585,7 +677,10 @@ impl WriteIntent for Checkout {
                     Err(e) => {
                         tracing::warn!(target: "gitvolt_core::write", "reading branch.{name}.* after the checkout: {e}");
                         cx.partial = true;
-                        let why = format!("Couldn't read {name}'s config after the checkout ({}), so it can't be undone", e.message);
+                        let why = format!(
+                            "Couldn't read {name}'s config after the checkout ({}), so it can't be undone",
+                            e.message
+                        );
                         cx.edit_entry(|entry| entry.blocked = Some(why))?;
                     }
                 }
@@ -603,7 +698,9 @@ impl WriteIntent for Checkout {
                 cx.set_undo(UndoKind::Rewind)?;
                 // Git never makes its own stash behind ours (`merge.autoStash`), and
                 // the reflog reads `merge <remote>/<b>: Fast-forward`, as the FastForward case's.
-                let inv = cx.git(["merge", "--ff-only", "--no-autostash", "-q", remote_ref.as_str()]).env("GIT_REFLOG_ACTION", format!("merge {remote}"));
+                let inv = cx
+                    .git(["merge", "--ff-only", "--no-autostash", "-q", remote_ref.as_str()])
+                    .env("GIT_REFLOG_ACTION", format!("merge {remote}"));
                 let res = cx.run_git(inv).await;
                 touch_all(cx);
                 failed_move(cx, res, &to).await?;

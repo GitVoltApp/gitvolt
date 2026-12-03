@@ -7,19 +7,19 @@ use crate::events::{AppEvent, EventBus};
 use crate::git::GitCli;
 use crate::links::UrlOpener;
 use crate::log::CommandLog;
-use crate::openers::{Launcher, Opener};
 use crate::openers::chooser::Chooser;
 use crate::openers::default_app::DefaultApp;
 use crate::openers::folder_picker::FolderPicker;
+use crate::openers::{Launcher, Opener};
 use crate::ops::OpRegistry;
 use crate::scan::ScannedRepo;
 use crate::settings::SettingsStore;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::AtomicU32;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{broadcast, OnceCell};
+use tokio::sync::{OnceCell, broadcast};
 
 mod app;
 mod forge;
@@ -33,8 +33,8 @@ mod router;
 mod writes;
 
 pub use reply::{AnyJson, Bytes, Reply};
+pub(crate) use repos::{FileStamp, RepoHandle, config_stamp, odb_nearly_full, open_options};
 pub use request::Request;
-pub(crate) use repos::{config_stamp, odb_nearly_full, open_options, FileStamp, RepoHandle};
 use request_log::name_in;
 
 /// Decides whether a write may touch a repository, given its canonical common
@@ -160,7 +160,11 @@ impl OpenerSource {
     /// Detects now, on the blocking pool, and caches the result.
     async fn detect_now(&self) -> Result<Arc<Vec<Opener>>, GbError> {
         let detect = self.detect.clone();
-        let list = Arc::new(tokio::task::spawn_blocking(move || detect()).await.map_err(|e| GbError::other(format!("couldn't look for editors: {e}")))?);
+        let list = Arc::new(
+            tokio::task::spawn_blocking(move || detect())
+                .await
+                .map_err(|e| GbError::other(format!("couldn't look for editors: {e}")))?,
+        );
         *self.found.lock().expect("openers poisoned") = Some((Instant::now(), list.clone()));
         Ok(list)
     }
@@ -195,7 +199,9 @@ where
 
 /// Runs gix work on the blocking pool. A `gix::Repository` is `!Sync`, so it must never be held
 /// across an `.await` in `dispatch` (whose future has to be `Send`).
-pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, GbError> + Send + 'static) -> Result<T, GbError> {
+pub(crate) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, GbError> + Send + 'static,
+) -> Result<T, GbError> {
     tokio::task::spawn_blocking(f).await.map_err(|e| GbError::other(format!("task failed: {e}")))?
 }
 
@@ -204,7 +210,10 @@ impl Api {
         // A test or a harness that forgets `with_data_dir` never touches the user's data dir. No
         // writable temp dir (the app, which replaces it anyway, must not panic): a per-process one.
         let data_tmp = tempfile::tempdir().ok();
-        let data_dir = data_tmp.as_ref().map(|t| t.path().to_path_buf()).unwrap_or_else(|| std::env::temp_dir().join(format!("gitvolt-data-{}", std::process::id())));
+        let data_dir = data_tmp
+            .as_ref()
+            .map(|t| t.path().to_path_buf())
+            .unwrap_or_else(|| std::env::temp_dir().join(format!("gitvolt-data-{}", std::process::id())));
         Self {
             cli,
             requests: Arc::new(crate::log::RequestLog::new(REQUEST_LOG_CAPACITY)),
@@ -350,7 +359,11 @@ impl Api {
 
     /// The forge connector and token store (gitvolt-forge's `Forge` and `SystemTokenStore` in
     /// the app; the fake forge's and a temp file in the harness).
-    pub fn with_forge(mut self, connector: Arc<dyn crate::forge::ForgeConnector>, tokens: Arc<dyn crate::forge::TokenStore>) -> Self {
+    pub fn with_forge(
+        mut self,
+        connector: Arc<dyn crate::forge::ForgeConnector>,
+        tokens: Arc<dyn crate::forge::TokenStore>,
+    ) -> Self {
         let hub = crate::forge::hub::ForgeHub::new(connector, tokens, self.clock.clone());
         // The MR/PR cache across restarts, in the data dir: `with_data_dir` moves it.
         hub.set_cache_dir(self.data_dir.join("forge-cache"));
@@ -371,7 +384,12 @@ impl Api {
     }
 
     pub fn with_openers(mut self, detect: Arc<dyn Fn() -> Vec<Opener> + Send + Sync>, launcher: Launcher) -> Self {
-        self.openers = Some(Arc::new(OpenerSource { detect, launcher, found: Mutex::new(None), refreshing: std::sync::atomic::AtomicBool::new(false) }));
+        self.openers = Some(Arc::new(OpenerSource {
+            detect,
+            launcher,
+            found: Mutex::new(None),
+            refreshing: std::sync::atomic::AtomicBool::new(false),
+        }));
         self
     }
 
@@ -437,10 +455,14 @@ impl Api {
         // drown the request log.
         let record = !matches!(req, Request::CommandLog | Request::RequestLog | Request::LogFrontend { .. });
         let started = Instant::now();
-        let started_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+        let started_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
         // Boxed: `dispatch_inner` holds every request's future, so inline it would make each
         // caller's future (a Tauri command's, a test's) as large as the largest request's.
-        let (res, commands) = crate::log::with_command_scope(catch_panics(&method, Box::pin(self.call_inner(req)))).await;
+        let (res, commands) =
+            crate::log::with_command_scope(catch_panics(&method, Box::pin(self.call_inner(req)))).await;
         if record {
             self.record_request(&method, &debug, started, started_ms, &res, commands);
         }
@@ -455,7 +477,6 @@ impl Api {
     pub fn request_log(&self) -> &Arc<crate::log::RequestLog> {
         &self.requests
     }
-
 }
 
 #[cfg(test)]

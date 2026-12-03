@@ -1,10 +1,10 @@
 //! People: avatars (by email, and a commit author's by name), the member search and the
 //! project's people limits.
 
-use super::{json, GitLabProvider};
-use crate::avatar_cache::{payload_of, Lookup};
-use crate::known_names::{normalize, NameMatch};
+use super::{GitLabProvider, json};
+use crate::avatar_cache::{Lookup, payload_of};
 use crate::http::{encode_component, under};
+use crate::known_names::{NameMatch, normalize};
 use gitvolt_core::avatar::AvatarPayload;
 use gitvolt_core::error::GbError;
 use gitvolt_core::forge::*;
@@ -45,8 +45,19 @@ impl GitLabProvider {
             return Ok(self.names.find(key));
         }
         let path = format!("/users?search={}&per_page={NAME_SEARCH_PER_PAGE}", encode_component(key));
-        let found: Vec<ForgeUser> = self.http.get_uncached(&path).await?.json::<Vec<Value>>(&self.host)?.iter().filter_map(json::user).collect();
-        let exact: HashMap<u64, Option<String>> = found.iter().filter(|u| normalize(&u.name) == key || normalize(&u.username) == key).map(|u| (u.id, u.avatar_url.clone())).collect();
+        let found: Vec<ForgeUser> = self
+            .http
+            .get_uncached(&path)
+            .await?
+            .json::<Vec<Value>>(&self.host)?
+            .iter()
+            .filter_map(json::user)
+            .collect();
+        let exact: HashMap<u64, Option<String>> = found
+            .iter()
+            .filter(|u| normalize(&u.name) == key || normalize(&u.username) == key)
+            .map(|u| (u.id, u.avatar_url.clone()))
+            .collect();
         self.names.learn_all(&found);
         if exact.len() == 1 {
             return Ok(NameMatch::One(exact.into_values().next().flatten()));
@@ -78,7 +89,8 @@ impl GitLabProvider {
             let url = match learned {
                 Some(u) => Some(u),
                 None => {
-                    let r = self.http.get_uncached(&format!("/avatar?email={}&size=80", encode_component(email))).await?;
+                    let r =
+                        self.http.get_uncached(&format!("/avatar?email={}&size=80", encode_component(email))).await?;
                     r.json::<Value>(&self.host)?["avatar_url"].as_str().map(str::to_string)
                 }
             };
@@ -108,7 +120,11 @@ impl GitLabProvider {
     /// only a picture of the account's own uploads. Found: kept under `email` (disk, `learned`), so
     /// `avatar_for_email` answers it next time; a search with no single match is "none" for the
     /// misses' TTL. Neither the email nor the name is logged.
-    pub(super) fn avatar_for_name<'a>(&'a self, email: &'a str, name: &'a str) -> ForgeFuture<'a, Option<AvatarPayload>> {
+    pub(super) fn avatar_for_name<'a>(
+        &'a self,
+        email: &'a str,
+        name: &'a str,
+    ) -> ForgeFuture<'a, Option<AvatarPayload>> {
         Box::pin(async move {
             let email = email.trim().to_lowercase();
             let key = normalize(name);
@@ -129,7 +145,9 @@ impl GitLabProvider {
                 },
             };
             let uploads = format!("{}/uploads", self.web);
-            let Some(url) = url.and_then(|u| avatar_fetch_url(&u, &[&uploads])).filter(|u| !is_gravatar_url(u)) else { return Ok(None) };
+            let Some(url) = url.and_then(|u| avatar_fetch_url(&u, &[&uploads])).filter(|u| !is_gravatar_url(u)) else {
+                return Ok(None);
+            };
             self.learned.lock().expect("learned avatars poisoned").insert(email.clone(), url.clone());
             Ok(match (self.http.get_image(&url, &self.web).await?, &self.avatars) {
                 (Some((ct, bytes)), Some(cache)) => cache.store_found(&email, &ct, &bytes),
@@ -147,9 +165,17 @@ impl GitLabProvider {
         })
     }
 
-    pub(super) fn search_users<'a>(&'a self, project: &'a ForgeProject, query: &'a str) -> ForgeFuture<'a, Vec<ForgeUser>> {
+    pub(super) fn search_users<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        query: &'a str,
+    ) -> ForgeFuture<'a, Vec<ForgeUser>> {
         Box::pin(async move {
-            let path = format!("/projects/{}/members/all?query={}&per_page={USERS_PER_PAGE}", project.id, encode_component(query.trim()));
+            let path = format!(
+                "/projects/{}/members/all?query={}&per_page={USERS_PER_PAGE}",
+                project.id,
+                encode_component(query.trim())
+            );
             let r = self.http.get(&path).await?;
             let users: Vec<ForgeUser> = r.json::<Vec<Value>>(&self.host)?.iter().filter_map(json::user).collect();
             self.names.learn_all(&users);

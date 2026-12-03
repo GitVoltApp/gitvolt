@@ -1,14 +1,18 @@
 use super::*;
 use crate::api::Api;
-use crate::testing::state::RepoState;
 use crate::testing::TestRepo;
+use crate::testing::state::RepoState;
 use crate::write::test_intents::{self, TestIntent};
 use crate::write::test_support::{api, call, open, repo, wt};
 use crate::write::types::Expect;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn step(label: &str, n: usize) -> StagingStep {
-    StagingStep { label: label.into(), head: None, change: Change::Tree { before: format!("b{n}"), after: format!("a{n}"), ita_before: vec![], ita_after: vec![] } }
+    StagingStep {
+        label: label.into(),
+        head: None,
+        change: Change::Tree { before: format!("b{n}"), after: format!("a{n}"), ita_before: vec![], ita_after: vec![] },
+    }
 }
 
 #[test]
@@ -23,7 +27,10 @@ fn the_log_keeps_the_last_100_steps_and_a_new_step_clears_redo() {
     assert_eq!(log.state(None).redo.as_deref(), Some("stage a.txt"));
     log.record(step("unstage a.txt", 200));
     assert!(log.redo.is_empty());
-    assert_eq!(log.state(Some(CONFLICTED_OFF)), crate::write::types::StagingUndoState { undo: None, redo: None, off: Some(CONFLICTED_OFF.into()) });
+    assert_eq!(
+        log.state(Some(CONFLICTED_OFF)),
+        crate::write::types::StagingUndoState { undo: None, redo: None, off: Some(CONFLICTED_OFF.into()) }
+    );
 }
 
 /// A worktree only looked at keeps no log, and past the cap the least recently used goes.
@@ -121,7 +128,8 @@ async fn conflicted_entries_turn_staging_undo_off() {
     crate::testing::fixtures::wip_conflict(&r);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let res = call(&api, "stage", json!({ "repo": id, "worktree": wt(r.path()), "paths": ["side.txt"] })).await.unwrap();
+    let res =
+        call(&api, "stage", json!({ "repo": id, "worktree": wt(r.path()), "paths": ["side.txt"] })).await.unwrap();
     assert_eq!(res["staging"]["off"], CONFLICTED_OFF);
     assert!(res["staging"]["undo"].is_null());
     assert!(staging(&api, "stagingUndo", id, &r).await.is_err());
@@ -171,12 +179,28 @@ async fn a_commit_and_a_checkout_clear_the_log() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     req(&api, "stage", id, &r).await.unwrap();
-    let res = test_intents::run(&api, id, &wt(r.path()), Expect::default(), TestIntent::Commit { message: "c".into(), allow_empty: false }).await.unwrap();
+    let res = test_intents::run(
+        &api,
+        id,
+        &wt(r.path()),
+        Expect::default(),
+        TestIntent::Commit { message: "c".into(), allow_empty: false },
+    )
+    .await
+    .unwrap();
     assert!(res["staging"]["undo"].is_null(), "{res}");
     r.write("a.txt", "a3\n");
     req(&api, "stage", id, &r).await.unwrap();
     r.git(&["commit", "-q", "-m", "c2"]);
-    let res = test_intents::run(&api, id, &wt(r.path()), Expect::default(), TestIntent::Switch { branch: "side".into(), confirm: Default::default(), create: false }).await.unwrap();
+    let res = test_intents::run(
+        &api,
+        id,
+        &wt(r.path()),
+        Expect::default(),
+        TestIntent::Switch { branch: "side".into(), confirm: Default::default(), create: false },
+    )
+    .await
+    .unwrap();
     assert!(res["staging"]["undo"].is_null(), "{res}");
 }
 
@@ -190,18 +214,29 @@ async fn merging() -> (TestRepo, Api, u32, tempfile::TempDir) {
     let data = tempfile::tempdir().unwrap();
     let api = api(data.path());
     let id = open(&api, &r).await;
-    test_intents::run(&api, id, &wt(r.path()), Expect::default(), TestIntent::MergeStop { target: "feature/x".into() }).await.unwrap();
+    test_intents::run(&api, id, &wt(r.path()), Expect::default(), TestIntent::MergeStop { target: "feature/x".into() })
+        .await
+        .unwrap();
     (r, api, id, data)
 }
 
-async fn resolve(api: &Api, id: u32, r: &TestRepo, path: &str, resolution: Value) -> Result<Value, crate::error::GbError> {
-    call(api, "resolveFile", json!({ "repo": id, "worktree": wt(r.path()), "path": path, "resolution": resolution })).await
+async fn resolve(
+    api: &Api,
+    id: u32,
+    r: &TestRepo,
+    path: &str,
+    resolution: Value,
+) -> Result<Value, crate::error::GbError> {
+    call(api, "resolveFile", json!({ "repo": id, "worktree": wt(r.path()), "path": path, "resolution": resolution }))
+        .await
 }
 
 /// The path's index entries (`ls-files -s`, every stage), and its file's bytes and mode.
 fn path_state(r: &TestRepo, path: &str) -> (String, Option<(Vec<u8>, u32)>) {
     let file = r.path().join(path);
-    let disk = std::fs::symlink_metadata(&file).ok().map(|m| (std::fs::read(&file).unwrap(), crate::platform::fs::mode(&m) & 0o7777));
+    let disk = std::fs::symlink_metadata(&file)
+        .ok()
+        .map(|m| (std::fs::read(&file).unwrap(), crate::platform::fs::mode(&m) & 0o7777));
     (r.git(&["ls-files", "-s", "--", path]), disk)
 }
 
@@ -238,7 +273,10 @@ async fn take_incoming_then_undo_restores_the_conflict_byte_exact() {
 async fn a_merge_tool_save_is_undone() {
     let (r, api, id, _data) = merging().await;
     let conflicted = path_state(&r, "a.txt");
-    let base = call(&api, "conflictFile", json!({ "repo": id, "worktree": wt(r.path()), "path": "a.txt" })).await.unwrap()["base"].clone();
+    let base = call(&api, "conflictFile", json!({ "repo": id, "worktree": wt(r.path()), "path": "a.txt" }))
+        .await
+        .unwrap()["base"]
+        .clone();
     let res = call(&api, "resolveFile", json!({ "repo": id, "worktree": wt(r.path()), "path": "a.txt", "resolution": { "kind": "text", "text": "merged\n" }, "base": base })).await.unwrap();
     assert_eq!(res["staging"]["undo"], "resolve a.txt");
     staging(&api, "stagingUndo", id, &r).await.unwrap();
@@ -266,14 +304,24 @@ async fn mark_resolved_on_several_files_asks_once_then_is_one_undo_step() {
     let (r, api, id, _data) = merging().await;
     let paths = json!(["a.txt", "gone.txt", "logo.bin", "clean.txt"]);
     let before: Vec<_> = ["a.txt", "gone.txt", "logo.bin"].iter().map(|p| path_state(&r, p)).collect();
-    let err = call(&api, "markResolved", json!({ "repo": id, "worktree": wt(r.path()), "paths": paths })).await.unwrap_err();
+    let err =
+        call(&api, "markResolved", json!({ "repo": id, "worktree": wt(r.path()), "paths": paths })).await.unwrap_err();
     assert_eq!(err.kind, crate::error::GbErrorKind::Conflict);
     assert_eq!(err.message, "a.txt still has conflict markers");
     assert_eq!(serde_json::to_value(&err.detail).unwrap(), json!({ "kind": "markersRemainIn", "paths": ["a.txt"] }));
     assert_eq!(unmerged(&r), "a.txt\ngone.txt\nlogo.bin", "nothing staged");
-    let res = call(&api, "markResolved", json!({ "repo": id, "worktree": wt(r.path()), "paths": paths, "confirmMarkers": true })).await.unwrap();
+    let res = call(
+        &api,
+        "markResolved",
+        json!({ "repo": id, "worktree": wt(r.path()), "paths": paths, "confirmMarkers": true }),
+    )
+    .await
+    .unwrap();
     assert_eq!(unmerged(&r), "");
-    assert!(String::from_utf8_lossy(&path_state(&r, "a.txt").1.unwrap().0).contains("<<<<<<<"), "as it was, markers and all");
+    assert!(
+        String::from_utf8_lossy(&path_state(&r, "a.txt").1.unwrap().0).contains("<<<<<<<"),
+        "as it was, markers and all"
+    );
     assert_eq!(res["staging"]["undo"], "mark 3 files resolved");
     let after: Vec<_> = ["a.txt", "gone.txt", "logo.bin"].iter().map(|p| path_state(&r, p)).collect();
     let res = staging(&api, "stagingUndo", id, &r).await.unwrap();
@@ -285,9 +333,14 @@ async fn mark_resolved_on_several_files_asks_once_then_is_one_undo_step() {
     assert_eq!(["a.txt", "gone.txt", "logo.bin"].iter().map(|p| path_state(&r, p)).collect::<Vec<_>>(), after);
     staging(&api, "stagingUndo", id, &r).await.unwrap();
     // Without markers, no question.
-    call(&api, "markResolved", json!({ "repo": id, "worktree": wt(r.path()), "paths": ["gone.txt", "logo.bin"] })).await.unwrap();
+    call(&api, "markResolved", json!({ "repo": id, "worktree": wt(r.path()), "paths": ["gone.txt", "logo.bin"] }))
+        .await
+        .unwrap();
     assert_eq!(unmerged(&r), "a.txt");
-    let err = call(&api, "markResolved", json!({ "repo": id, "worktree": wt(r.path()), "paths": ["gone.txt", "logo.bin"] })).await.unwrap_err();
+    let err =
+        call(&api, "markResolved", json!({ "repo": id, "worktree": wt(r.path()), "paths": ["gone.txt", "logo.bin"] }))
+            .await
+            .unwrap_err();
     assert_eq!(err.kind, crate::error::GbErrorKind::Stale);
 }
 
@@ -312,11 +365,19 @@ async fn a_folders_resolve_is_named_by_it_and_undone_whole_or_not_at_all() {
     let data = tempfile::tempdir().unwrap();
     let api = api(data.path());
     let id = open(&api, &r).await;
-    test_intents::run(&api, id, &wt(r.path()), Expect::default(), TestIntent::MergeStop { target: "feature/x".into() }).await.unwrap();
+    test_intents::run(&api, id, &wt(r.path()), Expect::default(), TestIntent::MergeStop { target: "feature/x".into() })
+        .await
+        .unwrap();
     for f in ["one", "two"] {
         r.write(&format!("gen/{f}.ts"), &format!("{f} regenerated\n"));
     }
-    let res = call(&api, "markResolved", json!({ "repo": id, "worktree": wt(r.path()), "paths": ["gen/one.ts", "gen/two.ts"] })).await.unwrap();
+    let res = call(
+        &api,
+        "markResolved",
+        json!({ "repo": id, "worktree": wt(r.path()), "paths": ["gen/one.ts", "gen/two.ts"] }),
+    )
+    .await
+    .unwrap();
     assert_eq!(res["staging"]["undo"], "mark gen/ resolved (2 files)");
     r.write("gen/two.ts", "edited after\n");
     let one = path_state(&r, "gen/one.ts");
@@ -444,7 +505,9 @@ async fn a_symlink_resolution_is_undone() {
     let data = tempfile::tempdir().unwrap();
     let api = api(data.path());
     let id = open(&api, &r).await;
-    test_intents::run(&api, id, &wt(r.path()), Expect::default(), TestIntent::MergeStop { target: "other".into() }).await.unwrap();
+    test_intents::run(&api, id, &wt(r.path()), Expect::default(), TestIntent::MergeStop { target: "other".into() })
+        .await
+        .unwrap();
     let state = || (r.git(&["ls-files", "-s", "--", "link"]), std::fs::read_link(r.path().join("link")).ok());
     let conflicted = state();
     assert_eq!(conflicted.0.lines().count(), 3, "{}", conflicted.0);
@@ -452,7 +515,11 @@ async fn a_symlink_resolution_is_undone() {
     assert_eq!(state().1.as_deref(), Some(std::path::Path::new("b")));
     staging(&api, "stagingUndo", id, &r).await.unwrap();
     assert_eq!(state(), conflicted);
-    let leftovers: Vec<_> = std::fs::read_dir(r.path()).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().starts_with(".gitvolt-undo-")).collect();
+    let leftovers: Vec<_> = std::fs::read_dir(r.path())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".gitvolt-undo-"))
+        .collect();
     assert!(leftovers.is_empty());
 }
 
@@ -474,7 +541,9 @@ async fn a_symlinked_folder_on_the_way_is_never_followed() {
     let data = tempfile::tempdir().unwrap();
     let api = api(data.path());
     let id = open(&api, &r).await;
-    test_intents::run(&api, id, &wt(r.path()), Expect::default(), TestIntent::MergeStop { target: "other".into() }).await.unwrap();
+    test_intents::run(&api, id, &wt(r.path()), Expect::default(), TestIntent::MergeStop { target: "other".into() })
+        .await
+        .unwrap();
     resolve(&api, id, &r, "d/x.txt", json!({ "kind": "delete" })).await.unwrap();
     staging(&api, "stagingUndo", id, &r).await.unwrap();
     let bytes = std::fs::read(r.path().join("d/x.txt")).unwrap();
@@ -493,7 +562,8 @@ async fn resolutions_outlive_unrecorded_stages_while_conflicted() {
     let conflicted = path_state(&r, "a.txt");
     resolve(&api, id, &r, "a.txt", json!({ "kind": "current" })).await.unwrap();
     r.write("clean.txt", "edited\n");
-    let res = call(&api, "stage", json!({ "repo": id, "worktree": wt(r.path()), "paths": ["clean.txt"] })).await.unwrap();
+    let res =
+        call(&api, "stage", json!({ "repo": id, "worktree": wt(r.path()), "paths": ["clean.txt"] })).await.unwrap();
     assert_eq!(res["staging"]["undo"], "resolve a.txt with current", "{res}");
     staging(&api, "stagingUndo", id, &r).await.unwrap();
     assert_eq!(path_state(&r, "a.txt"), conflicted);

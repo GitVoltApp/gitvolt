@@ -2,7 +2,7 @@
 //! date-priority topological fix-up), each commit read and parsed in process.
 
 use crate::commit::parse_commit;
-use crate::error::{gix_err, GbError};
+use crate::error::{GbError, gix_err};
 use crate::graph::{to_gix, to_oid};
 use crate::message_refs::parse_message_refs;
 pub use gitvolt_graph::{CommitMeta, Oid, WalkOptions, WalkResult};
@@ -42,7 +42,12 @@ pub fn walk(repo: &gix::Repository, tips: &[Oid], opts: &WalkOptions) -> Result<
 /// `walk`, reading each commit from `store` before the object database; and every commit this
 /// walk loaded (its window and the frontier below it), the next walk's store. A walk from tips
 /// that moved a little decodes only the commits that are new to it.
-pub fn walk_stored(repo: &gix::Repository, tips: &[Oid], opts: &WalkOptions, store: &CommitStore) -> Result<(WalkResult, CommitStore), GbError> {
+pub fn walk_stored(
+    repo: &gix::Repository,
+    tips: &[Oid],
+    opts: &WalkOptions,
+    store: &CommitStore,
+) -> Result<(WalkResult, CommitStore), GbError> {
     let mut loaded = CommitStore::with_capacity(store.len().max(opts.limit));
     let walked = gitvolt_graph::walk(tips, opts, |id| {
         let c = match store.get(&id) {
@@ -60,7 +65,11 @@ pub fn walk_stored(repo: &gix::Repository, tips: &[Oid], opts: &WalkOptions, sto
 }
 
 /// `gitvolt_graph::walk_by_date` over this repository: the collection order find sizes windows by.
-pub fn walk_by_date(repo: &gix::Repository, tips: &[Oid], opts: &WalkOptions) -> Result<(Vec<CommitMeta>, bool), GbError> {
+pub fn walk_by_date(
+    repo: &gix::Repository,
+    tips: &[Oid],
+    opts: &WalkOptions,
+) -> Result<(Vec<CommitMeta>, bool), GbError> {
     gitvolt_graph::walk_by_date(tips, opts, |id| load(repo, id))
 }
 

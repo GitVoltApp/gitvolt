@@ -4,14 +4,14 @@
 //!   panel's edited message goes there first.
 //! - Skip, Abort: `--skip`, `--abort`.
 
-use crate::api::{blocking, Api};
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::api::{Api, blocking};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::in_progress::InProgress;
 use crate::journal::UndoKind;
 use crate::write::rebase::RebaseAction;
 use crate::write::types::WriteResult;
-use crate::write::{run_write, WriteCx, WriteIntent};
+use crate::write::{WriteCx, WriteIntent, run_write};
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -22,7 +22,9 @@ pub enum PickOutcome {
     /// The pick (or the rest of the sequence) is committed.
     Done,
     /// The next pick of a sequence stopped on conflicts.
-    Stopped { files: u32 },
+    Stopped {
+        files: u32,
+    },
     Aborted,
 }
 
@@ -65,12 +67,18 @@ impl WriteIntent for PickControl {
             RebaseAction::Abort => "--abort",
         };
         if self.action == RebaseAction::Continue
-            && let Some(InProgress::CherryPick { conflicted, .. } | InProgress::Revert { conflicted, .. }) = crate::in_progress::read(cx.root)?
+            && let Some(InProgress::CherryPick { conflicted, .. } | InProgress::Revert { conflicted, .. }) =
+                crate::in_progress::read(cx.root)?
             && conflicted > 0
         {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("Resolve {conflicted} conflicted {} first", if conflicted == 1 { "file" } else { "files" })));
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("Resolve {conflicted} conflicted {} first", if conflicted == 1 { "file" } else { "files" }),
+            ));
         }
-        if let Some(m) = self.message.as_deref().filter(|m| self.action == RebaseAction::Continue && !m.trim().is_empty()) {
+        if let Some(m) =
+            self.message.as_deref().filter(|m| self.action == RebaseAction::Continue && !m.trim().is_empty())
+        {
             let root = cx.root.to_path_buf();
             let git_dir = blocking(move || Ok(gix::open(&root).map_err(gix_err)?.git_dir().to_path_buf())).await?;
             // Only while a pick waits for its commit: between picks there's nothing to commit.
@@ -79,7 +87,8 @@ impl WriteIntent for PickControl {
             if let Ok(old) = std::fs::read_to_string(&file)
                 && old.replace("\r\n", "\n").trim_end() != m.trim_end()
             {
-                std::fs::write(&file, format!("{}\n", m.trim_end())).map_err(|e| GbError::new(GbErrorKind::Io, format!("{}: {e}", file.display())))?;
+                std::fs::write(&file, format!("{}\n", m.trim_end()))
+                    .map_err(|e| GbError::new(GbErrorKind::Io, format!("{}: {e}", file.display())))?;
             }
         }
         let inv = cx.git([self.what, flag]);
@@ -91,10 +100,16 @@ impl WriteIntent for PickControl {
             Ok(_) if self.action == RebaseAction::Abort => Ok(PickOutcome::Aborted),
             Ok(_) => Ok(PickOutcome::Done),
             Err(e) => match crate::in_progress::read(cx.root).ok().flatten() {
-                Some(InProgress::CherryPick { conflicted, .. } | InProgress::Revert { conflicted, .. }) if conflicted > 0 && self.action != RebaseAction::Abort => Ok(PickOutcome::Stopped { files: conflicted }),
+                Some(InProgress::CherryPick { conflicted, .. } | InProgress::Revert { conflicted, .. })
+                    if conflicted > 0 && self.action != RebaseAction::Abort =>
+                {
+                    Ok(PickOutcome::Stopped { files: conflicted })
+                }
                 // A Continue or Skip that failed on the next commit with nothing in progress (an
                 // untracked file in the way) leaves `.git/sequencer/`: dropped, the commits stay.
-                None if self.action != RebaseAction::Abort && crate::write::sequence::quit_leftover_sequencer(cx, self.what).await => {
+                None if self.action != RebaseAction::Abort
+                    && crate::write::sequence::quit_leftover_sequencer(cx, self.what).await =>
+                {
                     let mut e = e;
                     e.message = format!("{} (the rest of the {} wasn't applied)", e.message.trim_end(), self.what);
                     Err(e)
@@ -105,7 +120,13 @@ impl WriteIntent for PickControl {
     }
 }
 
-pub(crate) async fn control(api: &Api, repo: u32, worktree: &str, action: RebaseAction, message: Option<String>) -> Result<WriteResult<PickOutcome>, GbError> {
+pub(crate) async fn control(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    action: RebaseAction,
+    message: Option<String>,
+) -> Result<WriteResult<PickOutcome>, GbError> {
     let h = api.handle(repo)?;
     let root = api.worktree_dir(&h, worktree).await?;
     let what = match crate::in_progress::read(&root)? {
@@ -144,7 +165,8 @@ mod tests {
         assert!(r.try_git(&["cherry-pick", "feature"]).is_err());
         let api = api(data.path());
         let id = open(&api, &r).await;
-        let params = json!({ "repo": id, "worktree": wt(r.path()), "action": "continue", "message": "Fix x, picked\n\nBody." });
+        let params =
+            json!({ "repo": id, "worktree": wt(r.path()), "action": "continue", "message": "Fix x, picked\n\nBody." });
         let refused = call(&api, "pickControl", params.clone()).await;
         assert!(refused.is_err(), "conflicts remain: git refuses");
         r.write("c.txt", "resolved\n");
@@ -165,7 +187,9 @@ mod tests {
         assert!(r.try_git(&["revert", "--no-edit", "HEAD~1"]).is_err());
         let api = api(data.path());
         let id = open(&api, &r).await;
-        let res = call(&api, "pickControl", json!({ "repo": id, "worktree": wt(r.path()), "action": "abort" })).await.unwrap();
+        let res = call(&api, "pickControl", json!({ "repo": id, "worktree": wt(r.path()), "action": "abort" }))
+            .await
+            .unwrap();
         assert_eq!(res["outcome"], json!({ "status": "aborted" }));
         assert_eq!(r.git(&["rev-parse", "HEAD"]), head);
         assert!(crate::in_progress::read(r.path()).unwrap().is_none());

@@ -9,12 +9,12 @@
 //! `Conflict` line is `"text\n"`, `"text\r\n"`, or `"text"` for a last line with no newline; the
 //! merged output is the plain concatenation of common text and ticked lines.
 
-use crate::api::{blocking, Api};
+use crate::api::{Api, blocking};
 use crate::blob::{decode_blob, worktree_id};
-use crate::error::{gix_err, ErrorDetail, GbError, GbErrorKind};
+use crate::error::{ErrorDetail, GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::git::GitInvocation;
-use crate::journal::{resolve_step, UndoKind};
+use crate::journal::{UndoKind, resolve_step};
 use crate::payload::{ConflictKind, Eol};
 use crate::write::{Staging, WriteClass, WriteCx, WriteIntent};
 use gix::bstr::ByteSlice;
@@ -119,7 +119,12 @@ pub(crate) fn parse_markers(text: &str, nonce: &str, size: usize) -> Vec<Segment
             (At::Current, l) if l == base => at = At::Base,
             (At::Current | At::Base, l) if l == mid => at = At::Incoming,
             (At::Incoming, l) if l == close => {
-                out.push(Segment::Conflict { id, base: std::mem::take(&mut bas), current: std::mem::take(&mut cur), incoming: std::mem::take(&mut inc) });
+                out.push(Segment::Conflict {
+                    id,
+                    base: std::mem::take(&mut bas),
+                    current: std::mem::take(&mut cur),
+                    incoming: std::mem::take(&mut inc),
+                });
                 id += 1;
                 at = At::Common;
             }
@@ -204,7 +209,8 @@ fn pane(segs: &[Segment], current: bool, full: &str) -> Pane {
         .into_iter()
         .map(|(id, start, lines)| {
             let at = if lines > 0 { map[start as usize] } else { None };
-            let mapped = at.or_else(|| map[(start + lines) as usize..].iter().flatten().next().copied()).unwrap_or(full_lines);
+            let mapped =
+                at.or_else(|| map[(start + lines) as usize..].iter().flatten().next().copied()).unwrap_or(full_lines);
             PaneRegion { id, start: mapped + 1, lines }
         })
         .collect();
@@ -217,29 +223,45 @@ pub(crate) fn file_hash(bytes: &[u8]) -> String {
 }
 
 /// The labels: a GitVolt-started op's own target name first, then git's files.
-fn labels(repo: &gix::Repository, state: Option<&crate::in_progress::InProgress>, paused_target: Option<String>) -> ConflictLabels {
+fn labels(
+    repo: &gix::Repository,
+    state: Option<&crate::in_progress::InProgress>,
+    paused_target: Option<String>,
+) -> ConflictLabels {
     use crate::in_progress::InProgress;
     let short = |oid: &str| oid.get(..7).unwrap_or(oid).to_string();
-    let subject = |oid: &str| repo.rev_parse_single(oid).ok().and_then(|id| Some(id.object().ok()?.try_into_commit().ok()?.message().ok()?.summary().to_string())).unwrap_or_default();
+    let subject = |oid: &str| {
+        repo.rev_parse_single(oid)
+            .ok()
+            .and_then(|id| Some(id.object().ok()?.try_into_commit().ok()?.message().ok()?.summary().to_string()))
+            .unwrap_or_default()
+    };
     match state {
         Some(InProgress::Merge { merge_head, message, .. }) => {
             let named = message
                 .lines()
                 .next()
-                .and_then(|l| l.strip_prefix("Merge branch '").or_else(|| l.strip_prefix("Merge remote-tracking branch '")))
+                .and_then(|l| {
+                    l.strip_prefix("Merge branch '").or_else(|| l.strip_prefix("Merge remote-tracking branch '"))
+                })
                 .and_then(|r| r.split('\'').next())
                 .map(str::to_string);
-            let current = repo.head_name().ok().flatten().map(|n| n.shorten().to_string()).unwrap_or_else(|| "HEAD".into());
+            let current =
+                repo.head_name().ok().flatten().map(|n| n.shorten().to_string()).unwrap_or_else(|| "HEAD".into());
             ConflictLabels { current, incoming: paused_target.or(named).unwrap_or_else(|| short(merge_head)) }
         }
         Some(InProgress::Rebase { onto, stopped_at, .. }) => {
-            let replayed = stopped_at.as_deref().map(|s| format!("{} {}", short(s), subject(s)).trim_end().to_string()).unwrap_or_default();
+            let replayed = stopped_at
+                .as_deref()
+                .map(|s| format!("{} {}", short(s), subject(s)).trim_end().to_string())
+                .unwrap_or_default();
             ConflictLabels { current: paused_target.unwrap_or_else(|| short(onto)), incoming: replayed }
         }
         // A cherry-pick or revert: Current is HEAD's branch, Incoming the commit
         // picked, or for a revert that commit's parent side (git's own marker words).
         Some(InProgress::CherryPick { head, .. } | InProgress::Revert { head, .. }) => {
-            let current = repo.head_name().ok().flatten().map(|n| n.shorten().to_string()).unwrap_or_else(|| "HEAD".into());
+            let current =
+                repo.head_name().ok().flatten().map(|n| n.shorten().to_string()).unwrap_or_else(|| "HEAD".into());
             let named = head.as_deref().map(|h| format!("{} {}", short(h), subject(h)).trim_end().to_string());
             let incoming = match (state, named) {
                 (Some(InProgress::Revert { .. }), Some(n)) => format!("parent of {n}"),
@@ -265,11 +287,20 @@ pub(crate) fn kind_of(base: bool, current: bool, incoming: bool) -> Option<Confl
     })
 }
 
-pub(crate) async fn conflict_file(api: &Api, repo: u32, worktree: &str, path: String) -> Result<Option<ConflictFilePayload>, GbError> {
+pub(crate) async fn conflict_file(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    path: String,
+) -> Result<Option<ConflictFilePayload>, GbError> {
     crate::blob::check_relative(&path)?;
     let h = api.handle(repo)?;
     let root = api.worktree_dir(&h, worktree).await?;
-    let paused_target = api.journal(&root).ok().and_then(|s| s.load().ok()).and_then(|j| j.paused().and_then(|e| e.paused.as_ref().map(|p| p.target.clone())));
+    let paused_target = api
+        .journal(&root)
+        .ok()
+        .and_then(|s| s.load().ok())
+        .and_then(|j| j.paused().and_then(|e| e.paused.as_ref().map(|p| p.target.clone())));
     let tmp = api.tmp_dir()?;
     let (r, p) = (root.clone(), path.clone());
     let read = blocking(move || {
@@ -298,16 +329,34 @@ pub(crate) async fn conflict_file(api: &Api, repo: u32, worktree: &str, path: St
     let ([base, current, incoming], labels, on_disk, gitlink) = read;
     let Some(kind) = kind_of(base.is_some(), current.is_some(), incoming.is_some()) else { return Ok(None) };
     let disk = on_disk.as_deref().map(|b| decode_blob(b, None));
-    let (encoding, eol) = disk.as_ref().filter(|d| !d.binary).map(|d| (d.encoding.clone(), d.eol)).unwrap_or_else(|| ("UTF-8".into(), Eol::Lf));
+    let (encoding, eol) = disk
+        .as_ref()
+        .filter(|d| !d.binary)
+        .map(|d| (d.encoding.clone(), d.eol))
+        .unwrap_or_else(|| ("UTF-8".into(), Eol::Lf));
     let base_hash = on_disk.as_deref().map(file_hash);
-    let decoded = |b: &Option<Vec<u8>>| b.as_deref().map(|b| decode_blob(b, None)).filter(|d| !d.binary).and_then(|d| d.text);
+    let decoded =
+        |b: &Option<Vec<u8>>| b.as_deref().map(|b| decode_blob(b, None)).filter(|d| !d.binary).and_then(|d| d.text);
     // A binary base next to text sides can't be merged as text either.
     let base_text = match &base {
         None => Some(String::new()),
         Some(_) => decoded(&base),
     };
-    let (false, Some(cur_text), Some(inc_text), Some(base_text)) = (gitlink, decoded(&current), decoded(&incoming), base_text) else {
-        return Ok(Some(ConflictFilePayload { path, kind, text: false, segments: Vec::new(), current: None, incoming: None, labels, encoding, eol, base: base_hash }));
+    let (false, Some(cur_text), Some(inc_text), Some(base_text)) =
+        (gitlink, decoded(&current), decoded(&incoming), base_text)
+    else {
+        return Ok(Some(ConflictFilePayload {
+            path,
+            kind,
+            text: false,
+            segments: Vec::new(),
+            current: None,
+            incoming: None,
+            labels,
+            encoding,
+            eol,
+            base: base_hash,
+        }));
     };
     let dir = tempfile::Builder::new().prefix("conflict-").tempdir_in(&tmp)?;
     let (cp, bp, ip) = (dir.path().join("current"), dir.path().join("base"), dir.path().join("incoming"));
@@ -318,7 +367,12 @@ pub(crate) async fn conflict_file(api: &Api, repo: u32, worktree: &str, path: St
     let msize = marker_size(&[&cur_text, &base_text, &inc_text]);
     let size = format!("--marker-size={msize}");
     let (lc, lb, li) = (format!("{nonce}c"), format!("{nonce}b"), format!("{nonce}i"));
-    let args: Vec<std::ffi::OsString> = ["merge-file", "-q", "--diff3", size.as_str(), "-L", lc.as_str(), "-L", lb.as_str(), "-L", li.as_str()].into_iter().map(Into::into).chain([cp.clone(), bp, ip].map(|p| p.into_os_string())).collect();
+    let args: Vec<std::ffi::OsString> =
+        ["merge-file", "-q", "--diff3", size.as_str(), "-L", lc.as_str(), "-L", lb.as_str(), "-L", li.as_str()]
+            .into_iter()
+            .map(Into::into)
+            .chain([cp.clone(), bp, ip].map(|p| p.into_os_string()))
+            .collect();
     // A positive exit is the number of conflicts; a real failure prints to stderr.
     if let Err(e) = api.cli.run(GitInvocation::new(dir.path(), args)).await
         && e.stderr.as_deref().is_some_and(|s| !s.trim().is_empty())
@@ -330,7 +384,18 @@ pub(crate) async fn conflict_file(api: &Api, repo: u32, worktree: &str, path: St
     restore_missing_final_newline(&mut segments, &cur_text, &inc_text, &base_text);
     let current = Some(pane(&segments, true, &cur_text));
     let incoming = Some(pane(&segments, false, &inc_text));
-    Ok(Some(ConflictFilePayload { path, kind, text: true, segments, current, incoming, labels, encoding, eol, base: base_hash }))
+    Ok(Some(ConflictFilePayload {
+        path,
+        kind,
+        text: true,
+        segments,
+        current,
+        incoming,
+        labels,
+        encoding,
+        eol,
+        base: base_hash,
+    }))
 }
 
 // --- resolving a conflicted file ---
@@ -343,7 +408,9 @@ pub enum Resolution {
     /// The merge tool's output, each line with its own terminator, written as
     /// sent. One exception: in a file whose lines all end in CRLF, a bare `\n` becomes `\r\n`
     /// (an `autocrlf` or `eol=crlf` worktree, where the stages, hence the regions, are LF).
-    Text { text: String },
+    Text {
+        text: String,
+    },
     /// Stage 2 (git's "ours"): its file checked out and staged, or its submodule commit staged;
     /// removed when that side deleted the path.
     Current,
@@ -412,8 +479,12 @@ async fn disk_text(cx: &WriteCx<'_>, path: &str) -> Result<(Option<String>, usiz
     }
     let bytes = std::fs::read(&file)?;
     let declared = crate::blob::working_tree_encoding(&cx.api.cli, cx.root, path).await?;
-    let out = cx.api.cli.run(GitInvocation::new(cx.root, ["check-attr", "-z", "conflict-marker-size", "--", path])).await?;
-    let size = crate::blob::parse_check_attr(&out.stdout).and_then(|v| v.parse::<usize>().ok()).filter(|n| *n > 0).unwrap_or(7);
+    let out =
+        cx.api.cli.run(GitInvocation::new(cx.root, ["check-attr", "-z", "conflict-marker-size", "--", path])).await?;
+    let size = crate::blob::parse_check_attr(&out.stdout)
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(7);
     let d = decode_blob(&bytes, declared.as_deref());
     Ok((d.text.filter(|_| !d.binary), size))
 }
@@ -439,7 +510,12 @@ fn git_binary(bytes: &[u8]) -> bool {
 /// - A binary side: git keeps the current side's file.
 /// - Both text: `git merge-file` over the raw stages (an empty base for add/add), with the
 ///   labels read off the file's own markers, its marker size and the configured style.
-async fn git_conflicted_id(cx: &WriteCx<'_>, stages: &Stages, text: Option<&str>, size: usize) -> Result<Option<String>, GbError> {
+async fn git_conflicted_id(
+    cx: &WriteCx<'_>,
+    stages: &Stages,
+    text: Option<&str>,
+    size: usize,
+) -> Result<Option<String>, GbError> {
     if stages.iter().flatten().any(|s| s.gitlink) {
         return Ok(None);
     }
@@ -454,7 +530,8 @@ async fn git_conflicted_id(cx: &WriteCx<'_>, stages: &Stages, text: Option<&str>
     let (blobs, style) = blocking(move || {
         let repo = gix::open(&root).map_err(gix_err)?;
         let read = |oid: &str| -> Result<Vec<u8>, GbError> {
-            let id = gix::ObjectId::from_hex(oid.as_bytes()).map_err(|e| GbError::new(GbErrorKind::Other, e.to_string()))?;
+            let id =
+                gix::ObjectId::from_hex(oid.as_bytes()).map_err(|e| GbError::new(GbErrorKind::Other, e.to_string()))?;
             Ok(repo.find_object(id).map_err(gix_err)?.detach().data)
         };
         let base = base.as_deref().map(read).transpose()?.unwrap_or_default();
@@ -472,7 +549,8 @@ async fn git_conflicted_id(cx: &WriteCx<'_>, stages: &Stages, text: Option<&str>
     for (p, b) in names.iter().zip(&blobs) {
         std::fs::write(p, b)?;
     }
-    let mut args: Vec<std::ffi::OsString> = vec!["merge-file".into(), "-q".into(), format!("--marker-size={size}").into()];
+    let mut args: Vec<std::ffi::OsString> =
+        vec!["merge-file".into(), "-q".into(), format!("--marker-size={size}").into()];
     if diff3 {
         args.push(if style.as_deref() == Some("zdiff3") { "--zdiff3" } else { "--diff3" }.into());
     }
@@ -505,7 +583,8 @@ async fn hand_edited(cx: &WriteCx<'_>, path: &str, stages: &Stages, base: Option
     let (text, size) = disk_text(cx, path).await?;
     let Some(expected) = git_conflicted_id(cx, stages, text.as_deref(), size).await? else { return Ok(true) };
     // The file as git would store it (its clean filters).
-    let args: Vec<std::ffi::OsString> = vec!["hash-object".into(), format!("--path={path}").into(), "--".into(), file.into_os_string()];
+    let args: Vec<std::ffi::OsString> =
+        vec!["hash-object".into(), format!("--path={path}").into(), "--".into(), file.into_os_string()];
     let out = cx.api.cli.run(GitInvocation::new(cx.root, args)).await?;
     Ok(String::from_utf8_lossy(&out.stdout).trim() != expected)
 }
@@ -519,7 +598,10 @@ async fn write_text(cx: &WriteCx<'_>, path: &str, text: &str, base: Option<&str>
     let changed = || GbError::stale(format!("{path} changed on disk"));
     let meta = std::fs::symlink_metadata(&file).map_err(|_| changed())?;
     if !meta.file_type().is_file() {
-        return Err(GbError::new(GbErrorKind::InvalidInput, format!("{path} isn't a regular file: resolve it in your editor")));
+        return Err(GbError::new(
+            GbErrorKind::InvalidInput,
+            format!("{path} isn't a regular file: resolve it in your editor"),
+        ));
     }
     if crate::platform::fs::mode(&meta) & 0o200 == 0 {
         return Err(GbError::new(GbErrorKind::InvalidInput, format!("{path} is read-only: make it writable first")));
@@ -541,7 +623,10 @@ async fn write_text(cx: &WriteCx<'_>, path: &str, text: &str, base: Option<&str>
 /// A checkout or a removal where a repository stands would delete it, `.git` and all.
 fn refuse_repo_in_the_way(root: &std::path::Path, path: &str) -> Result<(), GbError> {
     if crate::write::precheck::repo_at(root, path) {
-        return Err(GbError::new(GbErrorKind::InvalidInput, format!("{path} is a repository in the way: move it first")));
+        return Err(GbError::new(
+            GbErrorKind::InvalidInput,
+            format!("{path} is a repository in the way: move it first"),
+        ));
     }
     Ok(())
 }
@@ -602,11 +687,22 @@ impl WriteIntent for ResolveIntent {
         }
         // The staging undo step: the path's stages and file, kept before anything changes. Best
         // effort: a file that can't be kept (unreadable, say) is still resolved, just not undoable.
-        let before = resolve_step::capture(cx, p).await.inspect_err(|e| tracing::warn!(target: "gitvolt_core::write", "resolve {p}: not undoable: {e}"));
+        let before = resolve_step::capture(cx, p)
+            .await
+            .inspect_err(|e| tracing::warn!(target: "gitvolt_core::write", "resolve {p}: not undoable: {e}"));
         let behind = self.act(cx, &stages).await?;
-        let after = if before.is_ok() { resolve_step::capture(cx, p).await.inspect_err(|e| tracing::warn!(target: "gitvolt_core::write", "resolve {p}: not undoable: {e}")).ok() } else { None };
+        let after = if before.is_ok() {
+            resolve_step::capture(cx, p)
+                .await
+                .inspect_err(|e| tracing::warn!(target: "gitvolt_core::write", "resolve {p}: not undoable: {e}"))
+                .ok()
+        } else {
+            None
+        };
         match (before.ok(), after) {
-            (Some(before), Some(after)) => crate::journal::staging::record_resolve(cx, self.undo_label(), p, before, after),
+            (Some(before), Some(after)) => {
+                crate::journal::staging::record_resolve(cx, self.undo_label(), p, before, after)
+            }
             _ => cx.api.staging.with(cx.root, |l| l.redo.clear()),
         }
         Ok(behind)
@@ -644,7 +740,8 @@ impl ResolveIntent {
                 cx.run_git(inv).await?;
             }
             Resolution::Current | Resolution::Incoming => {
-                let (stage, flag) = if self.resolution == Resolution::Current { (2, "--ours") } else { (3, "--theirs") };
+                let (stage, flag) =
+                    if self.resolution == Resolution::Current { (2, "--ours") } else { (3, "--theirs") };
                 match &stages[stage - 1] {
                     // The side's commit, staged as is (initialized or not).
                     Some(side) if side.gitlink => {
@@ -691,7 +788,8 @@ impl ResolveIntent {
             Resolution::AsIs => {
                 let (text, size) = disk_text(cx, p).await?;
                 if !self.confirm_markers && text.is_some_and(|t| has_markers(&t, size)) {
-                    return Err(GbError::new(GbErrorKind::Conflict, format!("{p} still has conflict markers")).with_detail(ErrorDetail::MarkersRemain { path: p.into() }));
+                    return Err(GbError::new(GbErrorKind::Conflict, format!("{p} still has conflict markers"))
+                        .with_detail(ErrorDetail::MarkersRemain { path: p.into() }));
                 }
                 let inv = add(cx);
                 cx.run_git(inv).await?;
@@ -706,7 +804,8 @@ impl ResolveIntent {
     async fn ask_before_discarding(&self, cx: &WriteCx<'_>, stages: &Stages) -> Result<(), GbError> {
         let p = self.path.as_str();
         if !self.confirm_discard && hand_edited(cx, p, stages, self.base.as_deref()).await? {
-            return Err(GbError::new(GbErrorKind::Conflict, format!("Discard your edits to {p}?")).with_detail(ErrorDetail::DiscardEdits { path: p.into() }));
+            return Err(GbError::new(GbErrorKind::Conflict, format!("Discard your edits to {p}?"))
+                .with_detail(ErrorDetail::DiscardEdits { path: p.into() }));
         }
         Ok(())
     }
@@ -735,7 +834,11 @@ impl MarkResolvedIntent {
                 common = dir(common.trim_end_matches('/'));
             }
         }
-        if common.is_empty() { format!("mark {} files resolved", paths.len()) } else { format!("mark {common} resolved ({} files)", paths.len()) }
+        if common.is_empty() {
+            format!("mark {} files resolved", paths.len())
+        } else {
+            format!("mark {common} resolved ({} files)", paths.len())
+        }
     }
 }
 
@@ -789,16 +892,23 @@ impl WriteIntent for MarkResolvedIntent {
             if !marked.is_empty() {
                 let n = marked.len();
                 let what = if n == 1 { format!("{} still has", marked[0]) } else { format!("{n} files still have") };
-                return Err(GbError::new(GbErrorKind::Conflict, format!("{what} conflict markers")).with_detail(ErrorDetail::MarkersRemainIn { paths: marked }));
+                return Err(GbError::new(GbErrorKind::Conflict, format!("{what} conflict markers"))
+                    .with_detail(ErrorDetail::MarkersRemainIn { paths: marked }));
             }
         }
         // The staging undo steps: each path's stages and file, kept before anything changes (best
         // effort, as `ResolveIntent::run`).
         let mut before = Vec::new();
         for p in &paths {
-            before.push(resolve_step::capture(cx, p).await.inspect_err(|e| tracing::warn!(target: "gitvolt_core::write", "resolve {p}: not undoable: {e}")).ok());
+            before.push(
+                resolve_step::capture(cx, p)
+                    .await
+                    .inspect_err(|e| tracing::warn!(target: "gitvolt_core::write", "resolve {p}: not undoable: {e}"))
+                    .ok(),
+            );
         }
-        let inv = literal(cx.git(["add", "--pathspec-from-file=-", "--pathspec-file-nul"])).stdin(crate::write::stage::nul_list(&paths));
+        let inv = literal(cx.git(["add", "--pathspec-from-file=-", "--pathspec-file-nul"]))
+            .stdin(crate::write::stage::nul_list(&paths));
         cx.run_git(inv).await?;
         cx.touch(ChangeKind::Index);
         cx.touch(ChangeKind::Worktree);
@@ -806,7 +916,10 @@ impl WriteIntent for MarkResolvedIntent {
         let mut steps = Vec::new();
         for (p, before) in paths.iter().zip(before) {
             let Some(before) = before else { continue };
-            if let Ok(after) = resolve_step::capture(cx, p).await.inspect_err(|e| tracing::warn!(target: "gitvolt_core::write", "resolve {p}: not undoable: {e}")) {
+            if let Ok(after) = resolve_step::capture(cx, p)
+                .await
+                .inspect_err(|e| tracing::warn!(target: "gitvolt_core::write", "resolve {p}: not undoable: {e}"))
+            {
                 steps.push(crate::journal::staging::ResolvedPath { path: p.clone(), before, after });
             }
         }

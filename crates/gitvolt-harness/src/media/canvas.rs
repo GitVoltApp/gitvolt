@@ -131,7 +131,8 @@ impl Canvas {
                 if src.get(x, y) != 0 {
                     continue;
                 }
-                let mut neighbours = [(0, -1), (-1, 0), (1, 0), (0, 1)].into_iter().map(|(dx, dy)| src.get(x + dx, y + dy));
+                let mut neighbours =
+                    [(0, -1), (-1, 0), (1, 0), (0, 1)].into_iter().map(|(dx, dy)| src.get(x + dx, y + dy));
                 if let Some(n) = neighbours.find(|&n| n != 0) {
                     self.set(x, y, colour_for(n));
                 }
@@ -215,7 +216,7 @@ pub fn tone(ramp: &[u8], t: f32, x: i32, y: i32, d: Dither) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::palette::{outline_for, STEEL};
+    use crate::media::palette::{STEEL, outline_for};
 
     #[test]
     fn set_get_clip() {

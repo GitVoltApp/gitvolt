@@ -1,12 +1,12 @@
 //! Refs, HEAD and stashes, read in-process with gix.
 
-use crate::error::{gix_err, GbError};
+use crate::error::{GbError, gix_err};
 use crate::payload::TagAnnotation;
 use crate::reflog::read_reflog;
-use crate::remotes::{host_kind, parse_remote_url, remote_url, HostKind};
-use gix::remote::Direction;
-use gix::bstr::ByteSlice;
+use crate::remotes::{HostKind, host_kind, parse_remote_url, remote_url};
 use gix::ObjectId;
+use gix::bstr::ByteSlice;
+use gix::remote::Direction;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -65,13 +65,17 @@ pub fn read_refs(repo: &gix::Repository) -> Result<RepoRefs, GbError> {
     // The repository's own config file, read now: the handle's snapshot is from when it opened,
     // so a branch's upstream set since (Set upstream, a push -u, the CLI) shows at the next
     // refresh. The snapshot only when that file can't be read.
-    let fresh = gix::config::File::from_path_no_includes(repo.common_dir().join("config"), gix::config::Source::Local).ok();
+    let fresh =
+        gix::config::File::from_path_no_includes(repo.common_dir().join("config"), gix::config::Source::Local).ok();
     let config = fresh.as_ref().unwrap_or(snapshot.plumbing());
     let remotes: Vec<String> = repo.remote_names().into_iter().map(|n| n.to_str_lossy().into_owned()).collect();
-    let urls: Vec<(String, Option<String>)> = remotes.iter().map(|r| (r.clone(), remote_url(repo, r, Direction::Fetch))).collect();
+    let urls: Vec<(String, Option<String>)> =
+        remotes.iter().map(|r| (r.clone(), remote_url(repo, r, Direction::Fetch))).collect();
     let remote_ids = urls.iter().filter_map(|(r, u)| Some((r.clone(), remote_id(u.as_deref()?)))).collect();
-    let parsed: Vec<(String, Option<String>)> = urls.into_iter().map(|(r, u)| (r, u.and_then(|u| parse_remote_url(&u)).map(|u| u.host))).collect();
-    let remote_hosts = parsed.iter().map(|(r, h)| (r.clone(), h.as_deref().map(host_kind).unwrap_or(HostKind::Generic))).collect();
+    let parsed: Vec<(String, Option<String>)> =
+        urls.into_iter().map(|(r, u)| (r, u.and_then(|u| parse_remote_url(&u)).map(|u| u.host))).collect();
+    let remote_hosts =
+        parsed.iter().map(|(r, h)| (r.clone(), h.as_deref().map(host_kind).unwrap_or(HostKind::Generic))).collect();
     let remote_host_names = parsed.into_iter().filter_map(|(r, h)| h.map(|h| (r, h))).collect();
 
     let mut refs = Vec::new();
@@ -124,16 +128,40 @@ pub fn read_refs(repo: &gix::Repository) -> Result<RepoRefs, GbError> {
                 Err(_) => continue,
             }
         };
-        let (upstream, upstream_mismatch) = if kind == RefKind::Local { (upstream_of(config, &short), upstream_mismatch(config, &short)) } else { (None, None) };
+        let (upstream, upstream_mismatch) = if kind == RefKind::Local {
+            (upstream_of(config, &short), upstream_mismatch(config, &short))
+        } else {
+            (None, None)
+        };
         if kind == RefKind::Local
-            && let Some(push) = config.string(format!("branch.{short}.pushRemote").as_str()).or_else(|| config.string("remote.pushDefault"))
+            && let Some(push) = config
+                .string(format!("branch.{short}.pushRemote").as_str())
+                .or_else(|| config.string("remote.pushDefault"))
         {
             push_remotes.insert(full.clone(), push.to_str_lossy().into_owned());
         }
-        refs.push(RefInfo { full_name: full, short_name: short, kind, target, upstream, upstream_mismatch, annotation });
+        refs.push(RefInfo {
+            full_name: full,
+            short_name: short,
+            kind,
+            target,
+            upstream,
+            upstream_mismatch,
+            annotation,
+        });
     }
 
-    Ok(RepoRefs { head: read_head(repo)?, refs, remote_heads, remote_hosts, remote_host_names, stashes: read_stashes(repo)?, push_remotes, remote_ids, compare_heads })
+    Ok(RepoRefs {
+        head: read_head(repo)?,
+        refs,
+        remote_heads,
+        remote_hosts,
+        remote_host_names,
+        stashes: read_stashes(repo)?,
+        push_remotes,
+        remote_ids,
+        compare_heads,
+    })
 }
 
 /// A remote's project as its URL names it (`RepoRefs::remote_ids`).
@@ -272,7 +300,7 @@ fn read_stashes(repo: &gix::Repository) -> Result<Vec<StashEntry>, GbError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{fixtures, TestRepo};
+    use crate::testing::{TestRepo, fixtures};
 
     fn open(r: &TestRepo) -> gix::Repository {
         gix::open(r.path()).unwrap()
@@ -297,7 +325,11 @@ mod tests {
 
         let tag = find("refs/tags/v1.0");
         assert_eq!(tag.kind, RefKind::Tag);
-        assert_eq!(tag.target.to_string(), r.git(&["rev-parse", "v1.0^{commit}"]), "annotated tag must peel to its commit");
+        assert_eq!(
+            tag.target.to_string(),
+            r.git(&["rev-parse", "v1.0^{commit}"]),
+            "annotated tag must peel to its commit"
+        );
 
         assert!(!refs.refs.iter().any(|x| x.full_name.ends_with("/HEAD")));
         assert_eq!(refs.remote_heads.get("origin").map(String::as_str), Some("refs/remotes/origin/main"));
@@ -369,7 +401,10 @@ mod tests {
 
     #[test]
     fn mismatched_upstream_compares_branch_names() {
-        assert_eq!(mismatched_upstream("feature/a", "origin", "refs/heads/feature/b").as_deref(), Some("origin/feature/b"));
+        assert_eq!(
+            mismatched_upstream("feature/a", "origin", "refs/heads/feature/b").as_deref(),
+            Some("origin/feature/b")
+        );
         assert_eq!(mismatched_upstream("main", "origin", "refs/heads/develop").as_deref(), Some("origin/develop"));
         assert_eq!(mismatched_upstream("main", "my/fork", "refs/heads/main"), None);
         assert_eq!(mismatched_upstream("main", ".", "refs/heads/dev"), None, "a local upstream");

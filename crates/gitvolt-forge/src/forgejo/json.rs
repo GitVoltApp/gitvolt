@@ -15,7 +15,15 @@ pub fn user(v: &Value) -> Option<ForgeUser> {
     // A deleted user is Forgejo's "Ghost", id -1.
     let id = v["id"].as_u64().or_else(|| v["id"].as_i64().map(|_| 0))?;
     let email = text(&v["email"]);
-    Some(ForgeUser { id, name: text(&v["full_name"]).unwrap_or_else(|| login.clone()), avatar_url: text(&v["avatar_url"]), web_url: v["html_url"].as_str().unwrap_or_default().to_string(), emails: email.iter().cloned().collect(), email, username: login })
+    Some(ForgeUser {
+        id,
+        name: text(&v["full_name"]).unwrap_or_else(|| login.clone()),
+        avatar_url: text(&v["avatar_url"]),
+        web_url: v["html_url"].as_str().unwrap_or_default().to_string(),
+        emails: email.iter().cloned().collect(),
+        email,
+        username: login,
+    })
 }
 
 pub fn users(v: &Value) -> Vec<ForgeUser> {
@@ -69,7 +77,9 @@ pub fn settings(v: &Value) -> ForgeProjectSettings {
     .filter(|(k, d, _)| allow(k, *d))
     .map(|(_, _, m)| m)
     .collect();
-    if let Some(i) = v["default_merge_style"].as_str().and_then(|d| merge_methods.iter().position(|m| style_word(*m) == d)) {
+    if let Some(i) =
+        v["default_merge_style"].as_str().and_then(|d| merge_methods.iter().position(|m| style_word(*m) == d))
+    {
         let m = merge_methods.remove(i);
         merge_methods.insert(0, m);
     }
@@ -80,7 +90,11 @@ pub fn settings(v: &Value) -> ForgeProjectSettings {
     } else {
         SquashOption::DefaultOff
     };
-    ForgeProjectSettings { merge_methods, squash, delete_source_branch: v["default_delete_branch_after_merge"].as_bool().unwrap_or(false) }
+    ForgeProjectSettings {
+        merge_methods,
+        squash,
+        delete_source_branch: v["default_delete_branch_after_merge"].as_bool().unwrap_or(false),
+    }
 }
 
 /// A title Forgejo takes as a draft's (its default work-in-progress prefixes).
@@ -124,7 +138,12 @@ pub fn pr(v: &Value) -> Option<ForgeMr> {
         pipeline: None,
         // `requested_reviewers` lists approvers too: only the reviews say who is still asked
         // (`review`), so a PR alone claims none.
-        review: ReviewSummary { decision: ReviewDecision::None, approvals: 0, approvals_required: None, reviews: Vec::new() },
+        review: ReviewSummary {
+            decision: ReviewDecision::None,
+            approvals: 0,
+            approvals_required: None,
+            reviews: Vec::new(),
+        },
         // `mergeable` is false for a draft too, and while Forgejo checks: only an open,
         // ready one's says something about conflicts.
         conflicts: if state == MrState::Open { v["mergeable"].as_bool().map(|m| !m) } else { None },
@@ -190,7 +209,9 @@ pub fn review(reviews: &[Value], requested: &Value) -> ReviewSummary {
     }
     for u in users(requested) {
         match latest.iter_mut().find(|x| x.user.id == u.id) {
-            None => latest.push(ForgeReview { user: u, state: ReviewState::Pending, submitted_at: None, requested: false }),
+            None => {
+                latest.push(ForgeReview { user: u, state: ReviewState::Pending, submitted_at: None, requested: false })
+            }
             Some(x) if x.state == ReviewState::Commented && !x.requested => {
                 x.state = ReviewState::Pending;
                 x.submitted_at = None;
@@ -225,7 +246,9 @@ pub fn merge_status(v: &Value) -> MergeStatus {
         return blocked("Mark it ready first: it's a draft");
     }
     match v["mergeable"].as_bool() {
-        Some(false) => blocked("It has conflicts, or Forgejo is still checking: rebase or merge the base branch, or refresh"),
+        Some(false) => {
+            blocked("It has conflicts, or Forgejo is still checking: rebase or merge the base branch, or refresh")
+        }
         _ => MergeStatus::Mergeable,
     }
 }
@@ -238,8 +261,15 @@ pub fn update_offer(v: &Value, me: Option<u64>) -> Option<BranchUpdateOffer> {
         return None;
     }
     let fork = v["head"]["repo"]["full_name"] != v["base"]["repo"]["full_name"];
-    let may_push = !fork || v["allow_maintainer_edit"].as_bool() == Some(true) || me.is_none_or(|me| v["user"]["id"].as_u64() == Some(me));
-    may_push.then(|| BranchUpdateOffer { behind: None, forge_behind: false, kinds: vec![BranchUpdate::Merge, BranchUpdate::Rebase], in_progress: false })
+    let may_push = !fork
+        || v["allow_maintainer_edit"].as_bool() == Some(true)
+        || me.is_none_or(|me| v["user"]["id"].as_u64() == Some(me));
+    may_push.then(|| BranchUpdateOffer {
+        behind: None,
+        forge_behind: false,
+        kinds: vec![BranchUpdate::Merge, BranchUpdate::Rebase],
+        in_progress: false,
+    })
 }
 
 /// A conversation or code comment.
@@ -260,7 +290,13 @@ pub fn comment_note(v: &Value) -> Option<ForgeNote> {
 /// A code comment's line: `position` on the new side, or `original_position` on the old one
 /// (Forgejo sets one of them).
 fn thread_at(c: &Value) -> Option<ThreadAt> {
-    Some(ThreadAt { path: text(&c["path"])?, new_line: c["position"].as_u64().unwrap_or(0), old_line: c["original_position"].as_u64().unwrap_or(0), extra: c["extra_lines_count"].as_u64().unwrap_or(0), commit: text(&c["commit_id"]) })
+    Some(ThreadAt {
+        path: text(&c["path"])?,
+        new_line: c["position"].as_u64().unwrap_or(0),
+        old_line: c["original_position"].as_u64().unwrap_or(0),
+        extra: c["extra_lines_count"].as_u64().unwrap_or(0),
+        commit: text(&c["commit_id"]),
+    })
 }
 
 /// Where a code comment is: a range ends `extra` lines after its first, which is its start.
@@ -285,9 +321,21 @@ fn position(at: &ThreadAt, hunk: Option<&str>) -> DiffPosition {
 /// comments as threads by file and line (`thread-<first comment id>`), oldest first; and where
 /// each thread is. A thread's resolution is its first comment's `resolver` (`resolve` changes
 /// it).
-pub fn discussions(comments: &[Value], reviews: &[Value], code_comments: &[Value]) -> (Vec<ForgeDiscussion>, HashMap<u64, ThreadAt>) {
-    let one = |id: String, n: ForgeNote| ForgeDiscussion { id, notes: vec![n], resolvable: false, resolved: false, resolved_by: None, resolved_at: None };
-    let mut out: Vec<ForgeDiscussion> = comments.iter().filter_map(|c| comment_note(c).map(|n| one(format!("issue-{}", n.id), n))).collect();
+pub fn discussions(
+    comments: &[Value],
+    reviews: &[Value],
+    code_comments: &[Value],
+) -> (Vec<ForgeDiscussion>, HashMap<u64, ThreadAt>) {
+    let one = |id: String, n: ForgeNote| ForgeDiscussion {
+        id,
+        notes: vec![n],
+        resolvable: false,
+        resolved: false,
+        resolved_by: None,
+        resolved_at: None,
+    };
+    let mut out: Vec<ForgeDiscussion> =
+        comments.iter().filter_map(|c| comment_note(c).map(|n| one(format!("issue-{}", n.id), n))).collect();
     for r in reviews {
         let body = r["body"].as_str().unwrap_or_default();
         if body.trim().is_empty() || matches!(r["state"].as_str(), Some("PENDING" | "REQUEST_REVIEW")) {
@@ -295,10 +343,25 @@ pub fn discussions(comments: &[Value], reviews: &[Value], code_comments: &[Value
         }
         let (Some(id), Some(author)) = (r["id"].as_u64(), user(&r["user"])) else { continue };
         let created_at = r["submitted_at"].as_str().and_then(parse_rfc3339).unwrap_or(0);
-        out.push(one(format!("review-{id}"), ForgeNote { id: format!("review-{id}"), author, body: body.to_string(), created_at, system: false, position: None, body_html: None, reactions: Vec::new(), web_url: text(&r["html_url"]) }));
+        out.push(one(
+            format!("review-{id}"),
+            ForgeNote {
+                id: format!("review-{id}"),
+                author,
+                body: body.to_string(),
+                created_at,
+                system: false,
+                position: None,
+                body_html: None,
+                reactions: Vec::new(),
+                web_url: text(&r["html_url"]),
+            },
+        ));
     }
     let mut sorted: Vec<&Value> = code_comments.iter().collect();
-    sorted.sort_by_key(|c| (c["created_at"].as_str().and_then(parse_rfc3339).unwrap_or(0), c["id"].as_u64().unwrap_or(0)));
+    sorted.sort_by_key(|c| {
+        (c["created_at"].as_str().and_then(parse_rfc3339).unwrap_or(0), c["id"].as_u64().unwrap_or(0))
+    });
     let mut threads: Vec<(u64, ThreadAt, ForgeDiscussion)> = Vec::new();
     for c in sorted {
         let (Some(id), Some(mut note), Some(at)) = (c["id"].as_u64(), comment_note(c), thread_at(c)) else { continue };
@@ -327,11 +390,21 @@ pub fn discussions(comments: &[Value], reviews: &[Value], code_comments: &[Value
 /// Who reacted with what (`/reactions`: `content` and `user`), grouped, in GitHub's order
 /// (Forgejo's default reactions are the same eight).
 pub fn reaction_list(list: &[Value], me: Option<u64>) -> Vec<ForgeReaction> {
-    group_reactions(list.iter().filter_map(|r| Some((r["content"].as_str()?, r["user"]["id"].as_u64()?, r["user"]["login"].as_str().unwrap_or_default()))), me, true)
+    group_reactions(
+        list.iter().filter_map(|r| {
+            Some((r["content"].as_str()?, r["user"]["id"].as_u64()?, r["user"]["login"].as_str().unwrap_or_default()))
+        }),
+        me,
+        true,
+    )
 }
 
 pub fn label(v: &Value) -> Option<ForgeLabel> {
-    Some(ForgeLabel { name: v["name"].as_str()?.to_string(), color: v["color"].as_str().and_then(label_color), description: text(&v["description"]) })
+    Some(ForgeLabel {
+        name: v["name"].as_str()?.to_string(),
+        color: v["color"].as_str().and_then(label_color),
+        description: text(&v["description"]),
+    })
 }
 
 /// A review's event word.
@@ -419,8 +492,18 @@ fn header_paths(rest: &str) -> (String, String) {
 /// `/pulls/{n}.diff`, file by file, each with its commentable lines (from its first `@@`). A
 /// rename's paths are its `rename from` / `rename to`; a binary file has no line to comment.
 pub fn review_files(diff: &str) -> Vec<ReviewFile> {
-    struct File { path: String, old_path: String, hunks: String, in_hunks: bool }
-    let done = |f: File| ReviewFile { lines: gitvolt_core::forge::review::commentable_lines(&f.hunks), path: f.path, old_path: f.old_path, too_large: false };
+    struct File {
+        path: String,
+        old_path: String,
+        hunks: String,
+        in_hunks: bool,
+    }
+    let done = |f: File| ReviewFile {
+        lines: gitvolt_core::forge::review::commentable_lines(&f.hunks),
+        path: f.path,
+        old_path: f.old_path,
+        too_large: false,
+    };
     let mut out = Vec::new();
     let mut cur: Option<File> = None;
     for line in diff.split_inclusive('\n') {
@@ -454,7 +537,12 @@ pub fn thread_state(root: &Value) -> ThreadState {
 /// A pending review's code comment as a draft.
 pub fn draft(c: &Value) -> Option<ReviewDraft> {
     let at = thread_at(c)?;
-    Some(ReviewDraft { id: c["id"].as_u64()?.to_string(), body: c["body"].as_str().unwrap_or_default().to_string(), position: Some(position(&at, c["diff_hunk"].as_str())), reply_to: None })
+    Some(ReviewDraft {
+        id: c["id"].as_u64()?.to_string(),
+        body: c["body"].as_str().unwrap_or_default().to_string(),
+        position: Some(position(&at, c["diff_hunk"].as_str())),
+        reply_to: None,
+    })
 }
 
 /// The first line and how many follow it (`extra_lines_count`), on the anchor's last line's
@@ -495,7 +583,17 @@ pub fn local_draft(d: &super::LocalDraft) -> ReviewDraft {
         DiffSide::Old => ((None, None), at(first)),
         DiffSide::New => (at(first), (None, None)),
     };
-    let position = DiffPosition { path: a.path.clone(), old_path: (a.old_path != a.path).then(|| a.old_path.clone()), line, old_line, snippet: None, start_line, start_old_line, head_sha: Some(d.head.clone()), outdated: false };
+    let position = DiffPosition {
+        path: a.path.clone(),
+        old_path: (a.old_path != a.path).then(|| a.old_path.clone()),
+        line,
+        old_line,
+        snippet: None,
+        start_line,
+        start_old_line,
+        head_sha: Some(d.head.clone()),
+        outdated: false,
+    };
     ReviewDraft { id: format!("local-{}", d.id), body: d.body.clone(), position: Some(position), reply_to: None }
 }
 
@@ -513,7 +611,8 @@ pub fn review_with(review: &ReviewSubmit, commit: Option<&str>, comments: Vec<Va
 /// The merge POST's body: the style, the expected head, the branch deletion when asked
 /// (else the repository's default), and `auto` for "when the checks succeed".
 pub fn merge_body(opts: &MergeOptions, auto: bool) -> Value {
-    let method = opts.method.unwrap_or(if opts.squash == Some(true) { MergeMethod::Squash } else { MergeMethod::Merge });
+    let method =
+        opts.method.unwrap_or(if opts.squash == Some(true) { MergeMethod::Squash } else { MergeMethod::Merge });
     let mut b = serde_json::json!({ "Do": style_word(method) });
     if let Some(sha) = &opts.expected_sha {
         b["head_commit_id"] = sha.clone().into();
@@ -530,7 +629,11 @@ pub fn merge_body(opts: &MergeOptions, auto: bool) -> Value {
 /// The POST /pulls body. A branch from a fork is `owner:branch`; a draft is a `WIP:` title.
 pub fn create_body(target: &str, req: &CreateMr) -> Value {
     let owner = req.source.project.split('/').next().unwrap_or("");
-    let head = if req.source.project == target || owner.is_empty() { req.source.branch.clone() } else { format!("{owner}:{}", req.source.branch) };
+    let head = if req.source.project == target || owner.is_empty() {
+        req.source.branch.clone()
+    } else {
+        format!("{owner}:{}", req.source.branch)
+    };
     serde_json::json!({ "title": drafted(&req.title, req.draft), "head": head, "base": req.target_branch, "body": req.description })
 }
 
@@ -542,7 +645,10 @@ pub fn auto_merge(timeline: &[Value]) -> Option<AutoMerge> {
 
 /// The newest schedule or cancel among `events`: `Some(None)` cancelled, `None` neither there.
 pub fn merge_schedule(events: &[Value]) -> Option<Option<AutoMerge>> {
-    let last = events.iter().rev().find(|e| matches!(e["type"].as_str(), Some("pull_scheduled_merge" | "pull_cancel_scheduled_merge")))?;
+    let last = events
+        .iter()
+        .rev()
+        .find(|e| matches!(e["type"].as_str(), Some("pull_scheduled_merge" | "pull_cancel_scheduled_merge")))?;
     Some((last["type"] == "pull_scheduled_merge").then(|| AutoMerge { enabled_by: user(&last["user"]), method: None }))
 }
 
@@ -555,6 +661,12 @@ pub fn page_number(url: &str) -> Option<u64> {
 pub fn label_ids(labels: &[Value], names: &[String], path: &str) -> Result<Vec<u64>, GbError> {
     names
         .iter()
-        .map(|n| labels.iter().find(|l| l["name"].as_str() == Some(n.as_str())).and_then(|l| l["id"].as_u64()).ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, format!("{path} has no label {n}"))))
+        .map(|n| {
+            labels
+                .iter()
+                .find(|l| l["name"].as_str() == Some(n.as_str()))
+                .and_then(|l| l["id"].as_u64())
+                .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, format!("{path} has no label {n}")))
+        })
         .collect()
 }

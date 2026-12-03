@@ -2,7 +2,9 @@
 //! the graph build, JSON in and out (`ui/src/demo/engine/graph.ts` wraps it). The functions under
 //! `GraphEngine` are plain Rust, so they're tested natively.
 
-use gitvolt_graph::{build, build_hidden_owner, build_preview, build_reveal, walk_order, CommitIn, CommitMeta, GraphRequest, Oid};
+use gitvolt_graph::{
+    CommitIn, CommitMeta, GraphRequest, Oid, build, build_hidden_owner, build_preview, build_reveal, walk_order,
+};
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 
@@ -30,7 +32,18 @@ pub fn add_commits_json(store: &mut Store, json: &str) -> Result<u32, String> {
         if store.commits.contains_key(&c.id) {
             continue;
         }
-        store.commits.insert(c.id, CommitMeta::from_message(c.id, c.parents, c.author_name, c.author_email, c.author_time, c.committer_time, &c.message));
+        store.commits.insert(
+            c.id,
+            CommitMeta::from_message(
+                c.id,
+                c.parents,
+                c.author_name,
+                c.author_email,
+                c.author_time,
+                c.committer_time,
+                &c.message,
+            ),
+        );
         added += 1;
     }
     Ok(added)
@@ -177,7 +190,11 @@ mod tests {
     fn the_view_reads_answer_json() {
         let mut store = Store::default();
         add_commits_json(&mut store, &commits()).unwrap();
-        let req = request(10).replacen('{', r#"{"view":{"rules":[],"otherwise":"show","foldMerged":false,"ghostLines":true},"#, 1);
+        let req = request(10).replacen(
+            '{',
+            r#"{"view":{"rules":[],"otherwise":"show","foldMerged":false,"ghostLines":true},"#,
+            1,
+        );
         assert_eq!(reveal_json(&store, &req, "branch:no-such-branch", false).unwrap(), "null");
         assert_eq!(hidden_owner_json(&store, &req, B).unwrap(), "null", "a row has no hidden owner");
         let preview: serde_json::Value = serde_json::from_str(&preview_json(&store, &req).unwrap()).unwrap();

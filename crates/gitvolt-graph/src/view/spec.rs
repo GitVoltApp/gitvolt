@@ -1,8 +1,8 @@
 //! What a graph request carries to apply a preset (`GraphInput::view`): the resolved preset,
 //! this repository's picks and trunk patterns, and the session's expansions.
 
-use crate::presets::{BranchPicks, CollapsePlacement, PresetAction, Rule};
 use crate::Oid;
+use crate::presets::{BranchPicks, CollapsePlacement, PresetAction, Rule};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -66,7 +66,10 @@ mod tests {
         let json = r#"{"rules":[{"action":"hide","matcher":{"kind":"nameMatches","patterns":"bot/*"}}],"otherwise":"show",
                        "foldMerged":true,"ghostLines":true}"#;
         let v: ViewSpec = serde_json::from_str(json).unwrap();
-        assert_eq!(v.rules, [Rule { action: PresetAction::Hide, matcher: Matcher::NameMatches { patterns: "bot/*".into() } }]);
+        assert_eq!(
+            v.rules,
+            [Rule { action: PresetAction::Hide, matcher: Matcher::NameMatches { patterns: "bot/*".into() } }]
+        );
         assert_eq!((v.otherwise, v.fold_merged, v.ghost_lines, v.ghost_picks), (PresetAction::Show, true, true, false));
         assert_eq!(v.picks, BranchPicks::default());
         assert!(v.expanded.is_empty() && v.me.is_empty() && v.trunk_patterns.is_empty());
@@ -87,7 +90,12 @@ mod tests {
     #[test]
     fn matchers_and_authors_spell_their_kinds_in_camel_case() {
         let rules = vec![
-            Rule { action: PresetAction::Collapse, matcher: Matcher::CommitsBy { author: crate::presets::Author::Person { who: "ada@example.com".into() } } },
+            Rule {
+                action: PresetAction::Collapse,
+                matcher: Matcher::CommitsBy {
+                    author: crate::presets::Author::Person { who: "ada@example.com".into() },
+                },
+            },
             Rule { action: PresetAction::Show, matcher: Matcher::OlderThan { days: 30 } },
             Rule { action: PresetAction::Hide, matcher: Matcher::MergedIntoTrunk },
         ];

@@ -89,10 +89,12 @@ async fn a_commit_reads_status_twice_and_a_new_branch_never() {
     r.write("file_1.txt", "changed\n");
     let (api, id, mut rx) = watched(&r).await;
     let wt = canonical(r.path());
-    call(&api, serde_json::json!({"method": "stage", "params": {"repo": id, "worktree": wt, "paths": ["file_1.txt"]}})).await;
+    call(&api, serde_json::json!({"method": "stage", "params": {"repo": id, "worktree": wt, "paths": ["file_1.txt"]}}))
+        .await;
     tokio::time::sleep(Duration::from_millis(600)).await;
     let m = mark(&api);
-    call(&api, serde_json::json!({"method": "commit", "params": {"repo": id, "worktree": wt, "summary": "Saved"}})).await;
+    call(&api, serde_json::json!({"method": "commit", "params": {"repo": id, "worktree": wt, "summary": "Saved"}}))
+        .await;
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert_eq!(ran_since(&api, m, "status", None), 2, "{:?}", ran_after(&api, m));
     while rx.try_recv().is_ok() {}

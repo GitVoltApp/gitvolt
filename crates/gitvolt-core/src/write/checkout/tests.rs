@@ -1,7 +1,7 @@
 use crate::error::GbErrorKind;
-use crate::testing::state::RepoState;
-use crate::testing::write::{identity, open, send, wt, WriteEnv};
 use crate::testing::TestRepo;
+use crate::testing::state::RepoState;
+use crate::testing::write::{WriteEnv, identity, open, send, wt};
 use serde_json::json;
 
 /// Nine numbered lines, with the first, fifth and ninth given.
@@ -51,10 +51,14 @@ fn checkout(id: u32, r: &TestRepo, target: serde_json::Value) -> serde_json::Val
 
 async fn undo_redo(api: &crate::api::Api, id: u32, r: &TestRepo, before: &RepoState, after: &RepoState) {
     let s = send(api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(r)}})).await.unwrap();
-    send(api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(r), "entry": s["undo"]["entry"]}})).await.unwrap();
+    send(api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(r), "entry": s["undo"]["entry"]}}))
+        .await
+        .unwrap();
     assert_eq!(&RepoState::capture(r), before, "undo");
     let s = send(api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(r)}})).await.unwrap();
-    send(api, json!({"method": "redo", "params": {"repo": id, "worktree": wt(r), "entry": s["redo"]["entry"]}})).await.unwrap();
+    send(api, json!({"method": "redo", "params": {"repo": id, "worktree": wt(r), "entry": s["redo"]["entry"]}}))
+        .await
+        .unwrap();
     assert_eq!(&RepoState::capture(r), after, "redo");
 }
 
@@ -92,7 +96,8 @@ async fn checking_out_the_branch_already_here_is_a_no_op() {
     let r = repo();
     let id = open(&env.api, &r).await;
     send(&env.api, checkout(id, &r, json!({"kind": "branch", "name": "main"}))).await.unwrap();
-    let s = send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
+    let s =
+        send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
     assert!(s["undo"].is_null(), "no entry");
 }
 
@@ -113,7 +118,8 @@ async fn the_autostash_keeps_the_staged_split() {
     let id = open(&env.api, &r).await;
     send(&env.api, checkout(id, &r, json!({"kind": "branch", "name": "feature/x"}))).await.unwrap();
     assert_eq!(r.git(&["symbolic-ref", "HEAD"]), "refs/heads/feature/x");
-    let s = send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
+    let s =
+        send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(&r)}})).await.unwrap();
     assert!(s["banners"].as_array().unwrap().is_empty(), "restored cleanly: {s}");
     assert_eq!(split(&r), before, "the same staged and unstaged changes");
     assert!(r.path().join("c.txt").exists());
@@ -127,7 +133,9 @@ async fn a_remote_branch_without_a_local_one_creates_a_tracking_branch() {
     r.git(&["branch", "-D", "feature/x"]);
     let id = open(&env.api, &r).await;
     let before = RepoState::capture(&r);
-    send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x"}))).await.unwrap();
+    send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x"})))
+        .await
+        .unwrap();
     assert_eq!(r.git(&["rev-parse", "--abbrev-ref", "feature/x@{upstream}"]), "origin/feature/x");
     let after = RepoState::capture(&r);
     undo_redo(&env.api, id, &r, &before, &after).await;
@@ -139,7 +147,16 @@ async fn a_remote_branch_with_a_local_name_tracks_that_name_and_leaves_the_same_
     let r = repo();
     let id = open(&env.api, &r).await;
     let same = oid(&r, "feature/x");
-    send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x", "local": "origin-feature/x"}))).await.unwrap();
+    send(
+        &env.api,
+        checkout(
+            id,
+            &r,
+            json!({"kind": "remote", "remote": "origin", "branch": "feature/x", "local": "origin-feature/x"}),
+        ),
+    )
+    .await
+    .unwrap();
     assert_eq!(r.git(&["symbolic-ref", "HEAD"]), "refs/heads/origin-feature/x");
     assert_eq!(r.git(&["rev-parse", "--abbrev-ref", "origin-feature/x@{upstream}"]), "origin/feature/x");
     assert_eq!(oid(&r, "feature/x"), same, "the same-name branch is untouched");
@@ -151,12 +168,16 @@ async fn a_remote_branch_equal_or_ahead_locally_just_switches() {
     let r = repo();
     let id = open(&env.api, &r).await;
     let local = oid(&r, "feature/x");
-    send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x"}))).await.unwrap();
+    send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x"})))
+        .await
+        .unwrap();
     assert_eq!((r.git(&["symbolic-ref", "HEAD"]), oid(&r, "HEAD")), ("refs/heads/feature/x".into(), local));
     r.commit("ahead");
     r.switch("main");
     let ahead = oid(&r, "feature/x");
-    send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x"}))).await.unwrap();
+    send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x"})))
+        .await
+        .unwrap();
     assert_eq!(oid(&r, "HEAD"), ahead, "a local branch ahead of the remote isn't moved");
 }
 
@@ -167,7 +188,9 @@ async fn a_behind_branch_not_checked_out_fast_forwards_then_switches() {
     advance_remote(&r, "feature/x");
     let id = open(&env.api, &r).await;
     let before = RepoState::capture(&r);
-    send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x"}))).await.unwrap();
+    send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x"})))
+        .await
+        .unwrap();
     assert_eq!(oid(&r, "feature/x"), oid(&r, "origin/feature/x"));
     assert_eq!(r.git(&["symbolic-ref", "HEAD"]), "refs/heads/feature/x");
     let after = RepoState::capture(&r);
@@ -182,7 +205,9 @@ async fn a_behind_branch_checked_out_here_merges_ff_only_and_rewinds_on_undo() {
     advance_remote(&r, "feature/x");
     let id = open(&env.api, &r).await;
     let before = RepoState::capture(&r);
-    send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x"}))).await.unwrap();
+    send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x"})))
+        .await
+        .unwrap();
     assert_eq!(oid(&r, "HEAD"), oid(&r, "origin/feature/x"));
     let after = RepoState::capture(&r);
     undo_redo(&env.api, id, &r, &before, &after).await;
@@ -208,7 +233,10 @@ async fn diverged_asks_then_resets_and_undo_brings_the_local_commits_back() {
         let target = json!({"kind": "remote", "remote": "origin", "branch": "feature/x"});
         let out = send(&env.api, checkout(id, &r, target)).await.unwrap();
         let (local, remote) = (oid(&r, "feature/x"), oid(&r, "origin/feature/x"));
-        assert_eq!(out["outcome"], json!({"status": "diverged", "local": "feature/x", "remote": "origin/feature/x", "ahead": 2, "behind": 1, "localOid": local, "remoteOid": remote}));
+        assert_eq!(
+            out["outcome"],
+            json!({"status": "diverged", "local": "feature/x", "remote": "origin/feature/x", "ahead": 2, "behind": 1, "localOid": local, "remoteOid": remote})
+        );
         assert_eq!(RepoState::capture(&r), before, "nothing changed until Reset");
         send(&env.api, reset_resend(id, &r, &out)).await.unwrap();
         assert_eq!(oid(&r, "feature/x"), oid(&r, "origin/feature/x"), "here={here}");
@@ -226,7 +254,10 @@ async fn a_branch_checked_out_in_another_worktree_is_refused_with_where() {
     advance_remote(&r, "feature/x");
     let id = open(&env.api, &r).await;
     let before = RepoState::capture(&r);
-    for target in [json!({"kind": "branch", "name": "feature/x"}), json!({"kind": "remote", "remote": "origin", "branch": "feature/x"})] {
+    for target in [
+        json!({"kind": "branch", "name": "feature/x"}),
+        json!({"kind": "remote", "remote": "origin", "branch": "feature/x"}),
+    ] {
         let e = send(&env.api, checkout(id, &r, target)).await.unwrap_err();
         assert_eq!(e.kind, GbErrorKind::InvalidInput);
         let v = serde_json::to_value(&e).unwrap();
@@ -245,7 +276,9 @@ async fn a_remote_named_with_a_slash_checks_out() {
     r.git(&["push", "-q", "up/stream", "feature/x:refs/heads/topic"]);
     r.git(&["fetch", "-q", "up/stream"]);
     let id = open(&env.api, &r).await;
-    send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "up/stream", "branch": "topic"}))).await.unwrap();
+    send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "up/stream", "branch": "topic"})))
+        .await
+        .unwrap();
     assert_eq!(r.git(&["rev-parse", "--abbrev-ref", "topic@{upstream}"]), "up/stream/topic");
 }
 
@@ -294,7 +327,9 @@ async fn a_diverged_branch_elsewhere_is_refused_before_asking() {
     r.git(&["switch", "-q", "main"]);
     r.add_worktree("x", "feature/x");
     let id = open(&env.api, &r).await;
-    let e = send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x"}))).await.unwrap_err();
+    let e = send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x"})))
+        .await
+        .unwrap_err();
     assert_eq!(e.kind, GbErrorKind::InvalidInput);
 }
 
@@ -307,10 +342,14 @@ async fn a_short_detached_oid_resolves_and_an_unknown_one_is_not_found() {
     let out = send(&env.api, checkout(id, &r, json!({"kind": "detached", "oid": &x[..7]}))).await.unwrap();
     assert_eq!(out["outcome"], json!({"status": "done", "branch": null}));
     assert_eq!(oid(&r, "HEAD"), x);
-    let e = send(&env.api, checkout(id, &r, json!({"kind": "detached", "oid": "0000000000000000000000000000000000000001"}))).await.unwrap_err();
+    let e = send(
+        &env.api,
+        checkout(id, &r, json!({"kind": "detached", "oid": "0000000000000000000000000000000000000001"})),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(e.kind, GbErrorKind::NotFound);
 }
-
 
 async fn journal_state(env: &WriteEnv, id: u32, r: &TestRepo) -> serde_json::Value {
     send(&env.api, json!({"method": "journalState", "params": {"repo": id, "worktree": wt(r)}})).await.unwrap()
@@ -352,7 +391,11 @@ fn slow_repo() -> TestRepo {
     // FIFO for writing returns), and a filter left without a writer is the hang. No sleeps.
     let gate = r.root().join("gate");
     assert!(std::process::Command::new("mkfifo").arg(&gate).status().unwrap().success());
-    r.git(&["config", "filter.slow.smudge", &format!("sh -c 'if [ -p {g} ]; then read _ < {g}; fi; cat'", g = crate::platform::fs::to_git_path(&gate))]);
+    r.git(&[
+        "config",
+        "filter.slow.smudge",
+        &format!("sh -c 'if [ -p {g} ]; then read _ < {g}; fi; cat'", g = crate::platform::fs::to_git_path(&gate)),
+    ]);
     r.write("a.txt", &lines("a", "a1 mine", "a5", "a9"));
     r.write("mine.txt", "mine, edited\n");
     r
@@ -374,7 +417,9 @@ async fn next_event(rx: &mut tokio::sync::broadcast::Receiver<crate::events::App
 #[cfg(unix)] // helper of Unix-only tests
 async fn checkout_op(rx: &mut tokio::sync::broadcast::Receiver<crate::events::AppEvent>) -> u64 {
     loop {
-        if let crate::events::AppEvent::OpStarted { op, kind: crate::events::OpKind::Checkout, .. } = next_event(rx).await {
+        if let crate::events::AppEvent::OpStarted { op, kind: crate::events::OpKind::Checkout, .. } =
+            next_event(rx).await
+        {
             return op;
         }
     }
@@ -401,21 +446,27 @@ async fn a_cancel_mid_checkout_puts_the_tree_back() {
     let id = open(&env.api, &r).await;
     let before = RepoState::capture(&r);
     let mut rx = env.api.subscribe();
-    let (res, ()) = tokio::time::timeout(std::time::Duration::from_secs(60), async { tokio::join!(send(&env.api, checkout(id, &r, json!({"kind": "branch", "name": "feature/x"}))), async {
-        let op = checkout_op(&mut rx).await;
-        let writer = mid_switch(&r).await;
-        assert!(r.path().join("d").is_file(), "git replaced the folder d by the file before the cancel");
-        env.api.ops().cancel(op);
-        // Every later filter (the put-back's included) runs through; the blocked one is released.
-        std::fs::remove_file(r.root().join("gate")).unwrap();
-        drop(writer);
-    }) })
+    let (res, ()) = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        tokio::join!(send(&env.api, checkout(id, &r, json!({"kind": "branch", "name": "feature/x"}))), async {
+            let op = checkout_op(&mut rx).await;
+            let writer = mid_switch(&r).await;
+            assert!(r.path().join("d").is_file(), "git replaced the folder d by the file before the cancel");
+            env.api.ops().cancel(op);
+            // Every later filter (the put-back's included) runs through; the blocked one is released.
+            std::fs::remove_file(r.root().join("gate")).unwrap();
+            drop(writer);
+        })
+    })
     .await
     .expect("the cancelled checkout and its put-back end");
     assert_eq!(res.unwrap_err().kind, GbErrorKind::Cancelled);
     assert_eq!(r.git(&["symbolic-ref", "HEAD"]), "refs/heads/main");
     assert_eq!(std::fs::read_to_string(r.path().join("d/b.txt")).unwrap(), "in d\n");
-    assert_eq!(crate::platform::fs::mode(&std::fs::metadata(r.path().join("b.sh")).unwrap()) & 0o111, 0, "b.sh's mode went back");
+    assert_eq!(
+        crate::platform::fs::mode(&std::fs::metadata(r.path().join("b.sh")).unwrap()) & 0o111,
+        0,
+        "b.sh's mode went back"
+    );
     assert_eq!(r.git(&["status", "--porcelain", "--", "b.sh", "d"]), "", "no mode or D/F leftovers");
     assert_eq!(RepoState::capture(&r), before, "the tree the user left, their changes included");
     assert!(journal_state(&env, id, &r).await["undo"].is_null(), "nothing changed: no entry");
@@ -433,23 +484,31 @@ async fn a_cancel_mid_create_and_checkout_puts_the_tree_back() {
     let before = RepoState::capture(&r);
     let mut rx = env.api.subscribe();
     let create = json!({"method": "createBranch", "params": {"repo": id, "worktree": wt(&r), "name": "topic", "start": start, "checkout": true}});
-    let (res, ()) = tokio::time::timeout(std::time::Duration::from_secs(60), async { tokio::join!(send(&env.api, create), async {
-        let op = loop {
-            if let crate::events::AppEvent::OpStarted { op, kind: crate::events::OpKind::Branch, .. } = next_event(&mut rx).await {
-                break op;
-            }
-        };
-        let writer = mid_switch(&r).await;
-        env.api.ops().cancel(op);
-        std::fs::remove_file(r.root().join("gate")).unwrap();
-        drop(writer);
-    }) })
+    let (res, ()) = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        tokio::join!(send(&env.api, create), async {
+            let op = loop {
+                if let crate::events::AppEvent::OpStarted { op, kind: crate::events::OpKind::Branch, .. } =
+                    next_event(&mut rx).await
+                {
+                    break op;
+                }
+            };
+            let writer = mid_switch(&r).await;
+            env.api.ops().cancel(op);
+            std::fs::remove_file(r.root().join("gate")).unwrap();
+            drop(writer);
+        })
+    })
     .await
     .expect("the cancelled create and its put-back end");
     assert_eq!(res.unwrap_err().kind, GbErrorKind::Cancelled);
     assert_eq!(r.git(&["symbolic-ref", "HEAD"]), "refs/heads/main");
     let after = RepoState::capture(&r);
-    assert_eq!((&after.head, &after.index, &after.files, &after.modes, &after.untracked, &after.stashes), (&before.head, &before.index, &before.files, &before.modes, &before.untracked, &before.stashes), "the tree the user left, their changes included");
+    assert_eq!(
+        (&after.head, &after.index, &after.files, &after.modes, &after.untracked, &after.stashes),
+        (&before.head, &before.index, &before.files, &before.modes, &before.untracked, &before.stashes),
+        "the tree the user left, their changes included"
+    );
 }
 
 /// A smudge filter that hangs while the files go back doesn't hold the write:
@@ -464,22 +523,24 @@ async fn a_stop_ends_a_hung_put_back() {
     let id = open(&env.api, &r).await;
     let mut rx = env.api.subscribe();
     let mut steps = env.api.subscribe();
-    let (res, ()) = tokio::time::timeout(std::time::Duration::from_secs(60), async { tokio::join!(send(&env.api, checkout(id, &r, json!({"kind": "branch", "name": "feature/x"}))), async {
-        let op = checkout_op(&mut rx).await;
-        let writer = mid_switch(&r).await;
-        env.api.ops().cancel(op);
-        // The switch's blocked filter is released; the gate stays, so the repair's
-        // checkout-index hangs in its first filter (no writer): Stop it once it's announced
-        // (`run_stash_step` listens before it announces, so one press is enough).
-        drop(writer);
-        loop {
-            match next_event(&mut rx).await {
-                AppEvent::OpStashStep { op: o, step: Some(StashStep::RestoringFiles), .. } if o == op => break,
-                _ => continue,
+    let (res, ()) = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        tokio::join!(send(&env.api, checkout(id, &r, json!({"kind": "branch", "name": "feature/x"}))), async {
+            let op = checkout_op(&mut rx).await;
+            let writer = mid_switch(&r).await;
+            env.api.ops().cancel(op);
+            // The switch's blocked filter is released; the gate stays, so the repair's
+            // checkout-index hangs in its first filter (no writer): Stop it once it's announced
+            // (`run_stash_step` listens before it announces, so one press is enough).
+            drop(writer);
+            loop {
+                match next_event(&mut rx).await {
+                    AppEvent::OpStashStep { op: o, step: Some(StashStep::RestoringFiles), .. } if o == op => break,
+                    _ => continue,
+                }
             }
-        }
-        assert!(env.api.ops().cancel(op), "the op is still running");
-    }) })
+            assert!(env.api.ops().cancel(op), "the op is still running");
+        })
+    })
     .await
     .expect("the Stop ends the hung put-back");
     let _ = std::fs::remove_file(r.root().join("gate"));
@@ -499,7 +560,6 @@ async fn a_stop_ends_a_hung_put_back() {
     assert!(!s["undo"].is_null(), "the entry is kept: {s}");
     assert!(s["undoBlocked"].as_str().is_some_and(|b| b.contains("was stopped")), "{s}");
 }
-
 
 /// The switch after a fast-forward or a Reset of a branch not checked out fails
 /// (it can't take the index lock): the ref goes back, and nothing is left changed.
@@ -543,7 +603,9 @@ async fn a_reset_here_whose_ref_update_fails_reads_the_tree_back() {
     advance_remote(&r, "feature/x");
     r.commit("mine");
     let id = open(&env.api, &r).await;
-    let out = send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x"}))).await.unwrap();
+    let out = send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x"})))
+        .await
+        .unwrap();
     assert_eq!(out["outcome"]["status"], "diverged");
     let before = RepoState::capture(&r);
     let lock = r.path().join(".git/refs/heads/feature/x.lock");
@@ -609,10 +671,19 @@ async fn the_ff_only_merge_never_autostashes_and_logs_the_remote_name() {
     let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
     std::fs::File::options().write(true).open(r.path().join("a.txt")).unwrap().set_modified(old).unwrap();
     let id = open(&env.api, &r).await;
-    send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x"}))).await.unwrap();
+    send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "feature/x"})))
+        .await
+        .unwrap();
     assert_eq!(oid(&r, "HEAD"), oid(&r, "origin/feature/x"));
-    assert_eq!(std::fs::metadata(r.path().join("a.txt")).unwrap().modified().unwrap(), old, "a.txt was never stashed and rewritten");
-    assert_eq!(r.git(&["reflog", "-1", "--format=%gs", "refs/heads/feature/x"]), "merge origin/feature/x: Fast-forward");
+    assert_eq!(
+        std::fs::metadata(r.path().join("a.txt")).unwrap().modified().unwrap(),
+        old,
+        "a.txt was never stashed and rewritten"
+    );
+    assert_eq!(
+        r.git(&["reflog", "-1", "--format=%gs", "refs/heads/feature/x"]),
+        "merge origin/feature/x: Fast-forward"
+    );
 }
 
 // --- Repo safety: submodules and folders ---
@@ -631,7 +702,11 @@ fn upstream() -> TestRepo {
 fn embed(r: &TestRepo, from: &TestRepo, at: &str) {
     r.git(&["clone", "-q", &from.path().display().to_string(), at]);
     let sm = r.path().join(at);
-    for args in [&["config", "user.name", "Ada Lovelace"][..], &["config", "user.email", "ada@example.com"], &["switch", "-q", "-c", "feat"]] {
+    for args in [
+        &["config", "user.name", "Ada Lovelace"][..],
+        &["config", "user.email", "ada@example.com"],
+        &["switch", "-q", "-c", "feat"],
+    ] {
         r.git_in(&sm, args);
     }
     std::fs::write(sm.join("local.txt"), "local\n").unwrap();
@@ -663,10 +738,17 @@ async fn a_switch_never_deletes_a_clean_submodule_where_the_target_has_a_file() 
     let id = open(&env.api, &r).await;
     let shown = RepoState::capture(&r);
     let e = send(&env.api, checkout(id, &r, json!({"kind": "branch", "name": "a"}))).await.unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "sm is a repository in the way of the checkout: move it first"));
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (GbErrorKind::InvalidInput, "sm is a repository in the way of the checkout: move it first")
+    );
     assert_eq!(RepoState::capture(&r), shown);
     assert!(r.path().join("sm/.git").is_dir());
-    assert_eq!(r.git_in(&r.path().join("sm"), &["rev-parse", "--verify", "feat"]).len(), 40, "the local-only branch is still there");
+    assert_eq!(
+        r.git_in(&r.path().join("sm"), &["rev-parse", "--verify", "feat"]).len(),
+        40,
+        "the local-only branch is still there"
+    );
 }
 
 /// `merge --ff-only` to origin/main, which turned the gitlink `lib/sm` into the file
@@ -700,8 +782,13 @@ async fn an_ff_only_merge_never_deletes_a_submodule_under_a_replaced_directory()
     let env = WriteEnv::new();
     let id = open(&env.api, &r).await;
     let shown = RepoState::capture(&r);
-    let e = send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "main"}))).await.unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "lib/sm is a repository in the way of the checkout: move it first"));
+    let e = send(&env.api, checkout(id, &r, json!({"kind": "remote", "remote": "origin", "branch": "main"})))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (GbErrorKind::InvalidInput, "lib/sm is a repository in the way of the checkout: move it first")
+    );
     assert_eq!(RepoState::capture(&r), shown);
     assert!(r.path().join("lib/sm/.git").is_dir());
 }
@@ -733,7 +820,10 @@ async fn a_checkouts_autostash_never_deletes_a_staged_clone() {
     let id = open(&env.api, &r).await;
     let shown = RepoState::capture(&r);
     let e = send(&env.api, checkout(id, &r, json!({"kind": "branch", "name": "other"}))).await.unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::InvalidInput, "sm is a repository in the way of the stash: move it first"));
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (GbErrorKind::InvalidInput, "sm is a repository in the way of the stash: move it first")
+    );
     assert_eq!(RepoState::capture(&r), shown);
     assert!(r.path().join("sm/.git").is_dir());
     assert_eq!(r.git(&["stash", "list"]), "");

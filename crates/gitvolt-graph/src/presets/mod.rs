@@ -8,10 +8,12 @@ mod model;
 mod rules;
 mod units;
 
-pub(crate) use facts::{unit_facts, Facts, ReachSets, UnitFacts};
+pub(crate) use facts::{Facts, ReachSets, UnitFacts, unit_facts};
 #[cfg(test)]
 pub(crate) use glob::glob_match;
 pub(crate) use glob::name_matches;
-pub use model::{Author, BranchPicks, BranchPreset, CollapsePlacement, Matcher, PresetAction, PresetScope, PresetSlot, Rule};
+pub use model::{
+    Author, BranchPicks, BranchPreset, CollapsePlacement, Matcher, PresetAction, PresetScope, PresetSlot, Rule,
+};
 pub(crate) use rules::{decide, tag_hidden};
-pub(crate) use units::{branch_units, trunk_flags, BranchUnit, Decision};
+pub(crate) use units::{BranchUnit, Decision, branch_units, trunk_flags};

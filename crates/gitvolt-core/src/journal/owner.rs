@@ -2,8 +2,8 @@
 //! file in `<data>/owners/` (`OwnerLock`).
 
 use crate::error::GbError;
+use crate::platform::fs::{FileId, private_file};
 use serde::{Deserialize, Serialize};
-use crate::platform::fs::{private_file, FileId};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -27,14 +27,19 @@ impl Owner {
 
     /// Whether the instance still runs: its owner file is still locked.
     pub fn alive(&self, data_dir: &Path) -> bool {
-        let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(self.file(data_dir)) else { return false };
+        let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(self.file(data_dir)) else {
+            return false;
+        };
         matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
     }
 }
 
 /// This process's start time, from `/proc/self/stat` (field 22, after the parenthesised name).
 fn process_start() -> u64 {
-    std::fs::read_to_string("/proc/self/stat").ok().and_then(|s| s.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(19)?.parse().ok())).unwrap_or(0)
+    std::fs::read_to_string("/proc/self/stat")
+        .ok()
+        .and_then(|s| s.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(19)?.parse().ok()))
+        .unwrap_or(0)
 }
 
 /// An instance's owner `flock` (`LockFileEx` on Windows), held for the `Api`'s life: the file,
@@ -47,7 +52,8 @@ pub struct OwnerLock {
 impl OwnerLock {
     pub fn acquire(data_dir: &Path) -> Result<Self, GbError> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let owner = Owner { pid: std::process::id(), start: process_start(), instance: NEXT.fetch_add(1, Ordering::Relaxed) };
+        let owner =
+            Owner { pid: std::process::id(), start: process_start(), instance: NEXT.fetch_add(1, Ordering::Relaxed) };
         if let Some(parent) = data_dir.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -58,7 +64,8 @@ impl OwnerLock {
         // instance would look dead. Locked, the path must still be our file.
         let path = owner.file(data_dir);
         loop {
-            let lock = private_file(std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)).open(&path)?;
+            let lock = private_file(std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false))
+                .open(&path)?;
             lock.try_lock().map_err(|e| GbError::from(std::io::Error::from(e)))?;
             let (ours, there) = (FileId::of(&lock)?, FileId::of_path(&path));
             if there.is_ok_and(|t| t == ours) {

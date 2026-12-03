@@ -1,10 +1,10 @@
 //! People: commit-author avatars (by noreply email, by commit, by name), the user search, and a
 //! PR's reviewers and assignees.
 
-use super::{json, unreadable, GitHubProvider};
-use crate::avatar_cache::{payload_of, Lookup};
+use super::{GitHubProvider, json, unreadable};
+use crate::avatar_cache::{Lookup, payload_of};
+use crate::http::{Method, encode_component};
 use crate::known_names::NameMatch;
-use crate::http::{encode_component, Method};
 use gitvolt_core::avatar::AvatarPayload;
 use gitvolt_core::error::{GbError, GbErrorKind};
 use gitvolt_core::forge::*;
@@ -47,7 +47,9 @@ impl GitHubProvider {
             let url = match (noreply_id(email), noreply_login(email)) {
                 (Some(id), _) => Some(format!("{}/u/{id}?s=80", self.avatars_base)),
                 (None, Some(login)) => Some(format!("{}/{login}?s=80", self.avatars_base)),
-                (None, None) => self.learned.lock().expect("learned avatars poisoned").get(&email.to_ascii_lowercase()).cloned(),
+                (None, None) => {
+                    self.learned.lock().expect("learned avatars poisoned").get(&email.to_ascii_lowercase()).cloned()
+                }
             };
             let Some(url) = url else { return Ok(None) };
             if let Some(cache) = &self.cache {
@@ -78,7 +80,11 @@ impl GitHubProvider {
     /// `learned`); no linked account is "none" for a day. Each email is asked once a session, one
     /// at a time, and never while under `AUTHOR_LOOKUP_FLOOR` requests are left. Never the search
     /// API. The email is never logged.
-    pub(super) fn avatar_for_email_in<'a>(&'a self, project: &'a ForgeProject, email: &'a str) -> ForgeFuture<'a, Option<AvatarPayload>> {
+    pub(super) fn avatar_for_email_in<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        email: &'a str,
+    ) -> ForgeFuture<'a, Option<AvatarPayload>> {
         Box::pin(async move {
             let email = email.trim().to_ascii_lowercase();
             if email.is_empty() || noreply_id(&email).is_some() || noreply_login(&email).is_some() {
@@ -102,9 +108,13 @@ impl GitHubProvider {
             if low(self) || !self.authors_asked.lock().expect("authors poisoned").insert_new(email.clone(), ()) {
                 return Ok(None);
             }
-            let path = format!("{}/commits?author={}&per_page=1", Self::repo_url(&project.path)?, encode_component(&email));
+            let path =
+                format!("{}/commits?author={}&per_page=1", Self::repo_url(&project.path)?, encode_component(&email));
             let items: Vec<Value> = self.http.get_uncached(&path).await?.json(&self.host)?;
-            let linked = items.first().and_then(|c| c["author"]["avatar_url"].as_str()).and_then(|u| avatar_fetch_url(u, &[&self.avatars_base]).filter(|u| !is_gravatar_url(u)));
+            let linked = items
+                .first()
+                .and_then(|c| c["author"]["avatar_url"].as_str())
+                .and_then(|u| avatar_fetch_url(u, &[&self.avatars_base]).filter(|u| !is_gravatar_url(u)));
             let Some(url) = linked else {
                 if let Some(cache) = &self.cache {
                     cache.store_missing(&miss_key);
@@ -132,7 +142,11 @@ impl GitHubProvider {
     /// lookup above already asks GitHub who an email is. The one person seen whose login (or
     /// name) is exactly `name`: their picture from the avatar host, without the token, kept under
     /// `email` (disk cache, `learned`).
-    pub(super) fn avatar_for_name<'a>(&'a self, email: &'a str, name: &'a str) -> ForgeFuture<'a, Option<AvatarPayload>> {
+    pub(super) fn avatar_for_name<'a>(
+        &'a self,
+        email: &'a str,
+        name: &'a str,
+    ) -> ForgeFuture<'a, Option<AvatarPayload>> {
         Box::pin(async move {
             let email = email.trim().to_ascii_lowercase();
             if email.is_empty() || noreply_id(&email).is_some() || noreply_login(&email).is_some() {
@@ -144,7 +158,9 @@ impl GitHubProvider {
                 return Ok(Some(p));
             }
             let NameMatch::One(Some(url)) = self.names.find(name) else { return Ok(None) };
-            let Some(url) = avatar_fetch_url(&url, &[&self.avatars_base]).filter(|u| !is_gravatar_url(u)) else { return Ok(None) };
+            let Some(url) = avatar_fetch_url(&url, &[&self.avatars_base]).filter(|u| !is_gravatar_url(u)) else {
+                return Ok(None);
+            };
             self.learn_avatar(&email, &url);
             // `own_origin` is the API's: the avatar host is another origin, so no token goes there.
             Ok(match (self.http.get_image(&url, &self.api_base).await?, &self.cache) {
@@ -156,11 +172,16 @@ impl GitHubProvider {
     }
     // --- end commit-author avatars by name ---
 
-    pub(super) fn search_users<'a>(&'a self, project: &'a ForgeProject, query: &'a str) -> ForgeFuture<'a, Vec<ForgeUser>> {
+    pub(super) fn search_users<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        query: &'a str,
+    ) -> ForgeFuture<'a, Vec<ForgeUser>> {
         Box::pin(async move {
             let repo = Self::repo_url(&project.path)?;
             let all = self.http.get_pages(&format!("{repo}/assignees?per_page=100"), PEOPLE_PAGES).await?;
-            let users: Vec<ForgeUser> = all.iter().filter_map(json::user).filter(|u| json::matches(u, query)).take(PEOPLE_SHOWN).collect();
+            let users: Vec<ForgeUser> =
+                all.iter().filter_map(json::user).filter(|u| json::matches(u, query)).take(PEOPLE_SHOWN).collect();
             self.names.learn_all(&users);
             Ok(users)
         })
@@ -171,7 +192,12 @@ impl GitHubProvider {
     /// Withdraws review requests, then asks the added people. GitHub can't take back a review
     /// already submitted (removing someone only withdraws a pending request; their review stays
     /// on the PR), so removing a reviewer who reviewed is refused, saying so, before any write.
-    pub(super) async fn change_reviewers(&self, project: &ForgeProject, number: u64, change: &PeopleEdit) -> Result<(), GbError> {
+    pub(super) async fn change_reviewers(
+        &self,
+        project: &ForgeProject,
+        number: u64,
+        change: &PeopleEdit,
+    ) -> Result<(), GbError> {
         let path = format!("{}/pulls/{number}/requested_reviewers", Self::repo_url(&project.path)?);
         if !change.remove.is_empty() {
             // The PR as it is now, not as a GET moments ago saw it.
@@ -180,7 +206,10 @@ impl GitHubProvider {
                 Ok(logins) => logins,
                 Err(reviewed) => {
                     let who = self.logins(&reviewed).await?.join(", ");
-                    return Err(GbError::new(GbErrorKind::InvalidInput, format!("{who} already reviewed: GitHub keeps a submitted review, so they stay a reviewer")));
+                    return Err(GbError::new(
+                        GbErrorKind::InvalidInput,
+                        format!("{who} already reviewed: GitHub keeps a submitted review, so they stay a reviewer"),
+                    ));
                 }
             };
             self.http.send_json(Method::Delete, &path, &json!({ "reviewers": logins })).await?;
@@ -191,17 +220,27 @@ impl GitHubProvider {
         Ok(())
     }
 
-    pub(super) async fn change_assignees(&self, project: &ForgeProject, number: u64, change: &PeopleEdit) -> Result<(), GbError> {
+    pub(super) async fn change_assignees(
+        &self,
+        project: &ForgeProject,
+        number: u64,
+        change: &PeopleEdit,
+    ) -> Result<(), GbError> {
         let path = format!("{}/issues/{number}/assignees", Self::repo_url(&project.path)?);
         if !change.remove.is_empty() {
-            self.http.send_json(Method::Delete, &path, &json!({ "assignees": self.logins(&change.remove).await? })).await?;
+            self.http
+                .send_json(Method::Delete, &path, &json!({ "assignees": self.logins(&change.remove).await? }))
+                .await?;
         }
         if !change.add.is_empty() {
             let logins = self.logins(&change.add).await?;
             let r = self.http.send_json(Method::Post, &path, &json!({ "assignees": logins })).await?;
             let missing = json::not_assigned(&r.json(&self.host)?, &logins);
             if !missing.is_empty() {
-                return Err(GbError::new(GbErrorKind::InvalidInput, format!("GitHub didn't assign {}: they can't be assigned in {}", missing.join(", "), project.path)));
+                return Err(GbError::new(
+                    GbErrorKind::InvalidInput,
+                    format!("GitHub didn't assign {}: they can't be assigned in {}", missing.join(", "), project.path),
+                ));
             }
         }
         Ok(())
@@ -213,7 +252,9 @@ impl GitHubProvider {
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
             let r = self.http.get(&format!("/user/{id}")).await.map_err(|e| match e.kind {
-                GbErrorKind::NotFound => GbError::new(GbErrorKind::InvalidInput, format!("{} has no user {id}", self.host)),
+                GbErrorKind::NotFound => {
+                    GbError::new(GbErrorKind::InvalidInput, format!("{} has no user {id}", self.host))
+                }
                 _ => e,
             })?;
             out.push(json::user(&r.json(&self.host)?).ok_or_else(|| unreadable(&self.host, "user"))?.username);

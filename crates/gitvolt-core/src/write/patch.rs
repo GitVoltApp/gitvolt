@@ -60,7 +60,14 @@ pub(crate) struct ParsedHunk {
 impl ParsedHunk {
     pub(crate) fn summary(&self) -> crate::hunks::Hunk {
         let pick = |k: Kind, f: fn(&Line) -> u32| self.lines.iter().filter(|l| l.kind == k).map(f).collect();
-        crate::hunks::Hunk { old_start: self.old_start, old_lines: self.old_lines, new_start: self.new_start, new_lines: self.new_lines, del: pick(Kind::Del, |l| l.old), add: pick(Kind::Add, |l| l.new) }
+        crate::hunks::Hunk {
+            old_start: self.old_start,
+            old_lines: self.old_lines,
+            new_start: self.new_start,
+            new_lines: self.new_lines,
+            del: pick(Kind::Del, |l| l.old),
+            add: pick(Kind::Add, |l| l.new),
+        }
     }
 
     /// Each line in order with GitLab's diff parser's numbers (`ReviewLine`): an added line keeps
@@ -175,14 +182,28 @@ fn parse_header(line: &[u8]) -> Option<(u32, u32, u32, u32)> {
 /// One or more file sections. A hunk ends by its header's counts; what follows it is header
 /// text (a later section's), never content.
 pub(crate) fn parse(diff: &[u8]) -> Parsed {
-    let mut p = Parsed { header: Vec::new(), hunks: Vec::new(), binary: false, sections: 0, unmerged: false, modes: Vec::new(), gitlink: false };
+    let mut p = Parsed {
+        header: Vec::new(),
+        hunks: Vec::new(),
+        binary: false,
+        sections: 0,
+        unmerged: false,
+        modes: Vec::new(),
+        gitlink: false,
+    };
     let (mut old, mut new) = (0, 0);
     // Lines left in the current hunk, by its header counts: (old side, new side).
     let (mut left_old, mut left_new) = (0u32, 0u32);
     for raw in diff.split_inclusive(|b| *b == b'\n') {
         if raw.starts_with(b"@@ ") {
             if let Some((os, ol, ns, nl)) = parse_header(raw) {
-                p.hunks.push(ParsedHunk { old_start: os, old_lines: ol, new_start: ns, new_lines: nl, lines: Vec::new() });
+                p.hunks.push(ParsedHunk {
+                    old_start: os,
+                    old_lines: ol,
+                    new_start: ns,
+                    new_lines: nl,
+                    lines: Vec::new(),
+                });
                 (old, new) = (os.max(1), ns.max(1));
                 (left_old, left_new) = (ol, nl);
             }
@@ -199,7 +220,9 @@ pub(crate) fn parse(diff: &[u8]) -> Parsed {
             Some(h) if left_old > 0 || left_new > 0 => h,
             _ => {
                 p.sections += u32::from(section_start(raw));
-                p.unmerged |= raw.starts_with(b"diff --cc ") || raw.starts_with(b"diff --combined ") || raw.starts_with(b"* Unmerged path ");
+                p.unmerged |= raw.starts_with(b"diff --cc ")
+                    || raw.starts_with(b"diff --combined ")
+                    || raw.starts_with(b"* Unmerged path ");
                 p.binary |= raw.starts_with(b"Binary files ") || raw.starts_with(b"GIT binary patch");
                 p.modes.extend(header_mode(raw));
                 if p.hunks.is_empty() {
@@ -299,7 +322,9 @@ fn tie_no_eol(lines: &[Line], picks: &mut [bool], dir: Dir) {
                 changed = true;
                 if dir == Dir::Forward && lines[i].kind == Kind::Del {
                     let text = bare(&lines[i].text);
-                    if let Some(k) = (i + 1..lines.len()).find(|&k| lines[k].kind == Kind::Add && !lines[k].no_eol && bare(&lines[k].text) == text) {
+                    if let Some(k) = (i + 1..lines.len())
+                        .find(|&k| lines[k].kind == Kind::Add && !lines[k].no_eol && bare(&lines[k].text) == text)
+                    {
                         picks[k] = true;
                     }
                 }
@@ -331,7 +356,12 @@ fn modification_header(header: &[Vec<u8>]) -> Vec<u8> {
     if !header.iter().any(|l| l.as_slice() == b"--- /dev/null\n" || l.as_slice() == b"+++ /dev/null\n") {
         return header.concat();
     }
-    let named = |prefix: &[u8]| header.iter().find(|l| l.starts_with(prefix) && !l.ends_with(b"/dev/null\n")).map(|l| l[prefix.len()..].to_vec());
+    let named = |prefix: &[u8]| {
+        header
+            .iter()
+            .find(|l| l.starts_with(prefix) && !l.ends_with(b"/dev/null\n"))
+            .map(|l| l[prefix.len()..].to_vec())
+    };
     let swap = |name: Option<Vec<u8>>, from: &[u8], to: &[u8]| -> Vec<u8> {
         let name = name.unwrap_or_default();
         let (quote, rest) = if name.first() == Some(&b'"') { (&b"\""[..], &name[1..]) } else { (&b""[..], &name[..]) };

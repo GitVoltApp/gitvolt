@@ -1,14 +1,14 @@
 //! Stage or unstage hunks and lines of one file: `git apply --cached --recount`
 //! of the patch builder's output, after the base check under the lock.
 
-use crate::api::{blocking, Api};
+use crate::api::{Api, blocking};
 use crate::error::{GbError, GbErrorKind};
 use crate::events::{ChangeKind, OpKind};
-use crate::hunks::{base_of, wip_diff, WipBase};
+use crate::hunks::{WipBase, base_of, wip_diff};
 use crate::journal::UndoKind;
-use crate::write::patch::{parse, partial_patch, selected_lines, selection_label, Dir, StageSelection};
+use crate::write::patch::{Dir, StageSelection, parse, partial_patch, selected_lines, selection_label};
 use crate::write::types::{Expect, WriteResult};
-use crate::write::{run_write, Staging, WriteClass, WriteCx, WriteIntent};
+use crate::write::{Staging, WriteClass, WriteCx, WriteIntent, run_write};
 
 /// The path's base now, off the runtime.
 pub(crate) async fn base_now(root: &std::path::Path, path: &str) -> Result<WipBase, GbError> {
@@ -26,7 +26,13 @@ fn refused(why: String) -> GbError {
 
 /// The diff the base check passed for, or why it can't be staged by hunk or line. A check on
 /// both sides of the diff makes it the one the user's base was shown from.
-async fn checked_diff(api: &Api, root: &std::path::Path, path: &str, staged: bool, base: &WipBase) -> Result<Vec<u8>, GbError> {
+async fn checked_diff(
+    api: &Api,
+    root: &std::path::Path,
+    path: &str,
+    staged: bool,
+    base: &WipBase,
+) -> Result<Vec<u8>, GbError> {
     if !base.matches(&base_now(root, path).await?, staged) {
         return Err(stale(path));
     }
@@ -38,11 +44,7 @@ async fn checked_diff(api: &Api, root: &std::path::Path, path: &str, staged: boo
 }
 
 fn dir(staged: bool) -> Dir {
-    if staged {
-        Dir::Reverse
-    } else {
-        Dir::Forward
-    }
+    if staged { Dir::Reverse } else { Dir::Forward }
 }
 
 struct StagePatch {
@@ -99,7 +101,15 @@ impl WriteIntent for StagePatch {
     }
 }
 
-pub(crate) async fn stage_patch(api: &Api, repo: u32, worktree: &str, path: String, staged: bool, selection: StageSelection, base: WipBase) -> Result<WriteResult<()>, GbError> {
+pub(crate) async fn stage_patch(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    path: String,
+    staged: bool,
+    selection: StageSelection,
+    base: WipBase,
+) -> Result<WriteResult<()>, GbError> {
     let h = api.handle(repo)?;
     let root = api.worktree_dir(&h, worktree).await?;
     // Refused (Stale, binary, a folder, …) before the write is queued; `run` checks again.
@@ -117,9 +127,18 @@ pub struct SelectionLines {
     pub discard: u32,
 }
 
-pub(crate) async fn selection_lines(cli: &crate::git::GitCli, root: &std::path::Path, path: &str, staged: bool, selection: &StageSelection) -> Result<SelectionLines, GbError> {
+pub(crate) async fn selection_lines(
+    cli: &crate::git::GitCli,
+    root: &std::path::Path,
+    path: &str,
+    staged: bool,
+    selection: &StageSelection,
+) -> Result<SelectionLines, GbError> {
     let diff = wip_diff(cli, root, path, staged).await?.map_err(refused)?;
-    Ok(SelectionLines { apply: selected_lines(&diff, selection, dir(staged)).1, discard: selected_lines(&diff, selection, Dir::Reverse).1 })
+    Ok(SelectionLines {
+        apply: selected_lines(&diff, selection, dir(staged)).1,
+        discard: selected_lines(&diff, selection, Dir::Reverse).1,
+    })
 }
 
 #[cfg(test)]

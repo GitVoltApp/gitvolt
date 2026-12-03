@@ -3,7 +3,7 @@
 //! `git update-ref --stdin -z` (start / create / update / delete / prepare / commit), the same CAS.
 //! A mismatch is `RefMoved`, never a silent overwrite.
 
-use crate::error::{gix_err, GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::git::{GitCli, GitInvocation};
 use crate::journal::RefMove;
 use crate::write::WriteToken;
@@ -26,7 +26,11 @@ pub(crate) fn read_ref(repo: &gix::Repository, name: &str) -> Result<Option<Stri
 }
 
 /// Why the CLI must make the edit, or `None` when gix can.
-pub(crate) fn fallback_reason(ref_storage: Option<&str>, has_tx_hook: bool, has_identity: bool) -> Option<&'static str> {
+pub(crate) fn fallback_reason(
+    ref_storage: Option<&str>,
+    has_tx_hook: bool,
+    has_identity: bool,
+) -> Option<&'static str> {
     if ref_storage.is_some_and(|s| s.eq_ignore_ascii_case("reftable")) {
         return Some("the reftable backend");
     }
@@ -75,14 +79,19 @@ pub(crate) fn backend_for(repo: &gix::Repository, workdir: &Path) -> Backend {
 }
 
 fn parse(oid: &str) -> Result<gix::ObjectId, GbError> {
-    gix::ObjectId::from_hex(oid.as_bytes()).map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {oid}")))
+    gix::ObjectId::from_hex(oid.as_bytes())
+        .map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {oid}")))
 }
 
 fn edits(moves: &[RefMove], message: &str) -> Result<Vec<RefEdit>, GbError> {
     moves
         .iter()
         .map(|m| {
-            let name: FullName = m.name.as_str().try_into().map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("not a ref name: {}", m.name)))?;
+            let name: FullName = m
+                .name
+                .as_str()
+                .try_into()
+                .map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("not a ref name: {}", m.name)))?;
             let change = match (&m.old, &m.new) {
                 (old, Some(new)) => Change::Update {
                     log: LogChange { mode: RefLog::AndReference, force_create_reflog: false, message: message.into() },
@@ -92,8 +101,13 @@ fn edits(moves: &[RefMove], message: &str) -> Result<Vec<RefEdit>, GbError> {
                     },
                     new: Target::Object(parse(new)?),
                 },
-                (Some(old), None) => Change::Delete { expected: PreviousValue::MustExistAndMatch(Target::Object(parse(old)?)), log: RefLog::AndReference },
-                (None, None) => return Err(GbError::new(GbErrorKind::InvalidInput, format!("{}: nothing to do", m.name))),
+                (Some(old), None) => Change::Delete {
+                    expected: PreviousValue::MustExistAndMatch(Target::Object(parse(old)?)),
+                    log: RefLog::AndReference,
+                },
+                (None, None) => {
+                    return Err(GbError::new(GbErrorKind::InvalidInput, format!("{}: nothing to do", m.name)));
+                }
             };
             Ok(RefEdit { change, name, deref: false })
         })
@@ -101,7 +115,13 @@ fn edits(moves: &[RefMove], message: &str) -> Result<Vec<RefEdit>, GbError> {
 }
 
 /// How gix words a failed precondition (`ReferenceOutOfDate`, `MustNotExist`, a missing ref).
-const GIX_MISMATCH: &[&str] = &["Expected reference content", "Expected the reference not to exist", "must exist with content", "reference to delete must exist", "reference to update must exist"];
+const GIX_MISMATCH: &[&str] = &[
+    "Expected reference content",
+    "Expected the reference not to exist",
+    "must exist with content",
+    "reference to delete must exist",
+    "reference to update must exist",
+];
 
 fn gix_causes(e: &gix::Error) -> String {
     e.iter_errors().map(|x| x.to_string()).collect::<Vec<_>>().join(" | ")
@@ -147,7 +167,12 @@ fn gix_cas(repo: &gix::Repository, moves: &[RefMove], message: &str) -> Result<(
 fn concrete_only(repo: &gix::ThreadSafeRepository, moves: &[RefMove]) -> Result<(), GbError> {
     let repo = repo.to_thread_local();
     for m in moves {
-        let bad = || GbError::new(GbErrorKind::InvalidInput, format!("{}: ref moves name concrete refs, not symbolic ones", m.name));
+        let bad = || {
+            GbError::new(
+                GbErrorKind::InvalidInput,
+                format!("{}: ref moves name concrete refs, not symbolic ones", m.name),
+            )
+        };
         if !m.name.starts_with("refs/") {
             return Err(bad());
         }
@@ -179,15 +204,33 @@ fn transaction(moves: &[RefMove]) -> Result<Vec<u8>, GbError> {
 /// The first ref of `moves` whose current value isn't the move's `old`: what a failed CAS means.
 fn moved(repo: &gix::ThreadSafeRepository, moves: &[RefMove]) -> Option<GbError> {
     let repo = repo.to_thread_local();
-    moves.iter().find(|m| read_ref(&repo, &m.name).ok().is_some_and(|now| now != m.old)).map(|m| GbError::ref_moved(&m.name))
+    moves
+        .iter()
+        .find(|m| read_ref(&repo, &m.name).ok().is_some_and(|now| now != m.old))
+        .map(|m| GbError::ref_moved(&m.name))
 }
 
-pub(crate) async fn cas(cli: &GitCli, token: &WriteToken, repo: &gix::ThreadSafeRepository, workdir: &Path, moves: &[RefMove], message: &str) -> Result<(), GbError> {
+pub(crate) async fn cas(
+    cli: &GitCli,
+    token: &WriteToken,
+    repo: &gix::ThreadSafeRepository,
+    workdir: &Path,
+    moves: &[RefMove],
+    message: &str,
+) -> Result<(), GbError> {
     let backend = backend_for(&repo.to_thread_local(), workdir);
     cas_with(backend, cli, token, repo, workdir, moves, message).await
 }
 
-pub(crate) async fn cas_with(backend: Backend, cli: &GitCli, token: &WriteToken, repo: &gix::ThreadSafeRepository, workdir: &Path, moves: &[RefMove], message: &str) -> Result<(), GbError> {
+pub(crate) async fn cas_with(
+    backend: Backend,
+    cli: &GitCli,
+    token: &WriteToken,
+    repo: &gix::ThreadSafeRepository,
+    workdir: &Path,
+    moves: &[RefMove],
+    message: &str,
+) -> Result<(), GbError> {
     if moves.is_empty() {
         return Ok(());
     }
@@ -195,11 +238,15 @@ pub(crate) async fn cas_with(backend: Backend, cli: &GitCli, token: &WriteToken,
     let res = match backend {
         Backend::Gix => {
             let (r, m, msg) = (repo.clone(), moves.to_vec(), message.to_string());
-            tokio::task::spawn_blocking(move || gix_cas(&r.to_thread_local(), &m, &msg)).await.map_err(|e| GbError::other(format!("ref edit failed: {e}")))?
+            tokio::task::spawn_blocking(move || gix_cas(&r.to_thread_local(), &m, &msg))
+                .await
+                .map_err(|e| GbError::other(format!("ref edit failed: {e}")))?
         }
         Backend::Cli => {
             let input = transaction(moves)?;
-            cli.run(GitInvocation::write(token, workdir, ["update-ref", "-m", message, "--stdin", "-z"]).stdin(input)).await.map(drop)
+            cli.run(GitInvocation::write(token, workdir, ["update-ref", "-m", message, "--stdin", "-z"]).stdin(input))
+                .await
+                .map(drop)
         }
     };
     // Only a CAS mismatch is `RefMoved` (naming the first ref that moved); lock and IO errors keep their own kinds.
@@ -209,8 +256,17 @@ pub(crate) async fn cas_with(backend: Backend, cli: &GitCli, token: &WriteToken,
 // --- a detached HEAD's CAS ---
 /// A detached HEAD's own CAS: `refs/`-only `cas` refuses HEAD, and gix would
 /// replace a symbolic HEAD with an oid. `--no-deref` updates HEAD itself, only if it's `old`.
-pub(crate) async fn cas_detached_head(cli: &GitCli, token: &WriteToken, root: &Path, old: &str, new: &str, message: &str) -> Result<(), GbError> {
-    cli.run(GitInvocation::write(token, root, ["update-ref", "--no-deref", "-m", message, "HEAD", new, old])).await.map(drop)
+pub(crate) async fn cas_detached_head(
+    cli: &GitCli,
+    token: &WriteToken,
+    root: &Path,
+    old: &str,
+    new: &str,
+    message: &str,
+) -> Result<(), GbError> {
+    cli.run(GitInvocation::write(token, root, ["update-ref", "--no-deref", "-m", message, "HEAD", new, old]))
+        .await
+        .map(drop)
 }
 
 #[cfg(test)]
@@ -218,7 +274,7 @@ mod tests {
     use super::*;
     use crate::error::GbErrorKind;
     use crate::log::CommandLog;
-    use crate::testing::{isolated_git_env, TestRepo};
+    use crate::testing::{TestRepo, isolated_git_env};
     use std::sync::Arc;
 
     fn cli() -> GitCli {
@@ -252,13 +308,43 @@ mod tests {
         for backend in [Backend::Gix, Backend::Cli] {
             let (r, c1, c2) = repo();
             let (repo, t) = (open(&r), WriteToken::for_tests());
-            cas_with(backend, &cli(), &t, &repo, r.path(), &[mv("refs/heads/x", None, Some(&c1))], "gitvolt: test create").await.unwrap();
+            cas_with(
+                backend,
+                &cli(),
+                &t,
+                &repo,
+                r.path(),
+                &[mv("refs/heads/x", None, Some(&c1))],
+                "gitvolt: test create",
+            )
+            .await
+            .unwrap();
             assert_eq!(at(&r, "refs/heads/x").as_deref(), Some(c1.as_str()), "{backend:?}");
             let log = crate::reflog::read_reflog(&r.path().join(".git"), "refs/heads/x").unwrap();
             assert_eq!(log[0].message, "gitvolt: test create", "{backend:?}");
-            cas_with(backend, &cli(), &t, &repo, r.path(), &[mv("refs/heads/x", Some(&c1), Some(&c2))], "gitvolt: test move").await.unwrap();
+            cas_with(
+                backend,
+                &cli(),
+                &t,
+                &repo,
+                r.path(),
+                &[mv("refs/heads/x", Some(&c1), Some(&c2))],
+                "gitvolt: test move",
+            )
+            .await
+            .unwrap();
             assert_eq!(at(&r, "refs/heads/x").as_deref(), Some(c2.as_str()));
-            cas_with(backend, &cli(), &t, &repo, r.path(), &[mv("refs/heads/x", Some(&c2), None)], "gitvolt: test delete").await.unwrap();
+            cas_with(
+                backend,
+                &cli(),
+                &t,
+                &repo,
+                r.path(),
+                &[mv("refs/heads/x", Some(&c2), None)],
+                "gitvolt: test delete",
+            )
+            .await
+            .unwrap();
             assert_eq!(at(&r, "refs/heads/x"), None, "{backend:?}");
         }
     }
@@ -270,13 +356,31 @@ mod tests {
             let (repo, t) = (open(&r), WriteToken::for_tests());
             r.git(&["branch", "x", &c1]);
             // Expected x at c2, but it's at c1.
-            let err = cas_with(backend, &cli(), &t, &repo, r.path(), &[mv("refs/heads/x", Some(&c2), Some(&c1))], "m").await.unwrap_err();
-            assert_eq!((err.kind, err.message.as_str()), (GbErrorKind::RefMoved, "x changed outside GitVolt"), "{backend:?}");
+            let err = cas_with(backend, &cli(), &t, &repo, r.path(), &[mv("refs/heads/x", Some(&c2), Some(&c1))], "m")
+                .await
+                .unwrap_err();
+            assert_eq!(
+                (err.kind, err.message.as_str()),
+                (GbErrorKind::RefMoved, "x changed outside GitVolt"),
+                "{backend:?}"
+            );
             // Create something that exists.
-            let err = cas_with(backend, &cli(), &t, &repo, r.path(), &[mv("refs/heads/x", None, Some(&c2))], "m").await.unwrap_err();
+            let err = cas_with(backend, &cli(), &t, &repo, r.path(), &[mv("refs/heads/x", None, Some(&c2))], "m")
+                .await
+                .unwrap_err();
             assert_eq!(err.kind, GbErrorKind::RefMoved, "{backend:?}");
             // A transaction is all or nothing: y is created only if x matches too.
-            let err = cas_with(backend, &cli(), &t, &repo, r.path(), &[mv("refs/heads/y", None, Some(&c2)), mv("refs/heads/x", Some(&c2), Some(&c2))], "m").await.unwrap_err();
+            let err = cas_with(
+                backend,
+                &cli(),
+                &t,
+                &repo,
+                r.path(),
+                &[mv("refs/heads/y", None, Some(&c2)), mv("refs/heads/x", Some(&c2), Some(&c2))],
+                "m",
+            )
+            .await
+            .unwrap_err();
             assert_eq!(err.kind, GbErrorKind::RefMoved);
             assert_eq!(at(&r, "refs/heads/y"), None, "{backend:?}");
             assert_eq!(at(&r, "refs/heads/x").as_deref(), Some(c1.as_str()));
@@ -298,11 +402,17 @@ mod tests {
         let marker = r.root().join("tx-hook-ran");
         let hook = r.path().join(".git/hooks/reference-transaction");
         std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-        std::fs::write(&hook, format!("#!/bin/sh\ncat >/dev/null\ntouch {}\n", crate::platform::fs::to_git_path(&marker))).unwrap();
+        std::fs::write(
+            &hook,
+            format!("#!/bin/sh\ncat >/dev/null\ntouch {}\n", crate::platform::fs::to_git_path(&marker)),
+        )
+        .unwrap();
         crate::platform::fs::set_mode(&hook, 0o755).unwrap();
         let repo = open(&r);
         assert_eq!(backend_for(&repo.to_thread_local(), r.path()), Backend::Cli);
-        cas(&cli(), &WriteToken::for_tests(), &repo, r.path(), &[mv("refs/heads/x", None, Some(&c1))], "m").await.unwrap();
+        cas(&cli(), &WriteToken::for_tests(), &repo, r.path(), &[mv("refs/heads/x", None, Some(&c1))], "m")
+            .await
+            .unwrap();
         assert!(marker.exists(), "git ran the hook");
     }
 
@@ -317,7 +427,11 @@ mod tests {
         r.git(&["config", "core.hooksPath", "myhooks"]);
         assert_eq!(backend_for(&open(&r).to_thread_local(), r.path()), Backend::Cli);
         crate::platform::fs::set_mode(dir.join("reference-transaction"), 0o644).unwrap();
-        assert_eq!(backend_for(&open(&r).to_thread_local(), r.path()), Backend::Gix, "a hook git wouldn't run doesn't count");
+        assert_eq!(
+            backend_for(&open(&r).to_thread_local(), r.path()),
+            Backend::Gix,
+            "a hook git wouldn't run doesn't count"
+        );
     }
 
     #[tokio::test]
@@ -325,11 +439,15 @@ mod tests {
         for backend in [Backend::Gix, Backend::Cli] {
             let (r, c1, c2) = repo();
             let (repo, t) = (open(&r), WriteToken::for_tests());
-            let err = cas_with(backend, &cli(), &t, &repo, r.path(), &[mv("HEAD", Some(&c2), Some(&c1))], "m").await.unwrap_err();
+            let err = cas_with(backend, &cli(), &t, &repo, r.path(), &[mv("HEAD", Some(&c2), Some(&c1))], "m")
+                .await
+                .unwrap_err();
             assert_eq!(err.kind, GbErrorKind::InvalidInput, "{backend:?}");
             r.git(&["branch", "x", &c1]);
             std::fs::write(r.path().join(".git/refs/heads/x.lock"), "").unwrap();
-            let err = cas_with(backend, &cli(), &t, &repo, r.path(), &[mv("refs/heads/x", Some(&c1), Some(&c2))], "m").await.unwrap_err();
+            let err = cas_with(backend, &cli(), &t, &repo, r.path(), &[mv("refs/heads/x", Some(&c1), Some(&c2))], "m")
+                .await
+                .unwrap_err();
             assert_ne!(err.kind, GbErrorKind::RefMoved, "{backend:?}: {err:?}");
             if matches!(backend, Backend::Gix) {
                 assert_eq!(err.kind, GbErrorKind::Other, "a ref lock isn't index.lock: {err:?}");

@@ -8,10 +8,25 @@ async fn a_staged_stash_takes_the_staged_part_only() {
     let status = |r: &TestRepo| r.git(&["status", "--porcelain", "-uall"]);
     for (paths, left, held, name) in [
         // Mixed: the further edit stays, unstaged, on HEAD's line 1.
-        (vec!["m.txt"], "MM d/x.txt\n M m.txt\nM  o.txt\nM  s.txt\n M u.txt\n?? d/y.txt\n?? n.txt", "M\tm.txt", "WIP on main: m.txt (staged)"),
-        (vec!["s.txt"], "MM d/x.txt\nMM m.txt\nM  o.txt\n M u.txt\n?? d/y.txt\n?? n.txt", "M\ts.txt", "WIP on main: s.txt (staged)"),
+        (
+            vec!["m.txt"],
+            "MM d/x.txt\n M m.txt\nM  o.txt\nM  s.txt\n M u.txt\n?? d/y.txt\n?? n.txt",
+            "M\tm.txt",
+            "WIP on main: m.txt (staged)",
+        ),
+        (
+            vec!["s.txt"],
+            "MM d/x.txt\nMM m.txt\nM  o.txt\n M u.txt\n?? d/y.txt\n?? n.txt",
+            "M\ts.txt",
+            "WIP on main: s.txt (staged)",
+        ),
         // A folder: its untracked file stays.
-        (vec!["d"], " M d/x.txt\nMM m.txt\nM  o.txt\nM  s.txt\n M u.txt\n?? d/y.txt\n?? n.txt", "M\td/x.txt", "WIP on main: d (staged)"),
+        (
+            vec!["d"],
+            " M d/x.txt\nMM m.txt\nM  o.txt\nM  s.txt\n M u.txt\n?? d/y.txt\n?? n.txt",
+            "M\td/x.txt",
+            "WIP on main: d (staged)",
+        ),
     ] {
         let r = mixed();
         let id = open(&env.api, &r).await;
@@ -19,7 +34,11 @@ async fn a_staged_stash_takes_the_staged_part_only() {
         let out = stash_part(&env.api, id, &r, &paths, "staged").await.unwrap();
         assert_eq!(out["outcome"]["oid"].as_str(), Some(top(&r).as_str()));
         assert_eq!(status(&r), left, "{paths:?}: the others untouched");
-        assert_eq!(parts(&r), (held.to_string(), String::new()), "{paths:?}: the staged part, as both index and worktree parts");
+        assert_eq!(
+            parts(&r),
+            (held.to_string(), String::new()),
+            "{paths:?}: the staged part, as both index and worktree parts"
+        );
         assert!(r.try_git(&["rev-parse", "-q", "--verify", "stash@{0}^3"]).is_err(), "no untracked files");
         assert_eq!(r.git(&["rev-parse", "stash@{0}^1"]), r.git(&["rev-parse", "HEAD"]));
         assert_eq!(r.git(&["stash", "list", "--format=%gs"]), format!("On main: {name}"));
@@ -34,7 +53,12 @@ async fn a_staged_stash_takes_the_staged_part_only() {
         })
         .await;
         let s = journal(&env.api, id, &r).await;
-        send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}})).await.unwrap();
+        send(
+            &env.api,
+            json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}}),
+        )
+        .await
+        .unwrap();
         assert_eq!(RepoState::capture(&r), before, "{paths:?}: undo puts the staged part back, staged");
     }
 }
@@ -45,9 +69,21 @@ async fn an_unstaged_stash_takes_the_unstaged_part_only() {
     let status = |r: &TestRepo| r.git(&["status", "--porcelain", "-uall"]);
     for (paths, left, name) in [
         // Mixed: the staged part stays staged, and in the file.
-        (vec!["m.txt"], "MM d/x.txt\nM  m.txt\nM  o.txt\nM  s.txt\n M u.txt\n?? d/y.txt\n?? n.txt", "WIP on main: m.txt (unstaged)"),
-        (vec!["u.txt"], "MM d/x.txt\nMM m.txt\nM  o.txt\nM  s.txt\n?? d/y.txt\n?? n.txt", "WIP on main: u.txt (unstaged)"),
-        (vec!["n.txt"], "MM d/x.txt\nMM m.txt\nM  o.txt\nM  s.txt\n M u.txt\n?? d/y.txt", "WIP on main: n.txt (unstaged)"),
+        (
+            vec!["m.txt"],
+            "MM d/x.txt\nM  m.txt\nM  o.txt\nM  s.txt\n M u.txt\n?? d/y.txt\n?? n.txt",
+            "WIP on main: m.txt (unstaged)",
+        ),
+        (
+            vec!["u.txt"],
+            "MM d/x.txt\nMM m.txt\nM  o.txt\nM  s.txt\n?? d/y.txt\n?? n.txt",
+            "WIP on main: u.txt (unstaged)",
+        ),
+        (
+            vec!["n.txt"],
+            "MM d/x.txt\nMM m.txt\nM  o.txt\nM  s.txt\n M u.txt\n?? d/y.txt",
+            "WIP on main: n.txt (unstaged)",
+        ),
         (vec!["d"], "M  d/x.txt\nMM m.txt\nM  o.txt\nM  s.txt\n M u.txt\n?? n.txt", "WIP on main: d (unstaged)"),
     ] {
         let r = mixed();
@@ -56,7 +92,11 @@ async fn an_unstaged_stash_takes_the_unstaged_part_only() {
         let s_txt = std::fs::metadata(r.path().join("s.txt")).unwrap().modified().unwrap();
         stash_part(&env.api, id, &r, &paths, "unstaged").await.unwrap();
         assert_eq!(status(&r), left, "{paths:?}: the others untouched");
-        assert_eq!(std::fs::metadata(r.path().join("s.txt")).unwrap().modified().unwrap(), s_txt, "a staged-only file isn't written");
+        assert_eq!(
+            std::fs::metadata(r.path().join("s.txt")).unwrap().modified().unwrap(),
+            s_txt,
+            "a staged-only file isn't written"
+        );
         assert_eq!(r.git(&["stash", "list", "--format=%gs"]), format!("On main: {name}"));
         let after = RepoState::capture(&r);
         undo_redo(&env.api, id, &r, &before, |s| {
@@ -66,15 +106,26 @@ async fn an_unstaged_stash_takes_the_unstaged_part_only() {
         })
         .await;
         let s = journal(&env.api, id, &r).await;
-        send(&env.api, json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}})).await.unwrap();
+        send(
+            &env.api,
+            json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": s["undo"]["entry"]}}),
+        )
+        .await
+        .unwrap();
         assert_eq!(RepoState::capture(&r), before, "{paths:?}: undo puts the unstaged part back, unstaged");
     }
     // Nothing unstaged: nothing to stash, and a staged-only file in Staged's terms neither.
     let r = mixed();
     let id = open(&env.api, &r).await;
     let held = RepoState::capture(&r);
-    assert_eq!(stash_part(&env.api, id, &r, &["s.txt"], "unstaged").await.unwrap()["outcome"], json!({"status": "nothingToStash"}));
-    assert_eq!(stash_part(&env.api, id, &r, &["u.txt", "n.txt"], "staged").await.unwrap()["outcome"], json!({"status": "nothingToStash"}));
+    assert_eq!(
+        stash_part(&env.api, id, &r, &["s.txt"], "unstaged").await.unwrap()["outcome"],
+        json!({"status": "nothingToStash"})
+    );
+    assert_eq!(
+        stash_part(&env.api, id, &r, &["u.txt", "n.txt"], "staged").await.unwrap()["outcome"],
+        json!({"status": "nothingToStash"})
+    );
     assert_eq!(RepoState::capture(&r), held);
 }
 
@@ -152,7 +203,12 @@ async fn a_staged_stash_applies_onto_the_files_unstaged_edits() {
     let before = RepoState::capture(&r);
     stash_part(&env.api, id, &r, &["m.txt"], "staged").await.unwrap();
     let oid = top(&r);
-    let out = send(&env.api, json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(&r), "oid": oid, "pop": false}})).await.unwrap();
+    let out = send(
+        &env.api,
+        json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(&r), "oid": oid, "pop": false}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(out["outcome"]["status"], "applied");
     let mut now = RepoState::capture(&r);
     assert_eq!(top(&r), oid, "kept");
@@ -181,7 +237,10 @@ async fn a_staged_stash_over_overlapping_edits_is_refused() {
         let held = RepoState::capture(&r);
         let e = stash_part(&env.api, id, &r, &["a.txt"], "staged").await.unwrap_err();
         assert_eq!(e.kind, GbErrorKind::Conflict, "{further:?}");
-        assert_eq!(e.message, "Can't stash the staged changes alone: a.txt has unstaged edits on or next to the same lines. Stash its unstaged changes first, or stage them. Nothing was stashed");
+        assert_eq!(
+            e.message,
+            "Can't stash the staged changes alone: a.txt has unstaged edits on or next to the same lines. Stash its unstaged changes first, or stage them. Nothing was stashed"
+        );
         assert_eq!(RepoState::capture(&r), held, "{further:?}");
         assert!(journal(&env.api, id, &r).await["undo"].is_null());
         // Its unstaged part alone is fine.
@@ -215,7 +274,10 @@ async fn a_staged_rename_stashes_whole_from_staged() {
     r.write("moved.txt", &TEN.replace("8\n", "eight\n"));
     let held = RepoState::capture(&r);
     let e = stash_part(&env.api, id, &r, &["moved.txt"], "staged").await.unwrap_err();
-    assert_eq!(e.message, "Can't stash the staged changes alone: moved.txt is renamed with unstaged edits, which would have no file to stay in. Stash its unstaged changes first, or stage them. Nothing was stashed");
+    assert_eq!(
+        e.message,
+        "Can't stash the staged changes alone: moved.txt is renamed with unstaged edits, which would have no file to stay in. Stash its unstaged changes first, or stage them. Nothing was stashed"
+    );
     assert_eq!(RepoState::capture(&r), held);
     stash_part(&env.api, id, &r, &["moved.txt"], "unstaged").await.unwrap();
     assert_eq!(r.git(&["status", "--porcelain"]), " M b.txt\nR  a.txt -> moved.txt");
@@ -223,7 +285,6 @@ async fn a_staged_rename_stashes_whole_from_staged() {
     pop_top(&env.api, id, &r).await;
     assert_eq!(RepoState::capture(&r), held);
 }
-
 
 /// A staged hunk whose context also matches elsewhere: a patch (git's `--staged`, `apply`)
 /// lands on the nearest match once unstaged lines moved it, editing a committed line. The
@@ -260,7 +321,11 @@ async fn a_staged_part_comes_out_of_and_back_into_its_own_lines() {
         let id = open(&env.api, &r).await;
         let before = RepoState::capture(&r);
         stash_part(&env.api, id, &r, &["a.txt"], "staged").await.unwrap();
-        assert_eq!(std::fs::read_to_string(r.path().join("a.txt")).unwrap(), with(false, true), "only the staged line goes");
+        assert_eq!(
+            std::fs::read_to_string(r.path().join("a.txt")).unwrap(),
+            with(false, true),
+            "only the staged line goes"
+        );
         assert_eq!(r.git(&["diff", "--cached", "--name-only"]), "");
         pop_top(&env.api, id, &r).await;
         assert_eq!(RepoState::capture(&r), before, "and it comes back at its own line");
@@ -296,7 +361,9 @@ async fn both_parts_keep_a_files_permission_bits() {
     use std::os::unix::fs::PermissionsExt;
     let env = WriteEnv::new();
     let bits = |r: &TestRepo, f: &str| std::fs::metadata(r.path().join(f)).unwrap().permissions().mode() & 0o7777;
-    let set = |r: &TestRepo, f: &str, m: u32| std::fs::set_permissions(r.path().join(f), std::fs::Permissions::from_mode(m)).unwrap();
+    let set = |r: &TestRepo, f: &str, m: u32| {
+        std::fs::set_permissions(r.path().join(f), std::fs::Permissions::from_mode(m)).unwrap()
+    };
     for part in ["staged", "unstaged"] {
         let r = mixed();
         set(&r, "m.txt", 0o600);
@@ -317,7 +384,10 @@ async fn both_parts_keep_a_files_permission_bits() {
     let id = open(&env.api, &r).await;
     let before = RepoState::capture(&r);
     stash_part(&env.api, id, &r, &["s.txt"], "staged").await.unwrap();
-    assert_eq!((bits(&r, "s.txt"), std::fs::read_to_string(r.path().join("s.txt")).unwrap()), (0o640, TEN.replace("8\n", "eight\n")));
+    assert_eq!(
+        (bits(&r, "s.txt"), std::fs::read_to_string(r.path().join("s.txt")).unwrap()),
+        (0o640, TEN.replace("8\n", "eight\n"))
+    );
     pop_top(&env.api, id, &r).await;
     assert_eq!(RepoState::capture(&r), before);
 }
@@ -334,9 +404,17 @@ async fn a_staged_stash_refusal_says_why() {
     r.write("b.txt", "back\n");
     let id = open(&env.api, &r).await;
     let held = RepoState::capture(&r);
-    for (path, why) in [("new.txt", "new.txt is a new file with unstaged edits, which would have no file to stay in"), ("b.txt", "b.txt is staged as deleted, but there's a file there again")] {
+    for (path, why) in [
+        ("new.txt", "new.txt is a new file with unstaged edits, which would have no file to stay in"),
+        ("b.txt", "b.txt is staged as deleted, but there's a file there again"),
+    ] {
         let e = stash_part(&env.api, id, &r, &[path], "staged").await.unwrap_err();
-        assert_eq!(e.message, format!("Can't stash the staged changes alone: {why}. Stash its unstaged changes first, or stage them. Nothing was stashed"));
+        assert_eq!(
+            e.message,
+            format!(
+                "Can't stash the staged changes alone: {why}. Stash its unstaged changes first, or stage them. Nothing was stashed"
+            )
+        );
     }
     assert_eq!(RepoState::capture(&r), held);
 }

@@ -21,7 +21,8 @@ pub fn validate_web_url(url: &str) -> Result<(), GbError> {
     if lower.starts_with("mailto:") {
         return if plausible_mail_address(&url["mailto:".len()..]) { Ok(()) } else { Err(invalid()) };
     }
-    let rest = ["https://", "http://"].iter().find(|s| lower.starts_with(**s)).map(|s| &url[s.len()..]).ok_or_else(invalid)?;
+    let rest =
+        ["https://", "http://"].iter().find(|s| lower.starts_with(**s)).map(|s| &url[s.len()..]).ok_or_else(invalid)?;
     let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
     if authority.contains('@') {
         return Err(invalid());
@@ -53,7 +54,12 @@ fn plausible_mail_address(rest: &str) -> bool {
         && !local.starts_with(['-', '.', '/'])
         && !local.ends_with('.')
         && local.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+/=^_`{|}~.-".contains(&b));
-    let label_ok = |l: &str| !l.is_empty() && !l.starts_with('-') && !l.ends_with('-') && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    let label_ok = |l: &str| {
+        !l.is_empty()
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
     local_ok && domain.contains('.') && domain.split('.').all(label_ok)
 }
 

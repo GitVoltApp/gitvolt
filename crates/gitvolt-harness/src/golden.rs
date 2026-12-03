@@ -5,9 +5,9 @@
 
 use crate::{Harness, HarnessOptions};
 use gitvolt_core::api::Request;
-use gitvolt_core::settings::{AppSettings, Profile, DEFAULT_PROFILE_ID};
-use gitvolt_core::testing::{isolated_git_env, FIXTURE_MARKER};
-use serde_json::{json, Value};
+use gitvolt_core::settings::{AppSettings, DEFAULT_PROFILE_ID, Profile};
+use gitvolt_core::testing::{FIXTURE_MARKER, isolated_git_env};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -140,7 +140,10 @@ const UNTIMED: &str = "<untimed>";
 const UNTIMED_FIELDS: [(&str, &[&str]); 7] = [
     ("forgeAccounts", &["[].account.addedAt", "[].account.storage", "[].account.versionCheckedAt"]),
     ("forgeBranchMrs", &["fetchedAt", "pollIntervalSecs"]),
-    ("forgeCachedMrs", &["savedAt", "badges.fetchedAt", "badges.pollIntervalSecs", "list.fetchedAt", "list.pollIntervalSecs"]),
+    (
+        "forgeCachedMrs",
+        &["savedAt", "badges.fetchedAt", "badges.pollIntervalSecs", "list.fetchedAt", "list.pollIntervalSecs"],
+    ),
     ("forgeMrCard", &["fetchedAt", "notModified", "pollIntervalSecs"]),
     ("forgeMrDetail", &["fetchedAt", "notModified", "pollIntervalSecs"]),
     ("forgeMrDiscussions", &["fetchedAt", "notModified", "pollIntervalSecs"]),
@@ -190,7 +193,9 @@ fn collapses(last: Option<&Value>, ev: &Value) -> bool {
 pub fn rename_fetch_labels(ev: &mut Value, name: &str) {
     let fetch = |x: &Value| x.get("kind").and_then(Value::as_str) == Some("fetch");
     match ev.get("type").and_then(Value::as_str) {
-        Some("opStarted") if fetch(ev) && ev.get("label").and_then(Value::as_str) == Some("repo") => ev["label"] = json!(name),
+        Some("opStarted") if fetch(ev) && ev.get("label").and_then(Value::as_str) == Some("repo") => {
+            ev["label"] = json!(name)
+        }
         Some("queueChanged") => {
             let rename = |item: &mut Value| {
                 if fetch(item) && item.get("label").and_then(Value::as_str) == Some("fetch repo") {
@@ -244,26 +249,42 @@ pub fn resolve_revs(v: &Value, rev_parse: &dyn Fn(&str) -> Result<String, String
             }
             Value::String(id)
         }
-        Value::Object(map) => Value::Object(map.iter().map(|(k, x)| Ok((k.clone(), resolve_revs(x, rev_parse)?))).collect::<Result<_, String>>()?),
-        Value::Array(items) => Value::Array(items.iter().map(|x| resolve_revs(x, rev_parse)).collect::<Result<_, String>>()?),
+        Value::Object(map) => Value::Object(
+            map.iter().map(|(k, x)| Ok((k.clone(), resolve_revs(x, rev_parse)?))).collect::<Result<_, String>>()?,
+        ),
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|x| resolve_revs(x, rev_parse)).collect::<Result<_, String>>()?)
+        }
         _ => v.clone(),
     })
 }
 
 pub fn resolve_hashes(v: &Value, hash: &dyn Fn(&str) -> Result<String, String>) -> Result<Value, String> {
     Ok(match v {
-        Value::Object(map) if map.contains_key("$hash") => Value::String(hash(map["$hash"].as_str().ok_or("$hash names a file")?)?),
-        Value::Object(map) => Value::Object(map.iter().map(|(k, x)| Ok((k.clone(), resolve_hashes(x, hash)?))).collect::<Result<_, String>>()?),
-        Value::Array(items) => Value::Array(items.iter().map(|x| resolve_hashes(x, hash)).collect::<Result<_, String>>()?),
+        Value::Object(map) if map.contains_key("$hash") => {
+            Value::String(hash(map["$hash"].as_str().ok_or("$hash names a file")?)?)
+        }
+        Value::Object(map) => Value::Object(
+            map.iter().map(|(k, x)| Ok((k.clone(), resolve_hashes(x, hash)?))).collect::<Result<_, String>>()?,
+        ),
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|x| resolve_hashes(x, hash)).collect::<Result<_, String>>()?)
+        }
         _ => v.clone(),
     })
 }
 
 pub fn resolve_entries(v: &Value, entry: &dyn Fn(&str) -> Result<u64, String>) -> Result<Value, String> {
     Ok(match v {
-        Value::Object(map) if map.contains_key("$entry") => Value::from(entry(map["$entry"].as_str().ok_or("$entry names undo, redo or banner")?)?),
-        Value::Object(map) => Value::Object(map.iter().map(|(k, x)| Ok((k.clone(), resolve_entries(x, entry)?))).collect::<Result<_, String>>()?),
-        Value::Array(items) => Value::Array(items.iter().map(|x| resolve_entries(x, entry)).collect::<Result<_, String>>()?),
+        Value::Object(map) if map.contains_key("$entry") => {
+            Value::from(entry(map["$entry"].as_str().ok_or("$entry names undo, redo or banner")?)?)
+        }
+        Value::Object(map) => Value::Object(
+            map.iter().map(|(k, x)| Ok((k.clone(), resolve_entries(x, entry)?))).collect::<Result<_, String>>()?,
+        ),
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|x| resolve_entries(x, entry)).collect::<Result<_, String>>()?)
+        }
         _ => v.clone(),
     })
 }
@@ -323,7 +344,9 @@ const SETTLE_QUIET: std::time::Duration = std::time::Duration::from_millis(40);
 
 /// The events a request emitted: every op it started has finished and its queue is idle again,
 /// then a short quiet, so nothing late lands in the next request's list. Bounded by SETTLE_LIMIT.
-async fn settle(rx: &mut tokio::sync::broadcast::Receiver<gitvolt_core::events::AppEvent>) -> Result<Vec<gitvolt_core::events::AppEvent>, String> {
+async fn settle(
+    rx: &mut tokio::sync::broadcast::Receiver<gitvolt_core::events::AppEvent>,
+) -> Result<Vec<gitvolt_core::events::AppEvent>, String> {
     use gitvolt_core::events::AppEvent;
     use tokio::sync::broadcast::error::RecvError;
     let deadline = tokio::time::Instant::now() + SETTLE_LIMIT;
@@ -356,7 +379,11 @@ async fn settle(rx: &mut tokio::sync::broadcast::Receiver<gitvolt_core::events::
             Ok(Err(RecvError::Lagged(n))) => return Err(format!("{n} events lost while recording")),
             Ok(Err(RecvError::Closed)) => return Ok(got),
             Err(_) if done => return Ok(got),
-            Err(_) => return Err(format!("a request's ops didn't finish within {SETTLE_LIMIT:?}: ops {open:?}, busy queues {busy:?}")),
+            Err(_) => {
+                return Err(format!(
+                    "a request's ops didn't finish within {SETTLE_LIMIT:?}: ops {open:?}, busy queues {busy:?}"
+                ));
+            }
         }
     }
 }
@@ -366,7 +393,13 @@ async fn settle(rx: &mut tokio::sync::broadcast::Receiver<gitvolt_core::events::
 fn check_paths(v: &Value) -> Result<(), String> {
     match v {
         Value::String(s) => match s.strip_prefix("$wt:") {
-            Some(dir) if dir.is_empty() || dir.starts_with('/') || dir.split('/').any(|c| c == ".." || c == "." || c.is_empty()) => Err(format!("{s} leaves the fixture tree")),
+            Some(dir)
+                if dir.is_empty()
+                    || dir.starts_with('/')
+                    || dir.split('/').any(|c| c == ".." || c == "." || c.is_empty()) =>
+            {
+                Err(format!("{s} leaves the fixture tree"))
+            }
             _ => Ok(()),
         },
         Value::Array(items) => items.iter().try_for_each(check_paths),
@@ -381,21 +414,38 @@ pub async fn record(root: &Path, name: &str, requests: &[Value], events: bool) -
     let root = std::fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let root_s = root.to_str().ok_or("the fixture folder's path isn't UTF-8")?.to_string();
     let read_pieces = || -> Result<Vec<String>, String> {
-        Ok(std::fs::read_dir(&root).map_err(|e| format!("{}: {e}", root.display()))?.filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|n| n != FIXTURE_MARKER).collect())
+        Ok(std::fs::read_dir(&root)
+            .map_err(|e| format!("{}: {e}", root.display()))?
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n != FIXTURE_MARKER)
+            .collect())
     };
     let mut pieces: Vec<String>;
     let worktree = root.join("repo");
     let rev_parse = rev_parse_in(&worktree);
     // The write guard wants the marked folder strictly below its root: the fixture folder's parent.
     let guard_root = root.parent().ok_or("the fixture folder has no parent")?.to_path_buf();
-    let harness = Harness::new(HarnessOptions { fixture_root: Some(guard_root), golden: true, ..Default::default() }).await;
+    let harness =
+        Harness::new(HarnessOptions { fixture_root: Some(guard_root), golden: true, ..Default::default() }).await;
     // A fixture with a forge.json gets its fake GitLab, and the visitor's account on it.
     let forge = crate::forge_seed::load(&root)?;
     if let Some(f) = &forge {
         let mut gitlab = f.gitlab.clone();
-        gitlab.tokens.push(crate::fake_forge::FakeToken { token: crate::fake_forge::DEMO_TOKEN.into(), user: crate::forge_seed::me(), scopes: vec!["api".into()], fine_grained: false });
-        harness.forge.try_seed(crate::fake_forge::ForgeSeed { gitlab, github: Default::default(), forgejo: Default::default() })?;
-        harness.add_forge_account_for_test(&f.host, gitvolt_core::forge::ForgeKind::GitLab, crate::fake_forge::DEMO_TOKEN).await.map_err(|e| e.message)?;
+        gitlab.tokens.push(crate::fake_forge::FakeToken {
+            token: crate::fake_forge::DEMO_TOKEN.into(),
+            user: crate::forge_seed::me(),
+            scopes: vec!["api".into()],
+            fine_grained: false,
+        });
+        harness.forge.try_seed(crate::fake_forge::ForgeSeed {
+            gitlab,
+            github: Default::default(),
+            forgejo: Default::default(),
+        })?;
+        harness
+            .add_forge_account_for_test(&f.host, gitvolt_core::forge::ForgeKind::GitLab, crate::fake_forge::DEMO_TOKEN)
+            .await
+            .map_err(|e| e.message)?;
     }
     // The fake's own address in answers, and the forge's that the demo's answers name instead.
     let web = forge.as_ref().map(|f| (harness.forge.gitlab_web(), format!("https://{}", f.host)));
@@ -408,7 +458,12 @@ pub async fn record(root: &Path, name: &str, requests: &[Value], events: bool) -
         if resolved.to_string().contains("\"$entry\"") {
             // The journal's ids, read for the request's own worktree.
             let params = substitute(&resolved["params"], &root_s, id);
-            let ask = |method: &str| serde_json::from_value::<Request>(json!({ "method": method, "params": { "repo": params["repo"], "worktree": params["worktree"] } })).map_err(|e| e.to_string());
+            let ask = |method: &str| {
+                serde_json::from_value::<Request>(
+                    json!({ "method": method, "params": { "repo": params["repo"], "worktree": params["worktree"] } }),
+                )
+                .map_err(|e| e.to_string())
+            };
             let state = harness.api.dispatch(ask("journalState")?).await.map_err(|e| e.message)?;
             let history = harness.api.dispatch(ask("journalHistory")?).await.map_err(|e| e.message)?;
             let pick = |which: &str| -> Result<u64, String> {
@@ -417,7 +472,11 @@ pub async fn record(root: &Path, name: &str, requests: &[Value], events: bool) -
                     "redo" => &state["redo"]["entry"],
                     "banner" => &state["banners"][0]["entry"],
                     other => match other.strip_prefix("label:") {
-                        Some(label) => history.as_array().and_then(|rows| rows.iter().find(|r| r["label"] == label)).map(|r| &r["entry"]).unwrap_or(&Value::Null),
+                        Some(label) => history
+                            .as_array()
+                            .and_then(|rows| rows.iter().find(|r| r["label"] == label))
+                            .map(|r| &r["entry"])
+                            .unwrap_or(&Value::Null),
                         None => return Err(format!("$entry {other}")),
                     },
                 };
@@ -425,7 +484,8 @@ pub async fn record(root: &Path, name: &str, requests: &[Value], events: bool) -
             };
             resolved = resolve_entries(&resolved, &pick)?;
         }
-        let parsed: Request = serde_json::from_value(substitute(&resolved, &root_s, id)).map_err(|e| format!("bad request {req}: {e}"))?;
+        let parsed: Request = serde_json::from_value(substitute(&resolved, &root_s, id))
+            .map_err(|e| format!("bad request {req}: {e}"))?;
         let opens = req.get("method").and_then(Value::as_str) == Some("openRepo");
         while rx.try_recv().is_ok() {}
         let result = harness.api.dispatch(parsed).await;
@@ -504,7 +564,11 @@ pub async fn write(requests_json: &Path, name: &str, root: &Path, out_dir: &Path
         }
     }
     for (n, a) in answers.iter().enumerate() {
-        std::fs::write(out_dir.join(format!("{n}.json")), serde_json::to_string_pretty(a).map_err(|e| e.to_string())? + "\n").map_err(|e| e.to_string())?;
+        std::fs::write(
+            out_dir.join(format!("{n}.json")),
+            serde_json::to_string_pretty(a).map_err(|e| e.to_string())? + "\n",
+        )
+        .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -521,13 +585,19 @@ mod tests {
     #[test]
     fn entries_resolve_inside_requests() {
         let v = json!({"method": "undo", "params": {"entry": {"$entry": "undo"}}});
-        assert_eq!(resolve_entries(&v, &|w: &str| if w == "undo" { Ok(7) } else { Err(w.into()) }).unwrap(), json!({"method": "undo", "params": {"entry": 7}}));
+        assert_eq!(
+            resolve_entries(&v, &|w: &str| if w == "undo" { Ok(7) } else { Err(w.into()) }).unwrap(),
+            json!({"method": "undo", "params": {"entry": 7}})
+        );
     }
 
     #[test]
     fn a_folder_beside_the_main_worktree_is_beside_the_demos() {
         let pieces = vec!["repo".to_string(), "wt-hotfix".to_string()];
-        assert_eq!(rewrite_paths("/t/f/repo-demo-wt and /t/f/repo/x and /t/f/wt-hotfix", "/t/f", "basic", &pieces), "/demo/basic-demo-wt and /demo/basic/x and /demo/.extra/basic/wt-hotfix");
+        assert_eq!(
+            rewrite_paths("/t/f/repo-demo-wt and /t/f/repo/x and /t/f/wt-hotfix", "/t/f", "basic", &pieces),
+            "/demo/basic-demo-wt and /demo/basic/x and /demo/.extra/basic/wt-hotfix"
+        );
     }
 
     #[test]
@@ -547,7 +617,15 @@ mod tests {
         let late = tx.clone();
         let sender = tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            late.send(AppEvent::OpFinished { op: 3, kind, repo: Some(1), outcome: OpOutcome::Ok, message: None, command: None }).unwrap();
+            late.send(AppEvent::OpFinished {
+                op: 3,
+                kind,
+                repo: Some(1),
+                outcome: OpOutcome::Ok,
+                message: None,
+                command: None,
+            })
+            .unwrap();
         });
         let got = settle(&mut rx).await.unwrap();
         sender.await.unwrap();
@@ -559,14 +637,20 @@ mod tests {
     fn versions_are_masked_only_where_they_hash_the_worktree_path() {
         let mut answer = json!({"journal": {}, "staging": {}, "outcome": {"version": "kept"}, "wip": {"version": "a1", "staged": {"version": "b2", "files": []}, "unstaged": {"version": "c3"}}});
         mask_versions(&mut answer);
-        assert_eq!(answer, json!({"journal": {}, "staging": {}, "outcome": {"version": "kept"}, "wip": {"version": VERSION, "staged": {"version": VERSION, "files": []}, "unstaged": {"version": VERSION}}}));
+        assert_eq!(
+            answer,
+            json!({"journal": {}, "staging": {}, "outcome": {"version": "kept"}, "wip": {"version": VERSION, "staged": {"version": VERSION, "files": []}, "unstaged": {"version": VERSION}}})
+        );
         // A `wip` outside a write's answer (no journal and staging beside it) is left as it is.
         let mut read = json!({"wip": {"version": "a1"}});
         mask_versions(&mut read);
         assert_eq!(read, json!({"wip": {"version": "a1"}}));
         let mut ev = json!({"type": "repoChanged", "versions": {"/demo/basic": "a1", "/demo/.extra/basic/wt-x": "b2"}, "version": "kept"});
         mask_versions(&mut ev);
-        assert_eq!(ev, json!({"type": "repoChanged", "versions": {"/demo/basic": VERSION, "/demo/.extra/basic/wt-x": VERSION}, "version": "kept"}));
+        assert_eq!(
+            ev,
+            json!({"type": "repoChanged", "versions": {"/demo/basic": VERSION, "/demo/.extra/basic/wt-x": VERSION}, "version": "kept"})
+        );
         let mut other = json!({"type": "refsUpdated", "versions": {"x": "a1"}});
         mask_versions(&mut other);
         assert_eq!(other, json!({"type": "refsUpdated", "versions": {"x": "a1"}}));
@@ -576,10 +660,16 @@ mod tests {
     fn untimed_fields_are_masked_only_where_the_method_has_them() {
         let mut accounts = json!([{"account": {"host": "h", "addedAt": 5, "storage": "file", "versionCheckedAt": 6, "user": {"fetchedAt": 7}}}]);
         mask_untimed("forgeAccounts", &mut accounts);
-        assert_eq!(accounts, json!([{"account": {"host": "h", "addedAt": UNTIMED, "storage": UNTIMED, "versionCheckedAt": UNTIMED, "user": {"fetchedAt": 7}}}]));
+        assert_eq!(
+            accounts,
+            json!([{"account": {"host": "h", "addedAt": UNTIMED, "storage": UNTIMED, "versionCheckedAt": UNTIMED, "user": {"fetchedAt": 7}}}])
+        );
         let mut cached = json!({"savedAt": 1, "badges": {"fetchedAt": 2, "pollIntervalSecs": null}, "list": null});
         mask_untimed("forgeCachedMrs", &mut cached);
-        assert_eq!(cached, json!({"savedAt": UNTIMED, "badges": {"fetchedAt": UNTIMED, "pollIntervalSecs": UNTIMED}, "list": null}));
+        assert_eq!(
+            cached,
+            json!({"savedAt": UNTIMED, "badges": {"fetchedAt": UNTIMED, "pollIntervalSecs": UNTIMED}, "list": null})
+        );
         let mut other = json!({"fetchedAt": 3});
         mask_untimed("fetch", &mut other);
         assert_eq!(other, json!({"fetchedAt": 3}), "another method's field of that name is kept");
@@ -596,7 +686,8 @@ mod tests {
 
     #[test]
     fn a_fetchs_labels_name_the_demos_folder() {
-        let mut started = json!({"type": "opStarted", "op": 1, "kind": "fetch", "repo": 1, "label": "repo", "interactive": true});
+        let mut started =
+            json!({"type": "opStarted", "op": 1, "kind": "fetch", "repo": 1, "label": "repo", "interactive": true});
         rename_fetch_labels(&mut started, "sync");
         assert_eq!(started["label"], "sync");
         let mut queue = json!({"type": "queueChanged", "repo": 1, "running": {"id": 1, "kind": "fetch", "label": "fetch repo", "op": 1}, "queued": [{"id": 2, "kind": "fetch", "label": "fetch repo", "op": 2}, {"id": 3, "kind": "commit", "label": "fetch repo", "op": 3}], "stopped": null});
@@ -620,6 +711,9 @@ mod tests {
     fn hashes_resolve_inside_requests() {
         let v = json!({"method": "writeWorktreeFile", "params": {"base": {"$hash": "repo/a.txt"}, "keep": [{"$hash": "repo/b.txt"}]}});
         let got = resolve_hashes(&v, &|p: &str| Ok(format!("hash-of-{p}"))).unwrap();
-        assert_eq!(got, json!({"method": "writeWorktreeFile", "params": {"base": "hash-of-repo/a.txt", "keep": ["hash-of-repo/b.txt"]}}));
+        assert_eq!(
+            got,
+            json!({"method": "writeWorktreeFile", "params": {"base": "hash-of-repo/a.txt", "keep": ["hash-of-repo/b.txt"]}})
+        );
     }
 }

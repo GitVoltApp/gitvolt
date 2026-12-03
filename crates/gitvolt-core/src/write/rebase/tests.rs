@@ -3,7 +3,7 @@ use crate::api::{Api, Request};
 use crate::events::AppEvent;
 use crate::git::GitCli;
 use crate::log::CommandLog;
-use crate::testing::{fixtures, isolated_git_env, TestRepo};
+use crate::testing::{TestRepo, fixtures, isolated_git_env};
 use crate::write::integrate::IntegrateKind;
 use std::path::Path;
 use std::sync::Arc;
@@ -11,7 +11,11 @@ use std::time::{Duration, Instant};
 
 fn api() -> (Api, tempfile::TempDir) {
     let data = tempfile::tempdir().unwrap();
-    (Api::new(GitCli::new(Arc::new(CommandLog::new(5000))).with_env(isolated_git_env()), None).with_data_dir(data.path().to_path_buf()), data)
+    (
+        Api::new(GitCli::new(Arc::new(CommandLog::new(5000))).with_env(isolated_git_env()), None)
+            .with_data_dir(data.path().to_path_buf()),
+        data,
+    )
 }
 
 async fn open(api: &Api, path: &Path) -> u32 {
@@ -22,8 +26,24 @@ fn wt(p: &Path) -> String {
     crate::platform::fs::canonicalize(p).unwrap().display().to_string()
 }
 
-async fn rebase(api: &Api, id: u32, r: &Path, target: &str, update_refs: Option<bool>) -> Result<serde_json::Value, crate::error::GbError> {
-    api.dispatch(Request::Integrate { repo: id, worktree: wt(r), kind: IntegrateKind::Rebase, target: target.into(), update_refs, expect: Default::default(), ff_only: None, confirm: Default::default() }).await
+async fn rebase(
+    api: &Api,
+    id: u32,
+    r: &Path,
+    target: &str,
+    update_refs: Option<bool>,
+) -> Result<serde_json::Value, crate::error::GbError> {
+    api.dispatch(Request::Integrate {
+        repo: id,
+        worktree: wt(r),
+        kind: IntegrateKind::Rebase,
+        target: target.into(),
+        update_refs,
+        expect: Default::default(),
+        ff_only: None,
+        confirm: Default::default(),
+    })
+    .await
 }
 
 async fn control(api: &Api, id: u32, r: &Path, action: RebaseAction) -> serde_json::Value {
@@ -39,7 +59,15 @@ async fn continue_uses_the_edited_message() {
     rebase(&api, id, r.path(), "main", None).await.unwrap();
     r.write("c.txt", "resolved\n");
     r.git(&["add", "c.txt"]);
-    let res = api.dispatch(Request::RebaseControl { repo: id, worktree: wt(r.path()), action: RebaseAction::Continue, message: Some("Fix x properly\n\nWith a body.".into()) }).await.unwrap();
+    let res = api
+        .dispatch(Request::RebaseControl {
+            repo: id,
+            worktree: wt(r.path()),
+            action: RebaseAction::Continue,
+            message: Some("Fix x properly\n\nWith a body.".into()),
+        })
+        .await
+        .unwrap();
     assert_eq!(res["outcome"]["status"], "done");
     assert_eq!(r.git(&["log", "-1", "--format=%B"]).trim_end(), "Fix x properly\n\nWith a body.");
 }
@@ -54,7 +82,15 @@ async fn continue_after_an_edit_stop_amends_the_message() {
     r.git(&["-c", "sequence.editor=sed -i.orig 1s/^pick/edit/", "rebase", "-q", "-i", "HEAD~1"]);
     let (api, _data) = api();
     let id = open(&api, r.path()).await;
-    let res = api.dispatch(Request::RebaseControl { repo: id, worktree: wt(r.path()), action: RebaseAction::Continue, message: Some("second, renamed".into()) }).await.unwrap();
+    let res = api
+        .dispatch(Request::RebaseControl {
+            repo: id,
+            worktree: wt(r.path()),
+            action: RebaseAction::Continue,
+            message: Some("second, renamed".into()),
+        })
+        .await
+        .unwrap();
     assert_eq!(res["outcome"]["status"], "done");
     assert_eq!(r.git(&["log", "-1", "--format=%s"]), "second, renamed");
     assert_eq!(r.git(&["rev-list", "--count", "HEAD"]), "2");
@@ -71,7 +107,15 @@ async fn an_edit_stop_where_head_moved_is_not_amended() {
     r.git(&["commit", "-q", "--allow-empty", "-m", "split piece"]);
     let (api, _data) = api();
     let id = open(&api, r.path()).await;
-    let res = api.dispatch(Request::RebaseControl { repo: id, worktree: wt(r.path()), action: RebaseAction::Continue, message: Some("second".into()) }).await.unwrap();
+    let res = api
+        .dispatch(Request::RebaseControl {
+            repo: id,
+            worktree: wt(r.path()),
+            action: RebaseAction::Continue,
+            message: Some("second".into()),
+        })
+        .await
+        .unwrap();
     assert_eq!(res["outcome"]["status"], "done");
     assert_eq!(r.git(&["log", "-2", "--format=%s"]), "split piece\nsecond", "the split piece kept its own message");
 }
@@ -97,7 +141,17 @@ async fn a_stack_moves_together_and_undo_restores_every_ref() {
     }
     assert_eq!(res["journal"]["undo"]["label"], "rebase feature/c onto main");
     let entry = res["journal"]["undo"]["entry"].as_u64().unwrap();
-    api.dispatch(Request::Undo { repo: id, worktree: wt(r.path()), entry, confirm: None, confirm_autostash: None, without_index: None, confirm_discard: None }).await.unwrap();
+    api.dispatch(Request::Undo {
+        repo: id,
+        worktree: wt(r.path()),
+        entry,
+        confirm: None,
+        confirm_autostash: None,
+        without_index: None,
+        confirm_discard: None,
+    })
+    .await
+    .unwrap();
     assert_eq!(tips(&r), before, "undo moved the stacked branches back too");
     assert_eq!(r.git(&["branch", "--show-current"]), "feature/c");
 }
@@ -167,7 +221,13 @@ async fn abort_restores_the_branch_and_the_autostash_and_skip_drops_the_commit()
     assert_eq!(r.git(&["rev-parse", "feature"]), tip);
     assert_eq!(std::fs::read_to_string(r.path().join("d.txt")).unwrap(), "dirty\n");
     let git_dir = crate::platform::fs::canonicalize(r.path().join(".git")).unwrap();
-    assert!(crate::journal::JournalStore::new(data.path(), &git_dir, &crate::platform::fs::canonicalize(r.path()).unwrap()).load().unwrap().undo.is_empty());
+    assert!(
+        crate::journal::JournalStore::new(data.path(), &git_dir, &crate::platform::fs::canonicalize(r.path()).unwrap())
+            .load()
+            .unwrap()
+            .undo
+            .is_empty()
+    );
 
     rebase(&api, id, r.path(), "main", None).await.unwrap();
     let res = control(&api, id, r.path(), RebaseAction::Skip).await;
@@ -189,7 +249,14 @@ async fn an_outside_abort_then_a_reset_to_the_target_settles_as_an_abort() {
     let res = api.dispatch(Request::SettlePaused { repo: id, worktree: wt(r.path()) }).await.unwrap();
     assert!(res["journal"]["paused"].is_null());
     let git_dir = crate::platform::fs::canonicalize(r.path().join(".git")).unwrap();
-    assert!(crate::journal::JournalStore::new(data.path(), &git_dir, &crate::platform::fs::canonicalize(r.path()).unwrap()).load().unwrap().undo.is_empty(), "not recorded as a rebase");
+    assert!(
+        crate::journal::JournalStore::new(data.path(), &git_dir, &crate::platform::fs::canonicalize(r.path()).unwrap())
+            .load()
+            .unwrap()
+            .undo
+            .is_empty(),
+        "not recorded as a rebase"
+    );
     assert_eq!(std::fs::read_to_string(r.path().join("d.txt")).unwrap(), "dirty\n");
 }
 
@@ -208,7 +275,10 @@ async fn a_target_that_moves_during_the_pause_doesnt_turn_continue_into_an_abort
     let res = control(&api, id, r.path(), RebaseAction::Continue).await;
     assert_eq!(res["outcome"]["status"], "done");
     assert!(res["journal"]["paused"].is_null());
-    assert_eq!(res["journal"]["undo"]["label"], "rebase feature onto main", "the completed rebase is still one undo step");
+    assert_eq!(
+        res["journal"]["undo"]["label"], "rebase feature onto main",
+        "the completed rebase is still one undo step"
+    );
     assert_eq!(std::fs::read_to_string(r.path().join("d.txt")).unwrap(), "dirty\n");
 }
 
@@ -308,7 +378,10 @@ async fn a_detached_head_isnt_rebased() {
     r.git(&["switch", "-q", "--detach"]);
     let (api, _data) = api();
     let id = open(&api, r.path()).await;
-    assert_eq!(rebase(&api, id, r.path(), "main", None).await.unwrap_err().kind, crate::error::GbErrorKind::InvalidInput);
+    assert_eq!(
+        rebase(&api, id, r.path(), "main", None).await.unwrap_err().kind,
+        crate::error::GbErrorKind::InvalidInput
+    );
 }
 
 /// Signing: rebased commits come out signed by the user's own setup.
@@ -329,7 +402,9 @@ async fn rebased_commits_are_signed() {
 
 fn journal(data: &Path, r: &TestRepo) -> crate::journal::Journal {
     let git_dir = crate::platform::fs::canonicalize(r.path().join(".git")).unwrap();
-    crate::journal::JournalStore::new(data, &git_dir, &crate::platform::fs::canonicalize(r.path()).unwrap()).load().unwrap()
+    crate::journal::JournalStore::new(data, &git_dir, &crate::platform::fs::canonicalize(r.path()).unwrap())
+        .load()
+        .unwrap()
 }
 
 /// Another worktree commits on its branch while the rebase is
@@ -351,9 +426,22 @@ async fn a_commit_in_another_worktree_during_the_pause_isnt_the_rebases() {
     let res = control(&api, id, r.path(), RebaseAction::Continue).await;
     assert_eq!(res["outcome"]["status"], "done");
     let j = journal(data.path(), &r);
-    assert_eq!(j.undo.last().unwrap().refs.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), vec!["refs/heads/feature"]);
+    assert_eq!(
+        j.undo.last().unwrap().refs.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+        vec!["refs/heads/feature"]
+    );
     let entry = res["journal"]["undo"]["entry"].as_u64().unwrap();
-    api.dispatch(Request::Undo { repo: id, worktree: wt(r.path()), entry, confirm: None, confirm_autostash: None, without_index: None, confirm_discard: None }).await.unwrap();
+    api.dispatch(Request::Undo {
+        repo: id,
+        worktree: wt(r.path()),
+        entry,
+        confirm: None,
+        confirm_autostash: None,
+        without_index: None,
+        confirm_discard: None,
+    })
+    .await
+    .unwrap();
     assert_eq!(r.git(&["rev-parse", "other"]), other, "the other worktree's commit stays");
     assert!(r.git_in(&w, &["status", "--porcelain"]).is_empty());
 }
@@ -411,7 +499,15 @@ async fn merges_survive_and_a_merged_in_branch_isnt_moved() {
     let (stk, side) = (r.git(&["rev-parse", "stk"]), r.git(&["rev-parse", "side"]));
     let (api, _data) = api();
     let id = open(&api, r.path()).await;
-    let p = api.dispatch(Request::IntegratePreview { repo: id, worktree: wt(r.path()), kind: IntegrateKind::Rebase, target: "main".into() }).await.unwrap();
+    let p = api
+        .dispatch(Request::IntegratePreview {
+            repo: id,
+            worktree: wt(r.path()),
+            kind: IntegrateKind::Rebase,
+            target: "main".into(),
+        })
+        .await
+        .unwrap();
     assert_eq!(p["stacked"], serde_json::json!([{"name": "stk", "worktree": null}]));
     let res = rebase(&api, id, r.path(), "main", Some(true)).await.unwrap();
     assert_eq!(res["outcome"], serde_json::json!({"status": "done", "commits": 3, "fastForward": false}));
@@ -421,7 +517,17 @@ async fn merges_survive_and_a_merged_in_branch_isnt_moved() {
     assert_ne!(r.git(&["rev-parse", "stk"]), stk);
     assert_eq!(r.git(&["rev-parse", "stk"]), r.git(&["rev-parse", "feature^1"]));
     let entry = res["journal"]["undo"]["entry"].as_u64().unwrap();
-    api.dispatch(Request::Undo { repo: id, worktree: wt(r.path()), entry, confirm: None, confirm_autostash: None, without_index: None, confirm_discard: None }).await.unwrap();
+    api.dispatch(Request::Undo {
+        repo: id,
+        worktree: wt(r.path()),
+        entry,
+        confirm: None,
+        confirm_autostash: None,
+        without_index: None,
+        confirm_discard: None,
+    })
+    .await
+    .unwrap();
     assert_eq!(r.git(&["rev-parse", "stk"]), stk);
 }
 
@@ -615,11 +721,32 @@ async fn the_preview_flags_a_lossy_merge() {
     let r = merged_side(true);
     let (api, _data) = api();
     let id = open(&api, r.path()).await;
-    let p = api.dispatch(Request::IntegratePreview { repo: id, worktree: wt(r.path()), kind: IntegrateKind::Rebase, target: "main".into() }).await.unwrap();
-    assert!(p["lossyMerge"].as_str().is_some_and(|m| m.contains("Merge side") && m.starts_with("feature has a merge commit")), "{p}");
+    let p = api
+        .dispatch(Request::IntegratePreview {
+            repo: id,
+            worktree: wt(r.path()),
+            kind: IntegrateKind::Rebase,
+            target: "main".into(),
+        })
+        .await
+        .unwrap();
+    assert!(
+        p["lossyMerge"]
+            .as_str()
+            .is_some_and(|m| m.contains("Merge side") && m.starts_with("feature has a merge commit")),
+        "{p}"
+    );
     let clean = merged_side(false);
     let id = open(&api, clean.path()).await;
-    let p = api.dispatch(Request::IntegratePreview { repo: id, worktree: wt(clean.path()), kind: IntegrateKind::Rebase, target: "main".into() }).await.unwrap();
+    let p = api
+        .dispatch(Request::IntegratePreview {
+            repo: id,
+            worktree: wt(clean.path()),
+            kind: IntegrateKind::Rebase,
+            target: "main".into(),
+        })
+        .await
+        .unwrap();
     assert!(p["lossyMerge"].is_null());
 }
 
@@ -655,7 +782,13 @@ async fn a_60_commit_rebase_runs_at_cli_speed() {
         let dir = scratch.path().join(format!("cli-{i}"));
         copy_repo(base.path(), &dir);
         let t = Instant::now();
-        let ok = std::process::Command::new("git").current_dir(&dir).args(["rebase", "main"]).envs(isolated_git_env()).env("GIT_EDITOR", "true").output().unwrap();
+        let ok = std::process::Command::new("git")
+            .current_dir(&dir)
+            .args(["rebase", "main"])
+            .envs(isolated_git_env())
+            .env("GIT_EDITOR", "true")
+            .output()
+            .unwrap();
         cli_best = cli_best.min(t.elapsed());
         assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
 
@@ -676,7 +809,10 @@ async fn a_60_commit_rebase_runs_at_cli_speed() {
             }
         }
         assert!(progress <= took.as_millis() / 100 + 2, "{progress} progress events in {took:?}");
-        assert!(api.cli.log().entries().iter().all(|e| !e.args.iter().any(|a| a.contains("hooksPath"))), "core.hooksPath is never set");
+        assert!(
+            api.cli.log().entries().iter().all(|e| !e.args.iter().any(|a| a.contains("hooksPath"))),
+            "core.hooksPath is never set"
+        );
     }
     eprintln!("rebase60: GitVolt best {gb_best:?}, bare git best {cli_best:?}");
     assert!(gb_best.as_secs_f64() <= cli_best.as_secs_f64() * 1.5, "GitVolt {gb_best:?} vs bare git {cli_best:?}");
@@ -717,7 +853,10 @@ async fn a_rebase_never_deletes_a_populated_submodule_the_target_replaces_by_a_f
     let id = open(&api, r.path()).await;
     let head = r.git(&["rev-parse", "HEAD"]);
     let e = rebase(&api, id, r.path(), "up", None).await.unwrap_err();
-    assert_eq!((e.kind, e.message.as_str()), (crate::error::GbErrorKind::InvalidInput, "sm is a repository in the way of the rebase: move it first"));
+    assert_eq!(
+        (e.kind, e.message.as_str()),
+        (crate::error::GbErrorKind::InvalidInput, "sm is a repository in the way of the rebase: move it first")
+    );
     assert_eq!(r.git(&["rev-parse", "HEAD"]), head);
     assert!(r.path().join("sm/.git").is_dir());
     assert_eq!(r.git(&["status", "--porcelain"]), "");

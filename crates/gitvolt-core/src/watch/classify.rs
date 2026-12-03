@@ -57,7 +57,11 @@ pub fn classify(path: &Path, common_dir: &Path, worktrees: &[WatchedWorktree]) -
             _ => None,
         };
     }
-    let (i, w) = worktrees.iter().enumerate().filter(|(_, w)| path.starts_with(&w.root)).max_by_key(|(_, w)| w.root.as_os_str().len())?;
+    let (i, w) = worktrees
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| path.starts_with(&w.root))
+        .max_by_key(|(_, w)| w.root.as_os_str().len())?;
     let rel = path.strip_prefix(&w.root).ok()?;
     if rel.components().next().is_some_and(|c| c.as_os_str() == ".git") {
         return None;
@@ -65,10 +69,10 @@ pub fn classify(path: &Path, common_dir: &Path, worktrees: &[WatchedWorktree]) -
     Some(Classified { kind: ChangeKind::Worktree, worktree: Some(i) })
 }
 
-
 /// A file whose presence is a worktree's in-progress state.
 fn is_state_file(rel: &str) -> bool {
-    matches!(rel, "MERGE_HEAD" | "CHERRY_PICK_HEAD" | "REVERT_HEAD" | "REBASE_HEAD") || ["rebase-merge", "rebase-apply"].iter().any(|d| rel == *d || rel.starts_with(&format!("{d}/")))
+    matches!(rel, "MERGE_HEAD" | "CHERRY_PICK_HEAD" | "REVERT_HEAD" | "REBASE_HEAD")
+        || ["rebase-merge", "rebase-apply"].iter().any(|d| rel == *d || rel.starts_with(&format!("{d}/")))
 }
 
 /// Of the accesses, only a write matters (FSEvents and ReadDirectoryChangesW report no reads,
@@ -78,7 +82,10 @@ fn is_state_file(rel: &str) -> bool {
 pub(super) fn relevant(ev: &notify::Event) -> bool {
     let file_only = matches!(
         ev.kind,
-        EventKind::Create(CreateKind::File) | EventKind::Remove(RemoveKind::File) | EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_)) | EventKind::Access(_)
+        EventKind::Create(CreateKind::File)
+            | EventKind::Remove(RemoveKind::File)
+            | EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_))
+            | EventKind::Access(_)
     );
     if file_only && !ev.paths.is_empty() && ev.paths.iter().all(|p| is_lock(p)) {
         return false;

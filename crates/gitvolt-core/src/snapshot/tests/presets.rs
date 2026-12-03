@@ -11,7 +11,11 @@ async fn presets_graph(view: ViewSpec) -> (TestRepo, GraphPayload) {
 
 fn state_of(g: &GraphPayload, name: &str) -> BranchState {
     let view = g.view.as_ref().expect("a view payload");
-    view.branches.iter().find(|b| b.name == name).unwrap_or_else(|| panic!("no branch {name} in {:?}", view.branches)).state
+    view.branches
+        .iter()
+        .find(|b| b.name == name)
+        .unwrap_or_else(|| panic!("no branch {name} in {:?}", view.branches))
+        .state
 }
 
 fn row<'a>(g: &'a GraphPayload, summary: &str) -> &'a RowPayload {
@@ -27,7 +31,11 @@ async fn mine_shows_trunk_checked_out_and_my_branches() {
     for name in ["main", "mine/dock-panel", "mine/fuel-gauge"] {
         assert_eq!(state_of(&g, name), BranchState::Shown, "{name}");
     }
-    assert!(!g.rows.iter().any(|r| r.summary.starts_with("Payments:") || r.summary.starts_with("Warp gates:")), "{}", g.ascii());
+    assert!(
+        !g.rows.iter().any(|r| r.summary.starts_with("Payments:") || r.summary.starts_with("Warp gates:")),
+        "{}",
+        g.ascii()
+    );
     let ghosts: Vec<&str> = row(&g, "Changelog for 1.2").ghosts.iter().map(|x| x.branch.as_str()).collect();
     assert!(ghosts.contains(&"spike/warp-gates"), "{ghosts:?}");
     assert_eq!(g.view.as_ref().unwrap().trunk, ["main"]);
@@ -43,7 +51,8 @@ async fn all_collapsed_makes_payments_three_rows() {
     assert_eq!((c.branch.as_str(), c.count, c.authors), ("feature/payments", 6, 2));
     let receipts = g.rows.iter().find(|r| r.summary == "Payments: receipts").unwrap();
     assert_eq!(c.key, format!("branch:feature/payments@{}", receipts.id), "the run's key: its newest commit");
-    let payments: Vec<&str> = g.rows.iter().map(|r| r.summary.as_str()).filter(|s| s.starts_with("Payments:")).collect();
+    let payments: Vec<&str> =
+        g.rows.iter().map(|r| r.summary.as_str()).filter(|s| s.starts_with("Payments:")).collect();
     assert_eq!(payments, ["Payments: receipts", "Payments: ledger model"], "the newest and the oldest stay");
 }
 
@@ -78,12 +87,16 @@ async fn presets_api() -> (TestRepo, crate::api::Api, u32) {
 async fn preview_answers_through_the_api() {
     use crate::api::Request;
     let (_r, api, repo) = presets_api().await;
-    let json = api.dispatch(Request::BranchPresetPreview { repo, limit: None, pin: None, view: all_collapsed_view() }).await.unwrap();
+    let json = api
+        .dispatch(Request::BranchPresetPreview { repo, limit: None, pin: None, view: all_collapsed_view() })
+        .await
+        .unwrap();
     let p: gitvolt_graph::PresetPreview = serde_json::from_value(json).unwrap();
     // 8 units: main (the trunk), mine/dock-panel (checked out), and 6 for Everything else.
     assert_eq!(p.rules, [1, 1, 6]);
     assert_eq!((p.shown, p.collapsed, p.hidden, p.folded), (2, 6, 0, 0));
-    let json = api.dispatch(Request::BranchPresetPreview { repo, limit: None, pin: None, view: fold_view() }).await.unwrap();
+    let json =
+        api.dispatch(Request::BranchPresetPreview { repo, limit: None, pin: None, view: fold_view() }).await.unwrap();
     let p: gitvolt_graph::PresetPreview = serde_json::from_value(json).unwrap();
     assert_eq!(p.folded, 2, "trade-ui's and docs' merges");
 }
@@ -92,7 +105,15 @@ async fn preview_answers_through_the_api() {
 async fn reveal_answers_through_the_api() {
     use crate::api::Request;
     let (_r, api, repo) = presets_api().await;
-    let reveal = |key: &str| Request::GraphReveal { repo, limit: None, pin: None, active: None, view: all_collapsed_view(), key: key.into(), below: false };
+    let reveal = |key: &str| Request::GraphReveal {
+        repo,
+        limit: None,
+        pin: None,
+        active: None,
+        view: all_collapsed_view(),
+        key: key.into(),
+        below: false,
+    };
     let json = api.dispatch(reveal("branch:feature/payments")).await.unwrap();
     let p: gitvolt_graph::RevealPayload = serde_json::from_value(json).expect("a panel for payments' run");
     assert!(p.key.starts_with("branch:feature/payments@"), "{}", p.key);

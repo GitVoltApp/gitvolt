@@ -22,7 +22,10 @@ fn summary(found: &[Opener]) -> Vec<(&str, &str, PathBuf)> {
 
 #[test]
 fn pathext_keeps_the_extensions_a_command_can_start_in_its_order() {
-    assert_eq!(runnable_exts(".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"), [".com", ".exe", ".bat", ".cmd"]);
+    assert_eq!(
+        runnable_exts(".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"),
+        [".com", ".exe", ".bat", ".cmd"]
+    );
     assert_eq!(runnable_exts(".CMD;.exe"), [".cmd", ".exe"]);
     assert_eq!(runnable_exts(""), [".com", ".exe", ".bat", ".cmd"], "unset: the default order");
     assert_eq!(runnable_exts(".JS;.VBS"), [".com", ".exe", ".bat", ".cmd"]);
@@ -74,15 +77,18 @@ fn editors_are_found_on_path_then_in_the_user_then_the_machine_install_folders()
     file(&root.join("pf/Sublime Text 3/subl.exe"));
     file(&root.join("bin/zed.exe"));
     let found = detect(&env(root));
-    assert_eq!(summary(&found), [
-        ("vscode", "VS Code", root.join("local/Programs/Microsoft VS Code/bin/code.cmd")),
-        ("vscodium", "VSCodium", root.join("tools/codium.cmd")),
-        ("sublime", "Sublime Text", root.join("pf/Sublime Text 3/subl.exe")),
-        ("zed", "Zed", root.join("bin/zed.exe")),
-        ("cursor", "Cursor", root.join("pf/cursor/resources/app/bin/cursor.cmd")),
-        ("notepad-plus-plus", "Notepad++", root.join("pf86/Notepad++/notepad++.exe")),
-        ("file-manager", "File Explorer", root.join("win/explorer.exe")),
-    ]);
+    assert_eq!(
+        summary(&found),
+        [
+            ("vscode", "VS Code", root.join("local/Programs/Microsoft VS Code/bin/code.cmd")),
+            ("vscodium", "VSCodium", root.join("tools/codium.cmd")),
+            ("sublime", "Sublime Text", root.join("pf/Sublime Text 3/subl.exe")),
+            ("zed", "Zed", root.join("bin/zed.exe")),
+            ("cursor", "Cursor", root.join("pf/cursor/resources/app/bin/cursor.cmd")),
+            ("notepad-plus-plus", "Notepad++", root.join("pf86/Notepad++/notepad++.exe")),
+            ("file-manager", "File Explorer", root.join("win/explorer.exe")),
+        ]
+    );
 }
 
 #[test]
@@ -94,7 +100,8 @@ fn each_editor_keeps_its_file_and_line_arguments() {
     file(&root.join("bin/subl.exe"));
     file(&root.join("local/JetBrains/Toolbox/scripts/phpstorm.cmd"));
     let found = detect(&env(root));
-    let open = |id: &str, line| args(&found.iter().find(|o| o.id == id).unwrap().command(Path::new(r"C:\r\a b.php"), line));
+    let open =
+        |id: &str, line| args(&found.iter().find(|o| o.id == id).unwrap().command(Path::new(r"C:\r\a b.php"), line));
     assert_eq!(open("vscode", Some(12)), ["-g", r"C:\r\a b.php:12"]);
     assert_eq!(open("vscode", None), [r"C:\r\a b.php"]);
     assert_eq!(open("jetbrains-phpstorm", Some(7)), ["--line", "7", r"C:\r\a b.php"]);
@@ -131,13 +138,16 @@ fn jetbrains_ides_come_from_the_toolbox_state_then_its_scripts_then_path() {
     file(&root.join("tools/pycharm64.exe"));
     file(&root.join("bin/pycharm.bat"));
     let found = detect(&env(root));
-    assert_eq!(summary(&found), [
-        ("jetbrains-idea", "IntelliJ IDEA", apps.join("IntelliJ IDEA Ultimate/bin/idea64.exe")),
-        ("jetbrains-phpstorm", "PhpStorm", apps.join("PhpStorm/bin/phpstorm64.exe")),
-        ("jetbrains-webstorm", "WebStorm", root.join("local/JetBrains/Toolbox/scripts/webstorm.cmd")),
-        ("jetbrains-pycharm", "PyCharm", root.join("tools/pycharm64.exe")),
-        ("file-manager", "File Explorer", root.join("win/explorer.exe")),
-    ]);
+    assert_eq!(
+        summary(&found),
+        [
+            ("jetbrains-idea", "IntelliJ IDEA", apps.join("IntelliJ IDEA Ultimate/bin/idea64.exe")),
+            ("jetbrains-phpstorm", "PhpStorm", apps.join("PhpStorm/bin/phpstorm64.exe")),
+            ("jetbrains-webstorm", "WebStorm", root.join("local/JetBrains/Toolbox/scripts/webstorm.cmd")),
+            ("jetbrains-pycharm", "PyCharm", root.join("tools/pycharm64.exe")),
+            ("file-manager", "File Explorer", root.join("win/explorer.exe")),
+        ]
+    );
 }
 
 #[test]

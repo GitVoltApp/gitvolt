@@ -1,25 +1,25 @@
 //! Serves `Api::dispatch` over a WebSocket so Playwright can drive the real backend, and
 //! forwards the backend's event bus on the same socket as `{"event": …}` frames.
 
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
+use axum::serve::ListenerExt;
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
-use gitvolt_core::api::{Api, Reply, Request, WriteGuard, FIXTURE_ONLY};
+use gitvolt_core::api::{Api, FIXTURE_ONLY, Reply, Request, WriteGuard};
 use gitvolt_core::error::{GbError, GbErrorKind};
 use gitvolt_core::events::AppEvent;
 use gitvolt_core::git::GitCli;
 use gitvolt_core::log::CommandLog;
 use gitvolt_core::openers::{ArgStyle, ExecArg, LaunchCommand, Opener, OpenerKind};
 use gitvolt_core::settings::SettingsStore;
-use gitvolt_core::testing::{isolated_git_env, FIXTURE_MARKER};
+use gitvolt_core::testing::{FIXTURE_MARKER, isolated_git_env};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast::error::RecvError;
-use axum::serve::ListenerExt;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
 
@@ -31,7 +31,11 @@ pub mod media;
 pub mod orbital;
 pub mod playground;
 pub mod showcase;
-use gitvolt_forge::{connector::{Forge, ForgeConfig}, endpoints::HostEndpoints, tokens::FileTokenStore};
+use gitvolt_forge::{
+    connector::{Forge, ForgeConfig},
+    endpoints::HostEndpoints,
+    tokens::FileTokenStore,
+};
 
 /// The "Open in…" launches the harness recorded instead of running anything (tests never start
 /// a real application). Served as JSON at `GET /launches`: `[{program, args}]`, oldest first.
@@ -41,7 +45,10 @@ pub struct Launches(Mutex<Vec<serde_json::Value>>);
 impl Launches {
     pub fn record(&self, c: &LaunchCommand) {
         let args: Vec<String> = c.args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
-        self.0.lock().expect("launches poisoned").push(serde_json::json!({"program": c.program.to_string_lossy(), "args": args}));
+        self.0
+            .lock()
+            .expect("launches poisoned")
+            .push(serde_json::json!({"program": c.program.to_string_lossy(), "args": args}));
     }
 
     pub fn all(&self) -> Vec<serde_json::Value> {
@@ -60,12 +67,18 @@ struct RecordingRunner(Arc<Launches>);
 
 impl RecordingRunner {
     fn record(&self, c: &gitvolt_core::updates::install::InstallCommand) {
-        self.0.record(&LaunchCommand { program: c.program.clone().into(), args: c.args.iter().map(Into::into).collect() });
+        self.0.record(&LaunchCommand {
+            program: c.program.clone().into(),
+            args: c.args.iter().map(Into::into).collect(),
+        });
     }
 }
 
 impl gitvolt_core::updates::UpdateRunner for RecordingRunner {
-    fn run<'a>(&'a self, cmd: &'a gitvolt_core::updates::install::InstallCommand) -> gitvolt_core::updates::RunFuture<'a> {
+    fn run<'a>(
+        &'a self,
+        cmd: &'a gitvolt_core::updates::install::InstallCommand,
+    ) -> gitvolt_core::updates::RunFuture<'a> {
         self.record(cmd);
         Box::pin(async { Err(std::io::Error::new(std::io::ErrorKind::NotFound, "the harness never installs")) })
     }
@@ -118,9 +131,27 @@ pub fn with_fake_openers(api: Api, launches: Arc<Launches>) -> Api {
         Arc::new(|| {
             vec![
                 Opener::new("vscode", "VS Code", OpenerKind::Editor, "/fake/bin/code", ArgStyle::VsCode),
-                Opener::new("jetbrains-phpstorm", "PhpStorm", OpenerKind::Editor, "/fake/bin/phpstorm", ArgStyle::JetBrains),
-                Opener::new("text-editor", "Text Editor", OpenerKind::Editor, "/fake/bin/gnome-text-editor", ArgStyle::Exec(vec![ExecArg::File])),
-                Opener::new("file-manager", "Files", OpenerKind::FileManager, "/fake/bin/nautilus", ArgStyle::Exec(vec![ExecArg::Literal("--new-window".into()), ExecArg::File])),
+                Opener::new(
+                    "jetbrains-phpstorm",
+                    "PhpStorm",
+                    OpenerKind::Editor,
+                    "/fake/bin/phpstorm",
+                    ArgStyle::JetBrains,
+                ),
+                Opener::new(
+                    "text-editor",
+                    "Text Editor",
+                    OpenerKind::Editor,
+                    "/fake/bin/gnome-text-editor",
+                    ArgStyle::Exec(vec![ExecArg::File]),
+                ),
+                Opener::new(
+                    "file-manager",
+                    "Files",
+                    OpenerKind::FileManager,
+                    "/fake/bin/nautilus",
+                    ArgStyle::Exec(vec![ExecArg::Literal("--new-window".into()), ExecArg::File]),
+                ),
             ]
         }),
         Arc::new(move |c: &LaunchCommand| {
@@ -156,12 +187,12 @@ pub fn fixture_guard(root: PathBuf) -> WriteGuard {
         let dir = gitvolt_core::platform::fs::canonicalize(common_dir).map_err(|_| refused())?;
         // Strictly below the root: a stray marker in the root itself (e.g. /tmp) must not
         // authorise every repository under it.
-        let marked = dir.starts_with(&root) && dir.ancestors().take_while(|a| a.starts_with(&root) && *a != root.as_path()).any(|a| a.join(FIXTURE_MARKER).is_file());
-        if marked {
-            Ok(())
-        } else {
-            Err(refused())
-        }
+        let marked = dir.starts_with(&root)
+            && dir
+                .ancestors()
+                .take_while(|a| a.starts_with(&root) && *a != root.as_path())
+                .any(|a| a.join(FIXTURE_MARKER).is_file());
+        if marked { Ok(()) } else { Err(refused()) }
     })
 }
 
@@ -223,13 +254,25 @@ fn harness_exe() -> PathBuf {
 /// The real providers, pointed at the fake forge; no other host is reachable.
 fn fake_connector(forge: &fake_forge::FakeForge) -> Forge {
     let overrides = std::collections::HashMap::from([
-        (fake_forge::GITLAB_HOST.to_string(), HostEndpoints { api: forge.gitlab_api(), web: forge.gitlab_web(), avatars: None }),
-        (fake_forge::GITHUB_HOST.to_string(), HostEndpoints { api: forge.github_api(), web: forge.github_web(), avatars: Some(forge.github_avatars()) }),
-        (fake_forge::forgejo::FORGEJO_HOST.to_string(), HostEndpoints { api: forge.forgejo_api(), web: forge.forgejo_web(), avatars: None }),
+        (
+            fake_forge::GITLAB_HOST.to_string(),
+            HostEndpoints { api: forge.gitlab_api(), web: forge.gitlab_web(), avatars: None },
+        ),
+        (
+            fake_forge::GITHUB_HOST.to_string(),
+            HostEndpoints { api: forge.github_api(), web: forge.github_web(), avatars: Some(forge.github_avatars()) },
+        ),
+        (
+            fake_forge::forgejo::FORGEJO_HOST.to_string(),
+            HostEndpoints { api: forge.forgejo_api(), web: forge.forgejo_web(), avatars: None },
+        ),
     ]);
     Forge::new(ForgeConfig { overrides, only_overrides: true, avatar_dir: None })
         // --- GitHub's Markdown image hosts are the fake's (no test reaches a real one) ---
-        .with_image_bases(fake_forge::GITHUB_HOST, vec![forge.github_web(), forge.github_images(), forge.github_avatars()])
+        .with_image_bases(
+            fake_forge::GITHUB_HOST,
+            vec![forge.github_web(), forge.github_images(), forge.github_avatars()],
+        )
         // A test that reseeds the fake sees it at once (no `FRESH_SECS` answer from before).
         .with_change_counter(forge.change_counter())
 }
@@ -283,7 +326,11 @@ impl Harness {
         // Updates: the fake GitHub's releases (none until a test seeds some), a .deb install,
         // downloads in the temp dir, and installs only recorded.
         let updates = gitvolt_core::updates::UpdateConfig {
-            source: Arc::new(gitvolt_forge::updates::GitHubReleases::new(&forge.github_api(), &forge.github_releases(), vec![forge.github_objects()])),
+            source: Arc::new(gitvolt_forge::updates::GitHubReleases::new(
+                &forge.github_api(),
+                &forge.github_releases(),
+                vec![forge.github_objects()],
+            )),
             runner: Arc::new(RecordingRunner(launches.clone())),
             dir: runtime_tmp.path().join("updates"),
             kind: gitvolt_core::updates::install::InstallKind::Deb,
@@ -320,7 +367,19 @@ impl Harness {
         // itself unless a test names one), which asks this server over its socket.
         let exe = opts.askpass_exe.unwrap_or_else(harness_exe);
         api.start_askpass(runtime_tmp.path(), exe).await.expect("askpass socket");
-        Self { forge, tokens, tokens_path, api, store, launches, picks, home, _config_tmp: config_tmp, _open_cache: open_cache, _runtime_tmp: runtime_tmp }
+        Self {
+            forge,
+            tokens,
+            tokens_path,
+            api,
+            store,
+            launches,
+            picks,
+            home,
+            _config_tmp: config_tmp,
+            _open_cache: open_cache,
+            _runtime_tmp: runtime_tmp,
+        }
     }
 
     /// Where the harness keeps forge tokens (tests check its mode).
@@ -463,7 +522,11 @@ async fn test_forge_seed_get(State(h): State<Arc<Harness>>, headers: HeaderMap) 
     Json(h.forge.current_seed()).into_response()
 }
 
-async fn test_forge_seed(State(h): State<Arc<Harness>>, headers: HeaderMap, Json(seed): Json<fake_forge::ForgeSeed>) -> Response {
+async fn test_forge_seed(
+    State(h): State<Arc<Harness>>,
+    headers: HeaderMap,
+    Json(seed): Json<fake_forge::ForgeSeed>,
+) -> Response {
     if foreign_origin(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -473,7 +536,11 @@ async fn test_forge_seed(State(h): State<Arc<Harness>>, headers: HeaderMap, Json
     }
 }
 
-async fn test_forge_script(State(h): State<Arc<Harness>>, headers: HeaderMap, Json(s): Json<fake_forge::Scripted>) -> Response {
+async fn test_forge_script(
+    State(h): State<Arc<Harness>>,
+    headers: HeaderMap,
+    Json(s): Json<fake_forge::Scripted>,
+) -> Response {
     if foreign_origin(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -550,7 +617,10 @@ fn origin_allowed(origin: &str) -> bool {
     }
     ["http://localhost", "http://127.0.0.1"].iter().any(|host| {
         origin.strip_prefix(host).is_some_and(|rest| {
-            rest.is_empty() || rest.strip_prefix(':').is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+            rest.is_empty()
+                || rest
+                    .strip_prefix(':')
+                    .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
         })
     })
 }
@@ -573,7 +643,9 @@ async fn handle(socket: WebSocket, api: Arc<Api>) {
             match events.recv().await {
                 Ok(ev) => match ev_tx.try_send(Message::Text(serde_json::json!({ "event": ev }).to_string().into())) {
                     Ok(()) => {}
-                    Err(TrySendError::Full(_)) => tracing::warn!("harness socket is {SOCKET_QUEUE} frames behind; dropped an event"),
+                    Err(TrySendError::Full(_)) => {
+                        tracing::warn!("harness socket is {SOCKET_QUEUE} frames behind; dropped an event")
+                    }
                     Err(TrySendError::Closed(_)) => break,
                 },
                 Err(RecvError::Lagged(n)) => tracing::warn!("harness event forwarder lagged by {n} events"),
@@ -646,7 +718,7 @@ fn error_reply(id: serde_json::Value, message: String) -> Message {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gitvolt_core::testing::{TestRepo, FIXTURE_MARKER};
+    use gitvolt_core::testing::{FIXTURE_MARKER, TestRepo};
 
     // As the integration tests: no host git config, and no outer repository (`GIT_DIR`).
     ctor::declarative::ctor! {
@@ -698,13 +770,30 @@ mod tests {
         let h = Harness::for_tests().await;
         let plain = TestRepo::new();
         let c = plain.commit("c");
-        let id = h.api.dispatch(Request::OpenRepo { path: plain.path().display().to_string() }).await.unwrap()["id"].as_u64().unwrap() as u32;
-        let intent = || gitvolt_core::write::test_intents::TestIntent::MoveRef { name: "refs/heads/x".into(), to: Some(c.clone()) };
+        let id = h.api.dispatch(Request::OpenRepo { path: plain.path().display().to_string() }).await.unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        let intent = || gitvolt_core::write::test_intents::TestIntent::MoveRef {
+            name: "refs/heads/x".into(),
+            to: Some(c.clone()),
+        };
         let wt = gitvolt_core::platform::fs::canonicalize(plain.path()).unwrap().display().to_string();
-        let err = h.api.dispatch(Request::TestWrite { repo: id, worktree: wt.clone(), expect: Default::default(), intent: intent() }).await.unwrap_err();
+        let err = h
+            .api
+            .dispatch(Request::TestWrite {
+                repo: id,
+                worktree: wt.clone(),
+                expect: Default::default(),
+                intent: intent(),
+            })
+            .await
+            .unwrap_err();
         assert_eq!(err.message, gitvolt_core::api::FIXTURE_ONLY);
         plain.mark_fixture();
-        h.api.dispatch(Request::TestWrite { repo: id, worktree: wt, expect: Default::default(), intent: intent() }).await.unwrap();
+        h.api
+            .dispatch(Request::TestWrite { repo: id, worktree: wt, expect: Default::default(), intent: intent() })
+            .await
+            .unwrap();
         assert_eq!(plain.git(&["rev-parse", "x"]), c);
     }
 
@@ -715,14 +804,25 @@ mod tests {
         let r = TestRepo::new();
         let c = r.commit("c");
         r.mark_fixture();
-        let id = h.api.dispatch(Request::OpenRepo { path: r.path().display().to_string() }).await.unwrap()["id"].as_u64().unwrap() as u32;
+        let id = h.api.dispatch(Request::OpenRepo { path: r.path().display().to_string() }).await.unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
         let wt = gitvolt_core::platform::fs::canonicalize(r.path()).unwrap().display().to_string();
-        let intent = gitvolt_core::write::test_intents::TestIntent::MoveRef { name: "refs/heads/x".into(), to: Some(c) };
-        let res = h.api.dispatch(Request::TestWrite { repo: id, worktree: wt.clone(), expect: Default::default(), intent }).await.unwrap();
+        let intent =
+            gitvolt_core::write::test_intents::TestIntent::MoveRef { name: "refs/heads/x".into(), to: Some(c) };
+        let res = h
+            .api
+            .dispatch(Request::TestWrite { repo: id, worktree: wt.clone(), expect: Default::default(), intent })
+            .await
+            .unwrap();
         assert!(res["journal"]["undo"].is_object());
         h.reset();
         let noop = gitvolt_core::write::test_intents::TestIntent::Sleep { label: "noop".into(), ms: 0, fail: false };
-        let res = h.api.dispatch(Request::TestWrite { repo: id, worktree: wt, expect: Default::default(), intent: noop }).await.unwrap();
+        let res = h
+            .api
+            .dispatch(Request::TestWrite { repo: id, worktree: wt, expect: Default::default(), intent: noop })
+            .await
+            .unwrap();
         assert!(res["journal"]["undo"].is_null(), "{res}");
     }
 }
@@ -737,12 +837,28 @@ struct TestForgeAccount {
 
 impl Harness {
     /// The app's own `addForgeAccount` (tests only: the fake forge's tokens).
-    pub async fn add_forge_account_for_test(&self, host: &str, kind: gitvolt_core::forge::ForgeKind, token: &str) -> Result<serde_json::Value, GbError> {
-        self.api.dispatch(Request::AddForgeAccount { host: host.to_string(), kind, token: gitvolt_core::redact::Secret::new(token), account: None }).await
+    pub async fn add_forge_account_for_test(
+        &self,
+        host: &str,
+        kind: gitvolt_core::forge::ForgeKind,
+        token: &str,
+    ) -> Result<serde_json::Value, GbError> {
+        self.api
+            .dispatch(Request::AddForgeAccount {
+                host: host.to_string(),
+                kind,
+                token: gitvolt_core::redact::Secret::new(token),
+                account: None,
+            })
+            .await
     }
 }
 
-async fn test_forge_account(State(h): State<Arc<Harness>>, headers: HeaderMap, Json(b): Json<TestForgeAccount>) -> Response {
+async fn test_forge_account(
+    State(h): State<Arc<Harness>>,
+    headers: HeaderMap,
+    Json(b): Json<TestForgeAccount>,
+) -> Response {
     if foreign_origin(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }

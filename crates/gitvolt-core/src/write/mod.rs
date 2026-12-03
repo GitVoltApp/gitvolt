@@ -3,16 +3,16 @@
 //! 6 run, 7 verify, 8 restore, 9 journal finalize, 10 events and caches. Reads never build a
 //! write invocation (`WriteToken`).
 
-pub(crate) mod commit;
 pub(crate) mod branch;
+pub(crate) mod commit;
 // --- conflicted files ---
 pub(crate) mod conflict;
 pub(crate) mod files;
 pub(crate) mod gitflow;
 // --- modules ---
 pub(crate) mod config;
-pub(crate) mod names;
 pub(crate) mod discard;
+pub(crate) mod names;
 // --- delete a branch ---
 pub(crate) mod branch_delete;
 // --- checkout ---
@@ -26,11 +26,11 @@ pub(crate) mod refs;
 pub(crate) mod remotes;
 pub(crate) mod rewrites;
 // --- modules ---
-pub(crate) mod reset;
-pub(crate) mod restore;
 pub mod lfs;
 pub(crate) mod progress;
 pub mod remote_output;
+pub(crate) mod reset;
+pub(crate) mod restore;
 pub(crate) mod stage;
 // --- push ---
 pub(crate) mod sync;
@@ -39,35 +39,35 @@ pub(crate) mod tags;
 pub(crate) mod worktree;
 // --- integrate ---
 pub mod integrate;
-pub mod rebase;
 pub mod irebase;
 pub mod pick;
+pub mod rebase;
 // --- cherry-pick and revert ---
 pub(crate) mod sequence;
 pub(crate) mod stage_patch;
 pub(crate) mod submodules;
 // --- stashes ---
+mod cx;
+mod pipeline;
+mod settle;
 pub(crate) mod stash;
 #[cfg(any(test, feature = "testing"))]
 pub mod test_intents;
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 #[cfg_attr(test, allow(dead_code))]
 pub(crate) mod test_support;
-mod cx;
-mod pipeline;
-mod settle;
+#[cfg(test)]
+mod tests;
 mod token;
 pub mod types;
 
 pub(crate) use cx::WriteCx;
 use pipeline::run_write_inner;
-pub(crate) use settle::{is_ancestor, Pause, SettleIntent};
+pub(crate) use settle::{Pause, SettleIntent, is_ancestor};
 pub(crate) use token::WriteToken;
 
 use crate::api::{Api, RepoHandle};
-use crate::error::{gix_err, GbError};
+use crate::error::{GbError, gix_err};
 use crate::events::OpKind;
 use crate::git::GitInvocation;
 use crate::journal::{HeadState, UndoKind};
@@ -154,9 +154,22 @@ pub(crate) struct NetCx<'a> {
 /// detached with askpass, its stderr streamed to Activity. It may lazy-fetch. A write
 /// invocation, so a Cancel is SIGTERM to git's process group, then SIGKILL after the grace: git
 /// removes its ref `.lock` files first.
-fn network_invocation(token: &WriteToken, api: &Api, root: &Path, op: &OpEntry, out: mpsc::UnboundedSender<String>, args: Vec<OsString>) -> GitInvocation {
+fn network_invocation(
+    token: &WriteToken,
+    api: &Api,
+    root: &Path,
+    op: &OpEntry,
+    out: mpsc::UnboundedSender<String>,
+    args: Vec<OsString>,
+) -> GitInvocation {
     let argv: Vec<OsString> = crate::netops::NO_EXT.iter().map(OsString::from).chain(args).collect();
-    GitInvocation::network_write(token, root, argv).timeout(None).cancel(op.cancel.clone()).detach_terminal().stream_stderr(out).envs(api.net_env(op.id)).env("GIT_NO_LAZY_FETCH", "0")
+    GitInvocation::network_write(token, root, argv)
+        .timeout(None)
+        .cancel(op.cancel.clone())
+        .detach_terminal()
+        .stream_stderr(out)
+        .envs(api.net_env(op.id))
+        .env("GIT_NO_LAZY_FETCH", "0")
 }
 
 #[allow(dead_code)] // `git`: first caller: pull
@@ -166,7 +179,14 @@ impl NetCx<'_> {
         I: IntoIterator<Item = S>,
         S: Into<OsString>,
     {
-        network_invocation(&self.token, self.api, self.root, self.op, self.out.clone(), args.into_iter().map(Into::into).collect())
+        network_invocation(
+            &self.token,
+            self.api,
+            self.root,
+            self.op,
+            self.out.clone(),
+            args.into_iter().map(Into::into).collect(),
+        )
     }
 
     pub(crate) fn output(&self) -> mpsc::UnboundedSender<String> {
@@ -250,7 +270,8 @@ pub(crate) trait WriteIntent: Send + Sync {
 /// HEAD as the journal records it.
 pub(crate) fn head_state(repo: &gix::Repository) -> Result<HeadState, GbError> {
     let head = repo.head().map_err(gix_err)?;
-    let branch = head.referent_name().and_then(|n| n.as_bstr().to_str().ok()?.strip_prefix("refs/heads/").map(str::to_string));
+    let branch =
+        head.referent_name().and_then(|n| n.as_bstr().to_str().ok()?.strip_prefix("refs/heads/").map(str::to_string));
     Ok(HeadState { branch, oid: head.id().map(|id| id.to_string()) })
 }
 
@@ -270,6 +291,12 @@ pub(crate) fn in_progress_name(s: gix::state::InProgress) -> Option<&'static str
 /// Every write. Boxed, so a caller's future (`dispatch`'s match, an undo, a stash op) holds a
 /// pointer, not the whole write: inline, the futures and the debug-build frames that move them
 /// add up past a 2 MB thread stack.
-pub(crate) async fn run_write<I: WriteIntent>(api: &Api, repo: u32, worktree: &str, expect: Expect, intent: I) -> Result<WriteResult<I::Outcome>, GbError> {
+pub(crate) async fn run_write<I: WriteIntent>(
+    api: &Api,
+    repo: u32,
+    worktree: &str,
+    expect: Expect,
+    intent: I,
+) -> Result<WriteResult<I::Outcome>, GbError> {
     Box::pin(run_write_inner(api, repo, worktree, expect, intent)).await
 }

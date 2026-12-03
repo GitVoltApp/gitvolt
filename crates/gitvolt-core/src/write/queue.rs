@@ -99,7 +99,13 @@ impl RepoWrites {
                 emit(*id, s);
             }
         }));
-        Self { lock: Arc::new(tokio::sync::Mutex::new(())), refresh_gate: Arc::default(), queue, ids, waiting: Default::default() }
+        Self {
+            lock: Arc::new(tokio::sync::Mutex::new(())),
+            refresh_gate: Arc::default(),
+            queue,
+            ids,
+            waiting: Default::default(),
+        }
     }
 
     pub(crate) fn add_id(&self, id: u32) {
@@ -114,7 +120,11 @@ impl RepoWrites {
     /// own `Arc`) can go, and a fresh one later is the same as keeping it.
     pub(crate) fn idle(this: &Arc<Self>) -> bool {
         let s = this.queue.state();
-        Arc::strong_count(this) == 1 && Arc::strong_count(&this.lock) == 1 && s.running.is_none() && s.queued.is_empty() && s.stopped.is_none()
+        Arc::strong_count(this) == 1
+            && Arc::strong_count(&this.lock) == 1
+            && s.running.is_none()
+            && s.queued.is_empty()
+            && s.stopped.is_none()
     }
 }
 
@@ -150,7 +160,11 @@ struct Inner {
 impl Inner {
     fn payload(&self) -> QueueStatePayload {
         let info = |i: &Item| QueueItem { id: i.id, label: i.label.clone(), kind: i.kind, op: i.op };
-        QueueStatePayload { running: self.running.as_ref().map(info), queued: self.queued.iter().map(info).collect(), stopped: self.stopped.clone() }
+        QueueStatePayload {
+            running: self.running.as_ref().map(info),
+            queued: self.queued.iter().map(info).collect(),
+            stopped: self.stopped.clone(),
+        }
     }
 }
 

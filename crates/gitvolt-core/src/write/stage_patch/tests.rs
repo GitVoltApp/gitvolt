@@ -1,14 +1,21 @@
 use crate::api::Api;
 use crate::testing::TestRepo;
-use crate::write::test_support::{api, call, open, repo, wt};
 use crate::write::WriteIntent;
-use serde_json::{json, Value};
+use crate::write::test_support::{api, call, open, repo, wt};
+use serde_json::{Value, json};
 
 fn base(r: &TestRepo, path: &str) -> Value {
     serde_json::to_value(crate::hunks::base_of(r.path(), path).unwrap()).unwrap()
 }
 
-async fn patch(api: &Api, id: u32, r: &TestRepo, path: &str, staged: bool, selection: Value) -> Result<Value, crate::error::GbError> {
+async fn patch(
+    api: &Api,
+    id: u32,
+    r: &TestRepo,
+    path: &str,
+    staged: bool,
+    selection: Value,
+) -> Result<Value, crate::error::GbError> {
     call(api, "stagePatch", json!({ "repo": id, "worktree": wt(r.path()), "path": path, "staged": staged, "selection": selection, "base": base(r, path) })).await
 }
 
@@ -27,7 +34,12 @@ fn file_repo() -> TestRepo {
 
 /// The index's bytes of `path`, untrimmed.
 fn index_bytes(r: &TestRepo, path: &str) -> Vec<u8> {
-    let out = std::process::Command::new("git").current_dir(r.path()).args(["cat-file", "blob", &format!(":{path}")]).envs(crate::testing::isolated_git_env()).output().unwrap();
+    let out = std::process::Command::new("git")
+        .current_dir(r.path())
+        .args(["cat-file", "blob", &format!(":{path}")])
+        .envs(crate::testing::isolated_git_env())
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     out.stdout
 }
@@ -36,7 +48,13 @@ fn index_bytes(r: &TestRepo, path: &str) -> Vec<u8> {
 #[test]
 fn labels_name_the_side_the_count_and_the_file() {
     let sel = crate::write::patch::StageSelection::Hunks { hunks: vec![1] };
-    let mk = |staged, what: &str| super::StagePatch { path: "f.txt".into(), staged, selection: sel.clone(), base: Default::default(), what: what.into() };
+    let mk = |staged, what: &str| super::StagePatch {
+        path: "f.txt".into(),
+        staged,
+        selection: sel.clone(),
+        base: Default::default(),
+        what: what.into(),
+    };
     assert_eq!(mk(false, "a hunk").label(), "stage a hunk in f.txt");
     assert_eq!(mk(true, "3 lines").label(), "unstage 3 lines in f.txt");
 }
@@ -52,7 +70,11 @@ async fn staging_one_hunk_then_unstaging_it() {
     assert_eq!(res["staging"]["undo"], "stage a hunk in f.txt");
     patch(&api, id, &r, "f.txt", true, json!({ "kind": "hunks", "hunks": [0] })).await.unwrap();
     assert_eq!(r.git(&["diff", "--cached"]), "");
-    assert_eq!(std::fs::read_to_string(r.path().join("f.txt")).unwrap(), ten(&[3, 20]), "the worktree is never touched");
+    assert_eq!(
+        std::fs::read_to_string(r.path().join("f.txt")).unwrap(),
+        ten(&[3, 20]),
+        "the worktree is never touched"
+    );
 }
 
 #[tokio::test]
@@ -62,7 +84,9 @@ async fn staging_lines_takes_only_the_picked_changed_lines() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     // Line 3's "+" only: the "-" stays as context, so L3 and "L3 changed" are both in the index.
-    patch(&api, id, &r, "f.txt", false, json!({ "kind": "lines", "old": [], "new": [{ "start": 3, "end": 3 }] })).await.unwrap();
+    patch(&api, id, &r, "f.txt", false, json!({ "kind": "lines", "old": [], "new": [{ "start": 3, "end": 3 }] }))
+        .await
+        .unwrap();
     let index = r.git(&["show", ":f.txt"]);
     assert!(index.contains("L3\nL3 changed\nL4"), "{index}");
     assert!(!index.contains("L20 changed"), "{index}");
@@ -72,11 +96,25 @@ async fn staging_lines_takes_only_the_picked_changed_lines() {
 #[tokio::test]
 async fn selection_lines_counts_what_a_write_would_take() {
     let r = file_repo();
-    let cli = crate::git::GitCli::new(std::sync::Arc::new(crate::log::CommandLog::new(50))).with_env(crate::testing::isolated_git_env());
-    let sel = |old: Value, new: Value| serde_json::from_value::<super::StageSelection>(json!({ "kind": "lines", "old": old, "new": new })).unwrap();
-    let both = super::selection_lines(&cli, r.path(), "f.txt", false, &sel(json!([{ "start": 2, "end": 22 }]), json!([{ "start": 1, "end": 4 }]))).await.unwrap();
+    let cli = crate::git::GitCli::new(std::sync::Arc::new(crate::log::CommandLog::new(50)))
+        .with_env(crate::testing::isolated_git_env());
+    let sel = |old: Value, new: Value| {
+        serde_json::from_value::<super::StageSelection>(json!({ "kind": "lines", "old": old, "new": new })).unwrap()
+    };
+    let both = super::selection_lines(
+        &cli,
+        r.path(),
+        "f.txt",
+        false,
+        &sel(json!([{ "start": 2, "end": 22 }]), json!([{ "start": 1, "end": 4 }])),
+    )
+    .await
+    .unwrap();
     assert_eq!((both.apply, both.discard), (3, 3));
-    let none = super::selection_lines(&cli, r.path(), "f.txt", false, &sel(json!([]), json!([{ "start": 10, "end": 12 }]))).await.unwrap();
+    let none =
+        super::selection_lines(&cli, r.path(), "f.txt", false, &sel(json!([]), json!([{ "start": 10, "end": 12 }])))
+            .await
+            .unwrap();
     assert_eq!((none.apply, none.discard), (0, 0));
 }
 
@@ -88,13 +126,24 @@ async fn a_line_selection_spanning_context_takes_only_its_changed_lines() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     // Old side 2–22 holds "-L3" and "-L20"; new side 1–4 holds "+L3 changed" only.
-    patch(&api, id, &r, "f.txt", false, json!({ "kind": "lines", "old": [{ "start": 2, "end": 22 }], "new": [{ "start": 1, "end": 4 }] })).await.unwrap();
+    patch(
+        &api,
+        id,
+        &r,
+        "f.txt",
+        false,
+        json!({ "kind": "lines", "old": [{ "start": 2, "end": 22 }], "new": [{ "start": 1, "end": 4 }] }),
+    )
+    .await
+    .unwrap();
     let mut want: Vec<String> = (1..=30).map(|i| format!("L{i}")).collect();
     want[2] = "L3 changed".into();
     want.remove(19);
     assert_eq!(r.git(&["show", ":f.txt"]), want.join("\n"));
     // Unstaging a span that covers only context and the "-L20" line restores L20.
-    patch(&api, id, &r, "f.txt", true, json!({ "kind": "lines", "old": [{ "start": 15, "end": 25 }], "new": [] })).await.unwrap();
+    patch(&api, id, &r, "f.txt", true, json!({ "kind": "lines", "old": [{ "start": 15, "end": 25 }], "new": [] }))
+        .await
+        .unwrap();
     assert_eq!(r.git(&["show", ":f.txt"]) + "\n", ten(&[3]));
 }
 
@@ -106,7 +155,9 @@ async fn adjacent_hunks_stage_and_unstage_on_their_own() {
     r.write("f.txt", &ten(&[3, 11]));
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let h = call(&api, "wipHunks", json!({ "repo": id, "worktree": wt(r.path()), "path": "f.txt", "staged": false })).await.unwrap();
+    let h = call(&api, "wipHunks", json!({ "repo": id, "worktree": wt(r.path()), "path": "f.txt", "staged": false }))
+        .await
+        .unwrap();
     assert_eq!(h["hunks"].as_array().unwrap().len(), 2, "{h}");
     assert_eq!(h["hunks"][1]["oldStart"], 8, "{h}");
     patch(&api, id, &r, "f.txt", false, json!({ "kind": "hunks", "hunks": [1] })).await.unwrap();
@@ -127,9 +178,13 @@ async fn partial_staging_of_an_untracked_file() {
     r.write("n.txt", "one\ntwo\nthree\n");
     let api = api(data.path());
     let id = open(&api, &r).await;
-    patch(&api, id, &r, "n.txt", false, json!({ "kind": "lines", "old": [], "new": [{ "start": 1, "end": 2 }] })).await.unwrap();
+    patch(&api, id, &r, "n.txt", false, json!({ "kind": "lines", "old": [], "new": [{ "start": 1, "end": 2 }] }))
+        .await
+        .unwrap();
     assert_eq!(r.git(&["show", ":n.txt"]), "one\ntwo");
-    patch(&api, id, &r, "n.txt", true, json!({ "kind": "lines", "old": [], "new": [{ "start": 2, "end": 2 }] })).await.unwrap();
+    patch(&api, id, &r, "n.txt", true, json!({ "kind": "lines", "old": [], "new": [{ "start": 2, "end": 2 }] }))
+        .await
+        .unwrap();
     assert_eq!(r.git(&["show", ":n.txt"]), "one", "a partial unstage of a new file keeps the rest staged");
 }
 
@@ -156,7 +211,9 @@ async fn whole_added_and_deleted_files_stage_and_unstage() {
     r.git(&["add", "a.txt"]);
     r.git(&["commit", "-q", "-m", "xy"]);
     std::fs::remove_file(r.path().join("a.txt")).unwrap();
-    patch(&api, id, &r, "a.txt", false, json!({ "kind": "lines", "old": [{ "start": 1, "end": 1 }], "new": [] })).await.unwrap();
+    patch(&api, id, &r, "a.txt", false, json!({ "kind": "lines", "old": [{ "start": 1, "end": 1 }], "new": [] }))
+        .await
+        .unwrap();
     assert_eq!(index_bytes(&r, "a.txt"), b"y\n");
 }
 
@@ -174,9 +231,20 @@ async fn a_staged_rename_unstages_a_line() {
     r.git(&["add", "new.txt"]);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let h = call(&api, "wipHunks", json!({ "repo": id, "worktree": wt(r.path()), "path": "new.txt", "staged": true })).await.unwrap();
+    let h = call(&api, "wipHunks", json!({ "repo": id, "worktree": wt(r.path()), "path": "new.txt", "staged": true }))
+        .await
+        .unwrap();
     let five = h["hunks"][0]["add"].as_array().unwrap().last().unwrap().as_u64().unwrap();
-    patch(&api, id, &r, "new.txt", true, json!({ "kind": "lines", "old": [], "new": [{ "start": five, "end": five }] })).await.unwrap();
+    patch(
+        &api,
+        id,
+        &r,
+        "new.txt",
+        true,
+        json!({ "kind": "lines", "old": [], "new": [{ "start": five, "end": five }] }),
+    )
+    .await
+    .unwrap();
     assert_eq!(index_bytes(&r, "new.txt"), b"one\ntwo\nthree\nfour\n");
     assert_eq!(r.git(&["diff", "--cached", "-M", "--name-status"]), "R100\told.txt\tnew.txt");
 }
@@ -204,14 +272,32 @@ async fn one_line_of_an_autocrlf_file_stages_clean() {
     let data = tempfile::tempdir().unwrap();
     let r = TestRepo::new();
     crate::testing::fixtures::wip_crlf(&r);
-    r.write("auto.txt", &(1..=10).map(|i| if matches!(i, 2 | 5) { format!("line {i:02} edited\r\n") } else { format!("line {i:02}\r\n") }).collect::<String>());
+    r.write(
+        "auto.txt",
+        &(1..=10)
+            .map(|i| if matches!(i, 2 | 5) { format!("line {i:02} edited\r\n") } else { format!("line {i:02}\r\n") })
+            .collect::<String>(),
+    );
     let disk = std::fs::read(r.path().join("auto.txt")).unwrap();
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let h = call(&api, "wipHunks", json!({ "repo": id, "worktree": wt(r.path()), "path": "auto.txt", "staged": false })).await.unwrap();
+    let h =
+        call(&api, "wipHunks", json!({ "repo": id, "worktree": wt(r.path()), "path": "auto.txt", "staged": false }))
+            .await
+            .unwrap();
     assert_eq!(h["hunks"].as_array().unwrap().len(), 1, "git's diff: two edited lines, one hunk, no CRLF noise");
-    patch(&api, id, &r, "auto.txt", false, json!({ "kind": "lines", "old": [{ "start": 5, "end": 5 }], "new": [{ "start": 5, "end": 5 }] })).await.unwrap();
-    let want: String = (1..=10).map(|i| if i == 5 { "line 05 edited\n".to_string() } else { format!("line {i:02}\n") }).collect();
+    patch(
+        &api,
+        id,
+        &r,
+        "auto.txt",
+        false,
+        json!({ "kind": "lines", "old": [{ "start": 5, "end": 5 }], "new": [{ "start": 5, "end": 5 }] }),
+    )
+    .await
+    .unwrap();
+    let want: String =
+        (1..=10).map(|i| if i == 5 { "line 05 edited\n".to_string() } else { format!("line {i:02}\n") }).collect();
     assert_eq!(String::from_utf8(index_bytes(&r, "auto.txt")).unwrap(), want);
     assert_eq!(std::fs::read(r.path().join("auto.txt")).unwrap(), disk);
     assert_eq!(r.git(&["diff", "--numstat", "--", "auto.txt"]), "1\t1\tauto.txt", "line 2 is left unstaged");
@@ -259,7 +345,9 @@ async fn crlf_without_conversion_stages_byte_for_byte() {
     r.write("w.txt", "a\r\nB\r\nc\r\nd\r\n");
     let api = api(data.path());
     let id = open(&api, &r).await;
-    patch(&api, id, &r, "w.txt", false, json!({ "kind": "lines", "old": [], "new": [{ "start": 4, "end": 4 }] })).await.unwrap();
+    patch(&api, id, &r, "w.txt", false, json!({ "kind": "lines", "old": [], "new": [{ "start": 4, "end": 4 }] }))
+        .await
+        .unwrap();
     assert_eq!(index_bytes(&r, "w.txt"), b"a\r\nb\r\nc\r\nd\r\n");
 }
 
@@ -273,7 +361,9 @@ async fn no_newline_at_end_of_file_stages_cleanly() {
     r.write("e.txt", "a\nc");
     let api = api(data.path());
     let id = open(&api, &r).await;
-    patch(&api, id, &r, "e.txt", false, json!({ "kind": "lines", "old": [], "new": [{ "start": 2, "end": 2 }] })).await.unwrap();
+    patch(&api, id, &r, "e.txt", false, json!({ "kind": "lines", "old": [], "new": [{ "start": 2, "end": 2 }] }))
+        .await
+        .unwrap();
     assert_eq!(r.git(&["diff", "--cached", "--stat"]).lines().count(), 2, "{}", r.git(&["diff", "--cached"]));
     assert_eq!(r.git(&["diff"]), "", "the -b/+c pair was staged together");
 }
@@ -290,12 +380,18 @@ async fn staging_a_line_appended_after_a_no_newline_end_keeps_that_line() {
     r.write("e.txt", "a\nb\nc\nd\n");
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let res = patch(&api, id, &r, "e.txt", false, json!({ "kind": "lines", "old": [], "new": [{ "start": 4, "end": 4 }] })).await.unwrap();
+    let res =
+        patch(&api, id, &r, "e.txt", false, json!({ "kind": "lines", "old": [], "new": [{ "start": 4, "end": 4 }] }))
+            .await
+            .unwrap();
     assert_eq!(index_bytes(&r, "e.txt"), b"a\nb\nd\n");
     // The label counts what the tie really staged ("-b", "+b", "+d").
     assert_eq!(res["staging"]["undo"], "stage 3 lines in e.txt");
     // Unstaging the "-b" side alone takes the lines after it with it: back to HEAD.
-    let res = patch(&api, id, &r, "e.txt", true, json!({ "kind": "lines", "old": [{ "start": 2, "end": 2 }], "new": [] })).await.unwrap();
+    let res =
+        patch(&api, id, &r, "e.txt", true, json!({ "kind": "lines", "old": [{ "start": 2, "end": 2 }], "new": [] }))
+            .await
+            .unwrap();
     assert_eq!(r.git(&["diff", "--cached"]), "");
     assert_eq!(res["staging"]["undo"], "unstage 3 lines in e.txt");
 }
@@ -336,7 +432,10 @@ async fn a_hunk_never_carries_the_file_mode() {
     r.git(&["reset", "-q", "--", "m"]);
     r.write("m", &twelve);
     let err = patch(&api, id, &r, "m", false, json!({ "kind": "hunks", "hunks": [0] })).await.unwrap_err();
-    assert_eq!((err.kind, err.message.as_str()), (crate::error::GbErrorKind::InvalidInput, "Only the file's mode changed: stage the whole file"));
+    assert_eq!(
+        (err.kind, err.message.as_str()),
+        (crate::error::GbErrorKind::InvalidInput, "Only the file's mode changed: stage the whole file")
+    );
 }
 
 /// Repro: `path=d` must never stage d/b's hunk into d/a.
@@ -370,8 +469,13 @@ async fn a_symlink_line_selection_is_refused() {
     std::os::unix::fs::symlink("new", r.path().join("l")).unwrap();
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let err = patch(&api, id, &r, "l", false, json!({ "kind": "lines", "old": [{ "start": 1, "end": 1 }], "new": [] })).await.unwrap_err();
-    assert_eq!((err.kind, err.message.as_str()), (crate::error::GbErrorKind::InvalidInput, "Symlink: stage the whole file"));
+    let err = patch(&api, id, &r, "l", false, json!({ "kind": "lines", "old": [{ "start": 1, "end": 1 }], "new": [] }))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (err.kind, err.message.as_str()),
+        (crate::error::GbErrorKind::InvalidInput, "Symlink: stage the whole file")
+    );
     assert_eq!(r.git(&["diff", "--cached"]), "");
 }
 
@@ -410,7 +514,10 @@ async fn nothing_changed_selected_is_refused() {
     let r = file_repo();
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let err = patch(&api, id, &r, "f.txt", false, json!({ "kind": "lines", "old": [{ "start": 9, "end": 12 }], "new": [] })).await.unwrap_err();
+    let err =
+        patch(&api, id, &r, "f.txt", false, json!({ "kind": "lines", "old": [{ "start": 9, "end": 12 }], "new": [] }))
+            .await
+            .unwrap_err();
     assert_eq!(err.kind, crate::error::GbErrorKind::InvalidInput);
     assert_eq!(r.git(&["diff", "--cached"]), "");
 }
@@ -425,11 +532,19 @@ async fn staging_the_only_hunk_leaves_nothing_unstaged() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let res = patch(&api, id, &r, "file_1.txt", false, json!({ "kind": "hunks", "hunks": [0] })).await.unwrap();
-    let paths = |side: &str| -> Vec<String> { res["wip"][side]["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap().to_string()).collect() };
+    let paths = |side: &str| -> Vec<String> {
+        res["wip"][side]["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap().to_string()).collect()
+    };
     assert_eq!(paths("staged"), ["file_1.txt"]);
     let raw = r.git(&["-c", "diff.autoRefreshIndex=false", "diff", "--raw", "--numstat"]);
     let status = r.git(&["status", "--porcelain=v2"]);
     assert!(paths("unstaged").is_empty(), "unstaged: {:?}\nraw: {raw}\nstatus: {status}", paths("unstaged"));
-    let list = call(&api, "fileList", json!({ "repo": id, "spec": { "kind": "wip", "worktree": wt(r.path()), "staged": false } })).await.unwrap();
+    let list = call(
+        &api,
+        "fileList",
+        json!({ "repo": id, "spec": { "kind": "wip", "worktree": wt(r.path()), "staged": false } }),
+    )
+    .await
+    .unwrap();
     assert_eq!(list["files"], json!([]), "a fresh read agrees");
 }

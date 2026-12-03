@@ -1,17 +1,20 @@
 //! Add to the latest stash: the part is pushed, then folded into stash@{0} (`fold`).
 
+use super::apply::apply;
+use super::merge::{Change, Clash, Entry, Pair, TempIndex, commit_like, files_now, merged, pairs, tree_with};
+use super::parts::unstaged_in;
+use super::push::push;
+use super::undo::{edit, store};
+use super::{
+    Bytes, StashPart, StashPushOutcome, at, drop_oid, forget_kept, no_paths, read_text, refuse_stash_push_in_the_way,
+    renames_of, subject_of, user_message, with_renames, within,
+};
 use crate::error::{GbError, GbErrorKind};
 use crate::events::{ChangeKind, OpKind};
 use crate::git::{GitCli, GitInvocation};
 use crate::journal::{StashMove, UndoKind};
 use crate::write::{Plan, Pre, WriteCx, WriteIntent};
 use std::path::Path;
-use super::{at, drop_oid, forget_kept, no_paths, read_text, refuse_stash_push_in_the_way, renames_of, subject_of, user_message, with_renames, within, Bytes, StashPart, StashPushOutcome};
-use super::apply::apply;
-use super::merge::{commit_like, files_now, merged, pairs, tree_with, Change, Clash, Entry, Pair, TempIndex};
-use super::parts::unstaged_in;
-use super::push::push;
-use super::undo::{edit, store};
 
 /// One side of a stash on its base: each changed file's `(base, new)` entries (`None`: absent).
 type Side = std::collections::BTreeMap<Bytes, (Option<Entry>, Option<Entry>)>;
@@ -40,7 +43,11 @@ struct Shape {
 }
 
 /// Every file of `treeish`, as `(mode, oid)`.
-pub(super) async fn ls_tree(cli: &GitCli, root: &Path, treeish: &str) -> Result<std::collections::BTreeMap<Bytes, Entry>, GbError> {
+pub(super) async fn ls_tree(
+    cli: &GitCli,
+    root: &Path,
+    treeish: &str,
+) -> Result<std::collections::BTreeMap<Bytes, Entry>, GbError> {
     let out = cli.run(GitInvocation::new(root, ["ls-tree", "-r", "-z", treeish])).await?.stdout;
     // `<mode> <type> <oid>\t<path>`.
     Ok(out
@@ -65,7 +72,13 @@ async fn shape_of(cli: &GitCli, root: &Path, oid: &str) -> Result<Shape, GbError
     if read_text(cli, root, &["show", "-s", "--format=%P", &index]).await? != base {
         return Err(odd());
     }
-    let side = async |to: &str| -> Result<Side, GbError> { Ok(pairs(cli, root, &["diff-tree", "-r", "-z", "--no-renames", &base, to]).await?.into_iter().map(|(p, b, n)| (p, (b, n))).collect()) };
+    let side = async |to: &str| -> Result<Side, GbError> {
+        Ok(pairs(cli, root, &["diff-tree", "-r", "-z", "--no-renames", &base, to])
+            .await?
+            .into_iter()
+            .map(|(p, b, n)| (p, (b, n)))
+            .collect())
+    };
     let (i, w) = (side(&index).await?, side(oid).await?);
     let u = match &untracked {
         Some(u) => ls_tree(cli, root, u).await?,
@@ -76,7 +89,10 @@ async fn shape_of(cli: &GitCli, root: &Path, oid: &str) -> Result<Shape, GbError
 
 /// Why `path` can't go into the stash `into` (its name).
 fn add_refusal(into: &str, path: &[u8], why: &str) -> GbError {
-    GbError::new(GbErrorKind::Conflict, format!("Can't add to \"{into}\": {} {why}. Nothing changed", String::from_utf8_lossy(path)))
+    GbError::new(
+        GbErrorKind::Conflict,
+        format!("Can't add to \"{into}\": {} {why}. Nothing changed", String::from_utf8_lossy(path)),
+    )
 }
 
 /// Two stashes' changes combined on their common base (`combine`): each part's entries, and the
@@ -130,7 +146,12 @@ async fn combine(cx: &WriteCx<'_>, old: &Parts, new: &Parts, into: &str) -> Resu
 /// picked as `push` picks them: Staged's staged changes as both parts; Unstaged's files
 /// (`unstaged_in`), their staged changes as the index part, the files as they are now as the
 /// worktree part, and the untracked ones.
-async fn predicted(cx: &WriteCx<'_>, paths: &[String], part: StashPart, keys: &std::collections::BTreeSet<Bytes>) -> Result<Parts, GbError> {
+async fn predicted(
+    cx: &WriteCx<'_>,
+    paths: &[String],
+    part: StashPart,
+    keys: &std::collections::BTreeSet<Bytes>,
+) -> Result<Parts, GbError> {
     let (cli, root) = (&cx.api.cli, cx.root);
     let scope = with_renames(cli, root, paths).await?;
     let scope = match part {
@@ -138,18 +159,32 @@ async fn predicted(cx: &WriteCx<'_>, paths: &[String], part: StashPart, keys: &s
         StashPart::Unstaged => renames_of(cli, root, unstaged_in(cli, root, &scope).await?).await?,
     };
     let ours = |p: &Bytes| keys.contains(p) && within(p, &scope);
-    let staged: Side = pairs(cli, root, &["diff-index", "--cached", "-r", "-z", "--no-renames", "HEAD"]).await?.into_iter().filter(|(p, _, _)| ours(p)).map(|(p, b, s)| (p, (b, s))).collect();
+    let staged: Side = pairs(cli, root, &["diff-index", "--cached", "-r", "-z", "--no-renames", "HEAD"])
+        .await?
+        .into_iter()
+        .filter(|(p, _, _)| ours(p))
+        .map(|(p, b, s)| (p, (b, s)))
+        .collect();
     if part == StashPart::Staged {
         return Ok(Parts { i: staged.clone(), w: staged, u: Default::default() });
     }
     // The files against HEAD (one whose stat alone changed is listed too), and the untracked ones.
-    let head: Vec<Pair> = pairs(cli, root, &["diff-index", "-r", "-z", "--no-renames", "HEAD"]).await?.into_iter().filter(|(p, _, _)| ours(p)).collect();
+    let head: Vec<Pair> = pairs(cli, root, &["diff-index", "-r", "-z", "--no-renames", "HEAD"])
+        .await?
+        .into_iter()
+        .filter(|(p, _, _)| ours(p))
+        .collect();
     let listed = unstaged_in(cli, root, &keys.iter().filter(|p| ours(p)).cloned().collect::<Vec<_>>()).await?;
-    let untracked: Vec<Bytes> = listed.into_iter().filter(|p| !staged.contains_key(p) && !head.iter().any(|(h, _, _)| h == p)).collect();
+    let untracked: Vec<Bytes> =
+        listed.into_iter().filter(|p| !staged.contains_key(p) && !head.iter().any(|(h, _, _)| h == p)).collect();
     let all: Vec<Bytes> = head.iter().map(|(p, _, _)| p.clone()).chain(untracked.iter().cloned()).collect();
     let temp = TempIndex::new(cx)?;
     let files = files_now(cx, &temp, &all).await?;
-    let w = head.into_iter().filter(|(p, b, _)| files.get(p) != b.as_ref()).map(|(p, b, _)| (p.clone(), (b, files.get(&p).cloned()))).collect();
+    let w = head
+        .into_iter()
+        .filter(|(p, b, _)| files.get(p) != b.as_ref())
+        .map(|(p, b, _)| (p.clone(), (b, files.get(&p).cloned())))
+        .collect();
     let u = untracked.into_iter().filter_map(|p| files.get(&p).cloned().map(|e| (p, e))).collect();
     Ok(Parts { i: staged, w, u })
 }
@@ -157,7 +192,14 @@ async fn predicted(cx: &WriteCx<'_>, paths: &[String], part: StashPart, keys: &s
 /// The stash `new` folded into `old` (the stash `oid`, both on `old.base`): a stash commit
 /// shaped as git's, with `oid`'s message, identity and dates, checked to hold both before
 /// it's stored on top under `subject`. Returns it.
-async fn fold(cx: &mut WriteCx<'_>, old: &Shape, oid: &str, new: &str, subject: &str, into: &str) -> Result<String, GbError> {
+async fn fold(
+    cx: &mut WriteCx<'_>,
+    old: &Shape,
+    oid: &str,
+    new: &str,
+    subject: &str,
+    into: &str,
+) -> Result<String, GbError> {
     #[cfg(test)]
     if super::tests::FOLD_FAILS.lock().unwrap().iter().any(|r| r.as_path() == cx.root) {
         return Err(GbError::other("folding fails (test)"));
@@ -171,9 +213,12 @@ async fn fold(cx: &mut WriteCx<'_>, old: &Shape, oid: &str, new: &str, subject: 
     let base = old.base.as_str();
     let changes = |s: &Side| s.iter().map(|(p, (_, e))| (p.clone(), e.clone())).collect::<Vec<Change>>();
     let (i, w) = (changes(&c.i), changes(&c.w));
-    let i_commit = commit_like(cx, &old.index, &tree_with(cx, base, &i.iter().collect::<Vec<_>>()).await?, &[base]).await?;
+    let i_commit =
+        commit_like(cx, &old.index, &tree_with(cx, base, &i.iter().collect::<Vec<_>>()).await?, &[base]).await?;
     let untracked = match (&old.untracked, &n.untracked) {
-        (Some(o), Some(_)) if !c.u.is_empty() => Some(commit_like(cx, o, &tree_with(cx, o, &c.u.iter().collect::<Vec<_>>()).await?, &[]).await?),
+        (Some(o), Some(_)) if !c.u.is_empty() => {
+            Some(commit_like(cx, o, &tree_with(cx, o, &c.u.iter().collect::<Vec<_>>()).await?, &[]).await?)
+        }
         (o, n) => o.clone().or_else(|| n.clone()),
     };
     let parents: Vec<&str> = [base, i_commit.as_str()].into_iter().chain(untracked.as_deref()).collect();
@@ -182,10 +227,15 @@ async fn fold(cx: &mut WriteCx<'_>, old: &Shape, oid: &str, new: &str, subject: 
     // else, and both's untracked files.
     let (cli, root) = (&cx.api.cli, cx.root);
     let now = shape_of(cli, root, &stash).await?;
-    let differs = |s: &Side| s.iter().filter(|(_, (b, e))| b != e).map(|(p, (_, e))| (p.clone(), e.clone())).collect::<Vec<_>>();
+    let differs =
+        |s: &Side| s.iter().filter(|(_, (b, e))| b != e).map(|(p, (_, e))| (p.clone(), e.clone())).collect::<Vec<_>>();
     let mut u = old.parts.u.clone();
     u.extend(n.parts.u.clone());
-    if read_text(cli, root, &["show", "-s", "--format=%P", &stash]).await? != parents.join(" ") || differs(&now.parts.i) != differs(&c.i) || differs(&now.parts.w) != differs(&c.w) || now.parts.u != u {
+    if read_text(cli, root, &["show", "-s", "--format=%P", &stash]).await? != parents.join(" ")
+        || differs(&now.parts.i) != differs(&c.i)
+        || differs(&now.parts.w) != differs(&c.w)
+        || now.parts.u != u
+    {
         return Err(GbError::other(format!("the combined stash {stash} doesn't hold both")));
     }
     let inv = cx.git_stash(["stash", "store", "-m", subject, stash.as_str()]);
@@ -207,15 +257,30 @@ fn write_moves(cx: &mut WriteCx<'_>, entry: Option<u64>, moves: Vec<StashMove>) 
 /// (`push`, and its checks), then that stash is folded into `into` (`fold`); only once the
 /// combined one is stored and checked do the two go. A file whose changes don't combine is
 /// refused first, nothing changed. Returns the combined stash; `None`: nothing to stash.
-pub(super) async fn add(cx: &mut WriteCx<'_>, into: &str, subject: &str, message: &str, paths: &[String], part: StashPart, entry: Option<u64>) -> Result<Option<String>, GbError> {
+pub(super) async fn add(
+    cx: &mut WriteCx<'_>,
+    into: &str,
+    subject: &str,
+    message: &str,
+    paths: &[String],
+    part: StashPart,
+    entry: Option<u64>,
+) -> Result<Option<String>, GbError> {
     let name = user_message(subject).to_string();
     let (cli, root) = (&cx.api.cli, cx.root);
     if at(cli, root, 0).await.as_deref() != Some(into) {
         return Err(GbError::stale("The latest stash changed; nothing was added"));
     }
     let old = shape_of(cli, root, into).await?;
-    if read_text(cli, root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"]).await.ok().as_deref() != Some(old.base.as_str()) {
-        return Err(GbError::new(GbErrorKind::InvalidInput, format!("\"{name}\" was stashed on another commit (HEAD moved since): stash the changes on their own instead. Nothing changed")));
+    if read_text(cli, root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"]).await.ok().as_deref()
+        != Some(old.base.as_str())
+    {
+        return Err(GbError::new(
+            GbErrorKind::InvalidInput,
+            format!(
+                "\"{name}\" was stashed on another commit (HEAD moved since): stash the changes on their own instead. Nothing changed"
+            ),
+        ));
     }
     let keys = old.parts.paths();
     if !keys.is_empty() {
@@ -226,13 +291,48 @@ pub(super) async fn add(cx: &mut WriteCx<'_>, into: &str, subject: &str, message
         Ok(s) => s,
         Err(e) => {
             // The changes are in a stash of their own, kept: Undo applies it, as a push's.
-            write_moves(cx, entry, vec![StashMove { oid: new, message: new_subject.clone(), created: true, without_index: false, paths: Some(paths.to_vec()), part: Some(part), added: None }])?;
-            return Err(GbError { message: format!("The changes are stashed on their own as \"{}\": they couldn't be added to \"{name}\" ({})", user_message(&new_subject), e.message), ..e });
+            write_moves(
+                cx,
+                entry,
+                vec![StashMove {
+                    oid: new,
+                    message: new_subject.clone(),
+                    created: true,
+                    without_index: false,
+                    paths: Some(paths.to_vec()),
+                    part: Some(part),
+                    added: None,
+                }],
+            )?;
+            return Err(GbError {
+                message: format!(
+                    "The changes are stashed on their own as \"{}\": they couldn't be added to \"{name}\" ({})",
+                    user_message(&new_subject),
+                    e.message
+                ),
+                ..e
+            });
         }
     };
     let moves = vec![
-        StashMove { oid: stash.clone(), message: subject.to_string(), created: true, without_index: false, paths: Some(paths.to_vec()), part: Some(part), added: Some(new.clone()) },
-        StashMove { oid: into.to_string(), message: subject.to_string(), created: false, without_index: false, paths: None, part: None, added: None },
+        StashMove {
+            oid: stash.clone(),
+            message: subject.to_string(),
+            created: true,
+            without_index: false,
+            paths: Some(paths.to_vec()),
+            part: Some(part),
+            added: Some(new.clone()),
+        },
+        StashMove {
+            oid: into.to_string(),
+            message: subject.to_string(),
+            created: false,
+            without_index: false,
+            paths: None,
+            part: None,
+            added: None,
+        },
     ];
     write_moves(cx, entry, moves)?;
     // Both are in the combined stash: one that stays listed is only logged.
@@ -247,7 +347,13 @@ pub(super) async fn add(cx: &mut WriteCx<'_>, into: &str, subject: &str, message
 
 /// An add's undo: the added changes go back into the files (their own stash applied, as a
 /// push's undo), then the replaced stash is stored back on top and the combined one goes.
-pub(super) async fn undo_add(cx: &mut WriteCx<'_>, combined: &StashMove, added: &str, replaced: &StashMove, without_index: bool) -> Result<(), GbError> {
+pub(super) async fn undo_add(
+    cx: &mut WriteCx<'_>,
+    combined: &StashMove,
+    added: &str,
+    replaced: &StashMove,
+    without_index: bool,
+) -> Result<(), GbError> {
     subject_of(&cx.api.cli, cx.root, &combined.oid).await?;
     if apply(cx, added, !without_index).await?.is_some() {
         return Err(GbError::new(GbErrorKind::Conflict, "The stash's changes conflict; it was kept"));

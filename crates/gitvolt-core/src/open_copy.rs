@@ -137,7 +137,13 @@ pub fn clean(cache: &Path, max_age: Duration) -> usize {
     let now = std::time::SystemTime::now();
     let mut removed = 0;
     for e in rd.flatten() {
-        let old = e.metadata().ok().filter(|m| m.is_dir()).and_then(|m| m.modified().ok()).and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > max_age);
+        let old = e
+            .metadata()
+            .ok()
+            .filter(|m| m.is_dir())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age > max_age);
         if old && std::fs::remove_dir_all(e.path()).is_ok() {
             removed += 1;
         }
@@ -182,7 +188,9 @@ mod tests {
         let threads: Vec<_> = (0..16u8)
             .map(|i| {
                 let cache = cache.clone();
-                std::thread::spawn(move || write_copy(&cache, "abc123", "src/app.php", format!("<?php // {i}\n").as_bytes()))
+                std::thread::spawn(move || {
+                    write_copy(&cache, "abc123", "src/app.php", format!("<?php // {i}\n").as_bytes())
+                })
             })
             .collect();
         let results: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();

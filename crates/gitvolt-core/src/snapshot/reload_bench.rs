@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::log::CommandLog;
-use crate::testing::{isolated_git_env, TestRepo};
+use crate::testing::{TestRepo, isolated_git_env};
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -16,7 +16,14 @@ const COMMITS: usize = 20_000;
 const FILES: usize = 50_000;
 const STEPS: usize = 15;
 
-const AUTHORS: [(&str, &str); 6] = [("Mara Quill", "mara@example.com"), ("Tobin Reyes", "tobin@example.com"), ("Ilse Varga", "ilse@example.com"), ("Oren Patel", "oren@example.com"), ("Juno Achebe", "juno@example.com"), ("Pell Sorensen", "pell@example.com")];
+const AUTHORS: [(&str, &str); 6] = [
+    ("Mara Quill", "mara@example.com"),
+    ("Tobin Reyes", "tobin@example.com"),
+    ("Ilse Varga", "ilse@example.com"),
+    ("Oren Patel", "oren@example.com"),
+    ("Juno Achebe", "juno@example.com"),
+    ("Pell Sorensen", "pell@example.com"),
+];
 
 struct Rng(u64);
 
@@ -46,7 +53,11 @@ fn generate(r: &TestRepo) {
         mark += 1;
         time += 60;
         let (name, email) = AUTHORS[rng.below(AUTHORS.len())];
-        let body = if rng.below(3) == 0 { format!("\n\nWhy: the {} path needed it.\nSee !{}\n", rng.below(500), rng.below(900) + 1) } else { String::new() };
+        let body = if rng.below(3) == 0 {
+            format!("\n\nWhy: the {} path needed it.\nSee !{}\n", rng.below(500), rng.below(900) + 1)
+        } else {
+            String::new()
+        };
         let msg = format!("{summary}{body}");
         write!(s, "commit refs/gen/tmp\nmark :{mark}\nauthor {name} <{email}> {time} +0000\ncommitter {name} <{email}> {time} +0000\ndata {}\n{msg}\n", msg.len()).unwrap();
         if let Some(p) = parents.first() {
@@ -103,7 +114,13 @@ fn generate(r: &TestRepo) {
         writeln!(s, "reset refs/tags/v0.{n}\nfrom :{at}").unwrap();
     }
     writeln!(s, "reset refs/remotes/origin/main\nfrom :{main}\nreset refs/heads/main\nfrom :{main}").unwrap();
-    let mut child = Command::new("git").current_dir(r.path()).args(["fast-import", "--quiet"]).envs(isolated_git_env()).stdin(Stdio::piped()).spawn().unwrap();
+    let mut child = Command::new("git")
+        .current_dir(r.path())
+        .args(["fast-import", "--quiet"])
+        .envs(isolated_git_env())
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
     child.stdin.take().unwrap().write_all(&s).unwrap();
     assert!(child.wait().unwrap().success());
     r.git(&["update-ref", "-d", "refs/gen/tmp"]);
@@ -185,13 +202,16 @@ async fn reload_bench() {
         };
         // The app's build has no continuity check; the tests' (and so `build_graph_with_text`
         // here) runs it on every layout.
-        let payload = times.time("4 assemble", || gitvolt_graph::without_continuity_check(|| gitvolt_graph::assemble(&input, &walked.result).unwrap()));
+        let payload = times.time("4 assemble", || {
+            gitvolt_graph::without_continuity_check(|| gitvolt_graph::assemble(&input, &walked.result).unwrap())
+        });
         times.time("4b assemble, with the tests' check", || gitvolt_graph::assemble(&input, &walked.result).unwrap());
         let json = times.time("6 json (whole payload)", || serde_json::to_vec(&payload).unwrap());
         bytes = json.len();
         // What a tab holding the last payload is sent instead: one commit on top.
         let delta = times.time("8 delta diff", || gitvolt_graph::diff_payloads(&last, &payload, 1, 2));
-        let json = times.time("9 json (delta)", || serde_json::to_vec(&gitvolt_graph::GraphReply::Delta(delta)).unwrap());
+        let json =
+            times.time("9 json (delta)", || serde_json::to_vec(&gitvolt_graph::GraphReply::Delta(delta)).unwrap());
         delta_bytes = json.len();
         // And the whole of it, after another step.
         step(&r, 2 * i + 1);
@@ -229,17 +249,35 @@ async fn rebase_stream_bench() {
         r.git(&["commit", "-q", "-m", &format!("Stream step {i}")]);
     }
     let data = tempfile::tempdir().unwrap();
-    let api = Api::new(GitCli::new(Arc::new(CommandLog::new(5000))).with_env(isolated_git_env()), None).with_data_dir(data.path().to_path_buf());
+    let api = Api::new(GitCli::new(Arc::new(CommandLog::new(5000))).with_env(isolated_git_env()), None)
+        .with_data_dir(data.path().to_path_buf());
     let path = canonical(r.path()).display().to_string();
     let id = api.dispatch(Request::OpenRepo { path: path.clone() }).await.unwrap()["id"].as_u64().unwrap() as u32;
     // Watched, as the active tab is: a graph read takes the watcher's status, no `git status`.
     api.dispatch(Request::WatchRepo { repo: id }).await.unwrap();
-    let graph = |since: u32| Request::Graph { repo: id, limit: None, pin: None, rescan: None, active: None, view: None, since: Some(since) };
+    let graph = |since: u32| Request::Graph {
+        repo: id,
+        limit: None,
+        pin: None,
+        rescan: None,
+        active: None,
+        view: None,
+        since: Some(since),
+    };
     let first = api.dispatch(graph(0)).await.unwrap();
     let mut version = first["version"].as_u64().unwrap() as u32;
     let mut rx = api.subscribe();
     let started = Instant::now();
-    let run = api.dispatch(Request::Integrate { repo: id, worktree: path, kind: IntegrateKind::Rebase, target: "main".into(), update_refs: Some(false), expect: Default::default(), ff_only: None, confirm: Default::default() });
+    let run = api.dispatch(Request::Integrate {
+        repo: id,
+        worktree: path,
+        kind: IntegrateKind::Rebase,
+        target: "main".into(),
+        update_refs: Some(false),
+        expect: Default::default(),
+        ff_only: None,
+        confirm: Default::default(),
+    });
     tokio::pin!(run);
     let (mut events, mut reads, mut deltas, mut bytes, mut read_ms) = (0, 0, 0, 0, Vec::new());
     let mut heads: Vec<String> = vec![];
@@ -267,7 +305,11 @@ async fn rebase_stream_bench() {
             deltas += usize::from(reply["kind"] == "delta");
             bytes += reply.to_string().len();
             version = reply["version"].as_u64().unwrap() as u32;
-            let head = if reply["kind"] == "delta" { &reply["rest"]["head"]["target"] } else { &reply["graph"]["head"]["target"] };
+            let head = if reply["kind"] == "delta" {
+                &reply["rest"]["head"]["target"]
+            } else {
+                &reply["graph"]["head"]["target"]
+            };
             if let Some(h) = head.as_str()
                 && heads.last().map(String::as_str) != Some(h)
             {

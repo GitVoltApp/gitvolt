@@ -3,7 +3,7 @@ use crate::testing::TestRepo;
 #[cfg(unix)] // used by Unix-only tests
 use crate::{
     log::CommandLog,
-    testing::{isolated_git_env, GpgHome},
+    testing::{GpgHome, isolated_git_env},
 };
 #[cfg(unix)]
 use std::sync::Arc;
@@ -16,7 +16,10 @@ fn cli() -> GitCli {
 #[test]
 fn maps_every_status_letter() {
     let v = parse_signature_status(b"G\0a@x\0SHA256:k\0SHA256:k\0fully\n", "", true);
-    assert_eq!((v.kind, v.signer.as_str(), v.trust.as_str(), v.detail), (SignatureKind::Verified, "a@x", "fully", None));
+    assert_eq!(
+        (v.kind, v.signer.as_str(), v.trust.as_str(), v.detail),
+        (SignatureKind::Verified, "a@x", "fully", None)
+    );
     let u = parse_signature_status(b"U\0\0K\0K\0undefined\n", "", true);
     assert_eq!((u.kind, u.trust.as_str()), (SignatureKind::Unverified, ""));
     assert_eq!(parse_signature_status(b"B\0\0\0\0\n", "", true).kind, SignatureKind::Bad);
@@ -24,7 +27,11 @@ fn maps_every_status_letter() {
     assert_eq!(parse_signature_status(b"X\0\0\0\0\n", "", true).kind, SignatureKind::Expired);
     assert_eq!(parse_signature_status(b"Y\0\0\0\0\n", "", true).kind, SignatureKind::Expired);
     assert_eq!(parse_signature_status(b"E\0\0\0\0\n", "", true).kind, SignatureKind::UnknownKey);
-    let n = parse_signature_status(b"N\0\0\0\0undefined\n", "error: gpg.ssh.allowedSignersFile needs to be configured and exist for ssh signature verification\n", true);
+    let n = parse_signature_status(
+        b"N\0\0\0\0undefined\n",
+        "error: gpg.ssh.allowedSignersFile needs to be configured and exist for ssh signature verification\n",
+        true,
+    );
     assert_eq!(n.kind, SignatureKind::UnknownKey);
     assert!(n.detail.unwrap().starts_with("gpg.ssh.allowedSignersFile"));
     assert_eq!(parse_signature_status(b"N\0\0\0\0undefined\n", "", false).kind, SignatureKind::Unsigned);
@@ -48,8 +55,12 @@ async fn gpg_signatures_are_verified_by_git() {
     }
     let public = maker.gpg(&["--export"]).stdout;
     let mut import = std::process::Command::new("gpg")
-        .arg("--homedir").arg(reader.home()).args(["--batch", "--import"])
-        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+        .arg("--homedir")
+        .arg(reader.home())
+        .args(["--batch", "--import"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .spawn()
         .unwrap();
     std::io::Write::write_all(import.stdin.as_mut().unwrap(), &public).unwrap();
@@ -94,7 +105,11 @@ async fn ssh_signatures_are_verified_by_git() {
     r.git(&["config", "gpg.format", "ssh"]);
     let (key, other) = (r.root().join("key"), r.root().join("other"));
     for (k, comment) in [(&key, "trusted"), (&other, "stranger")] {
-        let out = std::process::Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f"]).arg(k).output().unwrap();
+        let out = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f"])
+            .arg(k)
+            .output()
+            .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
     let sign = |k: &std::path::Path, msg: &str| {
@@ -112,12 +127,19 @@ async fn ssh_signatures_are_verified_by_git() {
     assert_eq!(unconfigured.kind, SignatureKind::UnknownKey, "signed, but git can't verify without allowed signers");
 
     let allowed = r.root().join("allowed_signers");
-    std::fs::write(&allowed, format!("ada@example.com {}", std::fs::read_to_string(key.with_extension("pub")).unwrap())).unwrap();
+    std::fs::write(
+        &allowed,
+        format!("ada@example.com {}", std::fs::read_to_string(key.with_extension("pub")).unwrap()),
+    )
+    .unwrap();
     r.git(&["config", "gpg.ssh.allowedSignersFile", allowed.to_str().unwrap()]);
     let ok = signature_status(&cli, r.path(), r.root(), trusted, true).await.unwrap();
     assert_eq!((ok.kind, ok.signer.as_str()), (SignatureKind::Verified, "ada@example.com"));
     assert!(ok.key.starts_with("SHA256:"));
-    assert_eq!(signature_status(&cli, r.path(), r.root(), stranger, true).await.unwrap().kind, SignatureKind::Unverified);
+    assert_eq!(
+        signature_status(&cli, r.path(), r.root(), stranger, true).await.unwrap().kind,
+        SignatureKind::Unverified
+    );
 
     let before = cli.log().entries().len();
     let base = ObjectId::from_hex(r.git(&["rev-parse", "HEAD~2"]).as_bytes()).unwrap();
@@ -146,10 +168,16 @@ fn reads_gpg_status_lines_as_git_does() {
     assert_eq!(fmt(&format!("{good}[GNUPG:] TRUST_ULTIMATE 0 pgp\n")), "G|Ada <ada@x>|0123456789ABCDEF|FPR1|ultimate");
     assert_eq!(fmt(&format!("{good}[GNUPG:] TRUST_FULLY\n")), "G|Ada <ada@x>|0123456789ABCDEF|FPR1|fully");
     assert_eq!(fmt(&format!("{good}[GNUPG:] TRUST_MARGINAL 0 pgp\n")), "G|Ada <ada@x>|0123456789ABCDEF|FPR1|marginal");
-    assert_eq!(fmt(&format!("{good}[GNUPG:] TRUST_UNDEFINED 0 pgp\n")), "U|Ada <ada@x>|0123456789ABCDEF|FPR1|undefined");
+    assert_eq!(
+        fmt(&format!("{good}[GNUPG:] TRUST_UNDEFINED 0 pgp\n")),
+        "U|Ada <ada@x>|0123456789ABCDEF|FPR1|undefined"
+    );
     assert_eq!(fmt(&format!("{good}[GNUPG:] TRUST_NEVER 0 pgp\n")), "U|Ada <ada@x>|0123456789ABCDEF|FPR1|never");
     assert_eq!(fmt(good), "U|Ada <ada@x>|0123456789ABCDEF|FPR1|undefined", "no trust line: undefined");
-    assert_eq!(fmt("[GNUPG:] ERRSIG B5690EEEBB952194 1 8 00 1791034685 9 -\n[GNUPG:] NO_PUBKEY B5690EEEBB952194\n"), "E||B5690EEEBB952194||undefined");
+    assert_eq!(
+        fmt("[GNUPG:] ERRSIG B5690EEEBB952194 1 8 00 1791034685 9 -\n[GNUPG:] NO_PUBKEY B5690EEEBB952194\n"),
+        "E||B5690EEEBB952194||undefined"
+    );
     assert_eq!(fmt("[GNUPG:] BADSIG 0123456789ABCDEF Ada <ada@x>\n"), "B|Ada <ada@x>|0123456789ABCDEF||undefined");
     assert_eq!(fmt("[GNUPG:] EXPKEYSIG 0123456789ABCDEF Ada <ada@x>\n"), "Y|Ada <ada@x>|0123456789ABCDEF||undefined");
     assert_eq!(fmt("[GNUPG:] REVKEYSIG 0123456789ABCDEF Ada <ada@x>\n"), "R|Ada <ada@x>|0123456789ABCDEF||undefined");
@@ -163,10 +191,18 @@ fn reads_gpg_status_lines_as_git_does() {
 /// `gpg.program` wrapper that signs (and verifies) as of a little later.
 #[cfg(unix)] // helper of Unix-only tests
 fn past_key(home: &GpgHome, uid: &str, expire: &str) -> PathBuf {
-    let made = home.gpg(&["--faked-system-time", "20200101T000000!", "--quick-generate-key", uid, "ed25519", "sign", expire]);
+    let made =
+        home.gpg(&["--faked-system-time", "20200101T000000!", "--quick-generate-key", uid, "ed25519", "sign", expire]);
     assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
     let wrapper = home.home().parent().unwrap().join("gpg-past.sh");
-    std::fs::write(&wrapper, format!("#!/bin/sh\nexec gpg --homedir {} --faked-system-time 20200601T000000! \"$@\"\n", crate::platform::fs::to_git_path(home.home()))).unwrap();
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nexec gpg --homedir {} --faked-system-time 20200601T000000! \"$@\"\n",
+            crate::platform::fs::to_git_path(home.home())
+        ),
+    )
+    .unwrap();
     crate::platform::fs::set_mode(&wrapper, 0o755).unwrap();
     wrapper
 }
@@ -233,13 +269,29 @@ async fn direct_gpg_verification_matches_git() {
     std::fs::write(&public2, maker.gpg(&["--export"]).stdout).unwrap();
     assert!(marginal.gpg(&["--import", public2.to_str().unwrap()]).status.success());
     std::fs::write(marginal.home().join("trust.txt"), format!("{fpr}:4:\n")).unwrap();
-    assert!(marginal.gpg(&["--import-ownertrust", marginal.home().join("trust.txt").to_str().unwrap()]).status.success());
+    assert!(
+        marginal.gpg(&["--import-ownertrust", marginal.home().join("trust.txt").to_str().unwrap()]).status.success()
+    );
     let direct_trust = marginal.home().parent().unwrap().join("gpg-direct.sh");
-    std::fs::write(&direct_trust, format!("#!/bin/sh\nexec gpg --homedir {} --trust-model direct \"$@\"\n", crate::platform::fs::to_git_path(marginal.home()))).unwrap();
+    std::fs::write(
+        &direct_trust,
+        format!(
+            "#!/bin/sh\nexec gpg --homedir {} --trust-model direct \"$@\"\n",
+            crate::platform::fs::to_git_path(marginal.home())
+        ),
+    )
+    .unwrap();
     crate::platform::fs::set_mode(&direct_trust, 0o755).unwrap();
 
     let cli = cli();
-    let cases = [(&maker.program, good, SignatureKind::Verified), (&reader.program, good, SignatureKind::Unverified), (&direct_trust, good, SignatureKind::Verified), (&stranger.program, good, SignatureKind::UnknownKey), (&maker.program, tampered, SignatureKind::Bad), (&old.program, expired, SignatureKind::Expired)];
+    let cases = [
+        (&maker.program, good, SignatureKind::Verified),
+        (&reader.program, good, SignatureKind::Unverified),
+        (&direct_trust, good, SignatureKind::Verified),
+        (&stranger.program, good, SignatureKind::UnknownKey),
+        (&maker.program, tampered, SignatureKind::Bad),
+        (&old.program, expired, SignatureKind::Expired),
+    ];
     for (program, id, want) in cases {
         r.git(&["config", "gpg.program", program.to_str().unwrap()]);
         let before = cli.log().entries().len();
@@ -253,9 +305,17 @@ async fn direct_gpg_verification_matches_git() {
         if *program == direct_trust {
             assert_eq!(direct.trust, "marginal", "git counts a marginally valid key as good, and so do we");
         }
-        assert_eq!((direct.kind, &direct.signer, &direct.key, &direct.fingerprint, &direct.trust), (via_git.kind, &via_git.signer, &via_git.key, &via_git.fingerprint, &via_git.trust), "{want:?}");
+        assert_eq!(
+            (direct.kind, &direct.signer, &direct.key, &direct.fingerprint, &direct.trust),
+            (via_git.kind, &via_git.signer, &via_git.key, &via_git.fingerprint, &via_git.trust),
+            "{want:?}"
+        );
     }
-    let leftovers = std::fs::read_dir(r.root()).unwrap().filter_map(Result::ok).filter(|e| e.file_name().to_string_lossy().starts_with("signature-")).count();
+    let leftovers = std::fs::read_dir(r.root())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("signature-"))
+        .count();
     assert_eq!(leftovers, 0, "the signature files are removed");
 }
 
@@ -299,7 +359,9 @@ fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
 fn pgp_signed_commit(r: &TestRepo) -> ObjectId {
     let raw = r.git(&["cat-file", "commit", "HEAD"]);
     let (head, msg) = raw.split_once("\n\n").unwrap();
-    let signed = format!("{head}\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n iHUEABYKAB0WIQ==\n -----END PGP SIGNATURE-----\n\n{msg}\n");
+    let signed = format!(
+        "{head}\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n iHUEABYKAB0WIQ==\n -----END PGP SIGNATURE-----\n\n{msg}\n"
+    );
     commit_object(r, signed.as_bytes())
 }
 
@@ -349,7 +411,9 @@ fn the_gpg_program_is_the_last_one_git_would_read() {
     // Isolated: the user's own global config never decides the answer.
     let mut only_repo = gix::open::Permissions::isolated();
     only_repo.config.includes = true;
-    let program = |include: Option<&Path>| gpg_program(&gix::open_opts(r.path(), gix::open::Options::default().permissions(only_repo)).unwrap(), include);
+    let program = |include: Option<&Path>| {
+        gpg_program(&gix::open_opts(r.path(), gix::open::Options::default().permissions(only_repo)).unwrap(), include)
+    };
     assert_eq!(program(None), PathBuf::from("gpg"));
     r.git(&["config", "gpg.openpgp.program", "/opt/first"]);
     r.git(&["config", "gpg.program", "/opt/second"]);
@@ -362,7 +426,11 @@ fn the_gpg_program_is_the_last_one_git_would_read() {
     let nested = r.root().join("nested.config");
     std::fs::write(&nested, "[gpg]\n\tprogram = /opt/profile-nested\n").unwrap();
     std::fs::write(&profile, format!("[include]\n\tpath = {}\n", crate::platform::fs::to_git_path(&nested))).unwrap();
-    assert_eq!(program(Some(&profile)), PathBuf::from("/opt/profile-nested"), "the profile include (and its includes) last");
+    assert_eq!(
+        program(Some(&profile)),
+        PathBuf::from("/opt/profile-nested"),
+        "the profile include (and its includes) last"
+    );
 }
 
 #[test]

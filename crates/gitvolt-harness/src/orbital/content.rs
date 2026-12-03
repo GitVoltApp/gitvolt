@@ -17,7 +17,9 @@ impl Render for Content<'_> {
     fn render(&self, path: &str, snap: &Snapshot) -> Option<Rc<[u8]>> {
         match path {
             "Cargo.toml" => return releases::render_cargo(snap).map(|s| Rc::from(s.into_bytes())),
-            "CHANGELOG.md" => return releases::render_changelog(snap, &self.sections.borrow()).map(|s| Rc::from(s.into_bytes())),
+            "CHANGELOG.md" => {
+                return releases::render_changelog(snap, &self.sections.borrow()).map(|s| Rc::from(s.into_bytes()));
+            }
             _ => {}
         }
         if let Some(Value::Bytes(b)) = snap.get(path) {

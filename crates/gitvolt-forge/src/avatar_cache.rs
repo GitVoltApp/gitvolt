@@ -2,7 +2,9 @@
 //! `<dir>/<sha256(email)>.<ext>` plus `index.json`. Found avatars stay 7 days and "none"
 //! answers 1 day. Network errors are never cached (the caller doesn't store them).
 
-use crate::gravatar::{email_key, ensure_private_dir, image_ext, now, payload, write_atomic, FOUND_TTL_SECS, MISSING_TTL_SECS};
+use crate::gravatar::{
+    FOUND_TTL_SECS, MISSING_TTL_SECS, email_key, ensure_private_dir, image_ext, now, payload, write_atomic,
+};
 use crate::http::HttpClient;
 use gitvolt_core::avatar::AvatarPayload;
 use gitvolt_core::error::GbError;
@@ -51,7 +53,12 @@ pub fn payload_of(content_type: &str, bytes: &[u8]) -> Option<AvatarPayload> {
 
 /// The picture at `url` (a forge's `avatar_url`, already allowed by the caller), through the
 /// host's cache keyed by the URL: `HttpClient::get_image`'s size cap, redirect and token rules.
-pub async fn image_at(http: &HttpClient, cache: Option<&DiskAvatarCache>, url: &str, own_origin: &str) -> Result<Option<AvatarPayload>, GbError> {
+pub async fn image_at(
+    http: &HttpClient,
+    cache: Option<&DiskAvatarCache>,
+    url: &str,
+    own_origin: &str,
+) -> Result<Option<AvatarPayload>, GbError> {
     let key = format!("url:{url}");
     if let Some(cache) = cache {
         match cache.lookup(&key) {
@@ -98,7 +105,10 @@ impl DiskAvatarCache {
     /// The index from disk, without entries that are malformed (a bad key or extension, which
     /// would name files outside the cache) or expired; expired images are deleted.
     fn load(&self) -> HashMap<String, Entry> {
-        let all: HashMap<String, Entry> = std::fs::read(self.dir.join("index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let all: HashMap<String, Entry> = std::fs::read(self.dir.join("index.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
         let t = now();
         let mut kept = HashMap::new();
         for (k, e) in all {
@@ -167,7 +177,8 @@ impl DiskAvatarCache {
 
     fn store_found_hashed(&self, key: &str, content_type: &str, bytes: &[u8]) -> Option<AvatarPayload> {
         let ext = image_ext(content_type, bytes)?;
-        let written = ensure_private_dir(&self.dir).and_then(|_| write_atomic(&self.dir.join(format!("{key}.{ext}")), bytes));
+        let written =
+            ensure_private_dir(&self.dir).and_then(|_| write_atomic(&self.dir.join(format!("{key}.{ext}")), bytes));
         if let Err(e) = written {
             tracing::warn!("forge avatar not cached: {e}");
         } else {
@@ -215,8 +226,18 @@ mod tests {
     #[tokio::test]
     async fn a_linked_picture_that_isnt_an_image_is_none_for_a_while() {
         use crate::test_server::{Canned, TestServer};
-        let s = TestServer::start(|_, _| Canned { status: 200, headers: vec![("Content-Type".into(), "text/html".into())], body: b"<html>".to_vec() });
-        let http = HttpClient::new(crate::http::ClientConfig { host: "h".into(), api_base: format!("{}/api", s.base), token: None, headers: vec![], timeout: std::time::Duration::from_secs(5) });
+        let s = TestServer::start(|_, _| Canned {
+            status: 200,
+            headers: vec![("Content-Type".into(), "text/html".into())],
+            body: b"<html>".to_vec(),
+        });
+        let http = HttpClient::new(crate::http::ClientConfig {
+            host: "h".into(),
+            api_base: format!("{}/api", s.base),
+            token: None,
+            headers: vec![],
+            timeout: std::time::Duration::from_secs(5),
+        });
         let dir = tempfile::tempdir().unwrap();
         let cache = DiskAvatarCache::new(dir.path().join("h"));
         let url = format!("{}/uploads/a.png", s.base);
@@ -288,7 +309,10 @@ mod tests {
         assert_eq!(payload_of("", b"GIF89a....").unwrap().mime, "image/gif");
         assert_eq!(payload_of("binary/octet-stream", b"\xff\xd8\xff\xe0").unwrap().mime, "image/jpeg");
         assert_eq!(payload_of("application/octet-stream", b"RIFF\x10\0\0\0WEBPVP8 ").unwrap().mime, "image/webp");
-        assert!(payload_of("application/octet-stream", b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>").is_none(), "never an SVG");
+        assert!(
+            payload_of("application/octet-stream", b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>").is_none(),
+            "never an SVG"
+        );
         assert!(payload_of("text/html", png).is_none(), "only a generic type is sniffed");
         let dir = tempfile::tempdir().unwrap();
         let cache = DiskAvatarCache::new(dir.path().to_path_buf());

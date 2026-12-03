@@ -183,19 +183,55 @@ pub fn classify_stderr(stderr: &str) -> GbErrorKind {
         (IndexLocked, &[".lock': File exists"]),
         // "stale info" is a force-with-lease rejection: the remote ref moved.
         (RefMoved, &["but expected", "cannot lock ref", "(stale info)"]),
-        (AuthFailed, &["Authentication failed", "could not read Username", "could not read Password", "Permission denied (publickey", "terminal prompts disabled", "HTTP Basic: Access denied"]),
-        (NonFastForward, &["Not possible to fast-forward", "non-fast-forward", "Diverging branches can't be fast-forwarded", "(fetch first)", "is not fully merged"]),
-        (Conflict, &["CONFLICT (", "Merge conflict", "needs merge", "resolve your current index first", "Conflicts in index"]),
+        (
+            AuthFailed,
+            &[
+                "Authentication failed",
+                "could not read Username",
+                "could not read Password",
+                "Permission denied (publickey",
+                "terminal prompts disabled",
+                "HTTP Basic: Access denied",
+            ],
+        ),
+        (
+            NonFastForward,
+            &[
+                "Not possible to fast-forward",
+                "non-fast-forward",
+                "Diverging branches can't be fast-forwarded",
+                "(fetch first)",
+                "is not fully merged",
+            ],
+        ),
+        (
+            Conflict,
+            &["CONFLICT (", "Merge conflict", "needs merge", "resolve your current index first", "Conflicts in index"],
+        ),
         // `read-tree -m -u` (undo's Rewind) refusing over local changes: "Entry 'a' not uptodate. Cannot merge."
-        (DirtyWorktree, &["would be overwritten by", "Please commit your changes or stash them", "untracked working tree files would be overwritten", "not uptodate. Cannot merge"]),
+        (
+            DirtyWorktree,
+            &[
+                "would be overwritten by",
+                "Please commit your changes or stash them",
+                "untracked working tree files would be overwritten",
+                "not uptodate. Cannot merge",
+            ],
+        ),
         (InvalidInput, &["is already checked out at", "is already used by worktree at", "nothing to commit"]),
-        (NotFound, &["not a git repository", "unknown revision", "did not match any file(s) known to git", "bad revision", "does not appear to be a git repository", "There is no tracking information"]),
+        (
+            NotFound,
+            &[
+                "not a git repository",
+                "unknown revision",
+                "did not match any file(s) known to git",
+                "bad revision",
+                "does not appear to be a git repository",
+                "There is no tracking information",
+            ],
+        ),
     ];
-    RULES
-        .iter()
-        .find(|(_, needles)| needles.iter().any(|n| stderr.contains(n)))
-        .map(|(kind, _)| *kind)
-        .unwrap_or(Other)
+    RULES.iter().find(|(_, needles)| needles.iter().any(|n| stderr.contains(n))).map(|(kind, _)| *kind).unwrap_or(Other)
 }
 
 #[cfg(test)]
@@ -226,8 +262,17 @@ mod tests {
 
     #[test]
     fn serializes_camel_case() {
-        let e = GbError { kind: GbErrorKind::NotFound, message: "m".into(), command_id: Some(3), stderr: None, detail: None };
-        assert_eq!(serde_json::to_string(&e).unwrap(), r#"{"kind":"NotFound","message":"m","commandId":3,"stderr":null}"#);
+        let e = GbError {
+            kind: GbErrorKind::NotFound,
+            message: "m".into(),
+            command_id: Some(3),
+            stderr: None,
+            detail: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&e).unwrap(),
+            r#"{"kind":"NotFound","message":"m","commandId":3,"stderr":null}"#
+        );
     }
 
     #[test]
@@ -235,7 +280,10 @@ mod tests {
         use GbErrorKind::*;
         let cases = [
             ("Conflicts in index. Try without --index.", Conflict),
-            ("error: The following untracked working tree files would be overwritten by checkout:\n\ta.txt", DirtyWorktree),
+            (
+                "error: The following untracked working tree files would be overwritten by checkout:\n\ta.txt",
+                DirtyWorktree,
+            ),
             ("fatal: 'feature/x' is already checked out at '/r/wt-x'", InvalidInput),
             ("fatal: 'feature/x' is already used by worktree at '/r/wt-x'", InvalidInput),
             ("error: the branch 'feature/x' is not fully merged.", NonFastForward),
@@ -252,13 +300,17 @@ mod tests {
 
     #[test]
     fn the_detail_is_tagged_and_omitted_when_absent() {
-        let e = GbError::new(GbErrorKind::HookFailed, "lint failed").with_detail(ErrorDetail::Hook { hook: "pre-commit".into() });
+        let e = GbError::new(GbErrorKind::HookFailed, "lint failed")
+            .with_detail(ErrorDetail::Hook { hook: "pre-commit".into() });
         assert_eq!(
             serde_json::to_value(&e).unwrap(),
             serde_json::json!({"kind": "HookFailed", "message": "lint failed", "commandId": null, "stderr": null, "detail": {"kind": "hook", "hook": "pre-commit"}})
         );
         let lock = ErrorDetail::IndexLock { path: "/r/.git/index.lock".into(), mtime_ms: 5, ino: 6, dev: 7 };
-        assert_eq!(serde_json::to_value(&lock).unwrap(), serde_json::json!({"kind": "indexLock", "path": "/r/.git/index.lock", "mtimeMs": 5, "ino": 6, "dev": 7}));
+        assert_eq!(
+            serde_json::to_value(&lock).unwrap(),
+            serde_json::json!({"kind": "indexLock", "path": "/r/.git/index.lock", "mtimeMs": 5, "ino": 6, "dev": 7})
+        );
         assert!(serde_json::to_value(GbError::other("x")).unwrap().get("detail").is_none());
     }
 
@@ -282,18 +334,28 @@ mod tests {
         let e = GbError::checked_out_elsewhere("feature/x", "../shop-feature-x");
         assert_eq!(e.kind, GbErrorKind::InvalidInput);
         assert_eq!(e.message, "feature/x is checked out in ../shop-feature-x.");
-        assert_eq!(serde_json::to_value(&e).unwrap()["detail"], serde_json::json!({"kind": "checkedOutElsewhere", "branch": "feature/x", "worktree": "../shop-feature-x"}));
+        assert_eq!(
+            serde_json::to_value(&e).unwrap()["detail"],
+            serde_json::json!({"kind": "checkedOutElsewhere", "branch": "feature/x", "worktree": "../shop-feature-x"})
+        );
         let d = ErrorDetail::ResetDiscards { branch: "main".into(), to: "a1b2c3".into(), files: 4 };
-        assert_eq!(serde_json::to_value(&d).unwrap(), serde_json::json!({"kind": "resetDiscards", "branch": "main", "to": "a1b2c3", "files": 4}));
+        assert_eq!(
+            serde_json::to_value(&d).unwrap(),
+            serde_json::json!({"kind": "resetDiscards", "branch": "main", "to": "a1b2c3", "files": 4})
+        );
     }
     #[test]
     fn the_restore_detail_serializes_for_the_ui() {
         let d = ErrorDetail::RestoreOverChanges { path: "src/a b.txt".into() };
-        assert_eq!(serde_json::to_value(&d).unwrap(), serde_json::json!({"kind": "restoreOverChanges", "path": "src/a b.txt"}));
+        assert_eq!(
+            serde_json::to_value(&d).unwrap(),
+            serde_json::json!({"kind": "restoreOverChanges", "path": "src/a b.txt"})
+        );
     }
     #[test]
     fn rate_limited_errors_carry_until_when() {
-        let e = GbError::new(GbErrorKind::RateLimited, "x").with_detail(ErrorDetail::RateLimited { until: 1_791_115_200 });
+        let e =
+            GbError::new(GbErrorKind::RateLimited, "x").with_detail(ErrorDetail::RateLimited { until: 1_791_115_200 });
         let v = serde_json::to_value(&e).unwrap();
         assert_eq!(v["kind"], "RateLimited");
         assert_eq!(v["detail"], serde_json::json!({"kind": "rateLimited", "until": 1_791_115_200i64}));

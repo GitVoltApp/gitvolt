@@ -1,9 +1,9 @@
 //! What rules match a unit on, from the loaded window, and which units reach each commit.
 
+use crate::Oid;
 use crate::input::WorktreeIn;
 use crate::presets::BranchUnit;
 use crate::walk::CommitMeta;
-use crate::Oid;
 use std::collections::{HashMap, HashSet};
 
 /// One unit's facts, within the loaded commits.
@@ -46,7 +46,12 @@ impl ReachSets {
 
     /// The units reaching `commit`, ascending.
     pub(crate) fn units_reaching(&self, commit: usize) -> impl Iterator<Item = usize> + '_ {
-        self.bits.get(commit).into_iter().flatten().enumerate().flat_map(|(w, &word)| (0..64).filter(move |b| word >> b & 1 == 1).map(move |b| w * 64 + b))
+        self.bits
+            .get(commit)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .flat_map(|(w, &word)| (0..64).filter(move |b| word >> b & 1 == 1).map(move |b| w * 64 + b))
     }
 
     pub(crate) fn trunk_reachable(&self, commit: usize) -> bool {
@@ -61,7 +66,15 @@ impl ReachSets {
 /// children. Tips and parents outside the window count for nothing. `me`: who "me" is (emails or
 /// names, any case); `open`: the full name of the branch the tab's worktree has checked out. How
 /// old a tip is is `decide`'s to judge, against the spec's `now`.
-pub(crate) fn unit_facts(units: &[BranchUnit], trunk: &[bool], commits: &[CommitMeta], index: &HashMap<Oid, usize>, worktrees: &[WorktreeIn], open: Option<&str>, me: &[String]) -> Facts {
+pub(crate) fn unit_facts(
+    units: &[BranchUnit],
+    trunk: &[bool],
+    commits: &[CommitMeta],
+    index: &HashMap<Oid, usize>,
+    worktrees: &[WorktreeIn],
+    open: Option<&str>,
+    me: &[String],
+) -> Facts {
     let words = units.len().div_ceil(64);
     let mut trunk_reach = vec![false; commits.len()];
     let mut bits: Vec<Vec<u64>> = vec![Vec::new(); commits.len()];
@@ -117,7 +130,9 @@ pub(crate) fn unit_facts(units: &[BranchUnit], trunk: &[bool], commits: &[Commit
             let loaded = || u.tips.iter().filter_map(|t| index.get(t).copied());
             UnitFacts {
                 trunk,
-                checked_out: worktrees.iter().any(|w| w.branch.as_deref().and_then(|b| b.strip_prefix("refs/heads/")) == Some(u.name.as_str())),
+                checked_out: worktrees
+                    .iter()
+                    .any(|w| w.branch.as_deref().and_then(|b| b.strip_prefix("refs/heads/")) == Some(u.name.as_str())),
                 open: open.and_then(|b| b.strip_prefix("refs/heads/")) == Some(u.name.as_str()),
                 local: u.has_local,
                 tip_time: loaded().map(|c| commits[c].committer_time).max(),
@@ -139,7 +154,13 @@ pub(crate) mod tests {
 
     /// The units of `refs` and their facts over `commits` (newest first, children before
     /// parents), with `pinned` the trunk's refs, the tab showing the main worktree.
-    pub(crate) fn facts_for(refs: Vec<RefIn>, worktrees: &[WorktreeIn], commits: &[CommitMeta], pinned: &[&str], me: &[&str]) -> (Vec<BranchUnit>, Facts) {
+    pub(crate) fn facts_for(
+        refs: Vec<RefIn>,
+        worktrees: &[WorktreeIn],
+        commits: &[CommitMeta],
+        pinned: &[&str],
+        me: &[&str],
+    ) -> (Vec<BranchUnit>, Facts) {
         let units = branch_units(&crate::input::RefsIn { refs, ..Default::default() });
         let trunk = trunk_flags(&units, &pinned.iter().map(|p| p.to_string()).collect::<Vec<_>>(), &[]);
         let index = commits.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
@@ -160,7 +181,12 @@ pub(crate) mod tests {
     #[test]
     fn own_commits_stop_at_the_trunk() {
         // main: 1 ← 2; x from 1: 3 ← 4.
-        let commits = [commit(4, &[3], 400, "ada@example.com", "X two"), commit(3, &[1], 300, "ada@example.com", "X one"), commit(2, &[1], 200, "bo@example.com", "Main"), commit(1, &[], 100, "bo@example.com", "Initial commit")];
+        let commits = [
+            commit(4, &[3], 400, "ada@example.com", "X two"),
+            commit(3, &[1], 300, "ada@example.com", "X one"),
+            commit(2, &[1], 200, "bo@example.com", "Main"),
+            commit(1, &[], 100, "bo@example.com", "Initial commit"),
+        ];
         let (units, facts) = facts_for(vec![local("main", 2), local("x", 4)], &[], &commits, &["refs/heads/main"], &[]);
         let x = of(&units, &facts, "x");
         assert_eq!(x.authors, set(&["ada@example.com", "ada"]));
@@ -174,19 +200,32 @@ pub(crate) mod tests {
     #[test]
     fn a_merged_branch_is_merged_and_keeps_its_authors_out() {
         // main: 1 ← 2 ← 5 (merging x: 3 ← 4, from 1).
-        let commits = [commit(5, &[2, 4], 500, "bo@example.com", "Merge branch 'x'"), commit(4, &[3], 400, "ada@example.com", "X two"), commit(3, &[1], 300, "ada@example.com", "X one"), commit(2, &[1], 200, "bo@example.com", "Main"), commit(1, &[], 100, "bo@example.com", "Initial commit")];
+        let commits = [
+            commit(5, &[2, 4], 500, "bo@example.com", "Merge branch 'x'"),
+            commit(4, &[3], 400, "ada@example.com", "X two"),
+            commit(3, &[1], 300, "ada@example.com", "X one"),
+            commit(2, &[1], 200, "bo@example.com", "Main"),
+            commit(1, &[], 100, "bo@example.com", "Initial commit"),
+        ];
         let (units, facts) = facts_for(vec![local("main", 5), local("x", 4)], &[], &commits, &["refs/heads/main"], &[]);
         let x = of(&units, &facts, "x");
         assert!(x.merged);
         assert!(x.authors.is_empty(), "all its commits are the trunk's");
-        assert!((0..commits.len()).all(|c| facts.reach.trunk_reachable(c) && facts.reach.units_reaching(c).count() == 0));
+        assert!(
+            (0..commits.len()).all(|c| facts.reach.trunk_reachable(c) && facts.reach.units_reaching(c).count() == 0)
+        );
     }
 
     #[test]
     fn a_stacked_branch_counts_the_commits_below_it() {
         // main: 1; x: 2 by ada; y on x: 3 by cy.
-        let commits = [commit(3, &[2], 300, "cy@example.com", "Y"), commit(2, &[1], 200, "ada@example.com", "X"), commit(1, &[], 100, "bo@example.com", "Initial commit")];
-        let (units, facts) = facts_for(vec![local("main", 1), local("x", 2), local("y", 3)], &[], &commits, &["refs/heads/main"], &[]);
+        let commits = [
+            commit(3, &[2], 300, "cy@example.com", "Y"),
+            commit(2, &[1], 200, "ada@example.com", "X"),
+            commit(1, &[], 100, "bo@example.com", "Initial commit"),
+        ];
+        let (units, facts) =
+            facts_for(vec![local("main", 1), local("x", 2), local("y", 3)], &[], &commits, &["refs/heads/main"], &[]);
         assert_eq!(of(&units, &facts, "y").authors, set(&["cy@example.com", "cy", "ada@example.com", "ada"]));
         assert_eq!(of(&units, &facts, "x").authors, set(&["ada@example.com", "ada"]));
         assert_eq!(facts.reach.units_reaching(1).count(), 2, "x and y both reach 2");
@@ -194,7 +233,11 @@ pub(crate) mod tests {
 
     #[test]
     fn mine_matches_email_or_name_case_insensitively() {
-        let commits = [commit(3, &[1], 300, "Robin@Example.com", "Mine"), commit(2, &[1], 200, "ada@example.com", "Theirs"), commit(1, &[], 100, "bo@example.com", "Initial commit")];
+        let commits = [
+            commit(3, &[1], 300, "Robin@Example.com", "Mine"),
+            commit(2, &[1], 200, "ada@example.com", "Theirs"),
+            commit(1, &[], 100, "bo@example.com", "Initial commit"),
+        ];
         let refs = || vec![local("main", 1), local("mine", 3), local("theirs", 2)];
         let (units, facts) = facts_for(refs(), &[], &commits, &["refs/heads/main"], &["ROBIN@example.com"]);
         assert!(of(&units, &facts, "mine").mine && !of(&units, &facts, "theirs").mine);
@@ -209,7 +252,13 @@ pub(crate) mod tests {
     fn a_tip_outside_the_window_is_old_has_no_own_commits_and_is_not_merged() {
         // gone's tip (9) isn't loaded; x's is, its base (1) isn't.
         let commits = [commit(3, &[2], 300, "ada@example.com", "X"), commit(2, &[1], 200, "bo@example.com", "Main")];
-        let (units, facts) = facts_for(vec![local("main", 2), local("gone", 9), local("x", 3)], &[], &commits, &["refs/heads/main"], &[]);
+        let (units, facts) = facts_for(
+            vec![local("main", 2), local("gone", 9), local("x", 3)],
+            &[],
+            &commits,
+            &["refs/heads/main"],
+            &[],
+        );
         let gone = of(&units, &facts, "gone");
         assert_eq!((gone.tip_time, gone.merged), (None, false));
         assert!(gone.authors.is_empty());
@@ -223,9 +272,19 @@ pub(crate) mod tests {
 
     #[test]
     fn checked_out_in_any_worktree() {
-        let commits = [commit(3, &[1], 300, "ada@example.com", "X"), commit(2, &[1], 200, "ada@example.com", "Y"), commit(1, &[], 100, "bo@example.com", "Initial commit")];
+        let commits = [
+            commit(3, &[1], 300, "ada@example.com", "X"),
+            commit(2, &[1], 200, "ada@example.com", "Y"),
+            commit(1, &[], 100, "bo@example.com", "Initial commit"),
+        ];
         let worktrees = [worktree("/demo/x", 1, "main", true), worktree("/demo/x-wt", 3, "x", false)];
-        let (units, facts) = facts_for(vec![local("main", 1), local("x", 3), local("y", 2)], &worktrees, &commits, &["refs/heads/main"], &[]);
+        let (units, facts) = facts_for(
+            vec![local("main", 1), local("x", 3), local("y", 2)],
+            &worktrees,
+            &commits,
+            &["refs/heads/main"],
+            &[],
+        );
         assert!(of(&units, &facts, "x").checked_out && of(&units, &facts, "main").checked_out);
         assert!(!of(&units, &facts, "y").checked_out);
         assert!(of(&units, &facts, "main").open && !of(&units, &facts, "x").open, "open: the tab's worktree's");

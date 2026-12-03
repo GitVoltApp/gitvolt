@@ -4,7 +4,7 @@
 //! Every byte written to a file passes through `redact` (defence in depth: no secret in a log).
 
 use crate::error::GbError;
-use crate::log::{truncate_utf8, STDERR_LOG_LIMIT};
+use crate::log::{STDERR_LOG_LIMIT, truncate_utf8};
 use crate::redact::redact;
 use serde::Deserialize;
 use std::io::Write;
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
-use tracing_subscriber::{fmt, reload, EnvFilter, Registry};
+use tracing_subscriber::{EnvFilter, Registry, fmt, reload};
 use ts_rs::TS;
 
 pub const KEEP_FILES: usize = 7;
@@ -77,7 +77,9 @@ impl<W: Write> Write for RedactingWriter<W> {
 
 /// Today's UTC date as `YYYY-MM-DD` (civil-from-days, no date crate needed).
 fn today() -> String {
-    let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0) as i64;
+    let days =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0)
+            as i64;
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -124,14 +126,20 @@ impl RollingFile {
     /// Opens the first file of `self.day` (from `self.seq` up) that still has room, then prunes.
     fn open_next(&mut self) -> std::io::Result<()> {
         loop {
-            let name = if self.seq == 0 { format!("{FILE_PREFIX}.{}.log", self.day) } else { format!("{FILE_PREFIX}.{}.{}.log", self.day, self.seq) };
+            let name = if self.seq == 0 {
+                format!("{FILE_PREFIX}.{}.log", self.day)
+            } else {
+                format!("{FILE_PREFIX}.{}.{}.log", self.day, self.seq)
+            };
             let path = self.dir.join(name);
             let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             if len >= self.max_file {
                 self.seq += 1;
                 continue;
             }
-            self.file = Some(crate::platform::fs::private_file(std::fs::OpenOptions::new().create(true).append(true)).open(&path)?);
+            self.file = Some(
+                crate::platform::fs::private_file(std::fs::OpenOptions::new().create(true).append(true)).open(&path)?,
+            );
             self.written = len;
             self.prune(&path);
             return Ok(());
@@ -143,7 +151,9 @@ impl RollingFile {
         let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = rd
             .flatten()
             .filter(|e| is_log(&e.file_name().to_string_lossy()))
-            .filter_map(|e| e.metadata().ok().map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len(), e.path())))
+            .filter_map(|e| {
+                e.metadata().ok().map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len(), e.path()))
+            })
             .collect();
         files.sort_by_key(|a| std::cmp::Reverse(a.0)); // newest first
         let mut total = 0;
@@ -180,8 +190,13 @@ impl Write for RollingFile {
 
 /// Builds the subscriber without installing it (tests use `tracing::subscriber::with_default`).
 /// `also_console`: a redacted copy of every line on stdout.
-pub fn build(dir: &Path, debug: bool, also_console: bool) -> Result<(impl tracing::Subscriber + Send + Sync + 'static, Logging), GbError> {
-    let appender = RollingFile::new(dir, MAX_FILE_BYTES, TOTAL_CAP).map_err(|e| GbError::other(format!("log file: {e}")))?;
+pub fn build(
+    dir: &Path,
+    debug: bool,
+    also_console: bool,
+) -> Result<(impl tracing::Subscriber + Send + Sync + 'static, Logging), GbError> {
+    let appender =
+        RollingFile::new(dir, MAX_FILE_BYTES, TOTAL_CAP).map_err(|e| GbError::other(format!("log file: {e}")))?;
     let (writer, guard) = tracing_appender::non_blocking(appender);
     let writer = RedactingWriter(writer);
     let (filter_layer, reload) = reload::Layer::new(filter(debug));
