@@ -1,0 +1,5 @@
+# Formatting-only commits, for `git blame --ignore-revs-file .git-blame-ignore-revs` (GitHub uses it
+# on its own). Locally: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Rust: formatted by rustfmt, 120 columns
+82da2d313d0cae017bf76644b7404be088696975
