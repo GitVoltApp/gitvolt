@@ -11,18 +11,19 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-mod film;
+pub(crate) mod film;
 mod font;
-mod mpv;
+pub(crate) mod install;
+pub(crate) mod mpv;
 mod player;
-mod sniff;
+pub(crate) mod sniff;
 mod view;
 
 use font::{FontName, FontSample, font_name, font_sample, sfnt_of};
 pub(crate) use mpv::run_if_worker as run_if_film_worker;
 pub(crate) use sniff::media_of;
 use sniff::{Kind, describe, video_codec};
-pub(crate) use view::media_body;
+pub(crate) use view::{media_body, unplayable_note};
 
 pub(crate) const TOOLBAR_H: f32 = 33.;
 const PANGRAM: &str = "The quick brown fox jumps over the lazy dog";
@@ -104,8 +105,8 @@ impl MediaSide {
                 if kind == Kind::Audio {
                     side.length = side.bytes.as_ref().and_then(crate::audio::length);
                 } else {
-                    // Here, off the UI thread: the first film asks a worker whether the library loads.
-                    side.library = mpv::available();
+                    // Here, off the UI thread: a film about to show asks a worker whether the library loads.
+                    side.library = mpv::look();
                 }
             }
         }
@@ -313,7 +314,9 @@ impl GitVolt {
                 retired.borrow_mut().extend(film.take_retired());
                 continue;
             }
-            let Some(bytes) = side.bytes.clone().filter(|_| side.kind == Kind::Video && side.library) else { continue };
+            let library = side.library || mpv::found();
+            let Some(bytes) = side.bytes.clone().filter(|_| side.kind == Kind::Video && library) else { continue };
+            side.library = true;
             let (film, mut changes) = mpv::Film::new(bytes);
             side.film = Some(Arc::new(film));
             cx.spawn(async move |this, cx| {
@@ -345,6 +348,22 @@ impl GitVolt {
             film.send(if st.paused || st.ended { mpv::Cmd::Play } else { mpv::Cmd::Pause });
             cx.notify();
         }
+    }
+
+    /// libmpv may have been installed meanwhile: as the window comes to the front, and only while its install advice is
+    /// on screen, it's looked for again (`mpv::recheck`, off the UI thread); found, the films waiting for it start as
+    /// they're drawn next.
+    pub(crate) fn films_on_focus(&mut self, cx: &mut Context<Self>) {
+        if !install::advice_on_screen() {
+            return;
+        }
+        let job = self.rt.spawn_blocking(mpv::recheck);
+        cx.spawn(async move |this, cx| {
+            if matches!(job.await, Ok(true)) {
+                this.update(cx, |_, cx| cx.notify()).ok();
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn media_scroll(&mut self, by: f32, cx: &mut Context<Self>) {

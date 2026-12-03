@@ -82,7 +82,7 @@ libc.workspace = true
 # object (`src/worker.rs`), and a film's frames come back in a file mapping (`src/media/mpv/frames.rs`); the title bar
 # moves and restores the window, and picks the caption glyphs' font (`src/chrome.rs`).
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 gpui = { git = "https://github.com/GitVoltApp/zed", rev = "074773c04040d84222bc9c1e206f89eeaad774da", features = ["test-support"] }

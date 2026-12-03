@@ -1,0 +1,4 @@
+NAME="Linux Mint"
+VERSION="22.2 (Zara)"
+ID=linuxmint
+ID_LIKE="ubuntu debian"

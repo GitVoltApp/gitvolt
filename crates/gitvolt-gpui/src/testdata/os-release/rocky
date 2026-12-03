@@ -1,0 +1,4 @@
+NAME="Rocky Linux"
+VERSION_ID="10.0"
+ID="rocky"
+ID_LIKE="rhel centos fedora"

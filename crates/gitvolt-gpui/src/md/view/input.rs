@@ -319,7 +319,11 @@ impl MdView {
         let f = self.state.borrow().focused;
         match f {
             Some(Focus::Link(l)) => self.activate(l, modifiers, cx),
-            Some(Focus::Image(s)) => self.open_slot(s, modifiers, window, cx),
+            Some(Focus::Image(s)) => {
+                if !self.activate_video(s, cx) {
+                    self.open_slot(s, modifiers, window, cx);
+                }
+            }
             Some(Focus::Summary(id)) => self.toggle_details(id, cx),
             Some(Focus::Copy(i)) => self.copy_code(i, cx),
             None => return false,

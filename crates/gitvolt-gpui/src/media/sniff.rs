@@ -38,7 +38,7 @@ const FOURCC: [(&[u8; 4], &str); 6] =
 const SCAN: usize = 4 << 20;
 
 /// The video codec an MP4 or QuickTime file names, or `None`.
-pub(super) fn video_codec(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn video_codec(bytes: &[u8]) -> Option<&'static str> {
     if bytes.len() < 12 || &bytes[4..8] != b"ftyp" {
         return None;
     }
@@ -48,7 +48,7 @@ pub(super) fn video_codec(bytes: &[u8]) -> Option<&'static str> {
 }
 
 /// What the note names: the codec, else the container.
-pub(super) fn video_format(mime: &str, codec: Option<&str>) -> String {
+pub(crate) fn video_format(mime: &str, codec: Option<&str>) -> String {
     if let Some(c) = codec {
         return c.to_string();
     }

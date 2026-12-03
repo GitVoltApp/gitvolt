@@ -52,6 +52,36 @@ fn pipe_out() -> Box<dyn Write + Send> {
     Box::new(std::io::stdout())
 }
 
+/// PATH as it's saved now, the machine's then the user's, expanded: the app's own is the one it started with, and a
+/// folder libmpv was put in since is on this one.
+#[cfg(windows)]
+fn saved_path() -> String {
+    use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::core::{PCWSTR, w};
+    let read = |key: HKEY, sub: PCWSTR| -> Option<String> {
+        let mut len = 0u32;
+        // SAFETY: a size query, with no buffer; `len` outlives the call.
+        unsafe { RegGetValueW(key, sub, w!("Path"), RRF_RT_REG_SZ, None, None, Some(&mut len)) }.ok().ok()?;
+        let mut buf = vec![0u16; (len as usize).div_ceil(2)];
+        // SAFETY: `buf` holds `len` bytes, and both outlive the call.
+        unsafe {
+            RegGetValueW(key, sub, w!("Path"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len))
+        }
+        .ok()
+        .ok()?;
+        let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..end]))
+    };
+    [
+        read(HKEY_LOCAL_MACHINE, w!(r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")),
+        read(HKEY_CURRENT_USER, w!("Environment")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(";")
+}
+
 /// The worker's life: confined, says whether libmpv loads, takes the film, and plays it until the app goes.
 pub(super) fn serve() {
     let out: Out = Arc::new(Mutex::new(pipe_out()));
@@ -64,6 +94,8 @@ pub(super) fn serve() {
     }
     let library = ffi::load(|| {
         let path = std::env::var("PATH").ok();
+        #[cfg(windows)]
+        let path = Some(format!("{};{}", path.unwrap_or_default(), saved_path()));
         super::library_paths(std::env::consts::OS, path.as_deref(), Path::is_file)
     });
     tell(&out, &Tell::Library(library));

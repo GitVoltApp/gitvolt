@@ -73,6 +73,8 @@ impl WinShaper<'_> {
     }
 
     fn image_box(&mut self, slot: u32) -> ImageState {
+        /// A line of the boxes' 11 px text.
+        const LINE: f32 = 17.;
         let Some(s) = self.slots.get_mut(slot as usize) else { return ImageState::Boxed { w: 18., h: 24. } };
         if !s.asked {
             s.asked = true;
@@ -98,7 +100,8 @@ impl WinShaper<'_> {
                 let w = self.small_width(&text);
                 ImageState::Boxed { w, h: 17. }
             }
-            SlotState::Loading if s.src.video => boxed(240., 135.),
+            // `.md-video-box`'s `min-height` loses to `.md-img-box`'s, after it: 240 wide, a row high.
+            SlotState::Loading if s.src.video => boxed(240., 24.),
             SlotState::Loading => boxed(18., 24.),
             SlotState::Ask { host } => {
                 let what = if s.src.video { "video" } else { "image" };
@@ -112,7 +115,44 @@ impl WinShaper<'_> {
                 let w = if alt.is_empty() { 14. } else { 14. + 6. + self.small_width(&alt) };
                 boxed(w + 18., 26_f32.max(24.))
             }
-            SlotState::Video { .. } => boxed(240., 135.),
+            SlotState::Film { film, sized: true, .. } => match film.state().size {
+                Some(natural) => {
+                    let (w, h) = super::videos::film_size(natural, aw);
+                    ImageState::Shown { w, h }
+                }
+                None => boxed(240., 24.),
+            },
+            SlotState::Film { .. } => boxed(240., 24.),
+            SlotState::Unplayable { note, missing, .. } => {
+                // As wide as its widest row (`.md-img-box` grows to its content): the note, the two buttons, and
+                // without libmpv the advice's sentence (it wraps past its width) and its command row.
+                let (note, missing) = (note.clone(), *missing);
+                let mut w = self.small_width(&note).max(
+                    self.small_width("Open in browser") + self.small_width("Open with default app") + 2. * 18. + 6.,
+                );
+                if missing {
+                    let a = crate::media::install::advice();
+                    let mut row = self.small_width("Check again");
+                    if let Some(c) = a.command {
+                        // Its monospace runs wider than the text's face.
+                        row += 1.35 * self.small_width(c) + 14. + 6. + self.small_width("Copy") + 6.;
+                    }
+                    if let Some((label, _)) = a.link {
+                        row += self.small_width(label) + 6.;
+                    }
+                    w = w.max(self.small_width(a.text).min(crate::media::install::MAX_W)).max(row);
+                }
+                let w = (w + 18.).max(240.);
+                // As tall as its rows: the border and padding, the note, 6 px, the buttons (`.md-img-load`, 2 px
+                // padding and a border); the advice's sentence by its lines, 4 px, its command row.
+                let mut h = 2. + 8. + LINE + 6. + LINE + 6.;
+                if missing {
+                    let text = self.small_width(crate::media::install::advice().text);
+                    let lines = (text / (w - 18.).min(crate::media::install::MAX_W)).ceil().max(1.);
+                    h += 6. + lines * LINE + 4. + LINE + 2.;
+                }
+                boxed(w, h)
+            }
         }
     }
 

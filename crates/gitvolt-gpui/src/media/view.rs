@@ -235,7 +235,7 @@ fn d_grab(d: &mut crate::diff::view::DiffState, i: usize, e: &MouseDownEvent) {
 }
 
 /// The note: what Chromium couldn't play says as the web does; a film, that it plays in the system's player.
-pub(super) fn unplayable_note(side_kind: Kind, mime: &str, codec: Option<&str>) -> String {
+pub(crate) fn unplayable_note(side_kind: Kind, mime: &str, codec: Option<&str>) -> String {
     let format = video_format(mime, codec);
     match (side_kind, codec) {
         (Kind::Audio, _) => format!("This sound's format ({format}) can't play here"),
@@ -245,7 +245,8 @@ pub(super) fn unplayable_note(side_kind: Kind, mime: &str, codec: Option<&str>) 
 }
 
 /// A sound or a film (`PlayerPane`): one that plays here shows its player alone; one that can't (a film without libmpv,
-/// or that libmpv couldn't play) says so, with Open in, the system's player for a film, and Show hex. `room` is the
+/// or that libmpv couldn't play) says so, with Open in, the system's player for a film, and Show hex; without libmpv,
+/// how to get it. `room` is the
 /// film's: the pane's inside, 32 px less high (`.media-video`'s `max-height`).
 fn player_pane(
     i: usize,
@@ -331,7 +332,12 @@ fn player_pane(
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_rich_hex(cx))),
                     ),
-            ),
+            )
+            .when(film && !side.library, |d| {
+                d.child(super::install::advice_line(
+                    if i == 0 { "media-libmpv-old" } else { "media-libmpv-new" }.into(),
+                ))
+            }),
     )
     .into_any_element()
 }

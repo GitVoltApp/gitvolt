@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use wire::{Ask, Tell};
 
@@ -94,8 +94,10 @@ const OBSERVED: [(u64, &str, ffi::Format); 9] = [
 ];
 
 /// Where an installed libmpv is looked for, in order: the loader's own search (by name), then where it's installed
-/// but not searched. macOS: Homebrew's folders, which an app started from the Dock isn't given. Windows: beside an
-/// `mpv.exe` on `PATH` (`path`), as mpv's Windows builds come. `is_file` says whether a file's there.
+/// but not searched. macOS: Homebrew's folders, which an app started from the Dock isn't given. Windows: each folder on
+/// `path` that has it, by its full path (so the DLLs it needs are taken from beside it, as mpv's Windows builds come);
+/// `path` is the PATH saved now too, so a folder added since the app started counts. `is_file` says whether a file's
+/// there.
 pub(super) fn library_paths(os: &str, path: Option<&str>, is_file: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     match os {
         "macos" => ["libmpv.2.dylib", "libmpv.dylib"]
@@ -109,15 +111,14 @@ pub(super) fn library_paths(os: &str, path: Option<&str>, is_file: impl Fn(&Path
             .collect(),
         "windows" => {
             let names = ["libmpv-2.dll", "mpv-2.dll"];
-            let beside = path
-                .into_iter()
-                .flat_map(|p| p.split(';'))
-                .filter(|d| !d.is_empty() && is_file(&Path::new(d).join("mpv.exe")));
-            names
-                .into_iter()
-                .map(PathBuf::from)
-                .chain(beside.flat_map(|d| names.map(|n| Path::new(d).join(n))))
-                .collect()
+            let mut dirs: Vec<&str> = Vec::new();
+            for d in path.into_iter().flat_map(|p| p.split(';')).map(|d| d.trim_end_matches(['\\', '/'])) {
+                if !d.is_empty() && !dirs.iter().any(|seen| seen.eq_ignore_ascii_case(d)) {
+                    dirs.push(d);
+                }
+            }
+            let found = dirs.into_iter().flat_map(|d| names.map(|n| Path::new(d).join(n))).filter(|p| is_file(p));
+            names.into_iter().map(PathBuf::from).chain(found).collect()
         }
         _ => ["libmpv.so.2", "libmpv.so"].into_iter().map(PathBuf::from).collect(),
     }
@@ -136,11 +137,77 @@ struct Patience {
 const PATIENCE: Patience =
     Patience { load: Duration::from_secs(20), reply: Duration::from_secs(10), playing: Duration::from_secs(10) };
 
-/// Whether libmpv is here: a worker's asked once, when the first film shows (the app itself never loads it); not found,
-/// it isn't looked for again.
-pub(crate) fn available() -> bool {
-    static LIBRARY: OnceLock<bool> = OnceLock::new();
-    *LIBRARY.get_or_init(|| worker_command().is_ok_and(|c| probe(c, PATIENCE.load)))
+/// How often libmpv, not found, may be looked for again unasked (`look`, `recheck`).
+const RECHECK: Duration = Duration::from_secs(3);
+
+/// Whether libmpv is here, as a worker last said. Found, it's kept for the run; not found, it's remembered, and asked
+/// again only while someone's trying to watch a film (one about to show, the window coming to the front with the
+/// advice on screen, its Check again), so installing it makes films play without a restart and an app with no film
+/// on screen never looks.
+#[derive(Default)]
+struct Lookup {
+    found: Option<bool>,
+    asked: Option<Instant>,
+}
+
+impl Lookup {
+    fn get(&mut self, now: Instant, probe: impl FnOnce() -> bool) -> bool {
+        if let Some(found) = self.found {
+            return found;
+        }
+        self.asked = Some(now);
+        *self.found.insert(probe())
+    }
+
+    /// For a film about to show: looked for the first time, or again if it wasn't found a while ago.
+    fn look(&mut self, now: Instant, probe: impl FnOnce() -> bool) -> bool {
+        if self.found.is_none() { self.get(now, probe) } else { self.recheck(now, probe) }
+    }
+
+    /// Looked for and not found, a while ago: looked for again. Whether it's here now.
+    fn recheck(&mut self, now: Instant, probe: impl FnOnce() -> bool) -> bool {
+        match self.found {
+            Some(true) => true,
+            Some(false) if self.asked.is_none_or(|t| now.duration_since(t) >= RECHECK) => {
+                self.found = None;
+                self.get(now, probe)
+            }
+            _ => false,
+        }
+    }
+}
+
+static LIBRARY: Mutex<Lookup> = Mutex::new(Lookup { found: None, asked: None });
+
+fn ask_worker() -> bool {
+    worker_command().is_ok_and(|c| probe(c, PATIENCE.load))
+}
+
+/// Whether libmpv is here, for a film about to show: a worker's asked the first time (the app itself never loads it),
+/// and again if it wasn't found a few seconds ago or more. Blocks while one is asked: not on the UI thread.
+pub(crate) fn look() -> bool {
+    LIBRARY.lock().is_ok_and(|mut l| l.look(Instant::now(), ask_worker))
+}
+
+/// The advice's Check again: a worker's asked now. Blocks: not on the UI thread.
+pub(crate) fn recheck_now() -> bool {
+    LIBRARY.lock().is_ok_and(|mut l| {
+        if l.found == Some(false) {
+            l.found = None;
+        }
+        l.get(Instant::now(), ask_worker)
+    })
+}
+
+/// libmpv was looked for and found.
+pub(crate) fn found() -> bool {
+    LIBRARY.lock().is_ok_and(|l| l.found == Some(true))
+}
+
+/// The window came to the front with the advice on screen: a worker's asked again, at most every few seconds. Whether
+/// it's here now. Blocks while one is asked: not on the UI thread.
+pub(crate) fn recheck() -> bool {
+    LIBRARY.lock().is_ok_and(|mut l| l.recheck(Instant::now(), ask_worker))
 }
 
 /// A worker that only says whether libmpv loads, then is ended.
@@ -279,7 +346,7 @@ pub(super) fn clock(secs: f64) -> String {
 }
 
 /// The film's box: its own size, made smaller (never larger) to fit `room`, as `max-width` and `max-height` do.
-pub(super) fn fit(natural: (u32, u32), room: (f32, f32)) -> (f32, f32) {
+pub(crate) fn fit(natural: (u32, u32), room: (f32, f32)) -> (f32, f32) {
     let (w, h) = (natural.0 as f32, natural.1 as f32);
     if w <= 0. || h <= 0. {
         return (0., 0.);
@@ -721,11 +788,36 @@ mod tests {
             mac.contains(&PathBuf::from("/opt/homebrew/lib/libmpv.2.dylib"))
                 && mac.contains(&PathBuf::from("/usr/local/lib/libmpv.dylib"))
         );
-        // Windows: the DLL search (PATH), then beside an mpv.exe on PATH, and only there.
-        let mpv_here = |p: &Path| p == Path::new("C:/mpv").join("mpv.exe");
-        let win = library_paths("windows", Some("C:/Windows;;C:/mpv"), mpv_here);
-        assert_eq!(win, ["libmpv-2.dll", "mpv-2.dll", "C:/mpv/libmpv-2.dll", "C:/mpv/mpv-2.dll"].map(PathBuf::from));
-        assert_eq!(library_paths("windows", None, mpv_here).len(), 2);
+        // Windows: the DLL search, then each folder on PATH that has it, once, by its full path.
+        let dll_here = |p: &Path| p == Path::new("C:/mpv").join("libmpv-2.dll");
+        let win = library_paths("windows", Some("C:/Windows;;C:/mpv;C:/MPV/"), dll_here);
+        assert_eq!(win, ["libmpv-2.dll", "mpv-2.dll", "C:/mpv/libmpv-2.dll"].map(PathBuf::from));
+        assert_eq!(library_paths("windows", None, dll_here).len(), 2);
+    }
+
+    #[test]
+    fn libmpv_not_found_is_looked_for_again_and_found_is_kept() {
+        let asked = std::cell::Cell::new(0);
+        let probe = |found: bool| {
+            asked.set(asked.get() + 1);
+            found
+        };
+        let t0 = Instant::now();
+        let mut l = Lookup::default();
+        assert!(!l.recheck(t0, || probe(true)), "nothing asked for it yet: nothing to look again for");
+        assert!(!l.get(t0, || probe(false)) && !l.get(t0, || probe(true)), "asked once");
+        assert_eq!(asked.get(), 1);
+        assert!(!l.recheck(t0 + Duration::from_secs(1), || probe(true)), "not again so soon");
+        assert_eq!(asked.get(), 1);
+        assert!(l.recheck(t0 + RECHECK, || probe(true)), "installed meanwhile");
+        assert!(l.get(t0 + RECHECK, || probe(false)) && l.recheck(t0 + RECHECK * 9, || probe(false)), "kept");
+        assert!(l.look(t0 + RECHECK * 9, || probe(false)), "kept");
+        assert_eq!(asked.get(), 2);
+        let mut l = Lookup::default();
+        assert!(!l.look(t0, || probe(false)), "a first film asks");
+        assert!(!l.look(t0 + Duration::from_secs(1), || probe(true)), "the next, soon after, doesn't");
+        assert!(l.look(t0 + RECHECK, || probe(true)), "a film shown later asks again");
+        assert_eq!(asked.get(), 4);
     }
 
     #[test]
@@ -831,7 +923,7 @@ mod tests {
     /// source, played from memory, its first frame drawn at a fixed size.
     fn clip() -> Option<Arc<Vec<u8>>> {
         let dir = std::env::var("GITVOLT_TEST_CLIP_DIR").ok()?;
-        if !available() {
+        if !look() {
             return None;
         }
         Some(Arc::new(std::fs::read(Path::new(&dir).join("v1.webm")).expect("the clip")))

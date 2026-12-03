@@ -502,6 +502,7 @@ impl Render for GitVolt {
             window.focus(&handle, cx);
         }
         crate::zoom::frame_start();
+        crate::media::install::frame_start();
         crate::ui::begin_frame(window, cx);
         self.nav_watch();
         self.forge_sync_poller(cx);

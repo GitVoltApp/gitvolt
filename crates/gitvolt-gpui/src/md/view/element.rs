@@ -87,7 +87,8 @@ impl Element for MdElement {
         // A suggestion's header control goes where its block is laid out: once the layout moves one, render again.
         let moved = {
             let st = self.state.borrow();
-            st.doc.as_ref().is_some_and(|d| !d.built.suggestions.is_empty()) && st.suggestion_boxes() != st.heads_at
+            (st.doc.as_ref().is_some_and(|d| !d.built.suggestions.is_empty()) && st.suggestion_boxes() != st.heads_at)
+                || st.video_boxes() != st.videos_at
         };
         if more || moved {
             // The rest's heights, a slice a frame, until they're known: it ends by itself.
@@ -172,6 +173,7 @@ impl Render for MdView {
             self.colour(cx);
             self.draw_mermaid(0, cx);
         }
+        self.settle_films(cx);
         let (pane, inset) = (self.state.borrow().opts.pane, self.state.borrow().opts.inset.is_some());
         div()
             .id("md-view")
@@ -190,6 +192,7 @@ impl Render for MdView {
             .on_key_down(cx.listener(Self::on_key))
             .child(MdElement { view: cx.entity(), state: self.state.clone() })
             .children(self.heads(window, cx))
+            .children(self.videos(cx))
     }
 }
 
@@ -227,9 +230,16 @@ impl Drop for MdState {
         if let Some(d) = self.doc.as_ref() {
             let mut retired = self.retired.borrow_mut();
             for s in &d.slots {
-                if let SlotState::Shown { image, thumb, .. } = &s.state {
-                    retired.push(image.clone());
-                    retired.extend(thumb.clone());
+                match &s.state {
+                    SlotState::Shown { image, thumb, .. } => {
+                        retired.push(image.clone());
+                        retired.extend(thumb.clone());
+                    }
+                    SlotState::Film { film, .. } => {
+                        retired.extend(film.frame());
+                        retired.extend(film.take_retired());
+                    }
+                    _ => {}
                 }
             }
         }

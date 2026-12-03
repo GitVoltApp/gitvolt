@@ -56,6 +56,15 @@ impl MdState {
             .map(|_| Top { laid: None, h: 0., mt: 0., mb: 0., measured: false, marks: Vec::new() })
             .collect();
         let colours = vec![None; built.codes.len()];
+        if let Some(old) = self.doc.as_ref() {
+            let mut retired = self.retired.borrow_mut();
+            for s in &old.slots {
+                if let SlotState::Film { film, .. } = &s.state {
+                    retired.extend(film.frame());
+                    retired.extend(film.take_retired());
+                }
+            }
+        }
         self.doc = Some(Doc {
             built,
             targets,

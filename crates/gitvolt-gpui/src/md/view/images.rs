@@ -69,11 +69,25 @@ impl MdView {
     }
 
     fn set_slot_state(&mut self, slot: u32, state: SlotState, cx: &mut Context<Self>) {
+        {
+            let mut st = self.state.borrow_mut();
+            let Some(s) = st.doc.as_mut().and_then(|d| d.slots.get_mut(slot as usize)) else { return };
+            let was = std::mem::replace(&mut s.state, state);
+            if let SlotState::Film { film, .. } = was {
+                let mut retired = st.retired.borrow_mut();
+                retired.extend(film.frame());
+                retired.extend(film.take_retired());
+            }
+        }
+        self.relayout_slot(slot);
+        cx.notify();
+    }
+
+    /// Its block is laid out again, for the slot's new size.
+    pub(super) fn relayout_slot(&mut self, slot: u32) {
         let mut st = self.state.borrow_mut();
         let Some(d) = st.doc.as_mut() else { return };
-        let Some(s) = d.slots.get_mut(slot as usize) else { return };
-        s.state = state;
-        let top = s.top;
+        let Some(top) = d.slots.get(slot as usize).map(|s| s.top) else { return };
         if let Some(t) = d.tops.get_mut(top) {
             t.laid = None;
             if t.measured {
@@ -81,8 +95,6 @@ impl MdView {
                 d.measured -= 1;
             }
         }
-        drop(st);
-        cx.notify();
     }
 
     pub(super) fn load_image(&mut self, slot: u32, consent: bool, cx: &mut Context<Self>) {
@@ -102,15 +114,7 @@ impl MdView {
         let consent = consent
             || matches!(&source, ImageSource::Remote { url, .. } | ImageSource::Forge { url } if self.state.borrow().consented.contains(url));
         if video {
-            let state = match &source {
-                ImageSource::Remote { host, .. } if !consent => SlotState::Ask { host: host.clone() },
-                ImageSource::Remote { url, .. } | ImageSource::Forge { url } => SlotState::Video {
-                    why: "This build can't play a video: open it in the browser".into(),
-                    url: Some(url.clone()),
-                },
-                _ => SlotState::Broken { why: "Not loaded: GitVolt plays videos from the forge only".into() },
-            };
-            return self.set_slot(slot, state, cx);
+            return self.load_video(slot, source, consent, cx);
         }
         match source {
             ImageSource::None => self.set_slot(

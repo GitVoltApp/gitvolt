@@ -309,7 +309,11 @@ impl PaintCx<'_> {
                     });
                 }
             }
-            SlotState::Loading => {
+            SlotState::Film { sized: true, .. } => {
+                // Under the player, which is laid over it: `.md-video-el`'s background.
+                q(window, x, y, w, h, theme::app_bg());
+            }
+            SlotState::Loading | SlotState::Film { .. } => {
                 dashed(window, theme::panel_bg1());
                 if s.src.video {
                     let name = video_name(&s.src);
@@ -393,10 +397,8 @@ impl PaintCx<'_> {
                     paint_small_text(&s.src.alt, x + 29., y + h / 2. + 4., theme::text_secondary(), 11., window, cx);
                 }
             }
-            SlotState::Video { why, .. } => {
-                dashed(window, gpui::transparent_black());
-                paint_small_text(why, x + 9., y + h / 2. + 4., theme::text_secondary(), 11., window, cx);
-            }
+            // What can be done with it is laid over it.
+            SlotState::Unplayable { .. } => dashed(window, gpui::transparent_black()),
         }
     }
 

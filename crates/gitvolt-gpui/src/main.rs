@@ -449,6 +449,7 @@ fn main() {
                         this.recheck_on_focus(window.is_window_active(), cx);
                         if window.is_window_active() {
                             this.lfs_on_focus(cx);
+                            this.films_on_focus(cx);
                             this.fetch_on_focus(cx);
                         }
                     })

@@ -33,6 +33,7 @@ mod paint;
 mod reflow;
 mod scroll;
 mod shaper;
+mod videos;
 
 use focus::{contains_id, toggle_in, walk_details, walk_focus};
 use hit::Hit;
@@ -145,10 +146,18 @@ enum SlotState {
     Broken {
         why: String,
     },
-    /// A video, fetched and unplayable here: what can be done with it.
-    Video {
-        why: String,
-        url: Option<String>,
+    /// A video playing here, in its worker: its player is laid over the box once mpv knows its size (`sized`).
+    Film {
+        film: Arc<crate::media::mpv::Film>,
+        key: usize,
+        sized: bool,
+        video: Arc<videos::Video>,
+    },
+    /// A video fetched that can't play here, for want of libmpv (`missing`) or as mpv couldn't: what can be done.
+    Unplayable {
+        note: String,
+        missing: bool,
+        video: Arc<videos::Video>,
     },
 }
 
@@ -237,6 +246,8 @@ pub(crate) struct MdState {
     bar_hover: bool,
     /// Each suggestion block's place as the last render put its header's control: left, top, width.
     pub(super) heads_at: Vec<Option<(f32, f32, f32)>>,
+    /// Each video's box as the last render laid its player or note over it: slot, left, top, width, height.
+    videos_at: Vec<(u32, f32, f32, f32, f32)>,
     /// The change marks, for the ruler: top, height, kind.
     marks: Rc<Vec<(f32, f32, Mark)>>,
     consented: Vec<String>,
@@ -396,6 +407,7 @@ impl MdView {
             pending_scroll: None,
             bar_hover: false,
             heads_at: Vec::new(),
+            videos_at: Vec::new(),
             marks: Rc::default(),
             consented: Vec::new(),
             pending_load: Vec::new(),
