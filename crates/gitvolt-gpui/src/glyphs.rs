@@ -1,9 +1,7 @@
-//! Whole-pixel advances, as Chromium's on Linux at a device scale of 1: no subpixel positioning there, so Skia hands HarfBuzz
-//! each glyph's advance rounded, and a line's width is whole pixels. GPUI's text system lays out unhinted, so a line came out
-//! up to 3% off and wrapped elsewhere (459 px against 472 for one line, an editor's advance 8 against 7.8). `Whole` wraps the
-//! platform's text system and rounds what it lays out, so everything drawn or measured, the wrapper's widths too, agrees.
-//! A display's own scale or a page zoom turns it off: CEF 1.8.1 places glyphs to a quarter of a device pixel at either, so
-//! snapping each to a whole one at 120% put gaps a pixel apart ("B RANCH", "REPOSITORY" 1.7 px short).
+//! Text laid out as Chromium lays it out. `Whole` wraps the platform's text system, so everything drawn or measured, the
+//! wrapper's widths too, agrees. It once put advances on whole pixels at a scale of 1, taking Chromium on Linux to have no
+//! subpixel positioning there; CEF 1.8.1 places glyphs to a quarter of a device pixel at 100% as at 120% or a zoom, so
+//! snapping put gaps a pixel apart ("REPOSIT ORY", "B RANCH") and lines 1-4 px short. The grid is off: `grid` is 0.
 //!
 //! GPUI has no `letter-spacing`, so a font asked for with the feature `ltsp`, its value in thousandths of an em, gets it here:
 //! `spacing(0.04)` on any element. No shaper knows that tag, and it gives the font an id of its own. Text then ends on fractions
@@ -19,7 +17,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, RwLock};
 
 /// Device pixels a logical pixel is on the grid: 0 for no grid. `f32` bits.
-static GRID: AtomicU32 = AtomicU32::new(1f32.to_bits());
+static GRID: AtomicU32 = AtomicU32::new(0f32.to_bits());
 
 const LETTER_SPACING: &str = "ltsp";
 
@@ -96,9 +94,9 @@ fn below_the_grid(width: f32) -> f32 {
 
 const WIDTH_SLACK: f32 = 0.01;
 
-/// The grid at a window's scale (the zoom's in it) and zoom: whole pixels only at a scale of 1 with no zoom.
-fn grid(scale: f32, percent: u32) -> f32 {
-    if percent == 100 && (scale - 1.).abs() < 0.001 { 1. } else { 0. }
+/// The grid at a window's scale (the zoom's in it) and zoom: none, as Chromium's subpixel positioning at every scale.
+fn grid(_scale: f32, _percent: u32) -> f32 {
+    0.
 }
 
 /// Keeps the grid with the window's scale and zoom; what's been laid out on another is laid out again.
@@ -268,8 +266,8 @@ mod tests {
     }
 
     #[test]
-    fn whole_pixels_only_at_a_scale_of_1_with_no_zoom() {
-        assert_eq!(grid(1., 100), 1.);
+    fn no_whole_pixel_grid_at_any_scale_or_zoom() {
+        assert_eq!(grid(1., 100), 0.);
         // A display at 120% or 125%, a zoom of 120% on a display at 100% (the window's scale is the zoom's), both.
         assert_eq!(grid(1.2, 100), 0.);
         assert_eq!(grid(1.25, 100), 0.);
