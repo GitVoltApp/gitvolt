@@ -19,7 +19,6 @@ import { predictConflicts } from '../read/merge3';
 import { ancestors, relation } from '../read/revs';
 import { fail, viewOf } from '../read/seam';
 import { readRefFiles } from '../refs';
-import { redact } from '../remotes';
 import type { DemoRepo } from '../repo';
 import { rebaseIntent } from '../seq/rebase';
 import { branchesElsewhere } from '../seq/range';
@@ -101,6 +100,8 @@ export function pushIntent(o: { branch: string; target?: PushTarget; setUpstream
       const local = readRef(demo, `refs/heads/${o.branch}`);
       // The forced push sends the tip `leaseFor` checked, not whatever the branch is by then.
       const src = mark && !setUpstream ? mark.tip : (local ?? fail('Other', `src refspec refs/heads/${o.branch} does not match any`));
+      // No fetch since the rewrite: a refused mark lease means commits nobody fetched.
+      const atLease = !!mark && tracking !== null && readRef(demo, tracking) === mark.mark.leaseOid;
       let sent: { branch: { old: string | null; upToDate: boolean }; tags: number; server: RemoteSummary };
       try {
         sent = await cx.network(async () => {
@@ -123,11 +124,14 @@ export function pushIntent(o: { branch: string; target?: PushTarget; setUpstream
       } catch (e) {
         const err = asGbError(e);
         const stale = err.kind === 'RefMoved' && err.message.includes('(stale info)');
-        // The mark's lease failed (someone pushed since the rewrite): today's rejected push.
-        if (mark && stale) err.kind = 'NonFastForward';
-        if (err.kind === 'NonFastForward') err.message = `${target.remote}/${target.branch} has commits ${o.branch} doesn't have`;
-        // An explicit lease's refusal is git's first line, as the core's message.
-        else if (stale) err.message = `To ${redact(url)}`;
+        // As the core: the tracking ref is behind the remote (git's "fetch first", or a lease on
+        // what was last fetched that the remote moved past): say so, not the force question again.
+        const unfetched = lease !== undefined ? stale && (o.lease !== undefined || atLease) : err.kind === 'NonFastForward' && err.message.includes('(fetch first)');
+        const theirs = `${target.remote}/${target.branch}`;
+        if (unfetched) Object.assign(err, { kind: 'NonFastForward', message: `${theirs} has commits you haven't fetched`, detail: { kind: 'unfetched' } });
+        // The mark's lease failed, but a fetch since shows what's there: today's rejected push.
+        else if (mark && stale) Object.assign(err, { kind: 'NonFastForward', message: `${theirs} has commits ${o.branch} doesn't have` });
+        else if (err.kind === 'NonFastForward') err.message = `${theirs} has commits ${o.branch} doesn't have`;
         throw err;
       } finally {
         cx.touch('refs');

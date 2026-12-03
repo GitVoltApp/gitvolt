@@ -47,6 +47,11 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 - **Drop commit works on the branch's latest commit.** It was refused with "Every commit is
   dropped"; the branch now moves back to the commit before it, and Undo brings it back. In the
   interactive rebase, dropping every commit no longer blocks Start, which says where the branch ends.
+- **A force push asks once.** When someone pushed since your last fetch, Push used to ask to force,
+  fail on its lease, then ask again; it now says the remote has commits you haven't fetched and offers
+  Fetch or Pull. A server that refuses force pushes says so instead of asking again. Redoing a rebase or
+  an amend, or a rebasing pull onto another remote's branch, now force-pushes with lease without asking,
+  as the rebase did. The rejected push's choice is "Force push", not "Force push…".
 
 ## [1.8.1] - 2026-12-01
 

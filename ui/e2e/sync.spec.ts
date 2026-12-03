@@ -17,7 +17,7 @@ test.describe('push', () => {
       await expect(choice).toContainText("origin/main has 1 commit main doesn't have");
       // The safe choice first, and focused.
       await expect(choice.getByRole('button', { name: 'Pull' })).toBeFocused();
-      await confirmArmed(choice.getByRole('button', { name: 'Force push…' }));
+      await confirmArmed(choice.getByRole('button', { name: 'Force push' }));
       await confirmArmed(armedOverlay(page, 'Click again to force push: replaces 1 commit'));
       await expect.poll(() => originGit(repo, 'rev-parse', 'main')).toBe(git(repo, 'rev-parse', 'main'));
     });

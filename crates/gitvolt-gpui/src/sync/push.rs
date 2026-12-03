@@ -9,7 +9,7 @@ use crate::ui::arm::{self, ArmRequest, Origin};
 use crate::ui::popover::{self, Choice, ChoiceRequest};
 use crate::ui::toast::{self, Options};
 use crate::write::{Write, WriteCtx, call};
-use gitvolt_core::error::GbErrorKind;
+use gitvolt_core::error::{ErrorDetail, GbErrorKind};
 use gpui::prelude::*;
 use gpui::*;
 use serde_json::json;
@@ -81,7 +81,8 @@ impl GitVolt {
             if err.kind != GbErrorKind::NonFastForward {
                 return false;
             }
-            this.push_rejected(rejected_ctx.clone(), rejected_b.clone(), err.command_id, rejected_opts.clone(), rejected_origin.clone(), cx);
+            let unfetched = err.detail == Some(ErrorDetail::Unfetched);
+            this.push_rejected(rejected_ctx.clone(), rejected_b.clone(), err.command_id, unfetched, rejected_opts.clone(), rejected_origin.clone(), cx);
             true
         })
         .on_end(move |this, _, cx| {
@@ -92,12 +93,15 @@ impl GitVolt {
         self.write(w, cx);
     }
 
-    /// A rejected push is a real choice: Pull them in first, or overwrite them.
+    /// A rejected push is a real choice: Pull them in first, or overwrite them. `unfetched`: the
+    /// remote has commits the last fetch didn't bring, so Fetch instead of Force push.
+    #[allow(clippy::too_many_arguments)]
     fn push_rejected(
         &mut self,
         ctx: WriteCtx,
         b: LocalBranch,
         command: Option<u64>,
+        unfetched: bool,
         sent: PushOpts,
         origin: Origin,
         cx: &mut Context<Self>,
@@ -111,30 +115,8 @@ impl GitVolt {
         let theirs = sent.target.as_ref().map(|(r, n)| format!("{r}/{n}")).or_else(|| now.push_target.clone());
         let behind = if theirs == now.push_target { now.push_behind } else { None };
         let lease = self.lease_of(ctx.repo, theirs.as_deref());
-        let n = behind.unwrap_or(0);
-        let target = theirs.clone().unwrap_or_else(|| b.name.clone());
-        let mut choices = vec![Choice { id: "pull".into(), label: "Pull".into(), primary: true, ..Default::default() }];
-        if let Some(t) = &theirs {
-            choices.push(Choice {
-                id: "force".into(),
-                label: "Force push…".into(),
-                danger: true,
-                arm: Some(force_arm(t, behind).into()),
-                ..Default::default()
-            });
-        }
-        choices.push(Choice { id: "details".into(), label: "Details".into(), quiet: true, ..Default::default() });
-        let req = ChoiceRequest {
-            title: format!(
-                "{target} has {} {} doesn't have",
-                if n > 0 { commits_word(u64::from(n)) } else { "commits".into() },
-                b.name
-            )
-            .into(),
-            body: Some("Pull them in first, or overwrite them.".into()),
-            note: None,
-            choices,
-        };
+        let remote = sent.target.as_ref().map(|t| t.0.clone()).or_else(|| self.remote_of(ctx.repo, theirs.as_deref()));
+        let req = rejection_request(&b.name, theirs.as_deref(), behind, unfetched);
         let this = cx.weak_entity();
         let at = self.origin_rect(&origin, cx);
         self.with_window(cx, move |window, cx| {
@@ -142,8 +124,8 @@ impl GitVolt {
                 req,
                 at,
                 move |pick, window, cx| {
-                    let (ctx, b, sent, origin, lease) =
-                        (ctx.clone(), b.clone(), sent.clone(), origin.clone(), lease.clone());
+                    let (ctx, b, sent, origin, lease, remote) =
+                        (ctx.clone(), b.clone(), sent.clone(), origin.clone(), lease.clone(), remote.clone());
                     this.update(cx, |v, cx| match pick.as_deref() {
                         Some("pull") => {
                             let head = v.tabs.iter().find(|t| t.id == ctx.repo).and_then(Tab::head_branch);
@@ -151,6 +133,7 @@ impl GitVolt {
                             v.pull(ctx, "ffOnly", branch, origin, cx);
                         }
                         Some("force") => v.send_push(ctx, b, PushOpts { lease: Some(lease), ..sent }, origin, cx),
+                        Some("fetch") => v.run_fetch(ctx.repo, false, remote, cx),
                         Some("details") => v.open_debug(command, window, cx),
                         _ => {}
                     })
@@ -160,6 +143,12 @@ impl GitVolt {
                 cx,
             );
         });
+    }
+
+    /// The remote of `target` (`origin/main`), by the tab's remotes (a remote's name may hold a `/`).
+    fn remote_of(&self, repo: u32, target: Option<&str>) -> Option<String> {
+        let (tab, target) = (self.tabs.iter().find(|t| t.id == repo)?, target?);
+        tab.remote_groups().into_iter().map(|g| g.0).find(|g| target.starts_with(&format!("{g}/")))
     }
 
     /// Push the checked-out branch.
@@ -230,6 +219,51 @@ impl GitVolt {
             }
         };
         self.with_window(cx, move |window, cx| push_panel(ctx, b, remotes, anchor, this, window, cx));
+    }
+}
+
+/// The rejected push's question. Its Force push arms in place: that second click is the one
+/// confirmation. `unfetched`: the remote has commits the last fetch didn't bring; a force would be
+/// refused (its lease is what was fetched) or replace commits nobody looked at, so it offers Fetch
+/// (then Push asks with the real count) and Pull, never the force question again.
+pub(super) fn rejection_request(
+    branch: &str,
+    theirs: Option<&str>,
+    behind: Option<u32>,
+    unfetched: bool,
+) -> ChoiceRequest {
+    let target = theirs.unwrap_or(branch);
+    let pull = Choice { id: "pull".into(), label: "Pull".into(), primary: true, ..Default::default() };
+    let details = Choice { id: "details".into(), label: "Details".into(), quiet: true, ..Default::default() };
+    if unfetched {
+        return ChoiceRequest {
+            title: format!("{target} has commits you haven't fetched").into(),
+            body: Some("Someone pushed since your last fetch. Fetch to see them, or pull them in.".into()),
+            note: None,
+            choices: vec![pull, Choice { id: "fetch".into(), label: "Fetch".into(), ..Default::default() }, details],
+        };
+    }
+    let mut choices = vec![pull];
+    if let Some(t) = theirs {
+        choices.push(Choice {
+            id: "force".into(),
+            label: "Force push".into(),
+            danger: true,
+            arm: Some(force_arm(t, behind).into()),
+            ..Default::default()
+        });
+    }
+    choices.push(details);
+    let n = behind.unwrap_or(0);
+    ChoiceRequest {
+        title: format!(
+            "{target} has {} {branch} doesn't have",
+            if n > 0 { commits_word(u64::from(n)) } else { "commits".into() }
+        )
+        .into(),
+        body: Some("Pull them in first, or overwrite them.".into()),
+        note: None,
+        choices,
     }
 }
 

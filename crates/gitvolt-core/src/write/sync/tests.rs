@@ -147,7 +147,8 @@ fn the_target_follows_push_remote_settings() {
 }
 
 /// Ref safety: behind → NonFastForward; a force with the lease shown works; one
-/// whose lease went stale (someone pushed since) is RefMoved, and the remote is untouched.
+/// whose lease went stale (someone pushed since) says the remote has commits nobody fetched (not
+/// the force question again), and the remote is untouched.
 #[tokio::test]
 async fn force_with_lease_uses_the_oid_shown() {
     let r = TestRepo::new();
@@ -172,7 +173,16 @@ async fn force_with_lease_uses_the_oid_shown() {
         lease: Some(Lease { oid: Some(oid.into()) }),
         expect: Default::default(),
     };
-    assert_eq!(api.dispatch(force(&shown)).await.unwrap_err().kind, GbErrorKind::RefMoved, "the lease is stale");
+    let stale = api.dispatch(force(&shown)).await.unwrap_err();
+    assert_eq!(
+        (stale.kind, stale.message.as_str(), stale.detail),
+        (
+            GbErrorKind::NonFastForward,
+            "origin/main has commits you haven't fetched",
+            Some(crate::error::ErrorDetail::Unfetched)
+        ),
+        "the lease is stale"
+    );
     let origin = r.root().join("origin.git");
     assert_ne!(r.git_in(&origin, &["rev-parse", "main"]), r.git(&["rev-parse", "main"]));
     r.git(&["fetch", "-q", "origin"]);
@@ -289,10 +299,61 @@ async fn the_lease_fails_when_someone_pushed_since_the_rebase() {
     let err = api.dispatch(push(id, &r, "dev")).await.unwrap_err();
     assert_eq!(
         (err.kind, err.message.as_str()),
-        (GbErrorKind::NonFastForward, "origin/dev has commits dev doesn't have"),
-        "today's rejected push"
+        (GbErrorKind::NonFastForward, "origin/dev has commits you haven't fetched"),
+        "not the force question: its lease would be refused the same way"
     );
+    assert_eq!(err.detail, Some(crate::error::ErrorDetail::Unfetched));
     assert_eq!(origin(&r, "dev"), theirs, "the remote is untouched");
+}
+
+/// A plain push the remote is ahead of beyond the last fetch (git's "fetch first"): the same
+/// explanation; once fetched, today's rejected push, whose Force push leases what was fetched.
+#[tokio::test]
+async fn a_push_behind_an_unfetched_remote_says_so_and_a_fetch_makes_it_the_force_question() {
+    let r = TestRepo::new();
+    fixtures::sync(&r);
+    r.switch("dev");
+    r.commit("Mine");
+    r.push_from_clone("dev", "theirs.txt", "theirs\n", "Pushed meanwhile");
+    let (api, _data) = api();
+    let id = open(&api, r.path()).await;
+    let err = api.dispatch(push(id, &r, "dev")).await.unwrap_err();
+    assert_eq!(
+        (err.kind, err.message.as_str(), err.detail),
+        (
+            GbErrorKind::NonFastForward,
+            "origin/dev has commits you haven't fetched",
+            Some(crate::error::ErrorDetail::Unfetched)
+        )
+    );
+    r.git(&["fetch", "-q", "origin"]);
+    let err = api.dispatch(push(id, &r, "dev")).await.unwrap_err();
+    assert_eq!((err.message.as_str(), err.detail), ("origin/dev has commits dev doesn't have", None));
+}
+
+/// A server that refuses forced pushes (`receive.denyNonFastForwards`): the force, explicit or
+/// a rewrite mark's, fails as itself; never NonFastForward, whose popover would ask to force again.
+#[tokio::test]
+async fn a_force_the_server_refuses_isnt_the_force_question_again() {
+    let (r, api, _data, id, pushed) = rebased_dev().await;
+    r.git_in(&r.root().join("origin.git"), &["config", "receive.denyNonFastForwards", "true"]);
+    let err = api.dispatch(push(id, &r, "dev")).await.unwrap_err();
+    assert_eq!(
+        (err.kind, err.message.as_str()),
+        (GbErrorKind::Other, "origin refused the force push to dev"),
+        "the mark's"
+    );
+    let mut force = push(id, &r, "dev");
+    if let Request::Push { lease, .. } = &mut force {
+        *lease = Some(Lease { oid: Some(pushed.clone()) });
+    }
+    let err = api.dispatch(force).await.unwrap_err();
+    assert_eq!(
+        (err.kind, err.message.as_str()),
+        (GbErrorKind::Other, "origin refused the force push to dev"),
+        "explicit"
+    );
+    assert_eq!(origin(&r, "dev"), pushed, "the remote is untouched");
 }
 
 /// The lease is the oid recorded at the rebase, not the one a later fetch left.
@@ -303,7 +364,12 @@ async fn a_fetch_after_the_rebase_doesnt_widen_the_lease() {
     r.git(&["fetch", "-q", "origin"]);
     let theirs = r.git(&["rev-parse", "origin/dev"]);
     assert_ne!(theirs, pushed);
-    assert_eq!(api.dispatch(push(id, &r, "dev")).await.unwrap_err().kind, GbErrorKind::NonFastForward);
+    let err = api.dispatch(push(id, &r, "dev")).await.unwrap_err();
+    assert_eq!(
+        (err.kind, err.detail),
+        (GbErrorKind::NonFastForward, None),
+        "fetched: the force question, leased on it"
+    );
     assert_eq!(origin(&r, "dev"), theirs, "the remote is untouched");
     let line = api
         .cli
@@ -511,6 +577,39 @@ async fn undoing_the_rebase_drops_the_mark() {
     assert_eq!(r.git(&["rev-parse", "dev"]), r.git(&["rev-parse", "origin/dev"]));
     let store = crate::write::rewrites::RewriteStore::new(data.path(), &r.path().join(".git"));
     assert!(store.peek().is_empty(), "the undo dropped it, not just hid it");
+    // Redo rewrites dev again, as the rebase did: the mark comes back, and Push doesn't ask.
+    api.dispatch(Request::Redo {
+        repo: id,
+        worktree: wt(r.path()),
+        entry,
+        confirm_autostash: None,
+        without_index: None,
+    })
+    .await
+    .unwrap();
+    assert_eq!(rewritten(&api, id, "dev").await, "rebase");
+    let res = api.dispatch(push(id, &r, "dev")).await.unwrap();
+    assert_eq!(res["outcome"]["forced"], "rebase");
+    assert_eq!(origin(&r, "dev"), r.git(&["rev-parse", "dev"]));
+}
+
+/// A pull that rebases onto an upstream other than the push target (a fork's `pushRemote`)
+/// rewrites what the target has: Push forces with the lease, without asking.
+#[tokio::test]
+async fn a_rebase_pull_onto_another_upstream_marks_the_push_target() {
+    let r = TestRepo::new();
+    fixtures::sync(&r);
+    r.switch("dev");
+    r.git(&["branch", "-q", "--set-upstream-to=origin/main"]);
+    r.git(&["config", "branch.dev.pushRemote", "origin"]);
+    let (api, _data) = api();
+    let id = open(&api, r.path()).await;
+    let res = api.dispatch(pull(id, &r, None, PullMode::Rebase)).await.unwrap();
+    assert_eq!(res["outcome"]["result"]["status"], "rebased", "{res}");
+    assert_eq!(rewritten(&api, id, "dev").await, "rebase");
+    let res = api.dispatch(push(id, &r, "dev")).await.unwrap();
+    assert_eq!(res["outcome"]["forced"], "rebase");
+    assert_eq!(origin(&r, "dev"), r.git(&["rev-parse", "dev"]));
 }
 
 /// A rebase over commits on the remote the branch never had records nothing: those are never
@@ -969,11 +1068,12 @@ async fn commits_on_the_namesake_the_branch_never_had_are_never_forced_away() {
         let theirs = origin(&r, "topic");
         let mine = r.git(&["rev-parse", "topic"]);
         let err = api.dispatch(push(id, &r, "topic")).await.unwrap_err();
-        assert_eq!(
-            (err.kind, err.message.as_str()),
-            (GbErrorKind::NonFastForward, "origin/topic has commits topic doesn't have"),
-            "fetched: {fetched}"
-        );
+        let said = if fetched {
+            "origin/topic has commits topic doesn't have"
+        } else {
+            "origin/topic has commits you haven't fetched"
+        };
+        assert_eq!((err.kind, err.message.as_str()), (GbErrorKind::NonFastForward, said), "fetched: {fetched}");
         assert_eq!(origin(&r, "topic"), theirs, "the remote keeps its commits");
         assert_eq!(r.git(&["rev-parse", "topic"]), mine, "the branch is untouched");
         assert_eq!(lease_args(&api).len(), usize::from(!fetched), "a lease only when one was recorded");

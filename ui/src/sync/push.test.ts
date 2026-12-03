@@ -11,6 +11,8 @@ const ask = vi.fn(async (_req: { title: string; body?: string; choices: { id: st
 vi.mock('../ui/ChoiceDialog', () => ({ askChoice: (...a: unknown[]) => ask(...(a as [never])) }));
 const target = vi.fn(async () => null as { target: { remote: string; branch: string }; track: boolean } | null);
 vi.mock('./PushUpstreamPanel', () => ({ askPushTarget: () => target() }));
+const fetch = vi.fn(async () => {});
+vi.mock('../app/fetchSchedule', () => ({ runFetch: (...a: unknown[]) => fetch(...(a as [])) }));
 
 const main: LocalBranch = { name: 'main', fullName: 'refs/heads/main', target: 'a'.repeat(40), upstream: 'origin/main', ahead: 1, behind: 0, gone: false, tipTime: 0, summary: '', author: '', isHead: true, worktree: null, checkedOut: null, pushTarget: 'origin/main', pushBehind: 3, rewritten: null };
 const ctx = { tabId: 't', repoId: 1, worktree: '/r' };
@@ -53,7 +55,7 @@ describe('push', () => {
     const req = ask.mock.calls[0][0];
     expect(req.title).toBe("origin/main has 3 commits main doesn't have");
     expect(req.body).toBe('Pull them in first, or overwrite them.');
-    expect(req.choices.map((c) => c.label)).toEqual(['Pull', 'Force push…', 'Details']);
+    expect(req.choices.map((c) => c.label)).toEqual(['Pull', 'Force push', 'Details']);
     expect(req.choices[2]).toMatchObject({ quiet: true });
     expect(req.choices[1]).toMatchObject({ danger: true, arm: 'Click again to force push: replaces 3 commits' });
   });
@@ -73,6 +75,23 @@ describe('push', () => {
     useRuntime.setState({ tabs: {} } as never);
   });
 
+  it('a force whose lease went stale (someone pushed since the fetch) says so and offers Fetch, never the force question again', async () => {
+    pushHooks.pull = vi.fn();
+    useRuntime.setState({ tabs: { t: { sidebar: { locals: [main], remotes: [{ name: 'origin', branches: [{ name: 'main', target: 'b'.repeat(40) }] }] } } } } as never);
+    const push = vi.spyOn(api, 'push').mockRejectedValueOnce({ kind: 'NonFastForward', message: 'rejected', commandId: 4, stderr: null });
+    push.mockRejectedValueOnce({ kind: 'NonFastForward', message: "origin/main has commits you haven't fetched", commandId: 5, stderr: null, detail: { kind: 'unfetched' } });
+    ask.mockReset();
+    ask.mockResolvedValueOnce({ choice: 'force' }).mockResolvedValueOnce({ choice: 'fetch' });
+    await pushBranch(ctx, main);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith('t', false, 'origin'));
+    expect(push).toHaveBeenCalledTimes(2);
+    const again = ask.mock.calls[1][0];
+    expect(again.title).toBe("origin/main has commits you haven't fetched");
+    expect(again.choices.map((c) => c.label)).toEqual(['Pull', 'Fetch', 'Details']);
+    expect(again.choices.some((c) => c.danger)).toBe(false);
+    useRuntime.setState({ tabs: {} } as never);
+  });
+
   it('a rejected push from the "Push to" panel (no upstream yet) still offers Force push, to that target, with its lease', async () => {
     // The branch the remote already has (a rebased branch whose upstream was never set here).
     const loose = { ...main, upstream: null, pushTarget: null, pushBehind: null };
@@ -87,7 +106,7 @@ describe('push', () => {
     await vi.waitFor(() => expect(push).toHaveBeenCalledTimes(2));
     const req = ask.mock.calls[0][0];
     expect(req.title).toBe("origin/main has commits main doesn't have");
-    expect(req.choices.map((c) => c.label)).toEqual(['Pull', 'Force push…', 'Details']);
+    expect(req.choices.map((c) => c.label)).toEqual(['Pull', 'Force push', 'Details']);
     expect(req.choices[1]).toMatchObject({ danger: true, arm: 'Click again to force push to origin/main' });
     expect(push.mock.calls[1][3]).toMatchObject({ target: { remote: 'origin', branch: 'main' }, setUpstream: true, lease: { oid: 'b'.repeat(40) } });
     useRuntime.setState({ tabs: {} } as never);

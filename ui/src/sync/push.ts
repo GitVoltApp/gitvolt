@@ -4,6 +4,7 @@ import type { LocalBranch } from '../api/gen/LocalBranch';
 import type { PushTarget } from '../api/gen/PushTarget';
 import type { RewriteKind } from '../api/gen/RewriteKind';
 import { openDebug } from '../app/activityLog';
+import { runFetch } from '../app/fetchSchedule';
 import { useRuntime } from '../app/runtime';
 import { currentOrigin, type Origin } from '../ui/arm/origin';
 import { askChoice } from '../ui/ChoiceDialog';
@@ -113,15 +114,16 @@ export function afterPushActions(tabId: string, b: LocalBranch, upToDate: boolea
 }
 
 /** A rejected push is a real choice: a popover anchored at the Push
- * that started it, "origin/main has 1 commit main doesn't have", with [Cancel] [Force push…]
+ * that started it, "origin/main has 1 commit main doesn't have", with [Cancel] [Force push]
  * [Pull]: the safe Pull right-most and focused, Force push (with lease) red, arming in place
- * before it goes; Details is a link in the body. */
+ * before it goes (its one confirmation); Details is a link in the body. */
 async function rejected(ctx: WriteCtx, b: LocalBranch, err: GbError, target: string, origin: Origin | null, sent: SendOpts): Promise<void> {
   const pull = pushHooks.pull;
   const now = branchOf(ctx.tabId, b.name) ?? b;
   // The push's own target: the "Push to" panel's (the branch had no push target, or one it
   // wasn't sent to), else the branch's. Its behind count is known only when it's the branch's.
   const theirs = sent.target ? `${sent.target.remote}/${sent.target.branch}` : now.pushTarget;
+  if (err.detail?.kind === 'unfetched') return unfetched(ctx, b, err, target, origin, sent.target?.remote ?? remoteOf(ctx.tabId, theirs));
   const behind = theirs === now.pushTarget ? now.pushBehind : null;
   // The lease is read with the count the armed label shows, before the question: they agree.
   const lease = leaseOf(ctx.tabId, now, theirs);
@@ -131,13 +133,38 @@ async function rejected(ctx: WriteCtx, b: LocalBranch, err: GbError, target: str
     body: pull ? 'Pull them in first, or overwrite them.' : 'Overwrite them with a force push?',
     choices: [
       ...(pull ? [{ id: 'pull', label: 'Pull', primary: true }] : []),
-      ...(theirs ? [{ id: 'force', label: 'Force push…', danger: true, arm: forceArm(now, theirs, behind) }] : []),
+      ...(theirs ? [{ id: 'force', label: 'Force push', danger: true, arm: forceArm(now, theirs, behind) }] : []),
       { id: 'details', label: 'Details', quiet: true },
     ],
   }, origin);
   if (answer.choice === 'pull') pull?.(ctx, b.name);
   else if (answer.choice === 'force') await send(ctx, now, { target: sent.target, setUpstream: sent.setUpstream, lease: { oid: lease } }, origin);
   else if (answer.choice === 'details') openDebug('commands', err.commandId ?? null);
+}
+
+/** The push target has commits the last fetch didn't bring (someone pushed since): a force now
+ * would be refused (its lease is what was fetched) or replace commits nobody looked at, so it
+ * offers Fetch (then Push asks with the real count) and Pull, never the force question again. */
+async function unfetched(ctx: WriteCtx, b: LocalBranch, err: GbError, target: string, origin: Origin | null, remote: string | null): Promise<void> {
+  const pull = pushHooks.pull;
+  const answer = await askChoice({
+    title: `${target} has commits you haven't fetched`,
+    body: pull ? 'Someone pushed since your last fetch. Fetch to see them, or pull them in.' : 'Someone pushed since your last fetch. Fetch to see them.',
+    choices: [
+      ...(pull ? [{ id: 'pull', label: 'Pull', primary: true }] : []),
+      { id: 'fetch', label: 'Fetch', primary: !pull },
+      { id: 'details', label: 'Details', quiet: true },
+    ],
+  }, origin);
+  if (answer.choice === 'pull') pull?.(ctx, b.name);
+  else if (answer.choice === 'fetch') await runFetch(ctx.tabId, false, remote ?? undefined);
+  else if (answer.choice === 'details') openDebug('commands', err.commandId ?? null);
+}
+
+/** The remote of `target` (`origin/main`), by the tab's remotes (a remote's name may hold a `/`). */
+function remoteOf(tabId: string, target: string | null): string | null {
+  const groups = useRuntime.getState().tabs[tabId]?.sidebar?.remotes ?? [];
+  return target ? (groups.find((g) => target.startsWith(`${g.name}/`))?.name ?? null) : null;
 }
 
 type SendOpts = { target?: PushTarget; setUpstream?: boolean; lease?: { oid: string | null } };

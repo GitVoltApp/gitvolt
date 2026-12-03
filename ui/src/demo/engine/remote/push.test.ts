@@ -53,12 +53,12 @@ describe('push', () => {
     expect(await originRef(t, origin, 'refs/tags/v0')).toBeTruthy();
   });
 
-  it('a push behind the teammate is refused in the core\'s words', async () => {
+  it('a push behind an unfetched teammate is refused in the core\'s words', async () => {
     const { t, origin, ctx, id, wt } = await setup();
     const theirs = await commitInOrigin(t, origin, 'main', 'r.txt', 'r\n', 'Remote change');
     await t.write('b.txt', 'b\n');
     await t.commit('Mine');
-    await expect(remoteHandlers.push({ repo: id, worktree: wt, branch: 'main', expect: NO_EXPECT }, ctx)).rejects.toMatchObject({ kind: 'NonFastForward', message: "origin/main has commits main doesn't have" });
+    await expect(remoteHandlers.push({ repo: id, worktree: wt, branch: 'main', expect: NO_EXPECT }, ctx)).rejects.toMatchObject({ kind: 'NonFastForward', message: "origin/main has commits you haven't fetched", detail: { kind: 'unfetched' } });
     expect(await originRef(t, origin, 'refs/heads/main')).toBe(theirs);
     expect(await t.rev('refs/remotes/origin/main')).not.toBe(theirs);
   });
@@ -91,13 +91,14 @@ describe('push', () => {
     expect(await t.rev('refs/remotes/origin/main')).toBe(mine);
   });
 
-  it('a forced push with a stale lease is refused; a current one forces', async () => {
+  it('a forced push with a stale lease says the remote has unfetched commits; a current one forces', async () => {
     const { t, origin, ctx, id, wt } = await setup();
     const seen = await t.rev('refs/remotes/origin/main');
     const theirs = await commitInOrigin(t, origin, 'main', 'r.txt', 'r\n', 'Remote change');
-    await expect(remoteHandlers.push({ repo: id, worktree: wt, branch: 'main', lease: { oid: seen }, expect: NO_EXPECT }, ctx)).rejects.toMatchObject({ kind: 'RefMoved' });
+    const unfetched = { kind: 'NonFastForward', message: "origin/main has commits you haven't fetched", detail: { kind: 'unfetched' } };
+    await expect(remoteHandlers.push({ repo: id, worktree: wt, branch: 'main', lease: { oid: seen }, expect: NO_EXPECT }, ctx)).rejects.toMatchObject(unfetched);
     // `null`: the branch must not exist there.
-    await expect(remoteHandlers.push({ repo: id, worktree: wt, branch: 'main', lease: { oid: null }, expect: NO_EXPECT }, ctx)).rejects.toMatchObject({ kind: 'RefMoved' });
+    await expect(remoteHandlers.push({ repo: id, worktree: wt, branch: 'main', lease: { oid: null }, expect: NO_EXPECT }, ctx)).rejects.toMatchObject(unfetched);
     expect(await originRef(t, origin, 'refs/heads/main')).toBe(theirs);
     await t.write('b.txt', 'b\n');
     const mine = await t.commit('Mine');
@@ -124,7 +125,7 @@ describe('push', () => {
     expect(await leaseFor(t.repo, 'dev', { remote: 'origin', branch: 'dev' })).toBeNull();
   });
 
-  it('a rewrite mark whose lease went stale is today\'s rejected push', async () => {
+  it('a rewrite mark whose lease went stale says the remote has unfetched commits', async () => {
     const { t, origin, ctx, id, wt } = await setup();
     await t.branch('dev');
     await t.checkout('dev');
@@ -136,7 +137,7 @@ describe('push', () => {
     const rewritten = await t.commit('Dev work, amended', YOU, { parents: [await t.rev('main')] });
     await git.writeRef({ fs: t.memfs, dir: t.dir, ref: 'refs/heads/dev', value: rewritten, force: true });
     await recordRewrite(t.repo, 'amend', [{ name: 'refs/heads/dev', old, new: rewritten }], YOU.email);
-    await expect(remoteHandlers.push({ repo: id, worktree: wt, branch: 'dev', expect: NO_EXPECT }, ctx)).rejects.toMatchObject({ kind: 'NonFastForward', message: "origin/dev has commits dev doesn't have" });
+    await expect(remoteHandlers.push({ repo: id, worktree: wt, branch: 'dev', expect: NO_EXPECT }, ctx)).rejects.toMatchObject({ kind: 'NonFastForward', message: "origin/dev has commits you haven't fetched", detail: { kind: 'unfetched' } });
   });
 
   it('shows the server\'s lines: GitLab\'s link for a new branch, counted only past its boilerplate', async () => {

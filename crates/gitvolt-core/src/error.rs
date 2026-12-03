@@ -95,6 +95,10 @@ pub enum ErrorDetail {
     /// assignee): `role` is `reviewers` or `assignees`. The toast says the message alone, and the
     /// row picks by swapping from then on.
     PeopleLimit { role: Box<str> },
+    /// `NonFastForward` from a push: the push target has commits the last fetch didn't bring
+    /// (git's "fetch first", or a lease that went stale). A force push now would be refused or
+    /// replace commits nobody looked at: the popover offers Fetch and Pull, not Force push.
+    Unfetched,
     /// `Cancelled`: the user chose "Use SSH for <remote> instead" on the op's credential prompt.
     /// The UI switches each remote to its SSH URL, then runs the op again.
     UseSsh { remotes: Vec<crate::askpass::SshOffer> },

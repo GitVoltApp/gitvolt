@@ -140,10 +140,10 @@ impl WriteIntent for PushIntent {
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<PushOutcome, GbError> {
         let (root, branch, given) = (cx.root.to_path_buf(), self.branch.clone(), self.target.clone());
         let (data, common, explicit) = (cx.api.data_dir.clone(), cx.h.common_dir.clone(), self.lease.is_some());
-        let (target, mark) = crate::api::blocking(move || {
+        let (target, mark, at_lease) = crate::api::blocking(move || {
             let repo = gix::open(&root).map_err(gix_err)?;
             let Some(target) = given.map(|t| (t, false)).or_else(|| resolve_push_target(&repo, &branch)) else {
-                return Ok((None, None));
+                return Ok((None, None, false));
             };
             // A branch GitVolt rewrote since its last push forces with the lease recorded
             // then, when a plain push would be rejected. An explicit force keeps its own lease.
@@ -152,7 +152,11 @@ impl WriteIntent for PushIntent {
             } else {
                 crate::write::rewrites::lease_for(&data, &common, &repo, &branch, &target.0)?
             };
-            Ok::<_, GbError>((Some(target), mark))
+            // No fetch since the rewrite: a refused mark lease means commits nobody fetched.
+            let at_lease = mark.as_ref().is_some_and(|(m, _)| {
+                read_ref(&repo, &m.remote_ref).ok().flatten().as_deref() == Some(m.lease_oid.as_str())
+            });
+            Ok::<_, GbError>((Some(target), mark, at_lease))
         })
         .await?;
         let (target, implied) = target.ok_or_else(|| {
@@ -197,19 +201,37 @@ impl WriteIntent for PushIntent {
             cx.touch(ChangeKind::Config);
         }
         let out = res.map_err(|mut e| {
-            // The mark's lease failed (someone pushed since the rewrite): today's rejected push,
-            // so the user picks Pull or Force push.
+            let says = |what: &str| {
+                [e.stderr.as_deref(), Some(e.message.as_str())].into_iter().flatten().any(|t| t.contains(what))
+            };
             // Only git's lease rejection: a ref-lock failure keeps its own error.
-            let stale = [e.stderr.as_deref(), Some(e.message.as_str())]
-                .into_iter()
-                .flatten()
-                .any(|t| t.contains("(stale info)"));
-            if mark.is_some() && e.kind == GbErrorKind::RefMoved && stale {
+            let stale = e.kind == GbErrorKind::RefMoved && says("(stale info)");
+            let forced = explicit || mark.is_some();
+            // The remote-tracking ref is behind the remote: a plain push git refused until a fetch,
+            // or a lease on what the user last fetched that the remote has moved past. Asking
+            // "Force push?" again would be refused the same way, so it says so and offers Fetch.
+            let unfetched = if forced {
+                stale && (explicit || at_lease)
+            } else {
+                e.kind == GbErrorKind::NonFastForward && says("(fetch first)")
+            };
+            let theirs = format!("{}/{}", target.remote, target.branch);
+            if unfetched {
                 e.kind = GbErrorKind::NonFastForward;
-            }
-            // The words for a rejected non-fast-forward push.
-            if e.kind == GbErrorKind::NonFastForward {
-                e.message = format!("{}/{} has commits {} doesn't have", target.remote, target.branch, self.branch);
+                e.message = format!("{theirs} has commits you haven't fetched");
+                e.detail = Some(crate::error::ErrorDetail::Unfetched);
+            } else if stale && mark.is_some() {
+                // The mark's lease failed, but a fetch since shows what's there: today's rejected
+                // push, so the user picks Pull or Force push (leased on what they fetched).
+                e.kind = GbErrorKind::NonFastForward;
+                e.message = format!("{theirs} has commits {} doesn't have", self.branch);
+            } else if forced && e.kind == GbErrorKind::NonFastForward {
+                // The server turned the force itself down (`receive.denyNonFastForwards`, a
+                // protected branch): the rejection's "Force push?" would only ask again.
+                e.kind = GbErrorKind::Other;
+                e.message = format!("{} refused the force push to {}", target.remote, target.branch);
+            } else if e.kind == GbErrorKind::NonFastForward {
+                e.message = format!("{theirs} has commits {} doesn't have", self.branch);
             }
             e
         })?;
@@ -428,6 +450,12 @@ impl WriteIntent for PullIntent {
     fn traces_hooks(&self) -> bool {
         // As in the rebase intent: a rebase writes no trace2 events.
         self.mode != PullMode::Rebase
+    }
+    /// A pull that rebases a branch onto an upstream other than its push target (a fork's
+    /// `pushRemote`) rewrites what that target has; with the target as upstream, nothing is left
+    /// behind and no mark is recorded.
+    fn rewrite(&self) -> Option<crate::write::rewrites::RewriteKind> {
+        (self.mode == PullMode::Rebase).then_some(crate::write::rewrites::RewriteKind::Rebase)
     }
     fn refs(&self) -> Vec<String> {
         // Only the local branch: the fetched remote-tracking refs aren't journaled, and a

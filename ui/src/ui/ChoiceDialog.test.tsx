@@ -11,13 +11,13 @@ describe('askChoice', () => {
 
   it('compact: one row, a quiet Cancel left-most, the risky choice, the safe one right-most; Details is a link in the body', async () => {
     render(<ChoiceDialog />);
-    const p = askChoice({ title: "origin/main has 1 commit main doesn't have", body: 'Pull them in first, or overwrite them.', choices: [{ id: 'pull', label: 'Pull', primary: true }, { id: 'force', label: 'Force push…', danger: true }, { id: 'details', label: 'Details', quiet: true }] });
+    const p = askChoice({ title: "origin/main has 1 commit main doesn't have", body: 'Pull them in first, or overwrite them.', choices: [{ id: 'pull', label: 'Pull', primary: true }, { id: 'force', label: 'Force push', danger: true }, { id: 'details', label: 'Details', quiet: true }] });
     const dialog = await screen.findByRole('alertdialog');
     const row = dialog.querySelector('.choice-actions')!;
-    expect([...row.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Cancel', 'Force push…', 'Pull']);
+    expect([...row.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Cancel', 'Force push', 'Pull']);
     expect(row.querySelector('.choice-cancel')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Pull' })).toHaveClass('primary', 'positive');
-    expect(screen.getByRole('button', { name: 'Force push…' })).toHaveClass('danger');
+    expect(screen.getByRole('button', { name: 'Force push' })).toHaveClass('danger');
     expect(screen.getByRole('button', { name: 'Pull' })).toHaveFocus();
     // Details: a link at the end of the body, not a button in the row.
     const body = dialog.querySelector('#choice-body')!;

@@ -437,6 +437,18 @@ impl WriteIntent for UndoIntent {
         self.out_of_order.then_some(self.entry.undo)
     }
 
+    /// A Redo of a rebase or an amend rewrites the branch again, as the op did: it gets the op's
+    /// rewrite mark back (the Undo dropped it), so Push forces with the lease without asking.
+    /// Only a move that isn't a fast-forward records one: a redone commit or pick records none.
+    fn rewrite(&self) -> Option<crate::write::rewrites::RewriteKind> {
+        use crate::write::rewrites::RewriteKind;
+        match (self.dir, self.entry.kind) {
+            (Direction::Redo, OpKind::Rebase | OpKind::Pull) => Some(RewriteKind::Rebase),
+            (Direction::Redo, OpKind::Commit) => Some(RewriteKind::Amend),
+            _ => None,
+        }
+    }
+
     /// `git switch` runs post-checkout.
     fn runs_hooks(&self) -> bool {
         self.entry.undo == UndoKind::Switch

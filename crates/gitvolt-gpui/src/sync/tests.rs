@@ -149,6 +149,22 @@ async fn fetch_pull_and_push_against_a_bare_remote() {
     assert_eq!(f.git(&["rev-parse", "--abbrev-ref", "@{u}"]), "origin/feature/new");
 }
 
+/// The rejected push's Force push arms in place (its one confirmation), named without an ellipsis;
+/// an unfetched remote offers Fetch and Pull instead, never the force question again.
+#[test]
+fn a_rejection_asks_to_force_once_and_an_unfetched_remote_offers_fetch() {
+    let ids = |r: &crate::ui::popover::ChoiceRequest| r.choices.iter().map(|c| c.label.to_string()).collect::<Vec<_>>();
+    let r = super::push::rejection_request("dev", Some("origin/dev"), Some(2), false);
+    assert_eq!(r.title.as_ref(), "origin/dev has 2 commits dev doesn't have");
+    assert_eq!(ids(&r), ["Pull", "Force push", "Details"]);
+    assert!(r.choices[1].danger);
+    assert_eq!(r.choices[1].arm.as_deref(), Some("Click again to force push: replaces 2 commits"));
+    let r = super::push::rejection_request("dev", Some("origin/dev"), Some(2), true);
+    assert_eq!(r.title.as_ref(), "origin/dev has commits you haven't fetched");
+    assert_eq!(ids(&r), ["Pull", "Fetch", "Details"]);
+    assert!(r.choices.iter().all(|c| !c.danger && c.arm.is_none()));
+}
+
 #[tokio::test]
 async fn a_rejected_push_is_non_fast_forward_and_force_with_the_lease_replaces() {
     let f = Fixture::new().await;
@@ -165,9 +181,12 @@ async fn a_rejected_push_is_non_fast_forward_and_force_with_the_lease_replaces()
     };
     let e = f.send(body(Value::Null)).await.unwrap_err();
     assert_eq!(e.kind, GbErrorKind::NonFastForward);
-    // A stale lease refuses it too.
-    let stale = f.send(body(json!({ "oid": "0000000000000000000000000000000000000001" }))).await;
-    assert!(stale.is_err());
+    // A stale lease refuses it too, as the remote having commits nobody fetched: not the force question.
+    let stale = f.send(body(json!({ "oid": "0000000000000000000000000000000000000001" }))).await.unwrap_err();
+    assert_eq!(
+        (stale.kind, stale.detail),
+        (GbErrorKind::NonFastForward, Some(gitvolt_core::error::ErrorDetail::Unfetched))
+    );
     f.ok(body(json!({ "oid": tracking }))).await;
     assert_eq!(git(&bare, &["rev-parse", "main"]), oid);
 }
