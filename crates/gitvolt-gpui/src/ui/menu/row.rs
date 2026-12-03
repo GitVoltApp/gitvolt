@@ -18,13 +18,13 @@ pub(crate) struct Variant {
 #[derive(Clone)]
 pub(crate) struct ActionRow {
     pub(crate) id: SharedString,
-    pub(super) label: SharedString,
+    pub(crate) label: SharedString,
     pub(super) icon: &'static str,
     pub(crate) tooltip: SharedString,
     pub(crate) run: Run,
-    pub(super) variants: Vec<Variant>,
+    pub(crate) variants: Vec<Variant>,
     /// The variant the row itself runs: lit while the row's body has the pointer or the keyboard.
-    pub(super) default_variant: Option<SharedString>,
+    pub(crate) default_variant: Option<SharedString>,
     /// Why it can't be used: greyed, with this as its tooltip.
     pub(crate) disabled: Option<SharedString>,
     pub(super) shortcut: Option<SharedString>,

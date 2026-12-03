@@ -9,6 +9,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 - **View all files shows where the changes are.** Beside the list, in place of its scrollbar, a mark for each
   changed file in its status colour (a collapsed folder gets one), and the view's place; click it to go there.
+- **Open merge request / pull request rows have a Copy link button.** In a merge request's menu, a branch's or
+  commit's `Open MR !12`, and a commit message's `Open !12`; the row itself still opens it.
 
 ### Changed
 

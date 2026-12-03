@@ -54,6 +54,20 @@ describe('Open MR/PR rows', () => {
   });
 });
 
+describe('Open MR/PR rows: Copy link', () => {
+  it('a Copy link variant copies the web address; the row still opens the view', () => {
+    const copy = vi.fn();
+    const e = { ...env(), act: { copy } } as unknown as MenuEnv;
+    const [row] = rowsOf(target(), e);
+    if (row?.kind !== 'action') throw new Error('no row');
+    row.variants!.find((v) => v.id === 'copyLink')!.run();
+    expect(copy).toHaveBeenCalledWith(mrOf(12).webUrl);
+    expect(poll.openMrView).not.toHaveBeenCalled();
+    row.run();
+    expect(poll.openMrView).toHaveBeenCalledWith('t', 12);
+  });
+});
+
 describe('the palette action', () => {
   it("opens the current branch's MR/PR, and is offered only when it has one", () => {
     const a = getAction('forge.openMr')!;

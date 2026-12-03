@@ -73,6 +73,18 @@ describe("a sidebar MR/PR row's menu", () => {
     expect(poll.openMrView).toHaveBeenCalledWith('t', 12);
   });
 
+  it("Open has a Copy link variant: the web address, copied; the row itself doesn't copy", () => {
+    const env = envOf();
+    const row = find(menu(mrOf(12), env), 'mr.open');
+    const v = row.variants!.find((x) => x.id === 'copyLink')!;
+    expect(v.label).toBe('Copy link');
+    v.run();
+    expect(env.act.copy).toHaveBeenLastCalledWith(mrOf(12).webUrl);
+    expect(poll.openMrView).not.toHaveBeenCalled();
+    row.run();
+    expect(env.act.copy).toHaveBeenCalledTimes(1);
+  });
+
   it("Check out: the fork's label (no remote for it yet), or plain Check out from an existing remote", () => {
     const fork = mrOf(14, { sourceProject: 'alice/project', sourceBranch: 'fix' });
     const row = find(menu(fork), 'mr.checkout');

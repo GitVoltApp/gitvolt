@@ -306,6 +306,19 @@ describe('the commit menu', () => {
     find(rows, 'Open #12').run();
     expect(env.act.openUrl).toHaveBeenLastCalledWith('https://forgejo.example.org/acme/widget/pulls/12');
   });
+
+  it('an open ref has a Copy link variant: the same address, copied; the row still opens it', () => {
+    const forgejo = { host: 'forgejo.example.org', path: 'acme/widget', hostKind: 'forgejo' as const };
+    const env = envOf({ forge: () => forgejo });
+    const row = find(commit(commitTarget({ mrRefs: ['#12'] }), env), 'Open #12');
+    const v = row.variants!.find((x) => x.id === 'copyLink')!;
+    expect(v.label).toBe('Copy link');
+    v.run();
+    expect(env.act.copy).toHaveBeenLastCalledWith('https://forgejo.example.org/acme/widget/pulls/12');
+    expect(env.act.openUrl).not.toHaveBeenCalled();
+    row.run();
+    expect(env.act.openUrl).toHaveBeenCalledTimes(1);
+  });
 });
 
 const tagTarget = (over: Partial<TagTarget> = {}): TagTarget => ({ name: 'v1.0', fullName: 'refs/tags/v1.0', sha, ...over });

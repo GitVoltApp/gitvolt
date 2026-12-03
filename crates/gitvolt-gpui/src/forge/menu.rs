@@ -40,6 +40,18 @@ fn open_run(this: &WeakEntity<GitVolt>, url: String) -> impl Fn(&mut Window, &mu
     }
 }
 
+/// The `Copy link` button on an Open MR/PR row: the row opens it, this copies its web address.
+fn copy_link_variant(tooltip: String, url: String) -> Variant {
+    Variant {
+        id: "copyLink".into(),
+        label: Some("Copy link".into()),
+        icon: None,
+        tooltip: tooltip.into(),
+        run: std::rc::Rc::new(copy_run(url)),
+        disabled: None,
+    }
+}
+
 impl GitVolt {
     /// A link through the core, which opens only `http`, `https` and `mailto`.
     pub(super) fn forge_open_url(&self, url: String) {
@@ -53,15 +65,18 @@ impl GitVolt {
         let number = mr.number;
         let r = mr_ref(kind, number);
         let w = this.clone();
-        let mut rows = vec![MenuRow::action(
-            "mr.open",
-            format!("Open {}", mr_long_noun(kind)),
-            "git-pull-request",
-            format!("Show {r} in its view"),
-            move |_, cx| {
-                w.update(cx, |v, cx| v.forge_open_mr(tab, number, cx)).ok();
-            },
-        )];
+        let mut rows = vec![
+            MenuRow::action(
+                "mr.open",
+                format!("Open {}", mr_long_noun(kind)),
+                "git-pull-request",
+                format!("Show {r} in its view"),
+                move |_, cx| {
+                    w.update(cx, |v, cx| v.forge_open_mr(tab, number, cx)).ok();
+                },
+            )
+            .variants(vec![copy_link_variant(format!("Copy {r}'s web address"), mr.web_url.clone())], None),
+        ];
         rows.push(MenuRow::Separator);
         let (label, disabled) = crate::forge::mrview::checkout::checkout_state(t, mr);
         let blocked = crate::forge::mrview::checkout::worktree_blocked(t, mr);
@@ -198,15 +213,21 @@ impl GitVolt {
             }
             seen.push(mr.number);
             let (w, number) = (this.clone(), mr.number);
-            rows.push(MenuRow::action(
-                format!("commit.openMr.{number}"),
-                format!("Open {} {}", mr_noun(kind), mr_ref(kind, number)),
-                "git-pull-request",
-                format!("Show {} {} ({}) in GitVolt", mr_name(kind).to_lowercase(), mr_ref(kind, number), mr.title),
-                move |_, cx| {
-                    w.update(cx, |v, cx| v.forge_open_mr(tab, number, cx)).ok();
-                },
-            ));
+            rows.push(
+                MenuRow::action(
+                    format!("commit.openMr.{number}"),
+                    format!("Open {} {}", mr_noun(kind), mr_ref(kind, number)),
+                    "git-pull-request",
+                    format!("Show {} {} ({}) in GitVolt", mr_name(kind).to_lowercase(), mr_ref(kind, number), mr.title),
+                    move |_, cx| {
+                        w.update(cx, |v, cx| v.forge_open_mr(tab, number, cx)).ok();
+                    },
+                )
+                .variants(
+                    vec![copy_link_variant(format!("Copy {}'s web address", mr_ref(kind, number)), mr.web_url.clone())],
+                    None,
+                ),
+            );
         }
         rows
     }
@@ -228,13 +249,19 @@ impl GitVolt {
                 continue;
             }
             seen.push(url.clone());
-            rows.push(MenuRow::action(
-                format!("commit.openRef.{label}"),
-                format!("Open {label}"),
-                "git-pull-request",
-                format!("Open {} {label} on {name}", mr_long_noun(f.kind)),
-                open_run(this, url),
-            ));
+            rows.push(
+                MenuRow::action(
+                    format!("commit.openRef.{label}"),
+                    format!("Open {label}"),
+                    "git-pull-request",
+                    format!("Open {} {label} on {name}", mr_long_noun(f.kind)),
+                    open_run(this, url.clone()),
+                )
+                .variants(
+                    vec![copy_link_variant(format!("Copy the {}'s web address", mr_long_noun(f.kind)), url)],
+                    None,
+                ),
+            );
         }
         rows
     }
@@ -513,4 +540,37 @@ fn simple_row(id: &'static str, url: String, what: &str, this: &WeakEntity<GitVo
     );
     MenuRow::action(id, "Forge link", "external-link", format!("Copy {what}"), copy_link(this, url))
         .variants(vec![open], None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::menu::action;
+    use std::prelude::v1::test;
+
+    fn mr(n: u64) -> ForgeMr {
+        serde_json::from_value(serde_json::json!({
+            "number": n, "title": format!("T{n}"), "state": "open", "sourceBranch": "dev", "targetBranch": "main", "sourceProject": "g/p", "targetProject": "g/p",
+            "author": {"id": 1, "username": "ada", "name": "Ada", "avatarUrl": null, "email": null, "webUrl": ""},
+            "webUrl": format!("https://gitlab.example.com/g/p/-/merge_requests/{n}"), "updatedAt": 1, "createdAt": 0, "labels": [], "labelColors": {}, "headSha": "abc",
+            "review": {"decision": "none", "approvals": 0, "approvalsRequired": null, "reviews": []}, "pipeline": null, "conflicts": null, "stacked": false,
+        }))
+        .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[gpui::test]
+    fn the_open_row_has_a_copy_link_variant_that_copies_the_web_address(cx: &mut TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let m = mr(12);
+        let rows = window.update(&mut vcx, |v, _, cx| v.mr_rows(&m, ForgeKind::GitLab, &cx.weak_entity())).unwrap();
+        let open = action(&rows, "mr.open").unwrap();
+        assert_eq!(open.label.as_ref(), "Open merge request");
+        let v = open.variants.iter().find(|v| v.id.as_ref() == "copyLink").unwrap();
+        assert_eq!(v.label.as_deref(), Some("Copy link"));
+        assert!(open.default_variant.is_none());
+        vcx.update(|window, cx| (v.run)(window, cx));
+        assert_eq!(vcx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some(m.web_url.as_str()));
+        // The existing `Copy link | Open` row stays.
+        assert!(action(&rows, "mr.copyLink").is_some());
+    }
 }

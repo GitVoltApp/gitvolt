@@ -26,9 +26,10 @@ export const NOT_LOCAL = 'Not in this repository yet: fetch or check out first';
 export const offMrMenus: Array<() => void> = [
   registerMenu<MrTarget, MenuEnv>({
     id: 'mr.open', kind: 'mr', group: 'open', order: 0,
-    rows: (t) => [row({
+    rows: (t, env) => [row({
       id: 'mr.open', label: `Open ${mrLongNoun(t.forge)}`, icon: ICONS.mr, tooltip: `Show ${mrRef(t.forge, t.mr.number)} in its view`,
       run: () => openMrView(t.tabId, t.mr.number),
+      variants: [{ id: 'copyLink', label: 'Copy link', tooltip: `Copy ${mrRef(t.forge, t.mr.number)}'s web address`, run: () => env.act.copy(t.mr.webUrl) }],
     })],
   }),
 

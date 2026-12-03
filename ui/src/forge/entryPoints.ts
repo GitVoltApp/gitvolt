@@ -41,6 +41,7 @@ const offMenu = registerMenu<CommitTarget, MenuEnv>({
       icon: GitPullRequest,
       tooltip: `Show ${mrName(kind).toLowerCase()} ${mrRef(kind, mr.number)} (${mr.title}) in GitVolt`,
       run: () => openMrView(tabId, mr.number),
+      variants: [{ id: 'copyLink', label: 'Copy link', tooltip: `Copy ${mrRef(kind, mr.number)}'s web address`, run: () => env.act.copy(mr.webUrl) }],
     }));
   },
 });

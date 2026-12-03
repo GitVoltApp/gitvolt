@@ -227,7 +227,7 @@ registerMenu<CommitTarget, MenuEnv>({
       if (!token || token.kind !== 'link' || token.ref?.type !== 'mr' || seen.has(token.url)) return [];
       seen.add(token.url);
       const kind = f.hostKind === 'gitlab' ? 'merge request' : 'pull request';
-      return [row({ id: `commit.openRef.${token.ref.label}`, label: `Open ${token.ref.label}`, icon: ICONS.mr, tooltip: `Open ${kind} ${token.ref.label} on ${forgeName(f)}`, run: () => env.act.openUrl(token.url) })];
+      return [row({ id: `commit.openRef.${token.ref.label}`, label: `Open ${token.ref.label}`, icon: ICONS.mr, tooltip: `Open ${kind} ${token.ref.label} on ${forgeName(f)}`, run: () => env.act.openUrl(token.url), variants: [{ id: 'copyLink', label: 'Copy link', tooltip: `Copy the ${kind}'s web address`, run: () => env.act.copy(token.url) }] })];
     });
   },
 });
