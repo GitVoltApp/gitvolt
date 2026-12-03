@@ -43,19 +43,25 @@ fn patterned(window: &mut Window, x: Pixels, top: f32, bottom: f32, origin_y: Pi
             y += 2. * DASH;
         }
     } else {
-        let mut y = (top / DOT_EVERY).ceil() * DOT_EVERY;
-        while y < bottom {
-            let c = origin_y + px(y - top);
-            window.paint_quad(quad(
-                Bounds::new(point(x - px(LINE_W / 2.), c - px(LINE_W / 2.)), size(px(LINE_W), px(LINE_W))),
-                px(LINE_W / 2.),
-                color,
-                px(0.),
-                transparent_black(),
-                BorderStyle::default(),
-            ));
-            y += DOT_EVERY;
-        }
+        // A dot on the border between two spans (two rows, or a row's halves) is drawn by both, each clipped to its own
+        // span, so it's whole once: drawn by one only, the next row's background covered the half that hung over.
+        let r = LINE_W / 2.;
+        let span = Bounds::from_corners(point(x - px(r), origin_y), point(x + px(r), origin_y + px(bottom - top)));
+        window.with_content_mask(Some(ContentMask { bounds: span }), |window| {
+            let mut y = ((top - r) / DOT_EVERY).ceil() * DOT_EVERY;
+            while y < bottom + r {
+                let c = origin_y + px(y - top);
+                window.paint_quad(quad(
+                    Bounds::new(point(x - px(r), c - px(r)), size(px(LINE_W), px(LINE_W))),
+                    px(r),
+                    color,
+                    px(0.),
+                    transparent_black(),
+                    BorderStyle::default(),
+                ));
+                y += DOT_EVERY;
+            }
+        });
     }
 }
 
