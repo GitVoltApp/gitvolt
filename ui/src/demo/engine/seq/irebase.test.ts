@@ -159,6 +159,20 @@ describe('the interactive rebase\'s stops', () => {
     expect(readInProgress(t.memfs, t.repo.gitdir)).toMatchObject({ step: 4, total: 6, gitvolt: true });
   });
 
+  it("drops the branch's head: the branch and a chip on it end at the parent", async () => {
+    const t = await makeTestRepo();
+    await stackShape(t);
+    await t.branch('feature/c-copy');
+    const [head, parent] = [await t.rev('feature/c'), await t.rev('feature/b')];
+    const p = await rebasePlan(t.repo, t.dir, 'feature/c', parent);
+    expect(p.rows.map((r) => r.oid)).toEqual([head]);
+    const { ctx, id, wt } = await openForWrite(t);
+    const r = await rebaseHandlers.interactiveRebase({ repo: id, worktree: wt, branch: 'feature/c', base: parent, expect: p.expect, rows: [{ oid: head, action: 'drop' }], chips: [{ branch: 'feature/c-copy', at: { kind: 'row', oid: parent } }], confirm: { autostash: false } }, ctx);
+    expect(r.outcome).toMatchObject({ status: 'done' });
+    expect([await t.rev('feature/c'), await t.rev('feature/c-copy')]).toEqual([parent, parent]);
+    expect(readInProgress(t.memfs, t.repo.gitdir)).toBeNull();
+  });
+
   it('deletes a chip and makes a new one once it completes', async () => {
     const t = await makeTestRepo();
     await irebaseShape(t);

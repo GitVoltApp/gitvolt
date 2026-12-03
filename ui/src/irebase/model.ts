@@ -156,10 +156,11 @@ export function chipRow(s: EditorState, at: string, g: Grouping = grouping(s.row
   return s.base.oid;
 }
 
-/** The rebased branch's row: the effective top. `null`: every row dropped. */
-export function rebasedRow(s: EditorState, g: Grouping = grouping(s.rows)): string | null {
+/** The rebased branch's row: the effective top; the base's when every row is dropped (the branch
+ * ends there). */
+export function rebasedRow(s: EditorState, g: Grouping = grouping(s.rows)): string {
   const top = s.rows.find((r) => r.action !== 'drop');
-  return top ? g.into.get(top.oid) ?? top.oid : null;
+  return top ? g.into.get(top.oid) ?? top.oid : s.base.oid;
 }
 
 const withRows = (s: EditorState, rows: EditorRow[]): EditorState => ({ ...s, rows });
@@ -302,7 +303,6 @@ export const samePlan = (a: { rows: readonly EditorRow[]; chips: readonly Editor
 /** What keeps Start disabled, first one shown (the core refuses the same). */
 export function problems(s: EditorState, g: Grouping = grouping(s.rows)): string[] {
   const out: string[] = [];
-  if (s.rows.every((r) => r.action === 'drop')) out.push('Every commit is dropped: keep at least one, or cancel the rebase');
   const rows = byOid(s);
   for (const r of [...s.rows].reverse()) {
     if (folds(r.action) && !g.into.has(r.oid)) out.push(`Nothing below ${short(r.oid)} ${r.summary} to squash it into`);
@@ -311,6 +311,13 @@ export function problems(s: EditorState, g: Grouping = grouping(s.rows)): string
     if (r.edited !== null && !r.edited.trim()) out.push(`Write a message for ${short(r.oid)}`);
   }
   return out;
+}
+
+/** What Start does, for its tooltip when nothing keeps it disabled. */
+export function startHint(s: EditorState): string {
+  const base = s.base.name === s.base.oid ? short(s.base.oid) : s.base.name;
+  if (s.rows.every((r) => r.action === 'drop')) return `Every commit is dropped: ${s.branch} will end at ${base}`;
+  return `Rebase ${s.branch} onto ${base}`;
 }
 
 /** The InteractiveRebase request's rows and chips. */

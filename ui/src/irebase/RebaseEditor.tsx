@@ -11,7 +11,7 @@ import { registerKeys } from '../ui/keyRouter';
 import { Select } from '../ui/Select';
 import { useToast } from '../ui/toastStore';
 import {
-  ACTION_KEYS, ACTION_LABEL, ACTION_TIP, ACTIONS, NOTHING_BELOW, bottomRow, chooseAction, dirty, editMessage, grouping, moveRows, moveSelected, problems, reset, select,
+  ACTION_KEYS, ACTION_LABEL, ACTION_TIP, ACTIONS, NOTHING_BELOW, bottomRow, chooseAction, dirty, editMessage, grouping, moveRows, moveSelected, problems, reset, select, startHint,
   targetMessage, type EditorRow, type EditorState, type Grouping, type RowAction,
 } from './model';
 import { usePrediction } from './predict';
@@ -280,7 +280,7 @@ export function RebaseEditor({ tabId }: CenterViewProps<object>) {
         </HoverTooltip>
         <button type="button" className="commit-neutral" aria-disabled={!edited} onClick={() => edited && editState(tabId, reset)}>Reset</button>
         <button ref={cancelButton} type="button" className="commit-neutral" onClick={() => void cancelRebase(tabId)}>Cancel</button>
-        <HoverTooltip content={why[0] ?? `Rebase ${state.branch} onto ${state.base.name}`}>
+        <HoverTooltip content={why[0] ?? startHint(state)}>
           <button type="button" className="commit-positive" aria-disabled={why.length > 0} onClick={() => void startRebase(tabId)}>Start Rebase</button>
         </HoverTooltip>
       </footer>

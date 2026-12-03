@@ -81,7 +81,7 @@ fn chip_items(s: &RebaseSession, state: &EditorState, g: &Grouping, row: &str) -
             color: s.chip_color(b),
         }));
     }
-    if rebased_row(state, g).as_deref() == Some(row) {
+    if rebased_row(state, g) == row {
         items.push(ChipItem {
             branch: state.branch.clone(),
             kind: ChipKind::Rebased,
@@ -1164,7 +1164,7 @@ pub(crate) fn rebase_panel(tab: &Tab, width: f32, window: &Window, cx: &mut Cont
         }
         hints = hints.child(hint.child(label));
     }
-    let start_tip = why.first().cloned().unwrap_or_else(|| format!("Rebase {} onto {}", state.branch, state.base.name));
+    let start_tip = why.first().cloned().unwrap_or_else(|| start_hint(state));
     let blocked = !why.is_empty();
     let footer = div()
         .flex()

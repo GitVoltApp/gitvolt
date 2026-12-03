@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addChip, applyPreset, chipChange, chipRow, deleteChip, dirty, editMessage, fromPlan, grouping, mergedMessage, moveChip, moveRow, moveRows, moveSelected,
-  bottomRow, chooseAction, NOTHING_BELOW, predictionKey, problems, rebasedRow, reload, removeChip, reset, revertChip, samePlan, select, setActions, targetMessage, toRequest, type EditorState,
+  bottomRow, chooseAction, NOTHING_BELOW, predictionKey, problems, rebasedRow, reload, removeChip, reset, revertChip, samePlan, select, setActions, startHint, targetMessage, toRequest, type EditorState,
 } from './model';
 import { oid, plan } from './testPlan';
 
@@ -115,9 +115,18 @@ describe('the rebase editor model', () => {
     expect(grouping(s.rows).folded.get(oid('a'))).toEqual([oid('c'), oid('e')]);
   });
 
-  it('problems: all dropped, nothing to squash into, a fold into Edit, an empty message', () => {
+  it('every row dropped is a plan like any other: the branch ends at the base, and Start says so', () => {
+    const s = setActions(fromPlan(plan()), ['e', 'd', 'c', 'b', 'a'].map(oid), 'drop');
+    expect(problems(s)).toEqual([]);
+    expect(rebasedRow(s)).toBe(oid('0'));
+    expect(startHint(s)).toBe('Every commit is dropped: topic will end at main');
+    expect(startHint(fromPlan(plan()))).toBe('Rebase topic onto main');
+    expect(startHint(fromPlan(plan({ base: oid('0') })))).toBe('Rebase topic onto 0000000');
+    expect(toRequest(s).chips).toEqual([{ branch: 'x', at: { kind: 'row', oid: oid('0') } }, { branch: 'y', at: { kind: 'row', oid: oid('d') } }]);
+  });
+
+  it('problems: nothing to squash into, a fold into Edit, an empty message', () => {
     expect(problems(fromPlan(plan()))).toEqual([]);
-    expect(problems(setActions(fromPlan(plan()), ['e', 'd', 'c', 'b', 'a'].map(oid), 'drop'))[0]).toMatch(/^Every commit is dropped/);
     expect(problems(act(fromPlan(plan()), 'a', 'squash'))[0]).toBe('Nothing below aaaaaaa A to squash it into');
     expect(problems(act(act(fromPlan(plan()), 'b', 'fixup'), 'a', 'edit'))[0]).toMatch(/an Edit row/);
     expect(problems(editMessage(fromPlan(plan()), oid('c'), '  '))[0]).toBe('Write a message for ccccccc');

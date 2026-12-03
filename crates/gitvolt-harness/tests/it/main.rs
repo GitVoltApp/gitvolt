@@ -28,6 +28,7 @@ mod forge_seed;
 mod forge_stacks;
 mod forge_view_cost;
 mod golden;
+mod irebase;
 mod markdown_images;
 mod showcase;
 mod updates;

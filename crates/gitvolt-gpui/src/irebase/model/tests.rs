@@ -34,7 +34,7 @@ fn folds_go_into_the_nearest_older_row_that_isnt_dropped() {
     act(&mut s, "b", RowAction::Drop);
     let g = grouping(&s.rows);
     assert_eq!(g.into.get("c").map(String::as_str), Some("a"));
-    assert_eq!(rebased_row(&s, &g).as_deref(), Some("a"));
+    assert_eq!(rebased_row(&s, &g), "a");
     assert_eq!(target_message(&s, "a", &g), "First\n\nThird\n");
 }
 
@@ -150,12 +150,21 @@ fn the_problems_are_the_cores() {
     act(&mut s, "b", RowAction::Fixup);
     let g = grouping(&s.rows);
     assert_eq!(problems(&s, &g)[0], "b can't fold into a: an Edit row stops before the commits above it fold in");
+}
+
+#[test]
+fn every_row_dropped_ends_the_branch_at_the_base_and_start_says_so() {
     let mut s = st();
+    assert_eq!(start_hint(&s), "Rebase main onto trunk");
     for o in ["a", "b", "c"] {
         act(&mut s, o, RowAction::Drop);
     }
     let g = grouping(&s.rows);
-    assert_eq!(problems(&s, &g)[0], "Every commit is dropped: keep at least one, or cancel the rebase");
+    assert!(problems(&s, &g).is_empty());
+    assert_eq!(rebased_row(&s, &g), "base");
+    assert_eq!(start_hint(&s), "Every commit is dropped: main will end at trunk");
+    let (_, chips) = to_request(&s);
+    assert_eq!(chips[0], json!({ "branch": "feature/x", "at": { "kind": "row", "oid": "base" } }));
 }
 
 #[test]

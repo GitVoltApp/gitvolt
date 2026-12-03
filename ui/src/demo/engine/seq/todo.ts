@@ -59,13 +59,13 @@ export function buildTodo(plan: TodoPlan): Todo {
     } else if (r.action !== 'drop') groups.push({ target: i, folded: [] });
     owner.set(r.oid, groups.length > 0 ? groups.length - 1 : null);
   });
-  if (groups.length === 0) invalid('Every commit is dropped: keep at least one, or cancel the rebase');
 
   // Chips: where each update-ref goes.
   const at = new Map<number | null, string[]>();
   const deletes: string[] = [];
   const named = new Set<string>();
-  const top = groups.length - 1;
+  // Every row dropped: none, and the branch ends at the base.
+  const top = groups.length > 0 ? groups.length - 1 : null;
   const put = (p: number | null, b: string) => at.set(p, [...(at.get(p) ?? []), b]);
   for (const c of plan.chips) {
     if (named.has(c.branch)) invalid(`${c.branch} has two chips`);
@@ -118,6 +118,8 @@ export function buildTodo(plan: TodoPlan): Todo {
     }
   };
   refsAt(null);
+  // Every row dropped: git's todo needs a command, or it stops at "nothing to do".
+  if (groups.length === 0) steps.push({ op: 'line', text: 'noop' });
   let n = 0;
   groups.forEach((g, k) => {
     const t = replay[g.target];

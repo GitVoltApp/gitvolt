@@ -129,13 +129,30 @@ fn an_edit_row_stops_and_keeps_its_new_message_for_the_stop() {
 }
 
 #[test]
+fn every_row_dropped_ends_the_branch_at_the_base() {
+    // The rebased branch's chip and a chip on a dropped row land on the base.
+    let chips = vec![chip("c", ChipAt::Row(oid('0'))), chip("b", ChipAt::Row(oid('0'))), chip("a", ChipAt::Delete)];
+    let t = build(&plan(vec![row('c', A::Drop), row('b', A::Drop), row('a', A::Drop)], chips)).unwrap();
+    assert_eq!(
+        body(&t),
+        [
+            format!("# dropped {} A", oid('a')),
+            format!("# dropped {} B", oid('b')),
+            format!("# dropped {} C", oid('c')),
+            "update-ref refs/heads/b".into(),
+            "noop".into(),
+        ]
+    );
+    assert_eq!((t.update_refs, t.deletes), (vec!["b".to_string()], vec!["a".to_string()]));
+}
+
+#[test]
 fn refusals() {
     let msg = |rows: Vec<PlannedRow>| {
         let e = build(&plan(rows, vec![])).unwrap_err();
         assert_eq!(e.kind, GbErrorKind::InvalidInput);
         e.message
     };
-    assert!(msg(vec![row('b', A::Drop), row('a', A::Drop)]).starts_with("Every commit is dropped"));
     assert!(msg(vec![row('b', A::Pick), row('a', A::Squash)]).starts_with("Nothing below aaaaaaa A"));
     assert!(msg(vec![row('b', A::Fixup), row('a', A::Edit)]).contains("an Edit row"));
     assert!(msg(vec![row('a', A::Pick), row('a', A::Pick)]).contains("twice"));

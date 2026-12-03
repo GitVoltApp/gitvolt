@@ -28,6 +28,9 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 - **The line beside a diff's overview ruler** stands against the ruler, not 10 px to its left.
 - **A submodule opens in a tab of its own.** It showed only "… is not a worktree of this
   repository": GitVolt took the submodule's git dir (`.git/modules/…`) for its checkout.
+- **Drop commit works on the branch's latest commit.** It was refused with "Every commit is
+  dropped"; the branch now moves back to the commit before it, and Undo brings it back. In the
+  interactive rebase, dropping every commit no longer blocks Start, which says where the branch ends.
 
 ## [1.8.1] - 2026-12-01
 

@@ -83,4 +83,15 @@ describe('Drop commit', () => {
     expect(req.rows.every((r: { action: string }) => r.action === 'pick' || r.action === 'drop')).toBe(true);
     expect(useToast.getState().message).toBe('Dropped ccccccc');
   });
+
+  it("at the branch's head, its one row dropped: sent, the branch's chips landing on the parent", async () => {
+    const rows = plan().rows.slice(0, 1);
+    rebasePlan.mockResolvedValue(plan({ rows, chips: [{ branch: 'x', at: oid('e'), locked: null }], expect: { 'refs/heads/topic': oid('e') } }));
+    interactiveRebase.mockResolvedValue(ok);
+    await dropCommit('t1', 'topic', oid('e'), oid('0'));
+    const req = interactiveRebase.mock.calls[0][2];
+    expect(req.rows).toEqual([{ oid: oid('e'), action: 'drop' }]);
+    expect(req.chips).toEqual([{ branch: 'x', at: { kind: 'row', oid: oid('0') } }]);
+    expect(useToast.getState().message).toBe('Dropped eeeeeee');
+  });
 });

@@ -151,15 +151,13 @@ pub(crate) fn build(plan: &TodoPlan) -> Result<Todo, GbError> {
         }
         owner.insert(r.oid.as_str(), groups.len().checked_sub(1));
     }
-    if groups.is_empty() {
-        return Err(invalid("Every commit is dropped: keep at least one, or cancel the rebase"));
-    }
 
     // Chips: where each `update-ref` goes.
     let mut at: BTreeMap<Option<usize>, Vec<String>> = BTreeMap::new();
     let mut deletes = Vec::new();
     let mut named = HashSet::new();
-    let top = Some(groups.len() - 1);
+    // Every row dropped: none, and the branch ends at the base.
+    let top = groups.len().checked_sub(1);
     for c in &plan.chips {
         if !named.insert(c.branch.as_str()) {
             return Err(invalid(format!("{} has two chips", c.branch)));
@@ -217,10 +215,15 @@ pub(crate) fn build(plan: &TodoPlan) -> Result<Todo, GbError> {
     let mut edit_messages = BTreeMap::new();
     let mut update_refs = Vec::new();
     let mut n = 0usize;
-    for r in &replay[..groups[0].target] {
+    for r in &replay[..groups.first().map_or(replay.len(), |g| g.target)] {
         text.push_str(&dropped(r));
     }
     refs_at(&at, None, &mut text, &mut update_refs);
+    // Every row dropped: a todo of comments alone is git's "nothing to do", which stops the
+    // rebase before it moves anything. `noop` checks the base out and ends the branch there.
+    if groups.is_empty() {
+        text.push_str("noop\n");
+    }
     for (k, g) in groups.iter().enumerate() {
         let t = replay[g.target];
         let verb = if t.action == A::Edit { "edit" } else { "pick" };

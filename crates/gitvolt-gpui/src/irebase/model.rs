@@ -317,10 +317,13 @@ pub(super) fn chip_row(s: &EditorState, at: &str, g: &Grouping) -> String {
     s.base.oid.clone()
 }
 
-/// The rebased branch's row: the effective top. `None`: every row dropped.
-pub(super) fn rebased_row(s: &EditorState, g: &Grouping) -> Option<String> {
-    let top = s.rows.iter().find(|r| r.action != RowAction::Drop)?;
-    Some(g.into.get(&top.oid).cloned().unwrap_or_else(|| top.oid.clone()))
+/// The rebased branch's row: the effective top; the base's when every row is dropped (the branch
+/// ends there).
+pub(super) fn rebased_row(s: &EditorState, g: &Grouping) -> String {
+    match s.rows.iter().find(|r| r.action != RowAction::Drop) {
+        Some(top) => g.into.get(&top.oid).cloned().unwrap_or_else(|| top.oid.clone()),
+        None => s.base.oid.clone(),
+    }
 }
 
 pub(super) fn set_actions(s: &mut EditorState, oids: &[String], action: RowAction) {
@@ -545,9 +548,6 @@ pub(crate) fn dirty(s: &EditorState) -> bool {
 /// What keeps Start disabled, first one shown; the core refuses the same.
 pub(crate) fn problems(s: &EditorState, g: &Grouping) -> Vec<String> {
     let mut out = Vec::new();
-    if s.rows.iter().all(|r| r.action == RowAction::Drop) {
-        out.push("Every commit is dropped: keep at least one, or cancel the rebase".to_string());
-    }
     for r in s.rows.iter().rev() {
         if r.action.folds() && !g.into.contains_key(&r.oid) {
             out.push(format!("Nothing below {} {} to squash it into", short(&r.oid), r.summary));
@@ -566,6 +566,15 @@ pub(crate) fn problems(s: &EditorState, g: &Grouping) -> Vec<String> {
         }
     }
     out
+}
+
+/// What Start does, for its tooltip when nothing keeps it disabled.
+pub(crate) fn start_hint(s: &EditorState) -> String {
+    let base = if s.base.name == s.base.oid { short(&s.base.oid) } else { s.base.name.clone() };
+    if s.rows.iter().all(|r| r.action == RowAction::Drop) {
+        return format!("Every commit is dropped: {} will end at {base}", s.branch);
+    }
+    format!("Rebase {} onto {base}", s.branch)
 }
 
 /// The InteractiveRebase request's rows and chips.

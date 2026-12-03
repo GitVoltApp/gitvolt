@@ -56,11 +56,17 @@ describe('buildTodo', () => {
     expect(t.steps).toEqual([pick('a'), exec(1, 'a', 'A2\n'), { ...pick('b'), edit: true, message: 'B2\n' }, pick('c'), exec(3, 'c', 'C2\n')]);
   });
 
+  it('every row dropped: the chips at the base, then noop (the branch ends there)', () => {
+    const chips: ChipPlan[] = [{ branch: 'c', at: { kind: 'row', oid: oid('0') } }, { branch: 'b', at: { kind: 'row', oid: oid('b') } }];
+    const t = buildTodo(plan([row('c', 'drop'), row('b', 'drop'), row('a', 'drop')], chips));
+    expect(t.steps).toEqual([ref('b'), { op: 'line', text: 'noop' }]);
+    expect(t.updateRefs).toEqual(['b']);
+  });
+
   it('refuses what the core refuses', () => {
     expect(() => buildTodo(plan([row('a', 'pick'), row('a', 'pick')]))).toThrow(`${oid('a').slice(0, 7)} is in the plan twice`);
     expect(() => buildTodo(plan([row('b', 'pick'), row('a', 'squash')]))).toThrow(`Nothing below ${oid('a').slice(0, 7)} A to squash it into`);
     expect(() => buildTodo(plan([row('b', 'fixup'), row('a', 'edit')]))).toThrow(`${oid('b').slice(0, 7)} can't fold into ${oid('a').slice(0, 7)}: an Edit row stops before the commits above it fold in`);
-    expect(() => buildTodo(plan([row('b', 'drop'), row('a', 'drop')]))).toThrow('Every commit is dropped: keep at least one, or cancel the rebase');
     expect(() => buildTodo(plan([row('b', 'reword', '  \n'), row('a', 'pick')]))).toThrow(`Write a message for ${oid('b').slice(0, 7)}`);
     // Drops don't open a group.
     expect(() => buildTodo(plan([row('b', 'squash'), row('a', 'drop')]))).toThrow(`Nothing below ${oid('b').slice(0, 7)} B`);
