@@ -32,6 +32,8 @@ mod mermaid;
 mod paint;
 mod reflow;
 mod scroll;
+#[cfg(test)]
+mod select_tests;
 mod shaper;
 mod videos;
 
@@ -229,6 +231,10 @@ pub(crate) struct MdState {
     view_h: f32,
     bounds: Bounds<Pixels>,
     selection: Option<(usize, usize)>,
+    /// The last press's granularity (Chromium's: a double click's words, a triple click's paragraphs), which its drag and a
+    /// Shift+click extend by, and the unit it took.
+    sel_unit: u8,
+    sel_origin: (usize, usize),
     drag: Drag,
     hover_link: Option<u32>,
     hover_code: Option<u32>,
@@ -394,6 +400,8 @@ impl MdView {
             view_h: 0.,
             bounds: Bounds::default(),
             selection: None,
+            sel_unit: 1,
+            sel_origin: (0, 0),
             drag: Drag::None,
             hover_link: None,
             hover_code: None,

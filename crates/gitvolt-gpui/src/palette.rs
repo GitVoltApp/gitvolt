@@ -455,6 +455,11 @@ impl GitVolt {
                     drop(s);
                     cx.notify();
                 }
+                // Shift+↑/↓ select in the field (`Palette.tsx` leaves them to it).
+                InputEvent::Arrow { down, shift: true } => {
+                    let down = *down;
+                    input.update(cx, |i, cx| i.arrow_select(down, cx));
+                }
                 InputEvent::Arrow { down, .. } => {
                     let mut s = state.borrow_mut();
                     let last = s.results.len().saturating_sub(1);
@@ -464,7 +469,8 @@ impl GitVolt {
                     drop(s);
                     cx.notify();
                 }
-                InputEvent::Submit { shift, .. } => {
+                // Ctrl+Enter isn't the palette's.
+                InputEvent::Submit { shift, ctrl: false } => {
                     let (shift, state) = (*shift, state.clone());
                     handle
                         .update(cx, move |_, window, cx| {

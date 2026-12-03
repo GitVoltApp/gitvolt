@@ -710,10 +710,12 @@ fn grid_row(
                 })
                 .on_mouse_move(move |e, window, _| {
                     let ch = select::char_at(&layout, &move_text, e.position);
-                    if move_sel
-                        .borrow_mut()
-                        .drag(select::Place { r: at, c: i, ch }, e.pressed_button == Some(MouseButton::Left))
-                    {
+                    if move_sel.borrow_mut().drag(
+                        select::Place { r: at, c: i, ch },
+                        e.pressed_button == Some(MouseButton::Left),
+                        || select::word_at(&move_text, ch),
+                        move_text.chars().count(),
+                    ) {
                         window.refresh();
                     }
                 })

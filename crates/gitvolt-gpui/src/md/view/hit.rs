@@ -3,6 +3,7 @@
 use super::{BAR, COPY_SIZE, Drag, MdState, SlotState};
 use crate::md::boxes::{BoxKind, BoxNode, InlineBlock, Item};
 use crate::md::layout::{Frag, Laid, LaidInline, LaidKind, Placed, Shaped};
+use crate::ui::input::words;
 use gpui::*;
 
 /// A press's or a hover's find.
@@ -211,12 +212,25 @@ impl MdState {
         hit
     }
 
-    pub(super) fn word_at(stream: &str, at: usize) -> (usize, usize) {
-        let at = at.min(stream.len());
-        let is_word = |c: char| c.is_alphanumeric() || c == '_';
-        let start = stream[..at].char_indices().rev().take_while(|(_, c)| is_word(*c)).last().map_or(at, |(i, _)| i);
-        let end = stream[at..].char_indices().find(|(_, c)| !is_word(*c)).map_or(stream.len(), |(i, _)| at + i);
-        (start, end)
+    /// A double click's word or a triple click's paragraph (a block, a line of a `pre`, a `br`'s line) around `at`.
+    pub(super) fn unit_at(&self, unit: u8, at: usize) -> (usize, usize) {
+        let Some(d) = self.doc.as_ref() else { return (at, at) };
+        let s = &d.built.stream;
+        let r = if unit == 2 { words::word_in(s, at) } else { words::paragraph_in(s, at) };
+        (r.start, r.end)
+    }
+
+    /// The selection's head to `at`, by the press's unit.
+    pub(super) fn extend_to(&mut self, at: usize) {
+        if self.sel_unit == 1 {
+            if let Some(sel) = self.selection.as_mut() {
+                sel.1 = at;
+            }
+            return;
+        }
+        let (o, around) = (self.sel_origin, self.unit_at(self.sel_unit, at));
+        let (r, back) = words::extend(o.0..o.1, around.0..around.1, at);
+        self.selection = Some(if back { (r.end, r.start) } else { (r.start, r.end) });
     }
 
     /// A selection's drag is going on.

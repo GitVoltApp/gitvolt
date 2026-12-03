@@ -449,7 +449,12 @@ impl Render for MarkdownField {
         if trigger.is_none() {
             self.closed_at = None;
         }
-        let open = trigger.as_ref().is_some_and(|t| !hits.is_empty() && self.closed_at != Some(t.start));
+        // A paste doesn't open it, and it closes while the field hasn't the keyboard (`useCompletion.tsx`).
+        if let Some(t) = trigger.as_ref().filter(|_| self.input.read(cx).pasted_now()) {
+            self.closed_at = Some(t.start);
+        }
+        let typing = self.input.read(cx).is_focused(window);
+        let open = typing && trigger.as_ref().is_some_and(|t| !hits.is_empty() && self.closed_at != Some(t.start));
         self.input.update(cx, |i, _| i.set_popup_keys(open));
         *self.open_items.borrow_mut() = if open { (hits.clone(), trigger.clone()) } else { (Vec::new(), None) };
         let popup = if open { trigger.as_ref().and_then(|t| self.popup(&hits, t, cx)) } else { None };
@@ -468,9 +473,6 @@ impl Render for MarkdownField {
                 cx.stop_propagation();
             } else if (m.control || m.platform) && !m.alt && k.key == "enter" && this.mode == Mode::Preview {
                 cx.emit(FieldEvent::Submit { shift: m.shift });
-                cx.stop_propagation();
-            } else if k.key == "tab" && !m.control && !m.alt && !this.open_items.borrow().0.is_empty() {
-                this.insert_current(cx);
                 cx.stop_propagation();
             }
         };
@@ -497,7 +499,14 @@ impl Render for MarkdownField {
                 }])
             })
             .on_key_down(cx.listener(toggle_keys))
+            // Tab or Shift+Tab picks, before it would move the keyboard on.
             .capture_action(cx.listener(|this, _: &crate::ui::modal::FocusNext, _, cx| {
+                if !this.open_items.borrow().0.is_empty() {
+                    this.insert_current(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &crate::ui::modal::FocusPrev, _, cx| {
                 if !this.open_items.borrow().0.is_empty() {
                     this.insert_current(cx);
                     cx.stop_propagation();

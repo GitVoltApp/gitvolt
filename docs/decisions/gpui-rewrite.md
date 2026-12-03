@@ -423,9 +423,80 @@ is still `gitvolt-gpui` (its folders, app id and keyring service apart from an i
 (`GITVOLT_PREVIEW_ID`) still runs beside both. It now refuses a release build with the core's `testing` feature, as
 `gitvolt-app` did. The comparisons with CEF below are history: 1.8.1 is the reference they were made against.
 
+## Text fields' keys and pointer, against Chromium
+
+A field (`ui/input*`) and the Markdown field (`md/field.rs`) were checked gesture by gesture against Chromium's `<input>` and
+`<textarea>` on Linux, measured in Chromium 153 (headless, Playwright's build: the version CEF 1.8.1's editing code has
+not changed in for these), and against the web UI's own key handlers on each field. Each row below is a test now
+(`ui/input/tests.rs`, `app.rs`'s arrows). Word movement is Blink's (`position_units_word.cc`) on ICU's word breaks with
+Chromium's patch to them (`wordbrk.patch`: a full stop joins digits only, a colon nothing), from ICU4X's segmenter with its
+dictionaries for Chinese, Japanese and the Southeast Asian scripts (`icu_segmenter`, Unicode-3.0, `ui/input/words.rs`):
+3.8 MB of a release binary, the rules alone 0.4 MB. Monaco's editors (the diff's working copy, the merge output) keep
+their own words and undo, and the diff's own selection (its lane's).
+
+| Gesture | Chromium (and the web UI) | GPUI before | Now |
+|---|---|---|---|
+| Ctrl+←/→, Ctrl+Shift+←/→ | To a word's end; a run of punctuation, symbols or emoji is a stop (`foo-bar` 3, 4, 7); `don't`, `v1.2.3`, `12.5` one word; `a.b`, `a:b` two; CJK by dictionary (`日本語の` 3, 4) | Letters, digits and `_` only: punctuation, symbols and emoji skipped, `don't` two words, CJK one stop | Chromium's, 23 measured strings |
+| Ctrl+→ at a line's end, Ctrl+← at its start | The next line's start (an empty line a stop of its own); Ctrl+← doesn't move in Chromium 153 from a line after text | Over the break to the next word | Chromium's →; ← goes over the break, as Ctrl+Backspace deletes there |
+| Ctrl+Backspace, Ctrl+Delete | Chromium's words; at a line's start or end only the line break | The old words, and the line break with a word | Chromium's |
+| Backspace over a cluster | An emoji sequence whole (flag, keycap, skin tone, ZWJ family); anything else one code point (`e` + ◌́ leaves `e`; Hangul jamo, Devanagari, Thai likewise) | The whole grapheme | Chromium's; Delete and the arrows still take the whole grapheme, as Chromium's |
+| Undo grouping | Typing runs, Enter included; a Backspace or Delete after typing starts a step, typing goes on it; Backspace then Delete two steps; each Ctrl+Backspace a step; a paste or a caret move ends a run | Typing and deleting each a run; Enter, a step of its own | Chromium's |
+| Up/Down in a textarea | Keep the column through a short line (and Shift+, and the page keys); the first line's Up to the start, the last's Down to the end | The column from the line before | Chromium's |
+| PageUp/PageDown (+Shift) in a textarea | Caret and view a page, seven eighths of the view; the last page to the end | Not bound: on to the graph's | Chromium's; a field's go on |
+| Up/Down, Ctrl+Up/Down in a field | The text's start or end (Shift selects); the app's list keys leave a text box alone (`isEditableTarget`) | On to the app: the graph's selection moved from an inline field (tab rename, branch and tag names, WIP row, create file, MR title) | The field's ends, and the app's arrows, page keys and Esc leave a field's keys (`in_field`) |
+| Esc in a field that doesn't claim it | Nothing; a review comment's box arms Cancel, a pending comment's edit ends | The app's Esc: closed the diff or the MR flyout | The owner's `on_key_down`, as the web's |
+| Home/End (+Shift), Ctrl+Home/End, Ctrl+A | The visual row in a textarea, the text's ends | Same | Same |
+| Left/Right on a selection | Collapses to its start or end | Same | Same |
+| Paste into a field | Line breaks at the end dropped, each other one a space (CRLF one) | Every run of breaks one space | Chromium's |
+| Paste into a textarea, caret after a paste | CRLF and CR to LF; the caret after the text, nothing selected | Same | Same |
+| Shift+Delete, Ctrl+Insert, Shift+Insert | Cut, Copy, Paste | Paste only | All three |
+| Double click | ICU's word, a run of spaces, or one mark; on a break the word after it | Letters, digits and `_` | ICU's (`日本語`, `don't`, `12.5`, `a_b` of `a_b.c`) |
+| Triple click | A field's text; a textarea's paragraph with its line break | The line without its break | Chromium's |
+| A drag after a double or triple click | By words or paragraphs, the clicked one kept | By words or lines | By words or paragraphs |
+| Shift+click | Extends; after a double or triple click by words or paragraphs | By characters always | Chromium's |
+| A press on the selection, dragged | Moves the text within the field (Ctrl copies), the moved text selected, one undo step; the drop point's caret shows; released where it was, the caret there | A new selection | Chromium's within the field; `gpui-verify-6/keys-fields/pair-drag.png` |
+| Middle click | Pastes the primary selection where clicked | Same | Same |
+| Right click | Selects the word, the field's menu | Same (`spell` lane) | ICU's word |
+| Tab, Shift+Tab | The next or previous control; a dialog keeps it in itself | Only in dialogs and the open screen: elsewhere nothing | The window's next tab stop (a field, a Markdown field, the controls that are stops) |
+| IME | Preedit underlined, committed, cancelled by the input method; Enter and the arrows are its own while composing | Same | Same; a popup's Enter waits for the composition too. Not run under a real input method (none in the container) |
+| Placeholder, empty field's caret, a long line | Caret at the start over the placeholder; the view follows the caret | Same | Same |
+| `:` and `@` completions (`useCompletion.tsx`) | Enter, Shift+Enter, Tab and Shift+Tab pick; Shift+↑/↓ move; closed while the field hasn't the keyboard; a paste doesn't open one | Shift+Enter a new line, Shift+↑/↓ selected, Shift+Tab moved on; `@`'s stayed open after a blur and opened on a paste | The web's |
+| Commit summary and description (the WIP box, a reword, the HEAD message) | Enter or Down: the description at its start; Up: the summary's start, from the description's first line (Shift too) its end | The HEAD message editor's Down moved the graph, its Enter left the caret where it was; Shift+Up selected | The web's |
+| Palette, find box | Palette: Shift+↑/↓ select, Ctrl+Enter nothing. Find: Shift+↑ the previous match, Shift+↓ selects | Shift+↑/↓ moved the palette's row; find dropped both; Ctrl+Enter ran an entry | The web's |
+| Dialog filters (shortcuts, the activity's commands) | Esc closes the dialog, text or not | First Esc cleared | The web's |
+| Tab group name, MR title, Settings' search | Enter closes the menu, back to the chip; a blur saves the MR draft; Esc with a query clears it and focuses the search | The menu stayed; no save on blur; the focus stayed | The web's |
+
+Read-only text the web let Chromium's page selection take was checked the same way (Chromium 153 on paragraphs, `br`, list
+items, a table's cells and a `pre`): rendered Markdown (`md/view`: MR and PR descriptions, comments, the rendered diff, File
+View's Rendered, What's new), CSV and TSV cells (`delimited/select.rs`), and the details panel's commit message.
+
+| Gesture | Chromium | GPUI before | Now |
+|---|---|---|---|
+| Double click | ICU's word (above) | Rendered Markdown: letters, digits and `_`; a cell: UAX #29's words; the commit message: nothing selectable | ICU's, in all three |
+| Triple click | The block, a `pre`'s line, a `br`'s line, with its line break; a table cell's text alone | Markdown: the line without its break; a cell's text | Markdown: with its break; a cell's text |
+| A drag after a double or triple click | By words or paragraphs, the clicked one kept, either way | Markdown: by characters from the press, the clicked unit lost going back; a cell: no drag at all | Chromium's; a cell's drag goes by words or whole cells |
+| Shift+click | Extends, by the last press's unit | By characters | Chromium's |
+| Ctrl+C | The selection | Markdown and cells: the selection | Same; the commit message's too |
+| The commit message | Selectable: the summary and the body, one selection across both | Not selectable | Each selectable (`TextInput::plain`: no caret, not a Tab stop, as tall as its wrapped lines, the app's keys go past it but Copy; its menu Copy and Select all); `gpui-verify-6/keys-fields/pair-message.png` |
+
+Left: a selection doesn't cross from the commit's summary into its body, or from one rendered Markdown view into another;
+in rendered Markdown a triple click on a table's cell takes its row (the text stream separates cells by tabs, as code keeps
+its own); a copy of a triple-clicked paragraph drops its trailing breaks, where Chromium's keeps `\n\n`. The activity log's
+command details, an update's output and command and the Open screen's error, selectable in the web, are plain text here, and
+a PDF has no text layer ("Differences from the web UI").
+
+Left, on purpose or for later: Chromium 153's Ctrl+← doesn't move at a line's start after a line with text (above), and its
+textarea starts a new undo step at a new line's second character (`ab`, Enter, `cdef` undoes `def` first): neither is
+copied. A dragged selection moves within its field only: not to another field, another program or from one, and with no
+drag image. In the verify container CEF stops painting the dragged selection while its X11 drag runs (no window manager
+there); GPUI keeps it. A drop on the field's padding, outside its text's box, cancels. Ctrl+Shift+Backspace, a Backspace
+in Chromium, isn't bound. Ctrl+↑/↓ in a field whose owner claims the arrows is an arrow to it. The font picker's
+PageUp/PageDown and its opening on an arrow or a typed letter aren't there. Tab goes through the window's tab stops, fewer
+than the web's focusable elements: a row's buttons and most toolbar buttons aren't stops.
+
 ## Not there yet
 
-By size of the work: checks on macOS and Windows. Neither has been used by hand. Windows 11 has run the release build by script (its views, the fake forge's account, list and a merge request, and videos: below) and its title bar by injected input ("Real input"); macOS only CI's build, tests and screenshots. In the diff: moved-code detection, code lens, and the legacy algorithm the web takes for a large diff with many changes ("Differences from the web UI", the diff's lines). The editors' keys by the drawn line in wrapped text, and Monaco's multiple cursors and column selection ("The editors' keys, against Monaco").
+By size of the work: checks on macOS and Windows. Neither has been used by hand. Windows 11 has run the release build by script (its views, the fake forge's account, list and a merge request, and videos: below) and its title bar by injected input ("Real input"); macOS only CI's build, tests and screenshots. In the diff: moved-code detection, code lens, and the legacy algorithm the web takes for a large diff with many changes ("Differences from the web UI", the diff's lines). The editors' keys by the drawn line in wrapped text, and Monaco's multiple cursors and column selection ("The editors' keys, against Monaco"). Text fields: a selection dragged to another field or program, and the rest of "Text fields' keys and pointer"'s last paragraph.
 Videos ran on Windows 11 (`gpui-verify-6/forge-video/windows`): the release build, by script, on a fictional repository's VP9 WebM and H.264 MP4 (640×360 with sound) changed in a commit. Without libmpv each side said so, with Play in the system player and the advice; libmpv was then installed as the advice says (mpv 0.42.0's `libmpv-2.dll`, LGPL build, in a new folder added to the user's `PATH`) while the app ran, and Check again found it with no restart, from the registry's `PATH` (the app's own hadn't the folder). Each side's worker loaded `libmpv-2.dll`, drew its first frame through the section duplicated into it, played, and paused with the controls showing; the sound output opened at the first Play (`AudioSes.dll` loaded in that worker); another file's diff ended both workers and started two; the app exited 0 with no process left. Not checked there: what the sound sounded like, a worker's crash or hang, the job object's limits, the advice's look in the light themes.
 Videos weren't tried on macOS (its libmpv lookup has a unit test only; POSIX shared memory there hasn't run).
 

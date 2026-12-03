@@ -32,6 +32,8 @@ pub(crate) struct Commit {
     signed: bool,
     /// What checking its signature said: the status's name and the card's lines.
     signature: Option<(String, Vec<String>)>,
+    /// The summary and the body as a page's text, selectable as Chromium's (`TextInput::plain`); made with the panel.
+    pub(crate) text: Option<(Entity<crate::ui::input::TextInput>, Entity<crate::ui::input::TextInput>)>,
 }
 
 impl GitVolt {
@@ -59,7 +61,8 @@ impl GitVolt {
                 if tab.selected != Some(ix) && tab.revealed.as_deref() != Some(id.as_str()) {
                     return;
                 }
-                let commit = commit_of(&details, &message);
+                let mut commit = commit_of(&details, &message);
+                commit.text = Some(message_text(&commit, cx));
                 if commit.signed {
                     this.check_signature(repo, id.clone(), cx);
                 }
@@ -264,7 +267,31 @@ pub(super) fn commit_of(details: &Value, message: &Value) -> Commit {
             .collect(),
         signed: details["signed"].as_bool() == Some(true),
         signature: None,
+        text: None,
     }
+}
+
+/// The message's selectable text: the summary, and the body's lines.
+pub(crate) fn message_text(
+    c: &Commit,
+    cx: &mut App,
+) -> (Entity<crate::ui::input::TextInput>, Entity<crate::ui::input::TextInput>) {
+    use crate::ui::input::TextInput;
+    let body = c.body.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n");
+    let summary = c.summary.to_string();
+    (
+        cx.new(|cx| {
+            // Multiline, so a long summary wraps as the web's does.
+            let mut i = TextInput::multiline(cx).plain();
+            i.set_text(&summary, cx);
+            i
+        }),
+        cx.new(|cx| {
+            let mut i = TextInput::multiline(cx).plain();
+            i.set_text(&body, cx);
+            i
+        }),
+    )
 }
 
 /// `personLabel`.
@@ -405,6 +432,7 @@ impl GitVolt {
             let mut i = crate::ui::input::TextInput::new(cx)
                 .spell_check(true)
                 .claim_escape()
+                .claim_arrows()
                 .emoji_completion(crate::ui::input::EmojiPick::Glyph);
             i.set_text(&summary_text, cx);
             i
@@ -414,13 +442,14 @@ impl GitVolt {
                 .spell_check(true)
                 .placeholder("Description")
                 .claim_escape()
+                .claim_arrows()
                 .emoji_completion(crate::ui::input::EmojiPick::Glyph);
             i.set_text(&body_text, cx);
             i
         });
         for input in [&summary, &body] {
             let first = input == &summary;
-            let (down, repo_) = (body.clone(), repo);
+            let (down, up, repo_) = (body.clone(), summary.clone(), repo);
             cx.subscribe(input, move |this, _, e: &crate::ui::input::InputEvent, cx| match e {
                 crate::ui::input::InputEvent::Escape => {
                     if let Some(t) = this.tabs.iter_mut().find(|t| t.id == repo_) {
@@ -429,8 +458,29 @@ impl GitVolt {
                     cx.notify();
                 }
                 crate::ui::input::InputEvent::Submit { ctrl: true, .. } => this.save_message_edit(repo_, cx),
-                crate::ui::input::InputEvent::Submit { .. } if first => {
+                // Enter or Down in the summary: the description, caret at its start; Up on the description's first line:
+                // the summary's end (`CommitFields.tsx`).
+                crate::ui::input::InputEvent::Submit { .. }
+                | crate::ui::input::InputEvent::Arrow { down: true, .. }
+                    if first =>
+                {
+                    down.update(cx, |i, cx| {
+                        i.buffer.move_to(0);
+                        cx.notify();
+                    });
                     this.focus_next_frame = Some(down.read(cx).focus.clone());
+                    cx.notify();
+                }
+                crate::ui::input::InputEvent::Arrow { down: false, shift } if first => {
+                    up.update(cx, |i, cx| i.arrow_home(*shift, cx));
+                }
+                crate::ui::input::InputEvent::Arrow { down: false, .. } => {
+                    up.update(cx, |i, cx| {
+                        let end = i.text().len();
+                        i.buffer.move_to(end);
+                        cx.notify();
+                    });
+                    this.focus_next_frame = Some(up.read(cx).focus.clone());
                     cx.notify();
                 }
                 _ => cx.notify(),
@@ -750,9 +800,17 @@ pub(super) fn commit_view(
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text_selected())
                             .mb(px(6.))
-                            .child(c.summary.clone()),
+                            .map(|d| match &c.text {
+                                Some((summary, _)) => d.child(summary.clone()),
+                                None => d.child(c.summary.clone()),
+                            }),
                     )
-                    .children(c.body.iter().map(|l| div().min_h(px(18.2)).child(l.clone()))),
+                    .map(|d| match &c.text {
+                        Some((_, body)) if !c.body.is_empty() => {
+                            d.child(div().line_height(px(18.2)).child(body.clone()))
+                        }
+                        _ => d.children(c.body.iter().map(|l| div().min_h(px(18.2)).child(l.clone()))),
+                    }),
             ),
         })
 }

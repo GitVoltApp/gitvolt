@@ -758,12 +758,13 @@ impl GitVolt {
             return;
         }
         let input = cx.new(|cx| {
-            TextInput::new(cx).placeholder("Filter: args, dir, stderr").claim_escape_with_text().spell_check(true)
+            // Esc closes the dialog, text or not (`useModalKeys`).
+            TextInput::new(cx).placeholder("Filter: args, dir, stderr").spell_check(true)
         });
-        cx.subscribe(&input, |_, input, e: &InputEvent, cx| match e {
-            InputEvent::Changed => cx.refresh_windows(),
-            InputEvent::Escape => input.update(cx, |i, cx| i.set_text("", cx)),
-            _ => {}
+        cx.subscribe(&input, |_, _, e: &InputEvent, cx| {
+            if *e == InputEvent::Changed {
+                cx.refresh_windows();
+            }
         })
         .detach();
         self.activity.command_filter = Some(input);

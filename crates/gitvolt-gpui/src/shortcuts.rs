@@ -309,14 +309,10 @@ impl GitVolt {
             return modal::close(ID, window, cx);
         }
         let placeholder: SharedString = format!("Filter shortcuts ({})", commands::display_chord("Mod+F")).into();
-        let input = cx.new(|cx| TextInput::new(cx).placeholder(placeholder).claim_escape_with_text().spell_check(true));
+        // Esc closes the panel, text or not: the dialog's (`useModalKeys`).
+        let input = cx.new(|cx| TextInput::new(cx).placeholder(placeholder).spell_check(true));
         let focus = input.read(cx).focus.clone();
-        let sub = cx.subscribe(&input, |_, input, e: &crate::ui::input::InputEvent, cx| {
-            if matches!(e, crate::ui::input::InputEvent::Escape) {
-                input.update(cx, |i, cx| i.set_text("", cx));
-            }
-            cx.notify();
-        });
+        let sub = cx.subscribe(&input, |_, _, _: &crate::ui::input::InputEvent, cx| cx.notify());
         let view = input.clone();
         let scroll = ScrollHandle::new();
         let height = window.viewport_size().height.as_f32() * 0.8;

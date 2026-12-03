@@ -63,10 +63,12 @@ pub(crate) struct FindState {
 impl FindState {
     pub(crate) fn new(repo: u32, cx: &mut Context<GitVolt>) -> Self {
         let input = cx.new(|cx| TextInput::new(cx).placeholder("Message, SHA or path").claim_escape().claim_arrows());
-        cx.subscribe(&input, move |this, _, e: &InputEvent, cx| match e {
+        cx.subscribe(&input, move |this, input, e: &InputEvent, cx| match e {
             InputEvent::Changed => this.find_changed(repo, cx),
             InputEvent::Submit { shift, ctrl: false } => this.step_find(if *shift { -1 } else { 1 }, cx),
-            InputEvent::Arrow { down, shift: false } => this.step_find(if *down { 1 } else { -1 }, cx),
+            // Shift+↑ steps back too; Shift+↓ selects in the field (`FindBox.tsx`).
+            InputEvent::Arrow { down: true, shift: true } => input.update(cx, |i, cx| i.arrow_select(true, cx)),
+            InputEvent::Arrow { down, .. } => this.step_find(if *down { 1 } else { -1 }, cx),
             InputEvent::Escape => this.close_find(cx),
             _ => {}
         })

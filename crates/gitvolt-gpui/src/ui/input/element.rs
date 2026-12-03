@@ -45,10 +45,38 @@ impl Element for InputElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let multiline = self.input.read(cx).multiline;
+        let input = self.input.read(cx);
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        style.size.height = if multiline { relative(1.).into() } else { window.line_height().into() };
+        if input.plain && input.multiline {
+            // As tall as its lines, wrapped at the width it's given.
+            let text = input.buffer.flat_arc().clone();
+            let text_style = window.text_style();
+            let (font, font_size, line_h) =
+                (text_style.font(), text_style.font_size.to_pixels(window.rem_size()), window.line_height());
+            let layout = window.request_measured_layout(style, move |known, available, window, _| {
+                let width = known.width.or(match available.width {
+                    AvailableSpace::Definite(w) => Some(w),
+                    _ => None,
+                });
+                let run = TextRun {
+                    len: text.len(),
+                    font: font.clone(),
+                    color: Hsla::default(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let lines = window
+                    .text_system()
+                    .shape_text(SharedString::from(text.to_string()), font_size, &[run], width, None)
+                    .unwrap_or_default();
+                let height = lines.iter().map(|l| l.size(line_h).height).sum::<Pixels>().max(line_h);
+                size(width.unwrap_or_default(), height)
+            });
+            return (layout, ());
+        }
+        style.size.height = if input.multiline { relative(1.).into() } else { window.line_height().into() };
         (window.request_layout(style, [], cx), ())
     }
 
@@ -171,7 +199,12 @@ impl Element for InputElement {
                 }
             }
         }
-        let caret = sel.is_empty().then(|| Bounds::new(bounds.origin + shift + caret_at, size(px(1.), line_h)));
+        // A dragged selection's drop point has a caret of its own, the selection still shown.
+        let drop =
+            input.drag_text.as_ref().and_then(|d| d.drop).filter(|&at| !empty && at <= input.buffer.len()).map(locate);
+        let caret = drop
+            .or(sel.is_empty().then_some(caret_at))
+            .map(|at| Bounds::new(bounds.origin + shift + at, size(px(1.), line_h)));
         let visible = if input.multiline {
             spelling::visible_lines(&lines, line_h, scroll, bounds.size.height)
         } else {
@@ -235,6 +268,15 @@ impl Element for InputElement {
                 }
             });
         }
+        // A dragged selection follows the pointer out of the field, where its drop point goes.
+        if input.drag_text.is_some() {
+            let moved = self.input.clone();
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    moved.update(cx, |i, cx| i.drag_text_to(e, bounds.contains(&e.position), cx));
+                }
+            });
+        }
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.input.clone()), cx);
         let focused = focus.is_focused(window);
         let shift = if multiline { point(px(0.), -p.scroll) } else { point(-p.scroll, px(0.)) };
@@ -254,9 +296,13 @@ impl Element for InputElement {
             for q in &p.squiggles {
                 spelling::paint_squiggle(bounds.origin + shift + q.start, q.width, window);
             }
+            // A drop point's caret doesn't blink.
+            let input = self.input.read(cx);
+            let steady = input.drag_text.as_ref().is_some_and(|d| d.drop.is_some());
             if focused
                 && !disabled
-                && let Some(c) = p.caret.filter(|_| !self.input.read(cx).blink_off)
+                && (!input.plain || steady)
+                && let Some(c) = p.caret.filter(|_| steady || !input.blink_off)
             {
                 window.paint_quad(fill(c, theme::text_selected()));
             }

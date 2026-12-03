@@ -176,7 +176,7 @@ impl TextInput {
             self.buffer.sel = r;
             self.buffer.reversed = false;
         } else if sel.is_empty() || at < sel.start || at > sel.end {
-            let w = self.buffer.word_at(at);
+            let w = super::words::word_at(&self.buffer, at);
             if self.buffer.slice(w.clone()).chars().any(char::is_alphanumeric) {
                 self.buffer.sel = w;
                 self.buffer.reversed = false;
@@ -233,19 +233,24 @@ impl TextInput {
         };
         let read_only = (!editable).then_some("This field is read-only");
         let no_selection = (!selected).then_some("No text selected");
-        rows.push(
-            MenuRow::action("edit.cut", "Cut", "", "", run(Self::cut))
-                .shortcut("Ctrl+X")
-                .disabled_if(read_only.or(no_selection)),
-        );
+        // A page's text: Copy and Select all, as Chromium's menu on a page's selection has no Cut or Paste.
+        if !self.plain {
+            rows.push(
+                MenuRow::action("edit.cut", "Cut", "", "", run(Self::cut))
+                    .shortcut("Ctrl+X")
+                    .disabled_if(read_only.or(no_selection)),
+            );
+        }
         rows.push(
             MenuRow::action("edit.copy", "Copy", "", "", run(Self::copy)).shortcut("Ctrl+C").disabled_if(no_selection),
         );
-        rows.push(
-            MenuRow::action("edit.paste", "Paste", "", "", run(Self::paste))
-                .shortcut("Ctrl+V")
-                .disabled_if(read_only.or((!pasteable).then_some("Nothing to paste"))),
-        );
+        if !self.plain {
+            rows.push(
+                MenuRow::action("edit.paste", "Paste", "", "", run(Self::paste))
+                    .shortcut("Ctrl+V")
+                    .disabled_if(read_only.or((!pasteable).then_some("Nothing to paste"))),
+            );
+        }
         rows.push(
             MenuRow::action("edit.selectAll", "Select all", "", "", run(Self::select_everything))
                 .shortcut("Ctrl+A")

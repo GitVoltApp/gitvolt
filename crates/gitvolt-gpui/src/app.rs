@@ -695,11 +695,17 @@ impl Render for GitVolt {
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectNext, window, cx| {
+                if crate::ui::input::in_field(window) {
+                    return cx.propagate();
+                }
                 if !this.sidebar_takes("down", window, cx) {
                     this.arrow(true, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectPrevious, window, cx| {
+                if crate::ui::input::in_field(window) {
+                    return cx.propagate();
+                }
                 if !this.sidebar_takes("up", window, cx) {
                     this.arrow(false, cx);
                 }
@@ -709,11 +715,17 @@ impl Render for GitVolt {
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy_selection(cx)))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
             .on_action(cx.listener(|this, _: &PageDown, window, cx| {
+                if crate::ui::input::in_field(window) {
+                    return cx.propagate();
+                }
                 if !this.sidebar_takes("pagedown", window, cx) {
                     this.page(true, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &PageUp, window, cx| {
+                if crate::ui::input::in_field(window) {
+                    return cx.propagate();
+                }
                 if !this.sidebar_takes("pageup", window, cx) {
                     this.page(false, window, cx);
                 }
@@ -739,7 +751,10 @@ impl Render for GitVolt {
                 }
             }))
             .on_action(cx.listener(|this, _: &ClearSelection, window, cx| {
-                if this.flyout_escape(window, cx) || this.close_open_in(cx) || this.close_reveal(cx) {
+                // A text box's Esc is its own (`repo/escape.ts`): the field's owner's, on to its `on_key_down`.
+                if crate::ui::input::in_field(window) {
+                    cx.propagate();
+                } else if this.flyout_escape(window, cx) || this.close_open_in(cx) || this.close_reveal(cx) {
                 } else if this.tabs.get(this.active).is_some_and(|t| t.history.is_some()) {
                     this.close_history(cx);
                 } else if this.diff_open() {
@@ -981,6 +996,17 @@ pub(crate) mod tests {
         assert_eq!(selected(&window, &mut cx), Some(7));
         cx.simulate_keystrokes("escape");
         assert_eq!(selected(&window, &mut cx), None);
+        // In a field the keys are its own, as the web's `isEditableTarget` leaves a text box's: the caret moves, not the
+        // graph's selection.
+        cx.simulate_click(point(px(1100.), px(ROWS_TOP + crate::metrics::row_h() * 6.5)), Modifiers::none());
+        window.update(&mut cx, |v, window, cx| v.start_tab_rename(0, window, cx)).unwrap();
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down pagedown up");
+        assert_eq!(selected(&window, &mut cx), Some(6));
+        let caret = window
+            .read_with(&cx, |v, cx| v.strip_ui.renaming.as_ref().map(|(_, i)| i.read(cx).buffer.caret()))
+            .unwrap();
+        assert_eq!(caret, Some(0), "Up: the field's start");
     }
 
     #[gpui::test]

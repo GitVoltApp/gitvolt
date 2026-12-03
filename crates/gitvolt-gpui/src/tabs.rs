@@ -876,6 +876,10 @@ impl GitVolt {
         let id0 = id.clone();
         // It runs inside this view's update: `this`, never a handle to the same view.
         let sub = cx.subscribe(&name, move |this, input, e: &InputEvent, cx| {
+            // Enter closes the menu, the keyboard back on the chip (`GroupMenu.tsx`).
+            if matches!(e, InputEvent::Submit { .. }) {
+                this.with_window(cx, |window, cx| modal::close(ID, window, cx));
+            }
             if matches!(e, InputEvent::Changed | InputEvent::Submit { .. }) {
                 let (text, id) = (input.read(cx).text().to_string(), id0.clone());
                 this.edit_groups(

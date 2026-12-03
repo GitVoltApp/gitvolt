@@ -1,7 +1,8 @@
-//! A field's pointer: press, double and triple click, drag to select, the scroll past an edge, middle-click paste.
+//! A field's pointer: press, double and triple click, drag to select, the scroll past an edge, a selection dragged to move
+//! it, middle-click paste.
 
-use super::TextInput;
 use super::buffer::EditKind;
+use super::{DragText, TextInput, words};
 use gpui::prelude::*;
 use gpui::*;
 
@@ -13,28 +14,96 @@ impl TextInput {
         window.focus(&self.focus, cx);
         window.prevent_default();
         let at = self.index_at(e.position);
-        self.selecting = true;
-        self.drag_unit = e.click_count.clamp(1, 3) as u8;
-        if e.modifiers.shift {
-            self.buffer.select_to(at);
-            self.drag_origin = self.buffer.sel.clone();
-        } else {
-            match self.drag_unit {
-                1 => self.buffer.move_to(at),
-                2 => {
-                    let w = self.buffer.word_at(at);
-                    self.buffer.sel = w;
-                    self.buffer.reversed = false;
-                }
-                _ => {
-                    let l = if self.multiline { self.buffer.line_at(at) } else { 0..self.buffer.len() };
-                    self.buffer.sel = l;
-                    self.buffer.reversed = false;
-                }
-            }
-            self.drag_origin = self.buffer.sel.clone();
+        let sel = self.buffer.sel.clone();
+        // On the selection: a drag moves it, a release puts the caret there (`on_mouse_up`).
+        if e.click_count == 1 && !e.modifiers.shift && !self.read_only && !self.secret && sel.start < at && at < sel.end
+        {
+            self.drag_text = Some(DragText { from: sel, press: e.position, drop: None });
+            return cx.notify();
         }
+        self.selecting = true;
+        if e.modifiers.shift {
+            // As Chromium's: after a double or triple click, by words or paragraphs.
+            self.drag_unit = self.sel_unit;
+            if self.drag_unit == 1 {
+                self.buffer.select_to(at);
+                self.drag_origin = self.buffer.sel.clone();
+                self.moved(cx);
+            } else {
+                self.drag_origin = sel;
+                self.drag_to(e.position, cx);
+            }
+            return;
+        }
+        self.drag_unit = e.click_count.clamp(1, 3) as u8;
+        self.buffer.move_to(at);
+        if self.drag_unit > 1 {
+            self.buffer.sel = self.unit_at(self.drag_unit, at);
+        }
+        self.drag_origin = self.buffer.sel.clone();
         self.moved(cx);
+        self.sel_unit = self.drag_unit;
+    }
+
+    /// A dragged selection's pointer, anywhere in the window: the drop point under it once it has gone a few pixels, none
+    /// outside the field.
+    pub(super) fn drag_text_to(&mut self, e: &MouseMoveEvent, inside: bool, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag_text.as_ref() else { return };
+        if e.pressed_button != Some(MouseButton::Left) {
+            self.drag_text = None;
+            return cx.notify();
+        }
+        let d = e.position - drag.press;
+        if drag.drop.is_none() && d.x.as_f32().powi(2) + d.y.as_f32().powi(2) < 9. {
+            return;
+        }
+        let at = inside.then(|| self.index_at(e.position));
+        if let Some(drag) = self.drag_text.as_mut() {
+            drag.drop = at.or(Some(usize::MAX));
+        }
+        cx.notify();
+    }
+
+    /// A double click's word, a triple click's paragraph (and its line break, in a textarea), or a field's whole text.
+    fn unit_at(&self, unit: u8, at: usize) -> std::ops::Range<usize> {
+        if unit == 2 {
+            words::word_at(&self.buffer, at)
+        } else if self.multiline {
+            words::paragraph_at(&self.buffer, at)
+        } else {
+            0..self.buffer.len()
+        }
+    }
+
+    pub(super) fn on_mouse_up(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.selecting = false;
+        let Some(drag) = self.drag_text.take() else { return };
+        match drag.drop {
+            // Dropped on itself or outside the field: nothing moves.
+            Some(at) if (at >= drag.from.start && at <= drag.from.end) || at > self.buffer.len() => {}
+            Some(at) => {
+                let text = self.buffer.slice(drag.from.clone()).into_owned();
+                // Ctrl copies, as Chromium's on Linux.
+                let copy = e.modifiers.control;
+                let mut ops = vec![(at..at, text.clone())];
+                if !copy {
+                    ops.push((drag.from.clone(), String::new()));
+                }
+                ops.sort_by_key(|(r, _)| r.start);
+                self.buffer.apply_ops(&ops);
+                let start = if copy || at < drag.from.start { at } else { at - drag.from.len() };
+                self.buffer.sel = start..start + text.len();
+                self.buffer.reversed = false;
+                self.edited(cx);
+            }
+            None => {
+                let at = self.index_at(drag.press);
+                self.buffer.move_to(at);
+                self.sel_unit = 1;
+                self.moved(cx);
+            }
+        }
+        cx.notify();
     }
 
     pub(super) fn on_mouse_move(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -51,16 +120,8 @@ impl TextInput {
         match self.drag_unit {
             1 => self.buffer.select_to(at),
             unit => {
-                let around = if unit == 2 {
-                    self.buffer.word_at(at)
-                } else if self.multiline {
-                    self.buffer.line_at(at)
-                } else {
-                    0..self.buffer.len()
-                };
-                let o = self.drag_origin.clone();
-                self.buffer.sel = o.start.min(around.start)..o.end.max(around.end);
-                self.buffer.reversed = at < o.start;
+                let around = self.unit_at(unit, at);
+                (self.buffer.sel, self.buffer.reversed) = words::extend(self.drag_origin.clone(), around, at);
             }
         }
         self.moved(cx);
@@ -121,6 +182,7 @@ impl TextInput {
         if let Some(text) = crate::ui::read_primary(cx) {
             self.edit(None, &text, EditKind::Other, cx);
             self.pasted = Some(self.buffer.version());
+            self.last_paste = self.pasted;
         }
     }
 }

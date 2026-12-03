@@ -308,6 +308,8 @@ impl GitVolt {
                     let text = i.read(cx).text().to_string();
                     v.create_update(tab, cx, move |d| d.title = text);
                 }
+                // `onBlur={flushMrDrafts}`, as the description's.
+                InputEvent::Blurred => v.create_flush(),
                 _ => {}
             }),
         ];

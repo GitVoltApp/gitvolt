@@ -1,11 +1,11 @@
 //! Selecting the table's text (`TableGrid.tsx`'s `onCopy` and `selectedCells`): a press in a cell and a drag select text
-//! in reading order across cells and rows, Shift+press extends it, a double press takes a word and a triple one the cell.
+//! in reading order across cells and rows, Shift+press extends it, a double press takes a word and a triple one the cell,
+//! and a drag or a Shift+press after them extends by words or cells, the clicked one kept (Chromium's granularity).
 //! A copy across cells takes them tab-separated (quoted as spreadsheets expect), a row a line, from the parsed cells, so a
 //! cell cut off by its column copies whole; within one cell, the text selected, its line breaks real ones.
 
 use gpui::*;
 use std::ops::Range;
-use unicode_segmentation::UnicodeSegmentation;
 
 /// A place in the grid: its row (-1 the header), its column, and a character of the cell's shown text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -21,6 +21,9 @@ pub(crate) struct TableSelection {
     anchor: Option<Place>,
     head: Option<Place>,
     dragging: bool,
+    /// The last press's granularity (1 characters, 2 words, 3 cells) and the unit it took.
+    unit: u8,
+    origin: Option<(Place, Place)>,
 }
 
 impl TableSelection {
@@ -39,27 +42,43 @@ impl TableSelection {
         word: impl FnOnce() -> Range<usize>,
         len: usize,
     ) {
-        match clicks {
-            2 => {
-                let w = word();
-                self.anchor = Some(Place { ch: w.start, ..at });
-                self.head = Some(Place { ch: w.end, ..at });
-            }
-            n if n >= 3 => {
-                self.anchor = Some(Place { ch: 0, ..at });
-                self.head = Some(Place { ch: len, ..at });
-            }
-            _ if shift && self.anchor.is_some() => self.head = Some(at),
-            _ => {
-                self.anchor = Some(at);
+        let unit = if shift && self.anchor.is_some() { self.unit } else { clicks.clamp(1, 3) as u8 };
+        if shift && self.anchor.is_some() {
+            if unit == 1 {
                 self.head = Some(at);
+            } else {
+                self.origin = self.range().or(self.anchor.zip(self.head));
+                self.extend(at, word, len);
             }
+        } else {
+            let (a, b) = match unit {
+                1 => (at, at),
+                2 => {
+                    let w = word();
+                    (Place { ch: w.start, ..at }, Place { ch: w.end, ..at })
+                }
+                _ => (Place { ch: 0, ..at }, Place { ch: len, ..at }),
+            };
+            (self.anchor, self.head, self.origin) = (Some(a), Some(b), Some((a, b)));
         }
-        self.dragging = clicks < 2;
+        self.unit = unit;
+        self.dragging = true;
     }
 
-    /// The pointer over `at`: a drag goes on there, or ends if the button's up. Whether the selection changed.
-    pub(crate) fn drag(&mut self, at: Place, pressed: bool) -> bool {
+    /// The head to `at` by the press's unit: the clicked word or cell kept, the one under `at` taken whole.
+    fn extend(&mut self, at: Place, word: impl FnOnce() -> Range<usize>, len: usize) {
+        let Some((o0, o1)) = self.origin else { return };
+        let around = if self.unit == 2 { word() } else { 0..len };
+        if at < o0 {
+            (self.anchor, self.head) = (Some(o1), Some(Place { ch: around.start, ..at }));
+        } else {
+            (self.anchor, self.head) = (Some(o0), Some(Place { ch: around.end.max(at.ch), ..at }.max(o1)));
+        }
+    }
+
+    /// The pointer over `at` (`word` its word, `len` its cell's length): a drag goes on there, or ends if the button's up.
+    /// Whether the selection changed.
+    pub(crate) fn drag(&mut self, at: Place, pressed: bool, word: impl FnOnce() -> Range<usize>, len: usize) -> bool {
         if !self.dragging {
             return false;
         }
@@ -67,9 +86,13 @@ impl TableSelection {
             self.dragging = false;
             return false;
         }
-        let moved = self.head != Some(at);
-        self.head = Some(at);
-        moved
+        let before = (self.anchor, self.head);
+        if self.unit == 1 {
+            self.head = Some(at);
+        } else {
+            self.extend(at, word, len);
+        }
+        before != (self.anchor, self.head)
     }
 
     /// The characters of cell (`r`, `c`) the selection covers, its shown text `len` characters long.
@@ -143,17 +166,11 @@ fn cell_slice(cell: &str, from: usize, to: usize) -> String {
     out
 }
 
-/// The word around character `ch` of `text`, in characters.
+/// The word around character `ch` of `text`, in characters: Chromium's (`ui/input/words.rs`).
 pub(crate) fn word_at(text: &str, ch: usize) -> Range<usize> {
-    let mut start = 0;
-    for w in text.split_word_bounds() {
-        let n = w.chars().count();
-        if ch < start + n || start + n == text.chars().count() {
-            return start..start + n;
-        }
-        start += n;
-    }
-    start..start
+    let byte = text.char_indices().nth(ch).map_or(text.len(), |(i, _)| i);
+    let w = crate::ui::input::words::word_in(text, byte);
+    text[..w.start].chars().count()..text[..w.end].chars().count()
 }
 
 /// The character of `text` (laid out in `layout`) at `position`: the pointer's height counts as the text's line.
@@ -182,7 +199,7 @@ mod tests {
 
     fn sel(a: (isize, usize, usize), b: (isize, usize, usize)) -> TableSelection {
         let p = |(r, c, ch): (isize, usize, usize)| Place { r, c, ch };
-        TableSelection { anchor: Some(p(a)), head: Some(p(b)), dragging: false }
+        TableSelection { anchor: Some(p(a)), head: Some(p(b)), ..Default::default() }
     }
 
     fn copy(s: &TableSelection) -> Option<String> {
@@ -237,13 +254,36 @@ mod tests {
         let mut s = TableSelection::default();
         let at = |ch| Place { r: 0, c: 0, ch };
         s.press(at(1), 1, false, || 0..0, 7);
-        assert!(s.drag(at(4), true));
+        assert!(s.drag(at(4), true, || 0..0, 7));
         assert_eq!(s.cell_chars(0, 0, 7), Some(1..4));
-        assert!(!s.drag(at(6), false), "the button's up: the drag is over");
-        assert!(!s.drag(at(6), true));
+        assert!(!s.drag(at(6), false, || 0..0, 7), "the button's up: the drag is over");
+        assert!(!s.drag(at(6), true, || 0..0, 7));
         s.press(at(5), 1, true, || 0..0, 7);
         assert_eq!(s.cell_chars(0, 0, 7), Some(1..5));
         s.press(at(5), 3, false, || 0..0, 7);
         assert_eq!(s.cell_chars(0, 0, 7), Some(0..7));
+    }
+
+    #[test]
+    fn a_drag_or_shift_press_after_a_double_or_triple_one_goes_by_words_or_cells() {
+        // "alpha beta gamma": a double press on beta, then the pointer on gamma, then back on alpha.
+        let text = "alpha beta gamma";
+        let at = |c, ch| Place { r: 0, c, ch };
+        let word = |ch| move || word_at(text, ch);
+        let mut s = TableSelection::default();
+        s.press(at(0, 7), 2, false, word(7), 16);
+        assert_eq!(s.cell_chars(0, 0, 16), Some(6..10));
+        assert!(s.drag(at(0, 12), true, word(12), 16));
+        assert_eq!(s.cell_chars(0, 0, 16), Some(6..16), "beta kept, gamma whole");
+        assert!(s.drag(at(0, 2), true, word(2), 16));
+        assert_eq!(s.cell_chars(0, 0, 16), Some(0..10), "back past it: alpha whole, beta kept");
+        s.drag(at(0, 2), false, word(2), 16);
+        s.press(at(0, 13), 1, true, word(13), 16);
+        assert_eq!(s.cell_chars(0, 0, 16), Some(0..16), "Shift+press by words too");
+        // A triple press takes the cell, a drag into the next cell takes it whole.
+        s.press(at(0, 3), 3, false, word(3), 16);
+        assert!(s.drag(at(1, 1), true, || 0..0, 5));
+        assert_eq!((s.cell_chars(0, 0, 16), s.cell_chars(0, 1, 5)), (Some(0..16), Some(0..5)));
+        assert_eq!(word_at("日本語のテキスト", 1), 0..3, "Chromium's dictionary words");
     }
 }

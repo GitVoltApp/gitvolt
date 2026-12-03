@@ -91,7 +91,7 @@ pub(crate) struct StripState {
     drag: Option<StripDrag>,
     handle: ScrollHandle,
     /// The tab being renamed, by its id, and its field.
-    renaming: Option<(u32, Entity<TextInput>)>,
+    pub(crate) renaming: Option<(u32, Entity<TextInput>)>,
     /// The chip whose list of tabs shows.
     list: Option<String>,
     list_gen: u64,

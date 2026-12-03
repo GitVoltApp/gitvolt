@@ -10,12 +10,18 @@ use std::ops::Range;
 use std::sync::Arc;
 use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
 
-/// What an edit is, for undo: typing runs together; anything else stands alone.
+/// What an edit is, for undo: typing runs together, and so does deleting (Monaco's editors); anything else stands alone.
+/// A field's deletions are Chromium's (Blink's `TypingCommand`): a run of Backspace or of Delete goes together, typing goes on
+/// whatever deletion run is open, and a word deleted starts a step of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EditKind {
     Typing,
     Deleting,
     Other,
+    Backspace,
+    ForwardDelete,
+    WordBack,
+    WordForward,
 }
 
 #[derive(Debug, Clone)]
@@ -167,7 +173,15 @@ impl Buffer {
 
     /// Before an edit: a new undo step, unless it goes on the run before it.
     fn checkpoint(&mut self, kind: EditKind) {
-        if kind == EditKind::Other || self.run != Some(kind) {
+        use EditKind::*;
+        let joins = matches!(
+            (kind, self.run),
+            (Typing, Some(Typing | Backspace | ForwardDelete | WordBack | WordForward))
+                | (Backspace, Some(Backspace | WordBack))
+                | (ForwardDelete, Some(ForwardDelete | WordForward))
+                | (Deleting, Some(Deleting))
+        );
+        if !joins {
             self.undo.push(self.snapshot());
             self.redo.clear();
         }
@@ -186,7 +200,7 @@ impl Buffer {
         self.run = None;
     }
 
-    /// A field holds one line: a pasted line break becomes a space, as in a browser's `<input>`.
+    /// A field holds one line: as Chromium's `<input>`, the line breaks that end a paste go, and each one in it becomes a space.
     fn clean<'a>(&self, text: &'a str) -> Cow<'a, str> {
         if !text.contains(['\n', '\r']) {
             return text.into();
@@ -194,20 +208,7 @@ impl Buffer {
         if self.multiline {
             return text.replace("\r\n", "\n").replace('\r', "\n").into();
         }
-        let mut out = String::with_capacity(text.len());
-        let mut breaking = false;
-        for c in text.chars() {
-            if c == '\n' || c == '\r' {
-                if !breaking {
-                    out.push(' ');
-                }
-                breaking = true;
-            } else {
-                out.push(c);
-                breaking = false;
-            }
-        }
-        out.into()
+        text.trim_end_matches(['\n', '\r']).replace("\r\n", " ").replace(['\r', '\n'], " ").into()
     }
 
     /// Replaces `range` (default what's composed, else the selection) with `new`; the caret after it.

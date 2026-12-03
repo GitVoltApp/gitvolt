@@ -117,6 +117,10 @@ impl GitVolt {
             // Enter or Down in the summary: the description, caret at its start.
             InputEvent::Submit { ctrl: false, .. } if is_summary => self.focus_description(repo, cx),
             InputEvent::Arrow { down: true, .. } if is_summary => self.focus_description(repo, cx),
+            // Up in the summary: its start, as Chromium's field.
+            InputEvent::Arrow { down: false, shift } if is_summary => {
+                summary.update(cx, |i, cx| i.arrow_home(*shift, cx))
+            }
             // Up on the description's first line: the summary's end.
             InputEvent::Arrow { down: false, .. } if !is_summary => {
                 let at = summary.read(cx).text().len();

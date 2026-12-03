@@ -22,6 +22,7 @@ mod emoji;
 mod handler;
 mod mouse;
 mod spelling;
+pub(crate) mod words;
 
 pub(crate) use buffer::{Buffer, EditKind};
 
@@ -55,6 +56,10 @@ actions!(
         DocEnd,
         SelectDocStart,
         SelectDocEnd,
+        PageUp,
+        PageDown,
+        SelectPageUp,
+        SelectPageDown,
         Paste,
         Cut,
         Copy,
@@ -109,12 +114,38 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-enter", CtrlEnter, c),
         KeyBinding::new("ctrl-shift-enter", CtrlShiftEnter, c),
         KeyBinding::new("escape", Escape, c),
+        // Chromium's on Linux, and Monaco's.
+        KeyBinding::new("shift-delete", Cut, c),
+        KeyBinding::new("ctrl-insert", Copy, c),
+    ]);
+    // A field's, not the editors' (Monaco scrolls on Ctrl+↑ and indents on Tab).
+    let f = Some("TextField");
+    cx.bind_keys([
+        KeyBinding::new("ctrl-up", Up, f),
+        KeyBinding::new("ctrl-down", Down, f),
+        KeyBinding::new("ctrl-shift-up", SelectUp, f),
+        KeyBinding::new("ctrl-shift-down", SelectDown, f),
+        KeyBinding::new("pageup", PageUp, f),
+        KeyBinding::new("pagedown", PageDown, f),
+        KeyBinding::new("shift-pageup", SelectPageUp, f),
+        KeyBinding::new("shift-pagedown", SelectPageDown, f),
+        KeyBinding::new("tab", crate::ui::modal::FocusNext, f),
+        KeyBinding::new("shift-tab", crate::ui::modal::FocusPrev, f),
+        // A page's text takes Copy only: the rest is the app's.
+        KeyBinding::new("ctrl-c", Copy, Some("PlainText")),
+        KeyBinding::new("ctrl-insert", Copy, Some("PlainText")),
     ]);
 }
 
 /// Whether a field or an editor has the keyboard: the keys that mean something to text are its.
 pub(crate) fn is_typing(window: &Window) -> bool {
     window.context_stack().iter().any(|c| c.contains("TextInput") || c.contains(crate::diff::edit::CONTEXT))
+}
+
+/// Whether a text field has the keyboard, not an editor: the app's Esc and list keys leave its keys alone, as the web's do
+/// a text box's (`isEditableTarget`).
+pub(crate) fn in_field(window: &Window) -> bool {
+    window.context_stack().iter().any(|c| c.contains("TextField"))
 }
 
 /// What a `TextInput` tells its owner.
@@ -162,9 +193,18 @@ pub(crate) struct TextInput {
     disabled: bool,
     /// Selectable and copyable, not editable: a form's `readonly`.
     read_only: bool,
+    /// A page's text, not a field (`plain`): no caret, not a stop for Tab, as tall as its wrapped lines, and the app's keys go
+    /// on past it but Copy.
+    plain: bool,
     selecting: bool,
     /// The press's granularity while it drags: a double click extends by words, a triple by lines.
     drag_unit: u8,
+    /// The last press's granularity, which a Shift+click extends by, until the keyboard moves the caret.
+    sel_unit: u8,
+    /// A press on the selection: a drag moves the text, a release where it was puts the caret there.
+    drag_text: Option<DragText>,
+    /// Up and Down's column, kept through a run of them (and the page keys), as Chromium's.
+    goal_x: Option<Pixels>,
     drag_origin: Range<usize>,
     /// The pointer while a press selects, wherever it is: held past the text's edge, the text scrolls on (`drag_scroll`).
     drag_pos: Option<Point<Pixels>>,
@@ -187,9 +227,19 @@ pub(crate) struct TextInput {
     emoji_ui: EmojiPopup,
     /// The buffer's version right after a paste: a paste doesn't open the emoji popup, only typing does.
     pasted: Option<u64>,
+    /// The same, kept for the owner's popup (`pasted_now`).
+    last_paste: Option<u64>,
     /// Misspelled words are marked (`spellCheck` in the web UI, where Chromium checks the field).
     spell_check: bool,
     spelling: spelling::Spelling,
+}
+
+/// A selection being dragged: what it was, where the press was, and where it would go now.
+#[derive(Debug, Clone)]
+struct DragText {
+    from: Range<usize>,
+    press: Point<Pixels>,
+    drop: Option<usize>,
 }
 
 /// What an emoji pick inserts: the `:shortcode:` in Markdown (the forges render it), the emoji itself in a commit message
@@ -257,8 +307,12 @@ impl TextInput {
             placeholder_color: None,
             disabled: false,
             read_only: false,
+            plain: false,
             selecting: false,
             drag_unit: 1,
+            sel_unit: 1,
+            drag_text: None,
+            goal_x: None,
             drag_origin: 0..0,
             drag_pos: None,
             drag_scrolling: false,
@@ -276,6 +330,7 @@ impl TextInput {
             emoji: None,
             emoji_ui: EmojiPopup::default(),
             pasted: None,
+            last_paste: None,
             spell_check: false,
             spelling: spelling::Spelling::default(),
         }
@@ -366,9 +421,28 @@ impl TextInput {
         cx.notify();
     }
 
+    /// Up in a field whose owner claims it but has no use for it there: Chromium's, the text's start.
+    pub(crate) fn arrow_home(&mut self, select: bool, cx: &mut Context<Self>) {
+        self.jump(select, 0, cx);
+    }
+
+    /// Shift+↑ or Shift+↓ in a field whose owner leaves them to it: the selection to the text's start or end.
+    pub(crate) fn arrow_select(&mut self, down: bool, cx: &mut Context<Self>) {
+        self.jump(true, if down { self.buffer.len() } else { 0 }, cx);
+    }
+
     pub(crate) fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         self.disabled = disabled;
         cx.notify();
+    }
+
+    /// A page's selectable text, as Chromium selects one: a double click's word, a triple click's paragraph, the drags and
+    /// Shift+clicks after them, Ctrl+C. A multiline one is as tall as its wrapped lines.
+    pub(crate) fn plain(mut self) -> Self {
+        self.plain = true;
+        self.read_only = true;
+        self.focus = self.focus.tab_stop(false);
+        self
     }
 
     pub(crate) fn set_read_only(&mut self, on: bool) {
@@ -399,6 +473,7 @@ impl TextInput {
 
     fn moved(&mut self, cx: &mut Context<Self>) {
         self.follow_caret = true;
+        self.goal_x = None;
         self.spelling.typing = false;
         if !self.buffer.sel.is_empty() {
             crate::ui::write_primary(self.buffer.selected().to_string(), cx);
@@ -408,6 +483,8 @@ impl TextInput {
 
     fn edited(&mut self, cx: &mut Context<Self>) {
         self.follow_caret = true;
+        self.goal_x = None;
+        self.sel_unit = 1;
         self.spelling.typing = false;
         cx.emit(InputEvent::Changed);
         cx.notify();
@@ -429,6 +506,8 @@ impl TextInput {
     fn copy(&mut self, cx: &mut Context<Self>) {
         if !self.buffer.sel.is_empty() && !self.secret {
             cx.write_to_clipboard(ClipboardItem::new_string(self.buffer.selected().to_string()));
+        } else if self.plain {
+            cx.propagate();
         }
     }
 
@@ -443,7 +522,13 @@ impl TextInput {
         if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
             self.edit(None, &text, EditKind::Other, cx);
             self.pasted = Some(self.buffer.version());
+            self.last_paste = self.pasted;
         }
+    }
+
+    /// Whether the text is as a paste left it: an owner's popup doesn't open for a paste.
+    pub(crate) fn pasted_now(&self) -> bool {
+        self.last_paste == Some(self.buffer.version())
     }
 
     fn select_everything(&mut self, cx: &mut Context<Self>) {
@@ -460,6 +545,7 @@ impl TextInput {
             self.buffer.sel.start
         };
         self.buffer.move_to(at);
+        self.sel_unit = 1;
         self.moved(cx);
     }
 
@@ -469,26 +555,27 @@ impl TextInput {
         } else {
             self.buffer.move_to(at);
         }
+        self.sel_unit = 1;
         self.moved(cx);
     }
 
-    fn delete_back(&mut self, to: impl FnOnce(&Buffer, usize) -> usize, cx: &mut Context<Self>) {
+    fn delete_back(&mut self, to: impl FnOnce(&Buffer, usize) -> usize, kind: EditKind, cx: &mut Context<Self>) {
         if self.buffer.sel.is_empty() {
             let caret = self.buffer.caret();
             let from = to(&self.buffer, caret);
-            self.edit(Some(from..caret), "", EditKind::Deleting, cx);
+            self.edit(Some(from..caret), "", kind, cx);
         } else {
-            self.edit(None, "", EditKind::Deleting, cx);
+            self.edit(None, "", kind, cx);
         }
     }
 
-    fn delete_forward(&mut self, to: impl FnOnce(&Buffer, usize) -> usize, cx: &mut Context<Self>) {
+    fn delete_forward(&mut self, to: impl FnOnce(&Buffer, usize) -> usize, kind: EditKind, cx: &mut Context<Self>) {
         if self.buffer.sel.is_empty() {
             let caret = self.buffer.caret();
             let until = to(&self.buffer, caret);
-            self.edit(Some(caret..until), "", EditKind::Deleting, cx);
+            self.edit(Some(caret..until), "", kind, cx);
         } else {
-            self.edit(None, "", EditKind::Deleting, cx);
+            self.edit(None, "", kind, cx);
         }
     }
 
@@ -528,10 +615,10 @@ impl TextInput {
         }
     }
 
-    /// The caret one visual row up or down, its x kept; past the ends, the text's ends.
-    fn vertical(&self, down: bool) -> usize {
+    /// The caret `by` down (or up), at the goal column; past the ends, the text's ends.
+    fn vertical(&self, by: Pixels, x: Pixels) -> usize {
         let p = self.position_of(self.buffer.caret());
-        let y = if down { p.y + self.line_h } else { p.y - self.line_h };
+        let y = p.y + by;
         if y < px(0.) {
             return 0;
         }
@@ -539,7 +626,41 @@ impl TextInput {
         if y >= total {
             return self.buffer.len();
         }
-        self.index_at_local(point(p.x, y))
+        self.index_at_local(point(x, y))
+    }
+
+    /// Up, Down and the page keys in a textarea: `by` from the caret, at the column the run of them started at.
+    fn step_rows(&mut self, by: Pixels, select: bool, cx: &mut Context<Self>) {
+        let x = self.goal_x.unwrap_or_else(|| self.position_of(self.buffer.caret()).x);
+        let at = self.vertical(by, x);
+        self.jump(select, at, cx);
+        self.goal_x = Some(x);
+    }
+
+    /// PageUp and PageDown: a textarea's caret and view go a page (Blink's step, seven eighths of the view), a field's
+    /// keys go on.
+    fn page(&mut self, down: bool, select: bool, cx: &mut Context<Self>) {
+        if !self.multiline {
+            return cx.propagate();
+        }
+        let step = (self.viewport.height * 0.875).max(self.line_h);
+        let total = self.laid.last().map_or(px(0.), |l| l.y + l.line.size(self.line_h).height);
+        let max = (total - self.viewport.height).max(px(0.));
+        self.scroll = (self.scroll + if down { step } else { -step }).clamp(px(0.), max);
+        self.step_rows(if down { step } else { -step }, select, cx);
+    }
+
+    /// Tab: the active emoji, else the next field or control, as a browser moves the focus; a dialog keeps it in itself.
+    fn tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.emoji_ui.open && self.buffer.marked.is_none() {
+            self.emoji_insert(self.emoji_ui.active, cx);
+        } else if window.context_stack().iter().any(|c| c.contains("Modal") || c.contains("OpenScreen")) {
+            cx.propagate();
+        } else if back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
     }
 
     /// Home and End: the visual row's ends in a textarea, the text's in a field.
@@ -573,7 +694,7 @@ impl TextInput {
     }
 
     fn arrow(&mut self, down: bool, shift: bool, cx: &mut Context<Self>) {
-        if self.emoji_ui.open && !shift {
+        if self.emoji_ui.open {
             self.emoji_move(down, cx);
             return;
         }
@@ -582,36 +703,39 @@ impl TextInput {
             return;
         }
         // A textarea's first line: Up leaves it, for an owner that has a field above it.
+        // Shift too, as `CommitFields.tsx`.
         if self.multiline
             && self.claim_arrows
             && !down
-            && !shift
             && self.buffer.sel.is_empty()
             && self.buffer.text.byte_to_line(self.buffer.caret()) == 0
         {
             cx.emit(InputEvent::Arrow { down, shift });
         } else if self.multiline {
-            let at = self.vertical(down);
-            self.jump(shift, at, cx);
+            self.step_rows(if down { self.line_h } else { -self.line_h }, shift, cx);
         } else if self.claim_arrows {
             cx.emit(InputEvent::Arrow { down, shift });
         } else {
+            // Chromium's field: the text's start or end. The key goes on, as a browser's keydown does to the page's
+            // handlers; the app's list keys leave a field's alone (`in_field`).
+            self.jump(shift, if down { self.buffer.len() } else { 0 }, cx);
             cx.propagate();
         }
     }
 
     fn enter(&mut self, shift: bool, cx: &mut Context<Self>) {
         // An input method's Enter is the composition's own.
-        if self.emoji_ui.open && !shift && self.buffer.marked.is_none() {
+        // A popup's pick, Shift or not (`useCompletion.tsx`).
+        if self.emoji_ui.open && self.buffer.marked.is_none() {
             self.emoji_insert(self.emoji_ui.active, cx);
             return;
         }
-        if self.popup_keys && !shift {
+        if self.popup_keys && self.buffer.marked.is_none() {
             cx.emit(InputEvent::Submit { shift: false, ctrl: false });
             return;
         }
         if self.multiline && (shift || !self.enter_submits) {
-            self.edit(None, "\n", EditKind::Other, cx);
+            self.edit(None, "\n", EditKind::Typing, cx);
         } else if self.multiline {
             cx.emit(InputEvent::Submit { shift: false, ctrl: false });
         } else {
@@ -649,7 +773,7 @@ impl TextInput {
         self.blink_seen = now;
         self.blink_off = false;
         self.blink_epoch += 1;
-        if !focused || cfg!(test) || crate::hook("GITVOLT_BENCH").is_some() {
+        if !focused || self.plain || cfg!(test) || crate::hook("GITVOLT_BENCH").is_some() {
             return;
         }
         let epoch = self.blink_epoch;
@@ -689,40 +813,44 @@ impl Render for TextInput {
         let emoji = self.emoji_frame(focused, window, cx);
         div()
             .id("text-input")
-            .key_context("TextInput")
+            .key_context(if self.plain { "PlainText" } else { "TextInput TextField" })
             .track_focus(&self.focus)
-            // Tab takes the active emoji, before it would move the keyboard on.
-            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                let m = e.keystroke.modifiers;
-                if this.emoji_ui.open && e.keystroke.key == "tab" && !m.modified() {
-                    this.emoji_insert(this.emoji_ui.active, cx);
-                    cx.stop_propagation();
-                }
-            }))
+            .on_action(cx.listener(|this, _: &crate::ui::modal::FocusNext, window, cx| this.tab(false, window, cx)))
+            .on_action(cx.listener(|this, _: &crate::ui::modal::FocusPrev, window, cx| this.tab(true, window, cx)))
             .size_full()
             .flex()
             .items_center()
             .overflow_hidden()
             .when(!self.disabled, |d| d.cursor(CursorStyle::IBeam))
-            .on_action(cx.listener(|this, _: &Backspace, _, cx| this.delete_back(Buffer::prev_grapheme, cx)))
-            .on_action(cx.listener(|this, _: &Delete, _, cx| this.delete_forward(Buffer::next_grapheme, cx)))
-            .on_action(cx.listener(|this, _: &DeleteWordLeft, _, cx| this.delete_back(Buffer::word_left, cx)))
-            .on_action(cx.listener(|this, _: &DeleteWordRight, _, cx| this.delete_forward(Buffer::word_right, cx)))
-            .on_action(cx.listener(|this, _: &DeleteToStart, _, cx| this.delete_back(|_, _| 0, cx)))
-            .on_action(cx.listener(|this, _: &DeleteToEnd, _, cx| this.delete_forward(|b, _| b.len(), cx)))
+            .on_action(cx.listener(|this, _: &Backspace, _, cx| {
+                this.delete_back(words::backspace_from, EditKind::Backspace, cx)
+            }))
+            .on_action(cx.listener(|this, _: &Delete, _, cx| {
+                this.delete_forward(Buffer::next_grapheme, EditKind::ForwardDelete, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &DeleteWordLeft, _, cx| {
+                    this.delete_back(words::word_left, EditKind::WordBack, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &DeleteWordRight, _, cx| {
+                this.delete_forward(words::delete_word_right, EditKind::WordForward, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DeleteToStart, _, cx| this.delete_back(|_, _| 0, EditKind::Other, cx)))
+            .on_action(
+                cx.listener(|this, _: &DeleteToEnd, _, cx| this.delete_forward(|b, _| b.len(), EditKind::Other, cx)),
+            )
             .on_action(cx.listener(|this, _: &Left, _, cx| this.collapse_or(false, Buffer::prev_grapheme, cx)))
             .on_action(cx.listener(|this, _: &Right, _, cx| this.collapse_or(true, Buffer::next_grapheme, cx)))
             .on_action(cx.listener(|this, _: &Up, _, cx| this.arrow(false, false, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.arrow(true, false, cx)))
             .on_action(cx.listener(|this, _: &SelectUp, _, cx| this.arrow(false, true, cx)))
             .on_action(cx.listener(|this, _: &SelectDown, _, cx| this.arrow(true, true, cx)))
-            .on_action(
-                cx.listener(|this, _: &WordLeft, _, cx| {
-                    this.jump(false, this.buffer.word_left(this.buffer.caret()), cx)
-                }),
-            )
+            .on_action(cx.listener(|this, _: &WordLeft, _, cx| {
+                this.jump(false, words::word_left(&this.buffer, this.buffer.caret()), cx)
+            }))
             .on_action(cx.listener(|this, _: &WordRight, _, cx| {
-                this.jump(false, this.buffer.word_right(this.buffer.caret()), cx)
+                this.jump(false, words::word_right(&this.buffer, this.buffer.caret()), cx)
             }))
             .on_action(cx.listener(|this, _: &SelectLeft, _, cx| {
                 this.jump(true, this.buffer.prev_grapheme(this.buffer.caret()), cx)
@@ -731,11 +859,15 @@ impl Render for TextInput {
                 this.jump(true, this.buffer.next_grapheme(this.buffer.caret()), cx)
             }))
             .on_action(cx.listener(|this, _: &SelectWordLeft, _, cx| {
-                this.jump(true, this.buffer.word_left(this.buffer.caret()), cx)
+                this.jump(true, words::word_left(&this.buffer, this.buffer.caret()), cx)
             }))
             .on_action(cx.listener(|this, _: &SelectWordRight, _, cx| {
-                this.jump(true, this.buffer.word_right(this.buffer.caret()), cx)
+                this.jump(true, words::word_right(&this.buffer, this.buffer.caret()), cx)
             }))
+            .on_action(cx.listener(|this, _: &PageUp, _, cx| this.page(false, false, cx)))
+            .on_action(cx.listener(|this, _: &PageDown, _, cx| this.page(true, false, cx)))
+            .on_action(cx.listener(|this, _: &SelectPageUp, _, cx| this.page(false, true, cx)))
+            .on_action(cx.listener(|this, _: &SelectPageDown, _, cx| this.page(true, true, cx)))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_everything(cx)))
             .on_action(cx.listener(|this, _: &Home, _, cx| this.jump(false, this.row_end(false), cx)))
             .on_action(cx.listener(|this, _: &End, _, cx| this.jump(false, this.row_end(true), cx)))
@@ -768,8 +900,17 @@ impl Render for TextInput {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.selecting = false))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.selecting = false))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    // A selection dropped outside its field stays where it was.
+                    this.selecting = false;
+                    if this.drag_text.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .when(multiline, |d| {
                 d.on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {

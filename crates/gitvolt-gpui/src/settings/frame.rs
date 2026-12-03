@@ -519,7 +519,9 @@ pub(crate) fn settings_overlay(
                 if query.is_empty() {
                     this.close_settings(window, cx);
                 } else if let Some(s) = this.settings_ui.search.clone() {
+                    // Cleared, and the keyboard goes to it (`SettingsOverlay.tsx`).
                     s.update(cx, |i, cx| i.set_text("", cx));
+                    window.focus(&s.read(cx).focus.clone(), cx);
                     cx.notify();
                 }
             }))

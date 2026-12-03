@@ -43,19 +43,23 @@ impl MdView {
             return;
         }
         if let Some(at) = hit.offset {
-            let stream_len = st.doc.as_ref().map_or(0, |d| d.built.stream.len());
-            let selection = match e.click_count {
-                2 => st.doc.as_ref().map(|d| MdState::word_at(&d.built.stream, at)),
-                n if n >= 3 => st.doc.as_ref().map(|d| {
-                    let s = &d.built.stream;
-                    let from = s[..at.min(stream_len)].rfind('\n').map_or(0, |k| k + 1);
-                    let to = s[at.min(stream_len)..].find('\n').map_or(stream_len, |k| at + k);
-                    (from, to)
-                }),
-                _ if e.modifiers.shift => Some((st.selection.map_or(at, |s| s.0), at)),
-                _ => Some((at, at)),
-            };
-            st.selection = selection;
+            // Chromium's page selection: a double click's word, a triple click's paragraph, a drag or a Shift+click after
+            // them by the same unit, the clicked one kept.
+            let shift = e.modifiers.shift && st.selection.is_some();
+            let unit = if shift { st.sel_unit } else { e.click_count.clamp(1, 3) as u8 };
+            if shift && unit == 1 {
+                st.selection = st.selection.map(|s| (s.0, at));
+            } else if shift {
+                let (a, b) = st.selection.unwrap_or((at, at));
+                st.sel_origin = (a.min(b), a.max(b));
+                st.sel_unit = unit;
+                st.extend_to(at);
+            } else {
+                let (a, b) = if unit == 1 { (at, at) } else { st.unit_at(unit, at) };
+                st.selection = Some((a, b));
+                st.sel_origin = (a, b);
+                st.sel_unit = unit;
+            }
             st.drag = Drag::Text;
         } else {
             st.selection = None;
@@ -135,10 +139,8 @@ impl MdView {
                         st.scroll_by(below.min(54.));
                     }
                 }
-                if let Some(at) = st.hit(e.position).offset
-                    && let Some(sel) = st.selection.as_mut()
-                {
-                    sel.1 = at;
+                if let Some(at) = st.hit(e.position).offset {
+                    st.extend_to(at);
                 }
                 drop(st);
                 cx.notify();

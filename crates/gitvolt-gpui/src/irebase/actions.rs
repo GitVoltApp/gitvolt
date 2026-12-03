@@ -445,6 +445,9 @@ impl GitVolt {
                 self.focus_next_frame = Some(focus);
                 cx.notify();
             }
+            InputEvent::Arrow { down: false, shift } if is_summary => {
+                summary.update(cx, |i, cx| i.arrow_home(*shift, cx))
+            }
             InputEvent::Arrow { down: false, .. } if !is_summary => {
                 let at = summary.read(cx).text().len();
                 let focus = summary.read(cx).focus.clone();

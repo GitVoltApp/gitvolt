@@ -222,11 +222,21 @@ pub(crate) fn draft_card(
         Some(f) => {
             let text = f.read(cx).text(cx);
             let changed = !text.trim().is_empty() && text != draft.body && !busy;
-            let (i1, k1, k2) = (id.clone(), key.clone(), key.clone());
+            let (i1, k1, k2, k3) = (id.clone(), key.clone(), key.clone(), key.clone());
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
+                // Esc ends the edit (web: `DraftCard`'s field).
+                .on_key_down(cx.listener(move |v, e: &KeyDownEvent, _, cx| {
+                    if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
+                        cx.stop_propagation();
+                        if let Some(t) = v.tabs.iter_mut().find(|t| t.id == tab) {
+                            t.forge.review_ui.fields.remove(&k3);
+                        }
+                        cx.notify();
+                    }
+                }))
                 .child(f)
                 .child(
                     div()

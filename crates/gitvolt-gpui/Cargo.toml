@@ -73,6 +73,10 @@ rusty-leveldb = { version = "4", default-features = false }
 # The CEF build's custom dictionary's checksum, when its words come over (`spell/custom.rs`). Already in the lockfile through
 # gpui on Linux.
 md-5 = "0.10"
+# A field's word movement and double click: ICU's word breaks with dictionaries for Chinese, Japanese and the Southeast Asian
+# scripts, as Chromium's (`ui/input/words.rs`). Unicode-3.0; `icu_properties` is already in the lockfile through `url`.
+icu_segmenter = { version = "2", default-features = false, features = ["compiled_data"] }
+icu_properties = "2"
 
 [target.'cfg(unix)'.dependencies]
 # The workers' limits, and the memory a video's worker shares its frames in, without `unsafe` but the mapping. Already in
