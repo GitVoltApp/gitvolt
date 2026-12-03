@@ -114,8 +114,8 @@ pub(crate) struct RebaseSession {
     /// A chip's full name, while the pointer's on it, and the "+N" list.
     expanded: Option<String>,
     more_open: Option<String>,
-    /// The graph's selection to put back on close.
-    restore: Option<String>,
+    /// The graph's selection to put back on close, and a merge's parent its files were against.
+    restore: Option<(String, usize)>,
 }
 
 impl RebaseSession {

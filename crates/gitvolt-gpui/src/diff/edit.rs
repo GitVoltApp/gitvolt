@@ -1025,6 +1025,58 @@ mod tests {
         });
     }
 
+    #[gpui::test]
+    fn the_old_side_of_a_split_selects_and_edits_nothing(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let (old, new) = ("alpha one\nbeta two\n", "alpha one\nBETA two\n");
+        window
+            .update(&mut cx, |v, _, cx| {
+                let mut d = DiffState::new(real_file("x"));
+                d.view = ViewKind::Diff;
+                d.mode = crate::diff::model::Mode::Split;
+                d.set_data(Arc::new(DiffData::build(Some(old), Some(new), false, SharedString::default(), None)));
+                d.edit = Some(EditState::new(new, Some(old.into()), "h".into(), "/w".into(), cx));
+                v.tabs[0].diff = Some(d);
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let state = |cx: &mut VisualTestContext| {
+            window
+                .update(cx, |v, window, _| {
+                    let d = v.tabs[0].diff.as_ref().unwrap();
+                    let e = d.edit.as_ref().unwrap();
+                    (e.buffer.text.to_string(), d.selection.map(|s| s.old_side), e.focus.is_focused(window))
+                })
+                .unwrap()
+        };
+        let body = window.read_with(&cx, |v, _| v.tabs[0].diff.as_ref().unwrap().body.get()).unwrap();
+        let y = body.origin.y + px(crate::metrics::line_h() / 2.);
+        let (left, right) = (body.origin.x + body.size.width / 4., body.origin.x + body.size.width * 3. / 4.);
+        // A click on the new side: the editor has the keyboard.
+        cx.simulate_mouse_down(point(right, y), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(point(right, y), MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(state(&mut cx).2, "the new side edits");
+        // A press on the old side with a small move, as a click jitters: the selection stays there.
+        cx.simulate_mouse_down(point(left, y), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(point(left + px(2.), y + px(1.)), Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(point(left + px(2.), y + px(1.)), MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(state(&mut cx), (new.to_string(), Some(true), false), "on the old side, and the editor's let go");
+        cx.simulate_input("z");
+        cx.run_until_parked();
+        assert_eq!(state(&mut cx).0, new, "typing there changes nothing");
+        // A click on the new side edits again.
+        cx.simulate_mouse_down(point(right, y), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(point(right, y), MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_input("z");
+        cx.run_until_parked();
+        let (text, _, focused) = state(&mut cx);
+        assert!(focused && text != new && text.contains('z'), "{text:?}");
+    }
+
     /// A generated lock file of 30,000 lines; `bumped`, with 6,000 of them changed.
     fn lock_file(bumped: bool) -> String {
         (0..3750usize)

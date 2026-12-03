@@ -152,6 +152,7 @@ impl GitVolt {
         tab.compare = None;
         tab.revealed = Some(id.clone());
         tab.commit = None;
+        tab.parent = 0;
         tab.files = None;
         cx.notify();
         self.read_commit(repo, id, usize::MAX, cx);

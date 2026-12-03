@@ -136,9 +136,17 @@ fn changes_target(row: &HistoryRow, files: Option<&[FileChange]>) -> FileChange 
     }
 }
 
-/// Where a file's history starts: its commit's version (a deleted file: the parent's), or a WIP
+/// The commit a commit file's old side is in, for `history_start`.
+pub(crate) fn old_commit(tab: &crate::app::Tab, f: &FileChange) -> Option<String> {
+    match &f.origin {
+        Origin::Commit { id } => tab.old_commit_of(id),
+        Origin::Wip { .. } => None,
+    }
+}
+
+/// Where a file's history starts: its commit's version (a deleted file: `parent`'s, `Tab::old_commit_of`), or a WIP
 /// file's worktree HEAD. `None`: a file new in the WIP, or no commit to start from.
-pub(crate) fn history_start(f: &FileChange, parents: &[SharedString], tab_worktree: &str) -> Option<HistoryStart> {
+pub(crate) fn history_start(f: &FileChange, parent: Option<String>, tab_worktree: &str) -> Option<HistoryStart> {
     let deleted = f.new["kind"].as_str() == Some("absent");
     match &f.origin {
         Origin::Wip { worktree, .. } => (f.status != 'A').then(|| HistoryStart {
@@ -147,7 +155,7 @@ pub(crate) fn history_start(f: &FileChange, parents: &[SharedString], tab_worktr
             worktree: worktree.clone(),
         }),
         Origin::Commit { id } => {
-            let rev = if deleted { parents.first()?.to_string() } else { id.clone() };
+            let rev = if deleted { parent? } else { id.clone() };
             Some(HistoryStart {
                 path: if deleted {
                     f.old_path.clone().unwrap_or_else(|| f.path.to_string())
@@ -310,8 +318,7 @@ impl GitVolt {
             return;
         }
         let Some(diff) = tab.diff.as_ref() else { return };
-        let parents = tab.commit.as_ref().map_or(&[][..], |c| c.parents.as_slice());
-        let Some(start) = history_start(&diff.file, parents, &tab.worktree) else { return };
+        let Some(start) = history_start(&diff.file, old_commit(tab, &diff.file), &tab.worktree) else { return };
         if blame && diff.shows_binary() {
             return;
         }
@@ -353,8 +360,7 @@ impl GitVolt {
     pub(crate) fn follow_file(&mut self, file: FileChange, cx: &mut Context<Self>) -> bool {
         let Some(tab) = self.tabs.get_mut(self.active) else { return false };
         let Some(open) = tab.history.as_ref() else { return false };
-        let parents = tab.commit.as_ref().map_or(&[][..], |c| c.parents.as_slice());
-        let Some(start) = history_start(&file, parents, &tab.worktree) else { return false };
+        let Some(start) = history_start(&file, old_commit(tab, &file), &tab.worktree) else { return false };
         let same = open.path.as_ref() == start.path && open.rev == start.rev && open.worktree == start.worktree;
         if !same {
             let place = crate::nav::Place::History {

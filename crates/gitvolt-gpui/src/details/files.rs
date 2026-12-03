@@ -36,6 +36,8 @@ pub(crate) struct Files {
     pub(crate) cursor: Option<Cursor>,
     /// The commit whose tree "View all files" can list, and every path of it, or why not.
     pub(crate) commit: Option<String>,
+    /// The parent a merge's list is against (web: the shown panel's `parent`).
+    pub(crate) parent: usize,
     pub(super) tree: Option<Vec<String>>,
     pub(super) tree_error: Option<SharedString>,
     /// The tree's been on its way long enough to say so (`BUSY_DELAY_MS`).
@@ -107,6 +109,7 @@ impl Files {
             list: UniformListScrollHandle::new(),
             cursor: None,
             commit: None,
+            parent: 0,
             tree: None,
             tree_error: None,
             tree_slow: false,

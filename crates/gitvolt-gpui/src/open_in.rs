@@ -208,7 +208,7 @@ fn side_request(
 }
 
 /// The revision a stored side of a page reads its relative files from (web: the side's `PageSource` commit): the commit
-/// it's at; a commit's old side its first parent, a compare's its from; a WIP list's the working tree, as the web's.
+/// it's at; a commit's old side its parent (a merge's picked one), a compare's its from; a WIP list's the working tree, as the web's.
 /// `None`: a working-tree side, which opens in place among its files, or a revision this tab can't tell.
 pub(crate) fn page_revision(tab: &Tab, file: &FileChange, old: bool) -> Option<gitvolt_core::payload::BlobSource> {
     use gitvolt_core::payload::BlobSource;
@@ -230,12 +230,7 @@ pub(crate) fn page_revision(tab: &Tab, file: &FileChange, old: bool) -> Option<g
             (None, _) => None,
         },
         Origin::Commit { id } if !old => at(id),
-        Origin::Commit { id } => {
-            let from_graph = tab.graph.as_ref().and_then(|g| {
-                g.by_sha.get(id.as_str()).and_then(|i| g.rows.get(*i)).and_then(|r| r.parents.first().cloned())
-            });
-            at(&from_graph.or_else(|| tab.commit.as_ref().and_then(|c| c.parents.first()).map(|p| p.to_string()))?)
-        }
+        Origin::Commit { id } => at(&tab.old_commit_of(id)?),
     }
 }
 

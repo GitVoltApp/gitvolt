@@ -6,8 +6,13 @@ use gpui::*;
 
 impl GitVolt {
     pub(crate) fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.select_against(ix, 0, cx);
+    }
+
+    /// Selects row `ix`, a merge's files against its parent `parent` (the rebase editor puts a selection back so).
+    pub(crate) fn select_against(&mut self, ix: usize, parent: usize, cx: &mut Context<Self>) {
         if self.tabs.get(self.active).is_some_and(|t| t.selected != Some(ix))
-            && self.ask_unsaved(move |v, cx| v.select(ix, cx), cx)
+            && self.ask_unsaved(move |v, cx| v.select_against(ix, parent, cx), cx)
         {
             return;
         }
@@ -22,6 +27,7 @@ impl GitVolt {
         tab.picks = Default::default();
         tab.keys = KeyArea::Graph;
         tab.commit = None;
+        tab.parent = parent;
         tab.files = None;
         tab.list.scroll_to_item(ix, ScrollStrategy::Nearest);
         let repo = tab.id;

@@ -1,5 +1,6 @@
 //! The diff and file view (`ui/src/diff`, `ui/src/image`): its colours (`textmate`), its rows (`model`) and how it's drawn (`view`).
 
+mod anchors;
 pub(crate) mod edit;
 mod hex;
 pub(crate) mod image;

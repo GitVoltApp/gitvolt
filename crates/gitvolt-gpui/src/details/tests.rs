@@ -457,3 +457,64 @@ fn the_ruler_scales_its_marks_to_the_strip_and_is_worked_out_once_per_rows() {
     let again = cached_pieces(&cache, &relisted, &all, 0..all.len(), 300.);
     assert!(!Rc::ptr_eq(&again, &cached_pieces(&cache, &relisted, &all, 0..all.len(), 200.)), "a new height: again");
 }
+
+#[test]
+fn ordinals_read_as_the_webs() {
+    let got: Vec<String> = [1, 2, 3, 4, 11, 12, 13, 21, 22, 101, 111].into_iter().map(view::ordinal).collect();
+    assert_eq!(got, ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "101st", "111th"]);
+}
+
+#[gpui::test]
+fn a_merge_diffs_against_the_parent_picked_until_another_commit_is_selected(cx: &mut TestAppContext) {
+    let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 2);
+    let merge = serde_json::json!({ "id": "m1", "parents": ["p1", "p2"], "author": { "name": "A" }, "committer": { "time": 0 } });
+    window
+        .update(&mut cx, |v, _, cx| {
+            let tab = &mut v.tabs[0];
+            tab.selected = Some(0);
+            tab.commit = Some(commit_of(&merge, &serde_json::json!({ "summary": "Merge" })));
+            let mut list = files(&["a.txt"]);
+            list.commit = Some("m1".into());
+            tab.files = Some(list);
+            tab.keys = KeyArea::Files;
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down");
+    window
+        .update(&mut cx, |v, _, cx| {
+            assert!(v.tabs[0].diff.is_some());
+            assert_eq!(v.tabs[0].merge_shown_id(1).as_deref(), Some("m1"), "the picker shows");
+            assert_eq!(v.tabs[0].old_commit_of("m1").as_deref(), Some("p1"));
+            v.pick_parent(1, cx);
+            let tab = &v.tabs[0];
+            assert!(tab.diff.is_none(), "the open file closes at once");
+            assert_eq!(
+                (tab.parent, tab.files.as_ref().unwrap().parent),
+                (1, 0),
+                "the list shown stays until the new one"
+            );
+            v.show_commit_files(1, &serde_json::json!({ "files": [], "added": 0, "deleted": 0 }), "m1".into(), 1, cx);
+            assert_eq!(v.tabs[0].files.as_ref().unwrap().parent, 1);
+            assert_eq!(v.tabs[0].old_commit_of("m1").as_deref(), Some("p2"), "its old side is the 2nd parent's");
+            assert_eq!(v.tabs[0].old_commit_of("other").as_deref(), None, "another commit goes by its own first");
+            v.pick_parent(2, cx);
+            assert_eq!(v.tabs[0].parent, 1, "there's no 3rd parent");
+            v.select(1, cx);
+            assert_eq!(v.tabs[0].parent, 0, "a new selection starts at the 1st parent");
+        })
+        .unwrap();
+    let single =
+        serde_json::json!({ "id": "c1", "parents": ["p1"], "author": { "name": "A" }, "committer": { "time": 0 } });
+    window
+        .update(&mut cx, |v, _, _| {
+            let tab = &mut v.tabs[0];
+            tab.commit = Some(commit_of(&single, &serde_json::json!({ "summary": "One" })));
+            let mut list = files(&["a.txt"]);
+            list.commit = Some("c1".into());
+            tab.files = Some(list);
+            assert_eq!(tab.merge_shown_id(0), None, "one parent: no picker");
+        })
+        .unwrap();
+}

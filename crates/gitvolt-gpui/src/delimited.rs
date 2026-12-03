@@ -822,7 +822,9 @@ fn table_ruler(
                     let tints = [added, theme::ruler_removed(), Hsla { a: added.a, ..theme::status_modified() }];
                     let pieces = cache.borrow_mut().pieces((Same(shown.clone()), strip, rh, tints), || {
                         let Shown::Diff(d) = &*shown else { return Vec::new() };
-                        ruler_marks(d)
+                        let mut marks = ruler_marks(d);
+                        marks.sort_by_key(|m| m.2.ruler_layer());
+                        marks
                             .into_iter()
                             .map(|(start, n, kind)| {
                                 let (y1, y2) = (

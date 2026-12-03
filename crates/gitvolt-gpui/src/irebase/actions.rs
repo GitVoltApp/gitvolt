@@ -171,7 +171,8 @@ impl GitVolt {
             .detach();
         let focus = cx.focus_handle();
         let Some(tab) = self.rebase_tab(repo) else { return };
-        let restore = tab.selected.and_then(|i| tab.graph.as_ref()?.rows.get(i)).map(|r| r.id.to_string());
+        let restore =
+            tab.selected.and_then(|i| tab.graph.as_ref()?.rows.get(i)).map(|r| (r.id.to_string(), tab.parent));
         let colors = tab.lane_colors();
         // The editor takes the graph's place, and a row it selects shows in the details panel.
         tab.diff = None;
@@ -214,11 +215,11 @@ impl GitVolt {
             s.view_open = false;
             s.restore.take()
         });
-        if let Some(sha) = restore {
+        if let Some((sha, parent)) = restore {
             let at = tab.graph.as_ref().and_then(|g| g.by_sha.get(&sha).copied());
-            let current = tab.selected;
-            if let Some(i) = at.filter(|i| Some(*i) != current) {
-                self.select(i, cx);
+            let current = (tab.selected, tab.parent);
+            if let Some(i) = at.filter(|i| (Some(*i), parent) != current) {
+                self.select_against(i, parent, cx);
             }
         }
         let focus = self.focus.clone();

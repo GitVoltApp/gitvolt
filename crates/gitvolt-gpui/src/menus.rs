@@ -49,13 +49,10 @@ fn file_section(file: &FileChange) -> Option<crate::wip::Which> {
 fn file_commits(file: &FileChange, tab: Option<&crate::app::Tab>) -> (Option<String>, Option<String>) {
     let g = tab.and_then(|t| t.graph.as_ref());
     match &file.origin {
-        Origin::Commit { id } => {
-            let parent = || {
-                g.and_then(|g| g.rows.iter().find(|r| r.id.as_ref() == id.as_str()))
-                    .and_then(|r| r.parents.first().cloned())
-            };
-            (if file.status == 'D' { parent() } else { Some(id.clone()) }, Some(id.clone()))
-        }
+        Origin::Commit { id } => (
+            if file.status == 'D' { tab.and_then(|t| t.old_commit_of(id)) } else { Some(id.clone()) },
+            Some(id.clone()),
+        ),
         Origin::Wip { worktree, .. } => {
             let row = g.and_then(|g| g.rows.iter().find(|r| r.worktree.as_deref() == Some(worktree.as_str())));
             (None, row.and_then(|r| r.parents.first().cloned()))

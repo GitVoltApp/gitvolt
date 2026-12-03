@@ -11,6 +11,12 @@ use gpui::*;
 
 /// The text position under the pointer: its row, the byte of its visual line, and the side.
 fn pos_at(diff: &DiffState, position: Point<Pixels>, window: &Window) -> Option<(TextPos, bool)> {
+    pos_on(diff, position, None, window)
+}
+
+/// `pos_at`, on split's `side` (old: `true`) wherever the pointer is: a drag stays in the pane it started in, as each of
+/// Monaco's two editors keeps its own selection.
+fn pos_on(diff: &DiffState, position: Point<Pixels>, side: Option<bool>, window: &Window) -> Option<(TextPos, bool)> {
     let (data, b) = (diff.data.as_ref()?, diff.body.get());
     let y = (position.y - b.origin.y).as_f32() + diff.scroll;
     let row = diff.layout.row_at(y.max(0.));
@@ -18,7 +24,7 @@ fn pos_at(diff: &DiffState, position: Point<Pixels>, window: &Window) -> Option<
     let split = diff.split();
     let (old_side, gutter) = if split {
         let half = b.size.width / 2.;
-        let left = position.x < b.origin.x + half;
+        let left = side.unwrap_or(position.x < b.origin.x + half);
         (left, if left { px(diff.gutter()) } else { half + px(num_w() + SIGN_W) })
     } else {
         (r.new.is_none(), px(diff.gutter()))
@@ -160,8 +166,15 @@ pub(super) fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut
     diff.cursor = at.row;
     diff.drag = Drag::Text;
     let editing = diff.edit.is_some() && !old_side;
+    // Split's old side is read-only, as Monaco's original editor: a press there keeps the keyboard off the editor (the
+    // body tracks its focus, and would give it the press), so its caret isn't drawn and nothing types into the new side;
+    // a press on the new side gives it back.
+    let leave = diff.edit.is_some() && old_side && diff.split();
     if editing {
         this.edit_press(at, e.modifiers.shift, e.click_count, window, cx);
+    } else if leave {
+        window.prevent_default();
+        window.focus(&this.focus.clone(), cx);
     }
     cx.notify();
 }
@@ -204,13 +217,14 @@ pub(super) fn on_mouse_move(this: &mut GitVolt, e: &MouseMoveEvent, window: &mut
             } else if below > 0. {
                 diff.scroll_by(below.min(crate::metrics::line_h() * 3.));
             }
-            if let Some((at, _)) = pos_at(diff, e.position, window) {
+            let side = diff.selection.filter(|_| diff.split()).map(|s| s.old_side);
+            if let Some((at, _)) = pos_on(diff, e.position, side, window) {
                 // A press in an editor leaves no selection until the head moves: only the caret.
                 if let Some(sel) = diff.selection.as_mut() {
                     sel.head = at;
                 }
                 diff.cursor = at.row;
-                if diff.edit.is_some() {
+                if diff.edit.is_some() && side != Some(true) {
                     this.edit_drag(at, cx);
                 }
                 cx.notify();

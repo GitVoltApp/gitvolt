@@ -37,8 +37,41 @@ pub(crate) fn segment_with_icon(
         .child(label)
 }
 
-pub(crate) fn segment(id: impl Into<ElementId>, label: &'static str, on: bool, enabled: bool) -> Stateful<Div> {
-    segment_base(id, on, enabled).child(label)
+pub(crate) fn segment(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    enabled: bool,
+) -> Stateful<Div> {
+    segment_base(id, on, enabled).child(label.into())
+}
+
+/// 1st, 2nd, 3rd, 4th, 11th, 21st (web: `ordinal`).
+pub(crate) fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (1, x) if x != 11 => "st",
+        (2, x) if x != 12 => "nd",
+        (3, x) if x != 13 => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
+}
+
+/// The merge parent picker (web: `ParentPicker`): `vs 1st parent | vs 2nd parent`, each tipped with its parent's hash,
+/// over a merge's file list. The pressed one is the parent the list shows.
+fn parent_picker(tab: &Tab, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+    tab.merge_shown_id(0)?;
+    let shown = tab.files.as_ref().map_or(0, |f| f.parent);
+    let items = tab.commit.as_ref()?.parents.iter().enumerate().map(|(i, p)| {
+        tip(
+            p.clone(),
+            segment(("parent-pick", i), format!("vs {} parent", ordinal(i + 1)), i == shown, true)
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_parent(i, cx))),
+        )
+        .into_any_element()
+    });
+    // `.parent-picker`: 6 px above, 12 px in, as wide as its buttons.
+    Some(div().flex().flex_none().pt(px(6.)).px(px(12.)).child(segmented(items.collect())).into_any_element())
 }
 
 fn segment_base(id: impl Into<ElementId>, on: bool, enabled: bool) -> Stateful<Div> {
@@ -128,6 +161,7 @@ impl GitVolt {
 #[allow(clippy::too_many_arguments)]
 fn files_view(
     files: &Files,
+    picker: Option<AnyElement>,
     creating: Option<&crate::manage::CreateFile>,
     input: &Entity<TextInput>,
     selected: Option<&FileChange>,
@@ -309,6 +343,7 @@ fn files_view(
                 crate::ui::menu::open_context(rows, e.position, window, cx);
             }),
         )
+        .children(picker)
         .child(summary)
         .child(tools)
         .children(filter_row)
@@ -708,9 +743,11 @@ pub(crate) fn details_panel(
     if tab.is_wip_selected() {
         return Some(crate::wip::wip_panel(v, tab, width, height, window, cx));
     }
+    let picker = parent_picker(tab, cx);
     let files = tab.files.as_ref().map(|f| {
         files_view(
             f,
+            picker,
             tab.create_file.as_ref().filter(|c| c.section.is_none()),
             &tab.file_filter,
             selected.as_ref(),

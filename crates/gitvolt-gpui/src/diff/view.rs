@@ -568,7 +568,7 @@ pub(crate) fn diff_panel(
                 ToolbarKind::Panel {
                     has_history: crate::history::history_start(
                         &diff.file,
-                        tab.commit.as_ref().map_or(&[][..], |c| c.parents.as_slice()),
+                        crate::history::old_commit(tab, &diff.file),
                         &tab.worktree,
                     )
                     .is_some(),

@@ -323,13 +323,8 @@ Markdown (`src/md/`) is pulldown-cmark into a tree of its own, the web's plugins
 ## Not there yet
 
 By size of the work: checks on macOS and Windows. Neither has been used by hand. Windows 11 has run the release build by script (its views, the fake forge's account, list and a merge request, and films: below) and its title bar by injected input ("Real input"); macOS only CI's build, tests and screenshots. In the diff: moved-code detection and code lens.
-In the details panel: "vs 1st parent" on a merge.
 Films ran on Windows 11 (`gpui-verify-6/forge-video/windows`): the release build, by script, on a fictional repository's VP9 WebM and H.264 MP4 (640×360 with sound) changed in a commit. Without libmpv each side said so, with Play in the system player and the advice; libmpv was then installed as the advice says (mpv 0.42.0's `libmpv-2.dll`, LGPL build, in a new folder added to the user's `PATH`) while the app ran, and Check again found it with no restart, from the registry's `PATH` (the app's own hadn't the folder). Each side's worker loaded `libmpv-2.dll`, drew its first frame through the section duplicated into it, played, and paused with the controls showing; the sound output opened at the first Play (`AudioSes.dll` loaded in that worker); another file's diff ended both workers and started two; the app exited 0 with no process left. Not checked there: what the sound sounded like, a worker's crash or hang, the job object's limits, the advice's look in the light themes.
 Videos weren't tried on macOS (its libmpv lookup has a unit test only; POSIX shared memory there hasn't run).
-Against CEF 1.8.1, not looked into yet: a rendered diff's ruler shows more of the changed colour (Measurements, "What the
-CEF/GPUI benchmark found, fixed").
-A keystroke in a file being edited with thousands of changes rebuilds its line diff, about 0.3 s on a 30,000-line lock file
-with 6,000 (Measurements, "Typing into a big file").
 
 The forge's flows ran by script against the harness's fake forge only (GitLab, GitHub, Forgejo), never a real one; by real input against the same fake forge, GitLab only.
 
@@ -381,13 +376,30 @@ truncated, and its copy; `main` dragged over a branch's chip (faded at home, the
 outlined; the rebasing chip's copy and tooltip, and the icon-only HEAD beside it, its copy and `HEAD (detached at …)`.
 A branch dragged over a float wasn't followed (the float hid the window's move listener); it is now.
 
+**The merge parent picker, beside CEF 1.8.1 at 120 % (`gpui-verify-6/parent-picker`):** a merge's files have
+`vs 1st parent | vs 2nd parent` over them, a button for each parent (an octopus's `vs 3rd parent` too), the web's
+`ParentPicker` (`details/view.rs`): shown for one commit with two parents or more, each button tipped with its parent's
+whole hash. A pick closes the open file at once and reads the list against that parent (`FileList`'s `parent`); the
+pressed button stays the list's until the new one's in. The pick holds while the commit stays selected (a reload keeps
+it), the rebase editor puts it back with the selection, and any other selection starts at the 1st. What goes by a file's
+old side follows it (`Tab::old_commit_of`): a page's relative files, a deleted file's commit in its menu, its history.
+The buttons aren't Tab stops, as the panel's others aren't; their keyboard way is Diff against parent… in the palette.
+
+**A rendered diff's ruler, beside CEF 1.8.1 (`gpui-verify-6/md-ruler`):** both apps mark the same blocks alike (a
+changed paragraph orange on both sides, a block one side has red or green); CEF's ruler showed more red and green
+because `RulerFrame` paints every changed mark first, then the removed, then the added over them, and at a strip's scale
+marks lie over each other (some 950 changes among 4,000 blocks on 700 px). This build laid them in the document's
+order; it lays them as the web does now (`Mark::ruler_layer`), the table diff's ruler too. In that pair CEF's old column
+has no bar beside a changed paragraph: a large diff renders in chunks under `content-visibility: auto`, which clips
+what hangs out of a chunk, and the old column's bar is 12 px out of it (below, "Better than the web UI").
+
 Not side by side: the fork notice, the Stack panel and Create stack MRs (the reference's fixture wouldn't offer the row, and the release can't be pointed at a fake forge), the ⋮ hidden list (a hidden folder's row was, the list wasn't reached on the fixture), clone progress once it's running (the fixture's hung `git` didn't start in the release: Clone stayed disabled there with no destination, and this build's picture is the only one).
 
 ## Differences from the web UI
 
 Known, in the area that's there:
 
-- **The diff's lines:** a file under 1,700 lines on both sides together lines up as Monaco's `DefaultLinesDiffComputer` does (`diff/lines.rs`: its weighted LCS walked back from the end, then its shifting), so a blank line or a changed line pairs as the web's; its character-level refinement and its joining of changes a few characters apart aren't here, so a block can show as two where the web shows one. Past that, Myers (Monaco's own fallback), not the legacy algorithm main takes for large many-change diffs.
+- **The diff's lines:** a file under 1,700 lines on both sides together lines up as Monaco's `DefaultLinesDiffComputer` does (`diff/lines.rs`: its weighted LCS walked back from the end, then its shifting), so a blank line or a changed line pairs as the web's; its character-level refinement and its joining of changes a few characters apart aren't here, so a block can show as two where the web shows one. Past that, Myers (Monaco's own fallback) between the lines found once on each side and in the same order on both (patience's anchors, `diff/anchors.rs`), not the legacy algorithm main takes for large many-change diffs: a stretch lines up by its own lines alone, so a keystroke compares again only the stretches around it (Measurements, "Typing into a big file").
 - **Tooltips:** whole at once, with no 150 ms fade-in: the maintainer read the fade as a delay. One at a time, the innermost
   target's winning (an icon's over its chip's), as main's e7c11981; in a chip's hover stack they go beside the stack, at
   the hovered row's height (`Placement::RightOf`, the web's `inStack`).
@@ -475,6 +487,10 @@ Known, in the area that's there:
 - **A deleted repository** leaves its tab showing what it last read: the next action's error says so (`failed to run git`), there's no banner, as the web's code has none either (read, not run side by side). A file deleted while it's open stays open until the next click.
 - **Accessibility:** GPUI at this rev has AccessKit (`.role(..)`, `.aria_label(..)`, AT-SPI on Linux). Roles are on buttons (the shared control, the toolbar, the window's), tabs and their list, graph rows, sidebar rows, dialogs, menus, settings' switches and selects. Not on fields, a menu's rows, file rows, the forge's and the merge tool's controls. Never run under a screen reader: the nested compositor has no AT-SPI bus, so this is only that it builds and no flow breaks.
 - **Primary selection:** a selection in a diff, a merge editor or rendered Markdown becomes the primary one, and a field, an editable diff and the merge output take it with the middle button.
+- **An editable diff's old side** in Split selects and copies, and keeps the keyboard off the editor, as Monaco's
+  read-only original editor (`gpui-verify-6/split-old-side`): a press or a drag there selects on that side, the new
+  side's caret isn't drawn and typing changes nothing, until a press on the new side; each side shows its own current
+  line. Typing there doesn't bring up Monaco's "Cannot edit in read-only editor" hint.
 - **A folder dialog** needs the desktop portal; without one it says so in a toast, where Chromium falls back to GTK's.
 - **Tooltips and cards** fade in over 150 ms, as the web's. A card takes no pointer: nothing floats that the
   pointer can enter.
@@ -504,6 +520,9 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
   web's, as are the table diff's 50,000 rows. A CSV or TSV diff with thousands of changes shows as a table where CEF
   1.8.1 shows its source ("Too many changes to line up by row"): both give up lining rows up after 750 ms, and this
   build's row diff finishes inside that where the web's JavaScript doesn't.
+- **A rendered diff's bars:** a changed block's bar shows on the old side of a large split diff too. CEF 1.8.1's is cut
+  off there: the diff renders in chunks under `content-visibility: auto`, which clips what hangs out of a chunk, and the
+  old column's bar sits 12 px left of it; a small diff, in no chunk, shows it as this build does at any size.
 - **Films:** with libmpv installed, H.264 and HEVC films (an MP4's, a QuickTime's) play in the pane, where stock
   Chromium has no decoder for them and shows its note; and the media header shows a film's length, picture size and
   codec, which the web's player doesn't ("Sounds and films" above).
@@ -647,8 +666,9 @@ rulers are 1 in 255 off in some pixels, as above. The three rows marked (test) a
 ignored, run by hand in a release build), not the app: the fixture's kind of lock file, generated (30,000 lines, 6,000 of
 them changed), the caret at line 15,000, medians of 30, on the dev machine; the memory is glibc's count of what's allocated,
 the resident size agreeing within 1 MB. CEF 1.8.1 shows that CSV as its source ("Too many changes to line up by
-row"), where this build shows the table, and its rendered diff's ruler has more of the removed and added colours and less
-of the changed one than this build's, before this change as after.
+row"), where this build shows the table. Its rendered diff's ruler had more of the removed and added colours and less
+of the changed one than this build's, before this change as after: the order the marks are laid in, since matched
+("Compared by eye with CEF").
 
 The ported app against the 1.6.0 release, `tools/benchvs.sh`, by turns on one generated repository (4000 commits, 2000 loaded, a 3000-line file with two changes in the working copy), each in a nested KWin at 1600x900 on a virtual 60 Hz output, with the desktop in ordinary use (load 1-3). Three runs each after a warm-up that doesn't count. Timed from pictures, about 30 ms apart; memory and CPU from `/proc`, all the processes of a build. No frame times: a release of the CEF build has no port to ask.
 
@@ -731,24 +751,6 @@ screen here; Monaco's are when the screen's lines have their colours.
 | Scroll frame time, p99 | 7.0–13.9 ms | 7.29–13.95 ms |
 | Scroll frame time, worst | 7.1–83.4 ms | 9.37–14.66 ms |
 | Scroll CPU per frame, all processes | 4.5–5.1 ms | 2.48–2.91 ms |
-
-### Typing into a big file
-
-A keystroke in File View made both sides' lines anew and compared them: on a generated file of 200,000
-lines, 79–82 ms of a model's rebuild, where the line diff itself took 2–3 ms. Now only the changed
-stretch's lines are made again (`DiffData::rebuild`, found by the texts' common start and end, and
-checked against a whole build by a test), and lines are compared without copying them: 16 ms. In the
-app, real input, ten characters typed into that file: 0.85–0.88 s of CPU before, 0.33–0.35 s now (3
-runs each); 3,000 lines: 0.13–0.15 s either way. Nothing's rebuilt off the window's thread.
-
-The editor's text is a rope (`ropey`, lines broken at `\n` alone, as `split('\n')` breaks them): a line and its start
-are the rope's index, no longer a list of starts made again at each keystroke; the text the last rebuild was made of is
-kept as a clone of the rope, not a copy, and the rebuild reads both ropes' chunks in place, its lines borrowed from them
-(a line across two chunks is copied). The whole text is made one string only where something takes one: a whole build,
-a save, the colouring after a pause, the merge tool's view of its output (which makes its lines from it at each edit, as
-before), a field's owner (`TextInput::text`, made once after a change and shared with its layout each frame). On the
-lock file with 6,000 changes a keystroke still takes about 0.3 s, in the line diff and its marks, not the buffer: not
-looked into yet.
 | Anonymous memory, file open | 532–540 MB | 55–56 MB |
 | Anonymous memory, after scrolling | 701–706 MB | 56 MB |
 
@@ -776,3 +778,35 @@ GITVOLT_T0=$(date +%s%3N) GITVOLT_BENCH=1 GITVOLT_OPEN=<repo> target/release/git
 
 `GITVOLT_SHOW=<graph row>,<file>[,hunk|split|file|wrap|history|blame|swipe|onion|difference|fit|zoom4|menu|allfiles]...`
 opens a file without an input device, for screenshots and for the diff's run above.
+
+### Typing into a big file
+
+A keystroke in File View made both sides' lines anew and compared them: on a generated file of 200,000
+lines, 79–82 ms of a model's rebuild, where the line diff itself took 2–3 ms. Then only the changed
+stretch's lines were made again (`DiffData::rebuild`, found by the texts' common start and end), and lines are compared
+without copying them: 16 ms. In the app, real input, ten characters typed into that file: 0.85–0.88 s of CPU before,
+0.33–0.35 s after (3 runs each); 3,000 lines: 0.13–0.15 s either way. Nothing's rebuilt off the window's thread.
+
+The editor's text is a rope (`ropey`, lines broken at `\n` alone, as `split('\n')` breaks them): a line and its start
+are the rope's index, no longer a list of starts made again at each keystroke; the text the last rebuild was made of is
+kept as a clone of the rope, not a copy, and the rebuild reads both ropes' chunks in place, its lines borrowed from them
+(a line across two chunks is copied). The whole text is made one string only where something takes one: a whole build,
+a save, the colouring after a pause, the merge tool's view of its output (which makes its lines from it at each edit, as
+before), a field's owner (`TextInput::text`, made once after a change and shared with its layout each frame).
+
+That left a keystroke on the lock file with 6,000 changes at about 0.3 s, in the line diff and its marks: Myers over
+the whole file, then every change marked again. Myers splits a file where its searches from both ends meet, so a line
+typed anywhere can change how a far stretch lines up, and nothing short of running it again tells. A long file's lines
+(past Monaco's 1,700) now line up by anchors instead (`diff/anchors.rs`): the lines found once on each side, in the same
+order on both (patience's anchors, their longest run), each an equal line, and Myers between two of them, so a stretch
+lines up by its own lines alone. A whole build and a keystroke's are the same function: the keystroke hashes only the
+lines it changed, works the anchors out again (a pass over the hashes, then the run, a few milliseconds), keeps every
+stretch whose two anchors stayed, compares again only the ones between, splices their ops in, and marks again only
+those ops; the widest line is looked for again only when the widest went. A test makes random edits on random long
+texts (typing, line breaks, deletes, a line pasted twice so an anchor stops being one, a block pasted) and checks each
+keystroke's result against a whole build, ops, lines and marks (`a_long_files_keystroke_rebuild_is_a_whole_builds_whatever_is_typed`).
+On the lock file the anchors mark as many lines changed as Myers over the whole did (12,000, in 12,001 ops), and a whole
+line diff takes 16 ms instead of 642 ms. A typed character, `typing_into_a_lock_file` in a release build, medians of 30
+(the caret at line 15,000): 3.50–3.84 ms with the rebuild, an undo 3.52–3.92 ms (4 runs). Before, 314.6 ms and
+311.0 ms (the table above); the old rebuild run from the same binary by turns, the machine busier then, took 615–749 ms
+and 484–509 ms.

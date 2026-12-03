@@ -613,6 +613,9 @@ fn paint_split(b: Bounds<Pixels>, ix: usize, r: &Row, p: &Painter, window: &mut 
     let half = b.size.width / 2.;
     let hl = &p.highlight;
     let change = r.kind == RowKind::Change;
+    // Each pane has its own current line, as Monaco's two editors: the one the selection's in shows it.
+    let current = ix == p.cursor;
+    let current_old = p.selection.is_some_and(|s| s.old_side);
     let pane = |left: Pixels, n: Option<u32>, old_side: bool, window: &mut Window, cx: &mut App| {
         let area = Bounds::new(point(left, y), size(half, height));
         let margin = if old_side { SPLIT_LEFT_MARGIN } else { 0. };
@@ -629,7 +632,7 @@ fn paint_split(b: Bounds<Pixels>, ix: usize, r: &Row, p: &Painter, window: &mut 
                 if old_side { theme::diff_removed_line() } else { theme::diff_inserted_line() },
             ));
         }
-        if ix == p.cursor && !old_side {
+        if current && old_side == current_old {
             paint_current_line(left + text_at, area.right(), y, window);
         }
         let (side, spans, mark) = if old_side {
@@ -641,7 +644,11 @@ fn paint_split(b: Bounds<Pixels>, ix: usize, r: &Row, p: &Painter, window: &mut 
             n,
             left + px(margin + num_w() - 1.),
             y,
-            if ix == p.cursor && !old_side { theme::editor().line_number_active } else { theme::editor().line_number },
+            if current && old_side == current_old {
+                theme::editor().line_number_active
+            } else {
+                theme::editor().line_number
+            },
             p,
             window,
             cx,

@@ -58,6 +58,87 @@ fn a_keystrokes_rebuild_is_what_a_whole_build_makes() {
     }
 }
 
+/// Random edits on random long texts: each keystroke's rebuild, compared only around its anchors, is what a whole build
+/// makes, ops, lines and marks.
+#[test]
+fn a_long_files_keystroke_rebuild_is_a_whole_builds_whatever_is_typed() {
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n.max(1) as u64) as usize
+    };
+    // Lines that repeat (never anchors), and lines found once until a paste repeats them.
+    let common = ["}", "", "    ok(())", "\tlet x = 1;", "  ", "fn go() {", "    x += 1;\r", "]"];
+    for round in 0..6 {
+        let ignore_whitespace = round % 2 == 1;
+        let line = |next: &mut dyn FnMut(usize) -> usize| -> String {
+            if next(3) == 0 {
+                format!("unique {} {}", next(100_000), "word ".repeat(next(4)))
+            } else {
+                common[next(common.len())].to_string()
+            }
+        };
+        let old: Vec<String> = (0..900 + next(300)).map(|_| line(&mut next)).collect();
+        let mut new: Vec<String> = Vec::new();
+        for l in &old {
+            match next(10) {
+                0 => new.push(line(&mut next)),
+                1 => {}
+                2 => {
+                    new.push(l.clone());
+                    new.push(line(&mut next));
+                }
+                3 => new.push(format!("{l} changed")),
+                _ => new.push(l.clone()),
+            }
+        }
+        let old = old.join("\n");
+        let mut text = new.join("\n");
+        let mut data = DiffData::build(Some(&old), Some(&text), ignore_whitespace, "UTF-8".into(), None);
+        assert!(data.anchors.is_some(), "long enough to be lined up by anchors");
+        for n in 0..60 {
+            let before = text.clone();
+            let at = next(text.len() + 1);
+            let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+            let line_end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+            match next(8) {
+                // Typing: a character, a word, a line break.
+                0 | 1 => text.insert(at, ['x', ' ', '}', '\t'][next(4)]),
+                2 => text.insert(at, '\n'),
+                3 => text.insert_str(at, " word"),
+                // Deleting a few characters, or lines.
+                4 => {
+                    let end = (at + next(40)).min(text.len());
+                    text.replace_range(at..end, "");
+                }
+                // Pasting a copy of another line: what was found once may now be twice.
+                5 => {
+                    let lines: Vec<&str> = text.split('\n').collect();
+                    let copy = format!("{}\n", lines[next(lines.len())]);
+                    text.insert_str(line_start, &copy);
+                }
+                // The line taken whole.
+                6 => {
+                    let end = (line_end + 1).min(text.len());
+                    text.replace_range(line_start..end, "");
+                }
+                // Undoing a paste of many lines: a big stretch at once.
+                _ => {
+                    let lines: Vec<&str> = old.split('\n').collect();
+                    let from = next(lines.len());
+                    let block = lines[from..(from + next(80)).min(lines.len())].join("\n");
+                    text.insert_str(line_start, &format!("{block}\n"));
+                }
+            }
+            data = data.rebuild(Some(&old), &Rope::from_str(&before), &Rope::from_str(&text), ignore_whitespace);
+            let whole = DiffData::build(Some(&old), Some(&text), ignore_whitespace, "UTF-8".into(), None);
+            same_data(&data, &whole, &format!("round {round}, edit {n}"));
+        }
+    }
+}
+
 #[test]
 fn a_keystrokes_rebuild_from_ropes_of_many_chunks_is_a_whole_builds() {
     let old: String = (0..3000).map(|i| format!("line {i} é😀\n")).collect();

@@ -4,7 +4,7 @@
 use super::textmate::Span;
 use gpui::{Hsla, Rgba, SharedString};
 use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -241,7 +241,7 @@ pub(super) fn clear_marks(ops: &[DiffOp], old: &mut Side, new: &mut Side) {
 /// Compares lines by what's left without their ends' whitespace (`ignoreTrimWhitespace`). Borrowed: a big file's keystroke
 /// copied every line of both sides here.
 fn keys<'a>(side: &[&'a str], ignore_whitespace: bool) -> Vec<&'a str> {
-    side.iter().map(|l| if ignore_whitespace { l.trim() } else { l.strip_suffix('\r').unwrap_or(l) }).collect()
+    side.iter().map(|l| key_of(l, ignore_whitespace)).collect()
 }
 
 pub(super) fn split_lines(text: Option<&str>) -> Vec<&str> {
@@ -251,25 +251,38 @@ pub(super) fn split_lines(text: Option<&str>) -> Vec<&str> {
     }
 }
 
-/// How the lines line up: Monaco's way for a small file (`super::lines`, so the rows are the web's), Myers past it.
-pub(super) fn line_ops(old: &[&str], new: &[&str], ignore_whitespace: bool) -> Vec<DiffOp> {
+/// How the lines line up: Monaco's way for a small file (`super::lines`, so the rows are the web's), past it Myers
+/// between the lines found once on each side (`super::anchors`), with what a keystroke's line up starts from.
+pub(super) fn line_ops_kept(
+    old: &[&str],
+    new: &[&str],
+    ignore_whitespace: bool,
+) -> (Vec<DiffOp>, Option<super::anchors::Anchors>) {
     let (a, b) = (keys(old, ignore_whitespace), keys(new, ignore_whitespace));
     if a.len() + b.len() < super::lines::DP_MAX_LINES {
         let raw_a: Vec<&str> = old.iter().map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
         let raw_b: Vec<&str> = new.iter().map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
-        return super::lines::monaco_ops(&super::lines::Sides { keys_a: &a, keys_b: &b, raw_a: &raw_a, raw_b: &raw_b });
+        let ops =
+            super::lines::monaco_ops(&super::lines::Sides { keys_a: &a, keys_b: &b, raw_a: &raw_a, raw_b: &raw_b });
+        return (ops, None);
     }
-    // Compared as numbers, one for each distinct line: the same ops, a fifth sooner on a lock file than comparing the text.
-    let mut ids: HashMap<&str, u32> = HashMap::new();
-    let (mut ia, mut ib) = (Vec::with_capacity(a.len()), Vec::with_capacity(b.len()));
-    for (lines, out) in [(&a, &mut ia), (&b, &mut ib)] {
-        for line in lines {
-            let next = ids.len() as u32;
-            out.push(*ids.entry(*line).or_insert(next));
-        }
-    }
-    let (a, b) = (ia, ib);
-    capture_diff_slices_deadline(Algorithm::Myers, &a, &b, Some(Instant::now() + LINE_DIFF_LIMIT))
+    let (ops, anchors) = super::anchors::Anchors::build(&a, &b, Instant::now() + LINE_DIFF_LIMIT);
+    (ops, Some(anchors))
+}
+
+#[cfg(test)]
+pub(super) fn line_ops(old: &[&str], new: &[&str], ignore_whitespace: bool) -> Vec<DiffOp> {
+    line_ops_kept(old, new, ignore_whitespace).0
+}
+
+/// A line's key, as `keys` makes it.
+pub(super) fn key_of(line: &str, ignore_whitespace: bool) -> &str {
+    if ignore_whitespace { line.trim() } else { line.strip_suffix('\r').unwrap_or(line) }
+}
+
+/// How long a keystroke's line up may take, as a whole build's.
+pub(super) fn line_diff_deadline() -> Instant {
+    Instant::now() + LINE_DIFF_LIMIT
 }
 
 /// The rows of two texts not aligned yet, as Monaco shows a file before its diff: line by line side by side in Split, the
@@ -384,6 +397,19 @@ fn word_changes(old: &str, new: &str) -> (Ranges, Ranges) {
 /// The word marks of every replaced block: line by line when its sides have as many lines,
 /// else over the whole block's text. A block with lines on one side only is changed whole.
 pub(super) fn mark_words(ops: &[DiffOp], old_raw: &[&str], new_raw: &[&str], old: &mut Side, new: &mut Side) {
+    mark_words_from(ops, old_raw, new_raw, 0, old, new);
+}
+
+/// `mark_words`, `new_raw` being the new side's lines from line `new_at` on.
+pub(super) fn mark_words_from(
+    ops: &[DiffOp],
+    old_raw: &[&str],
+    new_raw: &[&str],
+    new_at: usize,
+    old: &mut Side,
+    new: &mut Side,
+) {
+    let new_raw = |i: usize| new_raw[i - new_at];
     for op in ops {
         match *op {
             DiffOp::Delete { old_index, old_len, .. } => {
@@ -397,18 +423,19 @@ pub(super) fn mark_words(ops: &[DiffOp], old_raw: &[&str], new_raw: &[&str], old
         let DiffOp::Replace { old_index, old_len, new_index, new_len } = *op else { continue };
         if old_len == new_len {
             for i in 0..old_len {
-                let (l, r) = word_changes(strip(old_raw[old_index + i]), strip(new_raw[new_index + i]));
+                let (l, r) = word_changes(strip(old_raw[old_index + i]), strip(new_raw(new_index + i)));
                 old.lines[old_index + i].marks = display_marks(&old.lines[old_index + i], &l);
                 new.lines[new_index + i].marks = display_marks(&new.lines[new_index + i], &r);
             }
-        } else if let Some(pairs) =
-            align_lines(&old_raw[old_index..old_index + old_len], &new_raw[new_index..new_index + new_len])
-        {
+        } else if let Some(pairs) = align_lines(
+            &old_raw[old_index..old_index + old_len],
+            &(new_index..new_index + new_len).map(new_raw).collect::<Vec<_>>(),
+        ) {
             old.lines[old_index..old_index + old_len].iter_mut().for_each(|l| l.to_end = Some(0));
             new.lines[new_index..new_index + new_len].iter_mut().for_each(|l| l.to_end = Some(0));
             for (o, n) in pairs {
                 let (o, n) = (old_index + o, new_index + n);
-                let (l, r) = word_changes(strip(old_raw[o]), strip(new_raw[n]));
+                let (l, r) = word_changes(strip(old_raw[o]), strip(new_raw(n)));
                 old.lines[o].to_end = None;
                 new.lines[n].to_end = None;
                 old.lines[o].marks = display_marks(&old.lines[o], &l);
@@ -417,7 +444,7 @@ pub(super) fn mark_words(ops: &[DiffOp], old_raw: &[&str], new_raw: &[&str], old
         } else {
             let (a, b) = (
                 old_raw[old_index..old_index + old_len].iter().map(|l| strip(l)).collect::<Vec<_>>().join("\n"),
-                new_raw[new_index..new_index + new_len].iter().map(|l| strip(l)).collect::<Vec<_>>().join("\n"),
+                (new_index..new_index + new_len).map(|i| strip(new_raw(i))).collect::<Vec<_>>().join("\n"),
             );
             let (l, r) = word_changes(&a, &b);
             spread_marks(&a, &l, old, old_index);

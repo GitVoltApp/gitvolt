@@ -2,7 +2,7 @@
 
 use super::files::Files;
 use super::rows::{Origin, file_changes};
-use crate::app::{GitVolt, icon};
+use crate::app::{GitVolt, KeyArea, icon};
 use crate::model::{SHORT_SHA, initials};
 use crate::theme;
 use crate::ui::tooltip::tip;
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 /// What the panel shows for the selected row, read when it's selected.
 pub(crate) struct Commit {
     pub(super) id: SharedString,
-    pub(super) full_id: SharedString,
+    pub(crate) full_id: SharedString,
     /// A committer who isn't the author: their row carries the committed date.
     pub(super) committer: Option<(SharedString, String)>,
     /// The author's date (unix seconds), when it differs from the committed one.
@@ -38,6 +38,7 @@ impl GitVolt {
     /// Reads the panel for commit `id`.
     pub(crate) fn read_commit(&mut self, repo: u32, id: String, ix: usize, cx: &mut Context<Self>) {
         let api = self.api.clone();
+        let parent = self.tabs.iter().find(|t| t.id == repo).map_or(0, |t| t.parent);
         let read = self.rt.spawn(async move {
             let details =
                 api.dispatch(Request::CommitDetails { repo: crate::app::core_repo(repo), id: id.clone() }).await?;
@@ -46,7 +47,7 @@ impl GitVolt {
             let files = api
                 .dispatch(Request::FileList {
                     repo: crate::app::core_repo(repo),
-                    spec: gitvolt_core::diff::DiffSpec::Commit { id: id.clone(), parent: 0 },
+                    spec: gitvolt_core::diff::DiffSpec::Commit { id: id.clone(), parent: parent as u32 },
                 })
                 .await?;
             Ok::<_, gitvolt_core::error::GbError>((details, message, files, id))
@@ -64,26 +65,120 @@ impl GitVolt {
                 }
                 let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
                 tab.commit = Some(commit);
-                let count = |k: &str| files[k].as_u64().unwrap_or(0) as u32;
-                let mut list = Files::new(
-                    file_changes(&files, &Origin::Commit { id: id.clone() }),
-                    count("added"),
-                    count("deleted"),
-                );
-                list.commit = Some(id);
-                list.by_status = tab.sort_by_status;
-                let all_files = tab.all_files;
-                this.seed_start_collapsed(&mut list);
-                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
-                tab.files = Some(list);
-                if all_files {
-                    this.read_tree(repo, cx);
-                }
-                cx.notify();
+                this.show_commit_files(repo, &files, id, parent, cx);
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Commit `id`'s file list (`FileList`'s answer) against its `parent`, in the panel.
+    pub(super) fn show_commit_files(
+        &mut self,
+        repo: u32,
+        files: &Value,
+        id: String,
+        parent: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == repo) else { return };
+        let count = |k: &str| files[k].as_u64().unwrap_or(0) as u32;
+        let mut list =
+            Files::new(file_changes(files, &Origin::Commit { id: id.clone() }), count("added"), count("deleted"));
+        list.commit = Some(id);
+        list.parent = parent;
+        list.by_status = tab.sort_by_status;
+        let all_files = tab.all_files;
+        self.seed_start_collapsed(&mut list);
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        tab.files = Some(list);
+        if all_files {
+            self.read_tree(repo, cx);
+        }
+        cx.notify();
+    }
+
+    /// The merge parent picker's choice (web: `setParent`): the open file closes at once, and the list is read again
+    /// against that parent; the one shown stays, its button pressed, until the new one's here.
+    pub(crate) fn pick_parent(&mut self, parent: usize, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        let Some(id) = tab.merge_shown_id(parent) else { return };
+        tab.parent = parent;
+        tab.diff = None;
+        tab.merge = None;
+        tab.history = None;
+        if matches!(tab.keys, KeyArea::Diff | KeyArea::History) {
+            tab.keys = KeyArea::Files;
+        }
+        let repo = tab.id;
+        cx.notify();
+        let api = self.api.clone();
+        let asked = id.clone();
+        let read = self.rt.spawn(async move {
+            api.dispatch(Request::FileList {
+                repo: crate::app::core_repo(repo),
+                spec: gitvolt_core::diff::DiffSpec::Commit { id: asked, parent: parent as u32 },
+            })
+            .await
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(files)) = read.await else { return };
+            this.update(cx, |this, cx| {
+                let Some(tab) = this.tabs.iter().find(|t| t.id == repo) else { return };
+                // Another commit or parent since: its own read shows it.
+                if tab.parent != parent || tab.commit.as_ref().is_none_or(|c| c.full_id.as_ref() != id) {
+                    return;
+                }
+                this.show_commit_files(repo, &files, id, parent, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+impl GitVolt {
+    /// The parent picker's keyboard way, as the palette's: its buttons as choices, the shown one marked.
+    pub(crate) fn choose_parent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let Some(commit) = tab.commit.as_ref().filter(|_| tab.merge_shown_id(0).is_some()) else { return };
+        let shown = tab.files.as_ref().map_or(0, |f| f.parent);
+        let weak = cx.weak_entity();
+        let entries = commit
+            .parents
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let weak = weak.clone();
+                let short: String = p.chars().take(SHORT_SHA).collect();
+                crate::palette::Entry {
+                    group: crate::palette::PaletteGroup::Choice,
+                    label: format!("vs {} parent", super::view::ordinal(i + 1)).into(),
+                    detail: Some(if i == shown { format!("{short} · shown") } else { short }.into()),
+                    run: std::rc::Rc::new(move |_, cx| {
+                        weak.update(cx, |v, cx| v.pick_parent(i, cx)).ok();
+                    }),
+                    alt: None,
+                }
+            })
+            .collect();
+        let choices = crate::palette::Choices {
+            title: "Diff against parent".into(),
+            placeholder: "Pick the parent to diff the merge against".into(),
+            entries,
+        };
+        self.choose(choices, window, cx);
+    }
+}
+
+impl crate::app::Tab {
+    /// The selected merge's id when it has a parent `parent` and its list shows (web: `ParentPicker`'s single commit
+    /// with two parents or more).
+    pub(crate) fn merge_shown_id(&self, parent: usize) -> Option<String> {
+        let commit = self.commit.as_ref().filter(|c| c.parents.len() >= 2 && parent < c.parents.len())?;
+        let single = self.compare.is_none() && self.picks.rows.is_empty();
+        let list = self.files.as_ref().is_some_and(|f| f.commit.as_deref() == Some(commit.full_id.as_ref()));
+        (single && list).then(|| commit.full_id.to_string())
     }
 }
 

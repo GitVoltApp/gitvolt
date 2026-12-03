@@ -401,6 +401,34 @@ fn mark_tint(m: Mark) -> Hsla {
 /// strip's, split or not, and the colours.
 pub(super) type RulerKey = (Same<Vec<(f32, f32, Mark)>>, f32, f32, f32, bool, [Hsla; 3]);
 
+/// The ruler's marks as (lane, top, height, kind) on a `strip` px strip, `ratio` of the content's px, in the order they're
+/// laid (`Mark::ruler_layer`). Split, lane 0 is the left half and 1 the right, a change across both; else 0 is all of it.
+fn ruler_rects(
+    marks: &[(f32, f32, Mark)],
+    pad: f32,
+    ratio: f32,
+    strip: f32,
+    split: bool,
+) -> Vec<(usize, f32, f32, Mark)> {
+    let mut laid: Vec<&(f32, f32, Mark)> = marks.iter().collect();
+    laid.sort_by_key(|m| m.2.ruler_layer());
+    let mut out = Vec::new();
+    for &&(top, h, kind) in &laid {
+        let top = if pad == 0. { top } else { top + pad };
+        let (y1, y2) = ((top * ratio).floor(), ((top + h) * ratio).floor());
+        let half = ((y2 - y1) / 2.).max(1.);
+        let centre = ((y1 + y2) / 2.).max(half).min(strip - half);
+        let lanes: &[usize] = match (split, kind) {
+            (false, _) => &[0],
+            (true, Mark::Changed) => &[0, 1],
+            (true, Mark::Removed) => &[0],
+            (true, Mark::Added) => &[1],
+        };
+        out.extend(lanes.iter().map(|&lane| (lane, centre - half, 2. * half, kind)));
+    }
+    out
+}
+
 /// Each change at least 2 px, centred on it and kept on the strip; split, removed on the left lane, added on
 /// the right, changed across. The slider's Monaco's `ScrollbarState`. A press moves the view and a drag follows (web: `markRects`).
 /// The marks are read here, after the view's prepaint has laid it out: read while rendering, a document laid out in its first
@@ -417,23 +445,11 @@ fn paint_ruler(b: Bounds<Pixels>, view: &Entity<MdView>, split: bool, window: &m
     }
     let ratio = strip / content;
     let tints = [mark_tint(Mark::Added), mark_tint(Mark::Removed), mark_tint(Mark::Changed)];
-    // Split, lane 0 is the left half and 1 the right, a change across both; else 0 is all of it.
     let pieces = st.borrow_mut().ruler.pieces((Same(marks.clone()), pad, content, strip, split, tints), || {
-        let mut out = Vec::new();
-        for &(top, h, kind) in marks.iter() {
-            let top = if pad == 0. { top } else { top + pad };
-            let (y1, y2) = ((top * ratio).floor(), ((top + h) * ratio).floor());
-            let half = ((y2 - y1) / 2.).max(1.);
-            let centre = ((y1 + y2) / 2.).max(half).min(strip - half);
-            let lanes: &[usize] = match (split, kind) {
-                (false, _) => &[0],
-                (true, Mark::Changed) => &[0, 1],
-                (true, Mark::Removed) => &[0],
-                (true, Mark::Added) => &[1],
-            };
-            out.extend(lanes.iter().map(|&lane| (lane, centre - half, 2. * half, mark_tint(kind))));
-        }
-        out
+        ruler_rects(&marks, pad, ratio, strip, split)
+            .into_iter()
+            .map(|(lane, top, h, kind)| (lane, top, h, mark_tint(kind)))
+            .collect()
     });
     for p in pieces.iter() {
         let (x, w) = if split { (p.lane as f32 * LANE_W, LANE_W) } else { (0., RULER_W) };
@@ -491,5 +507,16 @@ mod tests {
         assert!(is_markdown_path("a.mdx"));
         assert!(!is_markdown_path(".md"), "a dot file's name, not an extension");
         assert!(!is_markdown_path("a.md.txt"));
+    }
+
+    #[test]
+    fn the_ruler_lays_changed_under_removed_under_added() {
+        // In document order: added, changed over it, removed, changed again.
+        let marks =
+            [(0., 10., Mark::Added), (4., 10., Mark::Changed), (8., 10., Mark::Removed), (12., 4., Mark::Changed)];
+        let kinds: Vec<Mark> = ruler_rects(&marks, 0., 1., 100., false).into_iter().map(|r| r.3).collect();
+        assert_eq!(kinds, [Mark::Changed, Mark::Changed, Mark::Removed, Mark::Added], "the web's `RulerFrame` order");
+        let split = ruler_rects(&marks, 0., 1., 100., true);
+        assert_eq!(split.iter().map(|r| (r.0, r.3)).collect::<Vec<_>>()[..2], [(0, Mark::Changed), (1, Mark::Changed)]);
     }
 }

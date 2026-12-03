@@ -59,6 +59,8 @@ pub(crate) struct Tab {
     pub(crate) forge: crate::forge::store::TabForge,
     pub(crate) selected: Option<usize>,
     pub(crate) commit: Option<Commit>,
+    /// The parent a selected merge is diffed against, as last picked (web: `parent`); 0 for any new selection.
+    pub(crate) parent: usize,
     pub(crate) message_edit: Option<crate::details::MessageEdit>,
     pub(crate) files: Option<Files>,
     pub(crate) diff: Option<DiffState>,
@@ -188,6 +190,7 @@ impl Tab {
             forge: Default::default(),
             selected: None,
             commit: None,
+            parent: 0,
             files: None,
             diff: None,
             merge: None,
@@ -237,5 +240,15 @@ impl Tab {
             loading: false,
             again: false,
         }
+    }
+
+    /// The parent commit `id`'s files are diffed against: the selected merge's picked one (web: `parents[spec.parent]`),
+    /// any other commit's first. `None`: a root commit, or one this tab can't tell.
+    pub(crate) fn old_commit_of(&self, id: &str) -> Option<String> {
+        let shown = self.commit.as_ref().filter(|c| c.full_id.as_ref() == id);
+        let at = if shown.is_some() { self.files.as_ref().map_or(self.parent, |f| f.parent) } else { 0 };
+        let row = self.graph.as_ref().and_then(|g| g.by_sha.get(id).and_then(|i| g.rows.get(*i)));
+        row.and_then(|r| r.parents.get(at).map(|p| p.to_string()))
+            .or_else(|| shown.and_then(|c| c.parents.get(at)).map(|p| p.to_string()))
     }
 }

@@ -238,13 +238,13 @@ fn history_starts_at_the_commit_the_parent_or_head() {
         origin,
     };
     let commit = Origin::Commit { id: "c".into() };
-    let at = history_start(&file('M', at_commit("c"), commit.clone()), &[], "/w").unwrap();
+    let at = history_start(&file('M', at_commit("c"), commit.clone()), None, "/w").unwrap();
     assert_eq!((at.path.as_str(), at.rev.as_deref()), ("n.rs", Some("c")));
-    let gone = history_start(&file('D', ABSENT(), commit.clone()), &["p".into()], "/w").unwrap();
+    let gone = history_start(&file('D', ABSENT(), commit.clone()), Some("p".into()), "/w").unwrap();
     assert_eq!((gone.path.as_str(), gone.rev.as_deref()), ("o.rs", Some("p")));
-    assert_eq!(history_start(&file('D', ABSENT(), commit), &[], "/w"), None, "a root commit has nothing");
+    assert_eq!(history_start(&file('D', ABSENT(), commit), None, "/w"), None, "a root commit has nothing");
     let wip = Origin::Wip { worktree: "/x".into(), staged: false };
-    let head = history_start(&file('M', Value::Null, wip.clone()), &[], "/w").unwrap();
+    let head = history_start(&file('M', Value::Null, wip.clone()), None, "/w").unwrap();
     assert_eq!((head.path.as_str(), head.rev, head.worktree.as_str()), ("o.rs", None, "/x"));
-    assert_eq!(history_start(&file('A', Value::Null, wip), &[], "/w"), None, "new in the WIP");
+    assert_eq!(history_start(&file('A', Value::Null, wip), None, "/w"), None, "new in the WIP");
 }

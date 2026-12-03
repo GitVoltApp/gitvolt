@@ -47,6 +47,16 @@ impl Mark {
             Mark::Changed => "Changed",
         }
     }
+
+    /// A ruler lays its marks by this, lowest first, as the web's `RulerFrame` paints them (changed, then removed, then
+    /// added): where marks overlap at the strip's scale, removed and added show over changed.
+    pub(crate) fn ruler_layer(self) -> u8 {
+        match self {
+            Mark::Changed => 0,
+            Mark::Removed => 1,
+            Mark::Added => 2,
+        }
+    }
 }
 
 /// A reference the `references` plugin found (`MdReferenceNode`).
