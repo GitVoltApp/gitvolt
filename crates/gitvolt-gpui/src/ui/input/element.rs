@@ -1,6 +1,6 @@
 //! A field's GPUI element: shapes and wraps the lines, scrolls to the caret, and paints the selection and caret.
 
-use super::{InputElement, Laid, Prepainted};
+use super::{InputElement, Laid, Prepainted, spelling};
 use crate::theme;
 use gpui::prelude::*;
 use gpui::*;
@@ -14,7 +14,7 @@ impl IntoElement for InputElement {
 }
 
 /// The visual rows of a shaped line, as index ranges.
-fn rows_of(line: &WrappedLine) -> Vec<Range<usize>> {
+pub(super) fn rows_of(line: &WrappedLine) -> Vec<Range<usize>> {
     let mut out = Vec::with_capacity(line.wrap_boundaries.len() + 1);
     let mut start = 0;
     for b in line.wrap_boundaries.iter() {
@@ -172,15 +172,23 @@ impl Element for InputElement {
             }
         }
         let caret = sel.is_empty().then(|| Bounds::new(bounds.origin + shift + caret_at, size(px(1.), line_h)));
-        self.input.update(cx, |i, _| {
+        let visible = if input.multiline {
+            spelling::visible_lines(&lines, line_h, scroll, bounds.size.height)
+        } else {
+            0..lines.len()
+        };
+        let focused = input.focus.is_focused(window);
+        let squiggles = self.input.update(cx, |i, cx| {
             i.scroll = scroll;
             i.follow_caret = false;
             i.last_caret = i.buffer.caret();
             i.viewport = bounds.size;
             i.origin = bounds.origin;
             i.line_h = line_h;
+            i.spell_refresh(visible, cx);
+            spelling::squiggles(&lines, line_h, i.spelling.shown(i.buffer.caret(), focused))
         });
-        Prepainted { lines, placeholder: empty, selection, caret, scroll, line_h }
+        Prepainted { lines, placeholder: empty, selection, caret, scroll, line_h, squiggles }
     }
 
     fn paint(
@@ -242,6 +250,9 @@ impl Element for InputElement {
                 if y + l.line.size(line_h).height >= bounds.top() && y <= bounds.bottom() {
                     l.line.paint(point(bounds.origin.x + shift.x, y), line_h, TextAlign::Left, None, window, cx).ok();
                 }
+            }
+            for q in &p.squiggles {
+                spelling::paint_squiggle(bounds.origin + shift + q.start, q.width, window);
             }
             if focused
                 && !disabled

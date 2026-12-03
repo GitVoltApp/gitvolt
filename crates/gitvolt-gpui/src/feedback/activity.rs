@@ -757,7 +757,9 @@ impl GitVolt {
         if self.activity.command_filter.is_some() {
             return;
         }
-        let input = cx.new(|cx| TextInput::new(cx).placeholder("Filter: args, dir, stderr").claim_escape_with_text());
+        let input = cx.new(|cx| {
+            TextInput::new(cx).placeholder("Filter: args, dir, stderr").claim_escape_with_text().spell_check(true)
+        });
         cx.subscribe(&input, |_, input, e: &InputEvent, cx| match e {
             InputEvent::Changed => cx.refresh_windows(),
             InputEvent::Escape => input.update(cx, |i, cx| i.set_text("", cx)),

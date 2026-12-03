@@ -188,8 +188,9 @@ impl GitVolt {
             }
             EditorKind::Tag { annotated: true, .. } => {
                 let repo = ctx.repo;
-                let message =
-                    cx.new(|cx| TextInput::multiline(cx).placeholder("tag message").claim_escape().enter_submits());
+                let message = cx.new(|cx| {
+                    TextInput::multiline(cx).placeholder("tag message").claim_escape().enter_submits().spell_check(true)
+                });
                 cx.subscribe(&message, move |this, _, e: &InputEvent, cx| this.editor_event(repo, e, true, cx))
                     .detach();
                 self.focus_next_frame = Some(message.read(cx).focus.clone());

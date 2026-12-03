@@ -21,6 +21,7 @@ mod element;
 mod emoji;
 mod handler;
 mod mouse;
+mod spelling;
 
 pub(crate) use buffer::{Buffer, EditKind};
 
@@ -186,6 +187,9 @@ pub(crate) struct TextInput {
     emoji_ui: EmojiPopup,
     /// The buffer's version right after a paste: a paste doesn't open the emoji popup, only typing does.
     pasted: Option<u64>,
+    /// Misspelled words are marked (`spellCheck` in the web UI, where Chromium checks the field).
+    spell_check: bool,
+    spelling: spelling::Spelling,
 }
 
 /// What an emoji pick inserts: the `:shortcode:` in Markdown (the forges render it), the emoji itself in a commit message
@@ -272,6 +276,8 @@ impl TextInput {
             emoji: None,
             emoji_ui: EmojiPopup::default(),
             pasted: None,
+            spell_check: false,
+            spelling: spelling::Spelling::default(),
         }
     }
 
@@ -302,6 +308,13 @@ impl TextInput {
     /// A password's field: each byte shows as a star, so the caret's offsets hold.
     pub(crate) fn secret(mut self, on: bool) -> Self {
         self.secret = on;
+        self
+    }
+
+    /// Misspelled words get Chromium's red squiggle, and the right-click menu their suggestions: where the web UI's field has
+    /// `spellCheck` (Chromium's default for a text field), not where it turns it off.
+    pub(crate) fn spell_check(mut self, on: bool) -> Self {
+        self.spell_check = on;
         self
     }
 
@@ -386,6 +399,7 @@ impl TextInput {
 
     fn moved(&mut self, cx: &mut Context<Self>) {
         self.follow_caret = true;
+        self.spelling.typing = false;
         if !self.buffer.sel.is_empty() {
             crate::ui::write_primary(self.buffer.selected().to_string(), cx);
         }
@@ -394,6 +408,7 @@ impl TextInput {
 
     fn edited(&mut self, cx: &mut Context<Self>) {
         self.follow_caret = true;
+        self.spelling.typing = false;
         cx.emit(InputEvent::Changed);
         cx.notify();
     }
@@ -408,6 +423,32 @@ impl TextInput {
         if before != self.buffer.len() || had > 0 || !new.is_empty() {
             self.edited(cx);
         }
+        self.spelling.typing = kind != EditKind::Other;
+    }
+
+    fn copy(&mut self, cx: &mut Context<Self>) {
+        if !self.buffer.sel.is_empty() && !self.secret {
+            cx.write_to_clipboard(ClipboardItem::new_string(self.buffer.selected().to_string()));
+        }
+    }
+
+    fn cut(&mut self, cx: &mut Context<Self>) {
+        if !self.buffer.sel.is_empty() && !self.secret {
+            cx.write_to_clipboard(ClipboardItem::new_string(self.buffer.selected().to_string()));
+            self.edit(None, "", EditKind::Other, cx);
+        }
+    }
+
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
+            self.edit(None, &text, EditKind::Other, cx);
+            self.pasted = Some(self.buffer.version());
+        }
+    }
+
+    fn select_everything(&mut self, cx: &mut Context<Self>) {
+        self.buffer.select_all();
+        self.moved(cx);
     }
 
     fn collapse_or(&mut self, to_end: bool, step: impl FnOnce(&Buffer, usize) -> usize, cx: &mut Context<Self>) {
@@ -590,6 +631,7 @@ struct Prepainted {
     caret: Option<Bounds<Pixels>>,
     scroll: Pixels,
     line_h: Pixels,
+    squiggles: Vec<spelling::Squiggle>,
 }
 
 /// How many blinks a caret gives after it moved or the field took the keyboard, then it stays lit, so an idle app costs
@@ -694,10 +736,7 @@ impl Render for TextInput {
             .on_action(cx.listener(|this, _: &SelectWordRight, _, cx| {
                 this.jump(true, this.buffer.word_right(this.buffer.caret()), cx)
             }))
-            .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
-                this.buffer.select_all();
-                this.moved(cx);
-            }))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_everything(cx)))
             .on_action(cx.listener(|this, _: &Home, _, cx| this.jump(false, this.row_end(false), cx)))
             .on_action(cx.listener(|this, _: &End, _, cx| this.jump(false, this.row_end(true), cx)))
             .on_action(cx.listener(|this, _: &SelectHome, _, cx| this.jump(true, this.row_end(false), cx)))
@@ -706,23 +745,9 @@ impl Render for TextInput {
             .on_action(cx.listener(|this, _: &DocEnd, _, cx| this.jump(false, this.buffer.len(), cx)))
             .on_action(cx.listener(|this, _: &SelectDocStart, _, cx| this.jump(true, 0, cx)))
             .on_action(cx.listener(|this, _: &SelectDocEnd, _, cx| this.jump(true, this.buffer.len(), cx)))
-            .on_action(cx.listener(|this, _: &Paste, _, cx| {
-                if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                    this.edit(None, &text, EditKind::Other, cx);
-                    this.pasted = Some(this.buffer.version());
-                }
-            }))
-            .on_action(cx.listener(|this, _: &Copy, _, cx| {
-                if !this.buffer.sel.is_empty() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(this.buffer.selected().to_string()));
-                }
-            }))
-            .on_action(cx.listener(|this, _: &Cut, _, cx| {
-                if !this.buffer.sel.is_empty() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(this.buffer.selected().to_string()));
-                    this.edit(None, "", EditKind::Other, cx);
-                }
-            }))
+            .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
+            .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
+            .on_action(cx.listener(|this, _: &Cut, _, cx| this.cut(cx)))
             .on_action(cx.listener(|this, _: &Undo, _, cx| {
                 if !this.read_only && this.buffer.undo() {
                     this.edited(cx);
@@ -742,6 +767,7 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::escape))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.selecting = false))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.selecting = false))
             .on_mouse_move(cx.listener(Self::on_mouse_move))

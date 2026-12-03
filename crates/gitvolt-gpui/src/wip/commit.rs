@@ -179,7 +179,7 @@ impl WipUi {
     }
 
     pub(crate) fn new(id: u32, cx: &mut Context<GitVolt>) -> Self {
-        let filter = cx.new(|cx| TextInput::new(cx).placeholder("Filter files").claim_escape());
+        let filter = cx.new(|cx| TextInput::new(cx).placeholder("Filter files").claim_escape().spell_check(true));
         cx.subscribe(&filter, move |this, _, e: &InputEvent, cx| match e {
             InputEvent::Changed => this.wip_filter_changed(id, cx),
             InputEvent::Escape => this.toggle_wip_filter(id, false, cx),
@@ -188,6 +188,7 @@ impl WipUi {
         .detach();
         let summary = cx.new(|cx| {
             TextInput::new(cx)
+                .spell_check(true)
                 .placeholder("Summary")
                 .placeholder_color(theme::wip_input_placeholder())
                 .claim_escape()
@@ -197,6 +198,7 @@ impl WipUi {
         cx.subscribe(&summary, move |this, _, e: &InputEvent, cx| this.commit_field_event(id, true, e, cx)).detach();
         let description = cx.new(|cx| {
             TextInput::multiline(cx)
+                .spell_check(true)
                 .placeholder("Description")
                 .placeholder_color(theme::wip_input_placeholder())
                 .claim_escape()

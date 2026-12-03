@@ -422,7 +422,7 @@ impl GitVolt {
         cx: &mut Context<Self>,
     ) {
         let input = cx.new(|cx| {
-            let mut i = TextInput::new(cx).placeholder(placeholder).claim_arrows();
+            let mut i = TextInput::new(cx).placeholder(placeholder).claim_arrows().spell_check(true);
             i.set_text(prefix, cx);
             i
         });

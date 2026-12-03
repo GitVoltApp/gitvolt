@@ -7,9 +7,10 @@
 #                                   leaves out (Zed's GPUI and the crates it's split into, Apache-2.0)
 #   THIRD-PARTY-NOTICES-assets.txt  the npm packages it embeds data from (grammars, editor themes, icons, the editor font,
 #                                   emoji), with their license files (ui/node_modules: an npm install in ui/ first)
+#   DICTIONARY-en-US-LICENSE.txt    the spell-check dictionary's source and license (crates/gitvolt-gpui/assets/dictionaries/)
 #   LICENSE                         GitVolt's license
 # A package installs them in /usr/share/doc/gitvolt-gpui-preview/ (gzipped or not); a build run from target/ finds them
-# here. There's no CEF, Chromium or dictionary in this build.
+# here. There's no CEF or Chromium in this build; the spell check's dictionary is Chromium's, built in.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
@@ -26,6 +27,7 @@ cargo metadata --format-version 1 --locked --filter-platform x86_64-unknown-linu
 "$python" "$here/notices.py" gpui-rust "$out/about.json" "$out/metadata.json" "$out/THIRD-PARTY-NOTICES-rust.txt"
 rm "$out/about.json" "$out/metadata.json"
 "$python" "$here/notices.py" gpui-assets "$root/ui" "$out/THIRD-PARTY-NOTICES-assets.txt"
+cp "$root/crates/gitvolt-gpui/assets/dictionaries/en-US-LICENSE.txt" "$out/DICTIONARY-en-US-LICENSE.txt"
 cp "$root/LICENSE" "$out/LICENSE"
 echo "licenses-gpui: wrote $(cd "$out" && ls | tr '\n' ' ')to $out"
 sed -n '/^Summary$/,/^$/p' "$out/THIRD-PARTY-NOTICES-rust.txt" | tail -n +3

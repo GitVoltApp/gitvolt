@@ -435,7 +435,7 @@ impl GitVolt {
             self.profile["color"].as_str().unwrap_or(COLORS[1]).to_string()
         }));
         let input = cx.new(|cx| {
-            let mut i = TextInput::new(cx).enter_submits();
+            let mut i = TextInput::new(cx).enter_submits().spell_check(true);
             i.set_text(&name, cx);
             i
         });
@@ -867,7 +867,7 @@ impl GitVolt {
         const ID: &str = "tab-group-menu";
         let Some(g) = self.groups().into_iter().find(|g| g["id"] == id.as_str()) else { return };
         let name = cx.new(|cx| {
-            let mut i = TextInput::new(cx).placeholder("Group name").enter_submits();
+            let mut i = TextInput::new(cx).placeholder("Group name").enter_submits().spell_check(true);
             i.set_text(g["name"].as_str().unwrap_or_default(), cx);
             i
         });

@@ -31,6 +31,7 @@ impl SideState {
                 .placeholder(format!("Filter ({})", crate::commands::display_chord("Mod+Alt+F")))
                 .claim_escape()
                 .claim_arrows()
+                .spell_check(true)
         });
         cx.subscribe(&filter, move |this, input, e: &InputEvent, cx| match e {
             InputEvent::Changed => this.relist_sidebar(repo, cx),

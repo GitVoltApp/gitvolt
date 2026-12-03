@@ -54,6 +54,7 @@ mod selection;
 mod settings;
 mod shortcuts;
 mod sidebar;
+mod spell;
 mod stacks;
 mod submodules;
 mod sync;

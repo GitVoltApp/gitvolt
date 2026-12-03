@@ -185,6 +185,28 @@ the graph or an open file. Right-click menus are there on graph rows, chips, the
 tab bar, file rows and a diff's text, with the web UI's rows and tooltips; Copy, Compare, Open in, File history,
 Show in graph and the like work, and every row that needs a write or a dialog holds its place, disabled.
 
+Spell check (`src/spell.rs`, `ui/input/spelling.rs`) is the CEF build's: English (US) only, offline, from Chromium's own
+en_US dictionary, the files its `.bdic` is made from (`assets/dictionaries/`, built into the binary; docs/licensing.md),
+so the same words pass, read by spellbook (helix-editor's Hunspell in Rust). A field has it when the web UI's has
+`spellCheck` on, as Chromium's default for a text field is, and not where the web turns it off (names, refs, paths,
+URLs, hosts, tokens, colours, the find box, prompts): the commit summary and description (the WIP's, the HEAD message
+editor's, a rebase's reword), every Markdown field (comments, replies, MR descriptions, review notes), the MR title and
+review message, a tag's message, the tab, group and profile names, a rebase's new-branch chip, the palette, the
+sidebar's, files' and shortcuts' filters, the command log's filter, the emoji search and the image zoom box. Monaco's
+fields (the diff's editor) aren't checked, as in CEF. A misspelled word gets Chromium's red wave (measured on 1.8.1 at
+120 %: 7 device pixels a wave, 3 high, its middle 3 below the baseline, its line 1.5 wide), once it's finished: the word being typed isn't marked
+until the caret leaves it or the field the keyboard. A right-click selects the word, as Chromium does, and opens the
+field's menu: the word's suggestions (5 at most, Chromium's `kMaxSuggestions`), Add to dictionary, then Cut, Copy, Paste
+and Select all; a suggestion replaces the word in one undo step. The user's words are a plain list,
+`custom-dictionary.txt` in the config folder, matched exactly as Chromium's are; at the first check of a run, the words
+added in the CEF build come over: each of its profiles' `Custom Dictionary.txt` (`<cache folder>/com.gitvolt.desktop/cef/
+Default/` and `Profile-<id>/`, as Tauri's cache folder is on each system: `~/.cache`, `~/Library/Caches`, `%LOCALAPPDATA%`)
+whose MD5 changed since the last time (`dictionary-imports.txt`) is merged in, its checksum line checked as Chromium
+does and its `.backup` read when it doesn't match; the CEF profile is never written to. The dictionary loads the first
+time a field with spell check draws, off the UI thread (11 ms and 3 MB of memory, in a release build); until then nothing is marked. A field checks only
+its lines on screen, and again only after an edit, a scroll or a change to the user's words, each line's result kept by
+its text, so a keystroke re-checks its own line (0.38 ms a keystroke, 0.61 ms at worst, at the end of a 3,181-line description with 40 lines on screen; a suggestion takes 7-15 ms); an idle field does nothing.
+
 The details panel has a commit's ids, every parent as a link, its author and message, and its files, by
 path (with Sort by status) or as a tree, with "View all files", its filter row and its ruler, and the arrows and
 Left, Right, Enter, Space, Home, End and the page keys once the list has the keyboard. Up and Down move
@@ -299,7 +321,7 @@ Markdown (`src/md/`) is pulldown-cmark into a tree of its own, the web's plugins
 
 ## Not there yet
 
-By size of the work: spell check, and macOS and Windows checks (on Windows, the title bar has run: "Real input"). In the diff: moved-code detection and code lens. In the forge: comments on a rendered Markdown diff's blocks, and a forge-hosted video in a body (`forgeVideo`, `forgeOpenVideo`).
+By size of the work: macOS and Windows checks (on Windows, the title bar has run: "Real input"). In the diff: moved-code detection and code lens. In the forge: comments on a rendered Markdown diff's blocks, and a forge-hosted video in a body (`forgeVideo`, `forgeOpenVideo`).
 In the details panel: "vs 1st parent" on a merge.
 Videos weren't tried on macOS or Windows (their libmpv lookup has a unit test only); the film worker's shared memory there (a section's handle duplicated into it on Windows, POSIX shared memory on macOS) builds on Windows but hasn't run on either.
 Against CEF 1.8.1, not looked into yet: a rendered diff's ruler shows more of the changed colour (Measurements, "What the
@@ -441,7 +463,7 @@ Known, in the area that's there:
   its sweep: an animation here repaints the whole window at the display's rate while it runs. A folder row's name is
   known to be cut off from the frame before (the box it was laid out in), so its full-path tooltip comes with the next
   pointer move after the panel first draws.
-- **Text fields:** the caret blinks ten times after it moves or the field takes the keyboard, then stays lit, since an idle app costs nothing; Chromium's blinks for as long as the field has focus. There's no spell check (`spellCheck` is Chromium's; a native one would need a dictionary dependency, not added) and no right-click menu in a field.
+- **Text fields:** the caret blinks ten times after it moves or the field takes the keyboard, then stays lit, since an idle app costs nothing; Chromium's blinks for as long as the field has focus. Spell check skips more than Chromium: anything with a digit (`abc123`, a hash), `camelCase`, file names, paths, `#tags`, `:emoji:` codes, e-mail addresses, code spans and fenced blocks, which Chromium marks when they aren't words; it skips URLs, `snake_case` and @mentions as Chromium does. Chromium marks a new line's first word after half a second even with the caret in it; here it waits for the caret to leave, as Chromium does on a line's other words. A field restored with text (a draft) is checked when it draws, where Chromium waits for it to be focused. The right-click menu is the app's (its look, an empty icon column), not Chromium's; it has Remove from dictionary on an added word, which Chromium on Linux doesn't offer (only its settings page, which the CEF build can't open), and not Paste as plain text (a field here has no rich text), Undo and Redo, Spell check (Check spelling while typing) or Writing Direction. Copy and Cut do nothing in a password field, as in Chromium.
 - **Icons:** drawn from GPUI's 2× mask, so about 10% heavier in mean coverage than Skia's at small sizes (the bell's 57.8 against 52.3). Text isn't: its ink is within 1% (94.0 against 92.7), LCD on both.
 - **Wrapping:** GPUI breaks before any non-word character (`Ctrl\n+-`), where a browser follows UAX #14; a wrapped description hangs its trailing space as a browser does (`ui::hanging`), elsewhere a last word within a space of the edge goes to the next line.
 - **The wheel:** a notch moves at once, without Chromium's and Monaco's smooth scrolling. Through X11 (not the desktop's Wayland), GPUI's client learns a device's position from its first event after the pointer enters, so that first notch doesn't move anything.
@@ -488,7 +510,7 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
 [zed-industries/zed#66275](https://github.com/zed-industries/zed/issues/66275) advises: crates.io's
 0.2.2 is a year behind. Both are Apache-2.0. Zed's `editor`, `multi_buffer`, `language`, `markdown`
 and `ui` are GPL, so GitVolt can't use them; the diff editor has to be its own. `image` (MIT/Apache) was
-already in the lockfile through gpui. The revision is Zed's `v1.27.0` commit plus six patches of GitVolt's, see below. Every crate the
+already in the lockfile through gpui. `spellbook` (MPL-2.0, unmodified: docs/licensing.md) checks spelling; its `hashbrown` and `foldhash` were in the lockfile, as was `md-5` (through gpui on Linux), which reads the CEF build's custom dictionary's checksum. The revision is Zed's `v1.27.0` commit plus six patches of GitVolt's, see below. Every crate the
 binary links on Linux is under an allowed license, checked by `cargo about generate --offline --locked --fail -c about.toml -m crates/gitvolt-gpui/Cargo.toml` (cargo-about 0.9.2, under `target/bench/work/tools`), the first time that's been run on this crate: nothing refused, on 593 crates: 537 MIT, 19 Unicode-3.0, 16 Apache-2.0, 10 BSD-3-Clause, 6 ISC, 3 Zlib, 2 CC0-1.0, 2 MPL-2.0 (`option-ext`, `uluru`: the allow-list's weak, file-level copyleft), 1 BSD-2-Clause, 1 CDLA-Permissive-2.0. No copyleft is chosen: the only GPL in an expression is `self_cell`'s `Apache-2.0 OR GPL-2.0-only`, used as Apache-2.0. `about.toml`'s `private = { ignore = true }` leaves out what isn't published, so Zed's crates (`gpui_*`, `collections`, `refineable`, `scheduler`, `sum_tree`, `http_client`, all Apache-2.0 by `cargo metadata`) aren't in that list and need adding by hand or by a config of this build's own. A release of this build isn't wired up; `docs/licensing.md` says what its notices would be made from.
 
 ### Zed, patched

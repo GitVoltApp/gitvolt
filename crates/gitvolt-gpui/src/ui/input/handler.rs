@@ -91,6 +91,7 @@ impl EntityInputHandler for TextInput {
             map(s.start)..map(s.end)
         });
         self.buffer.replace_marked(range, text, selected);
+        self.spelling.typing = true;
         self.follow_caret = true;
         window.notify_text_input_changed(&self.focus);
         cx.emit(InputEvent::Changed);

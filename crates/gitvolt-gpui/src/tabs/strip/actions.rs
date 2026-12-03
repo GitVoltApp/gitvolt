@@ -283,7 +283,7 @@ impl GitVolt {
         let id = tab.id;
         let alias = tab.alias.clone().unwrap_or_default();
         let input = cx.new(|cx| {
-            let mut i = TextInput::new(cx).claim_escape();
+            let mut i = TextInput::new(cx).claim_escape().spell_check(true);
             i.set_text(&alias, cx);
             i
         });

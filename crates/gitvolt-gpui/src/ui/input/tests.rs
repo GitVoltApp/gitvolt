@@ -367,3 +367,123 @@ fn undo_and_redo_walk_back_and_forth_through_a_thousand_edits() {
     }
     assert!(!b.redo());
 }
+
+fn pairs(ranges: &[Range<usize>]) -> Vec<(usize, usize)> {
+    ranges.iter().map(|r| (r.start, r.end)).collect()
+}
+
+#[test]
+fn spelling_checks_the_visible_lines_and_each_changed_line_once() {
+    use super::spelling::Spelling;
+    use ropey::Rope;
+    use std::cell::Cell;
+    let calls = Cell::new(0);
+    let check = |w: &str| {
+        calls.set(calls.get() + 1);
+        w != "teh"
+    };
+    let mut s = Spelling::default();
+    let text = Rope::from_str("teh one\nok two\n```\nteh code\n```\nteh three");
+    s.refresh(&text, 1, 0..6, 0, &check);
+    assert_eq!(s.misspelled, [0..3, 32..35], "not in the fenced block");
+    assert_eq!(calls.get(), 6);
+    s.refresh(&text, 1, 0..6, 0, &check);
+    assert_eq!(calls.get(), 6, "nothing changed: nothing checked");
+    // An edit on one line: that line only.
+    let text = Rope::from_str("teh one\nok twoo\n```\nteh code\n```\nteh three");
+    s.refresh(&text, 2, 0..6, 0, &check);
+    assert_eq!((calls.get(), pairs(&s.misspelled)), (8, vec![(0, 3), (33, 36)]));
+    // Scrolled: only what's on screen, from the cache.
+    s.refresh(&text, 2, 5..6, 0, &check);
+    assert_eq!((calls.get(), pairs(&s.misspelled)), (8, vec![(33, 36)]));
+    // The user's words changed: checked again.
+    s.refresh(&text, 2, 5..6, 1, &check);
+    assert_eq!(calls.get(), 10);
+    // The word being typed isn't marked until the caret leaves it, or the field the keyboard.
+    s.typing = true;
+    assert_eq!(s.shown(36, true).count(), 0);
+    assert_eq!(s.shown(36, false).count(), 1);
+    assert_eq!(s.shown(38, true).count(), 1);
+}
+
+fn spell_host(cx: &mut TestAppContext) -> (Entity<Host>, VisualTestContext) {
+    cx.update(crate::ui::init);
+    crate::spell::load_for_test();
+    let window = cx
+        .update(|cx| {
+            cx.open_window(WindowOptions::default(), |window, cx| {
+                let input = cx.new(|cx| TextInput::multiline(cx).spell_check(true));
+                window.focus(&input.read(cx).focus.clone(), cx);
+                cx.new(|cx| {
+                    cx.subscribe(&input, |this: &mut Host, _, e: &InputEvent, _| this.events.push(*e)).detach();
+                    Host { input, events: Vec::new() }
+                })
+            })
+        })
+        .unwrap();
+    let view = window.root(cx).unwrap();
+    (view, VisualTestContext::from_window(window.into(), cx))
+}
+
+#[gpui::test]
+fn a_misspelled_words_menu_offers_suggestions_and_a_pick_is_one_undo_step(cx: &mut TestAppContext) {
+    let (view, mut cx) = spell_host(cx);
+    cx.simulate_input("fix teh bug");
+    cx.run_until_parked();
+    let input = view.read_with(&cx, |h, _| h.input.clone());
+    input.read_with(&cx, |i, _| assert_eq!(pairs(&i.spelling.misspelled), [(4, 7)]));
+    let (at, h) = input.read_with(&cx, |i, _| i.point_of(5).unwrap());
+    let at = at + point(px(1.), h / 2.);
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    let rows = cx.update(|_, cx| crate::ui::menu::shown(cx));
+    let labels: Vec<&str> = rows[0].iter().map(|r| r.trim_start_matches('*')).collect();
+    let add = labels.iter().position(|l| *l == "Add to dictionary").unwrap();
+    assert!(add >= 2 && labels[add - 1] == "-" && labels[..add - 1].contains(&"the"), "{labels:?}");
+    assert_eq!(labels[add + 1..], ["-", "Cut", "Copy", "Paste", "Select all"]);
+    input.read_with(&cx, |i, _| assert_eq!(i.buffer.selected(), "teh", "the word is selected, as Chromium does"));
+    // The first row is active: Enter picks it.
+    let first = labels[0].to_string();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    input.read_with(&cx, |i, _| assert_eq!(i.text(), format!("fix {first} bug")));
+    cx.simulate_keystrokes("ctrl-z");
+    input.read_with(&cx, |i, _| assert_eq!(i.text(), "fix teh bug"));
+}
+
+#[gpui::test]
+fn add_to_dictionary_unmarks_the_word_and_remove_brings_it_back(cx: &mut TestAppContext) {
+    let (view, mut cx) = spell_host(cx);
+    cx.simulate_input("the xyzzyq ");
+    cx.run_until_parked();
+    let input = view.read_with(&cx, |h, _| h.input.clone());
+    let misspelled = input.read_with(&cx, |i, _| i.spelling.misspelled.clone());
+    assert_eq!(pairs(&misspelled), [(4, 10)]);
+    let rows = input.update(&mut cx, |i, cx| i.menu_rows(Some(4..10), cx));
+    assert_eq!(crate::ui::menu::labels(&rows)[0], "Add to dictionary", "no suggestions: no rows for them");
+    let add = crate::ui::menu::action(&rows, "spell.add").unwrap().run.clone();
+    cx.update(|window, cx| add(window, cx));
+    cx.run_until_parked();
+    input.read_with(&cx, |i, _| assert!(i.spelling.misspelled.is_empty()));
+    input.update(&mut cx, |i, _| i.buffer.sel = 4..10);
+    let rows = input.update(&mut cx, |i, cx| i.menu_rows(None, cx));
+    let remove = crate::ui::menu::action(&rows, "spell.remove").expect("an added word can be removed").run.clone();
+    cx.update(|window, cx| remove(window, cx));
+    cx.run_until_parked();
+    input.read_with(&cx, |i, _| assert_eq!(pairs(&i.spelling.misspelled), [(4, 10)]));
+}
+
+#[gpui::test]
+fn a_field_without_spell_check_has_the_edit_rows_only(cx: &mut TestAppContext) {
+    cx.update(crate::ui::init);
+    let (view, mut cx) = host(cx, false);
+    cx.simulate_input("teh");
+    cx.run_until_parked();
+    let input = view.read_with(&cx, |h, _| h.input.clone());
+    input.read_with(&cx, |i, _| assert!(i.spelling.misspelled.is_empty()));
+    let rows = input.update(&mut cx, |i, cx| i.menu_rows(None, cx));
+    assert_eq!(
+        crate::ui::menu::labels(&rows),
+        ["Cut [No text selected]", "Copy [No text selected]", "Paste [Nothing to paste]", "Select all"]
+    );
+}

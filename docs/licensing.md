@@ -51,8 +51,20 @@ about.toml` with `-m crates/gitvolt-gpui/Cargo.toml`, plus the unpublished crate
 }` leaves out (Zed's GPUI and what it's split into, Apache-2.0), from `cargo metadata` (`scripts/notices.py gpui-rust`,
 which refuses any other license for them); `THIRD-PARTY-NOTICES-assets.txt`, the npm packages
 `crates/gitvolt-gpui/assets/generate.mjs` embeds data from (Shiki's grammars and themes with their NOTICE files, the
-Lucide icons, the editor font under OFL-1.1, the emoji lists) with their license files (`notices.py gpui-assets`); and
-`LICENSE`. There's no CEF or Chromium to credit, and no dictionary. `just licenses` doesn't look at this build.
+Lucide icons, the editor font under OFL-1.1, the emoji lists) with their license files (`notices.py gpui-assets`);
+`DICTIONARY-en-US-LICENSE.txt`, the spell check's dictionary's; and `LICENSE`. There's no CEF or Chromium to credit.
+`just licenses` doesn't look at this build.
+
+- **Its spell-check dictionary** is the one the CEF build's `.bdic` is made from, as Hunspell files:
+  `crates/gitvolt-gpui/assets/dictionaries/` has `en_US.dic`, `en_US.aff` and Chromium's `en_US.dic_delta`, unmodified,
+  from `chromium/deps/hunspell_dictionaries` at the same commit (`cee14e319bb7603a1157bb4d1e216be64ee82b77`), built into
+  the binary. Their notice, `en-US-LICENSE.txt` beside them, has the source, the files' SHA-256, SCOWL's README verbatim
+  (the same terms as above) and Chromium's license for the delta; About shows it from the binary, and the script copies
+  it as `DICTIONARY-en-US-LICENSE.txt`.
+- **spellbook** (helix-editor's Hunspell-compatible checker) is MPL-2.0, under the weak copyleft terms below: used
+  unmodified from crates.io, which is where its source is (https://github.com/helix-editor/spellbook); its license text
+  is in the Rust notices with the other MPL-2.0 crates'. If we ever modify it, publish the modified files' source and
+  say so here.
 
 ## How they're generated
 

@@ -114,8 +114,9 @@ impl MarkdownField {
         cx: &mut Context<Self>,
     ) -> Self {
         let placeholder = opts.placeholder.clone();
-        let input =
-            cx.new(|cx| TextInput::multiline(cx).placeholder(placeholder).emoji_completion(EmojiPick::Shortcode));
+        let input = cx.new(|cx| {
+            TextInput::multiline(cx).placeholder(placeholder).emoji_completion(EmojiPick::Shortcode).spell_check(true)
+        });
         opts.md.pane = true;
         opts.md.inset = Some((12., 10.));
         if opts.md.params == Params::default() {

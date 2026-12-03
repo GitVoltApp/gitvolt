@@ -808,7 +808,7 @@ fn reaction_search(
 ) -> (AnyElement, String, Vec<(String, String)>) {
     let existing = STATE_SEARCH.with_borrow(|s| s.clone());
     let input = existing.unwrap_or_else(|| {
-        let input = cx.new(|cx| crate::ui::input::TextInput::new(cx).placeholder("Search emoji"));
+        let input = cx.new(|cx| crate::ui::input::TextInput::new(cx).placeholder("Search emoji").spell_check(true));
         cx.subscribe(&input, move |_, _, e: &crate::ui::input::InputEvent, cx| {
             if matches!(e, crate::ui::input::InputEvent::Changed) {
                 cx.notify();

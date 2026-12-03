@@ -309,7 +309,7 @@ impl GitVolt {
             return modal::close(ID, window, cx);
         }
         let placeholder: SharedString = format!("Filter shortcuts ({})", commands::display_chord("Mod+F")).into();
-        let input = cx.new(|cx| TextInput::new(cx).placeholder(placeholder).claim_escape_with_text());
+        let input = cx.new(|cx| TextInput::new(cx).placeholder(placeholder).claim_escape_with_text().spell_check(true));
         let focus = input.read(cx).focus.clone();
         let sub = cx.subscribe(&input, |_, input, e: &crate::ui::input::InputEvent, cx| {
             if matches!(e, crate::ui::input::InputEvent::Escape) {
@@ -372,7 +372,7 @@ pub(crate) fn settings_body(this: &mut GitVolt, window: &mut Window, cx: &mut Co
         .settings_ui
         .keyboard_filter
         .get_or_insert_with(|| {
-            let input = cx.new(|cx| TextInput::new(cx).placeholder("Filter shortcuts"));
+            let input = cx.new(|cx| TextInput::new(cx).placeholder("Filter shortcuts").spell_check(true));
             cx.subscribe(&input, |_, _, _: &crate::ui::input::InputEvent, cx| cx.notify()).detach();
             input
         })

@@ -1328,7 +1328,7 @@ impl GitVolt {
     }
 
     fn open_add_branch(&mut self, row: String, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| TextInput::new(cx).claim_escape());
+        let input = cx.new(|cx| TextInput::new(cx).claim_escape().spell_check(true));
         let repo = self.tabs.get(self.active).map_or(0, |t| t.id);
         cx.subscribe(&input, move |this, _, e: &InputEvent, cx| this.add_branch_event(repo, e, cx)).detach();
         let focus = input.read(cx).focus.clone();

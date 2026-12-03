@@ -170,7 +170,7 @@ impl GitVolt {
     ) -> (Entity<TextInput>, &'static str) {
         let existing = self.mr_ui(tab, number).and_then(|u| u.review.input.clone());
         let input = existing.unwrap_or_else(|| {
-            let i = cx.new(TextInput::multiline);
+            let i = cx.new(|cx| TextInput::multiline(cx).spell_check(true));
             let submit = i.clone();
             cx.subscribe(&submit, move |v, _, e: &InputEvent, cx| match e {
                 InputEvent::Submit { ctrl: true, .. } => v.mr_review_send(tab, number, cx),
@@ -308,7 +308,7 @@ impl GitVolt {
         })
         .detach();
         let title = cx.new(|cx| {
-            let mut i = TextInput::new(cx).enter_submits();
+            let mut i = TextInput::new(cx).enter_submits().spell_check(true);
             i.set_text(&mr.title, cx);
             i
         });

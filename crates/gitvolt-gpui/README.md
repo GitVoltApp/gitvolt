@@ -61,6 +61,7 @@ runs beside GitVolt and a default build of this one. Only its forge tokens are G
     other; `TextInput::multiline` for a textarea. It tells its owner through `InputEvent` (`cx.subscribe`).
     Up, Down and Esc go on to the parent unless the owner claims them (`claim_arrows`, `claim_escape`).
     A subscription has no window: to move the keyboard from one, set `GitVolt::focus_next_frame`.
+    `.spell_check(true)` where the web UI's field is spell-checked (no `spellCheck={false}`): `src/spell.rs`.
   - `ui::tooltip::tip("text", child)`: at once, under the target. `.delay(ms)`, `.placement(..)`, and
     `Anchor::new(child).card(key, build)` for rich content (a hover card). A target needs no id.
   - `ui::anchor("name", child)` records where a control is, for what's placed against it.

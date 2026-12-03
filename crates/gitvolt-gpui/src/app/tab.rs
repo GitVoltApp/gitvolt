@@ -146,7 +146,8 @@ pub(crate) struct Tab {
 
 impl Tab {
     pub(crate) fn new(id: u32, name: SharedString, cx: &mut Context<GitVolt>) -> Self {
-        let file_filter = cx.new(|cx| TextInput::new(cx).placeholder("Filter files").claim_escape_with_text());
+        let file_filter =
+            cx.new(|cx| TextInput::new(cx).placeholder("Filter files").claim_escape_with_text().spell_check(true));
         cx.subscribe(&file_filter, move |this, _, e: &InputEvent, cx| match e {
             InputEvent::Changed => this.file_filter_changed(id, cx),
             InputEvent::Escape => this.clear_file_filter(id, cx),
@@ -158,7 +159,7 @@ impl Tab {
             _ => {}
         })
         .detach();
-        let zoom_input = cx.new(|cx| TextInput::new(cx).claim_escape());
+        let zoom_input = cx.new(|cx| TextInput::new(cx).claim_escape().spell_check(true));
         cx.subscribe(&zoom_input, |this, _, e: &InputEvent, cx| match e {
             InputEvent::Submit { .. } | InputEvent::Blurred => this.end_zoom_edit(true, cx),
             InputEvent::Escape => this.end_zoom_edit(false, cx),

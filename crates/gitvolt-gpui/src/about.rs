@@ -20,11 +20,13 @@ const LICENSES: &str = "about-licenses";
 const MAX_LINES: usize = 200_000;
 const LINE_H: f32 = 17.;
 
-/// The notices this build can show: GitVolt's own license, built in, and what `scripts/licenses-gpui.sh` writes, by file name.
-const NOTICES: [(&str, &str, &str); 3] = [
+/// The notices this build can show: GitVolt's own license and the dictionary's, built in as what they cover is, and what
+/// `scripts/licenses-gpui.sh` writes, by file name.
+const NOTICES: [(&str, &str, &str); 4] = [
     ("LICENSE", "GitVolt", "MIT license"),
     ("THIRD-PARTY-NOTICES-rust.txt", "Rust crates", "the app's code, Zed's GPUI among it"),
     ("THIRD-PARTY-NOTICES-assets.txt", "Bundled assets", "grammars, editor themes, icons, the editor font, emoji"),
+    ("DICTIONARY-en-US-LICENSE.txt", "Spell-check dictionary", "English (US), from SCOWL"),
 ];
 
 /// Where a notice is: the package's doc folder (beside `/usr/lib/<app>/<app>`, else `/usr/share/doc/<app>`), gzipped or
@@ -43,10 +45,10 @@ fn notice_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// A notice's text: GitVolt's license is built in; the others are read where the package put them.
+/// A notice's text: GitVolt's license and the dictionary's are built in; the others are read where the package put them.
 fn read_notice(name: &str, dirs: &[PathBuf]) -> Option<String> {
-    if name == "LICENSE" {
-        return Some(include_str!("../../../LICENSE").to_string());
+    if let Some(text) = built_in(name) {
+        return Some(text.to_string());
     }
     for dir in dirs {
         if let Ok(text) = std::fs::read_to_string(dir.join(name)) {
@@ -63,12 +65,21 @@ fn read_notice(name: &str, dirs: &[PathBuf]) -> Option<String> {
     None
 }
 
+fn built_in(name: &str) -> Option<&'static str> {
+    match name {
+        "LICENSE" => Some(include_str!("../../../LICENSE")),
+        "DICTIONARY-en-US-LICENSE.txt" => Some(include_str!("../assets/dictionaries/en-US-LICENSE.txt")),
+        _ => None,
+    }
+}
+
 /// What the notices list shows: the ones this build has.
 fn available(dirs: &[PathBuf]) -> Vec<&'static (&'static str, &'static str, &'static str)> {
     NOTICES
         .iter()
         .filter(|(name, ..)| {
-            *name == "LICENSE" || dirs.iter().any(|d| d.join(name).is_file() || d.join(format!("{name}.gz")).is_file())
+            built_in(name).is_some()
+                || dirs.iter().any(|d| d.join(name).is_file() || d.join(format!("{name}.gz")).is_file())
         })
         .collect()
 }
@@ -251,21 +262,22 @@ mod tests {
     use std::prelude::v1::test;
 
     #[test]
-    fn the_licenses_are_this_builds_own_and_gitvolts_is_built_in() {
+    fn the_licenses_are_this_builds_own_and_gitvolts_and_the_dictionarys_are_built_in() {
         let dir = std::env::temp_dir().join(format!("gitvolt-about-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dirs = vec![dir.clone()];
         assert_eq!(
             available(&dirs).iter().map(|n| n.0).collect::<Vec<_>>(),
-            ["LICENSE"],
-            "none written: GitVolt's alone"
+            ["LICENSE", "DICTIONARY-en-US-LICENSE.txt"],
+            "none written: GitVolt's and the built-in dictionary's alone"
         );
         assert!(read_notice("LICENSE", &dirs).unwrap().contains("MIT"));
+        assert!(read_notice("DICTIONARY-en-US-LICENSE.txt", &dirs).unwrap().contains("SCOWL"));
         std::fs::write(dir.join("THIRD-PARTY-NOTICES-rust.txt"), "gpui 0.2.2").unwrap();
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         std::io::Write::write_all(&mut gz, b"tm-grammars").unwrap();
         std::fs::write(dir.join("THIRD-PARTY-NOTICES-assets.txt.gz"), gz.finish().unwrap()).unwrap();
-        assert_eq!(available(&dirs).len(), 3);
+        assert_eq!(available(&dirs).len(), 4);
         assert_eq!(read_notice("THIRD-PARTY-NOTICES-rust.txt", &dirs).as_deref(), Some("gpui 0.2.2"));
         assert_eq!(
             read_notice("THIRD-PARTY-NOTICES-assets.txt", &dirs).as_deref(),

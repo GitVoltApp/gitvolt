@@ -291,7 +291,7 @@ impl GitVolt {
         let (api, rt, retired) = (self.api.clone(), self.rt.clone(), self.retired_images.clone());
         let field = cx.new(|cx| MarkdownField::new(opts, api, rt, retired, cx));
         field.update(cx, |f, cx| f.set_text(&d.description, cx));
-        let title = cx.new(TextInput::new);
+        let title = cx.new(|cx| TextInput::new(cx).spell_check(true));
         title.update(cx, |i, cx| i.set_text(&d.title, cx));
         let keep = vec![
             cx.subscribe(&field, move |v, f, e: &FieldEvent, cx| match e {

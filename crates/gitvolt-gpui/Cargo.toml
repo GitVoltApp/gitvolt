@@ -60,6 +60,12 @@ unicode-segmentation = "1"
 # The text fields' and the editors' text (`ui/input/buffer.rs`): an edit or an undo step in a big file copies a branch, not
 # the whole. MIT. Lines break at `\n` alone, as `str::split('\n')` and the diff cut them: no `unicode_lines`/`cr_lines`.
 ropey = { version = "1.6", default-features = false, features = ["simd"] }
+# The text fields' spell check (`ui/input/spell.rs`): a Hunspell-compatible checker in Rust, with Chromium's en_US
+# dictionary (`assets/dictionaries/`). MPL-2.0, used unmodified (docs/licensing.md).
+spellbook = "0.4"
+# The CEF build's custom dictionary's checksum, when its words come over (`spell/custom.rs`). Already in the lockfile through
+# gpui on Linux.
+md-5 = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 # The workers' limits, and the memory a film's worker shares its frames in, without `unsafe` but the mapping. Already in

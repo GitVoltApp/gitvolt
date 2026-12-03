@@ -149,6 +149,7 @@ impl GitVolt {
         let state = from_plan(plan, opts.preset.as_ref());
         let summary = cx.new(|cx| {
             TextInput::new(cx)
+                .spell_check(true)
                 .placeholder("Summary")
                 .placeholder_color(crate::theme::wip_input_placeholder())
                 .claim_escape()
@@ -157,6 +158,7 @@ impl GitVolt {
         });
         let description = cx.new(|cx| {
             TextInput::multiline(cx)
+                .spell_check(true)
                 .placeholder("Description")
                 .placeholder_color(crate::theme::wip_input_placeholder())
                 .claim_escape()

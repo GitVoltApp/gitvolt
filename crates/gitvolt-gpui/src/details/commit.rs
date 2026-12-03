@@ -308,6 +308,7 @@ impl GitVolt {
         );
         let summary = cx.new(|cx| {
             let mut i = crate::ui::input::TextInput::new(cx)
+                .spell_check(true)
                 .claim_escape()
                 .emoji_completion(crate::ui::input::EmojiPick::Glyph);
             i.set_text(&summary_text, cx);
@@ -315,6 +316,7 @@ impl GitVolt {
         });
         let body = cx.new(|cx| {
             let mut i = crate::ui::input::TextInput::multiline(cx)
+                .spell_check(true)
                 .placeholder("Description")
                 .claim_escape()
                 .emoji_completion(crate::ui::input::EmojiPick::Glyph);
