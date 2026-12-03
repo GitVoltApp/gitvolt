@@ -418,6 +418,23 @@ impl GitVolt {
         cx.notify();
     }
 
+    /// A drag by words or lines: the buffer's selection from `anchor` to `head`.
+    pub(crate) fn edit_select(
+        &mut self,
+        anchor: super::view::TextPos,
+        head: super::view::TextPos,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(diff) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut()) else { return };
+        let (Some(a), Some(h)) = (diff.offset_of(anchor), diff.offset_of(head)) else { return };
+        let Some(edit) = diff.edit.as_mut() else { return };
+        edit.buffer.sel = a.min(h)..a.max(h);
+        edit.buffer.reversed = h < a;
+        edit.want_col = None;
+        diff.sync_selection();
+        cx.notify();
+    }
+
     /// Ctrl+S: behind the loaded base. A `Stale` save keeps the text and asks.
     pub(crate) fn save_working_copy(&mut self, then: Option<crate::write::After>, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };

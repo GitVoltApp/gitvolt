@@ -162,6 +162,11 @@ pub(super) fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut
     };
     diff.removed_press =
         (removed_press && e.click_count == 1 && r.kind == RowKind::Removed).then_some((at.row, e.modifiers.shift));
+    diff.drag_unit = match (e.click_count, line) {
+        (2, Some(_)) => Some((selection.anchor, selection.head, false)),
+        (n, Some(_)) if n >= 3 => Some((selection.anchor, selection.head, true)),
+        _ => None,
+    };
     diff.selection = Some(selection);
     diff.cursor = at.row;
     diff.drag = Drag::Text;
@@ -219,13 +224,28 @@ pub(super) fn on_mouse_move(this: &mut GitVolt, e: &MouseMoveEvent, window: &mut
             }
             let side = diff.selection.filter(|_| diff.split()).map(|s| s.old_side);
             if let Some((at, _)) = pos_on(diff, e.position, side, window) {
+                // After a double- or triple-click the selection grows by words or lines from the one clicked, which stays.
+                let unit = diff.drag_unit.zip(diff.data.clone()).zip(diff.selection).and_then(
+                    |(((s, e, whole), data), sel)| {
+                        let line = row_line(&data, diff.rows.get(at.row)?, diff.split(), sel.old_side)?;
+                        let (from, to) = if whole { (0, line.text.len()) } else { word_at(&line.text, at.byte) };
+                        let (ua, ub) = (TextPos { row: at.row, byte: from }, TextPos { row: at.row, byte: to });
+                        Some(if at < s { (e, ua) } else { (s, ub) })
+                    },
+                );
                 // A press in an editor leaves no selection until the head moves: only the caret.
                 if let Some(sel) = diff.selection.as_mut() {
-                    sel.head = at;
+                    match unit {
+                        Some((anchor, head)) => (sel.anchor, sel.head) = (anchor, head),
+                        None => sel.head = at,
+                    }
                 }
                 diff.cursor = at.row;
                 if diff.edit.is_some() && side != Some(true) {
-                    this.edit_drag(at, cx);
+                    match unit {
+                        Some((anchor, head)) => this.edit_select(anchor, head, cx),
+                        None => this.edit_drag(at, cx),
+                    }
                 }
                 cx.notify();
             }

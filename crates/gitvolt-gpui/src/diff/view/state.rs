@@ -161,6 +161,9 @@ pub(crate) struct DiffState {
     pub(crate) selection: Option<Selection>,
     /// A press on a removed line in Inline or Hunk, and whether Shift was down: its release copies the line, or the block.
     pub(super) removed_press: Option<(usize, bool)>,
+    /// A double- or triple-click's word or line (its start, its end, and whether it's the line): a drag from it goes by
+    /// words or lines and keeps it selected, as Monaco does.
+    pub(super) drag_unit: Option<(TextPos, TextPos, bool)>,
     /// A CSV or TSV file shows its source, not its table (`delimited`); and its table, worked out once per text.
     pub(crate) table_source: bool,
     pub(crate) table: crate::delimited::TableCache,
@@ -259,6 +262,7 @@ impl DiffState {
             hscroll: 0.,
             selection: None,
             removed_press: None,
+            drag_unit: None,
             table_source: crate::delimited::source_picked(),
             table: Default::default(),
             table_view: Default::default(),
