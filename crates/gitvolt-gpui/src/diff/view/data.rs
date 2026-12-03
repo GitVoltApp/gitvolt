@@ -161,9 +161,11 @@ impl DiffData {
             let (old_lines, new_lines) = (&old_raw, &new_raw);
             s.spawn(move || tx.send(line_diff(old_lines, new_lines, ignore_whitespace)).ok());
             let (a, b) = (Side::new(old), Side::new(new));
-            let ops = match rx.recv_timeout(wait.saturating_sub(start.elapsed())) {
-                Ok(ops) => ops,
-                Err(_) => {
+            // A zero wait always shows the text first: the diff may otherwise beat the sides built above on a busy machine.
+            let done = if wait.is_zero() { None } else { rx.recv_timeout(wait.saturating_sub(start.elapsed())).ok() };
+            let ops = match done {
+                Some(ops) => ops,
+                None => {
                     let widest = a.lines.iter().chain(&b.lines).map(|l| l.text.len()).max().unwrap_or(0);
                     unaligned(Self {
                         old: a.clone(),
