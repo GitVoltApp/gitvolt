@@ -50,7 +50,7 @@ substantial:
   network goes through `gitvolt-core` or `gitvolt-forge`, and a new remote resource needs a
   PRIVACY.md update.
 - **Repository content a parser can't be bounded from the inside runs in a worker process**
-  (PDFs, Mermaid, films: `crates/gitvolt-gpui/src/worker.rs`, `media/mpv`), memory-capped and
+  (PDFs, Mermaid, videos: `crates/gitvolt-gpui/src/worker.rs`, `media/mpv`), memory-capped and
   killed past its time (SECURITY.md). A new such format goes there too, not in the app process.
 - **The web UI runs under a Content Security Policy** (`ui/csp.json`), in the demo and the e2e
   build alike; it never fetches from another origin.

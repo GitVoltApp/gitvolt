@@ -22,7 +22,7 @@ end-to-end suite drives. (1.x shipped that UI in Tauri on Chromium; 2.0 is the n
        │ gix (in-process)    │ git CLI (child process)   │ HTTPS       │ pipes
        ▼                     ▼                           ▼             ▼
    .git objects/refs   hooks, config, credentials   the forges    workers: PDFs,
-                                                                  diagrams, films
+                                                                  diagrams, videos
 ```
 
 ## Crates and the UIs
@@ -69,7 +69,7 @@ of its own:
   `about.rs`, `spell.rs`.
 - `diff/`: its own diff editor, laid out with Monaco's metrics, and a TextMate tokenizer on
   Oniguruma (`diff/textmate.rs`) with Shiki's grammars and themes, so a file gets the web UI's
-  colours. `md/` renders Markdown; `pdf.rs`, `media/` (sounds, films, fonts) and `delimited.rs`
+  colours. `md/` renders Markdown; `pdf.rs`, `media/` (sounds, videos, fonts) and `delimited.rs`
   (CSV and TSV) are the other previews.
 - `theme.rs`: every token of the web UI's `tokens.css` by its name, and the editor's colours.
 - `assets/`: what the binary embeds. `assets/generate.mjs` makes it from the web UI's npm
@@ -131,13 +131,13 @@ bytes into a parser that can't be bounded from the inside:
 
 - **A PDF or a Mermaid diagram** goes to a worker (`src/worker.rs`): this same binary with
   `--render-worker`, one to a document, as pdf.js has a Web Worker.
-- **A film** plays through the user's own libmpv in a worker of its own (`src/media/mpv/serve.rs`,
-  `--film-worker`), one to each film shown. Only the worker loads libmpv; its frames come back
+- **A video** plays through the user's own libmpv in a worker of its own (`src/media/mpv/serve.rs`,
+  `--film-worker`), one to each video shown. Only the worker loads libmpv; its frames come back
   through memory both processes map (`media/mpv/frames.rs`).
 
 A worker has a memory limit of its own (its address space; a job object's on Windows) and no core
 dump, and one that runs past its time is killed; the view then says the file couldn't be shown,
-and the app keeps running. On Linux a film's worker is also confined (`worker/confine.rs`: no file
+and the app keeps running. On Linux a video's worker is also confined (`worker/confine.rs`: no file
 writes outside `/dev`, no TCP, no signals outside itself). SECURITY.md has the guarantees.
 
 Before any window, `main` checks the other ways the binary can be started:
@@ -510,7 +510,7 @@ diff editor, laid out with Monaco's metrics, with a TextMate tokenizer on Onigur
 Shiki's output). `md/` parses Markdown with pulldown-cmark plus the web UI's plugins, sanitizes it
 with `sanitize.ts`'s tables and lays it out as Chromium does; a repository's Markdown is untrusted,
 so every loop over it is bounded. PDFs (`hayro`) and Mermaid diagrams (`mermaid-rs-renderer`) are
-drawn in a worker process, films through libmpv in another ([The process model](#the-process-model)),
+drawn in a worker process, videos through libmpv in another ([The process model](#the-process-model)),
 sounds through rodio, and fonts from their own outlines, never added to the app's fonts.
 `delimited.rs` is the CSV and TSV table. HTML pages aren't rendered: a bar over the source opens
 either side in the default browser. [docs/decisions/gpui-rewrite.md](docs/decisions/gpui-rewrite.md)

@@ -41,8 +41,8 @@ sudo apt install build-essential pkg-config libasound2-dev libfontconfig-dev lib
   one). Without any, the app draws everything in its editor font and says so on stderr;
 - for Open folder…, `xdg-desktop-portal` and a desktop backend (GNOME: `xdg-desktop-portal-gnome`;
   KDE: `-kde`), which standard desktops already run;
-- optionally libmpv (`libmpv2`), for films in diffs. It's loaded at run time in a worker process;
-  without it a film opens in the system's player, and the app says how to install it.
+- optionally libmpv (`libmpv2`), for videos in diffs. It's loaded at run time in a worker process;
+  without it a video opens in the system's player, and the app says how to install it.
 
 The packages' `Depends` and `Recommends` say the same (see [Packaging](#packaging-just-package)).
 
@@ -522,12 +522,12 @@ never fails on a number.
 
 ```
 # the app process: a gitvolt-gpui (from target/) or gitvolt (installed) process that isn't a worker
-GITVOLT_PID=$(for p in $(pgrep -x gitvolt-gpui); do grep -qaE -- '--(render|film)-worker' /proc/$p/cmdline || echo $p; done | head -1)
+GITVOLT_PID=$(for p in $(pgrep -x gitvolt-gpui); do grep -qaE -- '--(render|video)-worker' /proc/$p/cmdline || echo $p; done | head -1)
 echo "$GITVOLT_PID"; GITVOLT_PID=$GITVOLT_PID just bench
 ```
 
 - `GITVOLT_PID` is the instance's app process; it scopes the scripts to that instance and its
-  workers (PDFs and diagrams, films), which are its children and count with it
+  workers (PDFs and diagrams, videos), which are its children and count with it
   (`scripts/proc-tree.sh`). Start the instance yourself (`just run-app`, with any throwaway XDG
   dirs you like), open the tabs to measure, and leave the window focused and idle for the 60 s.
 - The other performance budgets (latencies) are asserted by `just e2e` (`menu-perf.spec`, the
@@ -547,7 +547,7 @@ The app builds, runs and packages on Windows (x64). It draws with Direct3D 11.
 - **A throwaway instance:** in debug builds, `GITVOLT_DEV_DIRS=<absolute dir>` puts the config,
   cache and data folders under that folder (Windows' Known Folders ignore the environment; set
   `TEMP` and `TMP` too for the single-instance and askpass files).
-- **Films** need mpv's `libmpv-2.dll` in a folder on `PATH` (mpv's own libmpv download); the app's
+- **Videos** need mpv's `libmpv-2.dll` in a folder on `PATH` (mpv's own libmpv download); the app's
   advice links it.
 - **The installers:** `just package-windows` (or `powershell -File scripts\package-windows.ps1`)
   builds the NSIS per-user installer and the per-machine MSI into
@@ -568,7 +568,7 @@ The app builds and runs on macOS (Apple Silicon checked, macOS 12 or later). It 
 - **Run it** like on Linux: `cargo run -p gitvolt-gpui` (or `just dev`); a bare binary starts,
   no bundle needed. A debug build takes `GITVOLT_DEV_DIRS` too. The single-instance and askpass
   sockets are in `$TMPDIR`.
-- **Films** need Homebrew's mpv (`brew install mpv`): the app looks for libmpv by the loader's
+- **Videos** need Homebrew's mpv (`brew install mpv`): the app looks for libmpv by the loader's
   search, then in `/opt/homebrew/lib` and `/usr/local/lib`.
 - **The package:** `just package-macos` builds `GitVolt.app` by hand (no bundler) and
   `target/release/bundle/dmg/GitVolt_<version>_aarch64.dmg`, then checks both

@@ -105,9 +105,9 @@ words pass as in 1.x. `spell.rs` reads it with spellbook.
 
 ## libmpv: the user's, not shipped
 
-Films in diffs play through libmpv, mpv's library, when the user's system has it (`libmpv2` on
+Videos in diffs play through libmpv, mpv's library, when the user's system has it (`libmpv2` on
 Debian and Ubuntu, `mpv-libs` on Fedora, `mpv` on Arch and Homebrew, mpv's own `libmpv-2.dll` on
-Windows). No package contains it, and the app doesn't link it: a film's worker process loads it at
+Windows). No package contains it, and the app doesn't link it: a video's worker process loads it at
 run time (`libloading`), through GitVolt's own thin binding (`crates/gitvolt-gpui/src/media/mpv/`),
 since the binding crates on crates.io are LGPL. Whether that libmpv and its FFmpeg are an LGPL or a
 GPL build is the user's system's, and whoever installed it keeps it patched. The Linux packages

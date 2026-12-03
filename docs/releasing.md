@@ -398,7 +398,7 @@ fork's run builds ad-hoc.
 `just package-macos` signs with `GITVOLT_MACOS_SIGNING_IDENTITY` when it's set (an identity in
 the keychain search list, by SHA-1 or name), and ad-hoc otherwise (a local build, a fork). It signs
 the bundle (one Mach-O, so one signature covers it) with the hardened runtime and
-`packaging/macos/GitVolt.entitlements`, whose one entitlement turns off library validation: films
+`packaging/macos/GitVolt.entitlements`, whose one entitlement turns off library validation: videos
 play through the user's own libmpv (Homebrew's), which someone else signed, and the hardened
 runtime would refuse to load it. With an identity it signs the `.dmg` too. The script then
 checks, in the bundle and in the mounted `.dmg`: `codesign --verify --deep --strict`, the

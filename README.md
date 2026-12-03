@@ -38,8 +38,8 @@ terminal) and a native UI drawn with [GPUI](https://www.gpui.rs/), Zed's UI fram
   Direct3D 11 on Windows, Metal on macOS.
 - **Fonts:** a common UI font on Linux (DejaVu Sans, Noto Sans, Ubuntu or Cantarell); the packages
   depend on one.
-- **Films in diffs (optional):** libmpv, from your system (`libmpv2` on Debian and Ubuntu, `mpv-libs`
-  on Fedora, `mpv` on Arch and Homebrew, mpv's `libmpv-2.dll` on Windows). Without it a film opens
+- **Videos in diffs (optional):** libmpv, from your system (`libmpv2` on Debian and Ubuntu, `mpv-libs`
+  on Fedora, `mpv` on Arch and Homebrew, mpv's `libmpv-2.dll` on Windows). Without it a video opens
   in your default player; GitVolt says how to install it.
 - **git** 2.40 or later.
 

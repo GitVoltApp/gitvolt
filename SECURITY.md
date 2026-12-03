@@ -41,11 +41,11 @@ and the next three are under `crates/gitvolt-gpui/` unless they say otherwise.
 - sounds: WAV, FLAC, MP3 and Ogg Vorbis (Symphonia, through `rodio`; `src/audio.rs`);
 - fonts: TTF, OTF and WOFF, drawn from the file's own outlines (`ttf-parser`), never added to
   the app's fonts, so a repository's font can't change the app's text (`src/media/font.rs`);
-- a film's header, for its length, picture size and codec (`src/media/sniff.rs`); CSV and TSV
+- a video's header, for its length, picture size and codec (`src/media/sniff.rs`); CSV and TSV
   (`src/delimited.rs`); the hex view;
 - syntax highlighting: the bundled TextMate grammars run on Oniguruma (`onig`), a C library.
 
-**Read in a process of its own.** A PDF, a Mermaid diagram and a film are each read by this same
+**Read in a process of its own.** A PDF, a Mermaid diagram and a video are each read by this same
 binary started as a worker (`--render-worker`, `--film-worker`), one worker to a document. Their
 parsers take a repository's bytes and can't be bounded from inside, so a crafted file that
 loops, allocates without end or crashes costs only its worker, and the view says it couldn't be
@@ -56,21 +56,21 @@ drawn (`src/worker.rs`).
 - **Mermaid** diagrams are drawn by `mermaid-rs-renderer` from at most 50,000 bytes of source;
   the app draws the SVG it sends back (at most 32 MB) as a picture. A label can't add markup to
   it (a test in `src/md/mermaid.rs`).
-- **Films** play through libmpv, mpv's library, when the system has it (`src/media/mpv.rs`,
+- **Videos** play through libmpv, mpv's library, when the system has it (`src/media/mpv.rs`,
   `src/media/mpv/`). GitVolt ships none: it is the one your package manager, Homebrew or mpv's
   Windows build installed, loaded at run time by name (on macOS also from `/opt/homebrew/lib`
-  and `/usr/local/lib`; on Windows also from each folder on `PATH`). Only a film's worker loads
+  and `/usr/local/lib`; on Windows also from each folder on `PATH`). Only a video's worker loads
   it; the app process never does.
-  - mpv gets the film's bytes from memory (`mpv_stream_cb_add_ro`), never a path. Its config,
+  - mpv gets the video's bytes from memory (`mpv_stream_cb_add_ro`), never a path. Its config,
     scripts, `ytdl`, input bindings, playlists, references, ordered chapters and files beside
-    the film (subtitles, audio, cover art) are off, and FFmpeg may open no URL but that stream
+    the video (subtitles, audio, cover art) are off, and FFmpeg may open no URL but that stream
     (`protocol_whitelist`).
   - What the worker says is checked: no message larger than 4 KB, and a message that isn't one
     ends the worker (`src/media/mpv/wire.rs`). Frames come back through memory both processes
     map, two slots of at most 3840×2160, and the app checks what the worker says of a frame
     against its slot before it copies it (`src/media/mpv/frames.rs`). On Linux that memory is
     a sealed `memfd`, which the worker can't shrink under the app's reads.
-  - A worker that dies, or doesn't answer in time (20 s to load the film, 10 s for a command,
+  - A worker that dies, or doesn't answer in time (20 s to load the video, 10 s for a command,
     and while it plays 10 s between two messages), is killed, and the pane offers the system's
     player.
 
@@ -82,7 +82,7 @@ drawn (`src/worker.rs`).
 - No core dump (Unix), no crash dialog (Windows).
 - A request past its time kills it: 20 s for a PDF page, 10 s for a diagram.
 - It exits when its pipe closes, and goes with the view that holds it.
-- A film's worker on Linux, as far as the kernel has it (`src/worker/confine.rs`): it is killed
+- A video's worker on Linux, as far as the kernel has it (`src/worker/confine.rs`): it is killed
   when the app goes, gains no privileges (`no_new_privs`), and Landlock lets it write no file
   but under `/dev` (sound and GPU devices), open no TCP connection and bind no port (kernel 6.7
   on), and signal nothing outside itself (6.12 on). It still reads what you can, and reaches
@@ -224,7 +224,7 @@ That is a trust boundary.
 ### Open in default app
 
 **Open in default app** (**Open in browser** for an HTML file, **Play in the system player** for a
-film) hands a file to the program your system opens it with. GitVolt never uses it to run a
+video) hands a file to the program your system opens it with. GitVolt never uses it to run a
 repository's file. Before anything starts, the core refuses a file the system would execute or
 launch rather than open (`crates/gitvolt-core/src/openers/default_app.rs`):
 
@@ -310,10 +310,10 @@ one.
   its check.
 - **The hardened runtime and its one entitlement.** The app runs under the hardened runtime
   with one entitlement, `com.apple.security.cs.disable-library-validation`
-  (`packaging/macos/GitVolt.entitlements`). Films play through your own libmpv (Homebrew's),
+  (`packaging/macos/GitVolt.entitlements`). Videos play through your own libmpv (Homebrew's),
   which someone else signed, and library validation lets a binary without a Team ID load only
   Apple's libraries. What it costs: a process of GitVolt's may load a library nobody vouched
-  for. The app process never loads libmpv; a film's worker, the same signed binary, loads it
+  for. The app process never loads libmpv; a video's worker, the same signed binary, loads it
   from the paths above. Whatever can replace the libmpv there gets its code run as GitVolt, with
   GitVolt's folder permissions and, once you've let it, its Keychain items.
 - **Windows.** The installers and `GitVolt.exe` aren't signed yet, so SmartScreen warns

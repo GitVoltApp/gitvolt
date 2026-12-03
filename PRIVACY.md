@@ -173,7 +173,7 @@ and **From Gravatar** (on by default).
 These are the images in MR/PR descriptions and comments, and in Markdown files and diffs. A video
 (an image link to an `.mp4`, `.m4v`, `.mov`, `.webm` or `.ogv` file, which GitLab shows as a
 video) follows the same rules, up to 100 MB, and is never cached on disk. It plays from the bytes
-the core fetched (see Films, below).
+the core fetched (see Videos, below).
 
 - **The forge's own hosts:** when the repository has a forge account, the core fetches the image
   automatically.
@@ -221,9 +221,9 @@ your system's default app for it. The browser then loads whatever the page refer
 scripts, fonts, trackers) from wherever it points, outside GitVolt and its rules. GitVolt makes
 no request for it.
 
-### Films
+### Videos
 
-A film in the diff or File View, and a video in rendered Markdown, plays through libmpv, mpv's
+A video in the diff or File View, and a video in rendered Markdown, plays through libmpv, mpv's
 library, when your system has it installed. GitVolt ships none and never downloads one: without
 it, the pane says how to install it (your distribution's package, `brew install mpv`, or mpv's
 own Windows download, a link that opens in your browser; `crates/gitvolt-gpui/src/media/install.rs`).

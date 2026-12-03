@@ -4,7 +4,7 @@
 //! GPUI's renderer. The app never loads libmpv. Here, three threads a film, each asleep until the worker or the pane
 //! wakes it: one starts the worker and reads what it says, one writes what the pane asks, one watches for a worker
 //! that's stopped answering. libmpv is mpv's library, as the system has it installed: nothing of mpv's is shipped
-//! (docs/decisions/gpui-rewrite.md, "Sounds and films"). Without one, or when the worker fails, crashes or hangs, a
+//! (docs/decisions/gpui-rewrite.md, "Sounds and videos"). Without one, or when the worker fails, crashes or hangs, a
 //! film opens in the system's player, as before.
 
 mod ffi;
