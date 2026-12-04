@@ -14,8 +14,34 @@ fn short(sha: &str) -> &str {
     &sha[..sha.len().min(6)]
 }
 
+fn in_graph(v: &GitVolt, tab: u32, sha: &str) -> bool {
+    v.tabs.iter().find(|t| t.id == tab).and_then(|t| t.graph.as_ref()).is_some_and(|g| g.by_sha.contains_key(sha))
+}
+
 impl GitVolt {
     pub(crate) fn mr_compare(
+        &mut self,
+        tab: u32,
+        kind: ForgeKind,
+        mr: ForgeMr,
+        detail: Option<ForgeMrDetail>,
+        cx: &mut Context<Self>,
+    ) {
+        // The tab's review of this MR: its diff refs, read again now, can be newer than the cached detail, so Compare
+        // again lands on the head the forge reports (web: `compareMr`).
+        let reviewing = self
+            .tabs
+            .iter()
+            .find(|t| t.id == tab)
+            .and_then(|t| t.forge.review.as_ref())
+            .is_some_and(|r| r.number == mr.number);
+        if reviewing {
+            return self.review_refresh_then(tab, cx, move |v, cx| v.mr_compare_now(tab, kind, mr, detail, cx));
+        }
+        self.mr_compare_now(tab, kind, mr, detail, cx);
+    }
+
+    fn mr_compare_now(
         &mut self,
         tab: u32,
         kind: ForgeKind,
@@ -34,90 +60,110 @@ impl GitVolt {
         let merged = detail.as_ref().map_or(mr.state, |d| d.mr.state) == MrState::Merged;
         let landed = if merged { detail.as_ref().and_then(|d| d.merged_sha.clone()) } else { None };
         let remote = t.forge.remote.clone();
-        let say = |m: String, v: &mut GitVolt, cx: &mut Context<GitVolt>| {
-            crate::ui::toast::show(m, cx);
-            v.mr_comparing(tab, mr.number, false);
-        };
+        let number = mr.number;
         if let Some(landed) = landed {
-            let in_repo = t.graph.as_ref().is_some_and(|g| g.by_sha.contains_key(&landed));
-            if in_repo {
-                return self.mr_compare_landed(tab, mr.number, landed, noun, cx);
-            }
-            return match remote {
-                Some(remote) => {
-                    let number = mr.number;
-                    self.mr_fetch_then(tab, remote, None, cx, move |v, cx| {
-                        v.mr_compare_landed(tab, number, landed, noun, cx)
-                    })
-                }
-                None => {
-                    self.mr_comparing(tab, mr.number, false);
-                    crate::ui::toast::show(
-                        format!("The {noun} was merged as {}, which isn't in this repository", short(&landed)),
-                        cx,
-                    );
-                }
-            };
-        }
-        let Some(head) = head else { return say(format!("The {noun}'s head isn't known yet"), self, cx) };
-        if t.graph.as_ref().is_some_and(|g| g.by_sha.contains_key(&head)) {
-            return self.mr_compare_with_head(tab, kind, mr, detail, head, session_refs, cx);
-        }
-        // In the repository but older than the loaded window: a deeper one, no network.
-        let (number, repo) = (mr.number, core_repo(tab));
-        let at_head = head.clone();
-        self.forge_ask::<serde_json::Value>(
-            Request::LocateCommit { repo, sha: head.clone() },
-            cx,
-            move |v, answer, cx| {
-                let found = answer.as_ref().is_ok_and(|l| l["found"].as_bool() == Some(true));
-                if found {
-                    let limit = answer.as_ref().ok().and_then(|l| l["limit"].as_u64()).unwrap_or(0) as u32;
-                    v.mr_deepen_then(tab, limit, cx, move |v, cx| {
-                        v.mr_compare_with_head(tab, kind, mr, detail, at_head, session_refs, cx)
-                    });
-                    return;
+            return self.mr_load_in_graph(tab, vec![landed.clone()], cx, move |v, ok, cx| {
+                if ok {
+                    return v.mr_compare_landed(tab, number, landed, noun, cx);
                 }
                 let Some(remote) = remote else {
                     v.mr_comparing(tab, number, false);
+                    let m = format!("The {noun} was merged as {}, which isn't in this repository", short(&landed));
+                    return crate::ui::toast::show(m, cx);
+                };
+                v.mr_fetch_then(tab, remote.clone(), None, cx, move |v, cx| {
+                    v.mr_load_in_graph(tab, vec![landed.clone()], cx, move |v, ok, cx| {
+                        if ok {
+                            return v.mr_compare_landed(tab, number, landed, noun, cx);
+                        }
+                        v.mr_comparing(tab, number, false);
+                        let m = format!("The {noun} was merged as {}, which isn't on {remote}", short(&landed));
+                        crate::ui::toast::show(m, cx);
+                    })
+                })
+            });
+        }
+        let Some(head) = head else {
+            crate::ui::toast::show(format!("The {noun}'s head isn't known yet"), cx);
+            return self.mr_comparing(tab, number, false);
+        };
+        // In the repository but older than the loaded window: a deeper one, no network; else it's fetched.
+        self.mr_load_in_graph(tab, vec![head.clone()], cx, move |v, ok, cx| {
+            if ok {
+                return v.mr_compare_with_head(tab, kind, mr, detail, head, session_refs, cx);
+            }
+            let Some(remote) = remote else {
+                v.mr_comparing(tab, number, false);
+                return crate::ui::toast::show(format!("The {noun}'s commits aren't in this repository"), cx);
+            };
+            let head_arg = (!merged).then(|| json!({ "kind": kind, "number": number }));
+            let from = remote.clone();
+            v.mr_fetch_then(tab, remote, head_arg, cx, move |v, cx| {
+                // Its ref holds the head in the graph while the Compare lasts, no longer.
+                if !merged && let Some(t) = v.tabs.iter_mut().find(|t| t.id == tab) {
+                    t.forge.compare_ref = Some((number, head.clone(), false));
+                }
+                v.mr_load_in_graph(tab, vec![head.clone()], cx, move |v, ok, cx| {
+                    if ok {
+                        return v.mr_compare_with_head(tab, kind, mr, detail, head, session_refs, cx);
+                    }
+                    v.mr_comparing(tab, number, false);
                     crate::ui::toast::show(
-                        format!("The {}'s commits aren't in this repository", mr_name(kind).to_lowercase()),
+                        if merged {
+                            format!("The merged {noun}'s commits aren't on {from}")
+                        } else {
+                            format!("The {noun}'s commits couldn't be fetched from {from}")
+                        },
                         cx,
                     );
-                    return;
-                };
-                let head_arg = (!merged).then(|| json!({ "kind": kind, "number": number }));
-                let (m2, d2, h2, r2) = (mr, detail, at_head, session_refs);
-                let from = remote.clone();
-                let held = !merged;
-                v.mr_fetch_then(tab, remote, head_arg, cx, move |v, cx| {
-                    let there = v
-                        .tabs
-                        .iter()
-                        .find(|t| t.id == tab)
-                        .and_then(|t| t.graph.as_ref())
-                        .is_some_and(|g| g.by_sha.contains_key(&h2));
-                    if there {
-                        if held && let Some(t) = v.tabs.iter_mut().find(|t| t.id == tab) {
-                            t.forge.compare_ref = Some((m2.number, h2.clone(), false));
-                        }
-                        v.mr_compare_with_head(tab, kind, m2, d2, h2, r2, cx);
-                    } else {
-                        v.mr_comparing(tab, number, false);
-                        let noun = mr_name(kind).to_lowercase();
-                        crate::ui::toast::show(
-                            if merged {
-                                format!("The merged {noun}'s commits aren't on {from}")
-                            } else {
-                                format!("The {noun}'s commits couldn't be fetched from {from}")
-                            },
-                            cx,
-                        );
-                        v.mr_release_compare_ref(tab, cx);
+                    v.mr_release_compare_ref(tab, cx);
+                })
+            });
+        });
+    }
+
+    /// Makes the graph hold `shas` without the network: one that's in the repository but older than the loaded window
+    /// gets a deeper window (as Find's "Search older history"). `false`: one isn't in the repository, or isn't
+    /// reachable from the graph's refs (a fetch may bring it) (web: `loadInGraph`).
+    fn mr_load_in_graph(
+        &mut self,
+        tab: u32,
+        shas: Vec<String>,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut GitVolt, bool, &mut Context<GitVolt>) + 'static,
+    ) {
+        let out: Vec<String> = shas.into_iter().filter(|s| !in_graph(self, tab, s)).collect();
+        if out.is_empty() {
+            return then(self, true, cx);
+        }
+        if cfg!(test) {
+            return;
+        }
+        let (api, rt, repo) = (self.api.clone(), self.rt.clone(), core_repo(tab));
+        cx.spawn(async move |this, cx| {
+            let mut limit = Some(0u32);
+            for sha in &out {
+                let req = Request::LocateCommit { repo, sha: sha.clone() };
+                match super::super::ask::<serde_json::Value>(api.clone(), rt.clone(), req).await {
+                    Ok(l) if l["found"].as_bool() == Some(true) => {
+                        limit = limit.map(|m| m.max(l["limit"].as_u64().unwrap_or(0) as u32));
                     }
-                });
-            },
-        );
+                    _ => {
+                        limit = None;
+                        break;
+                    }
+                }
+            }
+            this.update(cx, |v, cx| match limit {
+                None => then(v, false, cx),
+                Some(limit) => v.mr_deepen_then(tab, limit, cx, move |v, cx| {
+                    let ok = out.iter().all(|s| in_graph(v, tab, s));
+                    then(v, ok, cx)
+                }),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn mr_comparing(&mut self, tab: u32, number: u64, on: bool) {
@@ -205,46 +251,50 @@ impl GitVolt {
                 }
             }
             this.update(cx, |v, cx| {
-                v.mr_comparing(tab, number, false);
                 let Some(base) = base else {
+                    v.mr_comparing(tab, number, false);
                     crate::ui::toast::show(format!("The {noun}'s base isn't in this repository: fetch first"), cx);
                     v.mr_release_compare_ref(tab, cx);
                     return;
                 };
-                if !v.mr_compare_commits(tab, &base, &head, cx) {
-                    crate::ui::toast::show(format!("The {noun}'s base isn't in the graph's history"), cx);
-                    v.mr_release_compare_ref(tab, cx);
-                    return;
-                }
-                // The MR's Compare is where its review happens.
-                v.review_start(tab, kind, number, (base, head), cx);
+                v.mr_load_in_graph(tab, vec![base.clone(), head.clone()], cx, move |v, ok, cx| {
+                    v.mr_comparing(tab, number, false);
+                    if !ok || !v.mr_compare_commits(tab, &base, &head, cx) {
+                        crate::ui::toast::show(format!("The {noun}'s base isn't in the graph's history"), cx);
+                        v.mr_release_compare_ref(tab, cx);
+                        return;
+                    }
+                    // The MR's Compare is where its review happens.
+                    v.review_start(tab, kind, number, (base, head), cx);
+                });
             })
             .ok();
         })
         .detach();
     }
 
+    /// A merged MR's Compare: the commit it landed as on its target with its first parent, the MR's changes as they
+    /// went in. `landed` is in the graph.
     fn mr_compare_landed(&mut self, tab: u32, number: u64, landed: String, noun: String, cx: &mut Context<Self>) {
-        self.mr_comparing(tab, number, false);
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
-        let Some(g) = t.graph.as_ref() else { return };
-        let Some(row) = g.by_sha.get(&landed).copied() else {
-            crate::ui::toast::show(
-                format!("The {noun} was merged as {}, which isn't in this repository", short(&landed)),
-                cx,
-            );
-            return;
-        };
-        let Some(parent) = g.rows[row].parents.first().map(|p| p.to_string()) else {
+        let parent = t
+            .graph
+            .as_ref()
+            .and_then(|g| g.by_sha.get(&landed).and_then(|&row| g.rows[row].parents.first().map(|p| p.to_string())));
+        let Some(parent) = parent else {
+            self.mr_comparing(tab, number, false);
             crate::ui::toast::show(
                 format!("{}, the {noun}'s merge, has no parent to compare with", short(&landed)),
                 cx,
             );
             return;
         };
-        if !self.mr_compare_commits(tab, &parent, &landed, cx) {
-            crate::ui::toast::show(format!("The {noun}'s merge isn't in the graph's history"), cx);
-        }
+        self.mr_load_in_graph(tab, vec![parent.clone(), landed.clone()], cx, move |v, ok, cx| {
+            v.mr_comparing(tab, number, false);
+            if !ok || !v.mr_compare_commits(tab, &parent, &landed, cx) {
+                crate::ui::toast::show(format!("The {noun}'s merge isn't in the graph's history"), cx);
+            }
+        });
     }
 
     /// As clicking the base then Ctrl+clicking the head; whether both are in the graph.

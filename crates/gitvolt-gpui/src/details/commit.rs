@@ -356,6 +356,11 @@ pub(crate) fn avatar(name: &SharedString, email: &str, size: f32) -> Div {
             .bg(theme::avatar_backdrop())
             .child(img(picture).size(px(size)).rounded_full());
     }
+    initials_avatar(name, email, size)
+}
+
+/// Initials on the lane colour the email picks.
+pub(crate) fn initials_avatar(name: &SharedString, email: &str, size: f32) -> Div {
     let lane = crate::model::avatar_lane(name, email, 10);
     div()
         .flex()

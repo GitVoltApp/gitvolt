@@ -630,6 +630,7 @@ impl GitVolt {
             }
             // The last tab on it stops watching.
             if !self.tabs.iter().any(|t| core_repo(t.id) == core_repo(tab.id) && !t.is_open_tab()) {
+                crate::forge::forget_picker_answers(core_repo(tab.id));
                 let api = self.api.clone();
                 self.rt.spawn(async move {
                     api.dispatch(Request::UnwatchRepo { repo: crate::app::core_repo(tab.id) }).await

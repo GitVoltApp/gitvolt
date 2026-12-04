@@ -41,6 +41,8 @@ pub(crate) struct CreateUi {
     title: Option<Entity<TextInput>>,
     description: Option<Entity<MarkdownField>>,
     stats: Option<(u64, u64, u64)>,
+    /// The counts are being read: `stats` is the last answer's.
+    counting: bool,
     commits: Vec<(String, String)>,
     commits_open: bool,
     stats_for: Option<(String, String)>,

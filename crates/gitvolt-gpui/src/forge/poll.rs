@@ -212,7 +212,8 @@ pub(crate) struct Poller {
 }
 
 fn fetch_interval_ms(v: &GitVolt) -> u64 {
-    v.settings["fetchIntervalSecs"].as_u64().unwrap_or(60).saturating_mul(1000)
+    let secs = crate::feedback::clamp_fetch_interval(v.settings["fetchIntervalSecs"].as_f64().unwrap_or(60.));
+    u64::from(secs) * 1000
 }
 
 fn tab_forge(v: &mut GitVolt, tab: u32) -> Option<&mut store::TabForge> {
@@ -478,7 +479,8 @@ impl GitVolt {
         cx.spawn(async move |_, cx| refresh_mr(&weak, tab, number, cx).await).detach();
     }
 
-    /// A hover card's detail: unless one younger than `DETAIL_MAX_AGE_MS` is loaded; one request at a time.
+    /// A hover card's detail, the lighter one (no subscription, the list's pipeline): unless one younger than
+    /// `DETAIL_MAX_AGE_MS` is loaded; one request at a time.
     pub(crate) fn forge_load_detail(&mut self, tab: u32, number: u64, cx: &mut Context<Self>) {
         let Some(f) = tab_forge(self, tab) else { return };
         if f.loading.contains(&number) || f.fresh_at.get(&number).is_some_and(|at| now_ms() - at < DETAIL_MAX_AGE_MS) {
@@ -487,15 +489,18 @@ impl GitVolt {
         f.loading.push(number);
         let epoch = f.write_epoch;
         self.forge_ask::<Fresh<ForgeMrDetail>>(
-            Request::ForgeMrDetail { repo: core_repo(tab), number },
+            Request::ForgeMrCard { repo: core_repo(tab), number },
             cx,
             move |v, answer, _| {
                 let Some(f) = tab_forge(v, tab) else { return };
                 f.loading.retain(|n| *n != number);
                 f.fresh_at.insert(number, now_ms());
                 match answer {
-                    Ok(d) if f.write_epoch == epoch => {
+                    Ok(mut d) if f.write_epoch == epoch => {
                         f.detail_errors.remove(&number);
+                        if d.value.subscribed.is_none() {
+                            d.value.subscribed = f.details.get(&number).and_then(|had| had.subscribed);
+                        }
                         f.details.insert(number, d.value);
                     }
                     Ok(_) => {}

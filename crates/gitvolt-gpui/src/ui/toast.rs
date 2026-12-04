@@ -127,6 +127,12 @@ fn hold(hovered: bool, cx: &mut App) {
     }
 }
 
+/// The toast shown now, to say it again with more.
+pub(crate) fn current(cx: &App) -> Option<(SharedString, Options)> {
+    let t = &Ui::get(cx).toast;
+    t.message.clone().map(|m| (m, t.options.clone()))
+}
+
 pub(crate) fn message(cx: &App) -> Option<SharedString> {
     Ui::get(cx).toast.message.clone()
 }

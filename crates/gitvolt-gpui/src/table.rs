@@ -287,7 +287,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                     };
                     let painter = graph.clone();
                     let picture = if row.kind == NodeKind::Commit {
-                        crate::avatars::image_for(&row.email, &row.author)
+                        crate::avatars::image_for_row(&row.email, &row.author)
                     } else {
                         None
                     };

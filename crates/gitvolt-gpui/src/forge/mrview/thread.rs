@@ -7,6 +7,7 @@ use gpui::*;
 mod actions;
 mod view;
 
+pub(crate) use actions::ReactWrite;
 pub(crate) use view::{activity, description, rel_time, reply_box, thread_in_diff};
 
 /// A body over this renders as plain text.
@@ -263,6 +264,39 @@ mod tests {
                 assert_eq!(open(v).as_deref(), Some("n2"));
                 let search = STATE_SEARCH.with_borrow(|s| s.clone()).expect("its search");
                 assert!(search.read(cx).focus.is_focused(window));
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn a_notes_reaction_writes_go_one_after_the_other(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let thread: ForgeDiscussion = serde_json::from_value(serde_json::json!({
+            "id": "d1", "resolvable": false, "resolved": false,
+            "notes": [{ "id": "n1", "author": { "id": 1, "username": "ada", "name": "Ada" }, "body": "hi",
+                        "createdAt": 0, "system": false, "position": null }],
+        }))
+        .unwrap();
+        window
+            .update(&mut vcx, |v, _, cx| {
+                v.tabs[0].forge.me = Some("ada".into());
+                v.tabs[0].forge.discussions.insert(7, vec![thread]);
+                let mine = |v: &crate::app::GitVolt| v.tabs[0].forge.discussions[&7][0].notes[0].reactions.clone();
+                let queued =
+                    |v: &crate::app::GitVolt| v.tabs[0].forge.react_queues.get(&(7, "n1".into())).map(|q| q.len());
+                v.mr_toggle_reaction(1, 7, "d1".into(), "n1".into(), "heart".into(), cx);
+                v.mr_toggle_reaction(1, 7, "d1".into(), "n1".into(), "heart".into(), cx);
+                assert!(mine(v).is_empty(), "both shown at once");
+                assert_eq!(queued(v), Some(2), "the second waits for the first's answer");
+                let first = v.tabs[0].forge.react_queues[&(7, "n1".into())][0].clone();
+                let heart = toggled(&[], "heart", true, Some("ada"));
+                v.mr_reacted(1, 7, "n1", &first, Ok(heart.clone()), cx);
+                assert_eq!(mine(v), heart, "the forge's answer goes in");
+                assert_eq!(queued(v), Some(1));
+                let second = v.tabs[0].forge.react_queues[&(7, "n1".into())][0].clone();
+                v.mr_reacted(1, 7, "n1", &second, Err("no".into()), cx);
+                assert_eq!(mine(v), heart, "refused: that change alone is undone");
+                assert_eq!(queued(v), None);
             })
             .unwrap();
     }

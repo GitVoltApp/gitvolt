@@ -422,13 +422,24 @@ impl GitVolt {
 
     /// The user's drafts every time, the diff's refs and commentable lines once per set of refs. A failure is the session's `error`, what's shown stays. An answer that may predate a write's is dropped (web: `refreshReview`).
     pub(crate) fn review_refresh(&mut self, tab: u32, cx: &mut Context<Self>) {
-        let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
-        let Some(s) = t.forge.review.as_ref() else { return };
-        let (number, epoch, seen) = (s.number, t.forge.write_epoch, t.forge.review_refs.clone());
+        self.review_refresh_then(tab, cx, |_, _| {});
+    }
+
+    /// `review_refresh`, then `then`, whatever the answer.
+    pub(crate) fn review_refresh_then(
+        &mut self,
+        tab: u32,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut GitVolt, &mut Context<GitVolt>) + 'static,
+    ) {
+        let asking = self.tabs.iter().find(|t| t.id == tab).and_then(|t| {
+            t.forge.review.as_ref().map(|s| (s.number, t.forge.write_epoch, t.forge.review_refs.clone()))
+        });
+        let Some((number, epoch, seen)) = asking else { return then(self, cx) };
         let (api, rt, repo) = (self.api.clone(), self.rt.clone(), core_repo(tab));
         let weak = cx.weak_entity();
         if cfg!(test) {
-            return;
+            return then(self, cx);
         }
         cx.spawn(async move |_, cx| {
             let state =
@@ -446,33 +457,49 @@ impl GitVolt {
                 }
             }
             weak.update(cx, |v, cx| {
-                let Some(t) = v.tabs.iter_mut().find(|t| t.id == tab) else { return };
-                if t.forge.write_epoch != epoch {
-                    return;
-                }
-                let Some(cur) = t.forge.review.as_mut().filter(|r| r.number == number) else { return };
-                match state {
-                    Err(e) => cur.error = Some(e),
-                    Ok(state) => {
-                        cur.drafts = state.drafts;
-                        cur.pending_review = state.pending_review;
-                        cur.can_draft = state.can_draft;
-                        cur.error = diff_error;
-                        cur.loaded = true;
-                        if let Some(d) = diff {
-                            t.forge.review_refs = asked;
-                            cur.files = d.files.iter().map(|f| (f.path.clone(), commentable_index(f))).collect();
-                            cur.diff_head = Some(d.refs.head_sha.clone());
-                            cur.refs = Some(d.refs);
-                        }
-                    }
-                }
-                v.review_settle(tab, cx);
-                cx.notify();
+                v.review_refreshed(tab, number, epoch, asked, state, diff, diff_error, cx);
+                then(v, cx);
             })
             .ok();
         })
         .detach();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn review_refreshed(
+        &mut self,
+        tab: u32,
+        number: u64,
+        epoch: u64,
+        asked: Option<String>,
+        state: Result<ReviewDrafts, String>,
+        diff: Option<ReviewDiff>,
+        diff_error: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
+        if t.forge.write_epoch != epoch {
+            return;
+        }
+        let Some(cur) = t.forge.review.as_mut().filter(|r| r.number == number) else { return };
+        match state {
+            Err(e) => cur.error = Some(e),
+            Ok(state) => {
+                cur.drafts = state.drafts;
+                cur.pending_review = state.pending_review;
+                cur.can_draft = state.can_draft;
+                cur.error = diff_error;
+                cur.loaded = true;
+                if let Some(d) = diff {
+                    t.forge.review_refs = asked;
+                    cur.files = d.files.iter().map(|f| (f.path.clone(), commentable_index(f))).collect();
+                    cur.diff_head = Some(d.refs.head_sha.clone());
+                    cur.refs = Some(d.refs);
+                }
+            }
+        }
+        self.review_settle(tab, cx);
+        cx.notify();
     }
 
     /// Ends the session once nothing keeps it; else notes its MR merged or closed under pending drafts (web: `settleReview`).

@@ -13,6 +13,14 @@ use gitvolt_core::forge::types::{
 use gpui::prelude::*;
 use gpui::*;
 
+/// A reaction write waiting its turn on its note.
+#[derive(Debug, Clone)]
+pub(crate) struct ReactWrite {
+    discussion: String,
+    name: String,
+    on: bool,
+}
+
 impl GitVolt {
     /// A file of the shown compare, at a note's line; or as soon as its files are read.
     pub(crate) fn open_compare_file_at(
@@ -35,7 +43,10 @@ impl GitVolt {
                     self.with_diff(cx, |d| d.pending_line = Some(l.saturating_sub(1)));
                 }
             }
-            None => crate::ui::toast::show(format!("{path} isn't changed in this merge request any more"), cx),
+            None => {
+                let noun = crate::forge::text::mr_name(t.forge.kind.unwrap_or(ForgeKind::GitLab)).to_lowercase();
+                crate::ui::toast::show(format!("{path} isn't changed in this {noun} any more"), cx)
+            }
         }
     }
 
@@ -87,7 +98,8 @@ impl GitVolt {
         cx.notify();
     }
 
-    /// Shown at once, then sent; the forge's answer replaces it, a refusal puts it back and a toast says why (web: `toggleReaction`).
+    /// Shown at once, then sent; the forge's answer replaces it, a refusal puts it back and a toast says why. A note's
+    /// writes go one after the other, so two quick clicks can't cross (web: `toggleReaction`).
     pub(super) fn mr_toggle_reaction(
         &mut self,
         tab: u32,
@@ -102,31 +114,59 @@ impl GitVolt {
         let on = !before.iter().any(|r| r.name == name && r.mine);
         let next = toggled(&before, &name, on, me.as_deref());
         self.mr_note_mut(tab, number, &discussion, &id, |n| n.reactions = next);
-        let note = NoteRef { discussion: discussion.clone(), note: id.clone() };
-        let (d2, id2, name2) = (discussion, id, name.clone());
-        self.forge_ask::<Vec<ForgeReaction>>(
-            Request::ForgeReact { repo: core_repo(tab), number, note, name, on },
-            cx,
-            move |v, answer, cx| match answer {
-                Ok(r) => {
-                    v.forge_written(tab, cx);
-                    v.mr_note_mut(tab, number, &d2, &id2, |n| n.reactions = r);
-                }
-                Err(e) => {
-                    // Refused: this one change undone, whatever else changed meanwhile.
-                    let now = v.mr_note_mut(tab, number, &d2, &id2, |n| n.reactions.clone()).unwrap_or_default();
-                    let back = toggled(&now, &name2, !on, me.as_deref());
-                    v.mr_note_mut(tab, number, &d2, &id2, |n| n.reactions = back);
-                    crate::ui::toast::show_error(
-                        format!(
-                            "{}: {e}",
-                            if on { "Couldn't add the reaction" } else { "Couldn't remove the reaction" }
-                        ),
-                        cx,
-                    );
-                }
-            },
-        );
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
+        let queue = t.forge.react_queues.entry((number, id.clone())).or_default();
+        queue.push_back(ReactWrite { discussion, name, on });
+        if queue.len() == 1 {
+            self.mr_react_next(tab, number, id, cx);
+        }
+    }
+
+    /// The note's first queued reaction write, sent; the next one once it's answered.
+    fn mr_react_next(&mut self, tab: u32, number: u64, id: String, cx: &mut Context<Self>) {
+        let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
+        let Some(w) = t.forge.react_queues.get(&(number, id.clone())).and_then(|q| q.front()).cloned() else { return };
+        let note = NoteRef { discussion: w.discussion.clone(), note: id.clone() };
+        let req = Request::ForgeReact { repo: core_repo(tab), number, note, name: w.name.clone(), on: w.on };
+        self.forge_ask::<Vec<ForgeReaction>>(req, cx, move |v, answer, cx| {
+            v.mr_reacted(tab, number, &id, &w, answer, cx);
+            v.mr_react_next(tab, number, id, cx);
+        });
+    }
+
+    /// A reaction write's answer: the forge's list goes in, or, refused, this one change is undone, whatever else changed
+    /// meanwhile; then it leaves the note's queue.
+    pub(super) fn mr_reacted(
+        &mut self,
+        tab: u32,
+        number: u64,
+        id: &str,
+        w: &ReactWrite,
+        answer: Result<Vec<ForgeReaction>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let me = self.tabs.iter().find(|t| t.id == tab).and_then(|t| t.forge.me.clone());
+        match answer {
+            Ok(r) => {
+                self.forge_written(tab, cx);
+                self.mr_note_mut(tab, number, &w.discussion, id, |n| n.reactions = r);
+            }
+            Err(e) => {
+                let now = self.mr_note_mut(tab, number, &w.discussion, id, |n| n.reactions.clone()).unwrap_or_default();
+                let back = toggled(&now, &w.name, !w.on, me.as_deref());
+                self.mr_note_mut(tab, number, &w.discussion, id, |n| n.reactions = back);
+                let failure = if w.on { "Couldn't add the reaction" } else { "Couldn't remove the reaction" };
+                crate::ui::toast::show_error(format!("{failure}: {e}"), cx);
+            }
+        }
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab)
+            && let Some(q) = t.forge.react_queues.get_mut(&(number, id.to_string()))
+        {
+            q.pop_front();
+            if q.is_empty() {
+                t.forge.react_queues.remove(&(number, id.to_string()));
+            }
+        }
     }
 
     /// Shown at once, put back (with the forge's reason) if refused (web: `resolveThread`).

@@ -155,7 +155,7 @@ impl GitVolt {
         let (field, _) = self.mr_composer(tab, number, cx);
         let panel = crate::ui::Ui::get(cx).anchor(PENDING_PANEL);
         let Some(ui) = self.mr_ui(tab, number) else { return };
-        ui.mode = if !pending && ui.mode == Mode::Review { Mode::None } else { Mode::Review };
+        ui.set_mode(if !pending && ui.mode == Mode::Review { Mode::None } else { Mode::Review });
         // The pending review's panel scrolls into view (web: `scrollIntoView({ block: 'nearest' })`).
         if let (true, Some(b), view) = (pending, panel, ui.scroll.bounds()) {
             let y = nearest_offset(
@@ -226,7 +226,7 @@ impl GitVolt {
         let done = move |v: &mut GitVolt, message: String, cx: &mut Context<GitVolt>| {
             if let Some(ui) = v.mr_ui(tab, number) {
                 ui.review.sent = None;
-                ui.mode = Mode::None;
+                ui.set_mode(Mode::None);
                 if let Some(i) = ui.review.input.clone() {
                     i.update(cx, |i, cx| i.set_text("", cx));
                 }
@@ -341,8 +341,7 @@ impl GitVolt {
             busy: false,
             open_labels: labels,
         });
-        ui.mode = Mode::Edit;
-        ui.scroll.set_offset(point(px(0.), px(0.)));
+        ui.set_mode(Mode::Edit);
         cx.notify();
     }
 
@@ -395,8 +394,7 @@ impl GitVolt {
                             detail.description = d;
                         }
                         if let Some(ui) = v.mr_ui(tab, number) {
-                            ui.mode = Mode::None;
-                            ui.edit = None;
+                            ui.set_mode(Mode::None);
                         }
                     }
                 }
@@ -536,8 +534,7 @@ pub(super) fn status_actions(
                         let editing = v.mr_ui(tab, number).is_some_and(|u| u.mode == Mode::Edit);
                         if editing {
                             if let Some(ui) = v.mr_ui(tab, number) {
-                                ui.mode = Mode::None;
-                                ui.edit = None;
+                                ui.set_mode(Mode::None);
                             }
                             cx.notify();
                         } else {
@@ -976,7 +973,7 @@ pub(crate) fn review_composer(
         d.on_click(cx.listener(move |v, _, _, cx| {
             clear.update(cx, |i, cx| i.set_text("", cx));
             if !keep && let Some(ui) = v.mr_ui(tab, number) {
-                ui.mode = Mode::None;
+                ui.set_mode(Mode::None);
             }
             cx.notify();
         }))
@@ -1071,8 +1068,7 @@ fn edit_form(
     let cancel = mr_button("mr-edit-cancel", true).px(px(14.)).py(px(5.)).text_size(px(13.)).child("Cancel").on_click(
         cx.listener(move |v, _, _, cx| {
             if let Some(ui) = v.mr_ui(tab, number) {
-                ui.mode = Mode::None;
-                ui.edit = None;
+                ui.set_mode(Mode::None);
             }
             cx.notify();
         }),
@@ -1091,8 +1087,7 @@ fn edit_form(
         .on_key_down(cx.listener(move |v, e: &KeyDownEvent, _, cx| {
             if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
                 if let Some(ui) = v.mr_ui(tab, number) {
-                    ui.mode = Mode::None;
-                    ui.edit = None;
+                    ui.set_mode(Mode::None);
                 }
                 cx.stop_propagation();
                 cx.notify();

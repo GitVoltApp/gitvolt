@@ -132,11 +132,22 @@ impl GitVolt {
         let tip = if open { mr.head_sha.clone() } else { None };
         let base_ref =
             t.forge.remote.as_ref().filter(|_| open).map(|r| format!("refs/remotes/{r}/{}", mr.target_branch));
-        let print = t.graph.as_ref().map_or(0, |g| g.rows.len() as u64);
+        // What a fetch changes and a status reload doesn't: the commit rows and where the target's ref is (web:
+        // `graphFingerprint`).
+        let print = {
+            let rows = t.graph.as_ref().map(|g| g.rows.iter().filter(|r| r.wip.is_none()));
+            let (n, first) = rows.map_or((0, None), |mut r| {
+                let first = r.next().map(|r| r.id.clone());
+                (r.count() + first.is_some() as usize, first)
+            });
+            let at = t.forge.remote.as_deref().and_then(|r| remote_tip(t, r, &mr.target_branch));
+            format!("{n}\0{}\0{}", first.unwrap_or_default(), at.unwrap_or_default())
+        };
         let (Some(tip), Some(base_ref)) = (tip, base_ref) else {
             if let Some(ui) = self.mr_ui(tab, number) {
                 ui.stats = RangeState::None;
                 ui.stats_for = None;
+                ui.rechecking = false;
             }
             return;
         };
@@ -145,8 +156,10 @@ impl GitVolt {
         if ui.stats_for.as_ref() == Some(&key) {
             return;
         }
+        // The same range asked again (Check again, or the graph changed): what's shown stays until the answer.
+        let same = ui.rechecking || ui.stats_for.as_ref().is_some_and(|(t, b, _)| *t == key.0 && *b == key.1);
         ui.stats_for = Some(key);
-        if ui.stats == RangeState::None {
+        if !same {
             ui.stats = RangeState::Loading;
         }
         let (api, rt, repo) = (self.api.clone(), self.rt.clone(), core_repo(tab));
@@ -374,11 +387,14 @@ fn branch_card(
                     d.child(crate::commit_box::spinner("mr-flow-spin", 12., theme::text_disabled()))
                 })
                 .on_click(cx.listener(move |v, _, _, cx| {
-                    if let Some(ui) = v.mr_ui(tab, number) {
-                        ui.rechecking = true;
-                        ui.stats_for = None;
+                    let Some(ui) = v.mr_ui(tab, number) else { return };
+                    if ui.rechecking {
+                        return;
                     }
+                    ui.rechecking = true;
+                    ui.stats_for = None;
                     v.mr_recount(tab, number, cx);
+                    cx.notify();
                 })),
         )
         .into_any_element()

@@ -645,7 +645,7 @@ Known, in the area that's there:
   - Rendered bodies are `crate::md`'s, with its differences above. The text gutter of a commented diff is 98 px wide against Monaco's 116; a card is a block over a blank row of the scroller, not a Monaco zone. Comments on a rendered Markdown diff's blocks aren't here: its source view takes them.
   - A suggestion's Apply is at the end of its caption, as the web's, laid over the rendered body where the body's layout put the block (`MdView::set_heads`); lines that moved since say so on the click, not by greying it first. In a pending comment's preview a suggestion shows only what it adds.
   - Tab in a flyout and on review cards walks the controls in view by a ring, and Enter or Space presses the one it's on, instead of moving real focus; PageUp and PageDown scroll, so what's out of view is a page away. A flyout's scrollbar is a thumb that shows where you are; the wheel moves it, a drag doesn't.
-  - A people cap learned from a refusal (`learnLimit`) isn't kept for the session: the project's limits are read as on the web, and the refusal is the toast. Create's Template asking to replace edited text says so in a toast, and choosing it again replaces it. Create stack MRs is a modal, as the web's. Push stack's server warnings inside the after-merge flow show in its own toast only for that moment.
+  - Create's Template asking to replace edited text says so in a toast, and choosing it again replaces it. Create stack MRs is a modal, as the web's. Push stack's server warnings inside the after-merge flow show in its own toast only for that moment.
   - An MR/PR card's long title wraps beside its state chip, where the web's runs on under it.
   - The + Add search takes the wheel, as every anchored popover here takes a press outside ("Popovers"), so the flyout
     doesn't scroll under it and the web's closing when its button moves has nothing to follow; a window resize closes
@@ -750,6 +750,8 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
 - **Closing a tab with unsaved edits in the background** (its ✕, a middle click, the tab menu's, a group's) shows it
   and asks with Save too: each tab keeps its open file's editor. The web's has one editor, the shown tab's, so for a
   hidden one it offers only Discard edits.
+- **A forge token kept in a file** (Settings › Accounts) says how to secure it on this system: Windows Credential
+  Manager, the login keychain on macOS, a Secret Service on Linux. The web's gives Linux's advice everywhere.
 
 ## Dependency
 

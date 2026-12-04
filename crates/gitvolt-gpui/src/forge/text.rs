@@ -130,6 +130,15 @@ pub(crate) fn branches_parts(mr: &ForgeMr) -> (String, String) {
     )
 }
 
+/// `host` without its `:port`, lowercased: an account on `h:8443` gives its projects the host `h:8443`, while a remote's
+/// comes port-less from its URL (web: `hostName`).
+pub(crate) fn host_name(h: &str) -> String {
+    h.rsplit_once(':')
+        .filter(|(_, p)| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(h, |(a, _)| a)
+        .to_lowercase()
+}
+
 /// The host a typed `input` names, as the core's `normalize_host` reads it.
 pub(crate) fn bare_host(input: &str) -> String {
     let s = input.trim();

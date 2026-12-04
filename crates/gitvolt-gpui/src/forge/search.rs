@@ -36,6 +36,12 @@ pub(super) fn clear_cache() {
     CACHE.with(|c| c.borrow_mut().clear());
 }
 
+/// The last tab on a repository closed: its answers go.
+pub(crate) fn forget_repo(repo: u32) {
+    let prefix = format!("{repo}\0");
+    CACHE.with(|c| c.borrow_mut().retain(|k, _| !k.starts_with(&prefix)));
+}
+
 fn peek(key: &str) -> Option<(Vec<SearchOption>, bool)> {
     CACHE.with(|c| c.borrow().get(key).map(|(at, v)| (v.clone(), at.elapsed() > STALE)))
 }
@@ -266,7 +272,7 @@ impl Render for SearchPop {
             if let Some(c) = o.color.as_deref().and_then(colour_of) {
                 row = row.child(div().flex_none().size(px(10.)).mr(px(6.)).rounded_full().bg(c));
             }
-            row = row.child(div().min_w_0().truncate().child(o.label.clone()));
+            row = row.child(div().min_w_0().truncate().child(crate::md::emoji::emojify(&o.label)));
             if let Some(d) = &o.detail {
                 row = row.child(div().flex_none().ml(px(6.)).text_color(theme::text_secondary()).child(d.clone()));
             }
@@ -425,6 +431,19 @@ pub(super) fn open(
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn a_closed_repositorys_answers_go_and_no_other() {
+        let put = |repo: u32| {
+            let key = Source::People { repo, remote: "origin".into() }.key("");
+            CACHE.with(|c| c.borrow_mut().insert(key, (Instant::now(), Vec::new())));
+        };
+        put(1);
+        put(11);
+        forget_repo(1);
+        assert!(peek(&Source::People { repo: 1, remote: "origin".into() }.key("")).is_none());
+        assert!(peek(&Source::People { repo: 11, remote: "origin".into() }.key("")).is_some());
+    }
 
     #[gpui::test]
     fn the_first_esc_closes_the_list_the_second_the_panel(cx: &mut TestAppContext) {

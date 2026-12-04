@@ -92,7 +92,7 @@ pub(crate) struct MrUi {
     folds: HashMap<String, bool>,
     pub(crate) reaction_picker: Option<thread::PickerAt>,
     stats: RangeState,
-    stats_for: Option<(String, String, u64)>,
+    stats_for: Option<(String, String, String)>,
     commits_open: bool,
     comparing: bool,
     rechecking: bool,
@@ -101,6 +101,24 @@ pub(crate) struct MrUi {
     pub(crate) edit: Option<actions::EditUi>,
     pub(crate) merge: merge::MergeUi,
     pub(crate) picker: Option<people::Pop>,
+    /// Where the view was scrolled when Edit opened.
+    edit_was: Option<Point<Pixels>>,
+}
+
+impl MrUi {
+    /// Edit starts at the top (the form); leaving it drops the form and puts the scroll back (web: `MrBody`).
+    fn set_mode(&mut self, mode: Mode) {
+        if mode == Mode::Edit && self.mode != Mode::Edit {
+            self.edit_was = Some(self.scroll.offset());
+            self.scroll.set_offset(point(px(0.), px(0.)));
+        } else if mode != Mode::Edit && self.mode == Mode::Edit {
+            self.edit = None;
+            if let Some(at) = self.edit_was.take() {
+                self.scroll.set_offset(at);
+            }
+        }
+        self.mode = mode;
+    }
 }
 
 impl Default for MrUi {
@@ -129,6 +147,7 @@ impl Default for MrUi {
             edit: None,
             merge: Default::default(),
             picker: None,
+            edit_was: None,
         }
     }
 }
@@ -750,8 +769,7 @@ impl GitVolt {
                 return;
             }
             if ui.mode == Mode::Edit {
-                ui.mode = Mode::None;
-                ui.edit = None;
+                ui.set_mode(Mode::None);
                 cx.notify();
                 return;
             }
@@ -764,6 +782,51 @@ impl GitVolt {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn leaving_edit_puts_the_scroll_back() {
+        let mut ui = MrUi::default();
+        ui.scroll.set_offset(point(px(0.), px(-300.)));
+        ui.set_mode(Mode::Edit);
+        assert_eq!(ui.scroll.offset().y, px(0.), "the form, at the top");
+        ui.set_mode(Mode::None);
+        assert_eq!(ui.scroll.offset().y, px(-300.));
+        assert!(ui.edit.is_none());
+    }
+
+    #[gpui::test]
+    fn the_same_range_asked_again_keeps_what_it_says(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let mr: ForgeMr = serde_json::from_value(serde_json::json!({
+            "number": 7, "title": "T", "state": "open", "sourceBranch": "x", "targetBranch": "main", "sourceProject": "g/p", "targetProject": "g/p",
+            "author": {"id": 1, "username": "ada", "name": "Ada", "avatarUrl": null, "email": null, "webUrl": ""},
+            "webUrl": "", "updatedAt": 0, "createdAt": 0, "labels": [], "labelColors": {}, "headSha": "abc", "review": {"decision": "none", "approvals": 0, "approvalsRequired": null, "reviews": []}, "pipeline": null, "conflicts": null,
+        }))
+        .unwrap();
+        window
+            .update(&mut vcx, |v, _, cx| {
+                v.tabs[0].forge.remote = Some("origin".into());
+                v.tabs[0].forge.by_ref.insert("refs/remotes/origin/x".into(), mr);
+                v.tabs[0].mr_views.insert(7, MrUi { stats: RangeState::None, ..Default::default() });
+                let stats = |v: &mut GitVolt| v.mr_ui(1, 7).unwrap().stats.clone();
+                // Check again: the "not in this repository" text stays while it asks.
+                v.mr_ui(1, 7).unwrap().rechecking = true;
+                v.mr_recount(1, 7, cx);
+                assert_eq!(stats(v), RangeState::None);
+                // The graph changed under the same range: the same.
+                let ui = v.mr_ui(1, 7).unwrap();
+                ui.rechecking = false;
+                ui.stats_for = ui.stats_for.take().map(|(t, b, _)| (t, b, "before".into()));
+                v.mr_recount(1, 7, cx);
+                assert_eq!(stats(v), RangeState::None);
+                // Another range counts afresh.
+                let ui = v.mr_ui(1, 7).unwrap();
+                ui.stats_for = ui.stats_for.take().map(|(_, b, p)| ("older".into(), b, p));
+                v.mr_recount(1, 7, cx);
+                assert_eq!(stats(v), RangeState::Loading);
+            })
+            .unwrap();
+    }
 
     #[test]
     fn its_width_keeps_the_graph_usable() {

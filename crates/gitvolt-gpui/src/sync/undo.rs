@@ -81,6 +81,7 @@ impl GitVolt {
             });
             return;
         }
+        self.after_remotes_changed(&label, cx);
         let note = match out["note"].as_str() {
             Some(n) => format!(" ({n})"),
             None => String::new(),
@@ -102,6 +103,13 @@ impl GitVolt {
             },
             cx,
         );
+    }
+
+    /// A remote's removal undone or redone: the forge mapping and the main remote are read again at once.
+    fn after_remotes_changed(&mut self, label: &str, cx: &mut Context<Self>) {
+        if label.starts_with("remove remote ") {
+            self.forge_accounts_changed(cx);
+        }
     }
 
     /// Toolbar Undo, Ctrl+Z and the palette's.
@@ -135,9 +143,11 @@ impl GitVolt {
         let (repo, worktree) = (ctx.repo, ctx.worktree.clone());
         let w = Write::new(&ctx, move |asked| call("redo", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "entry": top, "confirmAutostash": asked.autostash, "withoutIndex": asked.without_index })))
             .origin(origin)
-            .on_success(|_, out, cx| {
+            .on_success(|this, out, cx| {
                 if out["status"] == "done" {
-                    toast::show(format!("Redid {}", out["label"].as_str().unwrap_or_default()), cx);
+                    let label = out["label"].as_str().unwrap_or_default();
+                    this.after_remotes_changed(label, cx);
+                    toast::show(format!("Redid {label}"), cx);
                 }
             })
             .on_end(move |this, _, _| this.end_once(repo, &key));

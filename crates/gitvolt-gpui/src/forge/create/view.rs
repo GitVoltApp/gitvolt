@@ -655,31 +655,38 @@ fn create_form(
             remote_opts,
             on_remote(false),
         )));
+    let bold = |n: String, word: &'static str| {
+        div()
+            .flex()
+            .gap(px(3.))
+            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text_normal()).child(n))
+            .child(word)
+    };
+    let commits = |n: u64| bold(n.to_string(), if n == 1 { "commit" } else { "commits" });
+    // The graph's list, else the first commit's count when the graph can't list them.
+    let count = if ui.commits.is_empty() {
+        c.first_commit.as_ref().map(|f| u64::from(f.count))
+    } else {
+        Some(ui.commits.len() as u64)
+    };
     let counts: AnyElement = match ui.stats {
-        None => div()
-            .text_color(theme::text_disabled())
-            .child(format!("{}/{} isn't fetched: no counts yet", d.target_remote, d.target_branch))
+        _ if ui.counting => div().text_color(theme::text_disabled()).child("Counting…").into_any_element(),
+        None => match count {
+            Some(n) => div().flex().child(commits(n)).into_any_element(),
+            None => div()
+                .text_color(theme::text_disabled())
+                .child(format!("{}/{} isn't fetched: no counts yet", d.target_remote, d.target_branch))
+                .into_any_element(),
+        },
+        Some((files, added, deleted)) => div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .when_some(count, |e, n| e.child(commits(n)))
+            .child(bold(files.to_string(), if files == 1 { "file" } else { "files" }))
+            .child(div().text_color(theme::green()).child(format!("+{added}")))
+            .child(div().text_color(theme::red()).child(format!("−{deleted}")))
             .into_any_element(),
-        Some((files, added, deleted)) => {
-            let bold = |n: String, word: &'static str| {
-                div()
-                    .flex()
-                    .gap(px(3.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text_normal()).child(n))
-                    .child(word)
-            };
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .when_some(c.first_commit.as_ref(), |e, f| {
-                    e.child(bold(f.count.to_string(), if f.count == 1 { "commit" } else { "commits" }))
-                })
-                .child(bold(files.to_string(), if files == 1 { "file" } else { "files" }))
-                .child(div().text_color(theme::green()).child(format!("+{added}")))
-                .child(div().text_color(theme::red()).child(format!("−{deleted}")))
-                .into_any_element()
-        }
     };
     let commits_open = ui.commits_open;
     let toggle = (!ui.commits.is_empty()).then(|| {
@@ -712,29 +719,37 @@ fn create_form(
             .border_t_1()
             .border_color(theme::section_border());
         for (i, (sha, summary)) in ui.commits.iter().enumerate() {
-            let s2 = sha.clone();
-            list = list.child(
-                div()
-                    .id(("create-commit", i))
-                    .flex()
-                    .items_baseline()
-                    .gap(px(8.))
-                    .px(px(12.))
-                    .py(px(3.))
-                    .text_size(px(12.))
-                    .text_color(theme::text_normal())
-                    .cursor_pointer()
-                    .hover(|d| d.bg(theme::hover_row()))
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_family(crate::app::MONO_FONT)
-                            .text_color(theme::text_secondary())
-                            .child(sha.chars().take(7).collect::<String>()),
-                    )
-                    .child(div().min_w_0().truncate().child(summary.clone()))
-                    .on_click(cx.listener(move |v, _, _, cx| v.go_to_sha(&s2, cx))),
-            );
+            let shown = t.graph.as_ref().is_some_and(|g| g.by_sha.contains_key(sha));
+            let short = sha.chars().take(7).collect::<String>();
+            let body = div()
+                .id(("create-commit", i))
+                .flex()
+                .items_baseline()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(3.))
+                .text_size(px(12.))
+                .text_color(if shown { theme::text_normal() } else { theme::text_secondary() })
+                .child(
+                    div()
+                        .flex_none()
+                        .font_family(crate::app::MONO_FONT)
+                        .text_color(theme::text_secondary())
+                        .child(short.clone()),
+                )
+                .child(div().min_w_0().truncate().child(summary.clone()));
+            list = list.child(if shown {
+                let s2 = sha.clone();
+                tip(
+                    format!("Show {short} in the graph"),
+                    body.cursor_pointer()
+                        .hover(|d| d.bg(theme::hover_row()))
+                        .on_click(cx.listener(move |v, _, _, cx| v.go_to_sha_place(&s2, cx))),
+                )
+                .into_any_element()
+            } else {
+                tip("Not in the graph yet: fetch first", body).into_any_element()
+            });
         }
         list
     });

@@ -420,10 +420,14 @@ pub(crate) fn refresh_stack_lines(t: &Tab) {
         STACK_LINES.with_borrow_mut(|l| *l = None);
         return;
     };
+    // Only one with something below (a target that isn't the base) or above (a local branch's MR/PR onto it) can be in
+    // a stack: the walk for each of the rest would read every local branch for nothing.
+    let onto: HashSet<String> = env.locals.iter().filter_map(|b| (env.mr_of)(b)).map(|m| m.target_branch).collect();
     let mut lines = HashMap::new();
     let all = t.forge.list.iter().flat_map(|l| l.mrs.iter()).chain(t.forge.by_ref.values());
-    for m in all.take(200) {
+    for m in all {
         if !lines.contains_key(&m.number)
+            && (!env.trunk(&m.target_branch) || onto.contains(&m.source_branch))
             && let Some(c) = mr_chain(m, &env)
         {
             lines.insert(m.number, stack_line_text(&c, kind));

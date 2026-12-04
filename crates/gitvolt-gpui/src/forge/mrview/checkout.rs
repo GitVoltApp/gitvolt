@@ -4,16 +4,12 @@
 
 use crate::app::{GitVolt, Tab, core_repo};
 use crate::forge::menu::unreadable_source;
-use crate::forge::text::owner_of;
+use crate::forge::text::{host_name, owner_of};
 use crate::write::Write;
 use gitvolt_core::api::Request;
 use gitvolt_core::forge::types::{ForgeMr, ForgeProject};
 use gpui::*;
 use serde_json::Value;
-
-fn host_name(h: &str) -> String {
-    h.split(':').next().unwrap_or_default().to_lowercase()
-}
 
 fn bare_path(p: &str) -> String {
     let t = p.trim().trim_end_matches('/');
@@ -115,24 +111,6 @@ fn branch_from_sidebar(t: &Tab, remote: &str, mr: &ForgeMr) -> Option<MrBranch> 
     Some(MrBranch::Remote { remote: remote.to_string(), name: alt, tip })
 }
 
-/// `base` as a remote name (lowercase, unsafe characters as `-`), or `base-2`, `base-3`… when taken.
-fn free_remote_name(base: &str, taken: &[String]) -> String {
-    let mut clean = String::new();
-    for c in base.to_lowercase().chars() {
-        if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-            clean.push(c);
-        } else if !clean.ends_with('-') {
-            clean.push('-');
-        }
-    }
-    let clean = clean.trim_matches(['-', '.']);
-    let clean = if clean.is_empty() { "remote" } else { clean };
-    if !taken.iter().any(|t| t == clean) {
-        return clean.to_string();
-    }
-    (2..1000).map(|n| format!("{clean}-{n}")).find(|c| !taken.contains(c)).unwrap_or_else(|| format!("{clean}-x"))
-}
-
 /// How to reach a fork: over SSH when origin is reached over SSH, else HTTPS.
 fn fork_clone_url(origin: Option<&str>, fork: &ForgeProject) -> String {
     let o = origin.unwrap_or_default().trim();
@@ -176,7 +154,7 @@ impl GitVolt {
         }
         let owner = fork.owner.rsplit('/').next().filter(|o| !o.is_empty()).unwrap_or(&fork.owner).to_string();
         let taken: Vec<String> = remotes.iter().filter_map(|r| r["name"].as_str().map(str::to_string)).collect();
-        let name = free_remote_name(&owner, &taken);
+        let name = crate::manage::free_remote_name(&owner, &taken);
         let origin = remotes
             .iter()
             .find(|r| r["name"].as_str() == Some("origin"))

@@ -24,6 +24,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+thread_local! {
+    /// Merged MRs/PRs prompted for this session, by repository: every tab on it, and one closed and opened again.
+    static PROMPTED: RefCell<std::collections::HashSet<(u32, u64)>> = RefCell::default();
+}
+
 impl GitVolt {
     /// A stack's prompt after its bottom merged, once per merged MR/PR a session.
     pub(crate) fn stack_after_merge(&mut self, tab: u32, _number: u64, cx: &mut Context<Self>) {
@@ -34,13 +39,11 @@ impl GitVolt {
     pub(crate) fn stack_prompt(&mut self, tab: u32, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
         let Some((env, kind)) = stack_env_of(t).zip(t.forge.kind) else { return };
-        let asked = t.forge.stack_prompted.clone();
-        let Some(a) = first_after_merge(&env, &|x| !asked.contains(&x.merged.number)) else { return };
+        let repo = core_repo(tab);
+        let asked = |n: u64| PROMPTED.with_borrow(|p| p.contains(&(repo, n)));
+        let Some(a) = first_after_merge(&env, &|x| !asked(x.merged.number)) else { return };
         let number = a.merged.number;
-        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) {
-            t.forge.stack_prompted.insert(number);
-        }
-        let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
+        PROMPTED.with_borrow_mut(|p| p.insert((repo, number)));
         let merged = mr_ref(kind, number);
         let Some(top) = a.branches.last().cloned() else { return };
         if t.head_branch().as_deref() != Some(top.as_str()) {
@@ -147,8 +150,8 @@ impl GitVolt {
         let did = a.retarget.then(|| format!("Retargeted {} to {}", mr_ref(kind, a.next.number), a.target));
         let not_rebased =
             did.as_ref().map_or("The stack wasn't rebased".to_string(), |d| format!("{d}; the stack wasn't rebased"));
-        let (r2, r3, b2) = (remote.clone(), remote, base);
-        let (a2, a3, o2, nr) = (a.clone(), a, origin, not_rebased);
+        let (r2, r3, r4, b2) = (remote.clone(), remote.clone(), remote, base);
+        let (a2, a3, o2, nr, nr2) = (a.clone(), a, origin, not_rebased.clone(), not_rebased);
         let w = crate::write::Write::new(&ctx, move |_| {
             crate::write::call("fetch", serde_json::json!({ "repo": repo, "background": false, "remote": r2 }))
         })
@@ -165,6 +168,13 @@ impl GitVolt {
                 toast::show_error(format!("{nr}: fetching {r3} was skipped ({reason})"), cx);
                 v.stack_done(tab, a2.merged.number);
             }
+        })
+        .handle(move |_, e, cx| {
+            if e.kind == gitvolt_core::error::GbErrorKind::Cancelled {
+                return false;
+            }
+            toast::show_error(format!("{nr2}: fetching {r4} failed ({})", e.message), cx);
+            true
         })
         .on_end(move |v, ok, _| {
             if !ok {
@@ -260,8 +270,19 @@ impl GitVolt {
             }
             "failed" => {
                 self.stack_done(tab, a.merged.number);
+                // The rebase toasts why (a failed write's toast comes just after this): that stays, with the retarget
+                // said under it.
                 if let Some(d) = did {
-                    toast::show_error(format!("{d}; the stack wasn't rebased"), cx);
+                    cx.defer(move |cx| match toast::current(cx) {
+                        Some((message, o)) => {
+                            let detail = match &o.detail {
+                                Some(was) => format!("{was} {d}."),
+                                None => format!("{d}."),
+                            };
+                            toast::show_with(message, Options { error: true, detail: Some(detail.into()), ..o }, cx);
+                        }
+                        None => toast::show_error(format!("{d}; the stack wasn't rebased"), cx),
+                    });
                 }
             }
             // It stopped on a conflict: the commit panel takes over.
@@ -386,77 +407,22 @@ impl GitVolt {
     }
 
     /// A modal, as the web's; Enter in a title never creates, only the button or Ctrl+Enter (web: `CreateStackDialog`).
+    /// With no forge project it opens all the same, saying so.
     fn open_create_stack(&mut self, stack: Stack, window: &mut Window, cx: &mut Context<Self>) {
         const ID: &str = "create-stack";
         let Some(t) = self.tabs.get(self.active) else { return };
         let tab = t.id;
-        let Some(kind) = t.forge.kind else { return };
-        let Some(remote) = t.forge.remote.clone() else {
-            return toast::show_error(
-                "This repository has no forge project: add an account in Settings › Accounts",
-                cx,
-            );
-        };
+        let kind = t.forge.kind.unwrap_or(ForgeKind::GitLab);
+        let remote = t.forge.kind.and(t.forge.remote.clone());
         let noun = mr_noun(kind);
         let state: Rc<RefCell<CreateStackUi>> = Rc::new(RefCell::new(CreateStackUi::default()));
-        let (api, rt) = (self.api.clone(), self.rt.clone());
-        let req = Request::ForgeStack {
-            repo: core_repo(tab),
-            branches: stack.branches.clone(),
-            base: base_branch(&stack.base, &remote),
-            base_ref: stack.base.clone(),
-        };
-        let (s2, weak) = (state.clone(), cx.weak_entity());
-        let handle = window.window_handle();
-        cx.spawn(async move |_, cx| {
-            let answer = crate::forge::ask::<StackView>(api, rt, req).await;
-            handle
-                .update(cx, |_, window, cx| {
-                    match answer {
-                        Err(e) => s2.borrow_mut().error = Some(e),
-                        Ok(view) => {
-                            let plans = member_plans(&view);
-                            let mut titles = HashMap::new();
-                            for p in &plans {
-                                if let MemberPlan::Create { branch, title, .. } = p {
-                                    let input = cx.new(TextInput::new);
-                                    input.update(cx, |i, cx| i.set_text(title, cx));
-                                    titles.insert(branch.clone(), input);
-                                }
-                            }
-                            let first = plans.iter().find_map(|p| {
-                                titles.get(p.branch()).map(|i: &Entity<TextInput>| i.read(cx).focus.clone())
-                            });
-                            let mut keep = Vec::new();
-                            for input in titles.values() {
-                                let (s3, w2) = (s2.clone(), weak.clone());
-                                keep.push(cx.subscribe(input, move |_, e: &InputEvent, cx| match e {
-                                    InputEvent::Submit { ctrl: true, .. } => {
-                                        let (s, w) = (s3.clone(), w2.clone());
-                                        cx.defer(move |cx| {
-                                            create_stack_submit(&s, &w, cx);
-                                        });
-                                    }
-                                    InputEvent::Changed => cx.refresh_windows(),
-                                    _ => {}
-                                }));
-                            }
-                            let mut s = s2.borrow_mut();
-                            s.keep = keep;
-                            s.titles = titles;
-                            s.plans = plans;
-                            s.view = Some(view);
-                            drop(s);
-                            if let Some(f) = first {
-                                f.focus(window, cx);
-                            }
-                        }
-                    }
-                    cx.refresh_windows();
-                })
-                .ok();
-        })
-        .detach();
+        match remote {
+            Some(remote) => self.create_stack_load(tab, &stack, remote, &state, window, cx),
+            None => {
+                state.borrow_mut().error =
+                    Some("This repository has no forge project: add an account in Settings › Accounts".into())
+            }
+        }
         let (s3, w3, stop_a, stop_b, stop_c) = (
             state.clone(),
             cx.weak_entity(),
@@ -466,7 +432,14 @@ impl GitVolt {
         );
         state.borrow_mut().tab = tab;
         state.borrow_mut().kind = Some(kind);
-        state.borrow_mut().remote = remote;
+        let submit: crate::ui::Action = {
+            let (s, w) = (state.clone(), cx.weak_entity());
+            Rc::new(move |window, cx| {
+                if create_stack_submit(&s, &w, cx) {
+                    modal::close(ID, window, cx);
+                }
+            })
+        };
         let m = modal::Modal::new(ID, move |_window, cx| {
             let s = s3.borrow();
             let plans = &s.plans;
@@ -532,8 +505,74 @@ impl GitVolt {
                 )
                 .into_any_element()
         })
-        .width(560.);
+        .width(560.)
+        .submit(submit);
         modal::open(m, window, cx);
+    }
+
+    /// The dialog's stack, as the forge has it: its plans and a title field per MR/PR to create.
+    fn create_stack_load(
+        &mut self,
+        tab: u32,
+        stack: &Stack,
+        remote: String,
+        state: &Rc<RefCell<CreateStackUi>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (api, rt) = (self.api.clone(), self.rt.clone());
+        let req = Request::ForgeStack {
+            repo: core_repo(tab),
+            branches: stack.branches.clone(),
+            base: base_branch(&stack.base, &remote),
+            base_ref: stack.base.clone(),
+        };
+        state.borrow_mut().remote = remote;
+        let s2 = state.clone();
+        let handle = window.window_handle();
+        cx.spawn(async move |_, cx| {
+            let answer = crate::forge::ask::<StackView>(api, rt, req).await;
+            handle
+                .update(cx, |_, window, cx| {
+                    match answer {
+                        Err(e) => s2.borrow_mut().error = Some(e),
+                        Ok(view) => {
+                            let plans = member_plans(&view);
+                            let mut titles = HashMap::new();
+                            for p in &plans {
+                                if let MemberPlan::Create { branch, title, .. } = p {
+                                    let input = cx.new(TextInput::new);
+                                    input.update(cx, |i, cx| i.set_text(title, cx));
+                                    titles.insert(branch.clone(), input);
+                                }
+                            }
+                            let first = plans.iter().find_map(|p| {
+                                titles.get(p.branch()).map(|i: &Entity<TextInput>| i.read(cx).focus.clone())
+                            });
+                            let mut keep = Vec::new();
+                            for input in titles.values() {
+                                keep.push(cx.subscribe(input, |_, e: &InputEvent, cx| {
+                                    if let InputEvent::Changed = e {
+                                        cx.refresh_windows();
+                                    }
+                                }));
+                            }
+                            let mut s = s2.borrow_mut();
+                            s.keep = keep;
+                            s.titles = titles;
+                            s.plans = plans;
+                            s.view = Some(view);
+                            drop(s);
+                            if let Some(f) = first {
+                                f.focus(window, cx);
+                            }
+                        }
+                    }
+                    cx.refresh_windows();
+                })
+                .ok();
+        })
+        .detach();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -656,4 +695,25 @@ fn create_stack_submit(s: &Rc<RefCell<CreateStackUi>>, w: &WeakEntity<GitVolt>, 
     s.borrow_mut().busy = true;
     w.update(cx, |v, cx| v.run_create_stack(tab, kind, remote, view, plans, titles, draft, cx)).ok();
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[gpui::test]
+    fn with_no_forge_project_the_dialog_opens_and_says_so(cx: &mut TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 0);
+        let stack = Stack {
+            branches: vec!["a".into(), "b".into()],
+            base: "refs/remotes/origin/main".into(),
+            left_behind: Vec::new(),
+            partial: false,
+        };
+        window.update(&mut vcx, |v, window, cx| v.open_create_stack(stack, window, cx)).unwrap();
+        vcx.run_until_parked();
+        assert!(vcx.update(|_, cx| modal::is_open("create-stack", cx)), "its alert says why, not a toast");
+        assert_eq!(vcx.update(|_, cx| toast::message(cx)), None);
+    }
 }

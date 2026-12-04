@@ -5,61 +5,107 @@ use crate::app::GitVolt;
 use gitvolt_core::api::Request;
 use gpui::*;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 #[derive(Clone)]
 enum Avatar {
     Loading,
-    Missing,
     Image(Arc<RenderImage>),
+}
+
+/// At most this many asked of the core at once (web: the avatar store's `Loader`).
+const CONCURRENCY: usize = 4;
+
+/// One picture to ask for: an email's (with the person's name) or a forge URL's (`url:…`).
+struct Job {
+    key: String,
+    name: String,
+    repo: Option<u32>,
+    /// A graph row's: dropped if the row scrolls away before it's asked.
+    row: bool,
+}
+
+#[derive(Default)]
+struct Queue {
+    waiting: std::collections::VecDeque<Job>,
+    running: usize,
+    /// The keys still waiting that the last frame drew.
+    seen: HashSet<String>,
 }
 
 thread_local! {
     static STORE: RefCell<HashMap<String, Avatar>> = RefCell::new(HashMap::new());
-    static WANTED: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
+    /// "No picture" answers, by repository: another repository's forge may have one.
+    static MISSING: RefCell<HashSet<(String, Option<u32>)>> = RefCell::new(HashSet::new());
+    static QUEUE: RefCell<Queue> = RefCell::new(Queue::default());
+    /// The active tab's core repository: what the rows drawn now belong to.
+    static REPO: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
 fn key(email: &str) -> String {
     email.trim().to_lowercase()
 }
 
-/// The picture for `email`, if it's here; the first ask queues it for the next frame.
+fn picture(k: String, name: &str, row: bool) -> Option<Arc<RenderImage>> {
+    let repo = REPO.get();
+    let found = STORE.with_borrow(|s| s.get(&k).cloned());
+    match found {
+        Some(Avatar::Image(i)) => return Some(i),
+        Some(Avatar::Loading) => {}
+        None => {
+            if MISSING.with_borrow(|m| m.contains(&(k.clone(), repo))) {
+                return None;
+            }
+            STORE.with_borrow_mut(|s| s.insert(k.clone(), Avatar::Loading));
+            let job = Job { key: k.clone(), name: name.to_string(), repo, row };
+            // A panel's or a card's goes before the graph's rows.
+            QUEUE.with_borrow_mut(|q| if row { q.waiting.push_back(job) } else { q.waiting.push_front(job) });
+        }
+    }
+    QUEUE.with_borrow_mut(|q| q.seen.insert(k));
+    None
+}
+
+/// The picture for `email`, if it's here; the first ask queues it.
 pub(crate) fn image_for(email: &str, name: &str) -> Option<Arc<RenderImage>> {
     let k = key(email);
     if k.is_empty() {
         return None;
     }
-    STORE.with(|s| {
-        let mut s = s.borrow_mut();
-        match s.get(&k) {
-            Some(Avatar::Image(i)) => Some(i.clone()),
-            Some(_) => None,
-            None => {
-                s.insert(k.clone(), Avatar::Loading);
-                WANTED.with(|w| w.borrow_mut().push((k, name.to_string())));
-                None
-            }
-        }
-    })
+    picture(k, name, false)
+}
+
+/// A graph row's: as `image_for`, but dropped from the queue once the row is scrolled away (web: `requestVisible`).
+pub(crate) fn image_for_row(email: &str, name: &str) -> Option<Arc<RenderImage>> {
+    let k = key(email);
+    if k.is_empty() {
+        return None;
+    }
+    picture(k, name, true)
 }
 
 /// A forge user's or project owner's picture by the address the forge gave; asked of the core once. The core fetches it only from
 /// an account's own host or its forge's avatar host, and not at all with the setting off.
 pub(crate) fn image_for_url(url: &str) -> Option<Arc<RenderImage>> {
-    let k = format!("url:{url}");
-    STORE.with(|s| {
-        let mut s = s.borrow_mut();
-        match s.get(&k) {
-            Some(Avatar::Image(i)) => Some(i.clone()),
-            Some(_) => None,
-            None => {
-                s.insert(k.clone(), Avatar::Loading);
-                WANTED.with(|w| w.borrow_mut().push((k, String::new())));
-                None
-            }
+    picture(format!("url:{url}"), "", false)
+}
+
+/// What to ask for now: a row's job the last frame didn't draw goes (asked again when it's back), then the first
+/// ones waiting, as slots allow.
+fn next_jobs(q: &mut Queue) -> (Vec<Job>, Vec<String>) {
+    let seen = std::mem::take(&mut q.seen);
+    let mut dropped = Vec::new();
+    q.waiting.retain(|j| {
+        let keep = !j.row || seen.contains(&j.key);
+        if !keep {
+            dropped.push(j.key.clone());
         }
-    })
+        keep
+    });
+    let n = CONCURRENCY.saturating_sub(q.running).min(q.waiting.len());
+    q.running += n;
+    (q.waiting.drain(..n).collect(), dropped)
 }
 
 /// What the core gave, decoded; a picture from a stranger's forge has a bound on its size.
@@ -79,40 +125,51 @@ impl GitVolt {
     /// What the frame before asked for.
     /// `resetAvatars`: a setting changed what the core answers, so everyone's asked again.
     pub(crate) fn reset_avatars(&mut self, cx: &mut Context<Self>) {
-        STORE.with(|s| s.borrow_mut().clear());
+        STORE.with_borrow_mut(|s| s.clear());
+        MISSING.with_borrow_mut(|m| m.clear());
+        QUEUE.with_borrow_mut(|q| {
+            q.waiting.clear();
+            q.seen.clear();
+        });
         cx.notify();
     }
 
     pub(crate) fn fetch_avatars(&mut self, cx: &mut Context<Self>) {
-        let wanted = WANTED.with(|w| std::mem::take(&mut *w.borrow_mut()));
-        if wanted.is_empty() || cfg!(test) {
+        REPO.set(self.tabs.get(self.active).map(|t| crate::app::core_repo(t.id)));
+        if cfg!(test) {
             return;
         }
-        let repo = self.tabs.get(self.active).map(|t| t.id);
-        for (email, name) in wanted {
+        let (jobs, dropped) = QUEUE.with_borrow_mut(next_jobs);
+        STORE.with_borrow_mut(|s| {
+            for k in dropped {
+                s.remove(&k);
+            }
+        });
+        for job in jobs {
             let api = self.api.clone();
-            let asked = email.clone();
+            let Job { key: asked, name, repo, .. } = job;
+            let email = asked.clone();
             let done = self.rt.spawn(async move {
                 let v = match asked.strip_prefix("url:") {
                     Some(url) => api.dispatch(Request::ForgeAvatarImage { url: url.to_string() }).await.ok()?,
-                    None => api
-                        .dispatch(Request::Avatar {
-                            email: asked,
-                            repo: repo.map(crate::app::core_repo),
-                            name: Some(name),
-                        })
-                        .await
-                        .ok()?,
+                    None => api.dispatch(Request::Avatar { email: asked, repo, name: Some(name) }).await.ok()?,
                 };
                 decode(v["base64"].as_str()?)
             });
             cx.spawn(async move |this, cx| {
                 let picture = done.await.ok().flatten();
                 this.update(cx, |_, cx| {
-                    let value = picture.map_or(Avatar::Missing, |rgba| {
-                        Avatar::Image(Arc::new(crate::diff::image::render_image(rgba)))
-                    });
-                    STORE.with(|s| s.borrow_mut().insert(email, value));
+                    QUEUE.with_borrow_mut(|q| q.running -= 1);
+                    match picture {
+                        Some(rgba) => {
+                            let i = Avatar::Image(Arc::new(crate::diff::image::render_image(rgba)));
+                            STORE.with_borrow_mut(|s| s.insert(email, i));
+                        }
+                        None => {
+                            STORE.with_borrow_mut(|s| s.remove(&email));
+                            MISSING.with_borrow_mut(|m| m.insert((email, repo)));
+                        }
+                    }
                     cx.notify();
                 })
                 .ok();
@@ -127,13 +184,46 @@ mod tests {
     use super::*;
     use std::prelude::v1::test;
 
+    fn waiting() -> Vec<String> {
+        QUEUE.with_borrow(|q| q.waiting.iter().map(|j| j.key.clone()).collect())
+    }
+
     #[test]
     fn an_email_is_asked_for_once_in_any_case() {
         assert!(image_for("  Ada@Example.com ", "Ada").is_none());
         assert!(image_for("ada@example.com", "Ada").is_none());
-        assert_eq!(WANTED.with(|w| w.borrow().len()), 1);
+        assert_eq!(waiting().len(), 1);
         assert!(image_for("", "Nobody").is_none());
-        assert_eq!(WANTED.with(|w| w.borrow().len()), 1);
+        assert_eq!(waiting().len(), 1);
+    }
+
+    #[test]
+    fn four_at_a_time_and_a_row_scrolled_away_is_dropped() {
+        for n in 0..6 {
+            image_for_row(&format!("p{n}@example.com"), "P");
+        }
+        image_for("panel@example.com", "Panel");
+        let (jobs, dropped) = QUEUE.with_borrow_mut(next_jobs);
+        let asked: Vec<_> = jobs.iter().map(|j| j.key.as_str()).collect();
+        assert_eq!(asked, ["panel@example.com", "p0@example.com", "p1@example.com", "p2@example.com"]);
+        assert!(dropped.is_empty());
+        // The next frame draws p4 alone: p3 and p5 were scrolled away, and wait no more.
+        image_for_row("p4@example.com", "P");
+        QUEUE.with_borrow_mut(|q| q.running = 3);
+        let (jobs, dropped) = QUEUE.with_borrow_mut(next_jobs);
+        assert_eq!(jobs.iter().map(|j| j.key.as_str()).collect::<Vec<_>>(), ["p4@example.com"]);
+        assert_eq!(dropped, ["p3@example.com", "p5@example.com"]);
+    }
+
+    #[test]
+    fn no_picture_is_remembered_per_repository() {
+        REPO.set(Some(1));
+        MISSING.with_borrow_mut(|m| m.insert(("ada@example.com".into(), Some(1))));
+        image_for("ada@example.com", "Ada");
+        assert!(waiting().is_empty(), "known to have none here");
+        REPO.set(Some(2));
+        image_for("ada@example.com", "Ada");
+        assert_eq!(waiting(), ["ada@example.com"], "another repository's forge may have one");
     }
 
     #[test]

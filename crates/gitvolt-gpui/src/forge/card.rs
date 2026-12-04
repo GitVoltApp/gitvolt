@@ -74,19 +74,23 @@ pub(crate) fn chip_badge(chip: &crate::model::Chip) -> Option<(u32, ForgeKind, F
     })
 }
 
-/// A forge user's avatar: the picture the forge links to, else the email's, else initials.
+/// A forge user's avatar: the picture the forge links to, initials while it loads or when it has none; with no
+/// picture linked, the email's, else initials (web: `ForgeAvatar`).
 pub(super) fn forge_avatar(user: &ForgeUser, size: f32) -> Div {
-    let url = user.avatar_url.as_deref().map(str::trim).filter(|u| !u.is_empty());
-    if let Some(picture) = url.and_then(crate::avatars::image_for_url) {
-        return div()
+    let (name, email) = (SharedString::from(user.name.clone()), user.email.as_deref().unwrap_or_default());
+    let Some(url) = user.avatar_url.as_deref().map(str::trim).filter(|u| !u.is_empty()) else {
+        return crate::details::avatar(&name, email, size);
+    };
+    match crate::avatars::image_for_url(url) {
+        Some(picture) => div()
             .flex_none()
             .size(px(size))
             .rounded_full()
             .overflow_hidden()
             .bg(theme::avatar_backdrop())
-            .child(img(picture).size(px(size)).rounded_full());
+            .child(img(picture).size(px(size)).rounded_full()),
+        None => crate::details::initials_avatar(&name, email, size),
     }
-    crate::details::avatar(&SharedString::from(user.name.clone()), user.email.as_deref().unwrap_or_default(), size)
 }
 
 /// The state as a coloured chip, icon and word (web: `MrStateChip`).

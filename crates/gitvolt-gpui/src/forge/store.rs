@@ -145,12 +145,11 @@ pub(crate) struct TabForge {
     pub(crate) review: Option<super::review::ReviewSession>,
     /// The refs a review's diff was last read for.
     pub(crate) review_refs: Option<String>,
-    /// A head Compare fetched into a ref of its own: the MR/PR, the head, and whether its compare has shown.
-    /// Prompted this session, and running now: merged MRs/PRs' numbers.
-    pub(crate) stack_prompted: std::collections::HashSet<u64>,
+    /// After-merge flows running now: merged MRs/PRs' numbers.
     pub(crate) stack_running: std::collections::HashSet<u64>,
     /// The compare last looked at, for `forge_watch_compare`.
     pub(crate) compare_seen: Option<(String, Option<String>)>,
+    /// A head Compare fetched into a ref of its own: the MR/PR, the head, and whether its compare has shown.
     pub(crate) compare_ref: Option<(u64, String, bool)>,
     /// The project's merge settings by remote; a failure is asked again after the next poll.
     pub(crate) settings: HashMap<String, gitvolt_core::forge::types::ForgeProjectSettings>,
@@ -164,6 +163,8 @@ pub(crate) struct TabForge {
     pub(crate) limits_asked: bool,
     pub(crate) people_queue: std::collections::VecDeque<super::mrview::actions::PeopleWrite>,
     pub(crate) people_busy: bool,
+    /// Each note's reaction writes, by MR/PR and note, the first one sent.
+    pub(crate) react_queues: HashMap<(u64, String), std::collections::VecDeque<super::mrview::thread::ReactWrite>>,
     /// A note's `file:line` asked to open once the compare's files are read.
     pub(crate) note_after_compare: Option<NoteAt>,
     pub(crate) review_ui: super::review::zones::ReviewUi,
@@ -174,7 +175,6 @@ pub(crate) struct TabForge {
 impl Default for TabForge {
     fn default() -> Self {
         Self {
-            stack_prompted: Default::default(),
             stack_running: Default::default(),
             compare_seen: None,
             account_id: None,
@@ -219,6 +219,7 @@ impl Default for TabForge {
             limits_asked: false,
             people_queue: Default::default(),
             people_busy: false,
+            react_queues: HashMap::new(),
             note_after_compare: None,
             review_ui: Default::default(),
             lent_merge: None,

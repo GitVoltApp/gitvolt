@@ -9,6 +9,7 @@ use crate::forge::text::{chip_text_is_black, mr_ref};
 use crate::theme;
 use crate::ui::tooltip::tip;
 use gitvolt_core::api::Request;
+use gitvolt_core::error::{ErrorDetail, GbError};
 use gitvolt_core::forge::ForgeKind;
 use gitvolt_core::forge::types::{
     ForgeMr, ForgeMrDetail, ForgeUser, MrEdit, MrState, PeopleEdit, PeopleLimits, ReviewState,
@@ -167,7 +168,7 @@ impl GitVolt {
         let Some(w) = t.forge.people_queue.pop_front() else { return };
         t.forge.people_busy = true;
         let (number, edit) = (w.number, w.edit.clone());
-        self.forge_ask::<ForgeMr>(
+        self.forge_ask_gb::<ForgeMr>(
             Request::ForgeEditMr { repo: core_repo(tab), number, edit },
             cx,
             move |v, answer, cx| {
@@ -179,22 +180,37 @@ impl GitVolt {
                         v.forge_written(tab, cx);
                         v.forge_put_mr(tab, m, cx);
                     }
-                    Err(e) => {
-                        if let Some(t) = v.tabs.iter_mut().find(|t| t.id == tab)
-                            && let Some(d) = t.forge.details.get_mut(&number)
-                        {
-                            let list = people_of(d, w.role);
-                            if w.adding {
-                                list.retain(|u| u.id != w.who_id);
-                            }
-                            *list = w.before.clone();
-                        }
-                        crate::ui::toast::show_error(format!("{}: {e}", w.failure), cx);
-                    }
+                    Err(e) => v.mr_people_refused(tab, &w, e, cx),
                 }
                 v.mr_people_next(tab, cx);
             },
         );
+    }
+}
+
+impl GitVolt {
+    /// The change put back. The forge kept only one person: the message alone ("GitLab kept only Ada: this project allows
+    /// one reviewer"), and + swaps from now on (web: `forgeWrite`, `learnLimit`).
+    fn mr_people_refused(&mut self, tab: u32, w: &super::actions::PeopleWrite, e: GbError, cx: &mut Context<Self>) {
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
+        if let Some(d) = t.forge.details.get_mut(&w.number) {
+            let list = people_of(d, w.role);
+            if w.adding {
+                list.retain(|u| u.id != w.who_id);
+            }
+            *list = w.before.clone();
+        }
+        if let Some(ErrorDetail::PeopleLimit { role }) = &e.detail {
+            let l = t.forge.limits.get_or_insert(PeopleLimits { max_reviewers: None, max_assignees: None });
+            if role.as_ref() == "reviewers" {
+                l.max_reviewers = Some(1)
+            } else {
+                l.max_assignees = Some(1)
+            }
+            crate::ui::toast::show_error(e.message, cx);
+        } else {
+            crate::ui::toast::show_error(format!("{}: {}", w.failure, e.message), cx);
+        }
     }
 }
 
@@ -430,4 +446,42 @@ pub(super) fn people_cards(
             .into_any_element(),
     );
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[gpui::test]
+    fn a_people_limit_refusal_says_its_message_alone_and_plus_swaps_from_then_on(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let w = |role| super::super::actions::PeopleWrite {
+            number: 7,
+            edit: MrEdit { title: None, description: None, labels: None, reviewers: None, assignees: None },
+            failure: "Couldn't add Ada as a reviewer on !7".into(),
+            role,
+            before: Vec::new(),
+            who_id: 1,
+            adding: true,
+        };
+        window
+            .update(&mut vcx, |v, _, cx| {
+                let limit = GbError::other("GitLab kept only Ada: this project allows one reviewer")
+                    .with_detail(ErrorDetail::PeopleLimit { role: "reviewers".into() });
+                v.mr_people_refused(1, &w(Role::Reviewers), limit, cx);
+                assert_eq!(
+                    crate::ui::toast::message(cx).as_deref(),
+                    Some("GitLab kept only Ada: this project allows one reviewer")
+                );
+                assert_eq!(max_of(v.tabs[0].forge.limits.as_ref(), Role::Reviewers), Some(1));
+                assert_eq!(max_of(v.tabs[0].forge.limits.as_ref(), Role::Assignees), None);
+                v.mr_people_refused(1, &w(Role::Reviewers), GbError::other("gone"), cx);
+                assert_eq!(
+                    crate::ui::toast::message(cx).as_deref(),
+                    Some("Couldn't add Ada as a reviewer on !7: gone")
+                );
+            })
+            .unwrap();
+    }
 }

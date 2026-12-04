@@ -6,7 +6,7 @@ use super::draft::{
 };
 use super::{CreateUi, NO_FORGE, SEQ, create_state};
 use crate::app::{GitVolt, core_repo};
-use crate::forge::text::{forge_name, mr_long_noun, mr_noun, mr_ref};
+use crate::forge::text::{forge_name, host_name, mr_long_noun, mr_noun, mr_ref};
 use crate::md::field::{FieldEvent, FieldOptions, MarkdownField};
 use crate::ui::arm::{self, ArmRequest, Origin};
 use crate::ui::input::{InputEvent, TextInput};
@@ -106,6 +106,7 @@ impl GitVolt {
             title: None,
             description: None,
             stats: None,
+            counting: true,
             commits: Vec::new(),
             commits_open: false,
             stats_for: None,
@@ -136,7 +137,7 @@ impl GitVolt {
                 Ok(p) => p
                     .remotes
                     .iter()
-                    .filter(|r| r.project.as_ref().is_some_and(|x| x.host.eq_ignore_ascii_case(&host)))
+                    .filter(|r| r.project.as_ref().is_some_and(|x| host_name(&x.host) == host_name(&host)))
                     .map(|r| r.remote.clone())
                     .collect(),
                 Err(_) => vec![remote.clone()],
@@ -351,14 +352,17 @@ impl GitVolt {
         let target =
             t.locals().into_iter().find(|l| Some(&l.name) == t.create.as_ref().map(|u| &u.branch)).map(|l| l.target);
         let Some(ui) = t.create.as_mut() else { return };
-        let (Some(tip), Some(route)) = (target, ui.route.clone()) else { return };
+        let (Some(tip), Some(route)) = (target, ui.route.clone()) else {
+            ui.counting = false;
+            return;
+        };
         let base_ref = format!("refs/remotes/{}/{}", route.target_remote, route.target_branch);
         let key = (tip.clone(), base_ref.clone());
         if ui.stats_for.as_ref() == Some(&key) {
             return;
         }
         ui.stats_for = Some(key);
-        ui.stats = None;
+        ui.counting = true;
         let (api, repo) = (self.api.clone(), core_repo(tab));
         let job = self.rt.spawn(async move {
             let base = api.dispatch(Request::MergeBase { repo, a: base_ref, b: tip.clone() }).await.ok()?;
@@ -385,6 +389,7 @@ impl GitVolt {
                     )
                 });
                 if let Some(ui) = t.create.as_mut() {
+                    ui.counting = false;
                     ui.commits = commits.unwrap_or_default();
                     ui.stats = answer.map(|(_, _, l)| {
                         (

@@ -12,6 +12,7 @@ pub(crate) mod mrview;
 pub(crate) mod poll;
 pub(crate) mod review;
 mod search;
+pub(crate) use search::forget_repo as forget_picker_answers;
 pub(crate) mod section;
 mod stack;
 pub(crate) mod store;
@@ -20,6 +21,7 @@ mod urls;
 
 use crate::app::{GitVolt, core_repo as app_repo};
 use gitvolt_core::api::{Api, Request};
+use gitvolt_core::error::GbError;
 use gitvolt_core::forge::ForgeKind;
 use gpui::*;
 use serde::de::DeserializeOwned;
@@ -32,11 +34,22 @@ async fn ask<T: DeserializeOwned + Send + 'static>(
     rt: tokio::runtime::Handle,
     req: Request,
 ) -> Result<T, String> {
+    ask_gb(api, rt, req).await.map_err(|e| e.message)
+}
+
+/// `ask`, the error whole: its detail says what kind of refusal it was.
+async fn ask_gb<T: DeserializeOwned + Send + 'static>(
+    api: Arc<Api>,
+    rt: tokio::runtime::Handle,
+    req: Request,
+) -> Result<T, GbError> {
     let job = rt.spawn(async move { api.dispatch(req).await });
     match job.await {
-        Ok(Ok(v)) => serde_json::from_value(v).map_err(|e| format!("An answer that can't be read: {e}")),
-        Ok(Err(e)) => Err(e.message),
-        Err(e) => Err(e.to_string()),
+        Ok(Ok(v)) => {
+            serde_json::from_value(v).map_err(|e| GbError::other(format!("An answer that can't be read: {e}")))
+        }
+        Ok(Err(e)) => Err(e),
+        Err(e) => Err(GbError::other(e.to_string())),
     }
 }
 
@@ -122,12 +135,22 @@ impl GitVolt {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut GitVolt, Result<T, String>, &mut Context<GitVolt>) + 'static,
     ) {
+        self.forge_ask_gb::<T>(req, cx, move |v, answer, cx| then(v, answer.map_err(|e| e.message), cx));
+    }
+
+    /// `forge_ask`, the error whole.
+    fn forge_ask_gb<T: DeserializeOwned + Send + 'static>(
+        &self,
+        req: Request,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut GitVolt, Result<T, GbError>, &mut Context<GitVolt>) + 'static,
+    ) {
         if cfg!(test) {
             return;
         }
         let (api, rt) = (self.api.clone(), self.rt.clone());
         cx.spawn(async move |this, cx| {
-            let answer = ask::<T>(api, rt, req).await;
+            let answer = ask_gb::<T>(api, rt, req).await;
             this.update(cx, |v, cx| {
                 then(v, answer, cx);
                 cx.notify();

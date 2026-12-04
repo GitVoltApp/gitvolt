@@ -3,6 +3,7 @@
 
 use crate::app::{GitVolt, core_repo};
 use crate::forge::store::RepoProjects;
+use crate::forge::text::host_name;
 use crate::format::relative_time;
 use crate::theme;
 use gitvolt_core::api::Request;
@@ -54,10 +55,6 @@ pub(crate) struct ForksUi {
     /// One Tab stop per button, kept across frames.
     stops: RefCell<std::collections::HashMap<String, FocusHandle>>,
     this: WeakEntity<GitVolt>,
-}
-
-fn host_name(h: &str) -> String {
-    h.rsplit_once(':').filter(|(_, p)| p.bytes().all(|b| b.is_ascii_digit())).map_or(h, |(a, _)| a).to_lowercase()
 }
 
 /// The remote already on this project (web: `addedAs`).

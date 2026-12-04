@@ -152,8 +152,7 @@ pub(crate) fn apply_gate(
     {
         return Err(OLDER_VERSION.to_string());
     }
-    let first =
-        format!("Check out {} at the {}'s head to apply it", mr.source_branch, super::super::text::mr_noun(kind));
+    let first = format!("Check out {} at the {}'s head to apply", mr.source_branch, super::super::text::mr_noun(kind));
     let (Some(branch), Some(head), Some(want)) = (t.head_branch(), t.head_sha(), head_sha) else { return Err(first) };
     if head != want {
         return Err(first);

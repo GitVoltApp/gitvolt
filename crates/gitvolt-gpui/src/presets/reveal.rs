@@ -399,7 +399,7 @@ pub(crate) fn reveal_panel(
                     let painter = rows.clone();
                     // The graph's own rows draw the author's picture over a commit's node; these are the same rows.
                     let picture = if row.kind == gitvolt_graph::NodeKind::Commit {
-                        crate::avatars::image_for(&row.email, &row.author)
+                        crate::avatars::image_for_row(&row.email, &row.author)
                     } else {
                         None
                     };

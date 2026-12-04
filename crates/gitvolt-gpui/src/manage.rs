@@ -139,14 +139,18 @@ fn parse_remote_url(url: &str) -> Option<(String, String)> {
 }
 
 /// `base` as a remote name (lowercase, unsafe characters as `-`), or `base-2`, `base-3`… when taken (web: `freeRemoteName`).
-fn free_remote_name(base: &str, taken: &[String]) -> String {
+pub(crate) fn free_remote_name(base: &str, taken: &[String]) -> String {
     let mut clean = String::new();
+    let mut run = false;
     for c in base.to_lowercase().chars() {
-        if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+        let safe = c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+        // Each run of unsafe characters is one `-`, even after a `-` of the name's own.
+        if safe {
             clean.push(c);
-        } else if !clean.ends_with('-') {
+        } else if !run {
             clean.push('-');
         }
+        run = !safe;
     }
     let clean = clean.trim_matches(['-', '.']).to_string();
     let clean = if clean.is_empty() { "remote".to_string() } else { clean };
@@ -962,6 +966,15 @@ mod tests {
         assert_eq!(file_path_error(".git/x"), Some("Files can't be created in .git"));
         assert_eq!(file_path_error("a/"), Some("Enter a file name after the folder"));
         assert_eq!(file_path_error("a//b"), Some("The path has an empty or \".\" folder"));
+    }
+
+    #[test]
+    fn a_suggested_remote_name_is_cleaned_as_the_web_does() {
+        assert_eq!(free_remote_name("Ada Example", &[]), "ada-example");
+        assert_eq!(free_remote_name("a-!b", &[]), "a--b");
+        assert_eq!(free_remote_name("..x!!", &[]), "x");
+        assert_eq!(free_remote_name("!!", &[]), "remote");
+        assert_eq!(free_remote_name("ada", &["ada".into(), "ada-2".into()]), "ada-3");
     }
 
     #[test]
