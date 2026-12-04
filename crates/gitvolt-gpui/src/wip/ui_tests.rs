@@ -58,6 +58,7 @@ fn wip_window(
             let by_sha = std::collections::HashMap::new();
             v.tabs[0].worktree = "/w".into();
             v.tabs[0].graph = Some(Rc::new(GraphView {
+                reword: Default::default(),
                 rows: vec![wip_row()],
                 max_lanes: 1,
                 head_row: None,
@@ -91,7 +92,7 @@ fn the_activity_log_opens_with_its_entries_and_commands(cx: &mut TestAppContext)
     let (window, mut cx, _rt) = wip_window(cx, &[("a.txt", "M")], &[]);
     window
         .update(&mut cx, |v, window, cx| {
-            v.ops.activity.push(crate::ops::ActivityEntry {
+            std::rc::Rc::make_mut(&mut v.ops.activity).push(crate::ops::ActivityEntry {
                 op: 1,
                 at_ms: 0,
                 kind: gitvolt_core::events::OpKind::Fetch,
@@ -584,6 +585,7 @@ fn the_message_is_off_while_an_operation_runs_and_for_one_gitvolt_has_no_control
     window
         .update(&mut cx, |v, _, cx| {
             v.tabs[0].graph = Some(Rc::new(GraphView {
+                reword: Default::default(),
                 rows: vec![wip_row()],
                 max_lanes: 1,
                 head_row: None,

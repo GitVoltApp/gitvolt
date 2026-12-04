@@ -54,6 +54,8 @@ pub(crate) struct NearRead {
 pub(crate) struct Near {
     read: std::collections::VecDeque<(String, std::rc::Rc<NearRead>)>,
     asked: std::collections::HashSet<String>,
+    /// Two away, whose people and signature were asked for lately: a step on asks for two new ones, not again.
+    people: std::collections::VecDeque<String>,
 }
 
 /// Neighbours kept: Up and Down's from the last few selections.
@@ -63,6 +65,18 @@ impl Near {
     /// Whether `id` is still to read: not kept, nor asked for already.
     fn ask(&mut self, id: &str) -> bool {
         !self.read.iter().any(|(k, _)| k == id) && self.asked.insert(id.to_string())
+    }
+
+    /// Whether `id`'s people are still to ask for: not read whole, nor asked for lately.
+    fn ask_people(&mut self, id: &str) -> bool {
+        if self.read.iter().any(|(k, _)| k == id) || self.asked.contains(id) || self.people.iter().any(|k| k == id) {
+            return false;
+        }
+        self.people.push_back(id.to_string());
+        while self.people.len() > NEAR_KEPT {
+            self.people.pop_front();
+        }
+        true
     }
 
     fn keep(&mut self, id: String, r: NearRead) {
@@ -221,6 +235,7 @@ impl GitVolt {
         let Some(g) = tab.graph.as_ref() else { return };
         let (whole, people) = near_ids(g, id);
         let whole: Vec<String> = whole.into_iter().filter(|n| tab.near.ask(n)).collect();
+        let people: Vec<String> = people.into_iter().filter(|n| tab.near.ask_people(n)).collect();
         for (n, read_whole) in whole.into_iter().map(|n| (n, true)).chain(people.into_iter().map(|n| (n, false))) {
             let api = self.api.clone();
             let asked = n.clone();
@@ -626,6 +641,22 @@ pub(crate) struct MessageEdit {
     /// An older commit's: HEAD's upstream, when it has the commit already.
     pushed: Option<String>,
     busy: bool,
+}
+
+/// `rewordable_older`, kept on the graph: the panel asks it each frame while a commit is selected, and its walks are the
+/// graph's length.
+pub(super) fn rewordable(g: &crate::model::GraphView, origin_head: Option<&str>, id: &str) -> bool {
+    let mut memo = g.reword.borrow_mut();
+    if let Some((i, o, h, yes)) = memo.as_ref()
+        && i == id
+        && o.as_deref() == origin_head
+        && *h == g.head_sha
+    {
+        return *yes;
+    }
+    let yes = rewordable_older(g, origin_head, id);
+    *memo = Some((id.to_string(), origin_head.map(str::to_string), g.head_sha.clone(), yes));
+    yes
 }
 
 /// An older commit of HEAD's branch "Edit message" can reword: one parent, under HEAD, and not what the trunk has (web: `rewordableOlder`).

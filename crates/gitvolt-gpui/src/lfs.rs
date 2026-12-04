@@ -53,6 +53,8 @@ pub(crate) struct Lfs {
     loading: HashSet<u32>,
     tracked: HashMap<(u32, String), HashMap<String, bool>>,
     queued: HashMap<(u32, String), HashSet<String>>,
+    /// Asked and not answered yet: a frame drawn meanwhile doesn't ask again.
+    asking: HashMap<(u32, String), HashSet<String>>,
     flushing: bool,
     refresh_seq: HashMap<u32, u64>,
     rechecks: HashSet<u32>,
@@ -146,8 +148,12 @@ impl GitVolt {
         .detach();
     }
 
-    fn ask_tracked(&mut self, repo: u32, worktree: &str, path: &str, cx: &mut Context<Self>) {
+    /// `again`: asked anew, even while an answer's on its way (the repository changed since it was asked).
+    fn ask_tracked(&mut self, repo: u32, worktree: &str, path: &str, again: bool, cx: &mut Context<Self>) {
         let key = (repo, worktree.to_string());
+        if !again && self.lfs.asking.get(&key).is_some_and(|a| a.contains(path)) {
+            return;
+        }
         if !self.lfs.queued.entry(key).or_default().insert(path.to_string()) {
             return;
         }
@@ -163,6 +169,7 @@ impl GitVolt {
     fn flush_tracked(&mut self, cx: &mut Context<Self>) {
         self.lfs.flushing = false;
         for ((repo, worktree), paths) in std::mem::take(&mut self.lfs.queued) {
+            self.lfs.asking.entry((repo, worktree.clone())).or_default().extend(paths.iter().cloned());
             let asked: Vec<String> = paths.into_iter().collect();
             let api = self.api.clone();
             let body = call(
@@ -171,12 +178,21 @@ impl GitVolt {
             );
             let read = self.rt.spawn(async move { api.dispatch(crate::write::request_of(body)?).await });
             cx.spawn(async move |this, cx| {
-                let Ok(Ok(found)) = read.await else { return };
-                let yes: HashSet<String> = found
-                    .as_array()
-                    .map_or(HashSet::new(), |a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect());
+                // A failed read leaves them not LFS until the repository's next change asks again.
+                let yes: HashSet<String> = match read.await {
+                    Ok(Ok(found)) => found
+                        .as_array()
+                        .map_or(HashSet::new(), |a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()),
+                    _ => HashSet::new(),
+                };
                 this.update(cx, |this, cx| {
-                    let known = this.lfs.tracked.entry((repo, worktree)).or_default();
+                    let key = (repo, worktree);
+                    if let Some(asking) = this.lfs.asking.get_mut(&key) {
+                        for p in &asked {
+                            asking.remove(p);
+                        }
+                    }
+                    let known = this.lfs.tracked.entry(key).or_default();
                     for p in asked {
                         let on = yes.contains(&p);
                         known.insert(p, on);
@@ -198,7 +214,7 @@ impl GitVolt {
         }
         let known = self.lfs.tracked.get(&(repo, worktree.clone())).and_then(|k| k.get(path)).copied();
         if known.is_none() {
-            self.ask_tracked(repo, &worktree, path, cx);
+            self.ask_tracked(repo, &worktree, path, false, cx);
         }
         Some(known == Some(true))
     }
@@ -209,7 +225,7 @@ impl GitVolt {
         for key in keys {
             let paths: Vec<String> = self.lfs.tracked[&key].keys().cloned().collect();
             for p in paths {
-                self.ask_tracked(repo, &key.1, &p, cx);
+                self.ask_tracked(repo, &key.1, &p, true, cx);
             }
         }
         self.load_lfs(repo, true, recheck, cx);

@@ -543,6 +543,7 @@ impl GitVolt {
 
     /// One event from the core: what's going on, and what to read again.
     pub(crate) fn on_event(&mut self, e: AppEvent, cx: &mut Context<Self>) {
+        let stream = matches!(e, AppEvent::OpProgress { .. } | AppEvent::OpOutput { .. });
         let was_idle = match &e {
             AppEvent::QueueChanged { repo, .. } => Some((*repo, crate::ops::queue_idle(self.ops.queues.get(repo)))),
             _ => None,
@@ -579,7 +580,11 @@ impl GitVolt {
             }
             _ => {}
         }
-        cx.notify();
+        if stream {
+            self.draw_op_stream(cx);
+        } else {
+            cx.notify();
+        }
     }
 
     /// Shows `message` for a few seconds.
@@ -1100,6 +1105,7 @@ pub(crate) mod tests {
                                 rows.iter().enumerate().map(|(i, r)| (r.id.to_string(), i)).collect();
                             let mut tab = Tab::new(1, "fixture".into(), cx);
                             tab.graph = Some(Rc::new(GraphView {
+                                reword: Default::default(),
                                 rows,
                                 max_lanes: 1,
                                 head_row: None,

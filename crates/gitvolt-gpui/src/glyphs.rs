@@ -105,6 +105,7 @@ pub(crate) fn follow(window: &Window, cx: &App) {
     if GRID.swap(grid.to_bits(), Relaxed) != grid.to_bits() {
         // Adding no font clears GPUI's line caches, which is all that's wanted of it.
         cx.text_system().add_fonts(Vec::new()).ok();
+        crate::ui::forget_widths(cx);
     }
 }
 

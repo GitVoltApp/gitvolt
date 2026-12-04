@@ -63,6 +63,14 @@ pub(crate) struct Files {
     pub(crate) wip: Option<crate::wip::WipList>,
     /// "View all files"' ruler.
     pub(super) ruler: super::FilesRuler,
+    /// `folders_of`, for the list and sections it was read from: the panel asks each frame, for Collapse all's label.
+    folders: std::cell::RefCell<Option<FolderMemo>>,
+}
+
+struct FolderMemo {
+    changes: Rc<Vec<FileChange>>,
+    sections: Vec<(crate::wip::Which, usize, usize)>,
+    of: HashMap<Option<crate::wip::Which>, Rc<HashSet<String>>>,
 }
 
 impl GitVolt {
@@ -134,6 +142,7 @@ impl Files {
             filter: String::new(),
             wip: None,
             ruler: Default::default(),
+            folders: Default::default(),
         }
     }
 
@@ -279,12 +288,22 @@ impl Files {
     }
 
     /// Every folder row's key, whatever's collapsed: in a WIP list, each section's own.
-    fn folder_keys(&self) -> HashSet<String> {
+    fn folder_keys(&self) -> Rc<HashSet<String>> {
         self.folders_of(None)
     }
 
     /// The folders listed, whatever's collapsed: a WIP list's section `which`, or all of it (web: `allFolderPaths`).
-    fn folders_of(&self, which: Option<crate::wip::Which>) -> HashSet<String> {
+    fn folders_of(&self, which: Option<crate::wip::Which>) -> Rc<HashSet<String>> {
+        let sections: Vec<_> = self.wip.iter().flat_map(|w| &w.sections).map(|s| (s.which, s.start, s.count)).collect();
+        let mut memo = self.folders.borrow_mut();
+        if !memo.as_ref().is_some_and(|m| Rc::ptr_eq(&m.changes, &self.changes) && m.sections == sections) {
+            *memo = Some(FolderMemo { changes: self.changes.clone(), sections, of: HashMap::new() });
+        }
+        let of = &mut memo.as_mut().expect("just set").of;
+        of.entry(which).or_insert_with(|| Rc::new(self.read_folders(which))).clone()
+    }
+
+    fn read_folders(&self, which: Option<crate::wip::Which>) -> HashSet<String> {
         let Some(wip) = self.wip.as_ref() else { return all_folders(&self.changes) };
         wip.sections
             .iter()
@@ -307,9 +326,9 @@ impl Files {
     pub(crate) fn recall_folders(&mut self, memory: Option<&HashMap<String, bool>>) {
         let Some(memory) = memory.filter(|m| !m.is_empty()) else { return };
         let mut changed = false;
-        for key in self.folder_keys() {
-            let Some(open) = memory.get(folder_path(&key)) else { continue };
-            changed |= if *open { self.collapsed.remove(&key) } else { self.collapsed.insert(key) };
+        for key in self.folder_keys().iter() {
+            let Some(open) = memory.get(folder_path(key)) else { continue };
+            changed |= if *open { self.collapsed.remove(key) } else { self.collapsed.insert(key.clone()) };
         }
         if changed {
             self.relist();
@@ -389,7 +408,13 @@ impl Files {
 
     /// Every folder listed is open (web: `allExpanded`), in section `which` of a WIP list: Collapse all's label.
     pub(crate) fn all_expanded(&self, which: Option<crate::wip::Which>) -> bool {
-        self.folders_of(which).iter().all(|k| !self.collapsed.contains(k))
+        let folders = self.folders_of(which);
+        // Whichever set is smaller is the one walked: thousands of folders, a few closed, or the other way round.
+        if self.collapsed.len() < folders.len() {
+            !self.collapsed.iter().any(|k| folders.contains(k))
+        } else {
+            folders.iter().all(|k| !self.collapsed.contains(k))
+        }
     }
 
     pub(crate) fn toggle_all(&mut self) {
@@ -400,7 +425,7 @@ impl Files {
     pub(crate) fn toggle_all_in(&mut self, which: Option<crate::wip::Which>) {
         let keys = self.folders_of(which);
         if keys.iter().all(|k| !self.collapsed.contains(k)) {
-            self.collapsed.extend(keys);
+            self.collapsed.extend(keys.iter().cloned());
         } else {
             self.collapsed.retain(|k| !keys.contains(k));
         }

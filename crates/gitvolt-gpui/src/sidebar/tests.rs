@@ -707,3 +707,43 @@ fn a_double_click_on_a_branch_checked_out_elsewhere_goes_to_its_worktree(cx: &mu
         })
         .unwrap();
 }
+
+#[gpui::test]
+fn a_folder_reads_as_hidden_while_all_under_it_are_and_again_after_a_relist(cx: &mut gpui::TestAppContext) {
+    let (window, mut cx, _rt) = with_sidebar(cx);
+    let read = |hidden: &[&str], v: &mut crate::app::GitVolt, cx: &mut gpui::Context<crate::app::GitVolt>| {
+        let branches: Vec<_> = ["team/a", "team/b", "solo"]
+            .iter()
+            .map(|n| json!({ "name": n, "state": if hidden.contains(n) { "hidden" } else { "shown" } }))
+            .collect();
+        let locals: Vec<_> = ["team/a", "team/b", "solo"]
+            .iter()
+            .map(|n| json!({ "name": n, "fullName": format!("refs/heads/{n}"), "target": format!("{:040}", 1) }))
+            .collect();
+        let payload = json!({ "locals": locals, "remotes": [], "worktrees": [], "stashes": [], "tags": [] });
+        let tab = &mut v.tabs[0];
+        tab.side.sections = sections_of(&payload, "/w", Some(&json!({ "branches": branches })));
+        tab.side.relist(cx);
+        let local = tab.side.panels.iter().find(|p| p.kind == SectionKind::Local).expect("a Local panel");
+        let folders: Vec<(String, String)> = local
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                FlatRow::Folder { key, .. } => Some((key.clone(), "team/".to_string())),
+                _ => None,
+            })
+            .collect();
+        v.hidden_folders(SectionKind::Local, folders.iter().map(|(k, f)| (k.as_str(), f.clone()))).len()
+    };
+    window
+        .update(&mut cx, |v, _, cx| {
+            assert_eq!(read(&["team/a"], v, cx), 0, "one of two hidden: the folder isn't");
+            assert_eq!(
+                read(&["team/a", "team/b"], v, cx),
+                1,
+                "both are: the folder too, once the sections are read again"
+            );
+            assert_eq!(read(&["team/b"], v, cx), 0, "and back");
+        })
+        .unwrap();
+}

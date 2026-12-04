@@ -692,6 +692,7 @@ mod tests {
                 in_progress: None,
             };
             GraphView {
+                reword: Default::default(),
                 rows,
                 max_lanes: 1,
                 head_row: None,

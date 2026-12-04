@@ -89,13 +89,47 @@ pub(crate) struct Ops {
     /// Newest first.
     pub(crate) errors: Vec<BgError>,
     pub(crate) unread: usize,
-    /// Newest first.
-    pub(crate) activity: Vec<ActivityEntry>,
+    /// Newest first. Shared with the open log, which draws a copy (`sync_activity_shown`) each frame.
+    pub(crate) activity: std::rc::Rc<Vec<ActivityEntry>>,
     outputs: HashMap<u64, (Vec<String>, usize)>,
     remotes: HashMap<u64, Vec<RemoteLine>>,
     pub(crate) queues: HashMap<u32, QueueStatePayload>,
     pub(crate) journals: HashMap<(u32, String), JournalState>,
     pub(crate) staging: HashMap<(u32, String), StagingUndoState>,
+    /// When the window last drew for an op's progress or output, and whether a draw is due: `draw_op_stream`.
+    drawn: Option<Instant>,
+    draw_due: bool,
+}
+
+/// How often an op's progress and output lines redraw the window, at most: the core's progress tick.
+const STREAM_FRAME: std::time::Duration = std::time::Duration::from_millis(100);
+
+impl crate::app::GitVolt {
+    /// An op's progress or a line of its output came: the window draws it, at most every `STREAM_FRAME`, with what came
+    /// since. A verbose hook or clone sends lines by the hundred a second, and each draw is the whole window's.
+    pub(crate) fn draw_op_stream(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.ops.draw_due {
+            return;
+        }
+        let wait = self.ops.drawn.map_or(std::time::Duration::ZERO, |t| STREAM_FRAME.saturating_sub(t.elapsed()));
+        if wait.is_zero() {
+            self.ops.drawn = Some(Instant::now());
+            cx.notify();
+            return;
+        }
+        self.ops.draw_due = true;
+        let timer = cx.background_executor().timer(wait);
+        cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |v, cx| {
+                v.ops.draw_due = false;
+                v.ops.drawn = Some(Instant::now());
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
 }
 
 impl Ops {
@@ -173,8 +207,9 @@ impl Ops {
                     output,
                     remote,
                 };
-                self.activity.insert(0, entry);
-                self.activity.truncate(MAX_ACTIVITY);
+                let activity = std::rc::Rc::make_mut(&mut self.activity);
+                activity.insert(0, entry);
+                activity.truncate(MAX_ACTIVITY);
             }
             AppEvent::AuthWaiting { prompt, op, repo, text, secret, ssh } => {
                 self.prompts.retain(|p| p.prompt != *prompt);

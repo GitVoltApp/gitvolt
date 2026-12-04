@@ -270,7 +270,8 @@ impl GitVolt {
 /// `GITVOLT_SCRIPT=<file>`: real flows on a fixture with no input device, a line at a time, each input
 /// going through the window as an event from the platform would: `click x y`, `rclick x y`, `dclick x y`,
 /// `move x y`, `press x y`, `release x y`, `key ctrl-s`, `type text`, `wait ms`, `select row`, `open index`,
-/// `cmd id`, `shot out.png`, `dump` (a JSON line of what's on screen), `quit`.
+/// `cmd id`, `shot out.png`, `dump` (a JSON line of what's on screen), `frames n label`, `idle ms label` (what a frame
+/// costs), `quit`.
 async fn script(v: &Entity<GitVolt>, file: &str, cx: &mut AsyncWindowContext) {
     let Ok(text) = std::fs::read_to_string(file) else {
         eprintln!("No script at {file}");
@@ -434,6 +435,31 @@ async fn script(v: &Entity<GitVolt>, file: &str, cx: &mut AsyncWindowContext) {
                 .ok();
             }
             "wait" => cx.background_executor().timer(Duration::from_millis(rest.parse().unwrap_or(100))).await,
+            // `frames <n> <label>`: n frames of the app's whole window, redrawn with nothing changed, and what one costs;
+            // `idle <ms> <label>`: the frames that come on their own in that time (a caret's blink), and the CPU they take.
+            "frames" | "idle" => {
+                crate::zoom::trace_input();
+                let (count, label) = rest.split_once(' ').unwrap_or((&rest, ""));
+                let count: u64 = count.parse().unwrap_or(100);
+                let (c0, t0, at) = (cpu_ms(), crate::zoom::frame_times(), Instant::now());
+                if verb == "frames" {
+                    for _ in 0..count {
+                        v.update(cx, |_, cx| cx.notify());
+                        cx.background_executor().timer(Duration::from_millis(20)).await;
+                    }
+                } else {
+                    cx.background_executor().timer(Duration::from_millis(count)).await;
+                }
+                let (cpu, t1) = (cpu_ms() - c0, crate::zoom::frame_times());
+                let n = (t1.frames - t0.frames).max(1) as f32;
+                println!(
+                    "{{\"{verb}\":{label:?},\"ms\":{},\"frames\":{},\"cpu_ms\":{cpu},\"render_ms_per_frame\":{:.3},\"layout_paint_ms_per_frame\":{:.3}}}",
+                    at.elapsed().as_millis(),
+                    t1.frames - t0.frames,
+                    (t1.render_us - t0.render_us) as f32 / n / 1000.,
+                    (t1.layout_paint_us - t0.layout_paint_us) as f32 / n / 1000.,
+                );
+            }
             // Widths of `[[size, weight, text, family?], ..]` in a file, into `<file>.out`, to set beside the reference's.
             "measure" => {
                 cx.update(|window, cx| {

@@ -301,6 +301,7 @@ fn integrate_labels(cx: &mut gpui::TestAppContext, head_in_y: bool) -> Vec<Strin
             h.parents = Vec::new();
             let by_sha = [("x".to_string(), 0), ("h".to_string(), 1)].into_iter().collect();
             let g = GraphView {
+                reword: Default::default(),
                 rows: vec![x, h],
                 max_lanes: 1,
                 head_row: Some(1),
@@ -450,6 +451,7 @@ fn ancestry_is_exact_on_a_paged_graph_once_both_commits_are_loaded() {
     }
     let by_sha = [("y".to_string(), 0), ("x".to_string(), 1), ("m".to_string(), 2)].into_iter().collect();
     let g = GraphView {
+        reword: Default::default(),
         rows,
         max_lanes: 1,
         head_row: Some(0),

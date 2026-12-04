@@ -69,6 +69,15 @@ pub(crate) fn chip_remote_owner(remote: &str) -> Option<String> {
 
 /// A chip's MR/PR: through one of its remote refs, else through its local branch's upstream.
 pub(crate) fn chip_badge(chip: &crate::model::Chip) -> Option<(u32, ForgeKind, ForgeMr)> {
+    chip_mr(chip, |tab, kind, mr| (tab, kind, mr.clone()))
+}
+
+/// Whether a chip has an MR/PR badge: its width, each frame, without a copy of the MR.
+pub(crate) fn chip_has_badge(chip: &crate::model::Chip) -> bool {
+    chip_mr(chip, |_, _, _| ()).is_some()
+}
+
+fn chip_mr<T>(chip: &crate::model::Chip, f: impl FnOnce(u32, ForgeKind, &ForgeMr) -> T) -> Option<T> {
     if chip.tag {
         return None;
     }
@@ -79,7 +88,7 @@ pub(crate) fn chip_badge(chip: &crate::model::Chip) -> Option<(u32, ForgeKind, F
             let local = format!("refs/heads/{}", chip.name);
             c.upstreams.get(&local).and_then(|u| c.by_ref.get(u))
         })?;
-        Some((c.tab, kind, mr.clone()))
+        Some(f(c.tab, kind, mr))
     })
 }
 

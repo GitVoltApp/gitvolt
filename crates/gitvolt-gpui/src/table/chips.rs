@@ -51,7 +51,7 @@ fn chip_width(c: &Chip, icon_only: bool, cx: &App) -> f32 {
     let sources = usize::from(c.local || tagged.as_ref().is_some_and(|t| t.0))
         + c.remotes.len()
         + tagged.as_ref().map_or(0, |t| t.1.len());
-    let badge = usize::from(crate::forge::card::chip_badge(c).is_some());
+    let badge = usize::from(crate::forge::card::chip_has_badge(c));
     let warn = usize::from(c.mismatch.is_some());
     let icons = warn + usize::from(c.head) + usize::from(c.tag) + sources + tree + badge;
     let icon_w = warn as f32 * 12.

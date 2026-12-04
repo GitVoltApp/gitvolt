@@ -627,7 +627,13 @@ pub(crate) struct GraphView {
     /// `ViewPayload`, under a preset; and the fork's facts, as the core says them.
     pub(crate) view: Option<serde_json::Value>,
     pub(crate) fork: Option<serde_json::Value>,
+    /// Whether a commit's message can be edited, as last asked (`details::commit::rewordable`): the commit, the trunk
+    /// and HEAD it was asked for.
+    pub(crate) reword: std::cell::RefCell<Option<RewordAsked>>,
 }
+
+/// `GraphView::reword`'s: the commit, the trunk and HEAD, and the answer.
+pub(crate) type RewordAsked = (String, Option<String>, Option<String>, bool);
 
 impl GraphView {
     /// The commit that took `worktree`'s WIP row's place across a reload (`commitAfterWip`): its HEAD moved on, on the
@@ -772,6 +778,7 @@ pub(crate) fn graph_view(g: &GraphPayload) -> GraphView {
     let membership = branch_membership(&rows, &g.pinned_refs);
     let short = |name: &str| name.trim_start_matches("refs/heads/").trim_start_matches("refs/remotes/").to_string();
     GraphView {
+        reword: Default::default(),
         rows,
         max_lanes: g.max_lanes,
         head_row,
@@ -1035,6 +1042,7 @@ mod commit_after_wip_tests {
     fn graph(rows: Vec<RowView>, head: &str, branch: &str) -> GraphView {
         let by_sha: HashMap<String, usize> = rows.iter().enumerate().map(|(i, r)| (r.id.to_string(), i)).collect();
         GraphView {
+            reword: Default::default(),
             rows,
             max_lanes: 1,
             head_row: None,

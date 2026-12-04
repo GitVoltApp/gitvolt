@@ -314,39 +314,33 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                 let cursor = tab.side.cursor.get(&kind).copied().unwrap_or(0);
                 let weak = weak.clone();
                 let push = this.last_pushes.clone();
-                let pending = tab.pending.clone();
-                let main_remote = (tab.forge.target.clone(), tab.forge.target_chosen, tab.forge.kind);
-                let lookups = tab.forge.remote_errors.clone();
-                let fetch_errors = tab.remote_fetch_errors.clone();
-                let open_mr = tab.forge.open_mr;
-                let hidden_folders = panel
-                    .rows
-                    .iter()
-                    .filter_map(|r| match r {
-                        FlatRow::Folder { key, remote: None, .. }
-                            if this.folder_looks_hidden(kind, &folder_prefix(kind, key)) =>
-                        {
-                            Some(key.clone())
-                        }
+                let hidden_folders = this.hidden_folders(
+                    kind,
+                    panel.rows.iter().filter_map(|r| match r {
+                        FlatRow::Folder { key, remote: None, .. } => Some((key.as_str(), folder_prefix(kind, key))),
                         _ => None,
-                    })
-                    .collect();
-                let marks = Rc::new(RowMarks {
-                    main_remote,
-                    lookups,
-                    fetch_errors,
-                    open_mr,
-                    host_kinds: crate::forge::section::remote_kinds(tab, &this.profile["hostOverrides"]),
-                    owners: tab.forge.owner_avatars.clone(),
-                    by_ref: tab.forge.by_ref.clone(),
-                    tab: tab.id,
-                    hidden_folders,
-                });
+                    }),
+                );
+                let tab_id = tab.id;
                 let list = uniform_list(
                     ("side-list", p),
                     panel.rows.len(),
+                    // The rows in view read the tab's forge state where it is, each frame.
                     cx.processor(move |this, range: Range<usize>, _, cx| {
                         let list = &rows[p].rows;
+                        let this: &GitVolt = this;
+                        let Some(tab) = this.tabs.iter().find(|t| t.id == tab_id) else { return Vec::new() };
+                        let marks = RowMarks {
+                            main_remote: (tab.forge.target.clone(), tab.forge.target_chosen, tab.forge.kind),
+                            lookups: &tab.forge.remote_errors,
+                            fetch_errors: &tab.remote_fetch_errors,
+                            open_mr: tab.forge.open_mr,
+                            host_kinds: crate::forge::section::remote_kinds(tab, &this.profile["hostOverrides"]),
+                            owners: &tab.forge.owner_avatars,
+                            by_ref: &tab.forge.by_ref,
+                            tab: tab.id,
+                            hidden_folders: &hidden_folders,
+                        };
                         range
                             .map(|i| {
                                 // The eye only where hiding does something: not on the trunk or the checked-out branch.
@@ -360,7 +354,7 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                                     sidebar_right,
                                     &weak,
                                     &push,
-                                    &pending,
+                                    &tab.pending,
                                     &marks,
                                     cx,
                                 )
@@ -466,18 +460,18 @@ pub(super) fn folder_prefix(kind: SectionKind, key: &str) -> String {
 }
 
 /// What a row needs from the tab's forge state.
-struct RowMarks {
+struct RowMarks<'a> {
     main_remote: (Option<String>, bool, Option<gitvolt_core::forge::ForgeKind>),
-    lookups: HashMap<String, String>,
+    lookups: &'a HashMap<String, String>,
     open_mr: Option<u64>,
     host_kinds: HashMap<String, gitvolt_core::forge::ForgeKind>,
-    owners: HashMap<String, String>,
+    owners: &'a HashMap<String, String>,
     /// The remotes whose last fetch failed: why, and when.
-    fetch_errors: HashMap<String, (String, i64)>,
-    by_ref: BTreeMap<String, gitvolt_core::forge::types::ForgeMr>,
+    fetch_errors: &'a HashMap<String, (String, i64)>,
+    by_ref: &'a BTreeMap<String, gitvolt_core::forge::types::ForgeMr>,
     tab: u32,
     /// The folder rows the open preset hides (`.sb-row.is-hidden`), by their keys.
-    hidden_folders: std::collections::HashSet<String>,
+    hidden_folders: &'a std::collections::HashSet<String>,
 }
 
 fn panel_label(tab: &Tab, kind: SectionKind) -> &'static str {
@@ -728,7 +722,7 @@ fn side_row(
             let tab_id = marks.tab;
             let selected_mr = mr_number.is_some() && mr_number == marks.open_mr;
             let trailing =
-                crate::forge::section::row_trailing(&item.kind, tab_id, marks.main_remote.2, &marks.by_ref, cx);
+                crate::forge::section::row_trailing(&item.kind, tab_id, marks.main_remote.2, marks.by_ref, cx);
             let body = outline(base)
                 .pl(px(row_indent(*depth)))
                 .when(selected_mr, |d| {

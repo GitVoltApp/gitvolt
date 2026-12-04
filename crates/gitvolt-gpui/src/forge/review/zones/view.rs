@@ -374,6 +374,10 @@ pub(crate) fn overlays(diff: &DiffState, cx: &mut Context<GitVolt>) -> Vec<AnyEl
     let heights = diff.zone_heights.clone();
     let mut by_key: HashMap<String, AnyElement> = elements.into_iter().collect();
     for (ix, r) in diff.rows.iter().enumerate() {
+        // Each card placed: the rest of a long file has none to find.
+        if by_key.is_empty() {
+            break;
+        }
         let RowKind::Zone { zone } = r.kind else { continue };
         let Some(top) = diff.layout.offsets.get(ix).map(|t| t - scroll) else { continue };
         let Some(z) = diff.zones.get(zone as usize) else { continue };
@@ -859,8 +863,9 @@ pub(crate) fn submit_popover(this: &mut GitVolt, window: &mut Window, cx: &mut C
     )
 }
 
-/// A file row's review badge: a bubble and a count, highlighted while a thread on the file is unresolved. A press opens the file at its next thread.
-pub(crate) fn row_badge(this: &GitVolt, path: &str, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+/// Where the review's threads and drafts go, for the file rows' badges: once for the rows in view, not once a row.
+/// `None` when no review is on the compare shown.
+pub(crate) fn badge_placements(this: &GitVolt) -> Option<crate::forge::review::ReviewPlacements> {
     let t = this.tabs.get(this.active)?;
     let s = t.forge.review.as_ref()?;
     let c = s.compare.as_ref()?;
@@ -868,9 +873,18 @@ pub(crate) fn row_badge(this: &GitVolt, path: &str, cx: &mut Context<GitVolt>) -
     if !shown || compare_stale(s) {
         return None;
     }
-    let threads = t.forge.discussions.get(&s.number).cloned().unwrap_or_default();
-    let placed = place_review(s, &threads);
-    let badge = crate::forge::review::file_badge(placed.by_path.get(path))?;
+    Some(place_review(s, t.forge.discussions.get(&s.number).map_or(&[][..], Vec::as_slice)))
+}
+
+/// A file row's review badge: a bubble and a count, highlighted while a thread on the file is unresolved. A press opens the file at its next thread.
+pub(crate) fn row_badge(
+    this: &GitVolt,
+    placed: Option<&crate::forge::review::ReviewPlacements>,
+    path: &str,
+    cx: &mut Context<GitVolt>,
+) -> Option<AnyElement> {
+    let t = this.tabs.get(this.active)?;
+    let badge = crate::forge::review::file_badge(placed?.by_path.get(path))?;
     let on = badge.unresolved > 0;
     let count = badge.count;
     let label = crate::forge::review::badge_label(&badge);

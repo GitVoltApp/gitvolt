@@ -6,12 +6,16 @@
 //!
 //! A floating thing's box is a `cover`: what turns under one isn't drawn. Without a layer (a test), the icon stands still.
 //!
+//! A field's caret is drawn here too while it blinks (`caret`): a blink is a frame of this layer alone, not a render of
+//! the whole app the field is in.
+//!
 //! What turns for the forge's work (`forge_spinner`: a pipeline, a merge) stands still while the window is in the
 //! background, where the forge isn't polled, and turns again when it comes back: the web's `data-window-blurred`.
 
 use gpui::prelude::*;
 use gpui::*;
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// A turn a second, as `.spin`, in steps the eye reads as turning at a 14 px icon's size.
@@ -31,9 +35,19 @@ struct Spin {
     forge: bool,
 }
 
+/// A focused field's caret, and its blink: dark while the cell is set; `None` for one that doesn't blink.
+struct Caret {
+    order: u32,
+    bounds: Bounds<Pixels>,
+    mask: ContentMask<Pixels>,
+    color: Hsla,
+    dark: Option<Rc<Cell<bool>>>,
+}
+
 #[derive(Default)]
 struct Painted {
     spins: Vec<Spin>,
+    carets: Vec<Caret>,
     covers: Vec<(u32, Bounds<Pixels>)>,
     order: u32,
 }
@@ -54,6 +68,7 @@ thread_local! {
 pub(crate) fn begin_frame() {
     PAINTED.with_borrow_mut(|p| {
         p.spins.clear();
+        p.carets.clear();
         p.covers.clear();
         p.order = 0;
     });
@@ -93,6 +108,28 @@ fn turning(name: &'static str, size_px: f32, color: Hsla, forge: bool) -> impl I
     .size(px(size_px))
 }
 
+/// A caret, from a field's paint: the layer draws it, lit or not as `dark` says, so its blink redraws only the layer
+/// (`redraw`). False without a layer (a test): the field paints it itself.
+pub(crate) fn caret(bounds: Bounds<Pixels>, color: Hsla, dark: Option<Rc<Cell<bool>>>, window: &Window) -> bool {
+    if !LAYER.with_borrow(|l| l.as_ref().is_some_and(|w| w.upgrade().is_some())) {
+        return false;
+    }
+    let mask = window.content_mask();
+    PAINTED.with_borrow_mut(|p| {
+        p.order += 1;
+        let order = p.order;
+        p.carets.push(Caret { order, bounds, mask, color, dark });
+    });
+    true
+}
+
+/// The layer drawn again, over the app as it was: a caret's blink. False without a layer.
+pub(crate) fn redraw(cx: &mut App) -> bool {
+    let Some(layer) = LAYER.with_borrow(|l| l.as_ref().and_then(WeakEntity::upgrade)) else { return false };
+    layer.update(cx, |_, cx| cx.notify());
+    true
+}
+
 /// As the first child of something that floats: what turns under its box isn't drawn. Absolute, so it takes no room.
 pub(crate) fn cover() -> impl IntoElement + use<> {
     canvas(
@@ -112,8 +149,8 @@ pub(crate) fn cover() -> impl IntoElement + use<> {
 }
 
 /// Whether what's in this order is under something painted later.
-fn covered(p: &Painted, s: &Spin) -> bool {
-    p.covers.iter().any(|(order, b)| *order > s.order && b.intersects(&s.bounds))
+fn covered(p: &Painted, order: u32, bounds: &Bounds<Pixels>) -> bool {
+    p.covers.iter().any(|(o, b)| *o > order && b.intersects(bounds))
 }
 
 fn turn() -> f32 {
@@ -155,7 +192,12 @@ impl Render for SpinLayer {
                 FROZEN.set(paused.then_some(frozen));
                 let scale = window.scale_factor();
                 let any = PAINTED.with_borrow(|p| {
-                    for s in p.spins.iter().filter(|s| !covered(p, s)) {
+                    for c in p.carets.iter().filter(|c| !covered(p, c.order, &c.bounds)) {
+                        if !c.dark.as_ref().is_some_and(|d| d.get()) {
+                            window.with_content_mask(Some(c.mask), |window| window.paint_quad(fill(c.bounds, c.color)));
+                        }
+                    }
+                    for s in p.spins.iter().filter(|s| !covered(p, s.order, &s.bounds)) {
                         let angle = radians(if s.forge && paused { frozen } else { live });
                         let centre = s.bounds.center();
                         let m = TransformationMatrix::unit()
@@ -166,9 +208,9 @@ impl Render for SpinLayer {
                             window.paint_svg(s.bounds, s.path.clone(), None, m, s.color, cx).ok();
                         });
                     }
-                    // Under something that floats it still comes back later, so it keeps time without drawing; one that
-                    // stands still needs no next frame.
-                    p.spins.iter().any(|s| !(s.forge && paused))
+                    // Under something that floats it keeps time without drawing (`turn` is the clock's), and the frame
+                    // that uncovers it draws it again: neither it nor one that stands still needs a next frame.
+                    p.spins.iter().any(|s| !(s.forge && paused) && !covered(p, s.order, &s.bounds))
                 });
                 if any && !TICKING.replace(true) {
                     let this = this.clone();

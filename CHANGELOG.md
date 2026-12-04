@@ -64,6 +64,12 @@ the same views, keys and settings as 1.8, without a browser underneath.
   folders past the limit went unseen. On a repository of 8 worktrees and 24,000 folders, a refresh after a save
   takes 3 ms instead of 50 to 120 ms and runs no `git status` instead of 8. A save or a terminal checkout also
   re-reads only the index that changed, and the watcher reads refs, `packed-refs` and indexes only when they did.
+- **Big repositories draw faster.** A frame of the window does a quarter of the work it did on a repository with
+  thousands of branches and changed files: what the sidebar's folders, the graph's branch labels, the file list's
+  folders, the review's badges and the commit details derive is worked out when it changes, not at each frame. A
+  large file scrolled far down no longer slows each frame (sticky scroll looked through every line above), a
+  field's blinking caret redraws only itself, and a long operation's output redraws the window at most ten times a
+  second.
 - **Stage this line takes both halves of a changed line.** On a one-line edit, the gutter's + and the menu's Stage,
   Unstage or Discard this line now take the removed line and the added one together, rather than one half, which
   left the old line in place as well. An uneven change's extra lines still go alone; a selection takes what it covers.

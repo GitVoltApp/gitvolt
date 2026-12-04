@@ -267,7 +267,7 @@ pub(crate) struct TextInput {
     last_caret: usize,
     follow_caret: bool,
     /// The caret's blink: off in a blink's dark half; running only for a while after the caret moved.
-    blink_off: bool,
+    blink_off: std::rc::Rc<std::cell::Cell<bool>>,
     blink_epoch: u64,
     blink_seen: (usize, bool),
     secret: bool,
@@ -373,7 +373,7 @@ impl TextInput {
             line_h: px(18.),
             viewport: Size::default(),
             last_caret: 0,
-            blink_off: false,
+            blink_off: Default::default(),
             blink_epoch: 0,
             blink_seen: (0, false),
             follow_caret: true,
@@ -873,7 +873,7 @@ impl TextInput {
             return;
         }
         self.blink_seen = now;
-        self.blink_off = false;
+        self.blink_off.set(false);
         self.blink_epoch += 1;
         if !focused || self.plain || cfg!(test) || crate::hook("GITVOLT_BENCH").is_some() {
             return;
@@ -886,8 +886,11 @@ impl TextInput {
                     if input.blink_epoch != epoch {
                         return false;
                     }
-                    input.blink_off = i % 2 == 0 && i + 1 < BLINKS * 2;
-                    cx.notify();
+                    input.blink_off.set(i % 2 == 0 && i + 1 < BLINKS * 2);
+                    // The caret is the layer's to draw (`spin::caret`): only it draws again.
+                    if !crate::ui::spin::redraw(cx) {
+                        cx.notify();
+                    }
                     true
                 });
                 if !matches!(live, Ok(true)) {

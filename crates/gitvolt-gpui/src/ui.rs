@@ -72,6 +72,9 @@ pub(crate) struct Ui {
     /// The UI font, for sizing what floats before it's laid out.
     font: Option<Font>,
     measurer: Option<std::rc::Rc<WindowTextSystem>>,
+    /// What `measure` found, by size and weight: a graph row's chips and a folder's name are measured each frame. Gone
+    /// with the font or the glyph grid (`forget_widths`).
+    widths: std::cell::RefCell<HashMap<(u32, u32), HashMap<String, f32>>>,
     /// Each window's size and focus as its last frame had them: a change hides a tooltip, a blur disarms.
     windows: HashMap<WindowId, (Size<Pixels>, bool)>,
     /// The app layer's shortcuts: whether it took the key. Set by the app's view.
@@ -99,7 +102,21 @@ impl Ui {
 
     /// The width of `text` in the UI font.
     fn measure(&self, text: &str, size: f32, weight: FontWeight) -> f32 {
-        self.advance(text, size, weight).ceil()
+        if self.measurer.is_none() {
+            return self.advance(text, size, weight).ceil();
+        }
+        let key = (size.to_bits(), weight.0.to_bits());
+        if let Some(w) = self.widths.borrow().get(&key).and_then(|m| m.get(text)) {
+            return *w;
+        }
+        let w = self.advance(text, size, weight).ceil();
+        let mut widths = self.widths.borrow_mut();
+        // Bounded: names come and go with the repositories shown.
+        if widths.values().map(HashMap::len).sum::<usize>() > 50_000 {
+            widths.clear();
+        }
+        widths.entry(key).or_default().insert(text.to_string(), w);
+        w
     }
 
     /// `measure` unrounded: where text set word by word must place each word, as one line of it would.
@@ -321,6 +338,14 @@ pub(crate) fn write_primary(text: String, cx: &App) {
 /// The UI font's family, for what's sized before it's laid out.
 pub(crate) fn set_font(family: SharedString, cx: &mut App) {
     Ui::get_mut(cx).font = Some(gpui::font(family));
+    forget_widths(cx);
+}
+
+/// Text measures another width: the font or the glyph grid changed.
+pub(crate) fn forget_widths(cx: &App) {
+    if cx.has_global::<Ui>() {
+        Ui::get(cx).widths.borrow_mut().clear();
+    }
 }
 
 /// The next frame's anchors begin here; what armed control or tooltip lost its anchor goes.

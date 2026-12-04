@@ -952,6 +952,7 @@ mod tests {
     fn graph(rows: Vec<RowView>) -> GraphView {
         let by_sha = rows.iter().enumerate().map(|(i, r)| (r.id.to_string(), i)).collect();
         GraphView {
+            reword: Default::default(),
             rows,
             max_lanes: 1,
             head_row: None,

@@ -22,7 +22,14 @@ pub(crate) struct SideState {
     pub(super) cursor: HashMap<SectionKind, usize>,
     /// The panel with the keyboard, after `Alt+1` or a click.
     pub(crate) keys: Option<SectionKind>,
+    /// Counts the relists: what's derived from the sections and panels is read again after one.
+    pub(crate) generation: u64,
+    /// Each panel's folders the preset hides, for a relist and the picks it was read with (`hidden_folders`).
+    pub(crate) hidden_memo: RefCell<HashMap<SectionKind, HiddenRead>>,
 }
+
+/// `SideState::hidden_memo`'s: the relist and picks it was read for, and the folder keys.
+pub(crate) type HiddenRead = (u64, crate::presets::Picks, Rc<HashSet<String>>);
 
 impl SideState {
     pub(crate) fn new(repo: u32, cx: &mut Context<GitVolt>) -> Self {
@@ -53,12 +60,15 @@ impl SideState {
             scroll: HashMap::new(),
             cursor: HashMap::new(),
             keys: None,
+            generation: 0,
+            hidden_memo: RefCell::default(),
         }
     }
 
     pub(crate) fn relist(&mut self, cx: &App) {
         let filter = self.filter.read(cx).text().to_string();
         self.panels = Rc::new(build_panels(&self.sections, &filter, &self.recent, &self.collapsed));
+        self.generation += 1;
         // A list keeps its scroll in its handle, so each panel's lasts as long as the tab.
         for s in &self.sections {
             self.scroll.entry(s.kind).or_default();

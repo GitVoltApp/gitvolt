@@ -527,6 +527,54 @@ pub(super) fn fold_ends(side: &Side, tab: usize) -> Vec<Option<u32>> {
     ends
 }
 
+/// The folds open at each line, for sticky scroll, read once from `fold_ends` instead of from the top each frame.
+#[derive(Debug, Default)]
+pub(crate) struct Scopes {
+    /// The latest fold begun above each line that its own line didn't end, else `NONE`.
+    at: Vec<u32>,
+    /// The fold that was open, the same way, when each fold began.
+    up: Vec<u32>,
+}
+
+const NONE: u32 = u32::MAX;
+
+impl Scopes {
+    pub(super) fn of(ends: &[Option<u32>]) -> Self {
+        let (mut at, mut up) = (vec![NONE; ends.len()], vec![NONE; ends.len()]);
+        let mut open: Vec<u32> = Vec::new();
+        for (i, end) in ends.iter().enumerate() {
+            // A fold below another one's end is still open under it when they don't nest: `around` checks each.
+            while open.last().is_some_and(|o| ends[*o as usize].is_none_or(|e| e as usize <= i)) {
+                open.pop();
+            }
+            at[i] = open.last().copied().unwrap_or(NONE);
+            if end.is_some() {
+                up[i] = at[i];
+                open.push(i as u32);
+            }
+        }
+        Self { at, up }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.at.len()
+    }
+
+    /// The lines above `n` whose folds run past it, top first: `(0..n).filter(|i| ends[i] > n)`.
+    pub(super) fn around(&self, ends: &[Option<u32>], n: u32) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut s = self.at.get(n as usize).copied().unwrap_or(NONE);
+        while s != NONE {
+            if ends.get(s as usize).copied().flatten().is_some_and(|end| end > n) {
+                out.push(s);
+            }
+            s = self.up[s as usize];
+        }
+        out.reverse();
+        out
+    }
+}
+
 /// Monaco's `computeIndentLevel`: `None` for a line of whitespace alone.
 fn indent_of(text: &str, tab: usize) -> Option<usize> {
     let tab = tab.max(1);

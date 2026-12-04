@@ -865,6 +865,7 @@ fn reword_keeps_off_what_origins_default_branch_has_first() {
     ];
     let by_sha = rows.iter().enumerate().map(|(i, r)| (r.id.to_string(), i)).collect();
     let g = GraphView {
+        reword: Default::default(),
         rows,
         max_lanes: 1,
         head_row: Some(0),

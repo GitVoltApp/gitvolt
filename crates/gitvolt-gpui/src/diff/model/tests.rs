@@ -368,6 +368,23 @@ fn a_fold_runs_over_what_is_indented_deeper() {
     assert_eq!(rows_of_file(&side, &HashSet::from([0])).iter().filter_map(|r| r.new).collect::<Vec<_>>(), [0, 8, 9]);
 }
 
+#[test]
+fn the_folds_open_at_a_line_are_those_above_it_that_run_past_it() {
+    let brute = |ends: &[Option<u32>], n: u32| {
+        (0..n).filter(|i| ends.get(*i as usize).copied().flatten().is_some_and(|e| e > n)).collect::<Vec<u32>>()
+    };
+    let text = "a {\n    b {\n        c\n\n        d\n    }\n\n    e\n}\nf\nclass S\n{\n    fn g()\n    {\n        h\n    }\n}\n";
+    let ends = fold_ends(&Side::new(Some(text)), 4);
+    // And folds that don't nest, which an indentation's never makes but a moved fold might.
+    let crossed = [Some(5), Some(8), None, Some(4), None, None, Some(9), None, None, None, None];
+    for ends in [&ends[..], &crossed[..]] {
+        let scopes = Scopes::of(ends);
+        for n in 0..ends.len() as u32 + 2 {
+            assert_eq!(scopes.around(ends, n), brute(ends, n), "line {n} of {ends:?}");
+        }
+    }
+}
+
 /// Each fold's (start, end), by line.
 fn folds(text: &str) -> Vec<(u32, u32)> {
     let ends = fold_ends(&Side::new(Some(text)), 4);

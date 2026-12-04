@@ -169,8 +169,13 @@ impl Files {
 
     /// The files of a section, shown ones.
     pub(crate) fn section_files(&self, which: Which) -> Vec<FileChange> {
+        self.section_shown(which).into_iter().cloned().collect()
+    }
+
+    /// `section_files`, where they are: what's drawn each frame only reads them.
+    pub(crate) fn section_shown(&self, which: Which) -> Vec<&FileChange> {
         let Some(s) = self.wip.as_ref().map(|w| w.section(which)) else { return Vec::new() };
-        self.changes[s.start..s.start + s.count].iter().filter(|f| f.status != UNCHANGED).cloned().collect()
+        self.changes[s.start..s.start + s.count].iter().filter(|f| f.status != UNCHANGED).collect()
     }
 
     /// Each changed path once, in all sections, whatever the filter.
@@ -200,28 +205,24 @@ impl Files {
 }
 
 /// The paths a row stands for: a rename's both.
-pub(super) fn paths_of(files: &[FileChange]) -> Vec<String> {
-    files.iter().flat_map(|f| [Some(f.path.to_string()), f.old_path.clone()].into_iter().flatten()).collect()
+pub(super) fn paths_of<'a>(files: impl IntoIterator<Item = &'a FileChange>) -> Vec<String> {
+    files.into_iter().flat_map(|f| [Some(f.path.to_string()), f.old_path.clone()].into_iter().flatten()).collect()
 }
 
-/// A row's files: the file itself, or every file under a tree-mode folder.
-pub(super) fn files_under(
+/// A row's files: the file itself, or every file under a tree-mode folder; `section`, where its section's files are.
+pub(super) fn files_under<'a>(
     row: &ListRow,
-    changes: &[FileChange],
+    changes: &'a [FileChange],
     which: Which,
-    section: Option<&WipSection>,
-) -> Vec<FileChange> {
+    section: Option<std::ops::Range<usize>>,
+) -> Vec<&'a FileChange> {
     match row {
-        ListRow::File { index, .. } => {
-            changes.get(*index).filter(|f| f.status != UNCHANGED).cloned().into_iter().collect()
-        }
+        ListRow::File { index, .. } => changes.get(*index).filter(|f| f.status != UNCHANGED).into_iter().collect(),
         ListRow::Folder { path, .. } => {
             let prefix = format!("{path}/");
-            let range = section.map_or(0..changes.len(), |s| s.start..s.start + s.count);
-            changes[range]
+            changes[section.unwrap_or(0..changes.len())]
                 .iter()
                 .filter(|f| Which::of(f) == Some(which) && f.path.starts_with(&prefix) && f.status != UNCHANGED)
-                .cloned()
                 .collect()
         }
     }

@@ -13,6 +13,7 @@ use crate::write::WriteCtx;
 use gitvolt_core::write::types::StagingUndoState;
 use gpui::prelude::*;
 use gpui::*;
+use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tone {
@@ -133,7 +134,7 @@ pub(crate) fn row_actions(
     v: &GitVolt,
     which: Which,
     row: &ListRow,
-    changes: &[FileChange],
+    changes: &Rc<Vec<FileChange>>,
     group: &SharedString,
     on: bool,
     panel_w: f32,
@@ -142,11 +143,22 @@ pub(crate) fn row_actions(
     let this = cx.weak_entity();
     let tab = v.tabs.get(v.active)?;
     let ctx = tab.wip_ctx()?;
-    let section = tab.files.as_ref()?.wip.as_ref().map(|w| w.section(which));
-    let files = files_under(row, changes, which, section);
+    let section = tab.files.as_ref()?.wip.as_ref().map(|w| w.section(which)).map(|s| s.start..s.start + s.count);
+    let files = files_under(row, changes, which, section.clone());
     if files.is_empty() {
         return None;
     }
+    // A folder's files, read when a button's pressed: every frame only looks.
+    let under = {
+        let (row, changes) = (row.clone(), changes.clone());
+        move |submodules: bool| -> Vec<FileChange> {
+            files_under(&row, &changes, which, section.clone())
+                .into_iter()
+                .filter(|f| submodules || !f.is_submodule())
+                .cloned()
+                .collect()
+        }
+    };
     let committing = tab.wip.committing;
     let name = match row {
         ListRow::File { name, .. } => name.to_string(),
@@ -161,7 +173,9 @@ pub(crate) fn row_actions(
     let narrow = panel_w <= 280.;
     // Its files are being discarded: the Discard shows it runs, neither button sends another write, and they stay up while it does.
     let discarding = which == Which::Unstaged
-        && tab.wip.discarding_any(&paths_of(&files.iter().filter(|f| !f.is_submodule()).cloned().collect::<Vec<_>>()));
+        && (tab.wip.discarding
+            || (!tab.wip.discarding_paths.is_empty()
+                && tab.wip.discarding_any(&paths_of(files.iter().copied().filter(|f| !f.is_submodule())))));
     let busy = |t: &str| {
         if committing {
             COMMIT_QUEUED.to_string()
@@ -218,9 +232,8 @@ pub(crate) fn row_actions(
             ));
         }
         Which::Unstaged => {
-            let discardable: Vec<FileChange> = files.iter().filter(|f| !f.is_submodule()).cloned().collect();
-            if !discardable.is_empty() {
-                let (weak, ctx, list, nm, k) = (this.clone(), ctx.clone(), discardable, name.clone(), key.clone());
+            if files.iter().any(|f| !f.is_submodule()) {
+                let (weak, ctx, list, nm, k) = (this.clone(), ctx.clone(), under.clone(), name.clone(), key.clone());
                 let control: SharedString = format!("{key}:discard").into();
                 if discarding && !committing {
                     bar = bar.child(crate::ui::anchor(
@@ -243,14 +256,14 @@ pub(crate) fn row_actions(
                                     cover: Some(k.clone()),
                                     grow_right: Some(false),
                                 };
-                                let (ctx, list, nm) = (ctx.clone(), list.clone(), nm.clone());
+                                let (ctx, list, nm) = (ctx.clone(), list(false), nm.clone());
                                 weak.update(cx, |v, cx| v.discard_files(ctx, list, nm, origin, window, cx)).ok();
                             },
                         ),
                     ));
                 }
             }
-            let (weak, ctx, paths) = (this.clone(), ctx.clone(), paths_of(&files));
+            let (weak, ctx, list) = (this.clone(), ctx.clone(), under.clone());
             bar = bar.child(action_icon(
                 ElementId::Name(format!("{key}:stage").into()),
                 busy("Stage"),
@@ -259,13 +272,13 @@ pub(crate) fn row_actions(
                 (!narrow).then(|| "Stage File".into()),
                 committing || discarding,
                 move |_, cx| {
-                    let (ctx, paths) = (ctx.clone(), paths.clone());
+                    let (ctx, paths) = (ctx.clone(), paths_of(&list(true)));
                     weak.update(cx, |v, cx| v.stage_paths(&ctx, paths, cx)).ok();
                 },
             ));
         }
         Which::Staged => {
-            let (weak, ctx, list) = (this.clone(), ctx.clone(), files.clone());
+            let (weak, ctx, list) = (this.clone(), ctx.clone(), under);
             bar = bar.child(action_icon(
                 ElementId::Name(format!("{key}:unstage").into()),
                 queued("Unstage"),
@@ -274,7 +287,7 @@ pub(crate) fn row_actions(
                 (!narrow).then(|| "Unstage File".into()),
                 committing,
                 move |_, cx| {
-                    let (ctx, list) = (ctx.clone(), list.clone());
+                    let (ctx, list) = (ctx.clone(), list(true));
                     weak.update(cx, |v, cx| v.unstage_files(&ctx, list, cx)).ok();
                 },
             ));
@@ -283,7 +296,7 @@ pub(crate) fn row_actions(
     Some(crate::ui::anchor(key, bar).into_any_element())
 }
 
-fn status_counts(files: &[FileChange], size: f32) -> Vec<AnyElement> {
+fn status_counts<'a>(files: impl IntoIterator<Item = &'a FileChange>, size: f32) -> Vec<AnyElement> {
     status_count_items(crate::details::count_by_status(files), size)
 }
 
@@ -327,7 +340,7 @@ fn section_view(
 ) -> Option<AnyElement> {
     let files = tab.files.as_ref();
     let section = files.and_then(|f| f.wip.as_ref()).map(|w| w.section(which));
-    let shown = files.map_or(Vec::new(), |f| f.section_files(which));
+    let shown = files.map_or(Vec::new(), |f| f.section_shown(which));
     if which == Which::Conflicted && section.is_none_or(|s| s.total == 0) {
         return None;
     }
@@ -357,7 +370,7 @@ fn section_view(
             .gap(px(6.))
             .on_click(|_, _, cx| cx.stop_propagation());
         if which == Which::Unstaged {
-            if !shown.iter().all(FileChange::is_submodule) {
+            if !shown.iter().all(|f| f.is_submodule()) {
                 let (w, c) = (weak.clone(), ctx.clone());
                 let discarding = tab.wip.discarding;
                 let tip_text =
@@ -459,7 +472,7 @@ fn section_view(
                 .gap(px(8.))
                 .items_center()
                 .text_color(theme::text_secondary())
-                .children(status_counts(&shown, 12.)),
+                .children(status_counts(shown.iter().copied(), 12.)),
         )
         .children(head_actions);
     // The lists' read failed: why, in their place (`WipSections`' alert).

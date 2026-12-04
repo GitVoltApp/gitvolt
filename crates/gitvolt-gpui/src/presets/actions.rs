@@ -453,19 +453,57 @@ impl GitVolt {
 
     /// `hidden` of a folder: its folder pick, or every branch or tag under it, hides.
     pub(crate) fn folder_looks_hidden(&self, kind: crate::sidebar::SectionKind, folder: &str) -> bool {
-        use crate::sidebar::SectionKind;
         let Some(tab) = self.tabs.get(self.active) else { return false };
-        let rs = tab.repo_settings(&self.profile);
-        let list = preset_list(&self.settings, rs);
-        let picks = &rs["branchPicks"][current_preset(&list, rs).id()];
-        let tags = kind == SectionKind::Tags;
-        let (s, h) = if tags { ("shownTags", "hiddenTags") } else { ("shown", "hidden") };
-        if folder_pick_hides(&Picks { shown: strs(&picks[s]), hidden: strs(&picks[h]) }, folder) {
+        if folder_pick_hides(&self.folder_picks(kind), folder) {
             return true;
         }
         let Some(section) = tab.side.sections.iter().find(|x| x.kind == kind) else { return false };
         let under: Vec<_> = section.items.iter().filter(|i| i.name.starts_with(folder)).collect();
         !under.is_empty() && under.iter().all(|i| i.state.as_deref() == Some("hidden"))
+    }
+
+    /// The open preset's picks of branches, or of tags.
+    fn folder_picks(&self, kind: crate::sidebar::SectionKind) -> Picks {
+        let Some(tab) = self.tabs.get(self.active) else { return Picks::default() };
+        let rs = tab.repo_settings(&self.profile);
+        let list = preset_list(&self.settings, rs);
+        let picks = &rs["branchPicks"][current_preset(&list, rs).id()];
+        let (s, h) =
+            if kind == crate::sidebar::SectionKind::Tags { ("shownTags", "hiddenTags") } else { ("shown", "hidden") };
+        Picks { shown: strs(&picks[s]), hidden: strs(&picks[h]) }
+    }
+
+    /// `folder_looks_hidden` of each of a panel's folders, `(key, folder)`, read once for the items and picks they have:
+    /// the sidebar draws it each frame. The keys of those hidden.
+    pub(crate) fn hidden_folders<'a>(
+        &self,
+        kind: crate::sidebar::SectionKind,
+        folders: impl Iterator<Item = (&'a str, String)>,
+    ) -> std::rc::Rc<std::collections::HashSet<String>> {
+        let Some(tab) = self.tabs.get(self.active) else { return Default::default() };
+        let picks = self.folder_picks(kind);
+        let mut memo = tab.side.hidden_memo.borrow_mut();
+        if let Some((generation, p, keys)) = memo.get(&kind)
+            && *generation == tab.side.generation
+            && *p == picks
+        {
+            return keys.clone();
+        }
+        // Each folder's items at once: whether any are under it, and whether all of those are hidden.
+        let mut under: std::collections::HashMap<&str, bool> = std::collections::HashMap::new();
+        for i in tab.side.sections.iter().filter(|x| x.kind == kind).flat_map(|x| &x.items) {
+            let hidden = i.state.as_deref() == Some("hidden");
+            for (at, _) in i.name.match_indices('/') {
+                *under.entry(&i.name[..=at]).or_insert(true) &= hidden;
+            }
+        }
+        let keys: std::collections::HashSet<String> = folders
+            .filter(|(_, folder)| folder_pick_hides(&picks, folder) || under.get(folder.as_str()) == Some(&true))
+            .map(|(key, _)| key.to_string())
+            .collect();
+        let keys = std::rc::Rc::new(keys);
+        memo.insert(kind, (tab.side.generation, picks, keys.clone()));
+        keys
     }
 
     /// The sidebar's eye, and H: hides or shows a branch or a tag. `None`: it can't be hidden.

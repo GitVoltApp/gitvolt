@@ -302,9 +302,14 @@ impl Element for InputElement {
             if focused
                 && !disabled
                 && (!input.plain || steady)
-                && let Some(c) = p.caret.filter(|_| steady || !input.blink_off)
+                && let Some(c) = p.caret
             {
-                window.paint_quad(fill(c, theme::text_selected()));
+                let dark = (!steady).then(|| input.blink_off.clone());
+                if !crate::ui::spin::caret(c, theme::text_selected(), dark.clone(), window)
+                    && !dark.is_some_and(|d| d.get())
+                {
+                    window.paint_quad(fill(c, theme::text_selected()));
+                }
             }
         });
         let lines = std::mem::take(&mut p.lines);

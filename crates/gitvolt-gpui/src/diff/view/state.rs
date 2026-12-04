@@ -162,6 +162,8 @@ pub(crate) struct DiffState {
     /// File View's folded lines, and where each line's fold ends.
     pub(crate) folded: HashSet<u32>,
     pub(crate) fold_ends: Rc<Vec<Option<u32>>>,
+    /// The folds open at each line, from `fold_ends`: sticky scroll's.
+    pub(crate) scopes: Rc<crate::diff::model::Scopes>,
     /// Scroll to the first change once the rows' layout is known.
     pub(super) reveal_first: bool,
     /// The row under the pointer, and whether it's over the gutter: what hovering shows.
@@ -282,6 +284,7 @@ impl DiffState {
             wrap: false,
             folded: HashSet::new(),
             fold_ends: Rc::new(Vec::new()),
+            scopes: Default::default(),
             reveal_first: false,
             pending_anchor: None,
             first_change_at: None,

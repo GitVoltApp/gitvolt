@@ -15,7 +15,9 @@ use std::collections::HashMap;
 mod actions;
 mod view;
 
-pub(crate) use view::{draft_card, drag_marks, overlays, range_marks, review_chip, row_badge, submit_popover};
+pub(crate) use view::{
+    badge_placements, draft_card, drag_marks, overlays, range_marks, review_chip, row_badge, submit_popover,
+};
 
 const NO_SUGGESTION: &str = "Suggestions are for the new side’s lines";
 const NO_DRAFTS: &str = "This GitLab keeps no pending comments (16.3 or later does): use Comment now";

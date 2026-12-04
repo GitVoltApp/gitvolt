@@ -1,7 +1,7 @@
 //! The details panel's views: the commit/files split, the file list with its filter, the segmented
 //! controls, and the panel's resizer.
 
-use super::commit::{commit_view, rewordable_older};
+use super::commit::{commit_view, rewordable};
 use super::files::{Cursor, Files};
 use super::rows::{FileChange, ListMode, ListRow, Origin, UNCHANGED, status_icon};
 use super::{DETAILS_W, TREE_BASE, TREE_LEVEL};
@@ -434,6 +434,7 @@ pub(crate) fn file_list(
         count,
         cx.processor(move |this, range: Range<usize>, window, cx| {
             let left_of = window.viewport_size().width.as_f32() - panel_w;
+            let review = crate::forge::review::zones::badge_placements(this);
             range
                 .map(|i| {
                     let base = div().id(i).relative().flex().cursor_pointer().w_full().h(px(crate::metrics::file_row_h())).items_center().gap(px(6.)).pr(px(8.));
@@ -568,7 +569,7 @@ pub(crate) fn file_list(
                                     )
                                 })
                                 // After the counts, as the web's `renderActions`.
-                                .children(crate::forge::review::zones::row_badge(this, &change.path, cx))
+                                .children(crate::forge::review::zones::row_badge(this, review.as_ref(), &change.path, cx))
                                 .children(actions)
                                 .when(menu_at, |d| d.child(menu_anchor(*depth)))
                         }
@@ -835,7 +836,7 @@ pub(crate) fn details_panel(
         } else {
             let remotes = tab.sidebar["remotes"].as_array();
             let origin = remotes.and_then(|r| r.iter().find(|x| x["name"] == "origin"));
-            rewordable_older(g, origin.and_then(|o| o["defaultBranch"].as_str()), &c.full_id).then_some(true)
+            rewordable(g, origin.and_then(|o| o["defaultBranch"].as_str()), &c.full_id).then_some(true)
         }
     });
     let commit = tab.commit.as_ref().filter(|_| tab.compare.is_none()).map(|c| {

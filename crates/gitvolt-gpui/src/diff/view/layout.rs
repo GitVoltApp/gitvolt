@@ -6,8 +6,8 @@ use super::state::{DiffState, ScrollAnchor, Selection, TextPos};
 use super::{HIDDEN_H, MINIMAP_LINE, RULER_W, SIGN_W};
 use crate::diff::hex::{HexData, HexView, choose_per};
 use crate::diff::model::{
-    Mode, Row, RowKind, Side, change_starts, file_rows, fold_ends, line_spans, minimap_slider, rows, ruler_marks,
-    unaligned_rows, wrap_points,
+    Mode, Row, RowKind, Scopes, Side, change_starts, file_rows, fold_ends, line_spans, minimap_slider, rows,
+    ruler_marks, unaligned_rows, wrap_points,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -70,6 +70,7 @@ impl DiffState {
         if self.fold_ends.is_empty() {
             self.fold_ends =
                 Rc::new(fold_ends(if data.new.len() > 0 { &data.new } else { &data.old }, crate::metrics::tab_size()));
+            self.scopes = Rc::new(Scopes::of(&self.fold_ends));
         }
         let rows = match self.view {
             ViewKind::File => file_rows(&data.new, &data.old, &self.folded, &self.fold_ends),
@@ -465,15 +466,31 @@ impl DiffState {
         };
         let scopes_at = |y: f32| {
             let ix = self.layout.row_at(y).min(self.rows.len() - 1);
-            let Some(n) = self.rows[..=ix].iter().rev().find_map(line) else { return Vec::new() };
-            (0..n)
-                .filter(|i| self.fold_ends.get(*i as usize).copied().flatten().is_some_and(|end| end > n))
-                .collect::<Vec<u32>>()
+            let Some(n) = self.rows[..=ix].iter().rev().find_map(line) else { return (ix, Vec::new()) };
+            if self.scopes.len() == self.fold_ends.len() {
+                return (ix, self.scopes.around(&self.fold_ends, n));
+            }
+            let all = (0..n).filter(|i| self.fold_ends.get(*i as usize).copied().flatten().is_some_and(|end| end > n));
+            (ix, all.collect::<Vec<u32>>())
         };
-        let mut lines = scopes_at(self.scroll);
+        let (_, lines) = scopes_at(self.scroll);
         // What's under the pinned lines is what they have to be the scopes of.
-        lines = scopes_at(self.scroll + lines.len().min(5) as f32 * crate::metrics::line_h());
+        let (ix, lines) = scopes_at(self.scroll + lines.len().min(5) as f32 * crate::metrics::line_h());
         let keep = lines.len().saturating_sub(5);
-        lines[keep..].iter().filter_map(|n| self.rows.iter().position(|r| line(r) == Some(*n))).collect()
+        let lines = &lines[keep..];
+        // Their rows, up from the top row, as far as the first of them: the rows run in line order.
+        let mut rows: Vec<Option<usize>> = vec![None; lines.len()];
+        if let Some(first) = lines.first() {
+            for r in (0..=ix).rev() {
+                let Some(n) = line(&self.rows[r]) else { continue };
+                if let Ok(at) = lines.binary_search(&n) {
+                    rows[at] = Some(r);
+                }
+                if n < *first {
+                    break;
+                }
+            }
+        }
+        rows.into_iter().flatten().collect()
     }
 }

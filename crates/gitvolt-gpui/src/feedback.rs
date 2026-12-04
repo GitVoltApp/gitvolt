@@ -170,7 +170,7 @@ pub(crate) struct ActivityShown {
 
 #[derive(Default)]
 pub(crate) struct ActivityOps {
-    pub(crate) activity: Vec<ActivityEntry>,
+    pub(crate) activity: std::rc::Rc<Vec<ActivityEntry>>,
 }
 
 /// The modal's own state.

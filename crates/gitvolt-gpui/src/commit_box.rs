@@ -935,7 +935,7 @@ fn operation_actions(
     let name = op.name();
     let kind = op.kind;
     let (staged, unstaged, conflicted) = tab.files.as_ref().map_or((0, 0, 0), crate::details::Files::counts);
-    let unstaged_files = tab.files.as_ref().map_or(Vec::new(), |f| f.section_files(crate::wip::Which::Unstaged));
+    let unstaged_files = tab.files.as_ref().map_or(Vec::new(), |f| f.section_shown(crate::wip::Which::Unstaged));
     // Tracked changes left unstaged, or a file the commit adds left untracked, hold Continue up; any other
     // untracked file doesn't.
     let tracked_left = unstaged_files.iter().filter(|f| f.status != 'A' && f.status != 'U').count();
