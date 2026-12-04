@@ -455,6 +455,7 @@ impl GitVolt {
         cx.spawn(async move |this, cx| {
             let answer = done.await;
             this.update(cx, |this, cx| {
+                let prefs = this.list_prefs();
                 // Another compare since: its own read shows it.
                 let Some(tab) =
                     this.tabs.iter_mut().find(|t| t.id == repo).filter(|t| t.compare.is_some() && t.panel_key() == key)
@@ -477,7 +478,7 @@ impl GitVolt {
                     count("added"),
                     count("deleted"),
                 );
-                list.follow_prefs(&this.prefs);
+                list.follow_prefs(prefs);
                 list.recall_folders(this.folder_memory.get(&tab.repo_path));
                 if let Some(Compare { to: CompareTo::Commit(to), .. }) = &tab.compare {
                     list.commit = Some(to.clone());

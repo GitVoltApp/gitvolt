@@ -251,11 +251,13 @@ fn has_graph(v: &GitVolt, _: &App) -> bool {
     v.tabs.get(v.active).and_then(|t| t.graph.as_ref()).is_some_and(|g| !g.rows.is_empty())
 }
 
+/// The open worktree's WIP row has changed files (web: `openWipCount`), as the toolbar's button shows.
 fn has_wip(v: &GitVolt, _: &App) -> bool {
-    v.tabs
-        .get(v.active)
-        .and_then(|t| t.graph.as_ref())
-        .is_some_and(|g| g.rows.first().is_some_and(|r| r.kind == gitvolt_graph::NodeKind::Wip))
+    v.tabs.get(v.active).and_then(|t| t.graph.as_ref()).is_some_and(|g| {
+        g.rows
+            .first()
+            .is_some_and(|r| r.kind == gitvolt_graph::NodeKind::Wip && r.wip.as_ref().is_some_and(|w| w.files() > 0))
+    })
 }
 
 /// Every action, in the order the web UI registers them.
@@ -391,7 +393,7 @@ fn all() -> Vec<Command> {
         Command::new("edit.filterSidebar", "Filter sidebar", Edit, "list-filter", "Focus the sidebar filter", &["Mod+Alt+F"]).when(has_tab).run(|v, window, cx| v.focus_sidebar_filter(window, cx)),
         Command::new("edit.find", "Find in graph", Edit, "search", "Find commits by message, SHA or path", &["Mod+F"]).when(|v, cx| has_graph(v, cx) && v.tabs.get(v.active).is_none_or(|t| t.merge_shown().is_none() && t.rebase_shown().is_none())).run(|v, window, cx| v.open_find(window, cx)),
         Command::new("edit.palette", "Command palette", Edit, "command", "Search actions, branches, files, settings and tabs", &["Mod+P"]).run(|v, window, cx| v.open_palette("", window, cx)),
-        Command::new("edit.gotoClipboard", "Go to what's on the clipboard", Edit, "clipboard-paste", "Go to the commit, merge request, file or branch the clipboard names", &["Mod+V"]).when(has_tab).yields_to_editor().run(|v, _, cx| v.go_to_clipboard(cx)),
+        Command::new("edit.gotoClipboard", "Go to what's on the clipboard", Edit, "clipboard-paste", "Go to the commit, merge request, file or branch the clipboard names", &["Mod+V"]).when(|v, _| v.tabs.iter().any(|t| !t.is_open_tab())).yields_to_editor().run(|v, _, cx| v.go_to_clipboard(cx)),
         Command::new("view.goToWip", "Go to working directory changes", View, "file-pen", "Show the working directory changes", &["Mod+Shift+G"]).when(has_wip).run(|v, _, cx| v.go_to_wip(cx)),
         Command::new("view.toggleSidebar", "Toggle sidebar", View, "panel-left", "Switch the sidebar between full and icon strip", &["Mod+B"]).when(has_tab).run(|v, _, cx| v.toggle_sidebar(cx)),
         Command::new("view.theme", "Theme…", View, "palette", "Choose the colour theme", &[]).run(|v, window, cx| v.show_settings(Some("theme"), window, cx)),
@@ -420,8 +422,8 @@ fn all() -> Vec<Command> {
         Command::new("diff.mode.split", "Split diff view", View, "type", "Show the diff as Split", &[if cfg!(target_os = "macos") { "Mod+Alt+3" } else { "Mod+Shift+3" }]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Split))),
         Command::new("history.file", "File history of the open file", View, "history", "Show the commits that changed the open file", &["Mod+Shift+H"]).when(file_open).hidden().run(|v, _, cx| v.open_history(false, cx)),
         Command::new("history.blame", "Blame the open file", View, "user", "Show who last changed each line of the open file", &["Mod+Shift+B"]).when(file_open).hidden().run(|v, _, cx| v.open_history(true, cx)),
-        Command::new("repo.copyPath", "Copy repository path", Repository, "copy", "Copy the current repository's directory path", &[]).when(has_tab).run(|v, _, cx| v.copy_repo_path(cx)),
-        Command::new("repo.openFolder", "Open in file manager", Repository, "folder-open", "Open the tab's worktree directory in the file manager", &[]).when(has_tab).run(|v, _, cx| v.open_repo_folder(cx)),
+        Command::new("repo.copyPath", "Copy repository path", Repository, "copy", "Copy the current repository's directory path", &[]).when(has_repo).run(|v, _, cx| v.copy_repo_path(cx)),
+        Command::new("repo.openFolder", "Open in file manager", Repository, "folder-open", "Open the tab's worktree directory in the file manager", &[]).when(has_repo).run(|v, _, cx| v.open_repo_folder(cx)),
         Command::new("repo.fetch", "Fetch all", Repository, "download", "Fetch every remote of the current repository", &["Mod+L"]).yields().when(has_repo).run(|v, _, cx| {
             let repo = v.tabs[v.active].id;
             v.run_fetch(repo, false, None, cx);
@@ -518,12 +520,12 @@ fn all() -> Vec<Command> {
         Command::new("stage.file", "Stage file", Repository, "file-plus", "Stage the open file", &["Mod+Shift+S"]).when(|v, _| v.open_wip_file().is_some_and(|f| f.1 == Some(false))).hidden().run(|v, _, cx| v.stage_open_file(cx)),
         Command::new("stage.unstageFile", "Unstage file", Repository, "file-minus", "Move the open file back to Unstaged", &["Mod+Shift+S"]).when(|v, _| v.open_wip_file().is_some_and(|f| f.1 == Some(true))).hidden().run(|v, _, cx| v.stage_open_file(cx)),
         Command::new("stage.hunk", "Stage the hunk or lines at the cursor", Repository, "square-split-vertical", "The lines selected in the diff, else the hunk the cursor is in (F7 moves it to the next change)", &["Mod+Shift+D"]).when(|v, _| v.tabs.get(v.active).and_then(|t| t.diff.as_ref()).and_then(|d| d.hunks.as_ref()).is_some_and(|h| !h.hunks.is_empty())).hidden().run(|v, _, cx| v.stage_at_cursor(cx)),
-        Command::new("stage.all", "Stage all changes", Repository, "list-plus", "Stage every unstaged change", &[]).when(|v, _| v.wip_counts().is_some_and(|c| c.1 > 0)).hidden().run(|v, _, cx| {
+        Command::new("stage.all", "Stage all changes", Repository, "list-plus", "Stage every unstaged change", &[]).when(|v, _| v.panel_ctx().is_some() && v.wip_counts().is_some_and(|c| c.1 > 0)).hidden().run(|v, _, cx| {
             if let Some(ctx) = v.panel_ctx() {
                 v.stage_all_guarded(&ctx, cx);
             }
         }),
-        Command::new("stage.unstageAll", "Unstage all changes", Repository, "list-minus", "Move every staged change back to Unstaged", &[]).when(|v, _| v.wip_counts().is_some_and(|c| c.0 > 0)).hidden().run(|v, _, cx| {
+        Command::new("stage.unstageAll", "Unstage all changes", Repository, "list-minus", "Move every staged change back to Unstaged", &[]).when(|v, _| v.panel_ctx().is_some() && v.wip_counts().is_some_and(|c| c.0 > 0)).hidden().run(|v, _, cx| {
             if let Some(ctx) = v.panel_ctx() {
                 v.unstage_all(&ctx, cx);
             }
@@ -672,7 +674,7 @@ impl GitVolt {
     }
 
     fn copy_repo_path(&mut self, cx: &mut Context<Self>) {
-        if let Some(path) = self.tabs.get(self.active).map(|t| t.worktree.clone()) {
+        if let Some(path) = self.tabs.get(self.active).map(|t| t.repo_path.clone()) {
             self.copy_text(path, cx);
         }
     }
@@ -689,10 +691,15 @@ impl GitVolt {
 
     /// A folder in a file manager, `opener` by its id.
     pub(crate) fn open_folder_with(&mut self, path: String, opener: String, cx: &mut Context<Self>) {
+        let Some(repo) = self.tabs.get(self.active).map(|t| t.id) else { return };
+        self.open_folder_in(repo, path, opener, cx);
+    }
+
+    /// The same, through tab `repo`'s repository.
+    pub(crate) fn open_folder_in(&mut self, repo: u32, path: String, opener: String, cx: &mut Context<Self>) {
         if cfg!(test) {
             return;
         }
-        let Some(repo) = self.tabs.get(self.active).map(|t| t.id) else { return };
         let api = self.api.clone();
         // No request of its own: `OpenIn` finds the containing folder of `<path>/root`, `path` itself.
         let done = self.rt.spawn(async move {

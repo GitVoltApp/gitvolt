@@ -614,6 +614,48 @@ fn a_file_a_commit_deleted_offers_delete_rather_than_restore(cx: &mut gpui::Test
 }
 
 #[gpui::test]
+fn a_compares_file_restores_and_starts_its_history_at_the_compares_ends(cx: &mut gpui::TestAppContext) {
+    use crate::details::{FileChange, Origin};
+    use crate::selection::{Compare, CompareTo};
+    use crate::ui::menu::action;
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+    let (from, to) = ("a".repeat(40), "b".repeat(40));
+    let file = |status: char, old: serde_json::Value, new: serde_json::Value| FileChange {
+        path: "docs/ferry.md".into(),
+        old_path: None,
+        status,
+        additions: None,
+        deletions: None,
+        old,
+        new,
+        origin: Origin::Commit { id: String::new() },
+        conflict: None,
+    };
+    let at = json!({"kind": "atCommit"});
+    window
+        .update(&mut cx, |v, _, cx| {
+            let weak = cx.weak_entity();
+            v.tabs[0].compare = Some(Compare { from: from.clone(), to: CompareTo::Commit(to.clone()) });
+            let rows = v.file_rows(&file('M', at.clone(), at.clone()), &weak);
+            let restore = action(&rows, "file.restore").expect("Restore from the compare's to");
+            assert!(restore.tooltip.contains("bbbbbb"));
+            let start = crate::history::start_of(&v.tabs[0], &file('M', at.clone(), at.clone())).unwrap();
+            assert_eq!(start.rev.as_deref(), Some(to.as_str()));
+            let gone = crate::history::start_of(&v.tabs[0], &file('D', at.clone(), json!({"kind": "absent"}))).unwrap();
+            assert_eq!(gone.rev.as_deref(), Some(from.as_str()), "a deleted file's, at the compare's from");
+            // Against the working tree: from the compare's from, a rename not at all.
+            v.tabs[0].compare = Some(Compare { from: from.clone(), to: CompareTo::Worktree("/w".into()) });
+            let rows = v.file_rows(&file('A', json!({"kind": "absent"}), at.clone()), &weak);
+            let delete = action(&rows, "file.restore").expect("Delete: it isn't in from");
+            assert_eq!(delete.label.as_ref(), "Delete docs/ferry.md");
+            assert!(action(&v.file_rows(&file('R', at.clone(), at.clone()), &weak), "file.restore").is_none());
+            let start = crate::history::start_of(&v.tabs[0], &file('M', at.clone(), at.clone())).unwrap();
+            assert_eq!((start.rev, start.worktree.as_str()), (None, "/w"));
+        })
+        .unwrap();
+}
+
+#[gpui::test]
 fn a_press_on_a_menu_leaves_the_keyboard_where_it_was_opened_from(cx: &mut gpui::TestAppContext) {
     use crate::ui::menu::MenuRow;
     use gpui::{Modifiers, point, px};

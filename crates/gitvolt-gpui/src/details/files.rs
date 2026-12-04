@@ -15,6 +15,18 @@ use std::time::Duration;
 /// How long the tree is on its way before the line says so (`BUSY_DELAY_MS`).
 const BUSY_DELAY_MS: u64 = 150;
 
+/// How long a pasted folder waits for its list to have all its files (web: `REVEAL_WAIT_MS`).
+const REVEAL_WAIT: Duration = Duration::from_secs(10);
+
+/// A folder to show in the file list from outside it (a pasted path, web: `files/reveal.ts`): `list` is the commit whose
+/// files show it, or `worktree` for the WIP row's.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Reveal {
+    pub(crate) path: String,
+    pub(crate) list: String,
+    pub(crate) at: std::time::Instant,
+}
+
 /// The key cursor in the list.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Cursor {
@@ -250,9 +262,8 @@ impl Files {
         }
     }
 
-    /// Path/Tree and Sort by status as the app's prefs have them.
-    pub(crate) fn follow_prefs(&mut self, prefs: &serde_json::Value) {
-        let (mode, by_status) = list_prefs(prefs);
+    /// Path/Tree and Sort by status as the app has them (`GitVolt::list_prefs`).
+    pub(crate) fn follow_prefs(&mut self, (mode, by_status): (ListMode, bool)) {
         if (mode, by_status) != (self.mode, self.by_status) {
             self.mode = mode;
             self.by_status = by_status;
@@ -300,6 +311,54 @@ impl Files {
         }
     }
 
+    /// Folder `path` shown from outside the list: the folders above it and itself opened, the cursor on it, and the list
+    /// scrolled to it. A WIP list's Unstaged (where "View all files" lists) goes first. False: no folder row holds it.
+    pub(crate) fn reveal_folder(&mut self, path: &str) -> bool {
+        let lists: Vec<(Option<usize>, Vec<ListRow>)> = match self.wip.as_ref() {
+            None => vec![(None, list_rows(&self.changes, self.mode, &HashSet::new()))],
+            Some(wip) => {
+                let mut order: Vec<usize> = (0..wip.sections.len()).collect();
+                order.sort_by_key(|i| wip.sections[*i].which != crate::wip::Which::Unstaged);
+                order
+                    .into_iter()
+                    .map(|i| {
+                        let s = &wip.sections[i];
+                        let changes = &self.changes[s.start..s.start + s.count];
+                        (Some(i), list_rows_in(changes, self.mode, &HashSet::new(), s.which.scope(), s.start))
+                    })
+                    .collect()
+            }
+        };
+        // A folder whose only child is a folder shares its row (`a/b`): a paste of `a` is that row.
+        let holds = |row: &str, name: &str| {
+            let parent = row.strip_suffix(name).unwrap_or_default();
+            (row == path || row.starts_with(&format!("{path}/"))) && path.starts_with(parent)
+        };
+        let found = lists.iter().find_map(|(section, rows)| {
+            rows.iter().find_map(|r| match r {
+                ListRow::Folder { key, path: row, name, .. } if holds(row, name) => Some((*section, key.clone())),
+                _ => None,
+            })
+        });
+        let Some((section, key)) = found else { return false };
+        let (scope, shown) = (key.split('\0').next().filter(|_| key.contains('\0')), folder_path(&key).to_string());
+        self.collapsed.retain(|c| {
+            let p = folder_path(c);
+            let same_list = c.split('\0').next().filter(|_| c.contains('\0')) == scope;
+            !(same_list && (p == shown || shown.starts_with(&format!("{p}/"))))
+        });
+        self.relist();
+        self.cursor = Some(Cursor::Folder(key.clone()));
+        let (rows, list) = match (section, self.wip.as_ref()) {
+            (Some(i), Some(wip)) => (wip.sections[i].rows.clone(), wip.sections[i].list.clone()),
+            _ => (self.rows.clone(), self.list.clone()),
+        };
+        if let Some(at) = rows.iter().position(|r| matches!(r, ListRow::Folder { key: k, .. } if *k == key)) {
+            list.scroll_to_item(at, ScrollStrategy::Center);
+        }
+        true
+    }
+
     pub(crate) fn toggle_folder(&mut self, path: &str) {
         if !self.collapsed.remove(path) {
             self.collapsed.insert(path.to_string());
@@ -341,20 +400,62 @@ pub(crate) fn list_prefs(prefs: &serde_json::Value) -> (ListMode, bool) {
 }
 
 impl GitVolt {
+    /// Path/Tree and Sort by status for a list: the prefs', Tree while a pasted folder holds it so.
+    pub(crate) fn list_prefs(&self) -> (ListMode, bool) {
+        let (mode, by_status) = list_prefs(&self.prefs);
+        (if self.tree_for_session { ListMode::Tree } else { mode }, by_status)
+    }
+
+    /// Tree until Path or Tree is picked again, the pref as it is (a pasted folder, web: `treeForSession`).
+    pub(crate) fn tree_for_session(&mut self) {
+        self.tree_for_session = true;
+        let prefs = self.list_prefs();
+        for files in self.tabs.iter_mut().filter_map(|t| t.files.as_mut()) {
+            files.follow_prefs(prefs);
+        }
+    }
+
+    /// Tab `repo`'s pending folder (`Tab::pending_reveal`), shown if its list now has all its files; dropped once it's
+    /// waited too long.
+    pub(crate) fn take_reveal(&mut self, repo: u32) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        let Some(want) = tab.pending_reveal.clone() else { return };
+        if want.at.elapsed() > REVEAL_WAIT {
+            tab.pending_reveal = None;
+            return;
+        }
+        let wip = tab.is_wip_selected();
+        let Some(files) = tab.files.as_mut() else { return };
+        let ready = match want.list.as_str() {
+            "worktree" => wip && files.wip.as_ref().is_some_and(|w| w.all_paths.is_some()),
+            sha => files.wip.is_none() && files.commit.as_deref() == Some(sha) && files.tree.is_some(),
+        };
+        if !ready {
+            return;
+        }
+        if files.reveal_folder(&want.path) {
+            tab.keys = KeyArea::Files;
+            tab.side.keys = None;
+        }
+        tab.pending_reveal = None;
+    }
+
     /// Path/Tree or Sort by status picked: every tab's list follows, and the next run starts with it.
     pub(crate) fn set_list_prefs(&mut self, mode: Option<ListMode>, by_status: Option<bool>, cx: &mut Context<Self>) {
         if !self.prefs.is_object() {
             self.prefs = serde_json::json!({});
         }
         if let Some(mode) = mode {
+            self.tree_for_session = false;
             self.prefs["fileListMode"] = (if mode == ListMode::Path { "path" } else { "tree" }).into();
         }
         if let Some(on) = by_status {
             self.prefs["fileListSort"] = (if on { "status" } else { "path" }).into();
         }
         self.save_layout();
+        let prefs = self.list_prefs();
         for files in self.tabs.iter_mut().filter_map(|t| t.files.as_mut()) {
-            files.follow_prefs(&self.prefs);
+            files.follow_prefs(prefs);
         }
         cx.notify();
     }
@@ -410,6 +511,7 @@ impl GitVolt {
                         files.tree_error = None;
                         files.rebuild();
                         files.recall_folders(memory);
+                        this.take_reveal(repo);
                     }
                     Ok(Err(e)) => files.tree_error = Some(e.message.into()),
                     Err(e) => files.tree_error = Some(e.to_string().into()),

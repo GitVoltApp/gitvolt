@@ -44,11 +44,7 @@ fn color_label(c: &str) -> String {
 
 fn group_label(g: &Value) -> String {
     let name = g["name"].as_str().unwrap_or_default();
-    if name.is_empty() {
-        format!("{} group", color_label(g["color"].as_str().unwrap_or("gray")))
-    } else {
-        name.to_string()
-    }
+    if name.is_empty() { color_label(g["color"].as_str().unwrap_or("gray")) } else { name.to_string() }
 }
 
 /// `normalizeGroups`, on the tabs' ids in strip order: groups list only open tabs, in strip order, each in at most one;
@@ -112,10 +108,11 @@ impl GitVolt {
         let mut groups = self.groups();
         normalize_groups(&mut groups, &order);
         let want = contiguous(&order, &groups);
+        let active_id = self.tabs.get(self.active).map(|t| t.state_id.clone());
         if want != order {
             self.tabs.sort_by_key(|t| want.iter().position(|x| *x == t.state_id));
+            self.active = self.tabs.iter().position(|t| Some(&t.state_id) == active_id.as_ref()).unwrap_or(self.active);
         }
-        let active_id = self.tabs.get(self.active).map(|t| t.state_id.clone());
         let tabs: Vec<Value> = self.tabs.iter().map(|t| {
             if let Some(path) = &t.unopened {
                 json!({ "id": t.state_id, "kind": "repo", "path": path, "alias": t.alias, "worktree": t.worktree })
@@ -581,7 +578,28 @@ impl GitVolt {
         );
     }
 
+    /// Tab `state_id` moved in the strip to right after tab `after`, the active tab staying the same one.
+    fn move_tab_after(&mut self, state_id: &str, after: &str) {
+        let active = self.tabs.get(self.active).map(|t| t.state_id.clone());
+        let Some(from) = self.tabs.iter().position(|t| t.state_id == state_id) else { return };
+        let tab = self.tabs.remove(from);
+        let at = self.tabs.iter().position(|t| t.state_id == after).map_or(from, |i| i + 1);
+        self.tabs.insert(at, tab);
+        self.active = self.tabs.iter().position(|t| Some(&t.state_id) == active.as_ref()).unwrap_or(self.active);
+    }
+
+    /// The last tab of group `id`, in strip order.
+    fn group_last_tab(&self, id: &str) -> Option<String> {
+        self.group_id_tabs(id).last().and_then(|i| self.tabs.get(*i)).map(|t| t.state_id.clone())
+    }
+
+    /// The tab menu's "Add to group": the tab moves to the group's end (web: `addToGroup`).
     fn tab_add_to_group(&mut self, state_id: String, group: String, cx: &mut Context<Self>) {
+        if self.group_state_ids(&group).contains(&state_id) {
+            return;
+        }
+        let Some(last) = self.group_last_tab(&group) else { return };
+        self.move_tab_after(&state_id, &last);
         self.edit_groups(
             move |g| {
                 for x in g.iter_mut() {
@@ -599,7 +617,12 @@ impl GitVolt {
         );
     }
 
+    /// "Remove from group": the tab moves out, right after the group (web: `removeFromGroup`).
     fn tab_remove_from_group(&mut self, state_id: String, cx: &mut Context<Self>) {
+        let own = self.group_of_tab(&state_id).and_then(|g| g["id"].as_str().map(str::to_string));
+        if let Some(last) = own.and_then(|g| self.group_last_tab(&g)).filter(|l| *l != state_id) {
+            self.move_tab_after(&state_id, &last);
+        }
         self.edit_groups(
             move |g| {
                 for x in g.iter_mut() {
@@ -795,15 +818,36 @@ impl GitVolt {
             .filter(|t| !t.is_open_tab())
             .map(|t| json!({ "path": t.repo_path, "alias": t.alias, "worktree": t.worktree }))
             .collect();
-        let saved = json!({ "id": g["id"], "name": g["name"], "color": g["color"], "tabs": tabs });
-        self.update_profile(
-            move |p| {
-                array_at(&mut p["savedGroups"]).push(saved);
+        if !tabs.is_empty() {
+            let saved = json!({ "id": g["id"], "name": g["name"], "color": g["color"], "tabs": tabs });
+            self.update_profile(
+                move |p| {
+                    array_at(&mut p["savedGroups"]).push(saved);
+                },
+                cx,
+            );
+        }
+        let was = self.tabs.get(self.active).map(|t| t.state_id.clone());
+        // Not onto the closed stack: the saved group is how they come back.
+        self.drop_tabs(&self.group_state_ids(id), [was, None], false, cx);
+    }
+
+    /// "New tab in group": an Open tab at the group's end, active; the group expands (web: `newTabInGroup`).
+    fn new_tab_in_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(last) = self.group_last_tab(id) else { return };
+        let opened = self.open_blank_tab(cx);
+        let Some(state) = self.tabs.iter().find(|t| t.id == opened).map(|t| t.state_id.clone()) else { return };
+        self.move_tab_after(&state, &last);
+        let id = id.to_string();
+        self.edit_groups(
+            move |g| {
+                if let Some(x) = g.iter_mut().find(|x| x["id"] == id.as_str()) {
+                    x["collapsed"] = json!(false);
+                    array_at(&mut x["tabs"]).push(json!(state));
+                }
             },
             cx,
         );
-        let was = self.tabs.get(self.active).map(|t| t.state_id.clone());
-        self.drop_tabs(&self.group_state_ids(id), [was, None], cx);
     }
 
     fn close_group_tabs(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -831,13 +875,29 @@ impl GitVolt {
             },
             cx,
         );
-        // Opened one after the other, into a group of their own once they've their ids.
-        self.pending_group = Some((
-            json!({ "id": s["id"], "name": s["name"], "color": s["color"], "collapsed": false }),
-            s["tabs"].as_array().map_or(0, Vec::len),
-        ));
-        for t in s["tabs"].as_array().cloned().unwrap_or_default() {
-            let path = t["worktree"].as_str().or(t["path"].as_str()).unwrap_or_default().to_string();
+        // A worktree open again meanwhile stays where it is: one tab on it (web: `reopenSavedGroup`).
+        let fresh: Vec<Value> = s["tabs"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| {
+                let path = t["path"].as_str().unwrap_or_default();
+                let worktree = t["worktree"].as_str().unwrap_or(path);
+                !self.tabs.iter().any(|o| !o.is_open_tab() && o.repo_path == path && o.worktree == worktree)
+            })
+            .collect();
+        let paths: Vec<String> = fresh
+            .iter()
+            .map(|t| t["worktree"].as_str().or(t["path"].as_str()).unwrap_or_default().to_string())
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        // Opened one after the other, into a group of their own once they've their ids; the first is the active tab.
+        self.pending_group =
+            Some((json!({ "id": s["id"], "name": s["name"], "color": s["color"], "collapsed": false }), paths.clone()));
+        for (i, (t, path)) in fresh.iter().zip(paths).enumerate() {
             self.open_as(
                 OpenAs {
                     path,
@@ -845,16 +905,33 @@ impl GitVolt {
                     new_tab: true,
                     alias: t["alias"].as_str().map(str::to_string),
                     at: Some(usize::MAX),
-                    activate: true,
+                    activate: i == 0,
                 },
                 cx,
             );
         }
     }
 
-    /// A tab just opened: a saved group that's reopening takes it.
-    pub(crate) fn take_into_pending_group(&mut self, state_id: &str, cx: &mut Context<Self>) {
-        let Some((mut g, left)) = self.pending_group.take() else { return };
+    /// A saved group's tab that couldn't open: the group no longer waits for it.
+    pub(crate) fn drop_from_pending_group(&mut self, path: &str) {
+        if let Some((_, left)) = self.pending_group.as_mut() {
+            if let Some(i) = left.iter().position(|p| p == path) {
+                left.remove(i);
+            }
+            if left.is_empty() {
+                self.pending_group = None;
+            }
+        }
+    }
+
+    /// A tab just opened on `path`: a saved group that's reopening with it takes it.
+    pub(crate) fn take_into_pending_group(&mut self, path: &str, state_id: &str, cx: &mut Context<Self>) {
+        let Some((mut g, mut left)) = self.pending_group.take() else { return };
+        let Some(i) = left.iter().position(|p| p == path) else {
+            self.pending_group = Some((g, left));
+            return;
+        };
+        left.remove(i);
         let id = g["id"].as_str().unwrap_or_default().to_string();
         let mut groups = self.groups();
         match groups.iter_mut().find(|x| x["id"] == id.as_str()) {
@@ -865,8 +942,8 @@ impl GitVolt {
             }
         }
         self.profile["tabGroups"] = json!(groups);
-        if left > 1 {
-            self.pending_group = Some((g, left - 1));
+        if !left.is_empty() {
+            self.pending_group = Some((g, left));
         }
         self.save_tabs(cx);
     }
@@ -894,7 +971,7 @@ impl GitVolt {
                 this.edit_groups(
                     move |g| {
                         if let Some(x) = g.iter_mut().find(|x| x["id"] == id.as_str()) {
-                            x["name"] = json!(text);
+                            x["name"] = json!(text.trim());
                         }
                     },
                     cx,
@@ -992,13 +1069,7 @@ impl GitVolt {
                     row("tg-new-tab", "plus", "New tab in group").on_click(move |_, window, cx| {
                         modal::close(ID, window, cx);
                         let i = i1.clone();
-                        w1.update(cx, |v, cx| {
-                            let opened = v.open_blank_tab(cx);
-                            let s =
-                                v.tabs.iter().find(|t| t.id == opened).map(|t| t.state_id.clone()).unwrap_or_default();
-                            v.tab_add_to_group(s, i, cx);
-                        })
-                        .ok();
+                        w1.update(cx, |v, cx| v.new_tab_in_group(&i, cx)).ok();
                     }),
                 ))
                 .child(crate::ui::anchor(
@@ -1098,9 +1169,120 @@ mod tests {
         assert_eq!(contiguous(&order, &g), ["a", "b", "x", "y"]);
     }
 
+    /// Repository tabs `a`, `b` and `c`, the first active; their state ids.
+    fn three_tabs(v: &mut GitVolt, cx: &mut Context<GitVolt>) -> Vec<String> {
+        v.profile = json!({ "tabs": [], "tabGroups": [], "savedGroups": [] });
+        v.tabs.clear();
+        for (id, name) in [(1, "a"), (2, "b"), (3, "c")] {
+            let mut t = crate::app::Tab::new(id, name.into(), cx);
+            t.repo_path = format!("/r/{name}");
+            t.worktree = t.repo_path.clone();
+            v.tabs.push(t);
+        }
+        v.active = 0;
+        v.tabs.iter().map(|t| t.state_id.clone()).collect()
+    }
+
+    fn order(v: &GitVolt) -> Vec<String> {
+        v.tabs.iter().map(|t| t.name.to_string()).collect()
+    }
+
+    #[gpui::test]
+    fn a_tab_added_to_a_group_goes_to_its_end_and_one_taken_out_right_after_it(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let ids = three_tabs(v, cx);
+                v.tab_new_group(ids[1].clone(), cx);
+                let g = v.groups()[0]["id"].as_str().unwrap().to_string();
+                v.tab_add_to_group(ids[2].clone(), g.clone(), cx);
+                v.tab_add_to_group(ids[0].clone(), g.clone(), cx);
+                assert_eq!(order(v), ["b", "c", "a"]);
+                assert_eq!(v.tabs[v.active].name.as_ref(), "a", "the active tab stays the same one");
+                v.tab_remove_from_group(ids[1].clone(), cx);
+                assert_eq!(order(v), ["c", "a", "b"]);
+                assert_eq!(group_label(&v.groups()[0]), "Blue");
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn new_tab_in_group_opens_at_its_end_and_expands_it(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let ids = three_tabs(v, cx);
+                v.tab_new_group(ids[0].clone(), cx);
+                let g = v.groups()[0]["id"].as_str().unwrap().to_string();
+                v.tab_add_to_group(ids[1].clone(), g.clone(), cx);
+                v.edit_groups(|x| x[0]["collapsed"] = json!(true), cx);
+                v.active = 2;
+                v.new_tab_in_group(&g, cx);
+                assert_eq!(v.tabs.len(), 4);
+                assert!(v.tabs[2].is_open_tab(), "after the group's last tab");
+                assert_eq!(v.active, 2, "and active");
+                let group = &v.groups()[0];
+                assert_eq!(
+                    (group["collapsed"].as_bool(), group["tabs"].as_array().map(Vec::len)),
+                    (Some(false), Some(3))
+                );
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn save_and_close_keeps_no_empty_group_and_nothing_to_reopen(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let ids = three_tabs(v, cx);
+                v.tab_new_group(ids[1].clone(), cx);
+                let g = v.groups()[0]["id"].as_str().unwrap().to_string();
+                v.save_and_close_group_now(&g, cx);
+                assert_eq!(order(v), ["a", "c"]);
+                assert!(v.closed_tabs.is_empty(), "the saved group is how they come back");
+                assert_eq!(v.profile["savedGroups"].as_array().map(Vec::len), Some(1));
+                // A group of Open tabs only: nothing to save.
+                let opened = v.open_blank_tab(cx);
+                let state = v.tabs.iter().find(|t| t.id == opened).unwrap().state_id.clone();
+                v.tab_new_group(state, cx);
+                let g = v.groups()[0]["id"].as_str().unwrap().to_string();
+                v.save_and_close_group_now(&g, cx);
+                assert_eq!(v.profile["savedGroups"].as_array().map(Vec::len), Some(1));
+                // Reopened while its worktree is open again: no second tab, nothing waiting.
+                let saved = v.profile["savedGroups"][0]["id"].as_str().unwrap().to_string();
+                let mut again = crate::app::Tab::new(9, "b".into(), cx);
+                again.repo_path = "/r/b".into();
+                again.worktree = "/r/b".into();
+                v.tabs.push(again);
+                v.reopen_saved_group(&saved, cx);
+                assert!(v.pending_group.is_none());
+                assert_eq!(v.profile["savedGroups"].as_array().map(Vec::len), Some(0));
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn a_reopening_group_takes_only_its_own_tabs_and_stops_waiting_for_one_that_fails(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let ids = three_tabs(v, cx);
+                let group = json!({ "id": "g1", "name": "", "color": "cyan", "collapsed": false });
+                v.pending_group = Some((group, vec!["/r/a".into(), "/r/x".into()]));
+                v.take_into_pending_group("/r/elsewhere", &ids[1], cx);
+                assert!(v.groups().is_empty(), "another open isn't the group's");
+                v.take_into_pending_group("/r/a", &ids[0], cx);
+                assert_eq!(v.groups()[0]["tabs"], json!([ids[0]]));
+                v.drop_from_pending_group("/r/x");
+                assert!(v.pending_group.is_none(), "the next tab opened isn't taken");
+            })
+            .unwrap();
+    }
+
     #[test]
     fn a_group_with_no_name_goes_by_its_colour() {
-        assert_eq!(group_label(&json!({ "name": "", "color": "cyan" })), "Cyan group");
+        assert_eq!(group_label(&json!({ "name": "", "color": "cyan" })), "Cyan");
         assert_eq!(group_label(&json!({ "name": "Work", "color": "cyan" })), "Work");
     }
 }

@@ -337,7 +337,7 @@ impl GitVolt {
 
     /// `!12` / `#12`: the active repository's forge, if its kind writes them that way.
     fn go_to_short_mr(&mut self, number: u64, project: Option<String>, sigil: Option<char>, cx: &mut Context<Self>) {
-        let Some(t) = self.tabs.get(self.active) else { return };
+        let Some(t) = self.tabs.get(self.active).filter(|t| !t.is_open_tab()) else { return };
         let weak = cx.weak_entity();
         let Some((kind, p)) = t.forge.kind.zip(t.forge.project.clone()) else {
             return say(

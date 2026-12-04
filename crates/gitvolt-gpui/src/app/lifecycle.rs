@@ -138,15 +138,21 @@ impl GitVolt {
                                 if activate {
                                     this.active = at;
                                 }
-                                this.take_into_pending_group(&state, cx);
+                                this.take_into_pending_group(&asked, &state, cx);
                             }
                         }
                     }
                     this.save_tabs(cx);
                     cx.notify();
                 }
-                Ok(Err(e)) => this.open_failed(in_tab, &asked, e.message, cx),
-                Err(e) => this.open_failed(in_tab, &asked, e.to_string(), cx),
+                Ok(Err(e)) => {
+                    this.drop_from_pending_group(&asked);
+                    this.open_failed(in_tab, &asked, e.message, cx);
+                }
+                Err(e) => {
+                    this.drop_from_pending_group(&asked);
+                    this.open_failed(in_tab, &asked, e.to_string(), cx);
+                }
             })
             .ok();
         })
@@ -549,7 +555,11 @@ impl GitVolt {
     pub(crate) fn close_tab_ids(&mut self, ids: Vec<String>, keep: Option<String>, cx: &mut Context<Self>) {
         let was = self.tabs.get(self.active).map(|t| t.state_id.clone());
         let closing = ids.clone();
-        self.guard_tab_close(ids, Rc::new(move |v, cx| v.drop_tabs(&closing, [was.clone(), keep.clone()], cx)), cx);
+        self.guard_tab_close(
+            ids,
+            Rc::new(move |v, cx| v.drop_tabs(&closing, [was.clone(), keep.clone()], true, cx)),
+            cx,
+        );
     }
 
     /// Closing tabs `ids` (the ✕, middle-click, Ctrl+W, the tab menu, a group's close): one with unsaved edits or an
@@ -566,14 +576,21 @@ impl GitVolt {
         }
     }
 
-    /// Closes the tabs `ids` without asking; the first of `active` still open is the active tab after.
-    pub(crate) fn drop_tabs(&mut self, ids: &[String], active: [Option<String>; 2], cx: &mut Context<Self>) {
+    /// Closes the tabs `ids` without asking; the first of `active` still open is the active tab after. `remember`: onto
+    /// the closed stack, for Reopen closed tab.
+    pub(crate) fn drop_tabs(
+        &mut self,
+        ids: &[String],
+        active: [Option<String>; 2],
+        remember: bool,
+        cx: &mut Context<Self>,
+    ) {
         let mut at: Vec<usize> =
             self.tabs.iter().enumerate().filter(|(_, t)| ids.contains(&t.state_id)).map(|(i, _)| i).collect();
         // From the right, so each closed tab's index is where Reopen puts it back.
         at.sort_unstable_by(|a, b| b.cmp(a));
         for ix in at {
-            self.drop_tab(ix, cx);
+            self.drop_tab(ix, remember, cx);
         }
         let want = active.iter().flatten().find_map(|id| self.tabs.iter().position(|t| &t.state_id == id));
         if let Some(ix) = want.filter(|ix| *ix != self.active) {
@@ -582,7 +599,7 @@ impl GitVolt {
         }
     }
 
-    fn drop_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
+    fn drop_tab(&mut self, ix: usize, remember: bool, cx: &mut Context<Self>) {
         if ix >= self.tabs.len() {
             return;
         }
@@ -592,13 +609,15 @@ impl GitVolt {
         }
         if !tab.is_open_tab() {
             self.release_repo(tab.state_id.clone());
-            self.closed_tabs.push(crate::tabs::ClosedTab {
-                path: tab.worktree.clone(),
-                alias: tab.alias.clone(),
-                index: ix,
-            });
-            if self.closed_tabs.len() > 20 {
-                self.closed_tabs.remove(0);
+            if remember {
+                self.closed_tabs.push(crate::tabs::ClosedTab {
+                    path: tab.worktree.clone(),
+                    alias: tab.alias.clone(),
+                    index: ix,
+                });
+                if self.closed_tabs.len() > 20 {
+                    self.closed_tabs.remove(0);
+                }
             }
             // The last tab on it stops watching.
             if !self.tabs.iter().any(|t| core_repo(t.id) == core_repo(tab.id) && !t.is_open_tab()) {

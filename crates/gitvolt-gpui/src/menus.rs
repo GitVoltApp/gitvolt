@@ -62,6 +62,23 @@ fn file_commits(file: &FileChange, tab: Option<&crate::app::Tab>) -> (Option<Str
     }
 }
 
+/// The commit a file row restores from, and whether the file isn't in it; `None`: no Restore (web: `restoreSource`).
+/// A compare's file (no commit of its own) restores from the compare's `to`, or against the working tree from its
+/// `from`, a rename not at all.
+fn restore_source(file: &FileChange, tab: &crate::app::Tab) -> Option<(String, bool)> {
+    let Origin::Commit { id } = &file.origin else { return None };
+    if !id.is_empty() {
+        return Some((id.clone(), file.new["kind"] == "absent"));
+    }
+    let c = tab.compare.as_ref()?;
+    match &c.to {
+        crate::selection::CompareTo::Commit(to) => Some((to.clone(), file.new["kind"] == "absent")),
+        crate::selection::CompareTo::Worktree(_) => {
+            (file.status != 'R').then(|| (c.from.clone(), file.old["kind"] == "absent"))
+        }
+    }
+}
+
 fn short(sha: &str) -> String {
     sha.chars().take(SHORT_SHA).collect()
 }
@@ -1035,7 +1052,10 @@ impl GitVolt {
         let Some(tab) = self.tabs.get(ix) else { return Vec::new() };
         let only = self.tabs.len() == 1;
         let last = ix + 1 == self.tabs.len();
-        let path = tab.worktree.clone();
+        // A repository tab's (one that couldn't open too, by its path): the repository's path, its worktree's folder.
+        let repo_path = tab.unopened.clone().unwrap_or_else(|| tab.repo_path.clone());
+        let is_repo = !tab.is_open_tab() || tab.unopened.is_some();
+        let (path, repo) = (tab.worktree.clone(), tab.id);
         let close = |id: &'static str,
                      label: &'static str,
                      ico: &'static str,
@@ -1072,7 +1092,7 @@ impl GitVolt {
                     "tab.closeRight",
                     "Close to the right",
                     "arrow-right-to-line",
-                    "Close the tabs to the right",
+                    "Close the tabs to the right of this one",
                     |v, i, cx| v.close_tabs_right(i, cx),
                 )
                 .disabled_if(last.then_some("No tabs to the right")),
@@ -1090,25 +1110,30 @@ impl GitVolt {
                 .shortcut("Ctrl+Shift+T")
                 .disabled_if(self.closed_tabs.is_empty().then_some("No recently closed tabs")),
             ],
-            vec![
-                MenuRow::action(
-                    "tab.copyPath",
-                    "Copy repo path",
-                    "copy",
-                    format!("Copy \"{path}\""),
-                    copier(this, path.clone()),
-                ),
-                MenuRow::action(
-                    "tab.openFolder",
-                    "Open in file manager",
-                    "folder-open",
-                    "Open the tab's worktree directory in the file manager",
-                    move |_, cx| {
-                        let p = open_path.clone();
-                        weak2.update(cx, |v, cx| v.open_folder(p, cx)).ok();
-                    },
-                ),
-            ],
+            if is_repo {
+                vec![
+                    MenuRow::action(
+                        "tab.copyPath",
+                        "Copy repo path",
+                        "copy",
+                        format!("Copy \"{repo_path}\""),
+                        copier(this, repo_path.clone()),
+                    ),
+                    MenuRow::action(
+                        "tab.openFolder",
+                        "Open in file manager",
+                        "folder-open",
+                        "Open the tab's worktree directory in the file manager",
+                        move |_, cx| {
+                            let p = open_path.clone();
+                            weak2.update(cx, |v, cx| v.open_folder_in(repo, p, "file-manager".into(), cx)).ok();
+                        },
+                    )
+                    .disabled_if(tab.unopened.is_some().then_some("Still loading")),
+                ]
+            } else {
+                Vec::new()
+            },
         ])
     }
 
@@ -1171,14 +1196,12 @@ impl GitVolt {
         let path = file.path.to_string();
         let abs = format!("{}/{path}", tab.worktree.trim_end_matches('/'));
         let stage = self.file_stage_rows(file, this);
-        let restore = match &file.origin {
-            // Mid-operation the write refuses, so it isn't offered.
-            Origin::Commit { id }
-                if file.status != crate::details::UNCHANGED && !id.is_empty() && tab.in_progress_name().is_none() =>
-            {
-                let (weak, sha, p) = (this.clone(), id.clone(), path.clone());
-                let absent = file.new["kind"] == "absent";
-                let at = short(id);
+        // Mid-operation the write refuses, so it isn't offered.
+        let source = restore_source(file, tab).filter(|_| tab.in_progress_name().is_none());
+        let restore = match source {
+            Some((sha, absent)) if file.status != crate::details::UNCHANGED => {
+                let at = short(&sha);
+                let (weak, p) = (this.clone(), path.clone());
                 let (label, glyph, tooltip) = if absent {
                     (
                         format!("Delete {path}"),
@@ -1198,8 +1221,7 @@ impl GitVolt {
                     weak.update(cx, |v, cx| v.restore_file(sha, p, absent, origin, cx)).ok();
                 })]
             }
-            Origin::Commit { .. } => Vec::new(),
-            Origin::Wip { .. } => Vec::new(),
+            _ => Vec::new(),
         };
         let colour = self.file_colour_rows(&path, this);
         let copy = vec![

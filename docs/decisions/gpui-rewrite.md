@@ -694,7 +694,7 @@ Known, in the area that's there:
 - **Tooltips and cards** show whole at once ("Tooltips" above). A card takes no pointer: nothing floats that the
   pointer can enter.
 - **Menus:** a row's highlight doesn't fade in (the web UI's 50 ms). The Open in dropdown in the diff's toolbar is still its own menu, without
-  press, drag and release; the same list in a file's right-click menu is the shared one. Tab groups' rows are absent or disabled. A menu's note row is told its line count.
+  press, drag and release; the same list in a file's right-click menu is the shared one. A menu's note row is told its line count.
 - **Opacity:** `opacity` in GPUI is per quad and glyph, not the group's as in Chromium: a dimmed control's border and text sit over its own dimmed ground, a little brighter than the web's. A disabled Clone is mixed by hand to match; plain disabled buttons aren't.
 - **Chips:** a branch drag held at the rows' edge scrolls them a step every 16 ms, not on the display's frames. The SHA's copy has no `Copy failed`: GPUI's clipboard write reports nothing.
 - **Graph:** a graph with too many lanes for its default width shows the collapse zone sooner than it would. No lane scrollbar under a clipped Graph column; a Branch/Tag column at its minimum shows chips as they fit rather than their icons alone. Column resizers and panel dividers are for the mouse, not the arrow keys. The SHA shows six characters however wide its column.
@@ -733,6 +733,10 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
 - **Background tabs stay watched:** every tab's repository is watched from its opening, and a change reloads its graph,
   sidebar and WIP lists in the background, so switching to it shows it current at once. The web watches only the shown
   tab (`RepoTab.tsx`, under `<Activity>`), and a tab shown again refreshes after its watch is back up.
+- **Go to a pasted folder** whose only child is a folder finds it on the row they share (`a/b` for `a`); the web's
+  looks for a row of its own and drops the paste.
+- **Find in graph (Ctrl+F) while the rebase editor shows** does nothing: the editor stands in the graph's place, and
+  the web's opens its find box there hidden.
 - **Closing a tab with unsaved edits in the background** (its ✕, a middle click, the tab menu's, a group's) shows it
   and asks with Save too: each tab keeps its open file's editor. The web's has one editor, the shown tab's, so for a
   hidden one it offers only Discard edits.

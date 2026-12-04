@@ -61,6 +61,62 @@ fn the_arrows_walk_the_files_into_collapsed_folders_and_wrap() {
 }
 
 #[test]
+fn a_revealed_folder_opens_with_the_folders_above_it_and_takes_the_cursor() {
+    let mut f = files(&["a/b/c.rs", "a/b/d.rs", "z/y.rs", "z/w/x.rs"]);
+    f.toggle_all();
+    assert!(f.reveal_folder("z/w"));
+    assert_eq!(f.cursor, Some(Cursor::Folder("z/w".into())));
+    assert!(!f.collapsed.contains("z") && !f.collapsed.contains("z/w"));
+    assert!(f.collapsed.contains("a/b"), "the others stay closed");
+    // A folder whose only child is a folder shares its row.
+    assert!(f.reveal_folder("a"));
+    assert_eq!(f.cursor, Some(Cursor::Folder("a/b".into())));
+    assert!(!f.reveal_folder("q"));
+    assert!(!f.reveal_folder("z/y.rs"), "a file isn't one");
+}
+
+#[gpui::test]
+fn a_pasted_folder_shows_every_file_as_a_tree_and_opens_there(cx: &mut TestAppContext) {
+    let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.prefs = serde_json::json!({ "fileListMode": "path" });
+            let prefs = v.list_prefs();
+            let tab = &mut v.tabs[0];
+            let g = Rc::get_mut(tab.graph.as_mut().unwrap()).unwrap();
+            let id = g.rows[0].id.to_string();
+            g.rows[0].sha = g.rows[0].id.clone();
+            g.head_sha = Some(id.clone());
+            tab.selected = Some(0);
+            let mut list = files(&["src/app/main.rs"]);
+            list.commit = Some(id.clone());
+            list.follow_prefs(prefs);
+            tab.files = Some(list);
+            v.reveal_pasted_folder("src/app", cx);
+            assert!(v.tabs[0].all_files, "every file");
+            assert_eq!(v.tabs[0].files.as_ref().unwrap().mode, ListMode::Tree, "as a tree");
+            assert_eq!(v.prefs["fileListMode"].as_str(), Some("path"), "for the session only");
+            assert!(v.tabs[0].pending_reveal.is_some(), "waiting for the tree");
+            // The tree comes in.
+            let f = v.tabs[0].files.as_mut().unwrap();
+            f.tree = Some(["README", "src/app/main.rs", "src/app/view.rs", "src/lib.rs"].map(String::from).to_vec());
+            f.rebuild();
+            f.collapsed.insert("src".into());
+            f.relist();
+            v.take_reveal(v.tabs[0].id);
+            let tab = &v.tabs[0];
+            let f = tab.files.as_ref().unwrap();
+            assert_eq!(f.cursor, Some(Cursor::Folder("src/app".into())));
+            assert!(f.collapsed.is_empty());
+            assert_eq!((tab.keys, tab.pending_reveal.is_none()), (KeyArea::Files, true));
+            // Path picked again: Tree no longer holds.
+            v.set_list_prefs(Some(ListMode::Path), None, cx);
+            assert_eq!(v.tabs[0].files.as_ref().unwrap().mode, ListMode::Path);
+        })
+        .unwrap();
+}
+
+#[test]
 fn the_filter_keeps_the_cursor_on_its_file() {
     let mut f = files(&["a", "b", "c"]);
     f.cursor = Some(Cursor::File(2));
@@ -581,7 +637,7 @@ fn path_tree_and_the_sort_are_the_apps_and_the_next_list_starts_so(cx: &mut Test
             let shown = v.tabs[0].files.as_ref().unwrap();
             assert_eq!((shown.mode, shown.by_status), (ListMode::Path, true));
             let mut next = files(&["c"]);
-            next.follow_prefs(&v.prefs);
+            next.follow_prefs(v.list_prefs());
             assert_eq!((next.mode, next.by_status), (ListMode::Path, true));
         })
         .unwrap();

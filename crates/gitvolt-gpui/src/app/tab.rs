@@ -107,6 +107,8 @@ pub(crate) struct Tab {
     pub(crate) keys: KeyArea,
     /// The file list's View all files holds from commit to commit.
     pub(crate) all_files: bool,
+    /// A folder to show in the file list once the list it's in has all its files (a pasted path).
+    pub(crate) pending_reveal: Option<crate::details::Reveal>,
     pub(crate) open_in: OpenIn,
     /// The sidebar stays open beside a file (it folds to its strip by default).
     pub(crate) sidebar_open: bool,
@@ -243,6 +245,7 @@ impl Tab {
             history: None,
             keys: KeyArea::Graph,
             all_files: false,
+            pending_reveal: None,
             open_in: OpenIn::default(),
             sidebar_open: false,
             file_filter,

@@ -108,7 +108,7 @@ impl GitVolt {
             Files::new(file_changes(files, &Origin::Commit { id: id.clone() }), count("added"), count("deleted"));
         list.commit = Some(id);
         list.parent = parent;
-        list.follow_prefs(&self.prefs);
+        list.follow_prefs(self.list_prefs());
         let all_files = tab.all_files;
         self.seed_start_collapsed(&mut list);
         list.recall_folders(self.folder_memory.get(&tab.repo_path));

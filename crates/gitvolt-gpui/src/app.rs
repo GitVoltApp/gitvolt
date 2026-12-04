@@ -133,8 +133,8 @@ pub(crate) struct GitVolt {
     /// What the start was asked to open, once the profile's read.
     pub(crate) start_path: Option<String>,
     pub(crate) state_loaded: bool,
-    /// A saved group reopening: its tabs join it as they open.
-    pub(crate) pending_group: Option<(serde_json::Value, usize)>,
+    /// A saved group reopening, and the paths of its tabs still opening: each joins it as it opens.
+    pub(crate) pending_group: Option<(serde_json::Value, Vec<String>)>,
     pub(crate) fetch_schedule: Option<(u32, Task<()>)>,
     pub(crate) relative_clock: Option<Task<()>>,
     pub(crate) editor_font_dirty: bool,
@@ -209,6 +209,9 @@ pub(crate) struct GitVolt {
     pub(crate) edge_focus: [FocusHandle; 3],
     /// Folders opened (true) or closed by hand, by repository, for the session (web: `folderMemory`).
     pub(crate) folder_memory: HashMap<String, HashMap<String, bool>>,
+    /// A pasted folder put the file lists in Tree until Path or Tree is picked again, the pref untouched (web:
+    /// `treeForSession`).
+    pub(crate) tree_for_session: bool,
     pub(crate) activity_shown: Rc<std::cell::RefCell<crate::feedback::ActivityShown>>,
     /// By worktree: the drafts stopped merges set aside.
     pub(crate) merge_asides: std::collections::HashMap<String, crate::wip::MergeAside>,
@@ -375,6 +378,7 @@ impl GitVolt {
             recheck: Default::default(),
             edge_focus: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
             folder_memory: HashMap::new(),
+            tree_for_session: false,
         }
     }
 

@@ -8,7 +8,7 @@ mod ruler;
 mod view;
 
 pub(crate) use commit::{Commit, MessageEdit, avatar, person_label};
-pub(crate) use files::{Cursor, Files};
+pub(crate) use files::{Cursor, Files, Reveal};
 pub(crate) use rows::{
     FileChange, ListMode, ListRow, Origin, UNCHANGED, all_folders, file_at_commit, file_changes, file_in_worktree,
     list_rows_in, rename_parts, status_icon,

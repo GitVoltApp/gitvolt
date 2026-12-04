@@ -149,7 +149,7 @@ impl GitVolt {
     }
 
     fn put_wip_lists(&mut self, repo: u32, worktree: String, unstaged: &Value, staged: &Value, cx: &mut Context<Self>) {
-        let closed = self.wip_closed;
+        let (closed, prefs) = (self.wip_closed, self.list_prefs());
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
         if tab.wip_worktree() != Some(worktree.as_str()) {
             return;
@@ -168,7 +168,7 @@ impl GitVolt {
                 if let Some(w) = files.wip.as_mut() {
                     w.closed = closed;
                 }
-                files.follow_prefs(&self.prefs);
+                files.follow_prefs(prefs);
                 files.rebuild();
                 let (all_files, path) = (tab.wip.all_files, tab.repo_path.clone());
                 self.seed_start_collapsed(&mut files);
@@ -543,7 +543,7 @@ impl GitVolt {
     }
 
     /// "View all files" of the WIP: the worktree's tracked files around its changes.
-    pub(super) fn toggle_wip_all_files(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_wip_all_files(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         tab.wip.all_files = !tab.wip.all_files;
         let (repo, on) = (tab.id, tab.wip.all_files);
@@ -589,6 +589,7 @@ impl GitVolt {
                         }
                         files.rebuild();
                         files.recall_folders(memory.as_ref());
+                        this.take_reveal(repo);
                     }
                     Ok(Err(e)) => this.show_toast(format!("Couldn't list all files: {}", e.message), cx),
                     Err(e) => this.show_toast(format!("Couldn't list all files: {e}"), cx),

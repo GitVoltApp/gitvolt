@@ -257,7 +257,8 @@ impl GitVolt {
         } else {
             path.clone()
         };
-        let Some(tab) = self.tabs.get(self.active) else { return };
+        // An Open tab active: a relative path names nothing (web: `resolvePath`).
+        let Some(tab) = self.tabs.get(self.active).filter(|t| !t.is_open_tab()) else { return };
         let worktree = tab.worktree.clone();
         let (repo, name, api, at, query) = (tab.id, tab.name.clone(), self.api.clone(), rel.clone(), worktree.clone());
         let kind = self.rt.spawn(async move {
@@ -271,7 +272,7 @@ impl GitVolt {
             };
             this.update(cx, |this, cx| match kind.as_deref() {
                 Some("file") => this.open_pasted_file(&rel, line, cx),
-                Some(_) => this.show_toast(format!("{rel} is a folder"), cx),
+                Some(_) => this.reveal_pasted_folder(&rel, cx),
                 None => {
                     if let Some(tip) = ref_name.as_ref().and_then(|r| this.ref_tip(r)) {
                         return this.go_to_sha_place(&tip, cx);

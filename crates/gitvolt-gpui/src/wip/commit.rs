@@ -165,7 +165,7 @@ pub(crate) struct WipUi {
     pub(super) discarding_paths: Vec<String>,
     /// `None`: not asked yet. `Some(None)`: git has no identity.
     pub(crate) identity: Option<Option<(String, String)>>,
-    pub(super) all_files: bool,
+    pub(crate) all_files: bool,
     /// When Commit's write started: past 30 s the box says so.
     pub(crate) committing_since: Option<std::time::Instant>,
     /// What Abort counted when it armed: a different count disarms it.

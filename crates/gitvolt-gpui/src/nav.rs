@@ -355,6 +355,27 @@ impl GitVolt {
         }
     }
 
+    /// A pasted folder, as the web's `runGoto`: the files of this worktree (its WIP row's when it has changes, else its
+    /// HEAD commit's), every one of them and as a tree, the folder opened in the list with the cursor on it.
+    pub(crate) fn reveal_pasted_folder(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let (id, list) = (tab.id, pasted_file_commit(tab.graph.as_deref(), &tab.worktree));
+        self.close_mr_view(id, cx);
+        self.show_file_commit(&list, cx);
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        tab.pending_reveal =
+            Some(crate::details::Reveal { path: path.to_string(), list: list.clone(), at: std::time::Instant::now() });
+        match list.as_str() {
+            "worktree" if !tab.wip.all_files => self.toggle_wip_all_files(cx),
+            "worktree" => {}
+            _ if !tab.all_files => self.toggle_all_files(cx),
+            _ => {}
+        }
+        self.tree_for_session();
+        self.take_reveal(id);
+        cx.notify();
+    }
+
     /// The MR/PR view, which would cover what a place shows, closed.
     fn close_mr_view(&mut self, tab: u32, cx: &mut Context<Self>) {
         if self.tabs.iter().any(|t| t.id == tab && t.forge.open_mr.is_some()) {

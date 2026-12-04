@@ -16,8 +16,8 @@ pub(crate) struct WipSection {
     pub(crate) count: usize,
     /// Before the filter.
     pub(super) total: usize,
-    pub(super) rows: Rc<Vec<ListRow>>,
-    pub(super) list: UniformListScrollHandle,
+    pub(crate) rows: Rc<Vec<ListRow>>,
+    pub(crate) list: UniformListScrollHandle,
     pub(super) added: u32,
     pub(super) deleted: u32,
     /// "View all files"' ruler (Unstaged).
@@ -30,7 +30,7 @@ pub(crate) struct WipList {
     /// The sections a collapse hides, from the app's prefs: the arrow keys pass them by.
     pub(super) closed: [bool; 3],
     /// What "View all files" lists around the changes: the worktree's tracked files.
-    pub(super) all_paths: Option<Vec<String>>,
+    pub(crate) all_paths: Option<Vec<String>>,
 }
 
 impl WipList {

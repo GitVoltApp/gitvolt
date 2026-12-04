@@ -609,12 +609,7 @@ pub(crate) fn diff_panel(
             .child(toolbar(
                 diff,
                 ToolbarKind::Panel {
-                    has_history: crate::history::history_start(
-                        &diff.file,
-                        crate::history::old_commit(tab, &diff.file),
-                        &tab.worktree,
-                    )
-                    .is_some(),
+                    has_history: crate::history::start_of(tab, &diff.file).is_some(),
                     open_in,
                     staging,
                 },

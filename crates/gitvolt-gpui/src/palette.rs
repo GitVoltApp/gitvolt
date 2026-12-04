@@ -233,17 +233,25 @@ impl GitVolt {
                 weak.update(cx, |v, cx| v.jump_to(target, cx)).ok();
             })
         };
+        // Shift+Enter checks a branch out, as a double click on its sidebar row.
+        let checkout = |item: &crate::sidebar::SideItem, this: &WeakEntity<GitVolt>| -> Option<Action> {
+            let (item, weak) = (item.clone(), this.clone());
+            let run: Action = Rc::new(move |_, cx| {
+                weak.update(cx, |v, cx| v.side_double_click(&item, cx)).ok();
+            });
+            Some(run)
+        };
         let mut out = Vec::new();
         for s in &tab.side.sections {
             for item in &s.items {
-                let (label, detail): (String, &str) = match (&item.kind, s.kind) {
+                let (label, detail, alt): (String, &str, Option<Action>) = match (&item.kind, s.kind) {
                     (ItemKind::Local { .. }, SectionKind::Local) => {
-                        (item.name.clone(), "local · Shift+Enter checks out")
+                        (item.name.clone(), "local · Shift+Enter checks out", checkout(item, this))
                     }
                     (ItemKind::Remote { remote, .. }, SectionKind::Remote) => {
-                        (format!("{remote}/{}", item.name), "remote · Shift+Enter checks out")
+                        (format!("{remote}/{}", item.name), "remote · Shift+Enter checks out", checkout(item, this))
                     }
-                    (ItemKind::Tag { .. }, SectionKind::Tags) => (item.name.clone(), "tag"),
+                    (ItemKind::Tag { .. }, SectionKind::Tags) => (item.name.clone(), "tag", None),
                     _ => continue,
                 };
                 out.push(Entry {
@@ -251,7 +259,7 @@ impl GitVolt {
                     label: label.into(),
                     detail: Some(detail.into()),
                     run: jump(item.target.clone(), this),
-                    alt: None,
+                    alt,
                 });
             }
         }
@@ -279,7 +287,13 @@ impl GitVolt {
                     .as_array()
                     .map_or(&[][..], Vec::as_slice)
                     .iter()
-                    .filter(|r| !self.tabs.iter().any(|t| Some(t.worktree.as_str()) == r["path"].as_str()))
+                    // By the repository a tab is on, whatever its worktree (web: `tabEntries`).
+                    .filter(|r| {
+                        !self
+                            .tabs
+                            .iter()
+                            .any(|t| Some(t.unopened.as_deref().unwrap_or(&t.repo_path)) == r["path"].as_str())
+                    })
                     .map(|r| {
                         let (weak, path) = (this.clone(), r["path"].as_str().unwrap_or_default().to_string());
                         Entry {
