@@ -240,6 +240,13 @@ impl Inlays {
     }
 }
 
+/// The bytes of row `ix` the selection holds, on this side.
+pub(super) fn selected_bytes(sel: Option<Selection>, ix: usize, old_side: bool, split: bool) -> Option<(usize, usize)> {
+    let (a, b) = sel.filter(|s| !split || s.old_side == old_side)?.range();
+    (a.row <= ix && ix <= b.row)
+        .then_some((if ix == a.row { a.byte } else { 0 }, if ix == b.row { b.byte } else { usize::MAX }))
+}
+
 /// One pane's text from `x`, clipped to `clip`: each visual line with its guides, word marks and
 /// selection under it.
 #[allow(clippy::too_many_arguments)]
@@ -307,7 +314,7 @@ fn paint_text(
                 }
             }
             let mode = crate::metrics::whitespace_mode();
-            if mode > 0 {
+            if mode != crate::metrics::Whitespace::None {
                 let (dots, arrows) = crate::diff::model::whitespace_marks(
                     text,
                     &line.tab_starts,
@@ -315,6 +322,7 @@ fn paint_text(
                     to,
                     mode,
                     crate::metrics::tab_size(),
+                    selected_bytes(p.selection, ix, old_side, p.split),
                 );
                 let c = theme::editor().whitespace;
                 for i in dots {

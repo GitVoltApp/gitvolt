@@ -2,12 +2,34 @@ use super::*;
 
 #[test]
 fn whitespace_shows_by_its_mode() {
-    let (dots, _) = whitespace_marks("  a b  ", &[], 0, 7, 1, 4);
-    assert_eq!(dots, [0, 1, 5, 6], "at boundaries: not the single one between words");
-    let (dots, _) = whitespace_marks("  a b  ", &[], 0, 7, 2, 4);
-    assert_eq!(dots, [0, 1, 3, 5, 6]);
-    let (dots, tabs) = whitespace_marks("    a", &[0], 0, 5, 2, 4);
+    use crate::metrics::Whitespace as W;
+    let marks = |text: &str, tabs: &[u32], mode, sel| whitespace_marks(text, tabs, 0, text.len(), mode, 4, sel);
+    assert_eq!(marks("  a b  ", &[], W::None, Some((0, 7))).0, [0usize; 0]);
+    assert_eq!(
+        marks("  a b  ", &[], W::Boundary, None).0,
+        [0, 1, 5, 6],
+        "at boundaries: not the single one between words"
+    );
+    assert_eq!(marks("  a b  ", &[], W::All, None).0, [0, 1, 3, 5, 6]);
+    let (dots, tabs) = marks("    a", &[0], W::All, None);
     assert_eq!((dots, tabs), (vec![], vec![0]), "a tab's spaces are its arrow");
+
+    // In a selection: every space it holds, the single ones between words too, and none without one.
+    assert_eq!(marks("  a b  ", &[], W::Selection, None).0, [0usize; 0]);
+    assert_eq!(marks("  a b  ", &[], W::Selection, Some((1, 4))).0, [1, 3]);
+    assert_eq!(marks("  a b  ", &[], W::Selection, Some((5, usize::MAX))).0, [5, 6], "selected on past the line's end");
+    assert_eq!(marks("a   b", &[1], W::Selection, Some((0, 1))), (vec![], vec![]));
+    assert_eq!(marks("a   b", &[1], W::Selection, Some((1, 2))).1, [1], "a tab by its first byte");
+
+    // Trailing: only past the last other character; a blank line's all.
+    assert_eq!(marks("  a b  ", &[], W::Trailing, None).0, [5, 6]);
+    assert_eq!(marks("    ", &[], W::Trailing, None).0, [0, 1, 2, 3]);
+    // "\ta \t" at four columns a tab: the leading tab plain, the trailing space and tab marked.
+    assert_eq!(marks("    a   ", &[0, 6], W::Trailing, None), (vec![5], vec![6]));
+    assert_eq!(marks("        ", &[0, 4], W::Trailing, None).1, [0, 4]);
+
+    // A wrapped line's part: only its own bytes, judged against the whole line.
+    assert_eq!(whitespace_marks("  a b  ", &[], 4, 7, W::Trailing, 4, None).0, [5, 6]);
 }
 
 fn ops(a: &str, b: &str) -> Vec<DiffOp> {

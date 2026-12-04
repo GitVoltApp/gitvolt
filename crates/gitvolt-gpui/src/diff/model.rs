@@ -4,6 +4,7 @@
 use super::kept::Kept;
 use super::lines::{LineChange, Lines, SeqDiff, Span as Run, TextRange};
 use super::textmate::Span;
+use crate::metrics::Whitespace;
 use gpui::{Hsla, Rgba, SharedString};
 use similar::DiffOp;
 use std::collections::HashSet;
@@ -828,29 +829,39 @@ pub(super) fn ruler_marks(rows: &[Row]) -> Vec<(usize, usize, bool)> {
     out
 }
 
-/// Where in `text`, within `from..to`, a space's dot goes, and a tab's arrow. `mode` 1 is Monaco's
-/// `boundary`: single spaces between words stay plain (web: `renderWhitespace`).
+/// Where in `text`, within `from..to`, a space's dot goes, and a tab's arrow, as Monaco's `renderWhitespace` picks them
+/// (web: the same setting): `Boundary` leaves single spaces between words plain, `Trailing` marks only what's past the
+/// line's last other character, and `Selection` only `selected`, the selection's bytes on this line.
 pub(super) fn whitespace_marks(
     text: &str,
     tab_starts: &[u32],
     from: usize,
     to: usize,
-    mode: u8,
+    mode: Whitespace,
     tab: usize,
+    selected: Option<(usize, usize)>,
 ) -> (Vec<usize>, Vec<usize>) {
     let b = text.as_bytes();
+    // A blank line's whitespace is all trailing.
+    let last = b.iter().rposition(|c| *c != b' ');
+    let shown = |i: usize| match mode {
+        Whitespace::None => false,
+        Whitespace::Selection => selected.is_some_and(|(l, r)| l <= i && i < r),
+        Whitespace::Trailing => last.is_none_or(|last| i > last),
+        Whitespace::Boundary | Whitespace::All => true,
+    };
     let in_tab = |i: usize| tab_starts.iter().any(|s| (*s as usize) <= i && i < *s as usize + tab);
     let mut dots = Vec::new();
     for i in from..to.min(b.len()) {
-        if b[i] != b' ' || in_tab(i) {
+        if b[i] != b' ' || in_tab(i) || !shown(i) {
             continue;
         }
         let single = i > 0 && i + 1 < b.len() && b[i - 1] != b' ' && b[i + 1] != b' ';
-        if mode == 2 || !single {
+        if mode != Whitespace::Boundary || !single {
             dots.push(i);
         }
     }
-    (dots, tab_starts.iter().map(|s| *s as usize).filter(|s| *s >= from && *s < to).collect())
+    (dots, tab_starts.iter().map(|s| *s as usize).filter(|s| *s >= from && *s < to && shown(*s)).collect())
 }
 
 #[cfg(test)]

@@ -711,12 +711,14 @@ fn build_defs() -> Vec<Def> {
             "Show whitespace",
             "diffs",
             "Editor",
-            "monaco editor whitespace spaces tabs dots render invisible",
-            "Marks spaces and tabs: at boundaries leaves out single spaces between words.",
+            "monaco editor whitespace spaces tabs dots render invisible trailing selection",
+            "Marks spaces and tabs: at boundaries leaves out single spaces between words, in a selection marks only the selected ones, trailing only those after a line's last character.",
             Ctl::Select(|_| {
                 vec![
                     (json!("none"), "None".into()),
                     (json!("boundary"), "At boundaries".into()),
+                    (json!("selection"), "In a selection".into()),
+                    (json!("trailing"), "Trailing".into()),
                     (json!("all"), "Everywhere".into()),
                 ]
             }),

@@ -131,9 +131,11 @@ describe('the editor settings', () => {
     expect(editorDisplayOptions({ ...D, editorLineHeight: 24, editorFontSize: 18 }).lineHeight).toBe(24);
   });
 
-  it('show whitespace maps to renderWhitespace (none, boundary, all; anything else none)', () => {
-    expect([renderWhitespaceOf('none'), renderWhitespaceOf('boundary'), renderWhitespaceOf('all'), renderWhitespaceOf('selection' as never)]).toEqual(['none', 'boundary', 'all', 'none']);
+  it('show whitespace maps to renderWhitespace (none, boundary, selection, trailing, all; anything else none)', () => {
+    expect((['none', 'boundary', 'selection', 'trailing', 'all', 'tabs' as never] as const).map(renderWhitespaceOf)).toEqual(['none', 'boundary', 'selection', 'trailing', 'all', 'none']);
     expect(diffEditorOptions(p, true, { ...D, editorWhitespace: 'all' }).renderWhitespace).toBe('all');
+    expect(diffEditorOptions(p, true, { ...D, editorWhitespace: 'selection' }).renderWhitespace).toBe('selection');
+    expect(fileViewOptions(false, true, { ...D, editorWhitespace: 'trailing' }).renderWhitespace).toBe('trailing');
   });
 
   it('tab width: whole columns within 1-16, 4 for a non-number; display only, keeping the guessed indentation', () => {

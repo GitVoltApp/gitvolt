@@ -56,8 +56,9 @@ export const EDITOR_LINE_HEIGHT_MAX = 64;
 export const autoLineHeight = (fontSize: number, mac = isMac()): number => Math.round(fontSize * (mac ? 1.5 : 1.35));
 export const clampLineHeight = (px: number): number => (!Number.isFinite(px) || px <= 0 ? 0 : Math.min(EDITOR_LINE_HEIGHT_MAX, Math.max(EDITOR_LINE_HEIGHT_MIN, Math.round(px))));
 
+const RENDER_WHITESPACE = ['none', 'boundary', 'selection', 'trailing', 'all'] as const;
 /** "Show whitespace" as Monaco's `renderWhitespace` (the same names; anything else is none). */
-export const renderWhitespaceOf = (w: EditorWhitespace): 'none' | 'boundary' | 'all' => (w === 'boundary' || w === 'all' ? w : 'none');
+export const renderWhitespaceOf = (w: EditorWhitespace): EditorWhitespace => (RENDER_WHITESPACE.includes(w) ? w : 'none');
 
 /** The options every code editor takes from the settings. A set line height is never below the
  * font size, so a zoomed-in editor's lines don't overlap. Sticky scroll's scopes are the folds

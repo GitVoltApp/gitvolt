@@ -69,8 +69,7 @@ pub enum SyncButtonMode {
     PullRebase,
 }
 
-/// Settings › Diffs and editors › "Show whitespace": Monaco's `renderWhitespace`, without its
-/// `selection` (whitespace marked only where selected). None by default.
+/// Settings › Diffs and editors › "Show whitespace": Monaco's `renderWhitespace`. None by default.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
@@ -79,6 +78,10 @@ pub enum EditorWhitespace {
     None,
     /// All but single spaces between words.
     Boundary,
+    /// Only within the selected text.
+    Selection,
+    /// Only after a line's last other character; a blank line's all.
+    Trailing,
     All,
 }
 

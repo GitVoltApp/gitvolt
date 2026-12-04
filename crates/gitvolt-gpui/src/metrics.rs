@@ -89,11 +89,23 @@ pub(crate) fn set_editor_style(s: EditorStyle) {
     STYLE.set(s);
 }
 
-pub(crate) fn whitespace_mode() -> u8 {
+/// "Show whitespace": Monaco's `renderWhitespace`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Whitespace {
+    None,
+    Boundary,
+    Selection,
+    Trailing,
+    All,
+}
+
+pub(crate) fn whitespace_mode() -> Whitespace {
     STYLE.with_borrow(|s| match s.whitespace.as_str() {
-        "all" => 2,
-        "boundary" => 1,
-        _ => 0,
+        "all" => Whitespace::All,
+        "boundary" => Whitespace::Boundary,
+        "selection" => Whitespace::Selection,
+        "trailing" => Whitespace::Trailing,
+        _ => Whitespace::None,
     })
 }
 

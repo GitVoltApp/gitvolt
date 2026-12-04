@@ -73,9 +73,9 @@ const offs = [
     },
     {
       id: 'editorWhitespace', label: 'Show whitespace', page: 'diffs', group: 'Editor', labelFor: 'group',
-      keywords: 'monaco editor whitespace spaces tabs dots render invisible',
-      description: 'Marks spaces and tabs: at boundaries leaves out single spaces between words.',
-      Control: selectControl('editorWhitespace', [['none', 'None'], ['boundary', 'At boundaries'], ['all', 'Everywhere']] as const),
+      keywords: 'monaco editor whitespace spaces tabs dots render invisible trailing selection',
+      description: "Marks spaces and tabs: at boundaries leaves out single spaces between words, in a selection marks only the selected ones, trailing only those after a line's last character.",
+      Control: selectControl('editorWhitespace', [['none', 'None'], ['boundary', 'At boundaries'], ['selection', 'In a selection'], ['trailing', 'Trailing'], ['all', 'Everywhere']] as const),
       binding: appSetting('editorWhitespace', D.editorWhitespace),
     },
     {

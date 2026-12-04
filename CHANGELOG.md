@@ -38,6 +38,8 @@ the same views, keys and settings as 1.8, without a browser underneath.
   can be shared; before, the window just closed.
 - **Hovering an author in the graph shows their email,** `Name <email>`, in the Author column as on a commit's
   avatar and in the details panel.
+- **Show whitespace has two more modes:** In a selection marks spaces and tabs only in the selected text, and
+  Trailing only those after a line's last character (all of a blank line's). Settings › Diffs and editors.
 
 ### Changed
 

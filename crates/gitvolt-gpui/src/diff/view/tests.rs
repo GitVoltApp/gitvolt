@@ -245,6 +245,20 @@ fn runs_cover_the_whole_line_with_the_default_colour_in_the_gaps() {
 }
 
 #[test]
+fn whitespace_in_a_selection_is_its_own_rows_and_side() {
+    use super::paint::selected_bytes;
+    let pos = |row, byte| TextPos { row, byte };
+    let sel = Some(Selection { anchor: pos(4, 6), head: pos(2, 3), old_side: true });
+    assert_eq!(selected_bytes(None, 2, true, true), None);
+    assert_eq!(selected_bytes(sel, 1, true, true), None);
+    assert_eq!(selected_bytes(sel, 2, true, true), Some((3, usize::MAX)), "the first row from its start on");
+    assert_eq!(selected_bytes(sel, 3, true, true), Some((0, usize::MAX)));
+    assert_eq!(selected_bytes(sel, 4, true, true), Some((0, 6)));
+    assert_eq!(selected_bytes(sel, 3, false, true), None, "Split: the other pane's not selected");
+    assert_eq!(selected_bytes(sel, 3, false, false), Some((0, usize::MAX)), "one pane: each row's own side");
+}
+
+#[test]
 fn a_selection_end_inside_a_character_copies_up_to_it() {
     // An end can land inside one when the text changed under it (the editable side's selection follows its buffer).
     let mut d = state("one\nabcdef\nthree", "one\nabcde×\nthree");

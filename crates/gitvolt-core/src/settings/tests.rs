@@ -554,6 +554,9 @@ fn editor_settings_default_for_older_files_and_round_trip() {
     assert_eq!(v["editorWhitespace"], "boundary");
     assert_eq!(v["editorTabSize"], 8);
     assert_eq!(serde_json::from_value::<AppSettings>(v).unwrap(), s);
+    for (w, name) in [(EditorWhitespace::Selection, "selection"), (EditorWhitespace::Trailing, "trailing")] {
+        assert_eq!(serde_json::to_value(w).unwrap(), name);
+    }
 }
 
 /// A settings file from before the font settings loads with today's look (prose in the UI
