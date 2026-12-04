@@ -194,8 +194,8 @@ bold italic, in the latin, latin-ext, vietnamese, cyrillic and greek subsets) an
 package to the allow-list and prints its copyright line and the OFL text, which the license asks
 to ship with the font. The files are the web UI's own assets, loaded from the bundle (the Content
 Security Policy's `font-src` is `'self'`, through `default-src`); `vite.config.ts` never inlines a
-font as a `data:` URL, which that policy would refuse. The app embeds the Latin face only, and
-lists the package in its assets notices.
+font as a `data:` URL, which that policy would refuse. The app embeds the Latin subset only (its
+regular, italic, bold and bold italic faces), and lists the package in its assets notices.
 
 Shiki's grammars and themes come from many upstream projects; the plugin lists each one in the
 bundle with the license and source the `tm-grammars` and `tm-themes` projects record (or, where

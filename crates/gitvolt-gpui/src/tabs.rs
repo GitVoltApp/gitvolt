@@ -296,6 +296,7 @@ impl GitVolt {
         self.profile = state["profile"].clone();
         self.settings = state["settings"].clone();
         self.profiles = state["profiles"].clone();
+        self.settings_profile_switched();
         self.colours_cache.borrow_mut().clear();
         self.apply_profile_layout();
         self.settings_changed(cx);

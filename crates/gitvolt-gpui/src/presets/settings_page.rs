@@ -989,8 +989,9 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
     }
     side = side
         .child(div().flex().gap(px(14.)).px(px(6.)).child(crate::ui::anchor("bp-new", link("bp-new", "+ New preset").on_click(cx.listener(|v, _, _, cx| v.preset_new(cx))))).child(crate::ui::anchor("bp-paste", link("bp-paste", "Paste preset").on_click(cx.listener(|v, _, _, cx| {
-            let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
-            v.paste_preset(&text, cx);
+            if let Some(text) = crate::settings::clipboard_text(cx) {
+                v.paste_preset(&text, cx);
+            }
         })))))
         .child(div().mt_auto().px(px(6.)).pt(px(10.)).border_t_1().border_color(theme::section_border()).text_size(px(11.)).line_height(relative(1.45)).text_color(theme::text_secondary()).child("Drag to set the order. The button's click steps through the ticked presets; the ▾ menu always lists them all."));
     // The editor.

@@ -232,6 +232,8 @@ pub(crate) struct TextInput {
     /// Misspelled words are marked (`spellCheck` in the web UI, where Chromium checks the field).
     spell_check: bool,
     spelling: spelling::Spelling,
+    /// The most it takes, in UTF-16 units as `maxLength` counts: typing and pasting stop there.
+    max_len: Option<usize>,
 }
 
 /// A selection being dragged: what it was, where the press was, and where it would go now.
@@ -333,6 +335,7 @@ impl TextInput {
             last_paste: None,
             spell_check: false,
             spelling: spelling::Spelling::default(),
+            max_len: None,
         }
     }
 
@@ -394,6 +397,10 @@ impl TextInput {
     pub(crate) fn enter_submits(mut self) -> Self {
         self.enter_submits = true;
         self
+    }
+
+    pub(crate) fn set_max_len(&mut self, max: usize) {
+        self.max_len = Some(max);
     }
 
     pub(crate) fn claim_arrows(mut self) -> Self {
@@ -504,6 +511,23 @@ impl TextInput {
         if self.disabled || self.read_only {
             return;
         }
+        let new = match self.max_len {
+            Some(max) => {
+                let gone =
+                    range.clone().or_else(|| self.buffer.marked.clone()).unwrap_or_else(|| self.buffer.sel.clone());
+                let room = max.saturating_sub(self.buffer.len_utf16() - self.buffer.range_to_utf16(&gone).len());
+                let mut units = 0;
+                let end = new
+                    .char_indices()
+                    .find(|(_, c)| {
+                        units += c.len_utf16();
+                        units > room
+                    })
+                    .map_or(new.len(), |(i, _)| i);
+                &new[..end]
+            }
+            None => new,
+        };
         let before = self.buffer.len();
         let had = self.buffer.sel.len();
         self.buffer.replace(range, new, kind);

@@ -56,6 +56,7 @@ fn setting_row(
 ) -> AnyElement {
     let is_modified = modified(this, def);
     let flash = this.settings_ui.flash.as_deref() == Some(def.id);
+    let reveal = this.settings_ui.reveal.as_deref() == Some(def.id);
     let control: AnyElement = match &def.control {
         Ctl::Switch => {
             let on = bound(this, &def.binding) == json!(true);
@@ -143,6 +144,29 @@ fn setting_row(
             .py(px(10.))
             .when(!first, |d| d.border_t_1().border_color(theme::section_border()))
             .when(flash, |d| d.bg(theme::selected_row()))
+            // Where it's drawn is known once it's laid out: then it's brought to the middle, after this frame.
+            .when(reveal, |d| {
+                let (weak, id) = (cx.weak_entity(), def.id);
+                d.relative().child(
+                    canvas(
+                        move |row, window, cx| {
+                            let handle = window.window_handle();
+                            cx.defer(move |cx| {
+                                handle
+                                    .update(cx, |_, window, cx| {
+                                        weak.update(cx, |v, cx| v.reveal_setting(id, row, window, cx)).ok();
+                                    })
+                                    .ok();
+                            });
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+            })
             .child(top)
             .children(preview.map(|p| {
                 div().flex().gap(px(16.)).child(div().flex_1().min_w_0().child(p)).child(div().flex_none().w(px(320.)))

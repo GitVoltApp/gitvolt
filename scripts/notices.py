@@ -214,7 +214,7 @@ GPUI_ASSETS = [
     ("tm-themes", "the editor themes' colours (assets/editor-themes), each under its upstream project's license (its NOTICE)"),
     ("shiki", "the grammar engine's conventions the highlighter follows"),
     ("lucide-react", "the icons (assets/icons)"),
-    ("@fontsource/jetbrains-mono", "the editor font, JetBrains Mono's Latin face (assets/fonts)"),
+    ("@fontsource/jetbrains-mono", "the editor font, JetBrains Mono's Latin faces (assets/fonts)"),
     ("gemoji", "the emoji shortcodes (assets/emoji.json.gz)"),
     ("gitmojis", "the gitmojis (assets/gitmojis.json.gz)"),
 ]

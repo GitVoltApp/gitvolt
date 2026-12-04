@@ -4,7 +4,7 @@
 use crate::app::{GitVolt, icon};
 use crate::settings::frame::input_box;
 use crate::settings::pages::Def;
-use crate::settings::themes::{parse_share, to_share};
+use crate::settings::themes::{parse_share_up_to, to_share};
 use crate::theme::{self, Col};
 use crate::ui::menu::{self, MenuRow, OpenOptions};
 use crate::ui::{arm, colour, toast};
@@ -73,7 +73,8 @@ fn scopes_to_json(scopes: &[Value]) -> String {
 
 /// `None` for not JSON, another kind, a newer version, no scopes array, or too big (web: `parseScopesJson`).
 fn parse_scopes(text: &str) -> Option<Vec<Value>> {
-    let (body, _) = parse_share(text, "file-colours", 1)?;
+    // A scope list may run to 1 MB (`json.ts`).
+    let (body, _) = parse_share_up_to(text, "file-colours", 1, 1_000_000)?;
     let list = body.get("scopes")?.as_array()?;
     if list.len() > 200 {
         return None;
@@ -361,6 +362,8 @@ fn chips(this: &mut GitVolt, scope: &Value, open: bool, window: &Window, cx: &mu
         );
         let f = input.read(cx).focus.clone();
         if !f.contains_focused(window, cx) && this.focus_next_frame.is_none() {
+            // Typing replaces the pattern (`FieldInput`'s `autoFocus`).
+            input.update(cx, |i, cx| i.select_all_text(cx));
             this.focus_next_frame = Some(f);
         }
         div()
@@ -810,14 +813,10 @@ fn add_strip(
         .child("Add")
         .child(div().flex().flex_none().w(px(220.)).child(input_box("fc-strip-pattern", input, false, window, cx)));
     if !scopes.is_empty() {
-        row = row.child("to").child(div().flex().flex_none().min_w(px(120.)).child(crate::ui::controls::select(
-            "setting:fc-strip-scope",
-            t,
-            Rc::new(options),
-            None,
-            on_scope,
-            cx,
-        )));
+        let swatch = scopes[t]["tint"].as_str().and_then(super::tint_hex).map(|h| Col::of_hex(h).hsla());
+        row = row.child("to").child(div().flex().flex_none().min_w(px(120.)).child(
+            crate::ui::controls::select_swatched("setting:fc-strip-scope", t, Rc::new(options), swatch, on_scope, cx),
+        ));
     }
     // Its buttons are Tab stops; Enter or Space presses the one the keyboard's on.
     type Run = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -1061,8 +1060,9 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
         .child(crate::ui::anchor(
             "fc-paste",
             fc_button("fc-paste", "Paste scopes", true).on_click(cx.listener(|v, _, _, cx| {
-                let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
-                v.paste_file_colours(&text, cx);
+                if let Some(text) = crate::settings::clipboard_text(cx) {
+                    v.paste_file_colours(&text, cx);
+                }
             })),
         ))
         .child(crate::ui::tooltip::tip(
@@ -1133,6 +1133,12 @@ mod tests {
         assert_eq!(odd.len(), 1);
         assert_eq!(odd[0]["tint"], "gray");
         assert_eq!(odd[0]["patterns"], json!(["c"]));
+        let many: Vec<Value> = (0..200)
+            .map(|i| json!({ "name": format!("Scope {i}"), "patterns": [format!("{}/**", "x".repeat(400))] }))
+            .collect();
+        let big = scopes_to_json(&many);
+        assert!(big.len() > 65_536);
+        assert_eq!(parse_scopes(&big).map(|s| s.len()), Some(200), "up to 1 MB");
     }
 
     #[test]
@@ -1165,6 +1171,27 @@ mod tests {
 
     fn open_id(window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext) -> Option<String> {
         window.read_with(cx, |v, _| v.settings_ui.file_colours.open.clone()).unwrap()
+    }
+
+    #[gpui::test]
+    fn a_chip_being_edited_has_its_pattern_selected_so_typing_replaces_it(cx: &mut TestAppContext) {
+        use crate::settings::test_support::open_on;
+        let (window, mut cx, _rt) = open_on("file-colours", json!({}), two(), cx);
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.settings_ui.file_colours.open = Some("s-a".into());
+                v.settings_ui.file_colours.chip = Some(("s-a".into(), Some(0)));
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        // The frame after the one that drew the field gives it the keyboard.
+        window.update(&mut cx, |_, _, cx| cx.notify()).unwrap();
+        cx.run_until_parked();
+        cx.simulate_input("*.png");
+        cx.simulate_keystrokes("enter");
+        let patterns = window.read_with(&cx, |v, _| v.scopes()[0]["patterns"].clone()).unwrap();
+        assert_eq!(patterns, json!(["*.png"]));
     }
 
     #[gpui::test]

@@ -10,7 +10,7 @@ mod actions;
 mod share;
 mod view;
 
-pub(crate) use share::{new_custom_id, parse_share, to_share, unique_name};
+pub(crate) use share::{new_custom_id, parse_share, parse_share_up_to, to_share, unique_name};
 pub(crate) use view::{floating_editor, theme_body, theme_select};
 
 /// `CORE_COLOURS`.

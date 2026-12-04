@@ -100,7 +100,12 @@ pub(super) fn number_control(
             let dy = e.delta.pixel_delta(px(16.)).y.as_f32();
             if focused && dy != 0. && !e.modifiers.control {
                 cx.stop_propagation();
-                this.number_step(id, if dy > 0. { 1. } else { -1. }, 1., cx);
+                // A notch is a step; a touchpad's pixels add up to one (`wheelAccumulator`).
+                let lines = matches!(e.delta, ScrollDelta::Lines(_));
+                let step = crate::diff::image::wheel_step(&mut this.settings_ui.wheel_travel, dy, lines);
+                if step != 0 {
+                    this.number_step(id, step as f64, 1., cx);
+                }
             }
         }))
         .child(minus)

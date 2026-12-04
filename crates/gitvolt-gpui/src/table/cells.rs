@@ -275,25 +275,28 @@ pub(super) fn load_older_row(
         .into_any_element()
 }
 
-/// The whole message, once it's read; the summary meanwhile.
-pub(super) fn message_card(
-    id: &str,
-    summary: &SharedString,
-    cache: &MessageCache,
-    this: &WeakEntity<GitVolt>,
-    cx: &mut App,
-) -> AnyElement {
+const LOADING_AFTER: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The whole message, once it's read; "Loading…" if that takes over 100 ms, and nothing before (`useHoverTooltip`).
+pub(super) fn message_card(id: &str, cache: &MessageCache, this: &WeakEntity<GitVolt>, cx: &mut App) -> AnyElement {
     let known = cache.borrow().get(id).cloned();
-    let text = match known {
-        Some(Some(t)) => t,
-        Some(None) => summary.clone(),
+    let (text, read) = match known {
+        Some(Ok(t)) => (t, true),
+        Some(Err(asked)) if asked.elapsed() >= LOADING_AFTER => ("Loading…".into(), false),
+        Some(Err(_)) => return div().into_any_element(),
         None => {
-            cache.borrow_mut().insert(id.to_string(), None);
+            cache.borrow_mut().insert(id.to_string(), Err(std::time::Instant::now()));
             let (this, id) = (this.clone(), id.to_string());
             cx.defer(move |cx| {
                 this.update(cx, |v, cx| v.read_message(id, cx)).ok();
             });
-            summary.clone()
+            let timer = cx.background_executor().timer(LOADING_AFTER);
+            cx.spawn(async move |cx| {
+                timer.await;
+                cx.update(|cx| cx.refresh_windows());
+            })
+            .detach();
+            return div().into_any_element();
         }
     };
     // `.hover-tooltip.msg-tooltip`: as wide as the message, up to 600 by 400; the summary semibold, the body under it.
@@ -316,7 +319,7 @@ pub(super) fn message_card(
         .text_size(px(12.))
         .line_height(px(16.8))
         .shadow(crate::ui::shadow(theme::shadow_tooltip(), 2., 8.))
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(summary))
+        .child(div().when(read, |d| d.font_weight(FontWeight::SEMIBOLD)).child(summary))
         .children(body.map(|b| div().mt(px(8.)).text_color(theme::text_normal()).child(b)))
         .into_any_element()
 }

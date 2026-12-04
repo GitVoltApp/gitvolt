@@ -194,6 +194,8 @@ pub(crate) fn set_bound(this: &mut GitVolt, b: &Binding, value: Value, cx: &mut 
 }
 
 fn reset(this: &mut GitVolt, def: &Def, cx: &mut Context<GitVolt>) {
+    // An editor picker follows the value from outside: not its Custom being typed (`EditorPicker.tsx`).
+    this.settings_ui.editor_custom.remove(def.id);
     let d = default_of(&def.binding);
     set_bound(this, &def.binding, d, cx);
 }
@@ -249,7 +251,7 @@ impl GitVolt {
         // A field of the page that's going keeps no keyboard: the dialog's Esc still has to reach it.
         self.focus_next_frame = self.settings_ui.focus.clone();
         self.settings_ui.flash = None;
-        self.settings_ui.scroll = ScrollHandle::new();
+        self.settings_ui.reveal = None;
         if let Some(s) = self.settings_ui.search.clone() {
             s.update(cx, |i, cx| i.set_text("", cx));
         }
@@ -351,6 +353,11 @@ pub(crate) fn settings_overlay(
     let query = this.settings_query(cx);
     let searching = !query.trim().is_empty();
     let search = this.settings_search(cx);
+    // Another page, or the search starting or ending, starts at the top; typing on in a search keeps the place.
+    if this.settings_ui.shown != Some((page.id, searching)) {
+        this.settings_ui.shown = Some((page.id, searching));
+        this.settings_ui.scroll = ScrollHandle::new();
+    }
     let counts: Option<Vec<(&'static str, usize)>> = searching.then(|| {
         let words = super::search::words(&query);
         listed
@@ -576,6 +583,34 @@ pub(crate) fn release_listener(cx: &mut Context<GitVolt>) -> AnyElement {
 }
 
 impl GitVolt {
+    /// A deep link's row, drawn at `row`: in the middle of the body, and its control has the keyboard (`SettingsOverlay.tsx`).
+    pub(super) fn reveal_setting(
+        &mut self,
+        id: &'static str,
+        row: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_ui.reveal.as_deref() != Some(id) {
+            return;
+        }
+        self.settings_ui.reveal = None;
+        let scroll = &self.settings_ui.scroll;
+        let (body, at) = (scroll.bounds(), scroll.offset());
+        let by = (body.origin.y + body.size.height / 2.) - (row.origin.y + row.size.height / 2.);
+        scroll.set_offset(point(at.x, (at.y + by).clamp(-scroll.max_offset().y, px(0.))));
+        let control = self
+            .settings_ui
+            .stops
+            .get(id)
+            .cloned()
+            .or_else(|| self.settings_ui.fields.get(id).map(|f| f.input.read(cx).focus.clone()));
+        if let Some(f) = control {
+            window.focus(&f, cx);
+        }
+        cx.notify();
+    }
+
     fn on_settings_drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
         self.on_lane_drag(e, cx);
         self.on_float_drag(e, cx);
@@ -585,7 +620,30 @@ impl GitVolt {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::prelude::v1::test;
+
+    #[gpui::test]
+    fn a_deep_link_opens_its_page_and_gives_its_control_the_keyboard(cx: &mut TestAppContext) {
+        use crate::settings::test_support::{field, open_on};
+        let (window, mut cx, _rt) = open_on("general", json!({}), json!({}), cx);
+        window.update(&mut cx, |v, window, cx| v.show_settings(Some("editorTabSize"), window, cx)).unwrap();
+        cx.run_until_parked();
+        let input = field(&window, "editorTabSize", &mut cx);
+        window
+            .update(&mut cx, |v, window, cx| {
+                assert_eq!(v.settings_ui.page, "diffs");
+                assert!(input.read(cx).is_focused(window), "the setting's box has the keyboard");
+            })
+            .unwrap();
+        window.update(&mut cx, |v, window, cx| v.show_settings(Some("editorMinimap"), window, cx)).unwrap();
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |v, window, _| {
+                assert!(v.settings_ui.stops["editorMinimap"].is_focused(window), "its switch")
+            })
+            .unwrap();
+    }
 
     #[test]
     fn a_groups_keys_wrap_and_choose() {

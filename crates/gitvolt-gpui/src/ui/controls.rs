@@ -107,7 +107,19 @@ pub(crate) fn select<T: Clone + PartialEq + 'static>(
     on_change: OnSelect<T>,
     cx: &App,
 ) -> AnyElement {
-    select_look(key, value, options, shown, on_change, Look::Field, cx)
+    select_look(key, value, options, shown, None, on_change, Look::Field, cx)
+}
+
+/// `select` whose shown choice has a colour's square before it (`.fc-strip-scope`).
+pub(crate) fn select_swatched<T: Clone + PartialEq + 'static>(
+    key: impl Into<SharedString>,
+    value: T,
+    options: SelectOptions<T>,
+    swatch: Option<Hsla>,
+    on_change: OnSelect<T>,
+    cx: &App,
+) -> AnyElement {
+    select_look(key, value, options, None, swatch, on_change, Look::Field, cx)
 }
 
 /// `select` beside a button, as Settings › Forge hosts' (`.host-add button` outranks `.select`): the button's ground and padding.
@@ -119,7 +131,7 @@ pub(crate) fn select_as_button<T: Clone + PartialEq + 'static>(
     on_change: OnSelect<T>,
     cx: &App,
 ) -> AnyElement {
-    select_look(key, value, options, shown, on_change, Look::Button, cx)
+    select_look(key, value, options, shown, None, on_change, Look::Button, cx)
 }
 
 /// `select` as wide as what it shows, a little shorter, among words on a line (Settings › Branch presets' rules:
@@ -132,7 +144,7 @@ pub(crate) fn select_fit<T: Clone + PartialEq + 'static>(
     on_change: OnSelect<T>,
     cx: &App,
 ) -> AnyElement {
-    select_look(key, value, options, shown, on_change, Look::Fit, cx)
+    select_look(key, value, options, shown, None, on_change, Look::Fit, cx)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -142,11 +154,13 @@ enum Look {
     Fit,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn select_look<T: Clone + PartialEq + 'static>(
     key: impl Into<SharedString>,
     value: T,
     options: SelectOptions<T>,
     shown: Option<SharedString>,
+    swatch: Option<Hsla>,
     on_change: OnSelect<T>,
     look: Look,
     cx: &App,
@@ -179,7 +193,16 @@ fn select_look<T: Clone + PartialEq + 'static>(
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 open_select(&k, &options, &chosen, &on_change, window, cx)
             })
-            .child(div().min_w_0().truncate().child(current))
+            .child(match swatch {
+                None => div().min_w_0().truncate().child(current),
+                Some(c) => div()
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().flex_none().size(px(10.)).rounded(px(3.)).bg(c))
+                    .child(div().min_w_0().truncate().child(current)),
+            })
             .child(icon("chevron-down", 14., theme::text_secondary())),
     )
     .into_any_element()

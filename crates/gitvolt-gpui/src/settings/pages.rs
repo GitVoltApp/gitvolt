@@ -677,7 +677,10 @@ fn build_defs() -> Vec<Def> {
                 max: 64.,
                 step: 1.,
                 blank: Some(0.),
-                blank_start: Some(|v| (v.settings["editorFontSize"].as_f64().unwrap_or(13.) * 1.35).round()),
+                blank_start: Some(|v| {
+                    crate::settings::auto_line_height(v.settings["editorFontSize"].as_f64().unwrap_or(13.) as f32)
+                        as f64
+                }),
                 decimals: 0,
                 placeholder: "Auto",
             }),
@@ -1327,20 +1330,16 @@ fn host_rows(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx: &mut 
                 ))),
         );
     }
-    let added = this.settings_field(
+    // Enter adds it, as the form's submit does.
+    let added = this.settings_form_field(
         "host-add",
-        "",
         "git.example.com",
-        Rc::new(|_, _, _| {}),
+        Rc::new(|this, _, cx| this.add_host(cx)),
         Some(Rc::new(|_, _, cx| cx.notify())),
         window,
         cx,
     );
-    let typed = added.read(cx).text().trim().to_lowercase();
-    let host = {
-        let t = typed.split_once("://").map_or(typed.as_str(), |x| x.1);
-        t.split('/').next().unwrap_or_default().to_string()
-    };
+    let enabled = !typed_host(added.read(cx).text()).is_empty();
     let weak = cx.weak_entity();
     let on_kind: OnSelect<String> = Rc::new(move |v, _, cx| {
         let v = v.clone();
@@ -1353,7 +1352,6 @@ fn host_rows(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx: &mut 
     let options: Vec<(String, SharedString, Option<SharedString>)> =
         KINDS.iter().map(|(k, l)| ((*k).to_string(), (*l).into(), None)).collect();
     let kind = this.settings_ui.host_kind.clone();
-    let enabled = !host.is_empty();
     col.child(
         div()
             .flex()
@@ -1369,19 +1367,33 @@ fn host_rows(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx: &mut 
             )))
             .child(crate::ui::anchor(
                 "setting:host-add",
-                plain_button("host-add-button", "Add", enabled).when(enabled, |d| {
-                    d.on_click(cx.listener(move |this, _, _, cx| {
-                        let kind = this.settings_ui.host_kind.clone();
-                        this.set_host_kind(&host, &kind, cx);
-                        if let Some(f) = this.settings_ui.fields.get_mut("host-add") {
-                            f.shown.clear();
-                            f.input.clone().update(cx, |i, cx| i.set_text("", cx));
-                        }
-                    }))
-                }),
+                plain_button("host-add-button", "Add", enabled)
+                    .when(enabled, |d| d.on_click(cx.listener(|this, _, _, cx| this.add_host(cx)))),
             )),
     )
     .into_any_element()
+}
+
+/// The host in what's typed into "Add a host": a URL's or a bare one, lowercase.
+fn typed_host(typed: &str) -> String {
+    let typed = typed.trim().to_lowercase();
+    let t = typed.split_once("://").map_or(typed.as_str(), |x| x.1);
+    t.split('/').next().unwrap_or_default().to_string()
+}
+
+impl GitVolt {
+    /// "Add a host"'s Add, or Enter in its box: the typed host gets the chosen kind, and the box empties.
+    fn add_host(&mut self, cx: &mut Context<Self>) {
+        let Some(f) = self.settings_ui.fields.get_mut("host-add") else { return };
+        let host = typed_host(f.input.read(cx).text());
+        if host.is_empty() {
+            return;
+        }
+        f.shown.clear();
+        f.input.clone().update(cx, |i, cx| i.set_text("", cx));
+        let kind = self.settings_ui.host_kind.clone();
+        self.set_host_kind(&host, &kind, cx);
+    }
 }
 
 fn pin_key(pin: &Value) -> String {
@@ -1462,6 +1474,14 @@ fn trunk_patterns(this: &mut GitVolt, def: &'static Def, window: &mut Window, cx
             if !names.contains(&n) {
                 names.push(n);
             }
+        }
+        // With the pin off nothing is pinned; a preset's payload still names the trunk it used.
+        if names.is_empty() {
+            names = g
+                .view
+                .as_ref()
+                .and_then(|v| v["trunk"].as_array())
+                .map_or(Vec::new(), |a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect());
         }
         names
     });
@@ -1611,6 +1631,24 @@ mod tests {
         assert!(s.at_limit(-1., 0.));
         assert!(!s.at_limit(1., 0.));
         assert!(s.at_limit(1., 64.));
+    }
+
+    #[gpui::test]
+    fn enter_in_add_a_host_adds_it_and_leaving_the_box_doesnt(cx: &mut TestAppContext) {
+        use crate::settings::test_support::{field, open_on};
+        let (window, mut cx, _rt) = open_on("hosts", json!({}), json!({ "name": "Work" }), cx);
+        let input = field(&window, "host-add", &mut cx);
+        let overrides =
+            |cx: &mut VisualTestContext| window.read_with(cx, |v, _| v.profile["hostOverrides"].clone()).unwrap();
+        window.update(&mut cx, |_, window, cx| window.focus(&input.read(cx).focus.clone(), cx)).unwrap();
+        cx.simulate_input("git.example.org");
+        window.update(&mut cx, |v, window, cx| window.focus(&v.settings_ui.focus.clone().unwrap(), cx)).unwrap();
+        cx.run_until_parked();
+        assert_eq!(overrides(&mut cx), Value::Null, "leaving it adds nothing");
+        window.update(&mut cx, |_, window, cx| window.focus(&input.read(cx).focus.clone(), cx)).unwrap();
+        cx.simulate_keystrokes("enter");
+        assert_eq!(overrides(&mut cx), json!({ "git.example.org": "gitlab" }));
+        assert_eq!(input.read_with(&cx, |i, _| i.text().to_string()), "", "the box empties");
     }
 
     #[test]

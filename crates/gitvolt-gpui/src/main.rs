@@ -450,12 +450,14 @@ fn main() {
                     &v["customThemes"],
                 ));
             }
-            // The bundled editor font's Latin face (the web UI's, assets/generate.mjs); what it lacks
-            // falls back to the system's.
-            if let Err(e) = cx
-                .text_system()
-                .add_fonts(vec![Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Latin-400.ttf"))])
-            {
+            // The bundled editor font's Latin faces (the web UI's, assets/generate.mjs): regular, italic, bold and bold
+            // italic, which editor themes use; what they lack falls back to the system's.
+            if let Err(e) = cx.text_system().add_fonts(vec![
+                Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Latin-400.ttf")),
+                Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Latin-400i.ttf")),
+                Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Latin-700.ttf")),
+                Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Latin-700i.ttf")),
+            ]) {
                 eprintln!("Couldn't load the editor font: {e}");
             }
             // The window as it was left; the first time, the web UI's first size.
@@ -527,6 +529,7 @@ fn main() {
                         this.forge_on_focus(window.is_window_active(), cx);
                         this.recheck_on_focus(window.is_window_active(), cx);
                         if window.is_window_active() {
+                            this.settings_on_focus(cx);
                             this.lfs_on_focus(cx);
                             this.videos_on_focus(cx);
                             this.fetch_on_focus(cx);

@@ -12,13 +12,11 @@ ui/src/conflicts/MergeTool.tsx: Previous conflict (Shift+F7
 ui/src/conflicts/menus.ts: has unsaved merge-tool edits
 ui/src/conflicts/menus.ts: its repository's tab isn't open
 ui/src/diff/workingCopy.ts: the editor isn't showing it
-ui/src/fileColours/settings/ShareBar.tsx: Couldn't read the clipboard
 ui/src/history/open.ts: its repository's tab isn't ready
 ui/src/irebase/start.ts: Couldn't start the rebase
 ui/src/markdown/Markdown.tsx: Couldn't render
 ui/src/menu/builders.ts: Copy the link to the project on
 ui/src/menu/builders.ts: Open the project on
-ui/src/presets/settings/BranchPresetsPage.tsx: Couldn't read the clipboard
 ui/src/theme/editor/LivePreview.tsx: Live preview
 ui/src/write/client.ts: Couldn't handle the failure
 ui/src/write/client.ts: Done, but the view didn't update

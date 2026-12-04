@@ -220,6 +220,10 @@ impl GitVolt {
             let sections = SendSections(sections_of(&sidebar, &worktree, view_json.as_ref()));
             Ok::<_, gitvolt_core::error::GbError>((SendGraph(graph_view(&graph)), sections, sidebar))
         });
+        // A test waits for the read here: its answer coming in on the runtime's thread would wake the task below from
+        // there, which GPUI's test scheduler refuses as not deterministic, whenever the task got there first.
+        #[cfg(test)]
+        let read = std::future::ready(self.rt.block_on(read));
         cx.spawn(async move |this, cx| {
             let result = read.await;
             this.update(cx, |this, cx| {

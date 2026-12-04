@@ -65,8 +65,8 @@ pub(crate) struct ColumnDrag {
     graph_max: f32,
 }
 
-/// Commit messages for the row's tooltip, by id; `None`: on its way.
-pub(crate) type MessageCache = Rc<RefCell<HashMap<String, Option<SharedString>>>>;
+/// Commit messages for the row's tooltip, by id: read, or on its way since then.
+pub(crate) type MessageCache = Rc<RefCell<HashMap<String, Result<SharedString, std::time::Instant>>>>;
 
 /// A number with thousands separators.
 fn with_commas(n: u32) -> String {
@@ -437,12 +437,9 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                             if row.kind == NodeKind::Collapsed {
                                 body.into_any_element()
                             } else {
-                                let (id, cache, weak_msg, summary) =
-                                    (row.id.to_string(), messages.clone(), weak.clone(), row.summary.clone());
+                                let (id, cache, weak_msg) = (row.id.to_string(), messages.clone(), weak.clone());
                                 Anchor::new(body)
-                                    .card(format!("msg:{id}"), move |_, cx| {
-                                        message_card(&id, &summary, &cache, &weak_msg, cx)
-                                    })
+                                    .card(format!("msg:{id}"), move |_, cx| message_card(&id, &cache, &weak_msg, cx))
                                     .delay(MESSAGE_TIP_DELAY)
                                     .placement(Placement::Pointer)
                                     .into_any_element()
@@ -861,6 +858,26 @@ mod tests {
         cx.simulate_mouse_up(point(px(x0 + 40.), px(HEADER_Y)), MouseButton::Left, Modifiers::none());
         cx.run_until_parked();
         window.read_with(&cx, |v, _| assert_eq!(v.tabs[0].column_prefs.labels, 240.)).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_graph_dragged_to_its_lanes_width_fits_them_again(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = with_rows(cx, 3);
+        let end = |width: f32, cx: &mut VisualTestContext| {
+            window
+                .update(cx, |v, _, cx| {
+                    let prefs = v.tabs[0].column_prefs.clone();
+                    let start = allocate_columns(&prefs, 1000., &Default::default(), 1);
+                    v.column_drag =
+                        Some(ColumnDrag { col: Col::Graph, x: 0., start, prefs, available: 1000., graph_max: 60. });
+                    v.tabs[0].column_prefs.graph = Some(width);
+                    v.end_column_drag(cx);
+                    v.tabs[0].column_prefs.graph
+                })
+                .unwrap()
+        };
+        assert_eq!(end(50., &mut cx), Some(50.), "narrower than its lanes: kept");
+        assert_eq!(end(60., &mut cx), None, "as wide as its lanes: auto");
     }
 
     #[gpui::test]

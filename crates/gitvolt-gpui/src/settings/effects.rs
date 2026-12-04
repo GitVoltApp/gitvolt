@@ -66,7 +66,16 @@ impl GitVolt {
         );
     }
 
-    /// On showing the page, when the tab or the extra config changes (web: `gitIdentity`).
+    /// The window came to the front: the identity may have changed in a terminal meanwhile.
+    pub(crate) fn settings_on_focus(&mut self, cx: &mut Context<Self>) {
+        self.settings_ui.identity_for = None;
+        if self.settings_ui.open {
+            cx.notify();
+        }
+    }
+
+    /// On showing the page, on each open, when the window comes to the front, when the tab or the extra config changes
+    /// (web: `gitIdentity`).
     pub(super) fn read_git_identity(&mut self, cx: &mut Context<Self>) {
         if cfg!(test) {
             return;
@@ -237,7 +246,7 @@ impl GitVolt {
         let size = s["editorFontSize"].as_f64().unwrap_or(13.).round().clamp(8., 32.) as f32;
         let set = s["editorLineHeight"].as_f64().unwrap_or(0.);
         let set = if set <= 0. { 0. } else { set.round().clamp(8., 64.) as f32 };
-        let line = if set > 0. { set.max(size) } else { (size * 1.35).round() };
+        let line = if set > 0. { set.max(size) } else { super::auto_line_height(size) };
         let tabs = s["editorTabSize"].as_f64().unwrap_or(4.).round().clamp(1., 16.) as f32;
         let style = crate::metrics::EditorStyle {
             family: s["editorFontFamily"].as_str().unwrap_or_default().to_string(),

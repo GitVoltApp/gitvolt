@@ -388,16 +388,14 @@ impl Matcher {
         self.fill(self.folder_scope_of(folder))
     }
 
-    /// The scope's folders a tree starts with closed: not one whose parent is in that scope too (web: `startsCollapsed`).
-    fn starts_collapsed(&self, folder: &str, starts: &[bool]) -> bool {
+    /// The scope's folder rows a tree starts with closed: not one whose nearest folder row above is in that scope too
+    /// (web: `startsCollapsed`). `rows`: the tree's folder rows, a merged chain one.
+    fn starts_collapsed(&self, folder: &str, rows: &std::collections::HashSet<&str>, starts: &[bool]) -> bool {
         let Ok(i) = usize::try_from(self.folder_scope_of(folder)) else { return false };
         if !starts.get(i).copied().unwrap_or(false) {
             return false;
         }
-        match folder.rsplit_once('/') {
-            Some((parent, _)) => self.folder_scope_of(parent) != i as i32,
-            None => true,
-        }
+        parent_row(folder, rows).is_none_or(|p| self.folder_scope_of(p) != i as i32)
     }
 
     /// The winning scope's index and its first positive pattern that matched.
@@ -405,6 +403,18 @@ impl Matcher {
         let i = usize::try_from(self.scope_of(path)).ok()?;
         self.scopes[i].positives.iter().find(|p| p.file(path)).map(|p| (i, p.source.clone()))
     }
+}
+
+/// The nearest folder above `folder` that's a row of its own, `None` at the top (web: `parentRowOf`).
+fn parent_row<'a>(folder: &'a str, rows: &std::collections::HashSet<&str>) -> Option<&'a str> {
+    let mut at = folder;
+    while let Some((up, _)) = at.rsplit_once('/') {
+        if rows.contains(up) {
+            return Some(up);
+        }
+        at = up;
+    }
+    None
 }
 
 /// The first preset no scope uses, else gray.
@@ -492,25 +502,32 @@ impl GitVolt {
                 .sections
                 .iter()
                 .flat_map(|s| {
-                    crate::details::list_rows_in(
+                    let folders: Vec<(SharedString, SharedString)> = crate::details::list_rows_in(
                         &files.changes[s.start..s.start + s.count],
                         crate::details::ListMode::Tree,
                         &std::collections::HashSet::new(),
                         s.which.scope(),
                         s.start,
                     )
-                })
-                .filter_map(|r| match r {
-                    crate::details::ListRow::Folder { key, path, .. } if m.starts_collapsed(&path, &starts) => {
-                        Some(key.to_string())
-                    }
-                    _ => None,
+                    .into_iter()
+                    .filter_map(|r| match r {
+                        crate::details::ListRow::Folder { key, path, .. } => Some((key, path)),
+                        _ => None,
+                    })
+                    .collect();
+                    let rows = folders.iter().map(|f| f.1.as_ref()).collect();
+                    folders
+                        .iter()
+                        .filter(|f| m.starts_collapsed(&f.1, &rows, &starts))
+                        .map(|f| f.0.to_string())
+                        .collect::<Vec<_>>()
                 })
                 .collect(),
-            None => crate::details::all_folders(&files.changes)
-                .into_iter()
-                .filter(|f| m.starts_collapsed(f, &starts))
-                .collect(),
+            None => {
+                let folders = crate::details::all_folders(&files.changes);
+                let rows = folders.iter().map(String::as_str).collect();
+                folders.iter().filter(|f| m.starts_collapsed(f, &rows, &starts)).cloned().collect()
+            }
         };
         if !closed.is_empty() {
             files.collapsed.extend(closed);
@@ -667,6 +684,19 @@ mod tests {
         assert_eq!(m.folder_scope_of("docs"), 1);
         assert_eq!(m.folder_scope_of("src"), -1);
         assert!(m.file_tint("b.ts").is_some());
+    }
+
+    #[test]
+    fn only_the_outermost_folder_row_of_a_start_collapsed_scope_starts_closed() {
+        let m = Matcher::new(&json!([{ "tint": "green", "patterns": ["**/generated/**"], "startCollapsed": true }]));
+        let starts = [true];
+        // `app/generated/proto/v1` is one merged row: nothing above it is a row.
+        let rows: std::collections::HashSet<&str> = ["app/generated/proto/v1"].into();
+        assert!(m.starts_collapsed("app/generated/proto/v1", &rows, &starts));
+        let rows: std::collections::HashSet<&str> = ["app", "app/generated/proto", "app/generated/proto/v1"].into();
+        assert!(m.starts_collapsed("app/generated/proto", &rows, &starts));
+        assert!(!m.starts_collapsed("app/generated/proto/v1", &rows, &starts), "its parent row is closed already");
+        assert!(!m.starts_collapsed("app", &rows, &starts));
     }
 
     #[test]

@@ -38,7 +38,17 @@ pub(super) fn export_file_name(name: &str, kind: &str) -> String {
 
 /// The envelope's body, or `None` for anything that isn't one (web: `parseShareJson`).
 pub(crate) fn parse_share(text: &str, kind: &str, max_version: u64) -> Option<(serde_json::Map<String, Value>, u64)> {
-    if text.len() > 65_536 {
+    parse_share_up_to(text, kind, max_version, 65_536)
+}
+
+/// `parse_share` for a kind that may run longer than the 64 KB a pasted setting otherwise may (file colours' 1 MB).
+pub(crate) fn parse_share_up_to(
+    text: &str,
+    kind: &str,
+    max_version: u64,
+    max_bytes: usize,
+) -> Option<(serde_json::Map<String, Value>, u64)> {
+    if text.len() > max_bytes {
         return None;
     }
     let mut raw = text.trim();

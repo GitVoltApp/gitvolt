@@ -84,6 +84,7 @@ fn colour_row(
         window,
         cx,
     );
+    input.update(cx, |i, _| i.set_max_len(32));
     let invalid = typed_colour(input.read(cx).text()).is_none();
     let focused = input.read(cx).is_focused(window);
     let (w, mono) = (if compact { 86. } else { 110. }, crate::diff::view::FONT);
@@ -696,6 +697,7 @@ fn editing_strip(this: &mut GitVolt, window: &Window, cx: &mut Context<GitVolt>)
         window,
         cx,
     );
+    input.update(cx, |i, _| i.set_max_len(80));
     let focused = input.read(cx).is_focused(window);
     let (json_def, json_custom) = (def.clone(), custom.clone());
     let (export_def, export_custom) = (def.clone(), custom.clone());
@@ -1178,5 +1180,20 @@ mod tests {
         window.update(&mut cx, |v, window, cx| window.focus(&v.settings_ui.focus.clone().unwrap(), cx)).unwrap();
         cx.run_until_parked();
         assert_eq!(input.read_with(&cx, |i, _| i.text().to_string()), was);
+    }
+
+    #[gpui::test]
+    fn a_cleared_theme_name_snaps_back_and_a_long_one_stops_at_80(cx: &mut TestAppContext) {
+        let mine = json!({ "id": "custom-a", "name": "Mine", "base": theme::DEFAULT_THEME_ID, "colors": {} });
+        let (window, mut cx, _rt) =
+            open_on("theme", json!({ "theme": "custom-a", "customThemes": [mine] }), json!({}), cx);
+        let input = field(&window, "theme-name", &mut cx);
+        let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
+        window.update(&mut cx, |_, window, cx| window.focus(&input.read(cx).focus.clone(), cx)).unwrap();
+        cx.simulate_keystrokes("ctrl-a backspace enter");
+        assert_eq!(text(&mut cx), "Mine");
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input(&"x".repeat(100));
+        assert_eq!(text(&mut cx).len(), 80);
     }
 }

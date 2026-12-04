@@ -163,6 +163,18 @@ fn keys_edit_the_field(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_capped_field_takes_typing_and_pastes_up_to_its_length(cx: &mut TestAppContext) {
+    let (view, mut cx) = host(cx, false);
+    view.update(&mut cx, |h, cx| h.input.update(cx, |i, _| i.set_max_len(5)));
+    let text = |cx: &mut VisualTestContext| view.read_with(cx, |h, cx| h.input.read(cx).text().to_string());
+    cx.simulate_input("abcdefg");
+    assert_eq!(text(&mut cx), "abcde");
+    cx.write_to_clipboard(ClipboardItem::new_string("xyz".into()));
+    cx.simulate_keystrokes("home shift-right ctrl-v");
+    assert_eq!(text(&mut cx), "xbcde", "a paste fills what the selection frees");
+}
+
+#[gpui::test]
 fn a_textarea_breaks_lines_and_moves_between_them(cx: &mut TestAppContext) {
     let (view, mut cx) = host(cx, true);
     cx.simulate_input("ab");

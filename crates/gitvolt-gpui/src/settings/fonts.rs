@@ -22,23 +22,78 @@ const CODE_SAMPLE: [&str; 6] = [
     "}",
 ];
 
-/// The one family a setting names, unquoted; `None` for a list (web: `singleFamily`).
-fn single_family(s: &str) -> Option<String> {
-    let t = s.trim();
-    if t.is_empty() {
-        return None;
-    }
-    if (t.starts_with('"') && t.ends_with('"') && t.len() > 1 && !t[1..t.len() - 1].contains('"'))
-        || (t.starts_with('\'') && t.ends_with('\'') && t.len() > 1 && !t[1..t.len() - 1].contains('\''))
-    {
-        return Some(t[1..t.len() - 1].to_string());
-    }
-    (!t.contains(',')).then(|| t.to_string())
+/// CSS's generic families (web: `GENERIC_FAMILY`).
+const GENERIC: [&str; 13] = [
+    "monospace",
+    "ui-monospace",
+    "serif",
+    "sans-serif",
+    "ui-serif",
+    "ui-sans-serif",
+    "ui-rounded",
+    "system-ui",
+    "cursive",
+    "fantasy",
+    "math",
+    "emoji",
+    "fangsong",
+];
+
+fn is_generic(name: &str) -> bool {
+    GENERIC.iter().any(|g| g.eq_ignore_ascii_case(name))
 }
 
-/// The first family of a setting's text, for a font that takes one family and its fallbacks.
+/// The one family a setting names, unquoted; `None` for none, a list or a generic name (web: `singleFamily`).
+fn single_family(s: &str) -> Option<String> {
+    match families_of(s).as_slice() {
+        [one] if !is_generic(one) => Some(one.clone()),
+        _ => None,
+    }
+}
+
+/// A CSS font-family list's names, unquoted: a comma inside quotes doesn't split (web: `parseFamilyList`).
 pub(crate) fn families_of(list: &str) -> Vec<String> {
-    list.split(',').map(|f| f.trim().trim_matches(['"', '\'']).to_string()).filter(|f| !f.is_empty()).collect()
+    let mut out = Vec::new();
+    let (mut cur, mut quote, mut quoted) = (String::new(), None::<char>, false);
+    let mut push = |cur: &mut String, quoted: &mut bool| {
+        let name = if *quoted { cur.clone() } else { cur.split_whitespace().collect::<Vec<_>>().join(" ") };
+        if !name.trim().is_empty() {
+            out.push(name);
+        }
+        cur.clear();
+        *quoted = false;
+    };
+    let mut chars = list.chars();
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            if c == '\\' {
+                cur.extend(chars.next());
+            } else if c == q {
+                quote = None;
+            } else {
+                cur.push(c);
+            }
+        } else if c == '"' || c == '\'' {
+            quote = Some(c);
+            quoted = true;
+            cur.clear();
+        } else if c == ',' {
+            push(&mut cur, &mut quoted);
+        } else if !quoted {
+            cur.push(c);
+        }
+    }
+    push(&mut cur, &mut quoted);
+    out
+}
+
+/// What the picker stores for a family: its bare name, quoted only when it holds a comma or a quote (web: `storedFamily`).
+fn stored_family(name: &str) -> String {
+    if name.contains([',', '"', '\'', '\\']) {
+        format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        name.to_string()
+    }
 }
 
 /// What `system-ui` and other generic names are here: fontconfig says on Linux, Chromium's defaults elsewhere, but for
@@ -162,8 +217,7 @@ fn pango_family(desc: &str) -> Option<String> {
 /// The UI font a setting gives: its first family, generic names resolved; empty is the platform's.
 pub(crate) fn ui_family(setting: &str, default: &str) -> SharedString {
     let Some(first) = families_of(setting).into_iter().next() else { return default.to_string().into() };
-    let generic = ["system-ui", "sans-serif", "serif", "monospace", "ui-monospace", "ui-sans-serif"];
-    if generic.contains(&first.as_str()) {
+    if is_generic(&first) {
         return resolve_generic(&first).unwrap_or_else(|| default.to_string()).into();
     }
     first.into()
@@ -404,7 +458,7 @@ impl GitVolt {
             }
             Item::Family(n) => {
                 self.settings_ui.font_asked.remove(role);
-                let n = if n == "JetBrains Mono" && role == "editorFontFamily" { String::new() } else { n };
+                let n = stored_family(&n);
                 self.set_settings(move |s| s[role] = json!(n), cx);
             }
         }
@@ -552,7 +606,7 @@ fn preview_panel(this: &GitVolt, role: &str, window: &Window, cx: &App) -> AnyEl
         "editorFontFamily" => {
             let size = this.settings["editorFontSize"].as_f64().unwrap_or(13.).clamp(8., 32.) as f32;
             let set = this.settings["editorLineHeight"].as_f64().unwrap_or(0.) as f32;
-            let line = if set > 0. { set.max(size) } else { (size * 1.35).round() };
+            let line = if set > 0. { set.max(size) } else { crate::settings::auto_line_height(size) };
             let first = families_of(&family).into_iter().next().unwrap_or_else(|| crate::diff::view::FONT.to_string());
             let spans = code_sample_spans();
             let font = Font {
@@ -695,6 +749,8 @@ pub(crate) fn font_row_parts(
     window: &mut Window,
     cx: &mut Context<GitVolt>,
 ) -> (Div, AnyElement, AnyElement) {
+    // Asked for as the rows show, so the picker's list is usually there by its first open (`FontPicker.tsx`).
+    this.load_fonts(false, cx);
     (
         text,
         crate::ui::anchor(format!("font-preview:{}", def.id), div().child(preview_panel(this, def.id, window, cx)))
@@ -933,6 +989,16 @@ mod tests {
         assert_eq!(single_family("\"Fira Code\"").as_deref(), Some("Fira Code"));
         assert_eq!(single_family("Inter, sans-serif"), None);
         assert_eq!(families_of("\"Inter\", 'Noto Sans', sans-serif"), ["Inter", "Noto Sans", "sans-serif"]);
+        assert_eq!(
+            families_of("\"Foo, Bar\",  Noto   Sans ,"),
+            ["Foo, Bar", "Noto Sans"],
+            "a quoted comma doesn't split"
+        );
+        assert_eq!(single_family("ui-serif"), None, "a generic name isn't a family");
+        assert_eq!(single_family("\"Foo, Bar\"").as_deref(), Some("Foo, Bar"));
+        assert_eq!(stored_family("Foo, Bar"), "\"Foo, Bar\"");
+        assert_eq!(stored_family("Inter"), "Inter");
+        assert_eq!(single_family(&stored_family("A \"B\\ C")).as_deref(), Some("A \"B\\ C"), "back as it was");
     }
 
     #[test]

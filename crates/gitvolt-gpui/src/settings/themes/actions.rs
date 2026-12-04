@@ -95,17 +95,23 @@ impl GitVolt {
         self.update_custom(&id, move |t| t["graph"] = json!(graph), cx);
     }
 
+    /// The field shows the stored name after: an empty one snaps back, a taken one has its " (2)" (`NameField`).
     pub(super) fn rename_theme(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
         let next = name.trim().to_string();
         let list = customs(self);
         let Some(t) = list.iter().find(|c| c["id"] == id) else { return };
-        if next.is_empty() || t["name"] == next.as_str() {
-            return;
+        if !next.is_empty() && t["name"] != next.as_str() {
+            let taken: Vec<String> =
+                list.iter().filter(|c| c["id"] != id).filter_map(|c| c["name"].as_str().map(str::to_string)).collect();
+            let named = unique_name(&next, &taken);
+            self.update_custom(id, move |c| c["name"] = json!(named), cx);
         }
-        let taken: Vec<String> =
-            list.iter().filter(|c| c["id"] != id).filter_map(|c| c["name"].as_str().map(str::to_string)).collect();
-        let named = unique_name(&next, &taken);
-        self.update_custom(id, move |c| c["name"] = json!(named), cx);
+        let stored = customs(self).iter().find(|c| c["id"] == id).and_then(|c| c["name"].as_str().map(str::to_string));
+        if let (Some(stored), Some(f)) = (stored, self.settings_ui.fields.get_mut("theme-name")) {
+            f.shown = stored.clone();
+            f.input.clone().update(cx, |i, cx| i.set_text(&stored, cx));
+        }
+        cx.notify();
     }
 
     pub(super) fn delete_theme(&mut self, id: &str, cx: &mut Context<Self>) {

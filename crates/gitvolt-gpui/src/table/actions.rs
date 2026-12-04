@@ -56,7 +56,7 @@ impl GitVolt {
             let text: SharedString =
                 if body.is_empty() { summary.to_string().into() } else { format!("{summary}\n\n{body}").into() };
             this.update(cx, |this, cx| {
-                this.messages.borrow_mut().insert(id, Some(text));
+                this.messages.borrow_mut().insert(id, Ok(text));
                 cx.refresh_windows();
             })
             .ok();
@@ -84,7 +84,15 @@ impl GitVolt {
     }
 
     pub(crate) fn end_column_drag(&mut self, cx: &mut Context<Self>) {
-        if self.column_drag.take().is_some() {
+        if let Some(drag) = self.column_drag.take() {
+            // A Graph ending at its lanes' width is "auto" again: more lanes fit themselves (`endResize`).
+            if drag.col == Col::Graph
+                && let Some(tab) = self.tabs.get_mut(self.active)
+                && tab.column_prefs != drag.prefs
+                && tab.column_prefs.graph.is_some_and(|w| w >= drag.graph_max)
+            {
+                tab.column_prefs.graph = None;
+            }
             self.save_layout();
             cx.notify();
         }

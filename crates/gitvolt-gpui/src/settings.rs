@@ -30,6 +30,8 @@ struct Field {
     shown: String,
     /// A page's own field (`FieldInput`): Esc puts `shown` back, then this.
     cancel: Option<Cancel>,
+    /// A form's box: only Enter commits, not leaving it.
+    enter_only: bool,
 }
 
 /// `useSettingsUi`, with what each page keeps while it's on screen.
@@ -38,6 +40,10 @@ pub(crate) struct SettingsUi {
     pub(crate) page: String,
     /// A setting to flash (deep link).
     flash: Option<String>,
+    /// A deep link's setting, until its row's drawn: then it's scrolled to the middle and its control takes the keyboard.
+    reveal: Option<String>,
+    /// The page and whether it was a search, as last drawn: a change starts the body at the top.
+    shown: Option<(&'static str, bool)>,
     /// The floating theme editor instead of the overlay.
     pub(crate) floating: bool,
     float_at: (f32, f32),
@@ -56,6 +62,8 @@ pub(crate) struct SettingsUi {
     float_all: Option<bool>,
     /// A −/+ button held: the press its repeats belong to.
     hold: u64,
+    /// A focused number box's wheel travel toward its next step.
+    wheel_travel: f32,
     /// A lane being dragged: its index, and where the pointer is over.
     lane_drag: Option<(usize, bool, Point<Pixels>)>,
     /// The theme card the arrows are on (the radio group's roving stop), by its theme's id.
@@ -92,6 +100,8 @@ impl Default for SettingsUi {
             open: false,
             page: "general".into(),
             flash: None,
+            reveal: None,
+            shown: None,
             floating: false,
             float_at: (0., 0.),
             float_drag: None,
@@ -106,6 +116,7 @@ impl Default for SettingsUi {
             all_colours: None,
             float_all: None,
             hold: 0,
+            wheel_travel: 0.,
             lane_drag: None,
             card_cursor: None,
             fonts: None,
@@ -151,6 +162,21 @@ pub(crate) fn object_at(v: &mut Value) -> &mut serde_json::Map<String, Value> {
     }
 }
 
+/// The editor's automatic line height for a font size: Monaco's ratio, 1.5 on macOS, else 1.35 (`autoLineHeight`).
+pub(crate) fn auto_line_height(font_size: f32) -> f32 {
+    (font_size * if cfg!(target_os = "macos") { 1.5 } else { 1.35 }).round()
+}
+
+/// The clipboard's text for a page's Paste button; with none to read, a toast says so and it's `None` (`readClipboardText`
+/// failing).
+pub(crate) fn clipboard_text(cx: &mut App) -> Option<String> {
+    let Some(item) = cx.read_from_clipboard() else {
+        crate::ui::toast::show("Couldn't read the clipboard", cx);
+        return None;
+    };
+    Some(item.text().unwrap_or_default())
+}
+
 impl GitVolt {
     /// `show`: opens Settings, on the page of setting `focus` if it's given, its row flashing.
     pub(crate) fn show_settings(&mut self, focus: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
@@ -161,6 +187,7 @@ impl GitVolt {
         ui.open = true;
         ui.floating = false;
         ui.flash = focus.map(str::to_string);
+        ui.reveal = focus.map(str::to_string);
         ui.nav_cursor = None;
         ui.accounts.asked = false;
         if let Some(page) = focus.and_then(pages::def).map(|d| d.page) {
@@ -197,8 +224,15 @@ impl GitVolt {
         ui.open = false;
         ui.floating = false;
         ui.flash = None;
+        ui.reveal = None;
+        ui.shown = None;
         ui.font_picker = None;
         ui.fields.clear();
+        // What the next open shows is read again, and a page's own state starts over, as the web's pages mounting do.
+        ui.identity_for = None;
+        ui.editor_custom.clear();
+        ui.all_colours = None;
+        ui.float_all = None;
         if let Some(back) = ui.return_to.take() {
             window.focus(&back, cx);
         }
@@ -212,11 +246,8 @@ impl GitVolt {
             return s.clone();
         }
         let input = cx.new(|cx| TextInput::new(cx).placeholder("Search settings").claim_escape_with_text());
-        cx.subscribe(&input, |this, input, e: &InputEvent, cx| match e {
-            InputEvent::Changed => {
-                this.settings_ui.scroll = ScrollHandle::new();
-                cx.notify();
-            }
+        cx.subscribe(&input, |_, input, e: &InputEvent, cx| match e {
+            InputEvent::Changed => cx.notify(),
             InputEvent::Escape => {
                 input.update(cx, |i, cx| i.set_text("", cx));
                 cx.notify();
@@ -255,9 +286,12 @@ impl GitVolt {
             cx.subscribe(&input, move |this, input, e: &InputEvent, cx| match e {
                 InputEvent::Submit { .. } | InputEvent::Blurred => {
                     let text = input.read(cx).text().to_string();
-                    if let Some(c) = this.settings_ui.fields.get(&key).map(|f| f.commit.clone()) {
-                        c(this, &text, cx);
+                    let Some(f) = this.settings_ui.fields.get(&key) else { return };
+                    if f.enter_only && matches!(e, InputEvent::Blurred) {
+                        return;
                     }
+                    let c = f.commit.clone();
+                    c(this, &text, cx);
                 }
                 InputEvent::Changed => {
                     let text = input.read(cx).text().to_string();
@@ -280,7 +314,14 @@ impl GitVolt {
             .detach();
             self.settings_ui.fields.insert(
                 id.to_string(),
-                Field { input, commit: commit.clone(), draft: draft.clone(), shown: value.to_string(), cancel: None },
+                Field {
+                    input,
+                    commit: commit.clone(),
+                    draft: draft.clone(),
+                    shown: value.to_string(),
+                    cancel: None,
+                    enter_only: false,
+                },
             );
         }
         let f = self.settings_ui.fields.get_mut(id).expect("just made");
@@ -314,6 +355,28 @@ impl GitVolt {
         }
         f.cancel = Some(cancel.unwrap_or_else(|| Rc::new(|_, _| {})));
         input
+    }
+
+    /// `settings_field` as a form's box: Enter commits it, as its button does; leaving it doesn't.
+    pub(crate) fn settings_form_field(
+        &mut self,
+        id: &str,
+        placeholder: &str,
+        submit: Commit,
+        draft: Option<Commit>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextInput> {
+        let input = self.settings_field(id, "", placeholder, submit, draft, window, cx);
+        self.settings_ui.fields.get_mut(id).expect("just made").enter_only = true;
+        input
+    }
+
+    /// Another profile's settings are shown: an editor picker's Custom being typed was the last one's.
+    pub(crate) fn settings_profile_switched(&mut self) {
+        for id in self.settings_ui.editor_custom.drain().map(|(id, _)| id).collect::<Vec<_>>() {
+            self.settings_ui.fields.remove(&format!("{id}-custom"));
+        }
     }
 
     /// The field shows its value again at the next frame it isn't focused, whatever it was given last.
