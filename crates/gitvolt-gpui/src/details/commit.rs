@@ -38,38 +38,55 @@ pub(crate) struct Commit {
 }
 
 impl GitVolt {
-    /// Reads the panel for commit `id`.
-    pub(crate) fn read_commit(&mut self, repo: u32, id: String, ix: usize, cx: &mut Context<Self>) {
+    /// Reads the panel for commit `id`. What lands for a commit no longer shown (another one selected meanwhile, or this
+    /// one in a compare) is dropped; a read that fails says so where its part would be (`DetailsPanel`'s alerts).
+    pub(crate) fn read_commit(&mut self, repo: u32, id: String, cx: &mut Context<Self>) {
         let api = self.api.clone();
         let parent = self.tabs.iter().find(|t| t.id == repo).map_or(0, |t| t.parent);
         let read = self.rt.spawn(async move {
-            let details =
-                api.dispatch(Request::CommitDetails { repo: crate::app::core_repo(repo), id: id.clone() }).await?;
-            let message =
-                api.dispatch(Request::CommitMessage { repo: crate::app::core_repo(repo), id: id.clone() }).await?;
-            let files = api
-                .dispatch(Request::FileList {
-                    repo: crate::app::core_repo(repo),
-                    spec: gitvolt_core::diff::DiffSpec::Commit { id: id.clone(), parent: parent as u32 },
-                })
-                .await?;
-            Ok::<_, gitvolt_core::error::GbError>((details, message, files, id))
+            let core = crate::app::core_repo(repo);
+            let details = api.dispatch(Request::CommitDetails { repo: core, id: id.clone() }).await;
+            let message = api.dispatch(Request::CommitMessage { repo: core, id: id.clone() }).await;
+            let spec = gitvolt_core::diff::DiffSpec::Commit { id: id.clone(), parent: parent as u32 };
+            let files = api.dispatch(Request::FileList { repo: core, spec }).await;
+            (details.and_then(|d| Ok((d, message?))), files, id)
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok((details, message, files, id))) = read.await else { return };
+            let Ok((header, files, id)) = read.await else { return };
             this.update(cx, |this, cx| {
                 let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
-                if tab.selected != Some(ix) && tab.revealed.as_deref() != Some(id.as_str()) {
+                if tab.panel_key().as_deref() != Some(id.as_str()) {
                     return;
                 }
-                let mut commit = commit_of(&details, &message);
-                commit.text = Some(message_text(&commit, cx));
-                if commit.signed {
-                    this.check_signature(repo, id.clone(), cx);
+                match header {
+                    Ok((details, message)) => {
+                        let mut commit = commit_of(&details, &message);
+                        commit.text = Some(message_text(&commit, cx));
+                        tab.details_error = None;
+                        if commit.signed {
+                            this.check_signature(repo, id.clone(), cx);
+                        }
+                        let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                        tab.commit = Some(commit);
+                    }
+                    Err(e) => tab.details_error = Some((id.clone(), e.message.into())),
                 }
-                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
-                tab.commit = Some(commit);
-                this.show_commit_files(repo, &files, id, parent, cx);
+                match files {
+                    Ok(files) => {
+                        if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) {
+                            tab.files_error = None;
+                        }
+                        this.show_commit_files(repo, &files, id.clone(), parent, cx);
+                        this.settle_carry(repo, &id, cx);
+                    }
+                    Err(e) => {
+                        if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) {
+                            tab.files_error = Some((id.clone(), e.message.into()));
+                        }
+                        this.settle_carry(repo, &id, cx);
+                    }
+                }
+                cx.notify();
             })
             .ok();
         })
@@ -91,9 +108,10 @@ impl GitVolt {
             Files::new(file_changes(files, &Origin::Commit { id: id.clone() }), count("added"), count("deleted"));
         list.commit = Some(id);
         list.parent = parent;
-        list.by_status = tab.sort_by_status;
+        list.follow_prefs(&self.prefs);
         let all_files = tab.all_files;
         self.seed_start_collapsed(&mut list);
+        list.recall_folders(self.folder_memory.get(&tab.repo_path));
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
         tab.files = Some(list);
         if all_files {

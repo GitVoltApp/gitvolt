@@ -24,7 +24,7 @@ mod tab;
 
 #[cfg(test)]
 use bars::resizable_edges;
-pub(crate) use bars::{hamburger, icon};
+pub(crate) use bars::{hamburger, icon, repo_menu};
 use bars::{resize_handles, status_bar, tab_bar, text_drag_listener, toolbar};
 pub(crate) use tab::{HeadWatch, OpenAs, Tab};
 
@@ -56,6 +56,17 @@ const CORE_BITS: u32 = 20;
 #[inline]
 pub(crate) fn core_repo(tab_id: u32) -> u32 {
     tab_id & ((1 << CORE_BITS) - 1)
+}
+
+/// A read run off the UI thread, its failure as the text to show.
+pub(crate) fn answer<T>(
+    read: Result<Result<T, gitvolt_core::error::GbError>, tokio::task::JoinError>,
+) -> Result<T, SharedString> {
+    match read {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(e.message.into()),
+        Err(e) => Err(e.to_string().into()),
+    }
 }
 
 pub(crate) fn bind_keys(cx: &mut App) {
@@ -112,6 +123,8 @@ pub(crate) struct GitVolt {
     pub(crate) git_problem: Option<(bool, SharedString)>,
     /// Retry's check is running: the screen stays, its button off (`GitTooOldScreen`'s `busy`).
     pub(crate) git_retrying: bool,
+    /// The profile couldn't be read at the start: the window says why, and nothing else (`App`'s boot error).
+    pub(crate) boot_error: Option<SharedString>,
     /// `ProfileMeta[]`: the switcher's list.
     pub(crate) profiles: serde_json::Value,
     /// The profile's tabs are coming up: nothing saves over them meanwhile.
@@ -168,6 +181,8 @@ pub(crate) struct GitVolt {
     /// The branch picker's order: the newest tip first, else by name.
     pub(crate) branch_order_recent: bool,
     pub(crate) details_w: f32,
+    /// What the last frame had right of the sidebar: the details panel's widest leaves the centre its room of it.
+    pub(crate) details_room: f32,
     /// The commit's share of the details panel, and its divider being dragged.
     pub(crate) details_split: f32,
     pub(crate) split_drag: Option<crate::details::SplitDrag>,
@@ -188,8 +203,11 @@ pub(crate) struct GitVolt {
     pub(crate) focus_next_frame: Option<FocusHandle>,
     /// The window's focus rechecks.
     recheck: recheck::FocusRecheck,
-    /// The sidebar's and the details panel's edges, which take ←/→, Home, End and Enter (`crate::sidebar::Edge`).
-    pub(crate) edge_focus: [FocusHandle; 2],
+    /// The sidebar's, the details panel's and the MR/PR flyout's edges, which take ←/→ and Enter (`crate::sidebar::Edge`;
+    /// the flyout's, `mrview::flyout_resizer`).
+    pub(crate) edge_focus: [FocusHandle; 3],
+    /// Folders opened (true) or closed by hand, by repository, for the session (web: `folderMemory`).
+    pub(crate) folder_memory: HashMap<String, HashMap<String, bool>>,
     pub(crate) activity_shown: Rc<std::cell::RefCell<crate::feedback::ActivityShown>>,
     /// By worktree: the drafts stopped merges set aside.
     pub(crate) merge_asides: std::collections::HashMap<String, crate::wip::MergeAside>,
@@ -208,8 +226,8 @@ pub(crate) struct GitVolt {
     pub(crate) after_stack_push: Option<crate::stacks::AfterPush>,
     /// The control Tab is on in a flyout.
     pub(crate) flyout_kb: Option<String>,
-    /// The MR/PR view's edge being dragged: where it started, the width then, docked.
-    pub(crate) mr_drag: Option<(f32, f32, bool)>,
+    /// The MR/PR view's edge being dragged: where it started, the width then, docked, and the room it fits in.
+    pub(crate) mr_drag: Option<(f32, f32, bool, f32)>,
     /// A Markdown field on its own, for a script: the forge views will hold theirs.
     pub(crate) field_demo: Option<Entity<crate::md::field::MarkdownField>>,
     /// The window, for what an answer from the core has to ask or open.
@@ -272,6 +290,7 @@ impl GitVolt {
             update_state: serde_json::Value::Null,
             git_problem: None,
             git_retrying: false,
+            boot_error: None,
             profiles: serde_json::json!([]),
             restoring_tabs: false,
             start_path: None,
@@ -318,6 +337,7 @@ impl GitVolt {
             repo_grouped: false,
             branch_order_recent: false,
             details_w: crate::details::DETAILS_W,
+            details_room: f32::INFINITY,
             details_split: crate::details::SPLIT_DEFAULT,
             split_drag: None,
             column_drag: None,
@@ -352,7 +372,8 @@ impl GitVolt {
             merge_colour_stop: Arc::default(),
             merge_after_save: None,
             recheck: Default::default(),
-            edge_focus: [cx.focus_handle(), cx.focus_handle()],
+            edge_focus: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
+            folder_memory: HashMap::new(),
         }
     }
 
@@ -509,7 +530,7 @@ impl GitVolt {
             cx.notify();
             return true;
         }
-        self.cancel_rebase_drag(cx)
+        self.cancel_rebase_drag(cx) || self.cancel_scope_drag(cx) || self.cancel_preset_drag(cx)
     }
 }
 
@@ -531,14 +552,34 @@ impl Render for GitVolt {
         for image in self.retired_images.borrow_mut().drain(..) {
             window.drop_image(image).ok();
         }
+        if let Some(error) = self.boot_error.clone() {
+            return div()
+                .relative()
+                .size_full()
+                .flex()
+                .flex_col()
+                .font_family(self.font.clone())
+                .text_size(px(13.))
+                .bg(theme::app_bg())
+                .text_color(theme::text_normal())
+                .when(self.chrome.title_h() > 0., |d| d.child(crate::chrome::title_bar(self, window, cx)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .text_color(theme::text_secondary())
+                        .child(error),
+                )
+                .children(resize_handles(window))
+                .into_any_element();
+        }
         let viewport = window.viewport_size();
         self.fetch_avatars(cx);
         if let Some(repo) = self.tabs.get(self.active).map(|t| t.id) {
             self.sync_paused(repo);
         }
-        let details_w = self.details_w;
-        let panel_h = viewport.height.as_f32() - self.chrome.title_h() - TAB_H - TOOLBAR_H - STATUS_H;
-        let details = self.tabs.get(self.active).and_then(|t| details_panel(self, t, details_w, panel_h, window, cx));
         let tab = self.tabs.get(self.active);
         let open_file = tab.is_some_and(|t| t.diff.is_some() || t.history.is_some());
         let folded = open_file && !tab.is_some_and(|t| t.sidebar_open);
@@ -553,7 +594,12 @@ impl Render for GitVolt {
         } else {
             self.sidebar_w + 1.
         };
-        let center = viewport.width.as_f32() - left - if details.is_some() { self.details_w + 1. } else { 0. };
+        // The chosen width, held to what leaves the centre its room: a wider window gives it back.
+        let details_w = self.details_w.min(crate::details::details_max(viewport.width.as_f32() - left));
+        self.details_room = viewport.width.as_f32() - left;
+        let panel_h = viewport.height.as_f32() - self.chrome.title_h() - TAB_H - TOOLBAR_H - STATUS_H;
+        let details = self.tabs.get(self.active).and_then(|t| details_panel(self, t, details_w, panel_h, window, cx));
+        let center = viewport.width.as_f32() - left - if details.is_some() { details_w + 1. } else { 0. };
         // A docked MR/PR view is a pane beside the graph, which shrinks to fit.
         let center_room = center;
         let center = center - self.mr_dock_width(center_room).unwrap_or(0.);
@@ -780,10 +826,9 @@ impl Render for GitVolt {
                 } else if this.diff_open() {
                     this.close_file(cx);
                 } else if this.exit_compare(cx) {
-                } else if let Some(tab) = this.tabs.get_mut(this.active) {
-                    tab.selected = None;
-                    tab.commit = None;
-                    tab.files = None;
+                } else if let Some(tab) = this.tabs.get_mut(this.active).filter(|t| t.keys == KeyArea::Files) {
+                    // From the file list, back to the graph; a single selection stays.
+                    tab.keys = KeyArea::Graph;
                     cx.notify();
                 }
             }))
@@ -1016,7 +1061,11 @@ pub(crate) mod tests {
         cx.simulate_keystrokes("up");
         assert_eq!(selected(&window, &mut cx), Some(7));
         cx.simulate_keystrokes("escape");
-        assert_eq!(selected(&window, &mut cx), None);
+        assert_eq!(selected(&window, &mut cx), Some(7), "a single selection stays (`escape.ts`)");
+        window.update(&mut cx, |v, _, _| v.tabs[0].keys = KeyArea::Files).unwrap();
+        cx.simulate_keystrokes("escape");
+        let keys = window.read_with(&cx, |v, _| v.tabs[0].keys).unwrap();
+        assert_eq!((selected(&window, &mut cx), keys), (Some(7), KeyArea::Graph), "from the files, to the graph");
         // In a field the keys are its own, as the web's `isEditableTarget` leaves a text box's: the caret moves, not the
         // graph's selection.
         cx.simulate_click(point(px(1100.), px(ROWS_TOP + crate::metrics::row_h() * 6.5)), Modifiers::none());

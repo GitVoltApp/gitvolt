@@ -469,11 +469,14 @@ fn section_view(
                 .children(status_counts(&shown, 12.)),
         )
         .children(head_actions);
-    let body = section.filter(|_| !closed).map(|s| {
+    // The lists' read failed: why, in their place (`WipSections`' alert).
+    let failed = tab.shown_error(&tab.files_error).filter(|_| !closed && which != Which::Conflicted).cloned();
+    let failed = failed.map(|e| crate::details::read_error(e).into_any_element());
+    let body = section.filter(|_| !closed && failed.is_none()).map(|s| {
         let f = files.expect("a section has its files");
         // Unstaged lists the worktree's other files too, with View all files: its ruler shows where the changes are.
         let all_files = which == Which::Unstaged && f.wip.as_ref().is_some_and(|w| w.all_paths.is_some());
-        let mode = f.mode;
+        let (mode, by_status) = (f.mode, f.by_status);
         let expanded = f.collapsed.is_empty();
         let has_folders = s.rows.iter().any(|r| matches!(r, ListRow::Folder { .. }));
         let tool = |id: &'static str, glyph: &'static str, label: &'static str, on: bool, off: bool| {
@@ -524,16 +527,7 @@ fn section_view(
                 f.by_status,
                 false,
             )
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(tab) = this.tabs.get_mut(this.active) {
-                    tab.sort_by_status = !tab.sort_by_status;
-                    let on = tab.sort_by_status;
-                    this.with_files(cx, |f| {
-                        f.by_status = on;
-                        f.rebuild();
-                    });
-                }
-            })),
+            .on_click(cx.listener(move |this, _, _, cx| this.set_list_prefs(None, Some(!by_status), cx))),
         };
         let totals = (s.added > 0 || s.deleted > 0).then(|| {
             div()
@@ -618,7 +612,7 @@ fn section_view(
                 crate::ui::scrollbar::vertical(("wip-list-bar", which.index()), &s.list.0.borrow().base_handle)
             }))
     });
-    let el = div().flex().flex_col().min_h_0().overflow_hidden().child(head).children(body);
+    let el = div().flex().flex_col().min_h_0().overflow_hidden().child(head).children(body).children(failed);
     let el = match (closed, basis, conflicted_h) {
         (true, _, _) => el.flex_none(),
         (false, Some(b), _) => el.flex_grow(0.).flex_shrink_0().flex_basis(relative(b)),
@@ -856,13 +850,13 @@ pub(crate) fn wip_panel(
             tip(
                 crate::details::PATH_TIP,
                 segment_with_icon("wip-path", "list", "Path", mode == ListMode::Path, narrow)
-                    .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Path)))),
+                    .on_click(cx.listener(|this, _, _, cx| this.set_list_prefs(Some(ListMode::Path), None, cx))),
             )
             .into_any_element(),
             tip(
                 crate::details::TREE_TIP,
                 segment_with_icon("wip-tree", "list-tree", "Tree", mode == ListMode::Tree, narrow)
-                    .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Tree)))),
+                    .on_click(cx.listener(|this, _, _, cx| this.set_list_prefs(Some(ListMode::Tree), None, cx))),
             )
             .into_any_element(),
         ]))

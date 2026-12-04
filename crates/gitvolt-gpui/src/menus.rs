@@ -251,7 +251,10 @@ impl GitVolt {
             let mut worktree = Vec::new();
             for c in row.chips.iter().filter(|c| !c.tag) {
                 if c.local && !c.head {
-                    let (weak, chip, id) = (this.clone(), c.clone(), sha.clone());
+                    let (weak, name, id) = (this.clone(), c.name.to_string(), sha.clone());
+                    let (wctx, h) = (ctx.clone(), head_sha_now.clone());
+                    // Checked out in another worktree, the core's refusal offers to go there (unlike the chip's
+                    // double-click, which goes).
                     checkout.push(
                         MenuRow::action(
                             format!("checkout:{}", c.name),
@@ -259,8 +262,14 @@ impl GitVolt {
                             "git-branch",
                             format!("Check out {}", c.name),
                             move |_, cx| {
-                                let (chip, id) = (chip.clone(), id.clone());
-                                weak.update(cx, |v, cx| v.checkout_chip(&id, &chip, cx)).ok();
+                                let full = format!("refs/heads/{name}");
+                                let target = serde_json::json!({ "kind": "branch", "name": name });
+                                let expect = serde_json::json!({ "head": h, "refs": { full: id } });
+                                let origin = crate::ui::arm::Origin::None;
+                                weak.update(cx, |v, cx| {
+                                    v.checkout(wctx.clone(), target, expect, None, origin, None, cx)
+                                })
+                                .ok();
                             },
                         )
                         .disabled_if(busy.clone()),
@@ -1163,7 +1172,10 @@ impl GitVolt {
         let abs = format!("{}/{path}", tab.worktree.trim_end_matches('/'));
         let stage = self.file_stage_rows(file, this);
         let restore = match &file.origin {
-            Origin::Commit { id } if file.status != crate::details::UNCHANGED && !id.is_empty() => {
+            // Mid-operation the write refuses, so it isn't offered.
+            Origin::Commit { id }
+                if file.status != crate::details::UNCHANGED && !id.is_empty() && tab.in_progress_name().is_none() =>
+            {
                 let (weak, sha, p) = (this.clone(), id.clone(), path.clone());
                 let absent = file.new["kind"] == "absent";
                 let at = short(id);
@@ -1341,6 +1353,7 @@ impl GitVolt {
     /// A folder's Open in ▸: the file managers only, as only one can show a folder (`openInSubmenuRows`).
     fn folder_open_in(&self, folder: &str, this: &WeakEntity<GitVolt>) -> MenuRow {
         let list = self.tabs.get(self.active).and_then(|t| t.open_in.openers.clone());
+        let error = self.tabs.get(self.active).and_then(|t| t.open_in.error.as_deref());
         let status = |id: &str, label: &str, glyph: &'static str, why: &str| {
             MenuRow::action(id.to_string(), label.to_string(), glyph, why.to_string(), |_, _| {})
                 .disabled(why.to_string())
@@ -1348,12 +1361,7 @@ impl GitVolt {
         let managers: Vec<_> =
             list.iter().flat_map(|l| l.iter()).filter(|o| o.kind == "fileManager").cloned().collect();
         let rows = match list {
-            None => vec![status(
-                "openers.loading",
-                "Looking for editors…",
-                "loader-circle",
-                "Still looking for the installed editors",
-            )],
+            None => vec![crate::open_in::openers_status("openers.loading", error)],
             Some(_) if managers.is_empty() => vec![status(
                 "openers.none",
                 "No file manager found",
@@ -1448,19 +1456,18 @@ impl GitVolt {
         copy: bool,
     ) -> MenuRow {
         let list = self.tabs.get(self.active).and_then(|t| t.open_in.openers.clone());
+        let error = self.tabs.get(self.active).and_then(|t| t.open_in.error.as_deref());
         let path = file.path.to_string();
         let copy = copy && opens_stored(file);
         let rows: Vec<MenuRow> = match list {
-            None => vec![
-                MenuRow::action(
-                    "open.loading",
-                    "Looking for editors…",
-                    "loader-circle",
-                    "Still looking for the installed editors",
-                    |_, _| {},
-                )
-                .disabled("Still looking for the installed editors"),
-            ],
+            None => vec![crate::open_in::openers_status("open.loading", error)],
+            Some(list) if menu_rows(&list, file).is_empty() => {
+                let why = "No editor or file manager was found on this machine";
+                vec![
+                    MenuRow::action("openers.none", "No editor or file manager found", "circle-alert", why, |_, _| {})
+                        .disabled(why),
+                ]
+            }
             Some(list) => menu_rows(&list, file)
                 .into_iter()
                 .map(|row| match row {

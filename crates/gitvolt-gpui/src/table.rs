@@ -513,6 +513,11 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                             MouseButton::Left,
                             cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                                 if e.click_count == 2 {
+                                    // Each press selects with its modifiers, a double click's second too (`GraphRow`).
+                                    let m = e.modifiers;
+                                    if m.control || m.shift || m.platform {
+                                        this.select_row(ix, m.into(), cx);
+                                    }
                                     this.double_click_row(ix, cx);
                                 } else {
                                     this.select_row(ix, e.modifiers.into(), cx);

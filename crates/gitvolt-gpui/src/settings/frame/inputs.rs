@@ -194,8 +194,11 @@ impl GitVolt {
     pub(super) fn settings_release(&mut self, cx: &mut Context<Self>) {
         self.settings_ui.hold += 1;
         self.settings_ui.float_drag = None;
-        self.settings_ui.file_colours.drag = None;
-        self.settings_ui.presets.drag = None;
+        // A drag that moved something: its release's click doesn't also open or select it.
+        let fc = &mut self.settings_ui.file_colours;
+        fc.swallow_click |= fc.drag.take().is_some_and(|d| d.1);
+        let presets = &mut self.settings_ui.presets;
+        presets.swallow_click |= presets.drag.take().is_some_and(|d| d.1 != presets.drag_from.0);
         self.end_lane_drag(cx);
     }
 }

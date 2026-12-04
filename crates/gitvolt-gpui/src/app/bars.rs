@@ -345,7 +345,7 @@ fn tb_caret(id: &'static str, label: &'static str, cx: &mut Context<GitVolt>) ->
     )
 }
 
-fn repo_menu(this: &GitVolt, weak: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+pub(crate) fn repo_menu(this: &GitVolt, weak: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
     let Some(tab) = this.tabs.get(this.active) else { return Vec::new() };
     let mut rows = Vec::new();
     let worktrees =

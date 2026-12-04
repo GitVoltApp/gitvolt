@@ -273,6 +273,8 @@ pub(crate) struct MdView {
     focus: FocusHandle,
     /// What goes in each suggestion's header, from its owner (a published comment's Apply).
     heads: Option<HeadFn>,
+    /// Ctrl+wheel's travel toward the next step of the reading size (`fontZoom.ts`'s `WHEEL_STEP_PX`).
+    zoom_travel: f32,
 }
 
 /// Builds what goes at the end of a suggestion's header (web: `MdSuggestionApply`), by the suggestion's place among the
@@ -426,7 +428,7 @@ impl MdView {
             ruler_grab: 0.5,
             ruler: Default::default(),
         };
-        Self { state: Rc::new(RefCell::new(state)), focus: cx.focus_handle(), heads: None }
+        Self { state: Rc::new(RefCell::new(state)), focus: cx.focus_handle(), heads: None, zoom_travel: 0. }
     }
 
     /// What its suggestions' headers end with.

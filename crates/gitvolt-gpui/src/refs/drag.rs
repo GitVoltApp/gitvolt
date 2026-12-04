@@ -95,10 +95,9 @@ impl GitVolt {
     }
 }
 
-/// A chip being dragged onto another.
+/// A chip being dragged onto another. It goes by the branch's name: a reload meanwhile can move its row.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BranchDrag {
-    row: usize,
     pub(crate) chip: Chip,
     from: Point<Pixels>,
     pub(crate) at: Point<Pixels>,
@@ -132,11 +131,18 @@ pub(crate) fn edge_step(y: f32, top: f32, bottom: f32) -> f32 {
 }
 
 impl GitVolt {
-    pub(crate) fn start_branch_drag(&mut self, row: usize, chip: Chip, at: Point<Pixels>) {
+    pub(crate) fn start_branch_drag(&mut self, chip: Chip, at: Point<Pixels>) {
         if !chip.local {
             return;
         }
-        self.branch_drag = Some(BranchDrag { row, chip, from: at, at, active: false, over: None, scrolling: false });
+        self.branch_drag = Some(BranchDrag { chip, from: at, at, active: false, over: None, scrolling: false });
+    }
+
+    /// The window lost the focus: a branch drag ends with no drop, its release wherever it comes (`branchDrag.ts`).
+    pub(crate) fn blur_branch_drag(&mut self, cx: &mut Context<Self>) {
+        if self.branch_drag.take().is_some() {
+            cx.notify();
+        }
     }
 
     pub(crate) fn on_branch_drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -228,6 +234,15 @@ impl GitVolt {
         })
     }
 
+    /// Local branch `name`'s chip and its row in the graph as it is now.
+    fn local_chip(&self, name: &str) -> Option<(usize, Chip)> {
+        let g = self.tabs.get(self.active)?.graph.as_ref()?;
+        g.rows
+            .iter()
+            .enumerate()
+            .find_map(|(i, r)| r.chips.iter().find(|c| c.local && c.name == name).map(|c| (i, c.clone())))
+    }
+
     /// The release: over another local branch's chip, its menu.
     pub(crate) fn end_branch_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = self.branch_drag.take() else { return };
@@ -236,8 +251,9 @@ impl GitVolt {
             return;
         }
         let Some((row, onto)) = self.chip_at(d.at, cx) else { return };
+        let Some((from_row, from)) = self.local_chip(&d.chip.name) else { return };
         let weak = cx.weak_entity();
-        let rows = self.branch_drop_rows(d.row, &d.chip, row, &onto, &weak);
+        let rows = self.branch_drop_rows(from_row, &from, row, &onto, &weak);
         if !rows.is_empty() {
             menu::open_context(rows, d.at, window, cx);
         }

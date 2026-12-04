@@ -46,6 +46,15 @@ impl WipList {
         &self.sections[which.index()]
     }
 
+    /// The rows of the section `cursor`'s in, and its list's height: what a page key moves in.
+    pub(crate) fn page_list(&self, cursor: Option<&Cursor>) -> Option<(Rc<Vec<ListRow>>, f32)> {
+        let s = match cursor? {
+            Cursor::File(i) => self.at(*i)?,
+            Cursor::Folder(k) => self.sections.iter().find(|s| k.starts_with(&format!("{}\0", s.which.scope())))?,
+        };
+        Some((s.rows.clone(), s.list.0.borrow().base_handle.bounds().size.height.as_f32()))
+    }
+
     /// Puts its section's list at file `index`.
     pub(crate) fn reveal(&self, index: usize) {
         let Some(s) = self.at(index) else { return };

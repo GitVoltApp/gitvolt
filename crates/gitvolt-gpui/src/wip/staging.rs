@@ -91,7 +91,20 @@ impl GitVolt {
             Ok::<_, gitvolt_core::error::GbError>((unstaged, staged, staging, identity))
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok((unstaged, staged, staging, identity))) = read.await else { return };
+            let (unstaged, staged, staging, identity) = match crate::app::answer(read.await) {
+                Ok(lists) => lists,
+                Err(error) => {
+                    // The lists say why in their place (`WipSections`' alert).
+                    this.update(cx, |this, cx| {
+                        if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) {
+                            tab.files_error = Some((format!("wip:{tree}"), error));
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                    return;
+                }
+            };
             this.update(cx, |this, cx| {
                 if let Some(state) = staging.and_then(|s| serde_json::from_value(s).ok()) {
                     this.ops.staging.insert((crate::app::core_repo(repo), tree.clone()), state);
@@ -140,18 +153,25 @@ impl GitVolt {
         if tab.wip_worktree() != Some(worktree.as_str()) {
             return;
         }
+        if tab.files_error.as_ref().is_some_and(|(key, _)| *key == format!("wip:{worktree}")) {
+            tab.files_error = None;
+        }
         let open_conflict = tab.diff.as_ref().is_some_and(|d| crate::merge::is_conflict(&d.file));
         match tab.files.as_mut().filter(|f| f.wip.is_some()) {
-            Some(files) => files.set_wip_lists(unstaged, staged),
+            Some(files) => {
+                files.set_wip_lists(unstaged, staged);
+                files.recall_folders(self.folder_memory.get(&tab.repo_path));
+            }
             None => {
                 let mut files = Files::wip(worktree, unstaged, staged);
-                files.by_status = tab.sort_by_status;
                 if let Some(w) = files.wip.as_mut() {
                     w.closed = closed;
                 }
+                files.follow_prefs(&self.prefs);
                 files.rebuild();
-                let all_files = tab.wip.all_files;
+                let (all_files, path) = (tab.wip.all_files, tab.repo_path.clone());
                 self.seed_start_collapsed(&mut files);
+                files.recall_folders(self.folder_memory.get(&path));
                 let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
                 tab.files = Some(files);
                 if all_files {
@@ -552,6 +572,8 @@ impl GitVolt {
         cx.spawn(async move |this, cx| {
             let result = read.await;
             this.update(cx, |this, cx| {
+                let path = this.wip_tab_mut(repo).map(|t| t.repo_path.clone()).unwrap_or_default();
+                let memory = this.folder_memory.get(&path).cloned();
                 let Some(files) = this.wip_tab_mut(repo).and_then(|t| t.files.as_mut()) else { return };
                 match result {
                     Ok(Ok(v)) => {
@@ -565,6 +587,7 @@ impl GitVolt {
                             );
                         }
                         files.rebuild();
+                        files.recall_folders(memory.as_ref());
                     }
                     Ok(Err(e)) => this.show_toast(format!("Couldn't list all files: {}", e.message), cx),
                     Err(e) => this.show_toast(format!("Couldn't list all files: {e}"), cx),

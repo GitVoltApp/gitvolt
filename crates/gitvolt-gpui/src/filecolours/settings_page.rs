@@ -19,8 +19,11 @@ pub(crate) struct PageState {
     open: Option<String>,
     /// `(scope id, pattern index or None for a new one)`: the chip being edited.
     chip: Option<(String, Option<usize>)>,
-    /// A scope being dragged: `(index, moved)`.
+    /// A scope being dragged: `(index, moved)`, and where it started.
     pub(crate) drag: Option<(usize, bool)>,
+    drag_from: usize,
+    /// A drag moved a scope: the release's click doesn't open or close it.
+    pub(crate) swallow_click: bool,
     /// The worktree's tracked files, and the worktree they're of.
     repo_files: Option<(String, Rc<Vec<String>>)>,
     loading_files: bool,
@@ -250,10 +253,35 @@ impl GitVolt {
         window.focus(&grip, cx);
     }
 
+    fn start_scope_drag(&mut self, i: usize) {
+        let page = &mut self.settings_ui.file_colours;
+        (page.drag, page.drag_from, page.swallow_click) = (Some((i, false)), i, false);
+    }
+
+    /// Esc in a drag: the scope goes back where it started.
+    pub(crate) fn cancel_scope_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((at, true)) = self.settings_ui.file_colours.drag else { return false };
+        let page = &mut self.settings_ui.file_colours;
+        (page.drag, page.swallow_click) = (None, true);
+        let from = page.drag_from;
+        let mut list = self.scopes();
+        if at != from && at < list.len() && from < list.len() {
+            let s = list.remove(at);
+            list.insert(from, s);
+            self.set_scopes(list, cx);
+        }
+        cx.notify();
+        true
+    }
+
     fn scope_drag(&mut self, y: Pixels, pressed: bool, cx: &mut Context<Self>) {
         let Some((from, _)) = self.settings_ui.file_colours.drag else { return };
         if !pressed {
             self.settings_ui.file_colours.drag = None;
+            return;
+        }
+        // A select's list opened by the press is the pointer's now.
+        if crate::ui::menu::is_open(cx) {
             return;
         }
         let n = self.scopes().len();
@@ -508,6 +536,9 @@ fn scope_row(
         let id = id.clone();
         cx.listener(move |v: &mut GitVolt, _: &ClickEvent, _: &mut Window, cx: &mut Context<GitVolt>| {
             let page = &mut v.settings_ui.file_colours;
+            if std::mem::take(&mut page.swallow_click) {
+                return;
+            }
             page.open = if page.open.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) };
             page.chip = None;
             cx.notify();
@@ -549,6 +580,8 @@ fn scope_row(
                 .py(px(2.))
                 .text_color(theme::text_selected())
                 .cursor_pointer()
+                // A button in the web's row: its press opens the scope, it doesn't drag it.
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .child(name.clone()),
         )
         .into_any_element()
@@ -610,6 +643,15 @@ fn scope_row(
         .flex_col()
         .when(i > 0, |d| d.border_t_1().border_color(theme::section_border()))
         .when(dragging, |d| d.bg(theme::selected_row()))
+        // A press anywhere on it but its buttons and fields drags it, as its grip does (`useSortable`'s item).
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |v, _, window, cx| {
+                if !window.default_prevented() && !crate::ui::menu::is_open(cx) {
+                    v.start_scope_drag(i);
+                }
+            }),
+        )
         // Alt+↑/↓ anywhere in it moves it, and the keyboard goes to its grip at its new place.
         .on_key_down(cx.listener({
             let id = id.clone();
@@ -646,7 +688,7 @@ fn scope_row(
                                 MouseButton::Left,
                                 cx.listener(move |v, _, _, cx| {
                                     cx.stop_propagation();
-                                    v.settings_ui.file_colours.drag = Some((i, false));
+                                    v.start_scope_drag(i);
                                 }),
                             )
                             .child(icon("grip-vertical", 14., theme::text_secondary())),
@@ -1128,6 +1170,32 @@ mod tests {
         assert_eq!(open_id(&window, &mut cx).as_deref(), Some("s-a"));
         cx.simulate_click(at, Modifiers::none());
         assert_eq!(open_id(&window, &mut cx), None, "open, its name's a field: the row still closes it");
+    }
+
+    #[gpui::test]
+    fn a_scope_drags_from_anywhere_on_its_row_and_esc_puts_it_back(cx: &mut TestAppContext) {
+        use crate::settings::test_support::open_on;
+        let (window, mut cx, _rt) = open_on("file-colours", json!({}), two(), cx);
+        let drag = |cx: &mut VisualTestContext, esc: bool| {
+            let row = |i: usize, cx: &mut VisualTestContext| {
+                let b = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor(&format!("fc-row:{i}"))).expect("drawn");
+                point(b.right() - px(80.), b.top() + px(18.))
+            };
+            let (from, to) = (row(0, cx), row(1, cx));
+            cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+            if esc {
+                cx.simulate_keystrokes("escape");
+            }
+            cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        };
+        drag(&mut cx, false);
+        assert_eq!(names(&window, &mut cx), ["Docs", "Tests"]);
+        assert_eq!(open_id(&window, &mut cx), None, "the release doesn't open it");
+        drag(&mut cx, true);
+        assert_eq!(names(&window, &mut cx), ["Docs", "Tests"], "Esc puts it back");
+        assert_eq!(open_id(&window, &mut cx), None);
+        assert!(window.read_with(&cx, |v, _| v.settings_ui.open).unwrap(), "Settings stays open");
     }
 
     #[gpui::test]

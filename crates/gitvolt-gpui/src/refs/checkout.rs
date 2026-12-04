@@ -25,6 +25,7 @@ impl GitVolt {
         then: Option<crate::write::After>,
         cx: &mut Context<Self>,
     ) {
+        let (ctx, expect) = self.in_its_worktree(ctx, &target, expect, cx);
         let repo = ctx.repo;
         let ref_of = match target["kind"].as_str() {
             Some("branch") => Some(format!("refs/heads/{}", target["name"].as_str().unwrap_or_default())),
@@ -68,7 +69,34 @@ impl GitVolt {
         self.write(w, cx);
     }
 
-    /// "feature/x is checked out in ../shop-feature-x": said, with no way to switch yet.
+    /// A remote branch whose local branch another worktree has checked out: that worktree becomes the tab's, and the
+    /// checkout runs there (a fast-forward when the branch is behind, Diverged's question when it has diverged) instead
+    /// of being refused. The HEAD it expects is that worktree's (`intoItsWorktree`).
+    fn in_its_worktree(
+        &mut self,
+        mut ctx: WriteCtx,
+        target: &Value,
+        mut expect: Value,
+        cx: &mut Context<Self>,
+    ) -> (WriteCtx, Value) {
+        if target["kind"] != "remote" {
+            return (ctx, expect);
+        }
+        let name = format!("refs/heads/{}", target["local"].as_str().or(target["branch"].as_str()).unwrap_or_default());
+        let found = self.tabs.iter().find(|t| t.id == ctx.repo).and_then(|t| t.graph.as_ref()).and_then(|g| {
+            g.worktrees
+                .iter()
+                .find(|w| w.branch.as_deref() == Some(name.as_str()))
+                .map(|w| (w.path.clone(), w.head.clone()))
+        });
+        let Some((path, head)) = found.filter(|(p, _)| *p != ctx.worktree) else { return (ctx, expect) };
+        self.switch_worktree(path.clone(), cx);
+        ctx.worktree = path;
+        expect["head"] = json!(head);
+        (ctx, expect)
+    }
+
+    /// "feature/x is checked out in ../shop-feature-x": [Switch to it] [Open in a new tab] (`offerWorktree`).
     fn offer_worktree(&mut self, err: &GbError, cx: &mut Context<Self>) -> bool {
         let Some(ErrorDetail::CheckedOutElsewhere { branch, .. }) = &err.detail else { return false };
         let path = self.tabs.get(self.active).and_then(|t| t.graph.as_ref()).and_then(|g| {

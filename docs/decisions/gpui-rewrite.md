@@ -616,11 +616,11 @@ Known, in the area that's there:
 - **Writes, questions:** a question from a write's own answer, when the menu row that began it has closed, is a
   popover (asking first, as a preview does, holds the row and arms it, as there). A linked worktree's tab moves to the main
   one rather than a twin closing. Undo's menu opens once its entries are read. Finish's and Start's radio buttons and Set up's fields are the app's, drawn alike.
-- **Selecting rows:** the compare's sides and the multi list take their tooltips on the summary only, as there, without the web's keyboard path into them. The menu key opens the row's menu at its left under the row.
+- **Selecting rows:** the compare's sides and the multi list take their tooltips on the summary only, as there, without the web's keyboard path into them. The menu key opens the row's menu at its left under the row. Esc in the sidebar gives the keyboard back to the graph, the sidebar's stand-in for the web's focus leaving it (where Esc has no handler of its own).
 - **Open screen:** the window's title says the Open tab rather than the last repository's. Below 900 px wide the three columns don't stack. A group of "grouped" lists scrolls with its column rather than by even shares of the height.
   Tab reaches the fields, Recent's rows, Open directory and Clone, not the pin and remove buttons or Your repos' rows. The directory picker doesn't start where the web's does: the portal is asked for no start.
 - **Presets:** The ghost stub's hover zone on the graph isn't there: the "⋮ N hidden" text opens the list on a press, or Enter on the row; so the list needs a press, not a hover. The reveal panel's rows have no right-click, and no
-  Up and Down inside it; a ⋮ row's dotted lane opens it after the same rest as the row, not at once; a fold's panel opens on a press, not a hover. It doesn't curve the merge's row into its lane. H on a sidebar row isn't bound (the eye and Alt+click are). Going to a commit a preset hides (`revealCommit`) says it's not loaded rather than unfolding it. The preset button's two parts aren't Tab stops (Choose branch preset… and its shortcut open the list), so ▾ has no Enter, Space or ↓.
+  Up and Down inside it; a ⋮ row's dotted lane opens it after the same rest as the row, not at once; a fold's panel opens on a press, not a hover. It doesn't curve the merge's row into its lane. Going to a commit a preset hides (`revealCommit`) says it's not loaded rather than unfolding it. The preset button's two parts aren't Tab stops (Choose branch preset… and its shortcut open the list), so ▾ has no Enter, Space or ↓.
 - **Popovers:** a press outside one of the anchored family (a question, a picker, a menu-like list) closes it and doesn't reach what's under it, where the web's lets it land; the hidden branches list lets it through, as there. The graph's header has no keyboard way to its column menu: its controls aren't stops.
 - **File colours:** A dragged scope moves at once, without the slide. The menu's Scope line is text, with no swatch.
 - **LFS:** the "not downloaded" notice is the diff's; a File History row's sides use the same read, so they show it too.
@@ -691,7 +691,7 @@ Known, in the area that's there:
   side's caret isn't drawn and typing changes nothing, until a press on the new side; each side shows its own current
   line. Typing there doesn't bring up Monaco's "Cannot edit in read-only editor" hint.
 - **A folder dialog** needs the desktop portal; without one it says so in a toast, where Chromium falls back to GTK's.
-- **Tooltips and cards** fade in over 150 ms, as the web's. A card takes no pointer: nothing floats that the
+- **Tooltips and cards** show whole at once ("Tooltips" above). A card takes no pointer: nothing floats that the
   pointer can enter.
 - **Menus:** a row's highlight doesn't fade in (the web UI's 50 ms). The Open in dropdown in the diff's toolbar is still its own menu, without
   press, drag and release; the same list in a file's right-click menu is the shared one. Tab groups' rows are absent or disabled. A menu's note row is told its line count.
@@ -728,6 +728,9 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
 - **Videos:** with libmpv installed, H.264 and HEVC videos (an MP4's, a QuickTime's) play in the pane, where stock
   Chromium has no decoder for them and shows its note; and the media header shows a video's length, picture size and
   codec, which the web's player doesn't ("Sounds and videos" above).
+- **Closing a tab with unsaved edits in the background** (its ✕, a middle click, the tab menu's, a group's) shows it
+  and asks with Save too: each tab keeps its open file's editor. The web's has one editor, the shown tab's, so for a
+  hidden one it offers only Discard edits.
 
 ## Dependency
 

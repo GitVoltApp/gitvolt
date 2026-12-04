@@ -89,6 +89,12 @@ pub(crate) struct Tab {
     pub(crate) parent: usize,
     pub(crate) message_edit: Option<crate::details::MessageEdit>,
     pub(crate) files: Option<Files>,
+    /// A panel read that failed, with what it was for (`Tab::panel_key`): the commit's details, or the file lists.
+    pub(crate) details_error: Option<(String, SharedString)>,
+    pub(crate) files_error: Option<(String, SharedString)>,
+    /// The WIP's open file, kept while the commit that took the WIP row's place (this one) lists its files
+    /// (`carryToCommit`).
+    pub(crate) carry: Option<String>,
     pub(crate) diff: Option<DiffState>,
     /// The merge tool, while `diff` is a conflicted file.
     pub(crate) merge: Option<crate::merge::MergeTool>,
@@ -99,9 +105,8 @@ pub(crate) struct Tab {
     /// Back and Forward's places in this tab.
     pub(crate) nav: crate::nav::NavHistory,
     pub(crate) keys: KeyArea,
-    /// The file list's View all files and its sort by status hold from commit to commit.
+    /// The file list's View all files holds from commit to commit.
     pub(crate) all_files: bool,
-    pub(crate) sort_by_status: bool,
     pub(crate) open_in: OpenIn,
     /// The sidebar stays open beside a file (it folds to its strip by default).
     pub(crate) sidebar_open: bool,
@@ -222,13 +227,15 @@ impl Tab {
             commit: None,
             parent: 0,
             files: None,
+            details_error: None,
+            files_error: None,
+            carry: None,
             diff: None,
             merge: None,
             rebase: None,
             history: None,
             keys: KeyArea::Graph,
             all_files: false,
-            sort_by_status: false,
             open_in: OpenIn::default(),
             sidebar_open: false,
             file_filter,
@@ -272,6 +279,34 @@ impl Tab {
             loading: false,
             again: false,
         }
+    }
+
+    /// What the panel shows, as its read errors name it: the compare, the hidden commit, the WIP row's worktree or the
+    /// selected commit.
+    pub(crate) fn panel_key(&self) -> Option<String> {
+        if let Some(c) = &self.compare {
+            let to = match &c.to {
+                crate::selection::CompareTo::Commit(t) | crate::selection::CompareTo::Worktree(t) => t,
+            };
+            return Some(format!("{}..{to}", c.from));
+        }
+        if let Some(id) = &self.revealed {
+            return Some(id.clone());
+        }
+        if !self.picks.rows.is_empty() {
+            return None;
+        }
+        let row = self.graph.as_ref()?.rows.get(self.selected?)?;
+        Some(match &row.worktree {
+            Some(w) if row.kind == gitvolt_graph::NodeKind::Wip => format!("wip:{w}"),
+            _ => row.id.to_string(),
+        })
+    }
+
+    /// The panel's read error `which`, if it's for what the panel shows.
+    pub(crate) fn shown_error<'a>(&self, which: &'a Option<(String, SharedString)>) -> Option<&'a SharedString> {
+        let (key, text) = which.as_ref()?;
+        (self.panel_key().as_deref() == Some(key.as_str())).then_some(text)
     }
 
     /// The parent commit `id`'s files are diffed against: the selected merge's picked one (web: `parents[spec.parent]`),

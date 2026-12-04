@@ -465,10 +465,11 @@ fn delete_plan(tab: &Tab, chip: &Chip) -> (DeletePlan, Option<String>, Option<St
 
 /// `Delete | Local | Remote | Both |`: the clicked control decides.
 pub(crate) fn delete_row(tab: &Tab, chip: &Chip, this: &WeakEntity<GitVolt>) -> Option<MenuRow> {
-    let (plan, local_why, remote_why) = delete_plan(tab, chip);
-    if plan.local.is_none() && plan.remote.is_none() {
+    // Before the sidebar's read, nothing to say what it stands for; after, one with neither is disabled with why.
+    if tab.sidebar.is_null() {
         return None;
     }
+    let (plan, local_why, remote_why) = delete_plan(tab, chip);
     let ctx = tab.write_target();
     let go = |local: bool, remote: bool| -> crate::ui::Action {
         let (weak, ctx, plan) = (this.clone(), ctx.clone(), plan.clone());

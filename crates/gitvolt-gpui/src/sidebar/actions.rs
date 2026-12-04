@@ -128,7 +128,14 @@ impl GitVolt {
                             return true;
                         }
                         let target = item.target.clone();
+                        // Found, the keyboard goes to the graph with the selection.
+                        let found = target
+                            .as_ref()
+                            .is_some_and(|sha| tab.graph.as_ref().is_some_and(|g| g.by_sha.contains_key(sha.as_str())));
                         self.jump_to(target, cx);
+                        if found && let Some(tab) = self.tabs.get_mut(self.active) {
+                            tab.side.keys = None;
+                        }
                     }
                     Some(FlatRow::Folder { key, .. }) => {
                         let key = key.clone();
@@ -146,6 +153,13 @@ impl GitVolt {
                     let key = key.clone();
                     tab.side.toggle(key, cx);
                     self.save_side_prefs(&[], cx);
+                }
+                return true;
+            }
+            // The row's eye: hides or shows its branch or tag.
+            "h" => {
+                if let Some(FlatRow::Item { item, .. }) = panel.rows.get(cursor) {
+                    self.toggle_side_item(item, cx);
                 }
                 return true;
             }
@@ -289,13 +303,11 @@ impl GitVolt {
     }
 
     pub(crate) fn on_side_drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if let Some((x, w, docked)) = self.mr_drag {
+        if let Some((x, w, docked, room)) = self.mr_drag {
             if e.pressed_button != Some(MouseButton::Left) {
                 self.mr_drag = None;
             } else {
-                let next = (w + e.position.x.as_f32() - x)
-                    .round()
-                    .clamp(crate::forge::mrview::FLYOUT_MIN, crate::forge::mrview::FLYOUT_MAX);
+                let next = crate::forge::mrview::fitted_width(w + e.position.x.as_f32() - x, docked, room);
                 self.mr_set_width(Some(next), docked, cx);
             }
             return;
@@ -308,7 +320,7 @@ impl GitVolt {
                 }
                 self.details_w = (w + x - e.position.x.as_f32())
                     .round()
-                    .clamp(crate::details::DETAILS_MIN, crate::details::DETAILS_MAX);
+                    .clamp(crate::details::DETAILS_MIN, crate::details::details_max(self.details_room));
                 cx.notify();
             }
             SideDrag::WipSplit { y, ratio } => {
@@ -354,9 +366,9 @@ impl GitVolt {
         let (width, min, max, default, sign) = match edge {
             Edge::Sidebar => (self.sidebar_w, MIN_W, MAX_W, DEFAULT_SIDEBAR_W, 1.),
             Edge::Details => (
-                self.details_w,
+                self.details_w.min(crate::details::details_max(self.details_room)),
                 crate::details::DETAILS_MIN,
-                crate::details::DETAILS_MAX,
+                crate::details::details_max(self.details_room),
                 crate::details::DETAILS_W,
                 -1.,
             ),

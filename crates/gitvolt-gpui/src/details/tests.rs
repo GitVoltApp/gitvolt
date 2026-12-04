@@ -550,3 +550,131 @@ fn a_merge_diffs_against_the_parent_picked_until_another_commit_is_selected(cx: 
         })
         .unwrap();
 }
+
+#[gpui::test]
+fn another_row_closes_the_open_file_and_the_same_row_keeps_it(cx: &mut TestAppContext) {
+    use crate::diff::view::DiffState;
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 3);
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.select(0, cx);
+            v.tabs[0].diff = Some(DiffState::new(change("a.txt")));
+            v.select(0, cx);
+            assert!(v.tabs[0].diff.is_some(), "the same row: it stays");
+            v.select(1, cx);
+            assert!(v.tabs[0].diff.is_none(), "another row: it closes (`showCommit`)");
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn path_tree_and_the_sort_are_the_apps_and_the_next_list_starts_so(cx: &mut TestAppContext) {
+    let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.tabs[0].files = Some(files(&["b/x", "a"]));
+            v.set_list_prefs(Some(ListMode::Path), Some(true), cx);
+            assert_eq!(
+                (v.prefs["fileListMode"].as_str(), v.prefs["fileListSort"].as_str()),
+                (Some("path"), Some("status"))
+            );
+            let shown = v.tabs[0].files.as_ref().unwrap();
+            assert_eq!((shown.mode, shown.by_status), (ListMode::Path, true));
+            let mut next = files(&["c"]);
+            next.follow_prefs(&v.prefs);
+            assert_eq!((next.mode, next.by_status), (ListMode::Path, true));
+        })
+        .unwrap();
+}
+
+/// `carryToCommit`: the WIP's open file, kept while the commit that took the WIP row's place lists its files, then the
+/// same file there, by either path of a rename, in the same view and place; one the commit doesn't change closes.
+#[gpui::test]
+fn the_wips_open_file_moves_into_the_commit_that_took_its_place(cx: &mut TestAppContext) {
+    use crate::diff::view::{DiffState, ViewKind};
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 2);
+    let wip = |path: &str| {
+        let mut f = change(path);
+        f.origin = Origin::Wip { worktree: "/fixture".into(), staged: true };
+        f
+    };
+    window
+        .update(&mut cx, |v, _, cx| {
+            let id = v.tabs[0].graph.as_ref().unwrap().rows[1].id.to_string();
+            v.select(1, cx);
+            let mut open = DiffState::new(wip("old.rs"));
+            open.view = ViewKind::File;
+            open.scroll = 120.;
+            let mut renamed = change("new.rs");
+            renamed.old_path = Some("old.rs".into());
+            renamed.origin = Origin::Commit { id: id.clone() };
+            let mut list = Files::new(vec![change("other.rs"), renamed], 0, 0);
+            list.commit = Some(id.clone());
+            let tab = &mut v.tabs[0];
+            tab.files = Some(list);
+            tab.diff = Some(open);
+            tab.carry = Some(id.clone());
+            v.settle_carry(1, &id, cx);
+            let tab = &v.tabs[0];
+            let d = tab.diff.as_ref().expect("still open");
+            assert_eq!((d.file.path.as_ref(), &d.file.origin), ("new.rs", &Origin::Commit { id: id.clone() }));
+            assert_eq!((d.view, d.scroll), (ViewKind::File, 120.), "same view, same place");
+            assert!(tab.carry.is_none());
+
+            let tab = &mut v.tabs[0];
+            tab.diff = Some(DiffState::new(wip("gone.rs")));
+            tab.carry = Some(id.clone());
+            v.settle_carry(1, &id, cx);
+            assert!(v.tabs[0].diff.is_none(), "not in the commit: it closes");
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn folders_opened_or_closed_by_hand_stay_so_in_the_next_list(cx: &mut TestAppContext) {
+    let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.tabs[0].files = Some(files(&["a/x", "b/y", "c/z"]));
+            v.with_files(cx, |f| f.toggle_folder("a"));
+            v.with_files(cx, |f| f.toggle_folder("b"));
+            v.with_files(cx, |f| f.toggle_folder("b"));
+            // The next commit's: `b` and `c` start collapsed (a file colour's), `b` was opened by hand.
+            let mut next = files(&["a/q", "b/r", "c/s"]);
+            next.collapsed.extend(["b".to_string(), "c".to_string()]);
+            next.recall_folders(v.folder_memory.get(&v.tabs[0].repo_path));
+            let mut closed: Vec<&str> = next.collapsed.iter().map(String::as_str).collect();
+            closed.sort();
+            assert_eq!(closed, ["a", "c"]);
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn page_down_from_a_folder_row_goes_a_page_from_it(cx: &mut TestAppContext) {
+    let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
+    let paths: Vec<String> =
+        (0..60).map(|i| format!("a/f{i:02}")).chain((0..60).map(|i| format!("b/g{i:02}"))).collect();
+    window
+        .update(&mut cx, |v, _, cx| {
+            let tab = &mut v.tabs[0];
+            tab.selected = Some(0);
+            let mut list = files(&paths.iter().map(String::as_str).collect::<Vec<_>>());
+            list.cursor = Some(Cursor::Folder("b".into()));
+            tab.files = Some(list);
+            tab.keys = KeyArea::Files;
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.simulate_keystrokes("pagedown");
+    let open = window.read_with(&cx, |v, _| v.tabs[0].diff.as_ref().map(|d| d.file.path.to_string())).unwrap();
+    assert!(open.as_deref().is_some_and(|p| p.starts_with("b/g")), "{open:?}");
+}
+
+#[test]
+fn the_details_panel_leaves_the_centre_its_room() {
+    assert_eq!(details_max(1358.), DETAILS_MAX);
+    assert_eq!(details_max(800.), 480.);
+    assert_eq!(details_max(500.), DETAILS_MIN);
+}

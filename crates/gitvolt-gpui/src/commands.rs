@@ -379,19 +379,14 @@ fn all() -> Vec<Command> {
     ]);
     out.extend([
         Command::new("view.lastTab", "Go to the last tab", View, "arrow-right-to-line", "Switch to the last tab", &["Mod+9"]).when(many_tabs).hidden().run(|v, _, cx| v.go_to_tab(v.tabs.len() - 1, cx)),
-        Command::new("edit.undo", "Undo", Edit, "undo-2", "Undo the last action", &["Mod+Z"]).yields().when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.rebase_shown().is_some()) || v.staging_ctx().is_some() || v.tabs.get(v.active).and_then(|t| v.ops.journal(t.id, &t.worktree)).is_some_and(|s| s.undo.is_some() && s.undo_blocked.is_none())).run(|v, _, cx| {
-            if v.tabs.get(v.active).is_some_and(|t| t.rebase_shown().is_some()) {
-                v.rebase_undo(true, cx);
-            } else {
-                v.undo_key(false, cx);
-            }
+        // The journal's: the rebase plan's and staging's own come first, on the keys (`own_undo_key`).
+        Command::new("edit.undo", "Undo", Edit, "undo-2", "Undo the last action", &["Mod+Z"]).yields().when(|v, _| v.tabs.get(v.active).and_then(|t| v.ops.journal(t.id, &t.worktree)).is_some_and(|s| s.undo.is_some() && s.undo_blocked.is_none())).run(|v, _, cx| {
+            let ctx = v.tabs[v.active].write_target();
+            v.undo(ctx, crate::ui::arm::Origin::None, cx);
         }),
-        Command::new("edit.redo", "Redo", Edit, "redo-2", "Redo what was undone", &["Mod+Shift+Z"]).yields().when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.rebase_shown().is_some()) || v.staging_ctx().is_some() || v.tabs.get(v.active).and_then(|t| v.ops.journal(t.id, &t.worktree)).is_some_and(|s| s.redo.is_some() && s.redo_blocked.is_none())).run(|v, _, cx| {
-            if v.tabs.get(v.active).is_some_and(|t| t.rebase_shown().is_some()) {
-                v.rebase_undo(false, cx);
-            } else {
-                v.undo_key(true, cx);
-            }
+        Command::new("edit.redo", "Redo", Edit, "redo-2", "Redo what was undone", &["Mod+Shift+Z"]).yields().when(|v, _| v.tabs.get(v.active).and_then(|t| v.ops.journal(t.id, &t.worktree)).is_some_and(|s| s.redo.is_some() && s.redo_blocked.is_none())).run(|v, _, cx| {
+            let ctx = v.tabs[v.active].write_target();
+            v.redo(ctx, crate::ui::arm::Origin::None, cx);
         }),
         Command::new("edit.filterSidebar", "Filter sidebar", Edit, "list-filter", "Focus the sidebar filter", &["Mod+Alt+F"]).when(has_tab).run(|v, window, cx| v.focus_sidebar_filter(window, cx)),
         Command::new("edit.find", "Find in graph", Edit, "search", "Find commits by message, SHA or path", &["Mod+F"]).when(|v, cx| has_graph(v, cx) && v.tabs.get(v.active).is_none_or(|t| t.merge_shown().is_none() && t.rebase_shown().is_none())).run(|v, window, cx| v.open_find(window, cx)),
@@ -427,12 +422,12 @@ fn all() -> Vec<Command> {
         Command::new("history.blame", "Blame the open file", View, "user", "Show who last changed each line of the open file", &["Mod+Shift+B"]).when(file_open).hidden().run(|v, _, cx| v.open_history(true, cx)),
         Command::new("repo.copyPath", "Copy repository path", Repository, "copy", "Copy the current repository's directory path", &[]).when(has_tab).run(|v, _, cx| v.copy_repo_path(cx)),
         Command::new("repo.openFolder", "Open in file manager", Repository, "folder-open", "Open the tab's worktree directory in the file manager", &[]).when(has_tab).run(|v, _, cx| v.open_repo_folder(cx)),
-        Command::new("repo.fetch", "Fetch all", Repository, "download", "Fetch every remote of the current repository", &["Mod+L"]).yields().when(has_tab).run(|v, _, cx| {
+        Command::new("repo.fetch", "Fetch all", Repository, "download", "Fetch every remote of the current repository", &["Mod+L"]).yields().when(has_repo).run(|v, _, cx| {
             let repo = v.tabs[v.active].id;
             v.run_fetch(repo, false, None, cx);
         }),
-        Command::new("repo.syncDefault", "Fetch", Repository, "download", "Fetch every remote", &[]).when(has_tab).run(|v, _, cx| v.sync_default(cx)),
-        Command::new("worktree.switch", "Switch worktree…", Repository, "arrow-right-left", "Change the tab's active worktree", &[]).when(|v, _| v.tabs.get(v.active).and_then(|t| t.graph.as_ref()).is_some_and(|g| g.worktrees.len() > 1)).run(|v, window, cx| v.choose_worktree(window, cx)),
+        Command::new("repo.syncDefault", "Fetch", Repository, "download", "Fetch every remote", &[]).when(has_repo).run(|v, _, cx| v.sync_default(cx)),
+        Command::new("worktree.switch", "Switch worktree…", Repository, "arrow-right-left", "Change the tab's active worktree", &[]).when(has_repo).run(|v, window, cx| v.choose_worktree(window, cx)),
         Command::new("branch.create", "Branch", Repository, "git-branch-plus", "Create a branch at HEAD", &["Mod+Shift+N"]).when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.head_sha().is_some())).run(|v, window, cx| {
             let Some(tab) = v.tabs.get(v.active) else { return };
             let (Some(sha), start) = (tab.head_sha(), tab.head_branch().map(|b| format!("refs/heads/{b}"))) else { return };
@@ -459,7 +454,7 @@ fn all() -> Vec<Command> {
             let mode = if v.sync_mode == crate::sync::SyncMode::FetchAll { "ffOrMerge" } else { v.sync_mode.pull_mode() };
             v.pull(ctx, mode, None, crate::ui::arm::Origin::None, cx);
         }),
-        Command::new("sync.push", "Push", Repository, "upload", "Push the current branch", &["Mod+Shift+K"]).yields_to_editor().when(has_tab).run(|v, _, cx| v.push_head(crate::ui::arm::Origin::None, cx)),
+        Command::new("sync.push", "Push", Repository, "upload", "Push the current branch", &["Mod+Shift+K"]).yields_to_editor().when(has_repo).run(|v, _, cx| v.push_head(crate::ui::arm::Origin::None, cx)),
         Command::new("gitflow.init", "Set up git flow…", Repository, "workflow", "Choose git flow's branches and prefixes for this repository", &[]).when(|v, _| v.tabs.get(v.active).is_some_and(|t| !t.is_open_tab() && t.flow().is_none())).run(|v, window, cx| v.open_gitflow_settings(window, cx)),
         Command::new("gitflow.settings", "Git flow settings…", Repository, "settings-2", "Change git flow's branches and prefixes for this repository", &[]).when(has_flow).run(|v, window, cx| v.open_gitflow_settings(window, cx)),
         Command::new("gitflow.start.feature", "Start feature…", Repository, "sparkles", "Start a git flow feature from the development branch", &[]).when(has_flow).run(|v, window, cx| v.open_gitflow_start("feature", window, cx)),
@@ -642,6 +637,9 @@ impl GitVolt {
             return self.settings_chord(&combo, window, cx);
         }
         let typing = crate::ui::input::is_typing(window);
+        if !typing && self.own_undo_key(&combo, cx) {
+            return true;
+        }
         let Some(c) = table()
             .iter()
             .find(|c| c.usable(self, cx) && c.shortcuts.iter().any(|s| resolve_chord(s) == combo))

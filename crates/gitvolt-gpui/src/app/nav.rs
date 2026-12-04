@@ -20,6 +20,15 @@ impl GitVolt {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let Some(row) = tab.graph.as_ref().and_then(|g| g.rows.get(ix)) else { return };
         let (kind, id, worktree) = (row.kind, row.id.to_string(), row.worktree.clone());
+        // Another row: the open file closes, as any selection change closes it (`showCommit`). File History stays: it's
+        // a view of its own.
+        if tab.selected != Some(ix) && tab.history.is_none() {
+            tab.diff = None;
+            tab.merge = None;
+        }
+        tab.carry = None;
+        tab.details_error = None;
+        tab.files_error = None;
         tab.selected = Some(ix);
         tab.older_focus = false;
         tab.revealed = None;
@@ -34,7 +43,7 @@ impl GitVolt {
         cx.notify();
         match (kind, worktree) {
             (gitvolt_graph::NodeKind::Commit | gitvolt_graph::NodeKind::Merge | gitvolt_graph::NodeKind::Stash, _) => {
-                self.read_commit(repo, id, ix, cx)
+                self.read_commit(repo, id, cx)
             }
             (gitvolt_graph::NodeKind::Wip, Some(w)) => {
                 self.show_draft(repo, cx);
@@ -77,8 +86,7 @@ impl GitVolt {
             return self.diff_caret(if down { CaretMove::PageDown } else { CaretMove::PageUp }, false, cx);
         }
         if self.tabs.get(self.active).is_some_and(|t| t.keys == KeyArea::Files && t.files.is_some()) {
-            // What's over the list: the window's bars, the commit, the list's own header.
-            self.page_files(down, ((height - 400.) / 26.).max(1.) as usize, cx);
+            self.page_files(down, cx);
         } else {
             self.scroll_diff(sign * (height / crate::metrics::line_h() - 8.).max(1.), cx);
         }

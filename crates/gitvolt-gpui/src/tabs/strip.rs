@@ -100,6 +100,8 @@ pub(crate) struct StripState {
     widths: HashMap<String, f32>,
     /// The tab or chip with the keyboard, by its strip key (`tab:<state id>`, `chip:<group id>`).
     keys: Option<String>,
+    /// The tab a middle press went down on, by its state id: its release there closes it (`auxclick`).
+    pub(crate) middle: Option<String>,
 }
 
 #[cfg(test)]
@@ -250,5 +252,26 @@ mod tests {
         // A press elsewhere takes the keyboard back: the arrows are the graph's again.
         cx.simulate_click(point(px(1100.), px(500.)), Modifiers::none());
         assert_eq!(keys(&mut cx), None);
+    }
+
+    #[gpui::test]
+    fn a_middle_click_closes_a_tab_on_its_release_there(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 3);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let tab = crate::app::Tab::new(2, "second".into(), cx);
+                v.tabs.push(tab);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let count = |cx: &mut gpui::VisualTestContext| window.read_with(cx, |v, _| v.tabs.len()).unwrap();
+        let tab = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("tabx:0").unwrap().center());
+        cx.simulate_mouse_down(tab, MouseButton::Middle, Modifiers::none());
+        assert_eq!(count(&mut cx), 2, "not on the press");
+        cx.simulate_mouse_up(point(px(1100.), px(500.)), MouseButton::Middle, Modifiers::none());
+        assert_eq!(count(&mut cx), 2, "nor on a release elsewhere");
+        cx.simulate_mouse_down(tab, MouseButton::Middle, Modifiers::none());
+        cx.simulate_mouse_up(tab, MouseButton::Middle, Modifiers::none());
+        assert_eq!(count(&mut cx), 1);
     }
 }

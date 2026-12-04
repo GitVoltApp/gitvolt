@@ -313,10 +313,14 @@ fn chip_presses(
             if m.alt {
                 this.alt_click_chip(&press_chip, cx);
             } else if e.click_count == 2 {
+                // The row's own press selects each time, with its modifiers (`GraphRow`).
+                if m.control || m.shift || m.platform {
+                    this.select_row(ix, m.into(), cx);
+                }
                 this.checkout_chip(&press_sha, &press_chip, cx);
             } else {
                 if !(m.control || m.shift || m.platform) {
-                    this.start_branch_drag(ix, press_chip.clone(), e.position);
+                    this.start_branch_drag(press_chip.clone(), e.position);
                 }
                 this.select_row(ix, m.into(), cx);
             }

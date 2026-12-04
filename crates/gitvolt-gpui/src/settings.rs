@@ -12,6 +12,7 @@ pub(crate) mod themes;
 use crate::app::GitVolt;
 use crate::theme;
 use crate::ui::input::{InputEvent, TextInput};
+pub(crate) use effects::code_wheel_step;
 use gpui::*;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};

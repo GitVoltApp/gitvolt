@@ -257,10 +257,16 @@ impl MdView {
 
     pub(super) fn on_wheel(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         if e.modifiers.control {
-            cx.emit(MdEvent::Zoom(if e.delta.pixel_delta(window.line_height()).y.as_f32() > 0. { 1 } else { -1 }));
+            let (dy, lines) =
+                (e.delta.pixel_delta(window.line_height()).y.as_f32(), matches!(e.delta, ScrollDelta::Lines(_)));
+            let step = crate::settings::code_wheel_step(&mut self.zoom_travel, dy, lines);
+            if step != 0 {
+                cx.emit(MdEvent::Zoom(step));
+            }
             cx.stop_propagation();
             return;
         }
+        self.zoom_travel = 0.;
         let delta = e.delta.pixel_delta(window.line_height());
         let (dx, dy) = (delta.x, delta.y);
         let mut st = self.state.borrow_mut();

@@ -5,10 +5,10 @@
 //! (`rusty-leveldb`'s `MemEnv`), so nothing of LevelDB's writes reaches the disk.
 //!
 //! Copied: the commit message drafts (and 1.x's older per-key ones), a merge's message set aside, the MR/PR drafts, the
-//! zoom, the density, the diff's mode, whitespace, wrap, Markdown and table views, Advance after staging, the MR/PR
-//! panel's dock, the details and WIP splits and the Open screen's and branch picker's orders. Not copied: mirrors of
-//! `settings.json` (the theme, the UI font), and what 2.0 doesn't keep between runs (the image background, File
-//! History's list width, the last "Open in…" app, the file list's tree or path view and sort).
+//! zoom, the density, the diff's mode, whitespace, wrap, Markdown and table views, the file list's Path or Tree and
+//! sort, Advance after staging, the MR/PR panel's dock, the details and WIP splits and the Open screen's and branch
+//! picker's orders. Not copied: mirrors of `settings.json` (the theme, the UI font), and what 2.0 doesn't keep between
+//! runs (the image background, File History's list width, the last "Open in…" app).
 
 use rusty_leveldb::env::Env;
 use rusty_leveldb::{LdbIterator, MemEnv};
@@ -161,6 +161,16 @@ fn import(stored: &BTreeMap<String, String>, layout: &mut Value, drafts: &mut Va
     }
     if let Some(f) = json("gitvolt.fileList.v1") {
         set(prefs, "advanceAfterStage", f["advanceAfterStage"].as_bool().map_or(Value::Null, Value::from));
+        set(
+            prefs,
+            "fileListMode",
+            f["mode"].as_str().filter(|m| ["path", "tree"].contains(m)).map_or(Value::Null, Value::from),
+        );
+        set(
+            prefs,
+            "fileListSort",
+            f["sort"].as_str().filter(|m| ["path", "status"].contains(m)).map_or(Value::Null, Value::from),
+        );
     }
     if let Some(p) = json("gitvolt.diffPrefs.v1") {
         let one_of = |v: &Value, of: &[&str]| v.as_str().filter(|s| of.contains(s)).map_or(Value::Null, Value::from);
@@ -350,6 +360,7 @@ mod tests {
             (p["markdownView"].as_str(), p["tableView"].as_str(), p["advanceAfterStage"].as_bool()),
             (Some("source"), Some("rendered"), Some(false))
         );
+        assert_eq!((p["fileListMode"].as_str(), p["fileListSort"].as_str()), (Some("path"), Some("status")));
         assert!(p.get("htmlView").is_none() && p.get("historyView").is_none());
         assert_eq!(p["mrDrafts"]["/repos/quay\0topic"]["savedAt"], 1_764_770_000., "seconds");
         assert_eq!((layout["wipRatio"].as_f64(), &layout["wipCollapsed"]), (Some(0.4), &json!([false, false, true])));

@@ -400,3 +400,40 @@ fn a_double_click_on_another_worktrees_chip_makes_that_worktree_the_tabs(cx: &mu
     window.update(&mut cx, |v, _, cx| v.checkout_chip("c0", &elsewhere, cx)).unwrap();
     assert_eq!(shown(&mut cx), "/work/lights", "switched to, not checked out here");
 }
+
+/// A remote branch whose local branch another worktree has checked out is checked out there, against that worktree's
+/// HEAD, and that worktree becomes the tab's (`intoItsWorktree`).
+#[gpui::test]
+fn a_remote_branch_checks_out_in_the_worktree_its_local_branch_is_in(cx: &mut gpui::TestAppContext) {
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+    let sent = window
+        .update(&mut cx, |v, _, cx| {
+            let wt = |path: &str, branch: &str, head: &str, is_main| gitvolt_graph::GraphWorktree {
+                path: path.into(),
+                branch: Some(branch.into()),
+                head: Some(head.into()),
+                is_main,
+                locked: false,
+                in_progress: None,
+            };
+            v.tabs[0].worktree = "/work/ferry".into();
+            let g = std::rc::Rc::get_mut(v.tabs[0].graph.as_mut().unwrap()).unwrap();
+            g.worktrees = vec![
+                wt("/work/ferry", "refs/heads/main", "a1", true),
+                wt("/work/ferry-lights", "refs/heads/feature/lights", "b2", false),
+            ];
+            // A tab of it already shows that worktree: the switch goes there, with nothing to reload.
+            let mut twin = crate::app::Tab::new(1 | (1 << 20), "ferry-lights".into(), cx);
+            twin.worktree = "/work/ferry-lights".into();
+            v.tabs.push(twin);
+            v.checkout_remote("origin", "feature/lights", "c3", cx);
+            assert_eq!(v.tabs[v.active].worktree, "/work/ferry-lights");
+            v.sent.borrow().last().cloned().unwrap()
+        })
+        .unwrap();
+    assert_eq!(sent["params"]["worktree"], "/work/ferry-lights", "{sent}");
+    assert_eq!(
+        sent["params"]["expect"],
+        json!({ "head": "b2", "refs": { "refs/remotes/origin/feature/lights": "c3" } })
+    );
+}

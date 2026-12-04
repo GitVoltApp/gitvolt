@@ -16,7 +16,17 @@ impl GitVolt {
         let api = self.api.clone();
         let read = self.rt.spawn(async move { api.dispatch(Request::LoadState).await });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(state)) = read.await else { return };
+            let state = match crate::app::answer(read.await) {
+                Ok(state) => state,
+                Err(error) => {
+                    this.update(cx, |this, cx| {
+                        this.boot_error = Some(error);
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+            };
             this.update(cx, |this, cx| {
                 this.profile = state["profile"].clone();
                 this.settings = state["settings"].clone();

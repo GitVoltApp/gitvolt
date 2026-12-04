@@ -898,44 +898,11 @@ impl GitVolt {
         self.write(w.origin(origin), cx);
     }
 
-    /// Switch worktree…: the palette's picker of the others.
+    /// Switch worktree…: the repository field's menu of the worktrees, at the field (`openRepoMenu`).
     pub(crate) fn choose_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get(self.active) else { return };
-        let Some(g) = tab.graph.clone() else { return };
-        let main = g.worktrees.iter().find(|w| w.is_main).map_or(String::new(), |w| w.path.clone());
-        let this = cx.weak_entity();
-        let entries = g
-            .worktrees
-            .iter()
-            .filter(|w| w.path != tab.worktree)
-            .map(|w| {
-                let (weak, path) = (this.clone(), w.path.clone());
-                crate::palette::Entry {
-                    group: crate::palette::PaletteGroup::Choice,
-                    label: worktree_shown(&main, &w.path).into(),
-                    detail: Some(
-                        w.branch
-                            .as_deref()
-                            .map_or("detached".to_string(), |b| b.trim_start_matches("refs/heads/").to_string())
-                            .into(),
-                    ),
-                    run: Rc::new(move |_, cx| {
-                        let path = path.clone();
-                        weak.update(cx, |v, cx| v.switch_worktree(path, cx)).ok();
-                    }),
-                    alt: None,
-                }
-            })
-            .collect();
-        self.choose(
-            crate::palette::Choices {
-                title: "Switch worktree".into(),
-                placeholder: "Switch this tab to a worktree".into(),
-                entries,
-            },
-            window,
-            cx,
-        );
+        let rows = crate::app::repo_menu(self, &cx.weak_entity());
+        let options = crate::ui::menu::OpenOptions { label: Some("Worktrees".into()), ..Default::default() };
+        crate::ui::menu::open_below("toolbar.repo", rows, options, window, cx);
     }
 
     /// Switch to: this tab's worktree becomes `path` (its WIP, commit box and Undo).

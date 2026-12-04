@@ -35,8 +35,12 @@ pub(crate) struct PageState {
     selected: Option<String>,
     preview: Option<(String, Value)>,
     asked: String,
-    /// A row or rule being dragged.
+    /// A row or rule being dragged: its group (or `rule`) and where it is now.
     pub(crate) drag: Option<(&'static str, usize)>,
+    /// Where it started, and a rule's preset.
+    pub(crate) drag_from: (usize, String),
+    /// A drag moved something: the release's click doesn't also select it.
+    pub(crate) swallow_click: bool,
     /// A new preset's Name takes the keyboard when it's drawn (`focusName`).
     focus_name: Option<String>,
 }
@@ -683,8 +687,7 @@ fn rule_row(
                     MouseButton::Left,
                     cx.listener(move |v, _, _, cx| {
                         cx.stop_propagation();
-                        v.settings_ui.presets.drag = Some(("rule", i));
-                        let _ = &drag_pid;
+                        v.start_preset_drag("rule", i, &drag_pid);
                     }),
                 )
                 .child(icon("grip-vertical", 14., theme::text_secondary())),
@@ -694,10 +697,21 @@ fn rule_row(
         )
         .into_any_element()
     };
-    let key_pid = pid.to_string();
+    let (key_pid, press_pid) = (pid.to_string(), pid.to_string());
     crate::ui::anchor(
         format!("bp-rule:{i}"),
         div()
+            // A press anywhere on it but its controls drags it, as its grip does (`useSortable`'s item).
+            .when(!read_only, |d| {
+                d.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |v, _, window, cx| {
+                        if !window.default_prevented() && !crate::ui::menu::is_open(cx) {
+                            v.start_preset_drag("rule", i, &press_pid);
+                        }
+                    }),
+                )
+            })
             // Alt+↑/↓ anywhere in it moves it, and the keyboard goes to its grip at its new place.
             .when(!read_only, |d| {
                 d.on_key_down(cx.listener(move |v, e: &KeyDownEvent, window, cx| {
@@ -753,6 +767,7 @@ fn rule_row(
                         .text_color(theme::text_secondary())
                         .cursor_pointer()
                         .hover(|d| d.bg(theme::hover_row()).text_color(theme::text_selected()))
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                         .on_click(cx.listener(move |v, _, _, cx| {
                             let pid2 = pid2.clone();
                             v.preset_edit(
@@ -812,7 +827,21 @@ fn list_row(
             .cursor_pointer()
             .when(selected, |d| d.bg(theme::selected_row()))
             .when(!selected, |d| d.hover(|d| d.bg(theme::hover_row())))
+            // A press anywhere on it but its tick drags it, as its grip does (`useSortable`'s item).
+            .when_some(group_index, |d, (g, i, _)| {
+                d.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |v, _, window, cx| {
+                        if !window.default_prevented() && !crate::ui::menu::is_open(cx) {
+                            v.start_preset_drag(g, i, "");
+                        }
+                    }),
+                )
+            })
             .on_click(cx.listener(move |v, _, _, cx| {
+                if std::mem::take(&mut v.settings_ui.presets.swallow_click) {
+                    return;
+                }
                 v.settings_ui.presets.selected = Some(sel_id.clone());
                 cx.notify();
             }))
@@ -832,7 +861,7 @@ fn list_row(
                             MouseButton::Left,
                             cx.listener(move |v, _, _, cx| {
                                 cx.stop_propagation();
-                                v.settings_ui.presets.drag = Some((g, i));
+                                v.start_preset_drag(g, i, "");
                             }),
                         )
                         .child(icon("grip-vertical", 14., theme::text_secondary())),
@@ -871,6 +900,7 @@ fn list_row(
                 div()
                     .id(ElementId::Name(format!("bp-tick-{id}").into()))
                     .flex_none()
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .on_click(cx.listener(move |v, _, _, cx| {
                         cx.stop_propagation();
                         v.preset_set_cycle(&e2, !tick, cx);
@@ -1393,10 +1423,42 @@ impl GitVolt {
         self.preset_edit(id, move |p| p["scope"] = json!(scope), cx);
     }
 
+    fn start_preset_drag(&mut self, group: &'static str, i: usize, pid: &str) {
+        let page = &mut self.settings_ui.presets;
+        (page.drag, page.drag_from, page.swallow_click) = (Some((group, i)), (i, pid.to_string()), false);
+    }
+
+    /// Esc in a drag that's moved something: it goes back where it started.
+    pub(crate) fn cancel_preset_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        let page = &mut self.settings_ui.presets;
+        let Some((g, at)) = page.drag.filter(|d| d.1 != page.drag_from.0) else { return false };
+        let (from, pid) = page.drag_from.clone();
+        (page.drag, page.swallow_click) = (None, true);
+        if g == "rule" {
+            self.preset_edit(
+                &pid,
+                move |p| {
+                    if let Some(l) = p["rules"].as_array_mut().filter(|l| at < l.len() && from < l.len()) {
+                        let r = l.remove(at);
+                        l.insert(from, r);
+                    }
+                },
+                cx,
+            );
+        } else {
+            self.preset_move(g, at, from, cx);
+        }
+        cx.notify();
+        true
+    }
+
     fn bp_list_drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
         let Some((g, from)) = self.settings_ui.presets.drag.filter(|d| d.0 != "rule") else { return };
         if e.pressed_button != Some(MouseButton::Left) {
             self.settings_ui.presets.drag = None;
+            return;
+        }
+        if crate::ui::menu::is_open(cx) {
             return;
         }
         let entries = preset_list(&self.settings, &self.repo_doc());
@@ -1419,6 +1481,10 @@ impl GitVolt {
         let Some(("rule", from)) = self.settings_ui.presets.drag else { return };
         if e.pressed_button != Some(MouseButton::Left) {
             self.settings_ui.presets.drag = None;
+            return;
+        }
+        // A select's list opened by the press is the pointer's now.
+        if crate::ui::menu::is_open(cx) {
             return;
         }
         let ui = crate::ui::Ui::get(cx);
@@ -1564,6 +1630,40 @@ mod tests {
         cx.run_until_parked();
         let selected = window.read_with(&cx, |v, _| v.settings_ui.presets.selected.clone()).unwrap();
         assert_eq!(selected.as_deref(), Some("p-b"), "the one above, not the current one");
+    }
+
+    #[gpui::test]
+    fn a_preset_drags_from_its_row_and_esc_puts_it_back(cx: &mut TestAppContext) {
+        use crate::settings::test_support::open_on;
+        let (window, mut cx, _rt) = open_on("branch-presets", two(), json!({}), cx);
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.settings_ui.presets.selected = Some("p-b".into());
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let selected =
+            |cx: &mut VisualTestContext| window.read_with(cx, |v, _| v.settings_ui.presets.selected.clone()).unwrap();
+        let drag = |from: &str, to: &str, esc: bool, cx: &mut VisualTestContext| {
+            let at = |name: &str, cx: &mut VisualTestContext| {
+                let b = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor(&format!("bp-item:{name}"))).expect("drawn");
+                point(b.left() + px(60.), b.center().y)
+            };
+            let (from, to) = (at(from, cx), at(to, cx));
+            cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+            if esc {
+                cx.simulate_keystrokes("escape");
+            }
+            cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        };
+        drag("Alpha", "Beta", false, &mut cx);
+        assert_eq!(ids(&window, &mut cx), ["p-b", "p-a"]);
+        assert_eq!(selected(&mut cx).as_deref(), Some("p-b"), "the release doesn't select it");
+        drag("Alpha", "Beta", true, &mut cx);
+        assert_eq!(ids(&window, &mut cx), ["p-b", "p-a"], "Esc puts it back");
+        assert!(window.read_with(&cx, |v, _| v.settings_ui.open).unwrap(), "Settings stays open");
     }
 
     #[gpui::test]

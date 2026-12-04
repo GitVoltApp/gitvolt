@@ -144,18 +144,28 @@ impl GitVolt {
         self.write(w, cx);
     }
 
-    /// Ctrl+Z: in the WIP's list or its diff, the staging log's; else the journal's.
-    pub(crate) fn undo_key(&mut self, redo: bool, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get(self.active) else { return };
-        let target = tab.write_target();
+    /// Ctrl+Z / Ctrl+Shift+Z before the app's Undo and Redo, which are the journal's: the rebase editor's are its plan's,
+    /// and in the WIP's list or its diff they're the staging log's; with another file open, nothing (web: the rebase
+    /// editor's keys, `stagingKeys`, `ownsUndo`).
+    pub(crate) fn own_undo_key(&mut self, combo: &str, cx: &mut Context<Self>) -> bool {
+        let redo = if combo == crate::commands::resolve_chord("Mod+Z") {
+            false
+        } else if combo == crate::commands::resolve_chord("Mod+Shift+Z") {
+            true
+        } else {
+            return false;
+        };
+        let Some(tab) = self.tabs.get(self.active) else { return false };
+        if tab.rebase_shown().is_some() {
+            self.rebase_undo(!redo, cx);
+            return true;
+        }
         let has_diff = tab.diff.is_some();
         if let Some(ctx) = self.staging_ctx() {
-            return self.staging_undo(&ctx, redo, cx);
+            self.staging_undo(&ctx, redo, cx);
+            return true;
         }
-        if has_diff {
-            return;
-        }
-        if redo { self.redo(target, Origin::None, cx) } else { self.undo(target, Origin::None, cx) }
+        has_diff
     }
 
     /// The keyboard's in the WIP's file list or the diff of its row.

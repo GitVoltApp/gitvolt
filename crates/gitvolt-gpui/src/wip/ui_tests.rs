@@ -142,7 +142,7 @@ fn stage_all_sends_the_core_its_request_and_the_answer_moves_the_lists(cx: &mut 
 #[gpui::test]
 fn a_click_on_a_rows_stage_button_stages_that_file(cx: &mut TestAppContext) {
     let (window, mut cx, _rt) = wip_window(cx, &[("a.txt", "M")], &[]);
-    window.update(&mut cx, |v, _, cx| v.with_files(cx, |f| f.set_mode(ListMode::Path))).unwrap();
+    window.update(&mut cx, |v, _, cx| v.set_list_prefs(Some(ListMode::Path), None, cx)).unwrap();
     cx.run_until_parked();
     // The first row of the Unstaged list, its Stage File at the panel's right edge. The panel's top:
     // bars 108 + header 37 + the view bar ~36 + the head 26 + the tool line 25.

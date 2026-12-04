@@ -402,11 +402,8 @@ impl GitVolt {
     pub(crate) fn mr_dock_width(&self, room: f32) -> Option<f32> {
         let t = self.tabs.get(self.active)?;
         t.forge.open_mr?;
-        if self.prefs["flyoutDock"]["docked"].as_bool() != Some(true)
-            || !can_dock(room)
-            || t.diff.is_some()
-            || t.history.is_some()
-        {
+        // Docked, it's a pane beside an open file too; File History takes the centre whole.
+        if self.prefs["flyoutDock"]["docked"].as_bool() != Some(true) || !can_dock(room) || t.history.is_some() {
             return None;
         }
         Some(dock_width(self.prefs["flyoutDock"]["width"].as_f64().map(|w| w as f32), room))
@@ -441,8 +438,9 @@ pub(crate) fn mr_flyout(
     let tab = t.id;
     let number = t.forge.open_mr?;
     let kind = t.forge.kind.unwrap_or(ForgeKind::GitLab);
-    if t.diff.is_some() || t.history.is_some() {
-        // A file on top: the view waits under it.
+    let docked = this.mr_dock_width(room).is_some();
+    if t.history.is_some() || (t.diff.is_some() && !docked) {
+        // A file on top of a floating view: it waits under it.
         return None;
     }
     let r = mr_ref(kind, number);
@@ -453,7 +451,6 @@ pub(crate) fn mr_flyout(
     let stale = super::store::stale_text(&t.forge, super::poll::now_ms());
     let refreshing = t.forge.refreshing.contains(&Refreshing::Mr(number));
     let dock_pref = this.prefs["flyoutDock"]["docked"].as_bool() == Some(true);
-    let docked = this.mr_dock_width(room).is_some();
     let width = if docked {
         this.mr_dock_width(room).unwrap_or(DOCK_DEFAULT)
     } else {
@@ -654,30 +651,64 @@ pub(crate) fn mr_flyout(
             .child(crate::ui::anchor(format!("{}mr", crate::ui::toast::FLYOUT_HEAD), head))
             .child(crate::ui::arm::bounds("mr-body", body))
             .children(bar)
-            .child(
-                div()
-                    .id("mr-resize")
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right(px(-3.))
-                    .w(px(6.))
-                    .cursor(CursorStyle::ResizeLeftRight)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |v, e: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            if e.click_count == 2 {
-                                v.mr_set_width(None, docked, cx);
-                                return;
-                            }
-                            v.mr_drag = Some((e.position.x.as_f32(), width, docked));
-                        }),
-                    ),
-            ),
+            .child(flyout_resizer("mr-resize", width, docked, room, this, cx)),
     )
     .into_any_element();
     Some((frame, docked))
+}
+
+/// A flyout's right edge (`.flyout-resize`): a drag fits the width to `room` as it goes, a double click resets it, and a
+/// press gives it the keyboard: ←/→ 16 px, Enter the default.
+pub(crate) fn flyout_resizer(
+    id: &'static str,
+    width: f32,
+    docked: bool,
+    room: f32,
+    this: &GitVolt,
+    cx: &mut Context<GitVolt>,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right(px(-3.))
+        .w(px(6.))
+        .cursor(CursorStyle::ResizeLeftRight)
+        .track_focus(&this.edge_focus[2])
+        .focus_visible(|d| d.border_2().border_color(theme::focus_outline()))
+        .on_key_down(cx.listener(move |v, e: &KeyDownEvent, _, cx| {
+            let k = &e.keystroke;
+            if k.modifiers.modified() {
+                return;
+            }
+            match k.key.as_str() {
+                "enter" => v.mr_set_width(None, docked, cx),
+                "left" | "right" => {
+                    let step = if k.key == "right" { 16. } else { -16. };
+                    v.mr_set_width(Some((width + step).round().clamp(FLYOUT_MIN, FLYOUT_MAX)), docked, cx);
+                }
+                _ => return,
+            }
+            cx.stop_propagation();
+        }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |v, e: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                window.focus(&v.edge_focus[2], cx);
+                if e.click_count == 2 {
+                    v.mr_set_width(None, docked, cx);
+                    return;
+                }
+                v.mr_drag = Some((e.position.x.as_f32(), width, docked, room));
+            }),
+        )
+}
+
+/// A dragged edge's width, fitted as the view will show it (`FlyoutHost`'s `fit`).
+pub(crate) fn fitted_width(px: f32, docked: bool, room: f32) -> f32 {
+    if docked { dock_width(Some(px), room) } else { flyout_width(Some(px), room) }
 }
 
 /// The body's scrollbar: the thumb where it is. The wheel moves the body; the thumb says where.

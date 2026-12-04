@@ -68,7 +68,19 @@ fn tab_element(
                 this.strip_press(format!("tab:{}", t.state_id), Some(i), e.position.x.as_f32());
             }),
         )
-        .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, _, cx| this.close_tab(i, cx)))
+        // Closes on the release, on the tab it went down on.
+        .on_mouse_down(MouseButton::Middle, {
+            let id = tab.state_id.clone();
+            cx.listener(move |this, _, _, _| this.strip_ui.middle = Some(id.clone()))
+        })
+        .on_mouse_up(MouseButton::Middle, {
+            let id = tab.state_id.clone();
+            cx.listener(move |this, _, _, cx| {
+                if this.strip_ui.middle.take().as_ref() == Some(&id) {
+                    this.close_tab(i, cx);
+                }
+            })
+        })
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, e: &MouseDownEvent, window, cx| {

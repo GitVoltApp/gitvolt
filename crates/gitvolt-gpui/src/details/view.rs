@@ -40,9 +40,9 @@ pub(crate) fn segment_with_icon(
         .when(!narrow, |d| d.child(label))
 }
 
-/// The panel width at or under which the toolbars' buttons drop their words for their icons (the web's
-/// `@container (max-width: 330px)`).
-pub(crate) const NARROW_TOOLBAR: f32 = 330.;
+/// The panel width at or under which the toolbars' buttons drop their words for their icons: the web's
+/// `@container (max-width: 330px)` is on the toolbar's content box, inside its 12 px sides.
+pub(crate) const NARROW_TOOLBAR: f32 = 330. + 2. * 12.;
 
 pub(crate) fn segment(
     id: impl Into<ElementId>,
@@ -212,7 +212,7 @@ fn files_view(
                 .child(div().text_color(theme::status_added()).child(format!("+{}", files.added)))
                 .child(div().text_color(theme::status_deleted()).child(format!("−{}", files.deleted))),
         );
-    let mode = files.mode;
+    let (mode, by_status) = (files.mode, files.by_status);
     // The layout switches once the whole tree is here (or its error is): until then the list stays as it was, under a
     // line once it's slow, so there's never a half-switched list.
     let all_on = all_files && files.commit.is_some() && (files.tree.is_some() || files.tree_error.is_some());
@@ -258,18 +258,8 @@ fn files_view(
         }
         ListMode::Path => tip(
             "Sort by status, then path",
-            lead_button("sort-status", "arrow-down-wide-narrow", "Sort by status", files.by_status, true).on_click(
-                cx.listener(|this, _, _, cx| {
-                    if let Some(tab) = this.tabs.get_mut(this.active) {
-                        tab.sort_by_status = !tab.sort_by_status;
-                        let on = tab.sort_by_status;
-                        this.with_files(cx, |f| {
-                            f.by_status = on;
-                            f.rebuild();
-                        });
-                    }
-                }),
-            ),
+            lead_button("sort-status", "arrow-down-wide-narrow", "Sort by status", files.by_status, true)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_list_prefs(None, Some(!by_status), cx))),
         ),
     };
     let tools = div()
@@ -285,13 +275,13 @@ fn files_view(
             tip(
                 PATH_TIP,
                 segment_with_icon("list-path", "list", "Path", mode == ListMode::Path, narrow)
-                    .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Path)))),
+                    .on_click(cx.listener(|this, _, _, cx| this.set_list_prefs(Some(ListMode::Path), None, cx))),
             )
             .into_any_element(),
             tip(
                 TREE_TIP,
                 segment_with_icon("list-tree", "list-tree", "Tree", mode == ListMode::Tree, narrow)
-                    .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Tree)))),
+                    .on_click(cx.listener(|this, _, _, cx| this.set_list_prefs(Some(ListMode::Tree), None, cx))),
             )
             .into_any_element(),
         ]))
@@ -791,6 +781,8 @@ pub(crate) fn details_panel(
         commit_view(c, commit_h, tab.message_edit.as_ref().map(|e| (e, tab.id)), editable, buttons, window, cx)
     });
     let split = tab.commit.as_ref().filter(|_| tab.compare.is_none()).map(|_| split_resizer(height, header, cx));
+    let details_error = tab.shown_error(&tab.details_error).filter(|_| tab.commit.is_none()).cloned().map(read_error);
+    let files_error = tab.shown_error(&tab.files_error).filter(|_| tab.files.is_none()).cloned().map(read_error);
     let compare = tab.compare.as_ref().map(|c| crate::selection::compare_header(tab, c, cx));
     let multi = tab.multi_ids().map(|rows| crate::selection::multi_summary(tab, rows, cx));
     Some(
@@ -807,12 +799,19 @@ pub(crate) fn details_panel(
             .border_color(theme::section_border())
             .children(compare)
             .children(commit)
+            .children(details_error)
             .children(split)
             .children(multi)
             .children(files)
+            .children(files_error)
             .child(details_resizer(width, &v.edge_focus[1], cx))
             .into_any_element(),
     )
+}
+
+/// A read of the panel's that failed, where what it read would be (`.details-error`, `.file-section-status`).
+pub(crate) fn read_error(text: SharedString) -> Div {
+    div().flex_none().px(px(12.)).py(px(6.)).text_color(theme::text_secondary()).child(text)
 }
 
 /// The panel's resizer, on its left edge.

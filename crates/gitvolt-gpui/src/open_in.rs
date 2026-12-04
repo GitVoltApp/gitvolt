@@ -278,6 +278,8 @@ fn browser_opener(list: &[Opener]) -> Option<&Opener> {
 #[derive(Default)]
 pub(crate) struct OpenIn {
     pub(crate) openers: Option<Rc<Vec<Opener>>>,
+    /// Why the first listing failed: the menus say so in place of "Looking for editors…".
+    pub(crate) error: Option<String>,
     /// The menu is open, on this row.
     pub(crate) menu: Option<usize>,
     toggle: Rc<Cell<Bounds<Pixels>>>,
@@ -306,12 +308,15 @@ impl GitVolt {
             .rt
             .spawn(async move { api.dispatch(Request::ListOpenersFor { repo: crate::app::core_repo(repo) }).await });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(v)) = read.await else { return };
+            let answer = read.await;
             this.update(cx, |this, cx| {
-                if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) {
-                    tab.open_in.openers = Some(Rc::new(openers_of(&v)));
-                    cx.notify();
+                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                match answer {
+                    Ok(Ok(v)) => (tab.open_in.openers, tab.open_in.error) = (Some(Rc::new(openers_of(&v))), None),
+                    Ok(Err(e)) => tab.open_in.error = Some(e.message),
+                    Err(e) => tab.open_in.error = Some(e.to_string()),
                 }
+                cx.notify();
             })
             .ok();
         })
@@ -475,6 +480,26 @@ impl GitVolt {
     }
 }
 
+/// What an Open in ▸ list shows before it has openers: the error the listing failed with, or that it's looking
+/// (`openInSubmenuRows`).
+pub(crate) fn openers_status(id: &str, error: Option<&str>) -> crate::ui::menu::MenuRow {
+    let (row, label, glyph, why) = match error {
+        Some(e) => (
+            "openers.error",
+            "Couldn't list editors".to_string(),
+            "circle-alert",
+            format!("Couldn't list editors: {e}"),
+        ),
+        None => (
+            id,
+            "Looking for editors…".to_string(),
+            "loader-circle",
+            "Still looking for the installed editors".to_string(),
+        ),
+    };
+    crate::ui::menu::MenuRow::action(row.to_string(), label, glyph, why.clone(), |_, _| {}).disabled(why)
+}
+
 /// The split button: "Open in <default>" and the toggle of its menu. Nothing until the openers are
 /// listed, or when none were found.
 pub(crate) fn open_in_button(tab: &Tab, last: Option<&str>, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
@@ -623,6 +648,22 @@ pub(crate) fn open_in_menu(tab: &Tab, cx: &mut Context<GitVolt>) -> Option<impl 
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn a_failed_listing_says_so_where_the_editors_would_be() {
+        let shown = |row: crate::ui::menu::MenuRow| match row {
+            crate::ui::menu::MenuRow::Action(a) => (a.label.to_string(), a.disabled.map(|d| d.to_string())),
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            shown(openers_status("open.loading", Some("no session bus"))),
+            ("Couldn't list editors".into(), Some("Couldn't list editors: no session bus".into()))
+        );
+        assert_eq!(
+            shown(openers_status("open.loading", None)),
+            ("Looking for editors…".into(), Some("Still looking for the installed editors".into()))
+        );
+    }
 
     fn opener(id: &str, kind: &str) -> Opener {
         Opener { id: id.into(), name: id.to_uppercase(), kind: kind.into() }

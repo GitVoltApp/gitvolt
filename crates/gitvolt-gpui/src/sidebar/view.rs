@@ -145,6 +145,9 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
     let specs = this.side_specs(&panels);
     let heights = layout_panels((body_h - FILTER_H - 5.).max(0.), &specs);
     let targets = divider_targets(&specs);
+    // What's on screen of every open panel: a divider's press makes it their weights, so only its two panels move.
+    let shown: Rc<Vec<(SectionKind, f32)>> =
+        Rc::new(panels.iter().zip(&heights).filter(|(p, _)| !p.collapsed).map(|(p, h)| (p.kind, *h)).collect());
     let sidebar_right = width + 6.;
     let mut stack = div().relative().flex().flex_col().flex_1().min_h_0().overflow_hidden();
     // The dividers go over every panel (`.sb-divider`'s z-index): where one meets a header or a row, a press there drags.
@@ -383,6 +386,7 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
         bottom += height;
         if let Some(j) = targets[p] {
             let (up_h, low_h) = (heights[p], heights[j]);
+            let shown = shown.clone();
             dividers.push(
                 div()
                     .id(("side-divider", p))
@@ -398,6 +402,7 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                         MouseButton::Left,
                         cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
+                            this.side_weights.extend(shown.iter().copied());
                             if e.click_count == 2 {
                                 // A double click evens these two out again.
                                 let upper = ((up_h + low_h) / 2.).round();
@@ -410,7 +415,6 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                                 }
                                 return;
                             }
-                            // What's on screen becomes every open panel's weight, so the drag moves only these two.
                             this.side_drag =
                                 SideDrag::Divider { y: e.position.y.as_f32(), upper: p, lower: j, up_h, low_h };
                             cx.notify();

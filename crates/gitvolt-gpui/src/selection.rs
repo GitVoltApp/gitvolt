@@ -442,6 +442,8 @@ impl GitVolt {
             }
         };
         tab.compare = Some(compare);
+        tab.files_error = None;
+        let key = tab.panel_key();
         cx.notify();
         if cfg!(test) {
             return;
@@ -453,14 +455,21 @@ impl GitVolt {
         cx.spawn(async move |this, cx| {
             let answer = done.await;
             this.update(cx, |this, cx| {
-                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo).filter(|t| t.compare.is_some()) else {
+                // Another compare since: its own read shows it.
+                let Some(tab) =
+                    this.tabs.iter_mut().find(|t| t.id == repo).filter(|t| t.compare.is_some() && t.panel_key() == key)
+                else {
                     return;
                 };
-                let Ok(Ok(files)) = answer else {
-                    if reopen.is_some() {
-                        tab.diff = None;
+                let files = match crate::app::answer(answer) {
+                    Ok(files) => files,
+                    Err(error) => {
+                        if reopen.is_some() {
+                            tab.diff = None;
+                        }
+                        tab.files_error = key.map(|k| (k, error));
+                        return cx.notify();
                     }
-                    return cx.notify();
                 };
                 let count = |k: &str| files[k].as_u64().unwrap_or(0) as u32;
                 let mut list = Files::new(
@@ -468,7 +477,8 @@ impl GitVolt {
                     count("added"),
                     count("deleted"),
                 );
-                list.by_status = tab.sort_by_status;
+                list.follow_prefs(&this.prefs);
+                list.recall_folders(this.folder_memory.get(&tab.repo_path));
                 if let Some(Compare { to: CompareTo::Commit(to), .. }) = &tab.compare {
                     list.commit = Some(to.clone());
                 }

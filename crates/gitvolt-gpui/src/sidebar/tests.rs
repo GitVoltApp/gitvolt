@@ -251,6 +251,10 @@ fn the_sidebars_edge_takes_the_arrows_home_end_and_enter(cx: &mut gpui::TestAppC
             v.details_w = 400.;
             v.edge_key(Edge::Details, &Keystroke::parse("left").unwrap(), cx);
             assert_eq!(v.details_w, 416.);
+            // Its widest leaves the centre 320 px of what's right of the sidebar.
+            v.details_room = 800.;
+            v.edge_key(Edge::Details, &Keystroke::parse("end").unwrap(), cx);
+            assert_eq!(v.details_w, 480.);
         })
         .unwrap();
 }
@@ -357,6 +361,22 @@ fn the_menu_key_and_shift_f10_open_the_active_rows_menu_under_it(cx: &mut gpui::
     cx.simulate_keystrokes("ctrl-shift-f10");
     assert!(!cx.update(|_, cx| crate::ui::menu::is_open(cx)), "a chord isn't the menu key");
     let _ = window;
+}
+
+/// H on a branch's row is its eye: it hides it (the profile's picks change), and the keyboard stays in the sidebar.
+#[gpui::test]
+fn h_on_a_row_hides_its_branch_as_the_eye_does(cx: &mut gpui::TestAppContext) {
+    use gpui::Modifiers;
+    let (window, mut cx, _rt) = with_sidebar(cx);
+    window.update(&mut cx, |v, _, _| v.profile = json!({})).unwrap();
+    let dev = row_at("refs/heads/dev", &mut cx);
+    cx.simulate_click(dev, Modifiers::none());
+    let picks = |cx: &mut gpui::VisualTestContext| window.read_with(cx, |v, _| v.profile["repos"].clone()).unwrap();
+    let before = picks(&mut cx);
+    cx.simulate_keystrokes("h");
+    assert_ne!(picks(&mut cx), before, "hidden");
+    let keys = window.read_with(&cx, |v, _| v.tabs[0].side.keys).unwrap();
+    assert_eq!(keys, Some(SectionKind::Local));
 }
 
 #[gpui::test]
@@ -591,4 +611,23 @@ fn a_file_a_commit_deleted_offers_delete_rather_than_restore(cx: &mut gpui::Test
         kept.tooltip.as_ref(),
         "Write docs/ferry.md as it is in cccccc into the working tree, unstaged (you can undo this)"
     );
+}
+
+#[gpui::test]
+fn a_press_on_a_menu_leaves_the_keyboard_where_it_was_opened_from(cx: &mut gpui::TestAppContext) {
+    use crate::ui::menu::MenuRow;
+    use gpui::{Modifiers, point, px};
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 3);
+    cx.run_until_parked();
+    window
+        .update(&mut cx, |v, window, cx| {
+            v.tabs[0].side.keys = Some(SectionKind::Local);
+            let rows = vec![MenuRow::action("t.row", "A row", "x", "Off", |_, _| {}).disabled("Off")];
+            crate::ui::menu::open_context(rows, point(px(600.), px(400.)), window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| crate::ui::menu::is_open(cx)));
+    cx.simulate_click(point(px(630.), px(412.)), Modifiers::none());
+    window.read_with(&cx, |v, _| assert_eq!(v.tabs[0].side.keys, Some(SectionKind::Local))).unwrap();
 }

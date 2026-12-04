@@ -200,10 +200,14 @@ impl GitVolt {
         cx.notify();
     }
 
-    /// Closes and clears: the dimming goes with the query.
+    /// Closes and clears: the dimming goes with the query. The graph's takes the keyboard back to the graph.
     fn close_find(&mut self, cx: &mut Context<Self>) {
         let focus = self.focus.clone();
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        if tab.diff.is_none() && tab.history.is_none() {
+            tab.keys = crate::app::KeyArea::Graph;
+            tab.side.keys = None;
+        }
         tab.find.clear();
         if let Some(diff) = tab.diff.as_mut() {
             diff.found = Rc::new(Vec::new());
@@ -918,5 +922,24 @@ mod tests {
         assert!(is_full_hash(&"0".repeat(64)));
         assert!(!is_full_hash("abc"));
         assert!(!is_full_hash(&"g".repeat(40)));
+    }
+
+    #[gpui::test]
+    fn esc_in_find_gives_the_keyboard_to_the_graph(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 3);
+        window
+            .update(&mut cx, |v, window, cx| {
+                v.tabs[0].keys = crate::app::KeyArea::Files;
+                v.open_find(window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        window
+            .read_with(&cx, |v, _| {
+                assert!(!v.tabs[0].find.open);
+                assert_eq!(v.tabs[0].keys, crate::app::KeyArea::Graph);
+            })
+            .unwrap();
     }
 }

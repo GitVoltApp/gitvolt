@@ -613,6 +613,11 @@ impl Tab {
         self.merge_shown().is_some_and(MergeTool::dirty)
     }
 
+    /// Unsaved edits to its open file, or an unsaved merge: closing the tab or GitVolt asks first.
+    pub(crate) fn unsaved(&self) -> bool {
+        self.diff.as_ref().is_some_and(|d| d.editing_dirty()) || self.merge_dirty()
+    }
+
     /// Unsaved merge work on this file (the WIP row's actions wait for it).
     pub(crate) fn merge_dirty_on(&self, path: &str) -> bool {
         self.merge_shown().is_some_and(|m| m.path == path && m.dirty())

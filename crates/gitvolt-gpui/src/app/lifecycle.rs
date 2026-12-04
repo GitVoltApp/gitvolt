@@ -193,6 +193,7 @@ impl GitVolt {
         tab.loading = true;
         let api = self.api.clone();
         let worktree = tab.worktree.clone();
+        let asked = worktree.clone();
         let limit = tab.limit.unwrap_or_else(|| commit_limit(&self.settings));
         let (view, pin) = self.graph_options(repo);
         let read = self.rt.spawn(async move {
@@ -218,6 +219,11 @@ impl GitVolt {
             this.update(cx, |this, cx| {
                 let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
                 tab.loading = false;
+                // Read for the worktree the tab showed before a switch: dropped, and read again for this one.
+                if tab.worktree != asked {
+                    tab.again = false;
+                    return this.reload(repo, cx);
+                }
                 if tab.first_graph_at.is_none() {
                     tab.first_graph_at = Some(std::time::Instant::now());
                     if tab.last_fetch.is_none() {
@@ -226,6 +232,7 @@ impl GitVolt {
                 }
                 let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
                 let was_wip = tab.is_wip_selected();
+                let was_selected = tab.selected.is_some();
                 let mut took_wip_place: Option<usize> = None;
                 match result {
                     Ok(Ok((graph, sections, raw))) => {
@@ -296,12 +303,28 @@ impl GitVolt {
                         this.after_stop(repo, cx);
                         this.remap_picks(repo, &before, cx);
                     }
+                    // The active worktree is gone (removed elsewhere): the tab falls back to the main one, saved so.
+                    Ok(Err(e))
+                        if !tab.worktree.is_empty()
+                            && tab.worktree != tab.repo_path
+                            && e.message.ends_with(WORKTREE_GONE) =>
+                    {
+                        tab.worktree = tab.repo_path.clone();
+                        tab.again = false;
+                        let main = tab.worktree.clone();
+                        this.load_journal(repo, main, cx);
+                        this.save_tabs(cx);
+                        return this.reload(repo, cx);
+                    }
                     Ok(Err(e)) => tab.error = Some(e.message.into()),
                     Err(e) => tab.error = Some(e.to_string().into()),
                 }
+                let active = this.tabs.get(this.active).is_some_and(|t| t.id == repo);
                 let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
-                // A WIP row that's gone (the last change committed) leaves the panel with it; a commit
-                // that's gone (undone) too.
+                // A WIP row that's gone (the last change committed) leaves the panel with it, and its open file
+                // (`clearSelection`); a commit that's gone (undone) too. A commit that took the WIP row's place keeps
+                // the WIP's file open until its own list says where it went (`settle_carry`).
+                let mut carried = None;
                 if (was_wip && !tab.is_wip_selected())
                     || (tab.selected.is_none()
                         && tab.compare.is_none()
@@ -311,12 +334,27 @@ impl GitVolt {
                     tab.selected = None;
                     tab.commit = None;
                     tab.files = None;
+                    if was_selected && tab.history.is_none() {
+                        let wip_file = tab
+                            .diff
+                            .as_ref()
+                            .is_some_and(|d| matches!(d.file.origin, crate::details::Origin::Wip { .. }));
+                        if took_wip_place.is_some() && wip_file && tab.merge.is_none() {
+                            carried = tab.diff.take().map(|d| (d, tab.keys));
+                        }
+                        tab.diff = None;
+                        tab.merge = None;
+                        if tab.keys == super::KeyArea::Diff {
+                            tab.keys = super::KeyArea::Graph;
+                        }
+                    }
                 }
                 let again = std::mem::take(&mut tab.again);
+                // What selects a row acts on the tab in front: one in the background keeps its own until it's shown.
                 let pending = tab
                     .select_after_load
-                    .take_if(|sha| tab.graph.as_ref().is_some_and(|g| g.by_sha.contains_key(sha.as_str())));
-                let wip_row = std::mem::take(&mut tab.reveal_wip)
+                    .take_if(|sha| active && tab.graph.as_ref().is_some_and(|g| g.by_sha.contains_key(sha.as_str())));
+                let wip_row = (active && std::mem::take(&mut tab.reveal_wip))
                     .then(|| {
                         tab.graph.as_ref().and_then(|g| {
                             g.rows.iter().position(|r| r.worktree.as_deref() == Some(tab.worktree.as_str()))
@@ -326,8 +364,15 @@ impl GitVolt {
                 if again {
                     this.reload(repo, cx);
                 }
-                if let Some(row) = took_wip_place.filter(|_| wip_row.is_none() && pending.is_none()) {
+                if let Some(row) = took_wip_place.filter(|_| active && wip_row.is_none() && pending.is_none()) {
                     this.select(row, cx);
+                    if let Some((open, keys)) = carried
+                        && let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo && t.selected == Some(row))
+                    {
+                        tab.carry = tab.graph.as_ref().and_then(|g| g.rows.get(row)).map(|r| r.id.to_string());
+                        tab.diff = Some(open);
+                        tab.keys = keys;
+                    }
                 }
                 if let Some(row) = wip_row {
                     this.select(row, cx);
@@ -348,6 +393,48 @@ impl GitVolt {
             .ok();
         })
         .detach();
+    }
+
+    /// The WIP's file kept open across the commit that took the WIP row's place (`carryToCommit`), once that commit's
+    /// files are read: it moves to the same file there (by either path of a rename), in the same view and at the same
+    /// place, or closes if the commit doesn't change it. Unsaved edits in it ask first; cancelled, it stays open.
+    pub(crate) fn settle_carry(&mut self, repo: u32, id: &str, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        if tab.carry.as_deref() != Some(id) {
+            return;
+        }
+        let wip_open = tab.diff.as_ref().is_some_and(|d| matches!(d.file.origin, crate::details::Origin::Wip { .. }));
+        if !wip_open || self.tabs.get(self.active).is_none_or(|t| t.id != repo) {
+            if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) {
+                tab.carry = None;
+            }
+            return;
+        }
+        let again = id.to_string();
+        if self.ask_unsaved(move |v, cx| v.settle_carry(repo, &again, cx), cx) {
+            return;
+        }
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        tab.carry = None;
+        let Some(open) = tab.diff.as_ref() else { return };
+        let (scroll, md_scroll) = (open.scroll, open.md_scroll);
+        let at = tab
+            .files
+            .as_ref()
+            .filter(|f| f.commit.as_deref() == Some(id))
+            .and_then(|f| f.changes.iter().position(|c| same_file(c, &open.file)));
+        let Some(at) = at else {
+            tab.diff = None;
+            if tab.keys == super::KeyArea::Diff {
+                tab.keys = super::KeyArea::Files;
+            }
+            return cx.notify();
+        };
+        self.open_file(at, cx);
+        if let Some(d) = self.tabs.iter_mut().find(|t| t.id == repo).and_then(|t| t.diff.as_mut()) {
+            d.restore_scroll(scroll, false);
+            d.md_scroll = md_scroll;
+        }
     }
 
     /// The journal's pause, where the operation's status reads it.
@@ -435,15 +522,62 @@ impl GitVolt {
     }
 
     pub(crate) fn close_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix >= self.tabs.len() {
-            return;
+        let Some(id) = self.tabs.get(ix).map(|t| t.state_id.clone()) else { return };
+        self.close_tab_ids(vec![id], None, cx);
+    }
+
+    pub(crate) fn close_other_tabs(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(keep) = self.tabs.get(ix).map(|t| t.state_id.clone()) else { return };
+        let ids = self.tabs.iter().filter(|t| t.state_id != keep).map(|t| t.state_id.clone()).collect();
+        self.close_tab_ids(ids, Some(keep), cx);
+    }
+
+    pub(crate) fn close_tabs_right(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(keep) = self.tabs.get(ix).map(|t| t.state_id.clone()) else { return };
+        let ids = self.tabs.iter().skip(ix + 1).map(|t| t.state_id.clone()).collect();
+        self.close_tab_ids(ids, Some(keep), cx);
+    }
+
+    /// Closes the tabs `ids` (state ids) once their unsaved work is settled. The tab that was active stays so if it's
+    /// still open, else `keep` takes over (`closeMany`).
+    pub(crate) fn close_tab_ids(&mut self, ids: Vec<String>, keep: Option<String>, cx: &mut Context<Self>) {
+        let was = self.tabs.get(self.active).map(|t| t.state_id.clone());
+        let closing = ids.clone();
+        self.guard_tab_close(ids, Rc::new(move |v, cx| v.drop_tabs(&closing, [was.clone(), keep.clone()], cx)), cx);
+    }
+
+    /// Closing tabs `ids` (the ✕, middle-click, Ctrl+W, the tab menu, a group's close): one with unsaved edits or an
+    /// unsaved merge, in the background or not, is shown and asks [Save] [Discard edits] [Cancel]; `go` runs once every
+    /// one is settled (web: `guardTabClose`).
+    pub(crate) fn guard_tab_close(&mut self, ids: Vec<String>, go: crate::write::After, cx: &mut Context<Self>) {
+        let Some(ix) = self.tabs.iter().position(|t| ids.contains(&t.state_id) && t.unsaved()) else {
+            return go(self, cx);
+        };
+        self.set_active_tab(ix, cx);
+        let again = go.clone();
+        if !self.ask_unsaved(move |v, cx| v.guard_tab_close(ids.clone(), again.clone(), cx), cx) {
+            go(self, cx);
         }
-        // A hidden tab's unsaved merge is shown, to be asked about.
-        if ix != self.active && self.tabs[ix].merge_dirty() {
+    }
+
+    /// Closes the tabs `ids` without asking; the first of `active` still open is the active tab after.
+    pub(crate) fn drop_tabs(&mut self, ids: &[String], active: [Option<String>; 2], cx: &mut Context<Self>) {
+        let mut at: Vec<usize> =
+            self.tabs.iter().enumerate().filter(|(_, t)| ids.contains(&t.state_id)).map(|(i, _)| i).collect();
+        // From the right, so each closed tab's index is where Reopen puts it back.
+        at.sort_unstable_by(|a, b| b.cmp(a));
+        for ix in at {
+            self.drop_tab(ix, cx);
+        }
+        let want = active.iter().flatten().find_map(|id| self.tabs.iter().position(|t| &t.state_id == id));
+        if let Some(ix) = want.filter(|ix| *ix != self.active) {
             self.active = ix;
-            cx.notify();
+            self.save_tabs(cx);
         }
-        if ix == self.active && self.ask_unsaved(move |v, cx| v.close_tab(ix, cx), cx) {
+    }
+
+    fn drop_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix >= self.tabs.len() {
             return;
         }
         let tab = self.tabs.remove(ix);
@@ -468,6 +602,10 @@ impl GitVolt {
                 });
             }
         }
+        // A tab on the left closing keeps the active tab the same one.
+        if ix < self.active {
+            self.active -= 1;
+        }
         self.active = self.active.min(self.tabs.len().saturating_sub(1));
         // With no tab open, the Open Repository screen.
         if self.tabs.is_empty() {
@@ -477,27 +615,23 @@ impl GitVolt {
         cx.notify();
     }
 
-    pub(crate) fn close_other_tabs(&mut self, ix: usize, cx: &mut Context<Self>) {
-        for i in (0..self.tabs.len()).rev() {
-            if i != ix {
-                self.close_tab(i, cx);
-            }
-        }
-        self.active = 0;
-    }
-
-    pub(crate) fn close_tabs_right(&mut self, ix: usize, cx: &mut Context<Self>) {
-        for i in (ix + 1..self.tabs.len()).rev() {
-            self.close_tab(i, cx);
-        }
-    }
-
     pub(crate) fn reopen_tab(&mut self, cx: &mut Context<Self>) {
         if let Some(c) = self.closed_tabs.pop() {
             let at = Some(c.index);
             self.open_as(OpenAs { path: c.path, in_tab: None, new_tab: true, alias: c.alias, at, activate: true }, cx);
         }
     }
+}
+
+/// The graph's error for an active worktree that was removed (or never was one of the repository's).
+const WORKTREE_GONE: &str = "is not a worktree of this repository";
+
+/// Whether `a` is `b` under either path of a rename (`sameFile`).
+fn same_file(a: &crate::details::FileChange, b: &crate::details::FileChange) -> bool {
+    [Some(a.path.as_ref()), a.old_path.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(|p| p == b.path.as_ref() || Some(p) == b.old_path.as_deref())
 }
 
 /// Built on a worker, moved to the UI thread once.
@@ -524,6 +658,63 @@ mod tests {
                 assert!(v.tabs[0].again, "one more read, not three");
             })
             .unwrap();
+    }
+
+    /// An open file with typing in it that's not saved.
+    fn unsaved_file(cx: &mut App) -> crate::diff::view::DiffState {
+        let file = crate::details::FileChange {
+            path: "notes.txt".into(),
+            old_path: None,
+            status: 'M',
+            additions: None,
+            deletions: None,
+            old: serde_json::Value::Null,
+            new: serde_json::json!({ "kind": "worktree", "worktree": "/w" }),
+            conflict: None,
+            origin: crate::details::Origin::Wip { worktree: "/w".into(), staged: false },
+        };
+        let mut d = crate::diff::view::DiffState::new(file);
+        let mut e = crate::diff::edit::EditState::new("a\n", None, "h".into(), "/w".into(), cx);
+        e.buffer.replace(None, "b", crate::ui::input::EditKind::Other);
+        d.edit = Some(e);
+        assert!(d.editing_dirty());
+        d
+    }
+
+    /// Closing a tab in the background whose open file isn't saved shows it and asks, as the active one does; Cancel
+    /// closes nothing, and Close others closes every one once it's discarded, back on the tab it was kept for.
+    #[gpui::test]
+    fn closing_a_background_tab_with_unsaved_edits_asks_first(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 0);
+        window
+            .update(&mut cx, |v, _, cx| {
+                for n in [2, 3] {
+                    v.tabs.push(Tab::new(n, format!("tab {n}").into(), cx));
+                }
+                v.tabs[1].diff = Some(unsaved_file(cx));
+                v.close_tab(1, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let state = |cx: &mut VisualTestContext| {
+            window.update(cx, |v, _, cx| (v.tabs.len(), v.active, crate::ui::popover::is_open(cx))).unwrap()
+        };
+        assert_eq!(state(&mut cx), (3, 1, true), "it's shown, and asks");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(state(&mut cx), (3, 1, false), "Cancel closes nothing");
+        // Each close path goes through the same guard: Ctrl+W, the tab menu's three, a group's.
+        window.update(&mut cx, |v, _, cx| v.close_other_tabs(2, cx)).unwrap();
+        cx.run_until_parked();
+        assert_eq!(state(&mut cx), (3, 1, true));
+        // Discard edits arms in place, then goes.
+        for _ in 0..2 {
+            cx.update(|_, cx| crate::ui::popover::age_for_test(cx));
+            let discard = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("popover:discard")).expect("Discard edits");
+            cx.simulate_click(discard.center(), Modifiers::none());
+            cx.run_until_parked();
+        }
+        let left = window.read_with(&cx, |v, _| (v.tabs.len(), v.active, v.tabs[0].id)).unwrap();
+        assert_eq!(left, (1, 0, 3), "the kept tab, active");
     }
 
     #[gpui::test]

@@ -779,8 +779,14 @@ impl GitVolt {
         self.tabs.iter().enumerate().filter(|(_, t)| ids.contains(&t.state_id)).map(|(i, _)| i).collect()
     }
 
-    /// Kept in the tab bar's menu (web: `saveAndCloseGroup`).
+    /// Kept in the tab bar's menu (web: `saveAndCloseGroup`), once its tabs' unsaved work is settled.
     fn save_and_close_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        let ids = self.group_state_ids(id);
+        let id = id.to_string();
+        self.guard_tab_close(ids, std::rc::Rc::new(move |v, cx| v.save_and_close_group_now(&id, cx)), cx);
+    }
+
+    fn save_and_close_group_now(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(g) = self.groups().into_iter().find(|g| g["id"] == id) else { return };
         let tabs: Vec<Value> = self
             .group_id_tabs(id)
@@ -796,13 +802,16 @@ impl GitVolt {
             },
             cx,
         );
-        self.close_group_tabs(id, cx);
+        let was = self.tabs.get(self.active).map(|t| t.state_id.clone());
+        self.drop_tabs(&self.group_state_ids(id), [was, None], cx);
     }
 
     fn close_group_tabs(&mut self, id: &str, cx: &mut Context<Self>) {
-        for i in self.group_id_tabs(id).into_iter().rev() {
-            self.close_tab(i, cx);
-        }
+        self.close_tab_ids(self.group_state_ids(id), None, cx);
+    }
+
+    fn group_state_ids(&self, id: &str) -> Vec<String> {
+        self.group_id_tabs(id).into_iter().filter_map(|i| self.tabs.get(i)).map(|t| t.state_id.clone()).collect()
     }
 
     fn ungroup(&mut self, id: &str, cx: &mut Context<Self>) {

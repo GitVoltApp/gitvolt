@@ -497,27 +497,7 @@ pub(crate) fn create_flyout(
                         .child(f),
                 )
             })
-            .child(
-                div()
-                    .id("create-resize")
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right(px(-3.))
-                    .w(px(6.))
-                    .cursor(CursorStyle::ResizeLeftRight)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |v, e: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            if e.click_count == 2 {
-                                v.mr_set_width(None, false, cx);
-                                return;
-                            }
-                            v.mr_drag = Some((e.position.x.as_f32(), width, false));
-                        }),
-                    ),
-            ),
+            .child(crate::forge::mrview::flyout_resizer("create-resize", width, false, room, this, cx)),
     )
     .into_any_element();
     Some(frame)

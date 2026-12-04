@@ -1,12 +1,14 @@
 //! The panel's file list state: the key cursor, folders, "View all files", and the handlers that move
 //! through it and open a file.
 
-use super::rows::{FileChange, ListMode, ListRow, UNCHANGED, all_folders, folder_path, list_rows, listed_files};
+use super::rows::{
+    FileChange, ListMode, ListRow, UNCHANGED, all_folders, folder_path, list_rows, list_rows_in, listed_files,
+};
 use crate::app::{GitVolt, KeyArea};
 use gitvolt_core::api::Request;
 use gpui::prelude::*;
 use gpui::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -82,7 +84,10 @@ impl GitVolt {
             .rt
             .spawn(async move { api.dispatch(Request::CommitMessage { repo: crate::app::core_repo(repo), id }).await });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(v)) = done.await else { return };
+            let Ok(Ok(v)) = done.await else {
+                this.update(cx, |this, cx| this.show_toast("Copy failed", cx)).ok();
+                return;
+            };
             let (summary, body) =
                 (v["summary"].as_str().unwrap_or_default(), v["body"].as_str().unwrap_or_default().trim());
             let text = if body.is_empty() { summary.to_string() } else { format!("{summary}\n\n{body}") };
@@ -245,9 +250,54 @@ impl Files {
         }
     }
 
-    pub(crate) fn set_mode(&mut self, mode: ListMode) {
-        self.mode = mode;
-        self.rebuild();
+    /// Path/Tree and Sort by status as the app's prefs have them.
+    pub(crate) fn follow_prefs(&mut self, prefs: &serde_json::Value) {
+        let (mode, by_status) = list_prefs(prefs);
+        if (mode, by_status) != (self.mode, self.by_status) {
+            self.mode = mode;
+            self.by_status = by_status;
+            self.rebuild();
+        }
+    }
+
+    /// The rows a page key moves in, and their list's height: a WIP list's, the cursor's section's.
+    fn page_list(&self) -> (Rc<Vec<ListRow>>, f32) {
+        match self.wip.as_ref() {
+            Some(wip) => wip.page_list(self.cursor.as_ref()).unwrap_or((self.rows.clone(), 0.)),
+            None => (self.rows.clone(), self.list.0.borrow().base_handle.bounds().size.height.as_f32()),
+        }
+    }
+
+    /// Every folder row's key, whatever's collapsed: in a WIP list, each section's own.
+    fn folder_keys(&self) -> HashSet<String> {
+        let Some(wip) = self.wip.as_ref() else { return all_folders(&self.changes) };
+        wip.sections
+            .iter()
+            .flat_map(|s| {
+                list_rows_in(
+                    &self.changes[s.start..s.start + s.count],
+                    ListMode::Tree,
+                    &HashSet::new(),
+                    s.which.scope(),
+                    s.start,
+                )
+            })
+            .filter_map(|r| if let ListRow::Folder { key, .. } = r { Some(key.to_string()) } else { None })
+            .collect()
+    }
+
+    /// The folders opened or closed by hand in its repository (web: `folderMemory`): what's remembered wins over a
+    /// folder's default, and a WIP list's sections follow each other.
+    pub(crate) fn recall_folders(&mut self, memory: Option<&HashMap<String, bool>>) {
+        let Some(memory) = memory.filter(|m| !m.is_empty()) else { return };
+        let mut changed = false;
+        for key in self.folder_keys() {
+            let Some(open) = memory.get(folder_path(&key)) else { continue };
+            changed |= if *open { self.collapsed.remove(&key) } else { self.collapsed.insert(key) };
+        }
+        if changed {
+            self.relist();
+        }
     }
 
     pub(crate) fn toggle_folder(&mut self, path: &str) {
@@ -285,7 +335,30 @@ impl Files {
     }
 }
 
+/// Path/Tree and Sort by status: app-wide and kept across restarts (web: `fileListPrefs`).
+pub(crate) fn list_prefs(prefs: &serde_json::Value) -> (ListMode, bool) {
+    (if prefs["fileListMode"] == "path" { ListMode::Path } else { ListMode::Tree }, prefs["fileListSort"] == "status")
+}
+
 impl GitVolt {
+    /// Path/Tree or Sort by status picked: every tab's list follows, and the next run starts with it.
+    pub(crate) fn set_list_prefs(&mut self, mode: Option<ListMode>, by_status: Option<bool>, cx: &mut Context<Self>) {
+        if !self.prefs.is_object() {
+            self.prefs = serde_json::json!({});
+        }
+        if let Some(mode) = mode {
+            self.prefs["fileListMode"] = (if mode == ListMode::Path { "path" } else { "tree" }).into();
+        }
+        if let Some(on) = by_status {
+            self.prefs["fileListSort"] = (if on { "status" } else { "path" }).into();
+        }
+        self.save_layout();
+        for files in self.tabs.iter_mut().filter_map(|t| t.files.as_mut()) {
+            files.follow_prefs(&self.prefs);
+        }
+        cx.notify();
+    }
+
     /// "View all files": every path in the commit's tree.
     pub(super) fn read_tree(&mut self, repo: u32, cx: &mut Context<Self>) {
         let Some(files) = self.tabs.iter_mut().find(|t| t.id == repo).and_then(|t| t.files.as_mut()) else { return };
@@ -321,15 +394,9 @@ impl GitVolt {
         cx.spawn(async move |this, cx| {
             let result = read.await;
             this.update(cx, |this, cx| {
-                let Some(files) = this
-                    .tabs
-                    .iter_mut()
-                    .find(|t| t.id == repo)
-                    .and_then(|t| t.files.as_mut())
-                    .filter(|f| f.commit.as_ref() == Some(&id))
-                else {
-                    return;
-                };
+                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                let memory = this.folder_memory.get(&tab.repo_path);
+                let Some(files) = tab.files.as_mut().filter(|f| f.commit.as_ref() == Some(&id)) else { return };
                 files.tree_slow = false;
                 match result {
                     Ok(Ok(v)) => {
@@ -342,6 +409,7 @@ impl GitVolt {
                         );
                         files.tree_error = None;
                         files.rebuild();
+                        files.recall_folders(memory);
                     }
                     Ok(Err(e)) => files.tree_error = Some(e.message.into()),
                     Err(e) => files.tree_error = Some(e.to_string().into()),
@@ -374,11 +442,20 @@ impl GitVolt {
         cx.notify();
     }
 
+    /// `f` on the shown list; the folders it opened or closed are remembered for the repository.
     pub(crate) fn with_files(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Files)) {
-        if let Some(files) = self.tabs.get_mut(self.active).and_then(|t| t.files.as_mut()) {
-            f(files);
-            cx.notify();
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        let Some(files) = tab.files.as_mut() else { return };
+        let was = files.collapsed.clone();
+        f(files);
+        if files.collapsed != was {
+            let memory = self.folder_memory.entry(tab.repo_path.clone()).or_default();
+            for key in was.symmetric_difference(&files.collapsed) {
+                memory.insert(folder_path(key).to_string(), !files.collapsed.contains(key));
+            }
+            files.recall_folders(Some(memory));
         }
+        cx.notify();
     }
 
     /// Goes to a file of the list: the cursor's there and it opens.
@@ -398,19 +475,27 @@ impl GitVolt {
         }
     }
 
-    pub(crate) fn page_files(&mut self, down: bool, page: usize, cx: &mut Context<Self>) {
+    /// PageUp and PageDown: a page of rows from the cursor's, a folder's too, on to the file there or the nearest
+    /// beyond (`FileList`'s); a WIP row's within the cursor's section.
+    pub(crate) fn page_files(&mut self, down: bool, cx: &mut Context<Self>) {
         let Some(files) = self.tabs.get(self.active).and_then(|t| t.files.as_ref()) else { return };
-        let visible: Vec<usize> = files
-            .rows
+        let (rows, height) = files.page_list();
+        let height = if height > 0. { height } else { 240. };
+        let page = ((height / crate::metrics::file_row_h()).floor() as usize).saturating_sub(1).max(1);
+        let at = rows
             .iter()
-            .filter_map(|r| if let ListRow::File { index, .. } = r { Some(*index) } else { None })
-            .collect();
-        let at = match &files.cursor {
-            Some(Cursor::File(i)) => visible.iter().position(|o| o == i).unwrap_or(0),
-            _ => 0,
-        };
-        let to = if down { (at + page).min(visible.len().saturating_sub(1)) } else { at.saturating_sub(page) };
-        if let Some(index) = visible.get(to).copied() {
+            .position(|r| match (r, &files.cursor) {
+                (ListRow::File { index, .. }, Some(Cursor::File(i))) => index == i,
+                (ListRow::Folder { key, .. }, Some(Cursor::Folder(k))) => key == k,
+                _ => false,
+            })
+            .unwrap_or(0);
+        let last = rows.len().saturating_sub(1);
+        let to = if down { (at + page).min(last) } else { at.saturating_sub(page) };
+        let file = |i: usize| if let Some(ListRow::File { index, .. }) = rows.get(i) { Some(*index) } else { None };
+        let ahead = if down { (to..=last).find_map(file) } else { (0..=to).rev().find_map(file) };
+        let behind = || if down { (0..=to).rev().find_map(file) } else { (to..=last).find_map(file) };
+        if let Some(index) = ahead.or_else(behind) {
             self.move_to_file(index, cx);
         }
     }

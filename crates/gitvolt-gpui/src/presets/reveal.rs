@@ -182,7 +182,7 @@ impl GitVolt {
         tab.parent = 0;
         tab.files = None;
         cx.notify();
-        self.read_commit(repo, id, usize::MAX, cx);
+        self.read_commit(repo, id, cx);
     }
 
     /// The hidden list: which branches or tags fork here, each its chip, tip and Show; which preset hides them, Show all.

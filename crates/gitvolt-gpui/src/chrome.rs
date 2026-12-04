@@ -178,7 +178,7 @@ impl GitVolt {
 
     /// Unsaved edits or an unsaved merge, in any tab (`anyDirty`).
     pub(crate) fn any_unsaved(&self) -> bool {
-        self.tabs.iter().any(|t| t.diff.as_ref().is_some_and(|d| d.editing_dirty()) || t.merge_dirty())
+        self.tabs.iter().any(crate::app::Tab::unsaved)
     }
 
     /// Before GitVolt goes, unsaved edits ask, under `anchor` if it was asked from a control; `go` runs if nothing's
