@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FetchScheduler } from './fetchSchedule';
+import { FetchScheduler, SWITCH_SETTLE_MS, fetchBackoffMs } from './fetchSchedule';
 
 describe('FetchScheduler', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -34,10 +34,10 @@ describe('FetchScheduler', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(deps.fetch).toHaveBeenCalledTimes(1);
     s.stop();
-    // Shown again after the interval: at once, without waiting.
+    // Shown again after the interval: once it has stayed shown, without waiting for a graph.
     await vi.advanceTimersByTimeAsync(60_000);
     s.start();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(SWITCH_SETTLE_MS);
     expect(deps.fetch).toHaveBeenCalledTimes(2);
     expect(deps.settled).toHaveBeenCalledTimes(1);
     s.stop();
@@ -58,6 +58,38 @@ describe('FetchScheduler', () => {
     settle();
     await vi.advanceTimersByTimeAsync(0);
     expect(deps.fetch).toHaveBeenCalledTimes(1);
+    s.stop();
+  });
+
+  it('stepping through stale tabs fetches none of them, only the one that stays shown', async () => {
+    const fetch = vi.fn(async () => {});
+    const tabs = Array.from({ length: 20 }, () => new FetchScheduler(60_000, { now: () => Date.now(), lastFetchAt: () => Date.now() - 600_000, isMinimized: async () => false, fetch }));
+    for (const s of tabs) {
+      s.start();
+      await vi.advanceTimersByTimeAsync(200);
+      s.stop();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    tabs[0]!.start();
+    await vi.advanceTimersByTimeAsync(SWITCH_SETTLE_MS);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    tabs[0]!.stop();
+  });
+
+  it('a failing remote is fetched less and less often', async () => {
+    expect([0, 1, 2, 3, 4, 5, 6].map((n) => fetchBackoffMs(60_000, n) / 1000)).toEqual([0, 60, 120, 240, 480, 900, 900]);
+    const state = { last: Date.now(), failures: 3 };
+    const deps = { now: () => Date.now(), lastFetchAt: () => state.last, isMinimized: vi.fn(async () => false), fetch: vi.fn(async () => { state.last = Date.now(); }), failures: () => state.failures };
+    const s = new FetchScheduler(60_000, deps);
+    s.start();
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(deps.fetch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(deps.fetch).toHaveBeenCalledTimes(1);
+    // It worked: every interval again.
+    state.failures = 0;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(deps.fetch).toHaveBeenCalledTimes(2);
     s.stop();
   });
 

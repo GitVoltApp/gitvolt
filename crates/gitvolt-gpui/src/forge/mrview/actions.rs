@@ -402,7 +402,7 @@ impl GitVolt {
                         v.forge_written(tab, cx);
                         v.forge_put_mr(tab, m, cx);
                         if let (Some(d), Some(t)) = (new_description, v.tabs.iter_mut().find(|t| t.id == tab))
-                            && let Some(detail) = t.forge.details.get_mut(&number)
+                            && let Some(detail) = std::rc::Rc::make_mut(&mut t.forge.details).get_mut(&number)
                         {
                             detail.description = d;
                         }
@@ -417,7 +417,12 @@ impl GitVolt {
 
     fn mr_subscribe(&mut self, tab: u32, kind: ForgeKind, number: u64, on: bool, cx: &mut Context<Self>) {
         let put = move |v: &mut GitVolt, s: bool| {
-            if let Some(d) = v.tabs.iter_mut().find(|t| t.id == tab).and_then(|t| t.forge.details.get_mut(&number)) {
+            if let Some(d) = v
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == tab)
+                .and_then(|t| std::rc::Rc::make_mut(&mut t.forge.details).get_mut(&number))
+            {
                 d.subscribed = Some(s);
             }
         };
@@ -1335,7 +1340,7 @@ mod tests {
         let said = "Your comment was published, but GitLab refused the rest: gitlab.example.com refused: 403 Forbidden";
         window
             .update(&mut vcx, |v, _, cx| {
-                v.tabs[0].forge.by_ref.insert("refs/remotes/origin/x".into(), mr);
+                std::rc::Rc::make_mut(&mut v.tabs[0].forge.by_ref).insert("refs/remotes/origin/x".into(), mr);
                 v.tabs[0].forge.open_mr = Some(7);
                 v.tabs[0].mr_views.insert(7, Default::default());
                 v.mr_ui(1, 7).unwrap().set_mode(Mode::Review);

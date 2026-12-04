@@ -51,7 +51,12 @@ impl GitVolt {
     }
 
     fn mr_patch_threads(&mut self, tab: u32, number: u64, change: impl FnOnce(&mut Vec<ForgeDiscussion>)) {
-        if let Some(l) = self.tabs.iter_mut().find(|t| t.id == tab).and_then(|t| t.forge.discussions.get_mut(&number)) {
+        if let Some(l) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == tab)
+            .and_then(|t| std::rc::Rc::make_mut(&mut t.forge.discussions).get_mut(&number))
+        {
             change(l);
         }
     }
@@ -65,7 +70,10 @@ impl GitVolt {
         f: impl FnOnce(&mut ForgeNote) -> R,
     ) -> Option<R> {
         let t = self.tabs.iter_mut().find(|t| t.id == tab)?;
-        let d = t.forge.discussions.get_mut(&number)?.iter_mut().find(|d| d.id == discussion)?;
+        let d = std::rc::Rc::make_mut(&mut t.forge.discussions)
+            .get_mut(&number)?
+            .iter_mut()
+            .find(|d| d.id == discussion)?;
         d.notes.iter_mut().find(|n| n.id == id).map(f)
     }
 
@@ -434,7 +442,11 @@ impl GitVolt {
                             field.update(cx, |f, cx| f.set_text("", cx));
                         }
                         if let Some(t) = v.tabs.iter_mut().find(|t| t.id == tab) {
-                            append_note(t.forge.discussions.entry(number).or_default(), d2.as_deref(), n);
+                            append_note(
+                                std::rc::Rc::make_mut(&mut t.forge.discussions).entry(number).or_default(),
+                                d2.as_deref(),
+                                n,
+                            );
                         }
                         if let (Some(id), Some(ui)) = (&d2, v.mr_ui(tab, number)) {
                             ui.reply_open.remove(id);

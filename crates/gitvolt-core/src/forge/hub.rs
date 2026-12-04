@@ -48,7 +48,7 @@ pub struct ForgeHub {
     keyring_away: AtomicBool,
     /// Per project: the badges' lookups and what the last poll saw, kept across restarts once
     /// `set_cache_dir` names where (`forge::cache`).
-    pub(crate) cache: crate::forge::cache::ForgeCache,
+    pub(crate) cache: Arc<crate::forge::cache::ForgeCache>,
     /// The projects whose kept answers went to their provider this run (`restore_responses`).
     pub(crate) restored: Mutex<std::collections::HashSet<crate::forge::cache::CacheKey>>,
 }
@@ -65,7 +65,7 @@ impl ForgeHub {
             clock: clock.clone(),
             projects: Mutex::default(),
             keyring_away: AtomicBool::new(false),
-            cache: crate::forge::cache::ForgeCache::new(clock.clone()),
+            cache: Arc::new(crate::forge::cache::ForgeCache::new(clock.clone())),
             restored: Mutex::default(),
         }
     }
@@ -93,7 +93,7 @@ impl ForgeHub {
 
     /// The active profile's accounts, with what their last requests said (no request now).
     pub fn accounts(&self, store: &SettingsStore) -> Vec<ForgeAccountView> {
-        let profile = store.active_profile();
+        let profile = store.profile_accounts();
         let now = self.now();
         profile
             .forge_accounts
@@ -159,7 +159,7 @@ impl ForgeHub {
             ForgeKind::GitLab | ForgeKind::Forgejo => provider.version().await.ok().flatten(),
             ForgeKind::GitHub => None,
         };
-        let profile = store.active_profile();
+        let profile = store.profile_accounts();
         let now = self.now();
         // Replacing the account the UI named (its user's token only), else the one this user
         // already has on the host: its id stays, and with it the token's name in the store.
@@ -221,7 +221,7 @@ impl ForgeHub {
         account: Option<String>,
     ) -> Result<(), GbError> {
         let host = normalize_host(host)?;
-        let profile = store.active_profile();
+        let profile = store.profile_accounts();
         let account = match account {
             Some(id) => {
                 profile.forge_accounts.iter().find(|a| a.host == host && a.id == id).cloned().ok_or_else(|| {
@@ -275,7 +275,7 @@ impl ForgeHub {
         host: &str,
         selected: Option<&str>,
     ) -> Result<Option<(ForgeAccount, Arc<dyn ForgeProvider>)>, GbError> {
-        let profile = store.active_profile();
+        let profile = store.profile_accounts();
         let Some(account) = account_for_selected(&profile.forge_accounts, host, selected).cloned() else {
             return Ok(None);
         };
@@ -289,7 +289,7 @@ impl ForgeHub {
         store: &Arc<SettingsStore>,
         account: ForgeAccount,
     ) -> Result<(ForgeAccount, Arc<dyn ForgeProvider>), GbError> {
-        let profile = store.active_profile();
+        let profile = store.profile_accounts();
         let key = Self::key_for(&profile.id, &account);
         if let Some(p) = self.providers.lock().expect("providers poisoned").get(&key).cloned() {
             return Ok((account, p));
@@ -624,7 +624,7 @@ impl ForgeHub {
         selected: Option<&str>,
         refresh: bool,
     ) -> Result<Option<(Arc<dyn ForgeProvider>, ForgeProject)>, GbError> {
-        let profile = store.active_profile();
+        let profile = store.profile_accounts();
         let Some(account) = account_for_selected(&profile.forge_accounts, host, selected).cloned() else {
             return Ok(None);
         };
@@ -655,7 +655,7 @@ impl ForgeHub {
         remotes: &[RemotePayload],
         refresh: bool,
     ) -> RepoProjects {
-        let accounts = store.active_profile().forge_accounts;
+        let accounts = store.profile_accounts().forge_accounts;
         let mut out = Vec::with_capacity(remotes.len());
         for r in remotes {
             let account =
@@ -694,10 +694,10 @@ impl ForgeHub {
     /// a fork, and those an account covers. The graph's default trunk follows the root, and tells
     /// a fork, from these (`snapshot::default_pair`, `snapshot::fork_of`).
     pub fn cached_forks(&self, store: &SettingsStore, remotes: &[RemotePayload]) -> ForkFacts {
-        if store.with_active_profile(|p| p.forge_accounts.is_empty()) {
+        let profile = store.profile_accounts();
+        if profile.forge_accounts.is_empty() {
             return ForkFacts::default();
         }
-        let profile = store.active_profile();
         let cached = |account: &ForgeAccount, path: &str| -> Option<crate::forge::ForgeProject> {
             let key = crate::forge::cache::cache_key(&Self::key_for(&profile.id, account), path);
             if let Some(p) = self.projects.lock().expect("projects poisoned").get(&key) {
@@ -744,7 +744,7 @@ impl ForgeHub {
         };
         let (provider, project) =
             self.project_on(store, host, path, r.account.as_deref(), false).await?.ok_or_else(|| no_account(host))?;
-        let profile = store.active_profile();
+        let profile = store.profile_accounts();
         let account = account_for_selected(&profile.forge_accounts, host, r.account.as_deref());
         let key = account.map_or_else(|| Self::key(&profile.id, host), |a| Self::key_for(&profile.id, a));
         Ok((key, provider, project))
@@ -756,7 +756,7 @@ impl ForgeHub {
     pub async fn ssh_clone_url(&self, store: &Arc<SettingsStore>, url: &str) -> Option<String> {
         let host = crate::remotes::forge_host(url)?;
         let path = crate::remotes::parse_remote_url(url)?.path;
-        let profile = store.active_profile();
+        let profile = store.profile_accounts();
         let on = account_host(&profile.forge_accounts, &host)?;
         // The project may be visible to only one of the host's accounts: try each.
         for account in profile.forge_accounts.iter().filter(|a| a.host == on) {
@@ -833,7 +833,7 @@ impl ForgeHub {
         if email.trim().is_empty() {
             return None;
         }
-        let profile = store.active_profile();
+        let profile = store.profile_accounts();
         let mut chosen: Vec<ForgeAccount> = Vec::new();
         for r in remotes {
             let Some(host) = r.host.as_deref() else { continue };
@@ -884,7 +884,7 @@ impl ForgeHub {
         }
         let name = name.map(str::trim).filter(|n| !n.is_empty());
         // Cheap first: no request at all without an account that has a step to take.
-        if !store.active_profile().forge_accounts.iter().any(|a| a.kind == ForgeKind::GitHub || name.is_some()) {
+        if !store.profile_accounts().forge_accounts.iter().any(|a| a.kind == ForgeKind::GitHub || name.is_some()) {
             return None;
         }
         let rp = self.repo_projects(store, remotes, false).await;
@@ -930,7 +930,7 @@ impl ForgeHub {
         if !gravatar && crate::forge::is_gravatar_url(url) {
             return None;
         }
-        let profile = store.active_profile();
+        let profile = store.profile_accounts();
         for account in profile.forge_accounts {
             let host = account.host.clone();
             let Ok((_, provider)) = self.provider_for_account(store, account).await else { continue };

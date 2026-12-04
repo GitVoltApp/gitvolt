@@ -139,18 +139,30 @@ pub fn badge_refs(repo: &gix::Repository, asked: &[String]) -> Result<BadgeRefs,
         .map(|r| (r.full_name.as_str(), r.target.to_hex().to_string()))
         .collect();
     let locals: Vec<&crate::refs::RefInfo> = rr.refs.iter().filter(|r| r.kind == RefKind::Local).collect();
+    // Each local branch's push target, read once and only when an asked ref has no remote tip.
+    let pushes = std::cell::OnceCell::new();
+    let push_of = || -> &Vec<Option<String>> {
+        pushes.get_or_init(|| {
+            locals
+                .iter()
+                .map(|l| {
+                    crate::write::sync::push_target(repo, &l.short_name)
+                        .map(|t| format!("refs/remotes/{}/{}", t.remote, t.branch))
+                })
+                .collect()
+        })
+    };
     let mut tips = HashMap::new();
     for want in asked {
         let found = match remote_tips.get(want.as_str()) {
             Some(tip) => vec![tip.clone()],
             None => locals
                 .iter()
-                .filter(|l| {
-                    l.upstream.as_deref() == Some(want.as_str())
-                        || crate::write::sync::push_target(repo, &l.short_name)
-                            .is_some_and(|t| format!("refs/remotes/{}/{}", t.remote, t.branch) == *want)
+                .zip(push_of())
+                .filter(|(l, push)| {
+                    l.upstream.as_deref() == Some(want.as_str()) || push.as_deref() == Some(want.as_str())
                 })
-                .map(|l| l.target.to_hex().to_string())
+                .map(|(l, _)| l.target.to_hex().to_string())
                 .collect(),
         };
         tips.insert(want.clone(), found);
@@ -302,7 +314,7 @@ impl ForgeHub {
         repo: &BadgeRefs,
         filter: MrFilter,
     ) -> Option<CachedMrs> {
-        let profile = store.active_profile();
+        let profile = store.profile_accounts();
         let known = |r: &RemotePayload| -> Option<(AccountKey, ForgeProject)> {
             let account = crate::forge::hub::account_for_selected(
                 &profile.forge_accounts,
@@ -406,7 +418,7 @@ impl ForgeHub {
             }
             changed
         });
-        self.keep(&key, changed);
+        self.keep(key, changed).await;
         Ok(MrList {
             kind: t.project.kind,
             remote: t.remote,
@@ -472,7 +484,13 @@ impl ForgeHub {
             self.record(&t.key, &found);
             match found {
                 Ok(f) => {
-                    known.insert(full.clone(), RefLookup { tips: tips_of(full), mr: f.value, at: now });
+                    let tips = tips_of(full);
+                    // Another "none" for the same tips: asked less often (`LOOKUP_NONE_MAX_SECS`).
+                    let nones = known
+                        .get(full)
+                        .filter(|l| f.value.is_none() && l.mr.is_none() && l.tips == tips)
+                        .map_or(0, |l| l.nones + 1);
+                    known.insert(full.clone(), RefLookup { tips, mr: f.value, at: now, nones });
                 }
                 // A limit or a refused token ends the lookups (the list says so); the rest keep
                 // what they had. One that timed out or failed is skipped: only that branch waits.
@@ -502,7 +520,7 @@ impl ForgeHub {
             }
             changed
         });
-        self.keep(&key, changed);
+        self.keep(key, changed).await;
         Ok(BranchMrs {
             kind: t.project.kind,
             remote: t.remote,
@@ -525,12 +543,18 @@ impl ForgeHub {
         (exported != Some(version)).then(|| (t.provider.export_responses(&t.project), version))
     }
 
-    /// Saves the project's state when a poll `changed` it; else only renews an old file.
-    fn keep(&self, key: &crate::forge::cache::CacheKey, changed: bool) {
-        if changed {
-            self.cache.save(key);
+    /// Saves the project's state when a poll `changed` it; else only renews an old file. Serializing and writing (up to
+    /// `MAX_FILE_BYTES`) run on a blocking thread, not the async worker.
+    async fn keep(&self, key: crate::forge::cache::CacheKey, changed: bool) {
+        if !changed && !self.cache.renew_due(&key) {
+            return;
+        }
+        let cache = self.cache.clone();
+        let save = move || cache.save(&key);
+        if tokio::runtime::Handle::try_current().is_ok() {
+            let _ = tokio::task::spawn_blocking(save).await;
         } else {
-            self.cache.renew(key);
+            save();
         }
     }
 

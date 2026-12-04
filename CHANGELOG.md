@@ -84,6 +84,14 @@ the same views, keys and settings as 1.8, without a browser underneath.
 - **Sticky scroll pins the declaration, not a lone `{`,** and it's on by default. With the brace on the next line
   (PHP's PSR-12, C#, Allman-style C), a block is pinned and folded from the line that declares it, over any
   continuation lines such as `implements …`. Settings saved by an earlier version keep their choice.
+- **Stepping through tabs no longer fetches each one.** A tab's background fetch waits until it has been shown for
+  two seconds, at most two run at once across tabs, and a merge request / pull request poll stops as soon as its
+  tab is left. A remote whose fetches keep failing is asked less and less often (up to every 15 minutes) until one
+  works.
+- **Fewer forge requests and lighter caches.** A branch with no merge request / pull request is looked up again
+  after an hour, then two, four, up to a day, rather than every hour; its lookup is immediate once it moves. The
+  merge request cache is read without re-encoding it, saved once per change off the request threads, and the
+  avatar index is written once per batch of pictures.
 
 ### Fixed
 

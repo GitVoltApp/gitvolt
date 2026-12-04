@@ -36,7 +36,9 @@ struct Job {
 
 #[derive(Default)]
 struct Queue {
-    waiting: std::collections::VecDeque<Job>,
+    /// The keys waiting, in order; their jobs by key in `jobs`, so a frame's rows find theirs without a scan.
+    waiting: std::collections::VecDeque<String>,
+    jobs: HashMap<String, Job>,
     running: usize,
     /// The keys still waiting that the last frame drew.
     seen: HashSet<String>,
@@ -94,7 +96,7 @@ fn picture(k: String, name: &str, row: bool, urgent: bool) -> Option<Arc<RenderI
         Some(Some(i)) => return Some(i),
         // Still waiting: a later ask's name and repository are what it's looked up by (web: `noteRepo`).
         Some(None) if !name.trim().is_empty() => QUEUE.with_borrow_mut(|q| {
-            if let Some(j) = q.waiting.iter_mut().find(|j| j.key == k) {
+            if let Some(j) = q.jobs.get_mut(&k) {
                 j.name = name.trim().to_string();
                 if repo.is_some() {
                     j.repo = repo;
@@ -109,7 +111,14 @@ fn picture(k: String, name: &str, row: bool, urgent: bool) -> Option<Arc<RenderI
             STORE.with_borrow_mut(|s| s.insert(k.clone(), Avatar::Loading));
             let job = Job { key: k.clone(), name: name.to_string(), repo, row, urgent };
             // A panel's or a card's goes before the graph's rows.
-            QUEUE.with_borrow_mut(|q| if urgent { q.waiting.push_front(job) } else { q.waiting.push_back(job) });
+            QUEUE.with_borrow_mut(|q| {
+                if urgent {
+                    q.waiting.push_front(k.clone());
+                } else {
+                    q.waiting.push_back(k.clone());
+                }
+                q.jobs.insert(k.clone(), job);
+            });
         }
     }
     QUEUE.with_borrow_mut(|q| q.seen.insert(k));
@@ -154,20 +163,29 @@ pub(crate) fn image_for_url(url: &str) -> Option<Arc<RenderImage>> {
 fn next_jobs(q: &mut Queue) -> (Vec<Job>, Vec<String>) {
     let seen = std::mem::take(&mut q.seen);
     let mut dropped = Vec::new();
-    q.waiting.retain(|j| {
-        let keep = !j.row || seen.contains(&j.key);
+    if q.waiting.is_empty() {
+        return (Vec::new(), dropped);
+    }
+    let Queue { waiting, jobs: all, .. } = q;
+    waiting.retain(|k| {
+        let keep = all.get(k).is_none_or(|j| !j.row) || seen.contains(k);
         if !keep {
-            dropped.push(j.key.clone());
+            all.remove(k);
+            dropped.push(k.clone());
         }
         keep
     });
     let mut jobs = Vec::new();
-    while let Some(j) = q.waiting.front() {
-        if q.running >= CONCURRENCY + if j.urgent { URGENT_SLOTS } else { 0 } {
+    while let Some(k) = q.waiting.front() {
+        let urgent = q.jobs.get(k).is_some_and(|j| j.urgent);
+        if q.running >= CONCURRENCY + if urgent { URGENT_SLOTS } else { 0 } {
             break;
         }
-        q.running += 1;
-        jobs.extend(q.waiting.pop_front());
+        let k = q.waiting.pop_front().expect("a front");
+        if let Some(j) = q.jobs.remove(&k) {
+            q.running += 1;
+            jobs.push(j);
+        }
     }
     (jobs, dropped)
 }
@@ -193,6 +211,7 @@ impl GitVolt {
         MISSING.with_borrow_mut(|m| m.clear());
         QUEUE.with_borrow_mut(|q| {
             q.waiting.clear();
+            q.jobs.clear();
             q.seen.clear();
         });
         cx.notify();
@@ -249,7 +268,7 @@ mod tests {
     use std::prelude::v1::test;
 
     fn waiting() -> Vec<String> {
-        QUEUE.with_borrow(|q| q.waiting.iter().map(|j| j.key.clone()).collect())
+        QUEUE.with_borrow(|q| q.waiting.iter().cloned().collect())
     }
 
     #[test]

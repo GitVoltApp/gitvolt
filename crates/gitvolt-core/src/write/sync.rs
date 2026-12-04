@@ -169,7 +169,7 @@ impl WriteIntent for PushIntent {
             args.push("-u".into());
         }
         // --- "Push tags with branches" ---
-        if cx.api.store.state().settings.push_follow_tags {
+        if cx.api.store.with_settings(|s| s.push_follow_tags) {
             args.push("--follow-tags".into());
         }
         if let Some(lease) = &self.lease {
@@ -472,7 +472,7 @@ impl WriteIntent for PullIntent {
     ///    its watcher absorb takes the fetched refs as the new baseline.
     async fn transfer_first(&self, net: &mut NetCx<'_>) -> Result<(), GbError> {
         let before = crate::netops::ref_state_async(net.h.repo.clone()).await?;
-        let prune = if net.api.store.state().settings.prune { "--prune" } else { "--no-prune" };
+        let prune = if net.api.store.with_settings(|s| s.prune) { "--prune" } else { "--no-prune" };
         let args = ["fetch", self.remote.as_str(), prune, "--no-prune-tags"].into_iter().chain(["--progress"]);
         let (tx, progress) = crate::netops::forward_progress_to(net.api.bus.clone(), net.op.id, Some(net.output()));
         crate::netops::note_op_remotes(

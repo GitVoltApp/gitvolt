@@ -92,7 +92,7 @@ impl ForgeHub {
         if t.project.kind != ForgeKind::GitLab {
             return true;
         }
-        let version = crate::forge::hub::account_by_key(&store.active_profile().forge_accounts, &t.key)
+        let version = crate::forge::hub::account_by_key(&store.profile_accounts().forge_accounts, &t.key)
             .and_then(|a| a.version.clone());
         version.is_none_or(|v| version_at_least(&v, GITLAB_DRAFT_POSITIONS.0, GITLAB_DRAFT_POSITIONS.1))
     }

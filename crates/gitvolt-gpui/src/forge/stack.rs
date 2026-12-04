@@ -415,8 +415,8 @@ thread_local! {
 }
 
 /// The lines for the MRs/PRs the sidebar and the badges can hover; made when the store changes.
-pub(crate) fn refresh_stack_lines(t: &Tab) {
-    let Some((env, kind)) = stack_env_of(t).zip(t.forge.kind) else {
+fn refresh_stack_lines(t: &Tab, env: Option<&StackEnv>) {
+    let Some((env, kind)) = env.zip(t.forge.kind) else {
         STACK_LINES.with_borrow_mut(|l| *l = None);
         return;
     };
@@ -428,7 +428,7 @@ pub(crate) fn refresh_stack_lines(t: &Tab) {
     for m in all {
         if !lines.contains_key(&m.number)
             && (!env.trunk(&m.target_branch) || onto.contains(&m.source_branch))
-            && let Some(c) = mr_chain(m, &env)
+            && let Some(c) = mr_chain(m, env)
         {
             lines.insert(m.number, stack_line_text(&c, kind));
         }

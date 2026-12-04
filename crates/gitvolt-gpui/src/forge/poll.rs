@@ -9,6 +9,7 @@ use gitvolt_core::forge::types::{
     ForgeDiscussion, ForgeMr, ForgeMrDetail, MrFilter, MrState, PipelineStatus, RateLimitState,
 };
 use gpui::*;
+use std::rc::Rc;
 use std::time::Duration;
 
 pub(crate) const DETAIL_MAX_AGE_MS: i64 = 60_000;
@@ -206,9 +207,21 @@ pub(crate) struct Poller {
     tab: u32,
     fetch_ms: u64,
     state: PollerState,
-    epoch: u64,
+    /// This poller's own number: a poll of one replaced since ends without touching this one's state.
+    generation: u64,
     timer: Option<Task<()>>,
     pushes: Vec<Task<()>>,
+}
+
+static POLLERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether a poller's poll goes on: its tab is still the one shown (shown again since, it goes on, and the new poller's
+/// `activate` leans on it). A refresh button's (`stops` false) always does.
+fn live(this: &WeakEntity<GitVolt>, cx: &mut AsyncApp, tab: u32, stops: bool) -> Option<()> {
+    if !stops {
+        return Some(());
+    }
+    this.update(cx, |v, _| v.forge_poller.as_ref().is_some_and(|p| p.tab == tab)).ok()?.then_some(())
 }
 
 fn fetch_interval_ms(v: &GitVolt) -> u64 {
@@ -257,8 +270,9 @@ impl GitVolt {
                 return;
             }
             self.forge_read_filter(tab);
+            let generation = POLLERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.forge_poller =
-                Some(Poller { tab, fetch_ms, state: PollerState::new(), epoch: 0, timer: None, pushes: Vec::new() });
+                Some(Poller { tab, fetch_ms, state: PollerState::new(), generation, timer: None, pushes: Vec::new() });
             self.forge_run(Reason::Activate, cx);
         }
     }
@@ -303,21 +317,18 @@ impl GitVolt {
             return;
         }
         p.timer = None;
-        let (tab, epoch) = (p.tab, p.epoch);
+        let (tab, generation) = (p.tab, p.generation);
         let weak = cx.weak_entity();
         cx.spawn(async move |this, cx| {
-            let outcome = poll_once(weak, tab, reason, cx).await;
+            let outcome = poll_once(weak, tab, reason, true, cx).await;
             this.update(cx, |v, cx| {
                 // A fast poll follows a pipeline only; a review's own state goes with the full ones.
                 if reason != Reason::Fast {
                     v.review_refresh(tab, cx);
                 }
                 // A store changed: the cards' stack lines, and a stack whose bottom just merged.
-                if let Some(t) = v.tabs.iter().find(|t| t.id == tab) {
-                    super::stack::refresh_stack_lines(t);
-                }
-                v.stack_prompt(tab, cx);
-                let Some(p) = v.forge_poller.as_mut().filter(|p| p.tab == tab && p.epoch == epoch) else { return };
+                v.stack_after_poll(tab, cx);
+                let Some(p) = v.forge_poller.as_mut().filter(|p| p.generation == generation) else { return };
                 let next = p.state.finished(outcome);
                 match next {
                     Some(r) => v.forge_run(r, cx),
@@ -446,7 +457,7 @@ impl GitVolt {
                     });
                 }
                 (Refreshing::List, Ok(_)) => {
-                    poll_once(weak.clone(), tab, Reason::Write, cx).await;
+                    poll_once(weak.clone(), tab, Reason::Write, false, cx).await;
                 }
                 (Refreshing::Mr(n), Ok(_)) => {
                     refresh_mr(&weak, tab, n, cx).await;
@@ -501,7 +512,7 @@ impl GitVolt {
                         if d.value.subscribed.is_none() {
                             d.value.subscribed = f.details.get(&number).and_then(|had| had.subscribed);
                         }
-                        f.details.insert(number, d.value);
+                        Rc::make_mut(&mut f.details).insert(number, d.value);
                     }
                     Ok(_) => {}
                     Err(e) => {
@@ -530,11 +541,11 @@ pub(crate) async fn refresh_mr(this: &WeakEntity<GitVolt>, tab: u32, number: u64
                 let a = f.detail_errors.remove(&number).is_some();
                 let b = f.details.get(&number) != Some(&d.value);
                 if b {
-                    f.details.insert(number, d.value);
+                    Rc::make_mut(&mut f.details).insert(number, d.value);
                 }
                 let c = f.discussions.get(&number) != Some(&t.value);
                 if c {
-                    f.discussions.insert(number, t.value);
+                    Rc::make_mut(&mut f.discussions).insert(number, t.value);
                 }
                 a || b || c
             }
@@ -547,8 +558,15 @@ pub(crate) async fn refresh_mr(this: &WeakEntity<GitVolt>, tab: u32, number: u64
 }
 
 /// `pollOnce`. Each part fails alone: badges that couldn't refresh keep theirs and say so, and the list is still asked. A failure
-/// keeps what's shown, says so, and waits. An answer to a request that began before a write's answer is dropped.
-async fn poll_once(this: WeakEntity<GitVolt>, tab: u32, reason: Reason, cx: &mut AsyncApp) -> Option<Outcome> {
+/// keeps what's shown, says so, and waits. An answer to a request that began before a write's answer is dropped. A poller's
+/// poll (`stops`) stops before its next request once its tab is no longer shown.
+async fn poll_once(
+    this: WeakEntity<GitVolt>,
+    tab: u32,
+    reason: Reason,
+    stops: bool,
+    cx: &mut AsyncApp,
+) -> Option<Outcome> {
     let (api, rt) = this.update(cx, |v, _| (v.api.clone(), v.rt.clone())).ok()?;
     let repo = core_repo(tab);
     if reason == Reason::Activate {
@@ -572,6 +590,7 @@ async fn poll_once(this: WeakEntity<GitVolt>, tab: u32, reason: Reason, cx: &mut
     let poll = async {
         if reason != Reason::Fast || with(&this, cx, tab, |f| f.kind.is_none())? {
             let refresh = with(&this, cx, tab, |f| reason == Reason::Activate || std::mem::take(&mut f.recheck))?;
+            live(&this, cx, tab, stops)?;
             let projects = match ask::<RepoProjects>(
                 api.clone(),
                 rt.clone(),
@@ -613,7 +632,7 @@ async fn poll_once(this: WeakEntity<GitVolt>, tab: u32, reason: Reason, cx: &mut
                     f.project = None;
                     f.account_id = account_id;
                     f.mapped.clear();
-                    f.by_ref.clear();
+                    Rc::make_mut(&mut f.by_ref).clear();
                     f.history.clear();
                     f.upstreams.clear();
                     f.list = None;
@@ -633,7 +652,7 @@ async fn poll_once(this: WeakEntity<GitVolt>, tab: u32, reason: Reason, cx: &mut
                     f.project = None;
                     f.account_id = None;
                     f.mapped.clear();
-                    f.by_ref.clear();
+                    Rc::make_mut(&mut f.by_ref).clear();
                     f.history.clear();
                     f.upstreams.clear();
                     f.list = None;
@@ -648,6 +667,9 @@ async fn poll_once(this: WeakEntity<GitVolt>, tab: u32, reason: Reason, cx: &mut
             // Read again when the repository switched to another account on the host.
             let account_id = t.and_then(|t| t.account_id.clone());
             let known_me = with(&this, cx, tab, |f| f.me.clone().filter(|_| f.account_id == account_id))?;
+            if known_me.is_none() {
+                live(&this, cx, tab, stops)?;
+            }
             let me = match known_me {
                 Some(m) => Some(m),
                 None => ask::<Vec<super::accounts::AccountView>>(api.clone(), rt.clone(), Request::ForgeAccounts)
@@ -684,12 +706,14 @@ async fn poll_once(this: WeakEntity<GitVolt>, tab: u32, reason: Reason, cx: &mut
                     Some(store::upstream_refs_of(&t.sidebar, Some(&t.forge)))
                 })
                 .ok()??;
+            live(&this, cx, tab, stops)?;
             match ask::<BranchMrs>(api.clone(), rt.clone(), Request::ForgeBranchMrs { repo, refs }).await {
                 Ok(b) => {
                     server_secs = server_secs.max(b.poll_interval_secs.unwrap_or(0));
                     with(&this, cx, tab, |f| {
                         if f.write_epoch == epoch {
-                            let mut c = put(&mut f.by_ref, b.mrs.into_iter().map(|x| (x.remote_ref, x.mr)).collect());
+                            let mut c =
+                                put(&mut f.by_ref, Rc::new(b.mrs.into_iter().map(|x| (x.remote_ref, x.mr)).collect()));
                             c |= put(&mut f.history, b.history.into_iter().map(|x| (x.remote_ref, x.mr)).collect());
                             c |= put(&mut f.upstreams, upstreams);
                             c
@@ -702,6 +726,7 @@ async fn poll_once(this: WeakEntity<GitVolt>, tab: u32, reason: Reason, cx: &mut
             }
         }
         let filter = with(&this, cx, tab, |f| f.filter)?;
+        live(&this, cx, tab, stops)?;
         let list = match ask::<MrList>(api.clone(), rt.clone(), Request::ForgeMrList { repo, filter }).await {
             Ok(l) => l,
             Err(e) => return Some(Err(e)),
@@ -716,6 +741,7 @@ async fn poll_once(this: WeakEntity<GitVolt>, tab: u32, reason: Reason, cx: &mut
         })?;
         // The open MR's own failure is in `detail_errors`; it doesn't fail the badges and the list.
         if let Some(open) = with(&this, cx, tab, |f| f.open_mr)? {
+            live(&this, cx, tab, stops)?;
             refresh_mr(&this, tab, open, cx).await;
         }
         let (floor, limited) = rate_pacing(rate.as_ref(), now_ms());
@@ -737,7 +763,13 @@ async fn poll_once(this: WeakEntity<GitVolt>, tab: u32, reason: Reason, cx: &mut
     };
     let answer = poll.await;
     let result = match answer {
-        None => return None,
+        None => {
+            // Stopped (or the tab closed): showing it again polls anew, not `ACTIVATE_GAP_MS` later.
+            if reason == Reason::Activate {
+                with(&this, cx, tab, |f| f.activated_at = None);
+            }
+            return None;
+        }
         Some(Ok(mut o)) => {
             let shown = outcome(&this, tab, o.server_interval_ms, cx);
             o.running_pipeline = shown.running_pipeline;
@@ -805,7 +837,7 @@ async fn show_cached(this: &WeakEntity<GitVolt>, tab: u32, cx: &mut AsyncApp) {
             f.list = cached.list;
         }
         if let Some(b) = cached.badges {
-            f.by_ref = b.mrs.into_iter().map(|x| (x.remote_ref, x.mr)).collect();
+            f.by_ref = Rc::new(b.mrs.into_iter().map(|x| (x.remote_ref, x.mr)).collect());
             f.history = b.history.into_iter().map(|x| (x.remote_ref, x.mr)).collect();
             f.upstreams = upstreams;
         }

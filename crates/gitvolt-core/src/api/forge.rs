@@ -23,19 +23,20 @@ impl Api {
     /// `hub::account_for_selected`).
     pub(crate) fn forge_remotes_of(&self, h: &RepoHandle) -> Vec<crate::payload::RemotePayload> {
         let mut list = crate::details::forge_remotes(&h.repo.to_thread_local());
-        self.store.with_active_profile(|profile| {
-            let repo = profile.repos.get(h.workdir.to_string_lossy().as_ref());
-            if let Some(c) = repo.and_then(|r| r.forge_target_remote.as_ref()) {
-                for r in &mut list {
-                    r.main = &r.name == c;
-                }
-            }
-            if let Some(account) = repo.and_then(|r| r.forge_account.as_ref()) {
-                for r in &mut list {
-                    r.account = Some(account.clone());
-                }
-            }
+        let (target, account) = self.store.with_profile(|p| {
+            let repo = p.repos.get(h.workdir.to_string_lossy().as_ref());
+            (repo.and_then(|r| r.forge_target_remote.clone()), repo.and_then(|r| r.forge_account.clone()))
         });
+        if let Some(c) = &target {
+            for r in &mut list {
+                r.main = &r.name == c;
+            }
+        }
+        if let Some(account) = &account {
+            for r in &mut list {
+                r.account = Some(account.clone());
+            }
+        }
         list
     }
 
@@ -60,7 +61,7 @@ impl Api {
     ) -> Result<Option<AvatarPayload>, GbError> {
         // --- the forges first ---
         // Only the asking tab's own forge: the email never goes to an unrelated account.
-        let forge_avatars = self.store.state().settings.forge_avatars;
+        let forge_avatars = self.store.with_settings(|s| s.forge_avatars);
         if forge_avatars
             && let (Some(hub), Some(repo)) = (&self.forge, repo)
             && let Ok(h) = self.handle(repo)
@@ -100,9 +101,9 @@ impl Api {
     }
 
     pub(super) async fn forge_avatar_image(&self, url: String) -> Result<Option<AvatarPayload>, GbError> {
-        let settings = self.store.state().settings;
+        let (forge_avatars, gravatar) = self.store.with_settings(|s| (s.forge_avatars, s.gravatar));
         match &self.forge {
-            Some(hub) if settings.forge_avatars => Ok(hub.avatar_at(&self.store, &url, settings.gravatar).await),
+            Some(hub) if forge_avatars => Ok(hub.avatar_at(&self.store, &url, gravatar).await),
             _ => Ok(Option::<AvatarPayload>::None),
         }
     }

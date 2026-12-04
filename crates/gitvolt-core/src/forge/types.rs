@@ -195,12 +195,28 @@ pub struct RequestStats {
 pub struct StoredResponse {
     pub key: String,
     pub etag: String,
-    pub body: String,
+    /// UTF-8 JSON, written as a string: shared with the provider's own copy, so keeping it copies nothing.
+    #[serde(with = "utf8_body")]
+    pub body: std::sync::Arc<Vec<u8>>,
     pub next_page: Option<String>,
     /// `Link: rel="last"` (a cache from an older GitVolt has none).
     #[serde(default)]
     pub last_page: Option<String>,
     pub poll_interval_secs: Option<u32>,
+}
+
+/// `StoredResponse::body`: bytes that are UTF-8, as a JSON string.
+mod utf8_body {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use std::sync::Arc;
+
+    pub fn serialize<S: Serializer>(body: &Arc<Vec<u8>>, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(std::str::from_utf8(body).map_err(serde::ser::Error::custom)?)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Arc<Vec<u8>>, D::Error> {
+        Ok(Arc::new(String::deserialize(d)?.into_bytes()))
+    }
 }
 
 /// A value with what its request said about freshness: a 304 (`not_modified`), the

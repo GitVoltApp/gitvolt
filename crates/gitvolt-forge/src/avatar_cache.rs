@@ -10,11 +10,14 @@ use gitvolt_core::avatar::AvatarPayload;
 use gitvolt_core::error::GbError;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// Entries kept per host; the oldest go first.
 pub const MAX_ENTRIES: usize = 2000;
+/// How long after a change the index is written: a burst of avatars (a graph's authors) writes it once, not once each.
+const INDEX_WRITE_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 const EXTS: [&str; 4] = ["png", "gif", "webp", "jpg"];
 
 /// sha256 of `s` exactly as given (no trimming, no case folding), as hex.
@@ -86,14 +89,46 @@ pub async fn image_at(
     })
 }
 
+type Index = Arc<Mutex<Option<HashMap<String, Entry>>>>;
+
 pub struct DiskAvatarCache {
     dir: PathBuf,
-    index: Mutex<Option<HashMap<String, Entry>>>,
+    index: Index,
+    /// The index changed since it was last written: a write is coming (`INDEX_WRITE_DELAY`).
+    unwritten: Arc<AtomicBool>,
+}
+
+/// The indexes with a write coming, by directory: another cache of the same directory (a new session in the same
+/// process, as the harness's) writes them before it reads its own.
+static COMING: Mutex<Vec<(PathBuf, Index, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
+
+/// Writes the index as it is now. Under its lock, so a change after this one asks for its own write.
+fn write_index(dir: &Path, index: &Index, unwritten: &AtomicBool) {
+    let guard = index.lock().expect("avatar index poisoned");
+    if !unwritten.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    let Some(index) = guard.as_ref() else { return };
+    let json = serde_json::to_vec(index).expect("index serializes");
+    if let Err(e) = ensure_private_dir(dir).and_then(|_| write_atomic(&dir.join("index.json"), &json)) {
+        tracing::warn!("forge avatar index not saved: {e}");
+    }
+}
+
+impl Drop for DiskAvatarCache {
+    fn drop(&mut self) {
+        self.flush();
+    }
 }
 
 impl DiskAvatarCache {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, index: Mutex::new(None) }
+        Self { dir, index: Arc::default(), unwritten: Arc::default() }
+    }
+
+    /// Writes a changed index now, not `INDEX_WRITE_DELAY` later.
+    pub fn flush(&self) {
+        write_index(&self.dir, &self.index, &self.unwritten);
     }
 
     fn with_index<T>(&self, f: impl FnOnce(&mut HashMap<String, Entry>) -> T) -> T {
@@ -105,6 +140,14 @@ impl DiskAvatarCache {
     /// The index from disk, without entries that are malformed (a bad key or extension, which
     /// would name files outside the cache) or expired; expired images are deleted.
     fn load(&self) -> HashMap<String, Entry> {
+        let coming: Vec<_> = {
+            let mut c = COMING.lock().expect("avatar writes poisoned");
+            c.retain(|(_, _, unwritten)| unwritten.load(Ordering::SeqCst));
+            c.iter().filter(|(d, i, _)| *d == self.dir && !Arc::ptr_eq(i, &self.index)).cloned().collect()
+        };
+        for (dir, index, unwritten) in coming {
+            write_index(&dir, &index, &unwritten);
+        }
         let all: HashMap<String, Entry> = std::fs::read(self.dir.join("index.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
@@ -192,14 +235,20 @@ impl DiskAvatarCache {
     }
 
     fn remember(&self, key: &str, ext: Option<&str>) {
-        let saved = self.with_index(|index| {
+        self.with_index(|index| {
             index.insert(key.to_string(), Entry { ext: ext.map(str::to_string), fetched: now() });
             self.cap(index);
-            let json = serde_json::to_vec(index).expect("index serializes");
-            ensure_private_dir(&self.dir).and_then(|_| write_atomic(&self.dir.join("index.json"), &json))
         });
-        if let Err(e) = saved {
-            tracing::warn!("forge avatar index not saved: {e}");
+        if !self.unwritten.swap(true, Ordering::SeqCst) {
+            let (dir, index, unwritten) = (self.dir.clone(), self.index.clone(), self.unwritten.clone());
+            let mut coming = COMING.lock().expect("avatar writes poisoned");
+            coming.retain(|(_, _, u)| u.load(Ordering::SeqCst));
+            coming.push((dir.clone(), index.clone(), unwritten.clone()));
+            drop(coming);
+            std::thread::spawn(move || {
+                std::thread::sleep(INDEX_WRITE_DELAY);
+                write_index(&dir, &index, &unwritten);
+            });
         }
     }
 }
@@ -216,6 +265,8 @@ mod tests {
         let p = cache.store_found(" Ada@Example.com ", "image/png", b"\x89PNGx").unwrap();
         assert_eq!(p.mime, "image/png");
         cache.store_missing("nobody@example.com");
+        // The index is written a moment later, once for both.
+        std::thread::sleep(INDEX_WRITE_DELAY * 3);
         let again = DiskAvatarCache::new(dir.path().join("gitlab.example.com"));
         assert!(matches!(again.lookup("ada@example.com"), Lookup::Found(q) if q == p));
         assert!(matches!(again.lookup("nobody@example.com"), Lookup::Missing));

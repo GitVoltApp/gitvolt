@@ -108,7 +108,7 @@ impl GitVolt {
         cx: &mut Context<Self>,
     ) {
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
-        let Some(d) = t.forge.details.get_mut(&number) else { return };
+        let Some(d) = std::rc::Rc::make_mut(&mut t.forge.details).get_mut(&number) else { return };
         let list = people_of(d, role);
         let who = add.as_ref().or(remove.as_ref()).cloned();
         let Some(who) = who else { return };
@@ -196,7 +196,7 @@ impl GitVolt {
     /// one reviewer"), and + swaps from now on (web: `forgeWrite`, `learnLimit`).
     fn mr_people_refused(&mut self, tab: u32, w: &super::actions::PeopleWrite, e: GbError, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
-        if let Some(d) = t.forge.details.get_mut(&w.number) {
+        if let Some(d) = std::rc::Rc::make_mut(&mut t.forge.details).get_mut(&w.number) {
             let list = people_of(d, w.role);
             match &w.before {
                 Some(before) if w.adding => *list = before.clone(),
@@ -515,7 +515,7 @@ mod tests {
         let last = |v: &mut crate::app::GitVolt| v.tabs[0].forge.people_queue.pop_back().unwrap();
         window
             .update(&mut vcx, |v, _, cx| {
-                v.tabs[0].forge.details.insert(7, detail);
+                std::rc::Rc::make_mut(&mut v.tabs[0].forge.details).insert(7, detail);
                 // Queued behind a write in flight: shown at once, sent in turn.
                 v.tabs[0].forge.people_busy = true;
                 let k = ForgeKind::GitLab;

@@ -7,6 +7,7 @@ use gitvolt_core::forge::types::{ForgeDiscussion, ForgeMr, ForgeMrDetail, ForgeP
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -116,8 +117,9 @@ pub(crate) struct TabForge {
     pub(crate) me: Option<String>,
     /// The account behind the target project (`ForgeAccount.id`): the repository's chosen one on the host, else the host's default.
     pub(crate) account_id: Option<String>,
-    /// Remote-tracking ref → its MR/PR: the badges.
-    pub(crate) by_ref: BTreeMap<String, ForgeMr>,
+    /// Remote-tracking ref → its MR/PR: the badges. Shared, as are `details` and `discussions`: what a frame copies of
+    /// them (the sidebar's rows, the cards) is a pointer; a change copies them once (`Rc::make_mut`).
+    pub(crate) by_ref: Rc<BTreeMap<String, ForgeMr>>,
     /// Merged or closed ones that badge nothing: a stack's walk reads them.
     pub(crate) history: BTreeMap<String, ForgeMr>,
     /// Local branch ref → its upstream, as the badges were read.
@@ -125,9 +127,9 @@ pub(crate) struct TabForge {
     pub(crate) filter: MrFilter,
     pub(crate) filter_read: bool,
     pub(crate) list: Option<MrList>,
-    pub(crate) details: HashMap<u64, ForgeMrDetail>,
+    pub(crate) details: Rc<HashMap<u64, ForgeMrDetail>>,
     pub(crate) detail_errors: HashMap<u64, String>,
-    pub(crate) discussions: HashMap<u64, Vec<ForgeDiscussion>>,
+    pub(crate) discussions: Rc<HashMap<u64, Vec<ForgeDiscussion>>>,
     /// When a detail was last read or failed, ms: a hover card asks again once it's old.
     pub(crate) fresh_at: HashMap<u64, i64>,
     pub(crate) loading: Vec<u64>,
@@ -190,15 +192,15 @@ impl Default for TabForge {
             owner_avatars: HashMap::new(),
             signed_refreshed_at: None,
             me: None,
-            by_ref: BTreeMap::new(),
+            by_ref: Rc::default(),
             history: BTreeMap::new(),
             upstreams: BTreeMap::new(),
             filter: MrFilter::All,
             filter_read: false,
             list: None,
-            details: HashMap::new(),
+            details: Rc::default(),
             detail_errors: HashMap::new(),
-            discussions: HashMap::new(),
+            discussions: Rc::default(),
             fresh_at: HashMap::new(),
             loading: Vec::new(),
             write_epoch: 0,

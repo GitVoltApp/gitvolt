@@ -662,6 +662,12 @@ impl Inner {
     }
 }
 
+/// `SettingsStore::profile_accounts`.
+pub struct ProfileAccounts {
+    pub id: String,
+    pub forge_accounts: Vec<crate::forge::accounts::ForgeAccount>,
+}
+
 pub struct SettingsStore {
     root: Option<PathBuf>,
     inner: Mutex<Inner>,
@@ -840,13 +846,23 @@ impl SettingsStore {
     }
 
     pub fn active_profile(&self) -> Profile {
-        self.with_active_profile(Profile::clone)
+        self.with_profile(Profile::clone)
     }
 
-    /// `f` of the active profile, without copying it (every graph build reads it).
-    pub fn with_active_profile<T>(&self, f: impl FnOnce(&Profile) -> T) -> T {
-        let g = self.lock();
-        f(&g.profiles[&g.settings.active_profile])
+    /// Reads the active profile under the store's lock, nothing cloned but what `f` returns.
+    pub fn with_profile<T>(&self, f: impl FnOnce(&Profile) -> T) -> T {
+        let inner = self.lock();
+        f(&inner.profiles[&inner.settings.active_profile])
+    }
+
+    /// Reads the settings under the store's lock, nothing cloned but what `f` returns.
+    pub fn with_settings<T>(&self, f: impl FnOnce(&AppSettings) -> T) -> T {
+        f(&self.lock().settings)
+    }
+
+    /// The active profile's id and forge accounts, without the rest of it (the forge's every request asks).
+    pub fn profile_accounts(&self) -> ProfileAccounts {
+        self.with_profile(|p| ProfileAccounts { id: p.id.clone(), forge_accounts: p.forge_accounts.clone() })
     }
 
     /// An unknown `active_profile` keeps the current one: switching goes through `switch_profile`.

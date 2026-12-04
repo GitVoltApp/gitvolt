@@ -474,7 +474,7 @@ impl Api {
         let mut command = None;
         let res = async {
             let before = ref_state_async(h.repo.clone()).await?;
-            let prune = if self.store.state().settings.prune { "--prune" } else { "--no-prune" };
+            let prune = if self.store.with_settings(|s| s.prune) { "--prune" } else { "--no-prune" };
             let (tx, progress) = forward_progress(self.bus.clone(), op.id);
             // A background fetch leaves FETCH_HEAD alone: a `git fetch <remote> <branch>` the user
             // ran by hand (then `git merge FETCH_HEAD`) isn't replaced behind their back, and a

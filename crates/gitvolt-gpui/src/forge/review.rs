@@ -604,7 +604,7 @@ impl GitVolt {
                 Err(e) => then(v, Err(e), cx),
                 Ok(d) => {
                     if let Some(t) = v.tabs.iter_mut().find(|t| t.id == tab) {
-                        t.forge.discussions.entry(number).or_default().push(d);
+                        std::rc::Rc::make_mut(&mut t.forge.discussions).entry(number).or_default().push(d);
                     }
                     v.forge_after_write(tab, cx);
                     then(v, Ok(()), cx);

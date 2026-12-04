@@ -121,7 +121,7 @@ impl GitVolt {
             let (review, pipeline) = (m.review.clone(), mr.pipeline.clone().or(m.pipeline.clone()));
             *m = gitvolt_core::forge::types::ForgeMr { review, pipeline, ..mr.clone() };
         }
-        if let Some(d) = t.forge.details.get_mut(&mr.number) {
+        if let Some(d) = std::rc::Rc::make_mut(&mut t.forge.details).get_mut(&mr.number) {
             let (review, pipeline) = (d.mr.review.clone(), mr.pipeline.clone().or(d.mr.pipeline.clone()));
             d.mr = gitvolt_core::forge::types::ForgeMr { review, pipeline, ..mr };
         }

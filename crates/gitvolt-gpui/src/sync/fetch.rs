@@ -166,6 +166,7 @@ impl GitVolt {
                     }
                 }
                 self.end_once(repo, &key);
+                self.background_fetch_ended(repo, background, cx);
             }
             Err(e) => {
                 let ctx = self.tabs.iter().find(|t| t.id == repo).map(Tab::write_target);
@@ -182,6 +183,7 @@ impl GitVolt {
                     return;
                 }
                 self.end_once(repo, &key);
+                self.background_fetch_ended(repo, background, cx);
                 stamp(self);
                 if e.kind == GbErrorKind::Cancelled {
                     if let (false, Some(ctx)) = (switched.is_empty(), ctx) {
@@ -204,7 +206,9 @@ impl GitVolt {
                 } else {
                     e.message.clone()
                 };
-                let started = self.failing_fetch.insert(repo);
+                let failures = self.failing_fetch.entry(repo).or_insert(0);
+                *failures += 1;
+                let started = *failures == 1;
                 if !background && !switched.is_empty() {
                     if let Some(ctx) = ctx {
                         self.toast_after_switch(&ctx, switched, &e, Some("Fetch failed"), cx);

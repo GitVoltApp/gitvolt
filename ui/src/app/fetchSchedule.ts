@@ -26,25 +26,41 @@ export interface FetchDeps {
   /** Resolves once the tab has settled after opening (`useFetchScheduler`: its first graph, then
    * a few seconds): a tab's first fetch waits for it. Never resolves once `signal` aborts. */
   settled?(signal: AbortSignal): Promise<void>;
+  /** The repo's failed fetches in a row (`fetchBackoffMs`). */
+  failures?(): number;
 }
 
 /** After a tab's first graph, how long its first background fetch waits: the open's own reads
  * (status, sidebar, avatars) run first, not beside a fetch's network round trips. */
 export const FIRST_FETCH_SETTLE_MS = 3000;
+/** A tab just shown fetches, if due, only once it has stayed shown this long: stepping through
+ * tabs fetches none of those passed over. */
+export const SWITCH_SETTLE_MS = 2000;
+/** The longest wait between the background fetches of a repo whose fetches keep failing. */
+export const MAX_FETCH_BACKOFF_MS = 15 * 60_000;
+
+/** The least time between two background fetches of a repo after `failures` failed ones in a
+ * row: the interval, doubled for each further failure, at most MAX_FETCH_BACKOFF_MS. */
+export function fetchBackoffMs(intervalMs: number, failures: number): number {
+  if (failures <= 0) return 0;
+  return Math.max(intervalMs, Math.min(MAX_FETCH_BACKOFF_MS, intervalMs * 2 ** Math.min(failures - 1, 16)));
+}
 
 export const FETCH_SKIPPED_AUTH = 'Fetch skipped: authentication required';
 
 /**
  * The timing rules, independent of React so they're unit-testable with fake timers:
- * - started (the tab became active): one fetch at once if the last one is older than the interval;
- *   a tab that never fetched (just opened) waits until it has settled (`settled`) first;
+ * - started (the tab became active): one fetch if the last one is older than the interval, once
+ *   the tab has stayed shown SWITCH_SETTLE_MS (a stop meanwhile cancels it); a tab that never
+ *   fetched (just opened) waits until it has settled (`settled`) instead;
  * - then one every interval;
  * - a tick while the window is minimized is skipped, and replayed once when the window gets the
  *   focus back. There's no minimize event, so each tick asks (`isMinimized`), and the focus event
  *   is what tells the window is back. Visible but unfocused, the ticks go on;
  * - an interval of 0 (or less) is off;
  * - a fetch skipped because the queue was busy (a user's op cancels a background fetch)
- *   is owed: it runs again once the queue is idle (`onIdle`), not an interval later.
+ *   is owed: it runs again once the queue is idle (`onIdle`), not an interval later;
+ * - a repo whose fetches keep failing is fetched less and less often (`fetchBackoffMs`).
  */
 export class FetchScheduler {
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -52,6 +68,7 @@ export class FetchScheduler {
   private owed = false;
   private running = false;
   private settling: AbortController | null = null;
+  private switching: ReturnType<typeof setTimeout> | null = null;
   private readonly intervalMs: number;
   private readonly deps: FetchDeps;
 
@@ -64,7 +81,14 @@ export class FetchScheduler {
     if (this.intervalMs <= 0 || this.timer) return;
     this.timer = setInterval(() => { void this.tick(); }, this.intervalMs);
     if (!this.due()) return;
-    if (this.deps.lastFetchAt() > 0 || !this.deps.settled) {
+    if (this.deps.lastFetchAt() > 0) {
+      this.switching = setTimeout(() => {
+        this.switching = null;
+        if (this.due()) void this.tick();
+      }, SWITCH_SETTLE_MS);
+      return;
+    }
+    if (!this.deps.settled) {
       void this.tick();
       return;
     }
@@ -80,10 +104,16 @@ export class FetchScheduler {
     this.missed = false;
     this.settling?.abort();
     this.settling = null;
+    if (this.switching) clearTimeout(this.switching);
+    this.switching = null;
+  }
+
+  private backoff(): number {
+    return fetchBackoffMs(this.intervalMs, this.deps.failures?.() ?? 0);
   }
 
   private due(): boolean {
-    return this.deps.now() - this.deps.lastFetchAt() >= this.intervalMs;
+    return this.deps.now() - this.deps.lastFetchAt() >= Math.max(this.intervalMs, this.backoff());
   }
 
   async tick(): Promise<void> {
@@ -96,6 +126,8 @@ export class FetchScheduler {
       this.missed = true;
       return;
     }
+    // Backing off a failing remote; the slack: a failed fetch's own time doesn't cost it the tick.
+    if (this.deps.now() - this.deps.lastFetchAt() + this.intervalMs / 2 < this.backoff()) return;
     await this.run();
   }
 
@@ -139,7 +171,7 @@ function failedRemotes(e: GbError | null, repoId: number): Record<string, { reas
 
 /** Repos (by id) whose last fetch failed: a background failure reaches the bell only when it
  * starts, not on every tick of an outage. */
-const failing = new Set<number>();
+const failing = new Map<number, number>();
 
 /**
  * One fetch of the tab's repo; `remote`: only that one (a remote just added). `background`: the scheduler's, which never prompts
@@ -215,7 +247,7 @@ async function fetchNow(tabId: string, background: boolean, remote?: string, mrH
     // required"); the kind says what happened.
     const text = kind === 'AuthFailed' ? `Authentication failed (${errorMessage(e)})` : errorMessage(e);
     const started = !failing.has(repo.id);
-    failing.add(repo.id);
+    failing.set(repo.id, (failing.get(repo.id) ?? 0) + 1);
     // Long enough to read git's message, with the activity log (which keeps it) a click away.
     if (!background && switched.length && ctx) toastAfterSwitch(ctx, switched, e as GbError, 'Fetch failed');
     else if (!background) useToast.getState().show(`Fetch failed: ${text}`, { error: true, action: { label: 'Activity log', run: openActivityLog } });
@@ -257,6 +289,7 @@ export function useFetchScheduler(tabId: string, repoId: number | undefined): vo
       isMinimized: () => platform.isMinimized().catch(() => false),
       fetch: () => fetchOnce(tabId, true),
       settled: (signal) => tabSettled(tabId, signal),
+      failures: () => failing.get(repoId) ?? 0,
     });
     s.start();
     const off = platform.onFocusChanged((f) => s.onFocus(f));

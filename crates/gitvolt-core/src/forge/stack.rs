@@ -254,7 +254,7 @@ impl ForgeHub {
             )
         })?;
         let (key, provider, project) = self.project_for_remote(store, remotes, &remote).await?;
-        let version = crate::forge::hub::account_by_key(&store.active_profile().forge_accounts, &key)
+        let version = crate::forge::hub::account_by_key(&store.profile_accounts().forge_accounts, &key)
             .and_then(|a| a.version.clone());
         let mode = if native_stacked_mrs(provider.kind(), version.as_deref()) {
             StackMode::Native

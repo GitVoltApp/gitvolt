@@ -377,11 +377,11 @@ impl HttpClient {
             .iter()
             .filter(|k| wanted(k))
             .filter_map(|k| {
-                let c = etags.map.get(k)?;
+                let c = etags.map.get(k).filter(|c| std::str::from_utf8(&c.body).is_ok())?;
                 Some(gitvolt_core::forge::StoredResponse {
                     key: k.clone(),
                     etag: c.etag.clone(),
-                    body: String::from_utf8(c.body.to_vec()).ok()?,
+                    body: c.body.clone(),
                     next_page: c.next_page.clone(),
                     last_page: c.last_page.clone(),
                     poll_interval_secs: c.poll_interval_secs,
@@ -402,7 +402,7 @@ impl HttpClient {
             }
             let c = Cached {
                 etag: e.etag,
-                body: Arc::new(e.body.into_bytes()),
+                body: e.body,
                 poll_interval_secs: e.poll_interval_secs,
                 next_page: e.next_page.filter(|n| under(n, &self.inner.cfg.api_base)),
                 last_page: e.last_page.filter(|n| under(n, &self.inner.cfg.api_base)),
@@ -780,8 +780,19 @@ impl HttpClient {
                 generation: Default::default(),
             };
             self.validated(&c);
-            self.inner.etags.lock().expect("etags poisoned").put(key, c);
-            self.inner.stored.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut etags = self.inner.etags.lock().expect("etags poisoned");
+            // The same answer again (asked without its ETag): nothing new to export.
+            let same = etags.map.get(&key).is_some_and(|old| {
+                old.etag == c.etag
+                    && old.body == c.body
+                    && old.next_page == c.next_page
+                    && old.last_page == c.last_page
+                    && old.poll_interval_secs == c.poll_interval_secs
+            });
+            etags.put(key, c);
+            if !same {
+                self.inner.stored.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
         }
         tracing::debug!(target: "gitvolt_forge::http", host, method = method.as_str(), status = raw.status, "forge request");
         Ok(HttpResponse {

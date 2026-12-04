@@ -20,9 +20,9 @@ struct ChipForge {
     kind: Option<ForgeKind>,
     remote_kinds: HashMap<String, ForgeKind>,
     owners: HashMap<String, String>,
-    by_ref: BTreeMap<String, ForgeMr>,
+    by_ref: std::rc::Rc<BTreeMap<String, ForgeMr>>,
     upstreams: BTreeMap<String, String>,
-    details: HashMap<u64, ForgeMrDetail>,
+    details: std::rc::Rc<HashMap<u64, ForgeMrDetail>>,
     errors: HashMap<u64, String>,
     fresh_at: HashMap<u64, i64>,
 }
@@ -40,13 +40,14 @@ pub(crate) fn set_chip_forge(tab: &crate::app::Tab, overrides: &serde_json::Valu
         if c.owners != tab.forge.owner_avatars {
             c.owners = tab.forge.owner_avatars.clone();
         }
-        if c.by_ref != tab.forge.by_ref {
+        // Shared with the store: the same maps are the same pointers, no comparing.
+        if !std::rc::Rc::ptr_eq(&c.by_ref, &tab.forge.by_ref) {
             c.by_ref = tab.forge.by_ref.clone();
         }
         if c.upstreams != tab.forge.upstreams {
             c.upstreams = tab.forge.upstreams.clone();
         }
-        if c.details != tab.forge.details {
+        if !std::rc::Rc::ptr_eq(&c.details, &tab.forge.details) {
             c.details = tab.forge.details.clone();
         }
         if c.errors != tab.forge.detail_errors {

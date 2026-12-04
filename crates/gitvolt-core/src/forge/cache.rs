@@ -26,8 +26,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// A lookup that found no MR/PR is asked again after this long (a branch whose MR/PR was opened
-/// and merged between two polls, or while GitVolt was closed).
+/// and merged between two polls, or while GitVolt was closed), doubled for each answer in a row
+/// that found none for the same tips, up to `LOOKUP_NONE_MAX_SECS`.
 pub const LOOKUP_NONE_SECS: i64 = 3600;
+pub const LOOKUP_NONE_MAX_SECS: i64 = 24 * 3600;
 /// A merged or closed MR/PR doesn't change: kept this long (a week).
 pub const LOOKUP_DONE_SECS: i64 = 7 * 24 * 3600;
 /// The file format; another version is ignored.
@@ -49,6 +51,9 @@ pub struct RefLookup {
     pub mr: Option<ForgeMr>,
     /// Unix seconds.
     pub at: i64,
+    /// The lookups before this one that found none for these tips, in a row.
+    #[serde(default)]
+    pub nones: u32,
 }
 
 impl RefLookup {
@@ -56,7 +61,7 @@ impl RefLookup {
     /// open ones; one it missed may change any time).
     pub fn fresh(&self, tips: &[String], now: i64) -> bool {
         let ttl = match self.mr.as_ref().map(|m| m.state) {
-            None => LOOKUP_NONE_SECS,
+            None => LOOKUP_NONE_MAX_SECS.min(LOOKUP_NONE_SECS << self.nones.min(8)),
             Some(MrState::Merged | MrState::Closed) => LOOKUP_DONE_SECS,
             Some(MrState::Open | MrState::Draft | MrState::Merging) => return false,
         };
@@ -78,8 +83,6 @@ pub struct StoredList {
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectCache {
     pub version: u32,
-    /// Unix seconds.
-    pub saved_at: i64,
     pub project: Option<ForgeProject>,
     /// The sidebar list by filter (`all`, `mine`, `reviewRequested`).
     pub lists: BTreeMap<String, StoredList>,
@@ -97,6 +100,8 @@ pub struct ProjectCache {
     /// How many reviewers and assignees its MRs may have, and when that was read (unix
     /// seconds): asked again after `PEOPLE_LIMITS_SECS`.
     pub people_limits: Option<(PeopleLimits, i64)>,
+    /// Unix seconds. Last on disk: what's before it is the state, hashed without reading it again (`timeless_hash`).
+    pub saved_at: i64,
 }
 
 /// The people limits are the namespace's tier's: asked again after a day.
@@ -135,6 +140,23 @@ fn hash_of(bytes: &[u8]) -> u64 {
     h.finish()
 }
 
+/// A saved file's hash without its time: the JSON before its last field, `"savedAt":<n>}`. A file that doesn't end so (an
+/// older GitVolt's) hashes whole, so it's written again once.
+fn timeless_hash(bytes: &[u8]) -> u64 {
+    const FIELD: &[u8] = b",\"savedAt\":";
+    let at = bytes.windows(FIELD.len()).rposition(|w| w == FIELD);
+    let ends = at.is_some_and(|i| {
+        let rest = &bytes[i + FIELD.len()..];
+        rest.len() > 1
+            && rest.ends_with(b"}")
+            && rest[..rest.len() - 1].iter().all(|b| b.is_ascii_digit() || *b == b'-')
+    });
+    match at {
+        Some(i) if ends => hash_of(&bytes[..i]),
+        _ => hash_of(bytes),
+    }
+}
+
 pub struct ForgeCache {
     clock: Clock,
     /// `<data dir>/forge-cache`; `None`: memory only.
@@ -145,6 +167,8 @@ pub struct ForgeCache {
     written: Mutex<HashMap<CacheKey, (u64, i64)>>,
     /// Times a state was serialized to be saved (the tests' count).
     serialized: std::sync::atomic::AtomicU64,
+    /// Held for a whole save: two never write the same file at once, and the later state lands last.
+    writing: Mutex<()>,
 }
 
 impl ForgeCache {
@@ -155,6 +179,7 @@ impl ForgeCache {
             projects: Mutex::default(),
             written: Mutex::default(),
             serialized: Default::default(),
+            writing: Mutex::default(),
         }
     }
 
@@ -183,9 +208,10 @@ impl ForgeCache {
         let Ok(bytes) = std::fs::read(&path) else { return ProjectCache::default() };
         match serde_json::from_slice::<ProjectCache>(&bytes) {
             Ok(c) if c.version == CACHE_VERSION && self.now().saturating_sub(c.saved_at) < TTL_SECS => {
-                let timeless = ProjectCache { saved_at: 0, ..c.clone() };
-                let hash = serde_json::to_vec(&timeless).map_or(0, |b| hash_of(&b));
-                self.written.lock().expect("forge cache poisoned").insert(key.clone(), (hash, c.saved_at));
+                self.written
+                    .lock()
+                    .expect("forge cache poisoned")
+                    .insert(key.clone(), (timeless_hash(&bytes), c.saved_at));
                 c
             }
             _ => {
@@ -208,14 +234,16 @@ impl ForgeCache {
     /// effort: a cache that can't be written only costs the next launch its head start.
     pub fn save(&self, key: &CacheKey) {
         let Some(path) = self.file(key) else { return };
+        let _writing = self.writing.lock().expect("forge cache poisoned");
         let now = self.now();
+        // A cheap copy: the stored bodies are shared, not copied.
         let Some(mut c) = self.projects.lock().expect("forge cache poisoned").get(key).cloned() else { return };
         c.version = CACHE_VERSION;
-        c.saved_at = 0;
+        c.saved_at = now;
         self.serialized.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let Ok(mut bytes) = serde_json::to_vec(&c) else { return };
         // The time alone changing isn't a change.
-        let hash = hash_of(&bytes);
+        let hash = timeless_hash(&bytes);
         if self
             .written
             .lock()
@@ -225,12 +253,13 @@ impl ForgeCache {
         {
             return;
         }
-        c.saved_at = now;
-        shrink(&mut c);
-        bytes = match serde_json::to_vec(&c) {
-            Ok(b) => b,
-            Err(_) => return,
-        };
+        if bytes.len() > MAX_FILE_BYTES {
+            shrink(&mut c, bytes.len());
+            bytes = match serde_json::to_vec(&c) {
+                Ok(b) => b,
+                Err(_) => return,
+            };
+        }
         let write = || -> std::io::Result<()> {
             let dir = path.parent().ok_or_else(|| std::io::Error::other("no parent"))?;
             std::fs::create_dir_all(dir)?;
@@ -249,16 +278,19 @@ impl ForgeCache {
     /// A state the caller knows is unchanged: nothing is serialized, unless its file is
     /// `REWRITE_SECS` old (written again so it doesn't age out in use) or was never written.
     pub fn renew(&self, key: &CacheKey) {
+        if self.renew_due(key) {
+            self.save(key);
+        }
+    }
+
+    /// Whether `renew` would write: the file is `REWRITE_SECS` old, or was never written.
+    pub fn renew_due(&self, key: &CacheKey) -> bool {
         let now = self.now();
-        let due = self
-            .written
+        self.written
             .lock()
             .expect("forge cache poisoned")
             .get(key)
-            .is_none_or(|(_, at)| now.saturating_sub(*at) >= REWRITE_SECS);
-        if due {
-            self.save(key);
-        }
+            .is_none_or(|(_, at)| now.saturating_sub(*at) >= REWRITE_SECS)
     }
 
     /// How many times a state was serialized to be saved.
@@ -301,18 +333,25 @@ fn is_open_list(r: &StoredResponse) -> bool {
     r.key.split('\n').next().is_some_and(|u| u.contains("state=open"))
 }
 
-/// Under `MAX_FILE_BYTES`: the stored responses go first (the others before the open lists,
-/// largest first), then the lists but All's.
-fn shrink(c: &mut ProjectCache) {
-    let size = |c: &ProjectCache| serde_json::to_vec(c).map_or(0, |b| b.len());
+/// `c`, `size` bytes as JSON, under `MAX_FILE_BYTES`: the stored responses go first (the others before the open lists,
+/// largest first), then the lists but All's. The responses dropped are counted off one by one, not the whole serialized
+/// again for each.
+fn shrink(c: &mut ProjectCache, mut size: usize) {
+    let full = |c: &ProjectCache| serde_json::to_vec(c).map_or(0, |b| b.len());
     c.responses.sort_by_key(|r| (is_open_list(r), std::cmp::Reverse(r.body.len())));
-    while size(c) > MAX_FILE_BYTES && !c.responses.is_empty() {
-        c.responses.remove(0);
+    let mut dropped = 0;
+    while size > MAX_FILE_BYTES && dropped < c.responses.len() {
+        let one = serde_json::to_vec(&c.responses[dropped]).map_or(0, |b| b.len());
+        // With its comma, unless it's the last one left.
+        size = size.saturating_sub(one + usize::from(dropped + 1 < c.responses.len()));
+        dropped += 1;
     }
-    if size(c) > MAX_FILE_BYTES {
+    c.responses.drain(..dropped);
+    if size > MAX_FILE_BYTES {
         c.lists.retain(|f, _| f == "all");
+        size = full(c);
     }
-    if size(c) > MAX_FILE_BYTES {
+    if size > MAX_FILE_BYTES {
         c.lists.clear();
         c.open = None;
     }
@@ -434,13 +473,14 @@ mod tests {
             .map(|i| StoredResponse {
                 key: format!("k{i}"),
                 etag: "e".into(),
-                body: "x".repeat(MAX_FILE_BYTES / 2),
+                body: Arc::new("x".repeat(MAX_FILE_BYTES / 2).into_bytes()),
                 next_page: None,
                 last_page: None,
                 poll_interval_secs: None,
             })
             .collect();
-        shrink(&mut c);
+        let size = serde_json::to_vec(&c).unwrap().len();
+        shrink(&mut c, size);
         assert!(serde_json::to_vec(&c).unwrap().len() <= MAX_FILE_BYTES);
         assert_eq!((c.responses.len(), c.lists.len()), (1, 1));
     }
@@ -451,7 +491,7 @@ mod tests {
         let response = |key: &str, n: usize| StoredResponse {
             key: key.into(),
             etag: "e".into(),
-            body: "x".repeat(n),
+            body: Arc::new("x".repeat(n).into_bytes()),
             next_page: None,
             last_page: None,
             poll_interval_secs: None,
@@ -462,7 +502,8 @@ mod tests {
             response("https://h/api/v4/projects/1/merge_requests?source_branch=b&state=all", MAX_FILE_BYTES / 4),
         ];
         let mut c = ProjectCache { responses, ..Default::default() };
-        shrink(&mut c);
+        let size = serde_json::to_vec(&c).unwrap().len();
+        shrink(&mut c, size);
         let kept: Vec<&str> = c.responses.iter().map(|r| r.key.as_str()).collect();
         assert_eq!(
             kept,
@@ -487,6 +528,84 @@ mod tests {
         now.store(1_000_000 + REWRITE_SECS, Ordering::SeqCst);
         a.renew(&key());
         assert_eq!(a.serializations(), 2, "a day old: written again");
+    }
+
+    #[test]
+    fn a_branch_with_no_mr_is_asked_less_and_less_often_until_it_moves() {
+        let tips = vec!["a".repeat(40)];
+        let none = |nones| RefLookup { tips: tips.clone(), mr: None, at: 0, nones };
+        let ttl = |l: &RefLookup| (1..=48).find(|h| !l.fresh(&tips, h * 3600)).unwrap();
+        assert_eq!([0, 1, 2, 3, 4, 5, 9].map(|n| ttl(&none(n))), [1, 2, 4, 8, 16, 24, 24]);
+        assert!(!none(5).fresh(&["b".repeat(40)], 60), "moved: asked at once");
+    }
+
+    /// One body of about `n` bytes, JSON text.
+    fn bench_body(n: usize, seed: usize) -> Arc<Vec<u8>> {
+        let item = format!("{{\"iid\":{seed},\"title\":\"Change {seed}\",\"description\":\"{}\"}}", "d".repeat(400));
+        let mut s = String::from("[");
+        while s.len() < n {
+            if s.len() > 1 {
+                s.push(',');
+            }
+            s.push_str(&item);
+        }
+        s.push(']');
+        Arc::new(s.into_bytes())
+    }
+
+    /// Load and save times and file sizes for a project's cache: `cargo test -p gitvolt-core --lib
+    /// forge::cache::tests::measure_load_and_save -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn measure_load_and_save() {
+        use std::time::Instant;
+        for (label, count, each) in
+            [("1 MB (30 responses)", 30, 34_000), ("24 MB (60 responses, over the cap)", 60, 400_000)]
+        {
+            let tmp = tempfile::tempdir().unwrap();
+            let now = Arc::new(AtomicI64::new(1_000_000));
+            let a = cache(tmp.path(), &now);
+            a.with(&key(), |c| {
+                c.responses = (0..count)
+                    .map(|i| StoredResponse {
+                        key: format!(
+                            "https://gitlab.example.com/api/v4/projects/1/merge_requests?source_branch=b{i}&state=all"
+                        ),
+                        etag: format!("W/\"{i}\""),
+                        body: bench_body(each, i),
+                        next_page: None,
+                        last_page: None,
+                        poll_interval_secs: None,
+                    })
+                    .collect();
+            });
+            let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.;
+            let t = Instant::now();
+            a.save(&key());
+            let first = ms(t);
+            let file = tmp.path().join("default").join("gitlab.example.com").join("group%2Fsub%2Fproject.json");
+            let size = std::fs::metadata(&file).unwrap().len();
+            let t = Instant::now();
+            for _ in 0..10 {
+                a.save(&key());
+            }
+            let unchanged = ms(t) / 10.;
+            let serialized = a.serializations();
+            let t = Instant::now();
+            let b = cache(tmp.path(), &now);
+            b.with(&key(), |c| c.responses.len());
+            let load = ms(t);
+            let before = std::fs::metadata(&file).unwrap().modified().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let t = Instant::now();
+            b.save(&key());
+            let after_load = ms(t);
+            let rewritten = std::fs::metadata(&file).unwrap().modified().unwrap() != before;
+            println!(
+                "{label}: file {:.1} MB; first save {first:.1} ms; unchanged save {unchanged:.1} ms; serializations {serialized}; load {load:.1} ms; save after a load {after_load:.1} ms (rewritten: {rewritten})",
+                size as f64 / 1e6
+            );
+        }
     }
 
     #[test]

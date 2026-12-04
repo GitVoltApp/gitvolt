@@ -281,7 +281,7 @@ mod tests {
         window
             .update(&mut vcx, |v, _, cx| {
                 v.tabs[0].forge.me = Some("ada".into());
-                v.tabs[0].forge.discussions.insert(7, vec![thread]);
+                std::rc::Rc::make_mut(&mut v.tabs[0].forge.discussions).insert(7, vec![thread]);
                 let mine = |v: &crate::app::GitVolt| v.tabs[0].forge.discussions[&7][0].notes[0].reactions.clone();
                 let queued =
                     |v: &crate::app::GitVolt| v.tabs[0].forge.react_queues.get(&(7, "n1".into())).map(|q| q.len());
@@ -316,7 +316,7 @@ mod tests {
         window
             .update(&mut vcx, |v, _, cx| {
                 v.tabs[0].forge.kind = Some(ForgeKind::GitLab);
-                v.tabs[0].forge.discussions.insert(7, vec![thread("d1"), thread("d2")]);
+                std::rc::Rc::make_mut(&mut v.tabs[0].forge.discussions).insert(7, vec![thread("d1"), thread("d2")]);
                 v.tabs[0].mr_views.insert(7, Default::default());
                 for d in ["d1", "d2"] {
                     let f = v.mr_field(1, 7, FieldKey::Reply(d.into()), cx).unwrap();

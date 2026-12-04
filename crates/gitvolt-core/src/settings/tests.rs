@@ -858,3 +858,40 @@ fn presets_settings_default_and_round_trip() {
     }
 }
 // --- end branch presets ---
+
+/// What reading the active profile costs, the user's shape (20 tabs, 100 recent, 200 repositories with
+/// collapsed folders): `cargo test -p gitvolt-core --lib settings::tests::measure_profile_reads -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn measure_profile_reads() {
+    let store = SettingsStore::in_memory();
+    let mut p = store.active_profile();
+    p.tabs = (0..20)
+        .map(|i| TabState { id: format!("t{i}"), path: Some(format!("/work/repo-{i}")), ..Default::default() })
+        .collect();
+    p.recent = (0..100)
+        .map(|i| RecentRepo { path: format!("/work/repo-{i}"), name: format!("repo-{i}"), pinned: false, opened_at: 0 })
+        .collect();
+    p.repos = (0..200)
+        .map(|i| {
+            (
+                format!("/work/repo-{i}"),
+                RepoSettings {
+                    collapsed: (0..100).map(|f| format!("local:folder-{f}")).collect(),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    store.save_profile(p).unwrap();
+    let t = std::time::Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(store.active_profile());
+    }
+    println!("active_profile(): {:.1} µs", t.elapsed().as_secs_f64() * 1000.);
+    let t = std::time::Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(store.profile_accounts());
+    }
+    println!("profile_accounts(): {:.1} µs", t.elapsed().as_secs_f64() * 1000.);
+}

@@ -132,7 +132,8 @@ impl Api {
     /// Applies the active profile's extra gitconfig to every git command: after
     /// loading the store, and whenever the profile (or which one is active) changes.
     pub(super) fn apply_profile_git_config(&self) {
-        let inc = self.store.active_profile().extra_gitconfig.filter(|p| !p.trim().is_empty()).map(PathBuf::from);
+        let inc =
+            self.store.with_profile(|p| p.extra_gitconfig.clone()).filter(|p| !p.trim().is_empty()).map(PathBuf::from);
         self.cli.set_include_path(inc);
     }
 
@@ -223,7 +224,7 @@ impl Api {
     }
 
     pub(super) async fn update_check(&self) -> Result<UpdateState, GbError> {
-        let include_pre = self.store.state().settings.update_prereleases;
+        let include_pre = self.store.with_settings(|s| s.update_prereleases);
         self.updates()?.check(include_pre, self.now()).await
     }
 

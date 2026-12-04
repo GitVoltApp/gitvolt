@@ -944,7 +944,7 @@ mod tests {
         window
             .update(&mut vcx, |v, _, cx| {
                 v.tabs[0].forge.remote = Some("origin".into());
-                v.tabs[0].forge.by_ref.insert("refs/remotes/origin/x".into(), mr);
+                std::rc::Rc::make_mut(&mut v.tabs[0].forge.by_ref).insert("refs/remotes/origin/x".into(), mr);
                 v.tabs[0].mr_views.insert(7, MrUi { stats: RangeState::None, ..Default::default() });
                 let stats = |v: &mut GitVolt| v.mr_ui(1, 7).unwrap().stats.clone();
                 // Check again: the "not in this repository" text stays while it asks.

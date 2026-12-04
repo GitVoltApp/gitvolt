@@ -1,8 +1,8 @@
 //! The stack's handlers on `GitVolt`: after a merge (retarget, fetch, rebase, sync), and Create stack's dialog and run.
 
 use super::{
-    AfterMerge, CreateReport, MemberPlan, after_merge, after_merge_blocked, after_merge_label, base_branch,
-    create_summary, first_after_merge, is_open, member_plans, stack_env_of, submit_label,
+    AfterMerge, CreateReport, MemberPlan, StackEnv, after_merge, after_merge_blocked, after_merge_label, base_branch,
+    create_summary, first_after_merge, is_open, member_plans, refresh_stack_lines, stack_env_of, submit_label,
 };
 use crate::app::{GitVolt, core_repo};
 use crate::forge::text::{mr_noun, mr_ref};
@@ -39,9 +39,24 @@ impl GitVolt {
     pub(crate) fn stack_prompt(&mut self, tab: u32, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
         let Some((env, kind)) = stack_env_of(t).zip(t.forge.kind) else { return };
+        self.stack_prompt_in(tab, &env, kind, cx);
+    }
+
+    /// A poll ended: the cards' stack lines and the prompt, from one env.
+    pub(crate) fn stack_after_poll(&mut self, tab: u32, cx: &mut Context<Self>) {
+        let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
+        let env = stack_env_of(t);
+        refresh_stack_lines(t, env.as_ref());
+        if let Some((env, kind)) = env.zip(t.forge.kind) {
+            self.stack_prompt_in(tab, &env, kind, cx);
+        }
+    }
+
+    fn stack_prompt_in(&mut self, tab: u32, env: &StackEnv, kind: ForgeKind, cx: &mut Context<Self>) {
+        let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
         let repo = core_repo(tab);
         let asked = |n: u64| PROMPTED.with_borrow(|p| p.contains(&(repo, n)));
-        let Some(a) = first_after_merge(&env, &|x| !asked(x.merged.number)) else { return };
+        let Some(a) = first_after_merge(env, &|x| !asked(x.merged.number)) else { return };
         let number = a.merged.number;
         PROMPTED.with_borrow_mut(|p| p.insert((repo, number)));
         let merged = mr_ref(kind, number);

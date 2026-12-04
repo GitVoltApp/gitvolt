@@ -95,7 +95,7 @@ async fn a_poll_that_changed_nothing_exports_and_serializes_nothing() {
     let response = StoredResponse {
         key: "https://gitlab.example.com/api/v4/projects/1/merge_requests?state=opened".into(),
         etag: "W/\"1\"".into(),
-        body: "[]".into(),
+        body: std::sync::Arc::new(b"[]".to_vec()),
         next_page: None,
         last_page: None,
         poll_interval_secs: None,
@@ -559,4 +559,36 @@ async fn a_branch_update_reaches_the_targets_provider_with_its_kind_and_head() {
         GbErrorKind::NotFound
     );
     assert!(matches!(hub.accounts(&store)[0].status, crate::forge::accounts::AccountStatus::Ok));
+}
+
+/// Twenty-five branches with no MR/PR, polled every minute for a day: each is asked again after an hour, then two,
+/// four… (at most a day), not every hour. A branch that moves is asked at once.
+#[tokio::test]
+async fn branches_with_no_mr_are_asked_less_and_less_often() {
+    let now = Arc::new(std::sync::atomic::AtomicI64::new(NOW_MS));
+    let p = FakeProvider::new(ForgeKind::GitLab, HOST);
+    p.projects.lock().unwrap().insert("group/project".into(), project(HOST, "group/project", None, 200));
+    let conn = Arc::new(FakeConnector::default());
+    let p = conn.add(TOKEN, p);
+    let clock = now.clone();
+    let hub = ForgeHub::new(
+        conn,
+        MemTokens::new(TokenStorage::Keyring),
+        Arc::new(move || clock.load(std::sync::atomic::Ordering::SeqCst)),
+    );
+    let store = SettingsStore::in_memory();
+    hub.add_account(&store, HOST, ForgeKind::GitLab, Secret::new(TOKEN), None).await.unwrap();
+    let remotes = vec![remote("origin", "group/project")];
+    let refs: Vec<String> = (0..25).map(|i| format!("refs/remotes/origin/wip-{i:02}")).collect();
+    let mut at: Vec<(&str, u64)> = refs.iter().map(|r| (r.as_str(), 1)).collect();
+    let lookups = |p: &FakeProvider| p.calls().iter().filter(|c| c.starts_with("mr_for_branch")).count();
+    for _ in 0..24 * 60 {
+        hub.branch_mrs(&store, &remotes, &refs, &tips(&at)).await.unwrap();
+        now.fetch_add(60_000, std::sync::atomic::Ordering::SeqCst);
+    }
+    // At 0, 1 h, 3 h, 7 h, 15 h: five each, not 24.
+    assert_eq!(lookups(&p), 25 * 5);
+    at[0].1 = 2;
+    hub.branch_mrs(&store, &remotes, &refs, &tips(&at)).await.unwrap();
+    assert_eq!(lookups(&p), 25 * 5 + 1, "a branch that moved is asked at once");
 }

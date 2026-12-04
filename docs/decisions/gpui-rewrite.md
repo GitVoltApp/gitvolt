@@ -771,6 +771,9 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
 - **A rendered diff's bars:** a changed block's bar shows on the old side of a large split diff too. CEF 1.8.1's is cut
   off there: the diff renders in chunks under `content-visibility: auto`, which clips what hangs out of a chunk, and the
   old column's bar sits 12 px left of it; a small diff, in no chunk, shows it as this build does at any size.
+- **Background fetches across tabs:** at most two run at once (`feedback/schedule.rs`, `MAX_BACKGROUND_FETCHES`); the
+  shown tab's waits for one to end. The web has no such cap: it is the demo's and the e2e suite's, where a fetch is
+  local, and its switch settle already keeps tab stepping from starting one per tab.
 - **The performance overlay** has a line more than the web's: the process's CPU and resident memory (Linux), read with
   the frames every 500 ms while it's on.
 - **Videos:** with libmpv installed, H.264 and HEVC videos (an MP4's, a QuickTime's) play in the pane, where stock

@@ -11,7 +11,7 @@ vi.mock('../api/client', () => ({
 const platform = vi.hoisted(() => ({ isMinimized: vi.fn(async () => false), onFocusChanged: vi.fn(() => () => {}) }));
 vi.mock('./platform', () => ({ platform }));
 
-const { FIRST_FETCH_SETTLE_MS, runFetch, useFetchScheduler } = await import('./fetchSchedule');
+const { FIRST_FETCH_SETTLE_MS, SWITCH_SETTLE_MS, runFetch, useFetchScheduler } = await import('./fetchSchedule');
 const { useRuntime } = await import('./runtime');
 const { useAppState, DEFAULT_SETTINGS } = await import('./state');
 const { useOps } = await import('./ops');
@@ -204,9 +204,11 @@ describe('useFetchScheduler', () => {
     await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
     expect(api.fetch).toHaveBeenCalledTimes(1);
     expect(platform.isMinimized).toHaveBeenCalledTimes(1);
-    // Shown again: the last fetch is 10 minutes old, so one fetch at once, then the timer runs.
+    // Shown again: the last fetch is 10 minutes old, so one fetch once it has stayed shown, then the timer runs.
     rerender(<Activity mode="visible"><Scheduled repoId={4} /></Activity>);
-    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(SWITCH_SETTLE_MS - 1));
+    expect(api.fetch).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(1));
     expect(api.fetch).toHaveBeenCalledTimes(2);
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(api.fetch).toHaveBeenCalledTimes(3);

@@ -92,7 +92,7 @@ impl Api {
         };
         let mut out: Vec<String> = Vec::new();
         let accounts: Vec<String> =
-            self.store.with_active_profile(|p| p.forge_accounts.iter().flat_map(|a| a.user.emails.clone()).collect());
+            self.store.with_profile(|p| p.forge_accounts.iter().flat_map(|a| a.user.emails.clone()).collect());
         for e in repo_email.into_iter().chain(accounts) {
             let e = e.trim().to_lowercase();
             if !e.is_empty() && !out.contains(&e) {
@@ -161,7 +161,7 @@ mod tests {
         let r = TestRepo::new();
         r.git(&["config", "user.email", "robin@example.com"]);
         let api = api();
-        let p = api.store().active_profile().id;
+        let p = api.store().with_profile(|p| p.id.clone());
         let user = ForgeUser {
             id: 1,
             username: "robin".into(),

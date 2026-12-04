@@ -175,6 +175,8 @@ pub(crate) struct GitVolt {
     /// The tab whose background fetch the busy queue skipped (a user's change cancels one): it runs again once that
     /// repo's queue is idle, not an interval later.
     pub(crate) fetch_owed: Option<u32>,
+    /// The shown tab's fetch waiting for it to settle (a switch, a first graph): dropped, so cancelled, when another tab shows.
+    pub(crate) fetch_settle: Option<(u32, Task<()>)>,
     pub(crate) window_width: f32,
     pub(crate) window_height: f32,
     pub(crate) git_version: SharedString,
@@ -285,8 +287,9 @@ pub(crate) struct GitVolt {
     pub(crate) perf: Option<crate::feedback::perf::Perf>,
     /// The credential prompt on screen.
     pub(crate) auth_shown: Option<u64>,
-    /// Repos whose last fetch failed: a background failure reaches the bell only when it starts.
-    pub(crate) failing_fetch: HashSet<u32>,
+    /// Repos whose last fetch failed, with how many in a row: a background failure reaches the bell only when it starts,
+    /// and the schedule backs off.
+    pub(crate) failing_fetch: HashMap<u32, u32>,
     pub(crate) next_move: u64,
     pub(crate) branch_drag: Option<crate::refs::BranchDrag>,
     /// A split button's main part held down: which, and whether its menu opened.
@@ -354,6 +357,7 @@ impl GitVolt {
             bell_press_closed: false,
             fetch_missed: false,
             fetch_owed: None,
+            fetch_settle: None,
             window_width: 1600.,
             window_height: 900.,
             activity_shown: Default::default(),
@@ -413,7 +417,7 @@ impl GitVolt {
             sync_mode: crate::sync::SyncMode::FetchAll,
             activity: Default::default(),
             auth_shown: None,
-            failing_fetch: HashSet::new(),
+            failing_fetch: HashMap::new(),
             next_move: 0,
             branch_drag: None,
             hold: None,
