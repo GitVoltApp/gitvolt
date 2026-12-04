@@ -318,6 +318,11 @@ pub(crate) struct Reveal {
 }
 
 impl Reveal {
+    /// The row it's open on.
+    pub(crate) fn row(&self) -> usize {
+        self.row
+    }
+
     /// For the real-input flows (`bench::start_debug_pipe`).
     pub(crate) fn dump(&self) -> Value {
         json!({ "row": self.row, "pinned": self.pinned, "branch": self.branch })

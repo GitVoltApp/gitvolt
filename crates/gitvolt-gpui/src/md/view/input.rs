@@ -349,7 +349,9 @@ impl MdView {
                 }
             }
             "enter" | "space" if plain && !k.modifiers.shift => {
-                if self.activate_focused(k.modifiers, window, cx) {
+                // A link, as an `<a>`, opens on Enter only; images, summaries and buttons take Space too.
+                let link = matches!(self.state.borrow().focused, Some(Focus::Link(_)));
+                if (k.key == "enter" || !link) && self.activate_focused(k.modifiers, window, cx) {
                     cx.stop_propagation();
                 }
             }

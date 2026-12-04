@@ -19,6 +19,7 @@ use std::sync::Arc;
 mod bars;
 mod lifecycle;
 mod nav;
+mod older;
 mod recheck;
 mod tab;
 
@@ -543,6 +544,8 @@ impl Render for GitVolt {
         crate::media::install::frame_start();
         crate::ui::begin_frame(window, cx);
         self.nav_watch();
+        self.reread_shown_contents(cx);
+        self.older_viewport(cx);
         self.forge_sync_poller(cx);
         self.measure_editor_font(window);
         self.window = Some(window.window_handle());

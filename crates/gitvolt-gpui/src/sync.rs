@@ -68,17 +68,8 @@ impl GitVolt {
         extra: Vec<ToastAction>,
         cx: &mut Context<Self>,
     ) {
-        let lines = server["lines"].as_u64().unwrap_or(0);
         let mut actions = extra;
-        if lines > 0 {
-            let this = cx.weak_entity();
-            actions.push(ToastAction {
-                label: format!("Server output ({lines} {})", if lines == 1 { "line" } else { "lines" }).into(),
-                run: Rc::new(move |window, cx| {
-                    this.update(cx, |v, cx| v.open_activity(Some(op), window, cx)).ok();
-                }),
-            });
-        }
+        actions.extend(self.server_actions(server, op, cx));
         if let Some(w) = server["warning"].as_str() {
             toast::show_with(
                 problem.to_string(),
@@ -94,6 +85,21 @@ impl GitVolt {
         } else {
             toast::show_with(done.to_string(), Options { actions, ..Default::default() }, cx);
         }
+    }
+
+    /// "Server output (N lines)", when the server said anything (`serverActions`).
+    pub(crate) fn server_actions(&self, server: &Value, op: u64, cx: &mut Context<Self>) -> Vec<ToastAction> {
+        let lines = server["lines"].as_u64().unwrap_or(0);
+        if lines == 0 {
+            return Vec::new();
+        }
+        let this = cx.weak_entity();
+        vec![ToastAction {
+            label: format!("Server output ({lines} {})", if lines == 1 { "line" } else { "lines" }).into(),
+            run: Rc::new(move |window, cx| {
+                this.update(cx, |v, cx| v.open_activity(Some(op), window, cx)).ok();
+            }),
+        }]
     }
 
     /// What an answer's popover is placed against.

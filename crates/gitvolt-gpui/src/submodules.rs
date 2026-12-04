@@ -413,7 +413,8 @@ impl GitVolt {
             ));
         }
         copy.push(crate::menus::copy_sha_row("sidebar.copySha", recorded, this));
-        grouped(vec![first, vec![remove], copy, reveal.into_iter().collect()])
+        // The sidebar's groups' order (`registry.ts`): Remove, in manage, comes last.
+        grouped(vec![first, copy, reveal.into_iter().collect(), vec![remove]])
     }
 
     /// A file row's menu for a gitlink: Open in a tab; in a working-tree list, Update this submodule.

@@ -3,7 +3,7 @@
 //! closes. Dark in every theme, like a photo viewer.
 
 use crate::app::{ClearSelection, SelectNext, SelectPrevious};
-use crate::diff::image::{View, ZOOM_STEPS, centered, clamp_view, fit_scale, next_step_index, zoom_around};
+use crate::diff::image::{View, ZOOM_STEPS, centered, clamp_view, fit_scale, next_step_index, wheel_step, zoom_around};
 use crate::theme;
 use crate::ui::Ui;
 use crate::ui::tooltip::tip;
@@ -221,7 +221,7 @@ fn icon_button(
 
 /// The viewer, while it's open.
 pub(crate) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let (image, view, w, h, focus, has_url, pannable) = {
+    let (image, view, w, h, focus, has_url, pannable, dragging) = {
         let (bw, bh) = box_size(window);
         let s = Ui::get_mut(cx).lightbox.as_mut()?;
         // The window resized: the same zoom, kept centred and in bounds.
@@ -231,7 +231,17 @@ pub(crate) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             s.size = (bw, bh);
         }
         let pannable = s.item.w * s.view.scale > bw + 0.5 || s.item.h * s.view.scale > bh + 0.5;
-        (s.item.image.clone(), s.view, s.item.w, s.item.h, s.focus.clone(), s.item.browser_url.is_some(), pannable)
+        let dragging = s.drag.is_some();
+        (
+            s.item.image.clone(),
+            s.view,
+            s.item.w,
+            s.item.h,
+            s.focus.clone(),
+            s.item.browser_url.is_some(),
+            pannable,
+            dragging,
+        )
     };
     let percent: SharedString = format!("{}%", (view.scale * 100.).round() as u32).into();
     let picture = canvas(
@@ -240,7 +250,10 @@ pub(crate) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             let at =
                 Bounds::new(b.origin + point(px(view.x), px(view.y)), size(px(w * view.scale), px(h * view.scale)));
             window.paint_image(b, at, Corners::default(), image.clone(), 0, false).ok();
-            if pannable && at.contains(&window.mouse_position()) {
+            // Grabbing while a drag pans, as the web's `:active`.
+            if dragging {
+                window.set_window_cursor_style(CursorStyle::ClosedHand);
+            } else if pannable && at.contains(&window.mouse_position()) {
                 window.set_window_cursor_style(CursorStyle::OpenHand);
             }
         },
@@ -307,12 +320,13 @@ pub(crate) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             .on_action(|_: &SelectNext, window, cx| pan(0., -PAN_STEP, window, cx))
             .on_action(|_: &SelectPrevious, window, cx| pan(0., PAN_STEP, window, cx))
             .on_action(|_: &ClearSelection, window, cx| close(window, cx))
-            .on_mouse_down(MouseButton::Left, move |e, _, cx| {
+            .on_mouse_down(MouseButton::Left, move |e, window, cx| {
                 let on = on_picture(e.position);
                 if let Some(s) = Ui::get_mut(cx).lightbox.as_mut() {
                     s.down_on_backdrop = !on;
                     if on && pannable {
                         s.drag = Some(e.position);
+                        window.refresh();
                     }
                 }
                 cx.stop_propagation();
@@ -331,21 +345,20 @@ pub(crate) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                     s.drag = None;
                     std::mem::take(&mut s.down_on_backdrop)
                 });
+                window.refresh();
                 if back {
                     close(window, cx);
                 }
             })
             .on_scroll(|e, window, cx| {
+                let lines = matches!(e.delta, ScrollDelta::Lines(_));
                 let dy = e.delta.pixel_delta(window.line_height()).y.as_f32();
                 let at = (e.position.x.as_f32(), e.position.y.as_f32());
                 let Some(s) = Ui::get_mut(cx).lightbox.as_mut() else { return };
-                s.wheel += dy;
-                if s.wheel.abs() < 40. {
-                    return;
+                match wheel_step(&mut s.wheel, dy, lines) {
+                    0 => return,
+                    n => step(n > 0, Some(at), window, cx),
                 }
-                let up = s.wheel > 0.;
-                s.wheel = 0.;
-                step(up, Some(at), window, cx);
                 cx.stop_propagation();
             })
             .child(picture)

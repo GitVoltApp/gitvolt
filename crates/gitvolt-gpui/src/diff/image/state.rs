@@ -321,22 +321,7 @@ impl ImageView {
 
     /// A wheel's travel: 1 (zoom in), -1 (out) or 0 (not a step yet).
     pub(super) fn wheel_step(&mut self, dy: f32, lines: bool) -> i32 {
-        if dy == 0. {
-            return 0;
-        }
-        if lines {
-            self.wheel = 0.;
-            return if dy > 0. { 1 } else { -1 };
-        }
-        if dy.signum() != self.wheel.signum() {
-            self.wheel = 0.;
-        }
-        self.wheel += dy;
-        if self.wheel.abs() < WHEEL_STEP_PX {
-            return 0;
-        }
-        self.wheel = 0.;
-        if dy > 0. { 1 } else { -1 }
+        wheel_step(&mut self.wheel, dy, lines)
     }
 
     /// The toolbar's "320×200 → 400×240 · 106.7 KB → 128.7 KB".
@@ -384,6 +369,27 @@ impl ImageView {
     pub(super) fn retire(&self, image: Arc<RenderImage>) {
         self.retired.borrow_mut().push(image);
     }
+}
+
+/// Ctrl+wheel's zoom steps (`wheelAccumulator`), for the image diff, the PDF and the lightbox: 1 (zoom in),
+/// -1 (out) or 0 (not a step yet). Travel adds up in `acc` until it's a step; turning the other way starts over.
+pub(crate) fn wheel_step(acc: &mut f32, dy: f32, lines: bool) -> i32 {
+    if dy == 0. {
+        return 0;
+    }
+    if lines {
+        *acc = 0.;
+        return if dy > 0. { 1 } else { -1 };
+    }
+    if dy.signum() != acc.signum() {
+        *acc = 0.;
+    }
+    *acc += dy;
+    if acc.abs() < WHEEL_STEP_PX {
+        return 0;
+    }
+    *acc = 0.;
+    if dy > 0. { 1 } else { -1 }
 }
 
 pub(super) fn image_key(image: &RenderImage) -> usize {

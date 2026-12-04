@@ -431,3 +431,51 @@ fn ctrl_alt_shift_s_stashes_the_open_files_part(cx: &mut TestAppContext) {
         json!({ "repo": 1, "worktree": "/w", "message": "", "paths": ["b.txt"], "part": "staged" })
     );
 }
+
+#[gpui::test]
+fn an_applied_stash_opens_the_first_file_it_brought_back(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = wip_window(cx, &[("a.txt", "M"), ("b.txt", "M")], &[]);
+    let restored = |v: &mut GitVolt, paths: Option<&[&str]>, until: std::time::Instant| {
+        let paths = paths.map(|p| std::sync::Arc::new(p.iter().map(|s| s.to_string()).collect()));
+        v.tabs[0].diff = None;
+        v.tabs[0].keys = crate::app::KeyArea::Graph;
+        v.tabs[0].open_restored = Some((paths, until));
+    };
+    let opened = |window: &WindowHandle<GitVolt>, cx: &VisualTestContext| {
+        window.read_with(cx, |v, _| (v.tabs[0].diff.as_ref().map(|d| d.file.path.to_string()), v.tabs[0].keys)).unwrap()
+    };
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    window
+        .update(&mut cx, |v, _, cx| {
+            restored(v, Some(&["b.txt", "elsewhere.txt"]), later);
+            v.open_restored(1, cx);
+        })
+        .unwrap();
+    assert_eq!(opened(&window, &cx), (Some("b.txt".into()), crate::app::KeyArea::Files));
+    // None of its files in the lists yet: they're waited for, then the first file opens.
+    window
+        .update(&mut cx, |v, _, cx| {
+            restored(v, Some(&["c.txt"]), later);
+            v.open_restored(1, cx);
+        })
+        .unwrap();
+    assert_eq!(opened(&window, &cx).0, None);
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.tabs[0].open_restored.as_mut().unwrap().1 = std::time::Instant::now();
+            v.open_restored(1, cx);
+        })
+        .unwrap();
+    assert_eq!(opened(&window, &cx).0.as_deref(), Some("a.txt"));
+    // Not over a file already open.
+    window
+        .update(&mut cx, |v, _, cx| {
+            restored(v, None, later);
+            let file = v.tabs[0].files.as_ref().unwrap().changes[1].clone();
+            v.tabs[0].diff = Some(DiffState::new(file));
+            v.open_restored(1, cx);
+            assert!(v.tabs[0].open_restored.is_none());
+        })
+        .unwrap();
+    assert_eq!(opened(&window, &cx).0.as_deref(), Some("b.txt"));
+}

@@ -5,6 +5,7 @@
 use crate::app::GitVolt;
 use crate::diff::image::{
     ZOOM_STEPS, arrowed, nearest_step_index, next_step_index, paint_slider, render_image, slider_frac, toolbar_button,
+    wheel_step,
 };
 use crate::theme;
 use crate::ui::tooltip::tip;
@@ -679,12 +680,11 @@ fn pane(is_old: bool, label: Option<&'static str>, pdf: &PdfView, cx: &mut Conte
         .on_scroll(cx.listener(move |this, e: &ScrollEvent, window, cx| {
             let delta = e.delta.pixel_delta(window.line_height());
             if e.modifiers.control {
-                let up = delta.y.as_f32() > 0.;
+                let lines = matches!(e.delta, ScrollDelta::Lines(_));
                 this.with_pdf(cx, |p| {
-                    p.wheel += delta.y.as_f32();
-                    if p.wheel.abs() >= 40. || matches!(e.delta, ScrollDelta::Lines(_)) {
-                        p.wheel = 0.;
-                        p.set_fixed(Some(ZOOM_STEPS[next_step_index(p.scale(), up)]));
+                    let n = wheel_step(&mut p.wheel, delta.y.as_f32(), lines);
+                    if n != 0 {
+                        p.set_fixed(Some(ZOOM_STEPS[next_step_index(p.scale(), n > 0)]));
                     }
                 });
                 cx.stop_propagation();

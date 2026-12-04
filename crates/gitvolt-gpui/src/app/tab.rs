@@ -120,6 +120,9 @@ pub(crate) struct Tab {
     pub(crate) create_file: Option<crate::manage::CreateFile>,
     /// A file just made: it opens in File View once the WIP lists hold it.
     pub(crate) open_after_wip: Option<String>,
+    /// A stash just applied: the paths it holds (`None` unknown), and until when the WIP's lists are waited on to
+    /// show one of them (`GitVolt::open_restored`).
+    pub(crate) open_restored: Option<(Option<std::sync::Arc<HashSet<String>>>, std::time::Instant)>,
     /// The inline editor open on a row of the graph.
     pub(crate) row_editor: Option<crate::inline::RowEditor>,
     /// An Open tab's screen: it has no repository, and `id` isn't one.
@@ -151,6 +154,8 @@ pub(crate) struct Tab {
     pub(crate) pending: HashMap<String, &'static str>,
     /// The WIP row, once the graph that has it arrives.
     pub(crate) reveal_wip: bool,
+    /// An LFS download since its open file's sides were read: they're read again once the tab shows.
+    pub(crate) reread_contents: bool,
     pub(crate) head_watch: Option<HeadWatch>,
     pub(crate) last_fetch: Option<std::time::Instant>,
     /// When its first graph read landed (or failed): a tab that never fetched waits `FIRST_FETCH_SETTLE` after it.
@@ -173,6 +178,8 @@ pub(crate) struct Tab {
     /// How deep the graph reads once a jump or Load older asked for more than the commit limit setting; `None` reads
     /// the setting (the web's `rt.limit`).
     pub(crate) limit: Option<u32>,
+    /// The older commits a raised `limit` loaded, while they're watched for going again.
+    pub(crate) older: Option<super::older::Older>,
     /// What to select once the graph that's loading holds it.
     pub(crate) select_after_load: Option<String>,
     pub(crate) error: Option<SharedString>,
@@ -243,6 +250,7 @@ impl Tab {
             list: UniformListScrollHandle::new(),
             create_file: None,
             open_after_wip: None,
+            open_restored: None,
             row_editor: None,
             open_screen: None,
             unopened: None,
@@ -261,6 +269,7 @@ impl Tab {
             in_flight: HashSet::new(),
             pending: HashMap::new(),
             reveal_wip: false,
+            reread_contents: false,
             head_watch: None,
             last_fetch: None,
             first_graph_at: None,
@@ -274,6 +283,7 @@ impl Tab {
             chip_hover: Default::default(),
             older_focus: false,
             limit: None,
+            older: None,
             select_after_load: None,
             error: None,
             loading: false,

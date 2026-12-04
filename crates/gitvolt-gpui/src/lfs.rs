@@ -262,10 +262,22 @@ impl GitVolt {
         }
     }
 
-    /// After a download, fetch or pull: the open file reads its sides again.
+    /// After a download, fetch or pull: every tab's open file reads its sides again, the one shown now, the others as
+    /// they're shown (`lfsDownloaded`).
     fn lfs_downloaded(&mut self, cx: &mut Context<Self>) {
-        if self.tabs.get(self.active).is_some_and(|t| t.diff.is_some()) {
-            self.read_contents(true, cx);
+        for tab in &mut self.tabs {
+            tab.reread_contents = tab.diff.is_some();
+        }
+        self.reread_shown_contents(cx);
+    }
+
+    /// The shown tab's open file, if an LFS download came since its sides were read.
+    pub(crate) fn reread_shown_contents(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.get_mut(self.active)
+            && std::mem::take(&mut tab.reread_contents)
+            && tab.diff.is_some()
+        {
+            self.read_contents(false, cx);
         }
     }
 

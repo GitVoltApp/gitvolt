@@ -90,12 +90,12 @@ impl GitVolt {
         ) || (b.kind == BannerKind::Recovery && !b.snapshot && b.stash.is_some());
         let mut actions = Vec::new();
         if applies || restore {
-            let (w, c) = (weak.clone(), ctx.clone());
+            let (w, c, oid) = (weak.clone(), ctx.clone(), b.stash.clone());
             actions.push(BannerAction {
                 label: if restore { "Restore" } else { "Apply" }.into(),
                 run: Rc::new(move |_, cx| {
                     let c = c.clone();
-                    w.update(cx, |v, cx| v.apply_kept_stash(c, entry, cx)).ok();
+                    w.update(cx, |v, cx| v.apply_kept_stash(c, entry, oid.clone(), cx)).ok();
                 }),
             });
         }

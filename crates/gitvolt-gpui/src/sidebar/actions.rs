@@ -158,8 +158,15 @@ impl GitVolt {
             }
             // The row's eye: hides or shows its branch or tag.
             "h" => {
-                if let Some(FlatRow::Item { item, .. }) = panel.rows.get(cursor) {
-                    self.toggle_side_item(item, cx);
+                match panel.rows.get(cursor) {
+                    Some(FlatRow::Item { item, .. }) => self.toggle_side_item(item, cx),
+                    // A branch or tag folder's: what's under it, as Alt+click.
+                    Some(FlatRow::Folder { key, remote: None, .. }) => {
+                        let prefix = super::view::folder_prefix(kind, key);
+                        let hidden = self.folder_looks_hidden(kind, &prefix);
+                        self.pick_view_folder(prefix, kind == SectionKind::Tags, hidden, cx);
+                    }
+                    _ => {}
                 }
                 return true;
             }

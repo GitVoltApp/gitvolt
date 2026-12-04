@@ -354,6 +354,11 @@ impl GitVolt {
                 let pending = tab
                     .select_after_load
                     .take_if(|sha| active && tab.graph.as_ref().is_some_and(|g| g.by_sha.contains_key(sha.as_str())));
+                // Not in this read, and no other on its way: it won't show (deeper than the limit, or hidden), so it
+                // doesn't jump there at some later reload.
+                if active && !again {
+                    tab.select_after_load = None;
+                }
                 let wip_row = (active && std::mem::take(&mut tab.reveal_wip))
                     .then(|| {
                         tab.graph.as_ref().and_then(|g| {
@@ -515,6 +520,7 @@ impl GitVolt {
     /// Reads a deeper window; `select` once it holds that commit.
     pub(crate) fn load_deep(&mut self, repo: u32, limit: u32, select: Option<String>, cx: &mut Context<Self>) {
         let deep = self.graph_limit(repo).max(limit);
+        self.begin_older(repo);
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
         tab.limit = Some(deep);
         tab.select_after_load = select;

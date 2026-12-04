@@ -133,6 +133,7 @@ impl GitVolt {
         cx: &mut Context<Self>,
     ) {
         self.put_wip_lists(repo, worktree, unstaged, staged, cx);
+        self.open_restored(repo, cx);
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
         let Some(path) = tab.open_after_wip.clone() else { return };
         let Some(file) = tab

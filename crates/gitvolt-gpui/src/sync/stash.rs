@@ -6,10 +6,22 @@ use crate::ui::arm::{self, ArmRequest, Origin};
 use crate::ui::menu::MenuRow;
 use crate::ui::toast::{self, Options};
 use crate::write::{Write, WriteCtx, call};
+use futures::FutureExt;
+use futures::future::{BoxFuture, Shared};
+use gitvolt_core::api::Request;
 use gitvolt_core::error::GbError;
 use gpui::prelude::*;
 use gpui::*;
 use serde_json::json;
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// A stash's paths, read once for whoever awaits them.
+type RestoredPaths = Shared<BoxFuture<'static, Option<Arc<HashSet<String>>>>>;
+
+/// How long a restored file is waited for in the WIP's lists before the first file opens instead (`WIP_WAIT_MS`).
+const RESTORED_WAIT: Duration = Duration::from_secs(3);
 
 /// The part of a WIP file's changes its list's Stash takes: the list's own (`StashPart`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,15 +215,22 @@ impl GitVolt {
         self.write(w, cx);
     }
 
-    /// Apply or Pop, by the stash's oid; then the WIP row.
+    /// Apply or Pop, by the stash's oid; then the WIP row, and the first file it brought back unless it conflicted.
     pub(crate) fn apply_stash(&mut self, ctx: WriteCtx, oid: String, pop: bool, cx: &mut Context<Self>) {
         let (repo, worktree) = (ctx.repo, ctx.worktree.clone());
+        // Asked first: a Pop deletes the stash.
+        let paths = self.restored_paths(repo, Some(oid.clone()));
         let w = Write::new(&ctx, move |asked| call("stashApply", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "oid": oid, "pop": pop, "withoutIndex": asked.without_index }))).on_success(move |this, out, cx| {
-            if out["status"] == "conflicts" {
+            let conflicts = out["status"] == "conflicts";
+            if conflicts {
                 let n = out["files"].as_u64().unwrap_or(0);
                 toast::show_with(format!("The stash conflicts in {n} {}; resolve them in Conflicted. The stash is kept.", if n == 1 { "file" } else { "files" }), Options { error: true, ..Default::default() }, cx);
             }
             this.reveal_wip(repo, cx);
+            // Conflicted, the WIP's Conflicted list is where to go.
+            if !conflicts {
+                this.reveal_restored(repo, paths.clone(), cx);
+            }
         });
         self.write(w, cx);
     }
@@ -265,6 +284,77 @@ impl GitVolt {
         self.reload(repo, cx);
     }
 
+    /// The paths a stash holds (its commit against its first parent), asked for before it's applied (`stashPaths`);
+    /// `None` when they can't be read.
+    fn restored_paths(&self, repo: u32, oid: Option<String>) -> RestoredPaths {
+        let api = self.api.clone();
+        let read = self.rt.spawn(async move {
+            let spec = gitvolt_core::diff::DiffSpec::Commit { id: oid?, parent: 0 };
+            let list = api.dispatch(Request::FileList { repo: crate::app::core_repo(repo), spec }).await.ok()?;
+            let paths = list["files"].as_array()?.iter().filter_map(|f| f["path"].as_str().map(str::to_string));
+            Some(Arc::new(paths.collect::<HashSet<_>>()))
+        });
+        async move { read.await.ok().flatten() }.boxed().shared()
+    }
+
+    /// After an Apply or Pop (`revealRestored`): once the stash's paths are read, the first file it brought back opens
+    /// from the WIP's lists, as they come in (`open_restored`).
+    fn reveal_restored(&mut self, repo: u32, paths: RestoredPaths, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let paths = paths.await;
+            this.update(cx, |this, cx| {
+                if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) {
+                    tab.open_restored = Some((paths, Instant::now() + RESTORED_WAIT));
+                    this.open_restored(repo, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The first file a stash brought back, in the WIP lists' order (the first WIP file when its paths are unknown, or
+    /// none of them shows after `RESTORED_WAIT`), opened with the keyboard in the file list. Not over a file already
+    /// open, nor once another row's selected; a worktree that was dirty shows its old lists until the new ones come.
+    pub(crate) fn open_restored(&mut self, repo: u32, cx: &mut Context<Self>) {
+        let active = self.tabs.get(self.active).is_some_and(|t| t.id == repo);
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        let Some((paths, until)) = tab.open_restored.clone() else { return };
+        // What opens a file acts on the tab in front.
+        if !active {
+            tab.open_restored = None;
+            return;
+        }
+        if !tab.is_wip_selected() || tab.wip_worktree() != Some(tab.worktree.as_str()) {
+            // Not there yet, or the user went elsewhere.
+            if !tab.reveal_wip {
+                tab.open_restored = None;
+            }
+            return;
+        }
+        if tab.diff.is_some() {
+            tab.open_restored = None;
+            return;
+        }
+        let Some(files) = tab.files.as_ref().filter(|f| f.wip.is_some()) else { return };
+        let order = files.wip_order();
+        let first_restored =
+            paths.as_ref().and_then(|p| order.iter().copied().find(|&i| p.contains(files.changes[i].path.as_ref())));
+        let at = match first_restored {
+            Some(at) => at,
+            None if paths.is_some() && Instant::now() < until => return,
+            None => match order.first() {
+                Some(&at) => at,
+                None => return,
+            },
+        };
+        tab.open_restored = None;
+        self.open_file(at, cx);
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.keys = crate::app::KeyArea::Files;
+        }
+    }
+
     /// The draft's gone: both its boxes empty.
     fn clear_draft(&mut self, repo: u32, worktree: &str, cx: &mut Context<Self>) {
         self.drafts.remove(worktree);
@@ -276,10 +366,14 @@ impl GitVolt {
         self.show_draft(repo, cx);
     }
 
-    /// A kept stash's Apply or Restore, from a banner.
-    pub(crate) fn apply_kept_stash(&mut self, ctx: WriteCtx, entry: u64, cx: &mut Context<Self>) {
+    /// A kept stash's Apply or Restore, from a banner: the same reveal as Apply's.
+    pub(crate) fn apply_kept_stash(&mut self, ctx: WriteCtx, entry: u64, oid: Option<String>, cx: &mut Context<Self>) {
         let (repo, worktree) = (ctx.repo, ctx.worktree.clone());
-        let w = Write::new(&ctx, move |asked| call("applyKeptStash", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "entry": entry, "withoutIndex": asked.without_index, "confirmAutostash": asked.autostash }))).on_success(move |this, _, cx| this.reveal_wip(repo, cx));
+        let paths = self.restored_paths(repo, oid);
+        let w = Write::new(&ctx, move |asked| call("applyKeptStash", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "entry": entry, "withoutIndex": asked.without_index, "confirmAutostash": asked.autostash }))).on_success(move |this, _, cx| {
+            this.reveal_wip(repo, cx);
+            this.reveal_restored(repo, paths.clone(), cx);
+        });
         self.write(w, cx);
     }
 

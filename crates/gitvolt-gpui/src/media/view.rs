@@ -121,15 +121,7 @@ fn font_pane(
                                     .child(l.to_uppercase()),
                             )
                         })
-                        .child(
-                            div()
-                                .flex_none()
-                                .h(px(18.2))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_color(theme::text_secondary())
-                                .child(name),
-                        )
+                        .child(div().flex_none().h(px(18.2)).truncate().text_color(theme::text_secondary()).child(name))
                         .when(failed, |d| {
                             d.child(
                                 div()

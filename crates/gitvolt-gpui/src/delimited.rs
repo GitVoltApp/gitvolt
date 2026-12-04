@@ -239,7 +239,7 @@ fn measure_columns(header: &[String], rows: &[&Vec<String>], measure: Measure) -
             cells.sort_by_key(|c| std::cmp::Reverse(c.0));
             cells.dedup_by(|a, b| a.1 == b.1);
             let head = header.get(c).map_or(0., |h| {
-                measure(&display_cell(h).chars().take(2 * MAX_CH as usize).collect::<String>(), true, false)
+                measure(&display_cell(h).chars().take(2 * MAX_CH as usize).collect::<String>(), true, numeric)
             });
             let widest = cells
                 .iter()
@@ -1080,6 +1080,10 @@ mod tests {
             cols,
             [Column { ch: 9., numeric: false }, Column { ch: 5., numeric: true }, Column { ch: 40., numeric: false }]
         );
+        // A numeric column's header is drawn in mono too, so it's measured in mono.
+        let wide_mono = |text: &str, _: bool, mono: bool| text.chars().count() as f32 * if mono { 2. } else { 1. };
+        let cols = measure_columns(&t.header, &t.rows.iter().collect::<Vec<_>>(), &wide_mono);
+        assert_eq!(cols[1], Column { ch: 10., numeric: true }, "Seats, in mono");
         assert_eq!(display_cell("a\r\nb\nc"), "a↵b↵c");
     }
 

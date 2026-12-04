@@ -203,6 +203,14 @@ pub(crate) fn stack_base(g: &GraphView, remotes: &[(String, Option<String>)]) ->
     TRUNKS.iter().map(|b| format!("{HEADS}{b}")).find(|r| present.contains(r))
 }
 
+/// A stack push so far: each member's result, the server's warnings, and the last warning's output to open.
+#[derive(Clone, Default)]
+struct StackPush {
+    steps: Vec<(String, StepResult)>,
+    warned: Vec<String>,
+    output: Vec<ToastAction>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum StepResult {
     Pushed,
@@ -462,7 +470,7 @@ impl GitVolt {
             .max_by_key(|n| n.len())
             .cloned();
         let remote = own.unwrap_or_else(|| tab.default_remote());
-        self.push_stack_step(ctx, stack, remote, 0, Vec::new(), cx);
+        self.push_stack_step(ctx, stack, remote, 0, StackPush::default(), cx);
     }
 
     fn push_stack_step(
@@ -471,20 +479,20 @@ impl GitVolt {
         stack: Stack,
         remote: String,
         i: usize,
-        mut steps: Vec<(String, StepResult)>,
+        mut report: StackPush,
         cx: &mut Context<Self>,
     ) {
         let Some(name) = stack.branches.get(i).cloned() else {
-            return self.push_stack_report(&ctx, &steps, None, &[], &remote, cx);
+            return self.push_stack_report(&ctx, &report, None, &[], &remote, cx);
         };
         let rest: Vec<String> = stack.branches[i + 1..].to_vec();
         let Some(b) = self.tabs.iter().find(|t| t.id == ctx.repo).and_then(|t| t.local_branch(&name)) else {
             let e = GbError::new(GbErrorKind::NotFound, format!("{name} no longer exists"));
-            return self.push_stack_report(&ctx, &steps, Some((name, e)), &rest, &remote, cx);
+            return self.push_stack_report(&ctx, &report, Some((name, e)), &rest, &remote, cx);
         };
         if nothing_to_push(&b) {
-            steps.push((name, StepResult::UpToDate));
-            return self.push_stack_step(ctx, stack, remote, i + 1, steps, cx);
+            report.steps.push((name, StepResult::UpToDate));
+            return self.push_stack_step(ctx, stack, remote, i + 1, report, cx);
         }
         let publish = b.push_target.is_none();
         let (repo, worktree, send_name, full, target, r2) =
@@ -497,25 +505,29 @@ impl GitVolt {
             }
             call("push", opts)
         };
-        let (c1, s1, r1, st1, n1) = (ctx.clone(), stack.clone(), remote.clone(), steps.clone(), name.clone());
-        let (c2, st2, r3, n2, rest2) = (ctx.clone(), steps.clone(), remote.clone(), name, rest);
+        let (c1, s1, r1, rep1, n1) = (ctx.clone(), stack.clone(), remote.clone(), report.clone(), name.clone());
+        let (c2, rep2, r3, n2, rest2) = (ctx.clone(), report, remote.clone(), name, rest);
         let w = Write::new(&ctx, body)
             .on_success(move |this, out, cx| {
-                let mut steps = st1.clone();
+                let mut report = rep1.clone();
                 let result = if out["upToDate"] == true {
                     StepResult::UpToDate
-                } else if out["forced"] == true {
+                } else if !out["forced"].is_null() {
                     StepResult::Forced
                 } else if publish {
                     StepResult::Published
                 } else {
                     StepResult::Pushed
                 };
-                steps.push((n1.clone(), result));
-                this.push_stack_step(c1.clone(), s1.clone(), r1.clone(), i + 1, steps, cx);
+                report.steps.push((n1.clone(), result));
+                if let Some(w) = out["server"]["warning"].as_str() {
+                    report.warned.push(w.to_string());
+                    report.output = this.server_actions(&out["server"], out["op"].as_u64().unwrap_or(0), cx);
+                }
+                this.push_stack_step(c1.clone(), s1.clone(), r1.clone(), i + 1, report, cx);
             })
             .handle(move |this, e, cx| {
-                this.push_stack_report(&c2, &st2, Some((n2.clone(), e.clone())), &rest2, &r3, cx);
+                this.push_stack_report(&c2, &rep2, Some((n2.clone(), e.clone())), &rest2, &r3, cx);
                 true
             });
         self.write(w, cx);
@@ -524,31 +536,59 @@ impl GitVolt {
     fn push_stack_report(
         &mut self,
         ctx: &WriteCtx,
-        steps: &[(String, StepResult)],
+        report: &StackPush,
         failed: Option<(String, GbError)>,
         rest: &[String],
         remote: &str,
         cx: &mut Context<Self>,
     ) {
+        let steps = &report.steps;
+        if steps.iter().any(|s| s.1 != StepResult::UpToDate) {
+            self.forge_branch_pushed(ctx.repo, cx);
+        }
         let cancelled = failed.as_ref().is_some_and(|f| f.1.kind == GbErrorKind::Cancelled);
         let (message, detail, error) =
             push_summary(steps, failed.as_ref().map(|f| (f.0.as_str(), cancelled, f.1.message.as_str())), rest, remote);
-        let mut actions = Vec::new();
-        if let Some((name, e)) = failed.as_ref().filter(|_| !cancelled)
-            && matches!(e.kind, GbErrorKind::NonFastForward | GbErrorKind::RefMoved)
-            && let Some(b) = self.tabs.iter().find(|t| t.id == ctx.repo).and_then(|t| t.local_branch(name))
-        {
-            let (weak, ctx) = (cx.weak_entity(), ctx.clone());
-            actions.push(ToastAction {
-                label: format!("Push {name}…").into(),
-                run: Rc::new(move |_, cx| {
-                    let (ctx, b) = (ctx.clone(), b.clone());
-                    weak.update(cx, |v, cx| v.send_push(ctx, b, PushOpts::default(), Origin::None, cx)).ok();
-                }),
-            });
-        }
+        let warned: Vec<String> = report.warned.iter().map(|w| format!("“{w}”")).collect();
         let failed_push = failed.is_some();
-        toast::show_with(message, Options { error, detail: detail.map(Into::into), actions, ..Default::default() }, cx);
+        if !failed_push && !warned.is_empty() {
+            let options = Options {
+                warning: true,
+                sticky: true,
+                detail: Some(warned.join(" ").into()),
+                actions: report.output.clone(),
+                ..Default::default()
+            };
+            toast::show_with(format!("{message}; the server reported a problem"), options, cx);
+        } else {
+            let mut actions = Vec::new();
+            if let Some((name, e)) = failed.as_ref().filter(|_| !cancelled) {
+                if matches!(e.kind, GbErrorKind::NonFastForward | GbErrorKind::RefMoved)
+                    && let Some(b) = self.tabs.iter().find(|t| t.id == ctx.repo).and_then(|t| t.local_branch(name))
+                {
+                    let (weak, ctx) = (cx.weak_entity(), ctx.clone());
+                    actions.push(ToastAction {
+                        label: format!("Push {name}…").into(),
+                        run: Rc::new(move |_, cx| {
+                            let (ctx, b) = (ctx.clone(), b.clone());
+                            weak.update(cx, |v, cx| v.send_push(ctx, b, PushOpts::default(), Origin::None, cx)).ok();
+                        }),
+                    });
+                }
+                if let Some(command) = e.command_id {
+                    let weak = cx.weak_entity();
+                    actions.push(ToastAction {
+                        label: "Details".into(),
+                        run: Rc::new(move |window, cx| {
+                            weak.update(cx, |v, cx| v.open_debug(Some(command), window, cx)).ok();
+                        }),
+                    });
+                }
+            }
+            let detail = warned.into_iter().chain(detail).collect::<Vec<_>>().join(" ");
+            let detail = (!detail.is_empty()).then(|| detail.into());
+            toast::show_with(message, Options { error, detail, actions, ..Default::default() }, cx);
+        }
         if let Some(after) = self.after_stack_push.take() {
             after(self, failed_push, cx);
         }
