@@ -126,6 +126,20 @@ async fn symlinks_and_submodules_are_refused() {
     assert_eq!((h.hunks.len(), h.refused.as_deref()), (0, Some("Submodule: stage the whole file")), "{h:?}");
 }
 
+/// An untracked symlink, to a folder too (`--no-index` would follow it), is a whole-file change.
+#[cfg(unix)] // symlinks (Windows: privileges, and core.symlinks=false there)
+#[tokio::test]
+async fn an_untracked_symlink_to_a_folder_is_refused() {
+    let r = repo();
+    std::fs::create_dir(r.path().join("deps")).unwrap();
+    std::os::unix::fs::symlink("deps", r.path().join("link")).unwrap();
+    std::os::unix::fs::symlink("nowhere", r.path().join("dangling")).unwrap();
+    for path in ["link", "dangling"] {
+        let h = wip_hunks(&cli(), r.path(), path, false).await.unwrap();
+        assert_eq!((h.hunks.len(), h.refused.as_deref()), (0, Some("Symlink: stage the whole file")), "{path}: {h:?}");
+    }
+}
+
 /// A dirty submodule still at its recorded commit: `git diff` prints `Subproject commit
 /// X-dirty` with no `index` line, and it's still a whole-file change.
 #[tokio::test]

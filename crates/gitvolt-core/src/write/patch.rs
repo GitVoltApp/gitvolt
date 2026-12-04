@@ -102,6 +102,7 @@ impl ParsedHunk {
 
 /// The refusal for a binary diff.
 pub(crate) const BINARY: &str = "Binary file: stage the whole file";
+pub(crate) const SYMLINK: &str = "Symlink: stage the whole file";
 
 pub(crate) struct Parsed {
     /// Every line before the first `@@`, with its `\n`.
@@ -131,7 +132,7 @@ impl Parsed {
         } else if self.gitlink && self.modes.is_empty() || mode(b"160000") {
             Some("Submodule: stage the whole file")
         } else if mode(b"120000") {
-            Some("Symlink: stage the whole file")
+            Some(SYMLINK)
         } else if self.binary {
             Some(BINARY)
         } else {

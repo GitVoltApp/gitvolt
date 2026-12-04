@@ -3,7 +3,8 @@
 # Design specs and plans stay local (not part of the public repo).
 /docs/superpowers/
 /target
-node_modules/
+# No trailing slash: a worktree's node_modules is often a symlink to the main checkout's.
+node_modules
 /ui/dist
 /ui/test-results
 /ui/playwright-report

@@ -103,6 +103,8 @@ the same views, keys and settings as 1.8, without a browser underneath.
 
 ### Fixed
 
+- **An untracked symlink to a folder no longer fails to open in the file list.** Its line staging said "Could
+  not access '<folder>/null'"; it now says to stage the symlink whole, as for a tracked one.
 - **On Windows, cancelling a rebase, cherry-pick, merge, pull or other write no longer leaves the repository
   locked or half done.** git was stopped mid-step and left its `.lock` files behind, so the rebase couldn't be
   aborted or the next action failed on "another git process seems to be running"; and on every system a Cancel

@@ -108,6 +108,8 @@ struct PathFacts {
     missing: bool,
     /// The worktree file's size, when it's a regular file.
     size: Option<u64>,
+    /// The worktree's path is a symlink.
+    symlink: bool,
 }
 
 fn path_facts(root: &Path, path: &str) -> Result<PathFacts, GbError> {
@@ -134,7 +136,8 @@ fn path_facts(root: &Path, path: &str) -> Result<PathFacts, GbError> {
         conflicted: !at_path.is_empty() && at_path.iter().all(|e| e.stage_raw() != 0),
         folder,
         missing: head.is_none() && at_path.is_empty() && meta.is_none(),
-        size: meta.filter(|m| m.is_file()).map(|m| m.len()),
+        size: meta.as_ref().filter(|m| m.is_file()).map(|m| m.len()),
+        symlink: meta.is_some_and(|m| m.file_type().is_symlink()),
     })
 }
 
@@ -201,6 +204,10 @@ pub(crate) async fn wip_diff(
     // git diffs an LFS file's pointers, not the file the diff view shows.
     if !crate::lfs::tracked(cli, root, &[path.to_string()]).await?.is_empty() {
         return Ok(Err(LFS_WHOLE.into()));
+    }
+    // `--no-index` follows an untracked symlink to a folder and fails on `<folder>/null`.
+    if !staged && !facts.in_index && facts.symlink {
+        return Ok(Err(crate::write::patch::SYMLINK.into()));
     }
     if !staged && facts.size.is_some_and(|n| n > HUNKS_LIMIT) {
         return Ok(Err(TOO_LARGE.into()));
