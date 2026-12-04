@@ -656,24 +656,39 @@ impl GitVolt {
         else {
             return;
         };
+        // A refusal shows on the card, as an edit's does (web: `DraftCard`'s `remove`).
+        let key = format!("e:{id}");
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) {
+            t.forge.review_ui.busy = Some(key.clone());
+            t.forge.review_ui.errors.remove(&key);
+        }
         self.review_write::<serde_json::Value>(
             tab,
             Request::ForgeDeleteDraft { repo: core_repo(tab), number, id: id.clone() },
             cx,
-            move |v, answer, cx| match answer {
-                Err(e) => crate::ui::toast::show_error(format!("Couldn't delete the pending comment: {e}"), cx),
-                Ok(_) => {
-                    if let Some(s) = v
-                        .tabs
-                        .iter_mut()
-                        .find(|t| t.id == tab)
-                        .and_then(|t| t.forge.review.as_mut())
-                        .filter(|s| s.number == number)
-                    {
-                        s.drafts.retain(|x| x.id != id);
+            move |v, answer, cx| {
+                if let Some(t) = v.tabs.iter_mut().find(|t| t.id == tab) {
+                    if t.forge.review_ui.busy.as_ref() == Some(&key) {
+                        t.forge.review_ui.busy = None;
                     }
-                    v.review_refresh(tab, cx);
+                    if let Err(e) = &answer {
+                        t.forge.review_ui.errors.insert(key.clone(), e.clone());
+                    }
                 }
+                cx.notify();
+                if answer.is_err() {
+                    return;
+                }
+                if let Some(s) = v
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.id == tab)
+                    .and_then(|t| t.forge.review.as_mut())
+                    .filter(|s| s.number == number)
+                {
+                    s.drafts.retain(|x| x.id != id);
+                }
+                v.review_refresh(tab, cx);
             },
         );
     }

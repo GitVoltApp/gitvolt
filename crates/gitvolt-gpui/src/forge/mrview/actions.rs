@@ -36,8 +36,11 @@ pub(crate) struct PeopleWrite {
     pub(super) edit: MrEdit,
     pub(super) failure: String,
     pub(super) role: super::people::Role,
-    pub(super) before: Vec<gitvolt_core::forge::types::ForgeUser>,
-    pub(super) who_id: u64,
+    /// A swap's list as it was, all of it back on a refusal.
+    pub(super) before: Option<Vec<gitvolt_core::forge::types::ForgeUser>>,
+    pub(super) who: gitvolt_core::forge::types::ForgeUser,
+    /// Where a removed one was, for putting them back there.
+    pub(super) at: Option<usize>,
     pub(super) adding: bool,
 }
 

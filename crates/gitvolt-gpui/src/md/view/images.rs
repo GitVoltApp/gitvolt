@@ -55,6 +55,11 @@ fn remember_shown(id: String, image: Arc<RenderImage>, w: f32, h: f32) {
     });
 }
 
+/// A copy's width for a box `device` pixels wide: no wider than the picture.
+fn thumb_width(image: &RenderImage, device: f32) -> u32 {
+    (device.ceil() as u32).clamp(1, (image.size(0).width.0 as u32).max(1))
+}
+
 impl MdView {
     pub(super) fn load_images(&mut self, cx: &mut Context<Self>) {
         let wanted: Vec<u32> = std::mem::take(&mut self.state.borrow_mut().pending_load);
@@ -63,42 +68,65 @@ impl MdView {
         }
     }
 
-    /// A picture much larger than its column is drawn from a copy at the column's size: the GPU's sampling alone leaves
-    /// a moiré where Chromium's is smooth.
+    /// Every picture's copy again, for a new width or scale.
+    pub(super) fn shrink_images(&mut self, cx: &mut Context<Self>) {
+        let n = self.state.borrow().doc.as_ref().map_or(0, |d| d.slots.len());
+        for slot in 0..n as u32 {
+            self.shrink_image(slot, cx);
+        }
+    }
+
+    /// A picture much larger than its column is drawn from a copy at the column's size, in device pixels: the GPU's
+    /// sampling alone leaves a moiré where Chromium's is smooth. Made again when the column or the scale changes.
     pub(super) fn shrink_image(&mut self, slot: u32, cx: &mut Context<Self>) {
         let (image, want, rt, generation) = {
-            let st = self.state.borrow();
-            let Some(d) = st.doc.as_ref() else { return };
-            let Some(SlotState::Shown { image, w, thumb: None, .. }) = d.slots.get(slot as usize).map(|s| &s.state)
+            let mut st = self.state.borrow_mut();
+            let (scale, retired) = (st.scale, st.retired.clone());
+            let Some(d) = st.doc.as_mut() else { return };
+            let width = d.width;
+            let Some(SlotState::Shown { image, w, thumb, .. }) = d.slots.get_mut(slot as usize).map(|s| &mut s.state)
             else {
                 return;
             };
-            if *w < d.width * 1.25 || d.width <= 0. {
+            if width <= 0. {
                 return;
             }
-            (image.clone(), d.width, st.rt.clone(), st.generation)
+            if *w < width * scale * 1.25 {
+                retired.borrow_mut().extend(thumb.take());
+                return;
+            }
+            let want = thumb_width(image, width * scale);
+            if thumb.as_ref().is_some_and(|t| t.size(0).width.0 as u32 == want) {
+                return;
+            }
+            (image.clone(), want, st.rt.clone(), st.generation)
         };
         let job = rt.spawn_blocking(move || {
             let s = image.size(0);
             let (w, h) = (s.width.0 as u32, s.height.0 as u32);
             let rgba = image::RgbaImage::from_raw(w, h, image.as_bytes(0)?.to_vec())?;
-            let tw = (want.ceil() as u32).clamp(1, w);
-            let th = ((h as f32 * tw as f32 / w as f32).round() as u32).max(1);
+            let th = ((h as f32 * want as f32 / w as f32).round() as u32).max(1);
             // Its bytes are BGRA already: a resize doesn't mind.
-            let small = image::imageops::resize(&rgba, tw, th, image::imageops::FilterType::Triangle);
+            let small = image::imageops::resize(&rgba, want, th, image::imageops::FilterType::Triangle);
             Some(Arc::new(RenderImage::new(vec![image::Frame::new(small)])))
         });
         cx.spawn(async move |this, cx| {
             let Ok(Some(made)) = job.await else { return };
             this.update(cx, |this, cx| {
                 let mut st = this.state.borrow_mut();
-                if st.generation != generation {
-                    return;
-                }
-                if let Some(SlotState::Shown { thumb, .. }) =
-                    st.doc.as_mut().and_then(|d| d.slots.get_mut(slot as usize)).map(|s| &mut s.state)
-                {
-                    *thumb = Some(made);
+                let (scale, retired) = (st.scale, st.retired.clone());
+                let generation_now = st.generation;
+                let Some(d) = st.doc.as_mut() else { return };
+                let width = d.width;
+                // A copy for a width that's gone by the time it's made (the window still being resized) isn't kept.
+                let fits = |image: &Arc<RenderImage>| {
+                    generation_now == generation && thumb_width(image, width * scale) == want
+                };
+                match d.slots.get_mut(slot as usize).map(|s| &mut s.state) {
+                    Some(SlotState::Shown { image, thumb, .. }) if fits(image) => {
+                        retired.borrow_mut().extend(thumb.replace(made));
+                    }
+                    _ => retired.borrow_mut().push(made),
                 }
                 drop(st);
                 cx.notify();

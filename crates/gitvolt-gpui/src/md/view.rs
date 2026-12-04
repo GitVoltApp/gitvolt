@@ -237,6 +237,10 @@ pub(crate) struct MdState {
     /// Each diagram's picture or error, by source and dark or not, so a rebuild doesn't draw them again.
     drawn: HashMap<(String, bool), Result<super::mermaid::Drawn, String>>,
     mermaid_waits: bool,
+    /// The window's device pixels to a pixel, which a picture's smaller copy is made at.
+    scale: f32,
+    /// The column's width or the scale changed: the pictures' smaller copies are made again.
+    reshrink: bool,
     api: Arc<Api>,
     rt: tokio::runtime::Handle,
     retired: Rc<RefCell<Vec<Arc<RenderImage>>>>,
@@ -260,6 +264,8 @@ pub(crate) struct MdState {
     hover_code: Option<u32>,
     hover_copy: Option<u32>,
     hover_load: Option<u32>,
+    /// A broken picture's "Couldn't load" is up, which goes when the pointer does (the web's `title`).
+    hover_broken: bool,
     hscroll: HashMap<u32, f32>,
     focused: Option<Focus>,
     cursor: CursorStyle,
@@ -425,6 +431,8 @@ impl MdView {
             diagrams: Arc::default(),
             drawn: HashMap::new(),
             mermaid_waits: false,
+            scale: 1.,
+            reshrink: false,
             stop: Arc::default(),
             theme_version: theme::version(),
             scroll: 0.,
@@ -438,6 +446,7 @@ impl MdView {
             hover_code: None,
             hover_copy: None,
             hover_load: None,
+            hover_broken: false,
             hscroll: HashMap::new(),
             focused: None,
             cursor: CursorStyle::Arrow,

@@ -200,6 +200,7 @@ thread_local! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forge::mrview::FieldKey;
     use std::prelude::v1::test;
 
     fn pos(line: Option<u32>, start: Option<u32>, old: Option<u32>, start_old: Option<u32>) -> DiffPosition {
@@ -297,6 +298,42 @@ mod tests {
                 v.mr_reacted(1, 7, "n1", &second, Err("no".into()), cx);
                 assert_eq!(mine(v), heart, "refused: that change alone is undone");
                 assert_eq!(queued(v), None);
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn each_reply_box_sends_on_its_own_and_an_unchanged_edit_doesnt_save(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let thread = |id: &str| -> ForgeDiscussion {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "resolvable": true, "resolved": false,
+                "notes": [{ "id": format!("n-{id}"), "author": { "id": 1, "username": "ada", "name": "Ada" }, "body": "hi",
+                            "createdAt": 0, "system": false, "position": null }],
+            }))
+            .unwrap()
+        };
+        window
+            .update(&mut vcx, |v, _, cx| {
+                v.tabs[0].forge.kind = Some(ForgeKind::GitLab);
+                v.tabs[0].forge.discussions.insert(7, vec![thread("d1"), thread("d2")]);
+                v.tabs[0].mr_views.insert(7, Default::default());
+                for d in ["d1", "d2"] {
+                    let f = v.mr_field(1, 7, FieldKey::Reply(d.into()), cx).unwrap();
+                    f.update(cx, |f, cx| f.set_text("ok", cx));
+                }
+                v.mr_send_reply(1, 7, Some("d1".into()), true, cx);
+                v.mr_send_reply(1, 7, Some("d2".into()), false, cx);
+                let busy = &v.mr_ui(1, 7).unwrap().reply_busy;
+                assert_eq!(busy.get("d1"), Some(&true), "Reply and resolve's own Sending…");
+                assert_eq!(busy.get("d2"), Some(&false), "another thread's send doesn't wait");
+                let f = v.mr_field(1, 7, FieldKey::NoteEdit("n-d1".into()), cx).unwrap();
+                f.update(cx, |f, cx| f.set_text("hi", cx));
+                v.mr_field_submit(1, 7, &FieldKey::NoteEdit("n-d1".into()), false, cx);
+                assert_eq!(v.mr_ui(1, 7).unwrap().note_busy, None, "Ctrl+Enter keeps Save's guards");
+                f.update(cx, |f, cx| f.set_text("hi there", cx));
+                v.mr_field_submit(1, 7, &FieldKey::NoteEdit("n-d1".into()), false, cx);
+                assert_eq!(v.mr_ui(1, 7).unwrap().note_busy.as_deref(), Some("n-d1"));
             })
             .unwrap();
     }

@@ -126,6 +126,13 @@ impl GitVolt {
         self.undo_entry(ctx, top, None, origin, cx);
     }
 
+    /// One write's own Undo (a toast's): the toolbar's while it's still on top, else out of order, as the ▾ list's rows
+    /// (web: `undoApply`).
+    pub(crate) fn undo_this(&mut self, ctx: WriteCtx, entry: u64, origin: Origin, cx: &mut Context<Self>) {
+        let top = self.ops.journal(ctx.repo, &ctx.worktree).and_then(|s| s.undo.as_ref()).map(|t| t.entry);
+        if top == Some(entry) { self.undo(ctx, origin, cx) } else { self.undo_from_history(ctx, entry, origin, cx) }
+    }
+
     pub(crate) fn redo(&mut self, ctx: WriteCtx, origin: Origin, cx: &mut Context<Self>) {
         let Some(top) = self
             .ops

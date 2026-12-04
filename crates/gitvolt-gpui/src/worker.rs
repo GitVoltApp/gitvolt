@@ -31,7 +31,9 @@ const MAX_PAGE_REPLY: u64 = 8 + 4 * (MAX_CANVAS_PIXELS as u64 + 2 * (MAX_PAGE_SI
 /// An opened PDF's answer: 8 bytes a page, for up to a million pages.
 const MAX_OPEN_REPLY: u64 = 8 << 20;
 /// Mermaid's `maxTextSize`: a diagram's source past this isn't drawn.
-const MAX_DIAGRAM_BYTES: usize = 50_000;
+/// mermaid.js's `maxTextSize`, in its UTF-16 units: a longer source is drawn as its own picture saying so.
+const MAX_DIAGRAM_UNITS: usize = 50_000;
+const TOO_LONG_DIAGRAM: &str = "graph TB;a[Maximum text size in diagram exceeded];style a fill:#faa";
 
 const OP_OPEN_PDF: u8 = 1;
 const OP_RENDER_PAGE: u8 = 2;
@@ -160,9 +162,11 @@ impl Worker {
 
     /// A diagram's SVG.
     pub(crate) fn mermaid(&mut self, source: &str, dark: bool) -> Result<String, String> {
-        if source.len() > MAX_DIAGRAM_BYTES {
-            return Err("it's too long to draw".to_string());
-        }
+        let source = if source.len() > MAX_DIAGRAM_UNITS && source.encode_utf16().nth(MAX_DIAGRAM_UNITS).is_some() {
+            TOO_LONG_DIAGRAM
+        } else {
+            source
+        };
         let mut req = vec![u8::from(dark)];
         req.extend_from_slice(source.as_bytes());
         let answer = self.call(OP_MERMAID, &req, DIAGRAM_TIMEOUT, MAX_SVG_BYTES as u64)?;
@@ -404,6 +408,14 @@ pub(crate) fn run_if_worker() -> bool {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn a_source_past_mermaids_limit_is_its_picture_saying_so() {
+        let svg = serve(OP_MERMAID, [&[0u8][..], TOO_LONG_DIAGRAM.as_bytes()].concat(), &mut None).unwrap();
+        // Its label may wrap over lines.
+        let svg = String::from_utf8(svg).unwrap();
+        assert!(svg.contains("Maximum") && svg.contains("exceeded"), "{svg}");
+    }
 
     #[test]
     fn a_file_that_isnt_a_pdf_says_so() {

@@ -110,12 +110,13 @@ impl GitVolt {
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
         let Some(d) = t.forge.details.get_mut(&number) else { return };
         let list = people_of(d, role);
-        let before = list.clone();
         let who = add.as_ref().or(remove.as_ref()).cloned();
         let Some(who) = who else { return };
         let adding = add.is_some();
         let replaced: Vec<ForgeUser> =
             if adding { replace.into_iter().filter(|u| u.id != who.id).collect() } else { Vec::new() };
+        let before = (!replaced.is_empty()).then(|| list.clone());
+        let at = list.iter().position(|u| u.id == who.id);
         if adding {
             if !list.iter().any(|u| u.id == who.id) {
                 list.retain(|u| !replaced.iter().any(|r| r.id == u.id));
@@ -153,7 +154,8 @@ impl GitVolt {
             failure,
             role,
             before,
-            who_id: who.id,
+            who,
+            at,
             adding,
         });
         self.mr_people_next(tab, cx);
@@ -189,16 +191,19 @@ impl GitVolt {
 }
 
 impl GitVolt {
-    /// The change put back. The forge kept only one person: the message alone ("GitLab kept only Ada: this project allows
+    /// That change alone put back (others made meanwhile stay): an added one out again (a swap: the list as it was), a
+    /// removed one back in their place. The forge kept only one person: the message alone ("GitLab kept only Ada: this project allows
     /// one reviewer"), and + swaps from now on (web: `forgeWrite`, `learnLimit`).
     fn mr_people_refused(&mut self, tab: u32, w: &super::actions::PeopleWrite, e: GbError, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
         if let Some(d) = t.forge.details.get_mut(&w.number) {
             let list = people_of(d, w.role);
-            if w.adding {
-                list.retain(|u| u.id != w.who_id);
+            match &w.before {
+                Some(before) if w.adding => *list = before.clone(),
+                _ if w.adding => list.retain(|u| u.id != w.who.id),
+                _ if list.iter().any(|u| u.id == w.who.id) => {}
+                _ => list.insert(w.at.map_or(list.len(), |at| at.min(list.len())), w.who.clone()),
             }
-            *list = w.before.clone();
         }
         if let Some(ErrorDetail::PeopleLimit { role }) = &e.detail {
             let l = t.forge.limits.get_or_insert(PeopleLimits { max_reviewers: None, max_assignees: None });
@@ -461,8 +466,9 @@ mod tests {
             edit: MrEdit { title: None, description: None, labels: None, reviewers: None, assignees: None },
             failure: "Couldn't add Ada as a reviewer on !7".into(),
             role,
-            before: Vec::new(),
-            who_id: 1,
+            before: None,
+            who: user(1, "ada"),
+            at: None,
             adding: true,
         };
         window
@@ -481,6 +487,48 @@ mod tests {
                     crate::ui::toast::message(cx).as_deref(),
                     Some("Couldn't add Ada as a reviewer on !7: gone")
                 );
+            })
+            .unwrap();
+    }
+
+    fn user(id: u64, name: &str) -> ForgeUser {
+        serde_json::from_value(serde_json::json!({ "id": id, "username": name, "name": name })).unwrap()
+    }
+
+    #[gpui::test]
+    fn a_refusal_puts_back_only_its_own_change(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let detail: ForgeMrDetail = serde_json::from_value(serde_json::json!({
+            "mr": {
+                "number": 7, "title": "T", "state": "open", "sourceBranch": "x", "targetBranch": "main", "sourceProject": "g/p", "targetProject": "g/p",
+                "author": {"id": 1, "username": "ada", "name": "Ada"},
+                "webUrl": "", "updatedAt": 0, "createdAt": 0, "labels": [], "labelColors": {}, "headSha": "abc",
+                "review": {"decision": "none", "approvals": 0, "approvalsRequired": null, "reviews": []}, "pipeline": null, "conflicts": null,
+            },
+            "description": "", "reviewers": [user(1, "ada"), user(2, "bo"), user(3, "cy")], "assignees": [],
+            "mergeStatus": {"kind": "mergeable"}, "squash": null, "deleteSourceBranch": null,
+        }))
+        .unwrap();
+        let names = |v: &crate::app::GitVolt| {
+            v.tabs[0].forge.details[&7].reviewers.iter().map(|u| u.username.clone()).collect::<Vec<_>>().join(" ")
+        };
+        let last = |v: &mut crate::app::GitVolt| v.tabs[0].forge.people_queue.pop_back().unwrap();
+        window
+            .update(&mut vcx, |v, _, cx| {
+                v.tabs[0].forge.details.insert(7, detail);
+                // Queued behind a write in flight: shown at once, sent in turn.
+                v.tabs[0].forge.people_busy = true;
+                let k = ForgeKind::GitLab;
+                v.mr_change_people(1, k, 7, Role::Reviewers, None, Some(user(2, "bo")), Vec::new(), cx);
+                let removed = last(v);
+                v.mr_change_people(1, k, 7, Role::Reviewers, Some(user(4, "di")), None, Vec::new(), cx);
+                assert_eq!(names(v), "ada cy di");
+                v.mr_people_refused(1, &removed, GbError::other("gone"), cx);
+                assert_eq!(names(v), "ada bo cy di", "back in its place; the add made meanwhile stays");
+                let added = last(v);
+                v.mr_change_people(1, k, 7, Role::Reviewers, None, Some(user(3, "cy")), Vec::new(), cx);
+                v.mr_people_refused(1, &added, GbError::other("gone"), cx);
+                assert_eq!(names(v), "ada bo", "the remove made meanwhile stays");
             })
             .unwrap();
     }

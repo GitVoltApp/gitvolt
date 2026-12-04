@@ -53,9 +53,10 @@ drawn (`src/worker.rs`).
 
 - **PDFs** are drawn by `hayro`. The worker sends back each page as pixels (at most 16
   megapixels a page): a document's links, forms and scripts are never acted on.
-- **Mermaid** diagrams are drawn by `mermaid-rs-renderer` from at most 50,000 bytes of source;
-  the app draws the SVG it sends back (at most 32 MB) as a picture. A label can't add markup to
-  it (a test in `src/md/mermaid.rs`).
+- **Mermaid** diagrams are drawn by `mermaid-rs-renderer` from at most 50,000 UTF-16 units of
+  source (mermaid.js's limit: a longer one is drawn as a box saying so); the app draws the SVG it
+  sends back (at most 32 MB) as a picture. A label can't add markup to it (a test in
+  `src/md/mermaid.rs`).
 - **Videos** play through libmpv, mpv's library, when the system has it (`src/media/mpv.rs`,
   `src/media/mpv/`). GitVolt ships none: it is the one your package manager, Homebrew or mpv's
   Windows build installed, loaded at run time by name (on macOS also from `/opt/homebrew/lib`

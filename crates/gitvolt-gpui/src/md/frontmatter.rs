@@ -117,12 +117,12 @@ fn core_scalar(s: &str) -> Value {
     if let Some(oct) = s.strip_prefix("0o")
         && let Ok(n) = u64::from_str_radix(oct, 8)
     {
-        return Value::Text(n.to_string());
+        return Value::Text(js_number(n as f64));
     }
     if let Some(hex) = s.strip_prefix("0x")
         && let Ok(n) = u64::from_str_radix(hex, 16)
     {
-        return Value::Text(n.to_string());
+        return Value::Text(js_number(n as f64));
     }
     let starts_num = digits.starts_with(|c: char| c.is_ascii_digit())
         || (digits.starts_with('.') && digits[1..].starts_with(|c: char| c.is_ascii_digit()));
@@ -130,9 +130,63 @@ fn core_scalar(s: &str) -> Value {
         && digits.bytes().all(|c| c.is_ascii_digit() || matches!(c, b'.' | b'e' | b'E' | b'-' | b'+'))
         && let Ok(n) = s.parse::<f64>()
     {
-        return Value::Text(if n.fract() == 0. && n.abs() < 1e21 { format!("{n:.0}") } else { n.to_string() });
+        return Value::Text(js_number(n));
     }
     Value::Text(s.to_string())
+}
+
+/// A number as JavaScript's `String()` writes it: its shortest digits, an exponent from 1e21 up and below 1e-6, "0"
+/// for -0, "Infinity".
+fn js_number(n: f64) -> String {
+    if n.is_nan() {
+        return "NaN".into();
+    }
+    if n.is_infinite() {
+        return if n > 0. { "Infinity" } else { "-Infinity" }.into();
+    }
+    if n == 0. {
+        return "0".into();
+    }
+    let sign = if n < 0. { "-" } else { "" };
+    // `{:e}` is the shortest digits that read back the same, as JavaScript's: "1.2345e-7".
+    let sci = format!("{:e}", n.abs());
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let digits = mantissa.replace('.', "");
+    let (k, at) = (digits.len() as i32, exp.parse::<i32>().unwrap_or(0) + 1);
+    let body = if k <= at && at <= 21 {
+        format!("{digits}{}", "0".repeat((at - k) as usize))
+    } else if 0 < at && at <= 21 {
+        format!("{}.{}", &digits[..at as usize], &digits[at as usize..])
+    } else if -6 < at && at <= 0 {
+        format!("0.{}{digits}", "0".repeat(-at as usize))
+    } else {
+        let rest = if k > 1 { format!(".{}", &digits[1..]) } else { String::new() };
+        format!("{}{rest}e{}{}", &digits[..1], if at > 0 { "+" } else { "-" }, (at - 1).abs())
+    };
+    format!("{sign}{body}")
+}
+
+/// A TOML date or time as the web's `toISOString` (smol-toml's `TomlDate`): milliseconds always, a `T` between, an
+/// offset as written.
+fn toml_date(d: &toml::value::Datetime) -> String {
+    let date = d.date.map(|x| format!("{:04}-{:02}-{:02}", x.year, x.month, x.day));
+    let time = d.time.map(|t| {
+        let ms = t.nanosecond.unwrap_or(0) / 1_000_000;
+        format!("{:02}:{:02}:{:02}.{ms:03}", t.hour, t.minute, t.second.unwrap_or(0))
+    });
+    let offset = match d.offset {
+        None => String::new(),
+        Some(toml::value::Offset::Z) => "Z".into(),
+        Some(toml::value::Offset::Custom { minutes }) => {
+            let m = minutes.unsigned_abs();
+            format!("{}{:02}:{:02}", if minutes < 0 { '-' } else { '+' }, m / 60, m % 60)
+        }
+    };
+    match (date, time) {
+        (Some(d), Some(t)) => format!("{d}T{t}{offset}"),
+        (Some(d), None) => d,
+        (None, t) => t.unwrap_or_default(),
+    }
 }
 
 impl Loader {
@@ -237,9 +291,9 @@ fn toml_value(v: toml::Value) -> Value {
     match v {
         toml::Value::String(s) => Value::Text(s),
         toml::Value::Integer(n) => Value::Text(n.to_string()),
-        toml::Value::Float(n) => Value::Text(n.to_string()),
+        toml::Value::Float(n) => Value::Text(js_number(n)),
         toml::Value::Boolean(b) => Value::Text(b.to_string()),
-        toml::Value::Datetime(d) => Value::Text(d.to_string()),
+        toml::Value::Datetime(d) => Value::Text(toml_date(&d)),
         toml::Value::Array(a) => Value::List(a.into_iter().map(toml_value).collect()),
         toml::Value::Table(t) => Value::Map(t.into_iter().map(|(k, v)| (Value::Text(k), toml_value(v))).collect()),
     }
@@ -351,6 +405,40 @@ mod tests {
         assert_eq!((rest, at), ("# T\n", 13));
         assert!(split("--- \nno close").0.is_none());
         assert!(split("text\n---\na: 1\n---\n").0.is_none(), "only at the very start");
+    }
+
+    #[test]
+    fn numbers_and_dates_read_as_javascript_writes_them() {
+        for (n, js) in [
+            (1e-7, "1e-7"),
+            (1e21, "1e+21"),
+            (1.5e300, "1.5e+300"),
+            (-0., "0"),
+            (0.000001, "0.000001"),
+            (123.456, "123.456"),
+            (2f64.powi(60), "1152921504606847000"),
+            (f64::INFINITY, "Infinity"),
+            (-2.5, "-2.5"),
+        ] {
+            assert_eq!(js_number(n), js, "{n}");
+        }
+        let rows = table_of(
+            "+++\na = 1979-05-27T07:32:00Z\nb = 1979-05-27T00:32:00.999999-07:00\nc = 1979-05-27 07:32:00\nd = 1979-05-27\ne = 07:32:00.5\nf = inf\n+++\n",
+        );
+        let values: Vec<&str> = rows.iter().map(|r| r.1.as_str()).collect();
+        assert_eq!(
+            values,
+            [
+                "1979-05-27T07:32:00.000Z",
+                "1979-05-27T00:32:00.999-07:00",
+                "1979-05-27T07:32:00.000",
+                "1979-05-27",
+                "07:32:00.500",
+                "Infinity"
+            ]
+        );
+        let rows = table_of("---\nz: -0\nsmall: 1e-7\n---\n");
+        assert_eq!((rows[0].1.as_str(), rows[1].1.as_str()), ("0", "1e-7"));
     }
 
     #[test]

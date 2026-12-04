@@ -300,14 +300,14 @@ impl GitVolt {
                         remember_written(&wrote_at, &done, from, &wrote, hash);
                     }
                     let entry = o["journal"]["undo"]["entry"].as_u64();
-                    let actions = entry.map(|_| {
+                    let actions = entry.map(|entry| {
                         let weak = cx.weak_entity();
                         let ctx = undo_ctx.clone();
                         crate::ui::toast::ToastAction {
                             label: "Undo".into(),
                             run: std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
                                 let ctx = ctx.clone();
-                                weak.update(cx, |v, cx| v.undo(ctx, crate::ui::arm::Origin::None, cx)).ok();
+                                weak.update(cx, |v, cx| v.undo_this(ctx, entry, crate::ui::arm::Origin::None, cx)).ok();
                             }),
                         }
                     });

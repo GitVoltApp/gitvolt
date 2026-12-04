@@ -305,7 +305,40 @@ const ENTITIES: &[(&str, &str)] = &[
     ("uuml", "ü"),
 ];
 
-fn decode_entities(s: &str) -> String {
+/// The names above HTML still reads without their `;` (its legacy ones): `&copy 2024` is "© 2024".
+const LEGACY: &[&str] = &[
+    "amp", "lt", "gt", "quot", "nbsp", "iexcl", "cent", "pound", "curren", "yen", "brvbar", "sect", "uml", "copy",
+    "ordf", "laquo", "not", "shy", "reg", "macr", "deg", "plusmn", "sup2", "sup3", "acute", "micro", "para", "middot",
+    "cedil", "sup1", "ordm", "raquo", "frac14", "frac12", "frac34", "iquest", "times", "divide", "Agrave", "Aacute",
+    "Auml", "Aring", "AElig", "Ccedil", "Eacute", "Ntilde", "Ouml", "Oslash", "Uuml", "szlig", "agrave", "aacute",
+    "acirc", "auml", "aring", "aelig", "ccedil", "egrave", "eacute", "ecirc", "euml", "iacute", "ntilde", "oacute",
+    "ocirc", "ouml", "oslash", "uacute", "uuml",
+];
+
+/// A reference with no `;`, as a browser reads it: a number, or the longest legacy name; in an attribute, not a name
+/// that runs on into a letter, a digit or `=`. What it is, and how many bytes after the `&` it took.
+fn unterminated(after: &str, attr: bool) -> Option<(String, usize)> {
+    if let Some(num) = after.strip_prefix('#') {
+        let (radix, digits) = match num.strip_prefix(['x', 'X']) {
+            Some(hex) => (16, hex),
+            None => (10, num),
+        };
+        let n = digits.bytes().take_while(|b| (*b as char).is_digit(radix)).count();
+        if n == 0 {
+            return None;
+        }
+        let c = u32::from_str_radix(&digits[..n], radix).ok().and_then(char::from_u32).filter(|c| *c != '\0');
+        let took = after.len() - digits.len() + n;
+        return Some((c.unwrap_or('\u{fffd}').to_string(), took + usize::from(after[took..].starts_with(';'))));
+    }
+    let name = LEGACY.iter().filter(|n| after.starts_with(**n)).max_by_key(|n| n.len())?;
+    if attr && after.as_bytes().get(name.len()).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'=') {
+        return None;
+    }
+    ENTITIES.iter().find(|(n, _)| n == name).map(|(_, v)| (v.to_string(), name.len()))
+}
+
+fn decode_entities(s: &str, attr: bool) -> String {
     if !s.contains('&') {
         return s.to_string();
     }
@@ -338,10 +371,16 @@ fn decode_entities(s: &str) -> String {
                 out.push_str(&d);
                 rest = &after[e + 1..];
             }
-            _ => {
-                out.push('&');
-                rest = after;
-            }
+            _ => match unterminated(after, attr) {
+                Some((d, took)) => {
+                    out.push_str(&d);
+                    rest = &after[took..];
+                }
+                None => {
+                    out.push('&');
+                    rest = after;
+                }
+            },
         }
     }
     out.push_str(rest);
@@ -533,7 +572,7 @@ impl Builder {
         let mut text_from = 0;
         let flush = |this: &mut Self, from: usize, to: usize| {
             if to > from {
-                this.text(&decode_entities(&html[from..to]));
+                this.text(&decode_entities(&html[from..to], false));
             }
         };
         while let Some(k) = html[i..].find('<') {
@@ -637,7 +676,7 @@ pub(crate) fn read_tag(s: &str, from: usize) -> (String, Vec<(String, String)>, 
             match b.get(i) {
                 Some(&q @ (b'"' | b'\'')) => {
                     let end = s[i + 1..].find(q as char).map_or(s.len(), |e| i + 1 + e);
-                    value = decode_entities(&s[i + 1..end]);
+                    value = decode_entities(&s[i + 1..end], true);
                     i = (end + 1).min(s.len());
                 }
                 _ => {
@@ -645,7 +684,7 @@ pub(crate) fn read_tag(s: &str, from: usize) -> (String, Vec<(String, String)>, 
                     while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'>' {
                         i += 1;
                     }
-                    value = decode_entities(&s[start..i]);
+                    value = decode_entities(&s[start..i], true);
                 }
             }
         }
@@ -1318,6 +1357,12 @@ mod tests {
     fn entities_decode_in_raw_html_only() {
         assert_eq!(html(&dom("<div>a &amp; &#65; &nosuch; &</div>")).replace('\n', ""), "<div>a & A &nosuch; &</div>");
         assert_eq!(html(&dom("&lt;b&gt;")), "<p><b></p>");
+        // With no `;`, a legacy name or a number reads as a browser's.
+        assert_eq!(
+            html(&dom("<div>Tom &amp Jerry &copy 2024 &#169x &ampx; &hellip</div>")).replace('\n', ""),
+            "<div>Tom & Jerry © 2024 ©x &x; &hellip</div>"
+        );
+        assert_eq!(decode_entities("a&copy=1&b&copy;c&notx", true), "a&copy=1&b©c&notx");
     }
 
     fn depth(d: &[Dom]) -> usize {

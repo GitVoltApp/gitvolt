@@ -499,7 +499,7 @@ impl GitVolt {
         let Some(t) = self.tabs.get(self.active) else { return };
         let tab = t.id;
         let Some(kind) = t.forge.kind else { return self.forge_open_url(url) };
-        if kind == ForgeKind::GitLab || t.forge.known_mr(number).is_some() {
+        if kind == ForgeKind::GitLab || t.forge.known_mr(number).is_some() || t.forge.details.contains_key(&number) {
             return self.forge_open_mr(tab, number, cx);
         }
         let (api, rt) = (self.api.clone(), self.rt.clone());

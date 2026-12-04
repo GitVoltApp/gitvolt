@@ -174,15 +174,19 @@ fn find_in_line(text: &str, query: &str) -> Vec<(usize, usize)> {
     if query.is_empty() {
         return Vec::new();
     }
-    let (hay, needle) = (text.to_lowercase(), query.to_lowercase());
-    // Lowercasing can change a line's bytes: then it's matched as it is.
-    if hay.len() != text.len() {
-        return text.match_indices(query).map(|(i, m)| (i, i + m.len())).collect();
+    let needle: String = query.chars().flat_map(char::to_lowercase).collect();
+    // Lowercased a character at a time, each byte knowing the character it came from: lowercasing can change a line's
+    // length ("İ" is three bytes lowered), and a match is told in the line's own bytes.
+    let mut hay = String::with_capacity(text.len());
+    let mut from = Vec::with_capacity(text.len() + 1);
+    for (i, c) in text.char_indices() {
+        let start = hay.len();
+        hay.extend(c.to_lowercase());
+        from.push(Some(i));
+        from.extend(std::iter::repeat_n(None, hay.len() - start - 1));
     }
-    hay.match_indices(&needle)
-        .map(|(i, m)| (i, i + m.len()))
-        .filter(|(a, b)| text.is_char_boundary(*a) && text.is_char_boundary(*b))
-        .collect()
+    from.push(Some(text.len()));
+    hay.match_indices(&needle).filter_map(|(a, m)| Some((from[a]?, from[a + m.len()]?))).collect()
 }
 
 fn is_full_hash(q: &str) -> bool {
@@ -292,16 +296,20 @@ impl GitVolt {
             .spawn(async move { api.dispatch(Request::FindText { repo: crate::app::core_repo(repo), query }).await });
         let api = self.api.clone();
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(found)) = text.await else {
-                this.update(cx, |this, cx| {
-                    if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo).filter(|t| t.find.seq == seq) {
-                        tab.find.typing = false;
-                        tab.find.message = Some("Search failed".into());
-                        cx.notify();
-                    }
-                })
-                .ok();
-                return;
+            let answer = text.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string()));
+            let found = match answer {
+                Ok(found) => found,
+                Err(why) => {
+                    this.update(cx, |this, cx| {
+                        if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo).filter(|t| t.find.seq == seq) {
+                            tab.find.typing = false;
+                            tab.find.message = Some(format!("Search failed: {why}").into());
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                    return;
+                }
             };
             let found = ids(&found);
             this.update(cx, |this, cx| {
@@ -925,6 +933,8 @@ mod tests {
         assert_eq!(find_in_line("Foo foo", "FOO"), [(0, 3), (4, 7)]);
         assert!(find_in_line("abc", "").is_empty());
         assert_eq!(find_in_line("İx x", "x").len(), 2);
+        assert_eq!(find_in_line("İx X", "x"), [(2, 3), (4, 5)], "the line's own bytes, where lowering grows it");
+        assert_eq!(find_in_line("aİb", "i̇"), [(1, 3)]);
     }
 
     #[test]

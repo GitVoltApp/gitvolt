@@ -231,8 +231,17 @@ impl Build {
                 Some((v, "-".repeat(n), None))
             }
             Some(lines) => {
-                let m = crate::md::diff::code_lines(&lines.join("\n"), code, None).unwrap_or_default();
-                Some((m.value, m.marks, m.words))
+                let old = lines.join("\n");
+                match crate::md::diff::code_lines(&old, code, None) {
+                    Some(m) => Some((m.value, m.marks, m.words)),
+                    // Past its time, all of it out and the suggestion in, rather than an empty box (the web's has no
+                    // deadline, on a thread it holds).
+                    None => Some((
+                        format!("{old}\n{code}"),
+                        format!("{}{}", "-".repeat(lines.len()), "+".repeat(code.split('\n').count())),
+                        None,
+                    )),
+                }
             }
         };
         let mut kids = vec![caption];

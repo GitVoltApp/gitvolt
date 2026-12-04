@@ -163,20 +163,14 @@ pub(crate) fn reply_box(
 ) -> Div {
     let id = discussion.map(|d| d.id.clone());
     let text_empty = field.read(cx).text(cx).trim().is_empty();
-    let busy_here = this
+    // This box's own send: another thread's reply going doesn't hold this one (web: `ReplyBox`'s `busy`).
+    let busy: Option<bool> = this
         .tabs
         .iter()
         .find(|t| t.id == tab)
         .and_then(|t| t.mr_views.get(&number))
-        .and_then(|u| u.reply_busy.clone())
-        .is_some_and(|b| b == id.clone().unwrap_or_default());
-    let any_busy = this
-        .tabs
-        .iter()
-        .find(|t| t.id == tab)
-        .and_then(|t| t.mr_views.get(&number))
-        .is_some_and(|u| u.reply_busy.is_some());
-    let ready = !text_empty && !any_busy;
+        .and_then(|u| u.reply_busy.get(id.as_deref().unwrap_or("")).copied());
+    let ready = !text_empty && busy.is_none();
     let action = if id.is_some() { "Reply" } else { "Comment" };
     let key = id.clone().unwrap_or_else(|| "new".to_string());
     let toggle = discussion.filter(|d| d.resolvable).map(|d| if d.resolved { "unresolve" } else { "resolve" });
@@ -203,7 +197,7 @@ pub(crate) fn reply_box(
         row = row.child(crate::ui::anchor(
             format!("mr-reply-toggle:{key}"),
             mr_button(ElementId::Name(format!("mr-reply-toggle:{key}").into()), ready)
-                .child(format!("Reply and {flip}"))
+                .child(if busy == Some(true) { "Sending…".to_string() } else { format!("Reply and {flip}") })
                 .when(ready, |d| {
                     d.on_click(cx.listener(move |v, _, _, cx| v.mr_send_reply(tab, number, id2.clone(), true, cx)))
                 }),
@@ -213,7 +207,7 @@ pub(crate) fn reply_box(
     row = row.child(crate::ui::anchor(
         format!("mr-reply-send:{key}"),
         crate::forge::mrview::header::mr_primary(ElementId::Name(format!("mr-reply-send:{key}").into()), ready)
-            .child(if busy_here { "Sending…" } else { action })
+            .child(if busy == Some(false) { "Sending…" } else { action })
             .when(ready, |d| {
                 d.on_click(cx.listener(move |v, _, _, cx| v.mr_send_reply(tab, number, id3.clone(), false, cx)))
             }),
@@ -338,8 +332,27 @@ fn note_view(
         match link.clone() {
             Some(url) => {
                 let mkey = format!("{key}:when");
-                let (w, u2) = (cx.weak_entity(), url.clone());
-                let menu_key = mkey.clone();
+                let w = cx.weak_entity();
+                let rows = move || {
+                    let (w2, u3, u4) = (w.clone(), url.clone(), url.clone());
+                    vec![
+                        MenuRow::action("note.copyLink", "Copy link", "link", format!("Copy {u3}"), move |_, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(u3.clone()));
+                            crate::ui::toast::show("Copied the link", cx);
+                        }),
+                        MenuRow::action(
+                            "note.openInBrowser",
+                            "Open in browser",
+                            "external-link",
+                            u4.clone(),
+                            move |_, cx| {
+                                let u = u4.clone();
+                                w2.update(cx, |v, _| v.forge_open_url(u)).ok();
+                            },
+                        ),
+                    ]
+                };
+                let (menu_key, rows2) = (mkey.clone(), rows.clone());
                 tip(
                     full,
                     crate::ui::anchor(
@@ -351,30 +364,12 @@ fn note_view(
                             .child(text)
                             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                 cx.stop_propagation();
-                                let (w2, u3, u4) = (w.clone(), u2.clone(), u2.clone());
-                                let rows = vec![
-                                    MenuRow::action(
-                                        "note.copyLink",
-                                        "Copy link",
-                                        "link",
-                                        format!("Copy {u3}"),
-                                        move |_, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(u3.clone()));
-                                            crate::ui::toast::show("Copied the link", cx);
-                                        },
-                                    ),
-                                    MenuRow::action(
-                                        "note.openInBrowser",
-                                        "Open in browser",
-                                        "external-link",
-                                        u4.clone(),
-                                        move |_, cx| {
-                                            let u = u4.clone();
-                                            w2.update(cx, |v, _| v.forge_open_url(u)).ok();
-                                        },
-                                    ),
-                                ];
-                                menu::open_below(menu_key.clone(), rows, Default::default(), window, cx);
+                                menu::open_below(menu_key.clone(), rows(), Default::default(), window, cx);
+                            })
+                            // The same menu at the pointer (web: `linkMenu`).
+                            .on_mouse_down(MouseButton::Right, move |e: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                menu::open_context(rows2(), e.position, window, cx);
                             }),
                     ),
                 )
@@ -441,9 +436,13 @@ fn note_view(
                             move |window, cx| {
                                 let (id, body) = (id.clone(), body.clone());
                                 w2.update(cx, |v, cx| {
+                                    // Already editing: the typed text stays.
+                                    let fresh = v.mr_ui(tab, number).is_some_and(|u| !u.note_edit.contains_key(&id));
                                     if let Some(f) = v.mr_field(tab, number, FieldKey::NoteEdit(id), cx) {
                                         f.update(cx, |f, cx| {
-                                            f.set_text(&body, cx);
+                                            if fresh {
+                                                f.set_text(&body, cx);
+                                            }
                                             f.focus(window, cx);
                                         });
                                     }
@@ -988,7 +987,9 @@ fn discussion_card(
                 )
             })
             .child(div().ml(px(6.)).child(when(this, first.created_at)));
-        let resolved_at = d.resolved_at.map(|at| crate::format::relative_time(at, crate::format::now()));
+        let resolved_at = d.resolved_at.map(|at| {
+            rel_time(at, crate::format::relative_time(at, crate::format::now()), theme::text_secondary(), 11., this)
+        });
         let resolved = div()
             .flex()
             .flex_wrap()

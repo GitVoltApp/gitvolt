@@ -8,7 +8,8 @@ use gpui::RenderImage;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// A document's diagrams past this show their source. The web draws what's near the view; this draws them all, in turn.
+/// A document's diagrams past this show their source. The web draws what's near the view, with no cap; this draws the
+/// first 256, in turn.
 pub(crate) const MAX_DIAGRAMS: usize = 256;
 /// A picture's pixels, as a page's canvas.
 const MAX_PIXELS: f32 = 16_777_216.;

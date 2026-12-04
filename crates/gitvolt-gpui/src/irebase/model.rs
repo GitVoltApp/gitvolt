@@ -135,6 +135,11 @@ pub(crate) struct Preset {
 }
 
 impl Preset {
+    /// These rows as Drop: a merged bottom's, which a stack's rebase would have dropped.
+    pub(crate) fn dropping(oids: impl IntoIterator<Item = String>) -> Self {
+        Preset { rows: oids.into_iter().map(|o| (o, RowAction::Drop)).collect(), gather: None }
+    }
+
     fn key(&self) -> String {
         let mut rows: Vec<(&String, &str)> = self.rows.iter().map(|(k, v)| (k, v.wire())).collect();
         rows.sort();

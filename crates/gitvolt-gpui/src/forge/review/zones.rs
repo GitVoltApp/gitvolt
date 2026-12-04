@@ -17,7 +17,7 @@ mod view;
 
 pub(crate) use view::{draft_card, drag_marks, overlays, range_marks, review_chip, row_badge, submit_popover};
 
-const NO_SUGGESTION: &str = "Suggestions are for the new side's lines";
+const NO_SUGGESTION: &str = "Suggestions are for the new side’s lines";
 const NO_DRAFTS: &str = "This GitLab keeps no pending comments (16.3 or later does): use Comment now";
 /// `TOO_LARGE`: the forge sent no diff for the file.
 const TOO_LARGE: &str = "The forge shows no diff for this file (it's too large): it takes no line comments";
@@ -215,7 +215,7 @@ pub(crate) struct ReviewUi {
     boxes: Vec<OpenBox>,
     folds: HashMap<String, bool>,
     fields: HashMap<String, Entity<MarkdownField>>,
-    errors: HashMap<String, String>,
+    pub(super) errors: HashMap<String, String>,
     pub(crate) busy: Option<String>,
     /// Where each file's badge went last.
     turns: HashMap<String, (String, usize)>,

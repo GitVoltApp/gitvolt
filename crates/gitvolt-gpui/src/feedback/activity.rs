@@ -11,6 +11,7 @@ use crate::ui::toast;
 use crate::ui::tooltip::tip;
 use crate::write::call;
 use gitvolt_core::events::OpOutcome;
+use gitvolt_core::write::remote_output::RemoteKind;
 use gpui::prelude::*;
 use gpui::*;
 use serde_json::{Value, json};
@@ -1032,8 +1033,7 @@ fn activity_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
                         .child(m.clone()),
                 );
             }
-            let lines =
-                e.remote.iter().filter(|l| !format!("{:?}", l.kind).to_lowercase().contains("boilerplate")).count();
+            let lines = e.remote.iter().filter(|l| l.kind != RemoteKind::Boilerplate).count();
             if lines > 0 {
                 detail = detail.child(
                     div()
@@ -1043,8 +1043,17 @@ fn activity_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
                         .text_color(theme::text_secondary())
                         .child(format!("Server output ({lines} {})", if lines == 1 { "line" } else { "lines" })),
                 );
-                for l in e.remote.iter().take(MAX_RENDERED) {
-                    detail = detail.child(mono().text_color(theme::text_normal()).child(l.text.clone()));
+                for (i, l) in e.remote.iter().take(MAX_RENDERED).enumerate() {
+                    let color = match l.kind {
+                        RemoteKind::Boilerplate => theme::text_secondary(),
+                        RemoteKind::Warning => theme::status_modified(),
+                        RemoteKind::Info => theme::text_normal(),
+                    };
+                    detail = detail.child(mono().text_color(color).child(server_line(
+                        ElementId::Name(format!("act-remote-{op}-{i}").into()),
+                        &l.text,
+                        &weak,
+                    )));
                 }
                 if e.remote.len() > MAX_RENDERED {
                     let more = format!("… {} more lines", e.remote.len() - MAX_RENDERED);
@@ -1531,6 +1540,43 @@ fn commands_body(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, 
         .into_any_element()
 }
 
+/// A server's line, its URLs links that open in the browser (web: `ServerOutput`'s `Linkified`).
+fn server_line(id: impl Into<ElementId>, text: &str, weak: &WeakEntity<GitVolt>) -> InteractiveText {
+    let ranges = url_ranges(text);
+    let link = HighlightStyle {
+        color: Some(theme::blue()),
+        underline: Some(UnderlineStyle { thickness: px(1.), color: Some(theme::blue()), wavy: false }),
+        ..Default::default()
+    };
+    let styled = StyledText::new(text.to_string()).with_highlights(ranges.iter().map(|r| (r.clone(), link)));
+    let (urls, weak) = (ranges.iter().map(|r| text[r.clone()].to_string()).collect::<Vec<_>>(), weak.clone());
+    InteractiveText::new(id, styled).on_click(ranges, move |i, _, cx| {
+        if let Some(url) = urls.get(i).cloned() {
+            weak.update(cx, |v, _| v.forge_open_url(url)).ok();
+        }
+    })
+}
+
+/// The web's `/(https?:\/\/[^\s]+)/g`.
+fn url_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(k) = text[i..].find("http") {
+        let at = i + k;
+        let rest = &text[at..];
+        let Some(scheme) = ["https://", "http://"].iter().find(|s| rest.starts_with(**s)).map(|s| s.len()) else {
+            i = at + 4;
+            continue;
+        };
+        let end = rest[scheme..].find(char::is_whitespace).map_or(text.len(), |e| at + scheme + e);
+        if end > at + scheme {
+            out.push(at..end);
+        }
+        i = end.max(at + scheme);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1538,6 +1584,13 @@ mod tests {
 
     fn e(id: u64, args: &[&str], exit: Option<i32>, stderr: &str) -> Value {
         json!({ "id": id, "args": args, "cwd": "/r", "startedMs": 1_767_225_600_000_i64 + id as i64, "durationMs": id, "exitCode": exit, "ok": exit == Some(0), "stderr": stderr })
+    }
+
+    #[test]
+    fn a_servers_urls_are_found_as_the_webs() {
+        let t = "visit: https://gitlab.example.com/g/p/-/merge_requests/new?x=1 or http:// then httpx http://a";
+        let found: Vec<&str> = url_ranges(t).into_iter().map(|r| &t[r]).collect();
+        assert_eq!(found, ["https://gitlab.example.com/g/p/-/merge_requests/new?x=1", "http://a"]);
     }
 
     fn ids(list: Vec<&Value>) -> Vec<u64> {

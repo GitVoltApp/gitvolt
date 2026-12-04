@@ -129,7 +129,6 @@ pub(crate) fn compact_relative_time(unix_seconds: i64, now: f64) -> String {
     "now".into()
 }
 
-/// "512 B", "106.7 KB", "4.2 MB"; "—" with no size.
 /// A relative date's tooltip: the precise date and time in the user's format, with the time zone.
 pub(crate) fn date_with_zone(unix_seconds: i64, _format: &str) -> String {
     use chrono::TimeZone;
@@ -140,18 +139,24 @@ pub(crate) fn date_with_zone(unix_seconds: i64, _format: &str) -> String {
     }
 }
 
+/// "512 B", "106.7 KB", "4.2 MB"; "—" with no size.
 pub(crate) fn format_bytes(n: Option<u64>) -> String {
     match n {
         None => "—".into(),
         Some(n) if n < 1024 => format!("{n} B"),
-        Some(n) if n < 1024 * 1024 => format!("{:.1} KB", n as f64 / 1024.),
-        Some(n) => format!("{:.1} MB", n as f64 / (1024. * 1024.)),
+        Some(n) if n < 1024 * 1024 => format!("{} KB", fixed1(n as f64 / 1024.)),
+        Some(n) => format!("{} MB", fixed1(n as f64 / (1024. * 1024.))),
     }
 }
 
 /// Whether `text` is over `max` UTF-16 units, the web's `length`; its byte length is the cheap upper bound.
 pub(crate) fn longer_than_utf16(text: &str, max: usize) -> bool {
     text.len() > max && text.encode_utf16().count() > max
+}
+
+/// One decimal, a tie rounded up as JS's `toFixed(1)` does (`{:.1}` takes it to the even digit: 1.25 is "1.2").
+fn fixed1(x: f64) -> String {
+    format!("{:.1}", (x * 10.).round() / 10.)
 }
 
 #[cfg(test)]
@@ -164,6 +169,14 @@ mod tests {
         assert!(!longer_than_utf16("éé", 2));
         assert!(longer_than_utf16("😀a", 2), "an emoji is two units");
         assert!(!longer_than_utf16("ab", 2));
+    }
+
+    #[test]
+    fn sizes_round_a_tie_up_as_the_web_does() {
+        assert_eq!(format_bytes(Some(1280)), "1.3 KB");
+        assert_eq!(format_bytes(Some(1024 + 51)), "1.0 KB");
+        assert_eq!(format_bytes(Some(1792)), "1.8 KB");
+        assert_eq!(format_bytes(Some(3 * 1024 * 1024 + 256 * 1024)), "3.3 MB");
     }
 
     #[test]

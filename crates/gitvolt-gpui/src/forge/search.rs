@@ -297,11 +297,12 @@ impl Render for SearchPop {
                 })),
             ));
         }
+        // A failed search says so with the list closed too; one under way shows nothing (web: `SearchPicker`).
         let note = match (&self.options, &self.error) {
-            _ if !self.open => None,
             (_, Some(e)) => Some((e.clone(), theme::red())),
-            (Some(_), None) if shown.is_empty() => Some(("No matches".to_string(), theme::text_secondary())),
-            (None, None) => Some(("Searching…".to_string(), theme::text_secondary())),
+            (Some(_), None) if self.open && shown.is_empty() => {
+                Some(("No matches".to_string(), theme::text_secondary()))
+            }
             _ => None,
         };
         div()

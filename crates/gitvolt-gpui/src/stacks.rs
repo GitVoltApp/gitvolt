@@ -314,7 +314,12 @@ fn commits_word(n: usize) -> String {
 }
 
 /// The armed row's label and caption: what moves, what conflicts, what stays behind (web: `rebaseConfirm`).
-fn rebase_confirm(stack: &Stack, req: &Value, conflicting: usize) -> (String, Option<String>, bool) {
+fn rebase_confirm(
+    stack: &Stack,
+    req: &Value,
+    conflicting: usize,
+    merged: Option<&str>,
+) -> (String, Option<String>, bool) {
     let base = short_ref(&stack.base);
     let chips = req["chips"].as_array().map_or(&[][..], Vec::as_slice);
     let kind_of = |b: &str| {
@@ -330,7 +335,7 @@ fn rebase_confirm(stack: &Stack, req: &Value, conflicting: usize) -> (String, Op
         .iter()
         .filter(|c| c["at"]["kind"] == "stay")
         .filter_map(|c| c["branch"].as_str())
-        .filter(|b| !stack.branches.iter().any(|m| m == b))
+        .filter(|b| !stack.branches.iter().any(|m| m == b) && Some(*b) != merged)
         .map(str::to_string)
         .collect();
     let shown = if others.len() > 2 {
@@ -739,11 +744,19 @@ impl GitVolt {
             }
         };
         let merges = plan["merges"].as_u64().unwrap_or(0);
+        let rows = plan["rows"].as_array().cloned().unwrap_or_default();
+        let cut = drop_cut(&plan, drop.as_ref());
         if merges > 0 {
             // Never flatten without the editor's warning.
             arm::release_row(hold, window, cx);
             let weak = cx.weak_entity();
             let (branch, b2) = (top, stack.base.clone());
+            // The merged bottom's rows open as Drop, as the stack's plan would have sent them.
+            let preset = cut.map(|c| {
+                crate::irebase::model::Preset::dropping(
+                    rows[c..].iter().filter_map(|r| r["oid"].as_str().map(str::to_string)),
+                )
+            });
             let word = if merges == 1 { "commit" } else { "commits" };
             let req = ChoiceRequest {
                 title: format!("Rebase the stack onto {base}?").into(),
@@ -767,7 +780,7 @@ impl GitVolt {
                 move |picked, _, cx| {
                     let editor = picked.as_deref() == Some("editor");
                     let then2 = then.clone();
-                    let opts = OpenRebase { branch: branch.clone(), base: b2.clone(), preset: None };
+                    let opts = OpenRebase { branch: branch.clone(), base: b2.clone(), preset: preset.clone() };
                     weak.update(cx, |v, cx| {
                         if editor {
                             v.open_rebase_editor(opts, cx);
@@ -783,9 +796,9 @@ impl GitVolt {
             );
             return;
         }
-        let rows = plan["rows"].as_array().cloned().unwrap_or_default();
-        let cut = drop_cut(&plan, drop.as_ref());
-        if !rows.is_empty() && rows.iter().all(|r| r["upstream"] == true) {
+        // Rows the drop takes that git wouldn't: a branch still carrying them isn't on the base yet.
+        let dropped = cut.map_or(0, |c| rows[c..].iter().filter(|r| r["upstream"] != true).count());
+        if dropped == 0 && rows.iter().all(|r| r["upstream"] == true) {
             arm::release_row(hold, window, cx);
             toast::show(format!("{top} is already in {base}"), cx);
             if let Some(t) = &then {
@@ -793,7 +806,7 @@ impl GitVolt {
             }
             return;
         }
-        if plan["behind"].as_u64() == Some(0) && cut.is_none() {
+        if plan["behind"].as_u64() == Some(0) && dropped == 0 {
             arm::release_row(hold, window, cx);
             toast::show(format!("The stack is already on {base}"), cx);
             if let Some(t) = &then {
@@ -807,9 +820,9 @@ impl GitVolt {
             .filter(|p| p.get("off").is_none_or(Value::is_null))
             .and_then(|p| p["rows"].as_array())
             .map_or(0, |r| r.iter().filter(|x| x["conflicts"].as_array().is_some_and(|c| !c.is_empty())).count());
-        let (label, caption, warn) = rebase_confirm(&stack, &req, conflicting);
+        let (label, caption, warn) =
+            rebase_confirm(&stack, &req, conflicting, drop.as_ref().map(|d| d.branch.as_str()));
         // What goes with a merged bottom, said first.
-        let dropped = cut.map_or(0, |c| rows.len() - c);
         let caption = match &drop {
             Some(d) if cut.is_none() => Some(format!("The merged commits of {} weren't found in the stack: they'll be replayed (resolve or drop them in the editor). {}", d.branch, caption.unwrap_or_default()).trim().to_string()),
             Some(d) if dropped > 0 => Some(format!("{} of {} (merged) {} dropped. {}", commits_word(dropped), d.branch, if dropped == 1 { "is" } else { "are" }, caption.unwrap_or_default()).trim().to_string()),
@@ -868,7 +881,8 @@ impl GitVolt {
                 Some("done") => toast::show_with(format!("Rebased {moving} branches onto {base}"), Options { warning: out["warning"].is_string(), detail: out["warning"].as_str().map(|w| w.to_string().into()), ..Default::default() }, cx),
                 Some("upToDate") => toast::show(format!("The stack is already on {base}"), cx),
                 Some("stopped") => {
-                    if let Some(why) = out["reason"].as_str().or(out["message"].as_str()) {
+                    // A commit-msg hook that refused a new message at the stop (web: `toastOutcome`).
+                    if let Some(why) = out["warning"].as_str() {
                         toast::show_with(why.to_string(), Options { warning: true, ..Default::default() }, cx);
                     }
                 }
@@ -1044,9 +1058,13 @@ mod tests {
         assert_eq!(req["rows"][1]["action"], "drop");
         assert_eq!(req["chips"][0]["at"]["kind"], "stay", "nothing below it's replayed");
         assert_eq!(req["chips"][1]["at"]["kind"], "stay", "not a member");
-        let (label, caption, warn) = rebase_confirm(&stack, &req, 1);
+        let (label, caption, warn) = rebase_confirm(&stack, &req, 1, None);
         assert_eq!(label, "Click again to rebase 1 branch onto main (conflicts at 1 commit)");
         assert!(warn);
-        assert!(caption.unwrap().contains("low is already in main"));
+        let caption = caption.unwrap();
+        assert!(caption.contains("low is already in main"));
+        assert!(caption.contains("other stays where it is"));
+        let (_, caption, _) = rebase_confirm(&stack, &req, 0, Some("other"));
+        assert!(!caption.unwrap().contains("other"), "the merged branch isn't said to stay");
     }
 }

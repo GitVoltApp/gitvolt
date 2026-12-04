@@ -180,8 +180,12 @@ impl GitVolt {
         cx: &mut Context<Self>,
     ) {
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
-        let Some(before) =
-            t.forge.discussions.get(&number).and_then(|l| l.iter().find(|d| d.id == discussion)).cloned()
+        let Some(before) = t
+            .forge
+            .discussions
+            .get(&number)
+            .and_then(|l| l.iter().find(|d| d.id == discussion))
+            .map(|d| (d.resolved, d.resolved_by.clone(), d.resolved_at))
         else {
             return;
         };
@@ -219,9 +223,10 @@ impl GitVolt {
                     });
                 }
                 Err(e) => {
+                    // Its resolve alone back: a reply that came in meanwhile stays.
                     v.mr_patch_threads(tab, number, |l| {
                         if let Some(d) = l.iter_mut().find(|d| d.id == d3) {
-                            *d = before;
+                            (d.resolved, d.resolved_by, d.resolved_at) = before;
                         }
                     });
                     crate::ui::toast::show_error(format!("{failure}: {e}"), cx);
@@ -281,9 +286,13 @@ impl GitVolt {
         id: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(field) = self.mr_ui(tab, number).and_then(|u| u.note_edit.get(&id).cloned()) else { return };
+        let Some(ui) = self.mr_ui(tab, number) else { return };
+        let Some(field) = ui.note_edit.get(&id).cloned() else { return };
+        let busy = ui.note_busy.as_ref() == Some(&id);
         let body = field.read(cx).text(cx);
-        if body.trim().is_empty() {
+        // Save's own guards, for Ctrl+Enter too: something to save, changed, and not already going.
+        let was = self.mr_note_mut(tab, number, &discussion, &id, |n| n.body.clone());
+        if busy || body.trim().is_empty() || was.as_ref() == Some(&body) {
             return;
         }
         if let Some(ui) = self.mr_ui(tab, number) {
@@ -401,10 +410,10 @@ impl GitVolt {
         });
         let Some(ui) = self.mr_ui(tab, number) else { return };
         let busy_key = discussion.clone().unwrap_or_default();
-        if text.trim().is_empty() || ui.reply_busy.is_some() {
+        if text.trim().is_empty() || ui.reply_busy.contains_key(&busy_key) {
             return;
         }
-        ui.reply_busy = Some(busy_key);
+        ui.reply_busy.insert(busy_key.clone(), toggle);
         cx.notify();
         let r = mr_ref(kind, number);
         let failure =
@@ -415,7 +424,7 @@ impl GitVolt {
             cx,
             move |v, answer, cx| {
                 if let Some(ui) = v.mr_ui(tab, number) {
-                    ui.reply_busy = None;
+                    ui.reply_busy.remove(&busy_key);
                 }
                 match answer {
                     Err(e) => crate::ui::toast::show_error(format!("{failure}: {e}"), cx),

@@ -72,13 +72,16 @@ impl Element for MdElement {
         cx: &mut App,
     ) {
         let more = self.state.borrow_mut().ensure(bounds, window);
-        let diagrams = {
+        let (diagrams, reshrink) = {
             let mut st = self.state.borrow_mut();
             let ready = st.doc.as_ref().is_some_and(|d| d.width > 0.);
-            ready && std::mem::take(&mut st.mermaid_waits)
+            (ready && std::mem::take(&mut st.mermaid_waits), ready && std::mem::take(&mut st.reshrink))
         };
         if diagrams {
             self.view.update(cx, |v, cx| v.draw_mermaid(0, cx));
+        }
+        if reshrink {
+            self.view.update(cx, |v, cx| v.shrink_images(cx));
         }
         let want = !self.state.borrow().pending_load.is_empty();
         if want {

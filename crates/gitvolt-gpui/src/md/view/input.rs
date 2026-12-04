@@ -202,8 +202,12 @@ impl MdView {
             LinkSrc::Ref { node, .. } => node.user.clone().zip(st.opts.env.users.clone()),
             _ => None,
         });
+        let left_broken = std::mem::replace(&mut st.hover_broken, broken.is_some()) && broken.is_none();
         let core = (st.api.clone(), st.rt.clone());
         drop(st);
+        if left_broken && link.is_none() && copy.is_none() {
+            tooltip::hide(cx);
+        }
         if link_changed && let Some((user, env)) = mention {
             crate::forge::card::show_user_card(
                 env,

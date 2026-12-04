@@ -399,9 +399,17 @@ impl GitVolt {
             let Some(bytes) = bytes else { continue };
             let job = self.rt.spawn_blocking(move || {
                 let mut worker = Worker::spawn().map_err(|_| "This PDF couldn't be opened".to_string())?;
-                let sizes = worker.open_pdf(&bytes)?;
+                // A worker killed or gone says why in the log; the pane says what the web's does.
+                let sizes = worker.open_pdf(&bytes).map_err(|why| {
+                    if !worker.is_dead() {
+                        return why;
+                    }
+                    eprintln!("Couldn't open a PDF: {why}");
+                    "This PDF couldn't be opened".to_string()
+                })?;
+                // pdf.js opens it, and its first page is an "Invalid page request".
                 if sizes.is_empty() {
-                    return Err("This PDF has no pages".to_string());
+                    return Err("This PDF couldn't be opened".to_string());
                 }
                 Ok::<_, String>((worker, sizes))
             });

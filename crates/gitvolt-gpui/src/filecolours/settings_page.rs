@@ -582,7 +582,7 @@ fn scope_row(
             .into_any_element()
     } else {
         crate::ui::anchor(
-            format!("fc-name:{name}"),
+            format!("fc-name:{id}"),
             div()
                 .id(ElementId::Name(format!("fc-name-{id}").into()))
                 .flex_none()
@@ -598,7 +598,7 @@ fn scope_row(
         .into_any_element()
     };
     let (del_id, del_name) = (id.clone(), name.clone());
-    let del_key: SharedString = format!("fc-del:{name}").into();
+    let del_key: SharedString = format!("fc-del:{id}").into();
     let dk = del_key.clone();
     let delete = crate::ui::tooltip::tip(
         format!("Delete {name}"),

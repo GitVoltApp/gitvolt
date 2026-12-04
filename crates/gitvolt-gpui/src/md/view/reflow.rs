@@ -152,9 +152,14 @@ impl MdState {
         self.view_h = bounds.size.height.as_f32();
         let pane = self.opts.pane;
         let (pad_top, view_h) = (self.pad_top(), self.view_h);
+        if self.scale != window.scale_factor() {
+            self.scale = window.scale_factor();
+            self.reshrink = true;
+        }
         let Some(d) = self.doc.as_mut() else { return false };
         let stream = std::mem::take(&mut d.built.stream);
         if d.width != cw {
+            self.reshrink |= d.width > 0.;
             d.width = cw;
             d.measured = 0;
             for (t, node) in d.tops.iter_mut().zip(&d.built.tops) {

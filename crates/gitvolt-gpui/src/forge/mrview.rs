@@ -100,7 +100,8 @@ pub(crate) struct MrUi {
     comment: Option<Entity<MarkdownField>>,
     replies: HashMap<String, Entity<MarkdownField>>,
     reply_open: HashSet<String>,
-    reply_busy: Option<String>,
+    /// The boxes sending (a thread's id, "" for the new comment's), each with whether its Reply and resolve sent it.
+    reply_busy: HashMap<String, bool>,
     note_edit: HashMap<String, Entity<MarkdownField>>,
     note_busy: Option<String>,
     bodies: HashMap<String, (String, Entity<MdView>)>,
@@ -146,7 +147,7 @@ impl Default for MrUi {
             comment: None,
             replies: HashMap::new(),
             reply_open: HashSet::new(),
-            reply_busy: None,
+            reply_busy: HashMap::new(),
             note_edit: HashMap::new(),
             note_busy: None,
             bodies: HashMap::new(),
@@ -452,7 +453,7 @@ impl GitVolt {
                 }
             }
             MdEvent::ShowCommit { sha } => self.go_to_sha_place(sha, cx),
-            MdEvent::OpenMr { number, .. } => self.forge_open_mr(tab, *number, cx),
+            MdEvent::OpenMr { number, web_url } => self.forge_open_or_browse(*number, web_url.clone(), cx),
             MdEvent::TooLarge => cx.notify(),
             MdEvent::ImageExpired => self.mr_refresh_signed(tab, super::poll::now_ms(), cx),
             MdEvent::Zoom(_) => {}
@@ -522,7 +523,6 @@ pub(crate) fn mr_flyout(
     let error = t.forge.detail_errors.get(&number).cloned();
     let stale = super::store::stale_text(&t.forge, super::poll::now_ms());
     let refreshing = t.forge.refreshing.contains(&Refreshing::Mr(number));
-    let dock_pref = this.prefs["flyoutDock"]["docked"].as_bool() == Some(true);
     let width = if docked {
         this.mr_dock_width(room).unwrap_or(DOCK_DEFAULT)
     } else {
@@ -544,7 +544,7 @@ pub(crate) fn mr_flyout(
             .hover(|d| d.bg(theme::hover_row()))
     };
     let spin = |n: &'static str, _key: &'static str| crate::ui::spin::spinner(n, 14., theme::text_secondary());
-    let dock_tip = if docked || dock_pref && !dockable {
+    let dock_tip = if docked {
         "Undock (float over the graph)"
     } else if dockable {
         "Dock beside the graph"

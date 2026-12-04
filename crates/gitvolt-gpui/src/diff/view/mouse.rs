@@ -204,16 +204,29 @@ pub(super) fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut
             move |_: &mut Window, cx: &mut App| cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")))
         };
         let n = r.old.map_or(0, |i| i + 1);
-        let rows = vec![
-            crate::ui::menu::MenuRow::action("diff.copyChangedLines", "Copy changed lines", "copy", "", copy(block)),
-            crate::ui::menu::MenuRow::action(
+        // Monaco's words: a change with no new lines is a deletion, and a one-line block has the one row.
+        let mut end = row;
+        while diff.rows.get(end + 1).is_some_and(|r| r.kind == RowKind::Removed) {
+            end += 1;
+        }
+        let word = if diff.rows.get(end + 1).is_some_and(|r| r.kind == RowKind::Added) { "changed" } else { "deleted" };
+        let many = block.len() > 1;
+        let mut rows = vec![crate::ui::menu::MenuRow::action(
+            "diff.copyChangedLines",
+            if many { format!("Copy {word} lines") } else { format!("Copy {word} line") },
+            "copy",
+            "",
+            copy(block),
+        )];
+        if many {
+            rows.push(crate::ui::menu::MenuRow::action(
                 "diff.copyChangedLine",
-                format!("Copy changed line ({n})"),
+                format!("Copy {word} line ({n})"),
                 "copy",
                 "",
                 copy(one),
-            ),
-        ];
+            ));
+        }
         crate::ui::menu::open_context(rows, e.position, window, cx);
         return;
     }

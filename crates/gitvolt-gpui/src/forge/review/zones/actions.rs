@@ -172,6 +172,9 @@ impl GitVolt {
             f.set_text(&body, cx);
             f.focus(window, cx);
         });
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) {
+            t.forge.review_ui.errors.remove(&key);
+        }
         cx.notify();
     }
 
