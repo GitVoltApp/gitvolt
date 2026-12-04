@@ -931,6 +931,7 @@ mod tests {
             author: SharedString::default(),
             date: SharedString::default(),
             time: 0,
+            author_time: 0,
             sha: SharedString::default(),
             initials: SharedString::default(),
             avatar: 0,

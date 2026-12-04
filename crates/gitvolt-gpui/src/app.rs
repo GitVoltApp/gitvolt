@@ -1059,6 +1059,7 @@ pub(crate) mod tests {
             author: "Ada".into(),
             date: SharedString::default(),
             time: 0,
+            author_time: 0,
             sha: format!("{i:06}").into(),
             initials: "A".into(),
             avatar: 0,

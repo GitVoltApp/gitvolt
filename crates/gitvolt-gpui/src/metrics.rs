@@ -112,8 +112,9 @@ pub(crate) fn whitespace_mode() -> Whitespace {
 /// `formatDate`'s preset and relative dates: the graph's rows are built off the UI thread.
 static DATE_FORMAT: AtomicU32 = AtomicU32::new(0);
 static RELATIVE: AtomicU32 = AtomicU32::new(0);
+static AUTHOR_TIME: AtomicU32 = AtomicU32::new(0);
 
-pub(crate) fn set_date_options(format: &str, relative: bool) -> bool {
+pub(crate) fn set_date_options(format: &str, relative: bool, author_time: bool) -> bool {
     let f = match format {
         "ymd24h" => 1,
         "dmy24h" => 2,
@@ -122,7 +123,13 @@ pub(crate) fn set_date_options(format: &str, relative: bool) -> bool {
         _ => 0,
     };
     let changed = DATE_FORMAT.swap(f, Relaxed) != f;
+    let changed = AUTHOR_TIME.swap(u32::from(author_time), Relaxed) != u32::from(author_time) || changed;
     RELATIVE.swap(u32::from(relative), Relaxed) != u32::from(relative) || changed
+}
+
+/// The graph's Date column shows the author time (Settings › Graph › Date column shows).
+pub(crate) fn date_column_author() -> bool {
+    AUTHOR_TIME.load(Relaxed) == 1
 }
 
 pub(crate) fn date_format() -> u32 {

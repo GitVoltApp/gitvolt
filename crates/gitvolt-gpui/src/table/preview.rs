@@ -43,6 +43,7 @@ pub(crate) fn preview_rows() -> Vec<RowView> {
                 author: author.to_string().into(),
                 date: SharedString::default(),
                 time: 0,
+                author_time: 0,
                 sha: SharedString::default(),
                 initials: initials(author).into(),
                 avatar: avatar_lane(author, &email, 10),

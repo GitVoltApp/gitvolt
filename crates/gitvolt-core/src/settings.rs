@@ -56,6 +56,16 @@ pub enum DateFormat {
     Mdy12h,
 }
 
+/// Which of a commit's times the graph's Date column shows. The commit time by default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum DateColumnTime {
+    #[default]
+    Commit,
+    Author,
+}
+
 /// What the toolbar's Fetch/Pull button runs. Fetch All by default: the least
 /// surprising. Within pull, ff-only is the preferred mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -131,6 +141,8 @@ pub struct AppSettings {
     pub date_format: DateFormat,
     /// Show dates as "5 minutes ago"; the exact format shows on hover.
     pub relative_dates: bool,
+    /// The graph's Date column: the commit time or the author time.
+    pub date_column_time: DateColumnTime,
     pub gravatar: bool,
     /// Writes `debug`-level lines to the log file.
     pub debug_logging: bool,
@@ -266,6 +278,7 @@ impl Default for AppSettings {
             commit_limit: 2000,
             date_format: DateFormat::Ymd12h,
             relative_dates: false,
+            date_column_time: DateColumnTime::Commit,
             gravatar: true,
             debug_logging: false,
             sync_button: SyncButtonMode::FetchAll,

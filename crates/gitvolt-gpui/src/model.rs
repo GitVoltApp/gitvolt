@@ -146,6 +146,15 @@ pub(crate) enum Col {
 
 pub(crate) const HIDEABLE: [(Col, &str); 4] =
     [(Col::Labels, "Branch / Tag"), (Col::Author, "Author"), (Col::Date, "Commit date / time"), (Col::Sha, "SHA")];
+
+/// The Date column's name and title, by the time it shows.
+pub(crate) fn date_column_name() -> (&'static str, &'static str) {
+    if crate::metrics::date_column_author() {
+        ("Author date / time", "AUTHOR DATE / TIME")
+    } else {
+        ("Commit date / time", "COMMIT DATE / TIME")
+    }
+}
 const MIN_LABELS: f32 = 80.;
 const MIN_AUTHOR: f32 = 60.;
 const MIN_DATE: f32 = 90.;
@@ -512,8 +521,9 @@ pub(crate) struct RowView {
     pub(crate) summary: SharedString,
     pub(crate) author: SharedString,
     pub(crate) date: SharedString,
-    /// What the date column goes by, under the settings of the moment (web: `committerTime`).
+    /// The commit time (web: `committerTime`).
     pub(crate) time: i64,
+    pub(crate) author_time: i64,
     pub(crate) sha: SharedString,
     pub(crate) initials: SharedString,
     pub(crate) avatar: usize,
@@ -675,6 +685,13 @@ fn chip(l: &RefLabel) -> Chip {
     }
 }
 
+impl RowView {
+    /// The time the Date column shows: the commit time, or the author time.
+    pub(crate) fn column_time(&self) -> i64 {
+        if crate::metrics::date_column_author() { self.author_time } else { self.time }
+    }
+}
+
 fn row_view(r: &RowPayload, chips: Vec<Chip>) -> RowView {
     let (summary, stash_branch) = match r.kind {
         NodeKind::Wip => ("// WIP".to_string(), None),
@@ -691,6 +708,7 @@ fn row_view(r: &RowPayload, chips: Vec<Chip>) -> RowView {
         author: r.author_name.clone().into(),
         date: if r.committer_time > 0 { format_date(r.committer_time).into() } else { SharedString::default() },
         time: r.committer_time,
+        author_time: r.author_time,
         sha: if r.kind == NodeKind::Commit || r.kind == NodeKind::Merge {
             r.id.chars().take(SHORT_SHA).collect::<String>().into()
         } else {
@@ -894,6 +912,7 @@ mod membership_tests {
             author: SharedString::default(),
             date: SharedString::default(),
             time: 0,
+            author_time: 0,
             sha: SharedString::default(),
             initials: SharedString::default(),
             avatar: 0,
@@ -995,6 +1014,7 @@ mod commit_after_wip_tests {
             author: SharedString::default(),
             date: SharedString::default(),
             time: 0,
+            author_time: 0,
             sha: SharedString::default(),
             initials: SharedString::default(),
             avatar: 0,

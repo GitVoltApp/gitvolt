@@ -32,6 +32,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   commitLimit: 2000,
   dateFormat: 'ymd12h',
   relativeDates: false,
+  dateColumnTime: 'commit',
   gravatar: true,
   debugLogging: false,
   syncButton: 'fetchAll',

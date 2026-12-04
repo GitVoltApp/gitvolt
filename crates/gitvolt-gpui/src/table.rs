@@ -201,15 +201,8 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
         header = header.child(head_cell(Col::Author, cols.author, "AUTHOR", "Author", "user", &head, cx));
     }
     if shown(Col::Date) {
-        header = header.child(head_cell(
-            Col::Date,
-            cols.date,
-            "COMMIT DATE / TIME",
-            "Commit date / time",
-            "clock",
-            &head,
-            cx,
-        ));
+        let (date_name, date_title) = crate::model::date_column_name();
+        header = header.child(head_cell(Col::Date, cols.date, date_title, date_name, "clock", &head, cx));
     }
     if shown(Col::Sha) {
         header = header.child(head_cell(Col::Sha, cols.sha, "SHA", "SHA", "hash", &head, cx));
@@ -578,22 +571,23 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                             }
                         })
                         .when(!off(Col::Date) && row.wip.is_none(), |d| {
-                            let text: SharedString = if crate::metrics::relative_dates() && row.time > 0 {
-                                crate::model::date_cell(row.time).into()
-                            } else if row.time > 0 {
-                                crate::model::format_date(row.time).into()
+                            let time = row.column_time();
+                            let text: SharedString = if crate::metrics::relative_dates() && time > 0 {
+                                crate::model::date_cell(time).into()
+                            } else if time > 0 {
+                                crate::model::format_date(time).into()
                             } else {
                                 row.date.clone()
                             };
                             let c = cell(cols.date, theme::text_disabled(), text);
                             // The other form on hover (`DateText.tsx`).
-                            if row.time <= 0 {
+                            if time <= 0 {
                                 d.child(c)
                             } else if crate::metrics::relative_dates() {
-                                d.child(crate::ui::tooltip::tip(crate::model::format_date(row.time), c))
+                                d.child(crate::ui::tooltip::tip(crate::model::format_date(time), c))
                             } else {
                                 d.child(crate::ui::tooltip::tip(
-                                    crate::format::relative_time(row.time, crate::format::now()),
+                                    crate::format::relative_time(time, crate::format::now()),
                                     c,
                                 ))
                             }
@@ -841,11 +835,41 @@ mod tests {
         let rows = cx.update(|_, cx| menu::shown(cx));
         assert_eq!(
             rows[0].iter().map(|r| r.trim_start_matches('*')).collect::<Vec<_>>(),
-            ["Hide Branch / Tag", "Hide Author", "Hide Commit date / time", "Hide SHA"]
+            [
+                "Hide Branch / Tag",
+                "Hide Author",
+                "Hide Commit date / time",
+                "Hide SHA",
+                "-",
+                "Date shows commit time",
+                "Date shows author time"
+            ]
         );
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         window.read_with(&cx, |v, _| assert!(v.tabs[0].hidden_columns.contains(&Col::Labels))).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_header_menu_switches_the_date_column_to_author_time(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = with_rows(cx, 3);
+        window.update(&mut cx, |v, _, _| v.settings = serde_json::json!({ "dateColumnTime": "commit" })).unwrap();
+        cx.run_until_parked();
+        let at = point(px(1100.), px(HEADER_Y));
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        // Down past the four columns (the separator is skipped) to "Date shows author time".
+        cx.simulate_keystrokes("down down down down down enter");
+        cx.run_until_parked();
+        window.read_with(&cx, |v, _| assert_eq!(v.settings["dateColumnTime"], "author")).unwrap();
+        assert!(crate::metrics::date_column_author());
+        assert_eq!(crate::model::date_column_name().0, "Author date / time");
+        let row = RowView { time: 100, author_time: 50, ..crate::app::tests::row(0) };
+        assert_eq!(row.column_time(), 50);
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        let rows = cx.update(|_, cx| menu::shown(cx));
+        assert!(rows[0].iter().any(|r| r.trim_start_matches('*') == "Hide Author date / time"));
     }
 
     #[gpui::test]

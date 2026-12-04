@@ -17,7 +17,7 @@ export const GROUP_ORDER: Record<MenuKind, readonly string[]> = {
   tab: ['edit', 'group', 'close', 'restore', 'repo'],
   // The tab bar's empty space: Reopen closed tab and Saved groups, then Open repository / Clone.
   tabbar: ['restore', 'open'],
-  column: ['columns'],
+  column: ['columns', 'dateTime'],
   // The sidebar's own items (remote, worktree, stash): the worktree and stash rows first,
   // then the read-only rows and "Show in graph". A remote's
   // "Push all tags" comes first.

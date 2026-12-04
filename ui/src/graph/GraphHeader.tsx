@@ -3,7 +3,9 @@ import type { KeyboardEvent, MouseEvent } from 'react';
 import { buildMenu } from '../menu/registry';
 import { openContextMenu, openMenuAt } from '../menu/menuStore';
 import { ColumnResizer } from './ColumnResizer';
-import type { ColumnTarget } from './columnMenu';
+import { useAppState } from '../app/state';
+import type { DateColumnTime } from '../api/gen/DateColumnTime';
+import { dateColumnName, type ColumnTarget } from './columnMenu';
 import { handleShown, useColumnPrefs, type ColumnWidths, type HideableColumn } from './columns';
 import { HeaderCell } from './HeaderCell';
 import { PinButton } from './PinButton';
@@ -12,11 +14,14 @@ import { PinButton } from './PinButton';
 const PIN_FULL_MIN = 130;
 /** The `column` menu's toggle (stable: the store's action). */
 const toggleHidden = (col: HideableColumn) => useColumnPrefs.getState().toggleHidden(col);
+const setDateTime = (dateColumnTime: DateColumnTime) => useAppState.getState().setSettings({ dateColumnTime });
 
 /** The column headers. Outside the scroll container (so it stays put vertically), and translated by
  * the table's scrollLeft so it tracks horizontal scrolling. */
 export function GraphHeader({ cols, viewportW, scrollLeft, hidden, graphMax }: { cols: ColumnWidths; viewportW: number; scrollLeft: number; hidden: ReadonlySet<HideableColumn>; graphMax: number }) {
-  const columnMenu = () => buildMenu<ColumnTarget, object>('column', { hidden, toggle: toggleHidden }, {});
+  const dateTime = useAppState((s) => s.settings.dateColumnTime);
+  const dateName = dateColumnName(dateTime);
+  const columnMenu = () => buildMenu<ColumnTarget, object>('column', { hidden, toggle: toggleHidden, dateTime, setDateTime }, {});
   const onHeaderMenu = (e: MouseEvent) => openContextMenu(e, columnMenu);
   // The same menu from the keyboard (the menu key, Shift+F10), while a header control (a resize
   // handle) has focus: opened below that column's header cell.
@@ -38,7 +43,7 @@ export function GraphHeader({ cols, viewportW, scrollLeft, hidden, graphMax }: {
         <span data-col="graph" style={{ width: cols.graph }}><HeaderCell col="graph" width={cols.graph} title="GRAPH" name="Graph" icon={GitGraph} /><PinButton compact={cols.graph < PIN_FULL_MIN} /><ColumnResizer col="graph" name="Graph" cols={cols} available={viewportW} graphMax={graphMax} /></span>
         <span data-col="message" style={{ width: cols.message }}><HeaderCell col="message" width={cols.message} title="COMMIT MESSAGE" name="Commit message" icon={MessageSquare} />{handleShown('message', hidden) && <ColumnResizer col="message" name="Commit message" cols={cols} available={viewportW} />}</span>
         {cols.author > 0 && <span data-col="author" style={{ width: cols.author }}><HeaderCell col="author" width={cols.author} title="AUTHOR" name="Author" icon={User} />{handleShown('author', hidden) && <ColumnResizer col="author" name="Author" cols={cols} available={viewportW} />}</span>}
-        {cols.date > 0 && <span data-col="date" style={{ width: cols.date }}><HeaderCell col="date" width={cols.date} title="COMMIT DATE / TIME" name="Commit date / time" icon={Clock} />{handleShown('date', hidden) && <ColumnResizer col="date" name="Date" cols={cols} available={viewportW} />}</span>}
+        {cols.date > 0 && <span data-col="date" style={{ width: cols.date }}><HeaderCell col="date" width={cols.date} title={dateName.toUpperCase()} name={dateName} icon={Clock} />{handleShown('date', hidden) && <ColumnResizer col="date" name="Date" cols={cols} available={viewportW} />}</span>}
         {cols.sha > 0 && <span data-col="sha" style={{ width: cols.sha }}><span className="col-title">SHA</span>{handleShown('sha', hidden) && <ColumnResizer col="sha" name="SHA" cols={cols} available={viewportW} />}</span>}
         {/* Blank and not resizable: the empty space past the last column (W.2). */}
         <span data-col="filler" aria-hidden="true" className="col-filler" />

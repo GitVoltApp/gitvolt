@@ -6,6 +6,7 @@ vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}) }));
 // The avatar-only author cell renders the Avatar; stubbed here (no avatar store traffic).
 vi.mock('../avatars/Avatar', () => ({ Avatar: ({ name }: { name: string }) => <span data-testid="avatar" data-name={name} /> }));
 
+import { useAppState } from '../app/state';
 import { useMenu } from '../menu/menuStore';
 import { DEFAULT_DENSITY, useDensity } from '../theme/density';
 import { COLUMN_MIN, lanesWidth, useColumnPrefs } from './columns';
@@ -92,7 +93,7 @@ describe('hidden columns', () => {
     render(<GraphView graph={graph} repoId="/r" />);
     fireEvent.contextMenu(document.querySelector('.graph-header')!, { clientX: 10, clientY: 10 });
     const labels = () => useMenu.getState().rows!.flatMap((r) => (r.kind === 'action' ? [r.label] : []));
-    expect(labels()).toEqual(['Hide Branch / Tag', 'Hide Author', 'Hide Commit date / time', 'Hide SHA']);
+    expect(labels()).toEqual(['Hide Branch / Tag', 'Hide Author', 'Hide Commit date / time', 'Hide SHA', 'Date shows commit time', 'Date shows author time']);
     const run = (label: string) => act(() => (useMenu.getState().rows!.find((r) => r.kind === 'action' && r.label === label) as { run(): void }).run());
     run('Hide Author');
     expect(header('author')).toBeNull();
@@ -106,13 +107,32 @@ describe('hidden columns', () => {
     expect(cell('author')).toHaveTextContent('Ada Lovelace');
   });
 
+  it('the header menu switches the Date column between commit and author time', () => {
+    act(() => useAppState.setState((s) => ({ settings: { ...s.settings, relativeDates: false, dateFormat: 'ymd24h', dateColumnTime: 'commit' } })));
+    // Authored in 2020, committed in 2023.
+    const timed: GraphPayload = { ...graph, rows: graph.rows.map((r) => ({ ...r, authorTime: 1_590_000_000, committerTime: 1_690_000_000 })) };
+    render(<GraphView graph={timed} repoId="/r" />);
+    expect(cell('date')).toHaveTextContent('2023-');
+    expect(header('date')).toHaveTextContent('COMMIT DATE / TIME');
+    fireEvent.contextMenu(document.querySelector('.graph-header')!, { clientX: 10, clientY: 10 });
+    const row = (id: string) => useMenu.getState().rows!.find((r) => r.kind === 'action' && r.id === id) as { run(): void; label: string };
+    act(() => row('column.dateTime.author').run());
+    expect(useAppState.getState().settings.dateColumnTime).toBe('author');
+    expect(cell('date')).toHaveTextContent('2020-');
+    expect(header('date')).toHaveTextContent('AUTHOR DATE / TIME');
+    fireEvent.contextMenu(document.querySelector('.graph-header')!, { clientX: 10, clientY: 10 });
+    expect(row('column.date').label).toBe('Hide Author date / time');
+    act(() => row('column.dateTime.commit').run());
+    expect(cell('date')).toHaveTextContent('2023-');
+  });
+
   it('the menu key or Shift+F10 on a header control opens the same menu (keyboard)', () => {
     render(<GraphView graph={graph} repoId="/r" />);
     fireEvent.keyDown(screen.getByRole('separator', { name: /Branch/ }), { key: 'F10', shiftKey: true });
     expect(useMenu.getState().rows?.[0]).toMatchObject({ label: 'Hide Branch / Tag' });
     act(() => useMenu.getState().close());
     fireEvent.keyDown(screen.getByRole('separator', { name: /Date/ }), { key: 'ContextMenu' });
-    expect(useMenu.getState().rows).toHaveLength(4);
+    expect(useMenu.getState().rows).toHaveLength(7);
     act(() => useMenu.getState().close());
     // Plain F10, or arrows (the handle's own keys), open nothing.
     fireEvent.keyDown(screen.getByRole('separator', { name: /Date/ }), { key: 'F10' });

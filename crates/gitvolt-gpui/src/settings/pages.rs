@@ -574,6 +574,16 @@ fn build_defs() -> Vec<Def> {
             app("dateFormat", || json!("ymd12h")),
         ),
         d(
+            "dateColumnTime",
+            "Date column shows",
+            "graph",
+            "Dates",
+            "author committer commit time date column graph",
+            "The commit time, or the author time: when the change was first written, kept through rebases and cherry-picks. Also in the graph header's right-click menu.",
+            Ctl::Select(|_| vec![(json!("commit"), "Commit time".into()), (json!("author"), "Author time".into())]),
+            app("dateColumnTime", || json!("commit")),
+        ),
+        d(
             "gravatar",
             "From Gravatar",
             "graph",

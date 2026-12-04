@@ -3,6 +3,7 @@ import type { ArchMethod } from "./ArchMethod";
 import type { BranchPreset } from "./BranchPreset";
 import type { CollapsePlacement } from "./CollapsePlacement";
 import type { CustomTheme } from "./CustomTheme";
+import type { DateColumnTime } from "./DateColumnTime";
 import type { DateFormat } from "./DateFormat";
 import type { EditorWhitespace } from "./EditorWhitespace";
 import type { PresetSlot } from "./PresetSlot";
@@ -71,7 +72,11 @@ commitLimit: number, dateFormat: DateFormat,
 /**
  * Show dates as "5 minutes ago"; the exact format shows on hover.
  */
-relativeDates: boolean, gravatar: boolean, 
+relativeDates: boolean, 
+/**
+ * The graph's Date column: the commit time or the author time.
+ */
+dateColumnTime: DateColumnTime, gravatar: boolean, 
 /**
  * Writes `debug`-level lines to the log file.
  */

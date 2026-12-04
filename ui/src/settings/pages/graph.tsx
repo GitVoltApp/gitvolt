@@ -1,5 +1,6 @@
 import { GitBranch } from 'lucide-react';
 import type { CollapsePlacement } from '../../api/gen/CollapsePlacement';
+import type { DateColumnTime } from '../../api/gen/DateColumnTime';
 import type { DateFormat } from '../../api/gen/DateFormat';
 import { useRuntime } from '../../app/runtime';
 import { flushSaves, useAppState } from '../../app/state';
@@ -12,6 +13,7 @@ import { registerSettings, registerSettingsPage, settingDef, type SettingsCtx } 
 
 const COMMIT_LIMIT_MAX = 50_000;
 const PLACEMENTS: Array<[CollapsePlacement, string]> = [['keepDateOrder', 'Keep date order'], ['pullTogether', 'Pull together']];
+const DATE_TIMES: Array<[DateColumnTime, string]> = [['commit', 'Commit time'], ['author', 'Author time']];
 const DATE_CHOICES: Array<[DateFormat, string]> = [['ymd12h', '2026-09-26 @ 3:14 PM'], ['ymd24h', '2026-09-26 15:14'], ['dmy24h', '26/09/2026 15:14'], ['dmydot24h', '26.09.2026 15:14'], ['mdy12h', '09/26/2026 3:14 PM']];
 
 /** The shown tab reloads its graph with the new limit. */
@@ -47,6 +49,12 @@ const offs = [
       keywords: 'time 24h 12h graph column',
       description: 'The exact date: in the graph, details, compare and find, or on hover under relative dates.',
       Control: selectControl('dateFormat', DATE_CHOICES), binding: appSetting('dateFormat', 'ymd12h'),
+    },
+    {
+      id: 'dateColumnTime', label: 'Date column shows', page: 'graph', group: 'Dates',
+      keywords: 'author committer commit time date column graph',
+      description: "The commit time, or the author time: when the change was first written, kept through rebases and cherry-picks. Also in the graph header's right-click menu.",
+      Control: selectControl('dateColumnTime', DATE_TIMES), binding: appSetting('dateColumnTime', 'commit'),
     },
     {
       id: 'gravatar', label: 'From Gravatar', page: 'graph', group: 'Avatars',

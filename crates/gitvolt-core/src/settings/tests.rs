@@ -601,6 +601,19 @@ fn relative_dates_default_off_and_round_trip() {
 }
 
 #[test]
+fn date_column_time_defaults_to_commit_and_round_trips() {
+    let mut v = serde_json::to_value(AppSettings::default()).unwrap();
+    v.as_object_mut().unwrap().remove("dateColumnTime");
+    let s: AppSettings = serde_json::from_value(v).unwrap();
+    assert_eq!(s.date_column_time, DateColumnTime::Commit);
+
+    let s = AppSettings { date_column_time: DateColumnTime::Author, ..AppSettings::default() };
+    let v = serde_json::to_value(&s).unwrap();
+    assert_eq!(v["dateColumnTime"], "author");
+    assert_eq!(serde_json::from_value::<AppSettings>(v).unwrap().date_column_time, DateColumnTime::Author);
+}
+
+#[test]
 fn last_run_version_defaults_to_none_and_round_trips() {
     let mut v = serde_json::to_value(AppSettings::default()).unwrap();
     v.as_object_mut().unwrap().remove("lastRunVersion");

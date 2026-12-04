@@ -45,6 +45,7 @@
     "commitLimit": 2000,
     "compactTitleBar": false,
     "customThemes": [],
+    "dateColumnTime": "commit",
     "dateFormat": "ymd12h",
     "debugLogging": false,
     "editorFontFamily": "",

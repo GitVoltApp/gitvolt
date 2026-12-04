@@ -5,6 +5,7 @@ import type { CommitMessage } from '../api/gen/CommitMessage';
 import type { RefLabel } from '../api/gen/RefLabel';
 import type { RowPayload } from '../api/gen/RowPayload';
 import { DateText } from '../format/DateText';
+import { useAppState } from '../app/state';
 import { Avatar } from '../avatars/Avatar';
 import type { MenuEventLike } from '../menu/menuStore';
 import { HoverTooltip, useHoverTooltip } from '../ui/HoverTooltip';
@@ -253,7 +254,7 @@ const RowCells = memo(function RowCells({ row, repoId, cols, labels, membership,
           {authorAvatar ? <AuthorAvatar name={row.authorName} email={row.authorEmail} /> : <HoverTooltip content={personLabel(row.authorName, row.authorEmail)}><span className="col-author-name">{row.authorName}</span></HoverTooltip>}
         </span>
       )}
-      {cols.date > 0 && !isWip && <span role="gridcell" data-col="date" className={`col-date${dim}`} style={{ width: cols.date }}><DateText at={row.committerTime} imperativeTip /></span>}
+      {cols.date > 0 && !isWip && <span role="gridcell" data-col="date" className={`col-date${dim}`} style={{ width: cols.date }}><ColumnDate row={row} /></span>}
       {cols.sha > 0 && (
         <span role="gridcell" data-col="sha" className={`col-sha${dim}`} style={{ width: cols.sha }}>
           {!isWip && (
@@ -271,3 +272,9 @@ const RowCells = memo(function RowCells({ row, repoId, cols, labels, membership,
     </>
   );
 });
+
+/** The Date column's cell: the commit time, or the author time (Settings › Graph › Date column shows). */
+function ColumnDate({ row }: { row: RowPayload }) {
+  const author = useAppState((s) => s.settings.dateColumnTime === 'author');
+  return <DateText at={author ? row.authorTime : row.committerTime} imperativeTip />;
+}

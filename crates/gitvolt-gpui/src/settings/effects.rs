@@ -238,7 +238,11 @@ impl GitVolt {
             cx.refresh_windows();
         }
         let s = &self.settings;
-        if crate::metrics::set_date_options(s["dateFormat"].as_str().unwrap_or("ymd12h"), s["relativeDates"] == true) {
+        if crate::metrics::set_date_options(
+            s["dateFormat"].as_str().unwrap_or("ymd12h"),
+            s["relativeDates"] == true,
+            s["dateColumnTime"] == "author",
+        ) {
             self.dates_changed(cx);
         }
         self.sync_relative_clock(cx);

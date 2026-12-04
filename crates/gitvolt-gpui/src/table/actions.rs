@@ -122,12 +122,15 @@ impl GitVolt {
         cx.notify();
     }
 
-    /// `column` menu: every column but Graph and Message can be hidden, per repository.
+    /// `column` menu: every column but Graph and Message can be hidden, per repository; then which
+    /// time the Date column shows, the chosen one checked.
     pub(super) fn column_rows(&self, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let hidden = self.tabs.get(self.active).map(|t| t.hidden_columns.clone()).unwrap_or_default();
-        HIDEABLE
+        let date_name = date_column_name().0;
+        let columns = HIDEABLE
             .iter()
             .map(|(col, name)| {
+                let name = if *col == Col::Date { date_name } else { name };
                 let off = hidden.contains(col);
                 let (col, weak) = (*col, this.clone());
                 MenuRow::action(
@@ -140,6 +143,26 @@ impl GitVolt {
                     },
                 )
             })
-            .collect()
+            .collect();
+        let author = crate::metrics::date_column_author();
+        let times = [
+            ("commit", "Date shows commit time", "The Date column shows when each commit was committed", !author),
+            ("author", "Date shows author time", "The Date column shows when each commit was authored", author),
+        ]
+        .into_iter()
+        .map(|(time, label, tip, on)| {
+            let weak = this.clone();
+            MenuRow::action(
+                format!("column.dateTime.{time}"),
+                label,
+                if on { "check" } else { "clock" },
+                tip,
+                move |_, cx| {
+                    weak.update(cx, |v, cx| v.set_settings(|s| s["dateColumnTime"] = time.into(), cx)).ok();
+                },
+            )
+        })
+        .collect();
+        crate::ui::menu::grouped(vec![columns, times])
     }
 }

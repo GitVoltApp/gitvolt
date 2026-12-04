@@ -1,5 +1,5 @@
 import {
-  AppWindow, ArrowRightToLine, Check, CircleAlert, Flag, Code, Columns3, Copy, Download, ExternalLink, Eye, EyeOff, FileCode, FileDiff, FileText, FolderGit2, FolderOpen, FolderPlus, CopyPlus, Globe, MousePointerClick,
+  AppWindow, ArrowRightToLine, Check, CircleAlert, Clock, Flag, Code, Columns3, Copy, Download, ExternalLink, Eye, EyeOff, FileCode, FileDiff, FileText, FolderGit2, FolderOpen, FolderPlus, CopyPlus, Globe, MousePointerClick,
   GitBranch, GitCommitHorizontal, GitCompare, GitGraph, GitPullRequest, Hash, LoaderCircle, MessageSquare, Pencil, RotateCcw, Settings, SquareArrowOutUpRight, SquareX, Tag, X,
 } from 'lucide-react';
 
@@ -8,6 +8,8 @@ import {
 export const ICONS = {
   /** The chosen main remote (checked) and the unchosen one. */
   check: Check,
+  /** A time (the graph's Date column shows commit or author time). */
+  time: Clock,
   mainRemote: Flag,
   copy: Copy,
   sha: Hash,
