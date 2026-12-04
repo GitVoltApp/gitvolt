@@ -37,6 +37,8 @@ pub(crate) struct Commit {
     checking: Option<std::time::Instant>,
     /// The summary and the body as a page's text, selectable as Chromium's (`TextInput::plain`); made with the panel.
     pub(crate) text: Option<(Entity<crate::ui::input::TextInput>, Entity<crate::ui::input::TextInput>)>,
+    /// The message box's scroll, for its scrollbar: a reread of the same commit takes the last one's, so it keeps its place.
+    scroll: ScrollHandle,
 }
 
 /// A neighbour read whole: what its selection shows at once.
@@ -184,6 +186,9 @@ impl GitVolt {
                     .detach();
                 }
                 let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                if let Some(last) = tab.commit.as_ref().filter(|c| c.full_id == commit.full_id) {
+                    commit.scroll = last.scroll.clone();
+                }
                 tab.commit = Some(commit);
             }
             Err(e) => tab.details_error = Some((id.clone(), e.message.into())),
@@ -469,6 +474,7 @@ pub(super) fn commit_of(details: &Value, message: &Value) -> Commit {
         signature: None,
         checking: None,
         text: None,
+        scroll: ScrollHandle::new(),
     }
 }
 
@@ -1009,92 +1015,138 @@ pub(super) fn commit_view(
         )
         .map(|d| match edit.filter(|(e, _)| e.id == c.full_id.as_ref()) {
             Some((e, repo)) => d.child(message_editor(e, repo, window, cx)),
+            // The box's own scrollbar, inside its right edge, as `overflow: auto` draws Chromium's.
             None => d.child(
                 div()
-                    // Its scroll is the commit's: another commit's message opens at its top, a refresh keeps the place.
-                    .id(ElementId::Name(format!("message-{}", c.full_id).into()))
-                    .relative()
+                    .flex()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .restrict_scroll_to_axis()
                     .mb(px(8.))
-                    .px(px(10.))
-                    .pt(px(6.))
-                    .pb(px(8.))
                     .rounded(px(4.))
                     .bg(theme::app_bg())
-                    // The pencil comes first in the web's box, so the summary keeps its 4 px top margin.
-                    .when_some(editable, |d, older| {
-                        d.child(crate::ui::anchor(
-                            "message-edit",
-                            tip(
-                                if older {
-                                    "Edit the commit message (rebases the commits above it)"
-                                } else {
-                                    "Edit the commit message"
-                                },
-                                div()
-                                    .id("message-edit")
-                                    .absolute()
-                                    .top(px(4.))
-                                    .right(px(4.))
-                                    .flex()
-                                    .size(px(22.))
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(4.))
-                                    .cursor_pointer()
-                                    .hover(|d| d.bg(theme::hover_row()))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.start_message_edit(older, window, cx)
-                                    }))
-                                    .child(icon("pencil", 13., theme::text_secondary())),
-                            ),
-                        ))
-                    })
-                    .child(
-                        div()
-                            // Only the summary sits beside the pencil; the description below takes the whole width.
-                            .when(editable.is_some(), |d| d.mt(px(4.)).pr(px(20.)))
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text_selected())
-                            .mb(px(6.))
-                            .map(|d| match &c.text {
-                                Some((summary, _)) => d.child(summary.clone()),
-                                None => d.child(c.summary.clone()),
-                            }),
-                    )
-                    .map(|d| match &c.text {
-                        Some((_, body)) if !c.body.is_empty() => {
-                            d.child(div().line_height(px(18.2)).child(body.clone()))
-                        }
-                        _ => d.children(c.body.iter().map(|l| div().min_h(px(18.2)).child(l.clone()))),
-                    })
-                    // One `Open !12` per MR/PR the message names, opened in the browser (`.mr-buttons`).
-                    .when(!mr_buttons.is_empty(), |d| {
-                        d.child(div().flex().flex_wrap().gap(px(6.)).mt(px(8.)).children(
-                            mr_buttons.into_iter().enumerate().map(|(i, (label, url))| {
-                                div()
-                                    .id(("mr-button", i))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .px(px(8.))
-                                    .py(px(2.))
-                                    .rounded(px(4.))
-                                    .border_1()
-                                    .border_color(theme::section_border())
-                                    .text_color(theme::text_normal())
-                                    .cursor_pointer()
-                                    .hover(|d| d.bg(theme::hover_row()))
-                                    .on_click(cx.listener(move |this, _, _, _| this.forge_open_url(url.clone())))
-                                    .child(icon("git-pull-request", 12., theme::text_normal()))
-                                    .child(label)
-                            }),
-                        ))
-                    }),
+                    .overflow_hidden()
+                    .child(message_box(c, editable, mr_buttons, cx))
+                    .child(crate::ui::scrollbar::vertical("message-bar", &c.scroll)),
             ),
         })
+}
+
+/// The message, scrolling in its box: the pencil, the summary, the body and the MR/PR buttons (`.commit-message.message-box`).
+fn message_box(
+    c: &Commit,
+    editable: Option<bool>,
+    mr_buttons: Vec<(String, String)>,
+    cx: &mut Context<GitVolt>,
+) -> impl IntoElement + use<> {
+    div()
+        // Its scroll is the commit's: another commit's message opens at its top, a refresh keeps the place.
+        .id(ElementId::Name(format!("message-{}", c.full_id).into()))
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .overflow_y_scroll()
+        .restrict_scroll_to_axis()
+        .track_scroll(&c.scroll)
+        .px(px(10.))
+        .pt(px(6.))
+        .pb(px(8.))
+        // The pencil comes first in the web's box, so the summary keeps its 4 px top margin.
+        .when_some(editable, |d, older| {
+            d.child(crate::ui::anchor(
+                "message-edit",
+                tip(
+                    if older {
+                        "Edit the commit message (rebases the commits above it)"
+                    } else {
+                        "Edit the commit message"
+                    },
+                    div()
+                        .id("message-edit")
+                        .absolute()
+                        .top(px(4.))
+                        .right(px(4.))
+                        .flex()
+                        .size(px(22.))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(theme::hover_row()))
+                        .on_click(cx.listener(move |this, _, window, cx| this.start_message_edit(older, window, cx)))
+                        .child(icon("pencil", 13., theme::text_secondary())),
+                ),
+            ))
+        })
+        .child(
+            div()
+                // Only the summary sits beside the pencil; the description below takes the whole width.
+                .when(editable.is_some(), |d| d.mt(px(4.)).pr(px(20.)))
+                .text_size(px(14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::text_selected())
+                .mb(px(6.))
+                .map(|d| match &c.text {
+                    Some((summary, _)) => d.child(summary.clone()),
+                    None => d.child(c.summary.clone()),
+                }),
+        )
+        .map(|d| match &c.text {
+            Some((_, body)) if !c.body.is_empty() => d.child(div().line_height(px(18.2)).child(body.clone())),
+            _ => d.children(c.body.iter().map(|l| div().min_h(px(18.2)).child(l.clone()))),
+        })
+        // One `Open !12` per MR/PR the message names, opened in the browser (`.mr-buttons`).
+        .when(!mr_buttons.is_empty(), |d| {
+            d.child(div().flex().flex_wrap().gap(px(6.)).mt(px(8.)).children(mr_buttons.into_iter().enumerate().map(
+                |(i, (label, url))| {
+                    div()
+                        .id(("mr-button", i))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(theme::section_border())
+                        .text_color(theme::text_normal())
+                        .cursor_pointer()
+                        .hover(|d| d.bg(theme::hover_row()))
+                        .on_click(cx.listener(move |this, _, _, _| this.forge_open_url(url.clone())))
+                        .child(icon("git-pull-request", 12., theme::text_normal()))
+                        .child(label)
+                },
+            )))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[gpui::test]
+    fn a_reread_keeps_the_messages_scroll_and_another_commit_starts_at_its_top(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 2);
+        let read = |i: usize| NearRead {
+            details: json!({ "id": format!("{i:040}"), "parents": [], "author": { "name": "Ada" }, "committer": { "time": 0 } }),
+            message: json!({ "summary": "Change", "body": "A long description" }),
+            files: json!({ "files": [], "added": 0, "deleted": 0 }),
+        };
+        let offset = |v: &GitVolt| v.tabs[0].commit.as_ref().map(|c| c.scroll.offset().y);
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.tabs[0].selected = Some(0);
+                v.tabs[0].near.keep(format!("{:040}", 0), read(0));
+                v.read_commit(1, format!("{:040}", 0), cx);
+                v.tabs[0].commit.as_ref().unwrap().scroll.set_offset(point(px(0.), px(-40.)));
+                v.read_commit(1, format!("{:040}", 0), cx);
+                assert_eq!(offset(v), Some(px(-40.)), "a refresh keeps the place");
+                v.tabs[0].selected = Some(1);
+                v.tabs[0].near.keep(format!("{:040}", 1), read(1));
+                v.read_commit(1, format!("{:040}", 1), cx);
+                assert_eq!(v.tabs[0].commit.as_ref().unwrap().full_id.as_ref(), format!("{:040}", 1));
+                assert_eq!(offset(v), Some(px(0.)), "another commit opens at its top");
+            })
+            .unwrap();
+    }
 }

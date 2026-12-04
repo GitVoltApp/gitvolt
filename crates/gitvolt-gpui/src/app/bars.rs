@@ -23,6 +23,7 @@ pub(crate) fn hamburger(width: f32, cx: &mut Context<GitVolt>) -> impl IntoEleme
             "hamburger",
             div()
                 .id("hamburger")
+                .group("hamburger")
                 .cursor_pointer()
                 .flex()
                 .flex_none()
@@ -46,7 +47,10 @@ pub(crate) fn hamburger(width: f32, cx: &mut Context<GitVolt>) -> impl IntoEleme
                         );
                     }),
                 )
-                .child(icon("menu", 16., theme::text_secondary())),
+                .child(
+                    icon("menu", 16., theme::text_secondary())
+                        .group_hover("hamburger", |d| d.text_color(theme::text_selected())),
+                ),
         ),
     )
 }
@@ -85,6 +89,7 @@ pub(super) fn tab_bar(this: &mut GitVolt, window: &mut Window, cx: &mut Context<
     let bar_button = |id: &'static str, label: &'static str, name: &'static str| {
         div()
             .id(id)
+            .group(id)
             .role(Role::Button)
             .cursor_pointer()
             .aria_label(label)
@@ -95,7 +100,7 @@ pub(super) fn tab_bar(this: &mut GitVolt, window: &mut Window, cx: &mut Context<
             .items_center()
             .justify_center()
             .hover(|d| d.bg(theme::hover_row()))
-            .child(icon(name, 16., theme::text_secondary()))
+            .child(icon(name, 16., theme::text_secondary()).group_hover(id, |d| d.text_color(theme::text_selected())))
     };
     let lead = chrome.lead_space(window.is_maximized(), window.is_fullscreen()).then(|| {
         crate::ui::anchor(
@@ -156,8 +161,11 @@ pub(super) fn tab_bar(this: &mut GitVolt, window: &mut Window, cx: &mut Context<
                     .px(px(12.))
                     .h_full()
                     .cursor_pointer()
-                    .when(menu::is_open_on("profile-switcher", cx), |d| d.bg(theme::hover_row()))
-                    .hover(|d| d.bg(theme::hover_row()))
+                    .text_color(theme::text_secondary())
+                    .when(menu::is_open_on("profile-switcher", cx), |d| {
+                        d.bg(theme::hover_row()).text_color(theme::text_selected())
+                    })
+                    .hover(|d| d.bg(theme::hover_row()).text_color(theme::text_selected()))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| {
@@ -175,7 +183,7 @@ pub(super) fn tab_bar(this: &mut GitVolt, window: &mut Window, cx: &mut Context<
                             );
                         }),
                     )
-                    .child(div().size(px(7.)).rounded_full().bg(crate::profiles::profile_color(this)))
+                    .child(div().flex_none().size(px(8.)).rounded_full().bg(crate::profiles::profile_color(this)))
                     .child(this.profile["name"].as_str().unwrap_or_default().trim().to_string()),
             ),
         ))
@@ -201,7 +209,7 @@ struct TbAction {
 
 fn tb_action(a: TbAction, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
     let TbAction { id, glyph, label, tooltip, off, busy, queued, caret, run } = a;
-    let color = if off { theme::text_disabled() } else { theme::text_normal() };
+    let color = theme::text_normal();
     let (icon_el, spin): (Option<Svg>, Option<AnyElement>) = if busy {
         (
             None,
@@ -210,10 +218,12 @@ fn tb_action(a: TbAction, cx: &mut Context<GitVolt>) -> impl IntoElement + use<>
             ),
         )
     } else {
-        (Some(icon(glyph, 16., color)), None)
+        let lit = !off;
+        (Some(icon(glyph, 16., color).when(lit, |d| d.group_hover(id, |d| d.text_color(theme::text_selected())))), None)
     };
     let button = div()
         .id(id)
+        .group(id)
         .role(Role::Button)
         .aria_label(label.clone())
         .relative()
@@ -231,8 +241,13 @@ fn tb_action(a: TbAction, cx: &mut Context<GitVolt>) -> impl IntoElement + use<>
         .text_size(px(11.))
         .whitespace_nowrap()
         .text_color(color)
+        // `.tb-btn:disabled`: the whole button faded, not the text's own disabled colour.
+        .when(off, |d| d.opacity(0.6))
         .when(!off && !busy, |d| {
             d.cursor_pointer().hover(|d| d.bg(theme::hover_row()).text_color(theme::text_selected()))
+        })
+        .when_some(caret.filter(|_| !off && !busy), |d, (caret_id, _)| {
+            d.group_hover(split_group(caret_id), |d| d.bg(theme::hover_row().opacity(0.5)))
         })
         .children(icon_el)
         .children(spin)
@@ -276,9 +291,10 @@ fn tb_action(a: TbAction, cx: &mut Context<GitVolt>) -> impl IntoElement + use<>
 
 /// A toolbar's button (`.tb-btn`): its icon over its caption.
 fn tb_button(id: &'static str, name: &'static str, label: &'static str, enabled: bool) -> Stateful<Div> {
-    let color = if enabled { theme::text_normal() } else { theme::text_disabled() };
+    let color = theme::text_normal();
     div()
         .id(id)
+        .group(id)
         .flex()
         .flex_col()
         .flex_none()
@@ -292,8 +308,9 @@ fn tb_button(id: &'static str, name: &'static str, label: &'static str, enabled:
         .text_size(px(11.))
         .whitespace_nowrap()
         .text_color(color)
+        .when(!enabled, |d| d.opacity(0.6))
         .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(theme::hover_row()).text_color(theme::text_selected())))
-        .child(icon(name, 16., color))
+        .child(icon(name, 16., color).when(enabled, |d| d.group_hover(id, |d| d.text_color(theme::text_selected()))))
         .child(label)
 }
 
@@ -314,6 +331,21 @@ fn open_caret_menu(id: &'static str, label: &str, window: &mut Window, cx: &mut 
     );
 }
 
+/// A split button's pair (`.tb-split`): hovering either half lights the other faintly.
+fn split_group(caret_id: &str) -> SharedString {
+    format!("{caret_id}-split").into()
+}
+
+fn tb_split(main: impl IntoElement, caret_id: &'static str, label: &'static str, cx: &mut Context<GitVolt>) -> Div {
+    div()
+        .group(split_group(caret_id))
+        .flex()
+        .flex_none()
+        .items_center()
+        .child(main)
+        .child(tb_caret(caret_id, label, cx))
+}
+
 /// A split button's ▾, its own hover and tooltip; a press opens its menu.
 fn tb_caret(id: &'static str, label: &'static str, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
     let open = menu::is_open_on(id, cx);
@@ -323,6 +355,7 @@ fn tb_caret(id: &'static str, label: &'static str, cx: &mut Context<GitVolt>) ->
             id,
             div()
                 .id(id)
+                .group(id)
                 .flex()
                 .flex_none()
                 .w(px(14.))
@@ -331,6 +364,7 @@ fn tb_caret(id: &'static str, label: &'static str, cx: &mut Context<GitVolt>) ->
                 .justify_center()
                 .rounded(px(3.))
                 .cursor_pointer()
+                .group_hover(split_group(id), |d| d.bg(theme::hover_row().opacity(0.5)))
                 .when(open, |d| d.bg(theme::hover_row()))
                 .hover(|d| d.bg(theme::hover_row()))
                 .on_mouse_down(
@@ -340,7 +374,10 @@ fn tb_caret(id: &'static str, label: &'static str, cx: &mut Context<GitVolt>) ->
                         open_caret_menu(id, label, window, cx, this);
                     }),
                 )
-                .child(icon("chevron-down", 11., theme::text_secondary())),
+                .child(
+                    icon("chevron-down", 12., theme::text_normal())
+                        .group_hover(id, |d| d.text_color(theme::text_selected())),
+                ),
         ),
     )
 }
@@ -796,14 +833,10 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
                 .flex_none()
                 .items_center()
                 .gap(px(12.))
-                .child(div().flex().flex_none().items_center().child(undo).child(tb_caret("tb-undo-caret", "Undo", cx)))
+                .child(tb_split(undo, "tb-undo-caret", "Undo", cx))
                 .child(redo)
-                .child(div().flex().flex_none().items_center().child(sync_button).child(tb_caret(
-                    "tb-sync-caret",
-                    "Fetch",
-                    cx,
-                )))
-                .child(div().flex().flex_none().items_center().child(push).child(tb_caret("tb-push-caret", "Push", cx)))
+                .child(tb_split(sync_button, "tb-sync-caret", "Fetch", cx))
+                .child(tb_split(push, "tb-push-caret", "Push", cx))
                 .child(branch_button)
                 .child(stash)
                 .child(pop),

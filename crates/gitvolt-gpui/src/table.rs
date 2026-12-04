@@ -179,10 +179,8 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
         .id("graph-header")
         .flex()
         .flex_1()
-        .h(px(HEADER_H))
+        .h_full()
         .items_center()
-        .border_b_1()
-        .border_color(theme::section_border())
         .font_features(crate::glyphs::spacing(0.04))
         .text_size(px(10.))
         .text_color(theme::text_secondary())
@@ -678,11 +676,16 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
         .bg(theme::app_bg())
         .children(find)
         .child(
+            // `.graph-header`: its background and line go on over the scrollbar's gutter, the columns stop before it.
             div()
                 .flex()
                 .flex_none()
+                .h(px(HEADER_H))
                 .pr(px(gutter))
                 .overflow_hidden()
+                .bg(theme::panel_bg())
+                .border_b_1()
+                .border_color(theme::section_border())
                 .child(header.ml(px(across)).when(wide, |d| d.flex_none().w(px(total)))),
         )
         .child(

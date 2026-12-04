@@ -291,6 +291,7 @@ pub(crate) fn bell(v: &GitVolt, width: f32, cx: &mut Context<GitVolt>) -> impl I
             "bell",
             div()
                 .id("bell")
+                .group("bell")
                 .cursor_pointer()
                 .relative()
                 .flex()
@@ -326,7 +327,10 @@ pub(crate) fn bell(v: &GitVolt, width: f32, cx: &mut Context<GitVolt>) -> impl I
                         cx,
                     );
                 }))
-                .child(icon("bell", 16., theme::text_secondary()))
+                .child(
+                    icon("bell", 16., theme::text_secondary())
+                        .group_hover("bell", |d| d.text_color(theme::text_selected())),
+                )
                 .when(unread > 0, |d| {
                     d.child(
                         div()
