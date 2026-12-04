@@ -513,7 +513,7 @@ impl GitVolt {
     }
 }
 
-async fn refresh_mr(this: &WeakEntity<GitVolt>, tab: u32, number: u64, cx: &mut AsyncApp) {
+pub(crate) async fn refresh_mr(this: &WeakEntity<GitVolt>, tab: u32, number: u64, cx: &mut AsyncApp) {
     let Ok((api, rt)) = this.update(cx, |v, _| (v.api.clone(), v.rt.clone())) else { return };
     let Some(epoch) = with(this, cx, tab, |f| f.write_epoch) else { return };
     let repo = core_repo(tab);

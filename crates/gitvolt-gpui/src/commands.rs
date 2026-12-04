@@ -35,6 +35,8 @@ pub(crate) struct Command {
     /// `Mod+Shift+T`; the first is what menus show.
     pub(crate) shortcuts: Vec<String>,
     when: Option<When>,
+    /// Its label as things are now, where it changes (`get label()`).
+    label_now: Option<fn(&GitVolt) -> SharedString>,
     /// Left out of the hamburger, still in the palette and on its keys.
     menu: bool,
     /// Its keys are the field's while one has the keyboard (Ctrl+V).
@@ -64,6 +66,7 @@ impl Command {
             tooltip: tooltip.into(),
             shortcuts: shortcuts.iter().map(|s| s.to_string()).collect(),
             when: None,
+            label_now: None,
             menu: true,
             yields_to_typing: false,
             yields_to_editor: false,
@@ -75,6 +78,16 @@ impl Command {
     fn when(mut self, when: When) -> Self {
         self.when = Some(when);
         self
+    }
+
+    fn label_now(mut self, label: fn(&GitVolt) -> SharedString) -> Self {
+        self.label_now = Some(label);
+        self
+    }
+
+    /// The label the palette and the actions log show now.
+    pub(crate) fn label_for(&self, v: &GitVolt) -> SharedString {
+        self.label_now.map_or_else(|| self.label.clone(), |l| l(v))
     }
 
     fn run(mut self, run: Run) -> Self {
@@ -183,6 +196,11 @@ pub(crate) fn combo_of(k: &Keystroke) -> Option<String> {
 fn combo_on(k: &Keystroke, mac: bool) -> Option<String> {
     let m = &k.modifiers;
     if m.platform && (m.control || !mac) {
+        return None;
+    }
+    // AltGr typing a character is never a chord, though Windows reports it as Ctrl+Alt: the character isn't the key's own
+    // (Ctrl+Alt+F types nothing; AltGr+Q types @ on a German keyboard). Linux reports AltGr as neither.
+    if !mac && m.control && m.alt && k.key_char.as_ref().is_some_and(|c| !c.is_empty() && c.to_lowercase() != k.key) {
         return None;
     }
     let primary = if m.platform {
@@ -540,7 +558,7 @@ fn all_on(mac: bool) -> Vec<Command> {
         }),
         Command::new("stage.file", "Stage file", Repository, "file-plus", "Stage the open file", &["Mod+Shift+S"]).when(|v, _| v.open_wip_file().is_some_and(|f| f.1 == Some(false))).hidden().run(|v, _, cx| v.stage_open_file(cx)),
         Command::new("stage.unstageFile", "Unstage file", Repository, "file-minus", "Move the open file back to Unstaged", &["Mod+Shift+S"]).when(|v, _| v.open_wip_file().is_some_and(|f| f.1 == Some(true))).hidden().run(|v, _, cx| v.stage_open_file(cx)),
-        Command::new("stage.hunk", "Stage the hunk or lines at the cursor", Repository, "square-split-vertical", "The lines selected in the diff, else the hunk the cursor is in (F7 moves it to the next change)", &["Mod+Shift+D"]).when(|v, _| v.tabs.get(v.active).and_then(|t| t.diff.as_ref()).and_then(|d| d.hunks.as_ref()).is_some_and(|h| !h.hunks.is_empty())).hidden().run(|v, _, cx| v.stage_at_cursor(cx)),
+        Command::new("stage.hunk", "Stage the hunk or lines at the cursor", Repository, "square-split-vertical", "The lines selected in the diff, else the hunk the cursor is in (F7 moves it to the next change)", &["Mod+Shift+D"]).label_now(|v| if v.open_wip_file().is_some_and(|f| f.1 == Some(true)) { "Unstage the hunk or lines at the cursor".into() } else { "Stage the hunk or lines at the cursor".into() }).when(|v, _| v.tabs.get(v.active).and_then(|t| t.diff.as_ref()).and_then(|d| d.hunks.as_ref()).is_some_and(|h| !h.hunks.is_empty())).hidden().run(|v, _, cx| v.stage_at_cursor(cx)),
         Command::new("stage.all", "Stage all changes", Repository, "list-plus", "Stage every unstaged change", &[]).when(|v, _| v.panel_ctx().is_some() && v.wip_counts().is_some_and(|c| c.1 > 0)).hidden().run(|v, _, cx| {
             if let Some(ctx) = v.panel_ctx() {
                 v.stage_all_guarded(&ctx, cx);
@@ -581,7 +599,7 @@ pub(crate) fn get(id: &str) -> Option<Command> {
 /// Runs `id` if it's usable.
 pub(crate) fn invoke(id: &str, v: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> bool {
     let Some(c) = get(id).filter(|c| c.usable(v, cx)) else { return false };
-    v.log_action(c.id, &c.label);
+    v.log_action(c.id, &c.label_for(v));
     if let Some(run) = c.run {
         run(v, window, cx);
     }
@@ -679,7 +697,7 @@ impl GitVolt {
             return true;
         }
         if !held {
-            self.log_action(c.id, &c.label);
+            self.log_action(c.id, &c.label_for(self));
         }
         if let Some(run) = c.run {
             run(self, window, cx);
@@ -886,6 +904,49 @@ mod tests {
         assert_eq!(combo_on(&cmd("{"), true).as_deref(), Some("Cmd+Shift+["));
         let ctrl = Keystroke { modifiers: Modifiers::control(), key: "1".into(), key_char: None };
         assert_eq!(combo_on(&ctrl, true).as_deref(), Some("Ctrl+1"));
+        // Cmd+Shift+3 is macOS' screenshot: the web's keys too (`diff/keyActions.ts`).
+        assert_eq!(keys(true, "diff.mode.split"), ["Cmd+Alt+3"]);
+        assert_eq!(keys(false, "diff.mode.split"), ["Ctrl+Shift+3"]);
+    }
+
+    /// Ctrl+Shift+D's label says what it does to the open file's list (`stage/keyActions.ts`).
+    #[gpui::test]
+    fn the_hunk_key_unstages_on_a_staged_diff_and_says_so(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, _| {
+                let label = |v: &GitVolt| get("stage.hunk").unwrap().label_for(v).to_string();
+                for (staged, said) in [(true, "Unstage"), (false, "Stage")] {
+                    let file = crate::details::FileChange {
+                        path: "a.rs".into(),
+                        old_path: None,
+                        status: 'M',
+                        additions: None,
+                        deletions: None,
+                        old: serde_json::Value::Null,
+                        new: serde_json::Value::Null,
+                        conflict: None,
+                        submodule: None,
+                        origin: crate::details::Origin::Wip { worktree: "/w".into(), staged },
+                    };
+                    v.tabs[0].diff = Some(crate::diff::view::DiffState::new(file));
+                    assert_eq!(label(v), format!("{said} the hunk or lines at the cursor"));
+                }
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn altgr_typing_a_character_is_never_a_chord_though_windows_reports_it_as_ctrl_alt() {
+        let ctrl_alt = |key: &str, typed: Option<&str>| Keystroke {
+            modifiers: Modifiers { control: true, alt: true, ..Default::default() },
+            key: key.into(),
+            key_char: typed.map(str::to_string),
+        };
+        assert_eq!(combo_on(&ctrl_alt("q", Some("@")), false), None, "AltGr+Q on a German keyboard");
+        assert_eq!(combo_on(&ctrl_alt("2", Some("²")), false), None);
+        assert_eq!(combo_on(&ctrl_alt("f", None), false).as_deref(), Some("Ctrl+Alt+F"), "types nothing: a chord");
+        assert_eq!(combo_on(&ctrl_alt("1", Some("1")), false).as_deref(), Some("Ctrl+Alt+1"), "Linux's own character");
     }
 
     #[test]

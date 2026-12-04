@@ -282,6 +282,8 @@ pub(crate) struct OpenIn {
     pub(crate) error: Option<String>,
     /// The menu is open, on this row.
     pub(crate) menu: Option<usize>,
+    /// The window's size when the open menu was first drawn.
+    viewport: Option<Size<Pixels>>,
     toggle: Rc<Cell<Bounds<Pixels>>>,
 }
 
@@ -474,6 +476,33 @@ impl GitVolt {
         }
         tab.open_in.menu = Some(next);
         cx.notify();
+    }
+
+    /// Home / End while the menu's open: its first or last row that can be picked. Whether a menu was open.
+    pub(crate) fn edge_open_in(&mut self, end: bool, cx: &mut Context<Self>) -> bool {
+        if self.tabs.get(self.active).is_none_or(|t| t.open_in.menu.is_none()) {
+            return false;
+        }
+        let Some((rows, path)) = self.open_in_menu_rows() else { return true };
+        let usable = |i: &usize| rows[*i].as_ref().is_some_and(|o| !row_disabled(o, &path));
+        let at = if end { (0..rows.len()).rev().find(usable) } else { (0..rows.len()).find(usable) };
+        if let (Some(at), Some(tab)) = (at, self.tabs.get_mut(self.active)) {
+            tab.open_in.menu = Some(at);
+            cx.notify();
+        }
+        true
+    }
+
+    /// A resize closes the menu (web: `ContextMenu`'s), as the app's other menus: where it was put is no longer under its
+    /// toggle. Seen as the frame draws.
+    pub(crate) fn close_open_in_on_resize(&mut self, viewport: Size<Pixels>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        if tab.open_in.menu.is_none() {
+            tab.open_in.viewport = None;
+        } else if tab.open_in.viewport.replace(viewport).is_some_and(|was| was != viewport) {
+            tab.open_in.menu = None;
+            tab.open_in.viewport = None;
+        }
     }
 
     /// Enter on the menu's row. Whether a menu was open.
@@ -861,9 +890,25 @@ mod tests {
                 assert_eq!(v.tabs[0].open_in.menu, Some(1), "on the default, VS Code");
                 v.step_open_in(true, cx);
                 assert_eq!(v.tabs[0].open_in.menu, Some(3), "past the separator");
-                v.step_open_in(false, cx);
+                let last = v.open_in_menu_rows().unwrap().0.len() - 1;
+                assert!(v.edge_open_in(true, cx));
+                assert_eq!(v.tabs[0].open_in.menu, Some(last), "End: the last row, Other…");
+                assert!(v.edge_open_in(false, cx));
+                assert_eq!(v.tabs[0].open_in.menu, Some(0), "Home: the first");
+                v.step_open_in(true, cx);
                 v.step_open_in(false, cx);
                 assert_eq!(v.tabs[0].open_in.menu, Some(0));
+                // Drawn, then the window resized: it closes.
+                v.close_open_in_on_resize(size(px(1600.), px(900.)));
+                v.close_open_in_on_resize(size(px(1600.), px(900.)));
+                assert_eq!(v.tabs[0].open_in.menu, Some(0));
+                v.close_open_in_on_resize(size(px(1200.), px(900.)));
+                assert_eq!(v.tabs[0].open_in.menu, None);
+                assert!(!v.edge_open_in(true, cx), "no menu");
+                v.toggle_open_in(cx);
+                v.close_open_in_on_resize(size(px(1200.), px(900.)));
+                assert_eq!(v.tabs[0].open_in.menu, Some(1), "open again at the new size");
+                v.step_open_in(false, cx);
                 assert!(v.activate_open_in(cx));
                 assert_eq!(v.tabs[0].open_in.menu, None);
                 assert_eq!(v.last_opener.as_deref(), Some("zed"), "remembered as the default");

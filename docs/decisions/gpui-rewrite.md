@@ -73,12 +73,16 @@ of each was already here, the branch building against their core:
 - **Ported, the Keyboard Shortcuts panel (`shortcuts.rs`):** exactly main's exported list (`ui/src/shortcuts/all.json`,
   `assets/shortcuts.json`), every section and row in its order, keys shown as the bound chords they name. A test
   holds every row to what's bound here with the same keys; that brought Alt+4 (focus the diff), Ctrl+Shift+V
-  (Source / Rendered or Table) and Shift+↓/↑ stepping changes outside a field. Every row is bound.
+  (Source / Rendered or Table) and Shift+↓/↑ stepping changes outside a field. Every row is bound. The list has Linux's
+  keys; on macOS both UIs bind the same few of their own: ⌘[ / ⌘] for Back and Forward, ⌃1…4 for the focus zones, and
+  ⌘⌥1/2/3 for the diff's views, as ⌘⇧3 is the system's screenshot.
 - **Ported, Back and Forward (`nav.rs`, `ui/src/nav/`):** one history per tab of the MRs/PRs, files in File View,
   commits jumped to (a pasted id, a SHA link, an MR/PR's commit row) and File Histories visited, at most 50; a file of
   the same list in File View and the sidebar's arrow keys through MRs/PRs replace the current place. Alt+←/→, the
-  mouse's side buttons (not while a menu or a dialog is open) and the palette's Go back / Go forward step through it;
-  the place left keeps its scroll, its Markdown view and its Blame, and one that can't be shown says so and is passed.
+  mouse's side buttons (not while a menu or a dialog is open, or a field or the editable working copy has the
+  keyboard: the web's go by what's under the pointer, a field or any Monaco, the read-only diff's too) and the
+  palette's Go back / Go forward step through it; the place left keeps its scroll, its Markdown view and its Blame, and
+  one that can't be shown says so and is passed (an MR/PR nothing is known about once loaded: "Couldn't load !12").
 - **Ported, text:** a forced push says "Force pushed X with lease (rebased locally)".
 - **Fixed by the parity audit, Settings and the shared parts:** a switch outside Settings is a Tab stop (a dialog's,
   Settings' presets and file colours), or a stop of its flyout's ring (Create's Squash and Delete source, the MR

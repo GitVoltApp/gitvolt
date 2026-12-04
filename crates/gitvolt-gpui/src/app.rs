@@ -278,6 +278,10 @@ pub(crate) struct GitVolt {
     pub(crate) merge_colour_stop: Arc<std::sync::atomic::AtomicU64>,
     /// What the unsaved question's Save goes on to, once that file's resolved.
     pub(crate) merge_after_save: Option<(String, crate::write::After)>,
+    /// Bumped by every paste to go to: an older one still resolving gives way (web: `pasteSeq`).
+    pub(crate) paste_seq: u64,
+    /// The latest "Submodules: Open in a tab…": a newer one supersedes a list still loading.
+    pub(crate) submodule_pick: u64,
 }
 
 impl GitVolt {
@@ -388,6 +392,8 @@ impl GitVolt {
             merge_generation: 0,
             merge_colour_stop: Arc::default(),
             merge_after_save: None,
+            paste_seq: 0,
+            submodule_pick: 0,
             recheck: Default::default(),
             edge_focus: [
                 cx.focus_handle(),
@@ -702,6 +708,7 @@ impl Render for GitVolt {
             self.update_error.clone(),
         );
         let submit_popover = crate::forge::review::zones::submit_popover(self, window, cx);
+        self.close_open_in_on_resize(window.viewport_size());
         let tab = self.tabs.get(self.active);
         let strip = tab.filter(|_| folded && !no_sidebar).map(|t| narrow_strip(t, cx));
         let menu = tab.and_then(|t| open_in_menu(t, cx));
@@ -845,7 +852,10 @@ impl Render for GitVolt {
                     cx.stop_propagation();
                     return;
                 }
-                if this.diff_caret_key(k, cx)
+                if (matches!(k.key.as_str(), "home" | "end")
+                    && !k.modifiers.modified()
+                    && this.edge_open_in(k.key == "end", cx))
+                    || this.diff_caret_key(k, cx)
                     || (crate::menus::is_menu_key(k) && crate::diff::view::text_menu_key(this, window, cx))
                     || this.strip_key(k, window, cx)
                     || (k.key == "enter" && this.activate_open_in(cx))
@@ -908,14 +918,15 @@ impl Render for GitVolt {
                     }
                 }),
             )
-            // The mouse's side buttons: Back and Forward, not while a menu or a dialog is open (web: `nav/input.ts`).
+            // The mouse's side buttons: Back and Forward, not while a menu or a dialog is open or a field has the keyboard
+            // (web: `nav/input.ts`).
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
-                cx.listener(|this, _, _, cx| this.nav_button(-1, cx)),
+                cx.listener(|this, _, window, cx| this.nav_button(-1, window, cx)),
             )
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Forward),
-                cx.listener(|this, _, _, cx| this.nav_button(1, cx)),
+                cx.listener(|this, _, window, cx| this.nav_button(1, window, cx)),
             )
             .on_mouse_up_out(
                 MouseButton::Left,

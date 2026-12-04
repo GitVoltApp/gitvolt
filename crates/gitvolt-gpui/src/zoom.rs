@@ -367,6 +367,22 @@ mod tests {
         assert_eq!((percent(), relaid.get()), (100, 2));
     }
 
+    /// Zoom skips an open menu, which takes every other key (web: `keyRouter.ts`).
+    #[gpui::test]
+    fn the_zoom_keys_reach_the_app_while_a_menu_is_open(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 0);
+        cx.update(|window, cx| {
+            let rows = vec![crate::ui::menu::MenuRow::action("a", "A", "check", "", |_, _| {})];
+            crate::ui::menu::open_context(rows, point(px(100.), px(200.)), window, cx);
+        });
+        assert!(cx.update(|_, cx| crate::ui::menu::is_open(cx)));
+        cx.simulate_keystrokes("secondary-=");
+        cx.run_until_parked();
+        assert_eq!(percent(), 110);
+        window.update(&mut cx, |v, _, cx| v.set_zoom(100, cx)).unwrap();
+        cx.run_until_parked();
+    }
+
     #[test]
     fn a_pointer_leaving_the_window_moves_out_of_it_unless_a_button_is_held() {
         let exit = |pressed_button| {

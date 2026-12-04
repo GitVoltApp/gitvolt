@@ -201,7 +201,9 @@ impl GitVolt {
         self.go_to_text(&text, cx);
     }
 
+    /// Goes to what `text` names; a newer one meanwhile takes over (each step's answer checks `paste_seq`).
     pub(crate) fn go_to_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.paste_seq += 1;
         match classify(text) {
             Target::None => {}
             Target::Forge(t) => self.go_to_forge(t, cx),
@@ -239,7 +241,7 @@ impl GitVolt {
     /// ref of that name.
     fn go_to_commit_text(&mut self, sha: String, ref_name: Option<String>, loose: bool, cx: &mut Context<Self>) {
         let (searched, unloaded) = self.searched_tabs();
-        let (api, wanted, order) = (self.api.clone(), sha.clone(), searched.clone());
+        let (api, wanted, order, seq) = (self.api.clone(), sha.clone(), searched.clone(), self.paste_seq);
         let located = self.rt.spawn(async move {
             for (repo, name) in order {
                 let asked = Request::LocateCommit { repo: crate::app::core_repo(repo), sha: wanted.clone() };
@@ -253,6 +255,9 @@ impl GitVolt {
         cx.spawn(async move |this, cx| {
             let hit = located.await.ok().flatten();
             this.update(cx, |this, cx| {
+                if this.paste_seq != seq {
+                    return;
+                }
                 let Some((repo, name, v)) = hit else {
                     if let Some(tip) = ref_name.as_ref().and_then(|r| this.ref_tip(r)) {
                         return this.go_to_sha_place(&tip, cx);
@@ -338,7 +343,7 @@ impl GitVolt {
         let tab = &self.tabs[i];
         let (repo, name, api) = (tab.id, tab.name.clone(), self.api.clone());
         let tip = if absolute { None } else { ref_name.as_ref().and_then(|r| self.ref_tip(r)) };
-        let (at, query, has_tip) = (rel.clone(), worktree.clone(), tip.is_some());
+        let (at, query, has_tip, seq) = (rel.clone(), worktree.clone(), tip.is_some(), self.paste_seq);
         let found = self.rt.spawn(async move {
             let core = crate::app::core_repo(repo);
             let files = api.dispatch(Request::WorktreeFiles { repo: core, worktree: query.clone() }).await;
@@ -359,19 +364,40 @@ impl GitVolt {
         });
         cx.spawn(async move |this, cx| {
             let found = found.await.unwrap_or(Found::Nothing { asked: false });
-            this.update(cx, |this, cx| match found {
-                Found::File(p) => {
-                    this.show_worktree(repo, worktree, move |v, cx| v.open_pasted_file(&p, lines, None, cx), cx)
+            this.update(cx, |this, cx| {
+                if this.paste_seq != seq {
+                    return;
                 }
-                Found::Folder(p) => this.show_worktree(repo, worktree, move |v, cx| v.reveal_pasted_folder(&p, cx), cx),
-                Found::Ref => {
-                    if let Some(tip) = tip.filter(|_| this.tabs.get(this.active).is_some_and(|t| t.id == repo)) {
-                        this.go_to_sha_place(&tip, cx);
+                match found {
+                    Found::File(p) => this.show_worktree(
+                        repo,
+                        worktree,
+                        move |v, cx| {
+                            if v.paste_seq == seq {
+                                v.open_pasted_file(&p, lines, None, cx)
+                            }
+                        },
+                        cx,
+                    ),
+                    Found::Folder(p) => this.show_worktree(
+                        repo,
+                        worktree,
+                        move |v, cx| {
+                            if v.paste_seq == seq {
+                                v.reveal_pasted_folder(&p, cx)
+                            }
+                        },
+                        cx,
+                    ),
+                    Found::Ref => {
+                        if let Some(tip) = tip.filter(|_| this.tabs.get(this.active).is_some_and(|t| t.id == repo)) {
+                            this.go_to_sha_place(&tip, cx);
+                        }
                     }
-                }
-                Found::Nothing { asked } => {
-                    if asked && !loose {
-                        this.show_toast(format!("No file {rel} in {name}"), cx);
+                    Found::Nothing { asked } => {
+                        if asked && !loose {
+                            this.show_toast(format!("No file {rel} in {name}"), cx);
+                        }
                     }
                 }
             })

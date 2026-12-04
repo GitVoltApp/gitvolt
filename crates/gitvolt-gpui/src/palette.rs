@@ -16,7 +16,7 @@ use gpui::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-const ID: &str = "palette";
+pub(crate) const ID: &str = "palette";
 const PICKER_SHOWN: usize = 50;
 const THRESHOLD: f64 = 0.3;
 
@@ -171,7 +171,7 @@ impl GitVolt {
                 let (run, weak) = (c.run, this.clone());
                 Entry {
                     group: PaletteGroup::Action,
-                    label: c.label.clone(),
+                    label: c.label_for(self),
                     detail: c.chord(),
                     run: Rc::new(move |window, cx| match run {
                         Some(run) => {

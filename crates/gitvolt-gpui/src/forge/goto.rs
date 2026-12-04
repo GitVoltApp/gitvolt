@@ -307,7 +307,7 @@ impl GitVolt {
         if unread.is_empty() {
             return self.go_to_forge_now(target, cx);
         }
-        let (api, rt) = (self.api.clone(), self.rt.clone());
+        let (api, rt, seq) = (self.api.clone(), self.rt.clone(), self.paste_seq);
         cx.spawn(async move |this, cx| {
             let reads = unread.into_iter().map(|tab| {
                 let req = Request::ForgeRepoProjects { repo: crate::app::core_repo(tab), refresh: false };
@@ -316,6 +316,9 @@ impl GitVolt {
             });
             let read = futures::future::join_all(reads).await;
             this.update(cx, |v, cx| {
+                if v.paste_seq != seq {
+                    return;
+                }
                 for (tab, projects) in read {
                     if let Some(p) = projects {
                         v.take_forge_project(tab, p);
@@ -467,11 +470,14 @@ impl GitVolt {
             return self.forge_open_mr(tab, number, cx);
         }
         let r = mr_ref(kind, number);
-        let (api, rt) = (self.api.clone(), self.rt.clone());
+        let (api, rt, seq) = (self.api.clone(), self.rt.clone(), self.paste_seq);
         let req = Request::ForgeMrDetail { repo: crate::app::core_repo(tab), number };
         cx.spawn(async move |this, cx| {
             let answer = rt.spawn(async move { api.dispatch(req).await }).await;
             this.update(cx, |v, cx| {
+                if v.paste_seq != seq {
+                    return;
+                }
                 let weak = cx.weak_entity();
                 match answer {
                     Ok(Ok(_)) => v.forge_open_mr(tab, number, cx),
@@ -525,11 +531,14 @@ impl GitVolt {
             t.worktree.clone(),
             t.graph.as_ref().map(|g| g.head_branch.to_string()).filter(|b| b != "detached"),
         );
-        let (api, rt) = (self.api.clone(), self.rt.clone());
+        let (api, rt, seq) = (self.api.clone(), self.rt.clone(), self.paste_seq);
         let req = Request::WorktreeFiles { repo: crate::app::core_repo(tab), worktree };
         cx.spawn(async move |this, cx| {
             let files = rt.spawn(async move { api.dispatch(req).await }).await;
             this.update(cx, |v, cx| {
+                if v.paste_seq != seq {
+                    return;
+                }
                 let weak = cx.weak_entity();
                 let list: Vec<String> = match files {
                     Ok(Ok(l)) => serde_json::from_value(l).unwrap_or_default(),
@@ -558,7 +567,7 @@ impl GitVolt {
 
     fn go_to_commit_from_forge(&mut self, sha: String, url: String, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
-        let (repo, name, api, id) = (tab.id, tab.name.clone(), self.api.clone(), sha.clone());
+        let (repo, name, api, id, seq) = (tab.id, tab.name.clone(), self.api.clone(), sha.clone(), self.paste_seq);
         let located = self.rt.spawn(async move {
             api.dispatch(Request::LocateCommit { repo: crate::app::core_repo(repo), sha: id }).await
         });
@@ -568,6 +577,9 @@ impl GitVolt {
                 _ => serde_json::Value::Null,
             };
             this.update(cx, |this, cx| {
+                if this.paste_seq != seq {
+                    return;
+                }
                 let weak = cx.weak_entity();
                 let shown = if sha.len() <= 12 { sha.clone() } else { sha[..crate::model::SHORT_SHA].to_string() };
                 if v["found"].as_bool() != Some(true) {

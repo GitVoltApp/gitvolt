@@ -250,9 +250,12 @@ impl GitVolt {
         self.go_to_sha(sha, cx);
     }
 
-    /// A side button's Back or Forward, in a repository's tab, while no menu or dialog is open.
-    pub(crate) fn nav_button(&mut self, dir: i8, cx: &mut Context<Self>) {
-        let open = crate::ui::menu::is_open(cx) || !crate::ui::modal::ids(cx).is_empty();
+    /// A side button's Back or Forward, in a repository's tab, while no menu or dialog is open and no field or editor
+    /// has the keyboard (web: `navSuppressed`).
+    pub(crate) fn nav_button(&mut self, dir: i8, window: &Window, cx: &mut Context<Self>) {
+        let open = crate::ui::menu::is_open(cx)
+            || !crate::ui::modal::ids(cx).is_empty()
+            || crate::ui::input::is_typing(window);
         if !open && self.tabs.get(self.active).is_some_and(|t| !t.is_open_tab()) {
             self.nav_go(dir, cx);
         }
@@ -318,10 +321,53 @@ impl GitVolt {
             if self.restore_place(&place, cx) {
                 // What the restore opened is the current place: watching it adds nothing.
                 self.nav_watch();
+                if let Place::Mr { number, .. } = place {
+                    self.check_mr_place(number, at, dir, cx);
+                }
                 return cx.notify();
             }
             self.with_nav(|h| drop_at(h, at, dir));
         }
+    }
+
+    /// An MR/PR stepped back or forward to that nothing is known about is loaded at once; still unknown then, it says
+    /// so, closes and is passed (web: `mrPlaces.ts`).
+    fn check_mr_place(&mut self, number: u64, at: usize, dir: i8, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        if tab.forge.details.contains_key(&number) || tab.forge.known_mr(number).is_some() {
+            return;
+        }
+        let (id, places) = (tab.id, tab.nav.places.clone());
+        cx.spawn(async move |this, cx| {
+            // A test has no forge to ask: nothing gets known.
+            if !cfg!(test) {
+                crate::forge::poll::refresh_mr(&this, id, number, cx).await;
+            }
+            this.update(cx, |this, cx| {
+                // Something else moved meanwhile: this step is over.
+                let Some(tab) = this.tabs.get(this.active) else { return };
+                if tab.id != id || tab.nav.places != places || tab.nav.cursor != Some(at) {
+                    return;
+                }
+                if tab.forge.details.contains_key(&number) || tab.forge.known_mr(number).is_some() {
+                    return;
+                }
+                let shown = tab.forge.open_mr == Some(number);
+                let name = crate::forge::text::mr_ref(
+                    tab.forge.kind.unwrap_or(gitvolt_core::forge::ForgeKind::GitLab),
+                    number,
+                );
+                if shown {
+                    this.forge_close_mr(id, cx);
+                }
+                this.show_toast(format!("Couldn't load {name}"), cx);
+                this.with_nav(|h| drop_at(h, at, dir));
+                this.nav_step(dir, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Whether `path` is there at `commit` (`worktree`: in the working tree), read before a file opens; `None` with
@@ -714,6 +760,53 @@ mod tests {
 
     fn mr(number: u64) -> Place {
         Place::Mr { number, scroll: 0. }
+    }
+
+    /// Back to an MR nothing is known about, even once loaded: "Couldn't load !5", its view closed, and on past it.
+    #[gpui::test]
+    fn an_mr_place_that_cant_load_says_so_closes_and_is_passed(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 3);
+        let commit = Place::Commit { sha: format!("{:040}", 1) };
+        window
+            .update(&mut cx, |v, _, cx| {
+                let tab = &mut v.tabs[0];
+                tab.forge.kind = Some(gitvolt_core::forge::ForgeKind::GitLab);
+                tab.forge.open_mr = Some(7);
+                tab.nav = NavHistory { places: vec![commit.clone(), mr(5), mr(7)], cursor: Some(2), seen: None };
+                v.nav_go(-1, cx);
+                assert_eq!(v.tabs[0].forge.open_mr, Some(5), "shown while it loads");
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let toast = cx.update(|_, cx| crate::ui::toast::message(cx)).map(|m| m.to_string());
+        assert_eq!(toast.as_deref(), Some("Couldn't load !5"));
+        window
+            .read_with(&cx, |v, _| {
+                let tab = &v.tabs[0];
+                assert_eq!(tab.forge.open_mr, None);
+                assert_eq!((tab.nav.places.clone(), tab.nav.cursor), (vec![commit.clone(), mr(7)], Some(0)));
+            })
+            .unwrap();
+    }
+
+    /// A side button does nothing while a field has the keyboard (`navSuppressed`).
+    #[gpui::test]
+    fn a_side_button_leaves_a_field_alone(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 3);
+        let at = |n: usize| Place::Commit { sha: format!("{n:040}") };
+        window
+            .update(&mut cx, |v, window, cx| {
+                v.tabs[0].nav = NavHistory { places: vec![at(1), at(2)], cursor: Some(1), seen: None };
+                v.start_tab_rename(0, window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window.update(&mut cx, |v, window, cx| v.nav_button(-1, window, cx)).unwrap();
+        assert_eq!(window.read_with(&cx, |v, _| v.tabs[0].nav.cursor).unwrap(), Some(1));
+        window.update(&mut cx, |v, window, cx| window.focus(&v.focus, cx)).unwrap();
+        cx.run_until_parked();
+        window.update(&mut cx, |v, window, cx| v.nav_button(-1, window, cx)).unwrap();
+        assert_eq!(window.read_with(&cx, |v, _| v.tabs[0].nav.cursor).unwrap(), Some(0));
     }
     fn file(path: &str) -> Place {
         Place::File { path: path.into(), commit: A.into(), rendered: true, scroll: 0. }

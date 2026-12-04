@@ -170,31 +170,39 @@ impl GitVolt {
         );
     }
 
-    /// "Submodules: Open in a tab…": the palette lists them (`git submodule status`).
+    /// "Submodules: Open in a tab…": the palette lists them (`git submodule status`). Not when the user moved on while the
+    /// list loaded: another tab, the palette open, or a newer "Open in a tab…" (`pickSubmodule`).
     pub(crate) fn palette_submodule_open(&mut self, cx: &mut Context<Self>) {
         self.run_in_worktree(
             |v, cx| {
-                let Some(ctx) = v.tabs.get(v.active).map(|t| t.write_target()) else { return };
+                let Some((tab, ctx)) = v.tabs.get(v.active).map(|t| (t.id, t.write_target())) else { return };
                 let (repo, worktree) = (ctx.repo, ctx.worktree.clone());
-                let api = v.api.clone();
+                v.submodule_pick += 1;
+                let (api, mine) = (v.api.clone(), v.submodule_pick);
                 let tree = worktree.clone();
                 let read = v.rt.spawn(async move {
                     api.dispatch(Request::Submodules { repo: crate::app::core_repo(repo), worktree: tree }).await
                 });
                 cx.spawn(async move |this, cx| {
                     let answer = read.await;
-                    this.update(cx, |this, cx| match answer {
-                        Ok(Ok(list)) => this.choose_submodule(worktree, &list, cx),
-                        Ok(Err(e)) => toast::show_with(
-                            format!("Couldn't list the submodules: {}", e.message),
-                            Options { error: true, ..Default::default() },
-                            cx,
-                        ),
-                        Err(e) => toast::show_with(
-                            format!("Couldn't list the submodules: {e}"),
-                            Options { error: true, ..Default::default() },
-                            cx,
-                        ),
+                    this.update(cx, |this, cx| {
+                        // No stale error either.
+                        if this.submodule_moved_on(mine, tab, cx) {
+                            return;
+                        }
+                        match answer {
+                            Ok(Ok(list)) => this.choose_submodule(worktree, &list, cx),
+                            Ok(Err(e)) => toast::show_with(
+                                format!("Couldn't list the submodules: {}", e.message),
+                                Options { error: true, ..Default::default() },
+                                cx,
+                            ),
+                            Err(e) => toast::show_with(
+                                format!("Couldn't list the submodules: {e}"),
+                                Options { error: true, ..Default::default() },
+                                cx,
+                            ),
+                        }
                     })
                     .ok();
                 })
@@ -202,6 +210,12 @@ impl GitVolt {
             },
             cx,
         );
+    }
+
+    fn submodule_moved_on(&self, mine: u64, tab: u32, cx: &App) -> bool {
+        mine != self.submodule_pick
+            || self.tabs.get(self.active).is_none_or(|t| t.id != tab)
+            || modal::is_open(crate::palette::ID, cx)
     }
 
     fn choose_submodule(&mut self, worktree: String, list: &Value, cx: &mut Context<Self>) {
@@ -592,6 +606,24 @@ fn ran(done: String, out: &Value, cx: &mut Context<GitVolt>) {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    /// A list that loads after the user moved on (another tab, the palette open, a newer pick) opens no picker.
+    #[gpui::test]
+    fn the_picker_stays_shut_when_the_user_moved_on_while_the_list_loaded(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, window, cx| {
+                v.submodule_pick = 2;
+                let tab = v.tabs[0].id;
+                assert!(!v.submodule_moved_on(2, tab, cx));
+                assert!(v.submodule_moved_on(1, tab, cx), "a newer pick");
+                assert!(v.submodule_moved_on(2, tab + 1, cx), "another tab");
+                v.open_palette("", window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window.update(&mut cx, |v, _, cx| assert!(v.submodule_moved_on(2, v.tabs[0].id, cx), "the palette")).unwrap();
+    }
 
     #[test]
     fn a_path_follows_the_url_and_stays_inside_the_repository() {

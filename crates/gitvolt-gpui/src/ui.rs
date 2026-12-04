@@ -167,7 +167,7 @@ pub(crate) fn init(cx: &mut App) {
 /// The key router's layers (`ui/keyRouter.ts`): an open menu takes every key but zoom; then an armed
 /// control's Esc; a popover; a shown tooltip's Esc; a sticky toast's Esc. Below that, the view's own.
 fn route_key(k: &Keystroke, window: &mut Window, cx: &mut App) {
-    if is_zoom(k) && Ui::get(cx).menu.is_none() {
+    if is_zoom(k) {
         if let Some(keys) = Ui::get(cx).app_keys.clone()
             && keys(k, window, cx)
         {
@@ -286,8 +286,12 @@ pub(crate) fn flyout_shadow(width: f32) -> Div {
     )
 }
 
+/// Ctrl+= / - / 0, Cmd on macOS (web: `zoomDirection`).
 fn is_zoom(k: &Keystroke) -> bool {
-    k.modifiers.control && !k.modifiers.alt && matches!(k.key.as_str(), "=" | "+" | "-" | "0")
+    let m = &k.modifiers;
+    (if cfg!(target_os = "macos") { m.platform } else { m.control })
+        && !m.alt
+        && matches!(k.key.as_str(), "=" | "+" | "-" | "0")
 }
 
 /// X's primary selection: what was last selected, pasted with a middle click. Only X11 and Wayland have one; elsewhere
