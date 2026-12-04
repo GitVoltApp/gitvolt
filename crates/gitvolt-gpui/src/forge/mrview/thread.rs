@@ -186,6 +186,11 @@ pub(crate) struct PickerAt {
     note: String,
 }
 
+/// A note's Add reaction button (the smiley), by its anchor.
+fn smiley_key(note: &str) -> String {
+    format!("mr-note:{note}:react")
+}
+
 thread_local! {
     /// The picker's search; one picker's open at a time.
     static STATE_SEARCH: std::cell::RefCell<Option<Entity<crate::ui::input::TextInput>>> = const { std::cell::RefCell::new(None) };
@@ -232,6 +237,34 @@ mod tests {
         assert_eq!(two[0].count, 3);
         let back = toggled(&two, "heart", false, Some("ada"));
         assert_eq!(back, others);
+    }
+
+    #[gpui::test]
+    fn the_smiley_toggles_its_picker_whose_first_control_takes_the_keys(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let open = |v: &crate::app::GitVolt| v.tabs[0].mr_views[&7].reaction_picker.as_ref().map(|p| p.note.clone());
+        let at = |note: &str| PickerAt { discussion: "d1".into(), note: note.into() };
+        window
+            .update(&mut vcx, |v, window, cx| {
+                v.tabs[0].mr_views.insert(7, Default::default());
+                // From the keyboard (the ring on the smiley): the ring moves to the first emoji.
+                v.flyout_kb = Some(smiley_key("n1"));
+                v.mr_toggle_reaction_picker(1, 7, ForgeKind::GitHub, at("n1"), window, cx);
+                assert_eq!(open(v).as_deref(), Some("n1"));
+                assert_eq!(v.flyout_kb.as_deref(), Some("mr-pick:+1"));
+                v.mr_toggle_reaction_picker(1, 7, ForgeKind::GitHub, at("n1"), window, cx);
+                assert_eq!(open(v), None, "a second press closes it");
+                // A pointer's press leaves the ring where it is.
+                v.flyout_kb = None;
+                v.mr_toggle_reaction_picker(1, 7, ForgeKind::GitHub, at("n1"), window, cx);
+                assert_eq!(v.flyout_kb, None);
+                // GitLab's search takes the keys; another note's smiley moves the picker there.
+                v.mr_toggle_reaction_picker(1, 7, ForgeKind::GitLab, at("n2"), window, cx);
+                assert_eq!(open(v).as_deref(), Some("n2"));
+                let search = STATE_SEARCH.with_borrow(|s| s.clone()).expect("its search");
+                assert!(search.read(cx).focus.is_focused(window));
+            })
+            .unwrap();
     }
 
     #[test]

@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import type { ConflictFilePayload } from '../api/gen/ConflictFilePayload';
 import type { Resolution } from '../api/gen/Resolution';
+import { confirmAction } from '../ui/ConfirmDialog';
+import { currentOrigin } from '../ui/arm/origin';
 import type { WriteCtx } from '../write/client';
 import { resolveFile } from './resolve';
 import { conflictSentence } from './sides';
@@ -10,7 +12,7 @@ const named = (label: string, generic: string) => (label && label !== generic ? 
 
 /**
  * Binary, delete/modify, add/add binary, mode and submodule conflicts: buttons, never an
- * editor. Each sends `conflictFile`'s `base` too (the file as it was read). One send at a time
+ * editor; Delete file arms in place first. Each sends `conflictFile`'s `base` too (the file as it was read). One send at a time
  * (the buttons are disabled meanwhile). A Stale answer (resolved elsewhere since) goes to
  * `onStale`, which re-reads the conflict, rather than to a Retry that can't work.
  */
@@ -19,6 +21,7 @@ export function NonTextConflict({ ctx, file, onResolved, onStale }: { ctx: Write
   const [busy, setBusy] = useState(false);
   const send = (r: Resolution) => async () => {
     if (busy) return;
+    if (r.kind === 'delete' && !(await confirmAction({ title: `Delete ${file.path}?`, confirmLabel: 'Delete file', arm: 'Click again to delete the file', danger: true }, currentOrigin()))) return;
     setBusy(true);
     try {
       const done = await resolveFile(ctx, file.path, r, file.base ?? undefined, onStale ? (err) => {

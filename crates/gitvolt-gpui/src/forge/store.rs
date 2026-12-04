@@ -156,8 +156,9 @@ pub(crate) struct TabForge {
     pub(crate) settings: HashMap<String, gitvolt_core::forge::types::ForgeProjectSettings>,
     pub(crate) settings_asked: HashMap<String, Option<i64>>,
     pub(crate) settings_error: Option<String>,
-    /// Behind its target, as the commits say, by target tip and head: `None`: can't tell.
-    pub(crate) behind: HashMap<String, Option<bool>>,
+    /// Behind its target, as the commits say, by target tip and head: `None`: asked, no answer yet; `Some(None)`: can't
+    /// tell.
+    pub(crate) behind: HashMap<String, Option<Option<bool>>>,
     /// How many reviewers and assignees the target's MRs may have.
     pub(crate) limits: Option<gitvolt_core::forge::types::PeopleLimits>,
     pub(crate) limits_asked: bool,

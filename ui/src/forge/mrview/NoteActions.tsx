@@ -16,6 +16,7 @@ import { HoverTooltip } from '../../ui/HoverTooltip';
 import { registerKeys } from '../../ui/keyRouter';
 import { escOwners } from '../../app/modalKeys';
 import { currentOrigin } from '../../ui/arm/origin';
+import { swallowGestureClick } from '../../ui/swallowClick';
 import { useToast } from '../../ui/toastStore';
 import { useEmoji } from '../emoji';
 import { openInBrowser } from './MrHeader';
@@ -66,15 +67,20 @@ export function ReactionPills({ tabId, kind, number, d, n }: { tabId: string; ki
 
 /** The reaction picker: the forge's set (GitHub's eight, Forgejo's the same; GitLab's common ones
  * and a search of every emoji name). Esc or a press outside closes it. */
-function ReactionPicker({ kind, mineOf, pick, close }: { kind: ForgeKind; mineOf: (name: string) => boolean; pick: (name: string) => void; close: () => void }) {
+function ReactionPicker({ kind, mineOf, pick, close, trigger }: { kind: ForgeKind; mineOf: (name: string) => boolean; pick: (name: string) => void; close: () => void; trigger: HTMLElement | null }) {
   const root = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
   const [list, setList] = useState<readonly EmojiEntry[] | null>(null);
   useEffect(() => {
-    const down = (e: PointerEvent) => { if (root.current && !root.current.contains(e.target as Node)) close(); };
+    const down = (e: PointerEvent) => {
+      if (!root.current || root.current.contains(e.target as Node)) return;
+      // A press on the smiley that opened it is a toggle: it closes, and its click doesn't reopen.
+      if (trigger && e.target instanceof Node && trigger.contains(e.target)) swallowGestureClick((c) => c.target instanceof Node && trigger.contains(c.target));
+      close();
+    };
     document.addEventListener('pointerdown', down, true);
     return () => document.removeEventListener('pointerdown', down, true);
-  }, [close]);
+  }, [close, trigger]);
   useEffect(() => {
     if (kind === 'gitlab' && query.trim() && !list) void loadEmojiList().then(setList, () => {});
   }, [kind, query, list]);
@@ -118,6 +124,7 @@ export function NoteActions({ tabId, kind, number, d, n, link, mine, reactable, 
   const [picking, setPicking] = useState(false);
   const closePicker = useCallback(() => setPicking(false), []);
   const more = useRef<HTMLButtonElement>(null);
+  const smiley = useRef<HTMLButtonElement>(null);
   const menuOpen = useMenu((s) => s.anchor !== null && s.anchor === more.current);
   const rows = (): MenuRow[] => [
     ...(mine && reactable ? [
@@ -140,9 +147,9 @@ export function NoteActions({ tabId, kind, number, d, n, link, mine, reactable, 
       {reactable && (
         <span className="mr-react">
           <HoverTooltip content="Add reaction">
-            <button type="button" className="icon-button mr-note-btn" aria-label="Add reaction" aria-haspopup="dialog" aria-expanded={picking} onClick={() => setPicking((p) => !p)}><SmilePlus size={14} aria-hidden /></button>
+            <button ref={smiley} type="button" className="icon-button mr-note-btn" aria-label="Add reaction" aria-haspopup="dialog" aria-expanded={picking} onClick={() => setPicking((p) => !p)}><SmilePlus size={14} aria-hidden /></button>
           </HoverTooltip>
-          {picking && <ReactionPicker kind={kind} mineOf={(name) => (n.reactions ?? []).some((r) => r.name === name && r.mine)} pick={(name) => void toggleReaction(tabId, number, d.id, n.id, name)} close={closePicker} />}
+          {picking && <ReactionPicker kind={kind} mineOf={(name) => (n.reactions ?? []).some((r) => r.name === name && r.mine)} pick={(name) => void toggleReaction(tabId, number, d.id, n.id, name)} close={closePicker} trigger={smiley.current} />}
         </span>
       )}
       <button ref={more} type="button" className="icon-button mr-note-btn" aria-label="Comment actions" aria-haspopup="menu" {...pressOpener((el) => openMenuAt(el, rows(), undefined, rows, 'Comment actions'))}><EllipsisVertical size={14} aria-hidden /></button>

@@ -436,6 +436,10 @@ impl TextInput {
         cx.notify();
     }
 
+    pub(crate) fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+
     /// A page's selectable text, as Chromium selects one: a double click's word, a triple click's paragraph, the drags and
     /// Shift+clicks after them, Ctrl+C. A multiline one is as tall as its wrapped lines.
     pub(crate) fn plain(mut self) -> Self {

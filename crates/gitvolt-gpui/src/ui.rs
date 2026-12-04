@@ -88,7 +88,7 @@ impl Ui {
         cx.global_mut::<Self>()
     }
 
-    fn held_press(&self) -> Option<((f32, f32), bool)> {
+    pub(crate) fn held_press(&self) -> Option<((f32, f32), bool)> {
         self.held
     }
 

@@ -161,6 +161,10 @@ struct SearchPop {
     taken: Rc<RefCell<Vec<String>>>,
     on_pick: OnPick,
     id: SharedString,
+    /// The button that opened it: the press there, dragged onto a match and released, picks it (web: `usePressDrag`).
+    opener: Bounds<Pixels>,
+    /// The window's size when it was first drawn: it's placed in the window, so a resize closes it (as the web's).
+    viewport: Option<Size<Pixels>>,
 }
 
 impl SearchPop {
@@ -231,7 +235,12 @@ impl SearchPop {
 }
 
 impl Render for SearchPop {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let vp = window.viewport_size();
+        if self.viewport.get_or_insert(vp) != &vp {
+            let id = self.id.clone();
+            window.defer(cx, move |window, cx| modal::close(&id, window, cx));
+        }
         let shown = if self.open { self.shown() } else { Vec::new() };
         let mut list = div()
             .id("pick-list")
@@ -261,6 +270,7 @@ impl Render for SearchPop {
             if let Some(d) = &o.detail {
                 row = row.child(div().flex_none().ml(px(6.)).text_color(theme::text_secondary()).child(d.clone()));
             }
+            let dragged = opt.clone();
             list = list.child(crate::ui::anchor(
                 format!("pick-opt:{}", o.label),
                 row.on_mouse_down(
@@ -270,7 +280,15 @@ impl Render for SearchPop {
                         cx.stop_propagation();
                         p.pick(&opt, cx);
                     }),
-                ),
+                )
+                .capture_any_mouse_up(cx.listener(move |p, e: &MouseUpEvent, _, cx| {
+                    let held = crate::ui::Ui::get(cx).held_press();
+                    if e.button == MouseButton::Left
+                        && held.is_some_and(|((x, y), right)| !right && p.opener.contains(&point(px(x), px(y))))
+                    {
+                        p.pick(&dragged, cx);
+                    }
+                })),
             ));
         }
         let note = match (&self.options, &self.error) {
@@ -344,6 +362,8 @@ pub(super) fn open(
         taken: Rc::new(RefCell::new(taken)),
         on_pick,
         id: id.clone(),
+        opener: anchor,
+        viewport: None,
     });
     let weak = pop.downgrade();
     let (handle, esc_id) = (window.window_handle(), id.clone());
@@ -439,5 +459,60 @@ mod tests {
         assert!(open_now(&mut cx), "↓ opened the list again; Esc closed it");
         cx.simulate_keystrokes("escape");
         assert!(!open_now(&mut cx));
+    }
+
+    /// The press that opened it, dragged onto a match and released there, picks it (web: `usePressDrag`); a release
+    /// elsewhere picks nothing. A resize closes it, as the web's.
+    #[gpui::test]
+    fn a_press_on_the_button_dragged_onto_a_match_picks_it(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 0);
+        let source = Source::People { repo: 1, remote: "origin".into() };
+        let ada = SearchOption { key: "1".into(), label: "Ada Example".into(), detail: None, color: None, user: None };
+        CACHE.with(|c| c.borrow_mut().insert(source.key(""), (Instant::now(), vec![ada])));
+        let picked = Rc::new(RefCell::new(Vec::<String>::new()));
+        let anchor = Bounds::new(point(px(10.), px(10.)), size(px(40.), px(20.)));
+        let open_it = |cx: &mut VisualTestContext| {
+            let (p, source) = (picked.clone(), source.clone());
+            cx.simulate_mouse_down(anchor.center(), MouseButton::Left, Modifiers::none());
+            window
+                .update(cx, |v, window, cx| {
+                    let (api, rt) = (v.api.clone(), v.rt.clone());
+                    let on_pick: OnPick =
+                        Rc::new(move |o: &SearchOption, _: &mut App| p.borrow_mut().push(o.key.clone()));
+                    open(
+                        "pick-test".into(),
+                        "Reviewers".into(),
+                        anchor,
+                        false,
+                        source,
+                        Vec::new(),
+                        api,
+                        rt,
+                        on_pick,
+                        window,
+                        cx,
+                    );
+                })
+                .unwrap();
+            cx.run_until_parked();
+        };
+        let row = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("pick-opt:Ada Example")).expect("the match").center()
+        };
+        open_it(&mut cx);
+        cx.simulate_mouse_up(anchor.center(), MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(picked.borrow().is_empty(), "a click on the button opens it, no more");
+        cx.update(|window, cx| modal::close("pick-test", window, cx));
+        open_it(&mut cx);
+        let at = row(&mut cx);
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(*picked.borrow(), ["1"]);
+        assert!(cx.update(|_, cx| modal::is_open("pick-test", cx)));
+        cx.simulate_resize(size(px(1200.), px(800.)));
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| modal::is_open("pick-test", cx)), "a resize closes it");
     }
 }

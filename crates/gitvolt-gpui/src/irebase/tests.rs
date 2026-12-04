@@ -119,8 +119,8 @@ fn the_keys_walk_the_rows_set_their_actions_and_esc_cancels(cx: &mut TestAppCont
             })
             .unwrap()
     };
-    vcx.simulate_keystrokes("down");
-    assert_eq!(read(&window, &mut vcx).unwrap().0, ["c"]);
+    vcx.simulate_keystrokes("up");
+    assert_eq!(read(&window, &mut vcx).unwrap().0, ["c"], "nothing selected: ↑ starts at the top too, as the web's");
     vcx.simulate_keystrokes("down d");
     let (sel, actions, _) = read(&window, &mut vcx).unwrap();
     assert_eq!(sel, ["a"], "the key moved on");

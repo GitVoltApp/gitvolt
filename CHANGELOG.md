@@ -80,6 +80,9 @@ the same views, keys and settings as 1.8, without a browser underneath.
   menu again. A right-click elsewhere still opens it there.
 - **The toolbar in a narrow window.** The repository and branch names stay on one line, cut with an ellipsis, the
   repository's first, and Actions, Search and the changes button no longer slide over Stash and Pop.
+- **The reaction picker's smiley closes it.** A second click on Add reaction closed the picker and opened it again.
+- **Delete file in a conflict that isn't text arms first,** as every destructive button does: the first click says
+  "Click again to delete the file", the second deletes it, and Esc or a click elsewhere cancels.
 
 ## [1.8.1] - 2026-12-01
 

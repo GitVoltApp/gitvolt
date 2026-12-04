@@ -1,7 +1,7 @@
 //! The view's actions (`MrActions.tsx`, `EditMr.tsx`, `PendingReview.tsx`): Approve and Review… in the APPROVALS box, Check out, Edit and ⋯ on the status
 //! line, and their forms under the header. A write's failure says why where it was started.
 
-use super::header::{card_btn, card_btn_unhovered, mr_button, mr_primary};
+use super::header::{card_btn_unhovered, mr_button, mr_primary};
 use super::{Mode, thread};
 use crate::app::{GitVolt, core_repo, icon};
 use crate::forge::review::{self, Sent, is_pending, pending_text, retry_note, retry_plan};
@@ -153,8 +153,19 @@ impl GitVolt {
             .find(|t| t.id == tab)
             .is_some_and(|t| is_pending(t.forge.review.as_ref().filter(|s| s.number == number)));
         let (field, _) = self.mr_composer(tab, number, cx);
+        let panel = crate::ui::Ui::get(cx).anchor(PENDING_PANEL);
         let Some(ui) = self.mr_ui(tab, number) else { return };
         ui.mode = if !pending && ui.mode == Mode::Review { Mode::None } else { Mode::Review };
+        // The pending review's panel scrolls into view (web: `scrollIntoView({ block: 'nearest' })`).
+        if let (true, Some(b), view) = (pending, panel, ui.scroll.bounds()) {
+            let y = nearest_offset(
+                (view.top().as_f32(), view.bottom().as_f32()),
+                (b.top().as_f32(), b.bottom().as_f32()),
+                ui.scroll.offset().y.as_f32(),
+                ui.scroll.max_offset().y.as_f32(),
+            );
+            ui.scroll.set_offset(point(ui.scroll.offset().x, px(y)));
+        }
         if ui.mode == Mode::Review {
             window.focus(&field.read(cx).focus.clone(), cx);
             self.review_resume(tab, number, cx);
@@ -646,20 +657,16 @@ pub(super) fn review_buttons(
         }))
     });
     let approve_tip = if approved { format!("You approved {r}") } else { format!("Approve {r}") };
-    let review_btn = card_btn("mr-review")
+    // `.card-btn.changes`: orange when hovered or open; dimmed and still while another action runs.
+    let review_btn = card_btn_unhovered("mr-review")
         .px(px(3.))
         .gap(px(1.))
-        .when(expanded, |d| {
-            d.bg(theme::mix(theme::orange(), 0.16, theme::control_bg())).border_color(theme::mix(
-                theme::orange(),
-                0.5,
-                transparent_black(),
-            ))
-        })
+        .when(expanded, orange_on)
         .child(icon("message-square-warning", 13., theme::orange()))
         .child(icon("chevron-down", 9., theme::orange()))
+        .when(busy.is_some(), |d| d.opacity(0.55).cursor_default())
         .when(busy.is_none(), |d| {
-            d.on_click(cx.listener(move |v, _, window, cx| v.mr_to_review(tab, number, window, cx)))
+            d.hover(orange_on).on_click(cx.listener(move |v, _, window, cx| v.mr_to_review(tab, number, window, cx)))
         });
     vec![
         div()
@@ -686,13 +693,47 @@ pub(super) fn approve_button(approved: bool, busy: bool) -> Stateful<Div> {
             ))
         })
         .when(!approved && busy, |d| d.opacity(0.55))
-        .hover(|d| {
-            d.bg(theme::mix(theme::green(), 0.16, theme::control_bg())).border_color(theme::mix(
-                theme::green(),
-                0.5,
-                transparent_black(),
-            ))
+        .when(approved || busy, |d| d.cursor_default())
+        .when(!approved && !busy, |d| {
+            d.hover(|d| {
+                d.bg(theme::mix(theme::green(), 0.16, theme::control_bg())).border_color(theme::mix(
+                    theme::green(),
+                    0.5,
+                    transparent_black(),
+                ))
+            })
         })
+}
+
+/// Each file's items, its paths in the web's order (`localeCompare`: case aside first).
+fn by_path_sorted<T>(m: &std::collections::BTreeMap<String, T>) -> Vec<&T> {
+    let mut paths: Vec<&String> = m.keys().collect();
+    paths.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b)));
+    paths.into_iter().filter_map(|p| m.get(p)).collect()
+}
+
+/// The pending review panel's anchor; not an `mr-` one, which would make the whole panel a Tab stop.
+const PENDING_PANEL: &str = "pending-review-panel";
+
+/// A scroll offset (≤ 0) that shows `item` in `view`, moving as little as it can: its top first when it's taller.
+fn nearest_offset(view: (f32, f32), item: (f32, f32), offset: f32, max: f32) -> f32 {
+    let shift = if item.0 < view.0 {
+        view.0 - item.0
+    } else if item.1 > view.1 {
+        -(item.1 - view.1).min(item.0 - view.0)
+    } else {
+        0.
+    };
+    (offset + shift).clamp(-max, 0.)
+}
+
+/// `.card-btn.changes` hovered or open.
+fn orange_on<S: Styled>(d: S) -> S {
+    d.bg(theme::mix(theme::orange(), 0.16, theme::control_bg())).border_color(theme::mix(
+        theme::orange(),
+        0.5,
+        transparent_black(),
+    ))
 }
 
 /// The Edit form, or the review composer in its pending review panel, under the header.
@@ -768,7 +809,7 @@ pub(super) fn mr_forms(
     let threads = t_discussions(this, tab, number);
     let placed = review::place_review(&s, &threads);
     let mut rows: Vec<(String, gitvolt_core::forge::types::ReviewDraft, bool)> = Vec::new();
-    for items in placed.by_path.values() {
+    for items in by_path_sorted(&placed.by_path) {
         for it in items {
             if let review::PlacedItem::Draft { draft, at } = it
                 && let Some(pos) = &draft.position
@@ -828,19 +869,22 @@ pub(super) fn mr_forms(
     }
     body = body.child(composer);
     Some(
-        div()
-            .id("mr-pending")
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .flex_none()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(theme::mix(theme::yellow(), 0.45, theme::section_border()))
-            .bg(theme::panel_bg1())
-            .child(head)
-            .child(body)
-            .into_any_element(),
+        crate::ui::anchor(
+            PENDING_PANEL,
+            div()
+                .id("mr-pending")
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .flex_none()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme::mix(theme::yellow(), 0.45, theme::section_border()))
+                .bg(theme::panel_bg1())
+                .child(head)
+                .child(body),
+        )
+        .into_any_element(),
     )
 }
 
@@ -1240,4 +1284,26 @@ fn edit_rows(
     card = card.child(row("Labels", body).border_t_1().border_color(theme::section_border()));
     let _ = ReviewDecision::None;
     card
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn review_scrolls_the_pending_panel_in_by_as_little_as_it_can() {
+        // A view from 100 to 500, scrolled 50 down of 1000.
+        assert_eq!(nearest_offset((100., 500.), (200., 300.), -50., 1000.), -50., "in view: stays");
+        assert_eq!(nearest_offset((100., 500.), (40., 140.), -80., 1000.), -20., "above: its top to the view's");
+        assert_eq!(nearest_offset((100., 500.), (450., 600.), -50., 1000.), -150., "below: its bottom to the view's");
+        assert_eq!(nearest_offset((100., 500.), (450., 1200.), -50., 1000.), -400., "taller: its top to the view's");
+    }
+
+    #[test]
+    fn pending_rows_go_by_path_case_aside() {
+        let m: std::collections::BTreeMap<String, u8> =
+            [("README.md", 1), ("app.rs", 2), ("Zed.rs", 3)].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        assert_eq!(by_path_sorted(&m), [&2, &1, &3]);
+    }
 }

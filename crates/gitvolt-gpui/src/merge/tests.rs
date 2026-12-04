@@ -308,3 +308,44 @@ fn a_panes_caret_takes_monacos_keys_and_clicks(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(caret(&mut cx), (Some((2, 0)), (4, 3)));
 }
+
+/// Delete file, in the prompt for a conflict that isn't text, arms in place first: nothing's sent on the first click.
+#[gpui::test]
+fn delete_file_arms_before_it_resolves(cx: &mut TestAppContext) {
+    use gpui::Modifiers;
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+    window
+        .update(&mut cx, |v, _, cx| {
+            let change = crate::details::FileChange {
+                path: "a.bin".into(),
+                old_path: None,
+                status: 'U',
+                additions: None,
+                deletions: None,
+                old: serde_json::Value::Null,
+                new: serde_json::Value::Null,
+                conflict: None,
+                origin: Origin::Wip { worktree: "/w".into(), staged: false },
+            };
+            let f = ConflictFile {
+                path: "a.bin".into(),
+                kind: "deletedByUs".into(),
+                text: false,
+                segments: Vec::new(),
+                current: None,
+                incoming: None,
+                ..file()
+            };
+            v.tabs[0].diff = Some(crate::diff::view::DiffState::new(change));
+            v.tabs[0].merge =
+                Some(MergeTool::build(Rc::new(f), Picks::default(), Some("h".into()), 1, "/w".into(), cx));
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let at = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("merge-delete-file")).expect("the prompt's Delete file");
+    cx.simulate_click(at.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|_, cx| crate::ui::arm::armed_control(cx)).as_deref(), Some("merge-delete-file"));
+    assert!(!window.read_with(&cx, |v, _| v.tabs[0].merge.as_ref().unwrap().busy).unwrap(), "nothing sent yet");
+}

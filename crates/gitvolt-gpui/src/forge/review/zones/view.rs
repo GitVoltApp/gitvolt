@@ -625,7 +625,6 @@ pub(crate) fn review_chip(this: &GitVolt, cx: &mut Context<GitVolt>) -> Option<A
     let name = forge_name(kind);
     let key = "tb-review-caret";
     let weak = cx.weak_entity();
-    let m2 = mr.cloned();
     Some(
         div()
             .flex()
@@ -672,18 +671,7 @@ pub(crate) fn review_chip(this: &GitVolt, cx: &mut Context<GitVolt>) -> Option<A
                                 .child(value)
                                 .when(problem.is_some(), |d| d.child(icon("triangle-alert", 12., color))),
                         )
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            v.forge_open_mr(tab, number, cx);
-                            if let Some(m) = m2.clone() {
-                                let detail = v
-                                    .tabs
-                                    .iter()
-                                    .find(|t| t.id == tab)
-                                    .and_then(|t| t.forge.details.get(&number).cloned());
-                                v.mr_comparing(tab, number, true);
-                                v.mr_compare(tab, kind, m, detail, cx);
-                            }
-                        })),
+                        .on_click(cx.listener(move |v, _, _, cx| v.review_reopen(tab, kind, number, cx))),
                 ),
             ))
             .child(crate::ui::anchor(

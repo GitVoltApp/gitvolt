@@ -360,6 +360,32 @@ impl GitVolt {
         self.review_refresh(tab, cx);
     }
 
+    /// The review chip: back to the MR/PR view, then its Compare (which picks the session up again), once its detail is
+    /// loaded (web: `reopenReview`).
+    pub(crate) fn review_reopen(&mut self, tab: u32, kind: ForgeKind, number: u64, cx: &mut Context<Self>) {
+        self.forge_open_mr(tab, number, cx);
+        let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
+        let known = t.forge.known_mr(number).cloned();
+        if let (Some(m), Some(d)) = (known.clone(), t.forge.details.get(&number).cloned()) {
+            self.mr_comparing(tab, number, true);
+            return self.mr_compare(tab, kind, m, Some(d), cx);
+        }
+        self.forge_ask::<crate::forge::store::Fresh<gitvolt_core::forge::types::ForgeMrDetail>>(
+            Request::ForgeMrDetail { repo: core_repo(tab), number },
+            cx,
+            move |v, answer, cx| {
+                let (m, d) = match answer {
+                    Ok(d) => (Some(d.value.mr.clone()), Some(d.value)),
+                    Err(_) => (known, None),
+                };
+                if let Some(m) = m {
+                    v.mr_comparing(tab, number, true);
+                    v.mr_compare(tab, kind, m, d, cx);
+                }
+            },
+        );
+    }
+
     /// A review left pending outside this session: read once per open, and any drafts start a session without a Compare (web: `resumeReview`).
     pub(crate) fn review_resume(&mut self, tab: u32, number: u64, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };

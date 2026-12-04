@@ -520,15 +520,10 @@ impl GitVolt {
                         .or(state.anchor.as_ref())
                         .and_then(|o| state.rows.iter().position(|r| r.oid == *o));
                     let n = state.rows.len() as i64;
+                    // Nothing selected: either arrow starts at the top, as the web's.
                     let next = match at {
                         Some(i) => (i as i64 + if down { 1 } else { -1 }).clamp(0, n - 1),
-                        None => {
-                            if down {
-                                0
-                            } else {
-                                n - 1
-                            }
-                        }
+                        None => 0,
                     };
                     if let Some(oid) = state.rows.get(next as usize).map(|r| r.oid.clone()) {
                         self.rebase_select(&oid, m.shift, false, cx);

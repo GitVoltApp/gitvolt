@@ -2,7 +2,7 @@
 
 use super::{
     Entry, GITHUB_REACTIONS, GITLAB_COMMON, MR_BODY_MAX_BYTES, PickerAt, STATE_SEARCH, changeable_thread,
-    deletable_note, entries_of, known_glyph, note_permalink, note_where,
+    deletable_note, entries_of, known_glyph, note_permalink, note_where, smiley_key,
 };
 use crate::app::{GitVolt, icon};
 use crate::forge::card::forge_avatar;
@@ -409,17 +409,9 @@ fn note_view(
                         .cursor_pointer()
                         .hover(|d| d.bg(theme::hover_row()))
                         .child(icon("smile-plus", 14., theme::text_secondary()))
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            if let Some(ui) = v.mr_ui(tab, number) {
-                                ui.reaction_picker = if ui.reaction_picker.as_ref().is_some_and(|p| p.note == ping_n) {
-                                    None
-                                } else {
-                                    // A picker starts with an empty search, as each of the web's is its own.
-                                    STATE_SEARCH.with_borrow_mut(|s| *s = None);
-                                    Some(PickerAt { discussion: ping_d.clone(), note: ping_n.clone() })
-                                };
-                            }
-                            cx.notify();
+                        .on_click(cx.listener(move |v, _, window, cx| {
+                            let at = PickerAt { discussion: ping_d.clone(), note: ping_n.clone() };
+                            v.mr_toggle_reaction_picker(tab, number, kind, at, window, cx)
                         })),
                 ),
             ))
@@ -704,6 +696,7 @@ fn reaction_picker(
     cx: &mut Context<GitVolt>,
 ) -> AnyElement {
     let set: &[(&str, &str)] = if kind == ForgeKind::GitLab { &GITLAB_COMMON } else { &GITHUB_REACTIONS };
+    let smiley = smiley_key(&n.id);
     let mut grid = div().flex().flex_wrap().gap(px(2.)).w(px(8. * 28. + 7. * 2.));
     for (name, glyph) in set {
         let mine = n.reactions.iter().any(|r| r.name == *name && r.mine);
@@ -782,7 +775,11 @@ fn reaction_picker(
             .border_color(theme::section_border())
             .bg(theme::panel_bg())
             .shadow(crate::ui::shadow(theme::shadow_popup(), 4., 16.))
-            .on_mouse_down_out(cx.listener(move |v, _, _, cx| {
+            .on_mouse_down_out(cx.listener(move |v, e: &MouseDownEvent, _, cx| {
+                // A press on the smiley that opened it is the smiley's: its click toggles it closed.
+                if crate::ui::Ui::get(cx).anchor(&smiley).is_some_and(|b| b.contains(&e.position)) {
+                    return;
+                }
                 if let Some(ui) = v.mr_ui(tab, number) {
                     ui.reaction_picker = None;
                 }
@@ -797,17 +794,10 @@ fn reaction_picker(
     .into_any_element()
 }
 
-/// GitLab takes any emoji: a search of every name. The query and its hits come with the field that makes them.
-fn reaction_search(
-    tab: u32,
-    _kind: ForgeKind,
-    number: u64,
-    _d: &ForgeDiscussion,
-    _n: &ForgeNote,
-    cx: &mut Context<GitVolt>,
-) -> (AnyElement, String, Vec<(String, String)>) {
+/// The open picker's search field, made the first time.
+pub(super) fn picker_search(cx: &mut Context<GitVolt>) -> Entity<crate::ui::input::TextInput> {
     let existing = STATE_SEARCH.with_borrow(|s| s.clone());
-    let input = existing.unwrap_or_else(|| {
+    existing.unwrap_or_else(|| {
         let input = cx.new(|cx| crate::ui::input::TextInput::new(cx).placeholder("Search emoji").spell_check(true));
         cx.subscribe(&input, move |_, _, e: &crate::ui::input::InputEvent, cx| {
             if matches!(e, crate::ui::input::InputEvent::Changed) {
@@ -817,7 +807,19 @@ fn reaction_search(
         .detach();
         STATE_SEARCH.with_borrow_mut(|s| *s = Some(input.clone()));
         input
-    });
+    })
+}
+
+/// GitLab takes any emoji: a search of every name. The query and its hits come with the field that makes them.
+fn reaction_search(
+    tab: u32,
+    _kind: ForgeKind,
+    number: u64,
+    _d: &ForgeDiscussion,
+    _n: &ForgeNote,
+    cx: &mut Context<GitVolt>,
+) -> (AnyElement, String, Vec<(String, String)>) {
+    let input = picker_search(cx);
     let _ = (tab, number);
     let q = input.read(cx).text().trim().trim_matches(':').to_lowercase();
     let hits = if q.is_empty() {

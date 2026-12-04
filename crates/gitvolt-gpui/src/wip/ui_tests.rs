@@ -479,3 +479,55 @@ fn an_applied_stash_opens_the_first_file_it_brought_back(cx: &mut TestAppContext
         .unwrap();
     assert_eq!(opened(&window, &cx).0.as_deref(), Some("b.txt"));
 }
+
+#[gpui::test]
+fn the_message_is_off_while_an_operation_runs_and_for_one_gitvolt_has_no_control_for(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = wip_window(cx, &[], &[("a.txt", "M")]);
+    let off = |window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        window
+            .read_with(cx, |v, cx| {
+                let w = &v.tabs[0].wip;
+                (w.summary.read(cx).is_disabled(), w.description.read(cx).is_disabled())
+            })
+            .unwrap()
+    };
+    assert_eq!(off(&window, &mut cx), (false, false));
+    // Continue, Skip or Abort running.
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.tabs[0].wip.committing = true;
+            cx.notify();
+        })
+        .unwrap();
+    assert_eq!(off(&window, &mut cx), (true, true));
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.tabs[0].wip.committing = false;
+            cx.notify();
+        })
+        .unwrap();
+    assert_eq!(off(&window, &mut cx), (false, false));
+    // `git am`, started in a terminal: no control here, so no message to write.
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.tabs[0].graph = Some(Rc::new(GraphView {
+                rows: vec![wip_row()],
+                max_lanes: 1,
+                head_row: None,
+                head_branch: "main".into(),
+                truncated: false,
+                by_sha: Default::default(),
+                head_sha: Some("abc".into()),
+                worktrees: Vec::new(),
+                in_progress: [("/w".to_string(), gitvolt_graph::InProgress::Other { what: "am".into() })].into(),
+                membership: Vec::new(),
+                pinned_refs: Vec::new(),
+                view: None,
+                fork: None,
+            }));
+            cx.notify();
+        })
+        .unwrap();
+    assert_eq!(off(&window, &mut cx), (true, true));
+}

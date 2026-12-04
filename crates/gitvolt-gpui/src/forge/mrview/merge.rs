@@ -36,6 +36,8 @@ pub(crate) struct MergeUi {
     busy: Option<MergeMode>,
     update_busy: Option<BranchUpdate>,
     update_error: Option<String>,
+    /// When the detail on screen at the failure was loaded: a newer one may clear it.
+    error_at: Option<i64>,
 }
 
 fn method_label(kind: ForgeKind, m: MergeMethod) -> &'static str {
@@ -506,8 +508,11 @@ impl GitVolt {
                         );
                     }
                     Err(e) => {
+                        let at =
+                            v.tabs.iter().find(|t| t.id == tab).and_then(|t| t.forge.fresh_at.get(&number).copied());
                         if let Some(ui) = v.mr_ui(tab, number) {
                             ui.merge.update_error = Some(e);
+                            ui.merge.error_at = at;
                         }
                     }
                 }
@@ -518,17 +523,18 @@ impl GitVolt {
         );
     }
 
-    /// What the commits say about being behind (`useLocalBehind`): `None`: can't tell or not answered yet. Kept per repo, tip and head.
+    /// What the commits say about being behind (`useLocalBehind`): `None`: not answered yet; `Some(None)`: can't tell.
+    /// Kept per repo, tip and head.
     fn merge_local_behind(
         &mut self,
         tab: u32,
         target: &str,
         head: Option<&str>,
         cx: &mut Context<Self>,
-    ) -> Option<bool> {
-        let t = self.tabs.iter().find(|t| t.id == tab)?;
-        let tip = t.forge.remote.as_deref().and_then(|r| remote_tip(t, r, target))?;
-        let head = head?.to_string();
+    ) -> Option<Option<bool>> {
+        let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return Some(None) };
+        let Some(tip) = t.forge.remote.as_deref().and_then(|r| remote_tip(t, r, target)) else { return Some(None) };
+        let Some(head) = head.map(str::to_string) else { return Some(None) };
         let key = format!("{tip}\0{head}");
         if let Some(known) = t.forge.behind.get(&key) {
             return *known;
@@ -543,7 +549,7 @@ impl GitVolt {
             move |v, answer, _| {
                 let Some(t) = v.tabs.iter_mut().find(|t| t.id == tab) else { return };
                 let behind = answer.ok().flatten().map(|base| base != t3);
-                t.forge.behind.insert(k2, behind);
+                t.forge.behind.insert(k2, Some(behind));
             },
         );
         None
@@ -573,17 +579,19 @@ pub(crate) fn merge_box(
     let local_behind = if offer.is_some() {
         this.merge_local_behind(tab, &mr.target_branch, mr.head_sha.as_deref(), cx)
     } else {
-        None
+        Some(None)
     };
     let t = this.tabs.iter().find(|t| t.id == tab)?;
     let settings = t.forge.remote.as_ref().and_then(|x| t.forge.settings.get(x)).cloned();
     let settings_error = t.forge.settings_error.clone();
     let saved_update = this.profile["repos"][t.repo_path.as_str()]["branchUpdate"].as_str().and_then(update_of);
     let ui = t.mr_views.get(&number)?;
-    let (busy, update_busy, update_error, chosen_method, squash, del) = (
+    let fresh = t.forge.fresh_at.get(&number).copied();
+    let (busy, update_busy, update_error, error_at, chosen_method, squash, del) = (
         ui.merge.busy,
         ui.merge.update_busy,
         ui.merge.update_error.clone(),
+        ui.merge.error_at,
         ui.merge.method,
         ui.merge.squash,
         ui.merge.del,
@@ -627,8 +635,19 @@ pub(crate) fn merge_box(
     let main = default_update(kind, &offered, saved_update, &methods);
     let settled = kind == ForgeKind::GitLab || settings.is_some() || saved_update.is_some_and(|s| offered.contains(&s));
     let updating = update_busy.or(if offer.as_ref().is_some_and(|o| o.in_progress) { main } else { None });
-    let behind_now = offer.as_ref().is_some_and(|o| local_behind == Some(true) || o.forge_behind);
+    let behind_now = offer.as_ref().is_some_and(|o| local_behind == Some(Some(true)) || o.forge_behind);
+    // A failure's reason goes with the detail that says it's no longer behind (a poll, a refresh).
+    let update_error = if update_error.is_some() && update_busy.is_none() && !behind_now && error_at != fresh {
+        if let Some(ui) = this.mr_ui(tab, number) {
+            ui.merge.update_error = None;
+        }
+        None
+    } else {
+        update_error
+    };
     let show_update = main.is_some() && offer.is_some() && (behind_now || updating.is_some() || update_error.is_some());
+    // Its space kept while the commits are still being asked.
+    let row_kept = !show_update && offer.is_some() && main.is_some() && local_behind.is_none();
     let ready = mode != MergeMode::None
         && busy.is_none()
         && updating.is_none()
@@ -825,7 +844,7 @@ pub(crate) fn merge_box(
         .border_color(theme::section_border())
         .overflow_hidden()
         .child(top);
-    if let (true, Some(main), Some(o)) = (show_update, main, offer.as_ref()) {
+    if let (true, Some(main), Some(o)) = (show_update || row_kept, main, offer.as_ref()) {
         let others: Vec<BranchUpdate> = offered.iter().copied().filter(|k| *k != main).collect();
         let note = match updating {
             Some(u) => {
@@ -851,7 +870,7 @@ pub(crate) fn merge_box(
         let (label, busy_label, tip_text) =
             update_label(kind, updating.unwrap_or(main), &mr.target_branch).unwrap_or_default();
         let m_up = mr.clone();
-        let enabled = updating.is_none() && busy.is_none();
+        let enabled = !row_kept && updating.is_none() && busy.is_none();
         // Every way's label and the busy one in one cell (`.mr-merge-update-label`): as wide as the widest, whichever shows.
         let shown = if updating.is_some() { busy_label.to_string() } else { label };
         let mut widths: Vec<String> = offered
@@ -923,6 +942,7 @@ pub(crate) fn merge_box(
                 .min_h(px(MERGE_ROW_MIN_H))
                 .border_t_1()
                 .border_color(theme::section_border())
+                .when(row_kept, |d| d.invisible())
                 .child(div().flex_1().min_w(px(200.)).text_size(px(12.)).child(note))
                 .child(
                     div()

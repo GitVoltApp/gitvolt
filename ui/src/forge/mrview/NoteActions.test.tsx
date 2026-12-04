@@ -116,6 +116,13 @@ describe('a comment header: reactions, edit and delete', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add reaction' }));
     expect(within(screen.getByRole('dialog', { name: 'Add reaction' })).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([':+1:', ':-1:', ':laugh:', ':hooray:', ':confused:', ':heart:', ':rocket:', ':eyes:']);
     expect(screen.queryByRole('searchbox', { name: 'Search emoji' })).toBeNull();
+    // The first focusable control has the focus; a press on the smiley toggles it closed (its click doesn't reopen it).
+    expect(document.activeElement).toHaveAttribute('aria-label', ':+1:');
+    const smiley = screen.getByRole('button', { name: 'Add reaction' });
+    fireEvent.pointerDown(smiley);
+    fireEvent.click(smiley);
+    fireEvent.pointerUp(smiley);
+    expect(screen.queryByRole('dialog', { name: 'Add reaction' })).toBeNull();
     unmount();
     show('gitlab', thread('d1', [note('101')]));
     fireEvent.click(screen.getByRole('button', { name: 'Add reaction' }));

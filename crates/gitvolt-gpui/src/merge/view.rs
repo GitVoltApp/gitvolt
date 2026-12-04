@@ -629,12 +629,34 @@ fn non_text(tool: &MergeTool, file: &ConflictFile, repo: u32, cx: &mut Context<G
                     .text_color(if danger { theme::red() } else { theme::text_normal() })
                     .when(busy, |d| d.opacity(0.5))
                     .when(!busy, |d| d.cursor_pointer().hover(|d| d.bg(theme::control_hover_bg())))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         if busy {
                             return;
                         }
                         let ctx = WriteCtx { repo, worktree: worktree.clone() };
-                        this.resolve_file(&ctx, path.clone(), kind, base.clone(), ArmOrigin::None, cx);
+                        if kind != "delete" {
+                            return this.resolve_file(&ctx, path.clone(), kind, base.clone(), ArmOrigin::None, cx);
+                        }
+                        // Delete file arms in place first.
+                        let req = crate::ui::arm::ArmRequest::danger(
+                            "Click again to delete the file",
+                            format!("Delete {path}?"),
+                            "Delete file",
+                        );
+                        let (this2, path, base) = (cx.weak_entity(), path.clone(), base.clone());
+                        crate::ui::arm::request(
+                            req,
+                            ArmOrigin::control(id),
+                            move |a, _, cx| {
+                                if a.ok {
+                                    this2
+                                        .update(cx, |v, cx| v.resolve_file(&ctx, path, kind, base, ArmOrigin::None, cx))
+                                        .ok();
+                                }
+                            },
+                            window,
+                            cx,
+                        );
                     }))
                     .child(label),
             )

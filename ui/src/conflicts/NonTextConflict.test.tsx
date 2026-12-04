@@ -1,5 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ArmLayer } from '../ui/arm/ArmLayer';
+import { armClock, press } from '../ui/arm/armTesting';
+import { disarm } from '../ui/arm/store';
 import { NonTextConflict } from './NonTextConflict';
 
 const resolve = vi.fn(async (..._a: unknown[]) => true);
@@ -13,6 +16,7 @@ describe('non-text conflicts', () => {
     resolve.mockReset();
     resolve.mockImplementation(async () => true);
   });
+  afterEach(() => { cleanup(); act(() => disarm()); });
 
   it('names what each side did, and resolves by button, with the base it read', async () => {
     const onResolved = vi.fn();
@@ -25,8 +29,28 @@ describe('non-text conflicts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Take current' }));
     expect(resolve).toHaveBeenLastCalledWith(ctx, 'gone.txt', { kind: 'current' }, 'x', undefined);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Delete file' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Delete file' }));
-    expect(resolve).toHaveBeenLastCalledWith(ctx, 'gone.txt', { kind: 'delete' }, 'x', undefined);
+  });
+
+  it('Delete file arms in place first; Esc disarms it', async () => {
+    const clock = armClock();
+    const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (this: HTMLElement) {
+      return (this.isConnected ? [new DOMRect(10, 10, 24, 24)] : []) as unknown as DOMRectList;
+    });
+    try {
+      render(<><NonTextConflict ctx={ctx} file={file('deletedByUs')} /><ArmLayer /></>);
+      const overlay = () => document.querySelector<HTMLElement>('.arm-overlay');
+      press(screen.getByRole('button', { name: 'Delete file' }));
+      await waitFor(() => expect(overlay()).toHaveProperty('textContent', 'Click again to delete the file'));
+      expect(overlay()?.classList.contains('tone-danger')).toBe(true);
+      expect(resolve).not.toHaveBeenCalled();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      await waitFor(() => expect(overlay()).toBeNull());
+      expect(resolve).not.toHaveBeenCalled();
+      press(screen.getByRole('button', { name: 'Delete file' }));
+      clock.settle();
+      press(overlay()!);
+      await waitFor(() => expect(resolve).toHaveBeenLastCalledWith(ctx, 'gone.txt', { kind: 'delete' }, 'x', undefined));
+    } finally { rects.mockRestore(); clock.restore(); }
   });
 
   it('a refused or declined resolution leaves the conflict open', async () => {

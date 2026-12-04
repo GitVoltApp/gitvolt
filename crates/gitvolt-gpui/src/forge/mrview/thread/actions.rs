@@ -1,6 +1,6 @@
 //! The thread handlers on `GitVolt`: reactions, resolve, edit, delete, quote, reply, and opening a note's file.
 
-use super::{append_note, note_line, quoted, toggled, without_note};
+use super::{GITHUB_REACTIONS, PickerAt, STATE_SEARCH, append_note, note_line, quoted, toggled, without_note};
 use crate::app::{GitVolt, core_repo};
 use crate::forge::mrview::FieldKey;
 use crate::forge::text::mr_ref;
@@ -56,6 +56,35 @@ impl GitVolt {
         let t = self.tabs.iter_mut().find(|t| t.id == tab)?;
         let d = t.forge.discussions.get_mut(&number)?.iter_mut().find(|d| d.id == discussion)?;
         d.notes.iter_mut().find(|n| n.id == id).map(f)
+    }
+
+    /// The smiley: the note's picker opens, or closes if it's the one open. Its first control takes the keys, as the
+    /// web's: GitLab's search, else the first emoji when the smiley was pressed from the keyboard (where the ring was).
+    pub(super) fn mr_toggle_reaction_picker(
+        &mut self,
+        tab: u32,
+        number: u64,
+        kind: ForgeKind,
+        at: PickerAt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let smiley = super::smiley_key(&at.note);
+        let Some(ui) = self.mr_ui(tab, number) else { return };
+        if ui.reaction_picker.as_ref().is_some_and(|p| p.note == at.note) {
+            ui.reaction_picker = None;
+        } else {
+            ui.reaction_picker = Some(at);
+            // A picker starts with an empty search, as each of the web's is its own.
+            STATE_SEARCH.with_borrow_mut(|s| *s = None);
+            if kind == ForgeKind::GitLab {
+                let input = super::view::picker_search(cx);
+                window.focus(&input.read(cx).focus.clone(), cx);
+            } else if self.flyout_kb.as_deref() == Some(smiley.as_str()) {
+                self.flyout_kb = Some(format!("mr-pick:{}", GITHUB_REACTIONS[0].0));
+            }
+        }
+        cx.notify();
     }
 
     /// Shown at once, then sent; the forge's answer replaces it, a refusal puts it back and a toast says why (web: `toggleReaction`).

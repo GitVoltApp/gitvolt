@@ -692,6 +692,14 @@ pub(crate) fn commit_box(
     let integrating = v.integrating(repo);
     let committing = tab.wip.committing;
     let blocked = view.reason.is_some() || committing || integrating;
+    // The fields are off while a commit or the operation's Continue, Skip or Abort runs, and for an operation GitVolt
+    // has no control for (web: `CommitFields`' `disabled`).
+    let off = committing || operation.as_ref().is_some_and(|o| o.primary.is_none());
+    for f in [&tab.wip.summary, &tab.wip.description] {
+        if f.read(cx).is_disabled() != off {
+            f.update(cx, |i, cx| i.set_disabled(off, cx));
+        }
+    }
     let worktree = tab.wip_worktree().unwrap_or_default().to_string();
     let head = tab.wip_head(&worktree);
     let rows = description_rows(text_lines(tab.wip.description.read(cx)), panel_h);
@@ -998,6 +1006,8 @@ impl GitVolt {
         let repo = tab.id;
         tab.wip.committing = true;
         tab.wip.committing_since = Some(Instant::now());
+        tab.wip.summary.update(cx, |i, cx| i.set_disabled(true, cx));
+        tab.wip.description.update(cx, |i, cx| i.set_disabled(true, cx));
         self.remind_still_working(cx);
         let aborted_merge = (kind == OpName::Merge).then(|| worktree.clone());
         let ended = aborted_merge.clone();
@@ -1025,6 +1035,12 @@ impl GitVolt {
             if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) {
                 tab.wip.committing = false;
                 tab.wip.committing_since = None;
+                // The keyboard back on the summary, as after a commit (web: the fields lose it while they are off).
+                let (summary, description) = (tab.wip.summary.clone(), tab.wip.description.clone());
+                let focus = summary.read(cx).focus.clone();
+                summary.update(cx, |i, cx| i.set_disabled(false, cx));
+                description.update(cx, |i, cx| i.set_disabled(false, cx));
+                this.focus_next_frame = Some(focus);
             }
             cx.notify();
         });
