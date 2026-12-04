@@ -638,6 +638,11 @@ async fn a_stop_during_the_push_keeps_the_stash_and_skips_the_op() {
     let data = tempfile::tempdir().unwrap();
     let r = repo();
     slow_filter(&r, None);
+    // The filter says when it runs: by then git has stored the stash (a fixed wait can end
+    // before that on a loaded machine).
+    let smudging = r.root().join("smudging");
+    let smudge = format!("sh -c 'touch {}; sleep 30; cat'", crate::platform::fs::to_git_path(&smudging));
+    r.git(&["config", "filter.slow.smudge", &smudge]);
     r.write("d.txt", &lines(20, &[(1, "mine")]));
     r.write("s.slow", "slow, edited\n");
     let api = api(data.path());
@@ -650,7 +655,7 @@ async fn a_stop_during_the_push_keeps_the_stash_and_skips_the_op() {
                 op, step: Some(crate::events::StashStep::Saving), ..
             }) = ev
             {
-                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                crate::write::test_support::appears(&smudging).await;
                 api.dispatch(Request::CancelOp { op }).await.unwrap();
                 return;
             }

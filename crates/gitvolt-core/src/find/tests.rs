@@ -258,13 +258,14 @@ async fn locates_commits_beyond_the_window() {
 async fn an_ambiguous_short_hash_is_reported_not_picked() {
     let r = TestRepo::new();
     r.commit("c1");
-    // Loose commits enough for two to share a 4-hex-digit prefix, written in one process.
-    let dir = tempfile::tempdir().unwrap();
+    // Loose commits enough for two to share a 4-hex-digit prefix, written in one process. Their
+    // files go by short relative names: 2000 temp-dir paths overrun Windows' 32K command line.
+    let dir = r.root().join("o");
+    std::fs::create_dir(&dir).unwrap();
     let files: Vec<String> = (0..2000)
         .map(|i| {
-            let p = dir.path().join(format!("{i}"));
-            std::fs::write(&p, format!("tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@example.com> 0 +0000\ncommitter A <a@example.com> 0 +0000\n\nc{i}\n")).unwrap();
-            p.to_string_lossy().into_owned()
+            std::fs::write(dir.join(format!("{i}")), format!("tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@example.com> 0 +0000\ncommitter A <a@example.com> 0 +0000\n\nc{i}\n")).unwrap();
+            format!("../o/{i}")
         })
         .collect();
     let mut args = vec!["hash-object", "-t", "commit", "-w"];

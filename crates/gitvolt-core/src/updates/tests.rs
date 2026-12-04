@@ -396,7 +396,11 @@ async fn a_deb_installs_through_pkexec_then_restarts_the_installed_binary() {
     assert_eq!(s.updates.install().await.unwrap(), InstallOutcome::Installed);
     let ran = s.runner.ran.lock().unwrap().clone();
     assert_eq!(ran.len(), 1);
-    assert_eq!(ran[0].display(), format!("pkexec apt install -y {}", s.dir.path().join("updates").join(DEB).display()));
+    let file = s.dir.path().join("updates").join(DEB);
+    assert_eq!(
+        ran[0].display(),
+        format!("pkexec apt install -y {}", super::install::quote(&file.display().to_string()))
+    );
     assert_eq!(ran[0].cwd, None);
     assert!(matches!(s.updates.state(), UpdateState::Installed { .. }));
     s.updates.restart().unwrap();

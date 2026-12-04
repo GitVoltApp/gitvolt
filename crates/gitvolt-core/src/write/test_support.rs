@@ -33,6 +33,17 @@ pub(crate) async fn open_at(api: &Api, dir: &Path) -> u32 {
     api.dispatch(Request::OpenRepo { path: dir.display().to_string() }).await.unwrap()["id"].as_u64().unwrap() as u32
 }
 
+/// Once `path` exists (a script's "got here" marker), within 30 s: a test acts when git's
+/// child has reached a point, where a fixed wait falls short on a loaded machine. (Here, not in
+/// `testing`: a change there rebuilds every cached fixture.)
+pub(crate) async fn appears(path: &Path) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !path.exists() {
+        assert!(tokio::time::Instant::now() < deadline, "{} never appeared", path.display());
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 /// The worktree as requests name it (canonical).
 pub(crate) fn wt(dir: &Path) -> String {
     crate::platform::fs::canonicalize(dir).unwrap().display().to_string()

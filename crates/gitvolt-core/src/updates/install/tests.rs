@@ -32,6 +32,9 @@ fn reads_the_kind_from_the_file_beside_the_binary() {
     assert_eq!(serde_json::to_value(InstallKind::Unpackaged).unwrap(), "none");
 }
 
+/// The Linux and macOS packages' commands; their paths are Unix ones (`/home/u/...` isn't absolute
+/// on Windows).
+#[cfg(unix)]
 #[test]
 fn builds_each_kinds_install_command() {
     let deb = Path::new("/home/u/.cache/gitvolt/updates/GitVolt_0.3.0_amd64.deb");
@@ -62,13 +65,6 @@ fn builds_each_kinds_install_command() {
         "sudo pacman -U /home/u/.cache/gitvolt/updates/GitVolt-0.3.0-1-x86_64.pkg.tar.zst"
     );
 
-    let exe = Path::new(r"C:\Users\u\AppData\Local\gitvolt\updates\GitVolt_0.3.0_x64-setup.exe");
-    let c = install_command(InstallKind::Nsis, exe, None).unwrap();
-    assert_eq!((c.program.as_str(), c.args.len()), (exe.to_str().unwrap(), 0));
-    let msi = Path::new(r"C:\Users\u\AppData\Local\gitvolt\updates\GitVolt_0.3.0_x64.msi");
-    let c = install_command(InstallKind::Msi, msi, None).unwrap();
-    assert_eq!((c.program.as_str(), c.args.clone()), ("msiexec", vec!["/i".to_string(), msi.to_str().unwrap().into()]));
-    assert_eq!(manual_command(InstallKind::Msi, msi), None);
     assert_eq!(install_command(InstallKind::Unpackaged, deb, None), None);
 
     let dmg = Path::new("/Users/u/Library/Caches/GitVolt/updates/GitVolt_0.3.0_aarch64.dmg");
@@ -87,6 +83,19 @@ fn builds_each_kinds_install_command() {
     );
 }
 
+#[test]
+fn builds_the_windows_installers_commands() {
+    let exe = Path::new(r"C:\Users\u\AppData\Local\gitvolt\updates\GitVolt_0.3.0_x64-setup.exe");
+    let c = install_command(InstallKind::Nsis, exe, None).unwrap();
+    assert_eq!((c.program.as_str(), c.args.len()), (exe.to_str().unwrap(), 0));
+    let msi = Path::new(r"C:\Users\u\AppData\Local\gitvolt\updates\GitVolt_0.3.0_x64.msi");
+    let c = install_command(InstallKind::Msi, msi, None).unwrap();
+    assert_eq!((c.program.as_str(), c.args.clone()), ("msiexec", vec!["/i".to_string(), msi.to_str().unwrap().into()]));
+    assert_eq!(manual_command(InstallKind::Msi, msi), None);
+    assert_eq!(install_command(InstallKind::Unpackaged, msi, None), None);
+}
+
+#[cfg(unix)]
 #[test]
 fn an_rpm_installs_with_dnf_else_zypper_else_rpm() {
     let rpm = Path::new("/home/u/.cache/gitvolt/updates/GitVolt-0.3.0-1.x86_64.rpm");
@@ -290,6 +299,7 @@ fn a_path_with_spaces_or_quotes_is_quoted_for_the_shell() {
     );
 }
 
+#[cfg(not(windows))]
 #[test]
 fn relaunch_waits_for_this_process_then_starts_the_installed_binary() {
     let c = relaunch_command(Path::new("/usr/share/GitVolt/gitvolt"), 4242);
@@ -315,4 +325,9 @@ fn on_windows_powershell_waits_for_this_process_and_the_path_stays_a_literal() {
     );
     let curly = windows_relaunch_command(Path::new("C:\\it\u{2019}s\\gitvolt.exe"), 1);
     assert!(curly.args[3].ends_with("'C:\\it\u{2019}\u{2019}s\\gitvolt.exe'"), "{}", curly.args[3]);
+    #[cfg(windows)]
+    {
+        let exe = Path::new(r"C:\GitVolt\gitvolt.exe");
+        assert_eq!(relaunch_command(exe, 1), windows_relaunch_command(exe, 1), "relaunch_command, on Windows");
+    }
 }

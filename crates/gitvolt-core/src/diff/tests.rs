@@ -208,14 +208,17 @@ async fn wip_lists_diff_only_the_sides_status_lists() {
     );
 }
 
-/// The unstaged diff names the tracked paths status found changed (literally: `*` is a file
-/// name here), not the whole worktree, so the 200 stat-dirty files beside them aren't re-read;
-/// and under a permit it refreshes like a terminal's `git diff`, listing no phantom.
+/// The unstaged diff names the tracked paths status found changed (literally: `many/f1[0-9].txt`
+/// is a file name here, not a glob of ten of the others), not the whole worktree, so the 200
+/// stat-dirty files beside them aren't re-read; and under a permit it refreshes like a terminal's
+/// `git diff`, listing no phantom.
 #[tokio::test]
 async fn the_unstaged_diff_covers_the_paths_status_found_changed() {
+    // `*` would be the plainest glob, but Windows refuses it in a file name.
+    const GLOB: &str = "many/f1[0-9].txt";
     let r = TestRepo::new();
     r.write("a.txt", "a\n");
-    r.write("*", "star\n");
+    r.write(GLOB, "glob\n");
     for i in 0..200 {
         r.write(&format!("many/f{i}.txt"), "same\n");
     }
@@ -226,7 +229,7 @@ async fn the_unstaged_diff_covers_the_paths_status_found_changed() {
         let f = std::fs::File::options().write(true).open(wt.join(format!("many/f{i}.txt"))).unwrap();
         f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(300)).unwrap();
     }
-    r.write("*", "changed\n");
+    r.write(GLOB, "changed\n");
     let log = Arc::new(CommandLog::new(100));
     let cli = GitCli::new(log.clone()).with_env(isolated_git_env());
     let entries = status(&cli, &wt).await.unwrap();
@@ -234,12 +237,12 @@ async fn the_unstaged_diff_covers_the_paths_status_found_changed() {
     let permit = RefreshPermit::try_read(&gate).unwrap();
     let since = log.next_id();
     let (_, unstaged) = wip_lists(&repo, &cli, &wt, entries, &HashMap::new(), Some(&permit)).await.unwrap();
-    assert_eq!(unstaged.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["*"]);
+    assert_eq!(unstaged.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), [GLOB]);
     let diffs: Vec<Vec<String>> = log.entries().into_iter().filter(|e| e.id >= since).map(|e| e.args).collect();
     assert_eq!(diffs.len(), 1, "{diffs:?}");
     assert_eq!(
         diffs[0].iter().skip_while(|a| *a != "--").cloned().collect::<Vec<_>>(),
-        ["--", "*"],
+        ["--", GLOB],
         "only the changed path"
     );
     assert!(
@@ -249,7 +252,7 @@ async fn the_unstaged_diff_covers_the_paths_status_found_changed() {
     );
     assert!(
         r.git(&["diff-files", "--name-only"]).lines().count() == 201,
-        "the stat-dirty files weren't read: still stat-dirty, beside `*`"
+        "the stat-dirty files weren't read: still stat-dirty, beside the glob-named file"
     );
 }
 

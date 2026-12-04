@@ -4,7 +4,7 @@ use crate::error::GbErrorKind;
 use crate::events::AppEvent;
 use crate::testing::{TestRepo, fixtures};
 use crate::write::irebase::run::tests::{picks, set, stay};
-use crate::write::test_support::{api, call, open, wt};
+use crate::write::test_support::{api, appears, call, open, wt};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
@@ -13,7 +13,8 @@ use std::time::Duration;
 /// Reads the payload, notes `GPG_TTY`, and prints a status line and a signature as gpg does.
 const SIGNS: &str = "cat >/dev/null; echo \"$GPG_TTY\" > \"$(dirname \"$0\")/tty\"; printf '\\n[GNUPG:] SIG_CREATED D 1 8 00 1 X\\n' >&2; printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nZmFrZQ==\\n-----END PGP SIGNATURE-----\\n'";
 const FAILS: &str = "cat >/dev/null; echo 'gpg: signing failed: No pinentry' >&2; exit 2";
-const BLOCKS: &str = "exec sleep 600";
+/// Hangs, once it has said so (`blocked` beside it): a test cancels only once git is waiting on it.
+const BLOCKS: &str = "touch \"$(dirname \"$0\")/blocked\"; exec sleep 600";
 
 struct Signer {
     dir: tempfile::TempDir,
@@ -34,6 +35,12 @@ impl Signer {
         std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
         crate::platform::fs::set_mode(&p, 0o755).unwrap();
         r.git(&["config", "gpg.program", p.to_str().unwrap()]);
+    }
+
+    /// Once a [`BLOCKS`] signer hangs: by then git has done everything before the signature
+    /// (a loaded machine can take longer than any fixed wait to get there).
+    async fn blocked(&self) {
+        appears(&self.dir.path().join("blocked")).await;
     }
 
     fn tty(&self) -> String {
@@ -165,7 +172,7 @@ async fn a_hung_signer_at_continue_cancels_to_the_same_pause() {
             break op;
         }
     };
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    signer.blocked().await;
     assert!(!run.is_finished(), "the signer holds it");
     api.dispatch(Request::CancelOp { op }).await.unwrap();
     let e = tokio::time::timeout(Duration::from_secs(10), run).await.expect("a cancel ends it").unwrap().unwrap_err();
@@ -296,9 +303,10 @@ fn signs_then(n: u32, then: &str) -> String {
     )
 }
 
-/// Runs `send` and cancels its op once it's under way; the write's error.
+/// Runs `send` and cancels its op once `signer` hangs; the write's error.
 async fn cancelled(
     api: &Arc<crate::api::Api>,
+    signer: &Signer,
     send: impl std::future::Future<Output = Result<Value, crate::error::GbError>> + Send + 'static,
 ) -> crate::error::GbError {
     let mut rx = api.subscribe();
@@ -308,7 +316,7 @@ async fn cancelled(
             break op;
         }
     };
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    signer.blocked().await;
     assert!(!run.is_finished(), "the signer holds it");
     api.dispatch(Request::CancelOp { op }).await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), run).await.expect("a cancel ends it").unwrap().unwrap_err()
@@ -391,7 +399,7 @@ async fn a_cancelled_pick_after_a_same_second_commit_of_the_same_author_isnt_dro
     let out = call(&api, "interactiveRebase", json!({ "repo": id, "worktree": wt(r.path()), "branch": "topic", "base": "main", "expect": p["expect"], "rows": rows, "chips": stay(&p) })).await.unwrap();
     assert_eq!(out["outcome"]["status"], "stopped", "{out}");
     let (a2, dir) = (api.clone(), r.path().to_path_buf());
-    assert_eq!(cancelled(&api, async move { cont(&a2, id, &dir).await }).await.kind, GbErrorKind::Cancelled);
+    assert_eq!(cancelled(&api, &signer, async move { cont(&a2, id, &dir).await }).await.kind, GbErrorKind::Cancelled);
     assert_eq!(r.git(&["log", "-1", "--format=%s"]), "f1");
     assert_eq!(
         r.git(&["log", "-1", "--format=%an %ad", "HEAD"]),
@@ -473,7 +481,7 @@ async fn a_cancelled_retagged_continue_puts_the_pick_back() {
         )
         .await
     };
-    assert_eq!(cancelled(&api, send).await.kind, GbErrorKind::Cancelled);
+    assert_eq!(cancelled(&api, &signer, send).await.kind, GbErrorKind::Cancelled);
     assert!(rebasing(&r));
     let both = format!("{}{}", state(&r, "git-rebase-todo"), state(&r, "done"));
     assert!(!both.lines().any(|l| l.starts_with("edit ")), "no stray edit: {both}");

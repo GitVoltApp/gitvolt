@@ -174,7 +174,11 @@ async fn a_burst_of_lost_events_runs_two_rescans_spaced_from_the_end_of_the_firs
     // Started at once, the next would be due `RESCAN_INTERVAL` after the first started.
     tokio::time::sleep_until(start + slow + RESCAN_INTERVAL - Duration::from_millis(300)).await;
     assert_eq!(rescans(), 1, "{:?}", ran_after(&api, m));
-    tokio::time::sleep_until(start + slow + RESCAN_INTERVAL + Duration::from_millis(1200)).await;
+    // Then it runs (its two status reads can take seconds on a loaded machine).
+    let due = start + slow + RESCAN_INTERVAL + Duration::from_secs(5);
+    while rescans() < 2 && Instant::now() < due {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert_eq!(rescans(), 2, "{:?}", ran_after(&api, m));
     tokio::time::sleep(slow + RESCAN_INTERVAL).await;
     assert_eq!(rescans(), 2, "{:?}", ran_after(&api, m));

@@ -574,7 +574,11 @@ async fn an_outside_abort_reset_and_new_commit_isnt_a_completion() {
 async fn a_cancelled_rebase_is_aborted_and_the_autostash_comes_back() {
     let r = TestRepo::new();
     fixtures::stack(&r);
-    r.hook("post-commit", "#!/bin/sh\nsleep 0.5\n");
+    // The Cancel lands in the hook, where git holds no lock: Windows has no SIGTERM, so a kill
+    // mid-write can leave a `.lock` behind, and the abort fails on it (a fixed wait missed the
+    // hook on a loaded machine).
+    let hooked = r.root().join("hooked");
+    r.hook("post-commit", &format!("#!/bin/sh\ntouch {}\nsleep 5\n", crate::platform::fs::to_git_path(&hooked)));
     r.write("file_0.txt", "dirty\n");
     let tip = r.git(&["rev-parse", "feature/c"]);
     let (api, data) = api();
@@ -588,9 +592,10 @@ async fn a_cancelled_rebase_is_aborted_and_the_autostash_comes_back() {
             break op;
         }
     };
-    tokio::time::sleep(Duration::from_millis(700)).await;
+    crate::write::test_support::appears(&hooked).await;
     api.dispatch(Request::CancelOp { op }).await.unwrap();
-    assert_eq!(run.await.unwrap().unwrap_err().kind, crate::error::GbErrorKind::Cancelled);
+    let e = run.await.unwrap().unwrap_err();
+    assert_eq!(e.kind, crate::error::GbErrorKind::Cancelled, "{e:?}");
     assert_eq!(crate::in_progress::read(r.path()).unwrap(), None, "aborted, not paused");
     assert_eq!(r.git(&["rev-parse", "feature/c"]), tip);
     assert_eq!(r.git(&["branch", "--show-current"]), "feature/c");
