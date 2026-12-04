@@ -528,12 +528,25 @@ pub(crate) fn message_fields(
     window: &Window,
     cx: &App,
 ) -> Div {
+    message_fields_sized(summary, description, rows, false, window, cx)
+}
+
+/// `message_fields`; `fill`: the box takes the height it's given, its description what's left, `rows` its least (the
+/// details panel's editor, as tall as its split).
+pub(crate) fn message_fields_sized(
+    summary: &Entity<crate::ui::input::TextInput>,
+    description: &Entity<crate::ui::input::TextInput>,
+    rows: usize,
+    fill: bool,
+    window: &Window,
+    cx: &App,
+) -> Div {
     let focused = summary.read(cx).is_focused(window) || description.read(cx).is_focused(window);
     let n = summary.read(cx).text().chars().count();
     div()
         .flex()
         .flex_col()
-        .flex_none()
+        .map(|d| if fill { d.flex_1().min_h_0() } else { d.flex_none() })
         .border_1()
         .border_color(if focused { theme::focus_outline() } else { theme::wip_input_border() })
         .rounded(px(6.))
@@ -570,8 +583,10 @@ pub(crate) fn message_fields(
         )
         .child(
             div()
-                .flex_none()
-                .h(px(rows as f32 * LINE_H + 10.))
+                .map(|d| {
+                    let h = px(rows as f32 * LINE_H + 10.);
+                    if fill { d.flex_1().min_h(h) } else { d.flex_none().h(h) }
+                })
                 .pt(px(2.))
                 .pb(px(8.))
                 .px(px(8.))

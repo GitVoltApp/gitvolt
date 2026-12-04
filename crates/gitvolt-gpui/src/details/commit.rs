@@ -578,14 +578,17 @@ fn message_editor(e: &MessageEdit, repo: u32, window: &Window, cx: &mut Context<
     use crate::ui::controls::{ButtonKind, button};
     let can = !e.busy && !e.summary.read(cx).text().trim().is_empty();
     // The commit box's one text box; the description from two lines, growing to eight (`.head-message-editor`).
+    // Dragged taller, it fills the section: the description takes what the split gives, its rows the least.
     let rows = crate::commit_box::grown_rows(e.body.read(cx), 2, 8);
     div()
         .flex()
         .flex_col()
+        .flex_1()
+        .min_h_0()
         .gap(px(6.))
         .mb(px(8.))
         .p(px(2.))
-        .child(crate::commit_box::message_fields(&e.summary, &e.body, rows, window, cx))
+        .child(crate::commit_box::message_fields_sized(&e.summary, &e.body, rows, true, window, cx))
         .when_some(e.upstream.clone(), |d, u| {
             d.child(
                 div()

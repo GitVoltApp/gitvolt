@@ -37,5 +37,10 @@
 .commit-details:has(.head-message-editor) { min-height: max-content; }
 .head-message-editor .commit-description { min-height: calc(2lh + 10px); }
 .head-message-editor { display: flex; flex-direction: column; gap: 6px; }
+/* Dragged taller, the editor fills the section: the description takes what the split gives, from its two lines. */
+.commit-message.message-box:has(> .head-message-editor) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.head-message-editor { flex: 1; }
+.head-message-editor .commit-fields { flex: 1; }
+.head-message-editor .commit-description { flex: 1; max-height: none; }
 .head-message-note { margin: 0; color: var(--status-modified); font-size: 12px; }
 .head-message-actions { display: flex; justify-content: flex-end; gap: 6px; }
