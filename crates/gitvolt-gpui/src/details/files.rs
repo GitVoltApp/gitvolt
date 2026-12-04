@@ -18,13 +18,14 @@ const BUSY_DELAY_MS: u64 = 150;
 /// How long a pasted folder waits for its list to have all its files (web: `REVEAL_WAIT_MS`).
 const REVEAL_WAIT: Duration = Duration::from_secs(10);
 
-/// A folder to show in the file list from outside it (a pasted path, web: `files/reveal.ts`): `list` is the commit whose
-/// files show it, or `worktree` for the WIP row's.
+/// A file or folder to show in the file list from outside it (a pasted path, web: `files/reveal.ts`): `list` is the
+/// commit whose files show it, or `worktree` for the WIP row's. A folder takes the cursor; a file is only shown.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Reveal {
     pub(crate) path: String,
     pub(crate) list: String,
     pub(crate) at: std::time::Instant,
+    pub(crate) folder: bool,
 }
 
 /// The key cursor in the list.
@@ -433,7 +434,15 @@ impl GitVolt {
         if !ready {
             return;
         }
-        if files.reveal_folder(&want.path) {
+        if !want.folder {
+            // The Unstaged row before the Staged one, as a folder's.
+            let rows = files.changes.iter().enumerate().filter(|(_, c)| c.path.as_ref() == want.path);
+            let staged =
+                |i: usize| files.wip.as_ref().is_some_and(|w| w.scope_of(i) != crate::wip::Which::Unstaged.scope());
+            if let Some(i) = rows.map(|(i, _)| i).min_by_key(|i| staged(*i)) {
+                files.reveal(i);
+            }
+        } else if files.reveal_folder(&want.path) {
             tab.keys = KeyArea::Files;
             tab.side.keys = None;
         }
@@ -526,6 +535,7 @@ impl GitVolt {
     pub(crate) fn toggle_all_files(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         tab.all_files = !tab.all_files;
+        tab.all_files_restore = None;
         let (repo, on) = (tab.id, tab.all_files);
         let Some(files) = tab.files.as_mut() else { return };
         if !on {
@@ -715,18 +725,8 @@ impl GitVolt {
         }
     }
 
-    /// A parent's id: selects its commit, or says it isn't loaded.
+    /// A parent's id: selects its commit (unfolding what of the branch preset hides it), or says it isn't loaded.
     pub(crate) fn go_to_commit(&mut self, sha: SharedString, cx: &mut Context<Self>) {
-        let at = self.tabs.get(self.active).and_then(|t| t.graph.as_ref()?.by_sha.get(sha.as_ref()).copied());
-        match at {
-            Some(at) => {
-                if let Some(tab) = self.tabs.get_mut(self.active) {
-                    tab.history = None;
-                    tab.diff = None;
-                }
-                self.select(at, cx);
-            }
-            None => self.show_toast("Not in the loaded history", cx),
-        }
+        self.go_to_sha(&sha, cx);
     }
 }

@@ -42,6 +42,32 @@ pub(crate) struct MdPane {
     _events: Subscription,
 }
 
+thread_local! {
+    /// One path shows its source whatever the picks say, until another file shows or a view is picked: a file just made
+    /// (it's to be typed into) or a pasted path with lines (web: `markdownOverride.ts`). The app-wide picks stay.
+    static SOURCE_FOR: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `path` shows Source (a Markdown file) or its text (a CSV or TSV file) for now.
+pub(crate) fn show_source_for(path: &str) {
+    SOURCE_FOR.with(|s| *s.borrow_mut() = Some(path.to_string()));
+}
+
+/// Whether `path` is the one showing its source whatever the picks say.
+pub(crate) fn source_for(path: &str) -> bool {
+    SOURCE_FOR.with(|s| s.borrow().as_deref() == Some(path))
+}
+
+/// The override ends: `shown` is another file now (`None`: a view was picked).
+pub(crate) fn end_source_for(shown: Option<&str>) {
+    SOURCE_FOR.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.as_deref().is_some_and(|p| Some(p) != shown) {
+            *s = None;
+        }
+    });
+}
+
 pub(crate) fn is_markdown_path(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     match name.rsplit_once('.') {
@@ -105,14 +131,14 @@ impl GitVolt {
     pub(crate) fn sync_markdown(&mut self, cx: &mut Context<Self>) {
         let (params, reading, measure) = self.reading_params();
         let (api, rt, retired) = (self.api.clone(), self.rt.clone(), self.retired_images.clone());
-        let pick_source = self.prefs["markdownView"] == "source";
+        let picked_source = self.prefs["markdownView"] == "source";
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let (id, worktree) = (tab.id, tab.worktree.clone());
         let by_sha: Rc<Vec<String>> =
             Rc::new(tab.graph.as_ref().map_or(Vec::new(), |g| g.by_sha.keys().map(|k| k.to_string()).collect()));
         let forge = tab.forge.kind.map(|k| (crate::forge::mrview::link_env(tab), k));
         let Some(diff) = tab.diff.as_mut() else { return };
-        diff.markdown = if pick_source { MdPick::Source } else { MdPick::Rendered };
+        diff.markdown = if picked_source || source_for(&diff.file.path) { MdPick::Source } else { MdPick::Rendered };
         if !is_markdown(&diff.file) || diff.markdown != MdPick::Rendered {
             return;
         }
@@ -234,14 +260,7 @@ impl GitVolt {
     fn on_md_event(&mut self, e: &MdEvent, cx: &mut Context<Self>) {
         match e {
             MdEvent::OpenFile { path, commit, anchor } => {
-                let at = if commit == "worktree" { None } else { Some(commit.clone()) };
-                match at {
-                    Some(sha) => self.open_path_at(path, &sha, false, cx),
-                    None => self.open_worktree_file(path, cx),
-                }
-                if let Some(diff) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut()) {
-                    diff.md_anchor = anchor.clone();
-                }
+                self.open_file_checked(path, commit, anchor.clone(), cx);
             }
             MdEvent::ShowCommit { sha } => self.go_to_sha_place(sha, cx),
             MdEvent::OpenMr { number, web_url } => self.forge_open_or_browse(*number, web_url.clone(), cx),
@@ -324,6 +343,7 @@ impl GitVolt {
     }
 
     fn pick_markdown(&mut self, pick: MdPick, cx: &mut Context<Self>) {
+        end_source_for(None);
         self.prefs["markdownView"] = serde_json::json!(if pick == MdPick::Rendered { "rendered" } else { "source" });
         self.save_layout();
         self.with_diff(cx, |d| d.markdown = pick);

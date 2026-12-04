@@ -234,7 +234,8 @@ impl GitVolt {
                 }
                 self.select(at, cx);
             }
-            None => self.show_toast("Not in the loaded history", cx),
+            // The branch preset may hide it: what hides it unfolds.
+            None => self.reveal_commit(sha.to_string(), None, false, "Not in the loaded history".into(), cx),
         }
     }
 

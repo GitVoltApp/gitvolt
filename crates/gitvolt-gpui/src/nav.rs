@@ -130,15 +130,16 @@ fn file_commit(tab: &crate::app::Tab, d: &crate::diff::view::DiffState) -> Optio
 }
 
 impl GitVolt {
-    fn md_rendered_pick(&self) -> bool {
-        self.prefs["markdownView"] != "source"
+    /// Whether a Markdown file at `path` shows rendered: the pick, unless it's the file showing Source for now.
+    fn md_rendered_for(&self, path: &str) -> bool {
+        self.prefs["markdownView"] != "source" && !crate::md::files::source_for(path)
     }
 
     /// The open file's place, when it's in File View.
     fn open_file_place(&self, tab: &crate::app::Tab) -> Option<Place> {
         let d = tab.diff.as_ref().filter(|d| d.view == ViewKind::File)?;
         let commit = file_commit(tab, d)?;
-        let rendered = crate::md::files::is_markdown(&d.file) && self.md_rendered_pick();
+        let rendered = crate::md::files::is_markdown(&d.file) && self.md_rendered_for(&d.file.path);
         Some(Place::File { path: d.file.path.to_string(), commit, rendered, scroll: 0. })
     }
 
@@ -211,6 +212,10 @@ impl GitVolt {
         if now == tab.nav.seen {
             return;
         }
+        // Another file shown ends a file's Source for now.
+        if let Some(d) = tab.diff.as_ref() {
+            crate::md::files::end_source_for(Some(&d.file.path));
+        }
         let prev = tab.nav.seen.clone();
         let place = now
             .as_ref()
@@ -230,7 +235,7 @@ impl GitVolt {
     /// A file opened by name (a pasted path, a link, the palette): a place of its own, recorded before it opens, never
     /// in the place of the one open (web: `openFileAt`'s `record`).
     pub(crate) fn record_file_place(&mut self, path: &str, commit: &str) {
-        let rendered = crate::md::files::is_markdown_path(path) && self.md_rendered_pick();
+        let rendered = crate::md::files::is_markdown_path(path) && self.md_rendered_for(path);
         self.record_place(
             Place::File { path: path.to_string(), commit: commit.to_string(), rendered, scroll: 0. },
             false,
@@ -268,10 +273,47 @@ impl GitVolt {
             }
             h
         });
+        self.nav_step(dir, cx);
+    }
+
+    /// The next place in `dir` that can still be shown. A file is looked for first: one gone from its commit or the
+    /// working tree says so and is stepped past (web: `openFileAt`).
+    fn nav_step(&mut self, dir: i8, cx: &mut Context<Self>) {
         loop {
-            let Some(next) = self.tabs.get(self.active).and_then(|t| step(&t.nav, dir)) else { return };
+            let Some(tab) = self.tabs.get(self.active) else { return };
+            let Some(next) = step(&tab.nav, dir) else { return };
             let at = next.cursor.expect("a step lands on a place");
             let place = next.places[at].clone();
+            if let Place::File { path, commit, .. } = &place
+                && (commit == "worktree" || self.in_graph(commit))
+                && let Some(probe) = self.probe_file(path, commit)
+            {
+                let (id, places, cursor) = (tab.id, tab.nav.places.clone(), tab.nav.cursor);
+                cx.spawn(async move |this, cx| {
+                    let there = probe.await.unwrap_or(false);
+                    this.update(cx, |this, cx| {
+                        // Something else moved meanwhile: this step is over.
+                        let Some(tab) = this.tabs.get(this.active) else { return };
+                        if tab.id != id || tab.nav.places != places || tab.nav.cursor != cursor {
+                            return;
+                        }
+                        let Place::File { path, commit, .. } = &place else { return };
+                        this.with_nav(|_| next);
+                        if there && this.restore_place(&place, cx) {
+                            this.nav_watch();
+                            return cx.notify();
+                        }
+                        if !there {
+                            this.show_toast(missing_file(path, commit), cx);
+                        }
+                        this.with_nav(|h| drop_at(h, at, dir));
+                        this.nav_step(dir, cx);
+                    })
+                    .ok();
+                })
+                .detach();
+                return;
+            }
             self.with_nav(|_| next);
             if self.restore_place(&place, cx) {
                 // What the restore opened is the current place: watching it adds nothing.
@@ -282,10 +324,71 @@ impl GitVolt {
         }
     }
 
+    /// Whether `path` is there at `commit` (`worktree`: in the working tree), read before a file opens; `None` with
+    /// nothing to ask (a test, no repository tab).
+    pub(crate) fn probe_file(&self, path: &str, commit: &str) -> Option<tokio::task::JoinHandle<bool>> {
+        if cfg!(test) {
+            return None;
+        }
+        let tab = self.tabs.get(self.active).filter(|t| !t.is_open_tab())?;
+        let (api, repo, worktree) = (self.api.clone(), crate::app::core_repo(tab.id), tab.worktree.clone());
+        let (path, commit) = (path.to_string(), commit.to_string());
+        Some(self.rt.spawn(async move {
+            if commit == "worktree" {
+                let kind = api.dispatch(gitvolt_core::api::Request::WorktreePathKind { repo, worktree, path }).await;
+                return kind.is_ok_and(|v| v == "file");
+            }
+            let files = api.dispatch(gitvolt_core::api::Request::TreeFiles { repo, id: commit }).await;
+            files.ok().and_then(|v| serde_json::from_value::<Vec<String>>(v).ok()).is_some_and(|l| l.contains(&path))
+        }))
+    }
+
+    /// A file link's target (a Markdown file's link): looked for first, as Back/Forward's; a place once it opens, at
+    /// `anchor`'s heading if given.
+    pub(crate) fn open_file_checked(
+        &mut self,
+        path: &str,
+        commit: &str,
+        anchor: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if commit != "worktree" && !self.in_graph(commit) {
+            let short: String = commit.chars().take(crate::model::SHORT_SHA).collect();
+            return self.show_toast(format!("{short} isn't in the loaded history"), cx);
+        }
+        let open = move |this: &mut Self, path: &str, commit: &str, cx: &mut Context<Self>| {
+            match commit {
+                "worktree" => this.open_worktree_file(path, cx),
+                sha => this.open_path_at(path, sha, false, cx),
+            }
+            if let Some(diff) = this.tabs.get_mut(this.active).and_then(|t| t.diff.as_mut()) {
+                diff.md_anchor = anchor;
+            }
+        };
+        let Some(probe) = self.probe_file(path, commit) else { return open(self, path, commit, cx) };
+        let id = self.tabs.get(self.active).map(|t| t.id);
+        let (path, commit) = (path.to_string(), commit.to_string());
+        cx.spawn(async move |this, cx| {
+            let there = probe.await.unwrap_or(false);
+            this.update(cx, |this, cx| {
+                if this.tabs.get(this.active).map(|t| t.id) != id {
+                    return;
+                }
+                if there {
+                    open(this, &path, &commit, cx);
+                } else {
+                    this.show_toast(missing_file(&path, &commit), cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Shows `place` again; `false` when it can't be, having said why.
     fn restore_place(&mut self, place: &Place, cx: &mut Context<Self>) -> bool {
         let Some(tab_id) = self.tabs.get(self.active).map(|t| t.id) else { return false };
-        let short = |s: &str| s.chars().take(7).collect::<String>();
+        let short = |s: &str| s.chars().take(crate::model::SHORT_SHA).collect::<String>();
         match place {
             Place::Mr { number, scroll } => {
                 if self.tabs.get(self.active).and_then(|t| t.forge.kind).is_none() {
@@ -312,7 +415,7 @@ impl GitVolt {
                     self.show_toast(format!("{} isn't in the loaded history", short(commit)), cx);
                     return false;
                 }
-                if crate::md::files::is_markdown_path(path) && self.md_rendered_pick() != *rendered {
+                if crate::md::files::is_markdown_path(path) && self.md_rendered_for(path) != *rendered {
                     self.prefs["markdownView"] = serde_json::json!(if *rendered { "rendered" } else { "source" });
                     self.save_layout();
                 }
@@ -338,20 +441,70 @@ impl GitVolt {
     }
 
     /// A pasted path's file, as the web's `runGoto`: in the working tree when this worktree has changes (its WIP row), else
-    /// at its HEAD commit, that commit's details beside it; at `line` if one was given.
-    pub(crate) fn open_pasted_file(&mut self, path: &str, line: Option<u32>, cx: &mut Context<Self>) {
+    /// at its HEAD commit, that commit's details beside it, with View all files on and its row shown in the list; its
+    /// `lines` selected if given, in its source. `note`: said once it's open.
+    pub(crate) fn open_pasted_file(
+        &mut self,
+        path: &str,
+        lines: Option<(u32, u32)>,
+        note: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let commit = pasted_file_commit(tab.graph.as_deref(), &tab.worktree);
+        let wip = commit == "worktree";
+        let was_all = if wip { tab.wip.all_files } else { tab.all_files };
+        // Lines show in the source: a Markdown file's rather than its rendered view, a CSV or TSV file's rather than
+        // its table.
+        if lines.is_some()
+            && (crate::md::files::is_markdown_path(path) || crate::delimited::delimiter_of(path).is_some())
+        {
+            crate::md::files::show_source_for(path);
+        }
         let place = Place::File {
             path: path.to_string(),
-            commit,
-            rendered: crate::md::files::is_markdown_path(path) && self.md_rendered_pick(),
+            commit: commit.clone(),
+            rendered: crate::md::files::is_markdown_path(path) && self.md_rendered_for(path),
             scroll: 0.,
         };
-        if self.restore_place(&place, cx)
-            && let Some(line) = line
-        {
-            self.with_diff(cx, |d| d.pending_line = Some(line.saturating_sub(1)));
+        if !self.restore_place(&place, cx) {
+            return;
+        }
+        if let Some((start, end)) = lines {
+            self.with_diff(cx, |d| {
+                d.pending_line = Some(start.saturating_sub(1));
+                d.pending_select_to = Some(end.saturating_sub(1));
+            });
+        }
+        // View all files, which goes off again once this file closes, unless it's toggled meanwhile.
+        if !was_all {
+            if wip { self.toggle_wip_all_files(cx) } else { self.toggle_all_files(cx) }
+        }
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        if !was_all {
+            tab.all_files_restore = Some(wip);
+        }
+        let id = tab.id;
+        tab.pending_reveal = Some(crate::details::Reveal {
+            path: path.to_string(),
+            list: commit,
+            at: std::time::Instant::now(),
+            folder: false,
+        });
+        self.take_reveal(id);
+        if let Some(note) = note {
+            self.show_toast(note, cx);
+        }
+    }
+
+    /// The open file that turned View all files on closed: it goes off again (web: `restoreAllFilesOnClose`).
+    pub(crate) fn restore_all_files(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active).filter(|t| t.diff.is_none()) else { return };
+        let Some(wip) = tab.all_files_restore.take() else { return };
+        match wip {
+            true if tab.wip.all_files => self.toggle_wip_all_files(cx),
+            false if tab.all_files => self.toggle_all_files(cx),
+            _ => {}
         }
     }
 
@@ -363,8 +516,12 @@ impl GitVolt {
         self.close_mr_view(id, cx);
         self.show_file_commit(&list, cx);
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
-        tab.pending_reveal =
-            Some(crate::details::Reveal { path: path.to_string(), list: list.clone(), at: std::time::Instant::now() });
+        tab.pending_reveal = Some(crate::details::Reveal {
+            path: path.to_string(),
+            list: list.clone(),
+            at: std::time::Instant::now(),
+            folder: true,
+        });
         match list.as_str() {
             "worktree" if !tab.wip.all_files => self.toggle_wip_all_files(cx),
             "worktree" => {}
@@ -408,6 +565,14 @@ impl GitVolt {
         if let Some(row) = row {
             self.select(row, cx);
         }
+    }
+}
+
+/// A file that isn't where a place or a link said: `<path> isn't in <sha>`, or in the working tree.
+fn missing_file(path: &str, commit: &str) -> String {
+    match commit {
+        "worktree" => format!("{path} isn't in the working tree"),
+        sha => format!("{path} isn't in {}", &sha[..crate::model::SHORT_SHA.min(sha.len())]),
     }
 }
 
@@ -504,6 +669,48 @@ mod tests {
         );
         assert_eq!(pasted_file_commit(None, "/w"), "worktree");
     }
+    /// A pasted file with lines: in its source, every file listed and its row shown, until it closes; a View all files
+    /// toggled meanwhile stays as it's left.
+    #[gpui::test]
+    fn a_pasted_file_shows_every_file_until_it_closes_and_its_lines_in_the_source(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.open_pasted_file("docs/guide.md", Some((3, 5)), None, cx);
+                let tab = &v.tabs[0];
+                let d = tab.diff.as_ref().expect("open");
+                assert_eq!((d.file.path.as_ref(), d.view), ("docs/guide.md", ViewKind::File));
+                assert_eq!((d.pending_line, d.pending_select_to), (Some(2), Some(4)));
+                assert!(crate::md::files::source_for("docs/guide.md"), "Source for this file only");
+                assert!(tab.wip.all_files && tab.all_files_restore == Some(true));
+                assert!(tab.pending_reveal.as_ref().is_some_and(|r| r.path == "docs/guide.md" && !r.folder));
+                assert!(matches!(tab.nav.places.last(), Some(Place::File { rendered: false, .. })));
+                v.tabs[0].diff = None;
+                v.restore_all_files(cx);
+                assert!(!v.tabs[0].wip.all_files, "off again once it closes");
+                // Toggled off and on again while it's open: left on.
+                v.open_pasted_file("src/a.rs", None, None, cx);
+                v.toggle_wip_all_files(cx);
+                v.toggle_wip_all_files(cx);
+                v.tabs[0].diff = None;
+                v.restore_all_files(cx);
+                assert!(v.tabs[0].wip.all_files);
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_files_source_for_now_ends_when_another_shows_or_a_view_is_picked() {
+        crate::md::files::show_source_for("notes.md");
+        crate::md::files::end_source_for(Some("notes.md"));
+        assert!(crate::md::files::source_for("notes.md"), "itself shown again");
+        crate::md::files::end_source_for(Some("other.md"));
+        assert!(!crate::md::files::source_for("notes.md"));
+        crate::md::files::show_source_for("t.csv");
+        crate::md::files::end_source_for(None);
+        assert!(!crate::md::files::source_for("t.csv"));
+    }
+
     fn mr(number: u64) -> Place {
         Place::Mr { number, scroll: 0. }
     }

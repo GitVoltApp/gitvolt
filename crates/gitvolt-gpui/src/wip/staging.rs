@@ -145,6 +145,10 @@ impl GitVolt {
             return;
         };
         tab.open_after_wip = None;
+        // Made to be typed into: a Markdown file in Source, a CSV or TSV file as text, whatever the picks are.
+        if crate::md::files::is_markdown_path(&path) || crate::delimited::delimiter_of(&path).is_some() {
+            crate::md::files::show_source_for(&path);
+        }
         self.open_change_as_file(file, cx);
     }
 
@@ -546,6 +550,7 @@ impl GitVolt {
     pub(crate) fn toggle_wip_all_files(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         tab.wip.all_files = !tab.wip.all_files;
+        tab.all_files_restore = None;
         let (repo, on) = (tab.id, tab.wip.all_files);
         if on {
             self.read_worktree_paths(repo, cx);

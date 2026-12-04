@@ -553,6 +553,7 @@ impl Render for GitVolt {
         crate::media::install::frame_start();
         crate::ui::begin_frame(window, cx);
         self.nav_watch();
+        self.restore_all_files(cx);
         self.reread_shown_contents(cx);
         self.older_viewport(cx);
         self.forge_sync_poller(cx);

@@ -339,7 +339,9 @@ impl GitVolt {
 
     /// Whether the rendered view or the table is what the open file shows by the picks (web: `DiffTextBody`'s `away`).
     fn source_waits(&self, diff: &DiffState) -> bool {
-        let markdown = crate::md::files::is_markdown(&diff.file) && self.prefs["markdownView"] != "source";
+        let markdown = crate::md::files::is_markdown(&diff.file)
+            && self.prefs["markdownView"] != "source"
+            && !crate::md::files::source_for(&diff.file.path);
         let table = crate::delimited::delimiter_for(&diff.file, diff.view).is_some() && !diff.table_source;
         markdown || table
     }

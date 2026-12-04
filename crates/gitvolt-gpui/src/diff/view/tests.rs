@@ -526,6 +526,20 @@ fn a_diff_opens_with_its_first_change_centred_and_scroll_stays_in_range() {
 }
 
 #[test]
+fn pasted_lines_are_selected_from_the_first_ones_start_with_the_caret_there() {
+    let text: String = (0..60).map(|i| format!("line {i}\n")).collect();
+    let mut d = state(&text, &text);
+    d.view = ViewKind::File;
+    d.relayout();
+    (d.pending_line, d.pending_select_to) = (Some(11), Some(19));
+    d.ensure_layout(600., 180.);
+    assert_eq!(d.cursor, 11);
+    let sel = d.selection.expect("selected");
+    assert_eq!((sel.head, sel.anchor), (TextPos { row: 11, byte: 0 }, TextPos { row: 19, byte: "line 19".len() }));
+    assert_eq!((d.pending_line, d.pending_select_to), (None, None));
+}
+
+#[test]
 fn folding_a_line_in_file_view_takes_out_what_is_under_it() {
     let mut d = state("x", "a {\n    b\n    c\n}");
     d.view = ViewKind::File;

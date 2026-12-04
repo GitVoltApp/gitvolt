@@ -7,6 +7,7 @@ use super::{
 use crate::app::GitVolt;
 use crate::model::{Chip, Ghost};
 use crate::ui::menu::{self, MenuRow, OpenOptions};
+use gitvolt_core::api::Request;
 use gpui::prelude::*;
 use gpui::*;
 use serde_json::{Value, json};
@@ -188,6 +189,91 @@ impl GitVolt {
             tab.reveal = None;
             self.reload(repo, cx);
         }
+    }
+
+    /// Selects commit `sha` in the active tab's graph, also when the branch preset hides it: the collapsed run, folded
+    /// merge or hidden branch holding it unfolds for the session, and it's selected once the graph has reloaded (web:
+    /// `presets/reveal.ts`, `loadCommit`). Below the loaded window, `deep` (the window that holds it) loads first.
+    /// `record`: a place for Back and Forward. `missing`: what's said when it can't be shown.
+    pub(crate) fn reveal_commit(
+        &mut self,
+        sha: String,
+        deep: Option<u32>,
+        record: bool,
+        missing: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.in_graph(&sha) {
+            return if record { self.go_to_sha_place(&sha, cx) } else { self.go_to_sha(&sha, cx) };
+        }
+        let Some(tab) = self.tabs.get(self.active).filter(|t| !t.is_open_tab()) else { return };
+        let (repo, worktree) = (tab.id, tab.worktree.clone());
+        let limit = self.graph_limit(repo);
+        let (view, pin) = self.graph_options(repo);
+        let api = self.api.clone();
+        let (asked, hidden) = (sha.clone(), view.is_some());
+        let owner = self.rt.spawn(async move {
+            let view = view?;
+            let active = (!worktree.is_empty()).then_some(worktree);
+            let req = Request::GraphHiddenOwner {
+                repo: crate::app::core_repo(repo),
+                limit: Some(limit),
+                pin,
+                active,
+                view,
+                sha: asked,
+            };
+            api.dispatch(req).await.ok()?.as_str().map(str::to_string)
+        });
+        cx.spawn(async move |this, cx| {
+            let key = if hidden && !cfg!(test) { owner.await.ok().flatten() } else { None };
+            this.update(cx, |this, cx| {
+                if this.tabs.get(this.active).is_none_or(|t| t.id != repo) {
+                    return;
+                }
+                if let Some(key) = key {
+                    let Some(tab) = this.tabs.get_mut(this.active) else { return };
+                    let k = expand_key(&key);
+                    if !tab.expanded.contains(&k) {
+                        tab.expanded.push(k);
+                    }
+                    tab.reveal = None;
+                    this.reload(repo, cx);
+                    return this.after_graph(repo, move |v, cx| match v.in_graph(&sha) {
+                        true if record => v.go_to_sha_place(&sha, cx),
+                        true => v.go_to_sha(&sha, cx),
+                        false => v.show_toast(missing, cx),
+                    });
+                }
+                match deep.filter(|d| *d > limit) {
+                    Some(d) => {
+                        this.load_deep(repo, d, None, cx);
+                        this.after_graph(repo, move |v, cx| {
+                            if v.in_graph(&sha) {
+                                return if record { v.go_to_sha_place(&sha, cx) } else { v.go_to_sha(&sha, cx) };
+                            }
+                            v.reveal_commit(sha, None, record, missing, cx);
+                        });
+                    }
+                    None => this.show_toast(missing, cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `then` once tab `repo`'s graph read lands, the last of any on their way, if the tab's still in front.
+    fn after_graph(&mut self, repo: u32, then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        tab.after_reload.push(Box::new(move |v, cx| {
+            if v.tabs.iter().any(|t| t.id == repo && t.loading) {
+                return v.after_graph(repo, then);
+            }
+            if v.tabs.get(v.active).is_some_and(|t| t.id == repo) {
+                then(v, cx);
+            }
+        }));
     }
 
     fn collapse_view(&mut self, key: &str, cx: &mut Context<Self>) {

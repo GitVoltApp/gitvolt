@@ -1,6 +1,7 @@
 //! Paste a forge page or an MR's number (`ui/src/goto`): a page of a project an open tab has, or a number on the active one.
 //! A URL is only read here: nothing fetches it, and only a click on the toast's Open opens it.
 
+use super::store::RepoProjects;
 use super::text::{forge_name, mr_long_noun, mr_ref};
 use super::urls::{ProjectRemote, merge_request_url};
 use crate::app::GitVolt;
@@ -40,7 +41,7 @@ pub(crate) enum ForgeTarget {
     },
 }
 
-fn decode(s: &str) -> String {
+pub(crate) fn decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -59,12 +60,20 @@ fn decode(s: &str) -> String {
 }
 
 /// `#L12`, `#L12-20`, `#L12-L20`; reversed ranges are put in order.
-fn anchor_lines(hash: &str) -> Option<(u32, u32)> {
+pub(crate) fn anchor_lines(hash: &str) -> Option<(u32, u32)> {
     let rest = hash.strip_prefix("#L").or(hash.strip_prefix("#l"))?;
     let (a, b) = rest.split_once('-').map_or((rest, None), |(a, b)| (a, Some(b)));
-    let a: u32 = a.parse().ok()?;
-    let b: u32 = match b {
-        Some(b) => b.trim_start_matches(['L', 'l']).parse().ok()?,
+    let b = b.map(|b| b.strip_prefix(['L', 'l']).unwrap_or(b));
+    line_range(a, b)
+}
+
+/// Lines `a` to `b` (one line without `b`), 1-based and in order; `None` unless both are numbers from 1.
+pub(crate) fn line_range(a: &str, b: Option<&str>) -> Option<(u32, u32)> {
+    let num =
+        |s: &str| (!s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())).then(|| s.parse::<u32>().ok()).flatten();
+    let a = num(a)?;
+    let b = match b {
+        Some(b) => num(b)?,
         None => a,
     };
     (a >= 1 && b >= 1).then(|| (a.min(b), a.max(b)))
@@ -243,8 +252,7 @@ enum PageKind {
 }
 
 impl GitVolt {
-    /// The index of the tab whose forge project this exactly is; failing that, by its remotes. A tab not shown yet has
-    /// nothing loaded and isn't looked in. `near`: a tab whose remote was the project, for the message (web: `matchTab`).
+    /// The index of the tab whose forge project this exactly is; failing that, by its remotes. `near`: a tab whose remote was the project, for the message (web: `matchTab`).
     fn tab_of(&self, at: &ProjectRef, page: PageKind) -> (Option<usize>, Option<usize>) {
         let wanted = format!("{}/{}", at.host, at.project);
         let project_of = |t: &crate::app::Tab| {
@@ -288,7 +296,80 @@ impl GitVolt {
         }
     }
 
+    /// A forge page's target. A tab not shown yet hasn't read its forge project: those with a remote on the page's host
+    /// read theirs first, unless a tab's is the page's already (web: `matchTab`'s `load`).
     pub(crate) fn go_to_forge(&mut self, target: ForgeTarget, cx: &mut Context<Self>) {
+        let at = match &target {
+            ForgeTarget::Mr { at: Some(at), .. } | ForgeTarget::Commit { at, .. } | ForgeTarget::File { at, .. } => at,
+            ForgeTarget::Mr { .. } => return self.go_to_forge_now(target, cx),
+        };
+        let unread = self.unread_forge_tabs(at);
+        if unread.is_empty() {
+            return self.go_to_forge_now(target, cx);
+        }
+        let (api, rt) = (self.api.clone(), self.rt.clone());
+        cx.spawn(async move |this, cx| {
+            let reads = unread.into_iter().map(|tab| {
+                let req = Request::ForgeRepoProjects { repo: crate::app::core_repo(tab), refresh: false };
+                let ask = super::ask::<RepoProjects>(api.clone(), rt.clone(), req);
+                async move { (tab, ask.await.ok()) }
+            });
+            let read = futures::future::join_all(reads).await;
+            this.update(cx, |v, cx| {
+                for (tab, projects) in read {
+                    if let Some(p) = projects {
+                        v.take_forge_project(tab, p);
+                    }
+                }
+                v.go_to_forge_now(target, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The repository tabs whose forge project isn't read yet (never shown), with a remote on `at`'s host; none when a
+    /// tab's project is `at`'s already.
+    fn unread_forge_tabs(&self, at: &ProjectRef) -> Vec<u32> {
+        let wanted = format!("{}/{}", at.host, at.project);
+        let exact = self.tabs.iter().any(|t| {
+            t.forge.kind.is_some()
+                && t.forge.project.as_ref().is_some_and(|p| same(without_scheme(&p.web_url), &wanted))
+        });
+        if exact || cfg!(test) {
+            return Vec::new();
+        }
+        let on_host = |t: &crate::app::Tab| {
+            t.info["remotes"]
+                .as_array()
+                .is_some_and(|l| l.iter().any(|r| same(r["host"].as_str().unwrap_or_default(), &at.host)))
+        };
+        self.tabs
+            .iter()
+            .filter(|t| !t.is_open_tab() && t.forge.updated_at.is_none() && t.forge.project.is_none() && on_host(t))
+            .map(|t| t.id)
+            .collect()
+    }
+
+    /// Tab `tab`'s forge project as read for a paste, before its first poll (which reads it again).
+    fn take_forge_project(&mut self, tab: u32, p: RepoProjects) {
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
+        let f = &mut t.forge;
+        if f.updated_at.is_some() {
+            return;
+        }
+        let target = p.remotes.iter().find(|r| Some(&r.remote) == p.target.as_ref());
+        f.target = p.target.clone();
+        f.target_chosen = p.target_chosen;
+        if let Some((project, account)) = target.and_then(|r| Some((r.project.clone()?, r.account?))) {
+            f.kind = Some(account);
+            f.remote = target.map(|r| r.remote.clone());
+            f.account_id = target.and_then(|r| r.account_id.clone());
+            f.project = Some(project);
+        }
+    }
+
+    fn go_to_forge_now(&mut self, target: ForgeTarget, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
         match target {
             ForgeTarget::Mr { number, url, at: Some(at), .. } => {
@@ -465,15 +546,10 @@ impl GitVolt {
                 };
                 let Some(i) = v.tabs.iter().position(|t| t.id == tab) else { return };
                 v.set_active_tab(i, cx);
-                v.forge_close_mr(tab, cx);
-                v.open_worktree_file(&path, cx);
-                if let Some((line, _)) = lines {
-                    v.with_diff(cx, |d| d.pending_line = Some(line.saturating_sub(1)));
-                }
-                // The working copy shows, whatever ref the page was of.
-                if branch.as_ref().is_some_and(|b| *b != at) {
-                    crate::ui::toast::show(format!("Showing the working copy of {path}, not {at}'s"), cx);
-                }
+                // The working copy shows, whatever ref the page was of: said when that's another branch.
+                let note =
+                    branch.filter(|b| *b != at).map(|_| format!("Showing the working copy of {path}, not {at}'s"));
+                v.open_pasted_file(&path, lines, note, cx);
             })
             .ok();
         })
@@ -493,24 +569,16 @@ impl GitVolt {
             };
             this.update(cx, |this, cx| {
                 let weak = cx.weak_entity();
-                let shown = if sha.len() <= 12 { sha.clone() } else { sha[..7].to_string() };
+                let shown = if sha.len() <= 12 { sha.clone() } else { sha[..crate::model::SHORT_SHA].to_string() };
                 if v["found"].as_bool() != Some(true) {
                     return say(format!("No commit {shown} in {name}"), Some(url.clone()), &weak, cx);
                 }
                 let full = v["id"].as_str().unwrap_or(&sha).to_string();
                 this.forge_close_mr(repo, cx);
-                if this.in_graph(&full) {
-                    return this.go_to_sha_place(&full, cx);
-                }
-                if let Some(limit) = v["limit"].as_u64() {
-                    return this.load_deep(repo, limit as u32, Some(full), cx);
-                }
-                say(
-                    format!("{shown} isn't in {name}'s graph (deeper than 10,000 commits, or on no branch)"),
-                    Some(url.clone()),
-                    &weak,
-                    cx,
-                );
+                let deep = v["limit"].as_u64().map(|l| l as u32);
+                let missing =
+                    format!("{} isn't in the loaded history", &full[..crate::model::SHORT_SHA.min(full.len())]);
+                this.reveal_commit(full, deep, true, missing, cx);
             })
             .ok();
         })

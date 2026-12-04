@@ -1,8 +1,8 @@
 //! Where `DiffState`'s rows lie at a width (`Layout`), and what keeps the view in place when that changes.
 
-use super::data::{DiffData, ViewKind};
+use super::data::{DiffData, ViewKind, row_line};
 use super::paint::num_w;
-use super::state::{DiffState, ScrollAnchor};
+use super::state::{DiffState, ScrollAnchor, Selection, TextPos};
 use super::{HIDDEN_H, MINIMAP_LINE, RULER_W, SIGN_W};
 use crate::diff::hex::{HexData, HexView, choose_per};
 use crate::diff::model::{
@@ -108,9 +108,29 @@ impl DiffState {
     pub(crate) fn ensure_layout(&mut self, width: f32, height: f32) {
         if let Some(line) = self.pending_line.filter(|_| self.data.is_some() && !self.rows.is_empty()) {
             self.pending_line = None;
+            let to = self.pending_select_to.take();
             if let Some(row) = self.rows.iter().position(|r| r.new == Some(line)) {
                 self.center_on(row);
                 self.cursor = row;
+                // From the first line's start to the last one's end, the cursor at the start (Monaco's `setSelection`).
+                if let Some(to) = to.filter(|t| *t >= line)
+                    && let Some(edit) = self.edit.as_mut()
+                {
+                    let last = edit.lines().saturating_sub(1);
+                    let (a, b) = (edit.line_range((line as usize).min(last)), edit.line_range((to as usize).min(last)));
+                    edit.buffer.sel = a.start..b.end;
+                    edit.buffer.reversed = true;
+                    self.sync_selection();
+                } else if let Some(to) = to.filter(|t| *t >= line) {
+                    let data = self.data.clone().expect("checked above");
+                    let last = self.rows.iter().rposition(|r| r.new.is_some_and(|n| n <= to)).unwrap_or(row);
+                    let end = row_line(&data, &self.rows[last], self.split(), false).map_or(0, |l| l.text.len());
+                    self.selection = Some(Selection {
+                        anchor: TextPos { row: last, byte: end },
+                        head: TextPos { row, byte: 0 },
+                        old_side: false,
+                    });
+                }
             }
         }
         let same = self.layout.width == width && self.layout.height == height && self.layout.wrap == self.wrap;

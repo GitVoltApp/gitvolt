@@ -172,8 +172,10 @@ pub(crate) struct DiffState {
     pub(crate) table_source: bool,
     pub(crate) table: crate::delimited::TableCache,
     pub(crate) table_view: crate::delimited::TableView,
-    /// A line to go to, once the file's there (a pasted `path:12`).
+    /// A line to go to, once the file's there (a pasted `path:12`), 0-based.
     pub(crate) pending_line: Option<u32>,
+    /// With it, the last of the lines to select from it (a pasted `path:12-20`; one line: the same).
+    pub(crate) pending_select_to: Option<u32>,
     /// The pointer's over File View's minimap: its slider shows.
     pub(super) minimap_hover: bool,
     /// Find's marks in the file, and the one it's on.
@@ -239,6 +241,7 @@ pub(crate) enum ToolbarKind {
 
 impl DiffState {
     pub(crate) fn new(file: FileChange) -> Self {
+        let table_source = crate::delimited::source_picked() || crate::md::files::source_for(&file.path);
         Self {
             file,
             lfs: false,
@@ -274,7 +277,7 @@ impl DiffState {
             selection: None,
             removed_press: None,
             drag_unit: None,
-            table_source: crate::delimited::source_picked(),
+            table_source,
             table: Default::default(),
             table_view: Default::default(),
             zones: Vec::new(),
@@ -284,6 +287,7 @@ impl DiffState {
             review_drag: None,
             review_icon_hover: None,
             pending_line: None,
+            pending_select_to: None,
             found: Rc::new(Vec::new()),
             found_at: None,
             minimap_hover: false,
@@ -341,7 +345,8 @@ impl DiffState {
     pub(crate) fn take_prefs(&mut self, from: &DiffState) {
         (self.mode, self.ignore_whitespace, self.wrap, self.background, self.markdown) =
             (from.mode, from.ignore_whitespace, from.wrap, from.background, from.markdown);
-        self.table_source = from.table_source;
+        // The pick's, not the file's: a just-made file's Source was its own (`md::files::source_for`).
+        self.table_source = crate::delimited::source_picked() || crate::md::files::source_for(&self.file.path);
         self.match_picks = from.match_picks.clone();
     }
 
