@@ -3,7 +3,7 @@
 use crate::error::{GbError, GbErrorKind, classify_stderr};
 use crate::log::{CommandLog, CommandLogEntry, STDERR_LOG_LIMIT, truncate_utf8};
 use crate::platform::fs::FileId;
-use crate::platform::process::Group;
+use crate::platform::process::{Group, KILL_LEAVES_LOCKS};
 use crate::redact::redact;
 use crate::shellenv::{EnvVars, ShellEnv};
 use std::ffi::OsString;
@@ -491,6 +491,8 @@ impl GitCli {
         // A write dropped mid-run must get SIGTERM first (git removes its locks), so its stop is
         // `DropStop`'s alone; a read may die at once.
         cmd.kill_on_drop(inv.term_grace.is_none());
+        // Windows: what a stopped write's git left behind is swept from its start on.
+        let sweep = (KILL_LEAVES_LOCKS && inv.term_grace.is_some()).then(|| (inv.cwd.clone(), SystemTime::now()));
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -524,7 +526,7 @@ impl GitCli {
         let group = Group::of(&child);
         // If this future is dropped before the end (an app quit, an aborted task), the group
         // still stops: SIGTERM then SIGKILL for a write, SIGKILL for a read.
-        let mut drop_stop = DropStop { group: group.clone(), grace: inv.term_grace, armed: true };
+        let mut drop_stop = DropStop { group: group.clone(), grace: inv.term_grace, sweep: sweep.clone(), armed: true };
         let stdin_task = match (input, child.stdin.take()) {
             (Some(bytes), Some(mut pipe)) => Some(tokio::spawn(async move {
                 use tokio::io::AsyncWriteExt;
@@ -560,7 +562,7 @@ impl GitCli {
         let cancel = inv.cancel.clone();
         // `biased`, cancel first: once the user cancelled, report Cancelled even if git exited in
         // the same instant (e.g. askpass answered "cancel" and git bailed out with an auth error).
-        let outcome = tokio::select! {
+        let mut outcome = tokio::select! {
             biased;
             _ = async { match &cancel { Some(t) => t.cancelled().await, None => std::future::pending().await } } => Outcome::Cancelled,
             // Capped before Done: the reader closes stdout once it has enough, and git may die of
@@ -569,9 +571,27 @@ impl GitCli {
             r = child.wait() => Outcome::Done(r),
             _ = async { match inv.timeout { Some(d) => tokio::time::sleep(d).await, None => std::future::pending().await } } => Outcome::TimedOut(inv.timeout.unwrap_or_default()),
         };
+        // A write stops between two of its steps (`locks`). Should git finish its work
+        // meanwhile, it wasn't stopped: that's the outcome. A failure stays the stop's (askpass
+        // answered the Cancel, say).
+        let mut hold = None;
+        if inv.write && !matches!(outcome, Outcome::Done(_)) {
+            match hold_index(&inv.cwd, &mut child).await {
+                Hold::Held(h) => hold = Some(h),
+                Hold::Exited(status) if status.success() => outcome = Outcome::Done(Ok(status)),
+                Hold::Exited(_) | Hold::Unheld => {}
+            }
+        }
+        let mut locks_left = Vec::new();
         if !matches!(outcome, Outcome::Done(_)) {
             stop_group(&group, &mut child, inv.term_grace).await;
+            if let Some((cwd, since)) = sweep {
+                wait_empty(&group).await;
+                drop(hold.take());
+                locks_left = tokio::task::spawn_blocking(move || locks::sweep(&cwd, since)).await.unwrap_or_default();
+            }
         }
+        drop(hold);
         if let Some(t) = stdin_task {
             t.abort();
         }
@@ -592,6 +612,11 @@ impl GitCli {
         let stderr_bytes = stderr_bytes.ok().and_then(Result::ok).unwrap_or_default();
 
         let (exit_code, stderr_text, result) = match outcome {
+            Outcome::Cancelled | Outcome::TimedOut(_) if !locks_left.is_empty() => {
+                let what = if matches!(outcome, Outcome::Cancelled) { "Cancelled" } else { "Timed out" };
+                let e = locks_left_error(id, what, &inv.cwd, &locks_left);
+                (None, e.message.clone(), Err(e))
+            }
             Outcome::Done(Ok(status))
                 if (status.success() || status.code().is_some_and(|c| inv.ok_exit.contains(&c))) && !pipes_closed =>
             {
@@ -752,10 +777,13 @@ fn wait_failed(id: u64, e: &std::io::Error) -> GbError {
 
 /// Stops the process group of a run whose future was dropped unfinished. A write gets SIGTERM,
 /// then SIGKILL after its grace, from a detached thread (the runtime may be going away); a read
-/// gets SIGKILL at once. (The group: see [`crate::platform::process`].)
+/// gets SIGKILL at once. (The group: see [`crate::platform::process`].) Windows: that thread
+/// sweeps the write's locks once its processes are gone.
 struct DropStop {
     group: Group,
     grace: Option<Duration>,
+    /// The worktree and the command's start, for [`locks::sweep`] (Windows writes only).
+    sweep: Option<(PathBuf, SystemTime)>,
     armed: bool,
 }
 
@@ -768,9 +796,18 @@ impl Drop for DropStop {
             Some(grace) => {
                 self.group.terminate();
                 let group = self.group.clone();
+                let sweep = self.sweep.take();
                 let _ = std::thread::Builder::new().name("git-drop-stop".into()).spawn(move || {
-                    std::thread::sleep(grace);
-                    group.kill();
+                    let Some((cwd, since)) = sweep else {
+                        std::thread::sleep(grace);
+                        group.kill();
+                        return;
+                    };
+                    let deadline = Instant::now() + STOP_WAIT;
+                    while !group.is_empty() && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    locks::sweep(&cwd, since);
                 });
             }
             None => self.group.kill(),
@@ -791,6 +828,71 @@ async fn stop_group(group: &Group, child: &mut tokio::process::Child, grace: Opt
     }
     group.kill();
     let _ = child.wait().await;
+}
+
+/// How long a stopped write's processes may take to be gone before its locks are swept anyway
+/// (one still running keeps its own open, and those stay).
+const STOP_WAIT: Duration = Duration::from_secs(5);
+
+/// How long a stop waits for git's current step to let go of `index.lock` before it stops git
+/// mid-step anyway (a long checkout; a hook that runs with it held, as `pre-commit` does).
+const INDEX_WAIT: Duration = Duration::from_secs(1);
+
+/// What [`hold_index`] got.
+enum Hold {
+    /// The stop holds `index.lock`: git, still running, is between two steps.
+    Held(locks::IndexHold),
+    /// git ended on its own first.
+    Exited(std::process::ExitStatus),
+    /// No index to take (git isn't in a worktree), or the wait ran out.
+    Unheld,
+}
+
+/// Takes the worktree's `index.lock` once git lets go of it ([`locks::take_index`]), within
+/// [`INDEX_WAIT`].
+async fn hold_index(cwd: &Path, child: &mut tokio::process::Child) -> Hold {
+    let deadline = tokio::time::Instant::now() + INDEX_WAIT;
+    loop {
+        // Checked first: git failing on the lock the stop took isn't how it would have ended.
+        if let Ok(Some(status)) = child.try_wait() {
+            return Hold::Exited(status);
+        }
+        match locks::take_index(cwd) {
+            locks::Take::Held(hold) => return Hold::Held(hold),
+            locks::Take::None => return Hold::Unheld,
+            locks::Take::Busy if tokio::time::Instant::now() >= deadline => return Hold::Unheld,
+            locks::Take::Busy => tokio::time::sleep(Duration::from_millis(5)).await,
+        }
+    }
+}
+
+/// Windows: waits until every process of a stopped write is gone (none holds a file open), for
+/// up to [`STOP_WAIT`].
+async fn wait_empty(group: &Group) {
+    let deadline = tokio::time::Instant::now() + STOP_WAIT;
+    while !group.is_empty() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A stopped write whose locks couldn't all be removed (another program holds one): no quiet
+/// Cancelled, as the next write would fail on it. An `index.lock` carries its detail, so Remove
+/// stale lock offers to clear it.
+fn locks_left_error(id: u64, what: &str, cwd: &Path, left: &[PathBuf]) -> GbError {
+    let names: Vec<String> =
+        left.iter().map(|p| p.strip_prefix(cwd).unwrap_or(p).to_string_lossy().replace('\\', "/")).collect();
+    let detail = left.iter().find(|p| p.file_name().is_some_and(|n| n == "index.lock")).and_then(|p| {
+        let mtime_ms = std::fs::metadata(p).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64;
+        let FileId { dev, ino } = FileId::of_path(p).ok()?;
+        Some(crate::error::ErrorDetail::IndexLock { path: p.to_string_lossy().into(), mtime_ms, ino, dev })
+    });
+    GbError {
+        kind: GbErrorKind::IndexLocked,
+        message: format!("{what}, but git's {} couldn't be removed: another program has it open", names.join(", ")),
+        command_id: Some(id),
+        stderr: None,
+        detail,
+    }
 }
 
 /// The log's stderr with progress collapsed: `\r` counts as a line break, and a run of
@@ -992,5 +1094,6 @@ fn index_lock_detail(stderr: &str) -> Option<crate::error::ErrorDetail> {
     Some(crate::error::ErrorDetail::IndexLock { path: path.into(), mtime_ms, ino, dev })
 }
 
+mod locks;
 #[cfg(test)]
 mod tests;

@@ -487,11 +487,19 @@ async fn run_sequence(
             _ => {
                 // Failed part-way with nothing in progress. The commits that went in
                 // stay (the entry's Undo takes them back); the sequencer's leftover goes.
-                if !had_sequencer && quit_leftover_sequencer(cx, kind.git()).await {
+                // A Cancel can also land once git is past its last pick, its sequencer gone.
+                let quit = !had_sequencer && quit_leftover_sequencer(cx, kind.git()).await;
+                if quit || cancelled(&e, cx) {
                     let n = applied(cx, &old).await;
-                    let mut e = e;
-                    e.message = format!("{} ({n} of {} applied, the rest weren't)", e.message.trim_end(), oids.len());
-                    return Err(e);
+                    if cancelled(&e, cx) && n as usize == oids.len() {
+                        return Ok(SequenceOutcome::Done { commits: n, committed: true });
+                    }
+                    if quit || n > 0 {
+                        let mut e = e;
+                        e.message =
+                            format!("{} ({n} of {} applied, the rest weren't)", e.message.trim_end(), oids.len());
+                        return Err(e);
+                    }
                 }
                 Err(e)
             }

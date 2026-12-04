@@ -616,6 +616,51 @@ async fn a_cancelled_sequence_leaves_no_sequencer() {
     );
 }
 
+/// A Cancel at any moment of a long cherry-pick leaves no `.lock`, nothing in progress and no
+/// stray file: the branch is back, or keeps the picks git had made, and says so (`git::locks`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_at_any_moment_of_a_cherry_pick_leaves_no_lock_and_nothing_half_done() {
+    use crate::events::AppEvent;
+    let mut wrong = Vec::new();
+    for delay in [0, 60, 200, 400, 700] {
+        let data = tempfile::tempdir().unwrap();
+        let r = TestRepo::new();
+        crate::testing::fixtures::rebase60(&r);
+        let oids: Vec<String> = r.git(&["rev-list", "main..topic"]).lines().map(String::from).collect();
+        r.switch("main");
+        r.write("dirty.txt", "dirty\n");
+        let before = r.git(&["rev-parse", "main"]);
+        let api = std::sync::Arc::new(api(data.path()));
+        let id = open(&api, &r).await;
+        let mut rx = api.subscribe();
+        let (a2, params) = (api.clone(), req(id, &r, &oids, false));
+        let run = tokio::spawn(async move { call(&a2, "cherryPick", params).await });
+        let op = loop {
+            if let Ok(AppEvent::OpStarted { op, .. }) = rx.recv().await {
+                break op;
+            }
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        let _ = call(&api, "cancelOp", json!({"op": op})).await;
+        let res = run.await.unwrap();
+        let locks = crate::write::test_support::locks_in(&r.path().join(".git"));
+        let state = crate::in_progress::read(r.path()).ok().flatten();
+        let moved = r.git(&["rev-parse", "main"]) != before;
+        let ended = match &res {
+            Ok(_) => moved,
+            Err(e) => e.kind == GbErrorKind::Cancelled && (!moved || e.message.contains(" applied, the rest weren't)")),
+        };
+        let status = r.git(&["status", "--porcelain"]);
+        if !ended || status != "?? dirty.txt" || !locks.is_empty() || state.is_some() || sequencer(&r) {
+            let res = res.map(|_| "done").map_err(|e| (e.kind, e.message));
+            wrong.push(format!(
+                "{delay} ms: {res:?}, in progress {state:?}, locks {locks:?}, moved {moved}, {status:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// Finding B: a revert's message may name the commit abbreviated (`revert.reference`).
 #[test]
 fn a_revert_naming_its_commit_abbreviated_counts() {

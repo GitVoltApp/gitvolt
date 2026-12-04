@@ -413,6 +413,19 @@ async fn next_event(rx: &mut tokio::sync::broadcast::Receiver<crate::events::App
     }
 }
 
+/// Once `op` announces it's putting the files back.
+#[cfg(unix)] // helper of Unix-only tests
+async fn restoring(rx: &mut tokio::sync::broadcast::Receiver<crate::events::AppEvent>, op: u64) {
+    use crate::events::{AppEvent, StashStep};
+    loop {
+        if let AppEvent::OpStashStep { op: o, step: Some(StashStep::RestoringFiles), .. } = next_event(rx).await
+            && o == op
+        {
+            return;
+        }
+    }
+}
+
 /// The checkout's op, once it started.
 #[cfg(unix)] // helper of Unix-only tests
 async fn checkout_op(rx: &mut tokio::sync::broadcast::Receiver<crate::events::AppEvent>) -> u64 {
@@ -452,7 +465,9 @@ async fn a_cancel_mid_checkout_puts_the_tree_back() {
             let writer = mid_switch(&r).await;
             assert!(r.path().join("d").is_file(), "git replaced the folder d by the file before the cancel");
             env.api.ops().cancel(op);
-            // Every later filter (the put-back's included) runs through; the blocked one is released.
+            // The stop waits for git's step to end, then stops it in the blocked filter. Once the
+            // put-back starts, every filter runs through (the blocked one is released).
+            restoring(&mut rx, op).await;
             std::fs::remove_file(r.root().join("gate")).unwrap();
             drop(writer);
         })
@@ -495,6 +510,7 @@ async fn a_cancel_mid_create_and_checkout_puts_the_tree_back() {
             };
             let writer = mid_switch(&r).await;
             env.api.ops().cancel(op);
+            restoring(&mut rx, op).await;
             std::fs::remove_file(r.root().join("gate")).unwrap();
             drop(writer);
         })

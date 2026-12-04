@@ -574,9 +574,7 @@ async fn an_outside_abort_reset_and_new_commit_isnt_a_completion() {
 async fn a_cancelled_rebase_is_aborted_and_the_autostash_comes_back() {
     let r = TestRepo::new();
     fixtures::stack(&r);
-    // The Cancel lands in the hook, where git holds no lock: Windows has no SIGTERM, so a kill
-    // mid-write can leave a `.lock` behind, and the abort fails on it (a fixed wait missed the
-    // hook on a loaded machine).
+    // The Cancel lands in the hook (a fixed wait missed it on a loaded machine).
     let hooked = r.root().join("hooked");
     r.hook("post-commit", &format!("#!/bin/sh\ntouch {}\nsleep 5\n", crate::platform::fs::to_git_path(&hooked)));
     r.write("file_0.txt", "dirty\n");
@@ -865,4 +863,53 @@ async fn a_rebase_never_deletes_a_populated_submodule_the_target_replaces_by_a_f
     assert_eq!(r.git(&["rev-parse", "HEAD"]), head);
     assert!(r.path().join("sm/.git").is_dir());
     assert_eq!(r.git(&["status", "--porcelain"]), "");
+}
+
+/// A Cancel at any moment of a long rebase leaves the repository as it was: no `.lock`, nothing
+/// in progress, the branch where it was, no stray file and the untracked one kept. Or the rebase
+/// was done first. The stop waits for git's step to end (`git::locks`); Windows kills git, which
+/// can't remove its locks itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_at_any_moment_of_a_rebase_leaves_the_repository_as_it_was() {
+    let mut wrong = Vec::new();
+    for delay in [0, 40, 120, 250, 450, 800] {
+        let r = TestRepo::new();
+        fixtures::rebase60(&r);
+        r.write("dirty.txt", "dirty\n");
+        let tip = r.git(&["rev-parse", "HEAD"]);
+        let (api, _data) = api();
+        let api = Arc::new(api);
+        let id = open(&api, r.path()).await;
+        let mut rx = api.subscribe();
+        let (a2, p) = (api.clone(), r.path().to_path_buf());
+        let run = tokio::spawn(async move { rebase(&a2, id, &p, "main", Some(false)).await });
+        let op = loop {
+            if let Ok(AppEvent::OpStarted { op, .. }) = rx.recv().await {
+                break op;
+            }
+        };
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+        let _ = api.dispatch(Request::CancelOp { op }).await;
+        let res = run.await.unwrap();
+        let locks = crate::write::test_support::locks_in(&r.path().join(".git"));
+        let state = crate::in_progress::read(r.path()).ok().flatten();
+        let head = r.git(&["rev-parse", "HEAD"]);
+        let ended = match &res {
+            Ok(v) if v["outcome"]["status"] == "done" => head != tip,
+            Ok(_) => false,
+            Err(e) => e.kind == crate::error::GbErrorKind::Cancelled && head == tip,
+        };
+        let status = r.git(&["status", "--porcelain"]);
+        let kept = r.git(&["branch", "--show-current"]) == "topic"
+            && status == "?? dirty.txt"
+            && std::fs::read_to_string(r.path().join("dirty.txt")).is_ok_and(|s| s == "dirty\n");
+        if !ended || !kept || !locks.is_empty() || state.is_some() {
+            let res = res.map(|v| v["outcome"].clone()).map_err(|e| (e.kind, e.message));
+            let moved = head != tip;
+            wrong.push(format!(
+                "{delay} ms: {res:?}, in progress {state:?}, locks {locks:?}, head moved {moved}, {status:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

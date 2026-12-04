@@ -459,8 +459,8 @@ async fn a_user_op_cancels_a_running_background_fetch() {
 }
 
 /// The cancel a user op sends a background fetch is a write's (SIGTERM,
-/// then SIGKILL), so a fetch stopped inside its ref transaction leaves no `.lock` behind.
-#[cfg(unix)] // SIGTERM (Windows kills git, which can leave a .lock)
+/// then SIGKILL), so a fetch stopped inside its ref transaction leaves no `.lock` behind. Windows
+/// kills git instead, and its locks are swept once it's gone (`git::locks`).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cancelled_fetch_leaves_no_ref_lock_behind() {
     let r = TestRepo::new();
@@ -514,7 +514,7 @@ async fn a_cancelled_fetch_leaves_no_ref_lock_behind() {
     let out =
         tokio::time::timeout(Duration::from_secs(5), fetch).await.expect("stopped within the grace").unwrap().unwrap();
     assert_eq!(out, FetchOutcome::Skipped { reason: SkipReason::Busy });
-    assert_eq!(locks(&git_dir), Vec::<std::path::PathBuf>::new(), "git removed its locks on SIGTERM");
+    assert_eq!(locks(&git_dir), Vec::<std::path::PathBuf>::new(), "no lock left");
     w.queue.turn(ticket).await.unwrap().finish(None, &[]);
 }
 

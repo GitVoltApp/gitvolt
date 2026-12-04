@@ -211,6 +211,15 @@ commands for Help → Debug. Git runs with the user's login-shell environment (c
 startup, so `SSH_AUTH_SOCK` and `PATH` additions apply even when GitVolt starts from a desktop
 launcher). A profile's extra gitconfig is passed as `-c include.path=…`.
 
+A cancelled or timed-out write stops between two of git's steps: the runner first takes the
+worktree's `index.lock` once git lets go of it, within a second (git writes the worktree only
+while it holds that lock, so it isn't stopped mid-checkout; should git finish its work meanwhile,
+that's the result), then stops git's process group: SIGTERM, so git removes its own locks, then
+SIGKILL. Windows has no SIGTERM for git and kills the job outright, so once
+every process in it is gone the runner removes the `.lock` files git wrote since that command
+started (`git/locks.rs`); one it can't remove (another program has it open) makes the error
+"index locked", not a quiet Cancelled. The op then aborts what it started (`rebase --abort`, …).
+
 A read may refresh the index, as the same command does in a terminal, and never changes anything
 else: `git status` (and the unstaged `git diff` after it) writes back the stat info it re-hashed,
 so a fresh clone or a tool that touched every file costs one slow status, not one per save. Only

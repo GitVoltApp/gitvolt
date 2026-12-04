@@ -45,6 +45,23 @@ pub(crate) async fn appears(path: &Path) {
 }
 
 /// The worktree as requests name it (canonical).
+/// Every `*.lock` under `dir`.
+pub(crate) fn locks_in(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "lock") {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn wt(dir: &Path) -> String {
     crate::platform::fs::canonicalize(dir).unwrap().display().to_string()
 }

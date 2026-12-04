@@ -6,8 +6,9 @@
 //! `.lock` files), SIGKILL. Windows: the child starts without a console window
 //! (`CREATE_NO_WINDOW`, so none flashes up and nothing can prompt on one) and is put in a job
 //! object right after it starts; a stop terminates the job, which holds everything it started.
-//! There's no SIGTERM for a windowless process there, so [`Group::terminate`] kills too: a
-//! write stopped mid-way may leave a `.lock` file (Remove stale lock offers to clear it).
+//! There's no SIGTERM for a windowless process there, so [`Group::terminate`] kills too, and git
+//! can't remove its `.lock` files: [`KILL_LEAVES_LOCKS`], and the caller does it once
+//! [`Group::is_empty`] (`GitCli::run`).
 //!
 //! Unix: a child must start without `fork`. std starts it with `posix_spawn` unless it has to
 //! run code in the child first: a `pre_exec` closure, or a `PATH` search or relative program it
@@ -19,6 +20,10 @@
 
 use std::path::PathBuf;
 use std::process::Command;
+
+/// Whether a stopped write's git dies without removing its `.lock` files (Windows: see the
+/// module docs), so the caller must.
+pub const KILL_LEAVES_LOCKS: bool = cfg!(windows);
 
 /// Starts the child in its own process group (Unix), so a stop reaches its children too.
 pub fn own_group(cmd: &mut Command) {
@@ -75,6 +80,12 @@ impl Group {
     /// Kills every process in it (SIGKILL).
     pub fn kill(&self) {
         self.0.kill();
+    }
+
+    /// Windows: whether every process in its job has exited, so none still holds a file open.
+    /// Unix, or a child that isn't in a job: always `true` (the caller waits on the child).
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
@@ -190,6 +201,10 @@ mod imp {
         pub fn kill(&self) {
             self.signal(Signal::SIGKILL);
         }
+
+        pub fn is_empty(&self) -> bool {
+            true
+        }
     }
 }
 
@@ -199,7 +214,10 @@ mod imp {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
     use std::sync::Arc;
-    use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        JobObjectBasicAccountingInformation, QueryInformationJobObject, TerminateJobObject,
+    };
     use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
     pub fn own_group(cmd: &mut Command) {
@@ -249,6 +267,23 @@ mod imp {
                             .output();
                     }
                 }
+            }
+        }
+
+        pub fn is_empty(&self) -> bool {
+            let Some(job) = &self.job else { return true };
+            // SAFETY: a job handle we own, and a buffer of the size the class takes.
+            unsafe {
+                let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = std::mem::zeroed();
+                let ok = QueryInformationJobObject(
+                    job.as_raw_handle(),
+                    JobObjectBasicAccountingInformation,
+                    (&raw mut info).cast(),
+                    std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                    std::ptr::null_mut(),
+                );
+                // A failed query is taken as empty: there is nothing to wait on.
+                ok == 0 || info.ActiveProcesses == 0
             }
         }
     }

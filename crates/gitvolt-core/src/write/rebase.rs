@@ -17,7 +17,7 @@
 use crate::api::{Api, blocking};
 use crate::error::{GbError, GbErrorKind, gix_err, short_ref};
 use crate::events::{AppEvent, ChangeKind, OpKind};
-use crate::git::GitInvocation;
+use crate::git::{GitInvocation, GitOutput};
 use crate::in_progress::InProgress;
 use crate::journal::autostash::{AutostashRule, AutostashSpec};
 use crate::journal::{PausedKind, RefMove, UndoKind};
@@ -27,7 +27,7 @@ use crate::write::types::{Confirm, WriteResult};
 use crate::write::{Pause, Plan, Pre, WriteCx, WriteIntent, is_ancestor, run_write};
 use gix::ObjectId;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use ts_rs::TS;
 
 /// The HEAD poll (`progress::HEAD_POLL`, while git runs): when HEAD moved since the last poll,
@@ -129,6 +129,18 @@ pub(crate) async fn run_rebase_stop(
     for k in [ChangeKind::Worktree, ChangeKind::Index, ChangeKind::Head, ChangeKind::Refs, ChangeKind::State] {
         cx.touch(k);
     }
+    // A Cancel that landed once git was past its last pick (its state gone, HEAD back on the
+    // moved branch: in `git maintenance`, say) stopped nothing: the rebase is done.
+    let res = match res {
+        Err(e)
+            if !resumed
+                && (e.kind == GbErrorKind::Cancelled || cx.op.cancel.is_cancelled())
+                && finished(cx.root, head_before.as_deref()).await =>
+        {
+            Ok(GitOutput { stdout: Vec::new(), stderr: String::new(), command_id: e.command_id.unwrap_or_default() })
+        }
+        res => res,
+    };
     // An `edit` stop (or a `break`) exits 0 with the rebase still in progress: it's a
     // pause, never a completion.
     // A state that can't be read after exit 0 isn't taken for a completion either.
@@ -195,6 +207,9 @@ pub(crate) async fn run_rebase_stop(
                     .stream_stderr(cx.output());
                 match cx.api.cli.run(abort).await {
                     Ok(_) => return Err(e),
+                    // Stopped as it was writing its state, before it moved anything: `--abort`
+                    // can't read that state, and `--quit` drops it.
+                    Err(_) if unstarted(cx.root).await && quit(cx).await => return Err(e),
                     // Still in progress, so it pauses below: the autostash stays
                     // (never restored into a rebase), and the banner offers Continue and Abort.
                     Err(a) => {
@@ -233,6 +248,44 @@ pub(crate) async fn run_rebase_stop(
             }
         }
     }
+}
+
+/// Nothing in progress, and HEAD on a branch, moved from `before`: a rebase that completed.
+async fn finished(root: &Path, before: Option<&str>) -> bool {
+    let (root, before) = (root.to_path_buf(), before.map(str::to_string));
+    blocking(move || {
+        if crate::in_progress::read(&root)?.is_some() {
+            return Ok(false);
+        }
+        let repo = gix::open(&root).map_err(gix_err)?;
+        let attached = repo.head_name().ok().flatten().is_some();
+        Ok(attached && repo.head_id().ok().map(|id| id.to_string()) != before)
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// A rebase whose state git hadn't finished writing: its first three files (`head-name`,
+/// `onto`, `orig-head`, which `--abort` reads), written before its todo and its first checkout.
+async fn unstarted(root: &Path) -> bool {
+    let root = root.to_path_buf();
+    blocking(move || {
+        let git_dir = gix::open(&root).map_err(gix_err)?.git_dir().to_path_buf();
+        let written = |f: PathBuf| std::fs::read_to_string(f).is_ok_and(|s| !s.trim().is_empty());
+        Ok(["rebase-merge", "rebase-apply"]
+            .iter()
+            .map(|d| git_dir.join(d))
+            .any(|d| d.is_dir() && ["head-name", "onto", "orig-head"].iter().any(|f| !written(d.join(f)))))
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// `git rebase --quit`, under no cancel token (the op's has fired); `true` once it's done.
+async fn quit(cx: &WriteCx<'_>) -> bool {
+    let inv =
+        GitInvocation::write(&cx.token, cx.root, ["rebase", "--quit"]).detach_terminal().stream_stderr(cx.output());
+    cx.api.cli.run(inv).await.is_ok()
 }
 
 /// Why a rebase stopped without a conflict, for the toast ("The rebase stopped: gpg
