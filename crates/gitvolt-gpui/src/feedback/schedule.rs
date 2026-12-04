@@ -35,7 +35,7 @@ impl GitVolt {
         let task = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(interval).await;
-                let live = this.update(cx, |v, cx| v.scheduled_fetch(interval, cx));
+                let live = this.update(cx, |v, cx| v.scheduled_fetch(interval, false, cx));
                 if live.is_err() {
                     return;
                 }
@@ -53,14 +53,16 @@ impl GitVolt {
     /// Started, or the tab became active: one fetch at once if the last one is older than the interval.
     pub(crate) fn fetch_if_due(&mut self, cx: &mut Context<Self>) {
         if let Some(secs) = self.fetch_schedule.as_ref().map(|f| f.0) {
-            self.scheduled_fetch(Duration::from_secs(secs as u64), cx);
+            self.scheduled_fetch(Duration::from_secs(secs as u64), true, cx);
         }
     }
 
     /// A tick missed while minimized is replayed once when the window's back.
     pub(crate) fn fetch_on_focus(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.fetch_missed) {
-            self.fetch_if_due(cx);
+        if std::mem::take(&mut self.fetch_missed)
+            && let Some(secs) = self.fetch_schedule.as_ref().map(|f| f.0)
+        {
+            self.scheduled_fetch(Duration::from_secs(secs as u64), false, cx);
         }
     }
 
@@ -92,7 +94,9 @@ impl GitVolt {
         .detach();
     }
 
-    fn scheduled_fetch(&mut self, interval: Duration, cx: &mut Context<Self>) {
+    /// `if_due`: on a start or a tab switch, only when the last fetch is older than the interval; a tick, or the one
+    /// replayed after a minimize, fetches whatever fetched by hand meanwhile (web: `tick` doesn't ask `due`).
+    fn scheduled_fetch(&mut self, interval: Duration, if_due: bool, cx: &mut Context<Self>) {
         // A minimized window fetches nothing; coming back asks at once if it's due.
         if self.window_hidden {
             self.fetch_missed = true;
@@ -103,8 +107,7 @@ impl GitVolt {
         if tab.last_fetch.is_none() && !first_fetch_due(tab.first_graph_at) {
             return;
         }
-        // A fetch by hand this interval counts.
-        if tab.last_fetch.is_none_or(|at| at.elapsed() + Duration::from_secs(1) >= interval) {
+        if !if_due || tab.last_fetch.is_none_or(|at| at.elapsed() + Duration::from_secs(1) >= interval) {
             let id = tab.id;
             self.run_fetch(id, true, None, cx);
         }

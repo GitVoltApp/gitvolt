@@ -60,17 +60,32 @@ fn commits_word(n: u64) -> String {
     format!("{n} {}", if n == 1 { "commit" } else { "commits" })
 }
 
-/// Whether commit `a` is in `b`'s history, from the loaded rows; `None`: they can't tell.
+/// Whether commit `a` is in `b`'s history, from the loaded rows; `None`: one of them isn't loaded (`isAncestorIn`).
+/// The rows are in topological order, children before parents, so a path from `b` to `a` lies between them: with both
+/// loaded the answer is exact, however much of the history is, and the walk never goes below `a`.
 pub(crate) fn is_ancestor(g: &GraphView, a: &str, b: &str) -> Option<bool> {
     if a == b {
         return Some(true);
     }
     let (ia, ib) = (*g.by_sha.get(a)?, *g.by_sha.get(b)?);
-    let reach = crate::model::branch_rows(g, ib);
-    if reach.contains(&ia) {
-        return Some(true);
+    if ib > ia {
+        return Some(false);
     }
-    if g.truncated { None } else { Some(false) }
+    let mut seen = std::collections::HashSet::from([ib]);
+    let mut stack = vec![ib];
+    while let Some(i) = stack.pop() {
+        for p in &g.rows[i].parents {
+            let Some(&j) = g.by_sha.get(p) else { continue };
+            if j > ia || !seen.insert(j) {
+                continue;
+            }
+            if j == ia {
+                return Some(true);
+            }
+            stack.push(j);
+        }
+    }
+    Some(false)
 }
 
 impl Tab {

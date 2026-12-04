@@ -202,10 +202,18 @@ impl GitVolt {
         }
     }
 
-    /// A row's double-click: a branch is checked out (a checked-out one does nothing), a worktree becomes the tab's active one.
+    /// A row's double-click: a branch is checked out (a checked-out one does nothing; one checked out in another worktree
+    /// makes that worktree the tab's), a worktree becomes the tab's active one.
     pub(crate) fn side_double_click(&mut self, item: &SideItem, cx: &mut Context<Self>) {
         match &item.kind {
-            ItemKind::Local { .. } => self.checkout_local(&item.name, cx),
+            ItemKind::Local { .. } => {
+                let tab = self.tabs.get(self.active);
+                let elsewhere = tab.and_then(|t| t.local_branch(&item.name)?.checked_out.filter(|w| *w != t.worktree));
+                match elsewhere {
+                    Some(w) => self.switch_worktree(w, cx),
+                    None => self.checkout_local(&item.name, cx),
+                }
+            }
             ItemKind::Remote { remote, full, .. } => {
                 let branch = full.trim_start_matches(&format!("refs/remotes/{remote}/")).to_string();
                 self.checkout_remote(remote, &branch, item.target.as_deref().unwrap_or_default(), cx);

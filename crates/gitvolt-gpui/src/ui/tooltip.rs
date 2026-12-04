@@ -361,6 +361,13 @@ pub(crate) struct Anchor {
     spec: Option<Spec>,
 }
 
+/// Every resize handle's hint (`resetHandle.ts`'s `RESIZE_HINT`, a `title` there): at the pointer, after a rest.
+pub(crate) const RESIZE_HINT: &str = "Drag to resize, double-click to reset";
+
+pub(crate) fn resize_tip(child: impl IntoElement) -> Anchor {
+    tip(RESIZE_HINT, child).delay(500).placement(Placement::Pointer)
+}
+
 /// `text` at once under `child`, flipped above when it doesn't fit.
 pub(crate) fn tip(text: impl Into<SharedString>, child: impl IntoElement) -> Anchor {
     Anchor::new(child).tip(text)

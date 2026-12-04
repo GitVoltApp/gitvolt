@@ -523,10 +523,14 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
                         }
                         let weak = cx.weak_entity();
                         let list = rows(this, &weak);
+                        // Rebuilt while open, as the repository's read changes it (`openMenuAt`'s rebuilder).
+                        let build: menu::Builder = std::rc::Rc::new(move |cx| {
+                            weak.upgrade().map_or_else(Vec::new, |v| rows(v.read(cx), &weak))
+                        });
                         menu::open_below(
                             id,
                             list,
-                            OpenOptions { label: Some(label.clone().into()), ..Default::default() },
+                            OpenOptions { label: Some(label.clone().into()), build: Some(build), ..Default::default() },
                             window,
                             cx,
                         );
@@ -600,7 +604,14 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
     let (redo_tip, redo_off) = crate::sync::undo_view(journal, false, &crate::commands::display_chord("Mod+Shift+Z"));
     let repo = tab.map(|t| t.id).unwrap_or_default();
     let queued = |kind: OpKind| this.ops.queued_kind(repo, kind);
-    let sync = crate::sync::sync_view(this.sync_mode, local.as_ref(), head.as_deref());
+    let fetch_all = this.sync_mode == crate::sync::SyncMode::FetchAll;
+    // Before the sidebar and graph are read, a Pull mode has no branch to speak of yet.
+    let loaded = tab.is_some_and(|t| !t.sidebar.is_null() && t.graph.is_some());
+    let sync = if fetch_all || loaded {
+        crate::sync::sync_view(this.sync_mode, local.as_ref(), head.as_deref())
+    } else {
+        crate::sync::ButtonView { label: "Pull".into(), tooltip: "Loading…".into(), disabled: true }
+    };
     let in_flight = |key: String| tab.is_some_and(|t| t.in_flight.contains(&key));
     let sync_running = this.ops.ops.values().any(|o| {
         o.repo == Some(core_repo(repo))
@@ -608,9 +619,11 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
     });
     let sync_busy =
         in_flight("fetch|".into()) || in_flight(format!("pull|{}", head.as_deref().unwrap_or(""))) || sync_running;
-    let sync_tip: SharedString = if in_flight("fetch|".into()) && this.sync_mode == crate::sync::SyncMode::FetchAll {
+    let sync_tip: SharedString = if !fetch_all && !loaded {
+        sync.tooltip.clone().into()
+    } else if in_flight("fetch|".into()) && fetch_all {
         "Fetching…".into()
-    } else if sync_busy && this.sync_mode != crate::sync::SyncMode::FetchAll && head.is_some() {
+    } else if !fetch_all && head.is_some() && in_flight(format!("pull|{}", head.as_deref().unwrap_or(""))) {
         format!("Pulling {}…", head.as_deref().unwrap_or_default()).into()
     } else {
         sync.tooltip.clone().into()
@@ -671,7 +684,7 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
     let sync_button = tb_action(
         TbAction {
             id: "tb-sync",
-            glyph: if this.sync_mode == crate::sync::SyncMode::FetchAll { "download" } else { "arrow-down-to-line" },
+            glyph: "download",
             label: sync.label.clone().into(),
             tooltip: sync_tip,
             off: sync.disabled,
@@ -685,7 +698,7 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
     let push = tb_action(
         TbAction {
             id: "tb-push",
-            glyph: "upload",
+            glyph: "arrow-up-from-line",
             label: "Push".into(),
             tooltip: push_tip,
             off: push_off,

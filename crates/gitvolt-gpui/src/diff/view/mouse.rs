@@ -54,6 +54,52 @@ pub(crate) fn word_at(text: &str, byte: usize) -> (usize, usize) {
     crate::diff::motion::word_at(text, byte)
 }
 
+/// The web or mail link at `byte` of a line, as Monaco's link detection finds it: from its scheme to a space or a quote,
+/// less the punctuation that ends a sentence and a bracket it doesn't open (`setup.ts` opens only these schemes).
+pub(crate) fn link_at(text: &str, byte: usize) -> Option<String> {
+    let mut from = 0;
+    while let Some(i) = ["https://", "http://", "mailto:"].iter().filter_map(|s| text[from..].find(s)).min() {
+        let start = from + i;
+        let rest = &text[start..];
+        let mut end = start + rest.find(|c: char| c.is_whitespace() || "<>\"'`".contains(c)).unwrap_or(rest.len());
+        loop {
+            let link = &text[start..end];
+            let Some(last) = link.chars().last() else { break };
+            let unopened =
+                |open: char, close: char| last == close && link.matches(close).count() > link.matches(open).count();
+            if ".,;:!?".contains(last) || unopened('(', ')') || unopened('[', ']') || unopened('{', '}') {
+                end -= last.len_utf8();
+            } else {
+                break;
+            }
+        }
+        let scheme_only = text[start..end].ends_with("//") || text[start..end].ends_with(':');
+        if !scheme_only && (start..end).contains(&byte) {
+            return Some(text[start..end].to_string());
+        }
+        from = end.max(start + 1);
+    }
+    None
+}
+
+/// A link opened from the text, in the default browser (the core checks the URL); a refusal toasts why.
+fn open_link(this: &GitVolt, url: String, cx: &mut Context<GitVolt>) {
+    let api = this.api.clone();
+    let job = this.rt.spawn(async move { api.dispatch(gitvolt_core::api::Request::OpenUrl { url }).await });
+    cx.spawn(async move |_, cx| {
+        if let Ok(Err(e)) = job.await {
+            cx.update(|cx| {
+                crate::ui::toast::show_with(
+                    e.message,
+                    crate::ui::toast::Options { error: true, ..Default::default() },
+                    cx,
+                )
+            });
+        }
+    })
+    .detach();
+}
+
 impl DiffState {
     /// A triple click's line on a side: from its start to the next line's, so its break is copied with it.
     fn line_select(&self, row: usize, old_side: bool) -> Option<(TextPos, TextPos)> {
@@ -170,6 +216,13 @@ pub(super) fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut
     }
     let Some((at, old_side)) = pos_at(diff, e.position, window) else { return };
     let line = row_line(&data, &r, diff.split(), old_side);
+    // Ctrl+click (⌘ on macOS) on a link opens it, as Monaco's.
+    if e.click_count == 1
+        && e.modifiers.secondary(cx)
+        && let Some(url) = line.as_ref().and_then(|l| link_at(&l.text, at.byte))
+    {
+        return open_link(this, url, cx);
+    }
     let removed_press = !diff.split();
     let selection = match (e.click_count, line) {
         (2, Some(line)) => {

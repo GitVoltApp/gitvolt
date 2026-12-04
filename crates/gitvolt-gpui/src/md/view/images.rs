@@ -112,7 +112,7 @@ impl MdView {
             )
         };
         let consent = consent
-            || matches!(&source, ImageSource::Remote { url, .. } | ImageSource::Forge { url } if self.state.borrow().consented.contains(url));
+            || matches!(&source, ImageSource::Remote { url, .. } | ImageSource::Forge { url } if super::consented(url));
         if video {
             return self.load_video(slot, source, consent, cx);
         }

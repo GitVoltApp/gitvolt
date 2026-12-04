@@ -387,7 +387,7 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
         if let Some(j) = targets[p] {
             let (up_h, low_h) = (heights[p], heights[j]);
             let shown = shown.clone();
-            dividers.push(
+            dividers.push(crate::ui::tooltip::resize_tip(
                 div()
                     .id(("side-divider", p))
                     .absolute()
@@ -420,12 +420,12 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                             cx.notify();
                         }),
                     ),
-            );
+            ));
         }
         stack = stack.child(section);
     }
     bar = bar.child(stack.children(dividers));
-    bar.child(
+    bar.child(crate::ui::tooltip::resize_tip(
         div()
             .id("side-resize")
             .absolute()
@@ -454,7 +454,7 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                     this.side_drag = SideDrag::Width { x: e.position.x.as_f32(), w: width };
                 }),
             ),
-    )
+    ))
     .into_any_element()
 }
 

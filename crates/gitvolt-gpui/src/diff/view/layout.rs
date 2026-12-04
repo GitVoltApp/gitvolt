@@ -66,13 +66,12 @@ impl DiffState {
             return;
         }
         let Some(data) = &self.data else { return };
+        // The scopes: File View's folding, and sticky scroll in both views.
+        if self.fold_ends.is_empty() {
+            self.fold_ends = Rc::new(fold_ends(if data.new.len() > 0 { &data.new } else { &data.old }));
+        }
         let rows = match self.view {
-            ViewKind::File => {
-                if self.fold_ends.is_empty() {
-                    self.fold_ends = Rc::new(fold_ends(if data.new.len() > 0 { &data.new } else { &data.old }));
-                }
-                file_rows(&data.new, &data.old, &self.folded, &self.fold_ends)
-            }
+            ViewKind::File => file_rows(&data.new, &data.old, &self.folded, &self.fold_ends),
             ViewKind::Diff if data.unaligned => unaligned_rows(&data.old, &data.new, self.split()),
             ViewKind::Diff => {
                 let list = rows(&data.ops, self.mode, &self.expanded);
@@ -398,14 +397,21 @@ impl DiffState {
     }
 
     /// The text's left edge, for what's placed against it.
-    /// Monaco's sticky scroll, in File View with the setting on: the rows of the scopes around what's at the view's top, at most five.
+    /// Monaco's sticky scroll, with the setting on: the rows of the scopes around what's at the view's top, at most five.
+    /// Diff View's are the new side's (a deleted file's, the old's), the scopes of the nearest line above with one.
     pub(super) fn sticky_rows(&self) -> Vec<usize> {
-        if self.view != ViewKind::File || !crate::metrics::editor_style().sticky || self.rows.is_empty() {
+        if !crate::metrics::editor_style().sticky || self.rows.is_empty() {
             return Vec::new();
         }
+        let new_side = self.data.as_ref().is_some_and(|d| d.new.len() > 0);
+        let line = |r: &Row| match self.view {
+            ViewKind::File => r.new.or(r.old),
+            ViewKind::Diff if new_side => r.new,
+            ViewKind::Diff => r.old,
+        };
         let scopes_at = |y: f32| {
             let ix = self.layout.row_at(y).min(self.rows.len() - 1);
-            let Some(n) = self.rows[ix].new.or(self.rows[ix].old) else { return Vec::new() };
+            let Some(n) = self.rows[..=ix].iter().rev().find_map(line) else { return Vec::new() };
             (0..n)
                 .filter(|i| self.fold_ends.get(*i as usize).copied().flatten().is_some_and(|end| end > n))
                 .collect::<Vec<u32>>()
@@ -414,6 +420,6 @@ impl DiffState {
         // What's under the pinned lines is what they have to be the scopes of.
         lines = scopes_at(self.scroll + lines.len().min(5) as f32 * crate::metrics::line_h());
         let keep = lines.len().saturating_sub(5);
-        lines[keep..].iter().filter_map(|n| self.rows.iter().position(|r| r.new.or(r.old) == Some(*n))).collect()
+        lines[keep..].iter().filter_map(|n| self.rows.iter().position(|r| line(r) == Some(*n))).collect()
     }
 }

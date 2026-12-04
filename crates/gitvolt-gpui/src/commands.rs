@@ -456,7 +456,7 @@ fn all() -> Vec<Command> {
             let mode = if v.sync_mode == crate::sync::SyncMode::FetchAll { "ffOrMerge" } else { v.sync_mode.pull_mode() };
             v.pull(ctx, mode, None, crate::ui::arm::Origin::None, cx);
         }),
-        Command::new("sync.push", "Push", Repository, "upload", "Push the current branch", &["Mod+Shift+K"]).yields_to_editor().when(has_repo).run(|v, _, cx| v.push_head(crate::ui::arm::Origin::None, cx)),
+        Command::new("sync.push", "Push", Repository, "arrow-up-from-line", "Push the current branch", &["Mod+Shift+K"]).yields_to_editor().when(has_repo).run(|v, _, cx| v.push_head(crate::ui::arm::Origin::None, cx)),
         Command::new("gitflow.init", "Set up git flow…", Repository, "workflow", "Choose git flow's branches and prefixes for this repository", &[]).when(|v, _| v.tabs.get(v.active).is_some_and(|t| !t.is_open_tab() && t.flow().is_none())).run(|v, window, cx| v.open_gitflow_settings(window, cx)),
         Command::new("gitflow.settings", "Git flow settings…", Repository, "settings-2", "Change git flow's branches and prefixes for this repository", &[]).when(has_flow).run(|v, window, cx| v.open_gitflow_settings(window, cx)),
         Command::new("gitflow.start.feature", "Start feature…", Repository, "sparkles", "Start a git flow feature from the development branch", &[]).when(has_flow).run(|v, window, cx| v.open_gitflow_start("feature", window, cx)),

@@ -476,6 +476,20 @@ pub(crate) fn hex_body(diff: &DiffState, view: &HexView, cx: &mut Context<GitVol
                             x += px(hex_w + text_w + 1.);
                         }
                     });
+                    // A click puts the caret on its row, as in Monaco's read-only panes: the offset's active colour, and
+                    // where Next and Previous change step from.
+                    let press = entity.clone();
+                    window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
+                        if phase != DispatchPhase::Bubble
+                            || e.button != MouseButton::Left
+                            || !bounds.contains(&e.position)
+                        {
+                            return;
+                        }
+                        let y = (e.position.y - bounds.origin.y).as_f32() + scroll;
+                        let row = ((y / crate::metrics::line_h()) as usize).min(rows.saturating_sub(1));
+                        press.update(cx, |this, cx| this.with_diff(cx, |d| d.cursor = row)).ok();
+                    });
                     let entity = entity.clone();
                     window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
                         if phase != DispatchPhase::Capture || !bounds.contains(&e.position) {

@@ -83,6 +83,44 @@ fn short(sha: &str) -> String {
     sha.chars().take(SHORT_SHA).collect()
 }
 
+/// What View's File shows, said for the list it's in (`builders.ts`'s `viewTooltip`). A deleted file shows its last
+/// version: the commit's parent's (a commit), the compare's "from" side (a compare, or one with the working tree).
+fn view_file_tip(file: &FileChange, compare: Option<&crate::selection::Compare>) -> String {
+    use crate::selection::CompareTo;
+    let deleted = file.new["kind"] == "absent";
+    // A compare's list has no commit of its own (`Origin::Commit` with none).
+    let compare = match &file.origin {
+        Origin::Commit { id } if id.is_empty() => compare,
+        _ => None,
+    };
+    if !deleted {
+        let at_commit = match &file.origin {
+            Origin::Commit { id } => !id.is_empty() || compare.is_some_and(|c| matches!(c.to, CompareTo::Commit(_))),
+            Origin::Wip { .. } => false,
+        };
+        return if at_commit {
+            "Show the whole file as it was in this commit"
+        } else {
+            "Show the whole file, this version"
+        }
+        .to_string();
+    }
+    let from = |or: &str| compare.map(|c| short(&c.from)).filter(|s| !s.is_empty()).unwrap_or_else(|| or.to_string());
+    match (&file.origin, compare.map(|c| &c.to)) {
+        (Origin::Commit { id }, _) if !id.is_empty() => {
+            "Show the whole file as it was before this commit deleted it".to_string()
+        }
+        (_, Some(CompareTo::Worktree(_))) => format!(
+            "Show the whole file as it was at {}, before it was deleted from the working tree",
+            from("the compared commit")
+        ),
+        (_, Some(CompareTo::Commit(_))) => {
+            format!("Show the whole file as it was at {}, before it was deleted", from("the older commit"))
+        }
+        _ => "Show the whole file as it was before it was deleted".to_string(),
+    }
+}
+
 fn short7(sha: &str) -> String {
     sha.chars().take(7).collect()
 }
@@ -1248,15 +1286,20 @@ impl GitVolt {
         let open = self.open_in_rows(file, this, "file.openIn", "Open the file in another application", true);
         let (a, b, c, d) = (this.clone(), this.clone(), this.clone(), this.clone());
         let (fa, fb, fc, fd) = (file.clone(), file.clone(), file.clone(), file.clone());
+        // An unchanged file ("View all files") has no diff: View opens the file, and Diff says why it can't.
+        let unchanged = file.status == crate::details::UNCHANGED;
+        let diff_tip = "Show this file's changes in the center panel";
+        let file_tip = view_file_tip(file, tab.compare.as_ref());
         let view = vec![
             MenuRow::action(
                 "file.view",
                 "View",
-                "file-diff",
-                "Show this file's changes in the center panel",
+                if unchanged { "file-text" } else { "file-diff" },
+                if unchanged { file_tip.clone() } else { diff_tip.to_string() },
                 move |_, cx| {
                     let f = fa.clone();
-                    a.update(cx, |v, cx| v.open_change(f, cx)).ok();
+                    a.update(cx, |v, cx| if unchanged { v.open_change_as_file(f, cx) } else { v.open_change(f, cx) })
+                        .ok();
                 },
             )
             .variants(
@@ -1265,18 +1308,18 @@ impl GitVolt {
                         id: "diff".into(),
                         label: None,
                         icon: Some("file-diff"),
-                        tooltip: "Show this file's changes in the center panel".into(),
+                        tooltip: diff_tip.into(),
                         run: Rc::new(move |_, cx| {
                             let f = fb.clone();
                             b.update(cx, |v, cx| v.open_change(f, cx)).ok();
                         }),
-                        disabled: None,
+                        disabled: unchanged.then(|| "Unchanged in this commit".into()),
                     },
                     Variant {
                         id: "file".into(),
                         label: None,
                         icon: Some("file-text"),
-                        tooltip: "Show the whole file as it was in this commit".into(),
+                        tooltip: file_tip.into(),
                         run: Rc::new(move |_, cx| {
                             let f = fc.clone();
                             c.update(cx, |v, cx| v.open_change_as_file(f, cx)).ok();
@@ -1514,4 +1557,53 @@ fn opener_row(o: Opener, path: &str, file: &FileChange, copy: bool, this: &WeakE
         weak.update(cx, |v, cx| v.open_file_with(o, file, cx)).ok();
     })
     .disabled_if(disabled.then_some(RUNS_AS_PROGRAM))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::selection::{Compare, CompareTo};
+    use std::prelude::v1::test;
+
+    fn file(origin: Origin, deleted: bool) -> FileChange {
+        FileChange {
+            path: "a.txt".into(),
+            old_path: None,
+            status: if deleted { 'D' } else { 'M' },
+            additions: None,
+            deletions: None,
+            old: serde_json::json!({ "kind": "object" }),
+            new: serde_json::json!({ "kind": if deleted { "absent" } else { "object" } }),
+            origin,
+            conflict: None,
+        }
+    }
+
+    #[test]
+    fn view_files_tooltip_says_which_version_for_the_list_its_in() {
+        let commit = || Origin::Commit { id: "c1".into() };
+        let compared = || Origin::Commit { id: String::new() };
+        let wip = || Origin::Wip { worktree: "/w".into(), staged: false };
+        let commits = Compare { from: "a1b2c3d4e5f6".into(), to: CompareTo::Commit("f6".into()) };
+        let worktree = Compare { from: "a1b2c3d4e5f6".into(), to: CompareTo::Worktree("/w".into()) };
+        assert_eq!(view_file_tip(&file(commit(), false), None), "Show the whole file as it was in this commit");
+        assert_eq!(view_file_tip(&file(wip(), false), None), "Show the whole file, this version");
+        assert_eq!(view_file_tip(&file(compared(), false), Some(&worktree)), "Show the whole file, this version");
+        assert_eq!(
+            view_file_tip(&file(commit(), true), None),
+            "Show the whole file as it was before this commit deleted it"
+        );
+        assert_eq!(
+            view_file_tip(&file(compared(), true), Some(&commits)),
+            format!("Show the whole file as it was at {}, before it was deleted", short("a1b2c3d4e5f6"))
+        );
+        assert_eq!(
+            view_file_tip(&file(compared(), true), Some(&worktree)),
+            format!(
+                "Show the whole file as it was at {}, before it was deleted from the working tree",
+                short("a1b2c3d4e5f6")
+            )
+        );
+        assert_eq!(view_file_tip(&file(wip(), true), None), "Show the whole file as it was before it was deleted");
+    }
 }

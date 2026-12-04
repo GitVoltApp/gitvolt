@@ -59,7 +59,7 @@ const CONTEXT_GUARD: Duration = Duration::from_millis(150);
 pub(super) const BLUR_SETTLE: Duration = Duration::from_millis(150);
 
 type Run = super::Action;
-type Builder = Rc<dyn Fn(&mut App) -> Vec<MenuRow>>;
+pub(crate) type Builder = Rc<dyn Fn(&mut App) -> Vec<MenuRow>>;
 
 /// One open level: the root, then each open submenu.
 struct Level {
@@ -435,8 +435,9 @@ pub(crate) fn last_origin(cx: &App) -> Point<Pixels> {
     ui.menu.as_ref().and_then(|m| m.levels.first()).map_or(ui.last_menu_at, |l| point(px(l.left), px(l.top)))
 }
 
-/// Runs the menu's builder again: the rows update, the open submenus and the active rows stay.
-fn refresh(window: &mut Window, cx: &mut App) {
+/// Runs the menu's builder again: the rows update, the open submenus and the active rows stay. Without a builder (or
+/// with no menu open) nothing happens.
+pub(crate) fn refresh(window: &mut Window, cx: &mut App) {
     let Some(build) = Ui::get(cx).menu.as_ref().and_then(|m| m.build.clone()) else { return };
     let rows = build(cx);
     if rows.is_empty() {

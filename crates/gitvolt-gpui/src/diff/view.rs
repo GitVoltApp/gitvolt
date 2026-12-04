@@ -284,8 +284,8 @@ pub(crate) fn toolbar(
 ) -> impl IntoElement + use<> {
     use crate::ui::tooltip::tip;
     let in_diff = diff.view == ViewKind::Diff;
-    let can_diff =
-        diff.file.status != UNCHANGED && (diff.file.status != 'A' || diff.data.as_ref().is_none_or(|d| d.has_old));
+    // An added file's Diff View shows every line added; an unchanged one has nothing to diff against.
+    let can_diff = diff.file.status != UNCHANGED;
     let view_button =
         |id: &'static str, label: &'static str, kind: ViewKind, on: bool, enabled: bool, cx: &mut Context<GitVolt>| {
             segment(id, label, on, enabled)

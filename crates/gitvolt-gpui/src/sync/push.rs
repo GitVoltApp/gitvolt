@@ -75,7 +75,9 @@ impl GitVolt {
             let problem = format!("{done}; the server reported a problem");
             let extra = this.push_create_link(&created_b, created, o["remote"].as_str().unwrap_or_default(), o["upToDate"].as_bool() == Some(true), cx);
             this.show_server_result(&shown, &problem, &o["server"], o["op"].as_u64().unwrap_or(0), extra, cx);
-            this.forge_branch_pushed(repo, cx);
+            if o["upToDate"].as_bool() != Some(true) {
+                this.forge_branch_pushed(repo, cx);
+            }
         })
         .handle(move |this, err, cx| {
             if err.kind != GbErrorKind::NonFastForward {
@@ -117,6 +119,8 @@ impl GitVolt {
         let lease = self.lease_of(ctx.repo, theirs.as_deref());
         let remote = sent.target.as_ref().map(|t| t.0.clone()).or_else(|| self.remote_of(ctx.repo, theirs.as_deref()));
         let req = rejection_request(&b.name, theirs.as_deref(), behind, unfetched);
+        // Force push sends the branch as read here, with the lease the question showed: not the tip from before it.
+        let b = now;
         let this = cx.weak_entity();
         let at = self.origin_rect(&origin, cx);
         self.with_window(cx, move |window, cx| {

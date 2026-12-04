@@ -243,6 +243,7 @@ impl GitVolt {
                 match result {
                     Ok(Ok((graph, sections, raw))) => {
                         tab.sidebar = Rc::new(raw);
+                        crate::inline::retake(tab);
                         // A commit that takes the selected WIP row's place is selected instead (below).
                         let took = was_wip
                             .then(|| {
@@ -304,6 +305,10 @@ impl GitVolt {
                         tab.side.relist(cx);
                         tab.error = None;
                         this.sync_row_drafts(repo, cx);
+                        // An open menu that follows the repository (the Worktrees list) shows what's read now.
+                        if crate::ui::menu::is_open(cx) {
+                            this.with_window(cx, crate::ui::menu::refresh);
+                        }
                         this.sync_paused(repo);
                         this.check_amend(repo, cx);
                         this.after_stop(repo, cx);

@@ -437,3 +437,34 @@ fn a_remote_branch_checks_out_in_the_worktree_its_local_branch_is_in(cx: &mut gp
         json!({ "head": "b2", "refs": { "refs/remotes/origin/feature/lights": "c3" } })
     );
 }
+
+#[test]
+fn ancestry_is_exact_on_a_paged_graph_once_both_commits_are_loaded() {
+    use crate::model::GraphView;
+    // y and x both on m, the history below m not loaded.
+    let mut rows = vec![crate::app::tests::row(1), crate::app::tests::row(2), crate::app::tests::row(3)];
+    for (r, (id, parents)) in rows.iter_mut().zip([("y", vec!["m"]), ("x", vec!["m"]), ("m", vec!["older"])]) {
+        r.id = id.into();
+        r.parents = parents.into_iter().map(String::from).collect();
+    }
+    let by_sha = [("y".to_string(), 0), ("x".to_string(), 1), ("m".to_string(), 2)].into_iter().collect();
+    let g = GraphView {
+        rows,
+        max_lanes: 1,
+        head_row: Some(0),
+        head_branch: "main".into(),
+        truncated: true,
+        by_sha,
+        head_sha: Some("y".into()),
+        worktrees: Vec::new(),
+        in_progress: Default::default(),
+        membership: Vec::new(),
+        pinned_refs: Vec::new(),
+        view: None,
+        fork: None,
+    };
+    assert_eq!(is_ancestor(&g, "m", "y"), Some(true));
+    assert_eq!(is_ancestor(&g, "x", "y"), Some(false), "a sibling, though the graph goes on below");
+    assert_eq!(is_ancestor(&g, "y", "m"), Some(false), "a child is never a parent's ancestor");
+    assert_eq!(is_ancestor(&g, "older", "y"), None, "not loaded: unknown");
+}

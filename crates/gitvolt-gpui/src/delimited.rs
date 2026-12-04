@@ -432,8 +432,8 @@ pub(crate) enum Shown {
 pub(crate) struct Cached {
     key: (usize, ViewKind),
     shown: Rc<Shown>,
-    /// Measured in the UI font when first drawn.
-    columns: Option<Rc<Vec<Column>>>,
+    /// Measured in the UI font when first drawn, under that font's "0" width: another font or size measures them again.
+    columns: Option<(u32, Rc<Vec<Column>>)>,
 }
 
 pub(crate) type TableCache = RefCell<Option<Cached>>;
@@ -462,11 +462,11 @@ impl DiffState {
         Some(shown)
     }
 
-    /// The shown table's columns, measured once in the UI font (`measure`).
-    fn table_columns(&self, measure: Measure) -> Rc<Vec<Column>> {
+    /// The shown table's columns, measured once in the UI font (`measure`) while its "0" is `unit` wide.
+    fn table_columns(&self, measure: Measure, unit: f32) -> Rc<Vec<Column>> {
         let mut cache = self.table.borrow_mut();
         let Some(c) = cache.as_mut() else { return Rc::default() };
-        if let Some(cols) = &c.columns {
+        if let Some((_, cols)) = c.columns.as_ref().filter(|(u, _)| *u == unit.to_bits()) {
             return cols.clone();
         }
         let cols = Rc::new(match &*c.shown {
@@ -474,7 +474,7 @@ impl DiffState {
             Shown::Diff(d) => measure_columns(&d.header, &d.rows.iter().map(|r| &r.cells).collect::<Vec<_>>(), measure),
             Shown::Note(_) => Vec::new(),
         });
-        c.columns = Some(cols.clone());
+        c.columns = Some((unit.to_bits(), cols.clone()));
         cols
     }
 
@@ -753,10 +753,11 @@ pub(crate) fn ruler_marks(d: &TableDiff) -> Vec<RulerMark> {
 #[derive(Default)]
 pub(crate) struct TableView {
     scroll: UniformListScrollHandle,
-    /// The change the last step went to: the next goes on from there (`stepTarget`).
-    stepped: Cell<Option<usize>>,
-    /// It opened at its first change.
-    opened: Cell<bool>,
+    /// The change the last step went to, where that left the view and how many there were: the next goes on from there
+    /// while the view hasn't moved (`stepTarget`'s `current`).
+    stepped: Cell<Option<(usize, f32, usize)>>,
+    /// It opened at its first change (the ruler's first paint, once the rows' height is known).
+    opened: Rc<Cell<bool>>,
     /// What's selected of its text.
     sel: Rc<RefCell<select::TableSelection>>,
     ruler: Rc<RefCell<RulerCache<RulerKey>>>,
@@ -766,33 +767,70 @@ pub(crate) struct TableView {
 type RulerKey = (Same<Shown>, f32, f32, [Hsla; 3]);
 
 impl DiffState {
-    /// F7 and Previous/Next change over a table diff: the next run of changes after the last one stepped to (or the
-    /// top row in view), wrapping at the ends, centred. `false`: no table diff shows.
+    /// F7 and Previous/Next change over a table diff, as the other diffs step (`stepTarget`): from the change the last
+    /// step went to while the view is still there, else from the view's centre; wrapping at the ends, centred.
+    /// `false`: no table diff shows.
     pub(crate) fn step_table(&self, forward: bool) -> bool {
         if !self.shows_table() {
             return false;
         }
         let Some(shown) = self.table_shown() else { return false };
         let Shown::Diff(d) = &*shown else { return false };
-        if d.changes.is_empty() {
-            return true;
-        }
-        let at = self.table_view.stepped.get().unwrap_or_else(|| {
-            (-self.table_view.scroll.0.borrow().base_handle.offset().y.as_f32() / row_h()).max(0.) as usize
-        });
-        let next = if forward {
-            d.changes
-                .iter()
-                .copied()
-                .find(|c| self.table_view.stepped.get().map_or(*c >= at, |_| *c > at))
-                .unwrap_or(d.changes[0])
-        } else {
-            d.changes.iter().rev().copied().find(|c| *c < at).unwrap_or(*d.changes.last().expect("one at least"))
-        };
-        self.table_view.stepped.set(Some(next));
-        self.table_view.scroll.scroll_to_item(next, ScrollStrategy::Center);
+        let boxes = change_boxes(d, row_h());
+        let handle = self.table_view.scroll.0.borrow().base_handle.clone();
+        let (top, height) = (-handle.offset().y.as_f32(), handle.bounds().size.height.as_f32().max(row_h()));
+        let current =
+            self.table_view.stepped.get().filter(|s| s.2 == boxes.len() && (top - s.1).abs() <= 1.).map(|s| s.0);
+        let Some(i) = step_target(&boxes, top, height, forward, current) else { return true };
+        let to = reveal_top(boxes[i], height).min(handle.max_offset().y.as_f32().max(0.));
+        handle.set_offset(point(handle.offset().x, px(-to)));
+        self.table_view.stepped.set(Some((i, to, boxes.len())));
         true
     }
+}
+
+/// `STEP_MARGIN`: what a change taller than the view keeps above it.
+const STEP_MARGIN: f32 = 16.;
+
+/// Each run of changes' top and bottom, in px of the rows (`changeBoxes`).
+fn change_boxes(d: &TableDiff, rh: f32) -> Vec<(f32, f32)> {
+    d.changes
+        .iter()
+        .map(|&start| {
+            let end = (start..d.rows.len()).find(|&i| d.rows[i].kind == RowKind::Same).unwrap_or(d.rows.len());
+            (start as f32 * rh, end.max(start + 1) as f32 * rh)
+        })
+        .collect()
+}
+
+/// The change a step goes to (`changeNav.ts`'s `stepTarget`): on from `current`, else the first past the view's centre
+/// (the last before it, going back), wrapping.
+fn step_target(boxes: &[(f32, f32)], top: f32, height: f32, forward: bool, current: Option<usize>) -> Option<usize> {
+    const SLACK: f32 = 2.;
+    let n = boxes.len();
+    if n == 0 {
+        return None;
+    }
+    if let Some(c) = current.filter(|c| *c < n) {
+        return Some(if forward { (c + 1) % n } else { (c + n - 1) % n });
+    }
+    let centre = top + height / 2.;
+    Some(if forward {
+        boxes.iter().position(|b| b.0 > centre + SLACK).unwrap_or(0)
+    } else {
+        boxes.iter().rposition(|b| b.1 < centre - SLACK).unwrap_or(n - 1)
+    })
+}
+
+/// The scroll that centres a change (`revealTop`); one taller than the view starts `STEP_MARGIN` below its top.
+fn reveal_top(b: (f32, f32), height: f32) -> f32 {
+    let top = if b.1 - b.0 > height - 2. * STEP_MARGIN { b.0 - STEP_MARGIN } else { (b.0 + b.1) / 2. - height / 2. };
+    top.max(0.)
+}
+
+/// Where a table diff opens (`openTop`): at the top when its first change shows there whole, else that change revealed.
+fn open_top(first: (f32, f32), height: f32) -> f32 {
+    if first.1 <= height { 0. } else { reveal_top(first, height) }
 }
 
 /// The ruler beside a table diff (`RulerFrame`): its changes' marks over the rows' height, the view's slider, a press
@@ -802,6 +840,7 @@ fn table_ruler(
     rows: usize,
     scroll: UniformListScrollHandle,
     cache: Rc<RefCell<RulerCache<RulerKey>>>,
+    opened: Rc<Cell<bool>>,
 ) -> AnyElement {
     let rh = row_h();
     div()
@@ -821,6 +860,17 @@ fn table_ruler(
                     let content = (rows as f32 + 1.) * rh;
                     if strip <= 0. || content <= 0. {
                         return;
+                    }
+                    // The open: the strip is the header and the rows' view, known from the first layout on.
+                    if !opened.replace(true)
+                        && let Shown::Diff(d) = &*shown
+                        && let Some(first) = change_boxes(d, rh).first()
+                    {
+                        let to = open_top(*first, strip - rh);
+                        if to > 0. {
+                            scroll.0.borrow().base_handle.set_offset(point(px(0.), px(-to)));
+                            window.refresh();
+                        }
                     }
                     let ratio = (strip / content).min(1.);
                     let added = theme::ruler_added();
@@ -904,7 +954,7 @@ pub(crate) fn table_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>
         }
     };
     // Before the first frame there's no font to measure with: characters, until then.
-    let columns = if unit > 0. { diff.table_columns(&measure) } else { diff.table_columns(&char_measure) };
+    let columns = if unit > 0. { diff.table_columns(&measure, unit) } else { diff.table_columns(&char_measure, unit) };
     let digits = |n: usize| n.to_string().len().max(2);
     let (header, header_changed, count, gutter, ruled): TableParts = match &*shown {
         Shown::Note(_) => return None,
@@ -915,13 +965,6 @@ pub(crate) fn table_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>
         }
     };
     let view = &diff.table_view;
-    // A diff opens at its first change.
-    if !view.opened.replace(true)
-        && let Shown::Diff(d) = &*shown
-        && let Some(first) = d.changes.first()
-    {
-        view.scroll.scroll_to_item(*first, ScrollStrategy::Center);
-    }
     let pane = (width - if ruled { crate::diff::view::RULER_W } else { 0. }).max(0.);
     let gw = gutter_w(&gutter);
     let tracks = track_widths(&columns, ch_px(), gw, pane);
@@ -994,7 +1037,9 @@ pub(crate) fn table_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>
             .text_size(px(fpx))
             .when(ruled, |d| d.pr(px(crate::diff::view::RULER_W)))
             .child(grid)
-            .when(ruled, |d| d.child(table_ruler(shown.clone(), count, view.scroll.clone(), view.ruler.clone())))
+            .when(ruled, |d| {
+                d.child(table_ruler(shown.clone(), count, view.scroll.clone(), view.ruler.clone(), view.opened.clone()))
+            })
             .child(zoom_wheel(cx))
             .into_any_element(),
     )
@@ -1028,6 +1073,20 @@ fn zoom_wheel(cx: &mut Context<GitVolt>) -> impl IntoElement {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn a_table_diff_opens_and_steps_as_the_other_diffs() {
+        // Changes at rows 2, 10 and 40, 20 px rows, a 300 px view.
+        let boxes = [(40., 60.), (200., 220.), (800., 840.)];
+        assert_eq!(open_top(boxes[0], 300.), 0., "the first change fits the first screen: no scroll");
+        assert_eq!(open_top((400., 420.), 300.), 260., "else it's centred");
+        assert_eq!(step_target(&boxes, 0., 300., true, None), Some(1), "past the view's centre");
+        assert_eq!(step_target(&boxes, 0., 300., true, Some(0)), Some(1), "on from the last step");
+        assert_eq!(step_target(&boxes, 700., 300., true, None), Some(0), "wrapping");
+        assert_eq!(step_target(&boxes, 700., 300., false, None), Some(2), "the last above the centre");
+        assert_eq!(step_target(&[], 0., 300., true, None), None);
+        assert_eq!(reveal_top((800., 1400.), 300.), 784., "a change taller than the view starts below the margin");
+    }
 
     fn cells(text: &str, d: u8) -> Vec<Vec<String>> {
         parse_delimited(text, d, usize::MAX)

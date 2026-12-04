@@ -607,7 +607,7 @@ fn stage(img: &ImageView, file: bool, cx: &mut Context<GitVolt>) -> AnyElement {
                             .right(px(6.))
                             .child(chip(vec![div().child("NEW").into_any_element()], false)),
                     )
-                    .child(
+                    .child(crate::ui::tooltip::resize_tip(
                         div()
                             .absolute()
                             .top_0()
@@ -628,7 +628,7 @@ fn stage(img: &ImageView, file: bool, cx: &mut Context<GitVolt>) -> AnyElement {
                                     });
                                 }),
                             ),
-                    ),
+                    )),
             );
         }
         Mode::Onion => {

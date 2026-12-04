@@ -673,8 +673,7 @@ Known, in the area that's there:
   a side over 4096 px holds a smaller copy, and above 100% stays smooth where the crisp copy would pass
   that; zooming out samples linearly. The right-click menu's Copy Image copies the copy held, so a side over 4096 px
   is copied at that size. No keyboard on the swipe handle, and the
-  background pick lasts the session. The swipe handle has no "Drag to resize, double-click to reset" title (the web's
-  native `title`, which this build has nowhere); the double-click does reset it. As in the web UI, only Ctrl+wheel zooms.
+  background pick lasts the session. As in the web UI, only Ctrl+wheel zooms.
 - **Hex:** the panes don't select or copy, and have no find.
 - **Open in:** the last one used lasts the session; the diff toolbar's split button isn't a Tab stop (none of that toolbar is), so ↓ on its toggle doesn't open the list; stored versions' copies go in a `gitvolt-gpui` cache folder of their own (GitVolt's in a package build).
 - **File list:** Folder rows have no change counts or guide lines. "Loading all files" is the web's line as it is with reduced motion, still, not
@@ -740,6 +739,13 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
   looks for a row of its own and drops the paste.
 - **Find in graph (Ctrl+F) while the rebase editor shows** does nothing: the editor stands in the graph's place, and
   the web's opens its find box there hidden.
+- **The sidebar beside an open file:** over a file (or File History), Ctrl+B opens the whole sidebar beside it, and
+  again folds it back to the strip; the file stays. The web's Ctrl+B there leaves the file for the graph, as the strip's
+  chevron and its panel icons do in both. A file can be read with the branches and remotes in view, and the key that
+  folds the sidebar never closes what's open.
+- **Enter in the graph's WIP summary** gives the keyboard back to the graph, as Esc does in both: the next arrow moves
+  the selection. The web's Enter only blurs the field, and the next key lands on the page, where the graph's arrows don't
+  reach until the graph has focus again.
 - **Closing a tab with unsaved edits in the background** (its ✕, a middle click, the tab menu's, a group's) shows it
   and asks with Save too: each tab keeps its open file's editor. The web's has one editor, the shown tab's, so for a
   hidden one it offers only Discard edits.

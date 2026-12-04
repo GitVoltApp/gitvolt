@@ -651,7 +651,7 @@ pub(crate) fn mr_flyout(
             .child(crate::ui::anchor(format!("{}mr", crate::ui::toast::FLYOUT_HEAD), head))
             .child(crate::ui::arm::bounds("mr-body", body))
             .children(bar)
-            .child(flyout_resizer("mr-resize", width, docked, room, this, cx)),
+            .child(crate::ui::tooltip::resize_tip(flyout_resizer("mr-resize", width, docked, room, this, cx))),
     )
     .into_any_element();
     Some((frame, docked))

@@ -327,8 +327,12 @@ impl GitVolt {
     fn open_with(&mut self, opener: Opener, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         tab.open_in.menu = None;
-        let Some(file) = tab.diff.as_ref().map(|d| d.file.clone()) else { return };
-        self.open_file_with(opener, file, cx);
+        let Some(diff) = tab.diff.as_ref() else { return };
+        // The cursor on the diff's first change, when the new side is text (`DiffPanel`'s `openInLine`).
+        let line =
+            diff.data.as_ref().filter(|_| diff.file.new["kind"] != "absent").and_then(|d| d.first_changed_line());
+        let file = diff.file.clone();
+        self.open_file_at(opener, file, line, cx);
     }
 
     /// One side in the system's default app (`side_request`): "Open old/new in browser" on an HTML diff, a page this build
@@ -392,15 +396,23 @@ impl GitVolt {
 
     /// Opens `file`, of the active tab's lists, with `opener`.
     pub(crate) fn open_file_with(&mut self, opener: Opener, file: FileChange, cx: &mut Context<Self>) {
+        self.open_file_at(opener, file, None, cx);
+    }
+
+    /// `open_file_with`, the cursor on `line` (1-based).
+    fn open_file_at(&mut self, opener: Opener, file: FileChange, at: Option<u32>, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         if opener.kind != "defaultApp" {
             self.last_opener = Some(opener.id.clone());
         }
         cx.notify();
-        let request = match open_request(tab.id, &tab.worktree, &file, &opener.id) {
+        let mut request = match open_request(tab.id, &tab.worktree, &file, &opener.id) {
             Ok(r) => r,
             Err(e) => return self.show_toast(format!("Couldn't open {}: {e}", file.path), cx),
         };
+        if let Request::OpenIn { line, .. } = &mut request {
+            *line = at;
+        }
         if cfg!(test) {
             return;
         }

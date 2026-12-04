@@ -369,8 +369,23 @@ pub(crate) fn rendered_body(diff: &DiffState, cx: &mut Context<GitVolt>) -> Opti
     }
     let pane = diff.md.as_ref()?;
     let view = pane.view.clone();
+    // A long file parses off the UI thread: say so over the pane rather than show it empty. The view stays mounted, so
+    // its parse landing draws this again.
+    let rendering = (!view.read(cx).is_ready()).then(|| {
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::app_bg())
+            .text_color(theme::text_secondary())
+            .child("Rendering…")
+    });
     if diff.view == ViewKind::File {
-        return Some(div().flex().flex_1().min_w_0().min_h_0().child(view).into_any_element());
+        return Some(
+            div().flex().flex_1().min_w_0().min_h_0().relative().child(view).children(rendering).into_any_element(),
+        );
     }
     let split = pane.split;
     let rule_view = view.clone();
@@ -385,6 +400,7 @@ pub(crate) fn rendered_body(diff: &DiffState, cx: &mut Context<GitVolt>) -> Opti
             .child(div().id("md-ruler").absolute().top_0().bottom_0().right_0().w(px(RULER_W)).child(
                 canvas(|_, _, _| {}, move |b, _, window, cx| paint_ruler(b, &rule_view, split, window, cx)).size_full(),
             ))
+            .children(rendering)
             .into_any_element(),
     )
 }

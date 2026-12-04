@@ -455,7 +455,14 @@ fn delete_plan(tab: &Tab, chip: &Chip) -> (DeletePlan, Option<String>, Option<St
         None => Some("No local branch".to_string()),
         Some(l) => match &l.checked_out {
             Some(w) if *w == tab.worktree => Some(format!("Can't delete {n}: it's checked out")),
-            Some(w) => Some(format!("Can't delete {n}: it's checked out in {w}")),
+            Some(w) => {
+                let main = tab
+                    .graph
+                    .as_ref()
+                    .and_then(|g| g.worktrees.iter().find(|w| w.is_main))
+                    .map_or(String::new(), |w| w.path.clone());
+                Some(format!("Can't delete {n}: it's checked out in {}", crate::manage::worktree_shown(&main, w)))
+            }
             None => None,
         },
     };

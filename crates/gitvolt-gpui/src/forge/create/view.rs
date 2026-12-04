@@ -497,7 +497,14 @@ pub(crate) fn create_flyout(
                         .child(f),
                 )
             })
-            .child(crate::forge::mrview::flyout_resizer("create-resize", width, false, room, this, cx)),
+            .child(crate::ui::tooltip::resize_tip(crate::forge::mrview::flyout_resizer(
+                "create-resize",
+                width,
+                false,
+                room,
+                this,
+                cx,
+            ))),
     )
     .into_any_element();
     Some(frame)

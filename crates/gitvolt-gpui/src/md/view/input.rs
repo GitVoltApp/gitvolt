@@ -102,13 +102,13 @@ impl MdView {
             self.copy_code(index, cx);
         } else if hit.load {
             if let Some(slot) = hit.slot {
-                let mut st = self.state.borrow_mut();
+                let st = self.state.borrow();
                 let url = st.doc.as_ref().and_then(|d| d.slots.get(slot as usize)).and_then(|s| match &s.source {
                     ImageSource::Remote { url, .. } | ImageSource::Forge { url } => Some(url.clone()),
                     _ => None,
                 });
                 if let Some(u) = url {
-                    st.consented.push(u);
+                    super::consent(u);
                 }
                 drop(st);
                 self.set_slot(slot, SlotState::Loading, cx);

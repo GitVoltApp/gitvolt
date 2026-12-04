@@ -1,7 +1,8 @@
 //! The review as drawn in the diff: comment boxes, draft and thread cards, overlays, line marks, the toolbar chip and the Submit popover.
 
 use super::{
-    CARD_MARGIN, CARD_RIGHT, GLYPH_TIP, NO_SUGGESTION, OpenBox, compare_stale, rows_of_lines, suggestion_block,
+    CARD_MARGIN, CARD_RIGHT, GLYPH_TIP, NO_SUGGESTION, NOT_COMMENTABLE, OpenBox, compare_stale, rows_of_lines,
+    suggestion_block,
 };
 use crate::app::{GitVolt, icon};
 use crate::diff::model::RowKind;
@@ -514,6 +515,34 @@ pub(crate) fn overlays(diff: &DiffState, cx: &mut Context<GitVolt>) -> Vec<AnyEl
         let old_on =
             r.old.map(|n| n + 1).filter(|n| review.old.contains(n) && !at(false, *n) && (split || r.new.is_none()));
         let new_on = r.new.map(|n| n + 1).filter(|n| review.new.contains(n) && !at(true, *n));
+        // A side's line that takes no comment (no "+", no thread's icon): the margin there is not-allowed, and says why
+        // once the pointer rests (`reviewGutter.ts`'s `bar`).
+        let old_barred =
+            r.old.map(|n| n + 1).filter(|n| !review.old.contains(n) && !at(false, *n) && (split || r.new.is_none()));
+        let new_barred = r.new.map(|n| n + 1).filter(|n| !review.new.contains(n) && !at(true, *n));
+        if diff.review_drag.is_none() {
+            for (barred, x, id) in [(old_barred, x_old, "rv-barred-old"), (new_barred, x_new, "rv-barred-new")] {
+                if barred.is_none() {
+                    continue;
+                }
+                out.push(
+                    tip(
+                        NOT_COMMENTABLE,
+                        div()
+                            .id(id)
+                            .absolute()
+                            .left(px(x - 1.))
+                            .top(px(top))
+                            .w(px(16.))
+                            .h(px(crate::metrics::line_h()))
+                            .cursor(CursorStyle::OperationNotAllowed),
+                    )
+                    .delay(500)
+                    .placement(Placement::Right)
+                    .into_any_element(),
+                );
+            }
+        }
         let mut glyph = |new_side: bool, line: u32, x: f32, cx: &mut Context<GitVolt>| {
             out.push(
                 tip(

@@ -290,7 +290,7 @@ impl MdView {
         let Some(url) = self.slot_url(slot) else { return };
         let (repo, api, rt, allowed) = {
             let st = self.state.borrow();
-            let allowed = st.consented.contains(&url);
+            let allowed = super::consented(&url);
             (st.opts.ctx.repo(), st.api.clone(), st.rt.clone(), allowed)
         };
         let job =

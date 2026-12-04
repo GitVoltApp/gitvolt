@@ -705,7 +705,8 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
         hatch_top: diff.body.get().origin.y.as_f32() - diff.scroll,
         fold_hover: diff.hover.is_some_and(|h| h.1),
         folded: diff.folded.clone(),
-        fold_ends: diff.fold_ends.clone(),
+        // Only File View folds; Diff View has the scopes for sticky scroll alone.
+        fold_ends: if diff.view == ViewKind::File { diff.fold_ends.clone() } else { Rc::new(Vec::new()) },
         hover: hover_row,
         caret: Rc::new(Cell::new(None)),
     };
@@ -793,7 +794,11 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
                                     size(bounds.size.width, px(h)),
                                 );
                                 window.paint_quad(fill(b, theme::app_bg()));
-                                paint_inline(b, *ix, &rows[*ix], &p, window, cx);
+                                if p.split {
+                                    paint_split(b, *ix, &rows[*ix], &p, window, cx);
+                                } else {
+                                    paint_inline(b, *ix, &rows[*ix], &p, window, cx);
+                                }
                             }
                             if !sticky.is_empty() {
                                 window.paint_quad(fill(

@@ -912,37 +912,39 @@ pub(crate) fn wip_panel(
         cx,
     );
     let resizer = both.then(|| {
-        div()
-            .id("wip-split-resizer")
-            .relative()
-            .flex_none()
-            .h(px(5.))
-            .my(px(-2.))
-            .cursor(CursorStyle::ResizeUpDown)
-            .group("wip-split-resizer")
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    if e.click_count == 2 {
-                        this.wip_ratio = SPLIT_DEFAULT;
-                        this.save_layout();
-                        cx.notify();
-                        return;
-                    }
-                    this.side_drag = crate::sidebar::SideDrag::WipSplit { y: e.position.y.as_f32(), ratio: shown };
-                }),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(px(2.))
-                    .h(px(1.))
-                    .bg(theme::section_border())
-                    .group_hover("wip-split-resizer", |d| d.top(px(1.)).h(px(3.)).bg(theme::blue())),
-            )
+        crate::ui::tooltip::resize_tip(
+            div()
+                .id("wip-split-resizer")
+                .relative()
+                .flex_none()
+                .h(px(5.))
+                .my(px(-2.))
+                .cursor(CursorStyle::ResizeUpDown)
+                .group("wip-split-resizer")
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        if e.click_count == 2 {
+                            this.wip_ratio = SPLIT_DEFAULT;
+                            this.save_layout();
+                            cx.notify();
+                            return;
+                        }
+                        this.side_drag = crate::sidebar::SideDrag::WipSplit { y: e.position.y.as_f32(), ratio: shown };
+                    }),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(2.))
+                        .h(px(1.))
+                        .bg(theme::section_border())
+                        .group_hover("wip-split-resizer", |d| d.top(px(1.)).h(px(3.)).bg(theme::blue())),
+                ),
+        )
     });
     let staged =
         section_view(Which::Staged, tab, keys_here, selected, width, closed[2], both.then_some(shown), None, cx);

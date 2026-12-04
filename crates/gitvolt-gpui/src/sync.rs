@@ -19,7 +19,7 @@ mod undo;
 mod view;
 
 pub(crate) use branches::LocalBranch;
-pub(crate) use labels::{SyncMode, nothing_to_push, push_view, rewrote_since_push, sync_view, undo_view};
+pub(crate) use labels::{ButtonView, SyncMode, nothing_to_push, push_view, rewrote_since_push, sync_view, undo_view};
 pub(crate) use push::PushOpts;
 pub(crate) use stash::{StashOn, StashPart, stash_paths_blocked};
 pub(crate) use view::{push_menu_rows, sync_menu_rows, sync_rows};

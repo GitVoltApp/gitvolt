@@ -334,10 +334,9 @@ impl GitVolt {
             return;
         }
         let Some(diff) = tab.diff.as_ref() else { return };
+        // A binary's blame (Ctrl+Shift+B, the file menu's) opens File History all the same, its Blame off and saying why;
+        // the toolbar's Blame is disabled there.
         let Some(start) = start_of(tab, &diff.file) else { return };
-        if blame && diff.shows_binary() {
-            return;
-        }
         let view = if diff.view == ViewKind::Diff { HistoryView::Changes } else { HistoryView::File };
         let place = crate::nav::Place::History {
             path: start.path.clone(),

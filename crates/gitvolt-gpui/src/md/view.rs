@@ -18,7 +18,7 @@ use gitvolt_core::api::{Api, Request};
 use gpui::prelude::*;
 use gpui::*;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,6 +47,19 @@ pub(super) const DEFAULT_MAX_BYTES: usize = 5_000_000;
 const MR_BODY_MAX_BYTES: usize = 1_000_000;
 /// `SYNC_PARSE_CHARS`: up to here it's rendered in the first paint.
 const SYNC_PARSE_CHARS: usize = 16_384;
+
+thread_local! {
+    /// The remote images and videos "Load … from <host>" allowed: each URL, for the session, in every body (`images.ts`).
+    static CONSENTED: RefCell<HashSet<String>> = RefCell::default();
+}
+
+pub(super) fn consented(url: &str) -> bool {
+    CONSENTED.with(|c| c.borrow().contains(url))
+}
+
+pub(super) fn consent(url: String) {
+    CONSENTED.with(|c| c.borrow_mut().insert(url));
+}
 const COPY_SIZE: f32 = 20.;
 const MEASURE_SLICE_MS: u128 = 4;
 const BAR: f32 = 10.;
@@ -256,7 +269,6 @@ pub(crate) struct MdState {
     videos_at: Vec<(u32, f32, f32, f32, f32)>,
     /// The change marks, for the ruler: top, height, kind.
     marks: Rc<Vec<(f32, f32, Mark)>>,
-    consented: Vec<String>,
     pending_load: Vec<u32>,
     press_hit: Option<Hit>,
     press_at: Point<Pixels>,
@@ -419,7 +431,6 @@ impl MdView {
             heads_at: Vec::new(),
             videos_at: Vec::new(),
             marks: Rc::default(),
-            consented: Vec::new(),
             pending_load: Vec::new(),
             press_hit: None,
             press_at: Point::default(),

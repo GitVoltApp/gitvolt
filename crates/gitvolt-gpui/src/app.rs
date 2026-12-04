@@ -759,6 +759,7 @@ impl Render for GitVolt {
             .flex_col()
             .key_context("GitVolt")
             .track_focus(&self.focus)
+            .child(crate::ui::first_listeners())
             // A press anywhere takes the keyboard from a panel edge (one on the edge gives it back), as a click
             // elsewhere blurs it in the web UI: a press on a row may stop before the window's own focus.
             .capture_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, window, cx| {

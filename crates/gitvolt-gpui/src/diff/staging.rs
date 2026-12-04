@@ -652,6 +652,11 @@ pub(crate) fn overlays(diff: &DiffState, cx: &mut Context<GitVolt>) -> Vec<AnyEl
     {
         let (_, to) = sel.range();
         let bottom = diff.layout.offsets.get(to.row + 1).copied().unwrap_or(0.) - scroll;
+        // Its last line scrolled out of the body: no bar hanging at the edge (scrolling back shows it again).
+        let end_top = diff.layout.offsets.get(to.row).copied().unwrap_or(0.) - scroll;
+        if end_top < 0. || end_top > diff.layout.height - 4. {
+            return out;
+        }
         let selection = lines_selection(&old, &new);
         let mut bar = div()
             .absolute()

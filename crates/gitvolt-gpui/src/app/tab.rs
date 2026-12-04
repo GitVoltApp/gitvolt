@@ -92,6 +92,8 @@ pub(crate) struct Tab {
     /// A panel read that failed, with what it was for (`Tab::panel_key`): the commit's details, or the file lists.
     pub(crate) details_error: Option<(String, SharedString)>,
     pub(crate) files_error: Option<(String, SharedString)>,
+    /// The selected commit's read has taken over 150 ms: the panel's thin busy line shows until it lands (`panel-busy`).
+    pub(crate) panel_slow: bool,
     /// The WIP's open file, kept while the commit that took the WIP row's place (this one) lists its files
     /// (`carryToCommit`).
     pub(crate) carry: Option<String>,
@@ -238,6 +240,7 @@ impl Tab {
             files: None,
             details_error: None,
             files_error: None,
+            panel_slow: false,
             carry: None,
             diff: None,
             merge: None,

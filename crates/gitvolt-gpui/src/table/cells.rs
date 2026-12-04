@@ -139,7 +139,7 @@ pub(super) fn head_cell(
         .items_center()
         .px(px(if col == Col::Sha { SHA_PAD } else { crate::metrics::cell_pad() }))
         .child(label)
-        .child(resizer)
+        .child(crate::ui::tooltip::resize_tip(resizer))
 }
 
 /// The Message cell: the summary, and after it what's dimmed (a stash's branch, a fold's and a hidden branch's marks, a body's

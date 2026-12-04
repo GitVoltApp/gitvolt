@@ -673,3 +673,28 @@ fn a_press_on_a_menu_leaves_the_keyboard_where_it_was_opened_from(cx: &mut gpui:
     cx.simulate_click(point(px(630.), px(412.)), Modifiers::none());
     window.read_with(&cx, |v, _| assert_eq!(v.tabs[0].side.keys, Some(SectionKind::Local))).unwrap();
 }
+
+#[gpui::test]
+fn a_double_click_on_a_branch_checked_out_elsewhere_goes_to_its_worktree(cx: &mut gpui::TestAppContext) {
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+    window
+        .update(&mut cx, |v, _, cx| {
+            let sidebar = json!({
+                "locals": [
+                    { "name": "main", "fullName": "refs/heads/main", "target": format!("{:040}", 0), "isHead": true, "checkedOut": "/r/w" },
+                    { "name": "side", "fullName": "refs/heads/side", "target": format!("{:040}", 0), "checkedOut": "/r/w-side", "worktree": "/r/w-side" },
+                ],
+                "worktrees": [{ "path": "/r/w", "isCurrent": true }, { "path": "/r/w-side", "isCurrent": false }],
+            });
+            v.tabs[0].worktree = "/r/w".into();
+            v.tabs[0].sidebar = std::rc::Rc::new(sidebar.clone());
+            let item = super::model::sections_of(&sidebar, "/r/w", None)
+                .into_iter()
+                .flat_map(|s| s.items)
+                .find(|i| i.name == "side")
+                .unwrap();
+            v.side_double_click(&item, cx);
+            assert_eq!(v.tabs[0].worktree, "/r/w-side", "the tab's worktree is now the branch's, not a refused checkout");
+        })
+        .unwrap();
+}

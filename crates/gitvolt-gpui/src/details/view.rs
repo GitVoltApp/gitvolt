@@ -101,7 +101,7 @@ pub(crate) const TREE_TIP: &str = "Files in a folder tree";
 
 /// The line between the commit and its files, which moves.
 fn split_resizer(panel_h: f32, header: f32, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
-    div().relative().flex_none().h(px(1.)).bg(theme::section_border()).child(
+    div().relative().flex_none().h(px(1.)).bg(theme::section_border()).child(crate::ui::tooltip::resize_tip(
         div()
             .id("details-split")
             .absolute()
@@ -124,7 +124,7 @@ fn split_resizer(panel_h: f32, header: f32, cx: &mut Context<GitVolt>) -> impl I
                         Some(SplitDrag { y: e.position.y.as_f32(), ratio: this.details_split, panel_h, header });
                 }),
             ),
-    )
+    ))
 }
 
 /// The commit's share of the panel, dragged: the top keeps its header and a couple of message lines, the files 160 px.
@@ -805,6 +805,10 @@ pub(crate) fn details_panel(
             .children(files)
             .children(files_error)
             .child(details_resizer(width, &v.edge_focus[1], cx))
+            // The reduced-motion form of the web's sweep: an animation here would repaint the window while it runs.
+            .when(tab.panel_slow && tab.compare.is_none(), |d| {
+                d.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(theme::blue()).opacity(0.6))
+            })
             .into_any_element(),
     )
 }
@@ -817,34 +821,36 @@ pub(crate) fn read_error(text: SharedString) -> Div {
 /// The panel's resizer, on its left edge.
 /// Blue while it has the pointer or the keyboard (`.panel-resizer`); ←/→, Home, End and Enter resize it.
 pub(crate) fn details_resizer(width: f32, focus: &FocusHandle, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
-    div()
-        .id("details-resize")
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .left(px(-2.))
-        .w(px(4.))
-        .cursor(CursorStyle::ResizeLeftRight)
-        .hover(|d| d.bg(theme::blue()))
-        .track_focus(focus)
-        .focus_visible(|d| d.bg(theme::blue()))
-        .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-            if this.edge_key(crate::sidebar::Edge::Details, &e.keystroke, cx) {
-                cx.stop_propagation();
-            }
-        }))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                window.focus(&this.edge_focus[1], cx);
-                if e.click_count == 2 {
-                    this.details_w = DETAILS_W;
-                    this.save_layout();
-                    cx.notify();
-                    return;
+    crate::ui::tooltip::resize_tip(
+        div()
+            .id("details-resize")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(-2.))
+            .w(px(4.))
+            .cursor(CursorStyle::ResizeLeftRight)
+            .hover(|d| d.bg(theme::blue()))
+            .track_focus(focus)
+            .focus_visible(|d| d.bg(theme::blue()))
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                if this.edge_key(crate::sidebar::Edge::Details, &e.keystroke, cx) {
+                    cx.stop_propagation();
                 }
-                this.side_drag = crate::sidebar::SideDrag::Details { x: e.position.x.as_f32(), w: width };
-            }),
-        )
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    window.focus(&this.edge_focus[1], cx);
+                    if e.click_count == 2 {
+                        this.details_w = DETAILS_W;
+                        this.save_layout();
+                        cx.notify();
+                        return;
+                    }
+                    this.side_drag = crate::sidebar::SideDrag::Details { x: e.position.x.as_f32(), w: width };
+                }),
+            ),
+    )
 }

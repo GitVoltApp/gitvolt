@@ -480,7 +480,7 @@ fn file_view_lists_the_new_side_and_has_no_changes() {
 #[test]
 fn an_added_file_has_no_old_side() {
     let data = DiffData::build(None, Some("x\ny"), false, "UTF-8".into(), None);
-    assert!(!data.has_old);
+    assert!(data.old.lines.is_empty());
     assert_eq!(rows(&data.ops, Mode::Inline, &HashSet::new()).iter().filter(|r| r.kind == RowKind::Added).count(), 2);
 }
 
@@ -661,7 +661,7 @@ fn a_rendered_view_or_a_table_builds_its_source_diff_only_when_asked() {
         panic!()
     };
     let (built, texts) = waiting.source("data/new.csv", false).unwrap();
-    assert!(!built.has_old && texts.old.is_none() && built.old.lines.is_empty());
+    assert!(texts.old.is_none() && built.old.lines.is_empty());
     // Anything else is built at once.
     let (rs, _) = read("src/main.rs", true);
     assert!(rs.waiting.is_none() && !rs.ops.is_empty());
@@ -679,4 +679,29 @@ fn an_eol_only_change_names_both_sides_and_code_shows_for_the_zoom_keys() {
     assert!(d.shows_code_text());
     d.notice = Some(Notice::TooLarge { old: Some(1), new: Some(2), forced: true });
     assert!(!d.shows_code_text(), "the large-file note isn't code: the app zooms");
+}
+
+#[test]
+fn open_in_lands_on_the_first_changed_line() {
+    use super::data::first_changed_line;
+    assert_eq!(first_changed_line(&["a", "b", ""], &["a", "b", ""]), None, "the same");
+    assert_eq!(first_changed_line(&["a", "b", ""], &["a", "c", ""]), Some(2));
+    assert_eq!(first_changed_line(&[], &["x", "y"]), Some(1), "an added file");
+    assert_eq!(
+        first_changed_line(&["a", "b", "c", ""], &["a", "b", ""]),
+        Some(2),
+        "lines removed at the end: its last"
+    );
+    assert_eq!(state("a\nb\n", "a\nB\n").data.as_ref().unwrap().first_changed_line(), Some(2));
+}
+
+#[test]
+fn ctrl_click_finds_the_web_or_mail_link_under_the_pointer() {
+    use super::mouse::link_at;
+    let line = "see https://git.example.com/a_b(1). or mailto:ada@example.com, then (http://x.example/y)";
+    assert_eq!(link_at(line, 10).as_deref(), Some("https://git.example.com/a_b(1)"), "its brackets kept, the stop not");
+    assert_eq!(link_at(line, 2), None, "plain text");
+    assert_eq!(link_at(line, 45).as_deref(), Some("mailto:ada@example.com"));
+    assert_eq!(link_at(line, line.len() - 3).as_deref(), Some("http://x.example/y"), "an unopened bracket dropped");
+    assert_eq!(link_at("ftp://x.example/a", 3), None, "only web and mail links open");
 }

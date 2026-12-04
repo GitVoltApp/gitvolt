@@ -67,7 +67,6 @@ pub(crate) struct DiffData {
     pub(super) old: Side,
     pub(crate) new: Side,
     pub(super) ops: Vec<DiffOp>,
-    pub(super) has_old: bool,
     pub(crate) encoding: SharedString,
     pub(crate) eol_only: EolOnly,
     /// The widest line, in characters: how far text can scroll sideways.
@@ -112,7 +111,28 @@ fn common_prefix_rev(a: &[u8], b: &[u8]) -> usize {
         + a[..a.len() - blocks].iter().rev().zip(b[..b.len() - blocks].iter().rev()).take_while(|(x, y)| x == y).count()
 }
 
+/// The line Open in… opens a diffed file at (`firstChange.ts`): the first of `new` that differs from `old` (1-based), or
+/// `None` when they're the same. A change past `new`'s end (lines removed at the end) gives its last line. A plain line
+/// compare, enough to land the editor on the first change.
+pub(crate) fn first_changed_line(old: &[&str], new: &[&str]) -> Option<u32> {
+    if old == new {
+        return None;
+    }
+    let same = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    // A final newline leaves an empty last element, which isn't a line.
+    let lines = if new.len() > 1 && new.last() == Some(&"") { new.len() - 1 } else { new.len() };
+    Some((same + 1).min(lines).max(1) as u32)
+}
+
 impl DiffData {
+    /// Its sides' `first_changed_line`.
+    pub(crate) fn first_changed_line(&self) -> Option<u32> {
+        fn texts(s: &Side) -> Vec<&str> {
+            s.lines.iter().map(|l| l.text.as_ref()).collect()
+        }
+        first_changed_line(&texts(&self.old), &texts(&self.new))
+    }
+
     pub(crate) fn build(
         old: Option<&str>,
         new: Option<&str>,
@@ -130,7 +150,6 @@ impl DiffData {
             old: a,
             new: b,
             ops,
-            has_old: old.is_some(),
             encoding,
             eol_only,
             widest,
@@ -171,7 +190,6 @@ impl DiffData {
                         old: a.clone(),
                         new: b.clone(),
                         ops: Vec::new(),
-                        has_old: old.is_some(),
                         encoding: encoding.clone(),
                         eol_only,
                         widest,
@@ -193,7 +211,6 @@ impl DiffData {
             old: a,
             new: b,
             ops,
-            has_old: old.is_some(),
             encoding,
             eol_only,
             widest,
@@ -212,7 +229,6 @@ impl DiffData {
             old: Side::new(None),
             new: Side::new(None),
             ops: Vec::new(),
-            has_old: old.is_some(),
             encoding,
             eol_only,
             widest: 0,
@@ -466,7 +482,7 @@ pub(super) fn wants_hex(c: &Contents, history_file: bool) -> bool {
     let any = binary(&v["old"]) || binary(&v["new"]);
     any && v["tooLarge"].as_bool() != Some(true)
         && (v["image"].as_bool() != Some(true) || history_file)
-        && (history_file || !shows_pdf(c))
+        && !shows_pdf(c)
 }
 
 /// Each side there with its bytes, as `diffContents` marked it raw and `blobBytes` read it.
@@ -523,7 +539,8 @@ pub(super) fn contents(
         return Read::Notice(Notice::Lfs(missing));
     }
     let binary = |s: &Value| s["binary"].as_bool() == Some(true);
-    if shows_pdf(c) && !history_file {
+    // A PDF shows as pages in File History too (`FileHistory`'s `PdfBody`).
+    if shows_pdf(c) {
         let encoding =
             v["new"]["encoding"].as_str().or(v["old"]["encoding"].as_str()).unwrap_or_default().to_string().into();
         return Read::Binary(Binary::Pdf {

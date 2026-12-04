@@ -48,6 +48,26 @@ const TAG_INPUT_HINT: &str = "Enter: create the tag · Esc: cancel";
 const TAG_NAME_NEXT_HINT: &str = "Enter: write its message · Esc: cancel";
 const TAG_MESSAGE_HINT: &str = "Enter: create the tag · Shift+Enter: new line · Esc: cancel";
 
+/// The names a branch (or a tag) already has, from the loaded sidebar.
+fn taken_of(tab: &crate::app::Tab, branch: bool) -> Vec<String> {
+    if branch {
+        return tab.locals().into_iter().map(|b| b.name).collect();
+    }
+    tab.sidebar["tags"]
+        .as_array()
+        .map_or(Vec::new(), |t| t.iter().filter_map(|x| x["name"].as_str().map(str::to_string)).collect())
+}
+
+/// A new sidebar read: an open editor checks against it (a branch made meanwhile is caught as it's typed, as the web's
+/// `branchCreateError` reads the live sidebar).
+pub(crate) fn retake(tab: &mut crate::app::Tab) {
+    let Some(branch) = tab.row_editor.as_ref().map(|ed| matches!(ed.kind, EditorKind::Branch { .. })) else { return };
+    let taken = taken_of(tab, branch);
+    if let Some(ed) = tab.row_editor.as_mut() {
+        ed.taken = taken;
+    }
+}
+
 impl RowEditor {
     /// Why the name can't be used; an empty one says nothing.
     pub(crate) fn error(&self, cx: &App) -> Option<String> {
@@ -105,7 +125,7 @@ impl GitVolt {
         if !self.row_for_editor(sha) {
             return false;
         }
-        let taken = self.tabs[self.active].locals().into_iter().map(|b| b.name).collect();
+        let taken = taken_of(&self.tabs[self.active], true);
         self.open_editor(sha.to_string(), EditorKind::Branch { start_ref }, "enter branch name", taken, cx);
         true
     }
@@ -115,9 +135,7 @@ impl GitVolt {
         if !self.row_for_editor(sha) {
             return false;
         }
-        let taken = self.tabs[self.active].sidebar["tags"]
-            .as_array()
-            .map_or(Vec::new(), |t| t.iter().filter_map(|x| x["name"].as_str().map(str::to_string)).collect());
+        let taken = taken_of(&self.tabs[self.active], false);
         self.open_editor(
             sha.to_string(),
             EditorKind::Tag { annotated, on_message: false },

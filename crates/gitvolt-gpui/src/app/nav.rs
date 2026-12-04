@@ -29,6 +29,7 @@ impl GitVolt {
         tab.carry = None;
         tab.details_error = None;
         tab.files_error = None;
+        tab.panel_slow = false;
         tab.selected = Some(ix);
         tab.older_focus = false;
         tab.revealed = None;

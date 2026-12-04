@@ -43,6 +43,22 @@ impl GitVolt {
     pub(crate) fn read_commit(&mut self, repo: u32, id: String, cx: &mut Context<Self>) {
         let api = self.api.clone();
         let parent = self.tabs.iter().find(|t| t.id == repo).map_or(0, |t| t.parent);
+        let slow_id = id.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
+            this.update(cx, |this, cx| {
+                if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo).filter(|t| {
+                    t.panel_key().as_deref() == Some(slow_id.as_str())
+                        && t.commit.is_none()
+                        && t.details_error.is_none()
+                }) {
+                    tab.panel_slow = true;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
         let read = self.rt.spawn(async move {
             let core = crate::app::core_repo(repo);
             let details = api.dispatch(Request::CommitDetails { repo: core, id: id.clone() }).await;
@@ -58,6 +74,7 @@ impl GitVolt {
                 if tab.panel_key().as_deref() != Some(id.as_str()) {
                     return;
                 }
+                tab.panel_slow = false;
                 match header {
                     Ok((details, message)) => {
                         let mut commit = commit_of(&details, &message);

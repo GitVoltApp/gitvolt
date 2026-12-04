@@ -326,21 +326,6 @@ pub(crate) fn resize_column(
     out
 }
 
-/// The rows a branch's tip reaches through parents (web: `branchRows`).
-pub(crate) fn branch_rows(g: &GraphView, tip: usize) -> std::collections::HashSet<usize> {
-    let mut seen = std::collections::HashSet::new();
-    let mut stack = vec![tip];
-    while let Some(i) = stack.pop() {
-        if !seen.insert(i) {
-            continue;
-        }
-        if let Some(r) = g.rows.get(i) {
-            stack.extend(r.parents.iter().filter_map(|p| g.by_sha.get(p).copied()));
-        }
-    }
-    seen
-}
-
 /// The branch a commit belongs to: shown as a dimmed chip on a hovered or selected row that isn't that branch's tip.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Membership {
@@ -884,55 +869,6 @@ mod tests {
         let grown = resize_column(Col::Author, &c, &prefs, 30., 1400., 66.);
         assert_eq!((grown.author, grown.message), (190., None), "Message keeps filling");
         assert_eq!(resize_column(Col::Message, &c, &prefs, 10., 1400., 66.).message, Some(c.message + 10.));
-    }
-
-    #[test]
-    fn a_branch_reaches_its_ancestors_only() {
-        let row = |id: &str, parents: &[&str]| RowView {
-            id: id.to_string().into(),
-            kind: NodeKind::Commit,
-            lane: 0,
-            color: 0,
-            segments: Vec::new(),
-            summary: SharedString::default(),
-            author: SharedString::default(),
-            date: SharedString::default(),
-            time: 0,
-            sha: SharedString::default(),
-            initials: SharedString::default(),
-            avatar: 0,
-            chips: Vec::new(),
-            worktree: None,
-            email: String::new(),
-            parents: parents.iter().map(|p| p.to_string()).collect(),
-            stash_branch: None,
-            mr_refs: Vec::new(),
-            body: SharedString::default(),
-            wip: None,
-            collapsed: None,
-            fold: None,
-            ghosts: Vec::new(),
-        };
-        let rows = vec![row("d", &["b"]), row("c", &["b"]), row("b", &["a"]), row("a", &[])];
-        let by_sha: HashMap<String, usize> = rows.iter().enumerate().map(|(i, r)| (r.id.to_string(), i)).collect();
-        let g = GraphView {
-            rows,
-            max_lanes: 2,
-            head_row: None,
-            head_branch: SharedString::default(),
-            truncated: false,
-            by_sha,
-            head_sha: None,
-            worktrees: Vec::new(),
-            in_progress: Default::default(),
-            membership: Vec::new(),
-            pinned_refs: Vec::new(),
-            view: None,
-            fork: None,
-        };
-        let mut reach: Vec<usize> = branch_rows(&g, 1).into_iter().collect();
-        reach.sort_unstable();
-        assert_eq!(reach, [1, 2, 3]);
     }
 }
 
