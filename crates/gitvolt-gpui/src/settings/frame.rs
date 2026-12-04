@@ -262,7 +262,7 @@ impl GitVolt {
         pages::pages().iter().filter(|p| p.scope != Scope::Repo || has_repo).collect()
     }
 
-    /// The overlay's own keys, while no field has them.
+    /// The nav's keys, while the dialog itself has the keyboard (no control or field does).
     fn settings_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let listed = self.settings_pages();
         let m = &k.modifiers;
@@ -535,7 +535,11 @@ pub(crate) fn settings_overlay(
             })
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.close_settings(window, cx)))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
-                if crate::ui::input::is_typing(window) {
+                // The nav's keys, typing into the search among them, only while it has the keyboard: the dialog's own
+                // focus, where a press on a page leaves it. A control's keys stay its own, as the web's.
+                if crate::ui::input::is_typing(window)
+                    || !this.settings_ui.focus.as_ref().is_some_and(|f| f.is_focused(window))
+                {
                     return;
                 }
                 if this.settings_key(&e.keystroke, window, cx) {

@@ -101,9 +101,8 @@ pub(crate) enum ItemKind {
         message: String,
     },
     Tag {
-        annotated: bool,
-        message: Option<String>,
-        tagger: Option<String>,
+        /// An annotated tag's message, tagger and date; none for a lightweight tag.
+        annotation: Option<gitvolt_graph::TagAnnotation>,
     },
     Submodule {
         url: Option<String>,
@@ -312,14 +311,7 @@ pub(crate) fn sections_of(v: &Value, worktree: &str, view: Option<&Value>) -> Ve
             name: text(t, "name"),
             target: opt(t, "target"),
             time: t["time"].as_i64().unwrap_or(0),
-            kind: ItemKind::Tag {
-                annotated: t.get("annotation").is_some_and(|a| !a.is_null()),
-                message: t["annotation"]["message"].as_str().map(str::to_string),
-                tagger: t["annotation"]["tagger"]["name"]
-                    .as_str()
-                    .or_else(|| t["annotation"]["taggerName"].as_str())
-                    .map(str::to_string),
-            },
+            kind: ItemKind::Tag { annotation: serde_json::from_value(t["annotation"].clone()).ok() },
         })
         .collect();
     let subs: Vec<SideItem> = v["submodules"][worktree]

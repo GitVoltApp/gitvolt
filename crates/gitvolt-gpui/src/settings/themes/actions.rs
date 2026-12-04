@@ -146,7 +146,8 @@ impl GitVolt {
 
     /// Ctrl+V on a Settings page that takes one (`useSettingsPaste`).
     pub(crate) fn settings_paste(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return };
+        // No text on the clipboard reads as none, and the page says it doesn't hold what it takes.
+        let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
         match self.settings_ui.page.as_str() {
             "theme" => self.paste_theme(&text, cx),
             "branch-presets" => self.paste_preset(&text, cx),
@@ -173,8 +174,8 @@ impl GitVolt {
                         );
                     }
                 }
-                Ok(Err(e)) => toast::show(e.message, cx),
-                Err(e) => toast::show(e.to_string(), cx),
+                Ok(Err(e)) => toast::show_error(e.message, cx),
+                Err(e) => toast::show_error(e.to_string(), cx),
             })
             .ok();
         })

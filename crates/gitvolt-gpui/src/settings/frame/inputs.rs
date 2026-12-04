@@ -276,7 +276,7 @@ pub(super) fn select_control(
         .w(px(240.))
         .track_focus(&focus)
         .on_key_down(move |e: &KeyDownEvent, window, cx| {
-            if matches!(e.keystroke.key.as_str(), "enter" | "space" | "down") {
+            if matches!(e.keystroke.key.as_str(), "enter" | "space" | "down" | "up") {
                 cx.stop_propagation();
                 controls::open_select(&k2, &o2, &c2, &f2, window, cx);
             }

@@ -337,6 +337,7 @@ impl GitVolt {
             .collect();
         let focus = inputs[0].read(cx).focus.clone();
         let stops = [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)];
+        let submit = send.clone();
         let mut m = modal::Modal::new(ID, move |window, cx| {
             let c = read(cx);
             let error = config_error(&c);
@@ -395,7 +396,8 @@ impl GitVolt {
                 .into_any_element()
         })
         .width(460.)
-        .focus(focus);
+        .focus(focus)
+        .submit(submit);
         m.keep.extend(keep);
         modal::open(m, window, cx);
     }
@@ -459,6 +461,7 @@ impl GitVolt {
             cx.focus_handle().tab_stop(true),
             cx.focus_handle().tab_stop(true),
         ];
+        let submit = send.clone();
         let mut m = modal::Modal::new(ID, move |window, cx| {
             let k = chosen.get();
             let n = name.read(cx).text().to_string();
@@ -558,7 +561,8 @@ impl GitVolt {
                 .into_any_element()
         })
         .width(460.)
-        .focus(focus);
+        .focus(focus)
+        .submit(submit);
         m.keep.push(keep);
         modal::open(m, window, cx);
     }
@@ -708,6 +712,7 @@ impl GitVolt {
             None => stops[2].clone(),
         };
         let (name, master, develop) = (branch, flow.master.clone(), flow.develop.clone());
+        let submit = send.clone();
         let mut m = modal::Modal::new(ID, move |window, cx| {
             let t = tag.read(cx).text().to_string();
             let error = tag_error(cx);
@@ -789,7 +794,8 @@ impl GitVolt {
                 .into_any_element()
         })
         .width(460.)
-        .focus(focus);
+        .focus(focus)
+        .submit(submit);
         m.keep.extend(keep_subs);
         modal::open(m, window, cx);
     }

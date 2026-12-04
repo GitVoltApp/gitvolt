@@ -110,6 +110,45 @@ enum Slot {
     Chroma,
 }
 
+/// Where the keyboard is, in the order Tab takes them: the web's DOM order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    Old,
+    PickerTab,
+    OklchTab,
+    Slider(Slot),
+    /// An OKLCH row's number field.
+    Number(Slot),
+    Hex,
+}
+
+fn stops(oklch_tab: bool, alpha: bool) -> Vec<Stop> {
+    let mut v = vec![Stop::Old, Stop::PickerTab, Stop::OklchTab];
+    if oklch_tab {
+        for s in [Slot::Lightness, Slot::Chroma, Slot::Hue].into_iter().chain(alpha.then_some(Slot::Alpha)) {
+            v.extend([Stop::Slider(s), Stop::Number(s)]);
+        }
+    } else {
+        v.extend([Stop::Slider(Slot::Square), Stop::Slider(Slot::Hue)]);
+        v.extend(alpha.then_some(Stop::Slider(Slot::Alpha)));
+    }
+    v.push(Stop::Hex);
+    v
+}
+
+/// The OKLCH rows' number fields, by their slot.
+const NUMBERS: [Slot; 4] = [Slot::Lightness, Slot::Chroma, Slot::Hue, Slot::Alpha];
+
+fn number_of(slot: Slot) -> usize {
+    NUMBERS.iter().position(|s| *s == slot).unwrap_or(0)
+}
+
+/// A number field's text as `Number()` reads it; nothing for an empty or unfinished one.
+fn parse_number(text: &str) -> Option<f64> {
+    let t = text.trim();
+    t.parse::<f64>().ok().filter(|n| !t.is_empty() && n.is_finite())
+}
+
 pub(crate) type OnValue = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 pub(crate) struct PickerState {
@@ -121,9 +160,13 @@ pub(crate) struct PickerState {
     oklch_tab: bool,
     held: Option<Oklch>,
     hex: Entity<TextInput>,
+    /// The OKLCH tab's Lightness, Chroma, Hue and Opacity fields.
+    numbers: [Entity<TextInput>; 4],
     invalid: bool,
-    /// What the keyboard's arrows step, and the press being dragged.
-    slot: Slot,
+    /// Where the keyboard is: a square or strip there is what the arrows step.
+    at: Stop,
+    /// Tab put it there: a button wears its ring then, not after a press (`:focus-visible`).
+    keyboard: bool,
     dragging: Option<(Slot, Bounds<Pixels>)>,
     /// The square at a hue, drawn when the hue changes.
     image: Option<(i64, Arc<RenderImage>)>,
@@ -133,7 +176,7 @@ pub(crate) struct PickerState {
     on_preview: OnValue,
     on_commit: OnValue,
     on_cancel: Action,
-    _subscription: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl PickerState {
@@ -272,10 +315,34 @@ pub(crate) fn open_picker(
                 }
                 InputEvent::Escape => cancel(window, cx),
                 InputEvent::Submit { .. } => commit(window, cx),
+                InputEvent::Focused => with_state(cx, |p| p.at = Stop::Hex),
                 _ => {}
             })
             .ok();
     });
+    let numbers: [Entity<TextInput>; 4] =
+        std::array::from_fn(|_| cx.new(|cx| TextInput::new(cx).claim_escape().claim_arrows()));
+    let mut subs = vec![sub];
+    for (input, slot) in numbers.iter().zip(NUMBERS) {
+        subs.push(cx.subscribe(input, move |input, e: &InputEvent, cx| {
+            let (e, text) = (*e, input.read(cx).text().to_string());
+            handle
+                .update(cx, |_, window, cx| match e {
+                    InputEvent::Changed => {
+                        if let Some(n) = parse_number(&text) {
+                            set_number(slot, n, window, cx);
+                        }
+                    }
+                    // A number field's arrows step it.
+                    InputEvent::Arrow { down, .. } => nudge(slot, if down { -1. } else { 1. }, window, cx),
+                    InputEvent::Escape => cancel(window, cx),
+                    InputEvent::Submit { .. } => commit(window, cx),
+                    InputEvent::Focused => with_state(cx, |p| p.at = Stop::Number(slot)),
+                    _ => {}
+                })
+                .ok();
+        }));
+    }
     let focus = cx.focus_handle();
     let return_to = window.focused(cx);
     window.focus(&focus, cx);
@@ -288,8 +355,10 @@ pub(crate) fn open_picker(
         oklch_tab: false,
         held: None,
         hex,
+        numbers,
         invalid: false,
-        slot: Slot::Square,
+        at: Stop::Slider(Slot::Square),
+        keyboard: false,
         dragging: None,
         image: None,
         retired: Vec::new(),
@@ -298,7 +367,7 @@ pub(crate) fn open_picker(
         on_preview,
         on_commit,
         on_cancel,
-        _subscription: sub,
+        _subscriptions: subs,
     };
     Ui::get_mut(cx).colour = Some(Box::new(state));
     cx.refresh_windows();
@@ -352,6 +421,35 @@ fn nudge(slot: Slot, by: f64, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// A number typed in an OKLCH row, clamped to its range.
+fn set_number(slot: Slot, n: f64, window: &mut Window, cx: &mut App) {
+    match slot {
+        Slot::Lightness => set_lch(|l| l.l = n.clamp(0., 100.), false, window, cx),
+        Slot::Chroma => set_lch(|l| l.c = n.clamp(0., C_STEPS) / 100., true, window, cx),
+        Slot::Hue => set_lch(|l| l.h = n.clamp(0., 360.), false, window, cx),
+        Slot::Alpha => {
+            let c = Ui::get(cx).colour.as_ref().map_or(Col::opaque(0, 0, 0), |p| p.cur);
+            apply(c.at((n.clamp(0., 100.) / 100.) as f32), window, cx);
+        }
+        Slot::Square => {}
+    }
+}
+
+/// The keyboard to `to`: a field takes it, the rest is the layer's, with `at` saying which control has it.
+fn focus_stop(to: Stop, keyboard: bool, window: &mut Window, cx: &mut App) {
+    let Some(p) = Ui::get(cx).colour.as_deref() else { return };
+    let handle = match to {
+        Stop::Hex => p.hex.read(cx).focus.clone(),
+        Stop::Number(s) => p.numbers[number_of(s)].read(cx).focus.clone(),
+        _ => p.focus.clone(),
+    };
+    window.focus(&handle, cx);
+    with_state(cx, |p| {
+        p.at = to;
+        p.keyboard = keyboard;
+    });
+}
+
 fn type_hex(text: &str, window: &mut Window, cx: &mut App) {
     let parsed = Col::parse(text);
     let Some(c) = parsed else {
@@ -366,6 +464,12 @@ fn type_hex(text: &str, window: &mut Window, cx: &mut App) {
         p.cur = next;
     });
     on_preview(&next.css(), window, cx);
+}
+
+/// Old: the colour it opened with.
+fn restore(original: Col, window: &mut Window, cx: &mut App) {
+    with_state(cx, |p| p.held = None);
+    apply(original, window, cx);
 }
 
 fn take(window: &mut Window, cx: &mut App) -> Option<Box<PickerState>> {
@@ -472,10 +576,8 @@ fn press_slider(slot: Slot) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) +
         cx.stop_propagation();
         // The element's own bounds aren't known here: the frame's anchor says.
         let Some(bounds) = Ui::get(cx).anchor(slot_anchor(slot)) else { return };
-        with_state(cx, |p| {
-            p.slot = slot;
-            p.dragging = Some((slot, bounds));
-        });
+        focus_stop(Stop::Slider(slot), false, window, cx);
+        with_state(cx, |p| p.dragging = Some((slot, bounds)));
         pick_at(slot, bounds, e.position, window, cx);
     }
 }
@@ -531,7 +633,24 @@ fn strip(
     .into_any_element()
 }
 
-fn number_range(id: &'static str, label: &'static str, slot: Slot, value: f64, max: f64) -> AnyElement {
+#[allow(clippy::too_many_arguments)]
+fn number_range(
+    id: &'static str,
+    label: &'static str,
+    slot: Slot,
+    value: f64,
+    max: f64,
+    at: Stop,
+    number: Entity<TextInput>,
+    window: &Window,
+    cx: &mut App,
+) -> AnyElement {
+    // The field follows the colour, but not while it's typed in: an unfinished number stays, a clamped one shows.
+    let shown = value.round();
+    let editing = number.read(cx).is_focused(window);
+    if !editing || parse_number(number.read(cx).text()).is_some_and(|n| n != shown) {
+        number.update(cx, |i, cx| i.set_text(&format!("{}", shown as i64), cx));
+    }
     let w = 94.;
     let track = div()
         .relative()
@@ -557,7 +676,9 @@ fn number_range(id: &'static str, label: &'static str, slot: Slot, value: f64, m
         .child(div().flex_none().w(px(70.)).child(label))
         .child(super::anchor(
             slot_anchor(slot),
-            slider(id, slot, false, track).cursor_pointer().on_mouse_down(MouseButton::Left, press_slider(slot)),
+            slider(id, slot, at == Stop::Slider(slot), track)
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, press_slider(slot)),
         ))
         .child(
             div()
@@ -567,16 +688,16 @@ fn number_range(id: &'static str, label: &'static str, slot: Slot, value: f64, m
                 .py(px(3.))
                 .rounded(px(4.))
                 .border_1()
-                .border_color(theme::section_border())
+                .border_color(if editing { theme::blue() } else { theme::section_border() })
                 .bg(theme::app_bg())
                 .text_color(theme::text_selected())
-                .child(format!("{}", value.round() as i64)),
+                .child(number),
         )
         .into_any_element()
 }
 
 pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let (cur, alpha, oklch_tab, original, invalid, hex, slot, focus, key, label) = {
+    let (cur, alpha, oklch_tab, original, invalid, hex, numbers, at, keyboard, focus, key, label) = {
         let p = Ui::get(cx).colour.as_deref()?;
         (
             p.cur,
@@ -585,12 +706,17 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             p.original,
             p.invalid,
             p.hex.clone(),
-            p.slot,
+            p.numbers.clone(),
+            p.at,
+            p.keyboard,
             p.focus.clone(),
             p.key.clone(),
             p.label.clone(),
         )
     };
+    // A button Tab reached wears a dialog button's ring.
+    let ring =
+        |d: Stateful<Div>, stop: Stop| d.when(keyboard && at == stop, |d| d.border_color(theme::text_selected()));
     let lch = Ui::get(cx).colour.as_deref()?.lch();
     let anchor = Ui::get(cx).anchor(&key);
     // The square's picture, again when its hue changed.
@@ -624,25 +750,28 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         .text_size(px(12.))
         .child(super::tooltip::tip(
             "Restore the old colour",
-            div()
-                .id("colour-old")
-                .flex()
-                .flex_1()
-                .items_center()
-                .gap(px(6.))
-                .px(px(6.))
-                .py(px(3.))
-                .border_1()
-                .border_color(theme::section_border())
-                .rounded(px(4.))
-                .cursor_pointer()
-                .hover(|d| d.border_color(theme::blue()))
-                .on_click(move |_, window, cx| {
-                    with_state(cx, |p| p.held = None);
-                    apply(original, window, cx);
-                })
-                .child(chip(if alpha { original } else { original.at(1.) }))
-                .child("Old"),
+            ring(
+                div()
+                    .id("colour-old")
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(6.))
+                    .py(px(3.))
+                    .border_1()
+                    .border_color(theme::section_border())
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(|d| d.border_color(theme::blue())),
+                Stop::Old,
+            )
+            .on_click(move |_, window, cx| {
+                focus_stop(Stop::Old, false, window, cx);
+                restore(original, window, cx);
+            })
+            .child(chip(if alpha { original } else { original.at(1.) }))
+            .child("Old"),
         ))
         .child(
             div()
@@ -659,6 +788,7 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                 .child("New"),
         );
     let tab = |id: &'static str, text: &'static str, on: bool, to: bool| {
+        let stop = if to { Stop::OklchTab } else { Stop::PickerTab };
         super::anchor(
             id,
             div()
@@ -669,8 +799,14 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                 .border_b_2()
                 .cursor_pointer()
                 .border_color(if on { theme::blue() } else { transparent_black() })
+                .when(keyboard && at == stop, |d| {
+                    d.border_1().border_b_2().rounded(px(3.)).border_color(theme::text_selected())
+                })
                 .text_color(if on { theme::text_selected() } else { theme::text_secondary() })
-                .on_click(move |_, _, cx| with_state(cx, |p| p.oklch_tab = to))
+                .on_click(move |_, window, cx| {
+                    focus_stop(stop, false, window, cx);
+                    with_state(cx, |p| p.oklch_tab = to);
+                })
                 .child(text),
         )
     };
@@ -683,12 +819,23 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         .child(tab("colour-tab-oklch", "OKLCH", oklch_tab, true));
     let body = if oklch_tab {
         let mut b = div().flex().flex_col().gap(px(8.)).h(px(if alpha { 170. } else { 150. }));
+        let [nl, nc, nh, na] = numbers;
         b = b
-            .child(number_range("colour-r-l", "Lightness", Slot::Lightness, lch.l, 100.))
-            .child(number_range("colour-r-c", "Chroma", Slot::Chroma, lch.c * 100., C_STEPS))
-            .child(number_range("colour-r-h", "Hue", Slot::Hue, lch.h, 360.));
+            .child(number_range("colour-r-l", "Lightness", Slot::Lightness, lch.l, 100., at, nl, window, cx))
+            .child(number_range("colour-r-c", "Chroma", Slot::Chroma, lch.c * 100., C_STEPS, at, nc, window, cx))
+            .child(number_range("colour-r-h", "Hue", Slot::Hue, lch.h, 360., at, nh, window, cx));
         if alpha {
-            b = b.child(number_range("colour-r-a", "Opacity", Slot::Alpha, cur.a as f64 * 100., 100.));
+            b = b.child(number_range(
+                "colour-r-a",
+                "Opacity",
+                Slot::Alpha,
+                cur.a as f64 * 100.,
+                100.,
+                at,
+                na,
+                window,
+                cx,
+            ));
         }
         b
     } else {
@@ -709,7 +856,7 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             ));
         let mut b = div().flex().flex_col().gap(px(8.)).h(px(if alpha { 170. } else { 150. })).child(super::anchor(
             "colour-square",
-            slider("colour-square", Slot::Square, slot == Slot::Square, content)
+            slider("colour-square", Slot::Square, at == Stop::Slider(Slot::Square), content)
                 .cursor_crosshair()
                 .on_mouse_down(MouseButton::Left, press_slider(Slot::Square)),
         ));
@@ -721,7 +868,7 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                 )
             })
             .collect();
-        b = b.child(strip("colour-hue", Slot::Hue, lch.h as f32, 360., hues, false, slot == Slot::Hue));
+        b = b.child(strip("colour-hue", Slot::Hue, lch.h as f32, 360., hues, false, at == Stop::Slider(Slot::Hue)));
         if alpha {
             b = b.child(strip(
                 "colour-alpha",
@@ -730,7 +877,7 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                 100.,
                 vec![(opaque.at(0.).hsla(), opaque.hsla())],
                 true,
-                slot == Slot::Alpha,
+                at == Stop::Slider(Slot::Alpha),
             ));
         }
         b
@@ -748,7 +895,13 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         .px(px(6.))
         .rounded(px(4.))
         .border_1()
-        .border_color(if invalid { theme::red() } else { theme::section_border() })
+        .border_color(if invalid {
+            theme::red()
+        } else if at == Stop::Hex {
+            theme::blue()
+        } else {
+            theme::section_border()
+        })
         .bg(opaque.hsla())
         .text_size(px(12.))
         .child(hex);
@@ -829,24 +982,35 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             .on_key_down(|e: &KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
                 let m = &k.modifiers;
-                cx.stop_propagation();
                 let step = if m.shift { 10. } else { 1. };
-                let slot = Ui::get(cx).colour.as_deref().map_or(Slot::Square, |p| p.slot);
-                match k.key.as_str() {
-                    "enter" => commit(window, cx),
-                    "escape" => cancel(window, cx),
-                    "tab" => with_state(cx, |p| {
-                        let order: &[Slot] = if p.oklch_tab {
-                            &[Slot::Lightness, Slot::Chroma, Slot::Hue]
-                        } else if p.alpha {
-                            &[Slot::Square, Slot::Hue, Slot::Alpha]
-                        } else {
-                            &[Slot::Square, Slot::Hue]
-                        };
-                        let at = order.iter().position(|s| *s == p.slot).unwrap_or(0);
-                        p.slot = order[(at + if m.shift { order.len() - 1 } else { 1 }) % order.len()];
-                    }),
-                    "up" | "down" | "left" | "right" if !m.control && !m.alt => {
+                let Some((at, original, oklch_tab, alpha, field)) = Ui::get(cx).colour.as_deref().map(|p| {
+                    let field =
+                        p.hex.read(cx).is_focused(window) || p.numbers.iter().any(|n| n.read(cx).is_focused(window));
+                    (p.at, p.original, p.oklch_tab, p.alpha, field)
+                }) else {
+                    return;
+                };
+                // A field's keys are its own (what it types goes on to it), but Tab, which leaves it.
+                if field && k.key != "tab" {
+                    return;
+                }
+                cx.stop_propagation();
+                match (k.key.as_str(), at) {
+                    ("enter", _) => commit(window, cx),
+                    ("escape", _) => cancel(window, cx),
+                    ("tab", _) => {
+                        let order = stops(oklch_tab, alpha);
+                        let i = order.iter().position(|s| *s == at).unwrap_or(0);
+                        let next = order[(i + if m.shift { order.len() - 1 } else { 1 }) % order.len()];
+                        focus_stop(next, true, window, cx);
+                    }
+                    // A button's Space: Old restores it, a tab shows its page.
+                    ("space", Stop::Old) => restore(original, window, cx),
+                    ("space", Stop::PickerTab | Stop::OklchTab) => {
+                        with_state(cx, |p| p.oklch_tab = at == Stop::OklchTab)
+                    }
+                    // The arrows step a square or strip; a field's are its own.
+                    ("up" | "down" | "left" | "right", Stop::Slider(slot)) if !m.control && !m.alt => {
                         let across = matches!(k.key.as_str(), "left" | "right");
                         let dir = if matches!(k.key.as_str(), "right" | "up") { step } else { -step };
                         let target = if slot == Slot::Square && across { Slot::Chroma } else { slot };
@@ -924,5 +1088,53 @@ mod tests {
             cx.simulate_mouse_move(at(0.9, 0.9), None, Modifiers::none());
             assert!(cur(&mut cx) == dragged, "{slot}: released, a move doesn't");
         }
+    }
+
+    fn open_swatch(cx: &mut TestAppContext) -> VisualTestContext {
+        cx.update(super::super::init);
+        let window = cx.update(|cx| cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Host))).unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        cx.simulate_click(point(px(10.), px(10.)), Modifiers::none());
+        cx
+    }
+
+    fn picked(cx: &mut VisualTestContext) -> (Col, Oklch, Stop) {
+        cx.update(|_, cx| Ui::get(cx).colour.as_ref().map(|p| (p.cur, p.lch(), p.at))).expect("open")
+    }
+
+    #[gpui::test]
+    fn tab_reaches_the_hex_field_whose_arrows_leave_the_colour(cx: &mut TestAppContext) {
+        let mut cx = open_swatch(cx);
+        let start = picked(&mut cx).0;
+        cx.simulate_keystrokes("up");
+        assert!(picked(&mut cx).0 != start, "the square's ↑ steps lightness");
+        cx.simulate_keystrokes("tab tab");
+        cx.run_until_parked();
+        let (now, _, at) = picked(&mut cx);
+        assert_eq!(at, Stop::Hex);
+        assert!(cx.update(|window, cx| Ui::get(cx).colour.as_ref().unwrap().hex.read(cx).is_focused(window)));
+        cx.simulate_keystrokes("up down");
+        assert!(picked(&mut cx).0 == now, "the field's arrows are its own");
+        cx.simulate_keystrokes("shift-tab shift-tab shift-tab");
+        assert_eq!(picked(&mut cx).2, Stop::OklchTab);
+    }
+
+    #[gpui::test]
+    fn a_number_typed_in_the_oklch_tab_sets_the_colour(cx: &mut TestAppContext) {
+        let mut cx = open_swatch(cx);
+        cx.simulate_keystrokes("shift-tab space tab tab");
+        cx.run_until_parked();
+        assert_eq!(picked(&mut cx).2, Stop::Number(Slot::Lightness));
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input("20");
+        cx.run_until_parked();
+        assert_eq!(picked(&mut cx).1.l.round(), 20.);
+        cx.simulate_keystrokes("up");
+        cx.run_until_parked();
+        assert_eq!(picked(&mut cx).1.l.round(), 21., "a number field's ↑ steps it");
+        cx.simulate_input("0");
+        cx.run_until_parked();
+        assert_eq!(picked(&mut cx).1.l.round(), 100., "210 is clamped");
     }
 }

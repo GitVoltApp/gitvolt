@@ -470,6 +470,7 @@ impl GitVolt {
             }
         });
         let view = input.clone();
+        let s3 = submit.clone();
         let mut m = Modal::new(ID, move |window, cx| {
             let mut swatches = div().flex().gap(px(8.));
             for c in COLORS {
@@ -539,7 +540,8 @@ impl GitVolt {
                 )
                 .into_any_element()
         })
-        .focus(focus);
+        .focus(focus)
+        .submit(s3);
         m.keep.push(sub);
         modal::open(m, window, cx);
     }

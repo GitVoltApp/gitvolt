@@ -449,29 +449,37 @@ fn chips(this: &mut GitVolt, scope: &Value, open: bool, window: &Window, cx: &mu
     row.into_any_element()
 }
 
-fn tint_swatches(scope: &Value, cx: &mut Context<GitVolt>) -> AnyElement {
+fn tint_swatches(this: &mut GitVolt, scope: &Value, cx: &mut Context<GitVolt>) -> AnyElement {
     let id = scope["id"].as_str().unwrap_or_default().to_string();
     let value = scope["tint"].as_str().unwrap_or_default().to_string();
     let mut row = div().flex().items_center().gap(px(6.));
     for (name, hex) in super::TINT_PRESETS {
-        let sid = id.clone();
+        let (sid, sid2, weak) = (id.clone(), id.clone(), cx.weak_entity());
         let on = value == name;
+        let stop = this.settings_stop(&format!("fc-tint:{id}:{name}"), cx);
         row = row.child(crate::ui::tooltip::tip(
             name,
             crate::ui::anchor(
                 format!("fc-tint:{id}:{name}"),
-                div()
-                    .id(ElementId::Name(format!("fc-tint-{id}-{name}").into()))
-                    .size(px(20.))
-                    .rounded(px(4.))
-                    .border_2()
-                    .border_color(if on { theme::text_selected() } else { transparent_black() })
-                    .bg(Col::of_hex(hex).hsla())
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        let sid = sid.clone();
-                        v.change_scope(&sid, move |s| s["tint"] = json!(name), cx);
-                    })),
+                crate::ui::controls::tabbable(
+                    div()
+                        .id(ElementId::Name(format!("fc-tint-{id}-{name}").into()))
+                        .size(px(20.))
+                        .rounded(px(4.))
+                        .border_2()
+                        .border_color(if on { theme::text_selected() } else { transparent_black() })
+                        .bg(Col::of_hex(hex).hsla())
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            let sid = sid.clone();
+                            v.change_scope(&sid, move |s| s["tint"] = json!(name), cx);
+                        })),
+                    &stop,
+                    move |_, cx| {
+                        let sid = sid2.clone();
+                        weak.update(cx, |v, cx| v.change_scope(&sid, move |s| s["tint"] = json!(name), cx)).ok();
+                    },
+                ),
             ),
         ));
     }
@@ -723,7 +731,7 @@ fn scope_row(
         );
     if open {
         let sid = id.clone();
-        let tints = tint_swatches(scope, cx);
+        let tints = tint_swatches(this, scope, cx);
         let collapse_stop = this.settings_stop(&format!("fc-collapsed:{id}"), cx);
         row = row.child(
             div()

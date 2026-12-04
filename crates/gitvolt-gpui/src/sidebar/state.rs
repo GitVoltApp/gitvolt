@@ -181,8 +181,21 @@ pub(crate) enum SideDrag {
     },
 }
 
-/// Last pushes, by remote ref, for the hover card; `None`: loading.
-pub(crate) type PushCache = Rc<RefCell<HashMap<String, Option<Value>>>>;
+/// Last pushes for the hover card, by `push_key` (the tab's repository and the remote ref).
+pub(crate) type PushCache = Rc<RefCell<HashMap<String, LastPush>>>;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum LastPush {
+    Loading,
+    /// The core's `LastPushPayload`; null: never seen on the remote.
+    Known(Value),
+    /// The ask failed while the card was shown that time (`tooltip::generation`): it says so until another showing asks again.
+    Failed(u64),
+}
+
+pub(crate) fn push_key(repo: u32, remote_ref: &str) -> String {
+    format!("{repo}\0{remote_ref}")
+}
 
 impl Tab {
     /// The section with the tab's MRs/PRs for the filter, below the worktrees and stashes (`withMrSection`); none without a forge

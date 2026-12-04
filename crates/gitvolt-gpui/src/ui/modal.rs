@@ -52,6 +52,8 @@ pub(crate) struct Modal {
     pass_through: Option<SharedString>,
     /// Chords of its own while it's on top (the shortcuts panel's Ctrl+F).
     chords: Vec<(String, super::Action)>,
+    /// Its form's submit: Ctrl/Cmd+Enter runs it from whatever in the dialog has the keyboard (`submitOnModEnter`).
+    submit: Option<super::Action>,
     /// Keeps what the dialog's entities need alive for as long as it's open.
     pub(crate) keep: Vec<Subscription>,
 }
@@ -75,6 +77,7 @@ impl Modal {
             toggle: None,
             pass_through: None,
             chords: Vec::new(),
+            submit: None,
             keep: Vec::new(),
         }
     }
@@ -114,6 +117,13 @@ impl Modal {
     /// A chord of its own while it's on top (the shortcuts panel's Ctrl+F).
     pub(crate) fn chord(mut self, chord: String, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.chords.push((chord, Rc::new(f)));
+        self
+    }
+
+    /// A dialog that's a form: Ctrl/Cmd+Enter submits it, from a field, a checkbox or a button alike. Its fields'
+    /// own Ctrl+Enter never runs: the dialog takes the key first, as the web's.
+    pub(crate) fn submit(mut self, f: super::Action) -> Self {
+        self.submit = Some(f);
         self
     }
 
@@ -177,6 +187,17 @@ pub(super) fn chord_key(combo: &str, window: &mut Window, cx: &mut App) -> bool 
     else {
         return false;
     };
+    f(window, cx);
+    true
+}
+
+/// Ctrl/Cmd+Enter submits the topmost dialog's form. Whether it did.
+pub(super) fn submit_key(k: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
+    let m = &k.modifiers;
+    if k.key != "enter" || !(m.control || m.platform) || m.shift || m.alt {
+        return false;
+    }
+    let Some(f) = Ui::get(cx).modals.last().and_then(|m| m.submit.clone()) else { return false };
     f(window, cx);
     true
 }
@@ -448,12 +469,13 @@ pub(crate) fn prompt(
         })
     };
     // An Enter in the field submits; `cx.subscribe` runs after the key's own update, with no window of
-    // its own, so the answer waits for the window's next turn.
+    // its own, so the answer waits for the window's next turn. With the confirm disabled it does nothing, as a form's
+    // implicit submit; Ctrl+Enter (the dialog's) still tries, and says why not.
     let handle = window.window_handle();
     let enter = cx.subscribe(&input, {
-        let submit = submit.clone();
-        move |_, e: &InputEvent, cx| {
-            if matches!(e, InputEvent::Submit { .. }) {
+        let (submit, blocked) = (submit.clone(), blocked.clone());
+        move |input, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::Submit { .. }) && !blocked(input.read(cx).text()) {
                 let submit = submit.clone();
                 handle.update(cx, move |_, window, cx| window.defer(cx, move |window, cx| submit(window, cx))).ok();
             } else if matches!(e, InputEvent::Changed) {
@@ -471,7 +493,7 @@ pub(crate) fn prompt(
         }
     };
     let mut modal = Modal::new(ID, {
-        let (input, checked, submit, tried) = (input, checked, submit, tried);
+        let (input, checked, submit, tried) = (input, checked, submit.clone(), tried);
         move |_, cx| {
             let value = input.read(cx).text().to_string();
             let error = req.validate.as_ref().and_then(|v| v(&value));
@@ -536,6 +558,7 @@ pub(crate) fn prompt(
         }
     })
     .focus(focus)
+    .submit(submit)
     .on_close(on_close);
     modal.keep.push(enter);
     open(modal, window, cx);
@@ -688,5 +711,28 @@ mod tests {
         cx.simulate_keystrokes("space tab tab enter");
         cx.run_until_parked();
         assert_eq!(*got.borrow(), [Some(PromptAnswer { value: "a".into(), checked: false })]);
+    }
+
+    #[gpui::test]
+    fn ctrl_enter_submits_a_dialogs_form_from_its_checkbox(cx: &mut TestAppContext) {
+        let (mut cx, _) = open_host(cx);
+        let got: Rc<RefCell<Vec<Option<PromptAnswer>>>> = Rc::default();
+        let log = got.clone();
+        cx.update(|window, cx| {
+            let req = PromptRequest {
+                title: "New".into(),
+                label: "Name".into(),
+                initial: "a".into(),
+                confirm_label: "Make".into(),
+                checkbox: Some(("Check out".into(), true)),
+                ..Default::default()
+            };
+            prompt(req, move |a, _, _| log.borrow_mut().push(a), window, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("tab space secondary-enter");
+        cx.run_until_parked();
+        assert_eq!(*got.borrow(), [Some(PromptAnswer { value: "a".into(), checked: false })]);
+        assert!(!cx.update(|_, cx| is_open("prompt", cx)));
     }
 }

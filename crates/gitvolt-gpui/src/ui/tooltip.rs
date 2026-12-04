@@ -93,6 +93,11 @@ impl Tips {
     }
 }
 
+/// Which showing is up: it changes whenever a tooltip or card shows or hides.
+pub(crate) fn generation(cx: &App) -> u64 {
+    Ui::get(cx).tips.generation
+}
+
 /// Hides it now.
 pub(crate) fn hide(cx: &mut App) {
     let tips = &mut Ui::get_mut(cx).tips;

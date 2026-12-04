@@ -15,6 +15,7 @@ use gpui::*;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -173,12 +174,18 @@ impl GitVolt {
                     }
                     cx.notify();
                 }
-                Ok(Err(e)) => crate::ui::toast::show(e.message, cx),
-                Err(e) => crate::ui::toast::show(e.to_string(), cx),
+                Ok(Err(e)) => v.update_failed(e.message, cx),
+                Err(e) => v.update_failed(e.to_string(), cx),
             })
             .ok();
         })
         .detach();
+    }
+
+    /// The dialog says it, under what it was doing (the web's `failed`).
+    pub(crate) fn update_failed(&mut self, message: String, cx: &mut Context<Self>) {
+        self.update_error = Some(message);
+        cx.notify();
     }
 
     /// Help › Check for updates (`checkAndShow`): About shows the answer; an update it finds, or one already known, opens the update
@@ -241,6 +248,7 @@ impl GitVolt {
         if self.update_running {
             return;
         }
+        self.update_error = None;
         self.confirm_discard_unsaved(
             Some("update-install"),
             |v, cx| {
@@ -273,11 +281,11 @@ impl GitVolt {
                                 true
                             }
                             Ok(Err(e)) => {
-                                crate::ui::toast::show(e.message, cx);
+                                v.update_failed(e.message, cx);
                                 false
                             }
                             Err(e) => {
-                                crate::ui::toast::show(e.to_string(), cx);
+                                v.update_failed(e.to_string(), cx);
                                 false
                             }
                         })
@@ -319,11 +327,11 @@ impl GitVolt {
                             installed
                         }
                         Ok(Err(e)) => {
-                            crate::ui::toast::show(e.message, cx);
+                            v.update_failed(e.message, cx);
                             false
                         }
                         Err(e) => {
-                            crate::ui::toast::show(e.to_string(), cx);
+                            v.update_failed(e.to_string(), cx);
                             false
                         }
                     })
@@ -399,8 +407,13 @@ impl GitVolt {
             .collect();
         let weak = cx.weak_entity();
         let mirror = self.update_mirror.clone();
+        // What Tab reaches, in the web's order: the notes, the dialog's buttons, View on GitHub, and Close, which has the
+        // keyboard first, so Enter closes the dialog.
+        let stops: Rc<[FocusHandle; STOPS]> = Rc::new(std::array::from_fn(|_| cx.focus_handle().tab_stop(true)));
+        let focus = stops[CLOSE].clone();
+        let notes_scroll = ScrollHandle::new();
         let m = Modal::new(DIALOG, move |_, cx| {
-            let (state, running, outcome, kind, _) = mirror.borrow().clone();
+            let (state, running, outcome, kind, _, error) = mirror.borrow().clone();
             // Arch asks how first: Install and restart then knows what to do at the end.
             let method = weak
                 .upgrade()
@@ -419,8 +432,8 @@ impl GitVolt {
                 })
             };
             // A command to run in a terminal, with its Copy.
-            let command_row = |id: &'static str, command: String| {
-                let w_copy = weak.clone();
+            let command_row = |id: &'static str, command: String, stop: usize| {
+                let (w_copy, w_key, c2) = (weak.clone(), weak.clone(), command.clone());
                 div()
                     .flex()
                     .items_center()
@@ -441,16 +454,23 @@ impl GitVolt {
                             .text_color(theme::text_selected())
                             .child(command.clone()),
                     )
-                    .child(controls::button(id, "Copy", ButtonKind::Plain, true).on_click(move |_, _, cx| {
-                        let c = command.clone();
-                        w_copy.update(cx, |v, cx| v.copy_text(c, cx)).ok();
-                    }))
+                    .child(controls::tabbable(
+                        controls::button(id, "Copy", ButtonKind::Plain, true).on_click(move |_, _, cx| {
+                            let c = command.clone();
+                            w_copy.update(cx, |v, cx| v.copy_text(c, cx)).ok();
+                        }),
+                        &stops[stop],
+                        move |_, cx| {
+                            let c = c2.clone();
+                            w_key.update(cx, |v, cx| v.copy_text(c, cx)).ok();
+                        },
+                    ))
             };
             let arch = (kind == "arch").then(|| {
-                let choice = |id: &'static str, label: &'static str, value: &'static str| {
+                let choice = |id: &'static str, label: &'static str, value: &'static str, stop: usize| {
                     let on = method.as_deref() == Some(value);
-                    let weak = weak.clone();
-                    div()
+                    let (weak, w_key) = (weak.clone(), weak.clone());
+                    let el = div()
                         .id(id)
                         .px(px(10.))
                         .py(px(4.))
@@ -473,22 +493,34 @@ impl GitVolt {
                         .on_click(move |_, _, cx| {
                             weak.update(cx, |v, cx| v.set_settings(|s| s["updateArchMethod"] = value.into(), cx)).ok();
                             cx.refresh_windows();
-                        })
+                        });
+                    controls::tabbable(el, &stops[stop], move |_, cx| {
+                        w_key.update(cx, |v, cx| v.set_settings(|s| s["updateArchMethod"] = value.into(), cx)).ok();
+                        cx.refresh_windows();
+                    })
                 };
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(choice("update-arch-pacman", "Install with pacman", "pacman"))
-                    .child(choice("update-arch-aur", "I use an AUR helper", "aur"))
+                    .child(choice("update-arch-pacman", "Install with pacman", "pacman", ARCH_PACMAN))
+                    .child(choice("update-arch-aur", "I use an AUR helper", "aur", ARCH_AUR))
             });
             let go = |label: &'static str, busy: bool| {
-                let weak = weak.clone();
+                let (weak, w_key) = (weak.clone(), weak.clone());
                 modal::actions_row().when(!needs_choice, |d| {
                     d.child(crate::ui::anchor(
                         "update-install",
-                        controls::button("update-install", label, ButtonKind::Primary, !busy).on_click(
-                            move |_, _, cx| {
-                                weak.update(cx, |v, cx| v.install_and_restart(cx)).ok();
+                        controls::tabbable(
+                            controls::button("update-install", label, ButtonKind::Primary, !busy).when(!busy, |d| {
+                                d.on_click(move |_, _, cx| {
+                                    weak.update(cx, |v, cx| v.install_and_restart(cx)).ok();
+                                })
+                            }),
+                            &stops[INSTALL],
+                            move |_, cx| {
+                                if !busy {
+                                    w_key.update(cx, |v, cx| v.install_and_restart(cx)).ok();
+                                }
                             },
                         ),
                     ))
@@ -496,9 +528,9 @@ impl GitVolt {
             };
             let mut middle = div().flex().flex_col().gap(px(8.));
             let url = release["url"].as_str().unwrap_or_default().to_string();
-            let w_url = weak.clone();
+            let (w_url, w_url2, url2) = (weak.clone(), weak.clone(), url.clone());
             let actions = modal::actions_row()
-                .child(
+                .child(controls::tabbable(
                     div()
                         .id("update-link")
                         .mr_auto()
@@ -514,11 +546,20 @@ impl GitVolt {
                         })
                         .child(icon("external-link", 12., theme::blue()))
                         .child("View on GitHub"),
-                )
+                    &stops[LINK],
+                    move |_, cx| {
+                        let url = url2.clone();
+                        w_url2.update(cx, |v, _| v.forge_open_url(url)).ok();
+                    },
+                ))
                 .child(crate::ui::anchor(
                     "update-close",
-                    controls::button("update-close", "Close", ButtonKind::Plain, true)
-                        .on_click(|_, window, cx| modal::close(DIALOG, window, cx)),
+                    controls::tabbable(
+                        controls::button("update-close", "Close", ButtonKind::Plain, true)
+                            .on_click(|_, window, cx| modal::close(DIALOG, window, cx)),
+                        &stops[CLOSE],
+                        |window, cx| modal::close(DIALOG, window, cx),
+                    ),
                 ));
             if !release["asset"].is_object() || kind == "none" {
                 middle = middle.child(message(if kind == "none" {
@@ -530,7 +571,12 @@ impl GitVolt {
                 middle = middle
                     .children(arch)
                     .child(message("If you installed GitVolt from the AUR, update it with your helper:".into()))
-                    .children(AUR_COMMANDS.iter().enumerate().map(|(i, c)| command_row(AUR_COPY[i], c.to_string())));
+                    .children(
+                        AUR_COMMANDS
+                            .iter()
+                            .enumerate()
+                            .map(|(i, c)| command_row(AUR_COPY[i], c.to_string(), COPY_AUR + i)),
+                    );
             } else {
                 let whole = format!(
                     "Downloads GitVolt {ver}, checks it against the release's SHA256SUMS, {}.",
@@ -560,8 +606,18 @@ impl GitVolt {
                                 .child(format!("{pct}%"))
                                 .child(crate::ui::anchor(
                                     "update-cancel",
-                                    controls::button("update-cancel", "Cancel", ButtonKind::Plain, true).on_click(
-                                        move |_, _, cx| {
+                                    controls::tabbable(
+                                        controls::button("update-cancel", "Cancel", ButtonKind::Plain, true).on_click(
+                                            {
+                                                let weak = weak.clone();
+                                                move |_, _, cx| {
+                                                    weak.update(cx, |v, cx| v.update_call(Request::UpdateCancel, cx))
+                                                        .ok();
+                                                }
+                                            },
+                                        ),
+                                        &stops[INSTALL],
+                                        move |_, cx| {
                                             weak.update(cx, |v, cx| v.update_call(Request::UpdateCancel, cx)).ok();
                                         },
                                     ),
@@ -602,7 +658,7 @@ impl GitVolt {
                                     )
                                 })
                                 .child(message("Run this in a terminal instead:".into()))
-                                .child(command_row("update-copy", command));
+                                .child(command_row("update-copy", command, COPY_MANUAL));
                         }
                         middle = middle.child(go(if busy { "Installing…" } else { install_label(&kind) }, busy));
                     }
@@ -623,6 +679,8 @@ impl GitVolt {
                     _ => {}
                 }
             }
+            // A tab stop, as the web's `tabIndex={0}`: the keys a browser scrolls a focused box with.
+            let keys_scroll = notes_scroll.clone();
             let mut notes = div()
                 .id("update-notes")
                 .flex()
@@ -630,7 +688,15 @@ impl GitVolt {
                 .gap(px(8.))
                 .max_h(px(320.))
                 .overflow_y_scroll()
-                .restrict_scroll_to_axis();
+                .restrict_scroll_to_axis()
+                .track_scroll(&notes_scroll)
+                .track_focus(&stops[NOTES])
+                .on_key_down(move |e: &KeyDownEvent, _, cx| {
+                    if scroll_by_key(&keys_scroll, &e.keystroke) {
+                        cx.stop_propagation();
+                        cx.refresh_windows();
+                    }
+                });
             if !sections.iter().any(|(_, v)| v.is_some()) {
                 notes = notes.child(div().italic().text_color(theme::text_secondary()).child("No release notes."));
             } else {
@@ -679,12 +745,48 @@ impl GitVolt {
                     )))
                 })
                 .child(middle)
+                .when_some(error, |d, e| d.child(div().text_color(theme::status_deleted()).child(e)))
                 .child(actions)
                 .into_any_element()
         })
-        .width(520.);
+        .width(520.)
+        .focus(focus);
         modal::open(m, window, cx);
     }
+}
+
+/// The update dialog's tab stops, in the order Tab takes them.
+const NOTES: usize = 0;
+const ARCH_PACMAN: usize = 1;
+const ARCH_AUR: usize = 2;
+const COPY_AUR: usize = 3;
+const COPY_MANUAL: usize = 5;
+/// Install and restart, or the download's Cancel: never both at once.
+const INSTALL: usize = 6;
+const LINK: usize = 7;
+const CLOSE: usize = 8;
+const STOPS: usize = 9;
+
+/// ↑/↓, Page Up/Down, Space and Home/End scroll a focused box, as a browser's. Whether the key was one of them.
+fn scroll_by_key(scroll: &ScrollHandle, k: &Keystroke) -> bool {
+    let m = &k.modifiers;
+    if m.control || m.alt || m.platform {
+        return false;
+    }
+    let (y, max, page) = (scroll.offset().y, scroll.max_offset().y, scroll.bounds().size.height);
+    let page = (page * 0.875).max(px(40.));
+    let to = match k.key.as_str() {
+        "up" if !m.shift => y + px(40.),
+        "down" if !m.shift => y - px(40.),
+        "pageup" => y + page,
+        "space" if m.shift => y + page,
+        "pagedown" | "space" => y - page,
+        "home" => px(0.),
+        "end" => -max,
+        _ => return false,
+    };
+    scroll.set_offset(point(scroll.offset().x, to.clamp(-max, px(0.))));
+    true
 }
 
 /// The status bar's pill: there only while there's an update, the same width in every state. Every state opens the update

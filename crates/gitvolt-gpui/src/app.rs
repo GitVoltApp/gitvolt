@@ -38,7 +38,7 @@ pub(crate) const TITLE_H: f32 = 30.;
 pub(crate) const TAB_H: f32 = 34.;
 
 /// The update state, Install's running, its outcome, the install kind, About's failed check.
-pub(crate) type UpdateMirror = (serde_json::Value, bool, serde_json::Value, String, Option<String>);
+pub(crate) type UpdateMirror = (serde_json::Value, bool, serde_json::Value, String, Option<String>, Option<String>);
 const TOOLBAR_H: f32 = 44.;
 const STATUS_H: f32 = 22.;
 const RESIZE: f32 = 6.;
@@ -114,6 +114,8 @@ pub(crate) struct GitVolt {
     pub(crate) update_running: bool,
     /// What the install answered (`InstallOutcome`), while the dialog shows it.
     pub(crate) update_outcome: serde_json::Value,
+    /// Install and restart, or Cancel, failed: why, in the dialog, until the next try.
+    pub(crate) update_error: Option<String>,
     /// How this GitVolt was installed (`AppInfo`'s `installKind`): what Install and restart does.
     pub(crate) install_kind: String,
     /// What the update dialog shows, copied before each frame: the dialog draws while this view does, and can't read it then.
@@ -281,6 +283,7 @@ impl GitVolt {
             update_check_error: None,
             update_running: false,
             update_outcome: serde_json::Value::Null,
+            update_error: None,
             install_kind: "none".into(),
             whats_new: Default::default(),
             flyout_kb: None,
@@ -499,6 +502,7 @@ impl GitVolt {
         match e {
             AppEvent::RepoChanged { repo, .. } => {
                 for tab in self.tabs_on(repo) {
+                    self.forget_last_pushes(tab);
                     self.reload(tab, cx);
                     self.reread_wip(tab, cx);
                     self.reread_open_file(tab, cx);
@@ -506,6 +510,7 @@ impl GitVolt {
             }
             AppEvent::RefsUpdated { repo } => {
                 for tab in self.tabs_on(repo) {
+                    self.forget_last_pushes(tab);
                     self.reload(tab, cx);
                     self.read_repo_info(tab, cx);
                 }
@@ -669,6 +674,7 @@ impl Render for GitVolt {
             self.update_outcome.clone(),
             self.install_kind.clone(),
             self.update_check_error.clone(),
+            self.update_error.clone(),
         );
         let submit_popover = crate::forge::review::zones::submit_popover(self, window, cx);
         let tab = self.tabs.get(self.active);

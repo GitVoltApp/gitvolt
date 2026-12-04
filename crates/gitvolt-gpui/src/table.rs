@@ -24,8 +24,8 @@ mod chips;
 mod float;
 mod preview;
 
-pub(crate) use chips::detached_worktree;
 use chips::{DragState, chip_float, chips_cell, chips_end, dim_chip_width};
+pub(crate) use chips::{detached_worktree, tag_tip};
 pub(crate) use float::ChipHover;
 pub(crate) use preview::preview_graph;
 // The graph's tests lay out the preview's history.

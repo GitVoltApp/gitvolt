@@ -201,6 +201,8 @@ fn route_key(k: &Keystroke, window: &mut Window, cx: &mut App) {
             && (modal::toggle_key(&combo, window, cx) || modal::chord_key(&combo, window, cx))
         {
             cx.stop_propagation();
+        } else if modal::submit_key(k, window, cx) {
+            cx.stop_propagation();
         }
         return;
     }

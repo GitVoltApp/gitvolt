@@ -366,12 +366,8 @@ fn chip_tip(a: crate::ui::tooltip::Anchor, c: &Chip, sha: &str, icon_only: bool)
 /// A tag's tooltip, as its chip has it (`TagTip.tsx`): an annotated tag's message, then its tagger and date dimmed; a
 /// lightweight tag's "Lightweight tag" and the commit it names.
 fn tag_card(annotation: Option<&gitvolt_graph::TagAnnotation>, sha: &str) -> AnyElement {
-    let meta = |t: String| div().text_color(theme::text_secondary()).child(t);
-    let card = div()
-        .flex()
-        .flex_col()
+    div()
         .flex_none()
-        .gap(px(4.))
         .max_w(px(320.))
         .px(px(8.))
         .py(px(5.))
@@ -382,12 +378,20 @@ fn tag_card(annotation: Option<&gitvolt_graph::TagAnnotation>, sha: &str) -> Any
         .text_color(theme::text_selected())
         .text_size(px(12.))
         .line_height(px(16.8))
-        .shadow(crate::ui::shadow(theme::shadow_tooltip(), 2., 8.));
+        .shadow(crate::ui::shadow(theme::shadow_tooltip(), 2., 8.))
+        .child(tag_tip(annotation, sha))
+        .into_any_element()
+}
+
+/// `TagTip`, on a tag's chip and in its sidebar card: an annotated tag's message (its first lines), then its tagger and
+/// date; a lightweight tag's "Lightweight tag" and the commit it names.
+pub(crate) fn tag_tip(annotation: Option<&gitvolt_graph::TagAnnotation>, sha: &str) -> Div {
+    let meta = |t: String| div().text_color(theme::text_secondary()).child(t);
+    let card = div().flex().flex_col().gap(px(4.));
     let Some(a) = annotation else {
         return card
             .child("Lightweight tag")
-            .when(!sha.is_empty(), |d| d.child(meta(sha[..sha.len().min(SHORT_SHA)].to_string())))
-            .into_any_element();
+            .when(!sha.is_empty(), |d| d.child(meta(sha[..sha.len().min(SHORT_SHA)].to_string())));
     };
     let by: Vec<String> = a
         .tagger
@@ -398,7 +402,6 @@ fn tag_card(annotation: Option<&gitvolt_graph::TagAnnotation>, sha: &str) -> Any
         .collect();
     card.when(!a.message.is_empty(), |d| d.child(format!("{}{}", a.message, if a.truncated { "\n…" } else { "" })))
         .when(!by.is_empty(), |d| d.child(meta(by.join(" · "))))
-        .into_any_element()
 }
 
 /// The labels cell: what fits, `+N` for the rest; each chip its own menu, and hovered, its float (`chip_float`). `held`:

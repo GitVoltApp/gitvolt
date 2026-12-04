@@ -534,6 +534,7 @@ impl GitVolt {
             .collect();
         let focus = url.read(cx).focus.clone();
         let stops = [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)];
+        let submit = send.clone();
         let mut m = modal::Modal::new(ID, move |window, cx| {
             let (u, p, _, error) = check(cx);
             if !edited.get() && path.read(cx).text() != p {
@@ -571,7 +572,8 @@ impl GitVolt {
                 )
                 .into_any_element()
         })
-        .focus(focus);
+        .focus(focus)
+        .submit(submit);
         m.keep.extend(keep);
         modal::open(m, window, cx);
     }

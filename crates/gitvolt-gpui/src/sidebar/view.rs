@@ -3,7 +3,7 @@
 use super::model::{
     FlatRow, ItemKind, SectionKind, SideItem, divider_targets, layout_panels, section_key, stash_label,
 };
-use super::state::{PushCache, SideDrag};
+use super::state::{LastPush, PushCache, SideDrag};
 use super::{DEFAULT_SIDEBAR_W, FILTER_H, HEADER_H, NARROW_W, ROW_GAP, ROW_H, row_indent};
 use crate::app::{GitVolt, Tab, icon};
 use crate::model::SHORT_SHA;
@@ -816,7 +816,9 @@ fn side_row(
             let (card_this, card_push) = (this.clone(), push.clone());
             Anchor::new(body)
                 .key(format!("side:{key}"))
-                .card(format!("side:{key}"), move |_, cx| hover_card(&hover_item, tab_id, &card_push, &card_this, cx))
+                .card(format!("side:{key}"), move |window, cx| {
+                    hover_card(&hover_item, tab_id, &card_push, &card_this, window, cx)
+                })
                 .placement(Placement::BesideAt(sidebar_right))
                 .into_any_element()
         }
@@ -846,7 +848,14 @@ pub(super) fn fetch_failed_tip(reason: &str, at: i64, now: f64) -> String {
 }
 
 /// `sidebar/HoverCard.tsx`: shows at once; only "Last push" waits on the core.
-fn hover_card(item: &SideItem, tab: u32, push: &PushCache, this: &WeakEntity<GitVolt>, cx: &mut App) -> AnyElement {
+fn hover_card(
+    item: &SideItem,
+    tab: u32,
+    push: &PushCache,
+    this: &WeakEntity<GitVolt>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let shell = div()
         .flex()
         .flex_col()
@@ -909,17 +918,12 @@ fn hover_card(item: &SideItem, tab: u32, push: &PushCache, this: &WeakEntity<Git
                 )))
             })
             .child(meta(crate::submodules::card_state(status).to_string())),
-        ItemKind::Tag { message, tagger, .. } => {
-            let sha = item.target.as_deref().unwrap_or_default();
-            let line = match (message, tagger) {
-                (Some(m), Some(t)) => {
-                    format!("{m}\n{t} · {}", crate::format::relative_time(item.time, crate::format::now()))
-                }
-                (Some(m), None) => m.clone(),
-                _ => format!("Lightweight tag at {}", short(sha)),
-            };
-            shell.child(name(&item.name)).child(summary(line))
-        }
+        // The graph chip's own tip (`TagTip`).
+        ItemKind::Tag { annotation } => shell.child(name(&item.name)).child(
+            div()
+                .mb(px(4.))
+                .child(crate::table::tag_tip(annotation.as_ref(), item.target.as_deref().unwrap_or_default())),
+        ),
         ItemKind::Local { .. } | ItemKind::Remote { .. } | ItemKind::Stash { .. } => {
             let mr_block = match &item.kind {
                 ItemKind::Local { upstream, .. } => {
@@ -955,7 +959,7 @@ fn hover_card(item: &SideItem, tab: u32, push: &PushCache, this: &WeakEntity<Git
                 }
                 _ => None,
             };
-            let last = remote_ref.map(|r| last_push_line(&r, push, this, cx));
+            let last = remote_ref.map(|r| last_push_line(tab, &r, push, this, window, cx));
             shell
                 .child(name(&item.name))
                 .when(!text.is_empty(), |d| d.child(summary(text)))
@@ -987,22 +991,36 @@ pub(super) fn tilde_in(path: &str, home: Option<&str>) -> String {
     }
 }
 
-/// "Last push: 3 days ago", asked for once per ref; "Loading…" meanwhile.
-fn last_push_line(remote_ref: &str, push: &PushCache, this: &WeakEntity<GitVolt>, cx: &mut App) -> String {
-    let known = push.borrow().get(remote_ref).cloned();
+/// "Last push: 3 days ago", asked for once per repository and ref (`lastPushCache.ts`); "Loading…" meanwhile.
+fn last_push_line(
+    repo: u32,
+    remote_ref: &str,
+    push: &PushCache,
+    this: &WeakEntity<GitVolt>,
+    window: &mut Window,
+    cx: &mut App,
+) -> String {
+    let key = crate::sidebar::push_key(repo, remote_ref);
+    let shown = crate::ui::tooltip::generation(cx);
+    let known = push.borrow().get(&key).cloned();
     match known {
-        None => {
-            push.borrow_mut().insert(remote_ref.to_string(), None);
-            let (this, r) = (this.clone(), remote_ref.to_string());
-            // Not during this frame: the view is being drawn.
-            cx.defer(move |cx| {
-                this.update(cx, |v, cx| v.read_last_push(r, cx)).ok();
+        Some(LastPush::Loading) => "Loading…".to_string(),
+        Some(LastPush::Failed(g)) if g == shown => "Never seen on the remote".to_string(),
+        Some(LastPush::Known(v)) if v.is_null() => "Never seen on the remote".to_string(),
+        None | Some(LastPush::Failed(_)) => {
+            push.borrow_mut().insert(key.clone(), LastPush::Loading);
+            let (this, push, r) = (this.clone(), push.clone(), remote_ref.to_string());
+            // Asked a frame later, and only if the card's still up: a row the pointer swept past never asks (`HoverCard.tsx`).
+            window.on_next_frame(move |_, cx| {
+                if crate::ui::tooltip::generation(cx) == shown {
+                    this.update(cx, |v, cx| v.read_last_push(repo, r, shown, cx)).ok();
+                } else if push.borrow().get(&key) == Some(&LastPush::Loading) {
+                    push.borrow_mut().remove(&key);
+                }
             });
             "Loading…".to_string()
         }
-        Some(None) => "Loading…".to_string(),
-        Some(Some(v)) if v.is_null() => "Never seen on the remote".to_string(),
-        Some(Some(v)) => {
+        Some(LastPush::Known(v)) => {
             let time = crate::format::relative_time(v["time"].as_i64().unwrap_or(0), crate::format::now());
             if v["kind"].as_str() == Some("push") {
                 format!("Last push: {time}")

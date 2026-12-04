@@ -62,6 +62,7 @@ fn open_auth(p: crate::ops::AuthPrompt, this: WeakEntity<GitVolt>, window: &mut 
     let text = p.text.trim().to_string();
     let ssh = p.ssh.clone();
     let on_close = answer.clone();
+    let on_submit = submit.clone();
     let mut m = Modal::new(AUTH_ID, move |_, cx| {
         let _ = &cx;
         let (cancel, ok) = (answer.clone(), submit.clone());
@@ -150,6 +151,7 @@ fn open_auth(p: crate::ops::AuthPrompt, this: WeakEntity<GitVolt>, window: &mut 
             .into_any_element()
     })
     .focus(focus)
+    .submit(Rc::new(move |_, cx| on_submit(cx)))
     .on_close(move |_, cx| {
         // Esc or a press on the backdrop, while it's still waiting: the prompt's answered with nothing.
         on_close(None, cx);

@@ -8,7 +8,6 @@ use crate::ui::menu;
 use gitvolt_core::api::Request;
 use gpui::prelude::*;
 use gpui::*;
-use serde_json::Value;
 
 impl GitVolt {
     /// The forge said something about the tab's list or its target.
@@ -440,8 +439,9 @@ impl GitVolt {
 }
 
 impl GitVolt {
-    pub(super) fn read_last_push(&mut self, remote_ref: String, cx: &mut Context<Self>) {
-        let Some(repo) = self.tabs.get(self.active).map(|t| t.id) else { return };
+    /// `lastPushCache.ts`: a failure isn't kept, so the card says "Never seen on the remote" this time and the next hover
+    /// asks again.
+    pub(super) fn read_last_push(&mut self, repo: u32, remote_ref: String, shown: u64, cx: &mut Context<Self>) {
         if cfg!(test) {
             return;
         }
@@ -450,16 +450,24 @@ impl GitVolt {
             api.dispatch(Request::LastPush { repo: crate::app::core_repo(repo), remote_ref: r }).await
         });
         cx.spawn(async move |this, cx| {
-            let v = match done.await {
-                Ok(Ok(v)) => v,
-                _ => Value::Null,
-            };
+            let answer = done.await;
             this.update(cx, |this, cx| {
-                this.last_pushes.borrow_mut().insert(remote_ref, Some(v));
+                let key = super::push_key(repo, &remote_ref);
+                let got = match answer {
+                    Ok(Ok(v)) => super::LastPush::Known(v),
+                    _ => super::LastPush::Failed(shown),
+                };
+                this.last_pushes.borrow_mut().insert(key, got);
                 cx.refresh_windows();
             })
             .ok();
         })
         .detach();
+    }
+
+    /// A push, fetch or prune can change what the card says: the tab's are asked again (`repoChanged`, `refsUpdated`).
+    pub(crate) fn forget_last_pushes(&mut self, tab: u32) {
+        let prefix = super::push_key(tab, "");
+        self.last_pushes.borrow_mut().retain(|k, _| !k.starts_with(&prefix));
     }
 }

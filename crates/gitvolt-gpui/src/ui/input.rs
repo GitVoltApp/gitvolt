@@ -660,7 +660,11 @@ impl TextInput {
     fn tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.emoji_ui.open && self.buffer.marked.is_none() {
             self.emoji_insert(self.emoji_ui.active, cx);
-        } else if window.context_stack().iter().any(|c| c.contains("Modal") || c.contains("OpenScreen")) {
+        } else if window
+            .context_stack()
+            .iter()
+            .any(|c| c.contains("Modal") || c.contains("OpenScreen") || c.contains("Colour"))
+        {
             cx.propagate();
         } else if back {
             window.focus_prev(cx);

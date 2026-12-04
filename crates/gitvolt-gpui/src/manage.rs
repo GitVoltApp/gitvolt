@@ -266,6 +266,7 @@ impl GitVolt {
         let focus = url.read(cx).focus.clone();
         let forks_ui = self.forks_open(cx);
         let stops = [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)];
+        let submit = send.clone();
         let mut m = modal::Modal::new(ID, move |window, cx| {
             let u = url.read(cx).text().trim().to_string();
             let n = effective(&u, cx);
@@ -331,7 +332,8 @@ impl GitVolt {
                 .into_any_element()
         })
         .width(520.)
-        .focus(focus);
+        .focus(focus)
+        .submit(submit);
         m.keep.extend(keep);
         modal::open(m, window, cx);
     }
@@ -636,6 +638,7 @@ impl GitVolt {
             cx.focus_handle().tab_stop(true),
         ];
         let weak = cx.weak_entity();
+        let submit = send.clone();
         let mut m = modal::Modal::new(ID, move |window, cx| {
             let (n, path) = (name.read(cx).text().to_string(), dir.read(cx).text().to_string());
             let error = check(&n).filter(|_| !n.is_empty());
@@ -645,8 +648,11 @@ impl GitVolt {
             let browse: crate::ui::Action = {
                 let (dir, edited, weak, path) = (dir.clone(), edited.clone(), weak.clone(), path.clone());
                 Rc::new(move |_, cx| {
-                    let (dir, edited, start) =
-                        (dir.clone(), edited.clone(), path.rsplit_once('/').map(|p| p.0.to_string()));
+                    let (dir, edited, start) = (
+                        dir.clone(),
+                        edited.clone(),
+                        Some(crate::os_path::dirname(&path).to_string()).filter(|d| !d.is_empty()),
+                    );
                     weak.update(cx, move |v, cx| {
                         v.pick_folder(
                             start,
@@ -749,7 +755,8 @@ impl GitVolt {
                 )
                 .into_any_element()
         })
-        .focus(focus);
+        .focus(focus)
+        .submit(submit);
         m.keep.extend(keep);
         modal::open(m, window, cx);
     }

@@ -254,6 +254,8 @@ impl GitVolt {
             self.sent.borrow_mut().extend([settings, profile, json!({ "method": method })]);
             return;
         }
+        // The update's restart failing is the update dialog's to say.
+        let updating = matches!(req.map(|r| r()), Some(Request::UpdateRestart));
         let api = self.api.clone();
         let job = self.rt.spawn(async move {
             // In order, so what the next process reads is here before this one goes.
@@ -265,14 +267,25 @@ impl GitVolt {
                 None => Ok(()),
             }
         });
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
             let answer = job.await;
-            cx.update(|cx| match answer {
+            let message = match answer {
                 // The core's started what waits for this process to end.
-                Ok(Ok(())) => cx.quit(),
-                Ok(Err(e)) => crate::ui::toast::show(e.message, cx),
-                Err(e) => crate::ui::toast::show(e.to_string(), cx),
+                Ok(Ok(())) => {
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+                Ok(Err(e)) => e.message,
+                Err(e) => e.to_string(),
+            };
+            this.update(cx, |v, cx| {
+                if updating {
+                    v.update_failed(message, cx);
+                } else {
+                    crate::ui::toast::show(message, cx);
+                }
             })
+            .ok();
         })
         .detach();
     }

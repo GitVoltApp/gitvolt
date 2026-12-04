@@ -45,6 +45,7 @@ mod nav;
 mod open;
 mod open_in;
 mod ops;
+mod os_path;
 mod page_export;
 mod palette;
 mod pdf;

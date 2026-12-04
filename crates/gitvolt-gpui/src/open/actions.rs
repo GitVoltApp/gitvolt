@@ -278,12 +278,11 @@ impl GitVolt {
     pub(super) fn clone_url_changed(&mut self, id: u32, cx: &mut Context<Self>) {
         let folder = self.profile["reposFolder"].as_str().map(str::to_string);
         let Some(s) = self.open_tab_mut(id) else { return };
-        s.clone_error = None;
         if !s.dest_edited {
             let (url, dest) = (s.url.clone(), s.dest.clone());
             let name = repo_name_from_url(url.read(cx).text());
             let text = match (&folder, name.is_empty()) {
-                (Some(f), false) => format!("{}/{name}", f.trim_end_matches('/')),
+                (Some(f), false) => crate::os_path::join_path(f, &name),
                 _ => String::new(),
             };
             dest.update(cx, |d, cx| d.set_text(&text, cx));
@@ -293,7 +292,6 @@ impl GitVolt {
 
     pub(super) fn clone_dest_changed(&mut self, id: u32, cx: &mut Context<Self>) {
         if let Some(s) = self.open_tab_mut(id) {
-            s.clone_error = None;
             s.dest_edited = true;
         }
         cx.notify();
