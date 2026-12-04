@@ -283,6 +283,8 @@ impl GitVolt {
                 img.apply_scale(n / 100., file);
             }
         });
+        // A video's zoom % takes the same field.
+        was |= self.end_media_zoom_edit(&typed, commit, cx);
         if was {
             self.focus_next_frame = Some(self.focus.clone());
         }

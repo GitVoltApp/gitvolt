@@ -2,7 +2,8 @@
 //! smaller to fit; over its foot, while the pointer's on it or once it has played and is paused, a shade with Play or
 //! Pause, the time as `0:00 / 0:04`, the volume (a click mutes; the pointer on it opens its slider), ⋮ for the playback
 //! speed and, under them, a bar that seeks where it's pressed and as it's dragged. A press on the picture plays or
-//! pauses. Overlaid: showing the controls moves nothing.
+//! pauses. Overlaid: showing the controls moves nothing. Zoomed past its box (`zoom.rs`), the picture is clipped there,
+//! the controls stay over the box, and a drag on the picture pans it.
 
 use super::mpv::{self, Cmd, Video};
 use super::player::{DRAG, SPEEDS, Slider, VOLUME_HOVER, VOLUME_W, bar, pause_icon, play_icon, volume_icon};
@@ -57,6 +58,8 @@ fn fid(name: &str, i: usize) -> SharedString {
 thread_local! {
     /// The video that has the pointer.
     static HOVER: Cell<Option<usize>> = const { Cell::new(None) };
+    /// The video a press has panned since it went down: its release isn't a click.
+    static PANNED: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 fn round_button(id: impl Into<ElementId>, paint: impl Fn(Point<Pixels>, Hsla, &mut Window) + 'static) -> Stateful<Div> {
@@ -95,15 +98,28 @@ fn shade(b: Bounds<Pixels>, window: &mut Window) {
     }
 }
 
-/// Video `i`'s player (a diff's side, or `video_key`'s) in `room`, never larger than the video: an empty box until mpv
-/// knows its size.
-pub(crate) fn video_player(i: usize, video: &Arc<Video>, room: (f32, f32)) -> AnyElement {
-    let size = video.state().size.map_or((0., 0.), |s| mpv::fit(s, room));
-    player_at(i, video, size)
+/// A pan of video `i` moved the picture: the press's release doesn't play or pause it.
+pub(crate) fn panned(i: usize) {
+    PANNED.set(Some(i));
 }
 
+/// A zoomed picture in its box: its top left and size, past the box where it's clipped; and what a press on it (not on
+/// the controls) starts, a pan.
+pub(crate) struct Zoomed {
+    pub(crate) at: (f32, f32, f32, f32),
+    pub(crate) press: Press,
+}
+
+pub(crate) type Press = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
+
 /// Video `i`'s player at `(w, h)` exactly, as a `<video>` given its width is drawn.
-pub(crate) fn player_at(i: usize, video: &Arc<Video>, (w, h): (f32, f32)) -> AnyElement {
+pub(crate) fn player_at(i: usize, video: &Arc<Video>, size: (f32, f32)) -> AnyElement {
+    player_in(i, video, size, None)
+}
+
+/// Video `i`'s player in a box of `(w, h)`, its picture filling it or, `zoomed`, placed in it. The picture's frames are
+/// drawn no larger than the video's own size: a zoom past it scales them up as they're painted.
+pub(crate) fn player_in(i: usize, video: &Arc<Video>, (w, h): (f32, f32), zoomed: Option<Zoomed>) -> AnyElement {
     let st = video.state();
     let frame = video.frame();
     let dragging = DRAG.get().is_some_and(|d| d.0 == i);
@@ -113,20 +129,25 @@ pub(crate) fn player_at(i: usize, video: &Arc<Video>, (w, h): (f32, f32)) -> Any
     // Played to its end, it's at its length, as a `<video>`'s `currentTime` is (mpv's is the last frame's).
     let pos = if st.ended { st.duration.unwrap_or(st.pos) } else { st.pos };
     let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
+    let at = zoomed.as_ref().map(|z| z.at);
+    let natural = st.size.filter(|s| s.0 > 0 && s.1 > 0);
     let picture = {
         let (video, bounds) = (video.clone(), bounds.clone());
         canvas(
             move |b, window, _| {
                 bounds.set(b);
                 let scale = window.scale_factor();
-                video.draw_at(
-                    (b.size.width.as_f32() * scale).round() as u32,
-                    (b.size.height.as_f32() * scale).round() as u32,
-                );
+                let (pw, ph) = at.map_or((b.size.width.as_f32(), b.size.height.as_f32()), |a| (a.2, a.3));
+                let (mut dw, mut dh) = ((pw * scale).round() as u32, (ph * scale).round() as u32);
+                if let Some((nw, nh)) = natural.filter(|n| dw > n.0 || dh > n.1) {
+                    (dw, dh) = (nw, nh);
+                }
+                video.draw_at(dw, dh);
             },
             move |b, _, window, _| {
                 if let Some(image) = frame {
-                    window.paint_image(b, b, Corners::default(), image, 0, false).ok();
+                    let to = at.map_or(b, |a| Bounds::new(b.origin + point(px(a.0), px(a.1)), size(px(a.2), px(a.3))));
+                    window.paint_image(b, to, Corners::default(), image, 0, false).ok();
                 }
             },
         )
@@ -153,12 +174,24 @@ pub(crate) fn player_at(i: usize, video: &Arc<Video>, (w, h): (f32, f32)) -> Any
         .on_click({
             let (toggle, bounds) = (toggle.clone(), bounds.clone());
             move |e, window, cx| {
+                if PANNED.take() == Some(i) {
+                    return;
+                }
                 // The controls' own presses aren't the picture's.
                 let b = bounds.get();
                 if !shown || e.position().y < b.bottom() - px(ROW_BOTTOM + BUTTON) {
                     toggle(window, cx);
                 }
             }
+        })
+        .when_some(zoomed.map(|z| z.press), |d, press| {
+            let bounds = bounds.clone();
+            d.on_mouse_down(MouseButton::Left, move |e, window, cx| {
+                PANNED.set(None);
+                if e.position.y < bounds.get().bottom() - px(ROW_BOTTOM + BUTTON) {
+                    press(e.position, window, cx);
+                }
+            })
         })
         .child(picture);
     if !shown {

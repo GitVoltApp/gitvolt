@@ -27,7 +27,7 @@ pub(super) const IMAGE_TOOLBAR_H: f32 = 33.;
 /// Stepped zoom: the slider and Ctrl+wheel move one step.
 pub(crate) const ZOOM_STEPS: [f32; 20] =
     [0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2., 2.5, 3., 4., 5., 6., 8., 10.];
-const DEFAULT_STEP: usize = 7;
+pub(crate) const DEFAULT_STEP: usize = 7;
 /// Wheel travel per zoom step: a mouse notch is one step, a trackpad pinch accumulates.
 const WHEEL_STEP_PX: f32 = 50.;
 const SWIPE_EDGE: f32 = 4.;
@@ -39,8 +39,8 @@ const AMPLIFY_MAX: u32 = 16;
 const ASPECT_TOLERANCE: f32 = 0.01;
 /// A side larger than this holds a smaller copy: the atlas takes textures only so big.
 const MAX_TEXTURE: u32 = 4096;
-const SLIDER_W: f32 = 129.;
-const SLIDER_H: f32 = 16.;
+pub(crate) const SLIDER_W: f32 = 129.;
+pub(crate) const SLIDER_H: f32 = 16.;
 const MATCH_TIP: &str = "Match sizes: show the old image scaled to the new one's size";
 
 /// A key on a range input, as Chromium's: ←/↓ a step down, →/↑ one up, Page Down/Up a tenth of the range, Home and

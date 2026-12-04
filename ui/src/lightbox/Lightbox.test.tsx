@@ -167,7 +167,7 @@ describe('Lightbox: the image viewer', () => {
     expect(screen.queryByRole('button', { name: 'Open in browser' })).toBeNull();
   });
 
-  it('plays a video: autoplay with controls, at 100% or fitted, sized (not scaled) so its controls stay readable; no zoom steps; Esc stops it', () => {
+  it('plays a video: autoplay with controls, fitted, sized (not scaled) so its controls stay readable; it zooms and pans as an image does, only the part in the window shown; Esc stops it', () => {
     render(<Lightbox />);
     act(() => openLightbox({ kind: 'video', url: 'blob:video-1', alt: 'clip', browserUrl: null }));
     expect(screen.getByRole('dialog', { name: 'Video viewer: clip' })).toBeInTheDocument();
@@ -179,10 +179,28 @@ describe('Lightbox: the image viewer', () => {
     fireEvent.loadedMetadata(v);
     expect(zoomLabel()).toBe('50%');
     expect([v.style.width, v.style.height, v.style.transform]).toEqual(['1000px', '500px', 'translate(0px, 150px)']);
+    // Fitted, the arrows are the video's own (seeking), not a pan.
+    expect(key('ArrowLeft')).toBe(true);
     key('+');
-    expect(zoomLabel()).toBe('50%');
+    expect(zoomLabel()).toBe('67%');
     key('1');
     expect(zoomLabel()).toBe('100%');
+    // 2000×1000 in 1000×800, centred: the element is the window's width, the picture cropped to it.
+    expect([v.style.width, v.style.height, v.style.transform, v.style.getPropertyValue('object-view-box')]).toEqual(['1000px', '800px', 'translate(0px, 0px)', 'inset(100.00px 500.00px 100.00px 500.00px)']);
+    expect(key('ArrowLeft')).toBe(false);
+    expect(v.style.getPropertyValue('object-view-box')).toBe('inset(100.00px 550.00px 100.00px 450.00px)');
+    // A drag pans; its release doesn't play or pause it.
+    v.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.pointerDown(v, { button: 0, clientX: 500, clientY: 300, pointerId: 1 });
+    fireEvent.pointerMove(v, { buttons: 1, clientX: 400, clientY: 300, pointerId: 1 });
+    fireEvent.pointerUp(v, { pointerId: 1 });
+    expect(v.style.getPropertyValue('object-view-box')).toBe('inset(100.00px 450.00px 100.00px 550.00px)');
+    expect(fireEvent.click(v)).toBe(false);
+    // A press on its controls is theirs.
+    fireEvent.pointerDown(v, { button: 0, clientX: 500, clientY: 790, pointerId: 2 });
+    fireEvent.pointerMove(v, { buttons: 1, clientX: 400, clientY: 790, pointerId: 2 });
+    expect(v.style.getPropertyValue('object-view-box')).toBe('inset(100.00px 450.00px 100.00px 550.00px)');
+    fireEvent.pointerUp(v, { pointerId: 2 });
     expect(screen.queryByRole('button', { name: 'Copy image' })).toBeNull();
     const pause = vi.spyOn(v, 'pause').mockImplementation(() => {});
     key('Escape');

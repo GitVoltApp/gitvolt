@@ -94,7 +94,7 @@ ui/src/image/ImageDiff.tsx: Image background
 ui/src/image/ImageDiff.tsx: Image diff options
 ui/src/image/ImageDiff.tsx: Image mode
 ui/src/image/ImageDiff.tsx: Swipe position
-ui/src/image/ImageDiff.tsx: Zoom percentage
+ui/src/image/ZoomControls.tsx: Zoom percentage
 ui/src/irebase/ChipColumn.tsx: Add a branch here
 ui/src/irebase/ChipColumn.tsx: New branch name
 ui/src/irebase/RebaseEditor.tsx: Commits, newest first

@@ -21,3 +21,8 @@
 .font-size { flex: none; width: 2ch; font-family: var(--font-ui); font-size: 10px; color: var(--text-secondary); text-align: right; font-variant-numeric: tabular-nums; }
 .font-glyphs { display: grid; grid-template-columns: repeat(auto-fill, minmax(2.2em, 1fr)); gap: 2px; margin-top: 8px; font-size: 22px; }
 .font-glyphs > span { display: flex; align-items: center; justify-content: center; height: 1.8em; border: 1px solid var(--section-border); border-radius: 3px; }
+/* A video's box: its picture's size at the zoom, no larger than its pane; zoomed past, the picture
+   is clipped to it and a drag pans it. */
+.media-video-box { position: relative; flex: none; overflow: hidden; }
+.media-video-pannable { cursor: grab; }
+.media-video-pannable:active { cursor: grabbing; }

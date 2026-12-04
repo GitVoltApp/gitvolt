@@ -8,8 +8,8 @@ import { drawDifference } from './difference';
 import { imageMenuRows, type ImageSide } from './imageMenu';
 import { defaultMatch, matchedRect, rememberedMatch, rememberMatch, sizesDiffer, type Rect } from './matchSizes';
 import type { ImageSource } from './sources';
-import { centered, clampSwipe, clampView, DEFAULT_STEP, fitScale, nearestStepIndex, nextStepIndex, pixelated, startView, stepLabel, wheelAccumulator, ZOOM_STEPS, zoomAround, type View } from './zoom';
-import { isWindowBlur, refocusWhenWindowReturns } from '../ui/windowBlur';
+import { centered, clampSwipe, clampView, DEFAULT_STEP, fitScale, nearestStepIndex, nextStepIndex, pixelated, startView, wheelAccumulator, ZOOM_STEPS, zoomAround, type View } from './zoom';
+import { ZoomControls } from './ZoomControls';
 import { releaseWhenHidden } from '../app/hiddenHold';
 import './image.css';
 import { ArrowGlyph } from '../ui/ArrowGlyph';
@@ -109,8 +109,6 @@ export function ImageDiff({ old, new: neu, source, sourceLabel = 'Source', onSou
   // (syncBox) keeps refitting instead of keeping the last rung's view.
   const [fitMode, setFitMode] = useState(false);
   const [amplify, setAmplify] = useState(AMPLIFY_DEFAULT);
-  const [editingZoom, setEditingZoom] = useState(false);
-  const [zoomDraft, setZoomDraft] = useState('');
   const [swipe, setSwipe] = useState(MODE_START_PCT);
   const [opacity, setOpacity] = useState(MODE_START_PCT);
   const [boxW, setBoxW] = useState(0);
@@ -132,7 +130,6 @@ export function ImageDiff({ old, new: neu, source, sourceLabel = 'Source', onSou
   const viewRef = useRef(view);
   const lastBox = useRef<{ w: number; h: number } | null>(null);
   const wheelStep = useMemo(wheelAccumulator, []);
-  const zoomInputRef = useRef<HTMLInputElement>(null);
   // The Difference canvas's two loaded images: kept so the Amplify slider can repaint
   // without reloading them on every tick.
   const diffImgs = useRef<{ a: HTMLImageElement | null; b: HTMLImageElement | null } | null>(null);
@@ -285,10 +282,6 @@ export function ImageDiff({ old, new: neu, source, sourceLabel = 'Source', onSou
   }, [showSource, wheelStep]);
 
   useEffect(() => {
-    if (editingZoom) { zoomInputRef.current?.focus(); zoomInputRef.current?.select(); }
-  }, [editingZoom]);
-
-  useEffect(() => {
     if (activeMode !== 'difference' || !canvasRef.current || !old || !neu || contentW === 0) return;
     const canvas = canvasRef.current;
     let live = true;
@@ -404,21 +397,6 @@ export function ImageDiff({ old, new: neu, source, sourceLabel = 'Source', onSou
   // Swipe, onion skin and difference overlay both sides: one frame, around both.
   const overlay = contentW > 0 ? { w: contentW, h: contentH } : null;
 
-  // Click the zoom % to edit it as a number. `<input type="text">` (not `type="number"`) so
-  // the key router's own text-box check (`isTextInput`, repo/escape.ts) recognises it: Esc is then
-  // never treated as the app's close-file key while editing, and the input's own handler below
-  // owns it instead, as required.
-  const startEditZoom = () => {
-    setZoomDraft(String(zoomPct));
-    setEditingZoom(true);
-  };
-  const commitZoom = () => {
-    const n = Number(zoomDraft);
-    if (Number.isFinite(n) && n > 0) applyScale(Math.min(ZOOM_STEPS[ZOOM_STEPS.length - 1], Math.max(ZOOM_STEPS[0], n / 100)));
-    setEditingZoom(false);
-  };
-  const cancelZoom = () => setEditingZoom(false);
-
   return (
     <div className="image-diff">
       <div className="image-toolbar" role="toolbar" aria-label="Image diff options">
@@ -438,46 +416,7 @@ export function ImageDiff({ old, new: neu, source, sourceLabel = 'Source', onSou
           </HoverTooltip>
         )}
         {source && <button type="button" className="toggle" aria-pressed={showSource} onClick={() => setShowSource(!showSource)}>{sourceLabel}</button>}
-        <div className="image-zoom">
-          {/* Fit is its own button, not the slider's bottom stop — the slider's minimum is
-              now a fixed ladder rung. */}
-          <button type="button" className="zoom-fit" aria-pressed={fitMode} onClick={applyFit}>Fit</button>
-          <input
-            type="range"
-            min={0}
-            max={ZOOM_STEPS.length - 1}
-            step={1}
-            value={step}
-            aria-label="Zoom"
-            aria-valuetext={stepLabel(ZOOM_STEPS[step])}
-            onChange={(e) => applyStep(Number(e.target.value))}
-            onDoubleClick={() => applyStep(DEFAULT_STEP)} // Reset to 100%
-          />
-          {editingZoom ? (
-            <input
-              ref={zoomInputRef}
-              type="text"
-              inputMode="numeric"
-              className="zoom-input"
-              data-testid="zoom-input"
-              aria-label="Zoom percentage"
-              value={zoomDraft}
-              onChange={(e) => setZoomDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') { e.preventDefault(); commitZoom(); }
-                else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelZoom(); }
-              }}
-              onBlur={(e) => {
-                // The WM's focus bounce on a press inside the field isn't leaving it.
-                if (isWindowBlur()) return refocusWhenWindowReturns(e.currentTarget);
-                commitZoom();
-              }}
-            />
-          ) : (
-            // Click to edit an exact %.
-            <button type="button" className="zoom-value" data-testid="zoom-label" onClick={startEditZoom}>{zoomPct}%</button>
-          )}
-        </div>
+        <ZoomControls fit={fitMode} step={step} pct={zoomPct} onFit={applyFit} onStep={(i) => applyStep(i)} onScale={applyScale} />
         {/* Truncated first when the toolbar runs short (it never wraps): the full text is its tooltip. */}
         <HoverTooltip content={metaText}>
           <span className="dim image-meta" data-testid="image-meta">

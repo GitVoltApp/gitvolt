@@ -40,6 +40,10 @@ the same views, keys and settings as 1.8, without a browser underneath.
   avatar and in the details panel.
 - **Show whitespace has two more modes:** In a selection marks spaces and tabs only in the selected text, and
   Trailing only those after a line's last character (all of a blank line's). Settings › Diffs and editors.
+- **Videos zoom as images do.** A video's diff or file has the image diff's Fit, Zoom slider and editable %, and
+  Ctrl+wheel; both sides zoom together, and a video zoomed past its pane pans by dragging, its controls staying
+  in view. It opens fitted, as before. In the web UI, the viewer a comment's video opens in zooms and pans too,
+  as for an image.
 
 ### Changed
 

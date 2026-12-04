@@ -651,7 +651,7 @@ pub(crate) fn diff_body(
     }
     if let Some(media) = &diff.media {
         let source = diff.hex.as_ref().filter(|_| media.source_on).map(|h| hex_body(diff, h, cx));
-        return takes_keys(crate::media::media_body(media, source, open_in_el, cx), cx);
+        return takes_keys(crate::media::media_body(media, source, open_in_el, zoom_input, cx), cx);
     }
     if let Some(hex) = &diff.hex {
         return hex_body(diff, hex, cx);

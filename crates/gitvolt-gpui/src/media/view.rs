@@ -1,13 +1,18 @@
 //! The media panes (`ui/src/media/`): a font's samples, a sound's or a video's player with its controls, the panel's body.
 
 use super::sniff::{Kind, video_format};
+use super::video::{Zoomed, player_at, player_in};
+use super::zoom::{picture_at, video_box};
 use super::{GUTTER, MediaSide, MediaView, PAD, TOOLBAR_H};
 use crate::app::GitVolt;
+use crate::diff::image::{DEFAULT_STEP, SLIDER_H, SLIDER_W, ZOOM_STEPS, paint_slider, slider_frac, toolbar_button};
 use crate::theme;
+use crate::ui::input::TextInput;
 use crate::ui::scrollbar::thumb_colour;
 use crate::ui::tooltip::tip;
 use gpui::prelude::*;
 use gpui::*;
+use std::rc::Rc;
 use std::sync::Arc;
 
 fn thumb(view: f32, total: f32, at: f32, max: f32) -> (f32, f32) {
@@ -254,16 +259,27 @@ pub(crate) fn unplayable_note(side_kind: Kind, mime: &str, codec: Option<&str>) 
     }
 }
 
-/// A sound or a video (`PlayerPane`): one that plays here shows its player alone; one that can't (a video without libmpv,
-/// or that libmpv couldn't play) says so, with Open in, the system's player for a video, and Show hex; without libmpv,
-/// how to get it. `room` is the
-/// video's: the pane's inside, 32 px less high (`.media-video`'s `max-height`).
+/// Side `i`'s video at the zoom: its box, no larger than its room, and the picture in it; a press on the picture pans it.
+/// An empty box until mpv knows its size.
+fn zoomed_player(i: usize, media: &MediaView, video: &Arc<super::mpv::Video>, cx: &mut Context<GitVolt>) -> AnyElement {
+    let Some(d) = media.video_size(i) else { return player_at(i, video, (0., 0.)) };
+    let s = media.scale();
+    let b = video_box(d, s, media.room());
+    let (x, y) = picture_at(media.zoom.focus, d, s, b);
+    let press = cx.listener(move |this, at: &Point<Pixels>, _, cx| this.media_press(i, *at, cx));
+    let zoomed = Zoomed { at: (x, y, d.0 * s, d.1 * s), press: Rc::new(move |at, window, cx| press(&at, window, cx)) };
+    player_in(i, video, b, Some(zoomed))
+}
+
+/// A sound or a video (`PlayerPane`): one that plays here shows its player alone, a video at the zoom; one that can't (a
+/// video without libmpv, or that libmpv couldn't play) says so, with Open in, the system's player for a video, and Show
+/// hex; without libmpv, how to get it.
 fn player_pane(
     i: usize,
+    media: &MediaView,
     side: &MediaSide,
     label: Option<&'static str>,
     open_in: Option<AnyElement>,
-    room: (f32, f32),
     cx: &mut Context<GitVolt>,
 ) -> AnyElement {
     let st = crate::audio::state();
@@ -277,7 +293,7 @@ fn player_pane(
         .video
         .as_ref()
         .filter(|_| video && super::mpv::plays_here(side.library, video_failed))
-        .map(|f| super::video::video_player(i, f, room));
+        .map(|f| zoomed_player(i, media, f, cx));
     let pane = div()
         .flex()
         .flex_col()
@@ -353,11 +369,105 @@ fn player_pane(
     .into_any_element()
 }
 
+/// A video's zoom in the toolbar, the image diff's: Fit, the ladder's slider (a Tab stop with a range input's keys; a
+/// double click is 100%), and the zoom %, which a click makes editable.
+fn zoom_group(media: &MediaView, zoom_input: &Entity<TextInput>, cx: &mut Context<GitVolt>) -> Div {
+    let (content, room) = (media.content(), media.room());
+    let z = &media.zoom;
+    let focus = z.stop.borrow_mut().get_or_insert_with(|| cx.focus_handle().tab_stop(true)).clone();
+    let (ring, press_focus) = (focus.clone(), focus.clone());
+    let (paint, press) = (z.track.clone(), z.track.clone());
+    let frac = z.step(content, room) as f32 / (ZOOM_STEPS.len() - 1) as f32;
+    let key = |k: &'static str| Keystroke::parse(k).expect("a key");
+    let slider = div()
+        .id("media-zoom")
+        .h(px(SLIDER_H))
+        .flex_none()
+        .w(px(SLIDER_W))
+        .track_focus(&focus)
+        .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+            if this.media_slider_key(&e.keystroke, cx) {
+                cx.stop_propagation();
+            }
+        }))
+        // ↑, ↓ and the Page keys are the app's actions before they're keys.
+        .on_action(cx.listener(move |this, _: &crate::app::SelectPrevious, _, cx| {
+            this.media_slider_key(&key("up"), cx);
+        }))
+        .on_action(cx.listener(move |this, _: &crate::app::SelectNext, _, cx| {
+            this.media_slider_key(&key("down"), cx);
+        }))
+        .on_action(cx.listener(move |this, _: &crate::app::PageUp, _, cx| {
+            this.media_slider_key(&key("pageup"), cx);
+        }))
+        .on_action(cx.listener(move |this, _: &crate::app::PageDown, _, cx| {
+            this.media_slider_key(&key("pagedown"), cx);
+        }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                window.focus(&press_focus, cx);
+                if let Some((left, width)) = press.get() {
+                    this.media_slide(slider_frac(e.position.x.as_f32(), left, width), cx);
+                }
+                this.with_media(cx, |m| m.zoom.sliding = true);
+            }),
+        )
+        .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+            // A double click resets to 100%.
+            if e.click_count() == 2 {
+                this.media_step(DEFAULT_STEP, cx);
+            }
+        }))
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |b, _, window, _| {
+                    paint.set(Some((b.origin.x.as_f32(), b.size.width.as_f32())));
+                    paint_slider(b, frac, ring.is_focused(window) && window.last_input_was_keyboard(), window);
+                },
+            )
+            .size_full(),
+        );
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .child(toolbar_button("media-fit", "Fit", z.fit).on_click(cx.listener(|this, _, _, cx| this.media_fit(cx))))
+        .child(slider)
+        .child(match z.edit {
+            true => div()
+                .id("zoom-input")
+                .flex()
+                .flex_none()
+                .w(px(51.))
+                .items_center()
+                .px(px(4.))
+                .py(px(1.))
+                .bg(theme::app_bg())
+                .border_1()
+                .border_color(theme::section_border())
+                .rounded(px(4.))
+                .text_color(theme::text_selected())
+                .child(zoom_input.clone())
+                .into_any_element(),
+            false => toolbar_button("media-zoom-pct", format!("{}%", z.pct(content, room)), false)
+                .min_w(px(51.))
+                .flex()
+                .justify_center()
+                .on_click(cx.listener(|this, _, window, cx| this.start_media_zoom_edit(window, cx)))
+                .into_any_element(),
+        })
+}
+
 /// Audio, video or a font, in the diff panel's body.
 pub(crate) fn media_body(
     media: &MediaView,
     source: Option<AnyElement>,
     open_in: Option<AnyElement>,
+    zoom_input: &Entity<TextInput>,
     cx: &mut Context<GitVolt>,
 ) -> AnyElement {
     let both = media.both();
@@ -401,16 +511,37 @@ pub(crate) fn media_body(
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_rich_hex(cx)))
                 .child("Hex"),
         )
+        .when(media.has_video(), |d| d.child(zoom_group(media, zoom_input, cx)))
         .child(tip(meta_text, div().id("media-meta").ml(px(6.)).child(shown)));
     let stage: AnyElement = match source {
         Some(s) if source_on => div().flex().flex_col().flex_1().min_h_0().child(s).into_any_element(),
         _ => {
             let mut open_in = open_in;
             let origin = media.stage_origin.clone();
+            let (has_video, entity) = (media.has_video(), cx.entity().downgrade());
             let mut row = div().id("media-stage").relative().flex().gap(px(2.)).flex_1().min_h_0().child(
-                canvas(move |b, _, _| origin.set((b.origin.x.as_f32(), b.origin.y.as_f32())), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
+                canvas(
+                    move |b, _, _| origin.set((b.origin.x.as_f32(), b.origin.y.as_f32())),
+                    move |b, _, window, _| {
+                        if !has_video {
+                            return;
+                        }
+                        // Ctrl+wheel zooms a video around the pointer.
+                        let entity = entity.clone();
+                        window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
+                            if phase != DispatchPhase::Capture || !b.contains(&e.position) || !e.modifiers.control {
+                                return;
+                            }
+                            cx.stop_propagation();
+                            let lines = matches!(e.delta, ScrollDelta::Lines(_));
+                            let dy = e.delta.pixel_delta(window.line_height()).y.as_f32();
+                            let at = ((e.position.x - b.origin.x).as_f32(), (e.position.y - b.origin.y).as_f32());
+                            entity.update(cx, |this, cx| this.media_wheel(dy, lines, at, cx)).ok();
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
             );
             let label = |text: &'static str| both.then_some(text);
             for (i, text) in [(0, "Old"), (1, "New")] {
@@ -420,8 +551,7 @@ pub(crate) fn media_body(
                 } else {
                     // Open in opens the new side, or the one side there is.
                     let here = if i == 1 || !both { open_in.take() } else { None };
-                    let room = (media.pane_w() - 2. * PAD, media.stage.1 - 2. * PAD - 32.);
-                    player_pane(i, side, label(text), here, room, cx)
+                    player_pane(i, media, side, label(text), here, cx)
                 };
                 row = row.child(pane);
             }
@@ -433,5 +563,43 @@ pub(crate) fn media_body(
             row.into_any_element()
         }
     };
-    div().flex().flex_col().flex_1().min_w_0().min_h_0().child(head).child(stage).into_any_element()
+    // While the zoom slider or a picture is dragged, the pointer wherever it goes.
+    let tracking = media.zoom.sliding || media.zoom.pan.is_some();
+    let entity = cx.entity().downgrade();
+    let track = canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            if !tracking {
+                return;
+            }
+            let move_entity = entity.clone();
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    let (pos, pressed) =
+                        ((e.position.x.as_f32(), e.position.y.as_f32()), e.pressed_button == Some(MouseButton::Left));
+                    move_entity.update(cx, |this, cx| this.media_drag_to(pos, pressed, cx)).ok();
+                }
+            });
+            let up_entity = entity.clone();
+            window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    let pos = (e.position.x.as_f32(), e.position.y.as_f32());
+                    up_entity.update(cx, |this, cx| this.media_drag_to(pos, false, cx)).ok();
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full();
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .child(head)
+        .child(stage)
+        .child(track)
+        .into_any_element()
 }

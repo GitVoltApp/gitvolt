@@ -22,6 +22,7 @@ const EXEMPT: Record<string, string> = {
   'ui/RefPicker.tsx': 'picker arrows / Enter / Esc',
   'forge/create/SearchPicker.tsx': 'picker arrows / Enter / Backspace',
   'ui/Switch.tsx': 'a switch toggles on Space / Enter, as a native control',
+  'image/ZoomControls.tsx': 'the zoom % field: Enter applies, Esc cancels, as a text field',
   'forge/ui/PeopleCard.tsx': '+ Add search: Esc closes it',
   'forge/HostCombobox.tsx': 'combobox arrows / Enter / Esc',
   'ui/resetHandle.ts': 'resize handle Enter',

@@ -355,16 +355,6 @@ pub(super) fn clock(secs: f64) -> String {
     crate::audio::clock(std::time::Duration::from_secs_f64(if secs.is_finite() { secs.max(0.) } else { 0. }))
 }
 
-/// The video's box: its own size, made smaller (never larger) to fit `room`, as `max-width` and `max-height` do.
-pub(crate) fn fit(natural: (u32, u32), room: (f32, f32)) -> (f32, f32) {
-    let (w, h) = (natural.0 as f32, natural.1 as f32);
-    if w <= 0. || h <= 0. {
-        return (0., 0.);
-    }
-    let scale = (room.0.max(0.) / w).min(room.1.max(0.) / h).min(1.);
-    (w * scale, h * scale)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Cmd {
     Play,
@@ -766,15 +756,6 @@ mod tests {
             assert!((level_of(mpv_volume(l)) - l).abs() < 1e-5, "{l}");
         }
         assert_eq!(level_of(130.), 1.);
-    }
-
-    #[test]
-    fn a_video_fits_its_pane_and_never_grows() {
-        assert_eq!(fit((480, 270), (503., 600.)), (480., 270.));
-        assert_eq!(fit((480, 270), (240., 600.)), (240., 135.));
-        assert_eq!(fit((480, 270), (480., 135.)), (240., 135.));
-        assert_eq!(fit((0, 270), (480., 135.)), (0., 0.));
-        assert_eq!(fit((480, 270), (-5., 135.)), (0., 0.));
     }
 
     #[test]

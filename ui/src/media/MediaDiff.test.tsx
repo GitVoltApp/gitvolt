@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MediaKind } from './kind';
 import { canPlay, MediaDiff } from './MediaDiff';
 import type { MediaSource } from './sources';
+import { ZOOM_STEPS } from '../image/zoom';
 
 const src = (kind: MediaKind, mime: string, size: number, extra: Partial<MediaSource> = {}): MediaSource => ({ url: `blob:${kind}-${size}`, size, kind, mime, ...(kind === 'font' ? { bytes: new Uint8Array([1, 2, 3]) } : {}), ...extra });
 
@@ -151,5 +152,99 @@ describe('MediaDiff', () => {
     await act(async () => {});
     expect(screen.getByRole('note')).toHaveTextContent("This font couldn't be loaded");
     expect(fonts.add).not.toHaveBeenCalled();
+  });
+
+  describe('a video zooms as an image does', () => {
+    /** Panes of 532×464 (a 500×400 room for the video: the padding, and the label's 32 px). */
+    const panes = () => {
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(532);
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(464);
+    };
+    const loaded = (v: HTMLVideoElement, w: number, h: number) => {
+      Object.defineProperty(v, 'videoWidth', { configurable: true, value: w });
+      Object.defineProperty(v, 'videoHeight', { configurable: true, value: h });
+      v.getBoundingClientRect = () => ({ left: 0, top: 0, right: 500, bottom: 400, width: 500, height: 400, x: 0, y: 0, toJSON: () => ({}) });
+      fireEvent.loadedMetadata(v);
+    };
+    const place = (v: HTMLElement) => [v.style.left, v.style.top, v.style.width, v.style.height, v.style.getPropertyValue('object-view-box')];
+    const box = (v: HTMLElement) => [v.parentElement!.style.width, v.parentElement!.style.height];
+    const zoomTo = (pct: number) => fireEvent.change(screen.getByRole('slider', { name: 'Zoom' }), { target: { value: String(ZOOM_STEPS.indexOf(pct / 100 as never)) } });
+    const two = () => {
+      playable('video/webm');
+      panes();
+      render(<MediaDiff old={src('video', 'video/webm', 100)} new={src('video', 'video/webm', 200)} />);
+      const [o, n] = [screen.getByLabelText('Old video'), screen.getByLabelText('New video')] as HTMLVideoElement[];
+      loaded(o, 1000, 500);
+      loaded(n, 1000, 500);
+      return [o, n];
+    };
+
+    it('opens fitted (never larger than its own size); the slider zooms both sides together, clipped to their panes, the picture cropped so the controls stay in view', () => {
+      const [o, n] = two();
+      expect(screen.getByRole('button', { name: 'Fit' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByTestId('zoom-label')).toHaveTextContent('50%');
+      expect(box(n)).toEqual(['500px', '250px']);
+      expect(place(n)).toEqual(['0px', '0px', '500px', '250px', '']);
+      zoomTo(200);
+      expect(screen.getByRole('button', { name: 'Fit' })).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByTestId('zoom-label')).toHaveTextContent('200%');
+      // 2000×1000 in 500×400, centred: the element is the box, and shows the picture's middle.
+      for (const v of [o, n]) {
+        expect(box(v)).toEqual(['500px', '400px']);
+        expect(place(v)).toEqual(['0px', '0px', '500px', '400px', 'inset(150.00px 375.00px 150.00px 375.00px)']);
+      }
+      // A drag pans both; a press on the controls (its bottom 48 px) doesn't.
+      fireEvent.pointerDown(n, { button: 0, clientX: 200, clientY: 100, pointerId: 1 });
+      fireEvent.pointerMove(n, { buttons: 1, clientX: 300, clientY: 100, pointerId: 1 });
+      fireEvent.pointerUp(n, { pointerId: 1 });
+      expect(place(o)[4]).toBe('inset(150.00px 425.00px 150.00px 325.00px)');
+      expect(place(n)[4]).toBe('inset(150.00px 425.00px 150.00px 325.00px)');
+      fireEvent.pointerDown(n, { button: 0, clientX: 200, clientY: 380, pointerId: 2 });
+      fireEvent.pointerMove(n, { buttons: 1, clientX: 400, clientY: 380, pointerId: 2 });
+      expect(place(n)[4]).toBe('inset(150.00px 425.00px 150.00px 325.00px)');
+      // Never past the picture's edge.
+      fireEvent.pointerDown(n, { button: 0, clientX: 0, clientY: 100, pointerId: 3 });
+      fireEvent.pointerMove(n, { buttons: 1, clientX: 5000, clientY: 100, pointerId: 3 });
+      expect(place(n)[4]).toBe('inset(150.00px 750.00px 150.00px 0.00px)');
+      // Fit centres it again, at its fitted size.
+      fireEvent.click(screen.getByRole('button', { name: 'Fit' }));
+      expect(screen.getByTestId('zoom-label')).toHaveTextContent('50%');
+      expect(place(n)).toEqual(['0px', '0px', '500px', '250px', '']);
+    });
+
+    it('Ctrl+wheel steps the zoom, a typed % sets it, a double click on the slider is 100%; a drag\'s release doesn\'t play it', () => {
+      const [, n] = two();
+      const e = new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true });
+      act(() => { n.dispatchEvent(e); });
+      expect(e.defaultPrevented).toBe(true);
+      expect(screen.getByTestId('zoom-label')).toHaveTextContent('67%');
+      fireEvent.click(screen.getByTestId('zoom-label'));
+      fireEvent.change(screen.getByTestId('zoom-input'), { target: { value: '300' } });
+      fireEvent.keyDown(screen.getByTestId('zoom-input'), { key: 'Enter' });
+      expect(screen.getByTestId('zoom-label')).toHaveTextContent('300%');
+      fireEvent.doubleClick(screen.getByRole('slider', { name: 'Zoom' }));
+      expect(screen.getByTestId('zoom-label')).toHaveTextContent('100%');
+      expect(n).toHaveClass('media-video-pannable');
+      fireEvent.pointerDown(n, { button: 0, clientX: 200, clientY: 100, pointerId: 1 });
+      fireEvent.pointerMove(n, { buttons: 1, clientX: 260, clientY: 100, pointerId: 1 });
+      fireEvent.pointerUp(n, { pointerId: 1 });
+      expect(fireEvent.click(n)).toBe(false);
+      expect(fireEvent.click(n)).toBe(true);
+    });
+
+    it('where the webview crops no picture, the whole of it is placed and its box clips it', () => {
+      vi.stubGlobal('CSS', { supports: () => false });
+      const [, n] = two();
+      zoomTo(200);
+      expect(box(n)).toEqual(['500px', '400px']);
+      expect(place(n)).toEqual(['-750px', '-300px', '2000px', '1000px', '']);
+    });
+
+    it('a sound or a font has no zoom', () => {
+      playable('audio/mpeg');
+      render(<MediaDiff old={null} new={src('audio', 'audio/mpeg', 10)} />);
+      expect(screen.queryByRole('slider', { name: 'Zoom' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Fit' })).toBeNull();
+    });
   });
 });

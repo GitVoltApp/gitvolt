@@ -4,6 +4,7 @@
 //! repository's font can't change what the app's text looks like.
 
 use crate::app::GitVolt;
+use crate::diff::image::ZOOM_STEPS;
 use crate::theme;
 use gpui::prelude::*;
 use gpui::*;
@@ -18,6 +19,7 @@ mod player;
 pub(crate) mod sniff;
 pub(crate) mod video;
 mod view;
+mod zoom;
 
 use font::{FontName, FontSample, font_name, font_sample, sfnt_of};
 pub(crate) use mpv::run_if_worker as run_if_video_worker;
@@ -127,6 +129,8 @@ pub(crate) struct MediaView {
     drag: Option<(usize, bool, f32, f32)>,
     /// Where the stage is on screen, for a press.
     stage_origin: Rc<std::cell::Cell<(f32, f32)>>,
+    /// The videos' zoom.
+    pub(crate) zoom: zoom::VideoZoom,
 }
 
 impl Drop for MediaView {
@@ -172,6 +176,7 @@ impl MediaView {
             scroll: [(0., 0.); 2],
             drag: None,
             stage_origin: Rc::default(),
+            zoom: zoom::VideoZoom::default(),
         }
     }
 
@@ -212,6 +217,42 @@ impl MediaView {
         if self.both() { (self.stage.0 - 2.) / 2. } else { self.stage.0 }
     }
 
+    /// A video's shown: the toolbar has the zoom.
+    fn has_video(&self) -> bool {
+        [self.side(0), self.side(1)].into_iter().flatten().any(|s| s.kind == Kind::Video)
+    }
+
+    /// A video's room in its pane: the pane's inside, 32 px less high (`.media-video`'s `max-height`).
+    fn room(&self) -> (f32, f32) {
+        ((self.pane_w() - 2. * PAD).max(0.), (self.stage.1 - 2. * PAD - 32.).max(0.))
+    }
+
+    /// Side `i`'s video's own size, once its player knows it.
+    fn video_size(&self, i: usize) -> Option<(f32, f32)> {
+        let s = self.side(i)?.video.as_ref()?.state().size.filter(|s| s.0 > 0 && s.1 > 0)?;
+        Some((s.0 as f32, s.1 as f32))
+    }
+
+    /// The videos' largest size, which Fit fits.
+    fn content(&self) -> (f32, f32) {
+        [0, 1].into_iter().filter_map(|i| self.video_size(i)).fold((0., 0.), |a, d| (a.0.max(d.0), a.1.max(d.1)))
+    }
+
+    fn scale(&self) -> f32 {
+        self.zoom.scale(self.content(), self.room())
+    }
+
+    /// Ctrl+wheel or a rung: `to`, around the point `at` of side `i` (from its box's top left), or the boxes' centre.
+    fn zoom_to(&mut self, to: f32, at: Option<(usize, f32, f32)>) {
+        let (now, room) = (self.scale(), self.room());
+        let at = at.and_then(|(i, x, y)| {
+            let d = self.video_size(i)?;
+            let b = zoom::video_box(d, now, room);
+            Some((d, b, (x - b.0 / 2., y - b.1 / 2.)))
+        });
+        self.zoom.zoom_to(now, to, at);
+    }
+
     /// How far a pane scrolls, down and across.
     fn max_scroll(&self, i: usize) -> (f32, f32) {
         let Some(sample) = self.side(i).and_then(|s| s.sample.as_ref()) else { return (0., 0.) };
@@ -233,7 +274,8 @@ impl MediaView {
                 serde_json::json!({ "kind": format!("{:?}", s.kind), "codec": s.codec, "info": s.info, "family": s.name.as_ref().map(|n| n.family.clone()), "style": s.name.as_ref().map(|n| n.style.clone()), "sample": s.sample.as_ref().map(|i| (i.w, i.h)), "failed": s.failed, "size": s.size, "library": s.library, "video": video })
             })
         };
-        serde_json::json!({ "hex": self.source_on, "single": self.single(), "file": self.file, "old": side(self.side(0)), "new": side(self.side(1)) })
+        let zoom = self.has_video().then(|| serde_json::json!({ "fit": self.zoom.fit, "pct": self.zoom.pct(self.content(), self.room()), "focus": self.zoom.focus }));
+        serde_json::json!({ "hex": self.source_on, "single": self.single(), "file": self.file, "old": side(self.side(0)), "new": side(self.side(1)), "zoom": zoom })
     }
 }
 
@@ -363,6 +405,146 @@ impl GitVolt {
             }
         })
         .detach();
+    }
+
+    fn with_media(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut MediaView)) {
+        self.with_diff(cx, |d| {
+            if let Some(m) = d.media.as_mut() {
+                f(m);
+            }
+        });
+    }
+
+    /// The videos' Fit.
+    fn media_fit(&mut self, cx: &mut Context<Self>) {
+        self.with_media(cx, |m| m.zoom.apply_fit());
+    }
+
+    /// A press or a drag on the zoom slider, at `frac` of its track.
+    fn media_slide(&mut self, frac: f32, cx: &mut Context<Self>) {
+        let i = (frac * (ZOOM_STEPS.len() - 1) as f32).round() as usize;
+        self.with_media(cx, |m| m.zoom_to(ZOOM_STEPS[i], None));
+    }
+
+    /// A rung of the ladder, from a double click (100%) or a key.
+    fn media_step(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.with_media(cx, |m| m.zoom_to(ZOOM_STEPS[i.min(ZOOM_STEPS.len() - 1)], None));
+    }
+
+    /// A key on the zoom slider that has the keyboard, as on the web's range input. Whether it took it.
+    fn media_slider_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(m) = self.tabs.get(self.active).and_then(|t| t.diff.as_ref()).and_then(|d| d.media.as_ref()) else {
+            return false;
+        };
+        if k.modifiers.modified() {
+            return false;
+        }
+        let now = m.zoom.step(m.content(), m.room()) as i64;
+        let Some(to) = crate::diff::image::range_key(now, (0, ZOOM_STEPS.len() as i64 - 1), &k.key) else {
+            return false;
+        };
+        self.media_step(to as usize, cx);
+        true
+    }
+
+    /// Ctrl+wheel over the stage at `(x, y)` from its top left.
+    fn media_wheel(&mut self, dy: f32, lines: bool, (x, y): (f32, f32), cx: &mut Context<Self>) {
+        self.with_media(cx, |m| {
+            let step = m.zoom.wheel_step(dy, lines);
+            if step == 0 {
+                return;
+            }
+            let to = ZOOM_STEPS[crate::diff::image::next_step_index(m.scale(), step > 0)];
+            // The pane under the pointer, and the point in its video's box: centred in the pane, under the label.
+            let w = m.pane_w();
+            let i = if m.both() && x > w {
+                1
+            } else if m.side(0).is_some() {
+                0
+            } else {
+                1
+            };
+            let at = m.video_size(i).map(|d| {
+                let b = zoom::video_box(d, m.scale(), m.room());
+                let px = x - if i == 1 && m.both() { w + 2. } else { 0. };
+                let label = if m.both() { 15.4 + 12. } else { 0. };
+                let top = (m.stage.1 - b.1 - label) / 2. + label;
+                (i, px - (w - b.0) / 2., y - top)
+            });
+            m.zoom_to(to, at);
+        });
+    }
+
+    /// A press on side `i`'s picture: a pan starts where it's zoomed past its box.
+    fn media_press(&mut self, i: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.with_media(cx, |m| {
+            let Some(d) = m.video_size(i) else { return };
+            let (s, room) = (m.scale(), m.room());
+            let b = zoom::video_box(d, s, room);
+            if d.0 * s > b.0 + 0.5 || d.1 * s > b.1 + 0.5 {
+                m.zoom.pan = Some((i, at.x.as_f32(), at.y.as_f32()));
+            }
+        });
+    }
+
+    /// The pointer while the slider or a picture is dragged; `pressed` false ends it.
+    fn media_drag_to(&mut self, pos: (f32, f32), pressed: bool, cx: &mut Context<Self>) {
+        self.with_media(cx, |m| {
+            if !pressed {
+                m.zoom.sliding = false;
+                m.zoom.pan = None;
+                return;
+            }
+            if m.zoom.sliding {
+                if let Some((left, width)) = m.zoom.track.get() {
+                    let frac = crate::diff::image::slider_frac(pos.0, left, width);
+                    let i = (frac * (ZOOM_STEPS.len() - 1) as f32).round() as usize;
+                    m.zoom_to(ZOOM_STEPS[i], None);
+                }
+                return;
+            }
+            let Some((i, x, y)) = m.zoom.pan else { return };
+            let Some(d) = m.video_size(i) else { return };
+            let (s, room) = (m.scale(), m.room());
+            if (pos.0, pos.1) != (x, y) {
+                m.zoom.pan_by(pos.0 - x, pos.1 - y, d, s, zoom::video_box(d, s, room));
+                m.zoom.pan = Some((i, pos.0, pos.1));
+                video::panned(i);
+            }
+        });
+    }
+
+    /// A click on the zoom %: type an exact one.
+    fn start_media_zoom_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut pct = None;
+        self.with_media(cx, |m| {
+            m.zoom.edit = true;
+            pct = Some(m.zoom.pct(m.content(), m.room()));
+        });
+        let Some(pct) = pct else { return };
+        let Some(zoom_input) = self.tabs.get(self.active).map(|t| t.zoom_input.clone()) else { return };
+        zoom_input.update(cx, |input, cx| {
+            input.set_text(&pct.to_string(), cx);
+            input.select_all_text(cx);
+        });
+        window.focus(&zoom_input.read(cx).focus.clone(), cx);
+    }
+
+    /// Enter or leaving the zoom % applies what's typed; Esc doesn't. Whether it was being typed.
+    pub(crate) fn end_media_zoom_edit(&mut self, typed: &str, commit: bool, cx: &mut Context<Self>) -> bool {
+        let mut was = false;
+        self.with_media(cx, |m| {
+            was = std::mem::take(&mut m.zoom.edit);
+            if was
+                && commit
+                && let Ok(n) = typed.trim().parse::<f32>()
+                && n.is_finite()
+                && n > 0.
+            {
+                m.zoom_to(n / 100., None);
+            }
+        });
+        was
     }
 
     pub(crate) fn media_scroll(&mut self, by: f32, cx: &mut Context<Self>) {
@@ -541,5 +723,101 @@ mod tests {
         let packed = z.finish().unwrap();
         assert!(inflate(&packed, 1 << 20).is_none());
         assert_eq!(inflate(&packed, 8 << 20).map(|v| v.len()), Some(8 << 20));
+    }
+
+    /// A video side with no player (none is started in a test): its zoom is the toolbar's all the same.
+    fn video_side() -> MediaSide {
+        MediaSide {
+            kind: Kind::Video,
+            mime: "video/webm",
+            size: 100,
+            codec: None,
+            info: None,
+            sfnt: None,
+            name: None,
+            sample: None,
+            sample_for: (0., 0.),
+            drawing: false,
+            failed: false,
+            theme: 0,
+            bytes: None,
+            length: None,
+            library: false,
+            video: None,
+        }
+    }
+
+    #[gpui::test]
+    fn a_videos_zoom_opens_fitted_takes_its_keys_and_a_typed_percent_and_fit_puts_it_back(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::diff::image::DEFAULT_STEP;
+        use serde_json::Value;
+        let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let mut d = crate::diff::view::DiffState::new(crate::details::FileChange {
+                    path: "clip.webm".into(),
+                    old_path: None,
+                    status: 'M',
+                    additions: None,
+                    deletions: None,
+                    old: Value::Null,
+                    new: Value::Null,
+                    conflict: None,
+                    submodule: None,
+                    origin: crate::details::Origin::Commit { id: "c".into() },
+                });
+                d.notice = None;
+                d.media = Some(MediaView::new(Some(video_side()), Some(video_side()), false, Rc::default()));
+                v.tabs[0].diff = Some(d);
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let zoom = |cx: &mut gpui::VisualTestContext| {
+            window
+                .read_with(cx, |v, _| {
+                    let m = v.tabs[0].diff.as_ref().unwrap().media.as_ref().unwrap();
+                    (m.zoom.fit, m.zoom.pct(m.content(), m.room()), m.zoom.focus)
+                })
+                .unwrap()
+        };
+        // No size known yet: Fit is 100%, never larger than the video.
+        assert_eq!(zoom(&mut cx), (true, 100, (0.5, 0.5)));
+        window
+            .update(&mut cx, |v, window, cx| {
+                let m = v.tabs[0].diff.as_ref().unwrap().media.as_ref().unwrap();
+                let f = m.zoom.stop.borrow().clone().expect("the slider is drawn, a Tab stop");
+                window.focus(&f, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.simulate_keystrokes("right");
+        assert!(!zoom(&mut cx).0);
+        assert_eq!(zoom(&mut cx).1, 110);
+        // ↑ is the app's action before it's a key: the slider takes it all the same.
+        cx.simulate_keystrokes("up end");
+        assert_eq!(zoom(&mut cx).1, 1000);
+        cx.simulate_keystrokes("home");
+        assert_eq!(zoom(&mut cx).1, 10, "the ladder's own minimum, not Fit");
+        // The zoom %, typed: Enter applies it.
+        window
+            .update(&mut cx, |v, window, cx| {
+                v.start_media_zoom_edit(window, cx);
+                v.tabs[0].zoom_input.update(cx, |input, cx| input.set_text("250", cx));
+                v.end_zoom_edit(true, cx);
+            })
+            .unwrap();
+        assert_eq!(zoom(&mut cx).1, 250);
+        window.update(&mut cx, |v, _, cx| v.media_step(DEFAULT_STEP, cx)).unwrap();
+        assert_eq!(zoom(&mut cx).1, 100);
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.with_media(cx, |m| m.zoom.focus = (0.1, 0.9));
+                v.media_fit(cx);
+            })
+            .unwrap();
+        assert_eq!(zoom(&mut cx), (true, 100, (0.5, 0.5)));
     }
 }
