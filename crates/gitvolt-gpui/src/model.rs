@@ -629,6 +629,34 @@ pub(crate) struct GraphView {
 }
 
 impl GraphView {
+    /// The commit that took `worktree`'s WIP row's place across a reload (`commitAfterWip`): its HEAD moved on, on the
+    /// same branch, to a commit whose parent was the old HEAD (a commit) or the old HEAD's parent (an amend). Its row in
+    /// `next`. `open`: the tab's own worktree, whose HEAD is the graph's for a graph that lists no worktrees.
+    pub(crate) fn commit_after_wip(&self, next: &GraphView, worktree: &str, open: &str) -> Option<usize> {
+        let wt = |g: &GraphView| g.worktrees.iter().find(|w| w.path == worktree).cloned();
+        let head_of = |g: &GraphView| {
+            wt(g).and_then(|w| w.head).or_else(|| (worktree == open).then(|| g.head_sha.clone()).flatten())
+        };
+        let from = self
+            .rows
+            .iter()
+            .find(|r| r.worktree.as_deref() == Some(worktree))
+            .and_then(|r| r.parents.first().cloned())
+            .or_else(|| head_of(self))?;
+        let to = head_of(next)?;
+        if from == to || wt(self).map(|w| w.branch) != wt(next).map(|w| w.branch) {
+            return None;
+        }
+        let i = *next.by_sha.get(&to)?;
+        let row = next.rows.get(i)?;
+        if !matches!(row.kind, NodeKind::Commit | NodeKind::Merge) {
+            return None;
+        }
+        let parent = row.parents.first()?;
+        let from_parent = self.by_sha.get(&from).and_then(|&j| self.rows.get(j)?.parents.first());
+        (*parent == from || from_parent == Some(parent)).then_some(i)
+    }
+
     /// A worktree's own branch, short.
     pub(crate) fn worktree_branch(&self, worktree: &str) -> Option<SharedString> {
         match self.worktrees.iter().find(|w| w.path == worktree) {
@@ -1005,5 +1033,102 @@ mod membership_tests {
         };
         let rows = vec![row("t", &["a"], vec![tag]), row("a", &[], vec![])];
         assert_eq!(branch_membership(&rows, &[]), vec![None, None]);
+    }
+}
+
+#[cfg(test)]
+mod commit_after_wip_tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    fn row(id: &str, kind: NodeKind, parents: &[&str], worktree: Option<&str>) -> RowView {
+        RowView {
+            id: id.to_string().into(),
+            kind,
+            lane: 0,
+            color: 0,
+            segments: Vec::new(),
+            summary: SharedString::default(),
+            author: SharedString::default(),
+            date: SharedString::default(),
+            time: 0,
+            sha: SharedString::default(),
+            initials: SharedString::default(),
+            avatar: 0,
+            chips: Vec::new(),
+            worktree: worktree.map(str::to_string),
+            email: String::new(),
+            parents: parents.iter().map(|p| p.to_string()).collect(),
+            stash_branch: None,
+            mr_refs: Vec::new(),
+            body: SharedString::default(),
+            wip: None,
+            collapsed: None,
+            fold: None,
+            ghosts: Vec::new(),
+        }
+    }
+
+    fn graph(rows: Vec<RowView>, head: &str, branch: &str) -> GraphView {
+        let by_sha: HashMap<String, usize> = rows.iter().enumerate().map(|(i, r)| (r.id.to_string(), i)).collect();
+        GraphView {
+            rows,
+            max_lanes: 1,
+            head_row: None,
+            head_branch: SharedString::default(),
+            truncated: false,
+            by_sha,
+            head_sha: Some(head.to_string()),
+            worktrees: vec![gitvolt_graph::GraphWorktree {
+                path: "/w".into(),
+                branch: Some(branch.into()),
+                head: Some(head.into()),
+                is_main: true,
+                locked: false,
+                in_progress: None,
+            }],
+            in_progress: Default::default(),
+            membership: Vec::new(),
+            pinned_refs: Vec::new(),
+            view: None,
+            fork: None,
+        }
+    }
+
+    #[test]
+    fn a_commit_made_on_the_wips_head_takes_its_place_and_an_amend_too() {
+        let before = graph(
+            vec![
+                row("wip:/w", NodeKind::Wip, &["b"], Some("/w")),
+                row("b", NodeKind::Commit, &["a"], None),
+                row("a", NodeKind::Commit, &[], None),
+            ],
+            "b",
+            "refs/heads/main",
+        );
+        let committed = graph(
+            vec![
+                row("c", NodeKind::Commit, &["b"], None),
+                row("b", NodeKind::Commit, &["a"], None),
+                row("a", NodeKind::Commit, &[], None),
+            ],
+            "c",
+            "refs/heads/main",
+        );
+        assert_eq!(before.commit_after_wip(&committed, "/w", "/w"), Some(0));
+        let amended = graph(
+            vec![row("b2", NodeKind::Commit, &["a"], None), row("a", NodeKind::Commit, &[], None)],
+            "b2",
+            "refs/heads/main",
+        );
+        assert_eq!(before.commit_after_wip(&amended, "/w", "/w"), Some(0), "an amend's parent is the old HEAD's");
+        let switched = graph(
+            vec![row("c", NodeKind::Commit, &["b"], None), row("b", NodeKind::Commit, &["a"], None)],
+            "c",
+            "refs/heads/other",
+        );
+        assert_eq!(before.commit_after_wip(&switched, "/w", "/w"), None, "a checkout elsewhere isn't a commit");
+        let reset = graph(vec![row("a", NodeKind::Commit, &[], None)], "a", "refs/heads/main");
+        assert_eq!(before.commit_after_wip(&reset, "/w", "/w"), None, "a reset back isn't either");
     }
 }

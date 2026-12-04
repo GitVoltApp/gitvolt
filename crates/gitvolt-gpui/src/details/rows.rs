@@ -262,6 +262,20 @@ pub(super) fn listed_files(
     all
 }
 
+/// A rename's path in the diff's header (`renameParts`): the folders both paths share, the old path after them, and the new
+/// one's folders and name, `[common, old, new_dir, new_name]`.
+pub(crate) fn rename_parts(old: &str, new: &str) -> [String; 4] {
+    let (a, b): (Vec<&str>, Vec<&str>) = (old.split('/').collect(), new.split('/').collect());
+    let mut n = 0;
+    while n + 1 < a.len() && n + 1 < b.len() && a[n] == b[n] {
+        n += 1;
+    }
+    let dirs = |s: &[&str]| s.iter().map(|d| format!("{d}/")).collect::<String>();
+    let rest = &b[n..];
+    let (name, new_dir) = rest.split_last().map_or(("", &[][..]), |(l, r)| (*l, r));
+    [dirs(&a[..n]), a[n..].join("/"), dirs(new_dir), name.to_string()]
+}
+
 /// A path of a rename as `[the prefix both share, what changed, the suffix both share]` (`renameHighlight`): by
 /// character, so the change can be a folder in the middle or part of a name, each cut widened to whole words, so
 /// `Dspn_3uo.js` → `DYuKwOSt.js` marks `Dspn_3uo` and `DYuKwOSt`, never `spn_3uo`.

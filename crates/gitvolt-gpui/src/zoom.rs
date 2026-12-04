@@ -52,7 +52,38 @@ pub(crate) fn frame_times() -> FrameTimes {
     FRAMES.get()
 }
 
+/// The perf overlay's frame count since its last read: frames drawn, and those that took over 20 ms from the render's
+/// start to the draw's end. `None` while the overlay's off: nothing is counted then.
+#[derive(Default, Clone, Copy)]
+struct Meter {
+    frames: u32,
+    dropped: u32,
+    start: Option<std::time::Instant>,
+}
+
+thread_local! {
+    static METER: std::cell::Cell<Option<Meter>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn meter(on: bool) {
+    METER.set(on.then(Meter::default));
+}
+
+/// The frames drawn, and the slow ones, since the last call.
+pub(crate) fn meter_take() -> (u32, u32) {
+    match METER.get() {
+        Some(m) => {
+            METER.set(Some(Meter { start: m.start, ..Meter::default() }));
+            (m.frames, m.dropped)
+        }
+        None => (0, 0),
+    }
+}
+
 pub(crate) fn frame_start() {
+    if let Some(m) = METER.get() {
+        METER.set(Some(Meter { start: Some(std::time::Instant::now()), ..m }));
+    }
     if TRACE_INPUT.load(Relaxed) {
         FRAMES.set(FrameTimes { start: Some(std::time::Instant::now()), ..FRAMES.get() });
     }
@@ -72,6 +103,14 @@ pub(crate) fn frame_rendered() {
 }
 
 fn frame_drawn(before: std::time::Instant) {
+    if let Some(mut m) = METER.get() {
+        m.frames += 1;
+        // A frame the app's view didn't render (another view's) counts from its draw.
+        if m.start.take().unwrap_or(before).elapsed() > std::time::Duration::from_millis(20) {
+            m.dropped += 1;
+        }
+        METER.set(Some(m));
+    }
     if !TRACE_INPUT.load(Relaxed) {
         return;
     }

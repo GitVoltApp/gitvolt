@@ -174,8 +174,11 @@ impl GitVolt {
     }
 }
 
-/// The bell's menu: "Updated to GitVolt …" after an update (it opens What's new), then the background errors, the activity
-/// log, Clear.
+const BELL_ROWS: usize = 20;
+const BELL_LABEL: usize = 80;
+
+/// The bell's menu: "Updated to GitVolt …" after an update (it opens What's new), then the background errors, newest
+/// first (a row copies its message; its tooltip has the time and the whole message), the activity log, Clear.
 fn bell_rows(v: &GitVolt, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
     let updated: Vec<MenuRow> = v
         .whats_new
@@ -213,9 +216,9 @@ fn bell_rows(v: &GitVolt, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let weak = this.clone();
         MenuRow::action(
             "bell.activity",
-            "Activity log",
+            "Activity log…",
             "history",
-            "Every finished fetch and clone, with git's message",
+            "Every finished fetch and clone, background ones included",
             move |window, cx| {
                 weak.update(cx, |v, cx| v.open_activity(None, window, cx)).ok();
             },
@@ -233,7 +236,7 @@ fn bell_rows(v: &GitVolt, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
                 "Background errors (a failed background fetch) appear here",
                 |_, _| {},
             )
-            .disabled("Nothing yet"),
+            .disabled("Nothing to show"),
             MenuRow::Separator,
             activity,
         ];
@@ -242,9 +245,19 @@ fn bell_rows(v: &GitVolt, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         .ops
         .errors
         .iter()
+        .take(BELL_ROWS)
         .enumerate()
         .map(|(i, e)| {
-            MenuRow::action(format!("bell.{i}"), e.message.clone(), "triangle-alert", e.message.clone(), |_, _| {})
+            let label = if e.message.chars().count() > BELL_LABEL {
+                format!("{}…", e.message.chars().take(BELL_LABEL - 1).collect::<String>())
+            } else {
+                e.message.clone()
+            };
+            let tooltip = format!("{}\n{}\n\nClick to copy", crate::model::format_date(e.at), e.message);
+            let (weak, message) = (this.clone(), e.message.clone());
+            MenuRow::action(format!("bell.{i}"), label, "triangle-alert", tooltip, move |_, cx| {
+                weak.update(cx, |v, cx| v.copy_text(message.clone(), cx)).ok();
+            })
         })
         .collect();
     rows.push(MenuRow::Separator);
@@ -338,10 +351,9 @@ fn link(
         .child(label.into())
 }
 
-/// The middle of the status bar: the queue's chip, then the one thing it says.
+/// The middle of the status bar: the queue's chip, the one thing it says, a fetch skipped, then LFS's notice.
 pub(crate) fn status_items(v: &GitVolt, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
     let mut out: Vec<AnyElement> = Vec::new();
-    out.extend(crate::lfs::lfs_notice(v, cx));
     let tab = v.tabs.get(v.active);
     let repo = tab.map(|t| t.id);
     if let Some(repo) = repo
@@ -440,5 +452,6 @@ pub(crate) fn status_items(v: &GitVolt, cx: &mut Context<GitVolt>) -> Vec<AnyEle
                 .into_any_element(),
         );
     }
+    out.extend(crate::lfs::lfs_notice(v, cx));
     out
 }

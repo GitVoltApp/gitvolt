@@ -145,6 +145,40 @@ pub(crate) fn row_disabled(o: &Opener, path: &str) -> bool {
     o.kind == "defaultApp" && runs_as_program(path)
 }
 
+/// Why the default app's row is disabled for such a file: the core's own refusal.
+pub(crate) const RUNS_AS_PROGRAM: &str = "Runs as a program: open it in an editor, or use Other…";
+
+/// Whether a row opens a stored version (a commit's), which is the file itself when it hasn't changed since and a
+/// read-only copy when it has; a WIP list's opens the working-tree file.
+pub(crate) fn opens_stored(file: &FileChange) -> bool {
+    match &file.origin {
+        Origin::Wip { .. } => false,
+        Origin::Commit { .. } => {
+            stored(if file.new["kind"].as_str() == Some("absent") { &file.old } else { &file.new })
+        }
+    }
+}
+
+/// A row's tooltip (`openerRows`); a disabled one's is why.
+pub(crate) fn opener_tip(o: &Opener, path: &str, copy: bool) -> String {
+    if row_disabled(o, path) {
+        return RUNS_AS_PROGRAM.into();
+    }
+    let what = if copy { "this version (the file, or a read-only copy if it has changed since)" } else { "the file" };
+    match o.kind.as_str() {
+        "fileManager" => format!("Show the file's directory in {}", o.name),
+        // A copy is a temporary file: the app it opens in may not say so.
+        "defaultApp" => format!(
+            "Open {} in {}{}",
+            if copy { "this version" } else { "the file" },
+            if is_html(path) { "the default browser" } else { "its default application" },
+            if copy { ": the file itself, or a temporary read-only copy if it has changed since" } else { "" },
+        ),
+        "chooser" => format!("Choose another application to open {what} with"),
+        _ => format!("Open {what} in {}", o.name),
+    }
+}
+
 fn stored(side: &Value) -> bool {
     matches!(side["kind"].as_str(), Some("object" | "atCommit"))
 }
@@ -511,6 +545,7 @@ pub(crate) fn open_in_menu(tab: &Tab, cx: &mut Context<GitVolt>) -> Option<impl 
     let path = file.path.to_string();
     let anchor = tab.open_in.toggle.get();
     let rows = menu_rows(&list, file);
+    let copy = opens_stored(file);
     let toggle = tab.open_in.toggle.clone();
     let mut menu = div()
         .id("open-in-menu")
@@ -544,35 +579,40 @@ pub(crate) fn open_in_menu(tab: &Tab, cx: &mut Context<GitVolt>) -> Option<impl 
         let active = at == i && !disabled;
         let glyph = opener_icon(&o, &path);
         let label = opener_label(&o, &path);
+        let row_tip = opener_tip(&o, &path, copy);
         menu = menu.child(
-            div()
-                .id(("open-in-row", i))
-                .flex()
-                .flex_none()
-                .h(px(ROW_H))
-                .items_center()
-                .gap(px(8.))
-                .pl(px(10.))
-                .pr(px(8.))
-                .when(active, |d| d.bg(theme::selected_row()).text_color(theme::text_selected()))
-                .when(disabled, |d| d.text_color(theme::text_disabled()))
-                .when(!disabled, |d| {
-                    d.on_mouse_move(cx.listener(move |this, _, _, cx| {
-                        if let Some(tab) = this.tabs.get_mut(this.active)
-                            && tab.open_in.menu != Some(i)
-                        {
-                            tab.open_in.menu = Some(i);
-                            cx.notify();
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_with(o.clone(), cx)))
-                })
-                .child(div().flex_none().opacity(0.85).child(icon(
-                    glyph,
-                    14.,
-                    if active { theme::text_selected() } else { theme::text_normal() },
-                )))
-                .child(label),
+            crate::ui::tooltip::tip(
+                row_tip,
+                div()
+                    .id(("open-in-row", i))
+                    .flex()
+                    .flex_none()
+                    .h(px(ROW_H))
+                    .items_center()
+                    .gap(px(8.))
+                    .pl(px(10.))
+                    .pr(px(8.))
+                    .when(active, |d| d.bg(theme::selected_row()).text_color(theme::text_selected()))
+                    .when(disabled, |d| d.text_color(theme::text_disabled()))
+                    .when(!disabled, |d| {
+                        d.on_mouse_move(cx.listener(move |this, _, _, cx| {
+                            if let Some(tab) = this.tabs.get_mut(this.active)
+                                && tab.open_in.menu != Some(i)
+                            {
+                                tab.open_in.menu = Some(i);
+                                cx.notify();
+                            }
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_with(o.clone(), cx)))
+                    })
+                    .child(div().flex_none().opacity(0.85).child(icon(
+                        glyph,
+                        14.,
+                        if active { theme::text_selected() } else { theme::text_normal() },
+                    )))
+                    .child(label),
+            )
+            .placement(crate::ui::tooltip::Placement::Right),
         );
     }
     let position = point(anchor.origin.x, anchor.origin.y + anchor.size.height);

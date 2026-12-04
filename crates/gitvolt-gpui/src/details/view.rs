@@ -26,16 +26,23 @@ pub(crate) fn segmented(items: Vec<AnyElement>) -> Div {
         .children(items)
 }
 
+/// `narrow`: a panel at most `NARROW_TOOLBAR` wide, where it's its icon alone, which its tooltip names.
 pub(crate) fn segment_with_icon(
     id: impl Into<ElementId>,
     glyph: &'static str,
     label: &'static str,
     on: bool,
+    narrow: bool,
 ) -> Stateful<Div> {
     segment_base(id, on, true)
+        .when(narrow, |d| d.px(px(6.)))
         .child(icon(glyph, 12., if on { theme::text_selected() } else { theme::text_secondary() }))
-        .child(label)
+        .when(!narrow, |d| d.child(label))
 }
+
+/// The panel width at or under which the toolbars' buttons drop their words for their icons (the web's
+/// `@container (max-width: 330px)`).
+pub(crate) const NARROW_TOOLBAR: f32 = 330.;
 
 pub(crate) fn segment(
     id: impl Into<ElementId>,
@@ -210,25 +217,26 @@ fn files_view(
     // line once it's slow, so there's never a half-switched list.
     let all_on = all_files && files.commit.is_some() && (files.tree.is_some() || files.tree_error.is_some());
     let loading = all_files && files.commit.is_some() && !all_on && files.tree_slow;
-    let lead_button = |id: &'static str, glyph: &'static str, label: &'static str, on: bool| {
+    let narrow = panel_w <= NARROW_TOOLBAR;
+    let lead_button = |id: &'static str, glyph: &'static str, label: &'static str, on: bool, enabled: bool| {
         div()
             .id(id)
             .flex()
             .flex_none()
             .items_center()
             .gap(px(4.))
-            .pl(px(5.))
-            .pr(px(8.))
+            .when(narrow, |d| d.px(px(6.)))
+            .when(!narrow, |d| d.pl(px(5.)).pr(px(8.)))
             .py(px(2.))
             .border_1()
             .border_color(theme::section_border())
             .rounded(px(4.))
             .text_color(if on { theme::text_selected() } else { theme::text_secondary() })
             .when(on, |d| d.bg(theme::selected_row()))
-            .cursor_pointer()
-            .hover(|d| d.text_color(theme::text_selected()))
+            .when(enabled, |d| d.cursor_pointer().hover(|d| d.text_color(theme::text_selected())))
+            .when(!enabled, |d| d.opacity(0.5))
             .child(icon(glyph, 12., if on { theme::text_selected() } else { theme::text_secondary() }))
-            .child(label)
+            .when(!narrow, |d| d.child(label))
     };
     let start = match mode {
         ListMode::Tree => {
@@ -241,8 +249,8 @@ fn files_view(
                     if expanded { "chevrons-down-up" } else { "chevrons-up-down" },
                     if expanded { "Collapse all" } else { "Expand all" },
                     false,
+                    has_folders,
                 )
-                .when(!has_folders, |d| d.opacity(0.4))
                 .when(has_folders, |d| {
                     d.on_click(cx.listener(|this, _, _, cx| this.with_files(cx, Files::toggle_all)))
                 }),
@@ -250,7 +258,7 @@ fn files_view(
         }
         ListMode::Path => tip(
             "Sort by status, then path",
-            lead_button("sort-status", "arrow-down-wide-narrow", "Sort by status", files.by_status).on_click(
+            lead_button("sort-status", "arrow-down-wide-narrow", "Sort by status", files.by_status, true).on_click(
                 cx.listener(|this, _, _, cx| {
                     if let Some(tab) = this.tabs.get_mut(this.active) {
                         tab.sort_by_status = !tab.sort_by_status;
@@ -276,13 +284,13 @@ fn files_view(
         .child(segmented(vec![
             tip(
                 PATH_TIP,
-                segment_with_icon("list-path", "list", "Path", mode == ListMode::Path)
+                segment_with_icon("list-path", "list", "Path", mode == ListMode::Path, narrow)
                     .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Path)))),
             )
             .into_any_element(),
             tip(
                 TREE_TIP,
-                segment_with_icon("list-tree", "list-tree", "Tree", mode == ListMode::Tree)
+                segment_with_icon("list-tree", "list-tree", "Tree", mode == ListMode::Tree, narrow)
                     .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Tree)))),
             )
             .into_any_element(),
@@ -290,7 +298,7 @@ fn files_view(
         .child(div().flex().flex_1().min_w_0().justify_end().when(files.commit.is_some(), |d| {
             d.child(tip(
                 "Every file of the commit, not only the changed ones",
-                lead_button("view-all", "folder-open", "View all files", all_files)
+                lead_button("view-all", "folder-open", "View all files", all_files, true)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_all_files(cx))),
             ))
         }))
@@ -414,7 +422,7 @@ pub(crate) fn file_list(
                                 .pl(px(TREE_BASE + f32::from(*depth) * TREE_LEVEL))
                                 .when(on, |d| d.bg(theme::selected_row()))
                                 .when(!on, |d| d.hover(|d| d.bg(theme::hover_row())))
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                                     if let Some(tab) = this.tabs.get_mut(this.active) {
                                         tab.keys = KeyArea::Files;
                                     }
@@ -464,7 +472,7 @@ pub(crate) fn file_list(
                                 .when_some(tint.filter(|_| !on), |d, t| d.bg(t))
                                 .when(on, |d| d.bg(theme::selected_row()).text_color(theme::text_selected()))
                                 .when(!on, |d| d.hover(|d| d.bg(theme::hover_row())))
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                                     if let Some(tab) = this.tabs.get_mut(this.active) {
                                         tab.keys = KeyArea::Files;
                                     }
@@ -549,7 +557,7 @@ fn menu_anchor(depth: u8) -> impl IntoElement {
 
 /// A file row's card (`PathTooltip`, `RenamePaths`, `ConflictTip`): its path, or a rename's old path, ↓ and new path with
 /// what both share dimmed (and an image's change of format under them); a conflict's sides in a sentence below.
-fn path_tip(path: &str, old: Option<&str>, conflict: Option<&str>) -> AnyElement {
+pub(crate) fn path_tip(path: &str, old: Option<&str>, conflict: Option<&str>) -> AnyElement {
     let line = |parts: [String; 3]| {
         let [pre, changed, suf] = parts;
         let text = format!("{pre}{changed}{suf}");
@@ -766,18 +774,22 @@ pub(crate) fn details_panel(
         + if tab.commit.as_ref().is_some_and(|c| !c.co_authors.is_empty()) { 26. } else { 0. };
     let (lo, hi) = split_bounds(height, header);
     let commit_h = (v.details_split.clamp(lo, hi) * height).round();
-    let editable = tab.commit.as_ref().zip(tab.graph.as_ref()).and_then(|(c, g)| {
+    // Hidden mid merge or rebase: the core refuses a reword then.
+    let busy = tab.graph.as_ref().is_some_and(|g| {
+        g.in_progress.contains_key(&tab.worktree)
+            || g.worktrees.iter().any(|w| w.path == tab.worktree && w.in_progress.is_some())
+    });
+    let editable = tab.commit.as_ref().zip(tab.graph.as_ref()).filter(|_| !busy).and_then(|(c, g)| {
         if g.head_sha.as_deref() == Some(c.full_id.as_ref()) {
             Some(false)
         } else {
             rewordable_older(g, &c.full_id).then_some(true)
         }
     });
-    let commit = tab
-        .commit
-        .as_ref()
-        .filter(|_| tab.compare.is_none())
-        .map(|c| commit_view(c, commit_h, tab.message_edit.as_ref().map(|e| (e, tab.id)), editable, cx));
+    let commit = tab.commit.as_ref().filter(|_| tab.compare.is_none()).map(|c| {
+        let buttons = v.message_mr_buttons(&c.message());
+        commit_view(c, commit_h, tab.message_edit.as_ref().map(|e| (e, tab.id)), editable, buttons, window, cx)
+    });
     let split = tab.commit.as_ref().filter(|_| tab.compare.is_none()).map(|_| split_resizer(height, header, cx));
     let compare = tab.compare.as_ref().map(|c| crate::selection::compare_header(tab, c, cx));
     let multi = tab.multi_ids().map(|rows| crate::selection::multi_summary(tab, rows, cx));

@@ -62,6 +62,8 @@ pub(crate) struct AuthPrompt {
 #[derive(Debug, Clone)]
 pub(crate) struct ActivityEntry {
     pub(crate) op: u64,
+    /// When it finished, in unix ms.
+    pub(crate) at_ms: i64,
     pub(crate) kind: OpKind,
     pub(crate) label: String,
     pub(crate) background: bool,
@@ -76,6 +78,8 @@ pub(crate) struct ActivityEntry {
 #[derive(Debug, Clone)]
 pub(crate) struct BgError {
     pub(crate) message: String,
+    /// Unix seconds.
+    pub(crate) at: i64,
 }
 
 #[derive(Default)]
@@ -158,6 +162,7 @@ impl Ops {
                 }
                 let entry = ActivityEntry {
                     op: *op,
+                    at_ms: (crate::format::now() * 1000.) as i64,
                     kind: *kind,
                     label: done.as_ref().map_or(String::new(), |d| d.label.clone()),
                     background: done.as_ref().is_some_and(|d| !d.interactive),
@@ -197,7 +202,7 @@ impl Ops {
     }
 
     pub(crate) fn push_error(&mut self, message: String) {
-        self.errors.insert(0, BgError { message });
+        self.errors.insert(0, BgError { message, at: crate::format::now() as i64 });
         self.errors.truncate(MAX_ERRORS);
         self.unread += 1;
     }

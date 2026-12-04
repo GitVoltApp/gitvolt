@@ -20,7 +20,7 @@ impl GitVolt {
         self.rt.spawn(async move { api.dispatch(Request::SetDebugLogging { debug }).await });
     }
 
-    pub(super) fn open_logs_folder(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_logs_folder(&mut self, cx: &mut Context<Self>) {
         let api = self.api.clone();
         let done = self.rt.spawn(async move { api.dispatch(Request::OpenLogsFolder).await });
         cx.spawn(async move |this, cx| {

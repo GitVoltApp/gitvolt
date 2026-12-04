@@ -180,6 +180,7 @@ impl GitVolt {
     /// Help › Check for updates (`checkAndShow`): About shows the answer; an update it finds, or one already known, opens the update
     /// dialog over it, About closing under it.
     pub(crate) fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_check_error = None;
         self.open_about(window, cx);
         let api = self.api.clone();
         let read = self.rt.spawn(async move { api.dispatch(Request::UpdateCheck).await });
@@ -199,8 +200,15 @@ impl GitVolt {
                     }
                     cx.notify();
                 }
-                Ok(Err(e)) => crate::ui::toast::show(e.message, cx),
-                Err(e) => crate::ui::toast::show(e.to_string(), cx),
+                // About says it, in its update line (`UpdateStatus`).
+                Ok(Err(e)) => {
+                    v.update_check_error = Some(e.message);
+                    cx.notify();
+                }
+                Err(e) => {
+                    v.update_check_error = Some(e.to_string());
+                    cx.notify();
+                }
             })
             .ok();
         })
@@ -388,27 +396,46 @@ impl GitVolt {
         let weak = cx.weak_entity();
         let mirror = self.update_mirror.clone();
         let m = Modal::new(DIALOG, move |_, _| {
-            let (state, running, outcome, kind) = mirror.borrow().clone();
+            let (state, running, outcome, kind, _) = mirror.borrow().clone();
             let release = if state["release"].is_object() { state["release"].clone() } else { release.clone() };
             let ver = release["version"].as_str().unwrap_or_default().to_string();
             let s = state["state"].as_str().unwrap_or_default();
             let message = |t: String| div().text_color(theme::text_normal()).child(t);
             let go = |label: &'static str, busy: bool| {
                 let weak = weak.clone();
-                crate::ui::anchor(
+                modal::actions_row().child(crate::ui::anchor(
                     "update-install",
                     controls::button("update-install", label, ButtonKind::Primary, !busy).on_click(move |_, _, cx| {
                         weak.update(cx, |v, cx| v.install_and_restart(cx)).ok();
                     }),
-                )
+                ))
             };
             let mut middle = div().flex().flex_col().gap(px(8.));
-            let mut actions = modal::actions_row();
-            actions = actions.child(crate::ui::anchor(
-                "update-later",
-                controls::button("update-later", "Later", ButtonKind::Plain, true)
-                    .on_click(|_, window, cx| modal::close(DIALOG, window, cx)),
-            ));
+            let url = release["url"].as_str().unwrap_or_default().to_string();
+            let w_url = weak.clone();
+            let actions = modal::actions_row()
+                .child(
+                    div()
+                        .id("update-link")
+                        .mr_auto()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .text_color(theme::blue())
+                        .cursor_pointer()
+                        .hover(|d| d.underline())
+                        .on_click(move |_, _, cx| {
+                            let url = url.clone();
+                            w_url.update(cx, |v, _| v.forge_open_url(url)).ok();
+                        })
+                        .child(icon("external-link", 12., theme::blue()))
+                        .child("View on GitHub"),
+                )
+                .child(crate::ui::anchor(
+                    "update-close",
+                    controls::button("update-close", "Close", ButtonKind::Plain, true)
+                        .on_click(|_, window, cx| modal::close(DIALOG, window, cx)),
+                ));
             if !release["asset"].is_object() || kind == "none" {
                 middle = middle.child(message(if kind == "none" {
                     "This GitVolt was built from source: get the new version from its release page.".into()
@@ -422,8 +449,7 @@ impl GitVolt {
                 );
                 match s {
                     "available" => {
-                        middle = middle.child(message(whole));
-                        actions = actions.child(go(install_label(&kind), running));
+                        middle = middle.child(message(whole)).child(go(install_label(&kind), running));
                     }
                     "downloading" => {
                         let pct = percent_of(&state);
@@ -460,31 +486,72 @@ impl GitVolt {
                             installs(&kind)
                         )));
                         if outcome["outcome"] == "manual" {
+                            let command = outcome["command"].as_str().unwrap_or_default().to_string();
+                            let w_copy = weak.clone();
                             middle = middle
                                 .child(
                                     div()
                                         .text_color(theme::status_deleted())
                                         .child(outcome["reason"].as_str().unwrap_or_default().to_string()),
                                 )
-                                .child(div().text_color(theme::text_secondary()).child("Run this in a terminal:"))
+                                // The package manager's own words, apart from GitVolt's: what to search for or report.
+                                .when_some(outcome["output"].as_str().filter(|o| !o.is_empty()), |d, out| {
+                                    d.child(
+                                        div()
+                                            .id("update-output")
+                                            .max_h(px(120.))
+                                            .overflow_y_scroll()
+                                            .px(px(8.))
+                                            .py(px(5.))
+                                            .rounded(px(4.))
+                                            .border_1()
+                                            .border_color(theme::section_border())
+                                            .bg(theme::app_bg())
+                                            .font_family(crate::app::MONO_FONT)
+                                            .text_size(px(12.))
+                                            .text_color(theme::text_secondary())
+                                            .child(out.to_string()),
+                                    )
+                                })
+                                .child(message("Run this in a terminal instead:".into()))
                                 .child(
                                     div()
-                                        .px(px(8.))
-                                        .py(px(4.))
-                                        .rounded(px(4.))
-                                        .bg(theme::control_bg())
-                                        .font_family(crate::app::MONO_FONT)
-                                        .text_size(px(12.))
-                                        .child(outcome["command"].as_str().unwrap_or_default().to_string()),
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .px(px(8.))
+                                                .py(px(5.))
+                                                .rounded(px(4.))
+                                                .border_1()
+                                                .border_color(theme::section_border())
+                                                .bg(theme::app_bg())
+                                                .font_family(crate::app::MONO_FONT)
+                                                .text_size(px(12.))
+                                                .text_color(theme::text_selected())
+                                                .child(command.clone()),
+                                        )
+                                        .child(
+                                            controls::button("update-copy", "Copy", ButtonKind::Plain, true).on_click(
+                                                move |_, _, cx| {
+                                                    let c = command.clone();
+                                                    w_copy.update(cx, |v, cx| v.copy_text(c, cx)).ok();
+                                                },
+                                            ),
+                                        ),
                                 );
                         }
-                        actions = actions.child(go(if busy { "Installing…" } else { install_label(&kind) }, busy));
+                        middle = middle.child(go(if busy { "Installing…" } else { install_label(&kind) }, busy));
                     }
                     // A restart that didn't happen (it failed, or unsaved edits were kept).
                     "installed" => {
-                        middle =
-                            middle.child(message(format!("GitVolt {ver} is installed. Restart GitVolt to use it.")));
-                        actions = actions.child(go(if running { "Restarting…" } else { "Restart GitVolt" }, running));
+                        middle = middle
+                            .child(message(format!("GitVolt {ver} is installed. Restart GitVolt to use it.")))
+                            .child(go(if running { "Restarting…" } else { "Restart GitVolt" }, running));
                     }
                     "failed" => {
                         middle = middle.child(
@@ -492,7 +559,7 @@ impl GitVolt {
                                 .text_color(theme::status_deleted())
                                 .child(state["message"].as_str().unwrap_or_default().to_string()),
                         );
-                        actions = actions.child(go("Try again", running));
+                        middle = middle.child(go("Try again", running));
                     }
                     _ => {}
                 }

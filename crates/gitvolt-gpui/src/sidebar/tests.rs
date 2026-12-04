@@ -2,7 +2,7 @@ use super::model::{
     FlatRow, Panel, PanelSpec, build_panels, default_recent, divider_targets, layout_panels, resize_pair,
 };
 use super::state::{side_prefs, write_side_prefs};
-use super::view::tilde_in;
+use super::view::{fetch_failed_tip, tilde_in};
 use super::*;
 use serde_json::json;
 use std::collections::HashSet;
@@ -383,4 +383,75 @@ fn the_arrows_and_page_keys_move_the_sidebars_row_not_the_graphs(cx: &mut gpui::
     cx.simulate_keystrokes("down");
     assert_eq!(at(&mut cx).0, before.0, "the sidebar's row stays");
     assert_ne!(at(&mut cx).1, before.1, "the graph's moves");
+}
+
+#[gpui::test]
+fn a_tags_push_skips_the_remotes_that_have_it_and_a_remotes_rows_read_its_url(cx: &mut gpui::TestAppContext) {
+    use crate::ui::menu::{MenuRow, action};
+    use gitvolt_graph::{HostKind, TagRemoteLabel, TagRemoteState};
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 2);
+    let on = |remote: &str, state, commit: Option<String>| TagRemoteLabel {
+        remote: remote.into(),
+        host: None,
+        host_kind: HostKind::Generic,
+        state,
+        commit,
+    };
+    let sha = format!("{:040}", 1);
+    let (tag, remote) = window
+        .update(&mut cx, |v, _, cx| {
+            let tab = &mut v.tabs[0];
+            let groups = json!([{ "name": "backup", "branches": [] }, { "name": "origin", "branches": [] }, { "name": "up", "branches": [] }]);
+            tab.sidebar = std::rc::Rc::new(json!({ "remotes": groups }));
+            tab.info = json!({ "remotes": [{ "name": "origin", "url": "https://git.example.com/quay.git" }] });
+            let g = std::rc::Rc::get_mut(tab.graph.as_mut().unwrap()).unwrap();
+            g.rows[1].chips = vec![crate::model::Chip {
+                name: "v2.4.0".into(),
+                tag: true,
+                tag_remotes: Some(
+                    vec![
+                        on("origin", TagRemoteState::Same, None),
+                        on("up", TagRemoteState::Other, Some("c".repeat(40))),
+                        on("backup", TagRemoteState::Missing, None),
+                    ]
+                    .into(),
+                ),
+                ..Default::default()
+            }];
+            let weak = cx.weak_entity();
+            (v.tag_rows("v2.4.0", Some(&sha), false, &weak), v.remote_rows("up", &weak))
+        })
+        .unwrap();
+    // origin has it at this commit: no row; up has another one, which it says.
+    let rows = tag
+        .iter()
+        .find_map(|r| match r {
+            MenuRow::Submenu { id, rows, .. } if id.as_ref() == "tag.push" => Some(rows.clone()),
+            _ => None,
+        })
+        .expect("a Push submenu");
+    assert_eq!(crate::ui::menu::labels(&rows), ["backup", "up"]);
+    assert_eq!(
+        action(&rows, "tag.push.up").unwrap().tooltip.as_ref(),
+        "up has another v2.4.0 (at cccccc): it refuses the push"
+    );
+    // Delete ▸ Remote: origin, which may have it (backup doesn't).
+    let delete = action(&tag, "tag.delete").unwrap();
+    assert!(
+        delete.variants.iter().any(|v| v.tooltip.as_ref() == "Delete v2.4.0 from origin (a push: can't be undone)")
+    );
+    // up's URL isn't in the tab's info: Copy URL waits for it.
+    let copy = action(&remote, "sidebar.copyUrl").unwrap();
+    assert_eq!(copy.disabled.as_deref(), Some("Not loaded yet"));
+    assert!(
+        action(&remote, "sidebar.removeRemote").unwrap().tooltip.contains("lose their upstream (you can undo this)")
+    );
+}
+
+#[test]
+fn a_failed_fetchs_tooltip_says_why_and_when() {
+    assert_eq!(
+        fetch_failed_tip("couldn't reach git.example.com", 0, 3. * 3600.),
+        "Last fetch failed: couldn't reach git.example.com (3 hours ago)"
+    );
 }

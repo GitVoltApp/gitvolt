@@ -126,6 +126,8 @@ pub(crate) struct DiffState {
     pub(crate) mode: Mode,
     pub(crate) ignore_whitespace: bool,
     pub(crate) notice: Option<Notice>,
+    /// Still loading past `BUSY_DELAY_MS` (the header's line), and past `STALE_MS` (the body's Loading…).
+    pub(crate) slow: (bool, bool),
     /// Stored with Git LFS: its lines are its pointer's to git, so it has no blame.
     pub(crate) lfs: bool,
     /// A Ctrl+wheel's travel toward the next step of the code size.
@@ -246,6 +248,7 @@ impl DiffState {
             mode: Mode::Inline,
             ignore_whitespace: false,
             notice: Some(Notice::Loading),
+            slow: (false, false),
             data: None,
             source_building: false,
             highlight: Arc::default(),

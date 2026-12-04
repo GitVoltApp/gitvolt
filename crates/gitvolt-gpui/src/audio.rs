@@ -295,7 +295,7 @@ fn run_with<O: Output>(
                 Err(e) => set(&|st| {
                     *st = State {
                         id: Some(id),
-                        error: Some(format!("This sound can't play here: {e}")),
+                        error: Some(format!("This audio file can't play here: {e}")),
                         unreadable: true,
                         ..State::default()
                     }

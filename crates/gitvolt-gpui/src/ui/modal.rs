@@ -47,6 +47,11 @@ pub(crate) struct Modal {
     return_to: Option<FocusHandle>,
     /// The chord that opened it closes it (the palette's Ctrl+P).
     toggle: Option<String>,
+    /// Anchored, a press outside closes it and still reaches what's under it; `Some` of the anchor key its opener
+    /// registered, whose own press toggles it.
+    pass_through: Option<SharedString>,
+    /// Chords of its own while it's on top (the shortcuts panel's Ctrl+F).
+    chords: Vec<(String, super::Action)>,
     /// Keeps what the dialog's entities need alive for as long as it's open.
     pub(crate) keep: Vec<Subscription>,
 }
@@ -68,6 +73,8 @@ impl Modal {
             trap: None,
             return_to: None,
             toggle: None,
+            pass_through: None,
+            chords: Vec::new(),
             keep: Vec::new(),
         }
     }
@@ -94,6 +101,19 @@ impl Modal {
 
     pub(crate) fn toggle(mut self, chord: String) -> Self {
         self.toggle = Some(chord);
+        self
+    }
+
+    /// A press outside closes it and still reaches what's under it, as the web's popovers that watch `pointerdown`
+    /// without taking it; but one on `opener` (a `ui::anchor` key), which toggles it itself.
+    pub(crate) fn pass_through(mut self, opener: impl Into<SharedString>) -> Self {
+        self.pass_through = Some(opener.into());
+        self
+    }
+
+    /// A chord of its own while it's on top (the shortcuts panel's Ctrl+F).
+    pub(crate) fn chord(mut self, chord: String, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.chords.push((chord, Rc::new(f)));
         self
     }
 
@@ -151,6 +171,16 @@ pub(super) fn toggle_key(combo: &str, window: &mut Window, cx: &mut App) -> bool
     false
 }
 
+/// The topmost dialog's own chords. Whether one ran.
+pub(super) fn chord_key(combo: &str, window: &mut Window, cx: &mut App) -> bool {
+    let Some(f) = Ui::get(cx).modals.last().and_then(|m| m.chords.iter().find(|c| c.0 == combo)).map(|c| c.1.clone())
+    else {
+        return false;
+    };
+    f(window, cx);
+    true
+}
+
 /// For the real-input flows: what's open, bottom first.
 pub(crate) fn ids(cx: &App) -> Vec<String> {
     Ui::get(cx).modals.iter().map(|m| m.id.to_string()).collect()
@@ -160,7 +190,17 @@ pub(crate) fn is_open(id: &str, cx: &App) -> bool {
     Ui::get(cx).modals.iter().any(|m| m.id.as_ref() == id)
 }
 
-type Shown = (SharedString, f32, bool, Option<f32>, Option<super::place::Rect>, Build, FocusHandle, FocusHandle);
+type Shown = (
+    SharedString,
+    f32,
+    bool,
+    Option<f32>,
+    Option<super::place::Rect>,
+    Build,
+    FocusHandle,
+    FocusHandle,
+    Option<SharedString>,
+);
 
 pub(super) fn elements(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let items: Vec<Shown> = Ui::get(cx)
@@ -176,12 +216,13 @@ pub(super) fn elements(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
                 m.build.clone(),
                 m.focus.clone().expect("set on opening"),
                 m.trap.clone().expect("set on opening"),
+                m.pass_through.clone(),
             )
         })
         .collect();
     items
         .into_iter()
-        .map(|(id, width, framed, top, anchored, build, focus, trap)| {
+        .map(|(id, width, framed, top, anchored, build, focus, trap, pass_through)| {
             let content = build(window, cx);
             let body = div()
                 .id(ElementId::Name(SharedString::from(format!("{id}-dialog"))))
@@ -208,6 +249,17 @@ pub(super) fn elements(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
                 body
             };
             let body = body.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(content);
+            let body = match pass_through.clone().filter(|_| anchored.is_some()) {
+                Some(opener) => {
+                    let shut = id.clone();
+                    body.on_mouse_down_out(move |e: &MouseDownEvent, window, cx| {
+                        if !Ui::get(cx).anchor(&opener).is_some_and(|b| b.contains(&e.position)) {
+                            close(&shut, window, cx);
+                        }
+                    })
+                }
+                None => body,
+            };
             if let Some(anchor) = anchored {
                 let placed = super::place::placed(body, move |size, vp, _| {
                     let (x, y) = super::place::place_popover(
@@ -219,6 +271,27 @@ pub(super) fn elements(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
                     );
                     point(px(x), px(y))
                 });
+                if pass_through.is_some() {
+                    return div()
+                        .id(ElementId::Name(SharedString::from(format!("{id}-backdrop"))))
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .key_context("Modal")
+                        .track_focus(&focus)
+                        .on_action(|_: &CloseModal, window, cx| close_top(window, cx))
+                        .on_action({
+                            let root = trap.clone();
+                            move |_: &FocusNext, window, cx| step_focus(&root, false, window, cx)
+                        })
+                        .on_action({
+                            let root = trap.clone();
+                            move |_: &FocusPrev, window, cx| step_focus(&root, true, window, cx)
+                        })
+                        .child(placed)
+                        .into_any_element();
+                }
                 return div()
                     .id(ElementId::Name(SharedString::from(format!("{id}-backdrop"))))
                     .absolute()
@@ -491,7 +564,11 @@ mod tests {
                         .size_full()
                         .key_context("App")
                         .track_focus(&self.focus)
-                        .on_action(move |_: &AppKey, _, _| *keys.borrow_mut() += 1),
+                        .on_action({
+                            let keys = keys.clone();
+                            move |_: &AppKey, _, _| *keys.borrow_mut() += 1
+                        })
+                        .on_mouse_down(MouseButton::Left, move |_, _, _| *keys.borrow_mut() += 1),
                 )
                 .children(super::super::overlays(window, cx))
         }
@@ -532,6 +609,26 @@ mod tests {
         cx.run_until_parked();
         cx.simulate_keystrokes("x");
         assert_eq!(*keys.borrow(), 2, "focus went back");
+    }
+
+    #[gpui::test]
+    fn a_press_outside_a_pass_through_popover_closes_it_and_still_lands(cx: &mut TestAppContext) {
+        let (mut cx, presses) = open_host(cx);
+        let popover = |id: &'static str| {
+            Modal::new(id, |_, _| div().size(px(40.)).into_any_element())
+                .unframed()
+                .anchored(Some(Bounds::new(point(px(10.), px(10.)), size(px(8.), px(8.)))))
+        };
+        cx.update(|window, cx| open(popover("held"), window, cx));
+        cx.run_until_parked();
+        cx.simulate_click(point(px(300.), px(300.)), Modifiers::none());
+        assert!(!cx.update(|_, cx| is_open("held", cx)));
+        assert_eq!(*presses.borrow(), 0, "the anchored family's backdrop takes the press");
+        cx.update(|window, cx| open(popover("passes").pass_through("opener"), window, cx));
+        cx.run_until_parked();
+        cx.simulate_click(point(px(300.), px(300.)), Modifiers::none());
+        assert!(!cx.update(|_, cx| is_open("passes", cx)));
+        assert_eq!(*presses.borrow(), 1, "what's under it got the press too");
     }
 
     #[gpui::test]

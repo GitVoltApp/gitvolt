@@ -347,7 +347,7 @@ impl GitVolt {
     fn ask_preset_preview(&mut self, entry: &PresetEntry, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active).filter(|t| !t.is_open_tab()) else { return };
         let repo_id = tab.id;
-        let limit = self.settings["commitLimit"].as_u64().unwrap_or(2000) as u32;
+        let limit = crate::app::commit_limit(&self.settings);
         let rs = self.repo_doc();
         let p = &entry.preset;
         let picks = &rs["branchPicks"][entry.id()];

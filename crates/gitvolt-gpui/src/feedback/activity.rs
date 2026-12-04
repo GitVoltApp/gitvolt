@@ -62,10 +62,10 @@ fn requests_body(v: &ActivityShown) -> AnyElement {
         .requests
         .iter()
         .rev()
-        .filter(|r| !v.activity.failed_only || r["ok"] == false)
+        .filter(|r| !v.activity.failed_only || !r["error"].is_null())
         .map(|r| {
             (
-                r["ok"] != false,
+                r["error"].is_null(),
                 format!("{} {}", r["method"].as_str().unwrap_or_default(), r["params"].as_str().unwrap_or_default()),
                 format!("{:.1} ms", r["durationMs"].as_f64().unwrap_or(0.)),
             )
@@ -77,7 +77,7 @@ fn requests_body(v: &ActivityShown) -> AnyElement {
 fn actions_body(v: &ActivityShown) -> AnyElement {
     let lines =
         v.activity.actions.iter().rev().map(|a| (true, format!("{} ({})", a.label, a.id), a.at.clone())).collect();
-    debug_list("actions-list", lines, "No actions yet: every menu, palette, shortcut and toolbar action is listed here")
+    debug_list("actions-list", lines, "No actions yet: every menu, palette, shortcut and toolbar action appears here")
 }
 
 impl GitVolt {
@@ -252,8 +252,11 @@ impl GitVolt {
 
     /// What the open log draws: overlays build while the app is being updated, so it can't be read then.
     pub(crate) fn sync_activity_shown(&mut self) {
-        *self.activity_shown.borrow_mut() =
-            ActivityShown { activity: self.activity.clone(), ops: ActivityOps { activity: self.ops.activity.clone() } };
+        *self.activity_shown.borrow_mut() = ActivityShown {
+            activity: self.activity.clone(),
+            ops: ActivityOps { activity: self.ops.activity.clone() },
+            perf: self.perf.is_some(),
+        };
     }
 
     pub(crate) fn activity_open(&self, cx: &App) -> bool {
@@ -331,24 +334,49 @@ fn activity_view(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, 
                 .child(label),
         )
     };
-    let w_diag = weak.clone();
-    let tools = crate::ui::anchor(
-        "copy-diagnostics",
-        div()
-            .id("copy-diagnostics")
-            .flex_none()
-            .px(px(8.))
-            .py(px(3.))
-            .rounded(px(4.))
-            .border_1()
-            .border_color(theme::section_border())
-            .cursor_pointer()
-            .hover(|d| d.bg(theme::hover_row()))
-            .on_click(move |_, _, cx| {
-                w_diag.update(cx, |v, cx| v.copy_diagnostics(cx)).ok();
-            })
-            .child("Copy diagnostics"),
-    );
+    let tool = |id: &'static str,
+                glyph: &'static str,
+                label: &'static str,
+                on: bool,
+                f: fn(&mut GitVolt, &mut Context<GitVolt>)| {
+        let w = weak.clone();
+        crate::ui::anchor(
+            id,
+            div()
+                .id(id)
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(4.))
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(theme::section_border())
+                .cursor_pointer()
+                .when(on, |d| d.bg(theme::selected_row()).text_color(theme::text_selected()))
+                .hover(|d| d.bg(theme::hover_row()))
+                .on_click(move |_, _, cx| {
+                    w.update(cx, |v, cx| {
+                        v.log_action(id, label);
+                        f(v, cx);
+                    })
+                    .ok();
+                })
+                .child(icon(glyph, 13., theme::text_secondary()))
+                .child(label),
+        )
+    };
+    let tools = div()
+        .flex()
+        .gap(px(6.))
+        .child(tool("debug.copyDiagnostics", "clipboard-copy", "Copy diagnostics", false, |v, cx| {
+            v.copy_diagnostics(cx)
+        }))
+        .child(tool("debug.openLogsFolder", "folder-open", "Open logs directory", false, |v, cx| {
+            v.open_logs_folder(cx)
+        }))
+        .child(tool("debug.perfOverlay", "gauge", "Perf overlay", v.perf, |v, cx| v.toggle_perf_overlay(cx)));
     let head = div()
         .flex()
         .flex_none()
@@ -391,7 +419,8 @@ fn activity_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
                 .ok();
             })
         };
-    let all_text = rows.iter().flatten().map(|i| entry_text(&v.ops.activity[*i])).collect::<Vec<_>>().join("\n\n");
+    let now = (crate::format::now() * 1000.) as i64;
+    let all_text = rows.iter().flatten().map(|i| entry_text(&v.ops.activity[*i], now)).collect::<Vec<_>>().join("\n\n");
     let toolbar = div()
         .flex()
         .flex_none()
@@ -444,6 +473,8 @@ fn activity_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
         let has_detail =
             run.len() > 1 || e.command.is_some() || e.message.is_some() || !e.remote.is_empty() || !e.output.is_empty();
         let (op, w) = (e.op, weak.clone());
+        let copy = run.iter().map(|i| entry_text(&v.ops.activity[*i], now)).collect::<Vec<_>>().join("\n\n");
+        let group: SharedString = format!("activity-row-{op}").into();
         let pill = |t: String| {
             div()
                 .px(px(5.))
@@ -455,6 +486,7 @@ fn activity_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
         };
         let mut row = div()
             .id(("activity-row", e.op))
+            .group(group.clone())
             .flex()
             .items_center()
             .gap(px(8.))
@@ -473,6 +505,10 @@ fn activity_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
                 })
             })
             .child(div().size(px(8.)).rounded_full().bg(color))
+            .child(tip(
+                format!("{} · {}", local_time(e.at_ms, "%Y-%m-%d %H:%M:%S"), ago(e.at_ms, now)),
+                div().flex_none().w(px(64.)).text_color(theme::text_secondary()).child(local_time(e.at_ms, "%H:%M:%S")),
+            ))
             .child(div().flex_1().min_w_0().truncate().text_color(theme::text_normal()).child(if e.label.is_empty() {
                 "(no repo)".to_string()
             } else {
@@ -486,13 +522,31 @@ fn activity_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
         if run.len() > 1 {
             row = row.child(pill(format!("×{}", run.len())));
         }
-        row = row.child(div().flex_none().text_size(px(11.)).text_color(theme::text_secondary()).child(
-            if e.duration_ms < 1000 {
-                format!("{} ms", e.duration_ms)
-            } else {
-                format!("{:.1} s", e.duration_ms as f64 / 1000.)
-            },
-        ));
+        row = row
+            .child(
+                div().flex_none().text_size(px(11.)).text_color(theme::text_secondary()).child(seconds(e.duration_ms)),
+            )
+            .child(tip(
+                "Copy entry",
+                div()
+                    .id(("activity-copy", op))
+                    .flex()
+                    .flex_none()
+                    .size(px(22.))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(3.))
+                    .cursor_pointer()
+                    .invisible()
+                    .group_hover(group, |d| d.visible())
+                    .hover(|d| d.bg(theme::control_hover_bg()))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                        toast::show("Copied", cx);
+                    })
+                    .child(icon("copy", 13., theme::text_secondary())),
+            ));
         list = list.child(row);
         if open && has_detail {
             let mono = || div().font_family(crate::diff::view::FONT).text_size(px(12.)).px(px(22.)).py(px(2.));
@@ -708,12 +762,12 @@ fn exit_text(c: &Value) -> String {
     c["exitCode"].as_i64().map_or_else(|| "no exit code".to_string(), |n| format!("exit {n}"))
 }
 
-fn seconds(ms: u64) -> String {
+pub(super) fn seconds(ms: u64) -> String {
     if ms < 1000 { format!("{ms} ms") } else { format!("{:.1} s", ms as f64 / 1000.) }
 }
 
 /// `activityLog.ts`'s `relativeTime`.
-fn ago(at_ms: i64, now_ms: i64) -> String {
+pub(super) fn ago(at_ms: i64, now_ms: i64) -> String {
     let s = ((now_ms - at_ms) as f64 / 1000.).round().max(0.) as i64;
     match s {
         0..5 => "just now".into(),
@@ -724,7 +778,7 @@ fn ago(at_ms: i64, now_ms: i64) -> String {
     }
 }
 
-fn local_time(ms: i64, format: &str) -> String {
+pub(super) fn local_time(ms: i64, format: &str) -> String {
     use chrono::TimeZone;
     chrono::Local.timestamp_millis_opt(ms).single().map_or_else(String::new, |d| d.format(format).to_string())
 }

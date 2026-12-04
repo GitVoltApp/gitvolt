@@ -229,9 +229,8 @@ impl GitVolt {
         }
         match k.key.as_str() {
             "enter" | "space" if tab.older_focus && g.truncated => {
-                let (repo, limit) = (tab.id, tab.limit + crate::app::GRAPH_LIMIT);
                 if !tab.loading {
-                    self.load_deep(repo, limit, None, cx);
+                    self.load_older(tab.id, cx);
                 }
             }
             "home" if !g.rows.is_empty() => self.select(0, cx),
@@ -242,7 +241,8 @@ impl GitVolt {
                 let handle = tab.list.0.borrow().base_handle.clone();
                 let at = handle.bounds().origin
                     + point(px(300.), handle.offset().y + px(ix as f32 * crate::metrics::row_h()));
-                self.open_ghosts(ghosts, Bounds::new(at, size(px(8.), px(8.))), window, cx);
+                let opener = format!("ghosts:{ix}").into();
+                self.open_ghosts(ghosts, Bounds::new(at, size(px(8.), px(8.))), opener, window, cx);
             }
             "enter"
                 if !m.shift

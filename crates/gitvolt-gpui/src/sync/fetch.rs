@@ -7,11 +7,36 @@ use crate::ui::arm::Origin;
 use crate::ui::popover::{self, Choice, ChoiceRequest};
 use crate::ui::toast::{self, Options, ToastAction};
 use crate::write::{Write, WriteCtx, call};
-use gitvolt_core::error::{GbError, GbErrorKind};
+use gitvolt_core::error::{ErrorDetail, GbError, GbErrorKind};
 use gpui::prelude::*;
 use gpui::*;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::rc::Rc;
+
+fn now_secs() -> i64 {
+    crate::format::now() as i64
+}
+
+fn unreachable_reason(e: &GbError) -> String {
+    if e.kind == GbErrorKind::AuthFailed { "authentication failed" } else { "couldn't reach the remote" }.into()
+}
+
+/// The remotes a whole-repo fetch's error names (`failedRemotes`); a repo with one remote: that one.
+fn failed_remotes(e: &GbError, tab: &Tab) -> HashMap<String, (String, i64)> {
+    let at = now_secs();
+    match &e.detail {
+        Some(ErrorDetail::FetchFailed { remotes }) => {
+            remotes.iter().map(|r| (r.name.clone(), (r.reason.clone(), at))).collect()
+        }
+        _ => match tab.info["remotes"].as_array().map(Vec::as_slice) {
+            Some([only]) => {
+                only["name"].as_str().map(|name| (name.to_string(), (unreachable_reason(e), at))).into_iter().collect()
+            }
+            _ => HashMap::new(),
+        },
+    }
+}
 
 impl GitVolt {
     /// One fetch of the tab's repo. `background`: the scheduler's, which never prompts and shows nothing
@@ -90,10 +115,16 @@ impl GitVolt {
                 }
                 if done {
                     stamp(self);
-                    if let Some(t) = self.tabs.iter_mut().find(|t| t.id == repo)
-                        && full
-                    {
-                        t.fetch_skipped = None;
+                    if let Some(t) = self.tabs.iter_mut().find(|t| t.id == repo) {
+                        match &remote {
+                            None => {
+                                t.fetch_skipped = None;
+                                t.remote_fetch_errors.clear();
+                            }
+                            Some(r) => {
+                                t.remote_fetch_errors.remove(r);
+                            }
+                        }
                     }
                     let op = out["op"].as_u64().unwrap_or(0);
                     if !background && out["server"]["lines"].as_u64().unwrap_or(0) > 0 {
@@ -156,6 +187,16 @@ impl GitVolt {
                         self.toast_after_switch(&ctx, switched, &e, Some("Fetch failed"), cx);
                     }
                     return;
+                }
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == repo) {
+                    let failed = failed_remotes(&e, t);
+                    match &remote {
+                        None => t.remote_fetch_errors = failed,
+                        Some(r) => {
+                            let entry = failed.get(r).cloned().unwrap_or_else(|| (unreachable_reason(&e), now_secs()));
+                            t.remote_fetch_errors.insert(r.clone(), entry);
+                        }
+                    }
                 }
                 let text = if e.kind == GbErrorKind::AuthFailed {
                     format!("Authentication failed ({})", e.message)

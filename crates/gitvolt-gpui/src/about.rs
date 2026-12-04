@@ -140,8 +140,16 @@ impl GitVolt {
         let weak = cx.weak_entity();
         let m = Modal::new(ABOUT, move |_, _| {
             let weak = weak.clone();
-            let state = mirror.borrow().0.clone();
-            let update = update_line(&state, releases, crate::PREVIEW);
+            let (state, check_error) = {
+                let m = mirror.borrow();
+                (m.0.clone(), m.4.clone())
+            };
+            let checking = state["state"] == "checking";
+            let failed = check_error.is_some() && !checking;
+            let update = match check_error.filter(|_| !checking) {
+                Some(e) => format!("Couldn't check for updates: {e}"),
+                None => update_line(&state, releases, crate::PREVIEW),
+            };
             let check = weak.clone();
             div()
                 .flex()
@@ -155,7 +163,12 @@ impl GitVolt {
                         .flex()
                         .flex_col()
                         .gap(px(6.))
-                        .child(div().min_h(px(LINE_H)).text_color(theme::text_secondary()).child(update))
+                        .child(
+                            div()
+                                .min_h(px(LINE_H))
+                                .text_color(if failed { theme::orange() } else { theme::text_secondary() })
+                                .child(update),
+                        )
                         .child(
                             // No release source (`NoReleases`): the check can only fail, so it's off, and the line says why.
                             modal::actions_row().child(

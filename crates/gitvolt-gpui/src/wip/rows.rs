@@ -151,7 +151,7 @@ impl GitVolt {
                     "file.unstage",
                     "Unstage",
                     "minus",
-                    "Move this file's staged change back to Unstaged",
+                    "Move this file’s staged changes back to Unstaged",
                     move |_, cx| {
                         let (c, f) = (c.clone(), f.clone());
                         weak.update(cx, |v, cx| v.unstage_files(&c, vec![f], cx)).ok();
@@ -166,7 +166,7 @@ impl GitVolt {
         let busy = queued.or(tab.wip.discarding_any(&paths_of(std::slice::from_ref(file))).then_some(DISCARDING));
         let (w1, c1, f1) = (this.clone(), ctx.clone(), file.clone());
         let mut rows = vec![
-            MenuRow::action("file.stageFile", "Stage", "plus", "Stage this file's change", move |_, cx| {
+            MenuRow::action("file.stageFile", "Stage", "plus", "Stage this file’s changes", move |_, cx| {
                 let (c, p) = (c1.clone(), paths_of(std::slice::from_ref(&f1)));
                 w1.update(cx, |v, cx| v.stage_paths(&c, p, cx)).ok();
             })
@@ -179,7 +179,7 @@ impl GitVolt {
                     "file.discard",
                     "Discard changes…",
                     "trash-2",
-                    "Discard this file's unstaged change (you can undo this)",
+                    "Discard this file’s unstaged changes (you can undo this)",
                     move |window, cx| {
                         let (c, f, n) = (ctx.clone(), f2.clone(), name.clone());
                         let origin = ArmOrigin::current(cx);
@@ -250,9 +250,9 @@ impl GitVolt {
             let mut rows = vec![
                 MenuRow::action(
                     "folder.unstage",
-                    "Unstage",
+                    format!("Unstage {path}/"),
                     "minus",
-                    format!("Move the staged changes in {path} back to Unstaged"),
+                    format!("Move the staged changes of the files in {path}/ back to Unstaged"),
                     move |_, cx| {
                         let (c, f) = (c.clone(), under.clone());
                         weak.update(cx, |v, cx| v.unstage_files(&c, f, cx)).ok();
@@ -273,10 +273,16 @@ impl GitVolt {
             .then_some(DISCARDING));
         let (w1, c1, p1) = (this.clone(), ctx.clone(), paths_of(&under));
         let mut rows = vec![
-            MenuRow::action("folder.stage", "Stage", "plus", format!("Stage the changes in {path}"), move |_, cx| {
-                let (c, p) = (c1.clone(), p1.clone());
-                w1.update(cx, |v, cx| v.stage_paths(&c, p, cx)).ok();
-            })
+            MenuRow::action(
+                "folder.stage",
+                format!("Stage {path}/"),
+                "plus",
+                format!("Stage the changes of the files in {path}/"),
+                move |_, cx| {
+                    let (c, p) = (c1.clone(), p1.clone());
+                    w1.update(cx, |v, cx| v.stage_paths(&c, p, cx)).ok();
+                },
+            )
             .disabled_if(busy),
         ];
         let discardable: Vec<FileChange> = under.into_iter().filter(|f| !f.is_submodule()).collect();
@@ -285,9 +291,11 @@ impl GitVolt {
             rows.push(
                 MenuRow::action(
                     "folder.discard",
-                    "Discard changes…",
+                    format!("Discard changes in {path}/…"),
                     "trash-2",
-                    format!("Discard the unstaged changes in {path} (you can undo this)"),
+                    format!(
+                        "Discard the unstaged changes in {path}/ and delete its untracked files (you can undo this)"
+                    ),
                     move |window, cx| {
                         let (c, f, n) = (ctx.clone(), discardable.clone(), name.clone());
                         let origin = ArmOrigin::current(cx);

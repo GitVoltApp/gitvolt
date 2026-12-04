@@ -5,7 +5,7 @@ use super::{GitVolt, RESIZE, STATUS_H, TAB_H, TOOLBAR_H, core_repo};
 use crate::model::WipCounts;
 use crate::sidebar::SectionKind;
 use crate::theme;
-use crate::ui::menu::{self, MenuRow, OpenOptions};
+use crate::ui::menu::{self, MenuRow, OpenOptions, Variant};
 use crate::ui::tooltip::tip;
 use gpui::prelude::*;
 use gpui::*;
@@ -350,23 +350,66 @@ fn repo_menu(this: &GitVolt, weak: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
     let mut rows = Vec::new();
     let worktrees =
         tab.side.sections.iter().find(|s| s.kind == SectionKind::Worktrees).map_or(&[][..], |s| &s.items[..]);
+    let main = main_worktree(tab).unwrap_or_default();
     for w in worktrees {
         if let crate::sidebar::ItemKind::Worktree { path, branch, is_current, .. } = &w.kind {
-            let label = format!("{path} · {}", branch.as_deref().unwrap_or("detached"));
+            let display = worktree_display(&main, path);
+            let label = match branch {
+                Some(b) => format!("{display} · {}", b.trim_start_matches("refs/heads/")),
+                None => display.clone(),
+            };
             let (w, p) = (weak.clone(), path.clone());
-            rows.push(MenuRow::action(
-                format!("repo.worktree:{path}"),
-                label,
-                if *is_current { "check" } else { "" },
-                if *is_current { "This tab's worktree" } else { "Switch this tab to this worktree" },
-                move |_, cx| {
-                    let p = p.clone();
-                    w.update(cx, |v, cx| v.switch_worktree(p, cx)).ok();
-                },
-            ));
+            let (tw, tp) = (weak.clone(), path.clone());
+            rows.push(
+                MenuRow::action(
+                    format!("repo.worktree:{path}"),
+                    label,
+                    if *is_current { "check" } else { "folder-git-2" },
+                    if *is_current {
+                        "This tab's worktree".to_string()
+                    } else {
+                        format!("Switch this tab to {display}")
+                    },
+                    move |_, cx| {
+                        let p = p.clone();
+                        w.update(cx, |v, cx| v.switch_worktree(p, cx)).ok();
+                    },
+                )
+                .variants(
+                    vec![Variant {
+                        id: "tab".into(),
+                        label: None,
+                        icon: Some("square-plus"),
+                        tooltip: "Open in a new tab".into(),
+                        run: Rc::new(move |_, cx| {
+                            let p = tp.clone();
+                            tw.update(cx, |v, cx| v.open_worktree_tab(p, cx)).ok();
+                        }),
+                        disabled: None,
+                    }],
+                    None,
+                ),
+            );
         }
     }
     rows
+}
+
+fn main_worktree(tab: &Tab) -> Option<String> {
+    tab.side.sections.iter().find(|s| s.kind == SectionKind::Worktrees)?.items.iter().find_map(|w| match &w.kind {
+        crate::sidebar::ItemKind::Worktree { path, is_main: true, .. } => Some(path.clone()),
+        _ => None,
+    })
+}
+
+/// How a worktree is named in messages (`worktreeDisplay`): `../shop-feature-x` beside the main worktree, else its
+/// absolute path.
+fn worktree_display(main: &str, path: &str) -> String {
+    let (m, p) = (std::path::Path::new(main), std::path::Path::new(path));
+    match (m.parent(), p.parent(), p.file_name()) {
+        (Some(a), Some(b), Some(name)) if a == b && main != path => format!("../{}", name.to_string_lossy()),
+        _ => path.to_string(),
+    }
 }
 
 /// The toolbar's branch picker: the local branches, by name or by the newest tip.
@@ -446,10 +489,11 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
     let field = |id: &'static str,
                  caption: &'static str,
                  value: SharedString,
+                 sub: Option<SharedString>,
                  branch: bool,
                  rows: fn(&GitVolt, &WeakEntity<GitVolt>) -> Vec<MenuRow>,
                  cx: &mut Context<GitVolt>| {
-        let label = format!("{}: {value}", if branch { "Branch" } else { "Repository" });
+        let label = if branch { format!("Branch: {value}") } else { "Worktrees".to_string() };
         let open = menu::is_open_on(id, cx) || crate::ui::picker::is_open_on(id, cx);
         crate::ui::anchor(
             id,
@@ -511,6 +555,18 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
                             d.child(div().flex_none().child(icon("git-branch", 12., theme::text_selected())))
                         })
                         .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(value))
+                        .when_some(sub, |d, sub| {
+                            d.child(
+                                div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .font_weight(FontWeight::NORMAL)
+                                    .text_color(theme::text_secondary())
+                                    .child(format!("· {sub}")),
+                            )
+                        })
                         .when(branch, |d| {
                             d.child(div().flex_none().child(icon("chevron-down", 13., theme::text_selected())))
                         }),
@@ -525,6 +581,13 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
         _ => tab.and_then(|t| t.graph.as_ref()).map(|g| g.head_branch.clone()).unwrap_or_default(),
     };
     let repo_name = tab.map(|t| t.name.clone()).unwrap_or_default();
+    // The active worktree's folder after the name, when it isn't the main one.
+    let repo_sub: Option<SharedString> = tab.filter(|t| main_worktree(t).is_some_and(|m| m != t.worktree)).map(|t| {
+        std::path::Path::new(&t.worktree)
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+            .into()
+    });
     let changes = tab
         .and_then(|t| t.graph.as_ref())
         .and_then(|g| g.rows.first())
@@ -704,8 +767,14 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
                 .min_w_0()
                 .overflow_hidden()
                 .gap(px(4.))
-                .child(field("toolbar.repo", "REPOSITORY", repo_name, false, repo_menu, cx))
-                .child(tip("Check out a local branch", field("toolbar.branch", "BRANCH", branch, true, repo_menu, cx)))
+                .child(tip(
+                    "Worktrees of this repository",
+                    field("toolbar.repo", "REPOSITORY", repo_name, repo_sub, false, repo_menu, cx),
+                ))
+                .child(tip(
+                    "Check out a local branch",
+                    field("toolbar.branch", "BRANCH", branch, None, true, repo_menu, cx),
+                ))
                 .children(crate::forge::review::zones::review_chip(this, cx)),
         )
         .child(
@@ -818,15 +887,16 @@ pub(super) fn status_bar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl Into
                                 .iter()
                                 .map(|p| {
                                     let (w, p) = (weak.clone(), *p);
-                                    MenuRow::action(
+                                    let row = MenuRow::action(
                                         format!("zoom.{p}"),
                                         format!("{p}%"),
-                                        if p == now { "check" } else { "" },
-                                        format!("Zoom to {p}%"),
+                                        if p == now { "check" } else { "zoom-in" },
+                                        if p == now { "The current zoom".to_string() } else { format!("Zoom to {p}%") },
                                         move |_, cx| {
                                             w.update(cx, |v, cx| v.set_zoom(p, cx)).ok();
                                         },
-                                    )
+                                    );
+                                    if p == 100 { row.shortcut(crate::commands::display_chord("Mod+0")) } else { row }
                                 })
                                 .collect();
                             menu::open_below(
@@ -861,7 +931,15 @@ pub(super) fn status_bar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl Into
             ),
         ))
         .when(!this.git_version.is_empty(), |d| d.child(format!("git {}", this.git_version)))
-        .child(format!("GitVolt {}", crate::updates::app_version()))
+        .child({
+            let version = format!("GitVolt {}", crate::updates::app_version());
+            match crate::updates::app_build() {
+                Some(build) => {
+                    tip(format!("Build {build}"), div().id("status-version").child(version)).into_any_element()
+                }
+                None => version.into_any_element(),
+            }
+        })
 }
 
 /// The edges that take a resize: none in a maximized or fullscreen window, and none where it's tiled, as a window manager's own frame.

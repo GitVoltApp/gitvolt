@@ -99,7 +99,7 @@ fn message(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoElement + us
         .gap(px(8.))
         .text_color(theme::text_secondary());
     match &diff.notice {
-        Some(Notice::Failed(e)) => base.child(format!("Couldn't load this file: {e}")),
+        Some(Notice::Failed(e)) => base.child(e.clone()),
         Some(Notice::TooLarge { old, new, forced }) => {
             let sizes =
                 super::image::arrowed(vec![format_bytes(*old), format_bytes(*new)]).text_color(theme::text_disabled());
@@ -124,6 +124,7 @@ fn message(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoElement + us
         }
         Some(Notice::Deleted) => base.child(format!("{} was deleted in this commit", diff.file.path)),
         Some(Notice::Lfs(_)) => base,
+        Some(Notice::Loading) if diff.slow.1 => base.child("Loading…"),
         _ => base,
     }
 }
@@ -132,9 +133,26 @@ pub(crate) fn header(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoEl
     let dirty = diff.editing_dirty();
     let can_save = diff.edit.is_some();
     let path = diff.file.path.as_ref();
-    let (dir, name) = match path.rsplit_once('/') {
-        Some((d, n)) => (format!("{d}/"), n.to_string()),
-        None => (String::new(), path.to_string()),
+    let old_path = diff.file.old_path.as_deref().filter(|o| *o != path);
+    // A rename: the folders both share, then `old ⇒ new`, only the new name lit.
+    let (crumbs, name) = match old_path {
+        Some(old) => {
+            let [common, old, new_dir, name] = crate::details::rename_parts(old, path);
+            (vec![common, old, " ⇒ ".to_string(), new_dir], name)
+        }
+        None => match path.rsplit_once('/') {
+            Some((d, n)) => (vec![format!("{d}/")], n.to_string()),
+            None => (Vec::new(), path.to_string()),
+        },
+    };
+    // Its tooltip: the path, or a rename's card (the file list's).
+    let path_tip = |child: Stateful<Div>| match old_path {
+        Some(old) => {
+            let (path, old) = (path.to_string(), old.to_string());
+            crate::ui::tooltip::Anchor::new(child)
+                .card(format!("diff-path:{old}:{path}"), move |_, _| crate::details::path_tip(&path, Some(&old), None))
+        }
+        None => crate::ui::tooltip::tip(path.to_string(), child),
     };
     let (glyph, color) = status_icon(diff.file.status);
     let encoding = diff
@@ -154,7 +172,9 @@ pub(crate) fn header(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoEl
         .as_ref()
         .filter(|_| diff.image.as_ref().is_some_and(|i| i.source_on))
         .and_then(|h| h.data.capped_note(file));
+    let busy = diff.slow.0 && diff.notice == Some(Notice::Loading);
     div()
+        .relative()
         .flex()
         .flex_none()
         .h(px(crate::metrics::panel_bar_h()))
@@ -172,8 +192,26 @@ pub(crate) fn header(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoEl
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .child(div().flex_none().text_color(theme::text_normal()).child(dir))
-                .child(div().flex_none().font_weight(FontWeight::BOLD).text_color(theme::text_selected()).child(name))
+                .child(path_tip(
+                    div()
+                        .id("diff-path")
+                        .flex()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .children(
+                            crumbs
+                                .into_iter()
+                                .filter(|c| !c.is_empty())
+                                .map(|c| div().flex_none().text_color(theme::text_normal()).child(c)),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme::text_selected())
+                                .child(name),
+                        ),
+                ))
                 .when(dirty, |d| {
                     d.child(div().flex_none().ml(px(6.)).mr(px(4.)).text_color(theme::orange()).child("●"))
                 }),
@@ -217,7 +255,8 @@ pub(crate) fn header(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoEl
                     .child("Save"),
             ))
         })
-        .child(
+        .child(crate::ui::tooltip::tip(
+            "Close (Esc)",
             div()
                 .id("diff-close")
                 .flex()
@@ -226,10 +265,15 @@ pub(crate) fn header(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoEl
                 .items_center()
                 .justify_center()
                 .rounded(px(3.))
+                .cursor_pointer()
                 .hover(|d| d.bg(theme::control_hover_bg()))
                 .on_click(cx.listener(|this, _, _, cx| this.close_file(cx)))
                 .child(icon("x", 14., theme::text_secondary())),
-        )
+        ))
+        // Still, as the file list's "Loading all files" line.
+        .when(busy, |d| {
+            d.child(div().absolute().left_0().right_0().bottom(px(-1.)).h(px(2.)).bg(theme::blue()).opacity(0.5))
+        })
 }
 
 pub(crate) fn toolbar(
@@ -474,7 +518,7 @@ pub(crate) fn toolbar(
                             })
                             .when(!rendered && !table_now, |d| {
                                 d.child(tip(
-                                    "Word wrap",
+                                    if hex { "" } else { "Word wrap" },
                                     icon_button("wrap", "text-wrap", diff.wrap, !hex).when(!hex, |d| {
                                         d.on_click(cx.listener(|this, _, _, cx| {
                                             this.with_diff(cx, |d| {

@@ -491,8 +491,8 @@ pub(crate) fn spinner(_id: impl Into<ElementId>, size_px: f32, color: Hsla) -> i
     crate::ui::spin::spinner("loader-circle", size_px, color)
 }
 
-/// How many rows the description shows: its text's, within what the panel's height allows.
-fn description_rows(text: &str, chars_per_line: usize, panel_h: f32) -> usize {
+/// How many rows the description shows: its `lines`, within what the panel's height allows.
+fn description_rows(lines: usize, panel_h: f32) -> usize {
     let (min, max) = if panel_h <= 480. {
         (1, 2)
     } else if panel_h <= 640. {
@@ -500,9 +500,85 @@ fn description_rows(text: &str, chars_per_line: usize, panel_h: f32) -> usize {
     } else {
         (4, 8)
     };
-    let per = chars_per_line.max(1);
-    let lines: usize = text.split('\n').map(|l| l.chars().count().div_ceil(per).max(1)).sum();
     lines.clamp(min, max)
+}
+
+/// The description's rows as its text needs, `min` to `max` (the web's `field-sizing: content` between its min and max
+/// heights): its lines as last wrapped, or before it's been laid out about 48 characters a line.
+pub(crate) fn grown_rows(input: &crate::ui::input::TextInput, min: usize, max: usize) -> usize {
+    text_lines(input).clamp(min, max)
+}
+
+fn text_lines(input: &crate::ui::input::TextInput) -> usize {
+    input.wrapped_lines().unwrap_or_else(|| estimated_lines(input.text(), 48))
+}
+
+fn estimated_lines(text: &str, chars_per_line: usize) -> usize {
+    let per = chars_per_line.max(1);
+    text.split('\n').map(|l| l.chars().count().div_ceil(per).max(1)).sum()
+}
+
+/// A message's summary and description as one text box (`CommitFields.tsx`): one border around both, the focus ring
+/// on it, the summary a size up with its length past `WIP_DRAFT_COUNTER_FROM`, the description `rows` lines. The commit
+/// box's, a commit's message edited in the details panel, and the rebase editor's reword.
+pub(crate) fn message_fields(
+    summary: &Entity<crate::ui::input::TextInput>,
+    description: &Entity<crate::ui::input::TextInput>,
+    rows: usize,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let focused = summary.read(cx).is_focused(window) || description.read(cx).is_focused(window);
+    let n = summary.read(cx).text().chars().count();
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .border_1()
+        .border_color(if focused { theme::focus_outline() } else { theme::wip_input_border() })
+        .rounded(px(6.))
+        .bg(theme::wip_input_bg())
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(6.))
+                .pr(px(8.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(32.))
+                        .pt(px(8.))
+                        .pb(px(4.))
+                        .pl(px(8.))
+                        .text_size(px(15.6))
+                        .line_height(px(20.3))
+                        .text_color(theme::text_selected())
+                        .child(summary.clone()),
+                )
+                .when(n > WIP_DRAFT_COUNTER_FROM, |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .text_size(px(11.))
+                            .text_color(if n > WIP_DRAFT_WARN_FROM { theme::orange() } else { theme::text_secondary() })
+                            .child(n.to_string()),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .flex_none()
+                .h(px(rows as f32 * LINE_H + 10.))
+                .pt(px(2.))
+                .pb(px(8.))
+                .px(px(8.))
+                .line_height(px(LINE_H))
+                .text_color(theme::text_normal())
+                .child(description.clone()),
+        )
 }
 
 /// Above the Commit button, in a fork, while the worktree is on a trunk branch: Create branch…, or Dismiss,
@@ -603,59 +679,8 @@ pub(crate) fn commit_box(
     let blocked = view.reason.is_some() || committing || integrating;
     let worktree = tab.wip_worktree().unwrap_or_default().to_string();
     let head = tab.wip_head(&worktree);
-    let n = tab.wip.summary.read(cx).text().chars().count();
-    let description_text = tab.wip.description.read(cx).text().to_string();
-    let rows = description_rows(&description_text, 48, panel_h);
-    let focused = tab.wip.summary.read(cx).is_focused(window) || tab.wip.description.read(cx).is_focused(window);
-    let fields = div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .border_1()
-        .border_color(if focused { theme::focus_outline() } else { theme::wip_input_border() })
-        .rounded(px(6.))
-        .bg(theme::wip_input_bg())
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(6.))
-                .pr(px(8.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h(px(32.))
-                        .pt(px(8.))
-                        .pb(px(4.))
-                        .pl(px(8.))
-                        .text_size(px(15.6))
-                        .line_height(px(20.3))
-                        .text_color(theme::text_selected())
-                        .child(tab.wip.summary.clone()),
-                )
-                .when(n > WIP_DRAFT_COUNTER_FROM, |d| {
-                    d.child(
-                        div()
-                            .flex_none()
-                            .text_size(px(11.))
-                            .text_color(if n > WIP_DRAFT_WARN_FROM { theme::orange() } else { theme::text_secondary() })
-                            .child(n.to_string()),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .flex_none()
-                .h(px(rows as f32 * LINE_H + 10.))
-                .pt(px(2.))
-                .pb(px(8.))
-                .px(px(8.))
-                .line_height(px(LINE_H))
-                .text_color(theme::text_normal())
-                .child(tab.wip.description.clone()),
-        );
+    let rows = description_rows(text_lines(tab.wip.description.read(cx)), panel_h);
+    let fields = message_fields(&tab.wip.summary, &tab.wip.description, rows, window, cx);
     let amend_on = tab.wip.amend.is_some();
     let can_amend = head.is_some() && !committing;
     let shows_amend = operation.is_none() || state.edit_moved || (state.edit_staged && state.made_commits);
@@ -1019,12 +1044,13 @@ mod tests {
 
     #[test]
     fn the_description_grows_with_its_text_within_the_panels_room() {
-        assert_eq!(description_rows("", 48, 900.), 4);
-        assert_eq!(description_rows(&"a\n".repeat(5), 48, 900.), 6);
-        assert_eq!(description_rows(&"a\n".repeat(20), 48, 900.), 8);
-        assert_eq!(description_rows("", 48, 600.), 2);
-        assert_eq!(description_rows(&"a\n".repeat(20), 48, 400.), 2);
-        assert_eq!(description_rows(&"x".repeat(100), 48, 900.), 4);
+        let rows = |text: &str, panel_h| description_rows(estimated_lines(text, 48), panel_h);
+        assert_eq!(rows("", 900.), 4);
+        assert_eq!(rows(&"a\n".repeat(5), 900.), 6);
+        assert_eq!(rows(&"a\n".repeat(20), 900.), 8);
+        assert_eq!(rows("", 600.), 2);
+        assert_eq!(rows(&"a\n".repeat(20), 400.), 2);
+        assert_eq!(rows(&"x".repeat(100), 900.), 4);
     }
 
     #[test]

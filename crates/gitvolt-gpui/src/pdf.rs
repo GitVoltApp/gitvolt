@@ -843,6 +843,7 @@ fn toolbar(pdf: &PdfView, cx: &mut Context<GitVolt>) -> AnyElement {
                 .border_1()
                 .border_color(theme::section_border())
                 .rounded(px(4.))
+                .cursor_pointer()
                 .text_color(if source_on { theme::text_selected() } else { theme::text_secondary() })
                 .when(source_on, |d| d.bg(theme::selected_row()))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_rich_hex(cx)))

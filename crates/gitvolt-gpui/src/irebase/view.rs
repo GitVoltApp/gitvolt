@@ -573,61 +573,8 @@ fn action_button(
 
 /// The message editor sits in the summary column, at most the details panel's usual width, with Cancel and Save under it.
 fn message_editor(s: &RebaseSession, window: &Window, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
-    let focused = s.summary.read(cx).is_focused(window) || s.description.read(cx).is_focused(window);
-    let n = s.summary.read(cx).text().chars().count();
-    let fields = div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .border_1()
-        .border_color(if focused { theme::focus_outline() } else { theme::wip_input_border() })
-        .rounded(px(6.))
-        .bg(theme::wip_input_bg())
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(6.))
-                .pr(px(8.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h(px(32.))
-                        .pt(px(8.))
-                        .pb(px(4.))
-                        .pl(px(8.))
-                        .text_size(px(15.6))
-                        .line_height(px(20.3))
-                        .text_color(theme::text_selected())
-                        .child(s.summary.clone()),
-                )
-                .when(n > crate::wip::WIP_DRAFT_COUNTER_FROM, |d| {
-                    d.child(
-                        div()
-                            .flex_none()
-                            .text_size(px(11.))
-                            .text_color(if n > crate::wip::WIP_DRAFT_WARN_FROM {
-                                theme::orange()
-                            } else {
-                                theme::text_secondary()
-                            })
-                            .child(n.to_string()),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .flex_none()
-                .h(px(82.8))
-                .pt(px(2.))
-                .pb(px(8.))
-                .px(px(8.))
-                .line_height(px(18.2))
-                .text_color(theme::text_normal())
-                .child(s.description.clone()),
-        );
+    let rows = crate::commit_box::grown_rows(s.description.read(cx), 4, 8);
+    let fields = crate::commit_box::message_fields(&s.summary, &s.description, rows, window, cx);
     div()
         .id("irebase-message")
         .flex()

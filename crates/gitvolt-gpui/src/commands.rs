@@ -419,9 +419,10 @@ fn all() -> Vec<Command> {
         Command::new("diff.toggleRendered", "Toggle Source / Rendered", View, "type", "Switch the open Markdown or HTML file between its source and its rendered view, or a CSV or TSV file between its source and its table", &["Mod+Shift+V"]).yields().hidden().when(|v, _| v.can_toggle_rendered()).run(|v, _, cx| v.toggle_rendered(cx)),
         Command::new("diff.nextFile", "Next file", View, "file-down", "Open the next file in the file list", &["F8"]).when(file_open).hidden().run(|v, _, cx| v.step_files(true, cx)),
         Command::new("diff.prevFile", "Previous file", View, "file-up", "Open the previous file in the file list", &["Shift+F8"]).when(file_open).hidden().run(|v, _, cx| v.step_files(false, cx)),
-        Command::new("diff.mode.hunk", "Hunk diff view", View, "type", "Show the diff as Hunk", &["Mod+Shift+1"]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Hunk))),
-        Command::new("diff.mode.inline", "Inline diff view", View, "type", "Show the diff as Inline", &["Mod+Shift+2"]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Inline))),
-        Command::new("diff.mode.split", "Split diff view", View, "type", "Show the diff as Split", &["Mod+Shift+3"]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Split))),
+        // Cmd+Shift+3 is macOS's screenshot.
+        Command::new("diff.mode.hunk", "Hunk diff view", View, "type", "Show the diff as Hunk", &[if cfg!(target_os = "macos") { "Mod+Alt+1" } else { "Mod+Shift+1" }]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Hunk))),
+        Command::new("diff.mode.inline", "Inline diff view", View, "type", "Show the diff as Inline", &[if cfg!(target_os = "macos") { "Mod+Alt+2" } else { "Mod+Shift+2" }]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Inline))),
+        Command::new("diff.mode.split", "Split diff view", View, "type", "Show the diff as Split", &[if cfg!(target_os = "macos") { "Mod+Alt+3" } else { "Mod+Shift+3" }]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Split))),
         Command::new("history.file", "File history of the open file", View, "history", "Show the commits that changed the open file", &["Mod+Shift+H"]).when(file_open).hidden().run(|v, _, cx| v.open_history(false, cx)),
         Command::new("history.blame", "Blame the open file", View, "user", "Show who last changed each line of the open file", &["Mod+Shift+B"]).when(file_open).hidden().run(|v, _, cx| v.open_history(true, cx)),
         Command::new("repo.copyPath", "Copy repository path", Repository, "copy", "Copy the current repository's directory path", &[]).when(has_tab).run(|v, _, cx| v.copy_repo_path(cx)),
@@ -488,6 +489,13 @@ fn all() -> Vec<Command> {
             .run(|v, window, cx| {
                 if let Some(b) = v.tabs.get(v.active).and_then(|t| t.head_branch()) {
                     v.forge_open_create(b, window, cx);
+                }
+            }),
+        Command::new("forge.openMr", "Open MR/PR for the current branch", Repository, "git-pull-request", "Show the current branch's merge request or pull request", &[])
+            .when(|v, _| v.current_branch_mr().is_some())
+            .run(|v, _, cx| {
+                if let Some((tab, number)) = v.current_branch_mr() {
+                    v.forge_open_mr(tab, number, cx);
                 }
             }),
         Command::new("mr.approve", "Approve the MR/PR", Repository, "check", "Approve the open merge request or pull request", &["Mod+Shift+A"]).yields().hidden().when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.forge.open_mr.is_some())).run(|v, window, cx| v.mr_key("approve", window, cx)),
@@ -651,10 +659,18 @@ impl GitVolt {
         true
     }
 
+    /// The active tab's checked-out branch's MR/PR, by its upstream (`currentBranchMr`).
+    fn current_branch_mr(&self) -> Option<(u32, u64)> {
+        let tab = self.tabs.get(self.active)?;
+        tab.forge.kind?;
+        let upstream = tab.head_branch().and_then(|b| tab.local_branch(&b)).and_then(|l| l.upstream)?;
+        tab.forge.by_ref.get(&upstream).map(|mr| (tab.id, mr.number))
+    }
+
     /// Copies, and says so.
     pub(crate) fn copy_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
-        toast::show("Copied to the clipboard", cx);
+        toast::show("Copied", cx);
     }
 
     fn copy_repo_path(&mut self, cx: &mut Context<Self>) {

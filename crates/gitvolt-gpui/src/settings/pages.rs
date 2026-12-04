@@ -870,7 +870,7 @@ fn build_defs() -> Vec<Def> {
             "Accounts",
             "gitlab github forgejo gitea codeberg token personal access token pat account login keyring merge request pull request forks",
             "GitLab, GitHub and Forgejo accounts for merge requests, pull requests, forks and avatars.",
-            Ctl::OpenPage,
+            Ctl::Custom(manage_accounts),
             Binding::None,
         ),
         d(
@@ -1032,6 +1032,17 @@ fn title_bar_control(
             line.child(hint("Takes effect after a restart.")).child(frame::restart_button(this, restart, window, cx));
     }
     div().flex().flex_none().flex_col().items_end().gap(px(10.)).child(group).child(line).into_any_element()
+}
+
+fn manage_accounts(_: &mut GitVolt, _: &'static Def, _: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
+    crate::ui::anchor(
+        "setting:forgeAccounts",
+        plain_button("input-forgeAccounts", "Manage accounts", true).on_click(cx.listener(|this, _, _, cx| {
+            this.settings_ui.page = "accounts".to_string();
+            cx.notify();
+        })),
+    )
+    .into_any_element()
 }
 
 fn open_logs(_: &mut GitVolt, _: &'static Def, _: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {

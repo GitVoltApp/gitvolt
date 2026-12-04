@@ -188,6 +188,23 @@ impl ImageView {
     }
 
     /// A viewport's size: side-by-side has two, with a gap.
+    /// The right-click menu's images, as the web UI's `imageMenuRows`: each side drawn, the one under `x` first in
+    /// Side by side; one alone is plain Copy Image.
+    pub(super) fn copy_choices(&self, file: bool, x: f32) -> Vec<(&'static str, &'static str, Arc<RenderImage>)> {
+        let (o, n) = self.sides(file);
+        let (o, n) = (o.decoded().map(|d| d.image.clone()), n.decoded().map(|d| d.image.clone()));
+        match (o, n) {
+            (Some(o), Some(n)) => {
+                let rows = vec![("copy-old", "Copy Old Image", o), ("copy-new", "Copy New Image", n)];
+                let on_new = self.active_mode(file) == Mode::Side
+                    && self.stage_left.get().is_some_and(|left| x > left + self.box_size(file).0 + 2.);
+                if on_new { rows.into_iter().rev().collect() } else { rows }
+            }
+            (Some(only), None) | (None, Some(only)) => vec![("copy-image", "Copy Image", only)],
+            (None, None) => Vec::new(),
+        }
+    }
+
     pub(super) fn box_size(&self, file: bool) -> (f32, f32) {
         let (w, h) = self.stage;
         if self.active_mode(file) == Mode::Side && self.both(file) { ((w - 2.) / 2., h) } else { (w, h) }

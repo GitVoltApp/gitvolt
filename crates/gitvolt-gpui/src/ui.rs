@@ -198,7 +198,7 @@ fn route_key(k: &Keystroke, window: &mut Window, cx: &mut App) {
     }
     if !Ui::get(cx).modals.is_empty() {
         if let Some(combo) = crate::commands::combo_of(k)
-            && modal::toggle_key(&combo, window, cx)
+            && (modal::toggle_key(&combo, window, cx) || modal::chord_key(&combo, window, cx))
         {
             cx.stop_propagation();
         }

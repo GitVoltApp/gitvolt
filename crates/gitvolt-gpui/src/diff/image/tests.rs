@@ -253,3 +253,39 @@ fn a_double_click_on_the_swipe_handle_puts_it_back_in_the_middle() {
     assert_eq!(img.swipe, MODE_START);
     assert!(matches!(img.drag, ImageDrag::None));
 }
+
+#[gpui::test]
+fn a_right_click_offers_the_image_under_it_first_and_copies_it_as_a_png(cx: &mut TestAppContext) {
+    let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
+    window.update(&mut cx, |v, _, cx| opened(v, cx, view(side(400, 400), side(400, 400)))).unwrap();
+    cx.run_until_parked();
+    let (left, width) = image_of(&window, &mut cx, |i| (i.stage_left.get().unwrap(), i.box_size(false).0));
+    let menu = |cx: &mut VisualTestContext| cx.update(|_, cx| crate::ui::menu::shown(cx));
+    let right_click = |x: f32, cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(point(px(x), px(500.)), MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(point(px(x), px(500.)), MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+    };
+    right_click(left + width + 100., &mut cx);
+    assert_eq!(menu(&mut cx), [["*Copy New Image", "Copy Old Image"]], "the new side, pressed, first");
+    cx.simulate_keystrokes("escape");
+    right_click(left + 100., &mut cx);
+    assert_eq!(menu(&mut cx), [["*Copy Old Image", "Copy New Image"]]);
+    cx.simulate_keystrokes("escape");
+
+    window.update(&mut cx, |v, _, cx| opened(v, cx, view(Side::None, side(30, 20)))).unwrap();
+    cx.run_until_parked();
+    right_click(left + 100., &mut cx);
+    assert_eq!(menu(&mut cx), [["*Copy Image"]], "one image alone");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let png = cx.read_from_clipboard().and_then(|c| {
+        c.entries().iter().find_map(|e| match e {
+            ClipboardEntry::Image(i) if i.format == ImageFormat::Png => Some(i.bytes.clone()),
+            _ => None,
+        })
+    });
+    let copied = image::load_from_memory(&png.expect("a PNG on the clipboard")).unwrap().to_rgba8();
+    assert_eq!((copied.width(), copied.height()), (30, 20));
+    assert_eq!(copied.get_pixel(0, 0).0, [10, 20, 30, 255], "RGBA, not the texture's BGRA");
+}

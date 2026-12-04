@@ -13,6 +13,7 @@ use std::time::Duration;
 mod activity;
 mod auth;
 mod banner;
+pub(crate) mod perf;
 mod schedule;
 
 pub(crate) use banner::{bell, blocks_git, git_too_old_screen, status_items};
@@ -136,14 +137,16 @@ fn activity_rows(
 }
 
 /// One entry as plain text.
-fn entry_text(e: &ActivityEntry) -> String {
+fn entry_text(e: &ActivityEntry, now_ms: i64) -> String {
     let outcome = format!("{:?}", e.outcome).to_lowercase();
     let kind = format!("{:?}", e.kind).to_lowercase();
     let head = format!(
-        "{} · {kind} · {} · {} ms · {outcome}",
+        "{} ({}) · {} · {kind} · {} · {} · {outcome}",
+        activity::local_time(e.at_ms, "%Y-%m-%d %H:%M:%S"),
+        activity::ago(e.at_ms, now_ms),
         if e.label.is_empty() { "(no repo)" } else { &e.label },
         if e.background { "background" } else { "user" },
-        e.duration_ms
+        activity::seconds(e.duration_ms)
     );
     let mut parts = vec![head];
     parts.extend(e.command.clone());
@@ -161,6 +164,8 @@ fn entry_text(e: &ActivityEntry) -> String {
 pub(crate) struct ActivityShown {
     pub(crate) activity: ActivityUi,
     pub(crate) ops: ActivityOps,
+    /// The perf overlay's on.
+    pub(crate) perf: bool,
 }
 
 #[derive(Default)]
@@ -299,9 +304,58 @@ mod tests {
             .unwrap();
     }
 
+    #[gpui::test]
+    fn a_failed_fetch_marks_its_remotes_until_one_works(cx: &mut gpui::TestAppContext) {
+        use gitvolt_core::error::{ErrorDetail, FailedRemote, GbError};
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 0);
+        let failed = |names: &[&str]| {
+            Err(GbError::other("fetch failed").with_detail(ErrorDetail::FetchFailed {
+                remotes: names
+                    .iter()
+                    .map(|n| FailedRemote { name: n.to_string(), reason: "no route".into() })
+                    .collect(),
+            }))
+        };
+        window
+            .update(&mut cx, |v, _, cx| {
+                let marked = |v: &GitVolt| {
+                    let mut r: Vec<String> = v.tabs[0].remote_fetch_errors.keys().cloned().collect();
+                    r.sort();
+                    r
+                };
+                v.fetched(1, true, None, "fetch|bg:".into(), Vec::new(), failed(&["origin", "upstream"]), cx);
+                assert_eq!(marked(v), ["origin", "upstream"]);
+                assert_eq!(v.tabs[0].remote_fetch_errors["origin"].0, "no route");
+                // One remote's fetch speaks for that remote only.
+                v.fetched(
+                    1,
+                    false,
+                    Some("origin".into()),
+                    "fetch|origin".into(),
+                    Vec::new(),
+                    Ok(json!({ "status": "done", "server": {} })),
+                    cx,
+                );
+                assert_eq!(marked(v), ["upstream"]);
+                // A whole fetch that works clears them all.
+                v.fetched(
+                    1,
+                    true,
+                    None,
+                    "fetch|bg:".into(),
+                    Vec::new(),
+                    Ok(json!({ "status": "done", "server": {} })),
+                    cx,
+                );
+                assert!(marked(v).is_empty());
+            })
+            .unwrap();
+    }
+
     fn entry(op: u64, background: bool, outcome: OpOutcome) -> ActivityEntry {
         ActivityEntry {
             op,
+            at_ms: 0,
             kind: OpKind::Fetch,
             label: "fixture".into(),
             background,
@@ -382,8 +436,8 @@ mod tests {
             output: vec!["line".into()],
             ..entry(1, false, OpOutcome::Failed)
         };
-        let t = entry_text(&e);
-        assert!(t.starts_with("fixture · fetch · user · 5 ms · failed"));
+        let t = entry_text(&e, 4000);
+        assert!(t.contains(" (just now) · fixture · fetch · user · 5 ms · failed"), "{t}");
         assert!(t.contains("git fetch\nboom\nline"));
     }
 }

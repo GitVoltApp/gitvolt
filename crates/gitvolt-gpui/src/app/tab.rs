@@ -1,6 +1,6 @@
 //! A repository tab's state (`ui/src/tabs/*`): what's open, selected and loaded in it.
 
-use super::{GRAPH_LIMIT, GitVolt, KeyArea};
+use super::{GitVolt, KeyArea};
 use crate::details::{Commit, Files};
 use crate::diff::view::DiffState;
 use crate::history::FileHistory;
@@ -26,6 +26,32 @@ pub(crate) struct OpenAs {
 }
 
 type AfterReload = Box<dyn FnOnce(&mut GitVolt, &mut Context<GitVolt>)>;
+
+/// A write the user started is running (`watchHeadMove`). Once it's `done`, the first of the next two graphs whose HEAD
+/// differs from `from` brings the new tip into view: a rebase moves HEAD many times on the way, only its end counts. A
+/// passive reload (a fetch, the watcher, another process) never does.
+pub(crate) struct HeadWatch {
+    pub(crate) from: Option<String>,
+    pub(crate) done: bool,
+    left: u8,
+}
+
+impl HeadWatch {
+    pub(crate) fn new(from: Option<String>) -> Self {
+        Self { from, done: false, left: 2 }
+    }
+
+    /// A graph arrived with HEAD at `tip`: whether it's the move to reveal. Ends the watch once that's settled.
+    pub(crate) fn saw(watch: &mut Option<HeadWatch>, tip: Option<&str>) -> bool {
+        let Some(w) = watch.as_mut().filter(|w| w.done) else { return false };
+        let moved = tip.is_some_and(|t| w.from.as_deref() != Some(t));
+        w.left -= 1;
+        if moved || w.left == 0 {
+            *watch = None;
+        }
+        moved
+    }
+}
 
 pub(crate) struct Tab {
     pub(crate) id: u32,
@@ -120,11 +146,14 @@ pub(crate) struct Tab {
     pub(crate) pending: HashMap<String, &'static str>,
     /// The WIP row, once the graph that has it arrives.
     pub(crate) reveal_wip: bool,
+    pub(crate) head_watch: Option<HeadWatch>,
     pub(crate) last_fetch: Option<std::time::Instant>,
     /// When its first graph read landed (or failed): a tab that never fetched waits `FIRST_FETCH_SETTLE` after it.
     pub(crate) first_graph_at: Option<std::time::Instant>,
     /// "Fetch skipped: authentication required", until a fetch succeeds.
     pub(crate) fetch_skipped: Option<String>,
+    /// The remotes whose last fetch failed: the reason and when (unix seconds), until their next fetch works.
+    pub(crate) remote_fetch_errors: HashMap<String, (String, i64)>,
     pub(crate) column_prefs: ColumnPrefs,
     pub(crate) hidden_columns: HashSet<Col>,
     /// The rows of the branch whose chip the pointer rests on; the others dim.
@@ -136,8 +165,9 @@ pub(crate) struct Tab {
     pub(crate) chip_hover: crate::table::ChipHover,
     /// The keyboard's on Load older commits: ↓ from the last row took it there (`GraphView.tsx`'s `olderBtn`).
     pub(crate) older_focus: bool,
-    /// How deep the graph reads, past `GRAPH_LIMIT` once a jump or Load older asked for more.
-    pub(crate) limit: u32,
+    /// How deep the graph reads once a jump or Load older asked for more than the commit limit setting; `None` reads
+    /// the setting (the web's `rt.limit`).
+    pub(crate) limit: Option<u32>,
     /// What to select once the graph that's loading holds it.
     pub(crate) select_after_load: Option<String>,
     pub(crate) error: Option<SharedString>,
@@ -224,9 +254,11 @@ impl Tab {
             in_flight: HashSet::new(),
             pending: HashMap::new(),
             reveal_wip: false,
+            head_watch: None,
             last_fetch: None,
             first_graph_at: None,
             fetch_skipped: None,
+            remote_fetch_errors: HashMap::new(),
             column_prefs: ColumnPrefs::default(),
             hidden_columns: HashSet::new(),
             branch_keep: None,
@@ -234,7 +266,7 @@ impl Tab {
             hover_chip: None,
             chip_hover: Default::default(),
             older_focus: false,
-            limit: GRAPH_LIMIT,
+            limit: None,
             select_after_load: None,
             error: None,
             loading: false,

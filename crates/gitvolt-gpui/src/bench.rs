@@ -24,7 +24,7 @@ fn now_ms() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()
 }
 
-fn cpu_ms() -> u64 {
+pub(crate) fn cpu_ms() -> u64 {
     let Ok(s) = std::fs::read_to_string("/proc/self/stat") else { return 0 };
     let Some(end) = s.rfind(')') else { return 0 };
     let f: Vec<&str> = s[end + 2..].split(' ').collect();

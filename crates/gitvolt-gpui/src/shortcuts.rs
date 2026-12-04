@@ -312,6 +312,7 @@ impl GitVolt {
         // Esc closes the panel, text or not: the dialog's (`useModalKeys`).
         let input = cx.new(|cx| TextInput::new(cx).placeholder(placeholder).spell_check(true));
         let focus = input.read(cx).focus.clone();
+        let (filter, filter_focus) = (input.clone(), focus.clone());
         let sub = cx.subscribe(&input, |_, _, _: &crate::ui::input::InputEvent, cx| cx.notify());
         let view = input.clone();
         let scroll = ScrollHandle::new();
@@ -356,6 +357,10 @@ impl GitVolt {
         })
         .width(640.)
         .toggle(commands::resolve_chord("Mod+/"))
+        .chord(commands::resolve_chord("Mod+F"), move |window, cx| {
+            window.focus(&filter_focus, cx);
+            filter.update(cx, |i, cx| i.select_all_text(cx));
+        })
         .focus(focus);
         m.keep.push(sub);
         modal::open(m, window, cx);

@@ -803,11 +803,15 @@ pub(crate) fn find_box(find: &FindState, window: &Window, cx: &mut Context<GitVo
                                     .text_color(theme::text_normal())
                                     .child(h.summary.clone()),
                             )
-                            .child(div().flex_none().text_color(theme::text_secondary()).child(format!(
-                                "{} · {}",
-                                h.author,
-                                crate::format::relative_time(h.time, crate::format::now())
-                            ))),
+                            .child({
+                                let (shown, other) = crate::model::date_forms(h.time);
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .text_color(theme::text_secondary())
+                                    .child(format!("{} · ", h.author))
+                                    .child(crate::ui::tooltip::tip(other, div().child(shown)))
+                            }),
                     );
                 }
                 list.into_any_element()

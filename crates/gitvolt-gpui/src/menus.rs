@@ -6,9 +6,11 @@
 use crate::app::GitVolt;
 use crate::details::{FileChange, Origin};
 use crate::model::{Chip, RowView, SHORT_SHA};
-use crate::open_in::{Opener, menu_rows, opener_icon, opener_label, row_disabled};
+use crate::open_in::{
+    Opener, RUNS_AS_PROGRAM, menu_rows, opener_icon, opener_label, opener_tip, opens_stored, row_disabled,
+};
 use crate::ui::menu::{MenuRow, Variant, grouped};
-use gitvolt_graph::NodeKind;
+use gitvolt_graph::{NodeKind, TagRemoteState};
 use gpui::prelude::*;
 use gpui::*;
 use std::rc::Rc;
@@ -467,7 +469,8 @@ impl GitVolt {
                     copier(this, name.clone()),
                 ));
             }
-            if let Some((remote, full)) = b.remotes.first() {
+            // Its remote-tracking ref: origin's first (`remoteBranch`).
+            if let Some((remote, full)) = b.remotes.iter().find(|(r, _)| r == "origin").or(b.remotes.first()) {
                 let label = format!("{remote}/{}", full.trim_start_matches(&format!("refs/remotes/{remote}/")));
                 variants.push(variant("remote", "Remote", format!("Copy \"{label}\""), copier(this, label.clone())));
             }
@@ -629,7 +632,23 @@ impl GitVolt {
         let loaded = sha.is_some_and(|s| self.in_graph(s));
         let remotes: Vec<String> =
             self.tabs.get(self.active).map_or(Vec::new(), |t| t.remote_groups().into_iter().map(|g| g.0).collect());
-        let remote = remotes.iter().find(|r| *r == "origin").or(remotes.first()).cloned();
+        // Its standing on each remote, as its graph chip has it (none outside the loaded window: unknown).
+        let known = sha.and_then(|s| self.tag_remotes(name, s));
+        let on = |r: &str| known.as_deref().and_then(|k| k.iter().find(|x| x.remote == r));
+        let state = |r: &str| on(r).map(|x| x.state);
+        // Delete ▸ Remote: origin, else the first, of the remotes known to have the tag or not known either way.
+        let may: Vec<&String> = remotes.iter().filter(|r| state(r) != Some(TagRemoteState::Missing)).collect();
+        let remote = may.iter().find(|r| **r == "origin").or(may.first()).map(|r| (*r).clone());
+        // Push: all but the remotes known to have it at this commit; one whose tag of that name is another commit
+        // refuses it (no force).
+        let push_to: Vec<String> = remotes.iter().filter(|r| state(r) != Some(TagRemoteState::Same)).cloned().collect();
+        let push_tip = |r: &str| match on(r) {
+            Some(x) if x.state == TagRemoteState::Other => format!(
+                "{r} has another {name}{}: it refuses the push",
+                x.commit.as_deref().map_or(String::new(), |c| format!(" (at {})", short(c)))
+            ),
+            _ => format!("Send the tag {name} to {r}"),
+        };
         let del = |local: bool, r: Option<String>| -> crate::ui::Action {
             let (weak, tag) = (this.clone(), name.to_string());
             Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -658,15 +677,15 @@ impl GitVolt {
             variants.push(vr("both", "Both", format!("Delete {name} from {r}, then here"), del(true, Some(r.clone()))));
         }
         let plain = del(true, None);
-        let push: Vec<MenuRow> = match remotes.len() {
+        let push: Vec<MenuRow> = match push_to.len() {
             0 => Vec::new(),
             1 => {
-                let (weak, r, tag) = (this.clone(), remotes[0].clone(), name.to_string());
+                let (weak, r, tag) = (this.clone(), push_to[0].clone(), name.to_string());
                 vec![MenuRow::action(
                     "tag.push",
                     format!("Push {name} to {r}"),
                     "upload",
-                    format!("Send the tag {name} to {r}"),
+                    push_tip(&r),
                     move |_, cx| {
                         let (r, tag) = (r.clone(), tag.clone());
                         weak.update(cx, |v, cx| v.push_tags(r, Some(tag), cx)).ok();
@@ -678,20 +697,14 @@ impl GitVolt {
                 format!("Push {name} to"),
                 "upload",
                 format!("Send the tag {name} to a remote"),
-                remotes
+                push_to
                     .iter()
                     .map(|r| {
                         let (weak, r2, tag) = (this.clone(), r.clone(), name.to_string());
-                        MenuRow::action(
-                            format!("tag.push.{r}"),
-                            r.clone(),
-                            "upload",
-                            format!("Send the tag {name} to {r}"),
-                            move |_, cx| {
-                                let (r2, tag) = (r2.clone(), tag.clone());
-                                weak.update(cx, |v, cx| v.push_tags(r2, Some(tag), cx)).ok();
-                            },
-                        )
+                        MenuRow::action(format!("tag.push.{r}"), r.clone(), "upload", push_tip(r), move |_, cx| {
+                            let (r2, tag) = (r2.clone(), tag.clone());
+                            weak.update(cx, |v, cx| v.push_tags(r2, Some(tag), cx)).ok();
+                        })
                     })
                     .collect(),
             )],
@@ -719,6 +732,13 @@ impl GitVolt {
             vec![self.preset_tag_row(name, this)],
             if in_sidebar { show_in_graph(sha, loaded, this) } else { Vec::new() },
         ])
+    }
+
+    /// Tag `name`'s standing on the remotes, from its chip on `sha`'s row; `None` while none is known.
+    fn tag_remotes(&self, name: &str, sha: &str) -> Option<std::sync::Arc<[gitvolt_graph::TagRemoteLabel]>> {
+        let g = self.tabs.get(self.active)?.graph.as_ref()?;
+        let row = g.rows.get(*g.by_sha.get(sha)?)?;
+        row.chips.iter().find(|c| c.tag && c.name.as_ref() == name)?.tag_remotes.clone()
     }
 
     pub(crate) fn in_graph(&self, sha: &str) -> bool {
@@ -900,6 +920,10 @@ impl GitVolt {
 
     /// A remote's folder in the sidebar.
     pub(crate) fn remote_rows(&self, name: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+        // The tab's repo info, read when it opened and when its refs change.
+        let url = self.tabs.get(self.active).and_then(|t| {
+            t.info["remotes"].as_array()?.iter().find(|r| r["name"] == name)?["url"].as_str().map(str::to_string)
+        });
         grouped(vec![
             vec![{
                 let (weak, r) = (this.clone(), name.to_string());
@@ -922,19 +946,16 @@ impl GitVolt {
                     format!("Copy \"{name}\""),
                     copier(this, name.to_string()),
                 ),
-                {
-                    let (weak, r) = (this.clone(), name.to_string());
-                    MenuRow::action(
-                        "sidebar.copyUrl",
-                        "Copy URL",
-                        "square-arrow-out-up-right",
-                        format!("Copy the URL of {name}"),
-                        move |_, cx| {
-                            let r = r.clone();
-                            weak.update(cx, |v, cx| v.copy_remote_url(r, cx)).ok();
-                        },
-                    )
-                },
+                MenuRow::action(
+                    "sidebar.copyUrl",
+                    "Copy URL",
+                    "square-arrow-out-up-right",
+                    url.as_ref().map_or("The remote's URL isn't loaded yet".to_string(), |u| {
+                        format!("Copy the remote's URL ({u})")
+                    }),
+                    copier(this, url.clone().unwrap_or_default()),
+                )
+                .disabled_if(url.is_none().then_some("Not loaded yet")),
             ],
             self.remote_forge_rows(name, this),
             vec![{
@@ -943,7 +964,9 @@ impl GitVolt {
                     "sidebar.removeRemote",
                     "Remove remote…",
                     "trash-2",
-                    format!("Remove {name} from this repository"),
+                    format!(
+                        "Remove {name} with its remote branches; branches tracking it lose their upstream (you can undo this)"
+                    ),
                     move |window, cx| {
                         let (r, origin) = (r.clone(), crate::ui::arm::Origin::current(cx));
                         weak.update(cx, |v, cx| v.remove_remote(r, origin, window, cx)).ok();
@@ -1134,7 +1157,7 @@ impl GitVolt {
                 None,
             ),
         ];
-        let open = self.open_in_rows(file, this, "file.openIn", "Open the file in another application");
+        let open = self.open_in_rows(file, this, "file.openIn", "Open the file in another application", true);
         let (a, b, c, d) = (this.clone(), this.clone(), this.clone(), this.clone());
         let (fa, fb, fc, fd) = (file.clone(), file.clone(), file.clone(), file.clone());
         let view = vec![
@@ -1356,29 +1379,39 @@ impl GitVolt {
                 this,
                 "monaco.openIn",
                 &format!("Open the file in another application at line {}", lines.0),
+                false,
             )],
         ])
     }
 
-    fn open_in_rows(&self, file: &FileChange, this: &WeakEntity<GitVolt>, id: &'static str, tooltip: &str) -> MenuRow {
+    /// `copy`: the rows name what a stored version opens as (the file menu's, not the diff text's, as the web's).
+    fn open_in_rows(
+        &self,
+        file: &FileChange,
+        this: &WeakEntity<GitVolt>,
+        id: &'static str,
+        tooltip: &str,
+        copy: bool,
+    ) -> MenuRow {
         let list = self.tabs.get(self.active).and_then(|t| t.open_in.openers.clone());
         let path = file.path.to_string();
+        let copy = copy && opens_stored(file);
         let rows: Vec<MenuRow> = match list {
             None => vec![
                 MenuRow::action(
                     "open.loading",
                     "Looking for editors…",
                     "loader-circle",
-                    "Looking for editors…",
+                    "Still looking for the installed editors",
                     |_, _| {},
                 )
-                .disabled("Looking for editors…"),
+                .disabled("Still looking for the installed editors"),
             ],
             Some(list) => menu_rows(&list, file)
                 .into_iter()
                 .map(|row| match row {
                     None => MenuRow::Separator,
-                    Some(o) => opener_row(o, &path, file, this),
+                    Some(o) => opener_row(o, &path, file, copy, this),
                 })
                 .collect(),
         };
@@ -1386,25 +1419,16 @@ impl GitVolt {
     }
 }
 
-fn opener_tip(o: &Opener, label: &str) -> String {
-    match o.kind.as_str() {
-        "fileManager" => format!("Show the file's directory in {}", label.trim_start_matches("Show in ")),
-        "defaultApp" => "Open this version in its default application: the file itself, or a temporary read-only copy if it has changed since".into(),
-        "other" => "Choose another application to open this version (the file, or a read-only copy if it has changed since) with".into(),
-        _ => format!("Open this version (the file, or a read-only copy if it has changed since) in {}", label.trim_start_matches("Open in ")),
-    }
-}
-
-fn opener_row(o: Opener, path: &str, file: &FileChange, this: &WeakEntity<GitVolt>) -> MenuRow {
+fn opener_row(o: Opener, path: &str, file: &FileChange, copy: bool, this: &WeakEntity<GitVolt>) -> MenuRow {
     let label = opener_label(&o, path);
     let glyph = opener_icon(&o, path);
     let disabled = row_disabled(&o, path);
-    let tip = opener_tip(&o, &label);
+    let tip = opener_tip(&o, path, copy);
     let id = format!("opener.{}", o.id);
     let (weak, file) = (this.clone(), file.clone());
     MenuRow::action(id, label, glyph, tip, move |_, cx| {
         let (o, file) = (o.clone(), file.clone());
         weak.update(cx, |v, cx| v.open_file_with(o, file, cx)).ok();
     })
-    .disabled_if(disabled.then_some("Not available for this file"))
+    .disabled_if(disabled.then_some(RUNS_AS_PROGRAM))
 }

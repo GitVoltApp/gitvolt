@@ -52,7 +52,7 @@ pub(crate) fn narrow_strip(tab: &Tab, cx: &mut Context<GitVolt>) -> AnyElement {
     for panel in tab.side.panels.iter() {
         let kind = panel.kind;
         strip = strip.child(tip(
-            format!("{}: {}", kind.label(), panel.matched),
+            format!("{}: {}", panel_label(tab, kind), panel.matched),
             div()
                 .id(("side-strip", kind as usize))
                 .flex()
@@ -208,10 +208,10 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                 ),
                 |d| {
                     let (glyph, label) = match kind {
-                        SectionKind::Remote => ("plus", "Add remote…"),
+                        SectionKind::Remote => ("plus", "Add remote"),
                         SectionKind::Gitflow => ("plus", "Start a feature, release or hotfix"),
                         SectionKind::Submodules => ("plus", "Add submodule"),
-                        _ => ("folder-plus", "Add worktree…"),
+                        _ => ("folder-plus", "Create worktree"),
                     };
                     d.child(tip(
                         label,
@@ -234,7 +234,13 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                                 } else if kind == SectionKind::Submodules {
                                     this.open_add_submodule(window, cx);
                                 } else {
-                                    let at = this.tabs.get(this.active).and_then(Tab::head_sha).unwrap_or_default();
+                                    let Some(at) = this.tabs.get(this.active).and_then(Tab::head_sha) else {
+                                        crate::ui::toast::show(
+                                            "Nothing to create a worktree from: this repository has no commits yet",
+                                            cx,
+                                        );
+                                        return;
+                                    };
                                     this.open_create_worktree(
                                         serde_json::json!({ "kind": "new", "name": "", "at": at }),
                                         window,
@@ -308,6 +314,7 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                 let pending = tab.pending.clone();
                 let main_remote = (tab.forge.target.clone(), tab.forge.target_chosen, tab.forge.kind);
                 let lookups = tab.forge.remote_errors.clone();
+                let fetch_errors = tab.remote_fetch_errors.clone();
                 let open_mr = tab.forge.open_mr;
                 let hidden_folders = panel
                     .rows
@@ -324,6 +331,7 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                 let marks = Rc::new(RowMarks {
                     main_remote,
                     lookups,
+                    fetch_errors,
                     open_mr,
                     host_kinds: crate::forge::section::remote_kinds(tab, &this.profile["hostOverrides"]),
                     owners: tab.forge.owner_avatars.clone(),
@@ -460,6 +468,8 @@ struct RowMarks {
     open_mr: Option<u64>,
     host_kinds: HashMap<String, gitvolt_core::forge::ForgeKind>,
     owners: HashMap<String, String>,
+    /// The remotes whose last fetch failed: why, and when.
+    fetch_errors: HashMap<String, (String, i64)>,
     by_ref: BTreeMap<String, gitvolt_core::forge::types::ForgeMr>,
     tab: u32,
     /// The folder rows the open preset hides (`.sb-row.is-hidden`), by their keys.
@@ -551,6 +561,9 @@ fn side_row(
                         .when(folder_hidden, |d| d.text_color(theme::text_disabled()))
                         .child(name.clone()),
                 )
+                .when_some(marks_remote.as_ref().and_then(|r| marks.fetch_errors.get(r)), |d, (reason, at)| {
+                    d.child(fetch_warning(reason, *at))
+                })
                 .when_some(
                     marks_remote
                         .as_ref()
@@ -611,38 +624,46 @@ fn side_row(
             let glyph: AnyElement = if can_eye {
                 let rest: AnyElement =
                     if hidden { icon("eye-off", 13., theme::text_disabled()).into_any_element() } else { glyph };
-                div()
-                    .id(("side-eye", i))
-                    .cursor_pointer()
-                    .relative()
-                    .flex_none()
-                    .size(px(13.))
-                    .rounded(px(3.))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.toggle_side_item(&eye_item, cx);
-                    }))
-                    .child(
-                        div().absolute().top_0().left_0().group_hover(eye_group.clone(), |d| d.invisible()).child(rest),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .invisible()
-                            .group_hover(eye_group.clone(), |d| d.visible())
-                            .child(icon(if hidden { "eye" } else { "eye-off" }, 13., theme::text_selected())),
-                    )
-                    .into_any_element()
+                tip(
+                    if hidden { "Show in the graph" } else { "Hide from the graph" },
+                    div()
+                        .id(("side-eye", i))
+                        .cursor_pointer()
+                        .relative()
+                        .flex_none()
+                        .size(px(13.))
+                        .rounded(px(3.))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_side_item(&eye_item, cx);
+                        }))
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .group_hover(eye_group.clone(), |d| d.invisible())
+                                .child(rest),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .invisible()
+                                .group_hover(eye_group.clone(), |d| d.visible())
+                                .child(icon(if hidden { "eye" } else { "eye-off" }, 13., theme::text_selected())),
+                        ),
+                )
+                .into_any_element()
             } else {
                 glyph
             };
             let label_el = match &item.kind {
-                ItemKind::Stash { .. } => {
+                ItemKind::Stash { index, .. } => {
                     let (text, branch) = stash_label(label);
-                    div()
+                    let el = div()
                         .flex()
                         .flex_1()
                         .min_w_0()
@@ -657,9 +678,10 @@ fn side_row(
                                     .text_color(theme::text_secondary())
                                     .child(b),
                             )
-                        })
+                        });
+                    tip(format!("stash@{{{index}}}"), el).into_any_element()
                 }
-                _ => div().flex_1().min_w_0().truncate().child(label.clone()),
+                _ => div().flex_1().min_w_0().truncate().child(label.clone()).into_any_element(),
             };
             // An upstream with another branch name, before the name (`UpstreamWarning`).
             let warn = match &item.kind {
@@ -804,6 +826,19 @@ pub(crate) fn upstream_warning(branch: &str, upstream: &str, size: f32) -> AnyEl
         div().flex().flex_none().child(icon("triangle-alert", size, theme::orange())),
     )
     .into_any_element()
+}
+
+/// The triangle after a remote whose last fetch failed (`RemoteFetchWarning.tsx`), until its next fetch works.
+fn fetch_warning(reason: &str, at: i64) -> AnyElement {
+    tip(
+        fetch_failed_tip(reason, at, crate::format::now()),
+        div().flex().flex_none().child(icon("triangle-alert", 13., theme::orange())),
+    )
+    .into_any_element()
+}
+
+pub(super) fn fetch_failed_tip(reason: &str, at: i64, now: f64) -> String {
+    format!("Last fetch failed: {reason} ({})", crate::format::relative_time(at, now))
 }
 
 /// `sidebar/HoverCard.tsx`: shows at once; only "Last push" waits on the core.

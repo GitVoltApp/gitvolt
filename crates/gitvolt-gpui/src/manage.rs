@@ -47,8 +47,8 @@ fn file_path_error(v: &str) -> Option<&'static str> {
     None
 }
 
-/// What removing `name` costs, from the sidebar's payload (web: `removeRemoteText`).
-fn remove_remote_text(name: &str, sidebar: &Value) -> String {
+/// What removing `name` costs, from the sidebar's payload (web: `removeRemoteText`); `main`: it's the main remote.
+fn remove_remote_text(name: &str, sidebar: &Value, main: bool) -> String {
     let plural = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
     let groups = sidebar["remotes"].as_array().map_or(&[][..], Vec::as_slice);
     let branches = groups.iter().find(|g| g["name"] == name).and_then(|g| g["branches"].as_array()).map_or(0, Vec::len);
@@ -68,14 +68,24 @@ fn remove_remote_text(name: &str, sidebar: &Value) -> String {
     if !tracking.is_empty() {
         let lose =
             if tracking.len() == 1 { "tracking it loses its upstream" } else { "tracking it lose their upstream" };
-        let names = if tracking.len() <= 3 {
+        let names = if let [rest @ .., last] = tracking.as_slice()
+            && !rest.is_empty()
+            && tracking.len() <= 3
+        {
+            format!("{} and {last}", rest.join(", "))
+        } else if tracking.len() <= 3 {
             tracking.join(", ")
         } else {
             format!("{} and {} more", tracking[..3].join(", "), tracking.len() - 3)
         };
         parts.push(format!("{} {lose}: {names}.", plural(tracking.len(), "local branch", "local branches")));
     }
-    parts.push("Undo puts it all back.".to_string());
+    // Undo doesn't choose it again: the choice is the profile's, not the repository's.
+    if main {
+        parts.extend(["The main remote goes back to Automatic.".to_string(), "Undo puts the rest back.".to_string()]);
+    } else {
+        parts.push("Undo puts it all back.".to_string());
+    }
     parts.join(" ")
 }
 
@@ -341,11 +351,14 @@ impl GitVolt {
         self.write(w, cx);
     }
 
-    /// Asked first, in place; journaled, so Undo puts it back.
+    /// Asked first, in place; journaled, so Undo puts it back. The main remote it was stops being chosen (back to
+    /// Automatic), and the forge state asks again.
     pub(crate) fn remove_remote(&mut self, name: String, origin: Origin, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let ctx = tab.write_target();
-        let body = remove_remote_text(&name, &tab.sidebar);
+        let repo_path = tab.repo_path.clone();
+        let main = self.profile["repos"][repo_path.as_str()]["forgeTargetRemote"] == name.as_str();
+        let body = remove_remote_text(&name, &tab.sidebar, main);
         let mut req = ArmRequest::danger(
             format!("Click again to remove {name}"),
             format!("Remove the remote {name}?"),
@@ -361,14 +374,16 @@ impl GitVolt {
                 if a.ok {
                     let (ctx, name) = (ctx.clone(), name.clone());
                     this.update(cx, |v, cx| {
-                        let (repo, worktree) = (ctx.repo, ctx.worktree.clone());
+                        let (repo, worktree, n) = (ctx.repo, ctx.worktree.clone(), name.clone());
+                        let path = repo_path.clone();
                         v.write(
                             Write::new(&ctx, move |_| {
                                 call(
                                     "removeRemote",
-                                    json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "name": name }),
+                                    json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "name": n }),
                                 )
-                            }),
+                            })
+                            .on_success(move |v, _, cx| v.after_remote_removed(&path, &name, cx)),
                             cx,
                         );
                     })
@@ -380,30 +395,11 @@ impl GitVolt {
         );
     }
 
-    /// Copy URL: the redacted one the core reports.
-    pub(crate) fn copy_remote_url(&mut self, name: String, cx: &mut Context<Self>) {
-        let Some(repo) = self.tabs.get(self.active).map(|t| t.id) else { return };
-        if cfg!(test) {
-            return;
+    pub(crate) fn after_remote_removed(&mut self, repo_path: &str, name: &str, cx: &mut Context<Self>) {
+        if self.profile["repos"][repo_path]["forgeTargetRemote"] == name {
+            self.update_repo(repo_path, |r| r["forgeTargetRemote"] = Value::Null, cx);
         }
-        let api = self.api.clone();
-        let read =
-            self.rt.spawn(async move { api.dispatch(Request::RepoInfo { repo: crate::app::core_repo(repo) }).await });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(info)) = read.await else { return };
-            let url = info["remotes"]
-                .as_array()
-                .and_then(|l| l.iter().find(|r| r["name"] == name.as_str()))
-                .and_then(|r| r["url"].as_str())
-                .map(str::to_string);
-            this.update(cx, |v, cx| {
-                if let Some(url) = url {
-                    v.copy_text(url, cx);
-                }
-            })
-            .ok();
-        })
-        .detach();
+        self.forge_accounts_changed(cx);
     }
 
     /// Create file…: a dialog. The core makes it empty, its folders too, and Undo removes it.
@@ -998,8 +994,17 @@ mod tests {
     fn removing_a_remote_says_what_it_costs() {
         let sidebar = json!({ "remotes": [{ "name": "up", "branches": [{}, {}] }], "locals": [{ "name": "main", "upstream": "refs/remotes/up/main" }, { "name": "x" }] });
         assert_eq!(
-            remove_remote_text("up", &sidebar),
+            remove_remote_text("up", &sidebar, false),
             "Its 2 remote branches leave this repository. 1 local branch tracking it loses its upstream: main. Undo puts it all back."
+        );
+        let sidebar = json!({ "remotes": [{ "name": "up", "branches": [] }], "locals": [
+            { "name": "a", "upstream": "refs/remotes/up/a" }, { "name": "b", "upstream": "refs/remotes/up/b" },
+            { "name": "c", "upstream": "refs/remotes/up/c" },
+        ] });
+        assert_eq!(
+            remove_remote_text("up", &sidebar, true),
+            "Its 0 remote branches leave this repository. 3 local branches tracking it lose their upstream: a, b and c. The \
+             main remote goes back to Automatic. Undo puts the rest back."
         );
     }
 

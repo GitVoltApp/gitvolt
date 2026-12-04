@@ -173,6 +173,7 @@ fn background_button(
         .items_center()
         .justify_center()
         .rounded(px(3.))
+        .cursor_pointer()
         .when(on, |d| d.bg(theme::selected_row()))
         .when(!on, |d| d.hover(|d| d.bg(theme::hover_row())))
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -244,6 +245,7 @@ fn image_toolbar(
                     .items_center()
                     .justify_center()
                     .rounded(px(3.))
+                    .cursor_pointer()
                     .when(matched, |d| d.bg(theme::selected_row()))
                     .when(!matched, |d| d.hover(|d| d.bg(theme::hover_row())))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_match(!matched, cx)))
@@ -263,6 +265,7 @@ fn image_toolbar(
                 .border_1()
                 .border_color(theme::section_border())
                 .rounded(px(4.))
+                .cursor_pointer()
                 .text_color(if img.source_on { theme::text_selected() } else { theme::text_secondary() })
                 .when(img.source_on, |d| d.bg(theme::selected_row()))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_source(cx)))
@@ -509,22 +512,33 @@ fn stage(img: &ImageView, file: bool, cx: &mut Context<GitVolt>) -> AnyElement {
     let layer = |d: &Arc<Decoded>, at: Rect, clip: Option<f32>| (img.crisp_or(&d.image, v.scale).clone(), at, clip);
     let grab = if matches!(img.drag, ImageDrag::Pan(..)) { CursorStyle::ClosedHand } else { CursorStyle::OpenHand };
     let viewport = || div().relative().flex_1().min_w_0().h_full().overflow_hidden().bg(theme::app_bg()).cursor(grab);
-    let mut stage = div().id("image-stage").relative().flex().flex_1().min_h_0().gap(px(2.)).on_mouse_down(
-        MouseButton::Left,
-        cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-            let pos = (e.position.x.as_f32(), e.position.y.as_f32());
-            this.with_image(cx, |img, file| {
-                if img.active_mode(file) == Mode::Swipe {
-                    img.drag = ImageDrag::Swipe;
-                    if let Some(left) = img.stage_left.get() {
-                        img.swipe = ((pos.0 - left) / img.box_size(file).0.max(1.) * 100.).clamp(0., 100.);
+    let mut stage = div()
+        .id("image-stage")
+        .relative()
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .gap(px(2.))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|this, e: &MouseDownEvent, window, cx| this.image_menu(e, window, cx)),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                let pos = (e.position.x.as_f32(), e.position.y.as_f32());
+                this.with_image(cx, |img, file| {
+                    if img.active_mode(file) == Mode::Swipe {
+                        img.drag = ImageDrag::Swipe;
+                        if let Some(left) = img.stage_left.get() {
+                            img.swipe = ((pos.0 - left) / img.box_size(file).0.max(1.) * 100.).clamp(0., 100.);
+                        }
+                    } else {
+                        img.drag = ImageDrag::Pan(pos.0, pos.1);
                     }
-                } else {
-                    img.drag = ImageDrag::Pan(pos.0, pos.1);
-                }
-            });
-        }),
-    );
+                });
+            }),
+        );
     match mode {
         Mode::Side => {
             if let Side::Image { .. } | Side::Failed { .. } = o {

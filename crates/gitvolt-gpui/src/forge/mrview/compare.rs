@@ -160,10 +160,9 @@ impl GitVolt {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut GitVolt, &mut Context<GitVolt>) + 'static,
     ) {
-        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab)
-            && limit > t.limit
-        {
-            t.limit = limit;
+        let deeper = limit > self.graph_limit(tab);
+        if deeper && let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) {
+            t.limit = Some(limit);
         }
         self.reload_then(tab, cx, then);
     }

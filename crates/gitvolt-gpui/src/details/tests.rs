@@ -173,6 +173,17 @@ fn a_commit_lists_every_parent_whole() {
     assert_eq!(c.id.as_ref(), "abcdef");
 }
 
+#[test]
+fn a_co_author_keeps_its_email_for_its_avatar_and_tooltip() {
+    let c = commit_of(
+        &serde_json::json!({ "id": "abcdef123", "parents": [], "author": { "name": "A" }, "committer": { "time": 0 },
+            "coAuthors": [{ "name": "Ada Example", "email": "ada@example.test" }, { "name": "Nobody", "email": "" }] }),
+        &serde_json::json!({ "summary": "s" }),
+    );
+    let labels: Vec<String> = c.co_authors.iter().map(|(n, e)| person_label(n, e)).collect();
+    assert_eq!(labels, ["Ada Example <ada@example.test>", "Nobody"]);
+}
+
 fn change(path: &str) -> FileChange {
     FileChange {
         path: path.to_string().into(),
@@ -349,6 +360,27 @@ fn view_all_keeps_the_list_until_the_tree_is_in_and_says_when_it_is_slow(cx: &mu
     assert!(slow(&mut cx), "the line, once it's taken 150 ms");
     window.update(&mut cx, |v, _, cx| v.toggle_all_files(cx)).unwrap();
     assert!(!slow(&mut cx), "off at once");
+}
+
+#[gpui::test]
+fn a_file_slow_to_load_gets_the_headers_line_then_loading(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = list_window(cx, files(&["src/a.rs", "src/b.rs"]));
+    window.update(&mut cx, |v, _, cx| v.open_file(0, cx)).unwrap();
+    cx.run_until_parked();
+    let slow = |cx: &mut VisualTestContext| window.read_with(cx, |v, _| v.tabs[0].diff.as_ref().unwrap().slow).unwrap();
+    assert_eq!(slow(&mut cx), (false, false));
+    cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    assert_eq!(slow(&mut cx), (true, false), "the line after 150 ms");
+    cx.executor().advance_clock(std::time::Duration::from_millis(150));
+    cx.run_until_parked();
+    assert_eq!(slow(&mut cx), (true, true), "Loading… after 300 ms");
+    // One that's in before then says nothing.
+    window.update(&mut cx, |v, _, cx| v.open_file(1, cx)).unwrap();
+    window.update(&mut cx, |v, _, cx| v.with_diff(cx, |d| d.notice = None)).unwrap();
+    cx.executor().advance_clock(std::time::Duration::from_millis(400));
+    cx.run_until_parked();
+    assert_eq!(slow(&mut cx), (false, false));
 }
 
 fn with_status(path: &str, status: char) -> FileChange {

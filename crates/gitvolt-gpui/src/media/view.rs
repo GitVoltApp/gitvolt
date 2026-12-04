@@ -238,7 +238,7 @@ fn d_grab(d: &mut crate::diff::view::DiffState, i: usize, e: &MouseDownEvent) {
 pub(crate) fn unplayable_note(side_kind: Kind, mime: &str, codec: Option<&str>) -> String {
     let format = video_format(mime, codec);
     match (side_kind, codec) {
-        (Kind::Audio, _) => format!("This sound's format ({format}) can't play here"),
+        (Kind::Audio, _) => format!("This audio file's format ({format}) can't play here"),
         (_, Some("H.264" | "HEVC")) => format!("This video's format ({format}) can't play here"),
         _ => format!("Video ({format}) plays in your system's player"),
     }
@@ -384,6 +384,7 @@ pub(crate) fn media_body(
                 .border_1()
                 .border_color(theme::section_border())
                 .rounded(px(4.))
+                .cursor_pointer()
                 .text_color(if source_on { theme::text_selected() } else { theme::text_secondary() })
                 .when(source_on, |d| d.bg(theme::selected_row()))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_rich_hex(cx)))

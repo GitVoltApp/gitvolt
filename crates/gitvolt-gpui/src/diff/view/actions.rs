@@ -14,6 +14,12 @@ use gpui::*;
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+/// How long a file is on its way before the header's line says so (the web's `BUSY_DELAY_MS`).
+const BUSY_DELAY_MS: u64 = 150;
+/// And before the body says Loading… (the web's `STALE_MS`, how long it holds the last file shown).
+const STALE_MS: u64 = 300;
 
 /// Whether colours for `lines` of a side land on what's drawn (`DiffState::drawn_lines`); anything, before that's known.
 pub(super) fn shows(drawn: Option<[Option<(u32, u32)>; 2]>, old_side: bool, lines: std::ops::Range<u32>) -> bool {
@@ -76,6 +82,7 @@ impl GitVolt {
 
     /// Reads the open file's sides, aligns them off the UI thread, then colours them.
     pub(crate) fn read_contents(&mut self, force: bool, cx: &mut Context<Self>) {
+        self.say_when_slow(cx);
         if cfg!(test) {
             return;
         }
@@ -150,7 +157,9 @@ impl GitVolt {
                 None
             };
             tokio::task::spawn_blocking(move || match hex {
-                Some(hex) => (Read::Binary(Binary::Hex(Arc::new(HexData::of(&hex)))), wip_hunks, editable),
+                Some(hex) => {
+                    (Read::Binary(Binary::Hex(Arc::new(HexData::of_contents(&hex, &c.v)))), wip_hunks, editable)
+                }
                 None => {
                     let unaligned = |d| {
                         let _ = unaligned_tx.send(d);
@@ -290,6 +299,40 @@ impl GitVolt {
                 cx.notify();
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// A read that takes a while says so: the header's line, then the body's Loading….
+    fn say_when_slow(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        let Some(diff) = tab.diff.as_mut() else { return };
+        diff.slow = (false, false);
+        let (repo, generation, path) = (tab.id, diff.generation, diff.file.path.clone());
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            for (wait, stale) in [(BUSY_DELAY_MS, false), (STALE_MS - BUSY_DELAY_MS, true)] {
+                executor.timer(Duration::from_millis(wait)).await;
+                let still = this.update(cx, |this, cx| {
+                    let Some(diff) =
+                        this.tabs.iter_mut().find(|t| t.id == repo).and_then(|t| t.diff.as_mut()).filter(|d| {
+                            d.generation == generation && d.file.path == path && d.notice == Some(Notice::Loading)
+                        })
+                    else {
+                        return false;
+                    };
+                    if stale {
+                        diff.slow.1 = true
+                    } else {
+                        diff.slow.0 = true
+                    }
+                    cx.notify();
+                    true
+                });
+                if !matches!(still, Ok(true)) {
+                    return;
+                }
+            }
         })
         .detach();
     }

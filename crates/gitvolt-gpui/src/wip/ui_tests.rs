@@ -91,6 +91,7 @@ fn the_activity_log_opens_with_its_entries_and_commands(cx: &mut TestAppContext)
         .update(&mut cx, |v, window, cx| {
             v.ops.activity.push(crate::ops::ActivityEntry {
                 op: 1,
+                at_ms: 0,
                 kind: gitvolt_core::events::OpKind::Fetch,
                 label: "fetch origin".into(),
                 background: false,
@@ -403,6 +404,7 @@ fn a_wip_files_stash_takes_its_lists_part_and_add_joins_the_latest_stash(cx: &mu
     );
     // A folder's: its path, and the untracked files with the unstaged part.
     let rows = stash_rows(&window, &mut cx, "src", Which::Unstaged, true);
+    assert_eq!(crate::ui::menu::labels(&rows)[..2], ["Stage src/", "Discard changes in src/…"]);
     let a = crate::ui::menu::action(&rows, "folder.stash").unwrap();
     assert!(a.tooltip.contains("unstaged changes and untracked files in src/"), "{}", a.tooltip);
     assert!(crate::ui::menu::action(&rows, "folder.stashAdd").is_some());

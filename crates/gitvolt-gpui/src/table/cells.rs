@@ -22,13 +22,21 @@ fn status_count(glyph: &'static str, color: Hsla, n: u32) -> Option<Div> {
     })
 }
 
-/// The WIP row's message: its draft box, the worktree's name, and the counts.
+/// The WIP row's message: its draft box, the worktree's name, and the counts. The box is 116px at rest and grows with
+/// what's typed, up to the cell (`field-sizing: content`); the name gives way first. Past 60 characters a counter
+/// follows it, orange past 72, as the commit box's.
 pub(super) fn wip_cell(
     draft: Option<&Entity<crate::ui::input::TextInput>>,
     w: &WipCounts,
     width: f32,
     focused: bool,
+    cx: &App,
 ) -> Div {
+    let text = draft.map(|d| d.read(cx).text().to_string()).unwrap_or_default();
+    let n = text.chars().count();
+    // Its text, its 8px sides and 1px edges, and the caret.
+    let grown = crate::ui::text_width(&text, 13., FontWeight::NORMAL, cx) + 20.;
+    let box_w = grown.min(width - 2. * crate::metrics::cell_pad()).max(116.);
     div()
         .flex()
         .flex_none()
@@ -41,8 +49,9 @@ pub(super) fn wip_cell(
         .child(
             div()
                 .flex()
-                .flex_none()
-                .w(px(116.))
+                .flex_shrink(1.)
+                .min_w(px(116.))
+                .w(px(box_w))
                 .h(px(WIP_DRAFT_H))
                 .items_center()
                 .px(px(8.))
@@ -53,8 +62,22 @@ pub(super) fn wip_cell(
                 .text_color(theme::text_normal())
                 .children(draft.cloned()),
         )
+        .when(n > crate::wip::WIP_DRAFT_COUNTER_FROM, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .ml(px(-2.))
+                    .text_size(px(11.))
+                    .text_color(if n > crate::wip::WIP_DRAFT_WARN_FROM {
+                        theme::orange()
+                    } else {
+                        theme::text_secondary()
+                    })
+                    .child(n.to_string()),
+            )
+        })
         .when_some(w.name.clone(), |d, n| {
-            d.child(div().min_w_0().truncate().text_color(theme::text_secondary()).child(n))
+            d.child(div().flex_shrink(100.).min_w_0().truncate().text_color(theme::text_secondary()).child(n))
         })
         .children(status_count("status-modified", theme::status_modified(), w.modified))
         .children(status_count("status-added", theme::status_added(), w.added))
@@ -202,12 +225,12 @@ pub(super) fn sha_cell(width: f32, row: &RowView, color: Hsla, selected: bool, g
 pub(super) fn load_older_row(
     repo: u32,
     loaded: u32,
+    batch: u32,
     loading: bool,
     focused: bool,
     cx: &mut Context<GitVolt>,
 ) -> AnyElement {
-    let hint =
-        if loading { "Loading…".to_string() } else { format!("{} more", with_commas(crate::app::GRAPH_LIMIT)) };
+    let hint = if loading { "Loading…".to_string() } else { format!("{} more", with_commas(batch)) };
     div()
         .id("load-older")
         .flex()
@@ -228,14 +251,9 @@ pub(super) fn load_older_row(
                 .rounded(px(4.))
                 .text_color(if loading { theme::text_disabled() } else { theme::text_selected() })
                 .when(!loading, |d| {
-                    d.cursor_pointer().hover(|d| d.bg(theme::hover_row())).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            let limit =
-                                this.tabs.iter().find(|t| t.id == repo).map_or(crate::app::GRAPH_LIMIT, |t| t.limit)
-                                    + crate::app::GRAPH_LIMIT;
-                            this.load_deep(repo, limit, None, cx);
-                        },
-                    ))
+                    d.cursor_pointer()
+                        .hover(|d| d.bg(theme::hover_row()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.load_older(repo, cx)))
                 })
                 .child("Load older commits")
                 .child(div().text_color(theme::text_secondary()).child(hint))

@@ -520,7 +520,7 @@ mod tests {
             "This video's format (H.264) can't play here"
         );
         assert_eq!(unplayable_note(Kind::Video, "video/webm", None), "Video (WebM) plays in your system's player");
-        assert_eq!(unplayable_note(Kind::Audio, "audio/wav", None), "This sound's format (WAV) can't play here");
+        assert_eq!(unplayable_note(Kind::Audio, "audio/wav", None), "This audio file's format (WAV) can't play here");
     }
 
     #[test]

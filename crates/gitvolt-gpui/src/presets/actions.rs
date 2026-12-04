@@ -418,7 +418,7 @@ impl GitVolt {
             "presets.edit",
             "Edit presets…",
             "settings-2",
-            "Settings › Branch presets",
+            "Open Settings › Branch presets",
             move |window, cx| {
                 w.update(cx, |v, cx| v.open_presets_page(window, cx)).ok();
             },

@@ -230,6 +230,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
     let float = chip_float(tab, rebasing_branch.as_deref(), &pending, drag.as_ref(), &cx.weak_entity(), cx);
     let (repo, loaded, loading) = (tab.id, graph.rows.len() as u32, tab.loading);
     let older_focus = tab.older_focus && tab.keys == crate::app::KeyArea::Graph;
+    let batch = crate::app::commit_limit(&this.settings);
     let older = graph.truncated;
     let messages = this.messages.clone();
     let list = uniform_list(
@@ -242,7 +243,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
             range
                 .map(|ix| {
                     if ix == graph.rows.len() {
-                        return load_older_row(repo, loaded, loading, older_focus, cx);
+                        return load_older_row(repo, loaded, batch, loading, older_focus, cx);
                     }
                     let row = &graph.rows[ix];
                     let is_selected = selected == Some(ix) || picked.contains(&ix);
@@ -332,7 +333,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                             let draft = row.worktree.as_ref().and_then(|p| drafts.get(p));
                             let focused = draft.is_some_and(|d| d.read(cx).is_focused(window));
                             // As wide as Message, Author and Date: a WIP row has no author or date (`GraphRow.tsx`).
-                            wip_cell(draft, w, cols.message + cols.author + cols.date, focused)
+                            wip_cell(draft, w, cols.message + cols.author + cols.date, focused, cx)
                         }
                         .when(is_selected, |d| d.bg(theme::selected_row()))
                         .when(!is_selected, |d| d.group_hover(group.clone(), |d| d.bg(theme::hover_row())))
@@ -395,8 +396,12 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                                                     MouseButton::Left,
                                                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                                                         cx.stop_propagation();
+                                                        if crate::ui::modal::is_open("ghost-pop", cx) {
+                                                            return crate::ui::modal::close("ghost-pop", window, cx);
+                                                        }
                                                         let at = Bounds::new(e.position, size(px(8.), px(8.)));
-                                                        this.open_ghosts(ghosts.clone(), at, window, cx);
+                                                        let opener = format!("ghosts:{ix}").into();
+                                                        this.open_ghosts(ghosts.clone(), at, opener, window, cx);
                                                     }),
                                                 )
                                                 .child(crate::presets::hidden_text(&row.ghosts).0),

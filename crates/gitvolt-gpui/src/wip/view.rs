@@ -736,7 +736,7 @@ pub(crate) fn wip_panel(
         .px(px(12.))
         .border_b_1()
         .border_color(theme::section_border())
-        .child(div().flex().flex_1().min_w_0().when_some(ctx.clone(), |d, ctx| {
+        .child(div().flex().flex_1().min_w(px(22.)).when_some(ctx.clone(), |d, ctx| {
             let w = weak.clone();
             d.child(crate::ui::anchor(
                 "wip-discard-all",
@@ -758,17 +758,22 @@ pub(crate) fn wip_panel(
             ))
         }))
         .child(
+            // In a narrow panel the branch gives way, with an ellipsis (`.wip-branch`).
             div()
                 .flex()
-                .flex_none()
+                .min_w_0()
                 .items_center()
                 .gap(px(4.))
+                .whitespace_nowrap()
                 .when(armed, |d| d.opacity(0.3))
-                .child(format!("{count} file {}", if count == 1 { "change" } else { "changes" }))
+                .child(
+                    div().flex_none().child(format!("{count} file {}", if count == 1 { "change" } else { "changes" })),
+                )
                 .when_some(branch, |d, b| {
-                    d.child("on").child(tip(
+                    d.child(div().flex_none().child("on")).child(tip(
                         name.map_or(SharedString::default(), |n| format!("Worktree {n}").into()),
                         div()
+                            .min_w_0()
                             .px(px(6.))
                             .rounded(px(3.))
                             .bg(theme::mix(theme::blue(), 0.3, transparent_black()))
@@ -779,7 +784,7 @@ pub(crate) fn wip_panel(
                 }),
         )
         .child(
-            div().flex().flex_1().min_w_0().justify_end().when(armed, |d| d.opacity(0.3)).child(tip(
+            div().flex().flex_1().min_w(px(22.)).justify_end().when(armed, |d| d.opacity(0.3)).child(tip(
                 "Filter files",
                 div()
                     .id("wip-filter-toggle")
@@ -810,6 +815,7 @@ pub(crate) fn wip_panel(
         )
     });
     let all_on = tab.wip.all_files;
+    let narrow = width <= crate::details::NARROW_TOOLBAR;
     let view_bar = div()
         .relative()
         .flex()
@@ -828,8 +834,8 @@ pub(crate) fn wip_panel(
                     .flex_none()
                     .items_center()
                     .gap(px(4.))
-                    .pl(px(5.))
-                    .pr(px(8.))
+                    .when(narrow, |d| d.px(px(6.)))
+                    .when(!narrow, |d| d.pl(px(5.)).pr(px(8.)))
                     .py(px(2.))
                     .border_1()
                     .border_color(theme::section_border())
@@ -843,19 +849,19 @@ pub(crate) fn wip_panel(
                         12.,
                         if all_on { theme::text_selected() } else { theme::text_secondary() },
                     ))
-                    .when(width > 330., |d| d.child("View all files")),
+                    .when(!narrow, |d| d.child("View all files")),
             )),
         )
         .child(segmented(vec![
             tip(
                 crate::details::PATH_TIP,
-                segment_with_icon("wip-path", "list", "Path", mode == ListMode::Path)
+                segment_with_icon("wip-path", "list", "Path", mode == ListMode::Path, narrow)
                     .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Path)))),
             )
             .into_any_element(),
             tip(
                 crate::details::TREE_TIP,
-                segment_with_icon("wip-tree", "list-tree", "Tree", mode == ListMode::Tree)
+                segment_with_icon("wip-tree", "list-tree", "Tree", mode == ListMode::Tree, narrow)
                     .on_click(cx.listener(|this, _, _, cx| this.with_files(cx, |f| f.set_mode(ListMode::Tree)))),
             )
             .into_any_element(),

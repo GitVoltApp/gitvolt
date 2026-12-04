@@ -1,7 +1,7 @@
 //! Opening, reloading and closing tabs (`ui/src/tabs/*`, `ui/src/open/*`).
 
 use super::tab::{OpenAs, Tab};
-use super::{CORE_BITS, GitVolt, core_repo};
+use super::{CORE_BITS, GitVolt, commit_limit, core_repo};
 use crate::model::{GraphView, graph_view};
 use crate::sidebar::{Section, sections_of};
 use gitvolt_core::api::Request;
@@ -193,7 +193,7 @@ impl GitVolt {
         tab.loading = true;
         let api = self.api.clone();
         let worktree = tab.worktree.clone();
-        let limit = tab.limit;
+        let limit = tab.limit.unwrap_or_else(|| commit_limit(&self.settings));
         let (view, pin) = self.graph_options(repo);
         let read = self.rt.spawn(async move {
             // The tab's own worktree: its HEAD, labels and row-0 WIP, as `withActive` and the core's `active` have them.
@@ -226,12 +226,25 @@ impl GitVolt {
                 }
                 let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
                 let was_wip = tab.is_wip_selected();
+                let mut took_wip_place: Option<usize> = None;
                 match result {
                     Ok(Ok((graph, sections, raw))) => {
                         tab.sidebar = Rc::new(raw);
+                        // A commit that takes the selected WIP row's place is selected instead (below).
+                        let took = was_wip
+                            .then(|| {
+                                let old = tab.graph.as_ref()?;
+                                let wt = tab.selected.and_then(|i| old.rows.get(i)).and_then(|r| r.worktree.clone())?;
+                                old.commit_after_wip(&graph.0, &wt, &tab.worktree)
+                            })
+                            .flatten();
+                        took_wip_place = took;
                         // The selection follows its commit across a reload.
-                        // What's on screen stays where it was: the selected commit if it shows, else the top row.
-                        if let Some(old) = tab.graph.as_ref() {
+                        // What's on screen stays where it was: the selected commit if it shows, else the top row. At
+                        // the very top it stays at the top (`anchoredScrollTop`), so a row added above shows.
+                        if let Some(old) = tab.graph.as_ref()
+                            && -tab.list.0.borrow().base_handle.offset().y.as_f32() >= 1.
+                        {
                             let handle = tab.list.0.borrow().base_handle.clone();
                             let (top, view) = (-handle.offset().y.as_f32(), handle.bounds().size.height.as_f32());
                             let on_screen = tab.selected.filter(|i| {
@@ -256,6 +269,18 @@ impl GitVolt {
                         } else {
                             tab.graph.as_ref().map_or(Vec::new(), |g| g.rows.iter().map(|r| r.id.clone()).collect())
                         };
+                        // After the anchor: a write the user started moved HEAD, so its new tip shows.
+                        let tip = graph.0.head_sha.clone();
+                        if super::HeadWatch::saw(&mut tab.head_watch, tip.as_deref())
+                            && let Some(ix) = tip.and_then(|t| graph.0.by_sha.get(&t).copied())
+                        {
+                            let handle = tab.list.0.borrow().base_handle.clone();
+                            let (top, view) = (-handle.offset().y.as_f32(), handle.bounds().size.height.as_f32());
+                            let to = reveal_scroll_top(ix, top, view, crate::metrics::row_h(), graph.0.rows.len());
+                            if to != top {
+                                handle.set_offset(point(handle.offset().x, px(-to)));
+                            }
+                        }
                         tab.graph = Some(Rc::new(graph.0));
                         // Its rows are laid out on the old graph's lanes.
                         tab.reveal = None;
@@ -300,6 +325,9 @@ impl GitVolt {
                     .flatten();
                 if again {
                     this.reload(repo, cx);
+                }
+                if let Some(row) = took_wip_place.filter(|_| wip_row.is_none() && pending.is_none()) {
+                    this.select(row, cx);
                 }
                 if let Some(row) = wip_row {
                     this.select(row, cx);
@@ -385,10 +413,23 @@ impl GitVolt {
         }
     }
 
+    /// How deep the tab's graph reads: the commit limit setting, or more once a jump or Load older asked for it.
+    pub(crate) fn graph_limit(&self, repo: u32) -> u32 {
+        let setting = commit_limit(&self.settings);
+        self.tabs.iter().find(|t| t.id == repo).and_then(|t| t.limit).unwrap_or(setting)
+    }
+
+    /// One more commit-limit step below the loaded ones (the web's `loadOlder`).
+    pub(crate) fn load_older(&mut self, repo: u32, cx: &mut Context<Self>) {
+        let limit = self.graph_limit(repo) + commit_limit(&self.settings);
+        self.load_deep(repo, limit, None, cx);
+    }
+
     /// Reads a deeper window; `select` once it holds that commit.
     pub(crate) fn load_deep(&mut self, repo: u32, limit: u32, select: Option<String>, cx: &mut Context<Self>) {
+        let deep = self.graph_limit(repo).max(limit);
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
-        tab.limit = tab.limit.max(limit);
+        tab.limit = Some(deep);
         tab.select_after_load = select;
         self.reload(repo, cx);
     }
@@ -498,5 +539,46 @@ mod tests {
             .read_with(&cx, |v, _| v.sent.borrow().iter().filter(|s| s["method"] == "releaseRepo").count())
             .unwrap();
         assert_eq!(releases, 1);
+    }
+}
+
+/// The scroll offset that shows row `index` after a write the user started moved HEAD (`revealScrollTop`): unchanged
+/// while the row is fully on screen, else the row with two rows of look-back above it, within the scrollable range.
+fn reveal_scroll_top(index: usize, top: f32, view: f32, row_h: f32, rows: usize) -> f32 {
+    let row_top = index as f32 * row_h;
+    if row_top >= top && row_top + row_h <= top + view {
+        return top;
+    }
+    let max = (rows as f32 * row_h - view).max(0.);
+    ((index as f32 - 2.) * row_h).max(0.).min(max)
+}
+
+#[cfg(test)]
+mod reveal_tests {
+    use super::reveal_scroll_top;
+
+    #[test]
+    fn a_new_tip_off_screen_shows_with_two_rows_above_it() {
+        assert_eq!(reveal_scroll_top(3, 0., 100., 20., 50), 0., "on screen: stays");
+        assert_eq!(reveal_scroll_top(10, 0., 100., 20., 50), 160.);
+        assert_eq!(reveal_scroll_top(1, 400., 100., 20., 50), 0., "above: down to the top");
+        assert_eq!(reveal_scroll_top(49, 0., 100., 20., 50), 900., "the last row: no further than the bottom");
+        assert_eq!(reveal_scroll_top(4, 0., 90., 20., 50), 40., "partly shown counts as off screen");
+    }
+
+    #[test]
+    fn only_a_finished_writes_head_move_reveals() {
+        use crate::app::HeadWatch;
+        let mut w = Some(HeadWatch::new(Some("a".into())));
+        assert!(!HeadWatch::saw(&mut w, Some("b")), "still running: a rebase's steps don't count");
+        assert!(w.is_some());
+        w.as_mut().unwrap().done = true;
+        assert!(HeadWatch::saw(&mut w, Some("b")));
+        assert!(w.is_none(), "once per write");
+        let mut w = Some(HeadWatch::new(Some("a".into())));
+        w.as_mut().unwrap().done = true;
+        assert!(!HeadWatch::saw(&mut w, Some("a")));
+        assert!(!HeadWatch::saw(&mut w, Some("a")));
+        assert!(w.is_none(), "two graphs without a move end it");
     }
 }

@@ -309,6 +309,14 @@ impl Element for InputElement {
         });
         let lines = std::mem::take(&mut p.lines);
         let placeholder = p.placeholder;
-        self.input.update(cx, |i, _| i.laid = if placeholder { Vec::new() } else { lines });
+        let rewrapped = self.input.update(cx, |i, _| {
+            let before = i.wrapped_lines();
+            i.laid = if placeholder { Vec::new() } else { lines };
+            i.wrapped_lines() != before
+        });
+        // A box that grows with its wrapped lines (`grown_rows`) reads them in the next frame's layout.
+        if rewrapped {
+            window.on_next_frame(|window, _| window.refresh());
+        }
     }
 }

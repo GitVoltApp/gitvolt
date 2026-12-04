@@ -112,7 +112,8 @@ checksums. After that, GitVolt updates itself (see [Updates](#updates)).
   slider, so near-identical images show where they differ. Zoom to fit or up close with crisp
   pixels, put a checkerboard, black, white or grey background behind transparency, and match two
   different sizes so every mode compares the same pixels. Each side shows its dimensions; an SVG
-  can switch to its source and any image to a hex dump. PNG, JPEG, GIF, WebP, BMP, ICO and SVG.
+  can switch to its source and any image to a hex dump, and Copy Image puts it on the clipboard.
+  PNG, JPEG, GIF, WebP, BMP, ICO and SVG.
 - **File previews.** CSV and TSV files show as tables with their rows diffed, and PDFs as pages,
   old and new side by side. Audio and video get a player for each version, and a font shows its
   name, sample text and glyphs. A hex view is there for any file, and an HTML page opens in your

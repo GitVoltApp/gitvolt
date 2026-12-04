@@ -175,6 +175,8 @@ pub(crate) struct HexData {
     new: Option<HexSide>,
     cap: u64,
     pub(crate) runs: Vec<ByteRun>,
+    /// A sound, video or font past what the core loads to play (`MAX_FORCED_BYTES`), shown as hex instead.
+    too_large_to_play: bool,
 }
 
 impl HexData {
@@ -190,7 +192,16 @@ impl HexData {
             }
             _ => Vec::new(),
         };
-        Self { old, new, cap: v["cap"].as_u64().unwrap_or(0), runs }
+        Self { old, new, cap: v["cap"].as_u64().unwrap_or(0), runs, too_large_to_play: false }
+    }
+
+    /// `contents`: the file's `diffContents` answer; a media file with a side past the core's ceiling says so in its note.
+    pub(crate) fn of_contents(v: &serde_json::Value, contents: &serde_json::Value) -> Self {
+        let over = |k: &str| contents[k]["size"].as_u64().is_some_and(|s| s > gitvolt_core::diff::MAX_FORCED_BYTES);
+        Self {
+            too_large_to_play: contents["media"].as_bool() == Some(true) && (over("old") || over("new")),
+            ..Self::of(v)
+        }
     }
 
     /// What a view shows, each with whether it's the old side. File View: one side's bytes.
@@ -226,6 +237,9 @@ impl HexData {
         let over: Vec<u64> = self.sides(file).iter().filter(|(s, _)| s.capped()).map(|(s, _)| s.size).collect();
         match over.as_slice() {
             [] => None,
+            _ if self.too_large_to_play => {
+                Some(format!("Too large to play; showing the first {} as hex", format_size(self.cap)))
+            }
             [one] => Some(format!("Showing the first {} of {}", format_size(self.cap), format_size(*one))),
             _ => Some(format!("Showing the first {} of each side", format_size(self.cap))),
         }
@@ -580,15 +594,31 @@ mod tests {
     #[test]
     fn the_notes_say_what_stops_short() {
         let side = |size, len: usize| Some(HexSide { size, bytes: vec![0; len] });
-        let d = HexData { old: side(1024, 1024), new: side(4_404_019, 262_144), cap: 262_144, runs: Vec::new() };
+        let d = HexData {
+            old: side(1024, 1024),
+            new: side(4_404_019, 262_144),
+            cap: 262_144,
+            runs: Vec::new(),
+            too_large_to_play: false,
+        };
         assert_eq!(d.summary(false), ["1 KB", "4.2 MB"]);
         assert_eq!(d.summary(true), ["4.2 MB"]);
         assert_eq!(d.capped_note(false).as_deref(), Some("Showing the first 256 KB of 4.2 MB"));
-        let both =
-            HexData { old: side(4_404_019, 262_144), new: side(4_404_019, 262_144), cap: 262_144, runs: Vec::new() };
+        let both = HexData {
+            old: side(4_404_019, 262_144),
+            new: side(4_404_019, 262_144),
+            cap: 262_144,
+            runs: Vec::new(),
+            too_large_to_play: false,
+        };
         assert_eq!(both.capped_note(false).as_deref(), Some("Showing the first 256 KB of each side"));
-        let added = HexData { old: None, new: side(6, 6), cap: 262_144, runs: Vec::new() };
+        let added = HexData { old: None, new: side(6, 6), cap: 262_144, runs: Vec::new(), too_large_to_play: false };
         assert_eq!(added.summary(false), ["6 bytes (added)"]);
         assert_eq!(added.capped_note(false), None);
+        let video = HexData::of_contents(
+            &serde_json::json!({ "new": { "size": 70_000_000, "shown": 0, "dump": "" }, "cap": 262_144 }),
+            &serde_json::json!({ "media": true, "new": { "size": 70_000_000 } }),
+        );
+        assert_eq!(video.capped_note(false).as_deref(), Some("Too large to play; showing the first 256 KB as hex"));
     }
 }

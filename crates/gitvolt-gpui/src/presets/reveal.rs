@@ -6,11 +6,15 @@ use crate::model::{Ghost, graph_rows};
 use crate::theme;
 use crate::ui::modal;
 use crate::ui::scrollbar::OneAxis;
+use crate::ui::tooltip::tip;
 use gitvolt_core::api::Request;
 use gpui::prelude::*;
 use gpui::*;
 use std::rc::Rc;
 use std::time::Duration;
+
+/// The open panel's place, for a press outside it.
+pub(crate) const REVEAL_ANCHOR: &str = "reveal-panel";
 
 impl GitVolt {
     /// `fetchReveal` and open: the panel's rows from the core.
@@ -38,7 +42,8 @@ impl GitVolt {
         let below = reveal_below(row_top, top, crate::metrics::row_h(), count as f32, fold);
         let _ = view_h;
         let repo = tab.id;
-        let limit = tab.limit;
+        let limit = self.graph_limit(repo);
+        let asked_hover = tab.reveal_hover;
         let (view, pin) = self.graph_options(repo);
         let Some(view) = view else { return };
         if cfg!(test) {
@@ -66,6 +71,11 @@ impl GitVolt {
             let Ok(payload) = serde_json::from_value::<gitvolt_graph::RevealPayload>(v) else { return };
             this.update(cx, |this, cx| {
                 let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                // A hover's panel that comes after the pointer moved on (or a press, or Esc) doesn't open: nothing
+                // would close it, as no leave comes for a panel the pointer was never over.
+                if !pinned && tab.reveal_hover != asked_hover {
+                    return;
+                }
                 tab.reveal = Some(Reveal {
                     key,
                     row: ix,
@@ -139,6 +149,23 @@ impl GitVolt {
         .detach();
     }
 
+    /// A press anywhere but the open panel and its row closes it, pinned or not (`RevealPanel.tsx`'s `away`).
+    pub(crate) fn reveal_press_away(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let Some(r) = tab.reveal.as_ref() else { return };
+        if crate::ui::Ui::get(cx).anchor(REVEAL_ANCHOR).is_some_and(|b| b.contains(&at)) {
+            return;
+        }
+        let handle = tab.list.0.borrow().base_handle.clone();
+        let list = handle.bounds();
+        let row_h = crate::metrics::row_h();
+        let on_row =
+            list.contains(&at) && ((at.y - list.origin.y - handle.offset().y).as_f32() / row_h).floor() == r.row as f32;
+        if !on_row {
+            self.close_reveal(cx);
+        }
+    }
+
     /// A reveal panel's row: selected in the graph if it shows there, else in the details panel alone.
     fn select_revealed(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
@@ -159,10 +186,13 @@ impl GitVolt {
     }
 
     /// The hidden list: which branches or tags fork here, each its chip, tip and Show; which preset hides them, Show all.
+    /// A press outside closes it and still lands, as the web's; one on `opener` (the anchor of the stub it opened from)
+    /// is the stub's to toggle.
     pub(crate) fn open_ghosts(
         &mut self,
         ghosts: Vec<Ghost>,
         at: Bounds<Pixels>,
+        opener: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -198,7 +228,8 @@ impl GitVolt {
                     .px(px(10.))
                     .py(px(4.))
                     .hover(|d| d.bg(theme::hover_row()))
-                    .child(
+                    .child(tip(
+                        g.branch.clone(),
                         div()
                             .flex()
                             .flex_none()
@@ -213,14 +244,14 @@ impl GitVolt {
                             .text_color(theme::text_selected())
                             .when(tag, |d| d.child(icon("tag", 11., theme::text_selected())))
                             .child(div().truncate().child(g.branch.clone())),
-                    )
+                    ))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(div().truncate().child(g.summary.clone()))
+                            .child(tip(g.summary.clone(), div().truncate().child(g.summary.clone())))
                             .child(div().truncate().text_size(px(11.)).text_color(theme::text_secondary()).child(
                                 format!("{} · {}", g.author_name, crate::format::relative_time(g.author_time, now)),
                             )),
@@ -283,7 +314,8 @@ impl GitVolt {
         })
         .unframed()
         .width(340.)
-        .anchored(Some(at));
+        .anchored(Some(at))
+        .pass_through(opener);
         modal::open(m, window, cx);
     }
 }
@@ -449,7 +481,8 @@ pub(crate) fn reveal_panel(
     .track_scroll(&r.list)
     .one_axis()
     .h(px(list_h));
-    deferred(
+    deferred(crate::ui::anchor(
+        REVEAL_ANCHOR,
         div()
             .id("reveal-panel")
             .absolute()
@@ -488,7 +521,50 @@ pub(crate) fn reveal_panel(
             .when(below, |d| d.flex_col_reverse())
             .child(title)
             .child(list),
-    )
+    ))
     .with_priority(2)
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    fn opened(v: &mut GitVolt, row: usize, cx: &mut Context<GitVolt>) {
+        v.tabs[0].reveal = Some(Reveal {
+            key: "k".into(),
+            row,
+            below: true,
+            pinned: true,
+            branch: "feature".into(),
+            count: 1,
+            rows: Rc::new(Vec::new()),
+            tags: Vec::new(),
+            list: UniformListScrollHandle::new(),
+        });
+        cx.notify();
+    }
+
+    #[gpui::test]
+    fn a_press_outside_the_panel_and_its_row_closes_it_even_pinned(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 30);
+        window.update(&mut cx, |v, _, cx| opened(v, 3, cx)).unwrap();
+        cx.run_until_parked();
+        let (list, open) = window
+            .read_with(&cx, |v, _| (v.tabs[0].list.0.borrow().base_handle.bounds(), v.tabs[0].reveal.is_some()))
+            .unwrap();
+        assert!(open);
+        let row_h = crate::metrics::row_h();
+        let on_row = point(list.origin.x + px(400.), list.origin.y + px(row_h * 3.5));
+        cx.simulate_mouse_down(on_row, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(on_row, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(window.read_with(&cx, |v, _| v.tabs[0].reveal.is_some()).unwrap(), "its own row keeps it");
+        let elsewhere = point(list.origin.x + px(400.), list.origin.y + px(row_h * 20.5));
+        cx.simulate_mouse_down(elsewhere, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(elsewhere, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(window.read_with(&cx, |v, _| v.tabs[0].reveal.is_none()).unwrap(), "a press elsewhere closes it");
+    }
 }

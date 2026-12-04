@@ -343,6 +343,12 @@ impl GitVolt {
     }
 
     fn attempt(&mut self, w: Rc<Write>, asked: Asked, switched: Vec<SshOffer>, cx: &mut Context<Self>) {
+        // A write the user started that moves HEAD (rebase, merge, reset, amend, pick…) brings the new tip into view
+        // once its graph arrives.
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == w.ctx.repo) {
+            let from = tab.graph.as_ref().and_then(|g| g.head_sha.clone());
+            tab.head_watch = Some(crate::app::HeadWatch::new(from));
+        }
         let body = (w.send)(asked);
         if cfg!(test) {
             self.sent.borrow_mut().push(body);
@@ -375,6 +381,11 @@ impl GitVolt {
     ) {
         match answer {
             Ok(v) => {
+                if let Some(watch) =
+                    self.tabs.iter_mut().find(|t| t.id == w.ctx.repo).and_then(|t| t.head_watch.as_mut())
+                {
+                    watch.done = true;
+                }
                 self.apply_result(&w.ctx, &v, cx);
                 if let Some(f) = &w.on_success {
                     f(self, &v["outcome"], cx);
@@ -396,6 +407,9 @@ impl GitVolt {
         err: GbError,
         cx: &mut Context<Self>,
     ) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == w.ctx.repo) {
+            tab.head_watch = None;
+        }
         if let Some(ssh) = ssh_switches(&err) {
             switched.extend(ssh.iter().cloned());
             self.switch_to_ssh(

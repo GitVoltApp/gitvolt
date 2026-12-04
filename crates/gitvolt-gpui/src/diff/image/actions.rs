@@ -5,11 +5,30 @@ use super::state::{ImageDrag, ImageView, Mode, image_key};
 use super::{AMPLIFY_MAX, ZOOM_STEPS, slider_frac};
 use crate::app::GitVolt;
 use crate::diff::view::ViewKind;
+use crate::ui::menu::MenuRow;
 use gpui::prelude::*;
 use gpui::*;
 use std::sync::Arc;
 
 impl GitVolt {
+    /// The image's right-click menu: Copy Image, or Copy Old and New Image with the side pressed first.
+    pub(super) fn image_menu(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(d) = self.tabs.get(self.active).and_then(|t| t.diff.as_ref()) else { return };
+        let Some(img) = d.image.as_ref() else { return };
+        let rows: Vec<MenuRow> = img
+            .copy_choices(d.view == ViewKind::File, e.position.x.as_f32())
+            .into_iter()
+            .map(|(id, label, image)| {
+                MenuRow::action(id, label, "copy", format!("{label} to the clipboard as a PNG"), move |_, cx| {
+                    crate::lightbox::copy_png(image.clone(), cx)
+                })
+            })
+            .collect();
+        if !rows.is_empty() {
+            crate::ui::menu::open_context(rows, e.position, window, cx);
+        }
+    }
+
     pub(crate) fn with_image(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut ImageView, bool)) {
         self.with_diff(cx, |d| {
             let file = d.view == ViewKind::File;

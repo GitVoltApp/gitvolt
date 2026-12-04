@@ -26,7 +26,8 @@ pub(crate) struct Commit {
     email: String,
     /// The committed date, in unix seconds: shown in the date setting's form when drawn (`DateText`).
     date: i64,
-    pub(super) co_authors: Vec<SharedString>,
+    /// Each `Co-authored-by:` trailer's name and email.
+    pub(super) co_authors: Vec<(SharedString, String)>,
     pub(crate) summary: SharedString,
     body: Vec<SharedString>,
     signed: bool,
@@ -225,6 +226,16 @@ impl GitVolt {
     }
 }
 
+impl Commit {
+    /// Its whole message: the summary and the body's lines.
+    pub(crate) fn message(&self) -> String {
+        std::iter::once(self.summary.to_string())
+            .chain(self.body.iter().map(|l| l.to_string()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
 pub(super) fn commit_of(details: &Value, message: &Value) -> Commit {
     let short = |s: &str| s.chars().take(SHORT_SHA).collect::<String>();
     let (who, by) = (&details["author"], &details["committer"]);
@@ -253,8 +264,9 @@ pub(super) fn commit_of(details: &Value, message: &Value) -> Commit {
             .as_array()
             .map_or(&[][..], Vec::as_slice)
             .iter()
-            .filter_map(|c| c["name"].as_str())
-            .map(|n| n.to_string().into())
+            .filter_map(|c| {
+                Some((c["name"].as_str()?.to_string().into(), c["email"].as_str().unwrap_or_default().to_string()))
+            })
             .collect(),
         summary: message["summary"].as_str().unwrap_or_default().to_string().into(),
         body: message["body"]
@@ -431,6 +443,8 @@ impl GitVolt {
         let summary = cx.new(|cx| {
             let mut i = crate::ui::input::TextInput::new(cx)
                 .spell_check(true)
+                .placeholder("Summary")
+                .placeholder_color(theme::wip_input_placeholder())
                 .claim_escape()
                 .claim_arrows()
                 .emoji_completion(crate::ui::input::EmojiPick::Glyph);
@@ -441,6 +455,7 @@ impl GitVolt {
             let mut i = crate::ui::input::TextInput::multiline(cx)
                 .spell_check(true)
                 .placeholder("Description")
+                .placeholder_color(theme::wip_input_placeholder())
                 .claim_escape()
                 .claim_arrows()
                 .emoji_completion(crate::ui::input::EmojiPick::Glyph);
@@ -538,8 +553,13 @@ impl GitVolt {
             if let Some(t) = this.tabs.iter_mut().find(|t| t.id == repo) {
                 t.message_edit = None;
             }
+            if older {
+                this.toast_rebase_outcome(out, cx);
+            }
             this.reload(repo, cx);
-            let oid = out["oid"].as_str().or(out["rewritten"].as_str()).map(|s| s.to_string());
+            // The reworded commit, not its old (now unreachable) oid; none when the rebase above it stopped.
+            let oid = out["oid"].as_str().or(out["rewritten"].as_str().filter(|_| out["status"] == "done"));
+            let oid = oid.map(|s| s.to_string());
             if let Some(oid) = oid {
                 this.go_to_commit(oid.into(), cx);
             }
@@ -554,27 +574,18 @@ impl GitVolt {
     }
 }
 
-fn message_editor(e: &MessageEdit, repo: u32, cx: &mut Context<GitVolt>) -> AnyElement {
+fn message_editor(e: &MessageEdit, repo: u32, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
     use crate::ui::controls::{ButtonKind, button};
     let can = !e.busy && !e.summary.read(cx).text().trim().is_empty();
-    let field = |input: Entity<crate::ui::input::TextInput>| {
-        div()
-            .px(px(8.))
-            .py(px(5.))
-            .bg(theme::app_bg())
-            .border_1()
-            .border_color(theme::section_border())
-            .rounded(px(4.))
-            .child(input)
-    };
+    // The commit box's one text box; the description from two lines, growing to eight (`.head-message-editor`).
+    let rows = crate::commit_box::grown_rows(e.body.read(cx), 2, 8);
     div()
         .flex()
         .flex_col()
         .gap(px(6.))
         .mb(px(8.))
         .p(px(2.))
-        .child(field(e.summary.clone()))
-        .child(field(e.body.clone()).min_h(px(46.)))
+        .child(crate::commit_box::message_fields(&e.summary, &e.body, rows, window, cx))
         .when_some(e.upstream.clone(), |d, u| {
             d.child(
                 div()
@@ -621,6 +632,8 @@ pub(super) fn commit_view(
     height: f32,
     edit: Option<(&MessageEdit, u32)>,
     editable: Option<bool>,
+    mr_buttons: Vec<(String, String)>,
+    window: &Window,
     cx: &mut Context<GitVolt>,
 ) -> impl IntoElement + use<> {
     let parents = c.parents.iter().enumerate().map(|(i, p)| {
@@ -683,12 +696,15 @@ pub(super) fn commit_view(
             .child(div().text_color(theme::text_disabled()).child("committed"))
             .child(date_col(Some(c.date), None))
     });
+    // Editing, it takes the editor's whole height, at least its own (the web's `min-height: max-content`): the files
+    // below give way rather than the editor's lines and buttons being cut off.
+    let editing = edit.is_some_and(|(e, _)| e.id == c.full_id.as_ref());
     div()
         .flex()
         .flex_col()
         .flex_none()
-        .h(px(height))
-        .min_h(px(72.))
+        .when(!editing, |d| d.h(px(height)).min_h(px(72.)))
+        .when(editing, |d| d.min_h(px(height.max(72.))))
         .overflow_hidden()
         .px(px(12.))
         .child(
@@ -737,23 +753,26 @@ pub(super) fn commit_view(
                 .child(author)
                 .children(committer)
                 .when(!c.co_authors.is_empty(), |d| {
-                    d.child(div().flex().flex_none().gap(px(6.)).children(c.co_authors.iter().map(|n| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .pr(px(6.))
-                            .pl(px(1.))
-                            .py(px(1.))
-                            .rounded(px(10.))
-                            .bg(theme::panel_bg1())
-                            .child(avatar(n, "", 18.))
-                            .child(n.clone())
+                    d.child(div().flex().flex_none().gap(px(6.)).children(c.co_authors.iter().map(|(n, email)| {
+                        tip(
+                            person_label(n, email),
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .pr(px(6.))
+                                .pl(px(1.))
+                                .py(px(1.))
+                                .rounded(px(10.))
+                                .bg(theme::panel_bg1())
+                                .child(avatar(n, email, 18.))
+                                .child(n.clone()),
+                        )
                     })))
                 }),
         )
         .map(|d| match edit.filter(|(e, _)| e.id == c.full_id.as_ref()) {
-            Some((e, repo)) => d.child(message_editor(e, repo, cx)),
+            Some((e, repo)) => d.child(message_editor(e, repo, window, cx)),
             None => d.child(
                 div()
                     .id("message")
@@ -814,6 +833,29 @@ pub(super) fn commit_view(
                             d.child(div().line_height(px(18.2)).child(body.clone()))
                         }
                         _ => d.children(c.body.iter().map(|l| div().min_h(px(18.2)).child(l.clone()))),
+                    })
+                    // One `Open !12` per MR/PR the message names, opened in the browser (`.mr-buttons`).
+                    .when(!mr_buttons.is_empty(), |d| {
+                        d.child(div().flex().flex_wrap().gap(px(6.)).mt(px(8.)).children(
+                            mr_buttons.into_iter().enumerate().map(|(i, (label, url))| {
+                                div()
+                                    .id(("mr-button", i))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .px(px(8.))
+                                    .py(px(2.))
+                                    .rounded(px(4.))
+                                    .border_1()
+                                    .border_color(theme::section_border())
+                                    .text_color(theme::text_normal())
+                                    .cursor_pointer()
+                                    .hover(|d| d.bg(theme::hover_row()))
+                                    .on_click(cx.listener(move |this, _, _, _| this.forge_open_url(url.clone())))
+                                    .child(icon("git-pull-request", 12., theme::text_normal()))
+                                    .child(label)
+                            }),
+                        ))
                     }),
             ),
         })

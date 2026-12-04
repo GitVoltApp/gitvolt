@@ -398,25 +398,25 @@ pub(crate) fn settings_overlay(
                     .child(search.clone())
                     .when(!empty, |d| {
                         d.child(
-                            div()
-                                .id("settings-search-clear")
-                                .absolute()
-                                .right(px(3.))
-                                .top(px(4.))
-                                .p(px(2.))
-                                .rounded(px(3.))
-                                .cursor_pointer()
-                                .hover(|d| d.bg(theme::hover_row()))
-                                .on_click(move |_, _, cx| {
-                                    w2.update(cx, |v, cx| {
-                                        if let Some(s) = v.settings_ui.search.clone() {
-                                            s.update(cx, |i, cx| i.set_text("", cx));
-                                        }
-                                        cx.notify();
+                            div().absolute().right(px(3.)).top(px(4.)).child(tip(
+                                "Clear filter",
+                                div()
+                                    .id("settings-search-clear")
+                                    .p(px(2.))
+                                    .rounded(px(3.))
+                                    .cursor_pointer()
+                                    .hover(|d| d.bg(theme::hover_row()))
+                                    .on_click(move |_, _, cx| {
+                                        w2.update(cx, |v, cx| {
+                                            if let Some(s) = v.settings_ui.search.clone() {
+                                                s.update(cx, |i, cx| i.set_text("", cx));
+                                            }
+                                            cx.notify();
+                                        })
+                                        .ok();
                                     })
-                                    .ok();
-                                })
-                                .child(icon("x", 12., theme::text_secondary())),
+                                    .child(icon("x", 12., theme::text_secondary())),
+                            )),
                         )
                     }),
             )

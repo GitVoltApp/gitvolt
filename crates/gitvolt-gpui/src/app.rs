@@ -26,7 +26,7 @@ mod tab;
 use bars::resizable_edges;
 pub(crate) use bars::{hamburger, icon};
 use bars::{resize_handles, status_bar, tab_bar, text_drag_listener, toolbar};
-pub(crate) use tab::{OpenAs, Tab};
+pub(crate) use tab::{HeadWatch, OpenAs, Tab};
 
 actions!(
     gitvolt,
@@ -35,11 +35,19 @@ actions!(
 
 pub(crate) const TITLE_H: f32 = 30.;
 pub(crate) const TAB_H: f32 = 34.;
+
+/// The update state, Install's running, its outcome, the install kind, About's failed check.
+pub(crate) type UpdateMirror = (serde_json::Value, bool, serde_json::Value, String, Option<String>);
 const TOOLBAR_H: f32 = 44.;
 const STATUS_H: f32 = 22.;
 const RESIZE: f32 = 6.;
 pub(crate) const MONO_FONT: &str = "Noto Sans Mono";
-pub(crate) const GRAPH_LIMIT: u32 = 2000;
+const GRAPH_LIMIT: u32 = 2000;
+
+/// The "Commits loaded in the graph" setting: how many a graph reads, and each Load older's step.
+pub(crate) fn commit_limit(settings: &serde_json::Value) -> u32 {
+    settings["commitLimit"].as_u64().map_or(GRAPH_LIMIT, |n| n.clamp(1, 50_000) as u32)
+}
 
 /// A tab's id: the core's repository id, with which of that repository's tabs it is above it. The first tab on a
 /// repository is plainly its id. What goes to the core goes through `core_repo`; an event from it goes to every tab on it.
@@ -97,7 +105,9 @@ pub(crate) struct GitVolt {
     /// How this GitVolt was installed (`AppInfo`'s `installKind`): what Install and restart does.
     pub(crate) install_kind: String,
     /// What the update dialog shows, copied before each frame: the dialog draws while this view does, and can't read it then.
-    pub(crate) update_mirror: Rc<std::cell::RefCell<(serde_json::Value, bool, serde_json::Value, String)>>,
+    pub(crate) update_mirror: Rc<std::cell::RefCell<UpdateMirror>>,
+    /// About's last Check for updates failed: why, until the next check.
+    pub(crate) update_check_error: Option<String>,
     /// Git can't be run, or is too old: nothing works, and this says why (`GitTooOldScreen`).
     pub(crate) git_problem: Option<(bool, SharedString)>,
     /// Retry's check is running: the screen stays, its button off (`GitTooOldScreen`'s `busy`).
@@ -217,6 +227,8 @@ pub(crate) struct GitVolt {
     pub(crate) sync_mode: crate::sync::SyncMode,
     /// The activity log's own state.
     pub(crate) activity: crate::feedback::ActivityUi,
+    /// The perf overlay, while it's on.
+    pub(crate) perf: Option<crate::feedback::perf::Perf>,
     /// The credential prompt on screen.
     pub(crate) auth_shown: Option<u64>,
     /// Repos whose last fetch failed: a background failure reaches the bell only when it starts.
@@ -244,6 +256,7 @@ impl GitVolt {
             Some(Rc::new(move |k, window, cx| weak.update(cx, |v, cx| v.app_key(k, window, cx)).unwrap_or(false)));
         Self {
             update_mirror: Default::default(),
+            update_check_error: None,
             update_running: false,
             update_outcome: serde_json::Value::Null,
             install_kind: "none".into(),
@@ -276,6 +289,7 @@ impl GitVolt {
             window_width: 1600.,
             window_height: 900.,
             activity_shown: Default::default(),
+            perf: None,
             merge_asides: HashMap::new(),
             merge_aborting: HashSet::new(),
             api,
@@ -596,8 +610,13 @@ impl Render for GitVolt {
                 }
             }
         }
-        *self.update_mirror.borrow_mut() =
-            (self.update_state.clone(), self.update_running, self.update_outcome.clone(), self.install_kind.clone());
+        *self.update_mirror.borrow_mut() = (
+            self.update_state.clone(),
+            self.update_running,
+            self.update_outcome.clone(),
+            self.install_kind.clone(),
+            self.update_check_error.clone(),
+        );
         let submit_popover = crate::forge::review::zones::submit_popover(self, window, cx);
         let tab = self.tabs.get(self.active);
         let strip = tab.filter(|_| folded && !no_sidebar).map(|t| narrow_strip(t, cx));
@@ -683,7 +702,8 @@ impl Render for GitVolt {
             .track_focus(&self.focus)
             // A press anywhere takes the keyboard from a panel edge (one on the edge gives it back), as a click
             // elsewhere blurs it in the web UI: a press on a row may stop before the window's own focus.
-            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+            .capture_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                this.reveal_press_away(e.position, cx);
                 // A press elsewhere takes the keyboard from the strip and the sidebar; a tab's, a chip's or a row's own click
                 // gives it back.
                 this.strip_keys_off();
@@ -857,6 +877,7 @@ impl Render for GitVolt {
             .children(self.flyout_ring(cx))
             .child(text_drag_listener(cx))
             .children(overlays)
+            .children(crate::feedback::perf::overlay(self, cx))
             .children(resize_handles(window))
             .into_any_element()
     }
@@ -1082,5 +1103,46 @@ pub(crate) mod tests {
         assert!(older(&mut cx), "nothing past it");
         cx.simulate_keystrokes("up");
         assert_eq!((selected(&window, &mut cx), older(&mut cx)), (Some(4), false), "↑: the rows, as they were");
+    }
+
+    #[gpui::test]
+    fn load_older_steps_by_the_commit_limit_setting(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = with_rows(cx, 5);
+        let limits = window
+            .update(&mut cx, |v, _, cx| {
+                let repo = v.tabs[0].id;
+                let before = v.graph_limit(repo);
+                v.settings = serde_json::json!({ "commitLimit": 300 });
+                let setting = v.graph_limit(repo);
+                v.load_older(repo, cx);
+                let once = v.graph_limit(repo);
+                v.load_older(repo, cx);
+                (before, setting, once, v.graph_limit(repo))
+            })
+            .unwrap();
+        assert_eq!(limits, (2000, 300, 600, 900), "the setting, then a step of it per Load older");
+    }
+
+    #[gpui::test]
+    fn a_write_watches_head_until_it_succeeds_and_a_failure_drops_it(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = with_rows(cx, 5);
+        let watch = |cx: &mut VisualTestContext| {
+            window.read_with(cx, |v, _| v.tabs[0].head_watch.as_ref().map(|w| w.done)).unwrap()
+        };
+        let send = |cx: &mut VisualTestContext| {
+            window
+                .update(cx, |v, _, cx| {
+                    let ctx = v.write_ctx().unwrap();
+                    v.write(crate::write::Write::new(&ctx, |_| serde_json::json!({})), cx);
+                })
+                .unwrap()
+        };
+        send(&mut cx);
+        assert_eq!(watch(&mut cx), Some(false), "running: no graph reveals yet");
+        window.update(&mut cx, |v, _, cx| v.answer_write(Ok(serde_json::json!({})), cx)).unwrap();
+        assert_eq!(watch(&mut cx), Some(true), "done: the next graph that moved HEAD reveals it");
+        send(&mut cx);
+        window.update(&mut cx, |v, _, cx| v.answer_write(Err(gitvolt_core::error::GbError::other("no")), cx)).unwrap();
+        assert_eq!(watch(&mut cx), None);
     }
 }

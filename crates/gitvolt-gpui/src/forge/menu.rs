@@ -54,7 +54,7 @@ fn copy_link_variant(tooltip: String, url: String) -> Variant {
 
 impl GitVolt {
     /// A link through the core, which opens only `http`, `https` and `mailto`.
-    pub(super) fn forge_open_url(&self, url: String) {
+    pub(crate) fn forge_open_url(&self, url: String) {
         let api = self.api.clone();
         self.rt.spawn(async move { api.dispatch(gitvolt_core::api::Request::OpenUrl { url }).await });
     }
@@ -266,6 +266,20 @@ impl GitVolt {
         rows
     }
 
+    /// The details panel's `Open !12` buttons under a commit's message (`mergeRequestButtons`): one per MR/PR it names
+    /// on this repository's forge, its label and URL, in the message's order.
+    pub(crate) fn message_mr_buttons(&self, message: &str) -> Vec<(String, String)> {
+        let Some((_, f)) = self.forge_of(None) else { return Vec::new() };
+        let mut out: Vec<(String, String)> = Vec::new();
+        for label in gitvolt_graph::parse_message_refs(message) {
+            let Some(url) = urls::mr_ref_url(&label, &f) else { continue };
+            if !out.iter().any(|(_, u)| *u == url) {
+                out.push((format!("Open {label}"), url));
+            }
+        }
+        out
+    }
+
     /// `Create merge request…`: a local branch with none open yet.
     pub(crate) fn create_mr_rows(&self, branch: Option<&Chip>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(c) = branch.filter(|c| c.local) else { return Vec::new() };
@@ -340,23 +354,16 @@ impl GitVolt {
     /// A tag's page.
     pub(crate) fn tag_forge_rows(&self, tag: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some((_, f)) = self.forge_of(None) else { return Vec::new() };
-        vec![simple_row(
-            "tag.forgeLink",
-            urls::branch_url(&f, tag),
-            &format!("the tag's page on {}", forge_name(f.kind)),
-            this,
-        )]
+        let what = format!("the tag's page on {}", forge_name(f.kind));
+        vec![simple_row("tag.forgeLink", urls::branch_url(&f, tag), &what, &what, this)]
     }
 
     /// A remote's project page, and "Use as the main remote".
     pub(crate) fn remote_forge_rows(&self, remote: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some((t, f)) = self.forge_of(Some(remote)) else { return Vec::new() };
-        let mut rows = vec![simple_row(
-            "sidebar.forgeLink",
-            urls::repo_url(&f),
-            &format!("the project on {}", forge_name(f.kind)),
-            this,
-        )];
+        let what = format!("the project on {}", forge_name(f.kind));
+        let mut rows =
+            vec![simple_row("sidebar.forgeLink", urls::repo_url(&f), &format!("the link to {what}"), &what, this)];
         let on = t.forge.target_chosen && t.forge.target.as_deref() == Some(remote);
         let tip = if on {
             "The main remote: click to go back to Automatic".to_string()
@@ -531,14 +538,15 @@ fn icon_variant(
     }
 }
 
-fn simple_row(id: &'static str, url: String, what: &str, this: &WeakEntity<GitVolt>) -> MenuRow {
+/// `Forge link`: copies `copied`, and its Open opens `opened` in the browser.
+fn simple_row(id: &'static str, url: String, copied: &str, opened: &str, this: &WeakEntity<GitVolt>) -> MenuRow {
     let open = icon_variant(
         "open",
         "square-arrow-out-up-right",
-        format!("Open {what} in the browser"),
+        format!("Open {opened} in the browser"),
         open_run(this, url.clone()),
     );
-    MenuRow::action(id, "Forge link", "external-link", format!("Copy {what}"), copy_link(this, url))
+    MenuRow::action(id, "Forge link", "external-link", format!("Copy {copied}"), copy_link(this, url))
         .variants(vec![open], None)
 }
 
@@ -572,5 +580,29 @@ mod tests {
         assert_eq!(vcx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some(m.web_url.as_str()));
         // The existing `Copy link | Open` row stays.
         assert!(action(&rows, "mr.copyLink").is_some());
+    }
+
+    #[gpui::test]
+    fn a_messages_merge_requests_are_its_open_buttons_once_each_in_order(cx: &mut TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let buttons = window
+            .update(&mut vcx, |v, _, _| {
+                v.tabs[0].info = serde_json::json!({ "remotes": [
+                    { "name": "origin", "host": "gitlab.example.com", "hostKind": "gitlab", "path": "g/p" }
+                ] });
+                v.message_mr_buttons("Fix the stake (!7)\n\nFollows other/proj!3 and !7; closes #4.")
+            })
+            .unwrap();
+        assert_eq!(
+            buttons,
+            [
+                ("Open !7".to_string(), "https://gitlab.example.com/g/p/-/merge_requests/7".to_string()),
+                (
+                    "Open other/proj!3".to_string(),
+                    "https://gitlab.example.com/other/proj/-/merge_requests/3".to_string()
+                ),
+            ],
+            "GitLab's #4 is an issue: no button"
+        );
     }
 }

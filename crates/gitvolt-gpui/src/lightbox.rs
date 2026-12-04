@@ -124,10 +124,15 @@ fn on_key(e: &KeyDownEvent, window: &mut Window, cx: &mut App) {
 }
 
 fn copy_image(cx: &mut App) {
-    let Some((image, rt)) = Ui::get(cx).lightbox.as_ref().map(|s| (s.item.image.clone(), s.item.rt.clone())) else {
-        return;
-    };
-    let job = rt.spawn_blocking(move || {
+    if let Some(image) = Ui::get(cx).lightbox.as_ref().map(|s| s.item.image.clone()) {
+        copy_png(image, cx);
+    }
+}
+
+/// Puts `image` on the clipboard as a PNG, encoded off the UI thread (clipboards want PNG, whatever the file's format):
+/// the lightbox's Copy, and an image diff's Copy Image.
+pub(crate) fn copy_png(image: Arc<RenderImage>, cx: &mut App) {
+    let job = cx.background_executor().spawn(async move {
         let s = image.size(0);
         let mut bytes = image.as_bytes(0)?.to_vec();
         for px in bytes.as_chunks_mut::<4>().0 {
@@ -139,7 +144,7 @@ fn copy_image(cx: &mut App) {
         Some(out.into_inner())
     });
     cx.spawn(async move |cx| {
-        let made = job.await.ok().flatten();
+        let made: Option<Vec<u8>> = job.await;
         cx.update(|cx| match made {
             Some(bytes) => {
                 cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, bytes)));

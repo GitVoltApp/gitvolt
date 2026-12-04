@@ -449,6 +449,12 @@ impl TextInput {
         self.read_only = on;
     }
 
+    /// A multiline field's rows as it last laid its text out, wrapped at its width; `None` before then, or empty.
+    pub(crate) fn wrapped_lines(&self) -> Option<usize> {
+        let total = self.laid.last().map(|l| l.y + l.line.size(self.line_h).height)?;
+        self.multiline.then(|| (total / self.line_h).round() as usize)
+    }
+
     pub(crate) fn text(&self) -> &str {
         self.buffer.flat()
     }
