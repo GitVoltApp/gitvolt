@@ -78,6 +78,24 @@ impl DiffState {
         Some((a, b))
     }
 
+    /// The selection on the text as it is now: a rebuild (a stage, a save, the watcher) can shorten a line or put a
+    /// character where an end was, and slicing there panicked. Each end goes to its row's last row, and to the character
+    /// boundary at or before it.
+    pub(crate) fn snap_selection(&mut self) {
+        let (Some(data), Some(mut sel)) = (self.data.clone(), self.selection) else { return };
+        if self.rows.is_empty() {
+            self.selection = None;
+            return;
+        }
+        let split = self.mode == Mode::Split;
+        for p in [&mut sel.anchor, &mut sel.head] {
+            p.row = p.row.min(self.rows.len() - 1);
+            let text = row_line(&data, &self.rows[p.row], split, sel.old_side).map_or("", |l| l.text.as_ref());
+            p.byte = crate::diff::model::floor_boundary(text, p.byte);
+        }
+        self.selection = Some(sel);
+    }
+
     pub(crate) fn selected_text(&self) -> Option<String> {
         if self.shows_table() {
             return self.table_selected_text();

@@ -216,12 +216,47 @@ fn state(old: &str, new: &str) -> DiffState {
 }
 
 #[test]
+fn stale_spans_never_end_a_run_inside_a_character() {
+    // Colours from the text before a stage: one span ends inside the "×" now, another overlaps it.
+    let font = mono();
+    let text = "  // at 3× scale";
+    let spans = [
+        Span { start: 2, end: 9, color: 1, font: 0 },
+        Span { start: 7, end: 12, color: 2, font: 0 },
+        Span { start: 30, end: 40, color: 3, font: 0 },
+    ];
+    let r = runs(text, &spans, &font);
+    assert_eq!(r.iter().map(|x| x.len).sum::<usize>(), text.len(), "the runs cover the line exactly");
+    let mut at = 0;
+    for x in &r {
+        at += x.len;
+        assert!(text.is_char_boundary(at), "a run ends at byte {at}, inside a character");
+    }
+}
+
+#[test]
 fn runs_cover_the_whole_line_with_the_default_colour_in_the_gaps() {
     let font = mono();
     let spans = [Span { start: 2, end: 4, color: 0x123456, font: 0 }];
     let r = runs("abcdef", &spans, &font);
     assert_eq!(r.iter().map(|x| x.len).collect::<Vec<_>>(), [2, 2, 2]);
     assert_eq!(runs("abc", &[], &font).iter().map(|x| x.len).sum::<usize>(), 3);
+}
+
+#[test]
+fn a_selection_end_inside_a_character_copies_up_to_it() {
+    // An end can land inside one when the text changed under it (the editable side's selection follows its buffer).
+    let mut d = state("one\nabcdef\nthree", "one\nabcde×\nthree");
+    d.selection =
+        Some(Selection { anchor: TextPos { row: 2, byte: 0 }, head: TextPos { row: 2, byte: 6 }, old_side: false });
+    assert_eq!(d.selected_text().as_deref(), Some("abcde"), "back to the boundary before the ×");
+    d.snap_selection();
+    assert_eq!(d.selection.map(|s| s.head.byte), Some(5));
+    // Rows that are gone go to the last one.
+    d.selection =
+        Some(Selection { anchor: TextPos { row: 40, byte: 9 }, head: TextPos { row: 2, byte: 6 }, old_side: false });
+    d.snap_selection();
+    assert!(d.selection.is_some_and(|s| s.anchor.row < d.rows.len()));
 }
 
 #[test]

@@ -148,6 +148,7 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let warning = o.warning;
     // Warnings and anything that invites input show at the top; plain notices at the bottom.
     let top = warning || !o.actions.is_empty();
+    let has_detail = o.detail.is_some();
     let body = div()
         .id("toast")
         .occlude()
@@ -202,8 +203,11 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let row = div().absolute().left_0().right_0().bottom(px(24.)).flex().justify_center().child(body);
         return Some(row.into_any_element());
     }
-    // Centred, as the bottom one; its place known once it's measured, against the title bars as they're laid out.
-    let body = body.max_w(px(720f32.min(window.viewport_size().width.as_f32())));
+    // Centred, as the bottom one; its place known once it's measured, against the title bars as they're laid out. With a
+    // detail line it's as wide as it may be: a box sized to its content measured its wrapped rows as one, and the
+    // detail and the actions after a wrap drew past its bottom.
+    let widest = px(720f32.min(window.viewport_size().width.as_f32()));
+    let body = if has_detail { body.w(widest) } else { body.max_w(widest) };
     let placed = super::place::placed(body, |size, viewport, cx| {
         let (w, vw) = (size.width.as_f32(), viewport.width.as_f32());
         let left = ((vw - w) / 2.).max(0.);

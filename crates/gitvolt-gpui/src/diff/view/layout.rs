@@ -273,6 +273,7 @@ impl DiffState {
         self.notice = None;
         self.source_building = false;
         self.relayout();
+        self.snap_selection();
     }
 
     /// A long file's text while its lines are still being compared: shown from its top, its first change revealed once its
@@ -281,12 +282,14 @@ impl DiffState {
         self.data = Some(data);
         self.notice = None;
         self.relayout();
+        self.snap_selection();
     }
 
     pub(crate) fn set_data(&mut self, data: Arc<DiffData>) {
         self.data = Some(data);
         self.notice = None;
         self.relayout();
+        self.snap_selection();
         // As Monaco: a diff opens with its first change in the middle.
         self.reveal_first = !std::mem::take(&mut self.restored);
     }

@@ -17,6 +17,15 @@ const CONTEXT_LINES: usize = 3;
 const MIN_HIDDEN: usize = 3;
 const LINE_DIFF_LIMIT: Duration = Duration::from_secs(3);
 
+/// `i` within `s` and on a character boundary: the boundary at or before it.
+pub(crate) fn floor_boundary(s: &str, i: usize) -> usize {
+    let mut i = i.min(s.len());
+    while !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
 /// One line as drawn: tabs expanded. Spans and marks are byte offsets into `text`.
 #[derive(Clone)]
 pub(crate) struct Line {
@@ -101,6 +110,8 @@ impl Line {
     /// The file's own text of display bytes `from..to`: each tab's spaces a tab again, as copying gives it.
     pub(crate) fn raw_text(&self, from: usize, to: usize) -> String {
         let len = self.text.len();
+        // On character boundaries whatever it's asked: a selection kept across a rebuild can land inside one.
+        let (from, to) = (floor_boundary(&self.text, from), floor_boundary(&self.text, to));
         let (from, to) = (from.min(len), to.min(len).max(from.min(len)));
         let mut out = String::with_capacity(to - from);
         let mut at = from;

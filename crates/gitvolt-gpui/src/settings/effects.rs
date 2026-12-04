@@ -31,6 +31,41 @@ impl GitVolt {
         .detach();
     }
 
+    /// The last run's crash, said once (`logging::take_crash`): what and where, the log to share and the folder it's in.
+    pub(crate) fn show_last_crash(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = gitvolt_core::paths::cache_base().map(|c| c.join(crate::APP_DIR).join("logs")) else { return };
+        let Some(crash) = gitvolt_core::logging::take_crash(&dir) else { return };
+        let details =
+            format!("GitVolt {} quit unexpectedly at {}: {}", crate::APP_VERSION, crash.location, crash.message);
+        let weak = cx.weak_entity();
+        let actions = vec![
+            crate::ui::toast::ToastAction {
+                label: "Open logs folder".into(),
+                run: std::rc::Rc::new(move |_, cx| {
+                    weak.update(cx, |v, cx| v.open_logs_folder(cx)).ok();
+                }),
+            },
+            crate::ui::toast::ToastAction {
+                label: "Copy details".into(),
+                run: std::rc::Rc::new(move |_, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(details.clone()));
+                    crate::ui::toast::show("Copied", cx);
+                }),
+            },
+        ];
+        crate::ui::toast::show_with(
+            "GitVolt quit unexpectedly last time. Its log says what happened: sharing it helps fix it.",
+            crate::ui::toast::Options {
+                actions,
+                sticky: true,
+                error: true,
+                detail: Some(crash.message.into()),
+                ..Default::default()
+            },
+            cx,
+        );
+    }
+
     /// On showing the page, when the tab or the extra config changes (web: `gitIdentity`).
     pub(super) fn read_git_identity(&mut self, cx: &mut Context<Self>) {
         if cfg!(test) {

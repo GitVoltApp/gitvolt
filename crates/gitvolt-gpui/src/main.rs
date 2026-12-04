@@ -514,6 +514,7 @@ fn main() {
                     v.load_layout();
                     v.load_drafts();
                     v.listen(cx);
+                    v.show_last_crash(cx);
                     crate::chrome::read_title_clicks();
                     cx.observe_window_activation(window, |this, window, cx| {
                         if window.is_window_active() {

@@ -167,3 +167,20 @@ fn default_dir_is_under_the_cache_dir() {
     assert_eq!(default_log_dir(), crate::paths::cache_dir().join("logs"));
     assert!(default_log_dir().ends_with(std::path::Path::new(crate::paths::APP_DIR).join("logs")));
 }
+
+#[test]
+fn a_crash_is_read_once_redacted_and_its_file_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(CRASH_FILE_NAME);
+    write_crash(
+        &file,
+        "src/diff.rs:12:3",
+        "end byte index 31 is not a char boundary; token ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+    );
+    let crash = take_crash(dir.path()).expect("the crash");
+    assert_eq!(crash.location, "src/diff.rs:12:3");
+    assert!(crash.message.starts_with("end byte index 31"));
+    assert!(!crash.message.contains("ghp_abcdefghijklmnopqrstuvwxyz0123456789"), "redacted as the log is");
+    assert!(!file.exists());
+    assert_eq!(take_crash(dir.path()), None, "said once");
+}

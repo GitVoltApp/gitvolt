@@ -44,12 +44,17 @@ fn run(len: usize, base: &Font, color: Hsla, flags: u8) -> TextRun {
     TextRun { len, font, color, background_color: None, underline, strikethrough: None }
 }
 
+/// A line's text runs from its colour spans. The spans can be a frame stale (colours catch up after the text changes: a
+/// stage, a keystroke), so each boundary goes to a character boundary and overlaps are dropped: a run ending inside a
+/// character panicked the text system.
 pub(crate) fn runs(text: &str, spans: &[Span], base: &Font) -> Vec<TextRun> {
+    use crate::diff::model::floor_boundary;
     let text_color = theme::editor().foreground;
     let mut out = Vec::with_capacity(spans.len() + 1);
     let mut at = 0usize;
     for s in spans {
-        let (start, end) = ((s.start as usize).min(text.len()), (s.end as usize).min(text.len()));
+        let start = floor_boundary(text, s.start as usize).max(at);
+        let end = floor_boundary(text, s.end as usize);
         if start > at {
             out.push(run(start - at, base, text_color, 0));
         }

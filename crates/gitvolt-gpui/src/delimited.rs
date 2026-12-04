@@ -97,7 +97,10 @@ fn parse_delimited(text: &str, delimiter: u8, max_rows: usize) -> Vec<Vec<String
     };
     let mut row = Vec::new();
     loop {
-        let field = if b[i] == b'"' {
+        // A delimiter that ends the text leaves an empty last field.
+        let field = if i >= n {
+            String::new()
+        } else if b[i] == b'"' {
             let mut out = String::new();
             i += 1;
             let mut from = i;
@@ -1043,6 +1046,9 @@ mod tests {
         );
         assert_eq!(cells("a,b\"c,\"d\"e", b','), [vec!["a", "b\"c", "de"]], "lenient where real files are");
         assert_eq!(cells("\"open", b','), [vec!["open"]], "an unclosed quote runs to the end");
+        assert_eq!(cells("a,b,", b','), [vec!["a", "b", ""]], "a delimiter at the very end is an empty cell");
+        assert_eq!(cells(",", b','), [vec!["", ""]]);
+        assert_eq!(cells("a\t\"b\"\t", b'\t'), [vec!["a", "b", ""]]);
         assert!(cells("", b',').is_empty());
         assert_eq!(parse_delimited("1\n2\n3\n", b',', 2).len(), 2, "stops at its rows");
     }

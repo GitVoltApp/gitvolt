@@ -6,7 +6,7 @@
 use crate::error::GbError;
 use crate::log::{STDERR_LOG_LIMIT, truncate_utf8};
 use crate::redact::redact;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use tracing_appender::non_blocking::WorkerGuard;
@@ -220,6 +220,7 @@ pub fn init_console_fallback() {
 pub fn init(dir: &Path, debug: bool, also_console: bool) -> Result<Logging, GbError> {
     let (subscriber, logging) = build(dir, debug, also_console)?;
     subscriber.try_init().map_err(|e| GbError::other(format!("logging init: {e}")))?;
+    let _ = CRASH_FILE.set(dir.join(CRASH_FILE_NAME));
     install_panic_hook();
     Ok(logging)
 }
@@ -236,12 +237,48 @@ pub fn install_panic_hook() {
         let location = info.location().map(|l| l.to_string()).unwrap_or_default();
         let text = panic_text(info.payload());
         tracing::error!(target: "gitvolt_core::panic", location = %location, "panic: {text}\n{backtrace}");
+        // The UI's thread: the app is going down, so the next start says so (`take_crash`). A request's panic is caught
+        // and answered as an error (`api::catch_panics`), and the app goes on.
+        if std::thread::current().name() == Some("main")
+            && let Some(file) = CRASH_FILE.get()
+        {
+            write_crash(file, &location, &text);
+        }
         if cfg!(debug_assertions) {
             previous(info);
         } else {
             eprintln!("{}", panic_stderr_line(&location, &text));
         }
     }));
+}
+
+/// Where a crash of the UI's thread is written, beside the logs, for the next start to show.
+static CRASH_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+pub const CRASH_FILE_NAME: &str = "last-crash.json";
+
+/// The last crash: when, where and what, redacted as the log is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Crash {
+    pub at_ms: u64,
+    pub location: String,
+    pub message: String,
+}
+
+fn write_crash(file: &Path, location: &str, text: &str) {
+    let at_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let crash = Crash { at_ms, location: redact(location), message: redact(truncate_utf8(text, 1000)) };
+    if let Ok(json) = serde_json::to_vec(&crash) {
+        let _ = std::fs::write(file, json);
+    }
+}
+
+/// The crash the last run left in `dir`, read once: the file goes with it.
+pub fn take_crash(dir: &Path) -> Option<Crash> {
+    let file = dir.join(CRASH_FILE_NAME);
+    let bytes = std::fs::read(&file).ok()?;
+    let _ = std::fs::remove_file(&file);
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// The stderr line a release build prints for a panic: redacted like every log line.
