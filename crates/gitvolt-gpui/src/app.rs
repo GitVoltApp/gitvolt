@@ -931,7 +931,7 @@ impl Render for GitVolt {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
                     this.publish_selection(cx);
-                    this.end_merge_drag();
+                    this.end_merge_drag(cx);
                     this.end_split_drag();
                     this.end_rebase_drag(cx);
                     this.end_side_drag(cx);
@@ -962,7 +962,7 @@ impl Render for GitVolt {
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    this.end_merge_drag();
+                    this.end_merge_drag(cx);
                     this.end_split_drag();
                     this.end_rebase_drag(cx);
                     this.end_side_drag(cx);

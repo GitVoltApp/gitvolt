@@ -7,6 +7,7 @@ use super::{FOLD_W, MINIMAP_LINE, MINIMAP_MAX, RULER_W, SCROLLBAR_W};
 use crate::app::GitVolt;
 use crate::diff::model::{Same, Slider, mark_span, minimap_slider, scroll_held, slider_of};
 use crate::theme;
+use crate::ui::scrollbar::{minimap_slider_colour, pointer_on, thumb_colour};
 use gpui::prelude::*;
 use gpui::*;
 use std::cell::Cell;
@@ -25,6 +26,11 @@ impl DiffState {
         } else {
             slider_of(visible, content, self.scroll, strip)
         }
+    }
+
+    /// A strip's slider is held: the minimap's, or the ruler's or scrollbar's.
+    pub(crate) fn slider_held(&self, minimap: bool) -> bool {
+        self.drag == Drag::Ruler && self.strip_held.is_some_and(|h| h.2 == minimap)
     }
 
     /// The minimap's first row: `MinimapLayout`'s start line, so the slider lies over the lines it stands for.
@@ -101,27 +107,17 @@ pub(crate) fn strip_drag(view: WeakEntity<GitVolt>, window: &mut Window) {
     });
 }
 
-/// A slider's colour: Monaco's on hover and while it's held.
-fn slider_tint(diff_hover: bool, held: bool) -> Hsla {
-    if diff_hover || held { theme::scroll_thumb_hover() } else { theme::scroll_thumb() }
-}
-
 /// The overview ruler: each change's place in the file, and the viewport.
 pub(super) fn ruler(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
     let marks = diff.ruler.clone();
     let cache = diff.ruler_cache.clone();
     let layout = diff.layout.clone();
     let scroll = diff.scroll;
-    let tint = slider_tint(diff.ruler_hover, diff.drag == Drag::Ruler);
+    let held = diff.slider_held(false);
     let cell = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let paint_cell = cell.clone();
     let view = cx.weak_entity();
-    let bar = div()
-        .id("diff-ruler")
-        .flex_none()
-        .w(px(RULER_W))
-        .h_full()
-        .on_hover(cx.listener(|this, on: &bool, _, cx| this.with_diff(cx, |d| d.ruler_hover = *on)));
+    let bar = div().id("diff-ruler").flex_none().w(px(RULER_W)).h_full();
     strip_events(bar, cell, false, cx).child(
         canvas(
             |_, _, _| {},
@@ -154,10 +150,9 @@ pub(super) fn ruler(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoEle
                     ));
                 }
                 if let Some(s) = slider_of(layout.height, total, scroll, strip) {
-                    window.paint_quad(fill(
-                        Bounds::new(point(b.origin.x, b.origin.y + px(s.top)), size(b.size.width, px(s.height))),
-                        tint,
-                    ));
+                    let at = Bounds::new(point(b.origin.x, b.origin.y + px(s.top)), size(b.size.width, px(s.height)));
+                    let colour = thumb_colour(pointer_on(at, window), held);
+                    window.paint_quad(fill(at, colour));
                 }
             },
         )
@@ -167,7 +162,8 @@ pub(super) fn ruler(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoEle
 
 /// File View's strip: the file in small, each character a pixel wide, and the viewport over it.
 pub(super) fn minimap(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
-    let hover = diff.minimap_hover || diff.strip_held.is_some_and(|h| h.2);
+    let held = diff.slider_held(true);
+    let hover = diff.minimap_hover || held;
     let (data, hl, rows, layout, scroll) =
         (diff.data.clone(), diff.highlight.clone(), diff.rows.clone(), diff.layout.clone(), diff.scroll);
     let cell = Rc::new(Cell::new(Bounds::<Pixels>::default()));
@@ -240,13 +236,12 @@ pub(super) fn minimap(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -
                 });
                 // Monaco's `showSlider: mouseover`.
                 if hover {
-                    window.paint_quad(fill(
-                        Bounds::new(
-                            point(b.origin.x, b.origin.y + px(slider.top)),
-                            size(b.size.width, px(slider.height)),
-                        ),
-                        theme::scroll_thumb(),
-                    ));
+                    let at = Bounds::new(
+                        point(b.origin.x, b.origin.y + px(slider.top)),
+                        size(b.size.width, px(slider.height)),
+                    );
+                    let colour = minimap_slider_colour(pointer_on(at, window), held);
+                    window.paint_quad(fill(at, colour));
                 }
             },
         )
@@ -257,16 +252,11 @@ pub(super) fn minimap(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -
 /// File View's scrollbar: a thumb, with no track.
 pub(super) fn scrollbar(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
     let (layout, scroll) = (diff.layout.clone(), diff.scroll);
-    let tint = slider_tint(diff.ruler_hover, diff.drag == Drag::Ruler);
+    let held = diff.slider_held(false);
     let cell = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let paint_cell = cell.clone();
     let view = cx.weak_entity();
-    let bar = div()
-        .id("diff-scrollbar")
-        .flex_none()
-        .w(px(SCROLLBAR_W))
-        .h_full()
-        .on_hover(cx.listener(|this, on: &bool, _, cx| this.with_diff(cx, |d| d.ruler_hover = *on)));
+    let bar = div().id("diff-scrollbar").flex_none().w(px(SCROLLBAR_W)).h_full();
     strip_events(bar, cell, false, cx).child(
         canvas(
             |_, _, _| {},
@@ -276,10 +266,9 @@ pub(super) fn scrollbar(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl Int
                 let Some(s) = slider_of(layout.height, layout.total().max(1.), scroll, b.size.height.as_f32()) else {
                     return;
                 };
-                window.paint_quad(fill(
-                    Bounds::new(point(b.origin.x, b.origin.y + px(s.top)), size(b.size.width, px(s.height))),
-                    tint,
-                ));
+                let at = Bounds::new(point(b.origin.x, b.origin.y + px(s.top)), size(b.size.width, px(s.height)));
+                let colour = thumb_colour(pointer_on(at, window), held);
+                window.paint_quad(fill(at, colour));
             },
         )
         .size_full(),

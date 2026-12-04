@@ -310,6 +310,47 @@ fn a_panes_caret_takes_monacos_keys_and_clicks(cx: &mut TestAppContext) {
     assert_eq!(caret(&mut cx), (Some((2, 0)), (4, 3)));
 }
 
+/// A press on the ruler or the minimap holds that one's slider (its thumb stays bright), until it's let go.
+#[gpui::test]
+fn a_press_on_the_ruler_or_the_minimap_holds_its_slider_until_let_go(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+    window
+        .update(&mut cx, |v, _, cx| {
+            let file = crate::details::FileChange {
+                path: "a.rs".into(),
+                old_path: None,
+                status: 'U',
+                additions: None,
+                deletions: None,
+                old: serde_json::Value::Null,
+                new: serde_json::Value::Null,
+                conflict: None,
+                submodule: None,
+                origin: Origin::Wip { worktree: "/w".into(), staged: false },
+            };
+            v.tabs[0].diff = Some(crate::diff::view::DiffState::new(file));
+            v.tabs[0].merge = Some(tool(cx));
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let b = window.read_with(&cx, |v, _| v.tabs[0].merge.as_ref().unwrap().view(0).body.get()).unwrap();
+    let drag = |cx: &mut gpui::VisualTestContext| {
+        window.read_with(cx, |v, _| v.tabs[0].merge.as_ref().unwrap().view(0).drag).unwrap()
+    };
+    let y = b.origin.y + px(20.);
+    for (x, held) in [
+        (b.origin.x + b.size.width - px(RULER_W / 2.), PaneDrag::Strip { minimap: false }),
+        (b.origin.x + b.size.width - px(RULER_W + 4.), PaneDrag::Strip { minimap: true }),
+    ] {
+        cx.simulate_mouse_down(point(x, y), MouseButton::Left, Modifiers::none());
+        assert_eq!(drag(&mut cx), held);
+        cx.simulate_mouse_up(point(x, y), MouseButton::Left, Modifiers::none());
+        assert_eq!(drag(&mut cx), PaneDrag::None);
+    }
+}
+
 /// Delete file, in the prompt for a conflict that isn't text, arms in place first: nothing's sent on the first click.
 #[gpui::test]
 fn delete_file_arms_before_it_resolves(cx: &mut TestAppContext) {

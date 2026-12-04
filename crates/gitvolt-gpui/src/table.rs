@@ -665,7 +665,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
         if wide { list.with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained) } else { list };
     let across = if wide { base_handle.offset().x.as_f32().max(available - total) } else { 0. };
     let find = tab.find.open.then(|| crate::find::find_box(&tab.find, window, cx));
-    let thumb = crate::ui::anchor("graph-scrollbar", scrollbar(tab, cx));
+    let thumb = crate::ui::anchor("graph-scrollbar", scrollbar(tab, this.dragging_scrollbar, cx));
     let reveal =
         tab.reveal.as_ref().map(|r| crate::presets::reveal_panel(tab, r, cols, list_h, tab.revealed.as_deref(), cx));
     div()
@@ -709,7 +709,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
 }
 
 /// The graph's scrollbar: its thumb follows the list; a press or a drag jumps the list there.
-fn scrollbar(tab: &Tab, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+fn scrollbar(tab: &Tab, held: bool, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
     let handle = tab.list.0.borrow().base_handle.clone();
     let press_handle = handle.clone();
     let track_bounds = Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
@@ -762,13 +762,18 @@ fn scrollbar(tab: &Tab, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
                                 this.scroll_to_pointer(e.position.y, bounds.origin.y, bounds.size.height, cx);
                             } else {
                                 this.dragging_scrollbar = false;
+                                cx.notify();
                             }
                             cx.stop_propagation();
                         });
                     });
                     window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
                         if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
-                            let _ = up.update(cx, |this, _| this.dragging_scrollbar = false);
+                            let _ = up.update(cx, |this, cx| {
+                                if std::mem::take(&mut this.dragging_scrollbar) {
+                                    cx.notify();
+                                }
+                            });
                         }
                     });
                     let max = handle.max_offset().y;
@@ -787,14 +792,8 @@ fn scrollbar(tab: &Tab, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
                         point(bounds.origin.x + px(2.), bounds.origin.y + px(top)),
                         size(px(6.), px(thumb)),
                     );
-                    window.paint_quad(quad(
-                        b,
-                        px(3.),
-                        theme::control_hover_bg(),
-                        px(0.),
-                        transparent_black(),
-                        BorderStyle::default(),
-                    ));
+                    let colour = crate::ui::scrollbar::thumb_colour(crate::ui::scrollbar::pointer_on(b, window), held);
+                    window.paint_quad(quad(b, px(3.), colour, px(0.), transparent_black(), BorderStyle::default()));
                 },
             )
             .absolute()

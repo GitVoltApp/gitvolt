@@ -275,7 +275,6 @@ pub(crate) struct MdState {
     pub(super) reveal_first_change: bool,
     /// Back/Forward's scroll for a document shown again: held while it's laid out, then let go.
     pub(crate) pending_scroll: Option<f32>,
-    bar_hover: bool,
     /// Each suggestion block's place as the last render put its header's control: left, top, width.
     pub(super) heads_at: Vec<Option<(f32, f32, f32)>>,
     /// Each video's box as the last render laid its player or note over it: slot, left, top, width, height.
@@ -453,7 +452,6 @@ impl MdView {
             pending_anchor: None,
             reveal_first_change: false,
             pending_scroll: None,
-            bar_hover: false,
             heads_at: Vec::new(),
             videos_at: Vec::new(),
             marks: Rc::default(),

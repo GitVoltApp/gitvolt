@@ -387,7 +387,7 @@ fn paint_side(
 
 /// The view's one vertical scrollbar, at its far right: the changes' marks under a viewport slider.
 fn bar(diff: &DiffState, view: &HexView, file: bool, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
-    let (layout, scroll) = (diff.layout.clone(), diff.scroll);
+    let (layout, scroll, held) = (diff.layout.clone(), diff.scroll, diff.slider_held(false));
     let rows = view.rows(file);
     let marks = if file { Vec::new() } else { merge_blocks(&view.blocks, rows / RULER_MARKS) };
     let tones: Vec<Hsla> = if file {
@@ -423,10 +423,9 @@ fn bar(diff: &DiffState, view: &HexView, file: bool, cx: &mut Context<GitVolt>) 
                     }
                 }
                 if let Some(s) = super::model::slider_of(layout.height, layout.total().max(1.), scroll, height) {
-                    window.paint_quad(fill(
-                        Bounds::new(point(b.origin.x, b.origin.y + px(s.top)), size(b.size.width, px(s.height))),
-                        theme::scroll_thumb(),
-                    ));
+                    let at = Bounds::new(point(b.origin.x, b.origin.y + px(s.top)), size(b.size.width, px(s.height)));
+                    let colour = crate::ui::scrollbar::thumb_colour(crate::ui::scrollbar::pointer_on(at, window), held);
+                    window.paint_quad(fill(at, colour));
                 }
             },
         )

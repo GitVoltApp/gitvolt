@@ -8,6 +8,7 @@ use crate::diff::image::{
     wheel_step,
 };
 use crate::theme;
+use crate::ui::scrollbar;
 use crate::ui::tooltip::tip;
 use crate::worker::Worker;
 use gpui::prelude::*;
@@ -612,6 +613,8 @@ fn pane(is_old: bool, label: Option<&'static str>, pdf: &PdfView, cx: &mut Conte
     let (scroll, hscroll) = (side.scroll, side.hscroll);
     let pages: Vec<(usize, Arc<RenderImage>)> = side.pages.iter().map(|(k, v)| (*k, v.1.clone())).collect();
     let bounds = pdf.bounds.clone();
+    let ruler_held = matches!(pdf.drag, PdfDrag::Ruler { old, .. } if old == is_old);
+    let bar_held = matches!(pdf.drag, PdfDrag::Bar { old, .. } if old == is_old);
     let max = pdf.max_scroll(is_old, scale);
     let max_h = pdf.max_hscroll(is_old, scale);
     let body = canvas(
@@ -663,20 +666,18 @@ fn pane(is_old: bool, label: Option<&'static str>, pdf: &PdfView, cx: &mut Conte
                     let thumb = (view * view / total).max(20.).round();
                     let top = (scroll / max.max(1.)) * (view - thumb);
                     let x = (b.origin.x + b.size.width).as_f32() - PANE_PAD - GUTTER;
-                    window.paint_quad(fill(
-                        Bounds::new(point(px(x), b.origin.y + px(top)), size(px(PANE_PAD + GUTTER), px(thumb))),
-                        theme::scroll_thumb(),
-                    ));
+                    let at = Bounds::new(point(px(x), b.origin.y + px(top)), size(px(PANE_PAD + GUTTER), px(thumb)));
+                    let colour = scrollbar::thumb_colour(scrollbar::pointer_on(at, window), ruler_held);
+                    window.paint_quad(fill(at, colour));
                 }
                 if max_h > 0. {
                     let track = b.size.width.as_f32() - PANE_PAD - GUTTER;
                     let thumb = (track * track / (track + max_h)).max(24.);
                     let x = b.origin.x.as_f32() + (track - thumb) * (hscroll / max_h);
                     let y = (b.origin.y + b.size.height).as_f32() - 8.;
-                    window.paint_quad(
-                        fill(Bounds::new(point(px(x), px(y)), size(px(thumb), px(6.))), theme::scroll_thumb())
-                            .corner_radii(px(3.)),
-                    );
+                    let at = Bounds::new(point(px(x), px(y)), size(px(thumb), px(6.)));
+                    let colour = scrollbar::thumb_colour(scrollbar::pointer_on(at, window), bar_held);
+                    window.paint_quad(fill(at, colour).corner_radii(px(3.)));
                 }
             });
         },
@@ -765,6 +766,11 @@ fn pane(is_old: bool, label: Option<&'static str>, pdf: &PdfView, cx: &mut Conte
                 return;
             };
             if e.pressed_button != Some(MouseButton::Left) {
+                // Let go outside the pane: a held thumb's colour goes.
+                if matches!(pdf.drag, PdfDrag::Ruler { .. } | PdfDrag::Bar { .. }) {
+                    pdf.drag = PdfDrag::None;
+                    cx.notify();
+                }
                 return;
             }
             match pdf.drag {
@@ -792,9 +798,21 @@ fn pane(is_old: bool, label: Option<&'static str>, pdf: &PdfView, cx: &mut Conte
                 _ => {}
             }
         }))
-        .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.end_pdf_drag()))
-        // A release anywhere ends it: the next press-drag in a pane is its own.
-        .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.end_pdf_drag()))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                this.end_pdf_drag();
+                cx.notify();
+            }),
+        )
+        // A release anywhere ends it: the next press-drag in a pane is its own, and the thumb goes back to rest.
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                this.end_pdf_drag();
+                cx.notify();
+            }),
+        )
         .child(body)
         .when_some(message, |d, m| {
             d.child(

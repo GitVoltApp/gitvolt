@@ -10,6 +10,7 @@ use crate::details::{FileChange, segment, segmented};
 use crate::diff::model::Same;
 use crate::diff::view::{DiffState, ViewKind};
 use crate::theme;
+use crate::ui::scrollbar;
 use crate::ui::tooltip::tip;
 use gpui::prelude::*;
 use gpui::*;
@@ -509,9 +510,9 @@ fn ruler_rects(
 /// frame left the strip empty until something else drew again.
 fn paint_ruler(b: Bounds<Pixels>, view: &Entity<MdView>, split: bool, window: &mut Window, cx: &mut App) {
     let st = view.read(cx).state.clone();
-    let (content, visible, scroll, max, (marks, pad)) = {
+    let (content, visible, scroll, max, (marks, pad), held) = {
         let s = st.borrow();
-        (s.total_height().max(s.view_height()), s.view_height(), s.scroll, s.max_scroll(), s.laid_marks())
+        (s.total_height().max(s.view_height()), s.view_height(), s.scroll, s.max_scroll(), s.laid_marks(), s.ruler_drag)
     };
     let strip = b.size.height.as_f32();
     if content <= 0. || strip <= 0. {
@@ -533,14 +534,13 @@ fn paint_ruler(b: Bounds<Pixels>, view: &Entity<MdView>, split: bool, window: &m
         ));
     }
     if let Some(s) = crate::diff::model::slider_of(visible, content, scroll, strip) {
-        window.paint_quad(fill(
-            Bounds::new(point(b.origin.x, b.origin.y + px(s.top)), size(px(RULER_W), px(s.height))),
-            theme::scroll_thumb(),
-        ));
+        let at = Bounds::new(point(b.origin.x, b.origin.y + px(s.top)), size(px(RULER_W), px(s.height)));
+        let colour = scrollbar::thumb_colour(scrollbar::pointer_on(at, window), held);
+        window.paint_quad(fill(at, colour));
     }
     let to_scroll = move |y: f32, at: f32| crate::diff::model::scroll_top_at(y, visible, content, strip, at).min(max);
-    let (v1, v2) = (view.clone(), view.clone());
-    let (s1, s2) = (st.clone(), st);
+    let (v1, v2, v3) = (view.clone(), view.clone(), view.clone());
+    let (s1, s2, s3) = (st.clone(), st.clone(), st);
     window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
         if phase == DispatchPhase::Bubble && b.contains(&e.position) && e.button == MouseButton::Left {
             let y = (e.position.y - b.origin.y).as_f32();
@@ -566,6 +566,12 @@ fn paint_ruler(b: Bounds<Pixels>, view: &Entity<MdView>, split: bool, window: &m
                 s2.borrow_mut().ruler_drag = false;
             }
             v2.update(cx, |_, cx| cx.notify());
+        }
+    });
+    window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+        if phase == DispatchPhase::Capture && e.button == MouseButton::Left && s3.borrow().ruler_drag {
+            s3.borrow_mut().ruler_drag = false;
+            v3.update(cx, |_, cx| cx.notify());
         }
     });
 }

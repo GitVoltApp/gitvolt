@@ -26,6 +26,12 @@ of each was already here, the branch building against their core:
   status icon's colour, a collapsed folder one mark (its changes' kind, mixed modified, or conflicted if any is), only
   the rows the filter leaves; the view's slider, a press that centres there or holds it, a drag, the wheel. Its marks
   are `ruler_pieces`, cached on the rows: worked out when they change, not as the list scrolls.
+- **Ported, the thumbs' hover (`ui/scrollbar.rs`'s `thumb_colour`):** every scrollbar thumb and ruler slider, those the
+  views paint themselves too (the diff's ruler, scrollbar, minimap and sideways bar, hex, PDF, fonts, tables, rendered
+  Markdown, the merge tool), is `scroll-thumb-hover-bg` under the pointer and while it's dragged, as Chromium's and
+  Monaco's (whose `activeBackground` is the hover one); a minimap's slider at half their alpha, Monaco's
+  `minimapSlider.*`. A painted thumb paints again only as the pointer comes onto it or leaves it (`pointer_on`). The
+  table diff's ruler slider drags, as `bindRulerPointer`'s; the MR/PR view's scrollbar is the app's, dragged and paged.
 - **Checked, from the Windows and macOS runs, as the web's:** the toolbar's labels under Keyboard Shortcuts are covered
   by the panel, not gone: it's 80 % of the window's height, centred (`.sc-modal`'s `80vh`), so with the separate title
   bar its top edge lands on the labels' row, as the web's would at that size. The spinner on `!5` is its running
@@ -663,7 +669,7 @@ while they show, as the web's. This build's log files are in its own cache folde
 - **The forge (`src/forge`):** every view here was compared with the web UI in Playwright's Chromium (the engine the e2e runs on, at the same viewport) on the e2e bundle against the fake forge, by `tools/forgeref.mjs`, not with the CEF build, which can't be pointed at one. Headless hides its scrollbars. Compared by image: Accounts (add, connected), the sidebar's section and badges, the MR/PR view on GitLab, Submit review and the cards, Add remote's forks, Create on GitHub. Not compared: Create stack MRs, the Stack panel, the reaction picker's search, GitHub's and Forgejo's MR/PR views (looked at, no reference beside them). None against a real forge.
   - Rendered bodies are `crate::md`'s, with its differences above. The text gutter of a commented diff is 98 px wide against Monaco's 116; a card is a block over a blank row of the scroller, not a Monaco zone. Comments on a rendered Markdown diff's blocks aren't here: its source view takes them.
   - A suggestion's Apply is at the end of its caption, as the web's, laid over the rendered body where the body's layout put the block (`MdView::set_heads`); lines that moved since say so on the click, not by greying it first. In a pending comment's preview a suggestion shows only what it adds.
-  - Tab in a flyout and on review cards walks the controls in view by a ring, and Enter or Space presses the one it's on, instead of moving real focus; PageUp and PageDown scroll, so what's out of view is a page away. A flyout's scrollbar is a thumb that shows where you are; the wheel moves it, a drag doesn't.
+  - Tab in a flyout and on review cards walks the controls in view by a ring, and Enter or Space presses the one it's on, instead of moving real focus; PageUp and PageDown scroll, so what's out of view is a page away.
   - Create's Template asking to replace edited text says so in a toast, and choosing it again replaces it. Create stack MRs is a modal, as the web's. Push stack's server warnings inside the after-merge flow show in its own toast only for that moment.
   - An MR/PR card's long title wraps beside its state chip, where the web's runs on under it.
   - The + Add search takes the wheel, as every anchored popover here takes a press outside ("Popovers"), so the flyout

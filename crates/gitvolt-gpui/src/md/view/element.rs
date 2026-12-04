@@ -1,8 +1,9 @@
 //! The GPUI element `MdView` renders as: its layout request, prepaint and paint, and the state's teardown.
 
 use super::paint::rq;
-use super::{BAR, MdState, MdView, PaintCx, SlotState};
+use super::{BAR, Drag, MdState, MdView, PaintCx, SlotState};
 use crate::theme;
+use crate::ui::scrollbar;
 use gpui::prelude::*;
 use gpui::*;
 use std::cell::RefCell;
@@ -146,15 +147,10 @@ impl Element for MdElement {
                 let thumb = (h * h / total.max(1.)).max(24.);
                 let top = (h - thumb) * (st.scroll / st.max_scroll().max(1.));
                 let x = (bounds.origin.x + bounds.size.width).as_f32() - BAR + 2.;
-                rq(
-                    window,
-                    x,
-                    bounds.origin.y.as_f32() + top + 2.,
-                    BAR - 4.,
-                    thumb - 4.,
-                    3.,
-                    if st.bar_hover { theme::scroll_thumb_hover() } else { theme::scroll_thumb() },
-                );
+                let at = Bounds::new(point(px(x), bounds.origin.y + px(top + 2.)), size(px(BAR - 4.), px(thumb - 4.)));
+                let colour =
+                    scrollbar::thumb_colour(scrollbar::pointer_on(at, window), matches!(st.drag, Drag::Pane { .. }));
+                rq(window, x, bounds.origin.y.as_f32() + top + 2., BAR - 4., thumb - 4., 3., colour);
             }
             if bounds.contains(&window.mouse_position()) {
                 window.set_window_cursor_style(st.cursor);

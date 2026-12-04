@@ -126,7 +126,6 @@ pub(crate) struct DiffState {
     pub(crate) review_drag: Option<(bool, u32, u32)>,
     /// A folded thread's icon under the pointer: its side and line, whose range shows.
     pub(crate) review_icon_hover: Option<(bool, u32)>,
-    pub(super) ruler_hover: bool,
     /// The strip that's held (`Drag::Ruler`), the slider's point the press took, and whether it's the minimap's.
     pub(super) strip_held: Option<(Bounds<Pixels>, f32, bool)>,
     pub(crate) file: FileChange,
@@ -307,7 +306,6 @@ impl DiffState {
             found: Rc::new(Vec::new()),
             found_at: None,
             minimap_hover: false,
-            ruler_hover: false,
             strip_held: None,
             cursor: 0,
             drag: Drag::None,

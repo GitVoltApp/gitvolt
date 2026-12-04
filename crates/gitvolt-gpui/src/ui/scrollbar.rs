@@ -208,7 +208,7 @@ fn painted_thumb(handle: ScrollHandle, axis: Axis, dragging: bool) -> impl IntoE
         .id("thumb")
         .absolute()
         .rounded(px(5.))
-        .bg(if dragging { theme::scroll_thumb_hover() } else { theme::scroll_thumb() })
+        .bg(thumb_colour(false, dragging))
         .hover(|d| d.bg(theme::scroll_thumb_hover()));
     match axis {
         Axis::Vertical => {
@@ -218,6 +218,30 @@ fn painted_thumb(handle: ScrollHandle, axis: Axis, dragging: bool) -> impl IntoE
             t.top(px(BORDER)).h(px(LANE - 2. * BORDER)).left(px(at + BORDER)).w(px((len - 2. * BORDER).max(0.)))
         }
     }
+}
+
+/// A thumb's colour: brighter under the pointer and while it's dragged, as Chromium's (`tokens.css`) and Monaco's, whose
+/// `activeBackground` is the hover one (`ui/src/diff/monaco/theme.ts`).
+pub(crate) fn thumb_colour(hovered: bool, held: bool) -> Hsla {
+    if hovered || held { theme::scroll_thumb_hover() } else { theme::scroll_thumb() }
+}
+
+/// Monaco's minimap slider: the scrollbar's colours at half their alpha (`minimapSlider.*`'s defaults).
+pub(crate) fn minimap_slider_colour(hovered: bool, held: bool) -> Hsla {
+    let c = thumb_colour(hovered, held);
+    Hsla { a: c.a * 0.5, ..c }
+}
+
+/// Whether the pointer's on a thumb a canvas paints at `at`. A move onto it or off it paints again, so the colour follows the
+/// pointer with nothing running while it's still.
+pub(crate) fn pointer_on(at: Bounds<Pixels>, window: &mut Window) -> bool {
+    let on = at.contains(&window.mouse_position());
+    window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, _| {
+        if phase == DispatchPhase::Capture && at.contains(&e.position) != on {
+            window.refresh();
+        }
+    });
+    on
 }
 
 /// `restrict_scroll_to_axis` for a list: GPUI gives a sideways wheel or swipe to the vertical scroll of an element that only
@@ -242,5 +266,53 @@ mod tests {
         assert_eq!(thumb(100., 100., 900., 0.), Some((24., 0.)));
         assert_eq!(thumb(100., 100., 900., 900.), Some((24., 76.)));
         assert_eq!(thumb(100., 100., 100., 50.), Some((50., 25.)));
+    }
+
+    #[test]
+    fn a_thumb_brightens_under_the_pointer_and_while_held_and_a_minimaps_at_half() {
+        assert_eq!(thumb_colour(false, false), theme::scroll_thumb());
+        assert_eq!(thumb_colour(true, false), theme::scroll_thumb_hover());
+        assert_eq!(thumb_colour(false, true), theme::scroll_thumb_hover());
+        assert_eq!(minimap_slider_colour(true, false).a, theme::scroll_thumb_hover().a / 2.);
+    }
+
+    /// Paints a thumb at (10, 10), 10 by 30, and keeps whether each paint had the pointer on it.
+    struct Probe(Rc<RefCell<Vec<bool>>>);
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let seen = self.0.clone();
+            div().size_full().child(
+                canvas(
+                    |_, _, _| {},
+                    move |b, _, window, _| {
+                        let at = Bounds::new(b.origin + point(px(10.), px(10.)), size(px(10.), px(30.)));
+                        seen.borrow_mut().push(pointer_on(at, window));
+                    },
+                )
+                .size_full(),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_painted_thumb_paints_again_only_as_the_pointer_comes_onto_it_or_leaves(cx: &mut TestAppContext) {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let probe = seen.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Probe(probe));
+        cx.run_until_parked();
+        let last = |seen: &Rc<RefCell<Vec<bool>>>| (seen.borrow().len(), seen.borrow().last().copied());
+        let (frames, on) = last(&seen);
+        assert_eq!(on, Some(false));
+        cx.simulate_mouse_move(point(px(60.), px(60.)), None, Modifiers::none());
+        cx.simulate_mouse_move(point(px(70.), px(60.)), None, Modifiers::none());
+        assert_eq!(last(&seen).0, frames, "moves off it paint nothing");
+        cx.simulate_mouse_move(point(px(15.), px(20.)), None, Modifiers::none());
+        let (frames, on) = last(&seen);
+        assert_eq!(on, Some(true), "onto it");
+        cx.simulate_mouse_move(point(px(16.), px(30.)), None, Modifiers::none());
+        assert_eq!(last(&seen).0, frames, "moves on it paint nothing");
+        cx.simulate_mouse_move(point(px(60.), px(30.)), None, Modifiers::none());
+        assert_eq!(last(&seen).1, Some(false), "off it");
     }
 }

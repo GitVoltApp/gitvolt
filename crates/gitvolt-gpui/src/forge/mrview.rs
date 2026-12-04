@@ -785,23 +785,15 @@ pub(crate) fn fitted_width(px: f32, docked: bool, room: f32) -> f32 {
     if docked { dock_width(Some(px), room) } else { flyout_width(Some(px), room) }
 }
 
-/// The body's scrollbar: the thumb where it is. The wheel moves the body; the thumb says where.
+/// The body's scrollbar, the app's: under the head, its thumb dragged and its track paged as the page's.
 fn scrollbar(handle: &ScrollHandle) -> AnyElement {
-    let (offset, max, view) =
-        (-handle.offset().y.as_f32(), handle.max_offset().y.as_f32(), handle.bounds().size.height.as_f32());
-    if max <= 0. || view <= 0. {
-        return div().into_any_element();
-    }
-    let total = view + max;
-    let h = (view * view / total).max(20.);
-    let top = (offset / max).clamp(0., 1.) * (view - h);
     div()
         .absolute()
-        .right(px(1.))
+        .right_0()
         .bottom_0()
         .top(px(39.))
-        .w(px(8.))
-        .child(div().absolute().top(px(top)).w_full().h(px(h)).rounded(px(4.)).bg(theme::scroll_thumb()))
+        .w(px(crate::ui::scrollbar::LANE))
+        .child(crate::ui::scrollbar::vertical("mr-scrollbar", handle))
         .into_any_element()
 }
 

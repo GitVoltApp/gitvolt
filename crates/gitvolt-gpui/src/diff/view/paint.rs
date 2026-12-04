@@ -9,6 +9,7 @@ use crate::app::GitVolt;
 use crate::diff::model::{Line, Row, RowKind};
 use crate::diff::textmate::{FONT_BOLD, FONT_ITALIC, FONT_UNDERLINE, Span};
 use crate::theme;
+use crate::ui::scrollbar::{pointer_on, thumb_colour};
 use gpui::prelude::*;
 use gpui::*;
 use std::cell::Cell;
@@ -722,7 +723,7 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
     let has_zones = !diff.zones.is_empty();
     let scroll = diff.scroll;
     let (gutter, wrap) = (diff.gutter(), diff.wrap);
-    let hscroll = diff.hscroll;
+    let (hscroll, hbar_held) = (diff.hscroll, diff.drag == Drag::Horizontal);
     let entity = cx.entity().downgrade();
     let body = div().id("diff-body");
     let body = match diff.edit.as_ref() {
@@ -815,17 +816,16 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
                     let content = content_width(&p.data);
                     let max_h = (content - (pane - gutter)).max(0.);
                     // As Monaco's: only while the pointer is over the text, or it's scrolled.
-                    if !wrap && max_h > 0. && (hscroll > 0. || bounds.contains(&window.mouse_position())) {
+                    if !wrap && max_h > 0. && (hscroll > 0. || hbar_held || bounds.contains(&window.mouse_position())) {
                         let track = pane - gutter;
                         let thumb = (track * (track / content)).max(24.);
                         let x = bounds.origin.x + px(gutter + (track - thumb) * (hscroll / max_h));
-                        window.paint_quad(fill(
-                            Bounds::new(
-                                point(x, bounds.origin.y + bounds.size.height - px(SCROLLBAR_W)),
-                                size(px(thumb), px(SCROLLBAR_W)),
-                            ),
-                            theme::scroll_thumb(),
-                        ));
+                        let at = Bounds::new(
+                            point(x, bounds.origin.y + bounds.size.height - px(SCROLLBAR_W)),
+                            size(px(thumb), px(SCROLLBAR_W)),
+                        );
+                        let colour = thumb_colour(pointer_on(at, window), hbar_held);
+                        window.paint_quad(fill(at, colour));
                     }
                     let entity = entity.clone();
                     window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {

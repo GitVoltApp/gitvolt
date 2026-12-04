@@ -57,6 +57,7 @@ struct Snapshot {
     pane: bool,
     minimap: f32,
     minimap_hover: bool,
+    drag: PaneDrag,
     hover_button: Option<(usize, bool)>,
     current_line: usize,
     caret: Option<(usize, usize)>,
@@ -196,7 +197,7 @@ fn editor(s: Snapshot, cx: &mut Context<GitVolt>) -> AnyElement {
                 return;
             }
             this.merge_press(index, e, window, cx);
-            this.end_merge_drag();
+            this.end_merge_drag(cx);
             if let Some(text) = crate::ui::read_primary(cx) {
                 this.merge_paste(&text, cx);
             }
@@ -489,6 +490,7 @@ fn snapshot_pane(tool: &MergeTool, i: usize, cx: &mut Context<GitVolt>) -> Snaps
         pane: true,
         minimap: minimap_width(p.view.width, pane_gutter()),
         minimap_hover: p.view.minimap_hover,
+        drag: p.view.drag,
         hover_button,
         current_line: p.caret.0,
         caret: Some(p.caret),
@@ -522,6 +524,7 @@ fn snapshot_output(tool: &MergeTool, cx: &mut Context<GitVolt>) -> Option<Snapsh
         pane: false,
         minimap: minimap_width(o.view.width, out_gutter()),
         minimap_hover: o.view.minimap_hover,
+        drag: o.view.drag,
         hover_button: None,
         current_line: caret.0,
         caret: Some(caret),

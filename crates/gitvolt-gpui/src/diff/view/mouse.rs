@@ -511,8 +511,13 @@ impl GitVolt {
 
 /// The press ended: what a selection covers is known.
 pub(super) fn selection_settled(this: &mut GitVolt, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<GitVolt>) {
-    let dragging = this.tabs.get(this.active).and_then(|t| t.diff.as_ref()).is_some_and(|d| d.drag == Drag::Text);
+    let drag = this.tabs.get(this.active).and_then(|t| t.diff.as_ref()).map(|d| d.drag);
+    let dragging = drag == Some(Drag::Text);
     this.with_diff_quiet(|d| d.drag = Drag::None);
+    // The sideways thumb let go: its held colour goes.
+    if drag == Some(Drag::Horizontal) {
+        cx.notify();
+    }
     // A click on a removed line (no drag: the selection's empty) copies it; with Shift, its block.
     let press = this.tabs.get_mut(this.active).and_then(|t| t.diff.as_mut()).and_then(|d| {
         let press = d.removed_press.take()?;

@@ -1,6 +1,6 @@
 //! Painting the laid-out boxes glyph by glyph: text, images, code, tables, markers, the selection and the change bars.
 
-use super::{BAR, COPY_SIZE, Focus, PaintCx, SlotState, device_snap};
+use super::{BAR, COPY_SIZE, Drag, Focus, PaintCx, SlotState, device_snap};
 use crate::diff::textmate::Span;
 use crate::md::ast::Mark;
 use crate::md::boxes::{
@@ -9,6 +9,7 @@ use crate::md::boxes::{
 use crate::md::layout::{Frag, Laid, LaidCode, LaidInline, LaidKind, LaidTable, Shaped};
 use crate::md::links::LinkTarget;
 use crate::theme;
+use crate::ui::scrollbar;
 use gpui::Edges;
 use gpui::*;
 
@@ -98,6 +99,11 @@ fn sel_bg() -> Hsla {
 }
 
 impl PaintCx<'_> {
+    /// A code block's or a table's sideways thumb is being dragged.
+    fn bar_held(&self, id: u32) -> bool {
+        matches!(self.st.drag, Drag::Bar { id: held, .. } if held == id)
+    }
+
     fn target(&self, link: u32) -> Option<&LinkTarget> {
         self.d.targets.get(link as usize).filter(|t| **t != LinkTarget::Inert)
     }
@@ -498,7 +504,7 @@ impl PaintCx<'_> {
         });
         if l.overflow {
             let by = oy + h - BAR;
-            paint_hbar(ox, by, w, l.width + 20., scroll, window);
+            paint_hbar(ox, by, w, l.width + 20., scroll, self.bar_held(node.id), window);
         }
         // Copy, over the block, on hover or with the keyboard on it.
         let hovered = self.st.hover_code == Some(c.index);
@@ -606,6 +612,7 @@ impl PaintCx<'_> {
                 l.view_w.min(w),
                 l.width,
                 scroll,
+                self.bar_held(node.id),
                 window,
             );
         }
@@ -880,9 +887,11 @@ fn paint_task(x: f32, y: f32, checked: bool, window: &mut Window, cx: &mut App) 
 }
 
 /// The app's scrollbar along the bottom of what scrolls: ten pixels with a six pixel thumb, rounded.
-fn paint_hbar(x: f32, y: f32, track: f32, content: f32, scroll: f32, window: &mut Window) {
+fn paint_hbar(x: f32, y: f32, track: f32, content: f32, scroll: f32, held: bool, window: &mut Window) {
     let thumb = (track * track / content.max(1.)).max(24.);
     let max = (content - track).max(1.);
     let tx = x + (track - thumb) * (scroll / max).clamp(0., 1.);
-    rq(window, tx + 2., y + 2., thumb - 4., BAR - 4., 3., theme::scroll_thumb());
+    let at = Bounds::new(point(px(tx + 2.), px(y + 2.)), size(px(thumb - 4.), px(BAR - 4.)));
+    let colour = scrollbar::thumb_colour(scrollbar::pointer_on(at, window), held);
+    rq(window, tx + 2., y + 2., thumb - 4., BAR - 4., 3., colour);
 }

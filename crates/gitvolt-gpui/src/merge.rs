@@ -57,7 +57,10 @@ pub(crate) fn is_conflict(file: &FileChange) -> bool {
 pub(crate) enum PaneDrag {
     None,
     Text,
-    Strip,
+    /// The minimap's slider (`minimap`), or the ruler's.
+    Strip {
+        minimap: bool,
+    },
     Horizontal,
 }
 

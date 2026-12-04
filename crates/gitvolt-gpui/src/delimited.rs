@@ -8,7 +8,7 @@ use crate::details::{FileChange, segment, segmented};
 use crate::diff::model::{RulerCache, Same};
 use crate::diff::view::{DiffState, ViewKind};
 use crate::theme;
-use crate::ui::scrollbar::OneAxis;
+use crate::ui::scrollbar::{self, OneAxis};
 use crate::ui::tooltip::tip;
 use gpui::prelude::*;
 use gpui::*;
@@ -768,6 +768,8 @@ pub(crate) struct TableView {
     /// What's selected of its text.
     sel: Rc<RefCell<select::TableSelection>>,
     ruler: Rc<RefCell<RulerCache<RulerKey>>>,
+    /// The ruler's slider is held: the point of it the press took, a share of its height.
+    ruler_grab: Rc<Cell<Option<f32>>>,
 }
 
 /// What a table's ruler's pieces were worked out from: the table shown, the strip's height, the row's, the colours.
@@ -841,13 +843,14 @@ fn open_top(first: (f32, f32), height: f32) -> f32 {
 }
 
 /// The ruler beside a table diff (`RulerFrame`): its changes' marks over the rows' height, the view's slider, a press
-/// that goes there.
+/// that goes there and drags on (`bindRulerPointer`): on the slider holding the point grabbed, else from its middle.
 fn table_ruler(
     shown: Rc<Shown>,
     rows: usize,
     scroll: UniformListScrollHandle,
     cache: Rc<RefCell<RulerCache<RulerKey>>>,
     opened: Rc<Cell<bool>>,
+    grab: Rc<Cell<Option<f32>>>,
 ) -> AnyElement {
     let rh = row_h();
     div()
@@ -910,22 +913,53 @@ fn table_ruler(
                             p.colour,
                         ));
                     }
-                    let offset = -scroll.0.borrow().base_handle.offset().y.as_f32();
+                    let handle = scroll.0.borrow().base_handle.clone();
+                    let offset = -handle.offset().y.as_f32();
                     let visible = strip;
+                    let h = (visible * ratio).max(10.);
+                    let top = (offset * ratio).clamp(0., strip - h);
                     if content > visible {
-                        let h = (visible * ratio).max(10.);
-                        let top = (offset * ratio).clamp(0., strip - h);
-                        window.paint_quad(fill(
-                            Bounds::new(point(b.origin.x, b.origin.y + px(top)), size(b.size.width, px(h))),
-                            theme::scroll_thumb(),
-                        ));
+                        let at = Bounds::new(point(b.origin.x, b.origin.y + px(top)), size(b.size.width, px(h)));
+                        let colour = scrollbar::thumb_colour(scrollbar::pointer_on(at, window), grab.get().is_some());
+                        window.paint_quad(fill(at, colour));
                     }
-                    let s = scroll.clone();
-                    window.on_mouse_event(move |e: &MouseDownEvent, phase, _, _| {
+                    // Where the held point of the slider goes under the pointer.
+                    let follow = move |handle: &ScrollHandle, y: Pixels, at: f32| {
+                        let max = handle.max_offset().y.as_f32().max(0.);
+                        let to = (((y - b.origin.y).as_f32() - at * h) / ratio).clamp(0., max);
+                        handle.set_offset(point(handle.offset().x, px(-to)));
+                    };
+                    let (s, down) = (scroll.clone(), grab.clone());
+                    window.on_mouse_event(move |e: &MouseDownEvent, phase, window, _| {
                         if phase == DispatchPhase::Bubble && b.contains(&e.position) && e.button == MouseButton::Left {
-                            let frac = ((e.position.y - b.origin.y).as_f32() / strip).clamp(0., 1.);
-                            let row = ((frac * content / rh) as usize).saturating_sub(1).min(rows.saturating_sub(1));
-                            s.scroll_to_item(row, ScrollStrategy::Center);
+                            let y = (e.position.y - b.origin.y).as_f32();
+                            if content > visible && y >= top && y < top + h {
+                                down.set(Some((y - top) / h));
+                            } else {
+                                let frac = (y / strip).clamp(0., 1.);
+                                let row =
+                                    ((frac * content / rh) as usize).saturating_sub(1).min(rows.saturating_sub(1));
+                                s.scroll_to_item(row, ScrollStrategy::Center);
+                                down.set((content > visible).then_some(0.5));
+                            }
+                            window.refresh();
+                        }
+                    });
+                    let held = grab.clone();
+                    window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                        let Some(at) = held.get().filter(|_| phase == DispatchPhase::Capture) else { return };
+                        if e.pressed_button == Some(MouseButton::Left) {
+                            follow(&handle, e.position.y, at);
+                            cx.stop_propagation();
+                        } else {
+                            held.set(None);
+                        }
+                        window.refresh();
+                    });
+                    let up = grab.clone();
+                    window.on_mouse_event(move |e: &MouseUpEvent, phase, window, _| {
+                        if phase == DispatchPhase::Capture && e.button == MouseButton::Left && up.take().is_some() {
+                            window.refresh();
                         }
                     });
                 },
@@ -1074,7 +1108,14 @@ pub(crate) fn table_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>
             .when(ruled, |d| d.pr(px(crate::diff::view::RULER_W)))
             .child(grid)
             .when(ruled, |d| {
-                d.child(table_ruler(shown.clone(), count, view.scroll.clone(), view.ruler.clone(), view.opened.clone()))
+                d.child(table_ruler(
+                    shown.clone(),
+                    count,
+                    view.scroll.clone(),
+                    view.ruler.clone(),
+                    view.opened.clone(),
+                    view.ruler_grab.clone(),
+                ))
             })
             .child(zoom_wheel(cx))
             .into_any_element(),

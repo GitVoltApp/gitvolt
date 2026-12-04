@@ -4,6 +4,7 @@ use super::sniff::{Kind, video_format};
 use super::{GUTTER, MediaSide, MediaView, PAD, TOOLBAR_H};
 use crate::app::GitVolt;
 use crate::theme;
+use crate::ui::scrollbar::thumb_colour;
 use crate::ui::tooltip::tip;
 use gpui::prelude::*;
 use gpui::*;
@@ -34,6 +35,8 @@ fn font_pane(
     let centre_w = room + 2. * PAD;
     let (view_w, view_h) = (media.pane_w(), media.stage.1);
     let picture = sample.clone();
+    let held = |down: bool| media.drag.is_some_and(|d| d.0 == i && d.1 == down);
+    let (held_y, held_x) = (held(true), held(false));
     div()
         .id(if i == 0 { "media-font-old" } else { "media-font-new" })
         .relative()
@@ -66,9 +69,13 @@ fn font_pane(
             else {
                 return;
             };
-            let Some((pane, down, from, start)) = m.drag.filter(|_| e.pressed_button == Some(MouseButton::Left)) else {
+            let Some((pane, down, from, start)) = m.drag else { return };
+            if e.pressed_button != Some(MouseButton::Left) {
+                // Let go outside the pane: the held thumb's colour goes.
+                m.drag = None;
+                cx.notify();
                 return;
-            };
+            }
             let (my, mx) = m.max_scroll(pane);
             if down {
                 let (t, _) = thumb(view_h, view_h + my, 0., my);
@@ -81,11 +88,12 @@ fn font_pane(
         }))
         .on_mouse_up(
             MouseButton::Left,
-            cx.listener(|this, _, _, _| {
+            cx.listener(|this, _, _, cx| {
                 if let Some(m) =
                     this.tabs.get_mut(this.active).and_then(|t| t.diff.as_mut()).and_then(|d| d.media.as_mut())
+                    && m.drag.take().is_some()
                 {
-                    m.drag = None;
+                    cx.notify();
                 }
             }),
         )
@@ -192,7 +200,15 @@ fn font_pane(
         .when(max_y > 0., |d| {
             let (t, at) = thumb(view_h, view_h + max_y, sy, max_y);
             d.child(
-                div().absolute().right(px(2.)).top(px(at)).w(px(6.)).h(px(t)).rounded(px(3.)).bg(theme::scroll_thumb()),
+                div()
+                    .absolute()
+                    .right(px(2.))
+                    .top(px(at))
+                    .w(px(6.))
+                    .h(px(t))
+                    .rounded(px(3.))
+                    .bg(thumb_colour(false, held_y))
+                    .hover(|d| d.bg(theme::scroll_thumb_hover())),
             )
         })
         .when(max_x > 0., |d| {
@@ -205,7 +221,8 @@ fn font_pane(
                     .h(px(6.))
                     .w(px(t))
                     .rounded(px(3.))
-                    .bg(theme::scroll_thumb()),
+                    .bg(thumb_colour(false, held_x))
+                    .hover(|d| d.bg(theme::scroll_thumb_hover())),
             )
         })
         .into_any_element()

@@ -34,7 +34,7 @@ impl GitVolt {
         if x >= width - RULER_W - mini {
             let v = m.view_mut(index);
             v.scroll = (y / height).clamp(0., 1.) * v.max_scroll();
-            v.drag = PaneDrag::Strip;
+            v.drag = PaneDrag::Strip { minimap: x < width - RULER_W };
             m.sync_scroll(index);
             cx.notify();
             return;
@@ -155,6 +155,7 @@ impl GitVolt {
         let Some(index) = (0..m.editor_count()).find(|i| m.view(*i).drag != PaneDrag::None) else { return };
         if e.pressed_button != Some(MouseButton::Left) {
             m.view_mut(index).drag = PaneDrag::None;
+            cx.notify();
             return;
         }
         let v = m.view(index);
@@ -163,7 +164,7 @@ impl GitVolt {
         let gutter = if index < 2 { pane_gutter() } else { out_gutter() };
         let (width, height) = (b.size.width.as_f32(), b.size.height.as_f32());
         match v.drag {
-            PaneDrag::Strip => {
+            PaneDrag::Strip { .. } => {
                 let v = m.view_mut(index);
                 v.scroll = (y / height).clamp(0., 1.) * v.max_scroll();
                 m.sync_scroll(index);
@@ -246,10 +247,16 @@ impl GitVolt {
         cx.notify();
     }
 
-    pub(crate) fn end_merge_drag(&mut self) {
+    pub(crate) fn end_merge_drag(&mut self, cx: &mut Context<Self>) {
         if let Some(m) = self.tabs.get_mut(self.active).and_then(Tab::merge_shown_mut) {
             for i in 0..m.editor_count() {
-                m.view_mut(i).drag = PaneDrag::None;
+                // A held thumb's colour goes.
+                if matches!(
+                    std::mem::replace(&mut m.view_mut(i).drag, PaneDrag::None),
+                    PaneDrag::Strip { .. } | PaneDrag::Horizontal
+                ) {
+                    cx.notify();
+                }
             }
         }
     }

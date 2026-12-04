@@ -2,8 +2,9 @@
 
 use super::{MIN_RULER_MARK, MINIMAP_GUTTER, MINIMAP_LINE, SCROLLBAR_H, Snapshot};
 use crate::diff::view::{mono, runs};
-use crate::merge::{COLOUR_CHUNK, HUNK_W, LANE_W, RULER_W, minimap_width, out_gutter, pane_gutter};
+use crate::merge::{COLOUR_CHUNK, HUNK_W, LANE_W, PaneDrag, RULER_W, minimap_width, out_gutter, pane_gutter};
 use crate::theme;
+use crate::ui::scrollbar::{minimap_slider_colour, pointer_on, thumb_colour};
 use gpui::*;
 
 pub(super) fn paint_editor(s: &Snapshot, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
@@ -104,10 +105,13 @@ pub(super) fn paint_editor(s: &Snapshot, b: Bounds<Pixels>, window: &mut Window,
         let content = s.widest as f32 * crate::metrics::advance();
         let track = view_right - s.gutter;
         let max_h = (content - track).max(0.);
-        if max_h > 0. && (s.hscroll > 0. || hovered_pointer) {
+        let held = s.drag == PaneDrag::Horizontal;
+        if max_h > 0. && (s.hscroll > 0. || hovered_pointer || held) {
             let thumb = (track * (track / content)).max(24.);
             let x = text_x + px((track - thumb) * (s.hscroll / max_h));
-            window.paint_quad(fill(Bounds::new(point(x, b.origin.y + px(height - SCROLLBAR_H)), size(px(thumb), px(SCROLLBAR_H))), theme::scroll_thumb()));
+            let at = Bounds::new(point(x, b.origin.y + px(height - SCROLLBAR_H)), size(px(thumb), px(SCROLLBAR_H)));
+            let colour = thumb_colour(pointer_on(at, window), held);
+            window.paint_quad(fill(at, colour));
         }
     });
     let (weak, index) = (s.weak.clone(), s.index);
@@ -149,13 +153,13 @@ fn paint_minimap(s: &Snapshot, b: Bounds<Pixels>, view_right: f32, window: &mut 
     let first = (share * count.saturating_sub(shown) as f32) as usize;
     let width = s.minimap - MINIMAP_GUTTER;
     let area = Bounds::new(point(x, b.origin.y), size(px(width), b.size.height));
-    if s.minimap_hover {
+    let held = s.drag == PaneDrag::Strip { minimap: true };
+    if s.minimap_hover || held {
         let lines_in_view = height / crate::metrics::line_h();
         let top = (s.scroll / crate::metrics::line_h() - first as f32) * MINIMAP_LINE;
-        window.paint_quad(fill(
-            Bounds::new(point(x, b.origin.y + px(top)), size(px(width), px(lines_in_view * MINIMAP_LINE))),
-            theme::scroll_thumb(),
-        ));
+        let at = Bounds::new(point(x, b.origin.y + px(top)), size(px(width), px(lines_in_view * MINIMAP_LINE)));
+        let colour = minimap_slider_colour(pointer_on(at, window), held);
+        window.paint_quad(fill(at, colour));
     }
     window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
         for (i, n) in (first..count.min(first + shown)).enumerate() {
@@ -217,13 +221,13 @@ fn paint_ruler(s: &Snapshot, b: Bounds<Pixels>, hovered: bool, window: &mut Wind
         at = end;
     }
     let total = count * crate::metrics::line_h();
-    if hovered && total > height {
+    let held = s.drag == PaneDrag::Strip { minimap: false };
+    if (hovered || held) && total > height {
         let thumb = (height * height / total).max(20.);
         let max = total - height;
         let top = (height - thumb) * (s.scroll / max.max(1.));
-        window.paint_quad(fill(
-            Bounds::new(point(x, b.origin.y + px(top)), size(px(RULER_W), px(thumb))),
-            theme::scroll_thumb(),
-        ));
+        let at = Bounds::new(point(x, b.origin.y + px(top)), size(px(RULER_W), px(thumb)));
+        let colour = thumb_colour(pointer_on(at, window), held);
+        window.paint_quad(fill(at, colour));
     }
 }
