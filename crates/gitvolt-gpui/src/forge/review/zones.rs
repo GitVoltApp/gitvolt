@@ -19,6 +19,8 @@ pub(crate) use view::{draft_card, drag_marks, overlays, range_marks, review_chip
 
 const NO_SUGGESTION: &str = "Suggestions are for the new side's lines";
 const NO_DRAFTS: &str = "This GitLab keeps no pending comments (16.3 or later does): use Comment now";
+/// `TOO_LARGE`: the forge sent no diff for the file.
+const TOO_LARGE: &str = "The forge shows no diff for this file (it's too large): it takes no line comments";
 const NOT_COMMENTABLE: &str =
     "No review comments here: the forge only takes them on the merge request's changed lines and the lines around them";
 const GLYPH_TIP: &str = "Comment on this line (drag for several)";

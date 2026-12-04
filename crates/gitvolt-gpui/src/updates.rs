@@ -107,6 +107,10 @@ fn installs(kind: &str) -> &'static str {
     }
 }
 
+/// What an AUR install updates with (web: `AUR_COMMANDS`), and their Copy buttons' ids.
+const AUR_COMMANDS: [&str; 2] = ["yay -S gitvolt-bin", "paru -S gitvolt-bin"];
+const AUR_COPY: [&str; 2] = ["update-copy-yay", "update-copy-paru"];
+
 /// The one button's label: on Windows the installer, not GitVolt, finishes the job.
 fn install_label(kind: &str) -> &'static str {
     if kind == "msi" { "Install" } else { "Install and restart" }
@@ -395,20 +399,100 @@ impl GitVolt {
             .collect();
         let weak = cx.weak_entity();
         let mirror = self.update_mirror.clone();
-        let m = Modal::new(DIALOG, move |_, _| {
+        let m = Modal::new(DIALOG, move |_, cx| {
             let (state, running, outcome, kind, _) = mirror.borrow().clone();
+            // Arch asks how first: Install and restart then knows what to do at the end.
+            let method = weak
+                .upgrade()
+                .and_then(|v| v.read(cx).settings["updateArchMethod"].as_str().map(str::to_string))
+                .filter(|_| kind == "arch");
+            let needs_choice = kind == "arch" && method.is_none();
             let release = if state["release"].is_object() { state["release"].clone() } else { release.clone() };
             let ver = release["version"].as_str().unwrap_or_default().to_string();
             let s = state["state"].as_str().unwrap_or_default();
             let message = |t: String| div().text_color(theme::text_normal()).child(t);
+            let plan = |t: String| {
+                message(if needs_choice {
+                    "How did you install GitVolt? GitVolt remembers your answer.".into()
+                } else {
+                    t
+                })
+            };
+            // A command to run in a terminal, with its Copy.
+            let command_row = |id: &'static str, command: String| {
+                let w_copy = weak.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .px(px(8.))
+                            .py(px(5.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(theme::section_border())
+                            .bg(theme::app_bg())
+                            .font_family(crate::app::MONO_FONT)
+                            .text_size(px(12.))
+                            .text_color(theme::text_selected())
+                            .child(command.clone()),
+                    )
+                    .child(controls::button(id, "Copy", ButtonKind::Plain, true).on_click(move |_, _, cx| {
+                        let c = command.clone();
+                        w_copy.update(cx, |v, cx| v.copy_text(c, cx)).ok();
+                    }))
+            };
+            let arch = (kind == "arch").then(|| {
+                let choice = |id: &'static str, label: &'static str, value: &'static str| {
+                    let on = method.as_deref() == Some(value);
+                    let weak = weak.clone();
+                    div()
+                        .id(id)
+                        .px(px(10.))
+                        .py(px(4.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .cursor_pointer()
+                        .map(|d| {
+                            if on {
+                                d.text_color(theme::text_selected())
+                                    .border_color(theme::blue())
+                                    .bg(theme::selected_row())
+                            } else {
+                                d.text_color(theme::text_normal())
+                                    .border_color(theme::section_border())
+                                    .bg(theme::control_bg())
+                                    .hover(|d| d.text_color(theme::text_selected()).bg(theme::hover_row()))
+                            }
+                        })
+                        .child(label)
+                        .on_click(move |_, _, cx| {
+                            weak.update(cx, |v, cx| v.set_settings(|s| s["updateArchMethod"] = value.into(), cx)).ok();
+                            cx.refresh_windows();
+                        })
+                };
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(choice("update-arch-pacman", "Install with pacman", "pacman"))
+                    .child(choice("update-arch-aur", "I use an AUR helper", "aur"))
+            });
             let go = |label: &'static str, busy: bool| {
                 let weak = weak.clone();
-                modal::actions_row().child(crate::ui::anchor(
-                    "update-install",
-                    controls::button("update-install", label, ButtonKind::Primary, !busy).on_click(move |_, _, cx| {
-                        weak.update(cx, |v, cx| v.install_and_restart(cx)).ok();
-                    }),
-                ))
+                modal::actions_row().when(!needs_choice, |d| {
+                    d.child(crate::ui::anchor(
+                        "update-install",
+                        controls::button("update-install", label, ButtonKind::Primary, !busy).on_click(
+                            move |_, _, cx| {
+                                weak.update(cx, |v, cx| v.install_and_restart(cx)).ok();
+                            },
+                        ),
+                    ))
+                })
             };
             let mut middle = div().flex().flex_col().gap(px(8.));
             let url = release["url"].as_str().unwrap_or_default().to_string();
@@ -442,6 +526,11 @@ impl GitVolt {
                 } else {
                     "This release has no package for this install: get it from its release page.".into()
                 }));
+            } else if method.as_deref() == Some("aur") {
+                middle = middle
+                    .children(arch)
+                    .child(message("If you installed GitVolt from the AUR, update it with your helper:".into()))
+                    .children(AUR_COMMANDS.iter().enumerate().map(|(i, c)| command_row(AUR_COPY[i], c.to_string())));
             } else {
                 let whole = format!(
                     "Downloads GitVolt {ver}, checks it against the release's SHA256SUMS, {}.",
@@ -449,12 +538,12 @@ impl GitVolt {
                 );
                 match s {
                     "available" => {
-                        middle = middle.child(message(whole)).child(go(install_label(&kind), running));
+                        middle = middle.children(arch).child(plan(whole)).child(go(install_label(&kind), running));
                     }
                     "downloading" => {
                         let pct = percent_of(&state);
                         let weak = weak.clone();
-                        middle = middle.child(message(whole)).child(
+                        middle = middle.child(plan(whole)).child(
                             div()
                                 .flex()
                                 .items_center()
@@ -481,13 +570,12 @@ impl GitVolt {
                     }
                     "ready" | "installing" => {
                         let busy = running || s == "installing";
-                        middle = middle.child(message(format!(
+                        middle = middle.child(plan(format!(
                             "Downloaded and checked against the release's SHA256SUMS: GitVolt {}.",
                             installs(&kind)
                         )));
                         if outcome["outcome"] == "manual" {
                             let command = outcome["command"].as_str().unwrap_or_default().to_string();
-                            let w_copy = weak.clone();
                             middle = middle
                                 .child(
                                     div()
@@ -514,36 +602,7 @@ impl GitVolt {
                                     )
                                 })
                                 .child(message("Run this in a terminal instead:".into()))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.))
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .px(px(8.))
-                                                .py(px(5.))
-                                                .rounded(px(4.))
-                                                .border_1()
-                                                .border_color(theme::section_border())
-                                                .bg(theme::app_bg())
-                                                .font_family(crate::app::MONO_FONT)
-                                                .text_size(px(12.))
-                                                .text_color(theme::text_selected())
-                                                .child(command.clone()),
-                                        )
-                                        .child(
-                                            controls::button("update-copy", "Copy", ButtonKind::Plain, true).on_click(
-                                                move |_, _, cx| {
-                                                    let c = command.clone();
-                                                    w_copy.update(cx, |v, cx| v.copy_text(c, cx)).ok();
-                                                },
-                                            ),
-                                        ),
-                                );
+                                .child(command_row("update-copy", command));
                         }
                         middle = middle.child(go(if busy { "Installing…" } else { install_label(&kind) }, busy));
                     }
@@ -554,7 +613,7 @@ impl GitVolt {
                             .child(go(if running { "Restarting…" } else { "Restart GitVolt" }, running));
                     }
                     "failed" => {
-                        middle = middle.child(
+                        middle = middle.children(arch).child(
                             div()
                                 .text_color(theme::status_deleted())
                                 .child(state["message"].as_str().unwrap_or_default().to_string()),

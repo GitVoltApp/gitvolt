@@ -128,7 +128,7 @@ impl GitVolt {
                 Ok(Ok(v)) => {
                     let text = v.as_str().map_or_else(|| v.to_string(), str::to_string);
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    crate::ui::toast::show("Copied diagnostics", cx);
+                    crate::ui::toast::show("Diagnostics copied", cx);
                 }
                 Ok(Err(e)) => crate::ui::toast::show(e.message, cx),
                 Err(e) => crate::ui::toast::show(e.to_string(), cx),
@@ -520,7 +520,9 @@ fn activity_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
             row = row.child(pill(format!("{:?}", e.outcome).to_lowercase()));
         }
         if run.len() > 1 {
-            row = row.child(pill(format!("×{}", run.len())));
+            let since = local_time(v.ops.activity[run[run.len() - 1]].at_ms, "%H:%M:%S");
+            row =
+                row.child(tip(format!("{} identical runs since {since}", run.len()), pill(format!("×{}", run.len()))));
         }
         row = row
             .child(

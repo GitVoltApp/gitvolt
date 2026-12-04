@@ -46,7 +46,6 @@ pub(crate) struct CreateUi {
     stats_for: Option<(String, String)>,
     limits: Option<gitvolt_core::forge::types::PeopleLimits>,
     template_arm: Option<String>,
-    discard_arm: bool,
     pub(super) scroll: ScrollHandle,
     /// Which open it is: a create still going closes only the flyout it was started from.
     seq: u64,

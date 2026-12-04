@@ -8,6 +8,7 @@ use super::{CreateUi, NO_FORGE, SEQ, create_state};
 use crate::app::{GitVolt, core_repo};
 use crate::forge::text::{forge_name, mr_long_noun, mr_noun, mr_ref};
 use crate::md::field::{FieldEvent, FieldOptions, MarkdownField};
+use crate::ui::arm::{self, ArmRequest, Origin};
 use crate::ui::input::{InputEvent, TextInput};
 use gitvolt_core::api::Request;
 use gitvolt_core::forge::ForgeKind;
@@ -110,7 +111,6 @@ impl GitVolt {
             stats_for: None,
             limits: None,
             template_arm: None,
-            discard_arm: false,
             scroll: ScrollHandle::new(),
             seq,
             _keep: Vec::new(),
@@ -481,6 +481,29 @@ impl GitVolt {
             t.create = None;
         }
         cx.notify();
+    }
+
+    /// Discard draft arms in place first (web: `discardSaved`).
+    pub(super) fn create_ask_discard(&mut self, tab: u32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(branch) =
+            self.tabs.iter().find(|t| t.id == tab).and_then(|t| t.create.as_ref()).map(|u| u.branch.clone())
+        else {
+            return;
+        };
+        let mut req = ArmRequest::danger("Click again to discard the draft", "Discard this draft?", "Discard draft");
+        req.body = format!("The title, description and choices for {branch} are deleted.").into();
+        let weak = cx.weak_entity();
+        arm::request(
+            req,
+            Origin::control("create-discard"),
+            move |answer, _, cx| {
+                if answer.ok {
+                    weak.update(cx, |v, cx| v.create_discard(tab, cx)).ok();
+                }
+            },
+            window,
+            cx,
+        );
     }
 
     pub(super) fn create_discard(&mut self, tab: u32, cx: &mut Context<Self>) {

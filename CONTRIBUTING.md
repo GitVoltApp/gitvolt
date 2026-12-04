@@ -13,7 +13,9 @@ those packages).
 
 GitVolt has two UIs over one core: the desktop app, native and drawn with GPUI
 (`crates/gitvolt-gpui`), and the web UI (`ui/`), which is the website's demo and what the e2e suite
-drives. A user-facing change lands in both, each with its own tests ([AGENTS.md](AGENTS.md)).
+drives. A user-facing change lands in both, each with its own tests ([AGENTS.md](AGENTS.md)). After one,
+`just parity-strings` lists the web UI's texts the native app hasn't: fix each, or add it to
+`scripts/parity-strings-known.txt` with why.
 
 ## Building, running and testing
 
@@ -42,6 +44,7 @@ drives. A user-facing change lands in both, each with its own tests ([AGENTS.md]
 | `just lint` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `tsc --noEmit` in `ui/` and `site/` |
 | `just licenses` | The app's third-party notices into `target/licenses`; fails on a license outside the allow-list ([docs/licensing.md](docs/licensing.md)) |
 | `just package` | The Linux packages (`.deb`, Arch, RPM); `just package-windows` and `just package-macos` on those systems ([docs/releasing.md](docs/releasing.md)) |
+| `just parity-strings` | Looks up every text the web UI shows (labels, tooltips, toasts) in the native app; what it lacks goes in `target/parity-strings.md` |
 | `just gen-types` | Regenerates the TypeScript types in `ui/src/api/gen/` and `ui/src/demo/gen/` from the Rust types |
 
 With [cargo-nextest](https://nexte.st) installed, you can run part of the Rust suite:

@@ -319,7 +319,14 @@ impl GitVolt {
     }
 
     /// A Submodules panel row's menu.
-    pub(crate) fn sidebar_submodule_rows(&self, path: &str, status: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    pub(crate) fn sidebar_submodule_rows(
+        &self,
+        path: &str,
+        status: &str,
+        url: Option<&str>,
+        recorded: &str,
+        this: &WeakEntity<GitVolt>,
+    ) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let worktree = tab.write_target().worktree;
         let blocked = self.submodule_blocked();
@@ -387,13 +394,25 @@ impl GitVolt {
             },
         )
         .disabled_if(self.submodule_blocked());
-        let copy = vec![MenuRow::action("sidebar.copyPath", "Copy path", "copy", format!("Copy \"{path}\""), {
-            let (w, p) = (this.clone(), path.to_string());
-            move |_, cx| {
-                let p = p.clone();
-                w.update(cx, |v, cx| v.copy_text(p, cx)).ok();
+        let copier = |text: &str| {
+            let (w, t) = (this.clone(), text.to_string());
+            move |_: &mut Window, cx: &mut App| {
+                let t = t.clone();
+                w.update(cx, |v, cx| v.copy_text(t, cx)).ok();
             }
-        })];
+        };
+        let mut copy =
+            vec![MenuRow::action("sidebar.copyPath", "Copy path", "copy", format!("Copy \"{path}\""), copier(path))];
+        if let Some(url) = url {
+            copy.push(MenuRow::action(
+                "sidebar.copyUrl",
+                "Copy URL",
+                "square-arrow-out-up-right",
+                format!("Copy the submodule's URL ({url})"),
+                copier(url),
+            ));
+        }
+        copy.push(crate::menus::copy_sha_row("sidebar.copySha", recorded, this));
         grouped(vec![first, vec![remove], copy, reveal.into_iter().collect()])
     }
 

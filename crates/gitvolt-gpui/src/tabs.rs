@@ -867,7 +867,7 @@ impl GitVolt {
         const ID: &str = "tab-group-menu";
         let Some(g) = self.groups().into_iter().find(|g| g["id"] == id.as_str()) else { return };
         let name = cx.new(|cx| {
-            let mut i = TextInput::new(cx).placeholder("Group name").enter_submits().spell_check(true);
+            let mut i = TextInput::new(cx).placeholder("Example: Backend").enter_submits().spell_check(true);
             i.set_text(g["name"].as_str().unwrap_or_default(), cx);
             i
         });
@@ -895,6 +895,8 @@ impl GitVolt {
         let bounds = crate::ui::Ui::get(cx).anchor(&anchor);
         let view = name.clone();
         let chosen = Rc::new(std::cell::RefCell::new(g["color"].as_str().unwrap_or("gray").to_string()));
+        let n = g["tabs"].as_array().map_or(0, Vec::len);
+        let tabs = format!("{n} tab{}", if n == 1 { "" } else { "s" });
         let mut m = Modal::new(ID, move |window, cx| {
             let mut swatches = div().flex().gap(px(6.));
             for c in GROUP_COLORS {
@@ -955,6 +957,7 @@ impl GitVolt {
                 id.clone(),
             );
             let focused = view.read(cx).is_focused(window);
+            let tabs = tabs.clone();
             div()
                 .flex()
                 .flex_col()
@@ -1010,11 +1013,11 @@ impl GitVolt {
                     row("tg-delete", "trash-2", "Delete group").on_click(move |_, window, cx| {
                         let (w, i) = (w4.clone(), i4.clone());
                         let req = arm::ArmRequest {
-                            body: "Closes its tabs.".into(),
+                            body: format!("Closes the group's {tabs}.").into(),
                             ..arm::ArmRequest::danger(
-                                "Click again to delete the group and close its tabs",
+                                format!("Click again to close {tabs}"),
                                 "Delete group?",
-                                "Delete",
+                                "Delete group",
                             )
                         };
                         arm::request(

@@ -455,3 +455,140 @@ fn a_failed_fetchs_tooltip_says_why_and_when() {
         "Last fetch failed: couldn't reach git.example.com (3 hours ago)"
     );
 }
+
+#[gpui::test]
+fn a_submodules_and_a_commits_menus_have_the_webs_copy_and_worktree_rows(cx: &mut gpui::TestAppContext) {
+    use crate::ui::menu::{MenuRow, action, labels};
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 3);
+    let (sub, commit) = window
+        .update(&mut cx, |v, _, cx| {
+            let tab = &mut v.tabs[0];
+            tab.sidebar = std::rc::Rc::new(json!({
+                "locals": [{"name": "side", "fullName": "refs/heads/side", "target": format!("{:040}", 1), "checkedOut": "/r/w-side"}],
+                "worktrees": [{"path": "/r/w-side", "locked": true}],
+            }));
+            let g = std::rc::Rc::get_mut(tab.graph.as_mut().unwrap()).unwrap();
+            g.worktrees = vec![
+                gitvolt_graph::GraphWorktree {
+                    path: "/r/w".into(),
+                    branch: None,
+                    head: None,
+                    is_main: true,
+                    locked: false,
+                    in_progress: None,
+                },
+                gitvolt_graph::GraphWorktree {
+                    path: "/r/w-side".into(),
+                    branch: Some("refs/heads/side".into()),
+                    head: None,
+                    is_main: false,
+                    locked: true,
+                    in_progress: None,
+                },
+            ];
+            g.rows[1].chips = vec![
+                crate::model::Chip { name: "side".into(), local: true, worktree: Some("/r/w-side".into()), ..Default::default() },
+                crate::model::Chip {
+                    name: "origin/feat".into(),
+                    remote: true,
+                    remotes: vec![("origin".into(), "refs/remotes/origin/feat".into())],
+                    ..Default::default()
+                },
+            ];
+            let weak = cx.weak_entity();
+            let sub = v.sidebar_submodule_rows(
+                "lib/vendored",
+                "newCommits",
+                Some("https://git.example.com/vendored.git"),
+                &"a1".repeat(20),
+                &weak,
+            );
+            (sub, v.commit_rows(1, None, &weak))
+        })
+        .unwrap();
+    let flat = |rows: &[MenuRow]| -> Vec<MenuRow> {
+        rows.iter()
+            .flat_map(|r| match r {
+                MenuRow::Submenu { rows, .. } => rows.to_vec(),
+                r => vec![r.clone()],
+            })
+            .collect()
+    };
+    assert_eq!(
+        action(&sub, "sidebar.copyUrl").unwrap().tooltip.as_ref(),
+        "Copy the submodule's URL (https://git.example.com/vendored.git)"
+    );
+    assert!(action(&sub, "sidebar.copySha").is_some());
+    // Create worktree from ▸: not `side`, which a worktree has; a new tracking branch for origin/feat; a new branch here.
+    let worktree = commit
+        .iter()
+        .find_map(|r| match r {
+            MenuRow::Submenu { id, rows, .. } if id.as_ref() == "branch.createWorktree" => Some(rows.clone()),
+            _ => None,
+        })
+        .expect("Create worktree from");
+    assert_eq!(labels(&worktree), ["origin/feat", "New branch here…"]);
+    assert_eq!(
+        action(&worktree, "wt:refs/remotes/origin/feat").unwrap().tooltip.as_ref(),
+        "A worktree on a new feat tracking origin/feat"
+    );
+    assert_eq!(
+        action(&worktree, "wt:new").unwrap().tooltip.as_ref(),
+        format!("A worktree on a new branch at {}", &format!("{:040}", 1)[..7])
+    );
+    // `side`'s own menu: Delete with its worktree, greyed while that worktree is locked.
+    let side = window
+        .update(&mut cx, |v, _, cx| {
+            let chip = v.tabs[0].graph.as_ref().unwrap().rows[1].chips[0].clone();
+            v.commit_rows(1, Some(&chip), &cx.weak_entity())
+        })
+        .unwrap();
+    let row = flat(&side).into_iter().find_map(|r| match r {
+        MenuRow::Action(a) if a.id.as_ref() == "branch.removeWorktree" => Some(a),
+        _ => None,
+    });
+    let row = row.expect("Delete with its worktree");
+    assert_eq!(row.label.as_ref(), "Delete with its worktree");
+    assert_eq!(row.tooltip.as_ref(), "Remove ../w-side, then delete side (you can undo deleting the branch)");
+    assert_eq!(row.disabled.as_deref(), Some("../w-side is locked: unlock it first"));
+}
+
+#[gpui::test]
+fn a_file_a_commit_deleted_offers_delete_rather_than_restore(cx: &mut gpui::TestAppContext) {
+    use crate::details::{FileChange, Origin};
+    use crate::ui::menu::action;
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+    let sha = "c".repeat(40);
+    let file = |status: char, new: serde_json::Value| FileChange {
+        path: "docs/ferry.md".into(),
+        old_path: None,
+        status,
+        additions: None,
+        deletions: None,
+        old: json!({"kind": "atCommit"}),
+        new,
+        origin: Origin::Commit { id: sha.clone() },
+        conflict: None,
+    };
+    let (gone, kept) = window
+        .update(&mut cx, |v, _, cx| {
+            let weak = cx.weak_entity();
+            (
+                v.file_rows(&file('D', json!({"kind": "absent"})), &weak),
+                v.file_rows(&file('M', json!({"kind": "atCommit"})), &weak),
+            )
+        })
+        .unwrap();
+    let gone = action(&gone, "file.restore").unwrap();
+    assert_eq!(gone.label.as_ref(), "Delete docs/ferry.md");
+    assert_eq!(
+        gone.tooltip.as_ref(),
+        "docs/ferry.md isn't in cccccc: delete it from the working tree (you can undo this)"
+    );
+    let kept = action(&kept, "file.restore").unwrap();
+    assert_eq!(kept.label.as_ref(), "Restore from this commit");
+    assert_eq!(
+        kept.tooltip.as_ref(),
+        "Write docs/ferry.md as it is in cccccc into the working tree, unstaged (you can undo this)"
+    );
+}

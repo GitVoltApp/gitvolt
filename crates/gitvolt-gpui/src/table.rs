@@ -111,6 +111,17 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
             .child(text)
             .into_any_element();
     };
+    // An unborn HEAD with nothing in the working tree either: no row to draw.
+    if graph.rows.is_empty() && graph.head_sha.is_none() {
+        return div()
+            .flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .text_color(theme::text_secondary())
+            .child("No commits yet")
+            .into_any_element();
+    }
     // The scrollbar takes its room only when there's something to scroll.
     let list_h = window.viewport_size().height.as_f32() - 30. - 34. - 44. - 22. - HEADER_H;
     let scrolls = (graph.rows.len() + usize::from(graph.truncated)) as f32 * crate::metrics::row_h() > list_h;

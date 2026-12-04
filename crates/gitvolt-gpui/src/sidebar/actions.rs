@@ -281,7 +281,9 @@ impl GitVolt {
                 self.stash_rows(item.target.as_deref().unwrap_or_default(), message, this)
             }
             ItemKind::Tag { .. } => self.tag_rows(&item.name, item.target.as_deref(), true, this),
-            ItemKind::Submodule { status, .. } => self.sidebar_submodule_rows(&item.name, status, this),
+            ItemKind::Submodule { status, url, recorded, .. } => {
+                self.sidebar_submodule_rows(&item.name, status, url.as_deref(), recorded, this)
+            }
             ItemKind::Mr { mr, forge } => self.mr_rows(mr, *forge, this),
         }
     }

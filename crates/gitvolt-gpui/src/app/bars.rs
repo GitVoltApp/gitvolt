@@ -82,12 +82,12 @@ pub(super) fn tab_bar(this: &mut GitVolt, window: &mut Window, cx: &mut Context<
     let tabs = crate::tabs::strip::strip(this, window, cx);
     let chrome = this.chrome;
     let width = chrome.bar_button_w();
-    let bar_button = |id: &'static str, name: &'static str| {
+    let bar_button = |id: &'static str, label: &'static str, name: &'static str| {
         div()
             .id(id)
             .role(Role::Button)
             .cursor_pointer()
-            .aria_label(id)
+            .aria_label(label)
             .flex()
             .flex_none()
             .w(px(width))
@@ -104,14 +104,14 @@ pub(super) fn tab_bar(this: &mut GitVolt, window: &mut Window, cx: &mut Context<
         )
     });
     let open = crate::chrome::drag_or_click(
-        bar_button("open", "folder-plus"),
+        bar_button("open", "Open repository", "folder-plus"),
         |this, _, cx| {
             this.open_blank_tab(cx);
         },
         cx,
     );
     let settings = crate::chrome::drag_or_click(
-        bar_button("settings", "settings"),
+        bar_button("settings", "Settings", "settings"),
         |this, window, cx| this.show_settings(None, window, cx),
         cx,
     );

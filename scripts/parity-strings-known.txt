@@ -1,0 +1,171 @@
+# Web UI strings the native app is known not to have, and why: `just parity-strings` skips them, so a run shows only
+# what's new. One `path: string` a line: the web file (a glob may stand for several), then the string as the report
+# shows it (its longest static part). Compared without case, quotes or ellipses. Drop a line the report calls stale.
+
+
+# (b) The same thing said in the native app's own way, or a state only the web UI has (a tab that isn't open yet, a
+# JavaScript exception, Chromium's clipboard permission, Markdown rendered in chunks).
+ui/src/api/transport.ts: harness connection closed
+ui/src/conflicts/MergeTool.tsx: Couldn't open the merge tool: this repository's tab isn't open
+ui/src/conflicts/MergeTool.tsx: Next conflict (F7
+ui/src/conflicts/MergeTool.tsx: Previous conflict (Shift+F7
+ui/src/conflicts/menus.ts: has unsaved merge-tool edits
+ui/src/conflicts/menus.ts: its repository's tab isn't open
+ui/src/diff/DiffTextBody.tsx: Rendering…
+ui/src/diff/FileBody.tsx: Rendering…
+ui/src/diff/workingCopy.ts: the editor isn't showing it
+ui/src/fileColours/settings/ShareBar.tsx: Couldn't read the clipboard
+ui/src/history/open.ts: its repository's tab isn't ready
+ui/src/irebase/start.ts: Couldn't start the rebase
+ui/src/markdown/Markdown.tsx: Couldn't render
+ui/src/markdown/Markdown.tsx: Rendering…
+ui/src/menu/builders.ts: Copy the link to the project on
+ui/src/menu/builders.ts: Open the project on
+ui/src/presets/settings/BranchPresetsPage.tsx: Couldn't read the clipboard
+ui/src/theme/editor/LivePreview.tsx: Live preview
+ui/src/write/client.ts: Couldn't handle the failure
+ui/src/write/client.ts: Done, but the view didn't update
+
+# (c) Already decided in docs/decisions/gpui-rewrite.md: the title bar's fallback menu, About's licenses, Activity's
+# plain Requests list, HTML pages, Markdown video, Create's template question, Copy failed's kin.
+ui/src/app/Licenses.tsx: npm packages, Shiki grammars and themes
+ui/src/chrome/TitleBar.tsx: Close the window
+ui/src/chrome/TitleBar.tsx: Minimize the window
+ui/src/debug/RequestLogView.tsx: Filter: method, params, error
+ui/src/debug/RequestLogView.tsx: Slow only
+ui/src/diff/HtmlPage.tsx: No new version
+ui/src/diff/HtmlPage.tsx: No old version
+ui/src/forge/create/CreateMrFlyout.tsx: Replace the description?
+ui/src/forge/mrview/MrActions.tsx: Couldn't copy the link
+ui/src/forge/mrview/NoteActions.tsx: Couldn't copy the link
+ui/src/markdown/MdVideo.tsx: View full size
+
+# (d) Accessible names only (aria-label, a field's or a group's label), where the native element has none.
+ui/src/app/ActivityModal.tsx: Close activity
+ui/src/app/ActivityModal.tsx: Debug views
+ui/src/app/Licenses.tsx: License files
+ui/src/banner/Banners.tsx: Notices
+ui/src/commit/CommitFields.tsx: Commit description
+ui/src/commit/CommitFields.tsx: Commit summary
+ui/src/conflicts/NonTextConflict.tsx: Conflict in
+ui/src/debug/CommandLogView.tsx: Filter commands
+ui/src/debug/PerfOverlay.tsx: Close performance overlay
+ui/src/debug/PerfOverlay.tsx: Performance
+ui/src/debug/RequestLogView.tsx: Filter requests
+ui/src/debug/RequestLogView.tsx: Show git command #
+ui/src/details/CoAuthors.tsx: Co-authors
+ui/src/details/HeadMessageEditor.tsx: Reword note
+ui/src/details/MultiSummary.tsx: Selected commits
+ui/src/details/SplitResizer.tsx: Resize commit details
+ui/src/details/WipSections.tsx: Resize unstaged and staged files
+ui/src/diff/DiffPanel.tsx: Close diff
+ui/src/diff/DiffPanel.tsx: Loading diff
+ui/src/diff/DiffPanel.tsx: Unsaved changes
+ui/src/diff/DiffToolbar.tsx: Diff options
+ui/src/diff/DiffToolbar.tsx: View mode
+ui/src/diff/LineActionBar.tsx: Selected lines
+ui/src/diff/review/CommentBox.tsx: New comment
+ui/src/diff/review/DraftCard.tsx: Pending comment
+ui/src/diff/review/ThreadCard.tsx: Minimize the thread by
+ui/src/diff/review/ThreadCard.tsx: the thread by
+ui/src/fileColours/settings/AddStrip.tsx: Add pattern
+ui/src/fileColours/settings/PatternChips.tsx: New pattern
+ui/src/fileColours/settings/ScopeRow.tsx: Scope name
+ui/src/files/CreateFileInput.tsx: New file path
+ui/src/files/FileList.tsx: File list options
+ui/src/files/FilesFilter.tsx: Changed file navigation
+ui/src/find/FindBox.tsx: Older commits
+ui/src/find/FindBox.tsx: Searching paths
+ui/src/forge/HostCombobox.tsx: Hosts of this repository
+ui/src/forge/create/CreateMrFlyout.tsx: Source remote
+ui/src/forge/create/CreateMrFlyout.tsx: Target remote
+ui/src/forge/mrview/MergeBox.tsx: Merge method
+ui/src/forge/mrview/MergeBox.tsx: Other ways to update the branch
+ui/src/forge/mrview/MrActions.tsx: More actions
+ui/src/forge/mrview/MrActions.tsx: Review as
+ui/src/forge/mrview/MrPeople.tsx: Reviewers, assignees and labels
+ui/src/forge/mrview/NoteActions.tsx: Comment actions
+ui/src/forge/mrview/PendingReview.tsx: Pending comments
+ui/src/forge/mrview/Thread.tsx: Activity views
+ui/src/forge/mrview/Thread.tsx: Loading the discussion
+ui/src/forge/mrview/Thread.tsx: Thread by
+ui/src/forge/review/ReviewChip.tsx: Review options
+ui/src/forge/review/SubmitPopover.tsx: Pending comments
+ui/src/forge/review/SubmitPopover.tsx: Submit your review of
+ui/src/forge/stack/CreateStackDialog.tsx: Title for
+ui/src/forge/ui/PeopleCard.tsx: People and labels
+ui/src/gitflow/GitflowDialog.tsx: Kind of branch
+ui/src/graph/CollapsedRow.tsx: Press Enter to show them
+ui/src/graph/GraphView.tsx: Commit graph
+ui/src/graph/HScroll.tsx: Scroll lanes
+ui/src/graph/WipSummary.tsx: Commit summary draft
+ui/src/history/BlameGutter.tsx: show this commit (Alt+click: in the graph
+ui/src/history/FileHistory.tsx: History view
+ui/src/history/FileHistory.tsx: Resize commit list
+ui/src/image/ImageDiff.tsx: Image background
+ui/src/image/ImageDiff.tsx: Image diff options
+ui/src/image/ImageDiff.tsx: Image mode
+ui/src/image/ImageDiff.tsx: Swipe position
+ui/src/image/ImageDiff.tsx: Zoom percentage
+ui/src/irebase/ChipColumn.tsx: Add a branch here
+ui/src/irebase/ChipColumn.tsx: New branch name
+ui/src/irebase/RebaseEditor.tsx: Commits, newest first
+ui/src/irebase/RebaseEditor.tsx: Message edited
+ui/src/irebase/RebaseEditor.tsx: Redo plan change
+ui/src/irebase/RebaseEditor.tsx: Undo plan change
+ui/src/lightbox/Lightbox.tsx: Copy image
+ui/src/markdown/MarkdownField.tsx: write or preview
+ui/src/markdown/MdCode.tsx: Copy code
+ui/src/media/MediaDiff.tsx: Media options
+ui/src/open/CloneForm.tsx: Clone progress
+ui/src/open/OpenRepoScreen.tsx: Add directory
+ui/src/open/OpenRepoScreen.tsx: Remove directory
+ui/src/open/OpenRepoScreen.tsx: Scanned directories
+ui/src/openIn/OpenInMenu.tsx: More ways to open
+ui/src/palette/Palette.tsx: Command palette query
+ui/src/pdf/PdfView.tsx: PDF options
+ui/src/presets/PresetButton.tsx: All branch presets
+ui/src/presets/settings/PresetEditor.tsx: Forget tag
+ui/src/presets/settings/RuleRow.tsx: Everything else action
+ui/src/presets/settings/RuleRow.tsx: Remove rule
+ui/src/presets/settings/RuleRow.tsx: Reorder rule
+ui/src/presets/settings/RuleRow.tsx: author's name or email
+ui/src/remotes/AddRemoteDialog.tsx: Remote name
+ui/src/repo/LazyDiffPanel.tsx: Close diff
+ui/src/repo/PanelResizer.tsx: Resize details panel
+ui/src/settings/EditorPicker.tsx: Custom editor command
+ui/src/settings/frame/FontSetting.tsx: Preview of the
+ui/src/settings/frame/Nav.tsx: Settings pages
+ui/src/settings/frame/SettingsOverlay.tsx: Close settings
+ui/src/settings/pages/hosts.tsx: Forge type for
+ui/src/settings/pages/hosts.tsx: Forge type for the added host
+ui/src/sidebar/NarrowStrip.tsx: Sidebar (collapsed
+ui/src/sidebar/Sidebar.tsx: Filter branches
+ui/src/sidebar/Sidebar.tsx: Resize sidebar
+ui/src/stage/UndoButtons.tsx: Redo staging
+ui/src/stage/UndoButtons.tsx: Staging history
+ui/src/stage/UndoButtons.tsx: Undo staging
+ui/src/submodules/AddSubmoduleDialog.tsx: Submodule branch
+ui/src/submodules/AddSubmoduleDialog.tsx: Submodule path
+ui/src/table/CsvTable.tsx: Table diff
+ui/src/tabs/GroupChip.tsx: Tabs in
+ui/src/tabs/GroupMenu.tsx: Group name
+ui/src/tabs/ProfileDialog.tsx: Profile name
+ui/src/tabs/TabBar.tsx: Tab name
+ui/src/theme/editor/EditingStrip.tsx: Theme name
+ui/src/toolbar/Toolbar.tsx: Repository toolbar
+ui/src/ui/colour/ColourPicker.tsx: Chroma and lightness
+ui/src/ui/flyout/FlyoutHost.tsx: Resize the panel
+ui/src/updates/UpdateDialog.tsx: How do you install GitVolt?
+ui/src/updates/UpdateDialog.tsx: Package manager output
+ui/src/updates/UpdateDialog.tsx: Update to GitVolt
+
+# (e) Not user text: a comment, a CSP value, the web's own busy-page debugging.
+ui/src/debug/busyPage.ts: busy page
+ui/src/debug/busyPage.ts: rAF sites are `name path:line:col`, long-frame scripts `type invoker name path@char offset`, in this version's bundle: build its tag with `cd ui && npx vite build --sourcemap hidden` (the same chunks, plus .js.map files) to map them to the source
+ui/src/diff/pageDoc.ts: ${PAGE_CSP}
+ui/src/graph/RefLabels.tsx: origin → <branch> (Remote
+
+# Left for later: Alt+Space's window menu on Windows (Windows only, not run by hand yet).
+ui/src/chrome/feature.ts: Open the window menu: restore, move, size, minimize, maximize, close
+ui/src/chrome/feature.ts: Window menu

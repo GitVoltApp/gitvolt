@@ -113,7 +113,7 @@ pub(crate) fn create_file_row(
     )
 }
 
-fn copy_sha_row(id: &str, sha: &str, this: &WeakEntity<GitVolt>) -> MenuRow {
+pub(crate) fn copy_sha_row(id: &str, sha: &str, this: &WeakEntity<GitVolt>) -> MenuRow {
     MenuRow::action(id.to_string(), "Copy SHA", "hash", "Copy the full commit id", copier(this, sha.to_string()))
         .variants(
             vec![
@@ -266,23 +266,26 @@ impl GitVolt {
                         .disabled_if(busy.clone()),
                     );
                     let (weak, name) = (this.clone(), c.name.to_string());
-                    worktree.push(MenuRow::action(
-                        format!("wt:{}", c.name),
-                        c.name.clone(),
-                        "git-branch",
-                        format!("Check out {} in a new directory", c.name),
-                        move |window, cx| {
-                            let name = name.clone();
-                            weak.update(cx, |v, cx| {
-                                v.open_create_worktree(
-                                    serde_json::json!({ "kind": "existing", "name": name }),
-                                    window,
-                                    cx,
-                                )
-                            })
-                            .ok();
-                        },
-                    ));
+                    // A branch checked out in a worktree can't get another one: not listed.
+                    worktree.extend(c.worktree.is_none().then(|| {
+                        MenuRow::action(
+                            format!("wt:{}", c.name),
+                            c.name.clone(),
+                            "folder-plus",
+                            format!("A worktree on {}", c.name),
+                            move |window, cx| {
+                                let name = name.clone();
+                                weak.update(cx, |v, cx| {
+                                    v.open_create_worktree(
+                                        serde_json::json!({ "kind": "existing", "name": name }),
+                                        window,
+                                        cx,
+                                    )
+                                })
+                                .ok();
+                            },
+                        )
+                    }));
                 } else if !c.local && !c.remotes.is_empty() {
                     let r =
                         c.remotes.iter().find(|x| x.0 == "origin").or(c.remotes.first()).cloned().unwrap_or_default();
@@ -301,6 +304,17 @@ impl GitVolt {
                         )
                         .disabled_if(busy.clone()),
                     );
+                    let (weak, remote) = (this.clone(), r.0.clone());
+                    worktree.push(MenuRow::action(
+                        format!("wt:{}", r.1),
+                        format!("{remote}/{branch_name}"),
+                        "folder-plus",
+                        format!("A worktree on a new {branch_name} tracking {remote}/{branch_name}"),
+                        move |window, cx| {
+                            let b = serde_json::json!({ "kind": "remote", "remote": remote, "branch": branch_name, "name": branch_name });
+                            weak.update(cx, |v, cx| v.open_create_worktree(b, window, cx)).ok();
+                        },
+                    ));
                 }
             }
             if !checkout.is_empty() {
@@ -339,7 +353,7 @@ impl GitVolt {
                 "wt:new",
                 "New branch here…",
                 "folder-plus",
-                "Create a branch here and check it out in a new directory",
+                format!("A worktree on a new branch at {s7}"),
                 move |window, cx| {
                     let at = at.clone();
                     weak.update(cx, |v, cx| {
@@ -455,6 +469,7 @@ impl GitVolt {
                 ));
             }
             manage.extend(crate::refs::delete_row(tab, b, this));
+            manage.extend(local_b.as_ref().and_then(|l| self.remove_with_worktree_row(l, this)));
         }
 
         let mut copy = Vec::new();
@@ -832,6 +847,36 @@ impl GitVolt {
         grouped(vec![manage, copy, open, show_in_graph(head, head.is_some_and(|h| self.in_graph(h)), this)])
     }
 
+    /// A branch checked out in a linked worktree, whose Delete is greyed: this removes that worktree, then deletes it.
+    fn remove_with_worktree_row(&self, l: &crate::sync::LocalBranch, this: &WeakEntity<GitVolt>) -> Option<MenuRow> {
+        let tab = self.tabs.get(self.active)?;
+        let path = l.checked_out.clone()?;
+        let g = tab.graph.as_ref()?;
+        let main = g.worktrees.iter().find(|w| w.is_main).map_or(String::new(), |w| w.path.clone());
+        if path == main || g.worktrees.iter().any(|w| w.is_main && w.path == path) {
+            return None;
+        }
+        let shown = crate::manage::worktree_shown(&main, &path);
+        let locked = tab.sidebar["worktrees"]
+            .as_array()
+            .and_then(|w| w.iter().find(|x| x["path"] == path.as_str()))
+            .is_some_and(|x| x["locked"].as_bool() == Some(true));
+        let (weak, name) = (this.clone(), l.name.clone());
+        Some(
+            MenuRow::action(
+                "branch.removeWorktree",
+                "Delete with its worktree",
+                "folder-x",
+                format!("Remove {shown}, then delete {name} (you can undo deleting the branch)"),
+                move |window, cx| {
+                    let (p, b, origin) = (path.clone(), name.clone(), crate::ui::arm::Origin::current(cx));
+                    weak.update(cx, |v, cx| v.remove_worktree(p, Some(b), true, origin, window, cx)).ok();
+                },
+            )
+            .disabled_if(locked.then(|| format!("{shown} is locked: unlock it first"))),
+        )
+    }
+
     /// `Remove worktree | Worktree | With branch |`: the variant also deletes its local branch (none when detached). Never
     /// the main worktree's; greyed for a locked one.
     fn remove_worktree_rows(
@@ -1120,17 +1165,26 @@ impl GitVolt {
         let restore = match &file.origin {
             Origin::Commit { id } if file.status != crate::details::UNCHANGED && !id.is_empty() => {
                 let (weak, sha, p) = (this.clone(), id.clone(), path.clone());
-                vec![MenuRow::action(
-                    "file.restore",
-                    "Restore from this commit",
-                    "rotate-ccw",
-                    format!("Put {path} back as this commit has it (you can undo this)"),
-                    move |_, cx| {
-                        let (sha, p) = (sha.clone(), p.clone());
-                        let origin = crate::ui::arm::Origin::None;
-                        weak.update(cx, |v, cx| v.restore_file(sha, p, origin, cx)).ok();
-                    },
-                )]
+                let absent = file.new["kind"] == "absent";
+                let at = short(id);
+                let (label, glyph, tooltip) = if absent {
+                    (
+                        format!("Delete {path}"),
+                        "trash-2",
+                        format!("{path} isn't in {at}: delete it from the working tree (you can undo this)"),
+                    )
+                } else {
+                    (
+                        "Restore from this commit".to_string(),
+                        "rotate-ccw",
+                        format!("Write {path} as it is in {at} into the working tree, unstaged (you can undo this)"),
+                    )
+                };
+                vec![MenuRow::action("file.restore", label, glyph, tooltip, move |_, cx| {
+                    let (sha, p) = (sha.clone(), p.clone());
+                    let origin = crate::ui::arm::Origin::None;
+                    weak.update(cx, |v, cx| v.restore_file(sha, p, absent, origin, cx)).ok();
+                })]
             }
             Origin::Commit { .. } => Vec::new(),
             Origin::Wip { .. } => Vec::new(),

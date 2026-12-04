@@ -102,6 +102,8 @@ pub(crate) struct ReviewState {
     /// Where a folded thread's range starts, by its icon.
     pub(crate) icon_starts: HashMap<(bool, u32), u32>,
     pub(crate) banner: Option<String>,
+    /// The banner's Compare again: the MR's head moved past the Compare's.
+    pub(crate) compare_again: bool,
     pub(crate) tab: u32,
 }
 

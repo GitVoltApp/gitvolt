@@ -505,6 +505,8 @@ The forge's flows ran by script against the harness's fake forge only (GitLab, G
 
 **Not planned:** comments on a rendered Markdown diff's blocks.
 
+On Windows, Alt+Space's window menu (the web's `window.menu`, under GitVolt's own title bar): `chrome::win::system_menu` shows it for a right click, at the pointer; the key would show it at the window's corner. `just parity-strings` lists it as left.
+
 The packages (2.0) on macOS: the keychain asks. A dry run of the release workflow (no tag) built all three
 jobs and ran `macos-upgrade` (`scripts/test-macos-upgrade.sh`): 1.8.1 from its release moved a fictional
 token into the login keychain, then 2.0's bundle over it started under the hardened runtime with 1.8.1's settings and

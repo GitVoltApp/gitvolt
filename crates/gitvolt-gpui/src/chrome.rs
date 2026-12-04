@@ -586,11 +586,11 @@ pub(crate) fn drag_or_click(
     }))
 }
 
-fn wm_button(id: &'static str, name: &'static str) -> Stateful<Div> {
+fn wm_button(id: &'static str, label: &'static str, name: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Button)
-        .aria_label(id)
+        .aria_label(label)
         .group(id)
         .cursor_pointer()
         .flex()
@@ -607,12 +607,18 @@ fn wm_button(id: &'static str, name: &'static str) -> Stateful<Div> {
 /// own glyphs, close in its red. Each is the system's caption button too (`WindowControlArea`): GPUI answers
 /// `WM_NCHITTEST` with `HTMAXBUTTON` and the like, so hovering maximise shows Snap Layouts. The clicks stay GitVolt's,
 /// so close still asks about unsaved edits, and maximise leaves full screen.
-fn caption_button(id: &'static str, area: WindowControlArea, glyph: &'static str, font: &'static str) -> Stateful<Div> {
+fn caption_button(
+    id: &'static str,
+    label: &'static str,
+    area: WindowControlArea,
+    glyph: &'static str,
+    font: &'static str,
+) -> Stateful<Div> {
     let red: Hsla = rgb(0xc42b1c).into();
     div()
         .id(id)
         .role(Role::Button)
-        .aria_label(id)
+        .aria_label(label)
         .flex()
         .flex_none()
         .w(px(46.))
@@ -649,8 +655,9 @@ pub(crate) fn window_buttons(window: &Window, cx: &mut Context<GitVolt>) -> Opti
     let maximized = window.is_maximized();
     let windows = cfg!(target_os = "windows");
     let font = if windows { caption_font(cx) } else { "" };
-    let button =
-        |id, area, glyph, icon| if windows { caption_button(id, area, glyph, font) } else { wm_button(id, icon) };
+    let button = |id, label, area, glyph, icon| {
+        if windows { caption_button(id, label, area, glyph, font) } else { wm_button(id, label, icon) }
+    };
     let (max_glyph, max_icon) = if maximized { ("\u{e923}", "wm-restore") } else { ("\u{e922}", "wm-maximize") };
     let buttons = div()
         .flex()
@@ -659,7 +666,7 @@ pub(crate) fn window_buttons(window: &Window, cx: &mut Context<GitVolt>) -> Opti
         .child(crate::ui::anchor(
             "win-minimize",
             drag_or_click(
-                button("minimize", WindowControlArea::Min, "\u{e921}", "wm-minimize"),
+                button("minimize", "Minimize", WindowControlArea::Min, "\u{e921}", "wm-minimize"),
                 |_, window, _| window.minimize_window(),
                 cx,
             ),
@@ -667,7 +674,13 @@ pub(crate) fn window_buttons(window: &Window, cx: &mut Context<GitVolt>) -> Opti
         .child(crate::ui::anchor(
             "win-maximize",
             drag_or_click(
-                button("maximize", WindowControlArea::Max, max_glyph, max_icon),
+                button(
+                    "maximize",
+                    if maximized { "Restore" } else { "Maximize" },
+                    WindowControlArea::Max,
+                    max_glyph,
+                    max_icon,
+                ),
                 |_, window, _| toggle_maximize(window),
                 cx,
             ),
@@ -675,7 +688,7 @@ pub(crate) fn window_buttons(window: &Window, cx: &mut Context<GitVolt>) -> Opti
         .child(crate::ui::anchor(
             "win-close",
             drag_or_click(
-                button("close", WindowControlArea::Close, "\u{e8bb}", "wm-close"),
+                button("close", "Close", WindowControlArea::Close, "\u{e8bb}", "wm-close"),
                 |this, _, cx| this.close_window(cx),
                 cx,
             ),

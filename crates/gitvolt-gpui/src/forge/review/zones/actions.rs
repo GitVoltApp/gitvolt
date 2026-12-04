@@ -2,14 +2,15 @@
 
 use super::view::{comment_box, draft_card, thread_card};
 use super::{
-    Entry, FIRST_H, Mode, NO_DRAFTS, NOT_COMMENTABLE, OpenBox, ZoneSlot, box_key, compare_stale, entries, review_mode,
+    Entry, FIRST_H, Mode, NO_DRAFTS, NOT_COMMENTABLE, OpenBox, TOO_LARGE, ZoneSlot, box_key, compare_stale, entries,
+    review_mode,
 };
 use crate::app::{GitVolt, core_repo};
 use crate::diff::model::RowKind;
 use crate::diff::view::ViewKind;
 use crate::forge::mrview::{flavor_of, link_env};
 use crate::forge::review::{anchor_for, anchor_span, place_review};
-use crate::forge::text::forge_name;
+use crate::forge::text::{forge_name, mr_ref};
 use crate::md::field::{FieldEvent, FieldOptions, MarkdownField};
 use crate::ui::arm::{self, ArmRequest, Origin};
 use gitvolt_core::forge::types::{DiffSide, ForgeDiscussion, ReviewAnchor};
@@ -241,6 +242,17 @@ impl GitVolt {
         self.review_open_box(tab, anchor, suggestion, cx);
     }
 
+    /// A stale review banner's Compare again: the MR's Compare, from its head now (web: `StaleBanner`).
+    pub(crate) fn review_compare_again(&mut self, tab: u32, cx: &mut Context<Self>) {
+        let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
+        let (Some(s), Some(kind)) = (t.forge.review.as_ref(), t.forge.kind) else { return };
+        let number = s.number;
+        let Some(mr) = t.forge.known_mr(number).cloned() else { return };
+        let detail = t.forge.details.get(&number).cloned();
+        self.mr_comparing(tab, number, true);
+        self.mr_compare(tab, kind, mr, detail, cx);
+    }
+
     /// Mod+Alt+C: a comment on the selected lines, or the caret's.
     pub(crate) fn review_comment_key(&mut self, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.get(self.active) else { return };
@@ -315,6 +327,15 @@ impl GitVolt {
         let kind = s.kind;
         let threads = t.forge.discussions.get(&number).cloned().unwrap_or_default();
         let placed = if stale { Default::default() } else { place_review(&s, &threads) };
+        // Why nothing can be sent while the Compare is stale (web: `blockedNote`).
+        let blocked = stale.then(|| {
+            let r = mr_ref(kind, number);
+            if updating {
+                format!("{} is still updating {r}'s changes", forge_name(kind))
+            } else {
+                format!("{r} has new commits since this compare: compare again to comment on them")
+            }
+        });
         let boxes: Vec<OpenBox> = t.forge.review_ui.boxes.iter().filter(|b| b.anchor.path == path).cloned().collect();
         let list = entries(placed.by_path.get(&path).map_or(&[][..], Vec::as_slice), &boxes);
         let folds = t.forge.review_ui.folds.clone();
@@ -349,19 +370,11 @@ impl GitVolt {
             new: file.as_ref().map_or(Default::default(), |f| f.new.keys().copied().collect()),
             icons,
             icon_starts,
-            banner: stale
-                .then(|| {
-                    if updating {
-                        format!(
-                            "{} is still catching up with the latest push: comments are off until it has",
-                            forge_name(kind)
-                        )
-                    } else {
-                        "This merge request moved on: compare again to review its latest changes".to_string()
-                    }
-                })
-                .or(too_large
-                    .then(|| format!("{} sent no diff for this file: it takes no comments here", forge_name(kind)))),
+            banner: blocked.clone().or(too_large.then(|| TOO_LARGE.to_string())).or_else(|| {
+                let reason = s.error.as_deref().filter(|_| file.is_none())?;
+                Some(format!("Couldn't read {}'s changes: {reason}", mr_ref(kind, number)))
+            }),
+            compare_again: stale && !updating,
             tab,
         };
         let Some(d) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut()) else { return };
@@ -394,7 +407,7 @@ impl GitVolt {
             let el = match e {
                 Entry::Thread { thread, outdated } => thread_card(self, tab, kind, number, &thread, outdated, cx),
                 Entry::Draft { draft, outdated } => draft_card(self, tab, kind, &draft, outdated, cx),
-                Entry::Box(b) => comment_box(self, tab, kind, &b, stale, window, cx),
+                Entry::Box(b) => comment_box(self, tab, kind, &b, blocked.clone(), window, cx),
             };
             built.push((key, el));
         }

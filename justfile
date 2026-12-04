@@ -21,6 +21,12 @@ test-scripts:
     scripts/test-windows-installers.sh
     scripts/test-name.sh
 
+# Every label, tooltip and toast the web UI defines, looked up in the native app: what it lacks goes in
+# target/parity-strings.md, less the known ones (scripts/parity-strings-known.txt).
+parity-strings:
+    python3 scripts/parity-strings.py --self-check
+    python3 scripts/parity-strings.py . target/parity-strings.md
+
 # Prepares a release on main: sets the version everywhere, dates CHANGELOG.md's Unreleased
 # section, commits "Release <version>" and tags v<version>. It never pushes; it prints the push
 # command, and the pushed tag builds a draft GitHub release. See docs/releasing.md.

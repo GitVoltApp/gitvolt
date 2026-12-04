@@ -77,7 +77,7 @@ pub(super) fn comment_box(
     tab: u32,
     kind: ForgeKind,
     b: &OpenBox,
-    stale: bool,
+    blocked: Option<String>,
     window: &mut Window,
     cx: &mut Context<GitVolt>,
 ) -> AnyElement {
@@ -111,8 +111,7 @@ pub(super) fn comment_box(
     let error = t.and_then(|t| t.forge.review_ui.errors.get(&key).cloned());
     let can_draft = t.and_then(|t| t.forge.review.as_ref()).is_none_or(|s| s.can_draft);
     let empty = field.read(cx).text(cx).trim().is_empty();
-    let blocked = stale;
-    let reason = error.or(blocked.then(|| "This comment can't go now: compare again".to_string()));
+    let reason = error.or(blocked.clone());
     let (k_cancel, k_now, k_add) = (key.clone(), key.clone(), key.clone());
     let cancel = crate::ui::anchor(
         format!("rv-cancel:{key}"),
@@ -140,7 +139,7 @@ pub(super) fn comment_box(
     } else {
         tip(NO_SUGGESTION, suggest).into_any_element()
     };
-    let enabled = !empty && !busy && !blocked;
+    let enabled = !empty && !busy && blocked.is_none();
     let now = crate::ui::anchor(
         format!("rv-now:{key}"),
         mr_button(ElementId::Name(format!("rv-now:{key}").into()), enabled).child("Comment now").when(enabled, |d| {
@@ -585,6 +584,13 @@ pub(crate) fn overlays(diff: &DiffState, cx: &mut Context<GitVolt>) -> Vec<AnyEl
                 .text_color(theme::orange())
                 .child(icon("triangle-alert", 12., theme::orange()))
                 .child(banner.clone())
+                .when(review.compare_again, |d| {
+                    let tab = review.tab;
+                    d.child(
+                        crate::ui::controls::text_button("rv-compare-again", "Compare again")
+                            .on_click(cx.listener(move |v, _, _, cx| v.review_compare_again(tab, cx))),
+                    )
+                })
                 .into_any_element(),
         );
     }

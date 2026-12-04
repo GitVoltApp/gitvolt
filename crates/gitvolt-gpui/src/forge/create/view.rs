@@ -444,7 +444,7 @@ pub(crate) fn create_flyout(
                             "create-discard",
                             ghost("create-discard", true)
                                 .child("Discard draft")
-                                .on_click(cx.listener(move |v, _, _, cx| v.create_discard(tab, cx))),
+                                .on_click(cx.listener(move |v, _, window, cx| v.create_ask_discard(tab, window, cx))),
                         ))
                         .into_any_element(),
                 );
@@ -1096,27 +1096,9 @@ fn create_form(
         .when(ui.saved, |e| {
             e.child(crate::ui::anchor(
                 "create-discard",
-                ghost("create-discard", !busy)
-                    .child(if ui.discard_arm { "Click again to discard" } else { "Discard draft" })
-                    .when(ui.discard_arm, |d| d.text_color(theme::red()))
-                    .when(!busy, |d| {
-                        d.on_click(cx.listener(move |v, _, _, cx| {
-                            let armed = v
-                                .tabs
-                                .iter()
-                                .find(|t| t.id == tab)
-                                .and_then(|t| t.create.as_ref())
-                                .is_some_and(|u| u.discard_arm);
-                            if armed {
-                                v.create_discard(tab, cx);
-                            } else if let Some(u) =
-                                v.tabs.iter_mut().find(|t| t.id == tab).and_then(|t| t.create.as_mut())
-                            {
-                                u.discard_arm = true;
-                                cx.notify();
-                            }
-                        }))
-                    }),
+                ghost("create-discard", !busy).child("Discard draft").when(!busy, |d| {
+                    d.on_click(cx.listener(move |v, _, window, cx| v.create_ask_discard(tab, window, cx)))
+                }),
             ))
         })
         .child(div().flex_1())

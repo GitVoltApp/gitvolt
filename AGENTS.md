@@ -21,6 +21,8 @@ substantial:
 - **A user-facing change lands in both,** with the same behaviour, text, tooltips and keys, each
   with its own tests. Where one can't follow the other, say why in the decisions doc: "Differences
   from the web UI", or "Better than the web UI, on purpose" for a deliberate improvement.
+- **Run `just parity-strings` after a user-facing change:** it lists the web UI's texts the native app
+  lacks. Fix each, or add it to `scripts/parity-strings-known.txt` with the reason.
 
 ## Working rules
 

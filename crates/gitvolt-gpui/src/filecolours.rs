@@ -1,6 +1,6 @@
 //! File colours (`ui/src/fileColours/`): a repository's scopes, each a tint and `.gitignore`-style patterns; a file list's rows
 //! take the first matching scope's tint, a folder's when a scope covers all of it. The scopes live in the profile, by the
-//! repository's common directory. Settings' page isn't here yet: a file's menu adds to a scope through a picker.
+//! repository's common directory. A file's menu adds to a scope through Settings' page (`settings_page`).
 
 pub(crate) mod settings_page;
 
@@ -552,10 +552,16 @@ impl GitVolt {
 
     fn colour_item(&self, id: &'static str, label: String, pattern: String, this: &WeakEntity<GitVolt>) -> MenuRow {
         let (w, p, via) = (this.clone(), pattern.clone(), label.clone());
-        MenuRow::action(id, label, "palette", format!("Add {pattern} to a scope"), move |window, cx| {
-            let (p, via) = (p.clone(), via.clone());
-            w.update(cx, |v, cx| v.request_colour_pattern(p, via, window, cx)).ok();
-        })
+        MenuRow::action(
+            id,
+            label,
+            "palette",
+            format!("Add {pattern} to a scope in Settings › File colours"),
+            move |window, cx| {
+                let (p, via) = (p.clone(), via.clone());
+                w.update(cx, |v, cx| v.request_colour_pattern(p, via, window, cx)).ok();
+            },
+        )
     }
 
     /// A file row's `Scope: <name>` and "Colour …".

@@ -258,11 +258,26 @@ impl GitVolt {
     }
 
     /// Restore a file from a commit: it asks over the file's own changes (the core decides).
-    pub(crate) fn restore_file(&mut self, sha: String, path: String, origin: Origin, cx: &mut Context<Self>) {
+    /// `absent`: the commit hasn't the file, so it's deleted (web: `restoreFile`).
+    pub(crate) fn restore_file(
+        &mut self,
+        sha: String,
+        path: String,
+        absent: bool,
+        origin: Origin,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let ctx = tab.write_target();
         let (repo, worktree) = (ctx.repo, ctx.worktree.clone());
-        let w = Write::new(&ctx, move |asked| call("restoreFile", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "sha": sha, "path": path, "confirm": asked.discard }))).origin(origin);
+        let done = if absent {
+            format!("Deleted {path}")
+        } else {
+            format!("Restored {path} from {}", sha.chars().take(crate::model::SHORT_SHA).collect::<String>())
+        };
+        let w = Write::new(&ctx, move |asked| call("restoreFile", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "sha": sha, "path": path, "confirm": asked.discard })))
+            .origin(origin)
+            .on_success(move |_, _, cx| crate::ui::toast::show(done.clone(), cx));
         self.write(w, cx);
     }
 }
