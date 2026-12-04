@@ -209,6 +209,17 @@ fn tabs_expand_to_their_stops_and_offsets_follow() {
     assert_eq!(l.text.as_ref(), "a   b   c");
     assert_eq!((l.display(0), l.display(2), l.display(4)), (0, 4, 8));
     assert_eq!(Line::new("\r").text.as_ref(), "");
+    assert_eq!(l.raw_text(0, 9), "a\tb\tc");
+    assert_eq!(l.raw_text(2, 9), "\tb\tc", "from inside a tab's spaces, the tab");
+    assert_eq!(l.raw_text(4, 6), "b\t", "to inside one");
+    assert_eq!(l.raw_text(2, 3), "\t");
+    assert_eq!(l.raw_text(2, 2), "");
+}
+
+#[test]
+fn a_line_stops_at_10000_utf16_units_as_monacos() {
+    assert_eq!(Line::new(&"x".repeat(10_001)).text.len(), 10_000);
+    assert_eq!(Line::new(&"😀".repeat(6_000)).text.chars().count(), 5_000, "an emoji is two");
 }
 
 #[test]

@@ -176,11 +176,13 @@ Gesture by gesture, against Monaco 0.57 as GitVolt configured it (`ui/src/diff/o
 | Shift+arrows | select | the editor: so; a read-only side and a pane: Shift+↑/↓ went to the next change (the web's `changeKeys.ts` leaves them to the editor) | select |
 | Ctrl+←/→ (Alt on macOS) | `cursorWordLeft`, `cursorWordEndRight`: a run of separators is a word, a lone one between word characters is skipped | the editor: Chromium's words (letters, digits, `_`); the others: nothing | Monaco's |
 | Ctrl+Backspace/Delete | to the word's start or end; two or more spaces before the caret, or any after it, go alone; at a line's end, the break and the next line's indent | Chromium's | Monaco's |
-| Backspace | a code point (an accent after its letter alone), an emoji with its modifiers | a grapheme | Monaco's |
+| Backspace | a code point (an accent after its letter alone), an emoji with its modifiers; in a line's indent, back to the previous stop of the file's step (`useTabStops`) | a grapheme | Monaco's |
 | Home, End (+Shift) | Home to the first non-blank character, then the line's start | Home to the start; a read-only side: nothing | Monaco's |
 | Ctrl+Home/End (+Shift; Cmd+↑/↓ on macOS) | the text's ends | the editor: so | everywhere |
 | PageUp/PageDown (+Shift) | the caret by the lines shown less two, the view after it | the editor: nothing; a read-only side: scrolled a page; a pane: a page, no Shift | Monaco's |
 | Ctrl+↑/↓ | the view a line, the caret stays | nothing | Monaco's |
+| Alt+PageUp/PageDown (Cmd on macOS) | the view a page (the lines shown less two), the caret stays | nothing | Monaco's, in the editor and a read-only side |
+| macOS: Ctrl+A/E (+Shift), Ctrl+B/F/P/N, Ctrl+H, Ctrl+D | the line's start or end, the arrows, Backspace, Delete (Cmd+A selects all) | the editor: Ctrl+A selected the whole diff, the others nothing | Monaco's in the editor (`bind_keys_on`, tested as on macOS) |
 | Ctrl+A | that editor's text | so; Split took the new side always | the side the caret's on |
 | Ctrl+C, Ctrl+X, nothing selected | the caret's line and its break; Cut takes it out | nothing | Monaco's, the read-only sides' Copy too |
 | Ctrl+V of such a line | above the caret's line, the caret staying on its text (`pasteOnNewLine`, by the copy's text as Monaco's in-memory record) | at the caret | Monaco's |

@@ -30,6 +30,8 @@ actions!(
         End,
         SelectHome,
         SelectEnd,
+        LineStart,
+        SelectLineStart,
         DocStart,
         DocEnd,
         SelectDocStart,
@@ -40,6 +42,8 @@ actions!(
         SelectPageDown,
         ScrollUp,
         ScrollDown,
+        ScrollPageUp,
+        ScrollPageDown,
         SelectAll,
         Copy,
         Cut,
@@ -68,17 +72,21 @@ actions!(
 pub(crate) const CONTEXT: &str = "CodeEditor";
 
 /// Monaco's keys (VS Code's): Ctrl on Linux and Windows; on macOS Cmd for the clipboard, undo and the line ends, Alt for
-/// words.
+/// words, and Ctrl for the Emacs-style moves and deletes.
 pub(crate) fn bind_keys(cx: &mut App) {
+    bind_keys_on(cx, cfg!(target_os = "macos"));
+}
+
+pub(crate) fn bind_keys_on(cx: &mut App, mac: bool) {
     let c = Some(CONTEXT);
     macro_rules! m {
         ($key:literal) => {
-            if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
+            if mac { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
         };
     }
     macro_rules! w {
         ($key:literal) => {
-            if cfg!(target_os = "macos") { concat!("alt-", $key) } else { concat!("ctrl-", $key) }
+            if mac { concat!("alt-", $key) } else { concat!("ctrl-", $key) }
         };
     }
     cx.bind_keys([
@@ -126,7 +134,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new(m!("shift-k"), DeleteLines, c),
         KeyBinding::new(m!("l"), ExpandLineSelection, c),
     ]);
-    if cfg!(target_os = "macos") {
+    if mac {
         cx.bind_keys([
             KeyBinding::new("cmd-left", Home, c),
             KeyBinding::new("cmd-right", End, c),
@@ -138,6 +146,21 @@ pub(crate) fn bind_keys(cx: &mut App) {
             KeyBinding::new("cmd-shift-down", SelectDocEnd, c),
             KeyBinding::new("ctrl-pageup", ScrollUp, c),
             KeyBinding::new("ctrl-pagedown", ScrollDown, c),
+            KeyBinding::new("cmd-pageup", ScrollPageUp, c),
+            KeyBinding::new("cmd-pagedown", ScrollPageDown, c),
+            // Monaco's on macOS, Ctrl+A among them: the line's start, not the whole diff.
+            KeyBinding::new("ctrl-a", LineStart, c),
+            KeyBinding::new("ctrl-shift-a", SelectLineStart, c),
+            KeyBinding::new("ctrl-e", End, c),
+            KeyBinding::new("ctrl-shift-e", SelectEnd, c),
+            KeyBinding::new("ctrl-b", Left, c),
+            KeyBinding::new("ctrl-f", Right, c),
+            KeyBinding::new("ctrl-p", Up, c),
+            KeyBinding::new("ctrl-n", Down, c),
+            KeyBinding::new("ctrl-h", Backspace, c),
+            KeyBinding::new("ctrl-backspace", Backspace, c),
+            KeyBinding::new("ctrl-d", Delete, c),
+            KeyBinding::new("ctrl-delete", Delete, c),
         ]);
     } else {
         cx.bind_keys([
@@ -147,6 +170,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
             KeyBinding::new("ctrl-shift-end", SelectDocEnd, c),
             KeyBinding::new("ctrl-up", ScrollUp, c),
             KeyBinding::new("ctrl-down", ScrollDown, c),
+            KeyBinding::new("alt-pageup", ScrollPageUp, c),
+            KeyBinding::new("alt-pagedown", ScrollPageDown, c),
             KeyBinding::new("ctrl-y", Redo, c),
             KeyBinding::new("ctrl-insert", Copy, c),
             KeyBinding::new("shift-insert", Paste, c),
@@ -305,6 +330,7 @@ impl EditState {
             Move::WordRight => motion::word_right(&t, head),
             Move::Home => At::new(head.line, motion::home(&t.line(head.line), head.byte)),
             Move::End => At::new(head.line, t.len(head.line)),
+            Move::LineStart => At::new(head.line, 0),
             Move::DocStart => At::default(),
             Move::DocEnd => {
                 let last = t.count() - 1;
@@ -353,7 +379,8 @@ impl EditState {
         (self.at(self.anchor()), self.at(self.head()))
     }
 
-    /// Backspace: the selection, or back to `motion::backspace` (the line break at a line's start).
+    /// Backspace: the selection, or back to the previous indent stop inside the indent, else to `motion::backspace`
+    /// (the line break at a line's start).
     fn backspace(&mut self) -> bool {
         let range = if self.buffer.sel.is_empty() {
             let caret = self.head();
@@ -361,7 +388,10 @@ impl EditState {
             let back = if at.byte == 0 {
                 caret.saturating_sub(1)
             } else {
-                self.offset(At::new(at.line, motion::backspace(&self.text().line(at.line), at.byte)))
+                let line = self.text().line(at.line).into_owned();
+                let to = motion::unindent(&line, at.byte, self.indent.size, crate::metrics::tab_size())
+                    .unwrap_or_else(|| motion::backspace(&line, at.byte));
+                self.offset(At::new(at.line, to))
             };
             back..caret
         } else {
@@ -622,13 +652,14 @@ enum Move {
     WordRight,
     Home,
     End,
+    LineStart,
     DocStart,
     DocEnd,
 }
 
 impl GitVolt {
     /// Lines a page moves by: what the editor shows, less two (Monaco's `pageSize`).
-    fn editor_page(&self) -> usize {
+    pub(crate) fn editor_page(&self) -> usize {
         let Some(tab) = self.tabs.get(self.active) else { return 1 };
         let height = match tab.merge_shown() {
             Some(m) => m.output.as_ref().map_or(0., |o| o.view.height()),
@@ -646,9 +677,9 @@ impl GitVolt {
         });
     }
 
-    /// Ctrl+↑/↓: the view a line, the caret where it is.
-    fn editor_scroll(&mut self, down: bool, cx: &mut Context<Self>) {
-        let by = if down { crate::metrics::line_h() } else { -crate::metrics::line_h() };
+    /// Ctrl+↑/↓ (a line) and Alt+PageUp/PageDown (a page): the view moves `lines`, the caret stays where it is.
+    fn editor_scroll(&mut self, lines: isize, cx: &mut Context<Self>) {
+        let by = lines as f32 * crate::metrics::line_h();
         if let Some(m) = self.tabs.get_mut(self.active).and_then(crate::app::Tab::merge_shown_mut) {
             if let Some(o) = m.output.as_mut() {
                 o.view.scroll_by(by);
@@ -657,7 +688,7 @@ impl GitVolt {
             cx.notify();
             return;
         }
-        self.scroll_diff(if down { 1. } else { -1. }, cx);
+        self.scroll_diff(lines as f32, cx);
     }
 
     fn editor_copy(&mut self, cut: bool, cx: &mut Context<Self>) {
@@ -720,8 +751,18 @@ impl GitVolt {
         let el = on!(el, PageDown, mv(false, Move::PageDown));
         let el = on!(el, SelectPageUp, mv(true, Move::PageUp));
         let el = on!(el, SelectPageDown, mv(true, Move::PageDown));
-        let el = on!(el, ScrollUp, |this: &mut GitVolt, cx: &mut Context<GitVolt>| this.editor_scroll(false, cx));
-        let el = on!(el, ScrollDown, |this: &mut GitVolt, cx: &mut Context<GitVolt>| this.editor_scroll(true, cx));
+        let el = on!(el, LineStart, mv(false, Move::LineStart));
+        let el = on!(el, SelectLineStart, mv(true, Move::LineStart));
+        let el = on!(el, ScrollUp, |this: &mut GitVolt, cx: &mut Context<GitVolt>| this.editor_scroll(-1, cx));
+        let el = on!(el, ScrollDown, |this: &mut GitVolt, cx: &mut Context<GitVolt>| this.editor_scroll(1, cx));
+        let el = on!(el, ScrollPageUp, |this: &mut GitVolt, cx: &mut Context<GitVolt>| {
+            let page = this.editor_page() as isize;
+            this.editor_scroll(-page, cx)
+        });
+        let el = on!(el, ScrollPageDown, |this: &mut GitVolt, cx: &mut Context<GitVolt>| {
+            let page = this.editor_page() as isize;
+            this.editor_scroll(page, cx)
+        });
         let el = on!(
             el,
             SelectAll,
@@ -938,6 +979,12 @@ mod tests {
             assert_eq!(run(cx, "e\u{301}|", EditState::backspace), "e|", "the accent alone");
             assert_eq!(run(cx, "a👍🏽|", EditState::backspace), "a|");
             assert_eq!(run(cx, "a\n|", EditState::backspace), "a|");
+            // Inside the indent, back to the previous stop of the file's step (Monaco's `useTabStops`).
+            assert_eq!(run(cx, "a\n    b\n        |c", EditState::backspace), "a\n    b\n    |c");
+            assert_eq!(run(cx, "a\n    b\n      |  c", EditState::backspace), "a\n    b\n    |  c");
+            assert_eq!(run(cx, "a\n    b\n     |", EditState::backspace), "a\n    b\n    |", "a blank line too");
+            assert_eq!(run(cx, "a\n  b\n  x|", EditState::backspace), "a\n  b\n  |", "past the indent, one");
+            assert_eq!(run(cx, "x\n\tb\n\t\t|c", EditState::backspace), "x\n\tb\n\t|c");
         });
     }
 

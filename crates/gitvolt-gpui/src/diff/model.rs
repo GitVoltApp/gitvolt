@@ -11,8 +11,8 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// Monaco's `stopRenderingLineAfter`: what's past this in a line isn't drawn.
-const MAX_LINE_CHARS: usize = 10_000;
+/// Monaco's `stopRenderingLineAfter`: what's past this in a line, in UTF-16 units as JS counts, isn't drawn.
+const MAX_LINE_UNITS: usize = 10_000;
 /// Hunk mode's unchanged regions (`HUNK_REGIONS`, ui/src/diff/options.ts).
 const CONTEXT_LINES: usize = 3;
 const MIN_HIDDEN: usize = 3;
@@ -58,7 +58,11 @@ impl AsRef<str> for Line {
 impl Line {
     fn new(raw: &str) -> Self {
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
-        let raw = match raw.char_indices().nth(MAX_LINE_CHARS) {
+        let mut units = 0;
+        let raw = match raw.char_indices().find(|(_, c)| {
+            units += c.len_utf16();
+            units > MAX_LINE_UNITS
+        }) {
             Some((at, _)) => &raw[..at],
             None => raw,
         };
@@ -110,12 +114,16 @@ impl Line {
         r0 + (display - d0)
     }
 
-    /// The file's own text of display bytes `from..to`: each tab's spaces a tab again, as copying gives it.
+    /// The file's own text of display bytes `from..to`: each tab's spaces a tab again, as copying gives it; a tab
+    /// whose spaces it starts or ends inside too, as Monaco's caret is never inside one.
     pub(crate) fn raw_text(&self, from: usize, to: usize) -> String {
         let len = self.text.len();
         // On character boundaries whatever it's asked: a selection kept across a rebuild can land inside one.
         let (from, to) = (floor_boundary(&self.text, from), floor_boundary(&self.text, to));
         let (from, to) = (from.min(len), to.min(len).max(from.min(len)));
+        if from == to {
+            return String::new();
+        }
         let mut out = String::with_capacity(to - from);
         let mut at = from;
         for (&start, &(_, end)) in self.tab_starts.iter().zip(&self.tabs) {
@@ -126,10 +134,8 @@ impl Line {
             if start >= to {
                 break;
             }
-            if start >= at {
-                out.push_str(&self.text[at..start]);
-                out.push('\t');
-            }
+            out.push_str(&self.text[at..start.max(at)]);
+            out.push('\t');
             at = end.min(to).max(at);
         }
         out.push_str(&self.text[at.min(to)..to]);

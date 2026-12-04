@@ -559,7 +559,11 @@ fn stage(img: &ImageView, file: bool, cx: &mut Context<GitVolt>) -> AnyElement {
     let overlay = (content.0 > 0.).then_some(content);
     let old_at = img.old_rect(file);
     let layer = |d: &Arc<Decoded>, at: Rect, clip: Option<f32>| (img.crisp_or(&d.image, v.scale).clone(), at, clip);
-    let grab = if matches!(img.drag, ImageDrag::Pan(..)) { CursorStyle::ClosedHand } else { CursorStyle::OpenHand };
+    let grab = if matches!(img.drag, ImageDrag::Pan(..) | ImageDrag::Swipe) {
+        CursorStyle::ClosedHand
+    } else {
+        CursorStyle::OpenHand
+    };
     let viewport = || div().relative().flex_1().min_w_0().h_full().overflow_hidden().bg(theme::app_bg()).cursor(grab);
     let mut stage = div()
         .id("image-stage")

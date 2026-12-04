@@ -276,7 +276,13 @@ impl DiffState {
     }
 
     pub(crate) fn scroll_by(&mut self, px: f32) {
-        self.scroll = (self.scroll + px).clamp(0., self.layout.max_scroll());
+        let to = (self.scroll + px).clamp(0., self.layout.max_scroll());
+        if to != self.scroll {
+            // The text's moved from under a still pointer: what it hovered (the gutter's +/−) goes until it moves
+            // (`lineGutter.ts`).
+            self.hover = None;
+        }
+        self.scroll = to;
     }
 
     pub(super) fn set_hex(&mut self, data: Arc<HexData>) {

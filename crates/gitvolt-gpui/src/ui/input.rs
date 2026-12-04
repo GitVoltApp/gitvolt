@@ -111,8 +111,11 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-y", Redo, c),
         KeyBinding::new("enter", Enter, c),
         KeyBinding::new("shift-enter", ShiftEnter, c),
+        // Mod+Enter, which the web takes with Ctrl or Cmd (`ctrlKey || metaKey`) on any platform.
         KeyBinding::new("ctrl-enter", CtrlEnter, c),
+        KeyBinding::new("cmd-enter", CtrlEnter, c),
         KeyBinding::new("ctrl-shift-enter", CtrlShiftEnter, c),
+        KeyBinding::new("cmd-shift-enter", CtrlShiftEnter, c),
         KeyBinding::new("escape", Escape, c),
         // Chromium's on Linux, and Monaco's.
         KeyBinding::new("shift-delete", Cut, c),

@@ -212,6 +212,16 @@ fn ctrl_shift_enter_submits_with_shift(cx: &mut TestAppContext) {
     let events = view.read_with(&cx, |h, _| h.events.clone());
     assert!(events.contains(&InputEvent::Submit { shift: false, ctrl: true }));
     assert!(events.contains(&InputEvent::Submit { shift: true, ctrl: true }), "reply and resolve's key");
+    view.update(&mut cx, |h, _| h.events.clear());
+    cx.simulate_keystrokes("cmd-enter cmd-shift-enter");
+    cx.run_until_parked();
+    let events: Vec<_> = view
+        .read_with(&cx, |h, _| h.events.iter().copied().filter(|e| matches!(e, InputEvent::Submit { .. })).collect());
+    assert_eq!(
+        events,
+        [InputEvent::Submit { shift: false, ctrl: true }, InputEvent::Submit { shift: true, ctrl: true }],
+        "Mod+Enter on macOS"
+    );
 }
 
 #[gpui::test]

@@ -158,6 +158,17 @@ pub(crate) fn backspace(line: &str, at: usize) -> usize {
     }
 }
 
+/// Where Backspace deletes back to with the caret in a line's indent (`getDeleteLeftRange` with `useTabStops`): the
+/// previous stop of `indent` columns. `None` past the indent, or at the line's start.
+pub(crate) fn unindent(line: &str, at: usize, indent: usize, tab: usize) -> Option<usize> {
+    let first = line.len() - line.trim_start_matches(is_blank).len();
+    if at == 0 || at > first {
+        return None;
+    }
+    let col = visible(line, at, tab);
+    Some(at_visible(line, (col - 1) - (col - 1) % indent.max(1), tab))
+}
+
 pub(crate) fn prev_grapheme(line: &str, at: usize) -> usize {
     line[..at].grapheme_indices(true).next_back().map_or(0, |(i, _)| i)
 }

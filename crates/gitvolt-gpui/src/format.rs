@@ -155,7 +155,7 @@ pub(crate) fn longer_than_utf16(text: &str, max: usize) -> bool {
 }
 
 /// One decimal, a tie rounded up as JS's `toFixed(1)` does (`{:.1}` takes it to the even digit: 1.25 is "1.2").
-fn fixed1(x: f64) -> String {
+pub(crate) fn fixed1(x: f64) -> String {
     format!("{:.1}", (x * 10.).round() / 10.)
 }
 

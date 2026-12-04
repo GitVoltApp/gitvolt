@@ -295,6 +295,104 @@ fn the_editor_takes_monacos_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn on_macos_the_editor_takes_monacos_ctrl_keys(cx: &mut TestAppContext) {
+    let old = "fn go() {\n    let a = 1;\n}\n";
+    let mut f = open(cx, old, old, Mode::Inline, true);
+    f.cx.update(|_, cx| {
+        cx.clear_key_bindings();
+        crate::app::bind_keys(cx);
+        crate::diff::edit::bind_keys_on(cx, true);
+        // The app's Mod chords are Cmd's on macOS; here they'd take Ctrl+F, Ctrl+P and Ctrl+B first.
+        crate::ui::Ui::get_mut(cx).app_keys = None;
+    });
+    let a = f.row(false, 1);
+    f.click(a, 9, false);
+    f.keys("ctrl-a");
+    f.cx.simulate_input("x");
+    f.cx.run_until_parked();
+    assert_eq!(f.edit_text(), "fn go() {\nx    let a = 1;\n}\n", "Ctrl+A: the line's start, not the whole diff");
+    f.keys("ctrl-e ctrl-b ctrl-d");
+    assert_eq!(f.edit_text(), "fn go() {\nx    let a = 1\n}\n", "Ctrl+E, Ctrl+B, then Ctrl+D deletes forward");
+    f.keys("ctrl-h ctrl-p ctrl-a");
+    f.cx.simulate_input("y");
+    f.cx.run_until_parked();
+    assert_eq!(f.edit_text(), "yfn go() {\nx    let a = \n}\n", "Ctrl+H deletes back, Ctrl+P goes up");
+    f.keys("ctrl-n ctrl-shift-e");
+    f.cx.simulate_input("z");
+    f.cx.run_until_parked();
+    assert_eq!(f.edit_text(), "yfn go() {\nxz\n}\n", "Ctrl+N goes down, Ctrl+Shift+E selects to the end");
+    f.keys("cmd-a");
+    f.cx.simulate_input("q");
+    f.cx.run_until_parked();
+    assert_eq!(f.edit_text(), "q", "Cmd+A selects the whole file");
+}
+
+fn alt_page_keys_scroll_a_page_and_leave_the_caret(cx: &mut TestAppContext, editable: bool) {
+    let text: String = (0..300).map(|n| format!("line {n}\n")).collect();
+    let mut f = open(cx, &text, &text, Mode::Inline, editable);
+    f.click(0, 2, false);
+    let caret = |f: &mut Fx| {
+        f.diff(|d| if editable { (0, d.edit.as_ref().unwrap().head()) } else { (d.selection.unwrap().head.row, 0) })
+    };
+    let before = caret(&mut f);
+    f.keys("alt-pagedown");
+    let (scroll, page) = f.diff(|d| (d.scroll, d.layout.height));
+    assert!(scroll > page / 2., "a page down: {scroll} of a {page} px view");
+    assert_eq!(caret(&mut f), before, "the caret stays");
+    f.keys("alt-pageup");
+    assert_eq!(f.diff(|d| d.scroll), 0.);
+    assert_eq!(caret(&mut f), before);
+}
+
+#[gpui::test]
+fn alt_page_keys_scroll_the_editor_a_page(cx: &mut TestAppContext) {
+    alt_page_keys_scroll_a_page_and_leave_the_caret(cx, true);
+}
+
+#[gpui::test]
+fn alt_page_keys_scroll_a_read_only_side_a_page(cx: &mut TestAppContext) {
+    alt_page_keys_scroll_a_page_and_leave_the_caret(cx, false);
+}
+
+#[gpui::test]
+fn the_line_bar_follows_any_selection_and_a_scroll_hides_the_gutters_button(cx: &mut TestAppContext) {
+    let text: String = (0..80).map(|n| format!("line {n}\n")).collect();
+    let mut f = open(cx, &(OLD.to_string() + &text), &(NEW.to_string() + &text), Mode::Inline, false);
+    f.window
+        .update(&mut f.cx, |v, _, cx| {
+            let d = v.tabs[0].diff.as_mut().unwrap();
+            d.file.origin = Origin::Wip { worktree: "/w".into(), staged: false };
+            let hunk = json!({ "oldStart": 2, "oldLines": 1, "newStart": 2, "newLines": 1, "del": [2], "add": [2] });
+            d.hunks = Some(crate::diff::staging::WipHunks::of(&json!({ "hunks": [hunk] })));
+            cx.notify();
+        })
+        .unwrap();
+    f.cx.run_until_parked();
+    let lines = |f: &mut Fx| f.diff(|d| d.bar_counts.as_ref().map(|c| (c.lines.clone(), c.apply)));
+    let first = f.row(false, 0);
+    f.click(first, 0, false);
+    f.keys("shift-down");
+    assert_eq!(lines(&mut f), Some(((vec![2], vec![]), 1)), "Shift+↓: the removed line");
+    f.keys("shift-down");
+    assert_eq!(lines(&mut f), Some(((vec![2], vec![2]), 2)), "the counts are read again for the new selection");
+    f.keys("shift-up shift-up");
+    assert_eq!(lines(&mut f), None, "nothing to stage: no bar");
+    f.keys("ctrl-a");
+    assert_eq!(lines(&mut f), Some(((vec![2], vec![2]), 2)), "Ctrl+A");
+    let gamma = f.row(false, 2);
+    let at = f.point(gamma, 2, false);
+    f.cx.simulate_mouse_move(at, None, Modifiers::none());
+    assert!(f.diff(|d| d.hover.is_some()));
+    f.cx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-60.))),
+        ..Default::default()
+    });
+    f.cx.run_until_parked();
+    assert!(f.diff(|d| d.scroll > 0. && d.hover.is_none()), "the wheel hides the hovered line's button");
+}
+
+#[gpui::test]
 fn a_copy_gives_the_files_tabs(cx: &mut TestAppContext) {
     let text = "\tif x {\n\t\tgo();\n\t}\n";
     let mut f = open(cx, text, text, Mode::Inline, false);

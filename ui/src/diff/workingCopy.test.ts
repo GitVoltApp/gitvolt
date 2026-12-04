@@ -117,6 +117,16 @@ describe('the editable working copy', () => {
     expect(toastActionError).toHaveBeenCalled();
   });
 
+  it("Overwrite whose read fails says what failed, not that the file's gone", async () => {
+    writeWorktreeFile.mockRejectedValueOnce({ kind: 'Stale', message: 'a.txt changed on disk', commandId: null, stderr: null, detail: null });
+    const err = { kind: 'Io', message: 'Permission denied', commandId: null, stderr: null, detail: null };
+    diffContents.mockRejectedValue(err);
+    choose.mockResolvedValue('overwrite');
+    expect(await saveWorkingCopy('t')).toBe('failed');
+    expect(writeWorktreeFile).toHaveBeenCalledTimes(1);
+    expect(toastActionError).toHaveBeenCalledWith(err);
+  });
+
   it('C1: a hidden tab keeps its dirty copy as a draft, and tracking again keeps it', () => {
     suspendCopy('t', host as never);
     expect(useWorkingCopy.getState().copies.t).toMatchObject({ dirty: true, draft: 'edited\n' });

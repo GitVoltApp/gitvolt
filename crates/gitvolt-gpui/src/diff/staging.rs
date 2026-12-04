@@ -30,6 +30,15 @@ pub(crate) struct Hunk {
     add: Vec<u32>,
 }
 
+/// The selection's bar: what its Stage and Discard take, for the changed lines (each side's, 1-based) they were read
+/// for, which also tells a late answer for other lines (`hunkActions.tsx`'s token).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BarCounts {
+    pub(crate) lines: (Vec<u32>, Vec<u32>),
+    pub(crate) apply: usize,
+    pub(crate) discard: usize,
+}
+
 /// What the core says of the shown file's hunks.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WipHunks {
@@ -395,24 +404,29 @@ impl GitVolt {
         out
     }
 
-    /// The selection settled: what its write will take (the no-newline tie included).
-    pub(crate) fn read_selection_counts(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+    /// The bar's counts for the changed lines the selection covers now, however it got there (a drag, the keys, Ctrl+A,
+    /// the editor): what its write will take (the no-newline tie included). Whether that changed anything.
+    pub(crate) fn read_selection_counts(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return false };
         let repo = tab.id;
-        let Some(diff) = tab.diff.as_mut() else { return };
-        let picked = diff.selected_changes().filter(|(o, n)| !o.is_empty() || !n.is_empty());
-        let Origin::Wip { worktree, staged } = diff.file.origin.clone() else { return };
-        let Some((old, new)) = picked else {
+        let Some(diff) = tab.diff.as_mut() else { return false };
+        let Origin::Wip { worktree, staged } = diff.file.origin.clone() else { return false };
+        let picked = selected_lines(diff);
+        if diff.bar_counts.as_ref().map(|c| &c.lines) == picked.as_ref() {
+            return false;
+        }
+        let Some(lines) = picked else {
             diff.bar_counts = None;
-            return;
+            return true;
         };
         let (path, generation) = (diff.file.path.to_string(), diff.generation);
-        let local = old.len() + new.len();
-        diff.bar_counts = Some((local, local));
+        // Until the core's count lands, or if it fails: the lines' own.
+        let local = lines.0.len() + lines.1.len();
+        diff.bar_counts = Some(BarCounts { lines: lines.clone(), apply: local, discard: local });
         if cfg!(test) {
-            return;
+            return true;
         }
-        let selection = lines_selection(&old, &new);
+        let selection = lines_selection(&lines.0, &lines.1);
         let api = self.api.clone();
         let body = call(
             "selectionLines",
@@ -422,17 +436,17 @@ impl GitVolt {
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(c)) = read.await {
                 this.update(cx, |this, cx| {
-                    if let Some(diff) = this
+                    if let Some(b) = this
                         .tabs
                         .iter_mut()
                         .find(|t| t.id == repo)
                         .and_then(|t| t.diff.as_mut())
-                        .filter(|d| d.generation == generation && d.bar_counts.is_some())
+                        .filter(|d| d.generation == generation)
+                        .and_then(|d| d.bar_counts.as_mut())
+                        .filter(|b| b.lines == lines)
                     {
-                        diff.bar_counts = Some((
-                            c["apply"].as_u64().unwrap_or(0) as usize,
-                            c["discard"].as_u64().unwrap_or(0) as usize,
-                        ));
+                        b.apply = c["apply"].as_u64().unwrap_or(0) as usize;
+                        b.discard = c["discard"].as_u64().unwrap_or(0) as usize;
                         cx.notify();
                     }
                 })
@@ -440,7 +454,13 @@ impl GitVolt {
             }
         })
         .detach();
+        true
     }
+}
+
+/// The changed lines the selection covers, if any.
+fn selected_lines(diff: &DiffState) -> Option<(Vec<u32>, Vec<u32>)> {
+    diff.selected_changes().filter(|(o, n)| !o.is_empty() || !n.is_empty())
 }
 
 /// `.hunk-button`, `.line-action`.
@@ -644,12 +664,26 @@ pub(crate) fn overlays(diff: &DiffState, cx: &mut Context<GitVolt>) -> Vec<AnyEl
             out.push(glyph("line-glyph-new", x_new, one_line(&h.hunks, false, n), cx));
         }
     }
-    // The bar, under a selection that covers changed lines.
-    if let (Some((apply, discard)), Some(sel), true) =
-        (diff.bar_counts, diff.selection, diff.drag == super::view::Drag::None)
-        && apply > 0
-        && let Some((old, new)) = diff.selected_changes()
+    // The bar, under a selection that covers changed lines, with the counts read for those lines: a selection that's
+    // moved on (by the keys, Ctrl+A or the editor too) reads its own first.
+    let lines = selected_lines(diff);
+    let settled = diff.drag == super::view::Drag::None;
+    if settled && diff.bar_counts.as_ref().map(|c| &c.lines) != lines.as_ref() {
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            this.update(cx, |v, cx| {
+                if v.read_selection_counts(cx) {
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
+    }
+    if let (Some(c), Some(sel), true) = (diff.bar_counts.as_ref(), diff.selection, settled)
+        && c.apply > 0
+        && let Some((old, new)) = lines.filter(|l| *l == c.lines)
     {
+        let (apply, discard) = (c.apply, c.discard);
         let (_, to) = sel.range();
         let bottom = diff.layout.offsets.get(to.row + 1).copied().unwrap_or(0.) - scroll;
         // Its last line scrolled out of the body: no bar hanging at the edge (scrolling back shows it again).

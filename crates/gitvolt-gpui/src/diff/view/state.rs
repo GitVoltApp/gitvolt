@@ -210,7 +210,7 @@ pub(crate) struct DiffState {
     /// A WIP file's hunks, read with its text.
     pub(crate) hunks: Option<crate::diff::staging::WipHunks>,
     /// The selection's bar: what its Stage and Discard take.
-    pub(crate) bar_counts: Option<(usize, usize)>,
+    pub(crate) bar_counts: Option<crate::diff::staging::BarCounts>,
     /// A commit of the worktree is queued: staging waits.
     pub(crate) commit_held: bool,
     /// The working copy, when this file's new side can be edited.

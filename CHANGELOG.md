@@ -92,6 +92,8 @@ the same views, keys and settings as 1.8, without a browser underneath.
 - **The reaction picker's smiley closes it.** A second click on Add reaction closed the picker and opened it again.
 - **Delete file in a conflict that isn't text arms first,** as every destructive button does: the first click says
   "Click again to delete the file", the second deletes it, and Esc or a click elsewhere cancels.
+- **Overwrite, after a save finds the file changed on disk, says what failed when the file can't be read,**
+  instead of saying it was deleted.
 
 ## [1.8.1] - 2026-12-01
 

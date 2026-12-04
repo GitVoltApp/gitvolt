@@ -507,7 +507,8 @@ fn join_across_short_lines(old: &dyn Lines, diffs: Vec<SeqDiff>) -> Vec<SeqDiff>
     let short = |range: Span| {
         let mut n = 0;
         for i in range.start..range.end {
-            n += old.line(i).chars().filter(|c| !js_space(*c as u32)).count();
+            // JS's `length`: UTF-16 units, an emoji two.
+            n += old.line(i).chars().filter(|c| !js_space(*c as u32)).map(char::len_utf16).sum::<usize>();
             if n > 4 {
                 return false;
             }
@@ -1149,6 +1150,18 @@ mod tests {
             changes(OLD, NEW),
             [(2..6, 2..6), (8..9, 8..9), (10..11, 10..11), (13..14, 13..20), (15..16, 21..22)]
         );
+    }
+
+    #[test]
+    fn a_gap_of_short_lines_counts_utf16_units_as_monaco() {
+        let d = |a: (usize, usize), b: (usize, usize)| SeqDiff { a: Span::new(a.0, a.1), b: Span::new(b.0, b.1) };
+        let long = d((0, 6), (0, 6));
+        let next = |gap: &'static str| {
+            let old: Vec<&str> = vec!["x", "x", "x", "x", "x", "x", gap, "y"];
+            join_across_short_lines(&old, vec![long, d((7, 8), (7, 8))]).len()
+        };
+        assert_eq!(next("ab c"), 1, "three non-blank characters: one change");
+        assert_eq!(next("😀😀😀"), 2, "three emoji are six units: two changes");
     }
 
     #[test]

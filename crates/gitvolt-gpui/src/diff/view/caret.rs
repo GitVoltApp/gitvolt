@@ -265,6 +265,14 @@ impl GitVolt {
                 self.scroll_diff(if k.key == "down" { 1. } else { -1. }, cx);
                 return true;
             }
+            // Alt+PageUp/PageDown (Cmd on macOS): the view a page, the caret where it is.
+            "pageup" | "pagedown"
+                if !m.shift && !m.control && if mac { m.platform && !m.alt } else { m.alt && !m.platform } =>
+            {
+                let page = self.editor_page() as f32;
+                self.scroll_diff(if k.key == "pagedown" { page } else { -page }, cx);
+                return true;
+            }
             _ => return false,
         };
         self.diff_caret(to, m.shift, cx);

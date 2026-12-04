@@ -137,7 +137,7 @@ fn step_change(blocks: &[(usize, usize)], row: usize, forward: bool) -> Option<u
 }
 
 fn decimal(x: f64) -> String {
-    let s = format!("{x:.1}");
+    let s = crate::format::fixed1(x);
     s.strip_suffix(".0").map_or(s.clone(), str::to_string)
 }
 
@@ -339,7 +339,7 @@ fn paint_side(
             continue;
         }
         let at = row * per;
-        if !file && blocks.iter().any(|b| b.0 <= row && row <= b.1) {
+        if !file && blocks.get(blocks.partition_point(|b| b.1 < row)).is_some_and(|b| b.0 <= row) {
             band(x, y, HEX_LEFT, hex_w, row_tone, window);
             band(x, y, hex_w + 1., hex_w + text_w, row_tone, window);
         }
@@ -591,6 +591,8 @@ mod tests {
         assert_eq!(format_size(6), "6 bytes");
         assert_eq!(format_size(1024), "1 KB");
         assert_eq!(format_size(1229), "1.2 KB");
+        // A tie rounds up, as the web's toFixed(1).
+        assert_eq!(format_size(1280), "1.3 KB");
         assert_eq!(format_size(4_404_019), "4.2 MB");
     }
 

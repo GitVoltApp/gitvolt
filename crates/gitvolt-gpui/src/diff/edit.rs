@@ -8,7 +8,7 @@ use crate::details::Origin;
 use crate::ui::input::{Buffer, EditKind};
 use crate::ui::popover::{self, Choice, ChoiceRequest};
 use crate::write::{Write, WriteCtx, call};
-use gitvolt_core::error::GbErrorKind;
+use gitvolt_core::error::{GbError, GbErrorKind};
 use gpui::*;
 use ropey::Rope;
 use serde_json::{Value, json};
@@ -17,6 +17,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 mod keys;
+#[cfg(test)]
+pub(crate) use keys::bind_keys_on;
 pub(crate) use keys::{CONTEXT, Indent, bind_keys};
 
 pub(crate) struct EditState {
@@ -517,11 +519,19 @@ impl GitVolt {
             this.update(cx, |this, cx| {
                 let hash = match now {
                     Ok(Ok(v)) => v["new"]["hash"].as_str().map(str::to_string),
-                    _ => None,
+                    // Not "deleted": what failed is the read.
+                    Ok(Err(err)) => return this.toast_error(&err, Some(repo), None, None, cx),
+                    Err(err) => return this.toast_error(&GbError::other(err.to_string()), Some(repo), None, None, cx),
                 };
                 match hash {
                     Some(h) => this.send_save(repo, worktree, path.clone(), text, h, then, cx),
-                    None => this.show_toast(format!("{path} was deleted on disk; reload to start over"), cx),
+                    None => this.toast_error(
+                        &GbError::other(format!("{path} was deleted on disk; reload to start over")),
+                        Some(repo),
+                        None,
+                        None,
+                        cx,
+                    ),
                 }
             })
             .ok();

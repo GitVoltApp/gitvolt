@@ -137,7 +137,14 @@ export async function saveWorkingCopy(tabId: string): Promise<'saved' | 'kept' |
       }
       if (pick !== 'overwrite') return 'kept';
       const target: DiffTarget = { key: wc.key, path: wc.path, oldPath: null, status: 'M', old: { kind: 'absent' }, new: { kind: 'worktree', worktree: wc.worktree }, view: 'diff' };
-      const now = await api.diffContents(wc.repo, contentsRequest(target, true));
+      let now;
+      try {
+        now = await api.diffContents(wc.repo, contentsRequest(target, true));
+      } catch (readErr) {
+        // Not "deleted": what failed is the read.
+        toastActionError(readErr as GbError);
+        return 'failed';
+      }
       if (!now.new) {
         toastActionError({ kind: 'Other', message: `${wc.path} was deleted on disk; reload to start over`, commandId: null, stderr: null });
         return 'kept';
