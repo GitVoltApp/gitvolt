@@ -410,9 +410,18 @@ fn text_size(text: &str, font_size: f32, line_h: f32, max_w: f32, window: &Windo
 /// The diff's diagonal hatching over `area`, its stripes on one grid that `anchor` (a point that moves with the content)
 /// fixes. GPUI's `pattern_slash` starts its stripes at the quad's origin, so a quad per row broke them at every row; the
 /// quad starts on that grid instead (the stripes repeat every 8 device px along either axis), left of the area by its
-/// height so the shader's distance never goes negative (that drew a solid triangle), and is clipped to the area.
+/// height so the shader's distance never goes negative (that drew a solid triangle), and is clipped to the area. The area
+/// is rounded to device pixels first: GPUI widens a mask to whole pixels (floor, ceil), so at 120 %, where a row ends
+/// mid-pixel, two rows' masks both took that pixel and its stripes were painted twice (a brighter dotted seam). Each edge
+/// is a hundredth of a pixel inside its pixel boundary, so float error can't widen it again.
 pub(crate) fn paint_hatch(area: Bounds<Pixels>, anchor: Point<Pixels>, window: &mut Window) {
-    let period = 8. / window.scale_factor();
+    let scale = window.scale_factor();
+    let device = |v: Pixels, inward: f32| px(((v.as_f32() * scale).round() + inward) / scale);
+    let area = Bounds::from_corners(
+        point(device(area.origin.x, 0.01), device(area.origin.y, 0.01)),
+        point(device(area.right(), -0.01), device(area.bottom(), -0.01)),
+    );
+    let period = 8. / scale;
     let snap = |v: Pixels, a: Pixels| a.as_f32() + ((v - a).as_f32() / period).floor() * period;
     let lead = (area.size.height.as_f32() / period).ceil() * period;
     let x = snap(area.origin.x, anchor.x) - lead;
