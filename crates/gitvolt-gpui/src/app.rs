@@ -290,6 +290,14 @@ impl GitVolt {
         let weak = cx.weak_entity();
         crate::ui::Ui::get_mut(cx).app_keys =
             Some(Rc::new(move |k, window, cx| weak.update(cx, |v, cx| v.app_key(k, window, cx)).unwrap_or(false)));
+        let weak = cx.weak_entity();
+        crate::ui::Ui::get_mut(cx).row_runner = Some(Rc::new(move |id, label, run, window, cx| {
+            let began = weak.update(cx, |v, _| v.begin_action(id, label, true)).ok();
+            run(window, cx);
+            if let Some(outer) = began {
+                weak.update(cx, |v, _| v.end_action(outer)).ok();
+            }
+        }));
         Self {
             update_mirror: Default::default(),
             update_check_error: None,

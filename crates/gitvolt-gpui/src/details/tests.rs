@@ -821,6 +821,16 @@ fn reword_keeps_off_what_origins_default_branch_has_first() {
         super::commit::rewordable_older(&g, Some("refs/remotes/origin/gone"), "b"),
         "a default not loaded: main again"
     );
+    // HEAD's upstream has b but not c: rewording b needs a force push, and the note names it (`rewordable.ts`'s
+    // `pushed`).
+    let pushed = |up: Option<&str>, id: &str| super::commit::pushed_on(&g, up, id);
+    assert_eq!(pushed(Some("refs/remotes/origin/develop"), "a").as_deref(), Some("origin/develop"));
+    assert_eq!(pushed(Some("refs/remotes/origin/develop"), "c"), None);
+    assert_eq!(pushed(Some("refs/remotes/origin/gone"), "a"), None);
+    assert_eq!(pushed(None, "a"), None);
+    // Selecting b reads c and a ahead whole, and m's people and signature.
+    let near = super::commit::near_ids(&g, "b");
+    assert_eq!(near, (vec!["c".to_string(), "a".to_string()], vec!["m".to_string()]));
 }
 
 #[test]

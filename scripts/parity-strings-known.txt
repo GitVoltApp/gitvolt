@@ -21,12 +21,11 @@ ui/src/theme/editor/LivePreview.tsx: Live preview
 ui/src/write/client.ts: Couldn't handle the failure
 ui/src/write/client.ts: Done, but the view didn't update
 
-# (c) Already decided in docs/decisions/gpui-rewrite.md: the title bar's fallback menu, About's licenses, Activity's
+# (c) Already decided in docs/decisions/gpui-rewrite.md: the title bar's fallback menu, About's licenses,
 # plain Requests list, HTML pages, Markdown video, Create's template question, Copy failed's kin.
 ui/src/app/Licenses.tsx: npm packages, Shiki grammars and themes
 ui/src/chrome/TitleBar.tsx: Close the window
 ui/src/chrome/TitleBar.tsx: Minimize the window
-ui/src/debug/RequestLogView.tsx: Filter: method, params, error
 ui/src/diff/HtmlPage.tsx: No new version
 ui/src/diff/HtmlPage.tsx: No old version
 ui/src/forge/create/CreateMrFlyout.tsx: Replace the description?
@@ -46,7 +45,6 @@ ui/src/debug/CommandLogView.tsx: Filter commands
 ui/src/debug/PerfOverlay.tsx: Close performance overlay
 ui/src/debug/PerfOverlay.tsx: Performance
 ui/src/debug/RequestLogView.tsx: Filter requests
-ui/src/debug/RequestLogView.tsx: Show git command #
 ui/src/details/CoAuthors.tsx: Co-authors
 ui/src/details/HeadMessageEditor.tsx: Reword note
 ui/src/details/MultiSummary.tsx: Selected commits

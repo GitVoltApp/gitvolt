@@ -33,16 +33,92 @@ pub(crate) struct Commit {
     signed: bool,
     /// What checking its signature said: the status's name and the card's lines.
     signature: Option<(String, Vec<String>)>,
+    /// When its signature check started: the box stays empty a moment first (`CHECKING_DELAY_MS`).
+    checking: Option<std::time::Instant>,
     /// The summary and the body as a page's text, selectable as Chromium's (`TextInput::plain`); made with the panel.
     pub(crate) text: Option<(Entity<crate::ui::input::TextInput>, Entity<crate::ui::input::TextInput>)>,
+}
+
+/// A neighbour read whole: what its selection shows at once.
+#[derive(Clone)]
+pub(crate) struct NearRead {
+    details: Value,
+    message: Value,
+    files: Value,
+}
+
+/// The neighbours read ahead of a step (`selectCommit`'s prefetch); a few, the oldest dropped.
+#[derive(Default)]
+pub(crate) struct Near {
+    read: std::collections::VecDeque<(String, std::rc::Rc<NearRead>)>,
+    asked: std::collections::HashSet<String>,
+}
+
+/// Neighbours kept: Up and Down's from the last few selections.
+const NEAR_KEPT: usize = 8;
+
+impl Near {
+    /// Whether `id` is still to read: not kept, nor asked for already.
+    fn ask(&mut self, id: &str) -> bool {
+        !self.read.iter().any(|(k, _)| k == id) && self.asked.insert(id.to_string())
+    }
+
+    fn keep(&mut self, id: String, r: NearRead) {
+        self.read.retain(|(k, _)| *k != id);
+        self.read.push_back((id, std::rc::Rc::new(r)));
+        while self.read.len() > NEAR_KEPT {
+            self.read.pop_front();
+        }
+    }
+
+    fn get(&self, id: &str) -> Option<std::rc::Rc<NearRead>> {
+        self.read.iter().find(|(k, _)| k == id).map(|(_, r)| r.clone())
+    }
+}
+
+/// The commits beside `id` in the graph: one away (read whole), and two away (their people and signatures only).
+/// The WIP and collapsed rows are skipped over.
+pub(super) fn near_ids(g: &crate::model::GraphView, id: &str) -> (Vec<String>, Vec<String>) {
+    let Some(&at) = g.by_sha.get(id) else { return Default::default() };
+    let commit = |d: i64| {
+        let i = usize::try_from(at as i64 + d).ok()?;
+        let r = g.rows.get(i)?;
+        matches!(
+            r.kind,
+            gitvolt_graph::NodeKind::Commit | gitvolt_graph::NodeKind::Merge | gitvolt_graph::NodeKind::Stash
+        )
+        .then(|| r.id.to_string())
+    };
+    ([-1, 1].into_iter().filter_map(commit).collect(), [-2, 2].into_iter().filter_map(commit).collect())
+}
+
+/// A commit's people, each email once with its first name: the author, a committer who differs, the co-authors.
+fn people_of(details: &Value) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let co = details["coAuthors"].as_array().cloned().unwrap_or_default();
+    for p in [&details["author"], &details["committer"]].into_iter().chain(co.iter()) {
+        let (email, name) = (p["email"].as_str().unwrap_or_default(), p["name"].as_str().unwrap_or_default());
+        if !email.is_empty() && !out.iter().any(|(e, _)| e == email) {
+            out.push((email.to_string(), name.to_string()));
+        }
+    }
+    out
 }
 
 impl GitVolt {
     /// Reads the panel for commit `id`. What lands for a commit no longer shown (another one selected meanwhile, or this
     /// one in a compare) is dropped; a read that fails says so where its part would be (`DetailsPanel`'s alerts).
     pub(crate) fn read_commit(&mut self, repo: u32, id: String, cx: &mut Context<Self>) {
-        let api = self.api.clone();
         let parent = self.tabs.iter().find(|t| t.id == repo).map_or(0, |t| t.parent);
+        // A neighbour read ahead shows at once.
+        let ahead = self.tabs.iter().find(|t| t.id == repo).filter(|_| parent == 0).and_then(|t| t.near.get(&id));
+        if let Some(r) = ahead {
+            let NearRead { details, message, files } = (*r).clone();
+            self.land_commit(repo, parent, Ok((details, message)), Ok(files), id.clone(), cx);
+            self.read_near(repo, &id, cx);
+            return;
+        }
+        let api = self.api.clone();
         let slow_id = id.clone();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
@@ -70,46 +146,114 @@ impl GitVolt {
         cx.spawn(async move |this, cx| {
             let Ok((header, files, id)) = read.await else { return };
             this.update(cx, |this, cx| {
-                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
-                if tab.panel_key().as_deref() != Some(id.as_str()) {
-                    return;
-                }
-                tab.panel_slow = false;
-                match header {
-                    Ok((details, message)) => {
-                        let mut commit = commit_of(&details, &message);
-                        commit.text = Some(message_text(&commit, cx));
-                        tab.details_error = None;
-                        if commit.signed {
-                            this.check_signature(repo, id.clone(), cx);
-                        }
-                        let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
-                        tab.commit = Some(commit);
-                    }
-                    Err(e) => tab.details_error = Some((id.clone(), e.message.into())),
-                }
-                match files {
-                    Ok(files) => {
-                        if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) {
-                            tab.files_error = None;
-                        }
-                        this.show_commit_files(repo, &files, id.clone(), parent, cx);
-                        this.settle_carry(repo, &id, cx);
-                    }
-                    Err(e) => {
-                        if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) {
-                            tab.files_error = Some((id.clone(), e.message.into()));
-                        }
-                        this.settle_carry(repo, &id, cx);
-                    }
-                }
-                cx.notify();
+                this.land_commit(repo, parent, header, files, id.clone(), cx);
+                this.read_near(repo, &id, cx);
             })
             .ok();
         })
         .detach();
     }
 
+    /// The selected commit's reads, in the panel.
+    fn land_commit(
+        &mut self,
+        repo: u32,
+        parent: usize,
+        header: Result<(Value, Value), gitvolt_core::error::GbError>,
+        files: Result<Value, gitvolt_core::error::GbError>,
+        id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        if tab.panel_key().as_deref() != Some(id.as_str()) {
+            return;
+        }
+        tab.panel_slow = false;
+        match header {
+            Ok((details, message)) => {
+                let mut commit = commit_of(&details, &message);
+                commit.text = Some(message_text(&commit, cx));
+                tab.details_error = None;
+                if commit.signed {
+                    commit.checking = Some(std::time::Instant::now());
+                    self.check_signature(repo, id.clone(), cx);
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(CHECKING_DELAY).await;
+                        this.update(cx, |_, cx| cx.notify()).ok();
+                    })
+                    .detach();
+                }
+                let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                tab.commit = Some(commit);
+            }
+            Err(e) => tab.details_error = Some((id.clone(), e.message.into())),
+        }
+        match files {
+            Ok(files) => {
+                if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) {
+                    tab.files_error = None;
+                }
+                self.show_commit_files(repo, &files, id.clone(), parent, cx);
+                self.settle_carry(repo, &id, cx);
+            }
+            Err(e) => {
+                if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) {
+                    tab.files_error = Some((id.clone(), e.message.into()));
+                }
+                self.settle_carry(repo, &id, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// `selectCommit`'s prefetch: the commits a row or two away, so Up and Down then show theirs at once. The next
+    /// ones are read whole; two away, only their people's pictures and their signatures (kept by the core) are asked.
+    fn read_near(&mut self, repo: u32, id: &str, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        let Some(g) = tab.graph.as_ref() else { return };
+        let (whole, people) = near_ids(g, id);
+        let whole: Vec<String> = whole.into_iter().filter(|n| tab.near.ask(n)).collect();
+        for (n, read_whole) in whole.into_iter().map(|n| (n, true)).chain(people.into_iter().map(|n| (n, false))) {
+            let api = self.api.clone();
+            let asked = n.clone();
+            let read = self.rt.spawn(async move {
+                let core = crate::app::core_repo(repo);
+                let details = api.dispatch(Request::CommitDetails { repo: core, id: asked.clone() }).await.ok()?;
+                if details["signed"] == true {
+                    let _ = api.dispatch(Request::Signature { repo: core, id: asked.clone() }).await;
+                }
+                if !read_whole {
+                    return Some((details, None));
+                }
+                let message = api.dispatch(Request::CommitMessage { repo: core, id: asked.clone() }).await.ok()?;
+                let spec = gitvolt_core::diff::DiffSpec::Commit { id: asked, parent: 0 };
+                let files = api.dispatch(Request::FileList { repo: core, spec }).await.ok()?;
+                Some((details, Some((message, files))))
+            });
+            cx.spawn(async move |this, cx| {
+                let got = read.await.ok().flatten();
+                this.update(cx, |this, _| {
+                    let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                    tab.near.asked.remove(&n);
+                    let Some((details, rest)) = got else { return };
+                    for (email, name) in people_of(&details) {
+                        crate::avatars::prefetch(&email, &name);
+                    }
+                    if let Some((message, files)) = rest {
+                        tab.near.keep(n, NearRead { details, message, files });
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+}
+
+impl GitVolt {
     /// Commit `id`'s file list (`FileList`'s answer) against its `parent`, in the panel.
     pub(super) fn show_commit_files(
         &mut self,
@@ -315,6 +459,7 @@ pub(super) fn commit_of(details: &Value, message: &Value) -> Commit {
             .collect(),
         signed: details["signed"].as_bool() == Some(true),
         signature: None,
+        checking: None,
         text: None,
     }
 }
@@ -387,6 +532,9 @@ pub(super) fn date_text(at: i64, prefix: Option<&str>) -> crate::ui::tooltip::An
     tip(other, div().child(text))
 }
 
+/// How long a pending check keeps its box empty before the dim "checking" shield shows (`CHECKING_DELAY_MS`).
+const CHECKING_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
+
 /// A shield per verdict, in a box of its own; a bare dim one when it's not signed or not checked yet (web: `SignatureBadge`).
 /// A Tab stop: the keyboard on it shows its tooltip.
 fn signature_badge(c: &Commit, focus: &FocusHandle, window: &Window, cx: &mut App) -> AnyElement {
@@ -418,8 +566,14 @@ fn signature_badge(c: &Commit, focus: &FocusHandle, window: &Window, cx: &mut Ap
     } else if !keyed && up {
         crate::ui::tooltip::hide(cx);
     }
-    let badge =
-        div().id(KEY).role(Role::Image).aria_label(title.to_string()).track_focus(focus).child(icon(name, 16., color));
+    // Most checks are in before the "checking" shield would show: the verdict then simply appears in its box.
+    let pending = kind == "loading" && c.checking.is_some_and(|t| t.elapsed() < CHECKING_DELAY);
+    let badge = div()
+        .id(KEY)
+        .role(Role::Image)
+        .aria_label(title.to_string())
+        .track_focus(focus)
+        .child(div().when(pending, |d| d.invisible()).child(icon(name, 16., color)));
     crate::ui::anchor(KEY, crate::ui::tooltip::tip(text, badge)).into_any_element()
 }
 
@@ -455,6 +609,8 @@ pub(crate) struct MessageEdit {
     pub(crate) body: Entity<crate::ui::input::TextInput>,
     older: bool,
     upstream: Option<String>,
+    /// An older commit's: HEAD's upstream, when it has the commit already.
+    pushed: Option<String>,
     busy: bool,
 }
 
@@ -486,10 +642,20 @@ pub(super) fn rewordable_older(g: &crate::model::GraphView, origin_head: Option<
     true
 }
 
+/// `rewordableOlder`'s `pushed`: HEAD's upstream, short, when it already has `id` (the force-push note).
+pub(super) fn pushed_on(g: &crate::model::GraphView, upstream: Option<&str>, id: &str) -> Option<String> {
+    let upstream = upstream?;
+    let tip = crate::stacks::find_base(g, upstream).and_then(|(row, _)| g.rows.get(row))?;
+    (crate::refs::is_ancestor(g, id, &tip.id) == Some(true))
+        .then(|| upstream.trim_start_matches("refs/remotes/").to_string())
+}
+
 impl GitVolt {
     fn start_message_edit(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(c) = tab.commit.as_ref() else { return };
+        let upstream = tab.head_branch().and_then(|b| tab.local_branch(&b)).and_then(|l| l.upstream);
+        let pushed = tab.graph.as_ref().filter(|_| older).and_then(|g| pushed_on(g, upstream.as_deref(), &c.full_id));
         let (id, summary_text, body_text, repo, worktree) = (
             c.full_id.to_string(),
             c.summary.to_string(),
@@ -562,7 +728,7 @@ impl GitVolt {
         let first_focus = summary.read(cx).focus.clone();
         window.focus(&first_focus, cx);
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
-        tab.message_edit = Some(MessageEdit { id, summary, body, older, upstream: None, busy: false });
+        tab.message_edit = Some(MessageEdit { id, summary, body, older, upstream: None, pushed, busy: false });
         if cfg!(test) {
             return;
         }
@@ -646,7 +812,7 @@ fn message_editor(e: &MessageEdit, repo: u32, window: &Window, cx: &mut Context<
         .mb(px(8.))
         .p(px(2.))
         .child(crate::commit_box::message_fields_sized(&e.summary, &e.body, rows, true, window, cx))
-        .when_some(e.upstream.clone(), |d, u| {
+        .when_some(e.upstream.clone().or_else(|| e.pushed.clone()), |d, u| {
             d.child(
                 div()
                     .text_size(px(12.))
@@ -837,7 +1003,8 @@ pub(super) fn commit_view(
             Some((e, repo)) => d.child(message_editor(e, repo, window, cx)),
             None => d.child(
                 div()
-                    .id("message")
+                    // Its scroll is the commit's: another commit's message opens at its top, a refresh keeps the place.
+                    .id(ElementId::Name(format!("message-{}", c.full_id).into()))
                     .relative()
                     .flex_1()
                     .min_h_0()

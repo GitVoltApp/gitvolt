@@ -168,14 +168,14 @@ impl GitVolt {
             // What isn't ported is listed all the same: it says so when it's picked.
             .filter(|c| c.id != "edit.palette" && (c.usable(self, cx) || (c.run.is_none() && !self.tabs.is_empty())))
             .map(|c| {
-                let (run, weak) = (c.run, this.clone());
+                let (run, weak, id, label) = (c.run, this.clone(), c.id, c.label.clone());
                 Entry {
                     group: PaletteGroup::Action,
                     label: c.label_for(self),
                     detail: c.chord(),
                     run: Rc::new(move |window, cx| match run {
                         Some(run) => {
-                            weak.update(cx, |v, cx| run(v, window, cx)).ok();
+                            weak.update(cx, |v, cx| commands::tracked(id, &label, run, v, window, cx)).ok();
                         }
                         None => crate::ui::toast::show(crate::ui::menu::NOT_YET, cx),
                     }),

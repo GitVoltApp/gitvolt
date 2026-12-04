@@ -15,9 +15,143 @@ use gpui::prelude::*;
 use gpui::*;
 use serde_json::{Value, json};
 
-/// A request's and an action's line.
-fn debug_list(id: &'static str, lines: Vec<(bool, String, String)>, empty: &'static str) -> AnyElement {
-    let mut list = div()
+/// A pill of a Debug row: mono for a folder or an id, red for an exit code or an error.
+fn pill(t: String, mono_face: bool, bad: bool) -> Div {
+    div()
+        .flex_none()
+        .px(px(6.))
+        .rounded(px(8.))
+        .text_size(px(11.))
+        .line_height(px(16.))
+        .bg(theme::control_bg())
+        .text_color(if bad { theme::red() } else { theme::text_secondary() })
+        .when(mono_face, |d| d.font_family(crate::diff::view::FONT))
+        .child(t)
+}
+
+/// A row's expanded part, in the monospace face.
+fn detail_box() -> Div {
+    div()
+        .mt(px(4.))
+        .px(px(8.))
+        .py(px(6.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(theme::section_border())
+        .bg(theme::app_bg())
+        .flex()
+        .flex_col()
+        .font_family(crate::diff::view::FONT)
+        .text_size(px(12.))
+}
+
+fn copy_button(id: (&'static str, u64), group: SharedString, text: String) -> impl IntoElement {
+    tip(
+        "Copy entry",
+        div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .size(px(22.))
+            .items_center()
+            .justify_center()
+            .rounded(px(3.))
+            .cursor_pointer()
+            .invisible()
+            .group_hover(group, |d| d.visible())
+            .hover(|d| d.bg(theme::control_hover_bg()))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                toast::show("Copied", cx);
+            })
+            .child(icon("copy", 13., theme::text_secondary())),
+    )
+}
+
+/// One Requests or Actions entry (`DebugRow.tsx`): status, time, label, pills, duration and Copy on hover; a click
+/// opens its detail, which a failure shows at once.
+struct DebugRow {
+    key: (&'static str, u64),
+    failed: bool,
+    at_ms: i64,
+    label: AnyElement,
+    pills: Vec<Div>,
+    ms: String,
+    copy: String,
+    detail: Option<Box<dyn FnOnce() -> Div>>,
+}
+
+impl DebugRow {
+    fn render(self, a: &ActivityUi, now: i64, weak: &WeakEntity<GitVolt>) -> AnyElement {
+        let (kind, id) = self.key;
+        let open = self.detail.is_some() && self.failed != a.flipped.contains(&self.key);
+        let group: SharedString = format!("{kind}-row-{id}").into();
+        let w = weak.clone();
+        let key = self.key;
+        let main = div()
+            .id((kind, id))
+            .group(group.clone())
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(26.))
+            .pl(px(4.))
+            .pr(px(6.))
+            .when(self.detail.is_some(), |d| {
+                d.cursor_pointer().hover(|d| d.bg(theme::hover_row())).on_click(move |_, _, cx| {
+                    w.update(cx, |v, cx| {
+                        if !v.activity.flipped.remove(&key) {
+                            v.activity.flipped.insert(key);
+                        }
+                        v.sync_activity_shown();
+                        cx.refresh_windows();
+                    })
+                    .ok();
+                })
+            })
+            .child(
+                div().flex().flex_none().size(px(16.)).items_center().justify_center().when(
+                    self.detail.is_some(),
+                    |d| {
+                        d.child(icon(if open { "chevron-down" } else { "chevron-right" }, 13., theme::text_secondary()))
+                    },
+                ),
+            )
+            .child(div().flex_none().child(if self.failed {
+                icon("x", 14., theme::red())
+            } else {
+                icon("check", 14., theme::green())
+            }))
+            .child(tip(
+                format!("{} · {}", local_time(self.at_ms, "%Y-%m-%d %H:%M:%S"), ago(self.at_ms, now)),
+                div()
+                    .flex_none()
+                    .w(px(64.))
+                    .text_color(theme::text_secondary())
+                    .child(local_time(self.at_ms, "%H:%M:%S")),
+            ))
+            .child(div().flex_1().min_w_0().truncate().child(self.label))
+            .child(div().flex().flex_none().gap(px(4.)).children(self.pills))
+            .child(div().flex_none().w(px(64.)).flex().justify_end().text_color(theme::text_secondary()).child(self.ms))
+            .child(copy_button((if kind == "request" { "request-copy" } else { "action-copy" }, id), group, self.copy));
+        let detail = self.detail.filter(|_| open).map(|f| div().pl(px(48.)).pr(px(8.)).pb(px(8.)).child(f()));
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .border_b_1()
+            .border_color(theme::section_border())
+            .when(self.failed, |d| d.border_l_2().border_color(theme::red()))
+            .child(main)
+            .children(detail)
+            .into_any_element()
+    }
+}
+
+/// A Debug tab's list, or what it says while empty.
+fn debug_list(id: &'static str, rows: Vec<AnyElement>, empty: &'static str) -> Stateful<Div> {
+    div()
         .id(id)
         .flex()
         .flex_col()
@@ -26,40 +160,26 @@ fn debug_list(id: &'static str, lines: Vec<(bool, String, String)>, empty: &'sta
         .overflow_y_scroll()
         .restrict_scroll_to_axis()
         .border_t_1()
-        .border_color(theme::section_border());
-    if lines.is_empty() {
-        list = list.child(div().p(px(12.)).text_color(theme::text_secondary()).child(empty));
-    }
-    for (ok, text, detail) in lines {
-        list = list.child(
-            div()
-                .flex()
-                .gap(px(8.))
-                .items_center()
-                .px(px(6.))
-                .py(px(4.))
-                .border_b_1()
-                .border_color(theme::section_border())
-                .child(div().flex_none().size(px(8.)).rounded_full().bg(if ok { theme::green() } else { theme::red() }))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_family(crate::diff::view::FONT)
-                        .text_size(px(12.))
-                        .child(text),
-                )
-                .child(div().flex_none().text_size(px(11.)).text_color(theme::text_secondary()).child(detail)),
-        );
-    }
-    list.into_any_element()
+        .border_color(theme::section_border())
+        .when(rows.is_empty(), |d| d.child(div().p(px(8.)).text_color(theme::text_secondary()).child(empty)))
+        .children(rows)
+}
+
+fn copy_all(id: &'static str, text: String, enabled: bool) -> impl IntoElement {
+    controls::button(id, "Copy all", ButtonKind::Plain, enabled).when(enabled, |d| {
+        d.on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            toast::show("Copied", cx);
+        })
+    })
 }
 
 /// How often the open Commands or Requests tab reads its ring again (`REQUEST_POLL_MS`).
 const POLL_MS: u64 = 1000;
 /// Slow only keeps the requests that took longer than this (`SLOW_REQUEST_MS`).
 const SLOW_REQUEST_MS: f64 = 100.;
+/// The Actions tab keeps the newest (`ACTION_LOG_CAPACITY`).
+const ACTION_LOG_CAPACITY: usize = 1000;
 
 /// Most requests take well under a millisecond: those read to a tenth (`durationText`).
 fn duration_text(ms: f64) -> String {
@@ -75,29 +195,138 @@ fn outcome_text(r: &Value) -> String {
     }
 }
 
-fn requests_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
-    let a = &v.activity;
-    let lines: Vec<(bool, String, String)> = a
-        .requests
+fn request_line(r: &Value) -> String {
+    let (method, params) = (r["method"].as_str().unwrap_or_default(), r["params"].as_str().unwrap_or_default());
+    if params.is_empty() { method.to_string() } else { format!("{method} {params}") }
+}
+
+fn request_commands(r: &Value) -> Vec<u64> {
+    r["commands"].as_array().map_or(Vec::new(), |a| a.iter().filter_map(Value::as_u64).collect())
+}
+
+/// `filterRequests`: the text is looked for in the method, params and error.
+fn filter_requests<'a>(entries: &'a [Value], text: &str, failed_only: bool, slow_only: bool) -> Vec<&'a Value> {
+    let needle = text.trim().to_lowercase();
+    entries
         .iter()
-        .rev()
-        .filter(|r| !a.failed_only || !r["error"].is_null())
-        .filter(|r| !a.slow_only || r["durationMs"].as_f64().unwrap_or(0.) > SLOW_REQUEST_MS)
-        .map(|r| {
-            let (method, params) = (r["method"].as_str().unwrap_or_default(), r["params"].as_str().unwrap_or_default());
-            let line = if params.is_empty() { method.to_string() } else { format!("{method} {params}") };
-            let git = r["commands"].as_array().map_or(0, Vec::len);
-            let mut detail = format!("#{}", r["id"]);
-            if git > 0 {
-                detail += &format!(" · {git} git");
-            }
-            if !r["error"].is_null() {
-                detail += &format!(" · {}", outcome_text(r));
-            }
-            detail += &format!(" · {}", duration_text(r["durationMs"].as_f64().unwrap_or(0.)));
-            (r["error"].is_null(), line, detail)
+        .filter(|r| !failed_only || !r["error"].is_null())
+        .filter(|r| !slow_only || r["durationMs"].as_f64().unwrap_or(0.) > SLOW_REQUEST_MS)
+        .filter(|r| {
+            needle.is_empty()
+                || ["method", "params", "error", "errorMessage"]
+                    .map(|k| r[k].as_str().unwrap_or_default())
+                    .join("\n")
+                    .to_lowercase()
+                    .contains(&needle)
         })
-        .collect();
+        .collect()
+}
+
+/// One request as plain text, for Copy and Copy all (`requestText`).
+fn request_text(r: &Value, now_ms: i64) -> String {
+    let at = r["startedMs"].as_i64().unwrap_or(0);
+    let head = format!(
+        "#{} · {} ({}) · {} · {}",
+        r["id"].as_u64().unwrap_or(0),
+        local_time(at, "%Y-%m-%d %H:%M:%S"),
+        ago(at, now_ms),
+        duration_text(r["durationMs"].as_f64().unwrap_or(0.)),
+        outcome_text(r)
+    );
+    let git = request_commands(r);
+    let git = (!git.is_empty())
+        .then(|| format!("git commands: {}", git.iter().map(|c| format!("#{c}")).collect::<Vec<_>>().join(", ")));
+    [Some(head), Some(request_line(r)), git].into_iter().flatten().collect::<Vec<_>>().join("\n")
+}
+
+fn requests_body(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, cx: &App) -> AnyElement {
+    let a = &v.activity;
+    let text = a.request_filter.as_ref().map_or(String::new(), |f| f.read(cx).text().to_string());
+    let shown: Vec<&Value> =
+        filter_requests(&a.requests, &text, a.failed_only, a.slow_only).into_iter().rev().collect();
+    let now = (crate::format::now() * 1000.) as i64;
+    let all_text = shown.iter().map(|r| request_text(r, now)).collect::<Vec<_>>().join("\n\n");
+    let rows = shown
+        .iter()
+        .map(|r| {
+            let id = r["id"].as_u64().unwrap_or(0);
+            let failed = !r["error"].is_null();
+            let (method, params) = (r["method"].as_str().unwrap_or_default(), r["params"].as_str().unwrap_or_default());
+            let git = request_commands(r);
+            let mut pills = vec![pill(format!("#{id}"), false, false)];
+            if !git.is_empty() {
+                let n = git.len();
+                pills.push(pill(format!("{n} git"), false, false));
+            }
+            if let Some(e) = r["error"].as_str() {
+                pills.push(pill(e.to_string(), false, true));
+            }
+            let line = request_line(r);
+            let label = tip(
+                line.clone(),
+                div()
+                    .flex()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .font_family(crate::diff::view::FONT)
+                    .text_size(px(12.))
+                    .child(div().flex_none().text_color(theme::text_normal()).child(method.to_string()))
+                    .when(!params.is_empty(), |d| {
+                        d.child(
+                            div().min_w_0().truncate().text_color(theme::text_secondary()).child(format!(" {params}")),
+                        )
+                    }),
+            )
+            .into_any_element();
+            let ms = duration_text(r["durationMs"].as_f64().unwrap_or(0.));
+            let at = r["startedMs"].as_i64().unwrap_or(0);
+            let (outcome, w) = (outcome_text(r), weak.clone());
+            let head = format!("#{id} · {} · {ms} · ", local_time(at, "%Y-%m-%d %H:%M:%S"));
+            let detail = move || {
+                let links = git.iter().enumerate().map(|(i, c)| {
+                    let (c, w) = (*c, w.clone());
+                    div().flex().when(i > 0, |d| d.child(", ")).child(tip(
+                        format!("Show git command #{c}"),
+                        div()
+                            .id(("request-git", c))
+                            .cursor_pointer()
+                            .text_color(theme::link())
+                            .on_click(move |_, window, cx| {
+                                w.update(cx, |v, cx| v.open_debug(Some(c), window, cx)).ok();
+                            })
+                            .child(format!("#{c}")),
+                    ))
+                });
+                let has_git = !git.is_empty();
+                detail_box()
+                    .child(div().text_color(theme::text_selected()).child(line))
+                    .child(div().flex().flex_wrap().text_color(theme::text_normal()).child(head).child(
+                        div().text_color(if failed { theme::red() } else { theme::text_normal() }).child(outcome),
+                    ))
+                    .when(has_git, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .text_color(theme::text_normal())
+                                .child("git commands: ")
+                                .children(links),
+                        )
+                    })
+            };
+            DebugRow {
+                key: ("request", id),
+                failed,
+                at_ms: at,
+                label,
+                pills,
+                ms,
+                copy: request_text(r, now),
+                detail: Some(Box::new(detail)),
+            }
+            .render(a, now, &weak)
+        })
+        .collect::<Vec<_>>();
     let check = |id: &'static str, label: &'static str, on: bool, f: fn(&mut ActivityUi, bool)| {
         let weak = weak.clone();
         check_row(id, on, label, move |next, _, cx| {
@@ -110,7 +339,22 @@ fn requests_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
         })
     };
     let empty = if a.requests.is_empty() { "No requests yet" } else { "No request matches" };
-    let count = format!("{} of {}", lines.len(), a.requests.len());
+    let count = format!("{} of {}", rows.len(), a.requests.len());
+    let filter = a.request_filter.clone().map(|input| {
+        let clear = input.clone();
+        controls::clearable(
+            "requests-filter",
+            &input,
+            move |_, cx| clear.update(cx, |i, cx| i.set_text("", cx)),
+            window,
+            cx,
+        )
+        .flex_none()
+        .flex_shrink(1.)
+        .w(px(320.))
+        .min_w(px(120.))
+    });
+    let n = rows.len();
     div()
         .flex()
         .flex_col()
@@ -122,29 +366,145 @@ fn requests_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(12.))
+                .gap(px(16.))
+                .min_h(px(28.))
+                .children(filter)
                 .child(check("requests-slow", "Slow only", a.slow_only, |a, on| a.slow_only = on))
                 .child(check("requests-failed", "Failed only", a.failed_only, |a, on| a.failed_only = on))
-                .child(div().text_size(px(11.)).text_color(theme::text_secondary()).child(count)),
+                .child(div().flex_1().text_color(theme::text_secondary()).child(count))
+                .child(copy_all("requests-copy-all", all_text, n > 0)),
         )
-        .child(debug_list("requests-list", lines, empty))
+        .child(debug_list("requests-list", rows, empty))
         .into_any_element()
 }
 
-fn actions_body(v: &ActivityShown) -> AnyElement {
-    let lines =
-        v.activity.actions.iter().rev().map(|a| (true, format!("{} ({})", a.label, a.id), a.at.clone())).collect();
-    debug_list("actions-list", lines, "No actions yet: every menu, palette, shortcut and toolbar action appears here")
+/// One action as plain text, for Copy and Copy all (`actionEntryText`).
+fn action_text(e: &ActionEntry, now_ms: i64) -> String {
+    let head = format!(
+        "{} ({}) · {} · {} · {} · {} · {}",
+        local_time(e.at_ms, "%Y-%m-%d %H:%M:%S"),
+        ago(e.at_ms, now_ms),
+        e.label,
+        e.id,
+        if e.menu { "menu" } else { "action" },
+        seconds(e.ms),
+        if e.ok { "ok" } else { "failed" }
+    );
+    e.error.as_ref().map_or_else(|| head.clone(), |err| format!("{head}\n{err}"))
+}
+
+fn actions_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
+    let a = &v.activity;
+    let shown: Vec<&ActionEntry> = a.actions.iter().rev().filter(|e| !a.failed_actions || !e.ok).collect();
+    let now = (crate::format::now() * 1000.) as i64;
+    let all_text = shown.iter().map(|e| action_text(e, now)).collect::<Vec<_>>().join("\n\n");
+    let n = shown.len();
+    let rows = shown
+        .into_iter()
+        .map(|e| {
+            let error = e.error.clone();
+            DebugRow {
+                key: ("action", e.seq),
+                failed: !e.ok,
+                at_ms: e.at_ms,
+                label: tip(e.label.clone(), div().truncate().text_color(theme::text_normal()).child(e.label.clone()))
+                    .into_any_element(),
+                pills: vec![
+                    pill(e.id.clone(), true, false),
+                    pill(if e.menu { "menu" } else { "action" }.into(), false, false),
+                ],
+                ms: seconds(e.ms),
+                copy: action_text(e, now),
+                detail: error.map(|err| {
+                    Box::new(move || detail_box().child(div().text_color(theme::red()).child(err)))
+                        as Box<dyn FnOnce() -> Div>
+                }),
+            }
+            .render(a, now, &weak)
+        })
+        .collect::<Vec<_>>();
+    let w = weak.clone();
+    let failed = check_row("actions-failed", a.failed_actions, "Failed only", move |next, _, cx| {
+        w.update(cx, |v, cx| {
+            v.activity.failed_actions = next;
+            v.sync_activity_shown();
+            cx.refresh_windows();
+        })
+        .ok();
+    });
+    let empty = if a.failed_actions {
+        "No failures"
+    } else {
+        "No actions yet: every menu, palette, shortcut and toolbar action appears here"
+    };
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(16.))
+                .min_h(px(28.))
+                .child(failed)
+                .child(div().flex_1().text_color(theme::text_secondary()).child(format!("{n} of {}", a.actions.len())))
+                .child(copy_all("actions-copy-all", all_text, n > 0)),
+        )
+        .child(debug_list("actions-list", rows, empty))
+        .into_any_element()
 }
 
 impl GitVolt {
-    /// `actionLog.ts`'s record: a command ran.
-    pub(crate) fn log_action(&mut self, id: &str, label: &str) {
-        let at = crate::model::format_date(crate::format::now() as i64);
-        self.activity.actions.push(ActionEntry { id: id.to_string(), label: label.to_string(), at });
-        if self.activity.actions.len() > 500 {
-            self.activity.actions.remove(0);
+    /// `actionLog.ts`'s `track` and `runMenuRow`: an action or a context-menu row starts running. It's recorded
+    /// done when `end_action` takes the returned outer one back, unless a write it sent settles it later. A row
+    /// that runs a registered action is recorded as that action.
+    pub(crate) fn begin_action(&mut self, id: &str, label: &str, menu: bool) -> Option<u64> {
+        let a = &mut self.activity;
+        if !menu && a.running_action.is_some_and(|s| a.actions.last().is_some_and(|e| e.seq == s && e.menu)) {
+            a.actions.pop();
         }
+        a.action_seq += 1;
+        let at_ms = (crate::format::now() * 1000.) as i64;
+        a.actions.push(ActionEntry {
+            seq: a.action_seq,
+            id: id.to_string(),
+            label: label.to_string(),
+            at_ms,
+            ok: true,
+            ms: 0,
+            error: None,
+            menu,
+        });
+        if a.actions.len() > ACTION_LOG_CAPACITY {
+            a.actions.remove(0);
+        }
+        a.running_action.replace(a.action_seq)
+    }
+
+    pub(crate) fn end_action(&mut self, outer: Option<u64>) {
+        if let Some(seq) = std::mem::replace(&mut self.activity.running_action, outer) {
+            self.settle_action(seq, None);
+        }
+    }
+
+    /// An action's (or the write it sent's) end: its time so far, and its error if it failed.
+    pub(crate) fn settle_action(&mut self, seq: u64, error: Option<String>) {
+        let now = (crate::format::now() * 1000.) as i64;
+        if let Some(e) = self.activity.actions.iter_mut().rev().find(|e| e.seq == seq) {
+            e.ms = (now - e.at_ms).max(0) as u64;
+            if let Some(err) = error {
+                e.ok = false;
+                e.error = Some(err);
+            }
+        }
+    }
+
+    pub(crate) fn running_action(&self) -> Option<u64> {
+        self.activity.running_action
     }
 
     fn read_requests(&mut self, cx: &mut Context<Self>) {
@@ -262,6 +622,13 @@ impl GitVolt {
         self.show_activity(window, cx);
     }
 
+    /// The Debug window's Actions tab: an error's Details when no git command is linked to it.
+    pub(crate) fn open_debug_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.activity.commands_view = false;
+        self.activity.extra_view = Some("actions");
+        self.show_activity(window, cx);
+    }
+
     /// The activity log, at this op with its server output open.
     pub(crate) fn open_activity(&mut self, op: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
         self.activity.commands_view = false;
@@ -333,13 +700,13 @@ impl GitVolt {
 
     fn show_activity(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.poll_debug(cx);
+        self.sync_activity_shown();
         if modal::is_open(ACTIVITY_ID, cx) {
             cx.refresh_windows();
             return;
         }
         let this = cx.weak_entity();
         let size = window.viewport_size();
-        self.sync_activity_shown();
         let shown = self.activity_shown.clone();
         let m = Modal::new(ACTIVITY_ID, move |window, cx| activity_view(&shown.borrow(), this.clone(), window, cx))
             .width(size.width.as_f32() * 0.8);
@@ -421,6 +788,7 @@ fn activity_view(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, 
                         v.activity.extra_view = Some(which);
                         v.activity.commands_view = false;
                         if which == "requests" {
+                            v.ensure_request_filter(cx);
                             v.read_requests(cx);
                             v.poll_debug(cx);
                         }
@@ -456,8 +824,9 @@ fn activity_view(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, 
                 .hover(|d| d.bg(theme::hover_row()))
                 .on_click(move |_, _, cx| {
                     w.update(cx, |v, cx| {
-                        v.log_action(id, label);
+                        let outer = v.begin_action(id, label, false);
                         f(v, cx);
+                        v.end_action(outer);
                     })
                     .ok();
                 })
@@ -494,8 +863,8 @@ fn activity_view(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, 
         )
         .child(close);
     let body = match extra {
-        Some("requests") => requests_body(v, weak.clone()),
-        Some(_) => actions_body(v),
+        Some("requests") => requests_body(v, weak.clone(), window, cx),
+        Some(_) => actions_body(v, weak.clone()),
         None if commands_view => commands_body(v, weak, window, cx),
         None => activity_body(v, weak),
     };
@@ -923,6 +1292,22 @@ impl GitVolt {
         .detach();
         self.activity.command_filter = Some(input);
     }
+
+    /// The Requests tab's filter box, made once.
+    fn ensure_request_filter(&mut self, cx: &mut Context<Self>) {
+        if self.activity.request_filter.is_some() {
+            return;
+        }
+        let input = cx.new(|cx| TextInput::new(cx).placeholder("Filter: method, params, error").spell_check(true));
+        cx.subscribe(&input, |_, _, e: &InputEvent, cx| {
+            if *e == InputEvent::Changed {
+                cx.refresh_windows();
+            }
+        })
+        .detach();
+        self.activity.request_filter = Some(input);
+        self.sync_activity_shown();
+    }
 }
 
 fn commands_body(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, cx: &App) -> AnyElement {
@@ -1016,18 +1401,6 @@ fn commands_body(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, 
         let at = c["startedMs"].as_i64().unwrap_or(0);
         let copy = command_text(c, now);
         let group: SharedString = format!("cmd-row-{id}").into();
-        let pill = |t: String, mono_face: bool, bad: bool| {
-            div()
-                .flex_none()
-                .px(px(6.))
-                .rounded(px(8.))
-                .text_size(px(11.))
-                .line_height(px(16.))
-                .bg(theme::control_bg())
-                .text_color(if bad { theme::red() } else { theme::text_secondary() })
-                .when(mono_face, |d| d.font_family(crate::diff::view::FONT))
-                .child(t)
-        };
         let mut pills = div()
             .flex()
             .flex_none()
@@ -1208,6 +1581,41 @@ mod tests {
         assert!(is_read_command(&["--version"]));
         assert!(!is_read_command(&["fetch", "--all"]));
         assert!(!is_read_command(&["push", "origin", "main"]));
+    }
+
+    #[test]
+    fn requests_filter_by_method_params_and_error_and_copy_with_their_git_commands() {
+        let r = |id: u64, method: &str, params: &str, ms: f64, error: Option<&str>, commands: &[u64]| json!({ "id": id, "method": method, "params": params, "startedMs": 1_767_225_600_000_i64, "durationMs": ms, "error": error, "errorMessage": error.map(|_| "no such repository"), "commands": commands });
+        let log = [
+            r(1, "graph", "repo=1", 240., None, &[7, 8]),
+            r(2, "openRepo", "", 3., Some("notFound"), &[]),
+            r(3, "forgeMrDetail", "number=42", 120., None, &[]),
+        ];
+        let ids = |l: Vec<&Value>| l.into_iter().map(|r| r["id"].as_u64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(ids(filter_requests(&log, "GRAPH", false, false)), [1]);
+        assert_eq!(ids(filter_requests(&log, "no such", false, false)), [2]);
+        assert_eq!(ids(filter_requests(&log, "", true, false)), [2]);
+        assert_eq!(ids(filter_requests(&log, "", false, true)), [1, 3]);
+        let text = request_text(&log[0], 1_767_225_600_000 + 90_000);
+        assert!(text.starts_with("#1 · "), "{text}");
+        assert!(text.ends_with("(1 min ago) · 240 ms · ok\ngraph repo=1\ngit commands: #7, #8"), "{text}");
+        assert!(request_text(&log[1], 0).contains("notFound: no such repository\nopenRepo"));
+    }
+
+    #[test]
+    fn an_action_copies_with_its_source_time_and_error() {
+        let e = ActionEntry {
+            seq: 1,
+            id: "repo.fetch".into(),
+            label: "Fetch all".into(),
+            at_ms: 1_767_225_600_000,
+            ok: false,
+            ms: 1500,
+            error: Some("denied".into()),
+            menu: false,
+        };
+        let text = action_text(&e, 1_767_225_600_000);
+        assert!(text.ends_with("(just now) · Fetch all · repo.fetch · action · 1.5 s · failed\ndenied"), "{text}");
     }
 
     #[test]

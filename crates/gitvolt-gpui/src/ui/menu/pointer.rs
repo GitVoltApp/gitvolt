@@ -351,7 +351,7 @@ pub(super) fn activate_row(depth: usize, index: usize, by_key: bool, window: &mu
     let Some(row) = m.levels.get(depth).and_then(|l| l.rows.get(index)).cloned() else { return };
     match row {
         MenuRow::Submenu { .. } => open_sub(depth, index, window, cx),
-        MenuRow::Action(a) if a.disabled.is_none() => pick(depth, index, a.run, by_key, window, cx),
+        MenuRow::Action(a) if a.disabled.is_none() => pick(depth, index, (&a.id, &a.label), a.run, by_key, window, cx),
         _ => {}
     }
 }
@@ -367,13 +367,22 @@ pub(super) fn activate_variant(
     let Some(m) = Ui::get(cx).menu.as_ref() else { return };
     let Some(MenuRow::Action(a)) = m.levels.get(depth).and_then(|l| l.rows.get(index)).cloned() else { return };
     if let Some(v) = a.variants.get(variant).filter(|v| v.disabled.is_none()) {
-        pick(depth, index, v.run.clone(), by_key, window, cx);
+        let label = format!("{}: {}", a.label, v.label.as_ref().unwrap_or(&v.tooltip));
+        pick(depth, index, (&v.id, &label), v.run.clone(), by_key, window, cx);
     }
 }
 
 /// Runs a pick with its row as the origin: an action that asks arms the row and the menu stays open,
 /// and the armed row's own second pick confirms it. Otherwise the menu closes after it.
-fn pick(depth: usize, index: usize, run: Run, by_key: bool, window: &mut Window, cx: &mut App) {
+fn pick(
+    depth: usize,
+    index: usize,
+    (id, label): (&str, &str),
+    run: Run,
+    by_key: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let Some(m) = Ui::get(cx).menu.as_ref() else { return };
     let seq = m.seq;
     // Its action is still finding out whether to ask: it already runs, so a pick meanwhile runs nothing. The row arms,
@@ -388,7 +397,10 @@ fn pick(depth: usize, index: usize, run: Run, by_key: bool, window: &mut Window,
         return;
     }
     Ui::get_mut(cx).arm.running_row = true;
-    run(window, cx);
+    match Ui::get(cx).row_runner.clone() {
+        Some(runner) => runner(id, label, &run, window, cx),
+        None => run(window, cx),
+    }
     Ui::get_mut(cx).arm.running_row = false;
     let held = std::mem::take(&mut Ui::get_mut(cx).arm.held);
     if arm::armed_on_row(cx) || held {

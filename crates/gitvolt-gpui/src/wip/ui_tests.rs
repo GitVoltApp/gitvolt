@@ -266,6 +266,49 @@ fn a_failed_write_says_so_and_a_question_arms_before_it_sends_again(cx: &mut Tes
 }
 
 #[gpui::test]
+fn an_actions_failure_is_in_the_actions_tab_and_its_details_open_there(cx: &mut TestAppContext) {
+    use gitvolt_core::error::{GbError, GbErrorKind};
+    let (window, mut cx, _rt) = wip_window(cx, &[("a.txt", "M")], &[]);
+    window.update(&mut cx, |v, window, cx| crate::commands::invoke("stage.all", v, window, cx)).unwrap();
+    let e =
+        GbError { kind: GbErrorKind::Other, message: "It broke".into(), command_id: None, stderr: None, detail: None };
+    window.update(&mut cx, |v, _, cx| v.answer_write(Err(e), cx)).unwrap();
+    cx.run_until_parked();
+    window
+        .read_with(&cx, |v, _| {
+            let a = v.activity.actions.last().unwrap();
+            assert_eq!((a.id.as_str(), a.ok, a.error.as_deref()), ("stage.all", false, Some("It broke")));
+        })
+        .unwrap();
+    // A context-menu row that runs a registered action is recorded as that action alone.
+    window
+        .update(&mut cx, |v, _, _| {
+            let row = v.begin_action("menu.row", "A row", true);
+            let inner = v.begin_action("view.zoomIn", "Zoom in", false);
+            v.end_action(inner);
+            v.end_action(row);
+            let row = v.begin_action("copy.sha", "Copy SHA", true);
+            v.end_action(row);
+            let ids: Vec<_> = v.activity.actions.iter().map(|a| a.id.as_str()).collect();
+            assert_eq!(ids, ["stage.all", "view.zoomIn", "copy.sha"]);
+        })
+        .unwrap();
+    // No git command is linked to it: Details opens the Actions tab.
+    let details = cx
+        .update(|_, cx| crate::ui::toast::current(cx))
+        .and_then(|(_, o)| o.actions.into_iter().find(|a| a.label.as_ref() == "Details"))
+        .unwrap();
+    cx.update(|window, cx| (details.run)(window, cx));
+    cx.run_until_parked();
+    window
+        .read_with(&cx, |v, cx| {
+            assert!(v.activity_open(cx));
+            assert_eq!(v.activity_shown.borrow().activity.extra_view, Some("actions"));
+        })
+        .unwrap();
+}
+
+#[gpui::test]
 fn typing_in_either_box_is_the_same_draft_and_commit_needs_a_summary(cx: &mut TestAppContext) {
     let (window, mut cx, _rt) = wip_window(cx, &[("a.txt", "M")], &[]);
     window.update(&mut cx, |v, _, cx| v.sync_row_drafts(1, cx)).unwrap();

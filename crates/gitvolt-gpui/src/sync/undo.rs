@@ -210,7 +210,7 @@ impl GitVolt {
         .detach();
     }
 
-    /// An older dropdown row: undone out of order, with no Redo.
+    /// An older dropdown row: undone out of order, with no Redo unless it was the newest by then.
     fn undo_from_history(&mut self, ctx: WriteCtx, entry: u64, origin: Origin, cx: &mut Context<Self>) {
         let key = "undo".to_string();
         if !self.run_once(ctx.repo, key.clone()) {
@@ -225,7 +225,24 @@ impl GitVolt {
                     return this.undone(done_ctx.clone(), entry, out, done_origin.clone(), cx);
                 }
                 let note = out["note"].as_str().map_or(String::new(), |n| format!(" ({n})"));
-                toast::show(format!("Undid {}{note}", out["label"].as_str().unwrap_or_default()), cx);
+                let text = format!("Undid {}{note}", out["label"].as_str().unwrap_or_default());
+                // The list was stale and the entry was the newest by then: the core undid it as Undo does, onto the
+                // Redo stack, so the toast offers Redo as Undo's does.
+                let ctx = done_ctx.clone();
+                let redone = this.ops.journal(ctx.repo, &ctx.worktree).and_then(|s| s.redo.as_ref()).is_some_and(|r| r.entry == entry);
+                let weak = cx.weak_entity();
+                let actions = if redone {
+                    vec![ToastAction {
+                        label: "Redo".into(),
+                        run: Rc::new(move |_, cx| {
+                            let ctx = ctx.clone();
+                            weak.update(cx, |v, cx| v.redo(ctx, Origin::None, cx)).ok();
+                        }),
+                    }]
+                } else {
+                    Vec::new()
+                };
+                toast::show_with(text, Options { actions, ..Default::default() }, cx);
             })
             .on_end(move |this, _, _| this.end_once(repo, &key));
         self.write(w, cx);

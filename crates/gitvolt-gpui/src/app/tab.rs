@@ -85,6 +85,10 @@ pub(crate) struct Tab {
     pub(crate) forge: crate::forge::store::TabForge,
     pub(crate) selected: Option<usize>,
     pub(crate) commit: Option<Commit>,
+    /// The Create branch dialog's taken names, while it's open: each sidebar read renews them.
+    pub(crate) dialog_taken: Option<std::rc::Rc<std::cell::RefCell<Vec<String>>>>,
+    /// The selected commit's neighbours, read ahead.
+    pub(crate) near: crate::details::Near,
     /// The parent a selected merge is diffed against, as last picked (web: `parent`); 0 for any new selection.
     pub(crate) parent: usize,
     pub(crate) message_edit: Option<crate::details::MessageEdit>,
@@ -248,6 +252,8 @@ impl Tab {
             details_error: None,
             files_error: None,
             panel_slow: false,
+            near: Default::default(),
+            dialog_taken: None,
             carry: None,
             diff: None,
             merge: None,

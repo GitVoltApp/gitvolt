@@ -66,6 +66,8 @@ pub(crate) struct Write {
     on_success: Option<OnSuccess>,
     handle: Option<OnHandle>,
     on_end: Option<OnEnd>,
+    /// The action that sent it: its outcome is this write's.
+    action: Option<u64>,
 }
 
 impl Write {
@@ -77,6 +79,7 @@ impl Write {
             on_success: None,
             handle: None,
             on_end: None,
+            action: None,
         }
     }
 
@@ -338,7 +341,8 @@ fn slots(kind: GbErrorKind) -> &'static [Slot] {
 
 impl GitVolt {
     /// Sends a write.
-    pub(crate) fn write(&mut self, w: Write, cx: &mut Context<Self>) {
+    pub(crate) fn write(&mut self, mut w: Write, cx: &mut Context<Self>) {
+        w.action = self.running_action();
         self.attempt(Rc::new(w), Asked::default(), Vec::new(), cx);
     }
 
@@ -385,6 +389,9 @@ impl GitVolt {
                     self.tabs.iter_mut().find(|t| t.id == w.ctx.repo).and_then(|t| t.head_watch.as_mut())
                 {
                     watch.done = true;
+                }
+                if let Some(seq) = w.action {
+                    self.settle_action(seq, None);
                 }
                 self.apply_result(&w.ctx, &v, cx);
                 if let Some(f) = &w.on_success {
@@ -452,6 +459,9 @@ impl GitVolt {
         // A stale undo, redo or banner changed nothing, so no journalChanged comes.
         if err.kind == GbErrorKind::Stale {
             self.load_journal(w.ctx.repo, w.ctx.worktree.clone(), cx);
+        }
+        if let Some(seq) = w.action {
+            self.settle_action(seq, Some(err.message.clone()));
         }
         let handled = w.handle.as_ref().is_some_and(|f| f(self, &err, cx));
         if let Some(f) = &w.on_end {
@@ -559,7 +569,11 @@ impl GitVolt {
         let details = ToastAction {
             label: "Details".into(),
             run: Rc::new(move |window, cx| {
-                this.update(cx, |v, cx| v.open_debug(command, window, cx)).ok();
+                this.update(cx, |v, cx| match command {
+                    Some(_) => v.open_debug(command, window, cx),
+                    None => v.open_debug_actions(window, cx),
+                })
+                .ok();
             }),
         };
         toast::show_with(
@@ -712,7 +726,11 @@ impl GitVolt {
         let details = ToastAction {
             label: "Details".into(),
             run: Rc::new(move |window, cx| {
-                this.update(cx, |v, cx| v.open_debug(command, window, cx)).ok();
+                this.update(cx, |v, cx| match command {
+                    Some(_) => v.open_debug(command, window, cx),
+                    None => v.open_debug_actions(window, cx),
+                })
+                .ok();
             }),
         };
         toast::show_with(

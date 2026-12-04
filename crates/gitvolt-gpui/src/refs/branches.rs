@@ -25,8 +25,11 @@ impl GitVolt {
         if self.open_branch_editor(&sha, start_ref.clone(), cx) {
             return;
         }
-        let Some(tab) = self.tabs.get(self.active) else { return };
-        let (ctx, locals) = (tab.write_target(), tab.locals());
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        let ctx = tab.write_target();
+        // The names taken, kept current by each sidebar read while the dialog's open (`branchCreateError`).
+        let taken = Rc::new(std::cell::RefCell::new(tab.locals().into_iter().map(|b| b.name).collect::<Vec<_>>()));
+        tab.dialog_taken = Some(taken.clone());
         let title = match &start_ref {
             Some(r) => format!(
                 "Create a branch from {}",
@@ -37,7 +40,7 @@ impl GitVolt {
         let this = cx.weak_entity();
         let validate: modal::Validate = Rc::new(move |v| {
             branch_name_error(v)
-                .or_else(|| locals.iter().any(|b| b.name == v).then(|| format!("A branch named {v} already exists")))
+                .or_else(|| taken.borrow().iter().any(|t| t == v).then(|| format!("A branch named {v} already exists")))
         });
         let req = PromptRequest {
             title: title.into(),

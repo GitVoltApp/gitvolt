@@ -178,10 +178,19 @@ pub(crate) struct ActivityOps {
 pub(crate) struct ActivityUi {
     pub(crate) commands_view: bool,
     /// Requests or Actions in the place of the others.
-    extra_view: Option<&'static str>,
+    pub(crate) extra_view: Option<&'static str>,
     requests: Vec<Value>,
     /// What the user ran, newest last (`actionLog.ts`).
     pub(crate) actions: Vec<ActionEntry>,
+    action_seq: u64,
+    /// The action running now: a write it sends settles its entry.
+    running_action: Option<u64>,
+    /// The Actions tab's Failed only.
+    failed_actions: bool,
+    /// The Requests tab's filter box, made when the tab first shows.
+    request_filter: Option<gpui::Entity<crate::ui::input::TextInput>>,
+    /// Requests and actions whose details are the other way from their default (open when failed).
+    flipped: std::collections::HashSet<(&'static str, u64)>,
     failed_only: bool,
     /// The Requests tab's Slow only: over `SLOW_REQUEST_MS`.
     slow_only: bool,
@@ -206,9 +215,15 @@ pub(crate) struct ActivityUi {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ActionEntry {
-    id: String,
+    seq: u64,
+    pub(crate) id: String,
     label: String,
-    at: String,
+    at_ms: i64,
+    pub(crate) ok: bool,
+    ms: u64,
+    pub(crate) error: Option<String>,
+    /// A context-menu row that isn't a registered action.
+    menu: bool,
 }
 
 impl GitVolt {

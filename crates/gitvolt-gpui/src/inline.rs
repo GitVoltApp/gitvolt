@@ -58,9 +58,14 @@ fn taken_of(tab: &crate::app::Tab, branch: bool) -> Vec<String> {
         .map_or(Vec::new(), |t| t.iter().filter_map(|x| x["name"].as_str().map(str::to_string)).collect())
 }
 
-/// A new sidebar read: an open editor checks against it (a branch made meanwhile is caught as it's typed, as the web's
+/// A new sidebar read: an open editor or dialog checks against it (a branch made meanwhile is caught as it's typed, as the web's
 /// `branchCreateError` reads the live sidebar).
 pub(crate) fn retake(tab: &mut crate::app::Tab) {
+    // The Create branch dialog's, while it's open (its check holds the other reference).
+    if let Some(cell) = tab.dialog_taken.take().filter(|c| std::rc::Rc::strong_count(c) > 1) {
+        *cell.borrow_mut() = taken_of(tab, true);
+        tab.dialog_taken = Some(cell);
+    }
     let Some(branch) = tab.row_editor.as_ref().map(|ed| matches!(ed.kind, EditorKind::Branch { .. })) else { return };
     let taken = taken_of(tab, branch);
     if let Some(ed) = tab.row_editor.as_mut() {

@@ -7,7 +7,7 @@ mod rows;
 mod ruler;
 mod view;
 
-pub(crate) use commit::{Commit, MessageEdit, avatar, initials_avatar, person_label};
+pub(crate) use commit::{Commit, MessageEdit, Near, avatar, initials_avatar, person_label};
 pub(crate) use files::{Cursor, Files, Reveal};
 pub(crate) use rows::{
     FileChange, ListMode, ListRow, Origin, StatusCounts, UNCHANGED, all_folders, count_by_status, file_at_commit,

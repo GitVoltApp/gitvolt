@@ -38,6 +38,8 @@ use std::collections::HashMap;
 pub(crate) type Action = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
 type AppKeys = std::rc::Rc<dyn Fn(&Keystroke, &mut Window, &mut App) -> bool>;
+/// Runs a context-menu row's action, by its id and label: the app records it (`setMenuRowRunner`).
+type RowRunner = std::rc::Rc<dyn Fn(&str, &str, &Action, &mut Window, &mut App)>;
 
 /// The floating state of the window.
 #[derive(Default)]
@@ -73,6 +75,8 @@ pub(crate) struct Ui {
     windows: HashMap<WindowId, (Size<Pixels>, bool)>,
     /// The app layer's shortcuts: whether it took the key. Set by the app's view.
     pub(crate) app_keys: Option<AppKeys>,
+    /// Runs a menu row: set by the app's view, which logs it.
+    pub(crate) row_runner: Option<RowRunner>,
     /// Ends the keystroke interceptor with the app.
     _keys: Option<Subscription>,
 }

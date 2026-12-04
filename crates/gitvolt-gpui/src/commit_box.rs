@@ -609,7 +609,9 @@ fn fork_trunk_notice(v: &GitVolt, tab: &Tab, cx: &mut Context<GitVolt>) -> Optio
     {
         return None;
     }
-    let noun = if fork["hostKind"] == "gitlab" { "merge request" } else { "pull request" };
+    let (host, detected) = (fork["host"].as_str().unwrap_or_default(), fork["hostKind"].as_str().unwrap_or("generic"));
+    let kind = crate::forge::text::effective_kind(host, detected, &v.profile["hostOverrides"]);
+    let noun = if kind == "gitlab" { "merge request" } else { "pull request" };
     let name = branch.trim_start_matches("refs/heads/").to_string();
     let action = |id: &'static str| {
         div()

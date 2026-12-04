@@ -11,11 +11,17 @@ use std::sync::Arc;
 #[derive(Clone)]
 enum Avatar {
     Loading,
-    Image(Arc<RenderImage>),
+    /// With when it was last drawn: the least recent goes past `CACHE_ENTRIES`.
+    Image(Arc<RenderImage>, u64),
 }
 
 /// At most this many asked of the core at once (web: the avatar store's `Loader`).
 const CONCURRENCY: usize = 4;
+/// Past the limit, slots only a panel's or a card's may use: their people never wait behind the graph's rows already
+/// asked (`URGENT_SLOTS`).
+const URGENT_SLOTS: usize = 2;
+/// Pictures kept; the least recently drawn is dropped beyond it, and asked again when it's back (`AVATAR_CACHE_ENTRIES`).
+const CACHE_ENTRIES: usize = 512;
 
 /// One picture to ask for: an email's (with the person's name) or a forge URL's (`url:…`).
 struct Job {
@@ -24,6 +30,8 @@ struct Job {
     repo: Option<u32>,
     /// A graph row's: dropped if the row scrolls away before it's asked.
     row: bool,
+    /// A panel's or a card's: first in the queue, with slots of its own.
+    urgent: bool,
 }
 
 #[derive(Default)]
@@ -41,26 +49,58 @@ thread_local! {
     static QUEUE: RefCell<Queue> = RefCell::new(Queue::default());
     /// The active tab's core repository: what the rows drawn now belong to.
     static REPO: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    /// Counts the pictures drawn, for the least recent.
+    static TICK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn tick() -> u64 {
+    TICK.set(TICK.get() + 1);
+    TICK.get()
+}
+
+/// A picture arrived: kept, and the least recently drawn dropped past `CACHE_ENTRIES`.
+fn keep(s: &mut HashMap<String, Avatar>, k: String, image: Arc<RenderImage>) {
+    s.insert(k, Avatar::Image(image, tick()));
+    let kept = s.values().filter(|a| matches!(a, Avatar::Image(..))).count();
+    if kept > CACHE_ENTRIES
+        && let Some(oldest) = s
+            .iter()
+            .filter_map(|(k, a)| match a {
+                Avatar::Image(_, at) => Some((*at, k.clone())),
+                Avatar::Loading => None,
+            })
+            .min()
+            .map(|(_, k)| k)
+    {
+        s.remove(&oldest);
+    }
 }
 
 fn key(email: &str) -> String {
     email.trim().to_lowercase()
 }
 
-fn picture(k: String, name: &str, row: bool) -> Option<Arc<RenderImage>> {
+fn picture(k: String, name: &str, row: bool, urgent: bool) -> Option<Arc<RenderImage>> {
     let repo = REPO.get();
-    let found = STORE.with_borrow(|s| s.get(&k).cloned());
+    let found = STORE.with_borrow_mut(|s| match s.get_mut(&k) {
+        Some(Avatar::Image(i, at)) => {
+            *at = tick();
+            Some(Some(i.clone()))
+        }
+        Some(Avatar::Loading) => Some(None),
+        None => None,
+    });
     match found {
-        Some(Avatar::Image(i)) => return Some(i),
-        Some(Avatar::Loading) => {}
+        Some(Some(i)) => return Some(i),
+        Some(None) => {}
         None => {
             if MISSING.with_borrow(|m| m.contains(&(k.clone(), repo))) {
                 return None;
             }
             STORE.with_borrow_mut(|s| s.insert(k.clone(), Avatar::Loading));
-            let job = Job { key: k.clone(), name: name.to_string(), repo, row };
+            let job = Job { key: k.clone(), name: name.to_string(), repo, row, urgent };
             // A panel's or a card's goes before the graph's rows.
-            QUEUE.with_borrow_mut(|q| if row { q.waiting.push_back(job) } else { q.waiting.push_front(job) });
+            QUEUE.with_borrow_mut(|q| if urgent { q.waiting.push_front(job) } else { q.waiting.push_back(job) });
         }
     }
     QUEUE.with_borrow_mut(|q| q.seen.insert(k));
@@ -73,7 +113,16 @@ pub(crate) fn image_for(email: &str, name: &str) -> Option<Arc<RenderImage>> {
     if k.is_empty() {
         return None;
     }
-    picture(k, name, false)
+    picture(k, name, false, true)
+}
+
+/// A neighbour commit's person, read ahead of its selection (`prefetchOne`): behind what's drawn, and kept in the
+/// queue until it's asked.
+pub(crate) fn prefetch(email: &str, name: &str) {
+    let k = key(email);
+    if !k.is_empty() {
+        picture(k, name, false, false);
+    }
 }
 
 /// A graph row's: as `image_for`, but dropped from the queue once the row is scrolled away (web: `requestVisible`).
@@ -82,17 +131,17 @@ pub(crate) fn image_for_row(email: &str, name: &str) -> Option<Arc<RenderImage>>
     if k.is_empty() {
         return None;
     }
-    picture(k, name, true)
+    picture(k, name, true, false)
 }
 
 /// A forge user's or project owner's picture by the address the forge gave; asked of the core once. The core fetches it only from
 /// an account's own host or its forge's avatar host, and not at all with the setting off.
 pub(crate) fn image_for_url(url: &str) -> Option<Arc<RenderImage>> {
-    picture(format!("url:{url}"), "", false)
+    picture(format!("url:{url}"), "", false, true)
 }
 
 /// What to ask for now: a row's job the last frame didn't draw goes (asked again when it's back), then the first
-/// ones waiting, as slots allow.
+/// ones waiting, as slots allow; the urgent ones, first, have two more.
 fn next_jobs(q: &mut Queue) -> (Vec<Job>, Vec<String>) {
     let seen = std::mem::take(&mut q.seen);
     let mut dropped = Vec::new();
@@ -103,9 +152,15 @@ fn next_jobs(q: &mut Queue) -> (Vec<Job>, Vec<String>) {
         }
         keep
     });
-    let n = CONCURRENCY.saturating_sub(q.running).min(q.waiting.len());
-    q.running += n;
-    (q.waiting.drain(..n).collect(), dropped)
+    let mut jobs = Vec::new();
+    while let Some(j) = q.waiting.front() {
+        if q.running >= CONCURRENCY + if j.urgent { URGENT_SLOTS } else { 0 } {
+            break;
+        }
+        q.running += 1;
+        jobs.extend(q.waiting.pop_front());
+    }
+    (jobs, dropped)
 }
 
 /// What the core gave, decoded; a picture from a stranger's forge has a bound on its size.
@@ -162,8 +217,8 @@ impl GitVolt {
                     QUEUE.with_borrow_mut(|q| q.running -= 1);
                     match picture {
                         Some(rgba) => {
-                            let i = Avatar::Image(Arc::new(crate::diff::image::render_image(rgba)));
-                            STORE.with_borrow_mut(|s| s.insert(email, i));
+                            let i = Arc::new(crate::diff::image::render_image(rgba));
+                            STORE.with_borrow_mut(|s| keep(s, email, i));
                         }
                         None => {
                             STORE.with_borrow_mut(|s| s.remove(&email));
@@ -213,6 +268,40 @@ mod tests {
         let (jobs, dropped) = QUEUE.with_borrow_mut(next_jobs);
         assert_eq!(jobs.iter().map(|j| j.key.as_str()).collect::<Vec<_>>(), ["p4@example.com"]);
         assert_eq!(dropped, ["p3@example.com", "p5@example.com"]);
+    }
+
+    #[test]
+    fn a_panels_picture_has_slots_past_the_rows_and_a_prefetch_waits_behind_them() {
+        for n in 0..3 {
+            image_for_row(&format!("p{n}@example.com"), "P");
+        }
+        prefetch("near@example.com", "Near");
+        QUEUE.with_borrow_mut(|q| q.running = 4);
+        image_for("panel@example.com", "Panel");
+        let (jobs, _) = QUEUE.with_borrow_mut(next_jobs);
+        assert_eq!(jobs.iter().map(|j| j.key.as_str()).collect::<Vec<_>>(), ["panel@example.com"]);
+        QUEUE.with_borrow_mut(|q| q.running = 0);
+        image_for_row("p0@example.com", "P");
+        image_for_row("p1@example.com", "P");
+        image_for_row("p2@example.com", "P");
+        let (jobs, _) = QUEUE.with_borrow_mut(next_jobs);
+        let asked: Vec<_> = jobs.iter().map(|j| j.key.as_str()).collect();
+        assert_eq!(asked, ["p0@example.com", "p1@example.com", "p2@example.com", "near@example.com"]);
+    }
+
+    #[test]
+    fn past_the_cap_the_least_recently_drawn_picture_goes() {
+        let one = || Arc::new(crate::diff::image::render_image(image::RgbaImage::new(1, 1)));
+        STORE.with_borrow_mut(|s| {
+            for n in 0..CACHE_ENTRIES {
+                keep(s, format!("p{n}@example.com"), one());
+            }
+        });
+        assert!(image_for("p0@example.com", "P").is_some(), "drawn again: the most recent now");
+        STORE.with_borrow_mut(|s| keep(s, "new@example.com".into(), one()));
+        assert!(image_for("p0@example.com", "P").is_some());
+        assert!(image_for("p1@example.com", "P").is_none(), "the least recent went, and is asked again");
+        assert_eq!(waiting(), ["p1@example.com"]);
     }
 
     #[test]

@@ -599,11 +599,25 @@ pub(crate) fn get(id: &str) -> Option<Command> {
 /// Runs `id` if it's usable.
 pub(crate) fn invoke(id: &str, v: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> bool {
     let Some(c) = get(id).filter(|c| c.usable(v, cx)) else { return false };
-    v.log_action(c.id, &c.label_for(v));
     if let Some(run) = c.run {
-        run(v, window, cx);
+        let label = c.label_for(v);
+        tracked(c.id, &label, run, v, window, cx);
     }
     true
+}
+
+/// Runs a command's action, recorded in the Debug window's Actions tab (`actionLog.ts`'s `track`).
+pub(crate) fn tracked(
+    id: &str,
+    label: &str,
+    run: Run,
+    v: &mut GitVolt,
+    window: &mut Window,
+    cx: &mut Context<GitVolt>,
+) {
+    let outer = v.begin_action(id, label, false);
+    run(v, window, cx);
+    v.end_action(outer);
 }
 
 /// A row for a menu: its action through the view. Disabled while it isn't ported, or isn't usable.
@@ -612,11 +626,7 @@ fn row(c: &Command, this: &WeakEntity<GitVolt>, usable: bool) -> MenuRow {
     let row = MenuRow::action(c.id, c.label.clone(), c.icon, c.tooltip.clone(), move |window, cx| {
         if let Some(run) = run {
             let (id, label) = (id, label.clone());
-            weak.update(cx, |v, cx| {
-                v.log_action(id, &label);
-                run(v, window, cx);
-            })
-            .ok();
+            weak.update(cx, |v, cx| tracked(id, &label, run, v, window, cx)).ok();
         }
     });
     let row = match c.chord() {
@@ -696,11 +706,13 @@ impl GitVolt {
         if held && !c.repeats {
             return true;
         }
-        if !held {
-            self.log_action(c.id, &c.label_for(self));
-        }
-        if let Some(run) = c.run {
-            run(self, window, cx);
+        match c.run {
+            Some(run) if held => run(self, window, cx),
+            Some(run) => {
+                let label = c.label_for(self);
+                tracked(c.id, &label, run, self, window, cx)
+            }
+            None => {}
         }
         true
     }
