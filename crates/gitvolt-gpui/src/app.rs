@@ -154,6 +154,19 @@ pub(crate) struct GitVolt {
     pub(crate) profiles: serde_json::Value,
     /// The profile's tabs are coming up: nothing saves over them meanwhile.
     pub(crate) restoring_tabs: bool,
+    /// The repository info reads on their way, by core repository, one for all its tabs; `true`: one more after.
+    pub(crate) info_reads: HashMap<u32, bool>,
+    /// Each core repository's changes seen (`repoChanged`, `refsUpdated`), counted: what a cached sidebar is good for.
+    pub(crate) repo_changes: HashMap<u32, u64>,
+    /// Each core repository's last sidebar as the core sent it, and its `repo_changes` count then: a tab shown again
+    /// with nothing changed since takes it rather than asking again (the sidebar is the repository's, not the tab's).
+    pub(crate) sidebars: HashMap<u32, (u64, Rc<serde_json::Value>)>,
+    /// The core repository and worktree the watcher was last told are shown (`show_worktree`).
+    pub(crate) shown_worktree: Option<(u32, String)>,
+    /// The background tabs' repository infos were asked for, after the first graph.
+    pub(crate) asked_infos: bool,
+    /// A start's shown tab hasn't its first graph yet: the other tabs' watches wait for it (`restore_tabs`).
+    pub(crate) restore_graph: Option<futures::channel::oneshot::Sender<()>>,
     /// What the start was asked to open, once the profile's read.
     pub(crate) start_path: Option<String>,
     pub(crate) state_loaded: bool,
@@ -345,6 +358,12 @@ impl GitVolt {
             boot_error: None,
             profiles: serde_json::json!([]),
             restoring_tabs: false,
+            info_reads: HashMap::new(),
+            repo_changes: HashMap::new(),
+            sidebars: HashMap::new(),
+            shown_worktree: None,
+            asked_infos: false,
+            restore_graph: None,
             start_path: None,
             state_loaded: false,
             pending_group: None,
@@ -560,18 +579,34 @@ impl GitVolt {
         }
         self.lfs_on_event(&e, cx);
         match e {
-            AppEvent::RepoChanged { repo, .. } => {
+            // The shown tab reads again; one in the background only once it's shown.
+            AppEvent::RepoChanged { repo, worktrees, .. } => {
+                *self.repo_changes.entry(repo).or_default() += 1;
                 for tab in self.tabs_on(repo) {
                     self.forget_last_pushes(tab);
+                    if self.mark_stale(tab) {
+                        continue;
+                    }
                     self.reload(tab, cx);
-                    self.reread_wip(tab, cx);
+                    // A change in another worktree leaves the panel's lists as they are (`worktrees` empty: say
+                    // nothing of which, so any).
+                    let panel = self.tabs.iter().find(|t| t.id == tab).and_then(|t| t.wip_worktree());
+                    if worktrees.is_empty() || panel.is_some_and(|w| worktrees.iter().any(|c| c == w)) {
+                        self.reread_wip(tab, cx);
+                    }
                     self.reread_open_file(tab, cx);
                 }
             }
             AppEvent::RefsUpdated { repo } => {
-                for tab in self.tabs_on(repo) {
+                *self.repo_changes.entry(repo).or_default() += 1;
+                let tabs = self.tabs_on(repo);
+                for &tab in &tabs {
                     self.forget_last_pushes(tab);
-                    self.reload(tab, cx);
+                    if !self.mark_stale(tab) {
+                        self.reload(tab, cx);
+                    }
+                }
+                if let Some(&tab) = tabs.first() {
                     self.read_repo_info(tab, cx);
                 }
             }
@@ -588,6 +623,37 @@ impl GitVolt {
             self.draw_op_stream(cx);
         } else {
             cx.notify();
+        }
+    }
+
+    /// The shown tab's LFS status and openers, asked for once its graph is in: neither holds up a startup's graph reads,
+    /// and a background tab's are read as it's shown.
+    fn shown_tab_side_reads(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active).filter(|t| !t.asked_side_reads && t.graph.is_some()) else {
+            return;
+        };
+        tab.asked_side_reads = true;
+        let id = tab.id;
+        self.load_lfs(id, false, false, cx);
+        self.list_openers(id, cx);
+    }
+
+    /// The restored background tabs' repository infos (their remotes, which a pasted forge link is matched against),
+    /// one read for each repository, once they're all in the strip and the shown tab's graph is drawn.
+    fn background_infos(&mut self, cx: &mut Context<Self>) {
+        if self.asked_infos || self.restoring_tabs || self.tabs.get(self.active).is_none_or(|t| t.graph.is_none()) {
+            return;
+        }
+        self.asked_infos = true;
+        let mut seen = HashSet::new();
+        let unread: Vec<u32> = self
+            .tabs
+            .iter()
+            .filter(|t| !t.is_open_tab() && t.info.is_null() && seen.insert(core_repo(t.id)))
+            .map(|t| t.id)
+            .collect();
+        for tab in unread {
+            self.read_repo_info(tab, cx);
         }
     }
 
@@ -615,6 +681,9 @@ impl GitVolt {
 
 impl Render for GitVolt {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.show_stale(cx);
+        self.shown_tab_side_reads(cx);
+        self.background_infos(cx);
         self.mr_focus_frame(window, cx);
         if let Some(handle) = self.focus_next_frame.take() {
             window.focus(&handle, cx);

@@ -14,7 +14,7 @@ fn fake_lfs(dir: &Path) -> PathBuf {
 log="$FAKE_LFS_LOG"
 cmd="$1"; shift
 case "$cmd" in
-  version) echo "git-lfs/3.9.9 (fake; linux amd64)";;
+  version) echo v >> "$log.versions"; sleep 0.2; echo "git-lfs/3.9.9 (fake; linux amd64)";;
   track) grep -qxF "$1 filter=lfs diff=lfs merge=lfs -text" .gitattributes 2>/dev/null && { echo "\"$1\" already supported"; exit 0; }
          echo "$1 filter=lfs diff=lfs merge=lfs -text" >> .gitattributes; echo "Tracking \"$1\"";;
   untrack) [ -f .gitattributes ] || exit 0
@@ -215,6 +215,27 @@ async fn the_git_lfs_version_is_read_once_unless_rechecked() {
         "read again: gone"
     );
     assert!(call(&api, "lfsStatus", json!({ "repo": id })).await.unwrap()["version"].is_null());
+}
+
+/// Tabs opening together all ask at once: one `git lfs version` answers them all.
+#[tokio::test]
+async fn tabs_asking_at_once_share_one_git_lfs_version() {
+    let (tmp, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let api = std::sync::Arc::new(lfs_api(tmp.path(), data.path(), None));
+    let mut ids = Vec::new();
+    let repos: Vec<_> = (0..5).map(|_| repo()).collect();
+    for r in &repos {
+        ids.push(open(&api, r).await);
+    }
+    let asks = ids.into_iter().map(|id| {
+        let api = api.clone();
+        tokio::spawn(async move { call(&api, "lfsStatus", json!({ "repo": id })).await.unwrap()["version"].clone() })
+    });
+    for v in futures_util::future::join_all(asks).await {
+        assert_eq!(v.unwrap(), "3.9.9");
+    }
+    let versions = std::fs::read_to_string(tmp.path().join("log.versions")).unwrap_or_default();
+    assert_eq!(versions.lines().count(), 1, "one git lfs version for five tabs");
 }
 
 /// The same requests against the real git-lfs, offline: a `file://` remote served by

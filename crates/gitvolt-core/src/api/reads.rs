@@ -136,7 +136,10 @@ impl Api {
         })
     }
 
-    /// The `graph` read, typed: a native UI takes it as it is, with no JSON between.
+    /// The `graph` read, typed: a native UI takes it as it is, with no JSON between. `shown`: the
+    /// read is for the tab on screen, whose worktree the watcher then keeps responsive; a
+    /// background tab's read leaves that as it was.
+    #[allow(clippy::too_many_arguments)]
     pub async fn graph_payload(
         &self,
         repo: u32,
@@ -145,8 +148,9 @@ impl Api {
         rescan: Option<bool>,
         active: Option<String>,
         view: Option<gitvolt_graph::ViewSpec>,
+        shown: bool,
     ) -> Result<GraphPayload, GbError> {
-        match self.graph(repo, limit, pin, rescan, active, view, None).await? {
+        match self.graph(repo, limit, pin, rescan, active, view, None, shown).await? {
             GraphRead::Plain(payload) => Ok(*payload),
             GraphRead::Versioned(_) => Err(GbError::other("a graph read without `since` answered versioned")),
         }
@@ -162,11 +166,14 @@ impl Api {
         active: Option<String>,
         view: Option<gitvolt_graph::ViewSpec>,
         since: Option<u32>,
+        shown: bool,
     ) -> Result<GraphRead, GbError> {
         let h = self.handle(repo)?;
         let mut opts = self.build_options(&h, limit, pin, active, view).await?;
         // The watcher keeps the worktree shown responsive (the others throttled).
-        h.wip.set_active(opts.active.as_deref().unwrap_or(&h.workdir));
+        if shown {
+            h.wip.set_active(opts.active.as_deref().unwrap_or(&h.workdir));
+        }
         // A watch being set up (the tab just opened or shown again): its first status
         // stands in for this build's.
         if !rescan.unwrap_or(false) {
@@ -394,6 +401,14 @@ impl Api {
         s
     }
 
+    /// The tab shown is on `worktree` of `repo`: the watcher keeps it responsive (the others
+    /// throttled), as a shown tab's graph read does, for a tab shown again with nothing to read.
+    pub fn show_worktree(&self, repo: u32, worktree: &str) {
+        let Ok(h) = self.handle(repo) else { return };
+        let path = crate::platform::fs::canonicalize(Path::new(worktree)).unwrap_or_else(|_| h.workdir.clone());
+        h.wip.set_active(&path);
+    }
+
     pub(super) async fn repo_info(&self, repo: u32) -> Result<RepoInfoPayload, GbError> {
         let h = self.handle(repo)?;
         crate::shelldata::repo_info(&h.repo, &h.workdir).await
@@ -415,17 +430,15 @@ impl Api {
         let h = self.handle(repo)?;
         let r = h.repo.clone();
         let used = blocking(move || Ok(crate::lfs::uses_lfs(&r.to_thread_local()))).await?;
-        let cached = if recheck.unwrap_or(false) {
-            None
-        } else {
-            self.lfs_version.lock().unwrap_or_else(|e| e.into_inner()).clone()
-        };
-        let version = match cached {
-            Some(v) => v,
-            None => {
-                let v = crate::lfs::installed(&self.cli, &h.workdir).await;
-                *self.lfs_version.lock().unwrap_or_else(|e| e.into_inner()) = Some(v.clone());
-                v
+        let version = {
+            let mut known = self.lfs_version.lock().await;
+            match known.as_ref().filter(|_| !recheck.unwrap_or(false)) {
+                Some(v) => v.clone(),
+                None => {
+                    let v = crate::lfs::installed(&self.cli, &h.workdir).await;
+                    *known = Some(v.clone());
+                    v
+                }
             }
         };
         let patterns = crate::lfs::top_patterns(&h.workdir);

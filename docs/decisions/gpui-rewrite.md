@@ -781,9 +781,16 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
   codec, which the web's player doesn't ("Sounds and videos" above).
 - **Ctrl+= Ctrl+- Ctrl+0 on an open PDF** (the file view has the keyboard) zoom the PDF, as its slider and Ctrl+wheel
   do, and the Keyboard Shortcuts panel lists them; the web's PDF has no keys of its own, so there they zoom the app.
-- **Background tabs stay watched:** every tab's repository is watched from its opening, and a change reloads its graph,
-  sidebar and WIP lists in the background, so switching to it shows it current at once. The web watches only the shown
-  tab (`RepoTab.tsx`, under `<Activity>`), and a tab shown again refreshes after its watch is back up.
+- **Background tabs stay watched:** every tab's repository is watched from its opening, so its status cache stays
+  current, but a change in it only marks a background tab to read again: its graph, sidebar and WIP lists are read
+  when it's shown, from that cache, with no watch to set up first. A start opens the shown tab first, alone, and the
+  others behind it four at a time (their watches two at a time, after the shown one's), each in the strip as it opens
+  and read only once shown, as the web's restored tabs are. The web watches only the shown tab (`RepoTab.tsx`, under
+  `<Activity>`), and a tab shown again refreshes after its watch is back up: a first pass that runs `git status` in
+  every worktree of its repository each time. Measured on 20 tabs, four on a repository with 8 worktrees and 23,000
+  folders (release build, 4 CPUs): setting that watch up and its first pass take about 3.5 s there, where a change in
+  a background tab's repository now costs the watcher's own read (130 to 150 ms of CPU, from 280 to 310 when its tab
+  reloaded); the start shows the graph in 3.9 s, from 4.3 to 5.3 s.
 - **Go to a pasted folder** whose only child is a folder finds it on the row they share (`a/b` for `a`); the web's
   looks for a row of its own and drops the paste.
 - **Find in graph (Ctrl+F) while the rebase editor shows** does nothing: the editor stands in the graph's place, and

@@ -548,3 +548,23 @@ async fn a_detection_that_panics_isnt_cached() {
     assert!(api.dispatch(list()).await.is_err(), "a failed detection is an error, not an empty list");
     assert_eq!(api.dispatch(list()).await.unwrap().as_array().unwrap().len(), 1, "and the next call retries");
 }
+
+/// Tabs opening together all ask with nothing detected yet: one detection answers them all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tabs_asking_at_once_share_one_detection() {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = calls.clone();
+    let slow: Arc<dyn Fn() -> Vec<Opener> + Send + Sync> = Arc::new(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        counting_detect(counted.clone())()
+    });
+    let api = Arc::new(api().with_openers(slow, Arc::new(|_: &crate::openers::LaunchCommand| Ok(()))));
+    let asks = (0..6).map(|_| {
+        let api = api.clone();
+        tokio::spawn(async move { api.dispatch(req(serde_json::json!({"method": "listOpeners"}))).await.unwrap() })
+    });
+    for list in futures_util::future::join_all(asks).await {
+        assert_eq!(list.unwrap()[0]["id"], "vscode");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "one detection for six tabs");
+}

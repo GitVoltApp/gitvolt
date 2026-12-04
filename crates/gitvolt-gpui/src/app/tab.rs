@@ -175,6 +175,9 @@ pub(crate) struct Tab {
     pub(crate) reveal_wip: bool,
     /// An LFS download since its open file's sides were read: they're read again once the tab shows.
     pub(crate) reread_contents: bool,
+    /// Its LFS status and the openers were asked for: once it's shown and its graph is in, so they never hold up a
+    /// startup's graph reads, and a background tab asks as it's shown (the web reads them for the shown tab).
+    pub(crate) asked_side_reads: bool,
     pub(crate) head_watch: Option<HeadWatch>,
     pub(crate) last_fetch: Option<std::time::Instant>,
     /// When its first graph read landed (or failed): a tab that never fetched waits `FIRST_FETCH_SETTLE` after it.
@@ -205,8 +208,19 @@ pub(crate) struct Tab {
     /// A reload is on its way; a change meanwhile asks for one more after it.
     pub(crate) loading: bool,
     pub(super) again: bool,
+    /// Its reads wait until it's shown (`show_stale`): restored in the background, or its repository changed while it
+    /// was. `journal`: its journal wasn't read yet either.
+    pub(crate) stale: Option<Stale>,
+    /// The WIP panel's read on its way, for that worktree; `true`: a change meanwhile asks for one more after it.
+    pub(crate) wip_read: Option<(String, bool)>,
     /// Its buttons' Tab stops (the commit box's, the MR/PR section's filter), by their element's key.
     stops: std::cell::RefCell<HashMap<&'static str, FocusHandle>>,
+}
+
+/// What a background tab reads once shown, beside its graph, sidebar and WIP panel.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Stale {
+    pub(crate) journal: bool,
 }
 
 impl Tab {
@@ -303,6 +317,9 @@ impl Tab {
             pending: HashMap::new(),
             reveal_wip: false,
             reread_contents: false,
+            asked_side_reads: false,
+            stale: None,
+            wip_read: None,
             head_watch: None,
             last_fetch: None,
             first_graph_at: None,

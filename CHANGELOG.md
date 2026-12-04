@@ -70,6 +70,10 @@ the same views, keys and settings as 1.8, without a browser underneath.
   large file scrolled far down no longer slows each frame (sticky scroll looked through every line above), a
   field's blinking caret redraws only itself, and a long operation's output redraws the window at most ten times a
   second.
+- **Starting with many tabs open is quicker, and so is a change in a repository several tabs show.** The shown tab
+  opens first and its graph doesn't wait for the others, which open behind it a few at a time and read their
+  graph, branches and changes once you switch to them. A change in a repository reads again only the tab on screen;
+  its other tabs read when shown, and the WIP panel's lists only for the worktree that changed.
 - **Stage this line takes both halves of a changed line.** On a one-line edit, the gutter's + and the menu's Stage,
   Unstage or Discard this line now take the removed line and the added one together, rather than one half, which
   left the old line in place as well. An uneven change's extra lines still go alone; a selection takes what it covers.

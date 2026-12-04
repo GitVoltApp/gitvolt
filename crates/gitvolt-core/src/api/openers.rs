@@ -115,6 +115,12 @@ impl Api {
             }
             return Ok(list);
         }
+        // One detection at a time: a caller that waited finds the list the one before it made.
+        let _one = src.detecting.lock().await;
+        let made = src.found.lock().expect("openers poisoned").clone();
+        if let Some((_, list)) = made.filter(|_| !force) {
+            return Ok(list);
+        }
         src.detect_now().await
     }
 

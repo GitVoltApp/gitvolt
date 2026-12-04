@@ -63,7 +63,16 @@ pub(super) fn follow_target(open: &FileChange, files: &Files) -> Option<FileChan
 
 impl GitVolt {
     /// Reads the panel for a WIP row: the worktree's unstaged changes, then its staged ones.
+    /// One at a time for a worktree: a change meanwhile reads once more after it, so lists never land out of order.
     pub(crate) fn read_wip(&mut self, repo: u32, worktree: String, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        match tab.wip_read.as_mut() {
+            Some((w, again)) if *w == worktree => {
+                *again = true;
+                return;
+            }
+            _ => tab.wip_read = Some((worktree.clone(), false)),
+        }
         if cfg!(test) {
             return;
         }
@@ -91,7 +100,14 @@ impl GitVolt {
             Ok::<_, gitvolt_core::error::GbError>((unstaged, staged, staging, identity))
         });
         cx.spawn(async move |this, cx| {
-            let (unstaged, staged, staging, identity) = match crate::app::answer(read.await) {
+            let answer = crate::app::answer(read.await);
+            this.update(cx, |this, cx| {
+                if this.wip_read_done(repo, &tree) {
+                    this.reread_wip(repo, cx);
+                }
+            })
+            .ok();
+            let (unstaged, staged, staging, identity) = match answer {
                 Ok(lists) => lists,
                 Err(error) => {
                     // The lists say why in their place (`WipSections`' alert).
@@ -121,6 +137,15 @@ impl GitVolt {
             .ok();
         })
         .detach();
+    }
+
+    /// `worktree`'s panel read is in: whether a change meanwhile asked for another.
+    pub(crate) fn wip_read_done(&mut self, repo: u32, worktree: &str) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return false };
+        match tab.wip_read.take_if(|(w, _)| w == worktree) {
+            Some((_, again)) => again,
+            None => false,
+        }
     }
 
     /// Fresh lists for `worktree`: the panel shows them if it's on that row, and the open file follows.

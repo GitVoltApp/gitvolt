@@ -76,15 +76,28 @@ impl GitVolt {
         if cfg!(test) {
             return;
         }
+        // The repository's, not the tab's: one read for all its tabs at a time, and one more after if asked meanwhile.
+        let core = crate::app::core_repo(repo);
+        if let Some(again) = self.info_reads.get_mut(&core) {
+            *again = true;
+            return;
+        }
+        self.info_reads.insert(core, false);
         let api = self.api.clone();
-        let read =
-            self.rt.spawn(async move { api.dispatch(Request::RepoInfo { repo: crate::app::core_repo(repo) }).await });
+        let read = self.rt.spawn(async move { api.dispatch(Request::RepoInfo { repo: core }).await });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(info)) = read.await else { return };
+            let info = read.await;
             this.update(cx, |this, cx| {
-                if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) {
-                    tab.info = info;
+                let again = this.info_reads.remove(&core).unwrap_or(false);
+                if let Ok(Ok(info)) = info {
+                    for tab in this.tabs.iter_mut().filter(|t| !t.is_open_tab() && crate::app::core_repo(t.id) == core)
+                    {
+                        tab.info = info.clone();
+                    }
                     cx.notify();
+                }
+                if again && let Some(tab) = this.tabs_on(core).first() {
+                    this.read_repo_info(*tab, cx);
                 }
             })
             .ok();

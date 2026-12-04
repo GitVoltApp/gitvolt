@@ -170,44 +170,116 @@ impl GitVolt {
             return;
         }
         self.restoring_tabs = true;
-        let api = self.api.clone();
-        let paths: Vec<Option<String>> = wanted.iter().map(|w| w.2.clone()).collect();
-        let extra2 = extra.clone();
-        let read = self.rt.spawn(async move {
-            let mut out = Vec::new();
-            for path in paths {
-                out.push(match path {
-                    Some(path) => Some(crate::tabs::open_one(&api, path).await.map_err(|e| e.to_string())),
-                    None => None,
-                });
+        self.asked_infos = false;
+        self.shown_worktree = None;
+        // The one to show opens first, and alone; the others behind it a few at a time, each in the strip as it
+        // opens, in the background until shown (`show_stale`). A path asked for is shown instead, once all are in.
+        let shown = if extra.is_some() { None } else { wanted.iter().position(|w| Some(&w.0) == active.as_ref()) };
+        let mut jobs: Vec<(Option<usize>, String)> =
+            wanted.iter().enumerate().filter_map(|(i, w)| Some((Some(i), w.2.clone()?))).collect();
+        if let Some(at) = jobs.iter().position(|j| j.0.is_some() && j.0 == shown) {
+            let job = jobs.remove(at);
+            jobs.insert(0, job);
+        }
+        if let Some(path) = extra.clone() {
+            jobs.insert(0, (None, path));
+        }
+        for (i, w) in wanted.iter().enumerate() {
+            if w.2.is_none() && w.1 == "open" {
+                self.place_restored(&wanted, i, None, shown, cx);
             }
-            let extra = match extra2 {
-                Some(path) => crate::tabs::open_one(&api, path).await.ok(),
-                None => None,
+        }
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        let (graph_tx, graph_rx) = futures::channel::oneshot::channel();
+        self.restore_graph = Some(graph_tx);
+        let api = self.api.clone();
+        self.rt.spawn(async move {
+            use futures::StreamExt;
+            let (watch_tx, watch_rx) = futures::channel::mpsc::unbounded::<u32>();
+            let mut jobs = jobs.into_iter();
+            // The shown tab's watch runs alone, and its graph: the others' first passes (a `git status` in each
+            // worktree) wait for both.
+            let mut first_watch = None;
+            if let Some((i, path)) = jobs.next() {
+                let opened = open_one(&api, path).await;
+                if let Ok(o) = &opened {
+                    let api = api.clone();
+                    let repo = o.id;
+                    first_watch = Some((repo, tokio::spawn(async move { watch_one(&api, repo).await })));
+                }
+                tx.unbounded_send((i, opened)).ok();
+            }
+            let watcher = {
+                let api = api.clone();
+                tokio::spawn(async move {
+                    let mut seen = std::collections::HashSet::new();
+                    if let Some((repo, first)) = first_watch {
+                        seen.insert(repo);
+                        first.await.ok();
+                    }
+                    tokio::time::timeout(RESTORE_GRAPH_WAIT, graph_rx).await.ok();
+                    watch_rx
+                        .filter(move |repo| std::future::ready(seen.insert(*repo)))
+                        .map(|repo| {
+                            let api = api.clone();
+                            async move { watch_one(&api, repo).await }
+                        })
+                        .buffer_unordered(RESTORE_WATCHES)
+                        .for_each(|_| std::future::ready(()))
+                        .await;
+                })
             };
-            (out, extra)
+            futures::stream::iter(jobs)
+                .map(|(i, path)| {
+                    let api = api.clone();
+                    async move { (i, open_one(&api, path).await) }
+                })
+                .buffer_unordered(RESTORE_OPENS)
+                .for_each(|(i, opened)| {
+                    if let Ok(o) = &opened {
+                        watch_tx.unbounded_send(o.id).ok();
+                    }
+                    tx.unbounded_send((i, opened)).ok();
+                    std::future::ready(())
+                })
+                .await;
+            drop((tx, watch_tx));
+            watcher.await.ok();
         });
         cx.spawn(async move |this, cx| {
-            let Ok((opened, extra_opened)) = read.await else { return };
+            use futures::StreamExt;
+            let mut extra_opened = None;
+            while let Some((i, opened)) = rx.next().await {
+                let placed = this.update(cx, |this, cx| match i {
+                    Some(i) => this.place_restored(&wanted, i, Some(opened), shown, cx),
+                    None => extra_opened = opened.ok(),
+                });
+                if placed.is_err() {
+                    return;
+                }
+            }
             this.update(cx, |this, cx| {
-                let mut active_at = this.place_restored(wanted, opened, active.as_deref(), cx);
                 if let Some(o) = extra_opened {
                     let existing = this.tabs.iter().position(|t| {
                         !t.is_open_tab() && crate::app::core_repo(t.id) == o.id && t.worktree == o.worktree
                     });
-                    active_at = Some(existing.unwrap_or_else(|| {
+                    this.active = existing.unwrap_or_else(|| {
                         let at = this.tabs.len();
                         this.add_opened_tab(o, None, None, at, cx);
                         at
-                    }));
-                } else if let (Some(path), None) = (extra.as_ref(), active_at) {
+                    });
+                } else if let (Some(path), None) = (extra.as_ref(), shown) {
                     this.open(path.clone(), cx);
                 }
                 this.restoring_tabs = false;
                 if this.tabs.is_empty() {
                     this.open_blank_tab(cx);
                 }
-                this.active = active_at.unwrap_or(this.active).min(this.tabs.len().saturating_sub(1));
+                // No graph to wait for.
+                if this.tabs.get(this.active).is_none_or(|t| t.is_open_tab()) {
+                    this.restore_graph = None;
+                }
+                this.active = this.active.min(this.tabs.len().saturating_sub(1));
                 this.save_tabs(cx);
                 crate::bench::mark("tabs_restored");
                 cx.notify();
@@ -217,48 +289,52 @@ impl GitVolt {
         .detach();
     }
 
-    /// The saved tabs, each at the strip's end so they keep their order; the index of the one saved as active.
+    /// Saved tab `i` in the strip, after the saved tabs before it and before those after it that are in already, so
+    /// they keep their order whatever order they open in. `opened`: `None` for an Open tab. The tab shown stays so;
+    /// `shown` is, once in. The others are in the background, read once shown.
     fn place_restored(
         &mut self,
-        wanted: Vec<(String, String, Option<String>, Option<String>)>,
-        opened: Vec<Option<Result<Opened, String>>>,
-        active: Option<&str>,
+        wanted: &[(String, String, Option<String>, Option<String>)],
+        i: usize,
+        opened: Option<Result<Opened, String>>,
+        shown: Option<usize>,
         cx: &mut Context<Self>,
-    ) -> Option<usize> {
-        let mut active_at = None;
-        for ((state_id, kind, path, alias), found) in wanted.into_iter().zip(opened) {
-            let at = self.tabs.len();
-            match found {
-                Some(Ok(o)) => {
-                    self.add_opened_tab(o, alias, Some(state_id.clone()), at, cx);
-                }
-                None if kind == "open" => {
-                    self.open_blank_tab_at(at, cx);
-                    self.tabs[at].state_id = state_id.clone();
-                }
-                // It stays in the strip and the profile, saying why, and comes back if the repository does.
-                Some(Err(error)) => {
-                    let path = path.unwrap_or_default();
-                    self.open_blank_tab_at(at, cx);
-                    let name = std::path::Path::new(&path)
-                        .file_name()
-                        .map_or(path.clone(), |n| n.to_string_lossy().into_owned());
-                    let tab = &mut self.tabs[at];
-                    tab.state_id = state_id.clone();
-                    tab.name = alias.clone().unwrap_or(name).into();
-                    tab.alias = alias;
-                    if let Some(screen) = tab.open_screen.as_mut() {
-                        screen.error = Some(format!("Couldn't open {path}: {error}"));
-                    }
-                    tab.unopened = Some(path);
-                }
-                None => continue,
+    ) {
+        let (state_id, kind, path, alias) = wanted[i].clone();
+        let later: std::collections::HashSet<&str> = wanted[i + 1..].iter().map(|w| w.0.as_str()).collect();
+        let at = self.tabs.iter().position(|t| later.contains(t.state_id.as_str())).unwrap_or(self.tabs.len());
+        let kept = self.tabs.get(self.active).map(|t| t.id);
+        match opened {
+            Some(Ok(o)) => {
+                self.add_tab_on(o, alias, Some(state_id), at, shown != Some(i), cx);
             }
-            if active == Some(state_id.as_str()) {
-                active_at = Some(at);
+            None if kind == "open" => {
+                self.open_blank_tab_at(at, cx);
+                self.tabs[at].state_id = state_id;
             }
+            // It stays in the strip and the profile, saying why, and comes back if the repository does.
+            Some(Err(error)) => {
+                let path = path.unwrap_or_default();
+                self.open_blank_tab_at(at, cx);
+                let name =
+                    std::path::Path::new(&path).file_name().map_or(path.clone(), |n| n.to_string_lossy().into_owned());
+                let tab = &mut self.tabs[at];
+                tab.state_id = state_id;
+                tab.name = alias.clone().unwrap_or(name).into();
+                tab.alias = alias;
+                if let Some(screen) = tab.open_screen.as_mut() {
+                    screen.error = Some(format!("Couldn't open {path}: {error}"));
+                }
+                tab.unopened = Some(path);
+            }
+            None => return,
         }
-        active_at
+        self.active = if shown == Some(i) {
+            at
+        } else {
+            kept.and_then(|id| self.tabs.iter().position(|t| t.id == id)).unwrap_or(at)
+        };
+        cx.notify();
     }
 
     /// Every tab closes, asking first where there's unsaved work; the other profile's come up (web: `switchProfile`).
@@ -1193,16 +1269,30 @@ pub(crate) struct Opened {
     pub(crate) path: String,
 }
 
-async fn open_one(api: &gitvolt_core::api::Api, path: String) -> Result<Opened, gitvolt_core::error::GbError> {
-    let v = api.dispatch(gitvolt_core::api::Request::OpenRepo { path }).await?;
+/// A start opens this many saved tabs at once, and sets up this many watches at once (each a `git status` in every
+/// worktree of its repository), behind the shown tab's.
+const RESTORE_OPENS: usize = 4;
+const RESTORE_WATCHES: usize = 2;
+/// The longest the others' watches wait for the shown tab's graph.
+const RESTORE_GRAPH_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A saved tab's repository, opened; its watch is set up apart (`watch_one`): the graph waits for it anyway.
+async fn open_one(api: &gitvolt_core::api::Api, path: String) -> Result<Opened, String> {
+    let v = api.dispatch(gitvolt_core::api::Request::OpenRepo { path }).await.map_err(|e| e.to_string())?;
     let id = v["id"].as_u64().unwrap_or(0) as u32;
-    api.dispatch(gitvolt_core::api::Request::WatchRepo { repo: id }).await?;
     Ok(Opened {
         id,
         name: v["name"].as_str().unwrap_or_default().to_string(),
         worktree: v["worktree"].as_str().unwrap_or_default().to_string(),
         path: v["path"].as_str().unwrap_or_default().to_string(),
     })
+}
+
+/// Watches `repo`; one that can't be is read unwatched, its status read with each graph.
+async fn watch_one(api: &gitvolt_core::api::Api, repo: u32) {
+    if let Err(e) = api.dispatch(gitvolt_core::api::Request::WatchRepo { repo }).await {
+        eprintln!("Couldn't watch repository {repo}: {}", e.message);
+    }
 }
 
 #[cfg(test)]
@@ -1262,11 +1352,18 @@ mod tests {
                 };
                 let saved = |id: &str, kind: &str| (id.to_string(), kind.to_string(), None, None);
                 let wanted = vec![saved("s1", "repo"), saved("s2", "open"), saved("s3", "repo"), saved("s4", "open")];
-                let opened = vec![Some(Ok(repo(1, "a"))), None, Some(Ok(repo(2, "b"))), None];
-                let active = v.place_restored(wanted, opened, Some("s3"), cx);
+                let shown = Some(2);
+                // As a start places them: the Open tabs at once, then the shown one, then the others as they open.
+                v.place_restored(&wanted, 1, None, shown, cx);
+                v.place_restored(&wanted, 3, None, shown, cx);
+                v.place_restored(&wanted, 2, Some(Ok(repo(2, "b"))), shown, cx);
+                assert_eq!(v.tabs[v.active].state_id, "s3", "shown once it's in");
+                v.place_restored(&wanted, 0, Some(Ok(repo(1, "a"))), shown, cx);
                 let ids: Vec<&str> = v.tabs.iter().map(|t| t.state_id.as_str()).collect();
                 assert_eq!(ids, ["s1", "s2", "s3", "s4"]);
-                assert_eq!(active, Some(2), "the saved active tab, wherever the Open tabs went");
+                assert_eq!(v.active, 2, "the saved active tab stays shown as the others come in before it");
+                assert!(v.tabs[2].stale.is_none(), "the shown tab reads at once");
+                assert!(v.tabs[0].stale.is_some_and(|s| s.journal), "a background one once it's shown");
             })
             .unwrap();
     }

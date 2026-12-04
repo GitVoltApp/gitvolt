@@ -1,6 +1,6 @@
 //! Opening, reloading and closing tabs (`ui/src/tabs/*`, `ui/src/open/*`).
 
-use super::tab::{OpenAs, Tab};
+use super::tab::{OpenAs, Stale, Tab};
 use super::{CORE_BITS, GitVolt, commit_limit, core_repo};
 use crate::model::{GraphView, graph_view};
 use crate::sidebar::{Section, sections_of};
@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 impl GitVolt {
     /// The tabs on one of the core's repositories.
-    pub(super) fn tabs_on(&self, repo: u32) -> Vec<u32> {
+    pub(crate) fn tabs_on(&self, repo: u32) -> Vec<u32> {
         self.tabs.iter().filter(|t| !t.is_open_tab() && core_repo(t.id) == repo).map(|t| t.id).collect()
     }
 
@@ -168,6 +168,19 @@ impl GitVolt {
         at: usize,
         cx: &mut Context<Self>,
     ) -> String {
+        self.add_tab_on(o, alias, state_id, at, false, cx)
+    }
+
+    /// `background`: a restored tab not shown, whose reads wait until it is.
+    pub(crate) fn add_tab_on(
+        &mut self,
+        o: crate::tabs::Opened,
+        alias: Option<String>,
+        state_id: Option<String>,
+        at: usize,
+        background: bool,
+        cx: &mut Context<Self>,
+    ) -> String {
         let id = self.free_tab_id(o.id);
         let mut tab = Tab::new(id, alias.clone().unwrap_or_else(|| o.name.clone()).into(), cx);
         tab.alias = alias;
@@ -180,17 +193,69 @@ impl GitVolt {
         let state = tab.state_id.clone();
         self.hold_repo(state.clone(), core_repo(id));
         self.restore_columns(&mut tab);
+        if background {
+            // Read once it's shown (`show_stale`), so a start reads only the shown tab's graph.
+            tab.stale = Some(Stale { journal: true });
+        }
         self.tabs.insert(at.min(self.tabs.len()), tab);
-        self.load_lfs(id, false, false, cx);
-        self.read_repo_info(id, cx);
-        self.list_openers(id, cx);
-        self.load_journal(id, o.worktree, cx);
-        self.reload(id, cx);
+        if !background {
+            self.reload(id, cx);
+            self.read_repo_info(id, cx);
+            self.load_journal(id, o.worktree, cx);
+        }
         state
+    }
+
+    /// A tab not on screen is marked to read again once it's shown (`show_stale`), rather than now: `true`. The shown
+    /// one isn't: `false`.
+    pub(crate) fn mark_stale(&mut self, id: u32) -> bool {
+        if self.tabs.get(self.active).is_some_and(|t| t.id == id) {
+            return false;
+        }
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+            tab.stale.get_or_insert_default();
+        }
+        true
+    }
+
+    /// Each frame: the shown tab reads what waited while it was in the background, and the watcher hears which
+    /// worktree is on screen.
+    pub(crate) fn show_stale(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active).filter(|t| !t.is_open_tab()) else { return };
+        let (id, core) = (tab.id, core_repo(tab.id));
+        let stale = tab.stale.take();
+        let info = tab.info.is_null();
+        if self.shown_worktree.as_ref().is_none_or(|(r, w)| *r != core || *w != tab.worktree) {
+            self.shown_worktree = Some((core, tab.worktree.clone()));
+            if !cfg!(test) {
+                self.api.show_worktree(core, &tab.worktree);
+            }
+        }
+        let Some(stale) = stale else { return };
+        self.reload_with(id, true, cx);
+        self.reread_wip(id, cx);
+        if info {
+            self.read_repo_info(id, cx);
+        }
+        if stale.journal {
+            let worktree = self.tabs[self.active].worktree.clone();
+            self.load_journal(id, worktree, cx);
+        }
     }
 
     /// Reads the tab's graph and sidebar, parsed and formatted off the UI thread.
     pub(crate) fn reload(&mut self, repo: u32, cx: &mut Context<Self>) {
+        self.reload_with(repo, false, cx);
+    }
+
+    /// `cached`: the repository's last sidebar does if nothing changed since it was read (a tab shown again).
+    fn reload_with(&mut self, repo: u32, cached: bool, cx: &mut Context<Self>) {
+        let core = core_repo(repo);
+        let changes = self.repo_changes.get(&core).copied().unwrap_or(0);
+        let cached = cached
+            .then(|| self.sidebars.get(&core).filter(|(n, _)| *n == changes).map(|(_, s)| serde_json::Value::clone(s)))
+            .flatten();
+        let shown = self.tabs.get(self.active).is_some_and(|t| t.id == repo);
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
         if tab.loading {
             tab.again = true;
@@ -212,13 +277,20 @@ impl GitVolt {
                     None,
                     (!worktree.is_empty()).then(|| worktree.clone()),
                     view,
+                    shown,
                 )
                 .await?;
-            let mut sidebar = api.dispatch(Request::Sidebar { repo: crate::app::core_repo(repo) }).await?;
+            let (mut sidebar, fresh) = match cached {
+                Some(s) => (s, None),
+                None => {
+                    let s = api.dispatch(Request::Sidebar { repo: core_repo(repo) }).await?;
+                    (s.clone(), Some(s))
+                }
+            };
             crate::sidebar::with_active_sidebar(&mut sidebar, &worktree);
             let view_json = graph.view.as_ref().and_then(|v| serde_json::to_value(v).ok());
             let sections = SendSections(sections_of(&sidebar, &worktree, view_json.as_ref()));
-            Ok::<_, gitvolt_core::error::GbError>((SendGraph(graph_view(&graph)), sections, sidebar))
+            Ok::<_, gitvolt_core::error::GbError>((SendGraph(graph_view(&graph)), sections, sidebar, fresh))
         });
         // A test waits for the read here: its answer coming in on the runtime's thread would wake the task below from
         // there, which GPUI's test scheduler refuses as not deterministic, whenever the task got there first.
@@ -236,6 +308,9 @@ impl GitVolt {
                 }
                 if tab.first_graph_at.is_none() {
                     tab.first_graph_at = Some(std::time::Instant::now());
+                    if shown && let Some(tx) = this.restore_graph.take() {
+                        tx.send(()).ok();
+                    }
                     if tab.last_fetch.is_none() {
                         this.fetch_after_settle(repo, cx);
                     }
@@ -245,7 +320,10 @@ impl GitVolt {
                 let was_selected = tab.selected.is_some() || tab.revealed.is_some();
                 let mut took_wip_place: Option<usize> = None;
                 match result {
-                    Ok(Ok((graph, sections, raw))) => {
+                    Ok(Ok((graph, sections, raw, fresh))) => {
+                        if let Some(fresh) = fresh {
+                            this.sidebars.insert(core, (changes, Rc::new(fresh)));
+                        }
                         tab.sidebar = Rc::new(raw);
                         crate::inline::retake(tab);
                         // Worktrees the last read listed and this one doesn't (removed): their drafts go.
@@ -647,6 +725,9 @@ impl GitVolt {
         }
         if !tab.is_open_tab() {
             self.release_repo(tab.state_id.clone());
+            if self.tabs_on(core_repo(tab.id)).is_empty() {
+                self.sidebars.remove(&core_repo(tab.id));
+            }
             if remember {
                 self.closed_tabs.push(crate::tabs::ClosedTab {
                     path: tab.worktree.clone(),
@@ -720,6 +801,59 @@ mod tests {
                     v.on_event(gitvolt_core::events::AppEvent::RefsUpdated { repo: 1 }, cx);
                 }
                 assert!(v.tabs[0].again, "one more read, not three");
+            })
+            .unwrap();
+    }
+
+    /// A change on a repository reads the shown tab again at once; another tab on it only once it's shown, and a tab
+    /// on another repository not at all.
+    #[gpui::test]
+    fn a_change_reads_the_shown_tab_and_marks_the_others_on_its_repository(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 0);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let second = 1 | (1 << CORE_BITS);
+                v.tabs.push(Tab::new(second, "fixture 2".into(), cx));
+                v.tabs.push(Tab::new(2, "other".into(), cx));
+                for t in &mut v.tabs {
+                    t.loading = true;
+                }
+                let changed = gitvolt_core::events::AppEvent::RepoChanged {
+                    repo: 1,
+                    kinds: vec![gitvolt_core::events::ChangeKind::Worktree],
+                    worktrees: vec!["/w".into()],
+                    versions: Default::default(),
+                };
+                v.on_event(changed, cx);
+                v.on_event(gitvolt_core::events::AppEvent::RefsUpdated { repo: 1 }, cx);
+                assert!(v.tabs[0].again && v.tabs[0].stale.is_none(), "the shown tab reads again");
+                assert!(!v.tabs[1].again && v.tabs[1].stale.is_some(), "the other waits until it's shown");
+                assert!(!v.tabs[2].again && v.tabs[2].stale.is_none(), "another repository's tab isn't touched");
+                v.active = 1;
+                v.show_stale(cx);
+                assert!(v.tabs[1].again && v.tabs[1].stale.is_none(), "shown, it reads");
+                assert_eq!(v.shown_worktree.as_ref().map(|s| s.0), Some(1));
+            })
+            .unwrap();
+    }
+
+    /// The panel's lists are read one at a time for a worktree: a change meanwhile reads once more after, not again
+    /// beside it; another worktree's read starts at once.
+    #[gpui::test]
+    fn wip_lists_are_read_one_at_a_time(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 0);
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.read_wip(1, "/w".into(), cx);
+                assert_eq!(v.tabs[0].wip_read, Some(("/w".into(), false)));
+                v.read_wip(1, "/w".into(), cx);
+                assert_eq!(v.tabs[0].wip_read, Some(("/w".into(), true)), "one more after");
+                assert!(!v.wip_read_done(1, "/x"), "another worktree's answer leaves it");
+                assert!(v.wip_read_done(1, "/w"));
+                assert_eq!(v.tabs[0].wip_read, None);
+                v.read_wip(1, "/w".into(), cx);
+                v.read_wip(1, "/x".into(), cx);
+                assert_eq!(v.tabs[0].wip_read, Some(("/x".into(), false)), "the panel's new worktree reads at once");
             })
             .unwrap();
     }

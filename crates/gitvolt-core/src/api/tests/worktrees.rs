@@ -54,7 +54,7 @@ async fn a_submodule_opens_as_its_checkout_and_reads_its_graph() {
     let s = api.open_repo(sub.to_str().unwrap()).await.unwrap();
     assert_eq!(s.path, sub.display().to_string(), "its checkout, not its git dir");
     assert_eq!(s.worktree, sub.display().to_string());
-    let graph = api.graph_payload(s.id, Some(50), None, None, Some(s.worktree.clone()), None).await;
+    let graph = api.graph_payload(s.id, Some(50), None, None, Some(s.worktree.clone()), None, true).await;
     assert!(graph.is_ok(), "{:?}", graph.err().map(|e| e.message));
 }
 
@@ -103,6 +103,27 @@ async fn the_graph_lays_out_the_active_worktree_as_the_open_one() {
         ))
         .await;
     assert_eq!(bad.unwrap_err().kind, GbErrorKind::InvalidInput, "an existing folder that isn't one of its worktrees");
+}
+
+#[tokio::test]
+async fn only_the_shown_tabs_read_or_show_sets_the_watchers_active_worktree() {
+    let r = TestRepo::new();
+    fixtures::basic(&r);
+    let api = api();
+    let id = open(&api, &r).await as u32;
+    let linked = crate::platform::fs::canonicalize(r.root().join("wt-hotfix")).unwrap();
+    let main = crate::platform::fs::canonicalize(r.path()).unwrap();
+    let active = || api.handle(id).unwrap().wip.active().map(|p| crate::platform::fs::canonicalize(p).unwrap());
+    let read = |wt: &std::path::Path, shown| {
+        api.graph_payload(id, Some(50), None, None, Some(wt.display().to_string()), None, shown)
+    };
+    read(&main, true).await.unwrap();
+    assert_eq!(active(), Some(main.clone()));
+    let g = read(&linked, false).await.unwrap();
+    assert_eq!(g.head.branch.as_deref(), Some("refs/heads/hotfix"), "laid out as the background tab's worktree");
+    assert_eq!(active(), Some(main.clone()), "a background tab's read leaves the shown worktree be");
+    api.show_worktree(id, &linked.display().to_string());
+    assert_eq!(active(), Some(linked));
 }
 
 #[tokio::test]

@@ -59,8 +59,9 @@ pub struct Api {
     /// git's version, checked (and cached) by the first `openRepo` (or `appInfo`).
     pub(crate) version: OnceCell<(u32, u32, u32)>,
     /// git-lfs's version for the session (`None` inside: not installed), read by the first
-    /// `lfsStatus` and again only when one asks to `recheck`.
-    pub(crate) lfs_version: std::sync::Mutex<Option<Option<String>>>,
+    /// `lfsStatus` and again only when one asks to `recheck`. An async lock held across the
+    /// read: the tabs opening at startup all ask at once, and wait for one `git lfs version`.
+    pub(crate) lfs_version: tokio::sync::Mutex<Option<Option<String>>>,
     /// Signature verdicts per (git directory, commit id): a settled one for the
     /// session, an unknown key or untrusted one briefly and only while the config files are
     /// unchanged (`signature::SignatureCache`).
@@ -162,6 +163,9 @@ pub(crate) struct OpenerSource {
     launcher: Launcher,
     found: Mutex<Option<(Instant, Arc<Vec<Opener>>)>>,
     refreshing: std::sync::atomic::AtomicBool,
+    /// Held while a caller with no cached list detects: the tabs opening at startup all ask at
+    /// once, and the rest wait for that one detection instead of each running their own.
+    detecting: tokio::sync::Mutex<()>,
 }
 
 impl OpenerSource {
@@ -230,7 +234,7 @@ impl Api {
             repos: Mutex::new(HashMap::new()),
             next_id: AtomicU32::new(1),
             version: OnceCell::new(),
-            lfs_version: std::sync::Mutex::new(None),
+            lfs_version: tokio::sync::Mutex::new(None),
             signatures: Mutex::new(crate::signature::SignatureCache::new(SIGNATURE_CACHE_MAX)),
             signing: Mutex::default(),
             history_walks: Default::default(),
@@ -398,6 +402,7 @@ impl Api {
             launcher,
             found: Mutex::new(None),
             refreshing: std::sync::atomic::AtomicBool::new(false),
+            detecting: tokio::sync::Mutex::new(()),
         }));
         self
     }

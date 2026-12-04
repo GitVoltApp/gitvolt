@@ -104,7 +104,7 @@ routes! { self, req;
     Diagnostics { ui } -> String => self.diagnostics(ui).await,
     OpenLogsFolder -> () => self.open_logs_folder().await,
     OpenRepo { path } -> RepoSummary => self.open_repo(&path).await,
-    Graph { repo, limit, pin, rescan, active, view, since } -> GraphRead => self.graph(repo, limit, pin, rescan, active, view, since).await,
+    Graph { repo, limit, pin, rescan, active, view, since } -> GraphRead => self.graph(repo, limit, pin, rescan, active, view, since, true).await,
     // --- branch presets ---
     GraphReveal { repo, limit, pin, active, view, key, below } -> Option<RevealPayload> => self.graph_reveal(repo, limit, pin, active, view, key, below).await,
     BranchPresetPreview { repo, limit, pin, view } -> PresetPreview => self.branch_preset_preview(repo, limit, pin, view).await,

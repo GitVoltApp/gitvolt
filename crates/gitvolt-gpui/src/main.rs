@@ -387,8 +387,12 @@ fn main() {
         let _entered = runtime.enter();
         claim_instance(path.as_deref())
     };
-    // The login shell's environment, captured once: git started meanwhile waits for it, bounded.
+    // The login shell's environment, captured once: git started meanwhile waits for it, bounded. Started now, before
+    // anything else, so a slow shell setup runs while the rest starts; a launch that hands its path over never gets here.
     let shell_env = ShellEnv::from_login_shell();
+    shell_env.start(std::env::vars_os().collect());
+    // The UI font asks GTK's settings (a D-Bus call) or fontconfig: meanwhile too, off the thread the window opens on.
+    let font = std::thread::spawn(ui_font);
     let cli = GitCli::new(Arc::new(CommandLog::new(1000))).with_shell_env(shell_env.clone());
     let opener_env = cli.shell_env().cloned();
     let api =
@@ -430,7 +434,6 @@ fn main() {
         Err(e) => eprintln!("Askpass is unavailable: {e}; credential prompts will fail"),
     }
     let exit_api = api.clone();
-    let font = ui_font();
     bench::mark("before_platform");
     // 1.x's drafts and view preferences, from its Chromium profile, before the zoom, layout and drafts are read; once.
     if !scripted {
@@ -442,6 +445,7 @@ fn main() {
             bench::mark("platform_up");
             app::bind_keys(cx);
             ui::init(cx);
+            let font = font.join().unwrap_or_else(|_| ".SystemUIFont".into());
             ui::set_font(font.clone(), cx);
             // `prefers-reduced-motion`: read once, off the UI thread.
             let reduce = cx.background_executor().spawn(async { ui::ease::os_reduce_motion() });
