@@ -68,7 +68,8 @@ impl DiffState {
         let Some(data) = &self.data else { return };
         // The scopes: File View's folding, and sticky scroll in both views.
         if self.fold_ends.is_empty() {
-            self.fold_ends = Rc::new(fold_ends(if data.new.len() > 0 { &data.new } else { &data.old }));
+            self.fold_ends =
+                Rc::new(fold_ends(if data.new.len() > 0 { &data.new } else { &data.old }, crate::metrics::tab_size()));
         }
         let rows = match self.view {
             ViewKind::File => file_rows(&data.new, &data.old, &self.folded, &self.fold_ends),

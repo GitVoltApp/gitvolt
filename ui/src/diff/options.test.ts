@@ -7,7 +7,7 @@ import {
 const D = DEFAULT_EDITOR_SETTINGS;
 
 describe('Monaco options', () => {
-  it('keeps every diff feature on but sticky scroll, which is off by default', () => {
+  it('keeps every diff feature on, sticky scroll too, by default', () => {
     const o = diffEditorOptions({ mode: 'split', ignoreWhitespace: false, wordWrap: false }, true);
     expect(o.minimap).toEqual({ enabled: true });
     expect([o.renderOverviewRuler, o.renderIndicators, o.enableSplitViewResizing, o.useInlineViewWhenSpaceIsLimited, o.diffCodeLens, o.folding]).toEqual([true, true, true, true, true, true]);
@@ -17,7 +17,7 @@ describe('Monaco options', () => {
     // No ambiguous-unicode banner popping in and out on a changing file; invisible characters stay marked.
     expect(o.unicodeHighlight).toEqual({ ambiguousCharacters: false, invisibleCharacters: true, nonBasicASCII: false });
     expect(o.experimental).toEqual({ showMoves: true, showEmptyDecorations: true });
-    expect(o.stickyScroll).toEqual({ enabled: false });
+    expect(o.stickyScroll).toEqual({ enabled: true, defaultModel: 'foldingProviderModel' });
     expect(o.renderSideBySideInlineBreakpoint).toBe(INLINE_BREAKPOINT_PX);
     expect([o.readOnly, o.automaticLayout, o.renderValidationDecorations]).toEqual([true, false, 'off']);
   });
@@ -34,10 +34,12 @@ describe('Monaco options', () => {
 
   it('sticky scroll follows its setting in both editors', () => {
     const p = { mode: 'inline', ignoreWhitespace: false, wordWrap: false } as const;
-    expect(diffEditorOptions(p, true, { ...D, editorStickyScroll: true }).stickyScroll).toEqual({ enabled: true });
-    expect(diffEditorOptions(p, true, D).stickyScroll).toEqual({ enabled: false });
-    expect(fileViewOptions(false, true).stickyScroll).toEqual({ enabled: false });
-    expect(fileViewOptions(false, true, { ...D, editorStickyScroll: true }).stickyScroll).toEqual({ enabled: true });
+    // Its scopes are the folds (monaco/setup.ts's provider), not Monaco's outline-first default.
+    const on = { enabled: true, defaultModel: 'foldingProviderModel' }, off = { enabled: false, defaultModel: 'foldingProviderModel' };
+    expect(diffEditorOptions(p, true, { ...D, editorStickyScroll: false }).stickyScroll).toEqual(off);
+    expect(diffEditorOptions(p, true, D).stickyScroll).toEqual(on);
+    expect(fileViewOptions(false, true).stickyScroll).toEqual(on);
+    expect(fileViewOptions(false, true, { ...D, editorStickyScroll: false }).stickyScroll).toEqual(off);
   });
 
   it("both editors use the app's slim, shadowless scrollbars (no arrows: Monaco's default)", () => {
@@ -91,9 +93,9 @@ describe('editor font size', () => {
 describe('the editor settings', () => {
   const p = { mode: 'split', ignoreWhitespace: false, wordWrap: false } as const;
 
-  it("by default: JetBrains Mono's stack, no ligatures, automatic line height, no whitespace marks, the minimap on", () => {
+  it("by default: JetBrains Mono's stack, no ligatures, automatic line height, no whitespace marks, the minimap and sticky scroll on", () => {
     expect(DEFAULT_EDITOR_FONT_FAMILY).toBe("'JetBrains Mono', 'Noto Sans Mono', 'Ubuntu Sans Mono', 'Liberation Mono', monospace");
-    const want = { fontSize: 13, fontFamily: DEFAULT_EDITOR_FONT_FAMILY, fontLigatures: false, lineHeight: 0, renderWhitespace: 'none', minimap: { enabled: true }, stickyScroll: { enabled: false } };
+    const want = { fontSize: 13, fontFamily: DEFAULT_EDITOR_FONT_FAMILY, fontLigatures: false, lineHeight: 0, renderWhitespace: 'none', minimap: { enabled: true }, stickyScroll: { enabled: true, defaultModel: 'foldingProviderModel' } };
     expect(editorDisplayOptions(D)).toEqual(want);
     expect(diffEditorOptions(p, true)).toMatchObject(want);
     expect(fileViewOptions(false, true)).toMatchObject(want);

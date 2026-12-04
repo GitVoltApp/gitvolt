@@ -738,9 +738,9 @@ fn build_defs() -> Vec<Def> {
             "diffs",
             "Editor",
             "monaco pin scope header",
-            "Pins the enclosing scope's first line at the top. With brace-on-next-line code (common in PHP) it may show only the brace.",
+            "Pins the enclosing scope's first line at the top.",
             Ctl::Switch,
-            app("editorStickyScroll", || json!(false)),
+            app("editorStickyScroll", || json!(true)),
         ),
         d(
             "fetchInterval",

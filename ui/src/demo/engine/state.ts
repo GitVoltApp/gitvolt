@@ -21,7 +21,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   editorTabSize: 4,
   editorWhitespace: 'none',
   editorMinimap: true,
-  editorStickyScroll: false,
+  editorStickyScroll: true,
   readingFontFamily: '',
   readingFontSize: 13,
   readingLineHeight: 1.55,

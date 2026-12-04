@@ -32,7 +32,8 @@ editorLineHeight: number,
  */
 editorTabSize: number, editorWhitespace: EditorWhitespace, editorMinimap: boolean, 
 /**
- * Off by default: with no language service, the pinned line can be a lone `{`.
+ * On by default. With no language service its scopes come from indentation, a lone `{`'s
+ * block from the line above that declares it.
  */
 editorStickyScroll: boolean, 
 /**

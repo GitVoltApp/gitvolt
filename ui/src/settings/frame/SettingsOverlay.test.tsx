@@ -233,9 +233,9 @@ describe('SettingsOverlay', () => {
     it('sticky scroll toggles the editor setting, with its description shown', () => {
       show('stickyScroll');
       const sw = screen.getByLabelText('Sticky scroll');
-      expect(sw).not.toBeChecked();
+      expect(sw).toBeChecked();
       fireEvent.click(sw);
-      expect(useAppState.getState().settings.editorStickyScroll).toBe(true);
+      expect(useAppState.getState().settings.editorStickyScroll).toBe(false);
       expect(localStorage.getItem('gitvolt.editorSettings.v1')).toBeNull();
       expect(screen.getByText(/Pins the enclosing scope's first line/)).toBeVisible();
     });

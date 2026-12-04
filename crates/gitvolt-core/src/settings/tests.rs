@@ -537,7 +537,7 @@ fn editor_settings_default_for_older_files_and_round_trip() {
     assert_eq!(s.editor_tab_size, 4);
     assert_eq!(s.editor_whitespace, EditorWhitespace::None);
     assert!(s.editor_minimap);
-    assert!(!s.editor_sticky_scroll);
+    assert!(s.editor_sticky_scroll);
     assert_eq!(AppSettings { editor_font_size: 13, ..s }, AppSettings::default());
 
     let s = AppSettings {
@@ -547,7 +547,7 @@ fn editor_settings_default_for_older_files_and_round_trip() {
         editor_tab_size: 8,
         editor_whitespace: EditorWhitespace::Boundary,
         editor_minimap: false,
-        editor_sticky_scroll: true,
+        editor_sticky_scroll: false,
         ..AppSettings::default()
     };
     let v = serde_json::to_value(&s).unwrap();

@@ -10,6 +10,7 @@ import './monaco.css';
 import { api, errorMessage } from '../../api/client';
 import { useAppState } from '../../app/state';
 import { useToast } from '../../ui/toastStore';
+import { foldingRanges } from '../folds';
 import { clampTabSize, EDITOR_FONT_SIZE, editorFontFamily, modelTabOptions } from '../options';
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
@@ -48,17 +49,30 @@ export async function loadEditorFont(family: string): Promise<void> {
   monaco.editor.remeasureFonts();
 }
 
+let folding = false;
+
+/** Every language's folds, and so sticky scroll's scopes (`stickyScroll.defaultModel`), are
+ * `foldingRanges`: indentation, with a lone `{`'s block folded from the line that declares it. */
+export function foldByIndentation(): void {
+  if (folding) return;
+  folding = true;
+  monaco.languages.registerFoldingRangeProvider('*', {
+    provideFoldingRanges: (m) => foldingRanges(m.getLinesContent(), m.getOptions().tabSize),
+  });
+}
+
 let followingSettings = false;
 
 /**
  * Every model's tab width follows the setting (display only: `modelTabOptions`), from its creation
- * on; a new font family is loaded and measured. The editors' other options each follow it where
- * they're made (host.ts, hexPanes.ts, conflicts/editors.ts). Called as an editor is created, as
- * `openLinksInBrowser` is.
+ * on; a new font family is loaded and measured; folds are `foldByIndentation`'s. The editors'
+ * other options each follow it where they're made (host.ts, hexPanes.ts, conflicts/editors.ts).
+ * Called as an editor is created, as `openLinksInBrowser` is.
  */
 export function followEditorSettings(): void {
   if (followingSettings) return;
   followingSettings = true;
+  foldByIndentation();
   let tabSize = useAppState.getState().settings.editorTabSize;
   monaco.editor.onDidCreateModel((m) => m.updateOptions(modelTabOptions(m.getOptions(), tabSize)));
   useAppState.subscribe(({ settings: s }, { settings: prev }) => {

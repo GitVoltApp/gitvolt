@@ -253,7 +253,7 @@ impl GitVolt {
             ligatures: s["editorFontLigatures"] == true,
             whitespace: s["editorWhitespace"].as_str().unwrap_or("none").to_string(),
             minimap: s["editorMinimap"] != false,
-            sticky: s["editorStickyScroll"] == true,
+            sticky: s["editorStickyScroll"] != false,
         };
         let tab_changed = crate::metrics::tab_size_f() != tabs;
         let changed = crate::metrics::editor_font_size() != size

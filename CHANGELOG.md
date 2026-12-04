@@ -52,6 +52,9 @@ the same views, keys and settings as 1.8, without a browser underneath.
   `GITVOLT_DEBUG_PIPE` and the rest); development builds still read them.
 - **The Keyboard Shortcuts panel lists every shortcut from the start,** not only after you have opened the Markdown editor, a merge request or a review.
 - **Tags list newest first,** the latest release on top. The sort button still switches to the folder tree.
+- **Sticky scroll pins the declaration, not a lone `{`,** and it's on by default. With the brace on the next line
+  (PHP's PSR-12, C#, Allman-style C), a block is pinned and folded from the line that declares it, over any
+  continuation lines such as `implements …`. Settings saved by an earlier version keep their choice.
 
 ### Fixed
 

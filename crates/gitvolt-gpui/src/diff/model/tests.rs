@@ -325,7 +325,7 @@ fn the_rulers_colours_lie_over_each_other_in_their_order() {
 #[test]
 fn a_fold_runs_over_what_is_indented_deeper() {
     let side = Side::new(Some("a {\n    b {\n        c\n\n        d\n    }\n\n    e\n}\nf"));
-    assert_eq!(fold_ends(&side), [Some(7), Some(4), None, None, None, None, None, None, None, None]);
+    assert_eq!(fold_ends(&side, 4), [Some(7), Some(4), None, None, None, None, None, None, None, None]);
     let open = rows_of_file(&side, &HashSet::new());
     assert_eq!(open.len(), 10);
     assert_eq!(
@@ -335,8 +335,45 @@ fn a_fold_runs_over_what_is_indented_deeper() {
     assert_eq!(rows_of_file(&side, &HashSet::from([0])).iter().filter_map(|r| r.new).collect::<Vec<_>>(), [0, 8, 9]);
 }
 
+/// Each fold's (start, end), by line.
+fn folds(text: &str) -> Vec<(u32, u32)> {
+    let ends = fold_ends(&Side::new(Some(text)), 4);
+    ends.iter().enumerate().filter_map(|(i, e)| e.map(|e| (i as u32, e))).collect()
+}
+
+#[test]
+fn a_brace_on_its_own_line_folds_from_the_declaration_above() {
+    let psr12 = "class Store\n{\n    public function save(User $user)\n    {\n        $this->db->put($user);\n    }\n}";
+    assert_eq!(folds(psr12), [(0, 5), (2, 4)], "the class and the method, not their braces");
+    let allman = "if (ready)\n{\n    go();\n}\nelse\n{ // not yet\n    wait();\n}";
+    assert_eq!(folds(allman), [(0, 2), (4, 6)]);
+    let chained = "} else\n{\n    b();\n}";
+    assert_eq!(folds(chained), [(0, 2)]);
+    let continued = "class Store extends Base\n    implements Saves\n{\n    int n;\n}";
+    assert_eq!(folds(continued), [(0, 3)], "over the continuation, from the line that starts it");
+    let csharp = "namespace Shop\n{\n    [Serializable]\n    public class Cart\n    {\n        int n;\n    }\n}";
+    assert_eq!(folds(csharp), [(0, 6), (3, 5)]);
+    let tabs = "function save()\n{\n\treturn 1;\n}";
+    assert_eq!(folds(tabs), [(0, 2)], "a tab indents too");
+}
+
+#[test]
+fn other_blocks_fold_as_indented() {
+    assert_eq!(folds("function save() {\n    return 1;\n}"), [(0, 1)], "K&R");
+    assert_eq!(folds("def save(user):\n    if user:\n        put(user)\n    return\n"), [(0, 3), (1, 2)], "Python");
+    assert_eq!(folds("{\n    \"a\": 1\n}"), [(0, 1)], "nothing above");
+    assert_eq!(
+        folds("[\n    {\n        1\n    },\n    {\n        2\n    }\n]"),
+        [(0, 6), (1, 2), (4, 5)],
+        "after a closing one"
+    );
+    assert_eq!(folds("go();\n{\n    scoped();\n}"), [(1, 2)], "after a finished statement");
+    assert_eq!(folds("// note\n{\n    a;\n}"), [(1, 2)], "after a comment");
+    assert_eq!(folds("f()\n{\n    {\n        a;\n    }\n}"), [(0, 4), (2, 3)], "an inner one, under a brace");
+}
+
 fn rows_of_file(side: &Side, folded: &HashSet<u32>) -> Vec<Row> {
-    file_rows(side, &Side::new(None), folded, &fold_ends(side))
+    file_rows(side, &Side::new(None), folded, &fold_ends(side, 4))
 }
 
 #[test]

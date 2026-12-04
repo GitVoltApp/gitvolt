@@ -52,7 +52,7 @@
     "editorFontSize": 13,
     "editorLineHeight": 0,
     "editorMinimap": true,
-    "editorStickyScroll": false,
+    "editorStickyScroll": true,
     "editorTabSize": 4,
     "editorWhitespace": "none",
     "fetchIntervalSecs": 60,

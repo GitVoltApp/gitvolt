@@ -31,12 +31,12 @@ describe('sticky scroll moves from localStorage into the app settings, once', ()
   });
 
   it('a change only when the old value differs from the setting', () => {
-    localStorage.setItem(KEY, '{"stickyScroll":true}');
-    expect(migrateStickyScroll(DEFAULT_SETTINGS)).toEqual({ editorStickyScroll: true });
     localStorage.setItem(KEY, '{"stickyScroll":false}');
-    expect(migrateStickyScroll(DEFAULT_SETTINGS)).toBeNull();
+    expect(migrateStickyScroll(DEFAULT_SETTINGS)).toEqual({ editorStickyScroll: false });
     localStorage.setItem(KEY, '{"stickyScroll":true}');
-    expect(migrateStickyScroll({ ...DEFAULT_SETTINGS, editorStickyScroll: true })).toBeNull();
+    expect(migrateStickyScroll(DEFAULT_SETTINGS)).toBeNull();
+    localStorage.setItem(KEY, '{"stickyScroll":false}');
+    expect(migrateStickyScroll({ ...DEFAULT_SETTINGS, editorStickyScroll: false })).toBeNull();
     expect(migrateStickyScroll(DEFAULT_SETTINGS)).toBeNull();
   });
 
@@ -46,18 +46,18 @@ describe('sticky scroll moves from localStorage into the app settings, once', ()
   });
 
   it('waits for the loaded settings, then moves the value in and stops listening', () => {
-    localStorage.setItem(KEY, '{"stickyScroll":true}');
+    localStorage.setItem(KEY, '{"stickyScroll":false}');
     const off = installEditorSettingsMigration();
     // The store's placeholder settings: the load would overwrite a change made now.
-    expect(useAppState.getState().settings.editorStickyScroll).toBe(false);
+    expect(useAppState.getState().settings.editorStickyScroll).toBe(true);
     expect(localStorage.getItem(KEY)).not.toBeNull();
     useAppState.setState({ loaded: true, settings: { ...DEFAULT_SETTINGS, editorFontSize: 15 } });
-    expect(useAppState.getState().settings).toMatchObject({ editorStickyScroll: true, editorFontSize: 15 });
+    expect(useAppState.getState().settings).toMatchObject({ editorStickyScroll: false, editorFontSize: 15 });
     expect(localStorage.getItem(KEY)).toBeNull();
-    // Turned off later, it stays off: the migration is done.
-    localStorage.setItem(KEY, '{"stickyScroll":true}');
-    useAppState.getState().setSettings({ editorStickyScroll: false });
-    expect(useAppState.getState().settings.editorStickyScroll).toBe(false);
+    // Turned on later, it stays on: the migration is done.
+    localStorage.setItem(KEY, '{"stickyScroll":false}');
+    useAppState.getState().setSettings({ editorStickyScroll: true });
+    expect(useAppState.getState().settings.editorStickyScroll).toBe(true);
     off();
   });
 });

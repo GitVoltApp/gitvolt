@@ -87,7 +87,7 @@ const offs = [
     {
       id: 'stickyScroll', label: 'Sticky scroll', page: 'diffs', group: 'Editor',
       keywords: 'monaco pin scope header',
-      description: "Pins the enclosing scope's first line at the top. With brace-on-next-line code (common in PHP) it may show only the brace.",
+      description: "Pins the enclosing scope's first line at the top.",
       Control: switchControl('stickyScroll'), binding: appSetting('editorStickyScroll', D.editorStickyScroll),
     },
   ]),

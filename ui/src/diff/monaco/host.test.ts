@@ -226,16 +226,16 @@ describe('MonacoHost', () => {
     expect(box.querySelector<HTMLElement>('.monaco-host')?.dataset.diffComputed).toBe('2');
   });
 
-  it('sticky scroll is off in both editors, and the editor settings apply in place', async () => {
+  it('sticky scroll is on in both editors, and the editor settings apply in place', async () => {
     const { host, state } = await fresh();
     host.attachDiff(document.createElement('div'));
     host.attachFile(document.createElement('div'));
     await host.showDiff(diffReq('a.txt'));
-    expect(state.diffs[0].updateOptions).toHaveBeenLastCalledWith(expect.objectContaining({ stickyScroll: { enabled: false } }));
+    expect(state.diffs[0].updateOptions).toHaveBeenLastCalledWith(expect.objectContaining({ stickyScroll: { enabled: true, defaultModel: 'foldingProviderModel' } }));
     const { useAppState } = await import('../../app/state');
     const was = useAppState.getState().settings;
-    useAppState.setState({ settings: { ...was, editorStickyScroll: true, editorFontFamily: 'Iosevka', editorWhitespace: 'all', editorMinimap: false } });
-    const live = expect.objectContaining({ stickyScroll: { enabled: true }, fontFamily: '"Iosevka", "JetBrains Mono", "Noto Sans Mono", "Ubuntu Sans Mono", "Liberation Mono", monospace', renderWhitespace: 'all', minimap: { enabled: false } });
+    useAppState.setState({ settings: { ...was, editorStickyScroll: false, editorFontFamily: 'Iosevka', editorWhitespace: 'all', editorMinimap: false } });
+    const live = expect.objectContaining({ stickyScroll: { enabled: false, defaultModel: 'foldingProviderModel' }, fontFamily: '"Iosevka", "JetBrains Mono", "Noto Sans Mono", "Ubuntu Sans Mono", "Liberation Mono", monospace', renderWhitespace: 'all', minimap: { enabled: false } });
     expect(state.diffs[0].updateOptions).toHaveBeenLastCalledWith(live);
     expect(state.files[0].updateOptions).toHaveBeenLastCalledWith(live);
     // Another setting: the editors aren't touched.
@@ -243,7 +243,7 @@ describe('MonacoHost', () => {
     useAppState.setState({ settings: { ...useAppState.getState().settings, relativeDates: true } });
     expect(state.diffs[0].updateOptions).toHaveBeenCalledTimes(calls);
     await host.showDiff(diffReq('b.txt'));
-    expect(state.diffs[0].updateOptions).toHaveBeenLastCalledWith(expect.objectContaining({ stickyScroll: { enabled: true }, fontFamily: '"Iosevka", "JetBrains Mono", "Noto Sans Mono", "Ubuntu Sans Mono", "Liberation Mono", monospace' }));
+    expect(state.diffs[0].updateOptions).toHaveBeenLastCalledWith(expect.objectContaining({ stickyScroll: { enabled: false, defaultModel: 'foldingProviderModel' }, fontFamily: '"Iosevka", "JetBrains Mono", "Noto Sans Mono", "Ubuntu Sans Mono", "Liberation Mono", monospace' }));
     useAppState.setState({ settings: was });
   });
 

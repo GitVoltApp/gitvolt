@@ -489,16 +489,16 @@ pub(super) fn file_rows(new: &Side, old: &Side, folded: &HashSet<u32>, ends: &[O
 }
 
 /// Where each line's fold ends, by indentation (Monaco's without a language service): a line opens
-/// one when the next text is indented deeper, and it runs to the last line deeper than it.
-pub(super) fn fold_ends(side: &Side) -> Vec<Option<u32>> {
-    let mut ends = vec![None; side.lines.len()];
+/// one when the next text is indented deeper, and it runs to the last line deeper than it; a tab
+/// goes on to the next multiple of `tab` columns. A block whose `{` stands on a line of its own (PSR-12's
+/// classes and functions, Allman's C and C#) is folded from the line above that declares it instead:
+/// that's the line sticky scroll pins, and where the fold's arrow sits (the web's `foldEnds`).
+pub(super) fn fold_ends(side: &Side, tab: usize) -> Vec<Option<u32>> {
+    let indents: Vec<Option<usize>> = side.lines.iter().map(|l| indent_of(&l.text, tab)).collect();
+    let mut ends = vec![None; indents.len()];
     let mut below: Vec<(usize, u32)> = Vec::new();
-    for (i, line) in side.lines.iter().enumerate().rev() {
-        let text = line.text.as_ref();
-        let indent = text.bytes().take_while(|b| *b == b' ').count();
-        if indent == text.len() {
-            continue;
-        }
+    for (i, indent) in indents.iter().enumerate().rev() {
+        let Some(indent) = *indent else { continue };
         let mut end = None;
         while below.last().is_some_and(|b| b.0 > indent) {
             let (_, last) = below.pop().expect("checked");
@@ -507,7 +507,50 @@ pub(super) fn fold_ends(side: &Side) -> Vec<Option<u32>> {
         ends[i] = end;
         below.push((indent, end.unwrap_or(i as u32)));
     }
+    for b in 0..ends.len() {
+        if ends[b].is_some()
+            && opens_alone(&side.lines[b].text)
+            && let Some(p) = declaration_above(b, &indents, side)
+        {
+            ends[p] = ends[b].take();
+        }
+    }
     ends
+}
+
+/// Monaco's `computeIndentLevel`: `None` for a line of whitespace alone.
+fn indent_of(text: &str, tab: usize) -> Option<usize> {
+    let tab = tab.max(1);
+    let mut indent = 0;
+    for b in text.bytes() {
+        match b {
+            b' ' => indent += 1,
+            b'\t' => indent = indent - indent % tab + tab,
+            _ => return Some(indent),
+        }
+    }
+    None
+}
+
+/// A line that only opens a bracket, a line comment after it at most.
+fn opens_alone(text: &str) -> bool {
+    let t = text.trim();
+    let rest = t.get(1..).unwrap_or("").trim_start();
+    t.starts_with(['{', '(', '[']) && (rest.is_empty() || rest.starts_with("//") || rest.starts_with('#'))
+}
+
+/// The line that starts the statement line `b`'s lone bracket opens the block of: the nearest one
+/// above as indented as it, over lines indented deeper (a declaration's continuation lines), when
+/// it reads as one: not a comment, not closing brackets alone (`}`, `},`), not a finished statement.
+fn declaration_above(b: usize, indents: &[Option<usize>], side: &Side) -> Option<usize> {
+    let at = indents[b]?;
+    let p = (0..b).rev().find(|p| indents[*p].is_some_and(|i| i <= at))?;
+    let t = side.lines[p].text.trim();
+    let declares = indents[p] == Some(at)
+        && !t.chars().all(|c| "{}()[],;".contains(c))
+        && !t.ends_with([';', ','])
+        && !["//", "/*", "*", "#"].iter().any(|c| t.starts_with(c));
+    declares.then_some(p)
 }
 
 /// Where `text` breaks to fit `columns`, as Monaco's simple wrapping: after a space or closing

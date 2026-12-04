@@ -17,11 +17,9 @@ export const clampEditorFont = (px: number): number => (Number.isFinite(px) ? Ma
 
 /** The app settings every editor is drawn with (Settings › Diffs and editors). */
 export type EditorSettings = Pick<AppSettings, 'editorFontSize' | 'editorFontFamily' | 'editorFontLigatures' | 'editorLineHeight' | 'editorTabSize' | 'editorWhitespace' | 'editorMinimap' | 'editorStickyScroll'>;
-/** `AppSettings::default()`'s. Sticky scroll is off: Monaco's pops in after a file opens and
- * is revealed, and with no language service its scopes come from indentation, so with PHP's
- * brace-on-next-line style the pinned line is the lone `{` under `function bar()`. */
+/** `AppSettings::default()`'s. */
 export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
-  editorFontSize: EDITOR_FONT_SIZE, editorFontFamily: '', editorFontLigatures: false, editorLineHeight: 0, editorTabSize: 4, editorWhitespace: 'none', editorMinimap: true, editorStickyScroll: false,
+  editorFontSize: EDITOR_FONT_SIZE, editorFontFamily: '', editorFontLigatures: false, editorLineHeight: 0, editorTabSize: 4, editorWhitespace: 'none', editorMinimap: true, editorStickyScroll: true,
 };
 const EDITOR_KEYS = Object.keys(DEFAULT_EDITOR_SETTINGS) as (keyof EditorSettings)[];
 /** Whether a settings change touches the editors (anything else, they skip). */
@@ -62,7 +60,8 @@ export const clampLineHeight = (px: number): number => (!Number.isFinite(px) || 
 export const renderWhitespaceOf = (w: EditorWhitespace): 'none' | 'boundary' | 'all' => (w === 'boundary' || w === 'all' ? w : 'none');
 
 /** The options every code editor takes from the settings. A set line height is never below the
- * font size, so a zoomed-in editor's lines don't overlap. */
+ * font size, so a zoomed-in editor's lines don't overlap. Sticky scroll's scopes are the folds
+ * (monaco/setup.ts's `foldByIndentation`): with no language service there's no outline. */
 export function editorDisplayOptions(s: EditorSettings) {
   const fontSize = clampEditorFont(s.editorFontSize);
   const lineHeight = clampLineHeight(s.editorLineHeight);
@@ -73,7 +72,7 @@ export function editorDisplayOptions(s: EditorSettings) {
     lineHeight: lineHeight && Math.max(lineHeight, fontSize),
     renderWhitespace: renderWhitespaceOf(s.editorWhitespace),
     minimap: { enabled: s.editorMinimap },
-    stickyScroll: { enabled: s.editorStickyScroll },
+    stickyScroll: { enabled: s.editorStickyScroll, defaultModel: 'foldingProviderModel' as const },
   };
 }
 

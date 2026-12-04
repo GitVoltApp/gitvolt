@@ -103,7 +103,8 @@ pub struct AppSettings {
     pub editor_tab_size: u16,
     pub editor_whitespace: EditorWhitespace,
     pub editor_minimap: bool,
-    /// Off by default: with no language service, the pinned line can be a lone `{`.
+    /// On by default. With no language service its scopes come from indentation, a lone `{`'s
+    /// block from the line above that declares it.
     pub editor_sticky_scroll: bool,
     /// Rendered Markdown's prose (Settings › Appearance › Fonts): one family's name (the UI adds the
     /// UI font's stack after it) or a CSS font-family list; empty: the UI font.
@@ -251,7 +252,7 @@ impl Default for AppSettings {
             editor_tab_size: 4,
             editor_whitespace: EditorWhitespace::None,
             editor_minimap: true,
-            editor_sticky_scroll: false,
+            editor_sticky_scroll: true,
             reading_font_family: String::new(),
             reading_font_size: 13,
             reading_line_height: 1.55,
