@@ -65,8 +65,9 @@ of each was already here, the branch building against their core:
   a submodule's state and its click's outline, a tab's ring to the pixel. Menus from the menu key were checked by the
   tests only (no menu shows in that headless setup, a right-click's neither). The git screen's Retry is off while its check runs and the screen stays until git answers; then every
   tab reads its repository again, as the web's reload does.
-- **Ported, the panel edges by keyboard (`sidebar/actions.rs`'s `edge_key`):** a press on the sidebar's or the details
-  panel's edge gives it the keyboard; ←/→ 16 px, Home, End, Enter the default; a press elsewhere takes it back. The
+- **Ported, the panel edges by keyboard (`sidebar/actions.rs`'s `edge_key`):** a press on the sidebar's, the details
+  panel's or File History's list's edge gives it the keyboard (the last is a Tab stop too, as the web's separator);
+  ←/→ 16 px, Home, End, Enter the default; a press elsewhere takes it back. The
   details panel's edge is 4 px and blue hovered or keyboard-focused, as `.panel-resizer`.
 - **Ported, the first background fetch waits (`feedback/schedule.rs`):** a just-opened tab's comes 3 s after its first
   graph lands (`FIRST_FETCH_SETTLE`); it came at once on opening.
@@ -266,7 +267,9 @@ commits, paged, File | Changes over the file at a commit or its diff, the resiza
 gutter whose groups pick their commit (Alt: in the graph). A binary shows in the hex view (16 or 8 bytes
 a row, changed bytes by position, the bar's marks); an image in Side-by-side, Swipe, Onion skin or
 Difference with zoom, pan, Match sizes, the backgrounds and its Hex or Source toggle. "Open in" lists
-every opener, as the app's `Api` wires them.
+every opener, as the app's `Api` wires them. While it's open, a file opened from the file list, the palette or a
+link opens in it; one with no history (new in the working tree) opens over it, and closing that file shows File
+History again, as it was (`DiffState::history_under`).
 
 ## What writes
 
@@ -665,7 +668,7 @@ while they show, as the web's. This build's log files are in its own cache folde
 - **PDF:** no text layer, so no selecting, copying or finding in a page. No form widgets or annotations but what `hayro` draws, and encrypted files with a user password say so, as the web's. After switching from Diff to File View the web's Fit width stays at 100% until a resize (a measure that comes too soon there); here it fits at once. A page that fails stays blank paper, as there, but a worker that's died fails its whole side, with the error.
 - **Sounds and videos:** a sound plays no Opus, and one sound plays at a time. Its controls (Play, the time, the bar, the volume and ⋮'s Playback speed) take the pointer only: none is a Tab stop, so no key plays, seeks or sets the volume, where Chromium's `<audio controls>` has Tab, Space and the arrows. The main window's Tab only goes from a field to the next ("Text fields' keys" above), so stops here would be reached by nothing but a click. A video's controls have no full-screen button (so the volume sits where Chromium's full-screen is), their volume slider opens on the pointer as the audio panel's does (Chromium's video panel opens none at this width), ⋮ has only Playback speed and opens below the button (Chromium's has Download and Picture in picture too, over the picture), and the time's digits are this build's UI font (3 px narrower over `0:00 / 0:04`); they don't hide after a while of playing under a still pointer, and the video isn't a Tab stop (Space doesn't play it). The box sits 1-2 device px higher than Chromium's. Without libmpv a video never plays in the pane and has no first frame: Play in the system player hands it over. An MP4 or QuickTime's H.264 or HEVC note is the web's words; with libmpv those play here, where stock Chromium can't. The header's details are an addition, which the web's player doesn't show. A WebM says no codec.
 - **Fonts:** WOFF2 isn't read: its tables are one Brotli stream with transforms of their own, so the pane says the font couldn't be loaded. Glyphs are outlines without hinting, a little lighter than Chromium's at small sizes. The samples have no colour-font or variable axes support, beyond the default instance, and no shaping: a pangram in Latin needs none.
-- **Toolbar buttons of a PDF, video or font** aren't Tab stops, like the image diff's. Their keyboard way is Ctrl+= Ctrl+- Ctrl+0 for the zoom, and Show hex in the palette. A font's pane scrolls across by the wheel or its bar only.
+- **Toolbar buttons of a PDF, video or font** aren't Tab stops, like the image diff's buttons. Their keyboard way is Ctrl+= Ctrl+- Ctrl+0 for the zoom, and Show hex in the palette. A font's pane scrolls across by the wheel or its bar only.
 - **Credentials:** a password field shows stars rather than the browser's dots.
 - **Text:** advances are whole pixels, as Chromium's on Linux at a device scale of 1 (`src/glyphs.rs`, round each glyph's own advance FreeType's way, add its kerning, round again, as Blink's `RoundHarfBuzzBufferPositions`): 319 of 320 measured widths (8 strings, 10 sizes, 4 weights) equal CEF's, where 41 of 320 did before, and the one left is 3 px on a line of kerning pairs at 12.5 px. A long line at 13 px is 494 px in both (it was 507). Glyphs are still GPUI's rasterizing, not Skia's: a stem can fall on another pixel. A page zoom turned the grid on too, in device pixels, but CEF 1.8.1 places glyphs to a quarter of a device pixel at a zoom of 120% on a display at 100%, as at a display's 120%: snapped, the toolbar's "REPOSITORY" was 1.7 px short and "BRANCH" read "B RANCH". Only a display at 100% with no zoom has the grid now, and GPUI's Linux rasterizer, which divided a glyph's subpixel offset by the scale a second time (up to an eighth of a pixel off at 120%), is asked for it at its device size (`in_device_pixels`). Measured in the verify container (Xvfb, Ubuntu Light 11, `gpui-verify-6/kerning`), CEF 1.8.1 rounds no advances at a display's 100% either: ten graph rows are the unrounded widths to the pixel, with Ubuntu and with Noto Sans, under hintslight, hintfull or no XSETTINGS, where the grid makes them 1-4 px narrower. That contradicts the 319 of 320 above, measured before; until it's measured again on a real desktop, the grid stays at 100%.
 - **Diff:** on opening a file the first change is about 14 px lower than Monaco's (F7 lands on the same pixel); the removed side's
@@ -675,14 +678,15 @@ while they show, as the web's. This build's log files are in its own cache folde
   empty body: the web holds the last file shown until then.
 - **Embedded languages** load as a grammar names them. Shiki leaves a lazy one plain until it's been
   loaded, which depends on what was opened before: a Markdown fence is coloured here from the start.
-- **File History:** a file with no history closes the panel instead of opening over it; going back and forward to it
-  isn't there.
+- **File History:** going back and forward to it isn't there.
 - **Blame** from Diff View opens on Changes, with the toggle off, as the web UI does.
 - **Images:** AVIF isn't decoded; a GIF shows its first frame; an SVG draws through `usvg`, not Chromium;
   a side over 4096 px holds a smaller copy, and above 100% stays smooth where the crisp copy would pass
   that; zooming out samples linearly. The right-click menu's Copy Image copies the copy held, so a side over 4096 px
-  is copied at that size. No keyboard on the swipe handle, and the
-  background pick lasts the session. As in the web UI, only Ctrl+wheel zooms.
+  is copied at that size. The background pick lasts the session. As in the web UI, the wheel zooms only with Ctrl,
+  and the Zoom, Opacity and Amplify sliders and the swipe handle are Tab stops with a range input's keys (←/→, ↑/↓,
+  Page Up/Down, Home, End; the handle ←/→ 5% and Enter back to the middle); the slider's ring is the app's focus
+  colour, 2 px round its box.
 - **Hex:** the panes don't select or copy, and have no find.
 - **Open in:** the diff toolbar's split button isn't a Tab stop (none of that toolbar is), so ↓ on its toggle doesn't open the list; stored versions' copies go in a `gitvolt-gpui` cache folder of their own (GitVolt's in a package build).
 - **File list:** Folder rows have no guide lines. "Loading all files" is the web's line as it is with reduced motion, still, not

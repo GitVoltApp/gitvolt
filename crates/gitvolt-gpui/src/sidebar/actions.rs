@@ -387,6 +387,10 @@ impl GitVolt {
                 crate::details::DETAILS_W,
                 -1.,
             ),
+            Edge::History => {
+                let Some(h) = self.tabs.get(self.active).and_then(|t| t.history.as_ref()) else { return false };
+                (h.list_w, crate::history::LIST_MIN, crate::history::LIST_MAX, crate::history::LIST_W, 1.)
+            }
         };
         let next = match k.key.as_str() {
             "left" => width - sign * 16.,
@@ -400,6 +404,14 @@ impl GitVolt {
         match edge {
             Edge::Sidebar => self.sidebar_w = next,
             Edge::Details => self.details_w = next,
+            Edge::History => {
+                if let Some(h) = self.tabs.get_mut(self.active).and_then(|t| t.history.as_mut()) {
+                    h.list_w = next;
+                }
+                self.keep_list_w();
+                cx.notify();
+                return true;
+            }
         }
         self.save_layout();
         cx.notify();

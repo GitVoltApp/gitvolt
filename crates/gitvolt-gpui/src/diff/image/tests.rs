@@ -4,6 +4,7 @@ use super::*;
 use base64::Engine;
 use serde_json::Value;
 use std::prelude::v1::test;
+use std::rc::Rc;
 
 fn png(w: u32, h: u32) -> String {
     let image = image::RgbaImage::from_pixel(w, h, image::Rgba([10, 20, 30, 255]));
@@ -289,4 +290,76 @@ fn a_right_click_offers_the_image_under_it_first_and_copies_it_as_a_png(cx: &mut
     let copied = image::load_from_memory(&png.expect("a PNG on the clipboard")).unwrap().to_rgba8();
     assert_eq!((copied.width(), copied.height()), (30, 20));
     assert_eq!(copied.get_pixel(0, 0).0, [10, 20, 30, 255], "RGBA, not the texture's BGRA");
+}
+
+#[test]
+fn a_range_key_steps_pages_a_tenth_and_stops_at_the_ends() {
+    assert_eq!(range_key(7, (0, 19), "right"), Some(8));
+    assert_eq!(range_key(7, (0, 19), "up"), Some(8));
+    assert_eq!(range_key(7, (0, 19), "left"), Some(6));
+    assert_eq!(range_key(7, (0, 19), "down"), Some(6));
+    assert_eq!(range_key(7, (0, 19), "pageup"), Some(9), "a tenth of 19 rounds to the step");
+    assert_eq!(range_key(50, (0, 100), "pagedown"), Some(40));
+    assert_eq!(range_key(0, (0, 100), "left"), Some(0));
+    assert_eq!(range_key(4, (1, 16), "home"), Some(1));
+    assert_eq!(range_key(4, (1, 16), "end"), Some(16));
+    assert_eq!(range_key(4, (1, 16), "enter"), None);
+}
+
+#[gpui::test]
+fn the_sliders_and_the_swipe_handle_take_their_keys(cx: &mut TestAppContext) {
+    let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
+    window.update(&mut cx, |v, _, cx| opened(v, cx, view(side(400, 400), side(400, 400)))).unwrap();
+    cx.run_until_parked();
+    let focus = |id: &'static str, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |v, window, cx| {
+                let f = v.tabs[0].diff.as_ref().unwrap().image.as_ref().unwrap().stop(id, cx);
+                window.focus(&f, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    let mode = |m: Mode, cx: &mut VisualTestContext| {
+        window.update(cx, |v, _, cx| v.with_image(cx, |img, _| img.set_mode(m))).unwrap();
+        cx.run_until_parked();
+    };
+    focus("img-zoom", &mut cx);
+    cx.simulate_keystrokes("right");
+    assert_eq!(image_of(&window, &mut cx, |i| i.zoom_pct), 110);
+    cx.simulate_keystrokes("home");
+    assert_eq!(image_of(&window, &mut cx, |i| i.zoom_pct), 10, "the ladder's own minimum, not Fit");
+    // ↑ is the app's action before it's a key: the slider takes it all the same.
+    cx.simulate_keystrokes("up");
+    assert_eq!(image_of(&window, &mut cx, |i| i.zoom_pct), 25);
+    cx.simulate_keystrokes("end");
+    assert_eq!(image_of(&window, &mut cx, |i| i.zoom_pct), 1000);
+    cx.simulate_keystrokes("pagedown");
+    assert_eq!(image_of(&window, &mut cx, |i| i.zoom_pct), 600, "19 less 1.9, rounded");
+    window.update(&mut cx, |v, _, cx| v.with_image(cx, |img, file| img.apply_step(7, None, false, file))).unwrap();
+
+    mode(Mode::Swipe, &mut cx);
+    window.update(&mut cx, |v, _, _| v.tabs[0].keys = crate::app::KeyArea::Diff).unwrap();
+    focus("swipe-handle", &mut cx);
+    cx.simulate_keystrokes("left");
+    assert_eq!(image_of(&window, &mut cx, |i| i.swipe), 45.);
+    window
+        .read_with(&cx, |v, _| {
+            assert_eq!(v.tabs[0].keys, crate::app::KeyArea::Diff, "← moves the handle, not back to the file list")
+        })
+        .unwrap();
+    cx.simulate_keystrokes("right right");
+    assert_eq!(image_of(&window, &mut cx, |i| i.swipe), 55.);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(image_of(&window, &mut cx, |i| i.swipe), MODE_START);
+
+    mode(Mode::Onion, &mut cx);
+    focus("onion-opacity", &mut cx);
+    cx.simulate_keystrokes("end pagedown left");
+    assert_eq!(image_of(&window, &mut cx, |i| i.opacity), 89.);
+
+    mode(Mode::Difference, &mut cx);
+    focus("amplify", &mut cx);
+    cx.simulate_keystrokes("home pageup");
+    assert_eq!(image_of(&window, &mut cx, |i| i.amplify), 3, "1 and a tenth of 15, rounded");
 }

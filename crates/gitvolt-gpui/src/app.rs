@@ -213,8 +213,8 @@ pub(crate) struct GitVolt {
     recheck: recheck::FocusRecheck,
     /// The sidebar's, the details panel's and the MR/PR flyout's edges, which take ←/→ and Enter (`crate::sidebar::Edge`;
     /// the flyout's, `mrview::flyout_resizer`); then the commit/files and the Unstaged/Staged splits, Tab stops that take
-    /// ↑/↓ (`crate::details::split_key`).
-    pub(crate) edge_focus: [FocusHandle; 5],
+    /// ↑/↓ (`crate::details::split_key`); then File History's list edge, a Tab stop that takes ←/→.
+    pub(crate) edge_focus: [FocusHandle; 6],
     /// The commit's signature badge, a Tab stop that shows its tooltip.
     pub(crate) badge_focus: FocusHandle,
     pub(crate) mr_focus: crate::forge::mrview::MrFocus,
@@ -408,6 +408,7 @@ impl GitVolt {
                 cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
+                cx.focus_handle().tab_stop(true),
                 cx.focus_handle().tab_stop(true),
                 cx.focus_handle().tab_stop(true),
             ],
@@ -735,7 +736,7 @@ impl Render for GitVolt {
         } else {
             match tab.and_then(|t| {
                 if t.history.is_some() {
-                    history_panel(t, center, window, cx)
+                    history_panel(t, center, &self.edge_focus[5], window, cx)
                 } else {
                     diff_panel(
                         t,
@@ -883,7 +884,8 @@ impl Render for GitVolt {
                 // A text box's Esc is its own (`repo/escape.ts`): the field's owner's, on to its `on_key_down`.
                 if crate::ui::input::in_field(window) {
                     cx.propagate();
-                } else if this.strip_takes("escape", window, cx)
+                } else if this.editor_find_escape(window, cx)
+                    || this.strip_takes("escape", window, cx)
                     || this.flyout_escape(window, cx)
                     || this.close_open_in(cx)
                     || this.close_reveal(cx)

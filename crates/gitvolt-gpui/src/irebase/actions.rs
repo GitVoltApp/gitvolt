@@ -201,6 +201,7 @@ impl GitVolt {
             add_branch: None,
             expanded: None,
             more_open: None,
+            stops: Default::default(),
             restore,
         });
         self.focus_next_frame = Some(focus);

@@ -233,3 +233,49 @@ fn undo_and_redo_walk_the_plan_and_the_selection_stays(cx: &mut TestAppContext) 
         })
         .unwrap();
 }
+
+#[gpui::test]
+fn the_chips_controls_take_enter_and_shift_f10(cx: &mut TestAppContext) {
+    let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+    open_plan(&window, &mut vcx);
+    let focus = |key: String, vcx: &mut VisualTestContext| {
+        window
+            .update(vcx, |v, window, cx| {
+                let f = v.tabs[0].rebase.as_ref().unwrap().stop(&key, cx);
+                window.focus(&f, cx);
+            })
+            .unwrap();
+        vcx.run_until_parked();
+    };
+    focus("ichip-add:b1".into(), &mut vcx);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(window.read_with(&vcx, |v, _| v.tabs[0].rebase.as_ref().unwrap().add_branch.is_some()).unwrap());
+    vcx.simulate_input("topic");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let chips = |vcx: &mut VisualTestContext| {
+        window
+            .read_with(vcx, |v, _| {
+                v.tabs[0].rebase.as_ref().unwrap().state.chips.iter().map(|c| c.branch.clone()).collect::<Vec<_>>()
+            })
+            .unwrap()
+    };
+    assert_eq!(chips(&mut vcx), ["topic"]);
+    // Shift+F10 on its ×: the chip's menu.
+    focus("ichip:b1:topic:x".into(), &mut vcx);
+    vcx.simulate_keystrokes("shift-f10");
+    vcx.run_until_parked();
+    let menu = vcx.update(|_, cx| crate::ui::menu::shown(cx));
+    assert!(menu[0].iter().any(|r| r.ends_with("Delete branch")), "{menu:?}");
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    // Enter on it: an added chip goes, and the keyboard goes back to the editor.
+    focus("ichip:b1:topic:x".into(), &mut vcx);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(chips(&mut vcx).is_empty());
+    let back =
+        window.update(&mut vcx, |v, window, _| v.tabs[0].rebase.as_ref().unwrap().focus.is_focused(window)).unwrap();
+    assert!(back);
+}

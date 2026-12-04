@@ -2,7 +2,7 @@
 
 use super::pixels::{crisp, difference};
 use super::state::{ImageDrag, ImageView, Mode, image_key};
-use super::{AMPLIFY_MAX, ZOOM_STEPS, slider_frac};
+use super::{AMPLIFY_MAX, MODE_START, SWIPE_KEY_STEP, ZOOM_STEPS, range_key, slider_frac};
 use crate::app::GitVolt;
 use crate::diff::view::ViewKind;
 use crate::ui::menu::MenuRow;
@@ -181,6 +181,45 @@ impl GitVolt {
             ImageDrag::Amplify => img.amplify = 1 + (frac * (AMPLIFY_MAX - 1) as f32).round() as u32,
             _ => {}
         });
+    }
+
+    /// A key on a slider that has the keyboard, as on the web's range input. Whether it took it.
+    pub(super) fn slider_key(&mut self, which: ImageDrag, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if k.modifiers.modified() {
+            return false;
+        }
+        let Some(img) = self.tabs.get(self.active).and_then(|t| t.diff.as_ref()).and_then(|d| d.image.as_ref()) else {
+            return false;
+        };
+        let (now, range) = match which {
+            ImageDrag::Zoom => (img.step as i64, (0, ZOOM_STEPS.len() as i64 - 1)),
+            ImageDrag::Opacity => (img.opacity.round() as i64, (0, 100)),
+            ImageDrag::Amplify => (i64::from(img.amplify), (1, i64::from(AMPLIFY_MAX))),
+            _ => return false,
+        };
+        let Some(to) = range_key(now, range, &k.key) else { return false };
+        self.with_image(cx, |img, file| match which {
+            ImageDrag::Zoom => img.apply_step(to as usize, None, false, file),
+            ImageDrag::Opacity => img.opacity = to as f32,
+            _ => img.amplify = to as u32,
+        });
+        true
+    }
+
+    /// A key on the swipe handle: ←/→ move it 5% of the box, Enter puts it back in the middle. Whether it took it.
+    pub(super) fn swipe_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if k.modifiers.modified() || !matches!(k.key.as_str(), "left" | "right" | "enter") {
+            return false;
+        }
+        self.with_image(cx, |img, file| {
+            img.swipe = match k.key.as_str() {
+                "enter" => MODE_START,
+                // From where it shows: a handle held inside the image moves from there.
+                key => (img.swipe_pct(file).round() + if key == "left" { -SWIPE_KEY_STEP } else { SWIPE_KEY_STEP })
+                    .clamp(0., 100.),
+            };
+        });
+        true
     }
 }
 

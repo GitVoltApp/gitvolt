@@ -36,7 +36,7 @@ impl GitVolt {
         if !same && self.ask_unsaved(move |v, cx| v.open_file(index, cx), cx) {
             return;
         }
-        if self.follow_file(file.clone(), cx) {
+        if self.follow_in_history(&file, cx) {
             return;
         }
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
@@ -44,11 +44,7 @@ impl GitVolt {
         if tab.diff.is_none() {
             tab.put_merge(None);
         }
-        // A file with no history (new in the working tree) ends File History.
-        if let Some(history) = tab.history.take() {
-            tab.diff = tab.diff.take().or(history.saved);
-        }
-        tab.diff = Some(DiffState::carrying(file, tab.diff.as_ref()));
+        tab.diff = Some(tab.over_history(file));
         if let Some(files) = tab.files.as_mut() {
             files.cursor = Some(crate::details::Cursor::File(index));
         }
@@ -66,6 +62,13 @@ impl GitVolt {
 
     pub(crate) fn close_file(&mut self, cx: &mut Context<Self>) {
         if self.ask_unsaved(|v, cx| v.close_file(cx), cx) {
+            return;
+        }
+        // Over File History: it shows again.
+        if self.raise_history(cx) {
+            if let Some(files) = self.tabs.get_mut(self.active).and_then(|t| t.files.as_mut()) {
+                files.cursor = None;
+            }
             return;
         }
         if let Some(tab) = self.tabs.get_mut(self.active) {

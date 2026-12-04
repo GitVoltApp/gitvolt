@@ -83,6 +83,8 @@ pub(crate) struct ImageView {
     pub(super) crisp_pending: HashMap<(usize, u32), ()>,
     /// Images no longer shown, for the window to drop.
     retired: Rc<RefCell<Vec<Arc<RenderImage>>>>,
+    /// The sliders' and the swipe handle's Tab stops, by id.
+    stops: RefCell<HashMap<&'static str, FocusHandle>>,
 }
 
 impl Drop for ImageView {
@@ -138,7 +140,13 @@ impl ImageView {
             crisp: HashMap::new(),
             crisp_pending: HashMap::new(),
             retired,
+            stops: RefCell::default(),
         }
+    }
+
+    /// The Tab stop `id` (a slider, the swipe handle).
+    pub(super) fn stop(&self, id: &'static str, cx: &mut App) -> FocusHandle {
+        self.stops.borrow_mut().entry(id).or_insert_with(|| cx.focus_handle().tab_stop(true)).clone()
     }
 
     /// The sides a view shows: File View has one revision.

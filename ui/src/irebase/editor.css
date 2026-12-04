@@ -161,12 +161,13 @@
 .irebase-chip-ghost { position: fixed; z-index: 1000; pointer-events: none; max-width: 240px; background: color-mix(in srgb, var(--chip-lane, var(--graph-0)) 45%, var(--panel-bg0)); box-shadow: 0 1px 4px var(--shadow-popup); cursor: grabbing; }
 .irebase-tip-name { font-weight: 600; color: var(--text-selected); overflow-wrap: anywhere; }
 .irebase-tip-note { color: var(--text-secondary); }
-.irebase-chip-x, .irebase-chip-add { all: unset; flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 3px; color: var(--text-secondary); cursor: pointer; visibility: hidden; }
+/* Transparent, not `visibility: hidden`, until the row's hovered: a hidden control isn't a Tab stop. */
+.irebase-chip-x, .irebase-chip-add { all: unset; flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 3px; color: var(--text-secondary); cursor: pointer; opacity: 0; }
 .irebase-row:hover .irebase-chip-x, .irebase-row:hover .irebase-chip-add,
-.irebase-chip-x:focus-visible, .irebase-chip-add:focus-visible { visibility: visible; }
+.irebase-chip-x:focus-visible, .irebase-chip-add:focus-visible { opacity: 1; }
 .irebase-chip-x:hover, .irebase-chip-add:hover { background: var(--control-hover-bg); color: var(--text-selected); }
 .irebase-chip-x:focus-visible, .irebase-chip-add:focus-visible { outline: 1px solid var(--focus-outline); }
-.irebase-chip-wrap.is-deleted .irebase-chip-x { visibility: visible; color: var(--red); }
+.irebase-chip-wrap.is-deleted .irebase-chip-x { opacity: 1; color: var(--red); }
 .irebase-row.chip-over { box-shadow: inset 0 0 0 2px var(--blue); }
 .irebase-chip-input { position: absolute; left: 28px; top: 3px; z-index: 3; display: flex; flex-direction: column; gap: 2px; }
 .irebase-chip-input input { width: 120px; box-sizing: border-box; height: 24px; padding: 0 6px; font: inherit; font-size: 12px; color: var(--text-selected); background: var(--wip-input-bg); border: 1px solid var(--focus-outline); border-radius: 3px; outline: none; }

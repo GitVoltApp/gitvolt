@@ -10,8 +10,6 @@ use crate::ui::input::TextInput;
 use crate::ui::tooltip::tip;
 use gpui::prelude::*;
 use gpui::*;
-use std::cell::Cell;
-use std::rc::Rc;
 use std::sync::Arc;
 
 mod actions;
@@ -34,6 +32,8 @@ const DEFAULT_STEP: usize = 7;
 const WHEEL_STEP_PX: f32 = 50.;
 const SWIPE_EDGE: f32 = 4.;
 const MODE_START: f32 = 50.;
+/// The swipe handle's keyboard step, in % of the box.
+const SWIPE_KEY_STEP: f32 = 5.;
 const AMPLIFY_DEFAULT: u32 = 4;
 const AMPLIFY_MAX: u32 = 16;
 const ASPECT_TOLERANCE: f32 = 0.01;
@@ -43,8 +43,29 @@ const SLIDER_W: f32 = 129.;
 const SLIDER_H: f32 = 16.;
 const MATCH_TIP: &str = "Match sizes: show the old image scaled to the new one's size";
 
-/// The range input, as Chromium draws it in dark: an 8 px track, filled to a 16 px thumb.
-pub(crate) fn paint_slider(b: Bounds<Pixels>, frac: f32, window: &mut Window) {
+/// A key on a range input, as Chromium's: ←/↓ a step down, →/↑ one up, Page Down/Up a tenth of the range, Home and
+/// End its ends. The value it goes to, within `lo..=hi`.
+pub(crate) fn range_key(now: i64, (lo, hi): (i64, i64), key: &str) -> Option<i64> {
+    let big = ((hi - lo) as f32 / 10.).max(1.);
+    let to = match key {
+        "left" | "down" => now as f32 - 1.,
+        "right" | "up" => now as f32 + 1.,
+        "pagedown" => now as f32 - big,
+        "pageup" => now as f32 + big,
+        "home" => lo as f32,
+        "end" => hi as f32,
+        _ => return None,
+    };
+    Some((to.round() as i64).clamp(lo, hi))
+}
+
+/// The range input, as Chromium draws it in dark: an 8 px track, filled to a 16 px thumb; `ring` while the keyboard
+/// has it.
+pub(crate) fn paint_slider(b: Bounds<Pixels>, frac: f32, ring: bool, window: &mut Window) {
+    if ring {
+        let r = Bounds::new(b.origin - point(px(2.), px(2.)), size(b.size.width + px(4.), b.size.height + px(4.)));
+        window.paint_quad(quad(r, px(4.), transparent_black(), px(2.), theme::focus_outline(), BorderStyle::default()));
+    }
     let y = b.origin.y + (b.size.height - px(8.)) / 2.;
     let track = Bounds::new(point(b.origin.x, y), size(b.size.width, px(8.)));
     window.paint_quad(quad(track, px(4.), theme::range_track(), px(1.), theme::range_border(), BorderStyle::default()));
@@ -72,25 +93,53 @@ pub(crate) fn slider_frac(x: f32, left: f32, width: f32) -> f32 {
     ((x - left - 8.) / (width - 16.).max(1.)).clamp(0., 1.)
 }
 
-/// A slider, from its value's fraction. `on`: what a press and a drag set.
+/// A slider, from its value's fraction. `which`: what a press, a drag and its keys set. A Tab stop, as the web's
+/// `<input type="range">`.
 fn slider(
     id: &'static str,
     width: Option<f32>,
     frac: f32,
     which: ImageDrag,
-    track: Rc<Cell<Option<(f32, f32)>>>,
+    img: &ImageView,
     cx: &mut Context<GitVolt>,
 ) -> Stateful<Div> {
+    let track = match which {
+        ImageDrag::Opacity => img.opacity_track.clone(),
+        ImageDrag::Amplify => img.amplify_track.clone(),
+        _ => img.zoom_track.clone(),
+    };
     let (paint, press) = (track.clone(), track);
+    let focus = img.stop(id, cx);
+    let (ring, press_focus) = (focus.clone(), focus.clone());
     let el = div()
         .id(id)
         .h(px(SLIDER_H))
         .when_some(width, |d, w| d.flex_none().w(px(w)))
-        .when(width.is_none(), |d| d.flex_1().min_w_0());
+        .when(width.is_none(), |d| d.flex_1().min_w_0())
+        .track_focus(&focus)
+        .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+            if this.slider_key(which, &e.keystroke, cx) {
+                cx.stop_propagation();
+            }
+        }))
+        // ↑, ↓ and the Page keys are the app's actions before they're keys.
+        .on_action(cx.listener(move |this, _: &crate::app::SelectPrevious, _, cx| {
+            this.slider_key(which, &Keystroke::parse("up").expect("a key"), cx);
+        }))
+        .on_action(cx.listener(move |this, _: &crate::app::SelectNext, _, cx| {
+            this.slider_key(which, &Keystroke::parse("down").expect("a key"), cx);
+        }))
+        .on_action(cx.listener(move |this, _: &crate::app::PageUp, _, cx| {
+            this.slider_key(which, &Keystroke::parse("pageup").expect("a key"), cx);
+        }))
+        .on_action(cx.listener(move |this, _: &crate::app::PageDown, _, cx| {
+            this.slider_key(which, &Keystroke::parse("pagedown").expect("a key"), cx);
+        }));
     el.on_mouse_down(
         MouseButton::Left,
-        cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
             cx.stop_propagation();
+            window.focus(&press_focus, cx);
             if let Some((left, width)) = press.get() {
                 this.set_slider(which, slider_frac(e.position.x.as_f32(), left, width), cx);
             }
@@ -102,7 +151,7 @@ fn slider(
             |_, _, _| {},
             move |b, _, window, _| {
                 paint.set(Some((b.origin.x.as_f32(), b.size.width.as_f32())));
-                paint_slider(b, frac, window);
+                paint_slider(b, frac, ring.is_focused(window) && window.last_input_was_keyboard(), window);
             },
         )
         .size_full(),
@@ -287,7 +336,7 @@ fn image_toolbar(
                         Some(SLIDER_W),
                         img.step as f32 / (ZOOM_STEPS.len() - 1) as f32,
                         ImageDrag::Zoom,
-                        img.zoom_track.clone(),
+                        img,
                         cx,
                     )
                     .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
@@ -591,6 +640,8 @@ fn stage(img: &ImageView, file: bool, cx: &mut Context<GitVolt>) -> AnyElement {
         }
         Mode::Swipe => {
             let pct = img.swipe_pct(file);
+            let swipe_focus = img.stop("swipe-handle", cx);
+            let press_swipe = swipe_focus.clone();
             let from = pct / 100. * img.box_size(file).0;
             let mut layers: Vec<_> =
                 o.decoded().map(|d| layer(d, old_at.unwrap_or(own_rect(d)), None)).into_iter().collect();
@@ -608,25 +659,51 @@ fn stage(img: &ImageView, file: bool, cx: &mut Context<GitVolt>) -> AnyElement {
                             .child(chip(vec![div().child("NEW").into_any_element()], false)),
                     )
                     .child(crate::ui::tooltip::resize_tip(
+                        // The 3 px line, in a 15 px band the pointer takes (`.swipe-divider::before`); a Tab stop whose
+                        // ring is 2 px, 1 px off the line.
                         div()
+                            .id("swipe-handle")
                             .absolute()
                             .top_0()
                             .bottom_0()
                             .left(relative(pct / 100.))
-                            .ml(px(-1.))
-                            .w(px(3.))
-                            .bg(theme::blue())
+                            .ml(px(-7.))
+                            .w(px(15.))
+                            .flex()
+                            .justify_center()
                             .cursor(CursorStyle::ResizeLeftRight)
                             // Its own drag, not a jump to the pointer; a double click puts it back in the middle.
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                                     cx.stop_propagation();
+                                    window.focus(&press_swipe, cx);
                                     let reset = e.click_count == 2;
                                     this.with_image(cx, |img, _| {
                                         if reset { img.reset_swipe() } else { img.drag = ImageDrag::Swipe }
                                     });
                                 }),
+                            )
+                            .child(
+                                div()
+                                    .id("swipe-ring")
+                                    .flex()
+                                    .flex_none()
+                                    .justify_center()
+                                    .w(px(9.))
+                                    .h_full()
+                                    .border_l_2()
+                                    .border_r_2()
+                                    .border_color(transparent_black())
+                                    .rounded(px(2.))
+                                    .track_focus(&swipe_focus)
+                                    .focus_visible(|d| d.border_color(theme::blue()))
+                                    .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                                        if this.swipe_key(&e.keystroke, cx) {
+                                            cx.stop_propagation();
+                                        }
+                                    }))
+                                    .child(div().flex_none().w(px(3.)).h_full().bg(theme::blue())),
                             ),
                     )),
             );
@@ -668,14 +745,7 @@ fn stage(img: &ImageView, file: bool, cx: &mut Context<GitVolt>) -> AnyElement {
                                 .gap(px(6.))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .child(label(old_label(matched)))
-                                .child(slider(
-                                    "onion-opacity",
-                                    None,
-                                    img.opacity / 100.,
-                                    ImageDrag::Opacity,
-                                    img.opacity_track.clone(),
-                                    cx,
-                                ))
+                                .child(slider("onion-opacity", None, img.opacity / 100., ImageDrag::Opacity, img, cx))
                                 .child(label(vec![div().child("NEW").into_any_element()])),
                         ),
                     ),
@@ -712,7 +782,7 @@ fn stage(img: &ImageView, file: bool, cx: &mut Context<GitVolt>) -> AnyElement {
                                     Some(SLIDER_W),
                                     (img.amplify - 1) as f32 / (AMPLIFY_MAX - 1) as f32,
                                     ImageDrag::Amplify,
-                                    img.amplify_track.clone(),
+                                    img,
                                     cx,
                                 ))
                                 .child(

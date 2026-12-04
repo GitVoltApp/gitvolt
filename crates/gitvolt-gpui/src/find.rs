@@ -200,6 +200,21 @@ impl GitVolt {
         cx.notify();
     }
 
+    /// Esc in the open file's text while its find box is up: the box closes and the file stays, as Monaco's find
+    /// widget takes Esc pressed in its editor before the app. Whether it did.
+    pub(crate) fn editor_find_escape(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.tabs.get(self.active) else { return false };
+        let Some(diff) = tab.diff.as_ref().filter(|_| tab.find.open && tab.keys == crate::app::KeyArea::Diff) else {
+            return false;
+        };
+        // The text has the keyboard: the window's (read-only), or the editor's.
+        if !self.focus.is_focused(window) && !diff.edit.as_ref().is_some_and(|e| e.focus.is_focused(window)) {
+            return false;
+        }
+        self.close_find(cx);
+        true
+    }
+
     /// Closes and clears: the dimming goes with the query. The graph's takes the keyboard back to the graph.
     fn close_find(&mut self, cx: &mut Context<Self>) {
         let focus = self.focus.clone();
@@ -941,5 +956,27 @@ mod tests {
                 assert_eq!(v.tabs[0].keys, crate::app::KeyArea::Graph);
             })
             .unwrap();
+    }
+
+    #[gpui::test]
+    fn esc_in_the_files_text_closes_its_find_box_and_the_file_stays(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 3);
+        window
+            .update(&mut cx, |v, window, cx| {
+                v.tabs[0].diff = Some(crate::diff::view::DiffState::new(crate::details::file_at_commit("a.rs", "c")));
+                v.open_find(window, cx);
+                // A press in the text: the keyboard is the file's.
+                v.tabs[0].keys = crate::app::KeyArea::Diff;
+                window.focus(&v.focus, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        let open = |cx: &mut gpui::VisualTestContext| {
+            window.read_with(cx, |v, _| (v.tabs[0].find.open, v.tabs[0].diff.is_some())).unwrap()
+        };
+        assert_eq!(open(&mut cx), (false, true), "the find box goes, the file stays");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(open(&mut cx), (false, false), "then Esc closes the file");
     }
 }

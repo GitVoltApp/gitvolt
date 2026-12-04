@@ -21,6 +21,17 @@ impl GitVolt {
         Some((list, cur))
     }
 
+    /// The view the tab's preset asks of its graph, as the read carries it: `None` under All.
+    pub(crate) fn graph_view_spec(&self, repo: u32) -> Option<Value> {
+        let tab = self.tabs.iter().find(|t| t.id == repo)?;
+        if self.profile.is_null() {
+            return None;
+        }
+        let rs = tab.repo_settings(&self.profile);
+        let list = preset_list(&self.settings, rs);
+        view_spec_of(current_preset(&list, rs), rs, &tab.expanded, &self.settings["collapsePlacement"])
+    }
+
     /// What the tab's next graph read carries, and its pin.
     pub(crate) fn graph_options(
         &self,
@@ -31,9 +42,8 @@ impl GitVolt {
             return (None, None);
         }
         let rs = tab.repo_settings(&self.profile);
-        let list = preset_list(&self.settings, rs);
-        let spec = view_spec_of(current_preset(&list, rs), rs, &tab.expanded, &self.settings["collapsePlacement"]);
-        let view = spec
+        let view = self
+            .graph_view_spec(repo)
             .and_then(|s| serde_json::from_value(s).map_err(|e| eprintln!("A preset that can't be read: {e}")).ok());
         let pin = rs.get("pin").filter(|p| !p.is_null()).and_then(|p| serde_json::from_value(p.clone()).ok());
         (view, pin)

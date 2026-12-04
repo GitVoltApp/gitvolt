@@ -90,7 +90,6 @@ ui/src/graph/HScroll.tsx: Scroll lanes
 ui/src/graph/WipSummary.tsx: Commit summary draft
 ui/src/history/BlameGutter.tsx: show this commit (Alt+click: in the graph
 ui/src/history/FileHistory.tsx: History view
-ui/src/history/FileHistory.tsx: Resize commit list
 ui/src/image/ImageDiff.tsx: Image background
 ui/src/image/ImageDiff.tsx: Image diff options
 ui/src/image/ImageDiff.tsx: Image mode

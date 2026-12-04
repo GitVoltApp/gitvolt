@@ -160,8 +160,21 @@ impl GitVolt {
         }
     }
 
-    /// `save`: what an edit changed, then the graphs whose view it changed.
+    /// `save`: what an edit changed, then the graphs whose view it changed (a colour or a name changes none: `editingViews`).
     fn presets_apply(&mut self, settings: Value, repo: Value, cx: &mut Context<Self>) {
+        let views = |v: &Self| -> Vec<(u32, Option<Value>)> {
+            v.tabs.iter().filter(|t| !t.is_open_tab()).map(|t| (t.id, v.graph_view_spec(t.id))).collect()
+        };
+        let before = views(self);
+        self.presets_store(settings, repo, cx);
+        for (id, now) in views(self) {
+            if before.iter().find(|(b, _)| *b == id).is_none_or(|(_, was)| *was != now) {
+                self.reload(id, cx);
+            }
+        }
+    }
+
+    fn presets_store(&mut self, settings: Value, repo: Value, cx: &mut Context<Self>) {
         if settings != self.settings {
             self.set_settings(move |s| *s = settings, cx);
         }
@@ -171,7 +184,6 @@ impl GitVolt {
         {
             self.update_repo(&path, move |r| *r = repo, cx);
         }
-        self.reload_active(cx);
     }
 
     fn preset_names(&self) -> Vec<String> {
@@ -382,7 +394,8 @@ impl GitVolt {
     fn ask_preset_preview(&mut self, entry: &PresetEntry, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active).filter(|t| !t.is_open_tab()) else { return };
         let repo_id = tab.id;
-        let limit = crate::app::commit_limit(&self.settings);
+        // The tab's loaded window: deeper once Load older asked for more.
+        let limit = self.graph_limit(repo_id);
         let rs = self.repo_doc();
         let p = &entry.preset;
         let picks = &rs["branchPicks"][entry.id()];
@@ -1067,7 +1080,11 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
         if this.settings_ui.presets.focus_name.as_deref() == Some(pid.as_str()) {
             this.settings_ui.presets.focus_name = None;
             input.update(cx, |i, cx| i.select_all_text(cx));
-            this.focus_next_frame = Some(input.read(cx).focus.clone());
+            // Once this frame's drawn: nothing else may draw the next one soon.
+            let (focus, win) = (input.read(cx).focus.clone(), window.window_handle());
+            cx.defer(move |cx| {
+                win.update(cx, |_, window, cx| window.focus(&focus, cx)).ok();
+            });
         }
         div().flex().w_full().child(input_box("bp-name", input, false, window, cx).h(px(26.))).into_any_element()
     };
@@ -1767,5 +1784,24 @@ mod tests {
         cx.simulate_keystrokes("escape");
         assert_eq!(name.read_with(&cx, |i, _| i.text().to_string()), "Alpha");
         assert!(window.read_with(&cx, |v, _| v.settings_ui.open).unwrap());
+    }
+
+    #[gpui::test]
+    fn an_edit_reloads_the_graph_only_when_it_changes_the_view(cx: &mut TestAppContext) {
+        use crate::settings::test_support::open_on;
+        let (window, mut cx, _rt) = open_on("branch-presets", two(), json!({}), cx);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let path = v.tabs[0].repo_path.clone();
+                v.profile = json!({ "repos": { path: { "branchPreset": "p-a" } } });
+                v.tabs[0].loading = false;
+                // A colour, a name: not part of the view.
+                v.preset_edit("p-a", |p| p["color"] = json!("red"), cx);
+                v.preset_edit("p-a", |p| p["name"] = json!("Renamed"), cx);
+                assert!(!v.tabs[0].loading, "no reload");
+                v.preset_edit("p-a", |p| p["otherwise"] = json!("hide"), cx);
+                assert!(v.tabs[0].loading, "the view changed: its graph is read again");
+            })
+            .unwrap();
     }
 }

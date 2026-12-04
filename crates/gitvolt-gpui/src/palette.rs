@@ -383,9 +383,16 @@ impl GitVolt {
     pub(crate) fn open_path_at(&mut self, path: &str, sha: &str, history: bool, cx: &mut Context<Self>) {
         self.record_file_place(path, sha);
         let file = crate::details::file_at_commit(path, sha);
+        if !history && self.follow_in_history(&file, cx) {
+            return;
+        }
         if let Some(tab) = self.tabs.get_mut(self.active) {
-            tab.history = None;
-            tab.diff = Some(crate::diff::view::DiffState::carrying(file, tab.diff.as_ref()));
+            tab.diff = Some(if history {
+                tab.history = None;
+                crate::diff::view::DiffState::carrying(file, tab.diff.as_ref())
+            } else {
+                tab.over_history(file)
+            });
             if let Some(d) = tab.diff.as_mut() {
                 d.view = crate::diff::view::ViewKind::File;
             }

@@ -270,3 +270,73 @@ fn the_lists_dragged_width_is_kept_for_the_next_file_history(cx: &mut TestAppCon
         })
         .unwrap();
 }
+
+#[gpui::test]
+fn the_list_edge_takes_the_arrows_home_end_and_enter_and_keeps_its_width(cx: &mut TestAppContext) {
+    let (window, mut cx, _runtime) = with_rows(cx, 1);
+    window.update(&mut cx, |v, _, cx| opened(v, cx, false)).unwrap();
+    cx.run_until_parked();
+    window.update(&mut cx, |v, window, cx| window.focus(&v.edge_focus[5], cx)).unwrap();
+    cx.run_until_parked();
+    let width = |cx: &mut VisualTestContext| {
+        window
+            .read_with(cx, |v, _| (v.tabs[0].history.as_ref().unwrap().list_w, v.prefs["historyListWidth"].clone()))
+            .unwrap()
+    };
+    cx.simulate_keystrokes("right");
+    assert_eq!(width(&mut cx), (LIST_W + 16., json!(LIST_W + 16.)), "16 px, kept for the next File History");
+    cx.simulate_keystrokes("left left");
+    assert_eq!(width(&mut cx).0, LIST_W - 16.);
+    cx.simulate_keystrokes("home");
+    assert_eq!(width(&mut cx).0, LIST_MIN);
+    cx.simulate_keystrokes("end");
+    assert_eq!(width(&mut cx).0, LIST_MAX);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(width(&mut cx).0, LIST_W);
+    window.read_with(&cx, |v, _| assert!(v.tabs[0].history.as_ref().unwrap().selected.is_some())).unwrap();
+}
+
+#[gpui::test]
+fn a_file_with_no_history_opens_over_file_history_which_comes_back_when_it_closes(cx: &mut TestAppContext) {
+    let (window, mut cx, _runtime) = with_rows(cx, 1);
+    window.update(&mut cx, |v, _, cx| opened(v, cx, false)).unwrap();
+    cx.run_until_parked();
+    let shown = |cx: &mut VisualTestContext| {
+        window
+            .read_with(cx, |v, _| {
+                let t = &v.tabs[0];
+                (t.history.as_ref().map(|h| h.path.to_string()), t.diff.as_ref().map(|d| d.file.path.to_string()))
+            })
+            .unwrap()
+    };
+    let inner = shown(&mut cx).1;
+    window
+        .update(&mut cx, |v, _, cx| {
+            let tab = &mut v.tabs[0];
+            let added = FileChange {
+                path: "new.rs".into(),
+                old_path: None,
+                status: 'A',
+                additions: None,
+                deletions: None,
+                old: Value::Null,
+                new: Value::Null,
+                conflict: None,
+                submodule: None,
+                origin: Origin::Wip { worktree: "/w".into(), staged: false },
+            };
+            assert!(start_of(tab, &added).is_none(), "new in the working tree: no history");
+            let over = tab.over_history(added);
+            tab.diff = Some(over);
+            tab.keys = KeyArea::Diff;
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(shown(&mut cx), (None, Some("new.rs".into())), "the file on top");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(shown(&mut cx), (Some("a.rs".into()), inner), "File History back, as it was");
+    window.read_with(&cx, |v, _| assert_eq!(v.tabs[0].keys, KeyArea::History)).unwrap();
+    cx.simulate_keystrokes("escape");
+    assert_eq!(shown(&mut cx), (None, Some("open.rs".into())), "then its own Esc, back to the file it was opened from");
+}

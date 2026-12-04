@@ -114,6 +114,8 @@ pub(crate) struct RebaseSession {
     /// A chip's full name, while the pointer's on it, and the "+N" list.
     expanded: Option<String>,
     more_open: Option<String>,
+    /// The chips' ×, "+N" and "+" Tab stops, by their element's key.
+    stops: std::cell::RefCell<HashMap<String, FocusHandle>>,
     /// The graph's selection to put back on close, and a merge's parent its files were against.
     restore: Option<(String, usize)>,
 }
@@ -121,6 +123,11 @@ pub(crate) struct RebaseSession {
 impl RebaseSession {
     fn chip_color(&self, branch: &str) -> Option<Hsla> {
         self.colors.get(branch).map(|c| crate::theme::lane(*c))
+    }
+
+    /// The Tab stop of the control `key`.
+    fn stop(&self, key: &str, cx: &mut App) -> FocusHandle {
+        self.stops.borrow_mut().entry(key.to_string()).or_insert_with(|| cx.focus_handle().tab_stop(true)).clone()
     }
 
     /// Edits the plan. A change to it (not the selection alone) is one Undo step, and clears Redo.

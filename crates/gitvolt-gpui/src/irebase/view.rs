@@ -149,34 +149,68 @@ fn chip_body(item: &ChipItem, dragged: bool, deleted_w: f32) -> Div {
     d
 }
 
+/// A chip's ×, its "+N" and the row's "+": shown while the row has the pointer, or while it has the keyboard
+/// (`:focus-visible`), when it wears a 1 px ring. Transparent rather than hidden, so Tab reaches it.
+fn row_control(el: Stateful<Div>, group: Option<SharedString>, focus: Option<&FocusHandle>) -> Stateful<Div> {
+    el.when_some(group, |d, g| d.opacity(0.).group_hover(g, |d| d.opacity(1.))).when_some(focus, |d, f| {
+        d.border_1()
+            .border_color(transparent_black())
+            .track_focus(f)
+            .focus_visible(|d| d.opacity(1.).border_color(theme::focus_outline()))
+    })
+}
+
+/// The chip menu, from the keyboard (Shift+F10, the menu key): under the chip `anchor`.
+fn chip_menu_key(this: &mut GitVolt, branch: &str, anchor: &str, window: &mut Window, cx: &mut Context<GitVolt>) {
+    let Some(bounds) = crate::ui::Ui::get(cx).anchor(anchor) else { return };
+    let weak = cx.weak_entity();
+    let rows = this.rebase_chip_rows(branch, &weak);
+    crate::menus::open_for_row(anchor.to_string(), rows, bounds, px(0.), window, cx);
+}
+
+/// A chip's ×. `stop`: the column's, a Tab stop (Enter or Space, Shift+F10 the chip menu under `stop`'s anchor); the
+/// full name's isn't one (`tabIndex={-1}`).
 fn x_button(
     id: SharedString,
     c: &EditorChip,
     group: Option<SharedString>,
+    stop: Option<(FocusHandle, String)>,
     cx: &mut Context<GitVolt>,
 ) -> impl IntoElement + use<> {
     let branch = c.branch.clone();
     let deleted = c.deleted;
     let color = if deleted { theme::red() } else { theme::text_secondary() };
     let tooltip = if deleted { format!("Keep {branch}") } else { format!("Delete {branch} when the rebase completes") };
+    let x = div()
+        .id(ElementId::Name(id))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(16.))
+        .rounded(px(3.))
+        .cursor_pointer()
+        .hover(|d| d.bg(theme::control_hover_bg()));
+    let mut x = row_control(x, group.filter(|_| !deleted), stop.as_ref().map(|(f, _)| f));
+    if let Some((focus, anchor)) = stop {
+        let (weak, b, menu_b) = (cx.weak_entity(), branch.clone(), branch.clone());
+        x = crate::ui::controls::tabbable_bare(x, &focus, move |_, cx| {
+            let b = b.clone();
+            weak.update(cx, |this, cx| this.rebase_x(&b, cx)).ok();
+        })
+        .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+            if crate::menus::is_menu_key(&e.keystroke) {
+                cx.stop_propagation();
+                chip_menu_key(this, &menu_b, &anchor, window, cx);
+            }
+        }));
+    }
     tip(
         tooltip,
-        div()
-            .id(ElementId::Name(id))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(16.))
-            .rounded(px(3.))
-            .cursor_pointer()
-            .hover(|d| d.bg(theme::control_hover_bg()))
-            .when_some(group.filter(|_| !deleted), |d, g| d.invisible().group_hover(g, |d| d.visible()))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        x.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                let b = branch.clone();
-                this.with_rebase(cx, |s, _| s.edit(|st| remove_chip(st, &b)));
+                this.rebase_x(&branch, cx);
             }))
             .child(icon("x", 11., color)),
     )
@@ -211,7 +245,7 @@ fn full_chip(item: &ChipItem, key: String, cx: &mut Context<GitVolt>) -> impl In
         ChipKind::Chip(c) if c.locked.is_some() => {
             Some(icon("lock", 11., theme::text_secondary()).mx(px(2.)).into_any_element())
         }
-        ChipKind::Chip(c) => Some(x_button(x_id, c, None, cx).into_any_element()),
+        ChipKind::Chip(c) => Some(x_button(x_id, c, None, None, cx).into_any_element()),
         _ => None,
     };
     div()
@@ -292,7 +326,8 @@ fn chip_column(
                 Some(icon("lock", 11., theme::text_secondary()).mx(px(2.)).into_any_element())
             }
             ChipKind::Chip(c) => {
-                Some(x_button(format!("{key}:x").into(), c, Some(group.clone()), cx).into_any_element())
+                let stop = (s.stop(&format!("{key}:x"), cx), key.clone());
+                Some(x_button(format!("{key}:x").into(), c, Some(group.clone()), Some(stop), cx).into_any_element())
             }
             _ => None,
         };
@@ -379,8 +414,30 @@ fn chip_column(
         let (hover_row, menu_hidden, menu_hidden2) = (row_key.clone(), hidden.clone(), hidden.clone());
         let pill_key: SharedString = format!("ichip-more:{row}").into();
         let open_list = s.more_open.as_deref() == Some(row) && s.chip_drag.is_none() && s.row_drag.is_none();
+        let pill_focus = s.stop(&pill_key, cx);
+        let (key_hidden, key_anchor) = (hidden.clone(), pill_key.clone());
         let pill = div()
             .id(ElementId::Name(pill_key.clone()))
+            .track_focus(&pill_focus)
+            .focus_visible(|d| {
+                // `outline: 1px solid`, round the pill: its ground covers the rest.
+                d.shadow(vec![BoxShadow {
+                    color: theme::focus_outline(),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(1.),
+                    inset: false,
+                }])
+            })
+            // Enter, Space, Shift+F10 or the menu key: its menu, as its click and its right-click.
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+                if crate::ui::controls::is_press(e) || crate::menus::is_menu_key(&e.keystroke) {
+                    cx.stop_propagation();
+                    if !e.is_held {
+                        this.open_hidden_chips(&key_hidden, key_anchor.clone(), window, cx);
+                    }
+                }
+            }))
             .flex_none()
             .min_w(px(24.))
             .h(px(18.))
@@ -404,17 +461,7 @@ fn chip_column(
                 let key = pill_key.clone();
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    let rows = this.rebase_hidden_rows(&menu_hidden, cx);
-                    menu::open_below(
-                        key.clone(),
-                        rows,
-                        OpenOptions {
-                            label: Some(format!("More branches: {}", menu_hidden.join(", ")).into()),
-                            ..Default::default()
-                        },
-                        window,
-                        cx,
-                    );
+                    this.open_hidden_chips(&menu_hidden, key.clone(), window, cx);
                 })
             })
             .on_mouse_down(
@@ -454,24 +501,28 @@ fn chip_column(
     }
     let mut column = div().flex().flex_none().w(px(CHIPS_W)).h(px(ROW_H)).items_center().gap(px(3.)).child(list);
     if !base {
-        let r = row.to_string();
+        let (r, keyed) = (row.to_string(), row.to_string());
         let add_key = format!("ichip-add:{row}");
+        let focus = s.stop(&add_key, cx);
+        let weak = cx.weak_entity();
+        let add = div()
+            .id(ElementId::Name(add_key.clone().into()))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(16.))
+            .rounded(px(3.))
+            .cursor_pointer()
+            .hover(|d| d.bg(theme::control_hover_bg()));
+        let add =
+            crate::ui::controls::tabbable_bare(row_control(add, Some(group), Some(&focus)), &focus, move |_, cx| {
+                weak.update(cx, |this, cx| this.open_add_branch(keyed.clone(), cx)).ok();
+            });
         column = column.child(
             tip(
                 "Add a branch at this commit",
-                div()
-                    .id(ElementId::Name(format!("ichip-add:{row}").into()))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(16.))
-                    .rounded(px(3.))
-                    .cursor_pointer()
-                    .invisible()
-                    .group_hover(group, |d| d.visible())
-                    .hover(|d| d.bg(theme::control_hover_bg()))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                add.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| this.open_add_branch(r.clone(), cx)))
                     .child(icon("plus", 12., theme::text_secondary())),
             )
@@ -1272,6 +1323,28 @@ impl GitVolt {
                 )
             })
             .collect()
+    }
+
+    /// The "+N" pill's menu: each hidden chip's menu, under it.
+    fn open_hidden_chips(&mut self, hidden: &[String], key: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.rebase_hidden_rows(hidden, cx);
+        menu::open_below(
+            key,
+            rows,
+            OpenOptions { label: Some(format!("More branches: {}", hidden.join(", ")).into()), ..Default::default() },
+            window,
+            cx,
+        );
+    }
+
+    /// A chip's ×: an added chip goes, another is deleted when the rebase completes, or kept again. A chip that went
+    /// hands the keyboard back to the editor.
+    fn rebase_x(&mut self, branch: &str, cx: &mut Context<Self>) {
+        self.with_rebase(cx, |s, _| s.edit(|st| remove_chip(st, branch)));
+        let Some(s) = self.tabs.get(self.active).and_then(Tab::rebase_shown) else { return };
+        if !s.state.chips.iter().any(|c| c.branch == branch) {
+            self.focus_next_frame = Some(s.focus.clone());
+        }
     }
 
     fn open_add_branch(&mut self, row: String, cx: &mut Context<Self>) {

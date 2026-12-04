@@ -22,8 +22,8 @@ pub(crate) use view::history_panel;
 
 pub(crate) const HISTORY_H: f32 = 31.;
 pub(crate) const LIST_W: f32 = 360.;
-const LIST_MIN: f32 = 220.;
-const LIST_MAX: f32 = 640.;
+pub(crate) const LIST_MIN: f32 = 220.;
+pub(crate) const LIST_MAX: f32 = 640.;
 const ROW_H: f32 = 41.6;
 const PAGE: u32 = 200;
 /// How many more pages a blame click looks through for its commit.
@@ -444,6 +444,43 @@ impl GitVolt {
         cx.notify();
     }
 
+    /// A file opened while File History may be open, on top or under the open file (the file list's pick, the palette's,
+    /// a link): it comes back on top, and a file with a history opens in it (`followFile`). Whether it did; else the
+    /// caller opens the file, over File History if it's there (`Tab::over_history`).
+    pub(crate) fn follow_in_history(&mut self, file: &FileChange, cx: &mut Context<Self>) -> bool {
+        self.raise_history(cx);
+        self.follow_file(file.clone(), cx)
+    }
+
+    /// File History waiting under the open file (`DiffState::history_under`) comes back on top, as it was left; the file
+    /// goes. Whether there was one.
+    pub(crate) fn raise_history(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return false };
+        let Some(mut top) = tab.diff.take_if(|d| d.history_under.is_some()) else { return false };
+        let Some(under) = top.history_under.take() else { return false };
+        let (mut history, mut inner) = *under;
+        if let Some(i) = inner.as_mut() {
+            // As `close_history` brings its file back: the prefs carry, and a read put aside is done again.
+            i.take_prefs(&top);
+            i.generation = top.generation.max(i.generation) + 1;
+            i.keep_scroll();
+        }
+        // A page read while it waited went nowhere.
+        let reread = std::mem::take(&mut history.loading);
+        tab.history = Some(history);
+        tab.diff = inner;
+        tab.keys = KeyArea::History;
+        tab.sidebar_open = false;
+        if tab.diff.is_some() {
+            self.read_contents(false, cx);
+        }
+        if reread {
+            self.load_history(cx);
+        }
+        cx.notify();
+        true
+    }
+
     pub(crate) fn close_history(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let Some(mut history) = tab.history.take() else { return };
@@ -663,7 +700,7 @@ impl GitVolt {
     }
 
     /// A drag's end or a reset: the list's width is kept for the next File History, this run's and the next's.
-    fn keep_list_w(&mut self) {
+    pub(crate) fn keep_list_w(&mut self) {
         let Some(w) = self.tabs.get(self.active).and_then(|t| t.history.as_ref()).map(|h| h.list_w) else { return };
         if self.prefs["historyListWidth"].as_f64() != Some(f64::from(w)) {
             self.prefs["historyListWidth"] = json!(w);
@@ -683,6 +720,18 @@ impl GitVolt {
         if let Some(h) = self.tabs.get_mut(self.active).and_then(|t| t.history.as_mut()) {
             f(h);
         }
+    }
+}
+
+impl crate::app::Tab {
+    /// The open file's state for `file`, a file with no history (new in the working tree) when File History is open: it
+    /// goes over File History, which waits underneath (`centerView`'s `over`).
+    pub(crate) fn over_history(&mut self, file: FileChange) -> DiffState {
+        let under = self.history.take().map(|h| (h, self.diff.take()));
+        let from = under.as_ref().map_or(self.diff.as_ref(), |(h, inner)| inner.as_ref().or(h.saved.as_ref()));
+        let mut next = DiffState::carrying(file, from);
+        next.history_under = under.map(Box::new);
+        next
     }
 }
 

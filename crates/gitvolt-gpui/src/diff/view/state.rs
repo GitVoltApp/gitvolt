@@ -108,6 +108,8 @@ pub(crate) struct ReviewState {
 }
 
 pub(crate) struct DiffState {
+    /// File History, and the file it showed, waiting under this file: one with no history, opened while it was open.
+    pub(crate) history_under: Option<Box<(crate::history::FileHistory, Option<DiffState>)>>,
     /// The place `set_mode` and the toggles keep (`setDiffPrefs`), until the next layout.
     pub(super) pending_anchor: Option<ScrollAnchor>,
     /// Where the open's reveal of the first change left it: while it's still there, a change of mode reveals it again.
@@ -254,6 +256,7 @@ impl DiffState {
     pub(crate) fn new(file: FileChange) -> Self {
         let table_source = crate::delimited::source_picked() || crate::md::files::source_for(&file.path);
         Self {
+            history_under: None,
             file,
             lfs: false,
             zoom_travel: 0.,

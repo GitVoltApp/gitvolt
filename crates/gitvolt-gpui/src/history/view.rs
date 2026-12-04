@@ -153,7 +153,13 @@ fn view_switch(view: HistoryView, cx: &mut Context<GitVolt>) -> AnyElement {
     .into_any_element()
 }
 
-pub(crate) fn history_panel(tab: &Tab, width: f32, window: &Window, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+pub(crate) fn history_panel(
+    tab: &Tab,
+    width: f32,
+    edge: &FocusHandle,
+    window: &Window,
+    cx: &mut Context<GitVolt>,
+) -> Option<AnyElement> {
     let h = tab.history.as_ref()?;
     let diff = tab.diff.as_ref();
     let no_blame_why = h.no_blame_why(diff);
@@ -281,30 +287,43 @@ pub(crate) fn history_panel(tab: &Tab, width: f32, window: &Window, cx: &mut Con
                 }),
         )
     });
-    let resizer = div()
-        .id("fh-resizer")
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .left(px(list_w - 2.))
-        .w(px(4.))
-        .cursor(CursorStyle::ResizeColumn)
-        .hover(|d| d.bg(theme::blue()))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                this.with_history(|h| h.resizing = Some((e.position.x.as_f32(), h.list_w)));
-            }),
-        )
-        .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
-            // A double click resets it.
-            if e.click_count() == 2 {
-                this.with_history(|h| h.list_w = LIST_W);
-                this.keep_list_w();
-                cx.notify();
-            }
-        }));
+    // ←/→ 16 px, Home, End and Enter while it has the keyboard, as the panels' edges (`PanelResizer`).
+    let resizer = crate::ui::tooltip::resize_tip(
+        div()
+            .id("fh-resizer")
+            .role(Role::Splitter)
+            .aria_label("Resize commit list")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(list_w - 2.))
+            .w(px(4.))
+            .cursor(CursorStyle::ResizeColumn)
+            .hover(|d| d.bg(theme::blue()))
+            .track_focus(edge)
+            .focus_visible(|d| d.bg(theme::blue()))
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                if this.edge_key(crate::sidebar::Edge::History, &e.keystroke, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    window.focus(&this.edge_focus[5], cx);
+                    this.with_history(|h| h.resizing = Some((e.position.x.as_f32(), h.list_w)));
+                }),
+            )
+            .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+                // A double click resets it.
+                if e.click_count() == 2 {
+                    this.with_history(|h| h.list_w = LIST_W);
+                    this.keep_list_w();
+                    cx.notify();
+                }
+            })),
+    );
     Some(
         div()
             .flex()

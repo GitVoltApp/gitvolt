@@ -242,7 +242,7 @@ impl GitVolt {
                 }
                 let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
                 let was_wip = tab.is_wip_selected();
-                let was_selected = tab.selected.is_some();
+                let was_selected = tab.selected.is_some() || tab.revealed.is_some();
                 let mut took_wip_place: Option<usize> = None;
                 match result {
                     Ok(Ok((graph, sections, raw))) => {
@@ -292,6 +292,16 @@ impl GitVolt {
                         let selected =
                             tab.selected.and_then(|i| tab.graph.as_ref()?.rows.get(i)).map(|r| r.id.to_string());
                         tab.selected = selected.and_then(|id| graph.0.by_sha.get(&id).copied());
+                        // A commit shown from those a preset hides takes its row once it has one; with no preset (All,
+                        // every loaded commit a row) one without is gone (`setGraph`).
+                        if let Some(id) = tab.revealed.clone() {
+                            if let Some(i) = graph.0.by_sha.get(&id).copied() {
+                                tab.selected = Some(i);
+                                tab.revealed = None;
+                            } else if graph.0.view.is_none() {
+                                tab.revealed = None;
+                            }
+                        }
                         let before: Vec<SharedString> = if tab.picks.rows.is_empty() {
                             Vec::new()
                         } else {

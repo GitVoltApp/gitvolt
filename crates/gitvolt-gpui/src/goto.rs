@@ -448,10 +448,12 @@ impl GitVolt {
     /// A file of `worktree`, in its File View.
     pub(crate) fn open_worktree_file_in(&mut self, path: &str, worktree: &str, cx: &mut Context<Self>) {
         self.record_file_place(path, "worktree");
-        let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let file = crate::details::file_in_worktree(path, worktree);
-        tab.history = None;
-        tab.diff = Some(crate::diff::view::DiffState::carrying(file, tab.diff.as_ref()));
+        if self.follow_in_history(&file, cx) {
+            return;
+        }
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        tab.diff = Some(tab.over_history(file));
         if let Some(d) = tab.diff.as_mut() {
             d.view = crate::diff::view::ViewKind::File;
         }

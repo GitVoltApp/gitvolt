@@ -915,7 +915,7 @@ fn toolbar(pdf: &PdfView, cx: &mut Context<GitVolt>) -> AnyElement {
                                 |_, _, _| {},
                                 move |b, _, window, _| {
                                     track.set(Some((b.origin.x.as_f32(), b.size.width.as_f32())));
-                                    paint_slider(b, frac, window);
+                                    paint_slider(b, frac, false, window);
                                 },
                             )
                             .size_full(),
