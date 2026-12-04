@@ -157,11 +157,27 @@ fn pending_mark(box_w: f32) -> Div {
     ))
 }
 
-/// A remote's icon: its forge's mark, else a cloud.
-fn remote_glyph(remote: &str, color: Hsla) -> Svg {
-    match crate::forge::card::chip_remote_kind(remote) {
-        Some(k) => icon(crate::forge::text::mark_icon(k), 12., color).mx(px((ICON - 12.) / 2.)),
-        None => icon("cloud", ICON, color),
+/// A remote's icon: its project owner's picture once it's loaded (`owned`), else its forge's mark, else a cloud (web:
+/// `RemoteIcon`).
+fn remote_glyph(remote: &str, color: Hsla, owned: bool) -> AnyElement {
+    let kind = crate::forge::card::chip_remote_kind(remote);
+    if owned
+        && kind.is_some()
+        && let Some(picture) =
+            crate::forge::card::chip_remote_owner(remote).and_then(|u| crate::avatars::image_for_url(&u))
+    {
+        return div()
+            .flex_none()
+            .size(px(12.))
+            .mx(px((ICON - 12.) / 2.))
+            .rounded_full()
+            .overflow_hidden()
+            .child(img(picture).size(px(12.)).rounded_full())
+            .into_any_element();
+    }
+    match kind {
+        Some(k) => icon(crate::forge::text::mark_icon(k), 12., color).mx(px((ICON - 12.) / 2.)).into_any_element(),
+        None => icon("cloud", ICON, color).into_any_element(),
     }
 }
 
@@ -213,7 +229,8 @@ pub(super) fn chip_inner(c: &Chip, lane: usize, look: Look, row: Option<SharedSt
             continue;
         }
         let branch = full_ref.trim_start_matches("refs/remotes/").trim_start_matches(&format!("{remote}/")).to_string();
-        chip = chip.child(tip(format!("{remote} → {branch} (Remote)"), remote_glyph(remote, text)).placement(tips));
+        chip =
+            chip.child(tip(format!("{remote} → {branch} (Remote)"), remote_glyph(remote, text, true)).placement(tips));
     }
     if let Some((local_only, remotes)) = tag_sources(c) {
         if local_only {
@@ -227,8 +244,9 @@ pub(super) fn chip_inner(c: &Chip, lane: usize, look: Look, row: Option<SharedSt
                 format!("{}'s {} points at another commit{at}", r.remote, c.name)
             };
             // Another commit's: the forge's mark in orange, never the owner's picture.
-            let color = if r.state == TagRemoteState::Same { text } else { theme::orange() };
-            chip = chip.child(tip(said, remote_glyph(&r.remote, color)).placement(tips));
+            let same = r.state == TagRemoteState::Same;
+            let color = if same { text } else { theme::orange() };
+            chip = chip.child(tip(said, remote_glyph(&r.remote, color, same)).placement(tips));
         }
     }
     if wt.is_some() {

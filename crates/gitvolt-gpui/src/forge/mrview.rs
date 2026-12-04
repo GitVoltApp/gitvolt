@@ -76,6 +76,21 @@ enum RangeState {
     None,
 }
 
+/// Where the keyboard goes back to when the flyout closes (web: `flyout.ts`): its frame says whether focus is inside;
+/// the opener is what had it the frame the flyout opened.
+pub(crate) struct MrFocus {
+    frame: FocusHandle,
+    opener: Option<FocusHandle>,
+    take_opener: bool,
+    give_back: bool,
+}
+
+impl MrFocus {
+    pub(crate) fn new(cx: &mut App) -> Self {
+        Self { frame: cx.focus_handle(), opener: None, take_opener: false, give_back: false }
+    }
+}
+
 /// A view's own state: it outlives closing the view, so a half-written reply stays for the session.
 pub(crate) struct MrUi {
     mode: Mode,
@@ -212,10 +227,13 @@ impl GitVolt {
             self.record_place(crate::nav::Place::Mr { number, scroll: 0. }, replace);
         }
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
-        if let Some(old) = t.forge.open_mr.take()
-            && let Some(ui) = t.mr_views.get_mut(&old)
-        {
-            ui.bodies.clear();
+        match t.forge.open_mr.take() {
+            Some(old) => {
+                if let Some(ui) = t.mr_views.get_mut(&old) {
+                    ui.bodies.clear();
+                }
+            }
+            None => self.mr_focus.take_opener = true,
         }
         t.create = None;
         t.forge.open_mr = Some(number);
@@ -253,8 +271,27 @@ impl GitVolt {
             ui.reaction_picker = None;
         }
         self.mr_release_compare_ref(tab, cx);
-        self.focus_next_frame = Some(self.focus.clone());
+        self.mr_focus.give_back = true;
         cx.notify();
+    }
+
+    /// At a frame's start, before it's drawn: the opener the flyout just took the keyboard from, or the keyboard back to it
+    /// when the flyout closed with focus inside (or lost with what had it); focus outside stays where it is.
+    pub(crate) fn mr_focus_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let f = &mut self.mr_focus;
+        if std::mem::take(&mut f.take_opener) {
+            f.opener = window.focused(cx).filter(|h| !f.frame.contains(h, window));
+        }
+        if !std::mem::take(&mut f.give_back) {
+            return;
+        }
+        let opener = f.opener.take();
+        if window.focused(cx).is_some() && !f.frame.contains_focused(window, cx) {
+            return;
+        }
+        // Not drawn any more (a menu that closed): the app's.
+        let to = opener.filter(|o| self.focus.contains(o, window)).unwrap_or_else(|| self.focus.clone());
+        window.focus(&to, cx);
     }
 
     fn mr_ui(&mut self, tab: u32, number: u64) -> Option<&mut MrUi> {
@@ -414,8 +451,21 @@ impl GitVolt {
             MdEvent::ShowCommit { sha } => self.go_to_sha_place(sha, cx),
             MdEvent::OpenMr { number, .. } => self.forge_open_mr(tab, *number, cx),
             MdEvent::TooLarge => cx.notify(),
+            MdEvent::ImageExpired => self.mr_refresh_signed(tab, super::poll::now_ms(), cx),
             MdEvent::Zoom(_) => {}
         }
+    }
+
+    /// An expired signed picture: the open view's bodies again, for fresh addresses, at most once a minute (web:
+    /// `refreshSignedImages`).
+    fn mr_refresh_signed(&mut self, tab: u32, now: i64, cx: &mut Context<Self>) {
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
+        let Some(number) = t.forge.open_mr else { return };
+        if t.forge.signed_refreshed_at.is_some_and(|at| now - at < 60_000) {
+            return;
+        }
+        t.forge.signed_refreshed_at = Some(now);
+        self.forge_refresh_mr(tab, number, cx);
     }
 
     pub(crate) fn mr_dock_width(&self, room: f32) -> Option<f32> {
@@ -646,6 +696,7 @@ pub(crate) fn mr_flyout(
         div()
             .id("mr-flyout")
             .key_context("MrView")
+            .track_focus(&this.mr_focus.frame)
             .occlude()
             .child(crate::ui::spin::cover())
             .relative()
@@ -782,6 +833,51 @@ impl GitVolt {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[gpui::test]
+    fn an_expired_signed_picture_asks_for_the_bodies_at_most_once_a_minute(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut vcx, |v, _, cx| {
+                v.mr_refresh_signed(1, 1_000, cx);
+                assert_eq!(v.tabs[0].forge.signed_refreshed_at, None, "no view open");
+                v.tabs[0].forge.open_mr = Some(7);
+                v.mr_refresh_signed(1, 1_000, cx);
+                v.mr_refresh_signed(1, 31_000, cx);
+                assert_eq!(v.tabs[0].forge.signed_refreshed_at, Some(1_000));
+                v.mr_refresh_signed(1, 62_000, cx);
+                assert_eq!(v.tabs[0].forge.signed_refreshed_at, Some(62_000));
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn closing_gives_the_keyboard_back_to_the_opener_only_from_inside(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let open = |vcx: &mut VisualTestContext| {
+            window
+                .update(vcx, |v, window, cx| {
+                    window.focus(&v.edge_focus[0], cx);
+                    v.forge_open_mr(1, 7, cx);
+                })
+                .unwrap();
+        };
+        let close = |vcx: &mut VisualTestContext, inside: bool| {
+            window
+                .update(vcx, |v, window, cx| {
+                    assert!(v.mr_focus.opener.as_ref().is_some_and(|o| *o == v.edge_focus[0]), "taken at the open");
+                    window.focus(if inside { &v.mr_focus.frame } else { &v.focus }, cx);
+                    cx.notify();
+                })
+                .unwrap();
+            window.update(vcx, |v, _, cx| v.forge_close_mr(1, cx)).unwrap();
+            window.update(vcx, |v, window, _| (v.edge_focus[0].is_focused(window), v.focus.is_focused(window))).unwrap()
+        };
+        open(&mut vcx);
+        assert_eq!(close(&mut vcx, true), (true, false), "back to the opener");
+        open(&mut vcx);
+        assert_eq!(close(&mut vcx, false), (false, true), "focus outside stays");
+    }
 
     #[test]
     fn leaving_edit_puts_the_scroll_back() {

@@ -34,7 +34,8 @@ impl MdState {
             .iter()
             .map(|src| {
                 let source = resolve_image(&env, self.link_env_side(src.old_side), &src.src);
-                Slot { src: src.clone(), source, state: SlotState::Loading, asked: false, top: 0 }
+                let state = super::images::shown_before(&source).unwrap_or(SlotState::Loading);
+                Slot { src: src.clone(), source, state, asked: false, top: 0 }
             })
             .collect();
         for (slot, top) in tops_of {

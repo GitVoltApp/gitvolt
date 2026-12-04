@@ -217,6 +217,7 @@ pub(crate) struct GitVolt {
     pub(crate) edge_focus: [FocusHandle; 5],
     /// The commit's signature badge, a Tab stop that shows its tooltip.
     pub(crate) badge_focus: FocusHandle,
+    pub(crate) mr_focus: crate::forge::mrview::MrFocus,
     /// Folders opened (true) or closed by hand, by repository, for the session (web: `folderMemory`).
     pub(crate) folder_memory: HashMap<String, HashMap<String, bool>>,
     /// A pasted folder put the file lists in Tree until Path or Tree is picked again, the pref untouched (web:
@@ -411,6 +412,7 @@ impl GitVolt {
                 cx.focus_handle().tab_stop(true),
             ],
             badge_focus: cx.focus_handle().tab_stop(true),
+            mr_focus: crate::forge::mrview::MrFocus::new(cx),
             folder_memory: HashMap::new(),
             tree_for_session: false,
         }
@@ -582,6 +584,7 @@ impl GitVolt {
 
 impl Render for GitVolt {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.mr_focus_frame(window, cx);
         if let Some(handle) = self.focus_next_frame.take() {
             window.focus(&handle, cx);
         }

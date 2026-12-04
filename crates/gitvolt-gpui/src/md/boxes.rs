@@ -497,7 +497,7 @@ fn ranges_of(entry: &str) -> Vec<(usize, usize)> {
 }
 
 /// A body as written (`PlainBody`): a block a line, so a long one lays out as it's reached, and `note` under it.
-fn plain(text: &str, params: Params, note: Option<&str>) -> Built {
+pub(super) fn plain(text: &str, params: Params, note: Option<&str>) -> Built {
     let mut out = Built::default();
     let style = TextStyle {
         family: Family::Reading,

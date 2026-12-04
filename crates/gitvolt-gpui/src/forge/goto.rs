@@ -493,14 +493,13 @@ impl GitVolt {
         .detach();
     }
 
-    /// A Markdown file's `!12`: its view when the forge says it's an MR/PR, else the page (`#n` may be an issue).
+    /// A Markdown file's `!12`: its view at once on GitLab (`!n` is always an MR) or when the forge says it's a PR, else
+    /// the page (`#n` may be an issue).
     pub(crate) fn forge_open_or_browse(&mut self, number: u64, url: String, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.get(self.active) else { return };
         let tab = t.id;
-        if t.forge.kind.is_none() {
-            return self.forge_open_url(url);
-        }
-        if t.forge.known_mr(number).is_some() {
+        let Some(kind) = t.forge.kind else { return self.forge_open_url(url) };
+        if kind == ForgeKind::GitLab || t.forge.known_mr(number).is_some() {
             return self.forge_open_mr(tab, number, cx);
         }
         let (api, rt) = (self.api.clone(), self.rt.clone());
@@ -602,6 +601,18 @@ impl GitVolt {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[gpui::test]
+    fn a_gitlab_mr_link_opens_its_view_at_once(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut vcx, |v, _, cx| {
+                v.tabs[0].forge.kind = Some(ForgeKind::GitLab);
+                v.forge_open_or_browse(12, "https://gitlab.example.com/g/p/-/merge_requests/12".into(), cx);
+                assert_eq!(v.tabs[0].forge.open_mr, Some(12), "no detail asked for first");
+            })
+            .unwrap();
+    }
 
     #[test]
     fn it_reads_a_page_of_each_forge() {

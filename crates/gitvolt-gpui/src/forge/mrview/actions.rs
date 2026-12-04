@@ -198,6 +198,19 @@ impl GitVolt {
         (input, event)
     }
 
+    /// A review the forge took part of: said in the composer, or in a toast once something else replaced it (Edit opened
+    /// while it sent).
+    fn mr_review_partial(&mut self, tab: u32, number: u64, now: Sent, said: String, cx: &mut Context<Self>) {
+        let shown = composer_shown(self, tab, number);
+        if let Some(ui) = self.mr_ui(tab, number) {
+            ui.review.sent = Some(now);
+            ui.review.partial = shown.then(|| said.clone());
+        }
+        if !shown {
+            crate::ui::toast::show_error(said, cx);
+        }
+    }
+
     fn mr_review_send(&mut self, tab: u32, number: u64, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
         let kind = t.forge.kind.unwrap_or(ForgeKind::GitLab);
@@ -247,10 +260,7 @@ impl GitVolt {
                                 event_sent: o.event_sent || sent.is_some_and(|s| s.event_sent),
                             };
                             let said = format!("{}{}", partial_text(kind, o.published, err), retry_note(Some(now)));
-                            if let Some(ui) = v.mr_ui(tab, number) {
-                                ui.review.sent = Some(now);
-                                ui.review.partial = Some(said);
-                            }
+                            v.mr_review_partial(tab, number, now, said, cx);
                         } else {
                             done(v, review_said(event, &r, o.fallback, Some(o.published)), cx);
                         }
@@ -731,6 +741,20 @@ fn orange_on<S: Styled>(d: S) -> S {
         0.5,
         transparent_black(),
     ))
+}
+
+/// Whether the review composer is on screen, as `mr_forms` decides: an answer for it goes in a toast once it isn't.
+fn composer_shown(this: &GitVolt, tab: u32, number: u64) -> bool {
+    let Some(t) = this.tabs.iter().find(|t| t.id == tab).filter(|t| t.forge.open_mr == Some(number)) else {
+        return false;
+    };
+    let live = t.forge.known_mr(number).is_some_and(|m| matches!(m.state, MrState::Open | MrState::Draft));
+    let pending = is_pending(t.forge.review.as_ref().filter(|s| s.number == number));
+    match t.mr_views.get(&number).map(|u| u.mode) {
+        Some(Mode::Edit) if live => false,
+        Some(mode) => pending || (live && mode == Mode::Review),
+        None => false,
+    }
 }
 
 /// The Edit form, or the review composer in its pending review panel, under the header.
@@ -1293,6 +1317,34 @@ mod tests {
         assert_eq!(nearest_offset((100., 500.), (40., 140.), -80., 1000.), -20., "above: its top to the view's");
         assert_eq!(nearest_offset((100., 500.), (450., 600.), -50., 1000.), -150., "below: its bottom to the view's");
         assert_eq!(nearest_offset((100., 500.), (450., 1200.), -50., 1000.), -400., "taller: its top to the view's");
+    }
+
+    #[gpui::test]
+    fn a_part_way_review_answered_once_the_composer_is_closed_says_so_in_a_toast(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let mr: ForgeMr = serde_json::from_value(json!({
+            "number": 7, "title": "T", "state": "open", "sourceBranch": "x", "targetBranch": "main", "sourceProject": "g/p", "targetProject": "g/p",
+            "author": {"id": 1, "username": "ada", "name": "Ada", "avatarUrl": null, "email": null, "webUrl": ""},
+            "webUrl": "", "updatedAt": 0, "createdAt": 0, "labels": [], "labelColors": {}, "headSha": "abc", "review": {"decision": "none", "approvals": 0, "approvalsRequired": null, "reviews": []}, "pipeline": null, "conflicts": null,
+        }))
+        .unwrap();
+        let sent = Sent { body_posted: false, event_sent: false };
+        let said = "Your comment was published, but GitLab refused the rest: gitlab.example.com refused: 403 Forbidden";
+        window
+            .update(&mut vcx, |v, _, cx| {
+                v.tabs[0].forge.by_ref.insert("refs/remotes/origin/x".into(), mr);
+                v.tabs[0].forge.open_mr = Some(7);
+                v.tabs[0].mr_views.insert(7, Default::default());
+                v.mr_ui(1, 7).unwrap().set_mode(Mode::Review);
+                v.mr_review_partial(1, 7, sent, said.into(), cx);
+                assert_eq!(v.mr_ui(1, 7).unwrap().review.partial.as_deref(), Some(said), "in the composer");
+                assert_eq!(crate::ui::toast::message(cx), None);
+                v.mr_ui(1, 7).unwrap().set_mode(Mode::Edit);
+                v.mr_review_partial(1, 7, sent, said.into(), cx);
+                assert_eq!(crate::ui::toast::message(cx).as_deref(), Some(said));
+                assert_eq!(v.mr_ui(1, 7).unwrap().review.sent, Some(sent), "a retry still knows what went");
+            })
+            .unwrap();
     }
 
     #[test]

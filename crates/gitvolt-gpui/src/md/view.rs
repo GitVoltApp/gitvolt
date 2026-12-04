@@ -83,6 +83,8 @@ pub(crate) enum MdEvent {
     },
     /// The body's over what renders, or the parse gave up: its owner shows Source.
     TooLarge,
+    /// A signed picture's address expired: the owner fetches the body again, for fresh ones.
+    ImageExpired,
     /// Ctrl+wheel over it: the reading size, a step.
     Zoom(i32),
 }
@@ -294,6 +296,16 @@ pub(crate) struct MdView {
 pub(crate) type HeadFn = Rc<dyn Fn(usize, &mut Window, &mut App) -> Option<AnyElement>>;
 
 impl EventEmitter<MdEvent> for MdView {}
+
+impl MdState {
+    /// A text that won't render, as written (web: `PlainBody`): over the size limit alone, or with "Too large to render"
+    /// when the parse gave up on it. File View shows its Source instead.
+    fn plain_body(&self) -> Option<Built> {
+        let Some(Content::Text(text)) = &self.content else { return None };
+        let note = (!utf8_over(text, self.opts.max_bytes)).then_some(super::files::TOO_LARGE_TO_RENDER);
+        Some(boxes::plain(text, self.opts.params, note))
+    }
+}
 
 fn utf8_over(text: &str, max: usize) -> bool {
     text.len() > max
@@ -517,7 +529,13 @@ impl MdView {
                 self.draw_mermaid(0, cx);
             }
             Err(_) => {
-                self.state.borrow_mut().too_large = true;
+                let mut st = self.state.borrow_mut();
+                st.too_large = true;
+                if let Some(built) = st.plain_body() {
+                    st.dom = None;
+                    st.adopt(built);
+                }
+                drop(st);
                 cx.emit(MdEvent::TooLarge);
             }
         }
@@ -561,7 +579,11 @@ impl MdView {
         st.opts.params = params;
         st.opts.reading_font = reading_font;
         st.opts.measure_ch = measure_ch;
-        if let Some(dom) = st.dom.clone() {
+        if st.too_large
+            && let Some(built) = st.plain_body()
+        {
+            st.adopt(built);
+        } else if let Some(dom) = st.dom.clone() {
             let share = if st.max_scroll() > 0. { st.scroll / st.max_scroll() } else { 0. };
             let built = boxes::build(&dom, params, st.opts.base.clone());
             let colours = st.doc.as_mut().map(|d| std::mem::take(&mut d.colours));

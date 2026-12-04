@@ -16,7 +16,7 @@ use gpui::*;
 use std::rc::Rc;
 use std::sync::Arc;
 
-const TOO_LARGE_TO_RENDER: &str = "Too large to render";
+pub(crate) const TOO_LARGE_TO_RENDER: &str = "Too large to render";
 /// Why the text-diff tools are off while the rendered diff shows.
 pub(crate) const RENDERED_HUNK_TIP: &str =
     "The rendered diff shows the whole document: pick Inline or Split, or Source for Hunk";
@@ -81,13 +81,46 @@ pub(crate) fn is_markdown(file: &FileChange) -> bool {
     is_markdown_path(&file.path) || file.old_path.as_deref().is_some_and(is_markdown_path)
 }
 
-/// A side's commit, for its links and images.
-fn commit_of(side: &serde_json::Value) -> Option<String> {
+/// A side's own commit when it names one (or the working tree, or nothing); `None` for a blob, whose commit the
+/// selection says.
+fn own_commit(side: &serde_json::Value) -> Option<Option<String>> {
     match side["kind"].as_str() {
-        Some("atCommit") => side["commit"].as_str().map(str::to_string),
-        Some("absent") => None,
-        _ => Some("worktree".to_string()),
+        Some("atCommit") => Some(side["commit"].as_str().map(str::to_string)),
+        Some("worktree") => Some(Some("worktree".to_string())),
+        Some("absent") => Some(None),
+        _ => None,
     }
+}
+
+/// The commits the two sides' links and images resolve against: the old a commit's shown parent, a compare's FROM, a
+/// WIP's HEAD; the new the commit, a compare's TO, the working tree (web: `oldCommitOf`, `fileCommitOf`).
+fn side_commits(
+    tab: &crate::app::Tab,
+    file: &FileChange,
+    old: &serde_json::Value,
+    new: &serde_json::Value,
+) -> (Option<String>, Option<String>) {
+    use crate::details::Origin;
+    let compare = tab.compare.as_ref().filter(|_| matches!(&file.origin, Origin::Commit { id } if id.is_empty()));
+    let old = own_commit(old).unwrap_or_else(|| match (&file.origin, compare) {
+        (_, Some(c)) => Some(c.from.clone()),
+        (Origin::Commit { id }, None) => tab.old_commit_of(id),
+        (Origin::Wip { worktree, .. }, None) => tab
+            .graph
+            .as_ref()
+            .and_then(|g| g.worktrees.iter().find(|w| w.path == *worktree))
+            .and_then(|w| w.head.clone())
+            .or_else(|| tab.head_sha()),
+    });
+    let new = own_commit(new).unwrap_or_else(|| match (&file.origin, compare) {
+        (_, Some(c)) => Some(match &c.to {
+            crate::selection::CompareTo::Commit(to) => to.clone(),
+            crate::selection::CompareTo::Worktree(_) => "worktree".to_string(),
+        }),
+        (Origin::Commit { id }, None) => Some(id.clone()),
+        (Origin::Wip { .. }, None) => Some("worktree".to_string()),
+    });
+    (old, new)
 }
 
 /// Split shows side by side, unless the pane's too narrow.
@@ -137,6 +170,10 @@ impl GitVolt {
         let by_sha: Rc<Vec<String>> =
             Rc::new(tab.graph.as_ref().map_or(Vec::new(), |g| g.by_sha.keys().map(|k| k.to_string()).collect()));
         let forge = tab.forge.kind.map(|k| (crate::forge::mrview::link_env(tab), k));
+        let commits = tab.diff.as_ref().map(|d| {
+            let (old, new) = crate::diff::edit::sides_for(&d.file, d.view);
+            side_commits(tab, &d.file, &old, &new)
+        });
         let Some(diff) = tab.diff.as_mut() else { return };
         diff.markdown = if picked_source || source_for(&diff.file.path) { MdPick::Source } else { MdPick::Rendered };
         if !is_markdown(&diff.file) || diff.markdown != MdPick::Rendered {
@@ -146,9 +183,7 @@ impl GitVolt {
         // What's shown of a file being edited is its buffer, unsaved typing included.
         let new: Arc<str> = diff.edit.as_ref().map_or(new, |e| e.buffer.flat().into());
         let file_view = diff.view == ViewKind::File;
-        let (old_side, new_side) = crate::diff::edit::sides_for(&diff.file, diff.view);
-        let new_commit = commit_of(&new_side);
-        let old_commit = commit_of(&old_side);
+        let (old_commit, new_commit) = commits.unwrap_or_default();
         let path = diff.file.path.to_string();
         let old_path = diff.file.old_path.clone().unwrap_or_else(|| path.clone());
         let repo = crate::app::core_repo(id);
@@ -265,6 +300,7 @@ impl GitVolt {
             MdEvent::ShowCommit { sha } => self.go_to_sha_place(sha, cx),
             MdEvent::OpenMr { number, web_url } => self.forge_open_or_browse(*number, web_url.clone(), cx),
             MdEvent::TooLarge => cx.notify(),
+            MdEvent::ImageExpired => {}
             MdEvent::Zoom(dir) => {
                 let dir = *dir;
                 self.reading_zoom(dir, cx);
@@ -536,6 +572,48 @@ fn paint_ruler(b: Bounds<Pixels>, view: &Entity<MdView>, split: bool, window: &m
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[gpui::test]
+    fn a_diffs_sides_resolve_against_their_own_commits(cx: &mut gpui::TestAppContext) {
+        use crate::details::Origin;
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let blob = serde_json::json!({ "kind": "object", "id": "b10b" });
+        let file = |origin: Origin| FileChange {
+            path: "README.md".into(),
+            old_path: None,
+            status: 'M',
+            additions: None,
+            deletions: None,
+            old: blob.clone(),
+            new: blob.clone(),
+            origin,
+            conflict: None,
+            submodule: None,
+        };
+        let id = format!("{:040}", 0);
+        let s = |o: &str| Some(o.to_string());
+        window
+            .update(&mut vcx, |v, _, _| {
+                let g = std::rc::Rc::get_mut(v.tabs[0].graph.as_mut().unwrap()).unwrap();
+                g.rows[0].parents = vec!["fa".into()];
+                let t = &v.tabs[0];
+                assert_eq!(side_commits(t, &file(Origin::Commit { id: id.clone() }), &blob, &blob), (s("fa"), s(&id)));
+                let wip = file(Origin::Wip { worktree: t.worktree.clone(), staged: true });
+                assert_eq!(side_commits(t, &wip, &blob, &blob).1, s("worktree"));
+                let absent = serde_json::json!({ "kind": "absent" });
+                assert_eq!(side_commits(t, &wip, &absent, &blob).0, None, "an added file has no old side");
+                v.tabs[0].compare = Some(crate::selection::Compare {
+                    from: "f0".into(),
+                    to: crate::selection::CompareTo::Commit("70".into()),
+                });
+                let t = &v.tabs[0];
+                assert_eq!(
+                    side_commits(t, &file(Origin::Commit { id: String::new() }), &blob, &blob),
+                    (s("f0"), s("70"))
+                );
+            })
+            .unwrap();
+    }
 
     #[test]
     fn a_markdown_file_is_told_by_its_extension() {

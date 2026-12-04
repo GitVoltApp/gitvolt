@@ -1023,7 +1023,7 @@ fn discussion_card(
     let lead = rolls.then(|| roll_btn(false, Box::new(fold_a.clone()), cx));
     let where_ = pos.filter(|_| show_where).map(|p| {
         let (m2, p2) = (mr.clone(), p.clone());
-        let over = first.body.lines().any(|l| l.trim_start().starts_with("```suggestion"));
+        let over = crate::forge::review::apply::suggests_over(crate::forge::mrview::flavor_of(kind), &first.body, p);
         div()
             .flex()
             .flex_col()

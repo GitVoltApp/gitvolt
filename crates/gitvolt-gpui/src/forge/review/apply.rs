@@ -72,6 +72,22 @@ pub(crate) fn snippet_base(flavor: Flavor, pos: Option<&DiffPosition>) -> Option
     })
 }
 
+/// Whether the note's first suggestion shows the lines it replaces from the snippet: then the snippet would show them twice,
+/// so the thread leaves it out (web: `suggestsOver`).
+pub(crate) fn suggests_over(flavor: Flavor, body: &str, pos: &DiffPosition) -> bool {
+    let lang = body.lines().find_map(|l| {
+        let lang = l.strip_prefix("```")?.trim_end();
+        let range = lang.strip_prefix("suggestion")?;
+        let ok = range.is_empty()
+            || range
+                .strip_prefix(":-")
+                .and_then(|r| r.split_once('+'))
+                .is_some_and(|(a, b)| [a, b].iter().all(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())));
+        ok.then_some(lang)
+    });
+    lang.is_some_and(|lang| snippet_base(flavor, Some(pos)).is_some_and(|b| b.replaced(lang).is_some()))
+}
+
 /// A text's lines and each one's ending (none for a last line without one).
 fn lines_of(text: &str) -> Vec<(&str, &str)> {
     let mut out = Vec::new();
@@ -92,9 +108,19 @@ fn lines_of(text: &str) -> Vec<(&str, &str)> {
     out
 }
 
-/// Why it can't go into `text` at line `from`. The suggested lines found there say it's in, unless the replaced ones
-/// are too and the suggestion is the shorter (it takes lines off their end) (web: `applyCheck`).
-fn apply_check(text: &str, from: u32, replaced: &[String], suggested: &[String]) -> Option<&'static str> {
+/// Why it can't go into `text` at line `from`. `applied`: the file is what applying it wrote. The suggested lines found
+/// there say it's in, unless the replaced ones are too and the suggestion is the shorter (it takes lines off their end)
+/// (web: `applyCheck`).
+fn apply_check(
+    text: &str,
+    from: u32,
+    replaced: &[String],
+    suggested: &[String],
+    applied: bool,
+) -> Option<&'static str> {
+    if applied {
+        return Some(ALREADY_APPLIED);
+    }
     let lines: Vec<&str> = lines_of(text).into_iter().map(|l| l.0).collect();
     let at = |n: usize| -> Vec<&str> {
         if from >= 1 { lines.iter().skip(from as usize - 1).take(n).copied().collect() } else { Vec::new() }
@@ -110,6 +136,43 @@ fn apply_check(text: &str, from: u32, replaced: &[String], suggested: &[String])
         return Some(ALREADY_APPLIED);
     }
     (!has_old).then_some(LINES_CHANGED)
+}
+
+type WrittenKey = (String, String, u32, Vec<String>);
+
+thread_local! {
+    /// The bytes (their hash) each apply wrote, by worktree, path, line and suggestion: the file still at that hash has it
+    /// in, whatever its lines look like (a duplicate line deleted) (web: `written`).
+    static WRITTEN: std::cell::RefCell<std::collections::HashMap<WrittenKey, String>> = Default::default();
+}
+
+fn written_key(worktree: &str, path: &str, from: u32, suggested: &[String]) -> WrittenKey {
+    (worktree.to_string(), path.to_string(), from, suggested.to_vec())
+}
+
+/// Whether `base` is what applying this suggestion wrote (web: `wroteIt`).
+fn wrote_it(worktree: &str, path: &str, from: u32, suggested: &[String], base: &str) -> bool {
+    WRITTEN.with(|w| w.borrow().get(&written_key(worktree, path, from, suggested)).is_some_and(|h| h == base))
+}
+
+fn remember_written(worktree: &str, path: &str, from: u32, suggested: &[String], hash: &str) {
+    WRITTEN.with(|w| w.borrow_mut().insert(written_key(worktree, path, from, suggested), hash.to_string()));
+}
+
+/// The file's text with the suggestion in, or why it can't go in: `base` is the read's hash.
+fn applied_text(
+    text: &str,
+    base: &str,
+    worktree: &str,
+    path: &str,
+    from: u32,
+    replaced: &[String],
+    suggested: &[String],
+) -> Result<String, &'static str> {
+    if let Some(why) = apply_check(text, from, replaced, suggested, wrote_it(worktree, path, from, suggested, base)) {
+        return Err(why);
+    }
+    replace_lines(text, from, replaced.len(), suggested).ok_or(LINES_CHANGED)
 }
 
 /// In the file's line endings, and a file without a final newline stays without one (web: `replaceLines`).
@@ -219,14 +282,13 @@ impl GitVolt {
                 {
                     return crate::ui::toast::show(cant, cx);
                 }
-                if let Some(why) = apply_check(text, from, &replaced, &suggested) {
-                    return crate::ui::toast::show(why, cx);
-                }
-                let Some(next) = replace_lines(text, from, replaced.len(), &suggested) else {
-                    return crate::ui::toast::show(LINES_CHANGED, cx);
+                let next = match applied_text(text, base, &ctx.worktree, &path, from, &replaced, &suggested) {
+                    Ok(next) => next,
+                    Err(why) => return crate::ui::toast::show(why, cx),
                 };
                 let (w, p, b, e) = (ctx.worktree.clone(), path.clone(), base.to_string(), expect.clone());
                 let (done, undo_ctx) = (path.clone(), ctx.clone());
+                let (wrote_at, wrote) = (ctx.worktree.clone(), suggested.clone());
                 let write = Write::new(&ctx, move |_| {
                     call(
                         "applySuggestion",
@@ -234,6 +296,9 @@ impl GitVolt {
                     )
                 })
                 .on_success(move |_, o, cx| {
+                    if let Some(hash) = o["outcome"]["hash"].as_str() {
+                        remember_written(&wrote_at, &done, from, &wrote, hash);
+                    }
                     let entry = o["journal"]["undo"]["entry"].as_u64();
                     let actions = entry.map(|_| {
                         let weak = cx.weak_entity();
@@ -281,12 +346,59 @@ mod tests {
     #[test]
     fn the_check_says_why() {
         let text = "a\nb\nc\n";
-        assert_eq!(apply_check(text, 2, &v(&["b"]), &v(&["B"])), None);
-        assert_eq!(apply_check(text, 2, &v(&["x"]), &v(&["B"])), Some(LINES_CHANGED));
-        assert_eq!(apply_check("a\nB\nc\n", 2, &v(&["b"]), &v(&["B"])), Some(ALREADY_APPLIED));
-        assert_eq!(apply_check(text, 2, &v(&["b"]), &v(&["b"])), Some(ALREADY_APPLIED));
+        assert_eq!(apply_check(text, 2, &v(&["b"]), &v(&["B"]), false), None);
+        assert_eq!(apply_check(text, 2, &v(&["x"]), &v(&["B"]), false), Some(LINES_CHANGED));
+        assert_eq!(apply_check("a\nB\nc\n", 2, &v(&["b"]), &v(&["B"]), false), Some(ALREADY_APPLIED));
+        assert_eq!(apply_check(text, 2, &v(&["b"]), &v(&["b"]), false), Some(ALREADY_APPLIED));
         // Takes the second line off: not applied yet, though the first is what it leaves.
-        assert_eq!(apply_check(text, 1, &v(&["a", "b"]), &v(&["a"])), None);
+        assert_eq!(apply_check(text, 1, &v(&["a", "b"]), &v(&["a"]), false), None);
+    }
+
+    /// Taking one of two identical lines out leaves the other where it was: only the bytes the apply wrote say it's in,
+    /// or a second click takes the other line too.
+    #[tokio::test]
+    async fn a_deleted_duplicate_line_is_applied_once() {
+        let f = crate::write::testing::Fixture::new().await;
+        let (repo, wt) = (crate::app::core_repo(f.repo), f.worktree.clone());
+        f.write("dup.txt", "a\nx\nx\nb\n");
+        let read = async |f: &crate::write::testing::Fixture| {
+            let c = f.ok(crate::write::call("diffContents", json!({ "repo": repo, "path": "dup.txt", "old": { "kind": "absent" }, "new": { "kind": "worktree", "worktree": f.worktree }, "force": false }))).await;
+            (c["new"]["text"].as_str().unwrap().to_string(), c["new"]["hash"].as_str().unwrap().to_string())
+        };
+        let (replaced, suggested) = (v(&["x"]), v(&[]));
+        let (text, base) = read(&f).await;
+        let next = applied_text(&text, &base, &wt, "dup.txt", 2, &replaced, &suggested).unwrap();
+        let head = f.git(&["rev-parse", "HEAD"]);
+        let expect = json!({ "head": head, "refs": { "refs/heads/main": head } });
+        let o = f.ok(crate::write::call("applySuggestion", json!({ "repo": repo, "worktree": wt, "path": "dup.txt", "text": next, "base": base, "expect": expect }))).await;
+        remember_written(&wt, "dup.txt", 2, &suggested, o["outcome"]["hash"].as_str().unwrap());
+        assert_eq!(f.read("dup.txt"), "a\nx\nb\n");
+        let (text, base) = read(&f).await;
+        assert!(
+            applied_text(&text, &base, "/elsewhere", "dup.txt", 2, &replaced, &suggested).is_ok(),
+            "its lines alone"
+        );
+        assert_eq!(applied_text(&text, &base, &wt, "dup.txt", 2, &replaced, &suggested), Err(ALREADY_APPLIED));
+        // Changed since: no longer what it wrote, so the lines decide again.
+        f.write("dup.txt", "a\nx\nb\nc\n");
+        let (text, base) = read(&f).await;
+        assert!(applied_text(&text, &base, &wt, "dup.txt", 2, &replaced, &suggested).is_ok());
+    }
+
+    #[test]
+    fn the_snippet_goes_only_under_a_suggestion_that_shows_its_lines() {
+        let pos: DiffPosition = serde_json::from_value(json!({"path": "cart.ts", "oldPath": null, "line": 7, "oldLine": null, "snippet": "+  console.log(sum);\n }\n-return sum;\n+return sum - discount;", "startLine": 5, "startOldLine": null, "outdated": false})).unwrap();
+        assert!(suggests_over(Flavor::Github, "Tidier:\n\n```suggestion\nreturn Math.max(0, sum);\n```", &pos));
+        assert!(suggests_over(Flavor::Gitlab, "```suggestion:-2+0\nreturn 0;\n```", &pos));
+        assert!(!suggests_over(Flavor::Github, "Why this line?", &pos));
+        assert!(
+            !suggests_over(Flavor::Gitlab, "```suggestion:-9+0\nreturn 0;\n```", &pos),
+            "reaching past the snippet"
+        );
+        let removed = DiffPosition { snippet: Some(" a\n-b".into()), ..pos.clone() };
+        assert!(!suggests_over(Flavor::Github, "```suggestion\nx\n```", &removed), "ending in a removed line");
+        let none = DiffPosition { snippet: None, ..pos };
+        assert!(!suggests_over(Flavor::Github, "```suggestion\nx\n```", &none));
     }
 
     #[test]

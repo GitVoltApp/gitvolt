@@ -11,7 +11,7 @@ pub(crate) use actions::ReactWrite;
 pub(crate) use view::{activity, description, rel_time, reply_box, thread_in_diff};
 
 /// A body over this renders as plain text.
-const MR_BODY_MAX_BYTES: usize = 1024 * 1024;
+const MR_BODY_MAX_BYTES: usize = 1_000_000;
 
 const GITHUB_REACTIONS: [(&str, &str); 8] = [
     ("+1", "👍"),

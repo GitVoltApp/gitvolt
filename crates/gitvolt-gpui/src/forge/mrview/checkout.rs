@@ -83,7 +83,12 @@ pub(crate) fn worktree_blocked(t: &Tab, mr: &ForgeMr) -> Option<String> {
     let remote = source_remote(t, mr)?;
     let local = tracking_local(t, &remote, mr)?;
     let at = local["checkedOut"].as_str()?;
-    Some(format!("{} is checked out in {}", local["name"].as_str().unwrap_or_default(), crate::sidebar::tilde(at)))
+    let main = t.graph.as_ref().and_then(|g| g.worktrees.iter().find(|w| w.is_main)).map_or(&t.repo_path, |w| &w.path);
+    Some(format!(
+        "{} is checked out in {}",
+        local["name"].as_str().unwrap_or_default(),
+        crate::manage::worktree_shown(main, at)
+    ))
 }
 
 /// Where the source branch lands locally.

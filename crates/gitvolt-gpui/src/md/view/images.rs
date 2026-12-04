@@ -5,7 +5,55 @@ use crate::md::links::ImageSource;
 use gitvolt_core::api::Request;
 use gpui::prelude::*;
 use gpui::*;
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::sync::Arc;
+
+/// Hosts whose image addresses carry a signature that changes each time the body is fetched.
+const SIGNED_IMAGE_HOSTS: [&str; 1] = ["private-user-images.githubusercontent.com"];
+const SHOWN_KEPT: usize = 100;
+
+/// A signed image's identity, its picture and its size.
+type ShownSigned = (String, Arc<RenderImage>, f32, f32);
+
+thread_local! {
+    /// Signed images shown this session, by identity: a body drawn again with fresh signatures shows them at once while
+    /// their new addresses load (web: `shownSigned`).
+    static SHOWN_SIGNED: RefCell<VecDeque<ShownSigned>> = RefCell::default();
+}
+
+/// A GitHub signed attachment's address less its query (a poll re-signs it: the image is the same) (web: `imageIdentity`).
+fn signed_identity(source: &ImageSource) -> Option<String> {
+    let (ImageSource::Forge { url } | ImageSource::Remote { url, .. }) = source else { return None };
+    let rest = url.get(..8).filter(|s| s.eq_ignore_ascii_case("https://")).map(|_| &url[8..])?;
+    let at = &rest[..rest.find(['?', '#']).unwrap_or(rest.len())];
+    let host = at.split('/').next()?.to_ascii_lowercase();
+    SIGNED_IMAGE_HOSTS.contains(&host.as_str()).then(|| format!("https://{host}{}", &at[host.len()..]))
+}
+
+/// The picture a slot's signed image showed before, to show while its new address loads.
+pub(super) fn shown_before(source: &ImageSource) -> Option<SlotState> {
+    let id = signed_identity(source)?;
+    SHOWN_SIGNED.with(|s| {
+        s.borrow().iter().find(|e| e.0 == id).map(|e| SlotState::Shown {
+            image: e.1.clone(),
+            w: e.2,
+            h: e.3,
+            thumb: None,
+        })
+    })
+}
+
+fn remember_shown(id: String, image: Arc<RenderImage>, w: f32, h: f32) {
+    SHOWN_SIGNED.with(|s| {
+        let mut s = s.borrow_mut();
+        s.retain(|e| e.0 != id);
+        s.push_back((id, image, w, h));
+        if s.len() > SHOWN_KEPT {
+            s.pop_front();
+        }
+    });
+}
 
 impl MdView {
     pub(super) fn load_images(&mut self, cx: &mut Context<Self>) {
@@ -179,6 +227,7 @@ impl MdView {
                 .detach();
             }
             ImageSource::Forge { url } | ImageSource::Remote { url, .. } => {
+                let id = signed_identity(&ImageSource::Forge { url: url.clone() });
                 let job = rt.spawn(async move {
                     let v = api
                         .dispatch(Request::ForgeImage { repo, url, user_allowed: consent })
@@ -197,21 +246,38 @@ impl MdView {
                             .map(FetchedImage::Image)
                         }
                         Some("ask") => Ok(FetchedImage::Ask(v["host"].as_str().unwrap_or_default().to_string())),
-                        Some("expired") => Err("its link expired".to_string()),
+                        Some("expired") => Ok(FetchedImage::Expired),
                         _ => Err(v["reason"].as_str().unwrap_or("not found").to_string()),
                     }
                 });
                 cx.spawn(async move |this, cx| {
                     let result = job.await;
                     this.update(cx, |this, cx| {
-                        if this.state.borrow().generation != generation {
+                        let st = this.state.borrow();
+                        if st.generation != generation {
                             return;
                         }
+                        // The same picture already shows (a re-signed address): it stays unless the new one is in.
+                        let showing = id.is_some()
+                            && st
+                                .doc
+                                .as_ref()
+                                .and_then(|d| d.slots.get(slot as usize))
+                                .is_some_and(|s| matches!(s.state, SlotState::Shown { .. }));
+                        drop(st);
                         let state = match result {
                             Ok(Ok(FetchedImage::Image(d))) => {
+                                if let Some(id) = id {
+                                    remember_shown(id, d.image.clone(), d.w, d.h);
+                                }
                                 SlotState::Shown { w: d.w, h: d.h, image: d.image, thumb: None }
                             }
                             Ok(Ok(FetchedImage::Ask(host))) => SlotState::Ask { host },
+                            _ if showing => return,
+                            Ok(Ok(FetchedImage::Expired)) => {
+                                cx.emit(super::MdEvent::ImageExpired);
+                                SlotState::Broken { why: "Couldn't load: its link expired".into() }
+                            }
                             Ok(Err(why)) => SlotState::Broken { why: format!("Couldn't load: {why}") },
                             Err(e) => SlotState::Broken { why: format!("Couldn't load: {e}") },
                         };
@@ -252,4 +318,22 @@ impl MdView {
 enum FetchedImage {
     Image(crate::diff::image::Decoded),
     Ask(String),
+    Expired,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn a_signed_attachment_is_the_same_image_whatever_its_signature() {
+        let forge = |url: &str| ImageSource::Forge { url: url.into() };
+        assert_eq!(
+            signed_identity(&forge("https://private-user-images.githubusercontent.com/1/2-ab.png?jwt=a")).as_deref(),
+            Some("https://private-user-images.githubusercontent.com/1/2-ab.png")
+        );
+        assert_eq!(signed_identity(&forge("https://gitlab.example.com/uploads/a.png?x=1")), None);
+        assert_eq!(signed_identity(&forge("http://private-user-images.githubusercontent.com/1.png")), None);
+    }
 }

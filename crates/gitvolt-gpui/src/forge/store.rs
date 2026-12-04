@@ -111,6 +111,8 @@ pub(crate) struct TabForge {
     pub(crate) target_chosen: bool,
     pub(crate) remote_errors: HashMap<String, String>,
     pub(crate) owner_avatars: HashMap<String, String>,
+    /// When an expired signed picture last asked for the bodies again.
+    pub(crate) signed_refreshed_at: Option<i64>,
     pub(crate) me: Option<String>,
     /// The account behind the target project (`ForgeAccount.id`): the repository's chosen one on the host, else the host's default.
     pub(crate) account_id: Option<String>,
@@ -186,6 +188,7 @@ impl Default for TabForge {
             target_chosen: false,
             remote_errors: HashMap::new(),
             owner_avatars: HashMap::new(),
+            signed_refreshed_at: None,
             me: None,
             by_ref: BTreeMap::new(),
             history: BTreeMap::new(),

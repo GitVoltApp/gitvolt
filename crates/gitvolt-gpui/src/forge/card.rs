@@ -19,6 +19,7 @@ struct ChipForge {
     tab: u32,
     kind: Option<ForgeKind>,
     remote_kinds: HashMap<String, ForgeKind>,
+    owners: HashMap<String, String>,
     by_ref: BTreeMap<String, ForgeMr>,
     upstreams: BTreeMap<String, String>,
     details: HashMap<u64, ForgeMrDetail>,
@@ -36,6 +37,9 @@ pub(crate) fn set_chip_forge(tab: &crate::app::Tab, overrides: &serde_json::Valu
         c.tab = tab.id;
         c.kind = tab.forge.kind;
         c.remote_kinds = super::section::remote_kinds(tab, overrides);
+        if c.owners != tab.forge.owner_avatars {
+            c.owners = tab.forge.owner_avatars.clone();
+        }
         if c.by_ref != tab.forge.by_ref {
             c.by_ref = tab.forge.by_ref.clone();
         }
@@ -56,6 +60,11 @@ pub(crate) fn set_chip_forge(tab: &crate::app::Tab, overrides: &serde_json::Valu
 
 pub(crate) fn chip_remote_kind(remote: &str) -> Option<ForgeKind> {
     CHIPS.with(|c| c.borrow().remote_kinds.get(remote).copied())
+}
+
+/// The picture address of the remote's project owner (a user, an organization or a group).
+pub(crate) fn chip_remote_owner(remote: &str) -> Option<String> {
+    CHIPS.with(|c| c.borrow().owners.get(remote).cloned())
 }
 
 /// A chip's MR/PR: through one of its remote refs, else through its local branch's upstream.

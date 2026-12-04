@@ -128,3 +128,24 @@ fn a_double_or_triple_click_then_a_drag_goes_by_words_or_paragraphs(cx: &mut Tes
     release(&mut cx, gamma);
     assert_eq!(sel(&view, &cx), Some((2, 12)));
 }
+
+/// Past the size limit it shows as written, a line a block; a parse that gave up says so under it.
+#[gpui::test]
+fn a_body_that_wont_render_shows_as_written(cx: &mut TestAppContext) {
+    let (view, mut visual, _rt) = rendered(cx, "x");
+    let stream = |view: &Entity<MdView>, cx: &VisualTestContext| {
+        view.read_with(cx, |v, _| v.state.borrow().doc.as_ref().map(|d| d.built.stream.clone()))
+    };
+    view.update(&mut visual, |v, cx| {
+        v.state.borrow_mut().opts.max_bytes = 10;
+        v.set_content(Content::Text("## A heading that is long\nsecond".into()), false, cx);
+    });
+    visual.run_until_parked();
+    assert!(view.read_with(&visual, |v, _| v.too_large() && v.is_ready()));
+    assert_eq!(stream(&view, &visual).as_deref(), Some("## A heading that is long\nsecond\n"));
+    let plain = view.read_with(&visual, |v, _| {
+        let st = v.state.borrow();
+        boxes::plain("## Orphan", st.opts.params, Some(crate::md::files::TOO_LARGE_TO_RENDER)).stream
+    });
+    assert_eq!(plain, "## Orphan\nToo large to render\n");
+}
