@@ -892,3 +892,41 @@ fn a_splits_keys_step_go_to_the_bounds_and_enter_resets() {
     assert_eq!(key("ctrl-down", 0.4), None, "a chord isn't the split's");
     assert_eq!(key("left", 0.4), None);
 }
+
+#[gpui::test]
+fn tab_moves_on_from_a_panel_edge_and_shift_tab_comes_back(cx: &mut TestAppContext) {
+    let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 2);
+    let one =
+        serde_json::json!({ "id": "c1", "parents": ["p1"], "author": { "name": "A" }, "committer": { "time": 0 } });
+    window
+        .update(&mut cx, |v, _, cx| {
+            let tab = &mut v.tabs[0];
+            tab.selected = Some(0);
+            tab.commit = Some(commit_of(&one, &serde_json::json!({ "summary": "One" })));
+            let mut list = files(&["a.txt"]);
+            list.commit = Some("c1".into());
+            tab.files = Some(list);
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    window.update(&mut cx, |v, window, cx| window.focus(&v.edge_focus[3], cx)).unwrap();
+    cx.run_until_parked();
+    // On the split between the message and the files: whether it, the window's own focus, or anything has the keyboard.
+    let focus = |cx: &mut VisualTestContext| {
+        window
+            .update(cx, |v, window, cx| {
+                (v.edge_focus[3].is_focused(window), v.focus.is_focused(window), window.focused(cx).is_some())
+            })
+            .unwrap()
+    };
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert_eq!(focus(&mut cx), (false, false, true), "on to the next stop, as a browser's Tab");
+    cx.simulate_keystrokes("shift-tab");
+    cx.run_until_parked();
+    assert_eq!(focus(&mut cx), (true, false, true), "back to the split");
+    cx.simulate_keystrokes("shift-tab");
+    cx.run_until_parked();
+    assert_eq!(focus(&mut cx), (false, false, true), "and on back from it");
+}

@@ -15,7 +15,9 @@ const MAX_LINE_CHARS: usize = 10_000;
 /// Hunk mode's unchanged regions (`HUNK_REGIONS`, ui/src/diff/options.ts).
 const CONTEXT_LINES: usize = 3;
 const MIN_HIDDEN: usize = 3;
-const LINE_DIFF_LIMIT: Duration = Duration::from_secs(3);
+/// How long a line diff may take before the whole text is one change. A test build's is long enough that a loaded machine
+/// never reaches it, so a test comparing two builds of one diff never sees one give up and the other not.
+const LINE_DIFF_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 3 });
 
 /// `i` within `s` and on a character boundary: the boundary at or before it.
 pub(crate) fn floor_boundary(s: &str, i: usize) -> usize {

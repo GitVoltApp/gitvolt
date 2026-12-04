@@ -85,6 +85,22 @@ pub(crate) fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// Tab and Shift+Tab that nothing under the focus took (a field's, a dialog's and the editor's are bindings; a flyout's
+/// ring, a popover's, a page's links are theirs): the window's next or previous tab stop, as a browser moves on from
+/// whatever has the focus. A key listener rather than a binding, which would come before those.
+fn tab_key(k: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
+    let m = &k.modifiers;
+    if k.key != "tab" || m.control || m.alt || m.platform || m.function {
+        return false;
+    }
+    if m.shift {
+        window.focus_prev(cx);
+    } else {
+        window.focus_next(cx);
+    }
+    true
+}
+
 /// What the arrow keys move: the area last clicked in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeyArea {
@@ -876,6 +892,7 @@ impl Render for GitVolt {
                     || this.diff_left_to_files(k, window, cx)
                     || this.file_list_key(k, window, cx)
                     || this.graph_key(k, window, cx)
+                    || tab_key(k, window, cx)
                 {
                     cx.stop_propagation();
                 }
@@ -1192,6 +1209,33 @@ pub(crate) mod tests {
             px(0.),
             "the columns fit: nothing to scroll sideways, and not down either"
         );
+    }
+
+    #[gpui::test]
+    fn tab_in_a_dialog_over_the_app_cycles_inside_it(cx: &mut TestAppContext) {
+        use crate::ui::modal::{PromptAnswer, PromptRequest, prompt};
+        let (_window, mut cx, _runtime) = with_rows(cx, 1);
+        cx.run_until_parked();
+        let got: Rc<std::cell::RefCell<Vec<Option<PromptAnswer>>>> = Rc::default();
+        let log = got.clone();
+        cx.update(|window, cx| {
+            let req = PromptRequest {
+                title: "New".into(),
+                label: "Name".into(),
+                initial: "a".into(),
+                confirm_label: "Make".into(),
+                checkbox: Some(("Check out".into(), true)),
+                ..Default::default()
+            };
+            prompt(req, move |a, _, _| log.borrow_mut().push(a), window, cx);
+        });
+        cx.run_until_parked();
+        // The field, the checkbox, Cancel, Make, and round to the field and its checkbox again: none behind it.
+        cx.simulate_keystrokes("tab tab tab tab tab space");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("shift-tab shift-tab shift-tab shift-tab shift-tab tab secondary-enter");
+        cx.run_until_parked();
+        assert_eq!(*got.borrow(), [Some(PromptAnswer { value: "a".into(), checked: false })]);
     }
 
     #[gpui::test]
