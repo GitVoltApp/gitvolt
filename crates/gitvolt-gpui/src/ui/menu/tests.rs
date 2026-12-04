@@ -246,6 +246,21 @@ fn the_keyboard_moves_opens_submenus_and_picks(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn home_and_end_in_an_empty_submenu_move_nowhere(cx: &mut TestAppContext) {
+    let (mut cx, _) = open_window(cx);
+    cx.update(|window, cx| {
+        open_context(
+            vec![MenuRow::submenu("sub", "Sub", "check", "", Vec::new())],
+            point(px(100.), px(200.)),
+            window,
+            cx,
+        )
+    });
+    cx.simulate_keystrokes("right home end");
+    assert_eq!(levels(&mut cx).len(), 2);
+}
+
+#[gpui::test]
 fn a_held_enter_picks_no_row(cx: &mut TestAppContext) {
     let (mut cx, log) = open_window(cx);
     cx.simulate_mouse_down(point(px(100.), px(200.)), MouseButton::Right, Modifiers::none());

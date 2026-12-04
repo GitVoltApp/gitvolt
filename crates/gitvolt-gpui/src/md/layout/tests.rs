@@ -120,6 +120,13 @@ fn a_tight_item_has_no_paragraph_and_a_nested_list_a_margin() {
 }
 
 #[test]
+fn a_list_numbered_from_the_largest_number_stays_there() {
+    let b = built("<ol start=\"9223372036854775807\"><li>a</li><li>b</li></ol>");
+    let BoxKind::Flow(items) = &b.tops[0].kind else { panic!() };
+    assert!(matches!(&items[1].marker, Some(Marker::Number(n)) if n == "9223372036854775807. "));
+}
+
+#[test]
 fn inline_code_has_its_padding_and_sub_and_sup_leave_the_line_alone() {
     let (_, l) = tops("a `b` c<sup>2</sup>", 700.);
     let i = lines(&l[0]);

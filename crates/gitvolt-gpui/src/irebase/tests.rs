@@ -212,6 +212,23 @@ fn a_drag_past_the_threshold_moves_and_a_press_without_one_selects(cx: &mut Test
 }
 
 #[gpui::test]
+fn reload_keeps_an_open_message_of_a_commit_still_planned_and_drops_one_gone(cx: &mut TestAppContext) {
+    let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+    open_plan(&window, &mut vcx);
+    window
+        .update(&mut vcx, |v, _, cx| {
+            let row = |o: &str| json!({ "oid": o, "summary": o, "message": format!("{o}\n"), "authorName": "x", "authorEmail": "x@example.com" });
+            let plan = |rows: Vec<serde_json::Value>| json!({ "branch": "main", "base": "t", "baseOid": "b", "baseSummary": "B", "baseChips": [], "merges": 0, "rows": rows, "chips": [], "branches": [], "expect": {} });
+            v.tabs[0].rebase.as_mut().unwrap().editing = Some("b1".into());
+            v.rebase_reloaded(1, &plan(vec![row("c"), row("b1"), row("a")]), cx);
+            assert_eq!(v.tabs[0].rebase.as_ref().unwrap().editing.as_deref(), Some("b1"));
+            v.rebase_reloaded(1, &plan(vec![row("c2"), row("a")]), cx);
+            assert_eq!(v.tabs[0].rebase.as_ref().unwrap().editing, None);
+        })
+        .unwrap();
+}
+
+#[gpui::test]
 fn undo_and_redo_walk_the_plan_and_the_selection_stays(cx: &mut TestAppContext) {
     let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
     window

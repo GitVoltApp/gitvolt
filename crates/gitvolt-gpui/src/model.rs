@@ -99,8 +99,10 @@ fn format_date_parts(y: i32, mo: u32, day: u32, hour: u32, mi: u32, preset: u32)
 /// A date as `DateText` shows it, and its other form, for the tooltip: relative under Show relative dates, with the
 /// exact one (and its time zone) on hover; else the exact one, "5 minutes ago" on hover.
 pub(crate) fn date_forms(unix_seconds: i64) -> (String, String) {
-    let relative = crate::format::relative_time(unix_seconds, crate::format::now());
+    let now = crate::format::now();
+    let relative = crate::format::relative_time(unix_seconds, now);
     if crate::metrics::relative_dates() {
+        crate::format::relative_drawn(unix_seconds, now);
         (relative, crate::format::date_with_zone(unix_seconds, ""))
     } else {
         (format_date(unix_seconds), relative)
@@ -110,7 +112,9 @@ pub(crate) fn date_forms(unix_seconds: i64) -> (String, String) {
 /// What the date column shows: relative under its setting, the exact format on hover.
 pub(crate) fn date_cell(unix_seconds: i64) -> String {
     if crate::metrics::relative_dates() {
-        crate::format::relative_time(unix_seconds, crate::format::now())
+        let now = crate::format::now();
+        crate::format::relative_drawn(unix_seconds, now);
+        crate::format::relative_time(unix_seconds, now)
     } else {
         format_date(unix_seconds)
     }

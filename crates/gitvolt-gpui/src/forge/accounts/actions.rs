@@ -336,21 +336,26 @@ impl GitVolt {
         form.asking = Some(bare.clone());
         let host = bare.clone();
         self.forge_ask::<String>(Request::DetectForge { host: bare }, cx, move |v, answer, cx| {
-            let Some(form) = v.settings_ui.accounts.form.as_mut() else { return };
-            // Another host was asked since: this answer is stale.
-            if form.asking.as_deref() != Some(host.as_str()) {
-                return;
-            }
-            form.asking = None;
-            form.asked = Some((host.clone(), answer.unwrap_or_else(|_| "generic".to_string())));
-            let after = form.after_ask.take();
-            // The host changed while it was asked: the click was for another host.
-            if let Some(after) = after
-                && bare_host(&v.accounts_host()) == host
-            {
-                v.accounts_continue(after, cx);
-            }
+            v.accounts_asked(host, answer, cx)
         });
+    }
+
+    pub(super) fn accounts_asked(&mut self, host: String, answer: Result<String, String>, cx: &mut Context<Self>) {
+        let current = bare_host(&self.accounts_host());
+        let Some(form) = self.settings_ui.accounts.form.as_mut() else { return };
+        // Another host was asked since: this answer is stale.
+        if form.asking.as_deref() != Some(host.as_str()) {
+            return;
+        }
+        form.asking = None;
+        form.asked = Some((host.clone(), answer.unwrap_or_else(|_| "generic".to_string())));
+        match form.after_ask.take() {
+            Some(after) if current == host => self.accounts_continue(after, cx),
+            // The host changed while it was asked: the click was for another host, and ends.
+            Some(AfterAsk::Submit) => form.busy = false,
+            Some(AfterAsk::OpenPage) => form.opening = false,
+            None => {}
+        }
     }
 
     fn accounts_continue(&mut self, after: AfterAsk, cx: &mut Context<Self>) {

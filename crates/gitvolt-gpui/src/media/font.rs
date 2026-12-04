@@ -116,7 +116,8 @@ pub(super) fn sfnt_of(bytes: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
         power *= 2;
         log += 1;
     }
-    for v in [count, power * 16, log, count * 16 - power * 16] {
+    // Hints for a binary search, in u16s: a font of 4096 tables or more wraps them, and nothing reads them.
+    for v in [count, power.wrapping_mul(16), log, count.wrapping_sub(power).wrapping_mul(16)] {
         out.extend_from_slice(&v.to_be_bytes());
     }
     let mut offset = 12 + tables.len() as u32 * 16;

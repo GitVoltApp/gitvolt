@@ -132,6 +132,17 @@ describe('Start, Cancel and Reload', () => {
     expect(sessionOf('t1')!.moved).toBeNull();
   });
 
+  it('Reload keeps the open message of a commit still in the plan, and drops one that is gone', async () => {
+    open();
+    editSession('t1', (s) => ({ ...s, editing: oid('b') }));
+    rebasePlan.mockResolvedValue(plan());
+    await reloadRebase('t1');
+    expect(sessionOf('t1')!.editing).toBe(oid('b'));
+    rebasePlan.mockResolvedValue(plan({ rows: plan().rows.filter((r) => r.oid !== oid('b')) }));
+    await reloadRebase('t1');
+    expect(sessionOf('t1')!.editing).toBeNull();
+  });
+
   it('Reload onto a moved base drops the old base\'s prediction', async () => {
     open();
     editSession('t1', (s) => ({ ...s, prediction: { status: 'ready', byRow: { [oid('c')]: ['a.txt'] }, first: oid('c'), note: null } }));

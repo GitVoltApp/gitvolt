@@ -449,7 +449,7 @@ fn walk(
                 let remote = (kind == SectionKind::Remote && depth == 1).then(|| folder.to_string());
                 out.push(FlatRow::Folder { key, name: folder.to_string(), depth, collapsed: closed, remote });
                 if !closed {
-                    walk(child, depth + 1, &path, s, filtering, collapsed, out);
+                    walk(child, depth.saturating_add(1), &path, s, filtering, collapsed, out);
                 }
             }
         }

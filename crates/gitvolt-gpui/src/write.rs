@@ -419,10 +419,16 @@ impl GitVolt {
         }
         if let Some(ssh) = ssh_switches(&err) {
             switched.extend(ssh.iter().cloned());
+            let ended = w.clone();
             self.switch_to_ssh(
                 &w.ctx.clone(),
                 ssh,
                 move |this, cx| this.attempt(w.clone(), asked, switched.clone(), cx),
+                move |this, cx| {
+                    if let Some(f) = &ended.on_end {
+                        f(this, false, cx);
+                    }
+                },
                 cx,
             );
             return;
@@ -662,18 +668,21 @@ impl GitVolt {
         ctx: &WriteCtx,
         remotes: Vec<SshOffer>,
         then: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        failed: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let then: crate::write::After = Rc::new(then);
-        self.switch_next(ctx.clone(), Rc::new(remotes), 0, then, cx);
+        let (then, failed): (After, After) = (Rc::new(then), Rc::new(failed));
+        self.switch_next(ctx.clone(), Rc::new(remotes), 0, then, failed, cx);
     }
 
+    /// `failed`: a switch failed (its own toast says why), so what waited on it ends.
     fn switch_next(
         &mut self,
         ctx: WriteCtx,
         remotes: Rc<Vec<SshOffer>>,
         at: usize,
-        then: crate::write::After,
+        then: After,
+        failed: After,
         cx: &mut Context<Self>,
     ) {
         let Some(r) = remotes.get(at).cloned() else {
@@ -681,14 +690,21 @@ impl GitVolt {
             return;
         };
         let (repo, worktree) = (ctx.repo, ctx.worktree.clone());
-        let next = ctx.clone();
+        let (next, ended) = (ctx.clone(), failed.clone());
         let w = Write::new(&ctx, move |_| {
             call(
                 "switchRemoteToSsh",
                 json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "remote": r.remote, "url": r.url }),
             )
         })
-        .on_success(move |this, _, cx| this.switch_next(next.clone(), remotes.clone(), at + 1, then.clone(), cx));
+        .on_success(move |this, _, cx| {
+            this.switch_next(next.clone(), remotes.clone(), at + 1, then.clone(), failed.clone(), cx)
+        })
+        .on_end(move |this, ok, cx| {
+            if !ok {
+                ended(this, cx);
+            }
+        });
         self.write(w, cx);
     }
 
@@ -960,5 +976,26 @@ mod tests {
         let r = request_of(call("stage", json!({ "repo": 1, "worktree": "/w", "paths": ["a"] }))).unwrap();
         assert!(matches!(r, Request::Stage { repo: 1, .. }));
         assert!(request_of(call("nonsense", json!({}))).is_err());
+    }
+
+    #[gpui::test]
+    fn a_failed_switch_to_ssh_ends_the_write_that_asked_for_it(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let ended = Rc::new(std::cell::Cell::new(None));
+        let seen = ended.clone();
+        window
+            .update(&mut cx, |v, _, cx| {
+                let ctx = v.write_ctx().unwrap();
+                v.write(Write::new(&ctx, |_| json!({})).on_end(move |_, ok, _| seen.set(Some(ok))), cx);
+                let offer = SshOffer { remote: "origin".into(), url: "git@git.example.com:team/quay.git".into() };
+                v.answer_write(
+                    Err(err(GbErrorKind::Cancelled, Some(ErrorDetail::UseSsh { remotes: vec![offer] }))),
+                    cx,
+                );
+                assert_eq!(ended.get(), None, "the switch is running");
+                v.answer_write(Err(GbError::other("no")), cx);
+            })
+            .unwrap();
+        assert_eq!(ended.get(), Some(false));
     }
 }

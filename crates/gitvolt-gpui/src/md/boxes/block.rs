@@ -213,7 +213,7 @@ impl Build {
                 n.tinted = m != Mark::Changed;
                 n.list_indent = indent;
             }
-            number += 1;
+            number = number.saturating_add(1);
             self.sep(1);
             items.push(n);
         }

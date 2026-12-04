@@ -97,12 +97,18 @@ fn stored_family(name: &str) -> String {
 }
 
 /// What `system-ui` and other generic names are here: fontconfig says on Linux, Chromium's defaults elsewhere, but for
-/// `system-ui`, which is the desktop's UI font (`system_ui`).
+/// `system-ui`, which is the desktop's UI font (`system_ui`). Once a run for each name: on Linux they're answered by
+/// `gsettings` and `fc-match`, which a settings change mustn't wait for again.
 fn resolve_generic(name: &str) -> Option<String> {
-    if name == "system-ui" {
-        return system_ui();
+    thread_local! {
+        static RESOLVED: std::cell::RefCell<std::collections::HashMap<String, Option<String>>> = Default::default();
     }
-    generic_family(name)
+    if let Some(known) = RESOLVED.with_borrow(|r| r.get(name).cloned()) {
+        return known;
+    }
+    let found = if name == "system-ui" { system_ui() } else { generic_family(name) };
+    RESOLVED.with_borrow_mut(|r| r.insert(name.to_string(), found.clone()));
+    found
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -363,6 +369,7 @@ impl GitVolt {
             let answer = read.await;
             this.update(cx, |v, cx| {
                 v.settings_ui.fonts_loading = false;
+                v.settings_ui.fonts_failed = !matches!(answer, Ok(Ok(_)));
                 if let Ok(Ok(list)) = answer {
                     v.settings_ui.fonts = Some(Rc::new(list.as_array().cloned().unwrap_or_default()));
                 }
@@ -787,7 +794,9 @@ pub(crate) fn font_row_parts(
     cx: &mut Context<GitVolt>,
 ) -> (Div, AnyElement, AnyElement) {
     // Asked for as the rows show, so the picker's list is usually there by its first open (`FontPicker.tsx`).
-    this.load_fonts(false, cx);
+    if !this.settings_ui.fonts_failed {
+        this.load_fonts(false, cx);
+    }
     (
         text,
         crate::ui::anchor(format!("font-preview:{}", def.id), div().child(preview_panel(this, def.id, window, cx)))

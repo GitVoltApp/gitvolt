@@ -288,6 +288,26 @@ mod tests {
     use super::*;
     use std::prelude::v1::test;
 
+    /// An Add or Create token click waiting on the old host's answer ends once the host has changed.
+    #[gpui::test]
+    fn a_click_for_a_host_since_changed_ends_when_its_answer_lands(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.accounts_open_form(None, cx);
+                for after in [AfterAsk::Submit, AfterAsk::OpenPage] {
+                    let form = v.settings_ui.accounts.form.as_mut().unwrap();
+                    (form.busy, form.opening, form.after_ask) = (true, true, Some(after));
+                    form.asking = Some("old.example.com".into());
+                    form.typed = Some("new.example.com".into());
+                    v.accounts_asked("old.example.com".into(), Ok("gitlab".into()), cx);
+                    let form = v.settings_ui.accounts.form.as_ref().unwrap();
+                    assert_eq!((form.busy, form.opening), (after != AfterAsk::Submit, after != AfterAsk::OpenPage));
+                }
+            })
+            .unwrap();
+    }
+
     #[test]
     fn a_token_in_a_file_gets_this_systems_advice() {
         assert!(file_warning(Os::Windows).contains("Credential Manager"));

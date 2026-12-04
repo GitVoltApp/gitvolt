@@ -624,7 +624,7 @@ impl GitVolt {
         let Some(number) =
             self.tabs.iter().find(|t| t.id == tab).and_then(|t| t.forge.review.as_ref()).map(|s| s.number)
         else {
-            return;
+            return then(self, Err("No review is open in this tab".into()), cx);
         };
         self.review_write::<ReviewDraft>(
             tab,
@@ -779,6 +779,20 @@ mod tests {
 
     fn l(kind: LineKind, old_line: u32, new_line: u32) -> ReviewLine {
         ReviewLine { kind, old_line, new_line }
+    }
+
+    #[gpui::test]
+    fn an_edit_with_no_review_open_settles(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let out = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let seen = out.clone();
+        window
+            .update(&mut cx, |v, _, cx| {
+                let tab = v.tabs[0].id;
+                v.review_edit_draft(tab, "d1".into(), "body".into(), cx, move |_, r, _| *seen.borrow_mut() = Some(r));
+            })
+            .unwrap();
+        assert_eq!(*out.borrow(), Some(Err("No review is open in this tab".to_string())));
     }
 
     #[test]

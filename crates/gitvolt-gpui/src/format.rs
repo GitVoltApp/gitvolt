@@ -45,6 +45,78 @@ pub(crate) fn relative_time(unix_seconds: i64, now: f64) -> String {
     "just now".into()
 }
 
+/// Unix seconds when `relative_time(at, now)`'s text next changes: when its rounded count does, or its unit, whichever
+/// is sooner; 1 s to 6 h after `now`, so a clock jump or a date in the future can't spin the clock (web: `nextChange`).
+pub(crate) fn next_change(at: i64, now: f64) -> f64 {
+    let at = at as f64;
+    let age = (now - at).abs();
+    let next = match UNITS.iter().position(|u| age >= u.2) {
+        // "just now" until a minute after `at` (a future date within a minute reads the same).
+        None => at + 60.,
+        Some(i) => {
+            let secs = UNITS[i].2;
+            let count = js_round(age / secs);
+            if now >= at {
+                let n = at + secs * (count + 0.5);
+                if i > 0 { n.min(at + UNITS[i - 1].2) } else { n }
+            } else {
+                // Moving toward `at`: the count drops, then the unit, as `at` nears.
+                (at - secs * (count - 0.5)).min(at - secs)
+            }
+        }
+    };
+    next.clamp(now + 1., now + CLOCK_MAX)
+}
+
+const CLOCK_MAX: f64 = 21_600.;
+
+/// Show relative dates' clock (web: `relativeClock.ts`): what's drawn says when its text next changes, and the clock
+/// sleeps until the soonest of those; a date drawn that changes sooner than it planned for wakes it.
+struct Clock {
+    soonest: f64,
+    planned: f64,
+    wake: Option<futures::channel::mpsc::UnboundedSender<()>>,
+}
+
+thread_local! {
+    static CLOCK: std::cell::RefCell<Clock> =
+        const { std::cell::RefCell::new(Clock { soonest: f64::INFINITY, planned: f64::INFINITY, wake: None }) };
+}
+
+/// A relative date of `at` drawn at `now`.
+pub(crate) fn relative_drawn(at: i64, now: f64) {
+    let next = next_change(at, now);
+    CLOCK.with_borrow_mut(|c| {
+        c.soonest = c.soonest.min(next);
+        if next < c.planned {
+            c.planned = next;
+            if let Some(w) = &c.wake {
+                w.unbounded_send(()).ok();
+            }
+        }
+    });
+}
+
+/// What wakes the clock, while it runs.
+pub(crate) fn clock_wake(wake: Option<futures::channel::mpsc::UnboundedSender<()>>) {
+    CLOCK.with_borrow_mut(|c| *c = Clock { soonest: f64::INFINITY, planned: f64::INFINITY, wake });
+}
+
+/// When the clock is next due: the soonest change drawn, plus a second, as `relative_time` rounds a past half-way
+/// point toward zero; at most 6 h ahead, and never while nothing relative is drawn.
+pub(crate) fn clock_plan(now: f64) -> (f64, f64) {
+    let soonest = CLOCK.with_borrow_mut(|c| {
+        c.planned = c.soonest;
+        c.soonest
+    });
+    (soonest, (soonest - now + 1.).clamp(1., CLOCK_MAX))
+}
+
+/// The clock ticked: what the next frame draws says when it's due again.
+pub(crate) fn clock_ticked() {
+    CLOCK.with_borrow_mut(|c| (c.soonest, c.planned) = (f64::INFINITY, f64::INFINITY));
+}
+
 /// The compact form, for narrow columns: "now", "5m", "3h", "2d", "3w", "9mo", "2y" (a time ahead of
 /// `now`, clock skew, reads as its distance).
 pub(crate) fn compact_relative_time(unix_seconds: i64, now: f64) -> String {
@@ -98,6 +170,38 @@ mod tests {
         assert_eq!(ago(31_536_000), "last year");
         assert_eq!(relative_time(t as i64 + 7200, t), "in 2 hours");
         assert_eq!(relative_time(t as i64 + 86_400, t), "tomorrow");
+    }
+
+    #[test]
+    fn the_next_change_is_when_the_text_changes_within_1_s_to_6_h() {
+        const NOW: f64 = 1_800_000_000.;
+        let now = NOW as i64;
+        assert_eq!(next_change(now - 30, NOW), NOW - 30. + 60.);
+        assert_eq!(next_change(now - 90, NOW), NOW - 90. + 150.);
+        assert_eq!(next_change(now - 10_800, NOW), NOW - 10_800. + 12_600.);
+        for at in [now + 120, now + 86_400 * 400, now - 5, now - 86_400 * 800, now, now - 59, now + 59, now - 7200] {
+            let n = next_change(at, NOW);
+            assert!((NOW + 1. ..=NOW + 21_600.).contains(&n), "{at}: {n}");
+        }
+    }
+
+    #[test]
+    fn the_clock_plans_for_the_soonest_date_drawn_and_a_sooner_one_wakes_it() {
+        const NOW: f64 = 1_800_000_000.;
+        let (wake, mut woken) = futures::channel::mpsc::unbounded();
+        clock_wake(Some(wake));
+        assert_eq!(clock_plan(NOW), (f64::INFINITY, 21_600.), "nothing drawn: asleep");
+        relative_drawn(NOW as i64 - 10_800, NOW);
+        assert!(woken.try_recv().is_ok());
+        assert_eq!(clock_plan(NOW).1, 1801.);
+        relative_drawn(NOW as i64 - 10_000_000, NOW);
+        assert!(woken.try_recv().is_err(), "a later change wakes nothing");
+        relative_drawn(NOW as i64 - 30, NOW);
+        assert!(woken.try_recv().is_ok());
+        assert_eq!(clock_plan(NOW).1, 31.);
+        clock_ticked();
+        assert_eq!(clock_plan(NOW).0, f64::INFINITY);
+        clock_wake(None);
     }
 
     #[test]

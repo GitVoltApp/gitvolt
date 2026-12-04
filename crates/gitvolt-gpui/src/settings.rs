@@ -73,6 +73,8 @@ pub(crate) struct SettingsUi {
     /// `custom-<hex>` counter for a test; a new id's randomness otherwise.
     fonts: Option<Rc<Vec<Value>>>,
     fonts_loading: bool,
+    /// The last load failed: a row on screen doesn't ask again each frame; a picker opened does.
+    fonts_failed: bool,
     pub(crate) font_picker: Option<fonts::FontPicker>,
     font_preview: Option<String>,
     /// The Tab stops of a page's switches and selects.
@@ -125,6 +127,7 @@ impl Default for SettingsUi {
             card_cursor: None,
             fonts: None,
             fonts_loading: false,
+            fonts_failed: false,
             font_picker: None,
             font_preview: None,
             stops: Default::default(),

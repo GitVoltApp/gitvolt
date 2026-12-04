@@ -146,7 +146,14 @@ impl Tokenizer {
     /// The next `lines`, in order. `None`: its grammar can't be read. Blocking: call it off the UI
     /// thread.
     pub(crate) fn lines(&mut self, lines: &[&str]) -> Option<Vec<Vec<Span>>> {
-        let mut engines = ENGINES.get_or_init(|| Mutex::new(Engines(HashMap::new()))).lock().ok()?;
+        let all = ENGINES.get_or_init(|| Mutex::new(Engines(HashMap::new())));
+        // A panic in one tokenizing leaves the lock poisoned: its engines go, not highlighting for the run.
+        let mut engines = all.lock().unwrap_or_else(|e| {
+            all.clear_poison();
+            let mut engines = e.into_inner();
+            engines.0.clear();
+            engines
+        });
         let key = (self.lang.id, self.theme as *const Theme as usize);
         let engine = match engines.0.entry(key) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
@@ -324,6 +331,18 @@ mod tests {
         pieces.extend(t.lines(&lines[2..]).unwrap());
         assert_eq!(pieces, whole);
         assert!(Tokenizer::new("no-such-language").is_none());
+    }
+
+    #[test]
+    fn a_panic_while_colouring_does_not_turn_colouring_off() {
+        let before = highlight("rust", "fn x() {}").unwrap();
+        let poisoned = std::panic::catch_unwind(|| {
+            let _held = ENGINES.get().unwrap().lock().unwrap();
+            panic!("mid-tokenizing");
+        });
+        assert!(poisoned.is_err() && ENGINES.get().unwrap().is_poisoned());
+        assert_eq!(highlight("rust", "fn x() {}").unwrap(), before);
+        assert!(!ENGINES.get().unwrap().is_poisoned());
     }
 
     #[test]

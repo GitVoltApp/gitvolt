@@ -522,7 +522,7 @@ pub(crate) fn overlays(diff: &DiffState, cx: &mut Context<GitVolt>) -> Vec<AnyEl
     let (scroll, height) = (diff.scroll, diff.layout.height);
     let first = diff.layout.row_at(scroll);
     for ix in first..diff.rows.len() {
-        let top = diff.layout.offsets[ix] - scroll;
+        let Some(top) = diff.layout.offsets.get(ix).map(|o| o - scroll) else { break };
         if top >= height {
             break;
         }
@@ -592,11 +592,11 @@ pub(crate) fn overlays(diff: &DiffState, cx: &mut Context<GitVolt>) -> Vec<AnyEl
     // The gutter's button, on the hovered changed line.
     if let Some((row, _)) = diff.hover
         && let Some(r) = diff.rows.get(row)
+        && let Some(top) = diff.layout.offsets.get(row).map(|o| o - scroll)
     {
         let (x_old, x_new) = diff.glyph_columns();
         let old_on = r.old.map(|n| n + 1).filter(|n| h.hunks.iter().any(|h| h.del.contains(n)));
         let new_on = r.new.map(|n| n + 1).filter(|n| h.hunks.iter().any(|h| h.add.contains(n)));
-        let top = diff.layout.offsets[row] - scroll;
         let glyph = |id: &'static str, x: f32, selection: Value, cx: &mut Context<GitVolt>| {
             let color = if staged { theme::red() } else { theme::green() };
             let label = match (staged, reason) {

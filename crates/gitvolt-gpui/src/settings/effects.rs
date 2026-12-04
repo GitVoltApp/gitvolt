@@ -370,18 +370,34 @@ impl GitVolt {
         cx.notify();
     }
 
-    /// Relative dates tick once a minute while they're on, and nothing runs while they're off.
+    /// Relative dates are drawn again when the text of one on screen changes, and nothing runs while they're off. A
+    /// hidden window draws nothing, so the clock sleeps until it's shown and draws again.
     fn sync_relative_clock(&mut self, cx: &mut Context<Self>) {
+        use futures::StreamExt;
+        use futures::future::{Either, select};
         let on = crate::metrics::relative_dates();
         if on == self.relative_clock.is_some() {
             return;
         }
+        let (wake, mut woken) = futures::channel::mpsc::unbounded();
+        crate::format::clock_wake(on.then_some(wake));
         self.relative_clock = on.then(|| {
             cx.spawn(async move |this, cx| {
                 loop {
-                    cx.background_executor().timer(std::time::Duration::from_secs(60)).await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
-                        return;
+                    let (due, wait) = crate::format::clock_plan(crate::format::now());
+                    let timer = cx.background_executor().timer(std::time::Duration::from_secs_f64(wait));
+                    match select(timer, woken.next()).await {
+                        Either::Left(_) if crate::format::now() >= due => {
+                            let tick = |_: &mut Self, cx: &mut Context<Self>| {
+                                crate::format::clock_ticked();
+                                cx.notify();
+                            };
+                            if this.update(cx, tick).is_err() {
+                                return;
+                            }
+                        }
+                        Either::Right((None, _)) => return,
+                        _ => {}
                     }
                 }
             })

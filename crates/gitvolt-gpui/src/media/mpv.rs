@@ -178,6 +178,16 @@ impl Lookup {
 }
 
 static LIBRARY: Mutex<Lookup> = Mutex::new(Lookup { found: None, asked: None });
+/// `found`, without `LIBRARY`'s lock, which a probe holds while a worker starts: a frame never waits on one.
+static FOUND: AtomicBool = AtomicBool::new(false);
+
+fn lookup(f: impl FnOnce(&mut Lookup) -> bool) -> bool {
+    let here = LIBRARY.lock().is_ok_and(|mut l| f(&mut l));
+    if here {
+        FOUND.store(true, Ordering::Relaxed);
+    }
+    here
+}
 
 fn ask_worker() -> bool {
     worker_command().is_ok_and(|c| probe(c, PATIENCE.load))
@@ -186,12 +196,12 @@ fn ask_worker() -> bool {
 /// Whether libmpv is here, for a video about to show: a worker's asked the first time (the app itself never loads it),
 /// and again if it wasn't found a few seconds ago or more. Blocks while one is asked: not on the UI thread.
 pub(crate) fn look() -> bool {
-    LIBRARY.lock().is_ok_and(|mut l| l.look(Instant::now(), ask_worker))
+    lookup(|l| l.look(Instant::now(), ask_worker))
 }
 
 /// The advice's Check again: a worker's asked now. Blocks: not on the UI thread.
 pub(crate) fn recheck_now() -> bool {
-    LIBRARY.lock().is_ok_and(|mut l| {
+    lookup(|l| {
         if l.found == Some(false) {
             l.found = None;
         }
@@ -201,13 +211,13 @@ pub(crate) fn recheck_now() -> bool {
 
 /// libmpv was looked for and found.
 pub(crate) fn found() -> bool {
-    LIBRARY.lock().is_ok_and(|l| l.found == Some(true))
+    FOUND.load(Ordering::Relaxed)
 }
 
 /// The window came to the front with the advice on screen: a worker's asked again, at most every few seconds. Whether
 /// it's here now. Blocks while one is asked: not on the UI thread.
 pub(crate) fn recheck() -> bool {
-    LIBRARY.lock().is_ok_and(|mut l| l.recheck(Instant::now(), ask_worker))
+    lookup(|l| l.recheck(Instant::now(), ask_worker))
 }
 
 /// A worker that only says whether libmpv loads, then is ended.

@@ -434,7 +434,7 @@ impl GitVolt {
         if (kind == ForgeKind::GitLab) != (sigil == Some('!')) {
             return;
         }
-        let root = p.web_url[..p.web_url.len().saturating_sub(p.path.len())].trim_end_matches('/').to_string();
+        let root = forge_root(&p.web_url, &p.path);
         let wanted = project.unwrap_or_else(|| p.path.clone());
         let forge = ProjectRemote { host: p.host.clone(), path: p.path.clone(), kind };
         let url = merge_request_url(&forge, Some(&wanted), number);
@@ -597,6 +597,11 @@ impl GitVolt {
     }
 }
 
+/// The forge's address above a project: its web URL less the project's path, cut on a character either way.
+fn forge_root(web_url: &str, path: &str) -> String {
+    web_url[..web_url.floor_char_boundary(web_url.len().saturating_sub(path.len()))].trim_end_matches('/').to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -670,6 +675,12 @@ mod tests {
             panic!()
         };
         assert_eq!(ref_path, ["main", "a.rs"]);
+    }
+
+    #[test]
+    fn a_web_url_that_does_not_end_with_its_path_is_cut_on_a_character() {
+        assert_eq!(forge_root("https://gitlab.example.com/g/p", "g/p"), "https://gitlab.example.com");
+        assert_eq!(forge_root("https://forge.example.com/é", "x"), "https://forge.example.com");
     }
 
     #[test]

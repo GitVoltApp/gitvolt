@@ -35,7 +35,9 @@ fn pos_on(diff: &DiffState, position: Point<Pixels>, side: Option<bool>, window:
     let n = if old_side { r.old } else { r.new }.or(r.old).unwrap_or(0);
     let breaks = diff.layout.breaks(old_side, n);
     let text = line.text.as_ref();
-    let part = (((y - diff.layout.offsets[row]) / crate::metrics::line_h()).max(0.) as usize).min(breaks.len());
+    // A relayout empties the layout until the next frame: a press or move in between has no place yet.
+    let top = diff.layout.offsets.get(row).copied()?;
+    let part = (((y - top) / crate::metrics::line_h()).max(0.) as usize).min(breaks.len());
     let from = if part == 0 { 0 } else { breaks[part - 1] as usize };
     let to = breaks.get(part).map_or(text.len(), |b| *b as usize);
     let indent =

@@ -372,7 +372,8 @@ impl DiffState {
         } else {
             let y = top + height / 2.;
             let row = self.layout.row_at(y);
-            let (from, to) = (self.layout.offsets[row], self.layout.offsets.get(row + 1).copied().unwrap_or(y));
+            let from = self.layout.offsets.get(row).copied().unwrap_or(0.);
+            let to = self.layout.offsets.get(row + 1).copied().unwrap_or(y);
             let r = self.rows.get(row);
             ScrollAnchor::Line {
                 new: r.and_then(|r| r.new),
@@ -407,8 +408,8 @@ impl DiffState {
                 let before = || self.rows.iter().rposition(|r| line(r).zip(want).is_some_and(|(b, a)| b <= a));
                 let row = exact.or_else(after).or_else(before).or(self.rows.len().checked_sub(1));
                 if let Some(row) = row {
-                    let (from, to) =
-                        (self.layout.offsets[row], self.layout.offsets.get(row + 1).copied().unwrap_or(0.));
+                    let from = self.layout.offsets.get(row).copied().unwrap_or(0.);
+                    let to = self.layout.offsets.get(row + 1).copied().unwrap_or(0.);
                     let y = from + if exact.is_some() { fraction * (to - from) } else { 0. };
                     self.scroll = (y - height / 2.).clamp(0., self.layout.max_scroll());
                 }

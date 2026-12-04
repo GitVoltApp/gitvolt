@@ -522,6 +522,30 @@ mod tests {
         v
     }
 
+    /// The forge or its remote gone mid-flow: the after-merge step ends, and can run again.
+    #[gpui::test]
+    fn an_after_merge_that_cannot_go_on_is_not_left_running(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let a = AfterMerge {
+            merged: mr(1, "a", "main", "merged", false),
+            next: mr(2, "b", "a", "open", true),
+            target: "main".into(),
+            retarget: false,
+            branches: vec!["b".into()],
+            drop_from: Vec::new(),
+        };
+        window
+            .update(&mut cx, |v, window, cx| {
+                let tab = v.tabs[0].id;
+                for kind in [None, Some(ForgeKind::GitLab)] {
+                    v.tabs[0].forge.kind = kind;
+                    v.stack_retarget_and_rebase(tab, a.clone(), crate::ui::arm::Origin::None, window, cx);
+                    assert!(v.tabs[0].forge.stack_running.is_empty(), "{kind:?}");
+                }
+            })
+            .unwrap();
+    }
+
     fn env(mrs: Vec<ForgeMr>, locals: &[&str], stack: Option<Vec<&str>>) -> StackEnv {
         let by: HashMap<String, ForgeMr> = mrs.into_iter().map(|m| (m.source_branch.clone(), m)).collect();
         let s = stack.map(|b| Stack {

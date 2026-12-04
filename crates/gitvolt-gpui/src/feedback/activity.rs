@@ -559,6 +559,8 @@ impl GitVolt {
 }
 
 const ACTIVITY_ID: &str = "activity-log";
+/// The server's lines drawn for an entry; it keeps them all (web: `MAX_RENDERED`).
+const MAX_RENDERED: usize = 2000;
 
 impl GitVolt {
     /// Cancels the queue's running op, drops an item, resumes or clears.
@@ -1041,8 +1043,12 @@ fn activity_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
                         .text_color(theme::text_secondary())
                         .child(format!("Server output ({lines} {})", if lines == 1 { "line" } else { "lines" })),
                 );
-                for l in &e.remote {
+                for l in e.remote.iter().take(MAX_RENDERED) {
                     detail = detail.child(mono().text_color(theme::text_normal()).child(l.text.clone()));
+                }
+                if e.remote.len() > MAX_RENDERED {
+                    let more = format!("… {} more lines", e.remote.len() - MAX_RENDERED);
+                    detail = detail.child(mono().text_color(theme::text_secondary()).child(more));
                 }
             }
             if !e.output.is_empty() {

@@ -102,11 +102,11 @@ impl GitVolt {
         cx: &mut Context<Self>,
     ) {
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
+        let Some(kind) = t.forge.kind else { return };
         // One at a time per merged MR/PR: the button stays enabled for its armed second click.
         if !t.forge.stack_running.insert(a.merged.number) {
             return;
         }
-        let Some(kind) = t.forge.kind else { return };
         let _ = window;
         if a.retarget {
             let next = mr_ref(kind, a.next.number);
@@ -138,7 +138,7 @@ impl GitVolt {
 
     fn stack_fetch_step(&mut self, tab: u32, a: AfterMerge, kind: ForgeKind, origin: Origin, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
-        let Some(remote) = t.forge.remote.clone() else { return };
+        let Some(remote) = t.forge.remote.clone() else { return self.stack_done(tab, a.merged.number) };
         let on_remote = t.remote_groups().into_iter().any(|(g, b)| g == remote && b.iter().any(|x| x.0 == a.target));
         let base =
             if on_remote { format!("refs/remotes/{remote}/{}", a.target) } else { format!("refs/heads/{}", a.target) };

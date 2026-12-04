@@ -24,7 +24,7 @@ use std::rc::Rc;
 fn default_submodule_path(url: &str) -> String {
     let s = url.trim().trim_end_matches(['/', '\\']);
     let last = s.rsplit(['/', '\\', ':']).next().unwrap_or_default();
-    if last.len() >= 4 && last[last.len() - 4..].eq_ignore_ascii_case(".git") {
+    if last.get(last.len().saturating_sub(4)..).is_some_and(|e| e.eq_ignore_ascii_case(".git")) {
         last[..last.len() - 4].to_string()
     } else {
         last.to_string()
@@ -629,6 +629,8 @@ mod tests {
     fn a_path_follows_the_url_and_stays_inside_the_repository() {
         assert_eq!(default_submodule_path("https://git.example.com/group/library.git"), "library");
         assert_eq!(default_submodule_path("git@example.com:group/lib/"), "lib");
+        assert_eq!(default_submodule_path("https://git.example.com/group/日本語"), "日本語");
+        assert_eq!(default_submodule_path("https://git.example.com/group/ü.GIT"), "ü");
         assert_eq!(submodule_path_error(""), Some("Enter a path for the submodule"));
         assert_eq!(submodule_path_error("/abs"), Some("A path inside the repository, not an absolute one"));
         assert_eq!(submodule_path_error("a/../b"), Some("A path inside the repository"));

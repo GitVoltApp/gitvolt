@@ -85,7 +85,12 @@ impl RepoChain {
 fn load_grammar(scope: &str) -> Option<&'static Value> {
     static LOADED: OnceLock<Mutex<HashMap<&'static str, &'static Value>>> = OnceLock::new();
     let lang = LANGS.iter().find(|l| l.scope == scope)?;
-    let mut loaded = LOADED.get_or_init(Default::default).lock().ok()?;
+    let all = LOADED.get_or_init(Default::default);
+    // Each grammar's put in whole, so one a panic left behind is sound.
+    let mut loaded = all.lock().unwrap_or_else(|e| {
+        all.clear_poison();
+        e.into_inner()
+    });
     if let Some(g) = loaded.get(lang.scope) {
         return Some(g);
     }

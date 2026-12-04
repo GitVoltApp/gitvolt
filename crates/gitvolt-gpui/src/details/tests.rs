@@ -191,6 +191,45 @@ fn view_all_shows_the_filter_row_and_typing_narrows_the_list(cx: &mut TestAppCon
     window.read_with(&cx, |v, _| assert_eq!(v.tabs[0].files.as_ref().unwrap().changes.len(), 1)).unwrap();
 }
 
+/// The ruler's slider is read when it renders and again when it paints; a scroll between them costs one frame more, not
+/// one a frame.
+#[gpui::test]
+fn the_ruler_asks_for_no_more_frames_once_its_list_stops(cx: &mut TestAppContext) {
+    let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
+    let paths: Vec<String> = (0..300).map(|i| format!("f{i:03}.rs")).collect();
+    window
+        .update(&mut cx, |v, _, cx| {
+            let tab = &mut v.tabs[0];
+            tab.selected = Some(0);
+            let mut list = files(&["f000.rs"]);
+            list.commit = Some("c1".into());
+            tab.files = Some(list);
+            v.toggle_all_files(cx);
+            let list = v.tabs[0].files.as_mut().unwrap();
+            list.tree = Some(paths.clone());
+            list.rebuild();
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    window
+        .update(&mut cx, |v, _, cx| {
+            let list = &v.tabs[0].files.as_ref().unwrap().list;
+            list.0.borrow().base_handle.set_offset(point(px(0.), px(-900.)));
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let frames: Vec<usize> = (0..4)
+        .map(|_| {
+            let n = cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+            n
+        })
+        .collect();
+    assert_eq!(frames[2..], [0, 0], "{frames:?}");
+}
+
 #[gpui::test]
 fn the_keyboard_moves_in_the_file_list_after_a_click_there(cx: &mut TestAppContext) {
     let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
@@ -286,6 +325,13 @@ fn the_tree_puts_folders_first_and_merges_a_folder_of_one_folder() {
             ("z.txt".to_string(), 0),
         ]
     );
+}
+
+#[test]
+fn a_tree_deeper_than_255_folders_stops_indenting() {
+    let files: Vec<FileChange> = (0..300).map(|i| change(&format!("{}f", "d/".repeat(i)))).collect();
+    let rows = list_rows(&files, ListMode::Tree, &HashSet::new());
+    assert_eq!(shown(&rows).iter().map(|r| r.1).max(), Some(u8::MAX));
 }
 
 #[test]

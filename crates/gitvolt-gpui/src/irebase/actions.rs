@@ -214,6 +214,7 @@ impl GitVolt {
         let Some(tab) = self.rebase_tab(repo) else { return };
         let restore = tab.rebase.as_mut().and_then(|s| {
             s.view_open = false;
+            s.add_branch = None;
             s.restore.take()
         });
         if let Some((sha, parent)) = restore {
@@ -348,24 +349,30 @@ impl GitVolt {
                     toast::Options { error: true, ..Default::default() },
                     cx,
                 ),
-                Ok(plan) => {
-                    if let Some(s) = this.rebase_tab(repo).and_then(|t| t.rebase.as_mut()) {
-                        let same_base = plan["baseOid"].as_str() == Some(s.state.base.oid.as_str());
-                        s.state = reload(&s.state, &plan);
-                        s.past.clear();
-                        s.future.clear();
-                        s.moved = None;
-                        if !same_base {
-                            s.prediction = PredictionView::default();
-                        }
-                    }
-                    this.rebase_changed(cx);
-                    cx.notify();
-                }
+                Ok(plan) => this.rebase_reloaded(repo, &plan, cx),
             })
             .ok();
         })
         .detach();
+    }
+
+    pub(super) fn rebase_reloaded(&mut self, repo: u32, plan: &Value, cx: &mut Context<Self>) {
+        if let Some(s) = self.rebase_tab(repo).and_then(|t| t.rebase.as_mut()) {
+            let same_base = plan["baseOid"].as_str() == Some(s.state.base.oid.as_str());
+            s.state = reload(&s.state, plan);
+            s.past.clear();
+            s.future.clear();
+            s.moved = None;
+            if !same_base {
+                s.prediction = PredictionView::default();
+            }
+            // A message open on a commit the new plan doesn't have can't be finished: it goes.
+            if s.editing.as_ref().is_some_and(|e| !s.state.rows.iter().any(|r| &r.oid == e)) {
+                s.editing = None;
+            }
+        }
+        self.rebase_changed(cx);
+        cx.notify();
     }
 
     /// Sets `oids`' action, from the dropdown or the keys: Reword opens its message at once, as does a Squash of the

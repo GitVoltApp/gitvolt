@@ -13,7 +13,11 @@ use serde_json::Value;
 
 fn bare_path(p: &str) -> String {
     let t = p.trim().trim_end_matches('/');
-    let t = if t.len() >= 4 && t[t.len() - 4..].eq_ignore_ascii_case(".git") { &t[..t.len() - 4] } else { t };
+    let t = if t.get(t.len().saturating_sub(4)..).is_some_and(|e| e.eq_ignore_ascii_case(".git")) {
+        &t[..t.len() - 4]
+    } else {
+        t
+    };
     t.to_lowercase()
 }
 
@@ -348,5 +352,17 @@ impl GitVolt {
                 weak.update(cx, |v, cx| v.open_create_worktree(kind, window, cx)).ok();
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn a_path_with_a_wide_character_at_its_end_is_compared_whole() {
+        assert_eq!(bare_path("Group/Project.git/"), "group/project");
+        assert_eq!(bare_path("group/ĉiuj"), "group/ĉiuj");
     }
 }

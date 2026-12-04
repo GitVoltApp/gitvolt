@@ -241,6 +241,8 @@ impl GitVolt {
         tab.find.older = None;
         tab.find.older_loading = false;
         tab.find.message = None;
+        // A path search still out answers an older query: it's dropped, and its spinner goes with it.
+        tab.find.path_pending = false;
         tab.find.seq += 1;
         let seq = tab.find.seq;
         if tab.diff.is_some() {
@@ -954,6 +956,20 @@ mod tests {
             .read_with(&cx, |v, _| {
                 assert!(!v.tabs[0].find.open);
                 assert_eq!(v.tabs[0].keys, crate::app::KeyArea::Graph);
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn typing_in_an_open_files_find_drops_the_path_searchs_spinner(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 3);
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.tabs[0].find.path_pending = true;
+                v.tabs[0].diff = Some(crate::diff::view::DiffState::new(crate::details::file_at_commit("a.rs", "c")));
+                let id = v.tabs[0].id;
+                v.find_changed(id, cx);
+                assert!(!v.tabs[0].find.path_pending);
             })
             .unwrap();
     }

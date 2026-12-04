@@ -171,11 +171,12 @@ impl GitVolt {
                 let ctx = self.tabs.iter().find(|t| t.id == repo).map(Tab::write_target);
                 if let (Some(ssh), Some(ctx)) = (crate::write::ssh_switches(&e), ctx.clone()) {
                     switched.extend(ssh.iter().cloned());
-                    let (r, k) = (remote.clone(), key.clone());
+                    let (r, k, k2) = (remote.clone(), key.clone(), key.clone());
                     self.switch_to_ssh(
                         &ctx,
                         ssh,
                         move |this, cx| this.fetch_now(repo, background, r.clone(), k.clone(), switched.clone(), cx),
+                        move |this, _| this.end_once(repo, &k2),
                         cx,
                     );
                     return;

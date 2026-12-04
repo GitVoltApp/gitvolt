@@ -175,7 +175,7 @@ fn add_rows(
             lines,
         });
         if !closed {
-            add_rows(child, &path, depth + 1, files, collapsed, scope, offset, out);
+            add_rows(child, &path, depth.saturating_add(1), files, collapsed, scope, offset, out);
         }
     }
     for &index in &node.files {

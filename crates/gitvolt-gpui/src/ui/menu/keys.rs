@@ -78,7 +78,7 @@ pub(in crate::ui) fn on_key(k: &Keystroke, window: &mut Window, cx: &mut App) {
     match k.key.as_str() {
         "down" => move_to(step(&rows, active, true), window, cx),
         "up" => move_to(step(&rows, active, false), window, cx),
-        "home" => move_to(step(&rows, rows.len() - 1, true), window, cx),
+        "home" => move_to(step(&rows, rows.len().saturating_sub(1), true), window, cx),
         "end" => move_to(step(&rows, 0, false), window, cx),
         "right" => {
             if matches!(rows.get(active), Some(MenuRow::Submenu { .. })) {

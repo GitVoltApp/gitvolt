@@ -9,6 +9,7 @@ use crate::diff::view::{DiffState, Notice, ViewKind};
 use crate::model::SHORT_SHA;
 use gitvolt_core::api::Request;
 use gitvolt_core::diff::DiffSpec;
+use gitvolt_core::error::GbError;
 use gpui::prelude::*;
 use gpui::*;
 use serde_json::{Value, json};
@@ -224,6 +225,8 @@ pub(crate) struct FileHistory {
     seek: Option<(String, u32)>,
     /// A newer open or row replaces what an older read was going to show.
     generation: u64,
+    /// The same for a page: a row picked meanwhile doesn't drop it.
+    page: u64,
 }
 
 impl FileHistory {
@@ -256,6 +259,7 @@ impl FileHistory {
             saved,
             seek: None,
             generation: 0,
+            page: 0,
         }
     }
 
@@ -395,7 +399,7 @@ impl GitVolt {
             let saved = DiffState::carrying(file, tab.diff.as_ref().or(open.saved.as_ref()));
             let mut next = FileHistory::new(start, open.blame_on, open.view, Some(saved));
             next.list_w = open.list_w;
-            next.generation = open.generation + 1;
+            (next.generation, next.page) = (open.generation + 1, open.page + 1);
             let (repo, was) = (tab.id, tab.history.replace(next));
             if let Some(was) = was {
                 self.close_history_walk(repo, &was);
@@ -433,7 +437,7 @@ impl GitVolt {
         next.list_w = list_w;
         if let Some(was) = tab.history.as_ref() {
             next.list_w = was.list_w;
-            next.generation = was.generation + 1;
+            (next.generation, next.page) = (was.generation + 1, was.page + 1);
         }
         tab.keys = KeyArea::History;
         tab.sidebar_open = false;
@@ -514,8 +518,8 @@ impl GitVolt {
         }
         h.loading = true;
         h.error = None;
-        h.generation += 1;
-        let generation = h.generation;
+        h.page += 1;
+        let page = h.page;
         let (worktree, path, rev, skip) = (h.worktree.clone(), h.path.to_string(), h.rev.clone(), h.rows.len() as u32);
         let api = self.api.clone();
         let read = self.rt.spawn(async move {
@@ -530,34 +534,31 @@ impl GitVolt {
             .await
         });
         cx.spawn(async move |this, cx| {
-            let result = read.await;
-            this.update(cx, |this, cx| {
-                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
-                let Some(h) = tab.history.as_mut().filter(|h| h.generation == generation) else { return };
-                let had = h.selected.clone();
-                match result {
-                    Ok(Ok(v)) => {
-                        let (rows, more) = rows_of(&v);
-                        h.with_page(rows, more);
-                    }
-                    Ok(Err(e)) => {
-                        h.loading = false;
-                        h.error = Some(e.message.into());
-                    }
-                    Err(e) => {
-                        h.loading = false;
-                        h.error = Some(e.to_string().into());
-                    }
-                }
-                if h.selected != had {
-                    this.show_history_row(cx);
-                }
-                this.continue_seek(cx);
-                cx.notify();
-            })
-            .ok();
+            let result = read.await.unwrap_or_else(|e| Err(GbError::other(e.to_string())));
+            this.update(cx, |this, cx| this.history_page_in(repo, page, result, cx)).ok();
         })
         .detach();
+    }
+
+    fn history_page_in(&mut self, repo: u32, page: u64, result: Result<Value, GbError>, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        let Some(h) = tab.history.as_mut().filter(|h| h.page == page) else { return };
+        let had = h.selected.clone();
+        match result {
+            Ok(v) => {
+                let (rows, more) = rows_of(&v);
+                h.with_page(rows, more);
+            }
+            Err(e) => {
+                h.loading = false;
+                h.error = Some(e.message.into());
+            }
+        }
+        if h.selected != had {
+            self.show_history_row(cx);
+        }
+        self.continue_seek(cx);
+        cx.notify();
     }
 
     /// Selects a row of the list.

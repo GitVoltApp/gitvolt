@@ -76,6 +76,28 @@ fn a_click_or_an_arrow_picks_a_commit_and_esc_gives_back_the_open_file(cx: &mut 
 }
 
 #[gpui::test]
+fn a_page_that_lands_after_a_row_was_picked_is_kept(cx: &mut TestAppContext) {
+    let (window, mut cx, _runtime) = with_rows(cx, 1);
+    window
+        .update(&mut cx, |v, _, cx| {
+            opened(v, cx, false);
+            let h = v.tabs[0].history.as_mut().unwrap();
+            (h.more, h.loading, h.page) = (true, true, 7);
+            v.step_history(true, cx);
+            v.history_page_in(
+                v.tabs[0].id,
+                7,
+                Ok(json!({ "rows": [{ "sha": "dd", "status": "M" }], "more": true })),
+                cx,
+            );
+            let h = v.tabs[0].history.as_ref().unwrap();
+            assert_eq!((h.rows.len(), h.loading), (4, false));
+            assert_eq!(h.selected.as_deref(), Some("bb"));
+        })
+        .unwrap();
+}
+
+#[gpui::test]
 fn a_click_on_a_blame_group_picks_its_commit_and_the_toggle_hides_the_strip(cx: &mut TestAppContext) {
     let (window, mut cx, _runtime) = with_rows(cx, 1);
     window

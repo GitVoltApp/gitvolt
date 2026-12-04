@@ -466,6 +466,16 @@ mod tests {
     }
 
     #[test]
+    fn a_woff_of_4096_empty_tables_is_rebuilt_without_overflowing() {
+        let mut w = b"wOFF\0\x01\0\0".to_vec();
+        w.resize(44, 0);
+        w[12..14].copy_from_slice(&4096u16.to_be_bytes());
+        w.resize(44 + 4096 * 20, 0);
+        let sfnt = sfnt_of(&w).unwrap();
+        assert_eq!(sfnt[4..6], 4096u16.to_be_bytes());
+    }
+
+    #[test]
     fn the_samples_lay_out_as_the_web_measures_them() {
         // JetBrains Mono's metrics, in a 536 px pane: the reference's rows and cells.
         let (lines, top, (_, cell_w, cell_h, per), h) = sample_layout(1.02, 0.3, 536.);

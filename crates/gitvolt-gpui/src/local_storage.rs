@@ -152,6 +152,10 @@ fn import(stored: &BTreeMap<String, String>, layout: &mut Value, drafts: &mut Va
             at[k] = v;
         }
     };
+    // `[k] = v` panics on a value that isn't an object (or null): a hand-edited file must not stop the app starting.
+    if !layout.is_object() {
+        *layout = json!({});
+    }
     let prefs = &mut layout["prefs"];
     if let Some(z) = text("gitvolt.zoom.v1").and_then(|s| s.trim().parse::<u64>().ok()) {
         set(prefs, "zoom", json!(z));
@@ -191,6 +195,9 @@ fn import(stored: &BTreeMap<String, String>, layout: &mut Value, drafts: &mut Va
     }
     // 1.x's `savedAt` is in milliseconds; 2.0's in seconds.
     if let Some(Value::Object(mrs)) = json("gitvolt.mrDrafts.v1") {
+        if !prefs.is_object() {
+            *prefs = json!({});
+        }
         if !prefs["mrDrafts"].is_object() {
             prefs["mrDrafts"] = json!({});
         }
@@ -378,5 +385,16 @@ mod tests {
         assert_eq!(drafts["/repos/quay"], json!({ "summary": "Fix the gate", "description": "Why the gate\nstuck." }));
         assert_eq!(drafts["/repos/quay-wt"]["summary"], "2.0's");
         assert_eq!(drafts[crate::wip::drafts::ASIDES_KEY]["/repos/quay"]["applied"]["summary"], "m");
+    }
+
+    #[test]
+    fn a_layout_that_is_not_an_object_is_started_afresh() {
+        let stored: BTreeMap<String, String> =
+            [("gitvolt.mrDrafts.v1".to_string(), "{\"/repos/quay\\u0000topic\":{\"title\":\"Gate\"}}".to_string())]
+                .into();
+        for (mut layout, mut drafts) in [(json!([1]), json!(2)), (json!({ "prefs": 3 }), json!(null))] {
+            import(&stored, &mut layout, &mut drafts);
+            assert_eq!(layout["prefs"]["mrDrafts"]["/repos/quay\0topic"]["title"], "Gate");
+        }
     }
 }
