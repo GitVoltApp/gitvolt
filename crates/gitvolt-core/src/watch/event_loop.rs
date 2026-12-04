@@ -1,21 +1,22 @@
 //! The watch loop: it sets up the watches (`launch`), gathers events into debounced batches
 //! (`gather`, `Batch`), takes each one (`handle`), and reads the worktrees' status again.
 
+use super::budget::Lease;
 use super::classify::{WatchedWorktree, classify, is_lock, relevant};
-use super::git_state::{GitState, IndexStat, changed_kinds, git_state, index_stat, moved_tips};
+use super::git_state::{GitState, changed_kinds, git_state, moved_tips};
 use super::lists::untracked_counts;
-use super::plan::{WatchPlan, Watches, plan_capped, untracked_dirs};
+use super::plan::{TrackedDirs, WatchPlan, Watches, plan_capped, untracked_dirs};
 use super::{AbsorbedRead, Backend, DEBOUNCE, Handles, MAX_WAIT, Shared, Tuning, WatchSpec};
 use crate::diff::wip_lists;
 use crate::error::{GbError, GbErrorKind};
 use crate::events::{AppEvent, ChangeKind, EventBus};
 use crate::git::GitCli;
-use crate::snapshot::{WipCache, WipEntry, WipLists};
-use crate::status::parse_porcelain_v2;
+use crate::snapshot::{WipCache, WipLists};
+use crate::status::{FileStat, file_stat};
 use crate::worktree::{Worktree, list_worktrees};
 use notify::Watcher;
 use notify::event::{EventKind, ModifyKind, RemoveKind, RenameMode};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -211,11 +212,20 @@ pub(super) fn launch(
     };
     let w = Backend::new(handler, notify::Config::default())
         .map_err(|e| GbError::new(GbErrorKind::Io, format!("file watcher: {e}")))?;
-    let base = plan_capped(&spec.common_dir, &spec.worktrees, tuning.max_flat);
-    let mut watches = Watches { w, applied: WatchPlan::default(), max: tuning.max_watches, full: false };
+    let mut lease = Lease::default();
+    let cap = tuning.max_flat.min(lease.available());
+    let mut tracked = TrackedDirs::new();
+    let shown = shown_worktree(&wip, &spec);
+    let base = plan_capped(&spec.common_dir, &shown_first(&spec.worktrees, &shown), cap, &mut tracked);
+    let mut watches =
+        Watches { w, applied: WatchPlan::default(), max: tuning.max_watches, full: false, limited: BTreeSet::new() };
     watches.sync(&base);
-    let truncated = if base.truncated {
-        format!(", truncated at {} (changes in the rest are missed)", tuning.max_flat)
+    lease.hold(watches.applied.len());
+    let truncated = if base.truncated() {
+        format!(
+            ", {} of them past the budget of {cap} folders (changes there may be missed, so their status is re-read)",
+            base.partial.len()
+        )
     } else {
         String::new()
     };
@@ -228,12 +238,15 @@ pub(super) fn launch(
     );
     h.shared.watches.store(watches.applied.len(), Ordering::SeqCst);
     *h.shared.layout.lock().expect("layout poisoned") = (spec.common_dir.clone(), spec.worktrees.clone());
-    let git = git_state(&spec.common_dir, &spec.worktrees);
+    let git = git_state(&spec.common_dir, &spec.worktrees, &h.shared.file_digests);
     let armed = wip.now();
     let state = Loop {
         armed,
-        truncated: base.truncated,
+        partial: base.partial.clone(),
         base,
+        rewatch_due: true,
+        tracked,
+        lease,
         watches,
         untracked: HashMap::new(),
         digests: HashMap::new(),
@@ -247,7 +260,9 @@ pub(super) fn launch(
         tuning,
         inject: h.tx,
         quiet_until: Instant::now(),
-        trusted: false,
+        whole: BTreeSet::new(),
+        unconfirmed: HashMap::new(),
+        trust_set: false,
         deferred: HashMap::new(),
         runs: HashMap::new(),
         indexes: HashMap::new(),
@@ -260,13 +275,33 @@ pub(super) fn launch(
     Ok(())
 }
 
+/// The worktree the tab shows (the last graph's `active`, else the one opened).
+fn shown_worktree(wip: &WipCache, spec: &WatchSpec) -> PathBuf {
+    wip.active()
+        .unwrap_or_else(|| crate::platform::fs::canonicalize(&spec.workdir).unwrap_or_else(|_| spec.workdir.clone()))
+}
+
+/// `worktrees`, `shown` first: what the watch budget is given to first.
+fn shown_first(worktrees: &[WatchedWorktree], shown: &Path) -> Vec<WatchedWorktree> {
+    let mut ordered = worktrees.to_vec();
+    ordered.sort_by_key(|w| w.root != shown);
+    ordered
+}
+
 struct Loop {
     spec: WatchSpec,
     watches: Watches,
     /// The tracked-directory plan, recomputed after HEAD, index or worktree-list changes.
     base: WatchPlan,
-    /// The last `rewatch` left directories out.
-    truncated: bool,
+    /// What `base` was planned from: each worktree's tracked directories, by its index's stat.
+    tracked: TrackedDirs,
+    /// The worktrees the last `rewatch` left directories of out.
+    partial: BTreeSet<PathBuf>,
+    /// The plan or the untracked directories changed (or a planned folder was missing) since
+    /// the last `rewatch`.
+    rewatch_due: bool,
+    /// This repository's part of the watch budget.
+    lease: Lease,
     /// Per worktree root: the directories holding untracked files, from its last status.
     untracked: HashMap<PathBuf, BTreeSet<PathBuf>>,
     /// Per worktree root: the digest of this watcher's own last status read. Changes are judged
@@ -282,8 +317,14 @@ struct Loop {
     inject: mpsc::UnboundedSender<notify::Event>,
     /// An overflow before this is the watcher's own doing (its status reads open every file).
     quiet_until: Instant,
-    /// The last `update_trust` found the watch whole (not degraded).
-    trusted: bool,
+    /// The worktrees the last `update_trust` found whole (none of their folders left out).
+    whole: BTreeSet<PathBuf>,
+    /// Worktrees whose folders all became watched after the first pass: a change in one that
+    /// wasn't watched may have gone unseen, so each is covered only once a status read stamped
+    /// above this (`WipCache::now` then) is in.
+    unconfirmed: HashMap<PathBuf, u64>,
+    /// `update_trust` ran (after the first pass, whose reads started once the watches were in).
+    trust_set: bool,
     /// Per worktree root: file changes held back (`schedule`).
     deferred: HashMap<PathBuf, Deferred>,
     /// Per worktree root: its last status read.
@@ -293,7 +334,7 @@ struct Loop {
     indexes: HashMap<PathBuf, u64>,
     /// Per worktree root: its index file's stat just before its last status read, for `recheck`
     /// (which reads the entries only when this moved).
-    index_stats: HashMap<PathBuf, Option<IndexStat>>,
+    index_stats: HashMap<PathBuf, Option<FileStat>>,
     /// When the last full rescan (lost events) ran.
     last_rescan: Option<Instant>,
     /// A rescan held back until `RESCAN_INTERVAL` after the last one: when, and what lost events.
@@ -378,7 +419,7 @@ impl Loop {
                 replies.push(reply);
             }
             batch.recheck = !replies.is_empty();
-            self.drop_refresh_writes(&mut batch);
+            self.drop_refresh_writes(&mut batch).await;
             self.drop_ignored(&mut batch).await;
             self.schedule(&mut batch);
             if batch.is_empty() {
@@ -415,15 +456,28 @@ impl Loop {
 
     /// The worktree the tab shows (the last graph's `active`, else the one opened).
     fn active(&self) -> PathBuf {
-        self.wip.active().unwrap_or_else(|| {
-            crate::platform::fs::canonicalize(&self.spec.workdir).unwrap_or_else(|_| self.spec.workdir.clone())
-        })
+        shown_worktree(&self.wip, &self.spec)
+    }
+
+    /// How many folders this repository may watch now.
+    fn cap(&self) -> usize {
+        self.tuning.max_flat.min(self.lease.available())
+    }
+
+    /// `root`'s untracked directories are `dirs` now.
+    fn set_untracked(&mut self, root: &Path, dirs: BTreeSet<PathBuf>) {
+        if self.untracked.get(root) != Some(&dirs) {
+            self.untracked.insert(root.to_path_buf(), dirs);
+            self.rewatch_due = true;
+        }
     }
 
     /// `absorbed`: what `take_absorbed` found for it.
     async fn handle(&mut self, batch: Batch, absorbed: (bool, HashMap<PathBuf, AbsorbedRead>)) {
         let (rebased, reads) = absorbed;
-        self.watches.forget(batch.gone.iter().chain(&batch.vanished));
+        if self.watches.forget(batch.gone.iter().chain(&batch.vanished)) {
+            self.rewatch_due = true;
+        }
         let mut kinds = batch.kinds;
         let mut status = batch.status;
         let mut topology = BTreeSet::new();
@@ -451,8 +505,8 @@ impl Loop {
         let git_kinds = [ChangeKind::Refs, ChangeKind::Head, ChangeKind::Stash, ChangeKind::Config, ChangeKind::State];
         let mut next = None;
         if batch.overflow || batch.recheck || rebased || git_kinds.iter().any(|k| kinds.contains(k)) {
-            let (c, w) = (self.spec.common_dir.clone(), self.spec.worktrees.clone());
-            next = tokio::task::spawn_blocking(move || git_state(&c, &w)).await.ok();
+            let (c, w, shared) = (self.spec.common_dir.clone(), self.spec.worktrees.clone(), self.shared.clone());
+            next = tokio::task::spawn_blocking(move || git_state(&c, &w, &shared.file_digests)).await.ok();
         }
         // A commit, reset or pull on a checked-out branch (with the git CLI, say) moves the commit
         // its worktree's status compares with, though neither its HEAD nor its index entries
@@ -494,7 +548,8 @@ impl Loop {
             for (root, read) in reads {
                 let last = batch.arrived.get(&root).max(batch.indexed.get(&root));
                 if last.is_some_and(|at| *at < read.started) && status.remove(&root) {
-                    self.untracked.insert(root.clone(), untracked_dirs(&root, &read.raw));
+                    let dirs = untracked_dirs(&root, &read.parsed.entries);
+                    self.set_untracked(&root, dirs);
                 }
             }
         }
@@ -533,12 +588,11 @@ impl Loop {
         let Some(file) = self.spec.worktrees.iter().find(|w| w.root == root).map(|w| w.git_dir.join("index")) else {
             return false;
         };
-        let stat = index_stat(&file);
+        let stat = file_stat(&file);
         if self.index_stats.get(root).is_some_and(|s| *s == stat) {
             return false;
         }
-        let r = root.to_path_buf();
-        let digest = tokio::task::spawn_blocking(move || crate::status::index_digest(&r)).await.ok().flatten();
+        let digest = self.wip.index_digests.read(root).await;
         let moved = digest != self.indexes.get(root).copied();
         // Kept only when the entries match: else the status read that follows notes both (it
         // may be skipped, the index locked, and the next check must still see the change).
@@ -573,6 +627,7 @@ impl Loop {
             tracing::info!("the worktree directory {} was removed: no longer watching it", v.display());
             self.digests.remove(v);
             self.untracked.remove(v);
+            self.rewatch_due = true;
         }
         self.spec.worktrees.retain(|w| !gone.contains(&w.root));
         self.replan().await;
@@ -599,6 +654,7 @@ impl Loop {
         for r in &removed {
             self.digests.remove(r);
             self.untracked.remove(r);
+            self.rewatch_due = true;
         }
         self.spec.worktrees = next;
         *self.shared.layout.lock().expect("layout poisoned") =
@@ -607,10 +663,22 @@ impl Loop {
         (added, removed)
     }
 
+    /// Plans the watches again, reading only the indexes that changed (`TrackedDirs`).
     async fn replan(&mut self) {
-        let (c, w, cap) = (self.spec.common_dir.clone(), self.spec.worktrees.clone(), self.tuning.max_flat);
-        if let Ok(next) = tokio::task::spawn_blocking(move || plan_capped(&c, &w, cap)).await {
+        let (c, w, cap) = (self.spec.common_dir.clone(), shown_first(&self.spec.worktrees, &self.active()), self.cap());
+        let mut tracked = std::mem::take(&mut self.tracked);
+        let Ok((next, tracked)) = tokio::task::spawn_blocking(move || {
+            let next = plan_capped(&c, &w, cap, &mut tracked);
+            (next, tracked)
+        })
+        .await
+        else {
+            return;
+        };
+        self.tracked = tracked;
+        if next != self.base {
             self.base = next;
+            self.rewatch_due = true;
         }
     }
 
@@ -638,15 +706,15 @@ impl Loop {
         }
         let active = self.active();
         // Before the reads: an index written after this is a change to `recheck`.
-        let stats: HashMap<PathBuf, Option<IndexStat>> = self
+        let stats: HashMap<PathBuf, Option<FileStat>> = self
             .spec
             .worktrees
             .iter()
             .filter(|w| roots.contains(&w.root))
-            .map(|w| (w.root.clone(), index_stat(&w.git_dir.join("index"))))
+            .map(|w| (w.root.clone(), file_stat(&w.git_dir.join("index"))))
             .collect();
-        let (cli, wip, handle, fail, active, armed) =
-            (&self.cli, &self.wip, &self.spec.handle, &self.tuning.fail_lists, &active, self.armed);
+        let (cli, wip, handle, fail, active, armed, partial) =
+            (&self.cli, &self.wip, &self.spec.handle, &self.tuning.fail_lists, &active, self.armed, &self.partial);
         let reads = roots
             .iter()
             .filter(|root| {
@@ -666,21 +734,22 @@ impl Loop {
                 let mut lists = None;
                 // Stale lists of a worktree nobody reads: dropped, not recomputed.
                 let mut unread = false;
-                if let Ok(crate::status::StatusRead { stamp, raw, .. }) = &res
+                if let Ok(crate::status::StatusRead { stamp, parsed, .. }) = &res
                     && !first
                 {
-                    let digest = WipEntry::from_raw(raw).digest;
-                    let entries = parse_porcelain_v2(raw);
+                    let digest = parsed.entry.digest;
                     let prev = wip.lists(root);
                     let touched = touched.get(root);
                     let written = touched.is_some_and(|t| {
-                        entries
+                        parsed
+                            .entries
                             .iter()
                             .any(|e| t.contains(&e.path) || e.orig_path.as_ref().is_some_and(|o| t.contains(o)))
                     });
                     // Kept for the shown worktree (its WIP row selects at once), and for another one
                     // only while its lists are read (its WIP row selected): the others get counts.
-                    let wanted = root == active || wip.served(root);
+                    // None for a worktree some of whose folders aren't watched: never served.
+                    let wanted = (root == active || wip.served(root)) && !partial.contains(root);
                     let stale = relist || written || prev.as_ref().is_none_or(|p| p.digest != digest);
                     if stale && !wanted {
                         unread = prev.is_some();
@@ -693,7 +762,7 @@ impl Loop {
                         let res = if fail.as_ref().is_some_and(|f| f.load(Ordering::SeqCst)) {
                             Err(GbError::other("test: WIP lists fail"))
                         } else {
-                            wip_lists(handle, cli, root, entries, &reuse, permit.as_ref()).await
+                            wip_lists(handle, cli, root, parsed.entries.clone(), &reuse, permit.as_ref()).await
                         };
                         lists = Some(res.map(|(staged, unstaged)| {
                             (prev.map(|p| p.version), WipLists::new(*stamp, digest, staged, unstaged))
@@ -705,13 +774,16 @@ impl Loop {
         let mut changed = BTreeSet::new();
         for (root, res, lists, unread) in futures_util::future::join_all(reads).await {
             match res {
-                Ok(crate::status::StatusRead { raw, index, before, .. }) => {
+                Ok(crate::status::StatusRead { stamp, parsed, index, before }) => {
+                    if self.unconfirmed.get(root).is_some_and(|since| stamp > *since) {
+                        self.unconfirmed.remove(root);
+                    }
                     match index {
                         Some(d) => self.indexes.insert(root.clone(), d),
                         None => self.indexes.remove(root),
                     };
                     self.index_stats.insert(root.clone(), stats.get(root).copied().flatten());
-                    let entry = WipEntry::from_raw(&raw);
+                    let entry = parsed.entry;
                     let differs = if first {
                         before.is_some_and(|b| b.digest != entry.digest)
                     } else {
@@ -747,7 +819,7 @@ impl Loop {
                         changed.insert(root.display().to_string());
                     }
                     self.digests.insert(root.clone(), entry.digest);
-                    self.untracked.insert(root.clone(), untracked_dirs(root, &raw));
+                    self.set_untracked(root, untracked_dirs(root, &parsed.entries));
                 }
                 Err(e) if still_a_worktree(root) => tracing::warn!("status failed for {}: {e}", root.display()),
                 Err(e) => tracing::debug!("{} stopped being a worktree during its status: {e}", root.display()),
@@ -761,53 +833,91 @@ impl Loop {
     }
 
     /// Brings the watches in line with `base` plus the untracked directories (those not already
-    /// under a recursive watch), up to the flat-watch cap.
+    /// under a recursive watch), within the budget, the shown worktree's first. Only when either
+    /// changed since (or a planned folder was missing then: it may be back).
     fn rewatch(&mut self) {
+        if !self.rewatch_due {
+            return;
+        }
         let mut next = self.base.clone();
-        let current: HashSet<PathBuf> = self.roots().collect();
-        'dirs: for (root, dirs) in &self.untracked {
-            if !current.contains(root) {
-                continue;
-            }
-            for d in dirs {
+        let cap = self.cap();
+        let active = self.active();
+        let mut roots: Vec<&PathBuf> =
+            self.untracked.keys().filter(|r| self.spec.worktrees.iter().any(|w| w.root == **r)).collect();
+        roots.sort_by_key(|r| (**r != active, *r));
+        for root in roots {
+            for d in &self.untracked[root] {
                 if next.flat.contains(d) || next.recursive.iter().any(|r| d.starts_with(r)) {
                     continue;
                 }
-                if next.flat.len() >= self.tuning.max_flat {
-                    next.truncated = true;
-                    break 'dirs;
+                if next.flat.len() >= cap {
+                    next.partial.insert(root.clone());
+                    break;
                 }
                 next.flat.insert(d.clone());
             }
         }
-        self.truncated = next.truncated;
         self.watches.sync(&next);
+        self.lease.hold(self.watches.applied.len());
         self.shared.watches.store(self.watches.applied.len(), Ordering::SeqCst);
+        self.rewatch_due = !self.watches.full && self.watches.applied.len() < next.len();
+        let mut partial = next.partial;
+        // Past inotify's own limit: the worktrees of the folders it couldn't watch, or all of
+        // them if it was one of the repository's own (refs, HEADs, the index).
+        for p in &self.watches.limited {
+            let git =
+                p.starts_with(&self.spec.common_dir) || self.spec.worktrees.iter().any(|w| p.starts_with(&w.git_dir));
+            let owner =
+                self.spec.worktrees.iter().filter(|w| p.starts_with(&w.root)).max_by_key(|w| w.root.as_os_str().len());
+            match owner {
+                Some(w) if !git => {
+                    partial.insert(w.root.clone());
+                }
+                _ => {
+                    partial.extend(self.roots());
+                    break;
+                }
+            }
+        }
+        self.partial = partial;
     }
 
-    /// Covers the current worktrees in the status cache, or withdraws coverage while degraded
-    /// (or stopped). Becoming degraded reports every worktree changed, so the UI drops the WIP
-    /// lists it held: changes may now go unseen.
+    /// Covers the worktrees whose folders are all watched in the status cache (none while
+    /// events were lost, or once stopped). A worktree that stops being covered is reported
+    /// changed, so the UI drops the WIP lists it held: changes there may now go unseen. One that
+    /// becomes whole is read again at once, and covered once that's in (`unconfirmed`).
     fn update_trust(&mut self) {
-        let degraded = self.watches.full || self.truncated;
-        self.shared.degraded.store(degraded, Ordering::SeqCst);
+        let roots: BTreeSet<PathBuf> = self.roots().collect();
+        let whole: BTreeSet<PathBuf> =
+            if self.stop.is_cancelled() { BTreeSet::new() } else { roots.difference(&self.partial).cloned().collect() };
+        self.shared.degraded.store(whole.len() < roots.len(), Ordering::SeqCst);
+        if self.trust_set {
+            let now = self.wip.now();
+            for root in whole.difference(&self.whole) {
+                if self.unconfirmed.insert(root.clone(), now).is_none() {
+                    let due = Instant::now();
+                    self.deferred.entry(root.clone()).or_insert(Deferred { due, touched: BTreeSet::new() }).due = due;
+                }
+            }
+        }
+        self.trust_set = true;
+        self.unconfirmed.retain(|root, _| whole.contains(root));
         // A held rescan withdraws the coverage until it runs, without a report: it reports what
         // it finds.
         let lost = self.held_rescan.is_some();
         self.shared.lost.store(lost, Ordering::SeqCst);
-        let whole = !degraded && !self.stop.is_cancelled();
-        if whole && !lost {
-            self.wip.cover(self.shared.serial, self.roots().collect());
-        } else {
+        if lost || self.stop.is_cancelled() {
             self.wip.uncover(self.shared.serial);
-            if self.trusted && !whole {
-                self.emit(
-                    BTreeSet::from([ChangeKind::Worktree, ChangeKind::Index]),
-                    self.roots().map(|r| r.display().to_string()).collect(),
-                );
-            }
+        } else {
+            let covered = whole.iter().filter(|r| !self.unconfirmed.contains_key(*r)).cloned().collect();
+            self.wip.cover(self.shared.serial, covered);
         }
-        self.trusted = whole;
+        let dropped: BTreeSet<String> =
+            self.whole.difference(&whole).filter(|r| roots.contains(*r)).map(|r| r.display().to_string()).collect();
+        if !dropped.is_empty() {
+            self.emit(BTreeSet::from([ChangeKind::Worktree, ChangeKind::Index]), dropped);
+        }
+        self.whole = whole;
     }
 
     /// `repoChanged`, minus `worktree`/`index` unless some worktree's status changed. Nothing is

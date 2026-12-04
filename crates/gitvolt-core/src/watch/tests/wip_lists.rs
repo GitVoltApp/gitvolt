@@ -203,10 +203,11 @@ async fn unwatched_or_degraded_lists_are_read_on_request_without_a_version() {
     assert!(list.get("version").is_none(), "degraded: no version");
 }
 
-/// A watch that becomes degraded (here: new untracked folders past the flat-watch cap)
-/// reports every worktree changed, with no versions, so the UI drops what it held.
+/// A worktree whose new untracked folders don't all fit the flat-watch cap stops being cached:
+/// it's reported changed, with no version, so the UI drops what it held. The other worktree
+/// stays cached.
 #[tokio::test(flavor = "multi_thread")]
-async fn becoming_degraded_reports_every_worktree() {
+async fn a_worktree_past_the_cap_is_reported_and_no_longer_cached() {
     let r = TestRepo::new();
     fixtures::basic(&r);
     let roots = [canonical(r.path()), canonical(&r.root().join("wt-hotfix"))];
@@ -219,24 +220,32 @@ async fn becoming_degraded_reports_every_worktree() {
         plan(&spec.common_dir, &spec.worktrees).flat.len() + 2
     };
     let (api, id, mut rx) = watched_tuned(&r, Tuning { max_flat: cap, ..Default::default() }).await;
-    assert!(api.status_is_watched(id));
+    let wip = api.handle(id).unwrap().wip.clone();
+    assert!(roots.iter().all(|r| wip.covered(Path::new(r))));
     for i in 0..5 {
         r.write(&format!("new{i}/x.txt"), "x\n");
     }
-    let (worktrees, versions) = tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if let Ok(AppEvent::RepoChanged { worktrees, versions, .. }) = rx.recv().await
-                && worktrees.len() == 2
+                && worktrees == [roots[0].clone()]
+                && versions.is_empty()
             {
-                return (worktrees, versions);
+                return;
             }
         }
     })
     .await
-    .expect("every worktree reported");
-    assert!(!api.status_is_watched(id));
-    assert_eq!(worktrees.into_iter().collect::<BTreeSet<_>>(), roots.into_iter().collect());
-    assert!(versions.is_empty());
+    .expect("the worktree reported, with no version");
+    // The report may be the read's own (it found no lists to keep): the coverage goes just after.
+    for _ in 0..100 {
+        if !wip.covered(Path::new(&roots[0])) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(api.status_is_watched(id));
+    assert!(!wip.covered(Path::new(&roots[0])) && wip.covered(Path::new(&roots[1])));
 }
 
 /// A worktree being removed (`git worktree remove` deletes its `.git` first) changes while

@@ -5,8 +5,8 @@ use crate::diff::wip_lists;
 use crate::error::GbError;
 use crate::git::GitCli;
 use crate::payload::BlobSource;
-use crate::snapshot::{WipCache, WipEntry, WipLists};
-use crate::status::{parse_porcelain_v2, status_raw_refreshing};
+use crate::snapshot::{ParsedStatus, WipCache, WipLists};
+use crate::status::status_raw_refreshing;
 use crate::write::queue::RefreshPermit;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -24,15 +24,15 @@ pub(crate) async fn read_and_keep_lists(
     wip: &WipCache,
     root: &Path,
 ) -> Result<WipLists, GbError> {
-    let (stamp, raw) = match wip.kept_raw(root) {
+    let (stamp, parsed) = match wip.kept(root) {
         Some(kept) => kept,
         None => {
             let read = wip.read_status(cli, root, wip.now(), true).await?;
-            (read.stamp, read.raw)
+            (read.stamp, read.parsed)
         }
     };
     let permit = wip.refresh_permit();
-    keep_lists(handle, cli, wip, root, stamp, &raw, permit.as_ref()).await
+    keep_lists(handle, cli, wip, root, stamp, &parsed, permit.as_ref()).await
 }
 
 /// `read_and_keep_lists` after a write, under its lock, from a status of its own: the write's
@@ -48,27 +48,26 @@ pub(crate) async fn keep_lists_after_write(
     let permit = RefreshPermit::Writer(write);
     let stamp = wip.stamp();
     let started = Instant::now();
-    let index = crate::status::index_digest(root);
-    let raw = Arc::new(status_raw_refreshing(cli, root, Some(&permit)).await?);
-    wip.put_raw(root, stamp, raw.clone());
-    let lists = keep_lists(handle, cli, wip, root, stamp, &raw, Some(&permit)).await?;
+    let index = wip.index_digests.read(root).await;
+    let parsed = Arc::new(ParsedStatus::new(&status_raw_refreshing(cli, root, Some(&permit)).await?));
+    wip.put_parsed(root, stamp, parsed.clone());
+    let lists = keep_lists(handle, cli, wip, root, stamp, &parsed, Some(&permit)).await?;
     let digest = lists.digest;
-    Ok((lists, AbsorbedRead { digest, raw, index, started }))
+    Ok((lists, AbsorbedRead { digest, parsed, index, started }))
 }
 
-/// The lists from status `raw` (read under `stamp`), kept.
+/// The lists from status `parsed` (read under `stamp`), kept.
 async fn keep_lists(
     handle: &gix::ThreadSafeRepository,
     cli: &GitCli,
     wip: &WipCache,
     root: &Path,
     stamp: u64,
-    raw: &[u8],
+    parsed: &ParsedStatus,
     permit: Option<&RefreshPermit<'_>>,
 ) -> Result<WipLists, GbError> {
-    let entry = WipEntry::from_raw(raw);
-    let (staged, unstaged) = wip_lists(handle, cli, root, parse_porcelain_v2(raw), &HashMap::new(), permit).await?;
-    let lists = WipLists::new(stamp, entry.digest, staged, unstaged);
+    let (staged, unstaged) = wip_lists(handle, cli, root, parsed.entries.clone(), &HashMap::new(), permit).await?;
+    let lists = WipLists::new(stamp, parsed.entry.digest, staged, unstaged);
     wip.put_lists(root, lists.clone());
     Ok(lists)
 }

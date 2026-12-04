@@ -2,12 +2,13 @@
 
 use crate::error::GbError;
 use crate::git::{GitCli, GitInvocation};
-use crate::snapshot::WipCache;
+use crate::snapshot::{ParsedStatus, WipCache};
 use crate::write::queue::RefreshPermit;
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use tokio::sync::Semaphore;
 
 pub use gitvolt_graph::WipCounts;
 
@@ -165,13 +166,76 @@ pub fn index_locked(worktree: &Path) -> bool {
     linked_git_dir(worktree).is_some_and(|g| g.join("index.lock").exists())
 }
 
+/// `worktree`'s index file.
+pub(crate) fn index_file(worktree: &Path) -> PathBuf {
+    linked_git_dir(worktree).unwrap_or_else(|| worktree.join(".git")).join("index")
+}
+
+/// A file's size, modification time and (on Unix) inode: while none of them moved, neither did
+/// its contents (git writes a file by renaming a new one into place).
+pub(crate) type FileStat = (u64, std::time::SystemTime, u64);
+
+pub(crate) fn file_stat(file: &Path) -> Option<FileStat> {
+    let m = std::fs::metadata(file).ok()?;
+    #[cfg(unix)]
+    let ino = std::os::unix::fs::MetadataExt::ino(&m);
+    #[cfg(not(unix))]
+    let ino = 0;
+    Some((m.len(), m.modified().ok()?, ino))
+}
+
+/// `index_digest` per worktree, kept with the stat of the index file it was read from: the index
+/// is parsed again only once that moved.
+#[derive(Default, Clone)]
+pub(crate) struct IndexDigests(Arc<Mutex<HashMap<PathBuf, (FileStat, u64)>>>);
+
+impl std::fmt::Debug for IndexDigests {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("IndexDigests")
+    }
+}
+
+impl IndexDigests {
+    /// Blocking: it may parse the whole index.
+    pub(crate) fn get(&self, worktree: &Path) -> Option<u64> {
+        // Taken before the read: an index written meanwhile has another stat, so the next call
+        // reads it again.
+        let stat = file_stat(&index_file(worktree))?;
+        if let Some((held, digest)) = self.0.lock().expect("index digests poisoned").get(worktree)
+            && *held == stat
+        {
+            return Some(*digest);
+        }
+        let digest = index_digest(worktree)?;
+        self.0.lock().expect("index digests poisoned").insert(worktree.to_path_buf(), (stat, digest));
+        Some(digest)
+    }
+
+    /// `get`, off the async runtime's threads.
+    pub(crate) async fn read(&self, worktree: &Path) -> Option<u64> {
+        let (digests, worktree) = (self.clone(), worktree.to_path_buf());
+        tokio::task::spawn_blocking(move || digests.get(&worktree)).await.ok().flatten()
+    }
+}
+
+/// How many `git status` run at once, every repository's together: the worktrees the tabs show
+/// (`active`), and apart from them the others, so a burst of background reads (every worktree
+/// of every tab at startup, say) never holds up a shown one's.
+fn status_slots(active: bool) -> &'static Semaphore {
+    static SLOTS: OnceLock<(Semaphore, Semaphore)> = OnceLock::new();
+    let (shown, others) = SLOTS.get_or_init(|| {
+        let n = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, 4);
+        (Semaphore::new(n), Semaphore::new(n))
+    });
+    if active { shown } else { others }
+}
+
 /// A digest of the entries of `worktree`'s index (path, blob, mode, stage and flags), without
 /// their stat info: what a refresh rewrites leaves it as it was, so an index change that keeps it
 /// can't change what status says. `None` when the index can't be read.
 pub(crate) fn index_digest(worktree: &Path) -> Option<u64> {
     use std::hash::{Hash, Hasher};
-    let git_dir = linked_git_dir(worktree).unwrap_or_else(|| worktree.join(".git"));
-    let index = gix::index::File::at(git_dir.join("index"), gix::hash::Kind::Sha1, false, Default::default()).ok()?;
+    let index = gix::index::File::at(index_file(worktree), gix::hash::Kind::Sha1, false, Default::default()).ok()?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for e in index.entries() {
         e.path(&index).hash(&mut h);
@@ -205,9 +269,9 @@ pub(crate) async fn status_raw_refreshing(
     Ok(cli.run(inv).await?.stdout)
 }
 
-/// A status read anyone may wait on (`WipCache::read_status`): the raw output, and the index's
-/// entries just before it (`index_digest`).
-pub(crate) type SharedRead = Shared<BoxFuture<'static, Result<(Arc<Vec<u8>>, Option<u64>), GbError>>>;
+/// A status read anyone may wait on (`WipCache::read_status`): the output, parsed, and the
+/// index's entries just before it (`index_digest`).
+pub(crate) type SharedRead = Shared<BoxFuture<'static, Result<(Arc<ParsedStatus>, Option<u64>), GbError>>>;
 
 /// The status read running per worktree, by its stamp (`WipCache::read_status`).
 #[derive(Default)]
@@ -223,7 +287,7 @@ impl std::fmt::Debug for StatusReads {
 pub(crate) struct StatusRead {
     /// The stamp taken when it started.
     pub stamp: u64,
-    pub raw: Arc<Vec<u8>>,
+    pub parsed: Arc<ParsedStatus>,
     /// The index's entries just before it started (`index_digest`).
     pub index: Option<u64>,
     /// What the cache held before it (or, for a caller that shared it, what the first of them
@@ -243,10 +307,10 @@ impl WipCache {
     }
 
     /// `root`'s status for the cache's readers (graph builds, the watcher, a first `fileList`),
-    /// kept in the cache (`put_raw`); `refresh`: refreshing the index if it may. One read
+    /// kept in the cache (`put_parsed`); `refresh`: refreshing the index if it may. One read
     /// serves everyone who asks while it runs, if it started after their `since` (a `now()`
     /// taken when their question arose: what changed before then, it sees). Otherwise a new
-    /// one starts, for later callers to share.
+    /// one starts, for later callers to share. It waits for a slot (`status_slots`) first.
     pub(crate) async fn read_status(
         &self,
         cli: &GitCli,
@@ -262,11 +326,14 @@ impl WipCache {
                 _ => {
                     let stamp = self.stamp();
                     let permit = if refresh { self.refresh_permit() } else { None };
-                    let (cli, root) = (cli.clone(), root.to_path_buf());
+                    let shown = self.active().is_none_or(|a| a == key);
+                    let (cli, root, at, digests) =
+                        (cli.clone(), root.to_path_buf(), key.clone(), self.index_digests.clone());
                     let read = async move {
-                        let index = index_digest(&root);
+                        let _slot = status_slots(shown).acquire().await;
+                        let index = digests.read(&at).await;
                         let raw = status_raw_refreshing(&cli, &root, permit.as_ref()).await?;
-                        Ok((Arc::new(raw), index))
+                        Ok((Arc::new(ParsedStatus::new(&raw)), index))
                     }
                     .boxed()
                     .shared();
@@ -282,9 +349,9 @@ impl WipCache {
                 reads.remove(&key);
             }
         }
-        let (raw, index) = res?;
-        let before = self.put_raw(root, stamp, raw.clone());
-        Ok(StatusRead { stamp, raw, index, before })
+        let (parsed, index) = res?;
+        let before = self.put_parsed(root, stamp, parsed.clone());
+        Ok(StatusRead { stamp, parsed, index, before })
     }
 }
 

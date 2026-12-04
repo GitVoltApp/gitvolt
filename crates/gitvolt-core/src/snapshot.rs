@@ -6,7 +6,7 @@ use crate::graph::{to_gix, to_oid};
 use crate::in_progress::InProgress;
 use crate::payload::{FileListPayload, GraphPayload};
 use crate::refs::{RepoRefs, read_refs};
-use crate::status::{WipCounts, parse_porcelain_v2, status_raw, summarize};
+use crate::status::{StatusEntry, WipCounts, parse_porcelain_v2, status_raw, summarize};
 use crate::walk::{CommitStore, WalkOptions, WalkResult, walk_stored};
 use crate::worktree::{Worktree, list_worktrees};
 use gitvolt_graph::{
@@ -118,9 +118,24 @@ pub struct WipEntry {
 
 impl WipEntry {
     pub fn from_raw(raw: &[u8]) -> Self {
+        ParsedStatus::new(raw).entry
+    }
+}
+
+/// A status read's output, parsed once for everyone who uses it: its entries, and its counts
+/// and digest.
+#[derive(Debug)]
+pub struct ParsedStatus {
+    pub entries: Vec<StatusEntry>,
+    pub entry: WipEntry,
+}
+
+impl ParsedStatus {
+    pub fn new(raw: &[u8]) -> Self {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         raw.hash(&mut h);
-        Self { counts: summarize(&parse_porcelain_v2(raw)), digest: h.finish() }
+        let entries = parse_porcelain_v2(raw);
+        Self { entry: WipEntry { counts: summarize(&entries), digest: h.finish() }, entries }
     }
 }
 
@@ -143,6 +158,8 @@ pub struct WipCache {
     pub(crate) gate: Option<Arc<tokio::sync::RwLock<()>>>,
     /// The status read running per worktree, for others to share (`read_status`).
     pub(crate) reads: crate::status::StatusReads,
+    /// Each worktree's index digest, read again only once its index file changed.
+    pub(crate) index_digests: crate::status::IndexDigests,
 }
 
 /// One worktree's WIP file lists, computed by the active tab's watcher from the status
@@ -166,7 +183,7 @@ impl WipLists {
     pub fn new(stamp: u64, digest: u64, mut staged: FileListPayload, mut unstaged: FileListPayload) -> Self {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for l in [&staged, &unstaged] {
-            serde_json::to_vec(l).unwrap_or_default().hash(&mut h);
+            (&l.files, l.added, l.deleted).hash(&mut h);
         }
         let version = format!("{:016x}", h.finish());
         staged.version = Some(version.clone());
@@ -178,8 +195,8 @@ impl WipLists {
 #[derive(Debug, Default)]
 struct WipInner {
     entries: HashMap<PathBuf, (u64, WipEntry)>,
-    /// The raw output of the read behind each entry, by its stamp (`kept_raw`).
-    raws: HashMap<PathBuf, (u64, Arc<Vec<u8>>)>,
+    /// The output of the read behind each entry, by its stamp (`kept`).
+    parsed: HashMap<PathBuf, (u64, Arc<ParsedStatus>)>,
     /// The watcher's WIP lists per covered worktree; dropped with the coverage.
     lists: HashMap<PathBuf, WipLists>,
     /// `None`: every entry is reusable. `Some`: only the covered worktrees', and whose watcher
@@ -274,29 +291,29 @@ impl WipCache {
         }
     }
 
-    /// `put`, keeping the read's raw output too (`kept_raw`).
-    pub fn put_raw(&self, path: &Path, stamp: u64, raw: Arc<Vec<u8>>) -> Option<WipEntry> {
-        let entry = WipEntry::from_raw(&raw);
+    /// `put`, keeping the read's output too (`kept`).
+    pub fn put_parsed(&self, path: &Path, stamp: u64, parsed: Arc<ParsedStatus>) -> Option<WipEntry> {
+        let entry = parsed.entry;
         let key = Self::key(path);
         let mut inner = self.lock();
         match inner.entries.get(&key) {
             Some(&(held, current)) if held > stamp => Some(current),
             _ => {
-                inner.raws.insert(key.clone(), (stamp, raw));
+                inner.parsed.insert(key.clone(), (stamp, parsed));
                 inner.entries.insert(key, (stamp, entry)).map(|(_, e)| e)
             }
         }
     }
 
-    /// The raw status behind a covered worktree's cached entry, and its stamp: as current as
-    /// the entry (its watcher reads again on any change), so lists may be computed from it.
-    pub fn kept_raw(&self, path: &Path) -> Option<(u64, Arc<Vec<u8>>)> {
+    /// The status behind a covered worktree's cached entry, and its stamp: as current as the
+    /// entry (its watcher reads again on any change), so lists may be computed from it.
+    pub fn kept(&self, path: &Path) -> Option<(u64, Arc<ParsedStatus>)> {
         let key = Self::key(path);
         let inner = self.lock();
         let covered = matches!(&inner.coverage, Some((Some(_), roots)) if roots.contains(&key));
-        let (stamp, raw) = inner.raws.get(&key)?;
+        let (stamp, parsed) = inner.parsed.get(&key)?;
         let current = inner.entries.get(&key).is_some_and(|(held, _)| held == stamp);
-        (covered && current).then(|| (*stamp, raw.clone()))
+        (covered && current).then(|| (*stamp, parsed.clone()))
     }
 
     /// The watcher's lists for this worktree, whatever their status digest (the watcher compares
@@ -358,7 +375,7 @@ impl WipCache {
             *who = None;
             roots.clear();
             inner.lists.clear();
-            inner.raws.clear();
+            inner.parsed.clear();
             inner.served.clear();
         }
     }
@@ -575,11 +592,11 @@ async fn collect_wip(
                 return Some((i, e.counts));
             }
             let read = match cache {
-                Some(c) => c.read_status(cli, &w.path, since, true).await.map(|r| r.raw),
-                None => status_raw(cli, &w.path).await.map(Arc::new),
+                Some(c) => c.read_status(cli, &w.path, since, true).await.map(|r| r.parsed.entry),
+                None => status_raw(cli, &w.path).await.map(|raw| WipEntry::from_raw(&raw)),
             };
             match read {
-                Ok(raw) => Some((i, WipEntry::from_raw(&raw).counts)),
+                Ok(entry) => Some((i, entry.counts)),
                 Err(e) => {
                     tracing::warn!("status failed for worktree {}: {e}", w.path.display());
                     None

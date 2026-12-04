@@ -1,14 +1,16 @@
 use super::*;
 
-/// inotify's watch limit (ENOSPC): no more watches, and the cache is no longer trusted, so a
-/// graph re-reads status even with the watcher running.
+/// inotify's watch limit (ENOSPC): no more watches, and with some of the repository's own
+/// folders unwatched, no worktree's status is cached, so a graph re-reads status even with the
+/// watcher running.
 #[tokio::test(flavor = "multi_thread")]
 async fn hitting_the_watch_limit_degrades_the_watch() {
     let r = TestRepo::new();
     fixtures::basic(&r);
     let (api, id, _rx) = watched_tuned(&r, Tuning { max_watches: Some(3), ..Default::default() }).await;
     assert!(with_watcher(&api, id, |w| w.degraded() && w.watches_len() == 3));
-    assert!(!api.status_is_watched(id));
+    let wip = api.handle(id).unwrap().wip.clone();
+    assert!(!wip.covered(r.path()) && !wip.covered(&r.root().join("wt-hotfix")));
     r.write("unseen.txt", "x\n");
     let g = call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await;
     assert_eq!(main_added(&g), 1, "status re-read");
@@ -22,12 +24,49 @@ async fn past_the_flat_cap_the_watch_is_degraded_not_recursive() {
     fixtures::basic(&r);
     let common = crate::platform::fs::canonicalize(r.path().join(".git")).unwrap();
     let root = crate::platform::fs::canonicalize(r.path()).unwrap();
-    let p = plan_capped(&common, &[WatchedWorktree { root: root.clone(), git_dir: common.clone() }], 3);
-    assert!(p.truncated && p.flat.len() == 3);
+    let main = WatchedWorktree { root: root.clone(), git_dir: common.clone() };
+    let p = plan_capped(&common, &[main], 3, &mut Default::default());
+    assert!(p.flat.len() == 3 && p.partial == BTreeSet::from([root]));
     assert_eq!(p.recursive, BTreeSet::from([common.join("refs")]));
     let (api, id, _rx) = watched_tuned(&r, Tuning { max_flat: 3, ..Default::default() }).await;
     assert!(with_watcher(&api, id, RepoWatcher::degraded));
-    assert!(!api.status_is_watched(id));
+    assert!(!api.handle(id).unwrap().wip.covered(r.path()));
+}
+
+/// Past the budget, only the worktree whose folders don't all fit loses its cached status (the
+/// shown one's are watched first). A graph build re-reads that one alone, and a change in
+/// either is still seen.
+#[tokio::test(flavor = "multi_thread")]
+async fn past_the_budget_only_the_worktree_left_out_is_re_read() {
+    let r = TestRepo::new();
+    fixtures::basic(&r);
+    let hotfix = r.root().join("wt-hotfix");
+    let api0 = api();
+    let id0 = call(&api0, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let spec = api0.watch_spec(id0, &api0.handle(id0).unwrap()).await.unwrap();
+    // The linked worktree's files are all at its top: its root is its one folder.
+    let cap = plan(&spec.common_dir, &spec.worktrees).flat.len() - 1;
+    let (api, id, mut rx) = watched_tuned(&r, Tuning { max_flat: cap, ..Default::default() }).await;
+    let wip = api.handle(id).unwrap().wip.clone();
+    assert!(with_watcher(&api, id, RepoWatcher::degraded) && api.status_is_watched(id));
+    assert!(wip.covered(r.path()) && !wip.covered(&hotfix));
+
+    let m = mark(&api);
+    call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await;
+    assert_eq!(ran_since(&api, m, "status", Some(r.path())), 0, "the shown worktree's status is cached");
+    assert_eq!(ran_since(&api, m, "status", Some(&hotfix)), 1, "the other's is re-read");
+
+    r.write("seen.txt", "x\n");
+    change_naming(&mut rx, &canonical(r.path())).await;
+    std::fs::write(hotfix.join("unwatched.txt"), "x\n").unwrap();
+    let g = call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await;
+    let added = g["rows"].as_array().unwrap().iter().find_map(|r| {
+        r["wip"].as_object().filter(|w| w["worktreeName"] == "wt-hotfix").map(|w| w["added"].as_u64().unwrap())
+    });
+    assert_eq!(added, Some(1), "{g}");
+    assert!(file_list(&api, id, &canonical(&hotfix), false).await.get("version").is_none(), "not kept");
 }
 
 /// `git worktree add`: the new worktree is listed, watched and reported; its edits are seen.

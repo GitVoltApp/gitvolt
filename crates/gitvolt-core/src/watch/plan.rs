@@ -1,26 +1,44 @@
 //! What to watch: the plan of directories (`plan_capped`, from the tracked and the untracked
 //! files), and the watches in place (`Watches`).
 
+use super::Backend;
 use super::classify::WatchedWorktree;
-use super::{Backend, MAX_FLAT_DIRS};
-use crate::status::{EntryKind, parse_porcelain_v2};
+use crate::status::{EntryKind, FileStat, StatusEntry, file_stat};
 use notify::{RecursiveMode, Watcher};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct WatchPlan {
     pub recursive: BTreeSet<PathBuf>,
     pub flat: BTreeSet<PathBuf>,
-    /// Some directories were left out (past the cap, or a worktree whose index can't be read).
-    pub truncated: bool,
+    /// The worktrees (roots) some of whose directories were left out: past the budget, or an
+    /// index that can't be read. Changes there may go unseen, so their status isn't cached.
+    pub partial: BTreeSet<PathBuf>,
 }
 
 impl WatchPlan {
     pub(super) fn len(&self) -> usize {
         self.recursive.len() + self.flat.len()
     }
+
+    /// Some directories were left out.
+    pub fn truncated(&self) -> bool {
+        !self.partial.is_empty()
+    }
 }
+
+/// A worktree's tracked directories, as its index was when its file had `stat`.
+pub(super) struct Tracked {
+    stat: Option<FileStat>,
+    dirs: Arc<BTreeSet<PathBuf>>,
+    /// All of them; else the read stopped past the budget it was made for.
+    complete: bool,
+}
+
+/// Each worktree's `Tracked`, by root: a replan reads only the indexes that changed.
+pub(super) type TrackedDirs = HashMap<PathBuf, Tracked>;
 
 /// Adds `rel`'s parent directories (under `root`, which is always in `dirs`) to `dirs`.
 fn add_parents(dirs: &mut BTreeSet<PathBuf>, root: &Path, mut rel: PathBuf) {
@@ -31,35 +49,67 @@ fn add_parents(dirs: &mut BTreeSet<PathBuf>, root: &Path, mut rel: PathBuf) {
     }
 }
 
-/// The worktree root and every directory holding a tracked file (from that worktree's index).
-fn tracked_dirs(root: &Path) -> Option<BTreeSet<PathBuf>> {
+/// The worktree root and every directory holding a tracked file (from that worktree's index),
+/// stopping once there are more than `limit` (then `false`: not all of them).
+fn tracked_dirs(root: &Path, limit: usize) -> Option<(BTreeSet<PathBuf>, bool)> {
     let repo = gix::open(root).ok()?;
     let index = repo.index_or_empty().ok()?;
     let mut dirs = BTreeSet::from([root.to_path_buf()]);
     for entry in index.entries() {
+        if dirs.len() > limit {
+            return Some((dirs, false));
+        }
         // A path that isn't one on this system (ill-formed UTF-8 on Windows) has no folder to watch.
         let Ok(path) = gix::path::from_bstr(entry.path(&index)) else { continue };
         add_parents(&mut dirs, root, path.into_owned());
     }
-    Some(dirs)
+    Some((dirs, true))
 }
 
-/// Every directory under `root` holding an untracked (not ignored) file in a status output.
-pub(super) fn untracked_dirs(root: &Path, raw: &[u8]) -> BTreeSet<PathBuf> {
+/// `w`'s tracked directories (`tracked_dirs`), from `cache` while its index file's stat holds
+/// and what it kept covers `limit`; `false` if they aren't all there.
+fn tracked(w: &WatchedWorktree, limit: usize, cache: &mut TrackedDirs) -> Option<(Arc<BTreeSet<PathBuf>>, bool)> {
+    // Taken before the read: an index written meanwhile has another stat, so it's read again.
+    let stat = file_stat(&w.git_dir.join("index"));
+    if let Some(t) = cache.get(&w.root)
+        && t.stat == stat
+        && (t.complete || t.dirs.len() > limit)
+    {
+        return Some((t.dirs.clone(), t.complete));
+    }
+    let Some((dirs, complete)) = tracked_dirs(&w.root, limit) else {
+        cache.remove(&w.root);
+        return None;
+    };
+    let dirs = Arc::new(dirs);
+    cache.insert(w.root.clone(), Tracked { stat, dirs: dirs.clone(), complete });
+    Some((dirs, complete))
+}
+
+/// Every directory under `root` holding an untracked (not ignored) file in a status's entries.
+pub(super) fn untracked_dirs(root: &Path, entries: &[StatusEntry]) -> BTreeSet<PathBuf> {
     let mut dirs = BTreeSet::new();
-    for e in parse_porcelain_v2(raw).into_iter().filter(|e| e.kind == EntryKind::Untracked) {
-        add_parents(&mut dirs, root, PathBuf::from(e.path));
+    for e in entries.iter().filter(|e| e.kind == EntryKind::Untracked) {
+        add_parents(&mut dirs, root, PathBuf::from(&e.path));
     }
     dirs
 }
 
+/// The watch plan of these worktrees, within this repository's part of the watch budget now.
 pub fn plan(common_dir: &Path, worktrees: &[WatchedWorktree]) -> WatchPlan {
-    plan_capped(common_dir, worktrees, MAX_FLAT_DIRS)
+    plan_capped(common_dir, worktrees, super::budget::Lease::default().available(), &mut TrackedDirs::new())
 }
 
-/// `plan` with at most `cap` flat watches; the rest are left out (`truncated`), never replaced
-/// by a recursive watch of a whole worktree (which would walk its ignored trees too).
-pub(super) fn plan_capped(common_dir: &Path, worktrees: &[WatchedWorktree], cap: usize) -> WatchPlan {
+/// `plan` with at most `cap` flat watches, given to the worktrees in their order (the shown one
+/// first); the rest are left out (`partial`), never replaced by a recursive watch of a whole
+/// worktree (which would walk its ignored trees too). `cache`: what the last plan read of each
+/// worktree's index, kept up to date.
+pub(super) fn plan_capped(
+    common_dir: &Path,
+    worktrees: &[WatchedWorktree],
+    cap: usize,
+    cache: &mut TrackedDirs,
+) -> WatchPlan {
     let mut p = WatchPlan::default();
     p.flat.insert(common_dir.to_path_buf());
     let linked = common_dir.join("worktrees");
@@ -78,17 +128,21 @@ pub(super) fn plan_capped(common_dir: &Path, worktrees: &[WatchedWorktree], cap:
             p.flat.insert(w.git_dir.clone());
         }
     }
+    cache.retain(|root, _| worktrees.iter().any(|w| w.root == *root));
     for w in worktrees {
-        let Some(dirs) = tracked_dirs(&w.root) else {
-            p.truncated = true;
+        let Some((dirs, complete)) = tracked(w, cap.saturating_sub(p.flat.len()), cache) else {
+            p.partial.insert(w.root.clone());
             continue;
         };
-        for d in dirs {
-            if p.flat.len() >= cap {
-                p.truncated = true;
+        if !complete {
+            p.partial.insert(w.root.clone());
+        }
+        for d in dirs.iter() {
+            if p.flat.len() >= cap && !p.flat.contains(d) {
+                p.partial.insert(w.root.clone());
                 break;
             }
-            p.flat.insert(d);
+            p.flat.insert(d.clone());
         }
     }
     p
@@ -101,6 +155,8 @@ pub(super) struct Watches {
     pub(super) max: Option<usize>,
     /// inotify's watch limit was hit: no more watches are added.
     pub(super) full: bool,
+    /// Once `full`: what the last `sync` was asked to watch and couldn't.
+    pub(super) limited: BTreeSet<PathBuf>,
 }
 
 impl Watches {
@@ -117,9 +173,10 @@ impl Watches {
         let recursive: Vec<PathBuf> = next.recursive.difference(&self.applied.recursive).cloned().collect();
         let flat: Vec<PathBuf> = next.flat.difference(&self.applied.flat).cloned().collect();
         if gone.is_empty() && ((recursive.is_empty() && flat.is_empty()) || self.full) {
+            self.note_limited(next);
             return;
         }
-        let Self { w, applied, max, full } = self;
+        let Self { w, applied, max, full, .. } = self;
         let mut paths = w.paths_mut();
         for p in gone {
             let _ = paths.remove(&p);
@@ -139,22 +196,31 @@ impl Watches {
         if let Err(e) = paths.commit() {
             tracing::warn!("cannot update the watches: {e}");
         }
+        self.note_limited(next);
+    }
+
+    fn note_limited(&mut self, next: &WatchPlan) {
+        self.limited = if self.full {
+            let applied = &self.applied;
+            next.recursive.difference(&applied.recursive).chain(next.flat.difference(&applied.flat)).cloned().collect()
+        } else {
+            BTreeSet::new()
+        };
     }
 
     /// Folders were deleted or renamed away: their watches (and their subfolders') died with
     /// them, so they're dropped here, and the next `sync` watches a folder again if it's back.
-    pub(super) fn forget<'a>(&mut self, gone: impl IntoIterator<Item = &'a PathBuf>) {
-        let gone: Vec<&PathBuf> = gone.into_iter().collect();
-        let dead: Vec<PathBuf> = self
-            .applied
-            .flat
-            .iter()
-            .chain(&self.applied.recursive)
-            .filter(|p| gone.iter().any(|g| p.starts_with(g)))
-            .cloned()
-            .collect();
+    /// Whether any was.
+    pub(super) fn forget<'a>(&mut self, gone: impl IntoIterator<Item = &'a PathBuf>) -> bool {
+        // A folder's subfolders sort right after it.
+        let mut dead = BTreeSet::new();
+        for g in gone {
+            for set in [&self.applied.flat, &self.applied.recursive] {
+                dead.extend(set.range::<PathBuf, _>(g..).take_while(|p| p.starts_with(g)).cloned());
+            }
+        }
         if dead.is_empty() {
-            return;
+            return false;
         }
         let mut paths = self.w.paths_mut();
         for p in dead {
@@ -165,6 +231,7 @@ impl Watches {
         if let Err(e) = paths.commit() {
             tracing::warn!("cannot update the watches: {e}");
         }
+        true
     }
 }
 

@@ -64,15 +64,17 @@ impl Loop {
 
     /// An index change that left its entries as this watcher's last read found them is a
     /// refresh's write (GitVolt's own reads refresh the index, as git does): it can't change
-    /// what status says, so it neither calls for a status nor hurries one.
-    pub(super) fn drop_refresh_writes(&self, batch: &mut Batch) {
+    /// what status says, so it neither calls for a status nor hurries one. (Each index is parsed
+    /// off the runtime's threads, and only once per write: the next status read finds its digest.)
+    pub(super) async fn drop_refresh_writes(&self, batch: &mut Batch) {
         if batch.overflow {
             return;
         }
         let indexed: Vec<PathBuf> = batch.urgent.difference(&batch.heads).cloned().collect();
         let mut kept = false;
         for root in indexed {
-            if self.indexes.get(&root).is_some_and(|d| crate::status::index_digest(&root) == Some(*d)) {
+            let last = self.indexes.get(&root).copied();
+            if last.is_some() && self.wip.index_digests.read(&root).await == last {
                 batch.urgent.remove(&root);
                 batch.indexed.remove(&root);
                 if !batch.touched.contains_key(&root) {

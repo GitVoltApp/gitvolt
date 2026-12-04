@@ -12,6 +12,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use tokio::sync::broadcast;
 
+#[cfg(target_os = "linux")]
+mod big_repo_bench;
 mod classify;
 mod events;
 mod focus_check;

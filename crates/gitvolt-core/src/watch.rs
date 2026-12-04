@@ -7,9 +7,12 @@
 //! directory non-recursively (from the worktree's index), plus every directory holding an
 //! untracked, non-ignored file (from the last status), `.git` and `.git/worktrees` (flat),
 //! `.git/refs` (recursive) and each linked worktree's gitdir. Ignored trees like `node_modules`
-//! or `vendor` would otherwise eat the inotify watch limit. Past `MAX_FLAT_DIRS` directories, or
-//! once inotify's own limit is hit, the watch is *degraded*: it keeps reporting what it does see,
-//! but its status cache is no longer trusted, so every graph build re-reads status. On macOS,
+//! or `vendor` would otherwise eat the inotify watch limit. The folders are watched within a
+//! budget (`budget`: half of inotify's limit for all repositories on Linux, `MAX_FLAT_DIRS` per
+//! repository elsewhere), the shown worktree's first. A worktree some of whose folders are left
+//! out (past the budget, or once inotify's own limit is hit) is *partial*: the watch keeps
+//! reporting what it does see there, but its status isn't cached, so every graph build re-reads
+//! it; the other worktrees' stay cached. On macOS,
 //! FSEvents is given only the plan's outermost folders and events are sorted by the plan here
 //! (`covered`): its watches are all recursive, and thousands of them are slow to match.
 //!
@@ -39,6 +42,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+mod budget;
 mod classify;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod covered;
@@ -51,7 +55,7 @@ mod plan;
 
 pub use classify::{Classified, WatchedWorktree, classify};
 use event_loop::{launch, watched_worktrees};
-use git_state::{GitState, git_state};
+use git_state::{FileDigests, GitState, git_state};
 pub(crate) use lists::{keep_lists_after_write, read_and_keep_lists};
 pub use plan::{WatchPlan, plan};
 
@@ -64,6 +68,7 @@ type Backend = notify::RecommendedWatcher;
 
 pub const DEBOUNCE: Duration = Duration::from_millis(150);
 pub const MAX_WAIT: Duration = Duration::from_secs(1);
+/// The folders one repository may watch where the system sets no limit of its own (not Linux).
 pub const MAX_FLAT_DIRS: usize = 20_000;
 /// A worktree whose same files alone keep changing (a growing log, a file rewritten in a loop):
 /// after two quick runs, its status is read at most this often until another path changes.
@@ -81,6 +86,7 @@ pub const RESCAN_INTERVAL: Duration = Duration::from_secs(3);
 /// Test knobs (the defaults are production's).
 #[derive(Debug, Clone)]
 struct Tuning {
+    /// At most this many flat watches, besides the budget's own limit.
     max_flat: usize,
     /// Act as if inotify's watch limit (ENOSPC) were this many watches.
     max_watches: Option<usize>,
@@ -99,7 +105,7 @@ struct Tuning {
 impl Default for Tuning {
     fn default() -> Self {
         Self {
-            max_flat: MAX_FLAT_DIRS,
+            max_flat: usize::MAX,
             max_watches: None,
             overflow_after_status: false,
             fail_lists: None,
@@ -140,6 +146,8 @@ struct Shared {
     absorbed: std::sync::Mutex<Absorbed>,
     /// The common dir and the worktrees, for `absorb_git` (set at launch, kept by `respec`).
     layout: std::sync::Mutex<(PathBuf, Vec<WatchedWorktree>)>,
+    /// What the last `git_state` read, so the next reads only the files that changed.
+    file_digests: std::sync::Mutex<FileDigests>,
     /// Files `git check-ignore` found ignored while their writes kept coming (`Loop::drop_ignored`):
     /// their events are dropped as they arrive, before they wake the loop.
     ignored: std::sync::RwLock<HashSet<PathBuf>>,
@@ -164,7 +172,7 @@ struct Absorbed {
 #[derive(Clone)]
 pub(crate) struct AbsorbedRead {
     pub digest: u64,
-    pub raw: Arc<Vec<u8>>,
+    pub parsed: Arc<crate::snapshot::ParsedStatus>,
     /// The index's entries just before it (`status::index_digest`).
     pub index: Option<u64>,
     /// When it started: it saw every change made before.
@@ -187,7 +195,7 @@ impl WatchHold {
     /// The refs/HEAD/stash/config snapshot as the write left it.
     pub(crate) fn absorb_git(&self) {
         let (common, worktrees) = self.shared.layout.lock().expect("layout poisoned").clone();
-        let state = git_state(&common, &worktrees);
+        let state = git_state(&common, &worktrees, &self.shared.file_digests);
         self.shared.absorbed.lock().expect("absorbed poisoned").git = Some(state);
     }
 }
@@ -243,6 +251,7 @@ impl RepoWatcher {
             released: tokio::sync::Notify::new(),
             absorbed: Default::default(),
             layout: std::sync::Mutex::new((PathBuf::new(), Vec::new())),
+            file_digests: Default::default(),
             ignored: Default::default(),
         });
         let stop = CancellationToken::new();
@@ -293,14 +302,17 @@ impl RepoWatcher {
         let _ = self.ready.clone().wait_for(|r| *r).await;
     }
 
-    /// Some directories aren't watched (past `MAX_FLAT_DIRS`, or inotify's limit was hit).
+    /// Some worktree's directories aren't all watched (past the budget, or inotify's limit was
+    /// hit): its status isn't cached.
     pub fn degraded(&self) -> bool {
         self.shared.degraded.load(Ordering::SeqCst)
     }
 
-    /// Whether its status cache may stand in for status reads: set up, and not degraded.
+    /// Whether its status cache may stand in for status reads, for the worktrees it covers
+    /// (`WipCache::covered`: those whose directories are all watched): set up, and no events
+    /// lost.
     pub fn trusted(&self) -> bool {
-        *self.ready.borrow() && !self.degraded() && !self.shared.lost.load(Ordering::SeqCst)
+        *self.ready.borrow() && !self.shared.lost.load(Ordering::SeqCst)
     }
 
     /// How many debounced batches of relevant events this watch has handled (tests use it to
@@ -424,13 +436,13 @@ impl Api {
         }
     }
 
-    /// Whether `id`'s status cache is kept fresh by a ready, non-degraded watcher. Only then may
-    /// a graph build reuse it; otherwise it re-reads status.
+    /// Whether `id`'s status cache is kept fresh by a ready watcher, for the worktrees it covers.
+    /// Only then may a graph build reuse it (for those); otherwise it re-reads status.
     pub(crate) fn status_is_watched(&self, id: u32) -> bool {
         self.watchers.lock().expect("watchers poisoned").get(&id).is_some_and(RepoWatcher::trusted)
     }
 
-    /// Ids of repos with a live watcher (normally just the active tab's), sorted.
+    /// Ids of repos with a live watcher (every open tab's), sorted.
     pub fn watched_repos(&self) -> Vec<u32> {
         let mut ids: Vec<u32> = self.watchers.lock().expect("watchers poisoned").keys().copied().collect();
         ids.sort_unstable();

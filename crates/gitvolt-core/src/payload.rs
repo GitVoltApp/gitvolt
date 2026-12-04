@@ -89,7 +89,7 @@ pub struct RemotePayload {
 
 /// Where one side of a file diff comes from. The file list builds these and the
 /// diff viewer sends them back unchanged (`diffContents`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export)]
 pub enum BlobSource {
@@ -113,7 +113,7 @@ pub enum BlobSource {
 }
 
 /// An unmerged path's conflict, from `git status`'s two-letter code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum ConflictKind {
@@ -142,7 +142,7 @@ impl ConflictKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct FileChange {
@@ -170,7 +170,7 @@ pub struct FileChange {
 
 /// What a submodule row of a WIP list shows besides its status (`git status`'s "new commits,
 /// modified content, untracked content"; `git submodule status`'s `-`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SubmoduleState {

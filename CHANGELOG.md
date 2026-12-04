@@ -57,6 +57,13 @@ the same views, keys and settings as 1.8, without a browser underneath.
   the files are unchanged. Compare with working tree runs one instead of three, a long list of changed files is
   diffed in one run instead of up to eight (Linux and macOS), and a commit's signature is checked once when two
   views ask at the same time.
+- **Big repositories with many worktrees refresh without re-running `git status` everywhere.** The file watcher
+  now sizes itself from the system's limit (on Linux, half of `fs.inotify.max_user_watches`, shared by every open
+  repository) instead of stopping at 20,000 folders, and a worktree whose folders don't all fit re-reads only its
+  own status. Before, past 20,000 folders every refresh re-ran `git status` in every worktree, and changes in the
+  folders past the limit went unseen. On a repository of 8 worktrees and 24,000 folders, a refresh after a save
+  takes 3 ms instead of 50 to 120 ms and runs no `git status` instead of 8. A save or a terminal checkout also
+  re-reads only the index that changed, and the watcher reads refs, `packed-refs` and indexes only when they did.
 - **Stage this line takes both halves of a changed line.** On a one-line edit, the gutter's + and the menu's Stage,
   Unstage or Discard this line now take the removed line and the added one together, rather than one half, which
   left the old line in place as well. An uneven change's extra lines still go alone; a selection takes what it covers.

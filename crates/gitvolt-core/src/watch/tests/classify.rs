@@ -9,9 +9,10 @@ fn a_merge_head_changes_the_state_digest() {
     let r = TestRepo::new();
     r.commit("c");
     let wts = [WatchedWorktree { root: r.path().to_path_buf(), git_dir: r.path().join(".git") }];
-    let before = git_state(&r.path().join(".git"), &wts);
+    let digests = Default::default();
+    let before = git_state(&r.path().join(".git"), &wts, &digests);
     std::fs::write(r.path().join(".git/MERGE_HEAD"), "x\n").unwrap();
-    let after = git_state(&r.path().join(".git"), &wts);
+    let after = git_state(&r.path().join(".git"), &wts, &digests);
     assert_eq!(changed_kinds(&before, &after), [ChangeKind::State].into_iter().collect());
 }
 
@@ -88,13 +89,16 @@ fn plans_flat_watches_on_tracked_dirs_only() {
     assert!(!p.flat.iter().any(|d| d.starts_with(root.join("node_modules"))), "untracked trees aren't watched");
 }
 
+/// Each snapshot reads only the files whose stat moved since the last one, and still sees a
+/// branch moved (its ref file rewritten at the same size).
 #[test]
 fn the_git_snapshot_tells_which_kinds_changed() {
     let r = TestRepo::new();
     fixtures::basic(&r);
     let common = crate::platform::fs::canonicalize(r.path().join(".git")).unwrap();
     let wts = [WatchedWorktree { root: crate::platform::fs::canonicalize(r.path()).unwrap(), git_dir: common.clone() }];
-    let snap = || git_state(&common, &wts);
+    let digests = Default::default();
+    let snap = || git_state(&common, &wts, &digests);
     let mut before = snap();
     assert!(changed_kinds(&before, &snap()).is_empty(), "stable");
     let mut step = |f: &dyn Fn(), want: &[ChangeKind]| {
@@ -104,6 +108,7 @@ fn the_git_snapshot_tells_which_kinds_changed() {
         before = now;
     };
     step(&|| drop(r.git(&["branch", "snap-branch"])), &[ChangeKind::Refs]);
+    step(&|| drop(r.git(&["update-ref", "refs/heads/snap-branch", "HEAD~1"])), &[ChangeKind::Refs]);
     step(&|| drop(r.git(&["config", "gitvolt.test", "1"])), &[ChangeKind::Config]);
     step(&|| drop(r.git(&["switch", "-q", "snap-branch"])), &[ChangeKind::Head]);
     step(&|| drop(r.git(&["stash", "push", "-q"])), &[ChangeKind::Stash]);
@@ -118,12 +123,13 @@ fn the_git_snapshot_tells_whose_head_moved() {
     let common = crate::platform::fs::canonicalize(r.path().join(".git")).unwrap();
     let root = crate::platform::fs::canonicalize(r.path()).unwrap();
     let wts = [WatchedWorktree { root: root.clone(), git_dir: common.clone() }];
-    let mut before = git_state(&common, &wts);
+    let digests = Default::default();
+    let mut before = git_state(&common, &wts, &digests);
     let head = || r.git(&["rev-parse", "HEAD"]).trim().to_string();
     assert_eq!(before.tips[&root], Some(head()), "a loose branch");
     let mut step = |f: &dyn Fn(), moved: bool| {
         f();
-        let now = git_state(&common, &wts);
+        let now = git_state(&common, &wts, &digests);
         assert_eq!(moved_tips(&before, &now), if moved { vec![root.clone()] } else { vec![] });
         assert_eq!(now.tips[&root], Some(head()));
         before = now;
@@ -136,5 +142,5 @@ fn the_git_snapshot_tells_whose_head_moved() {
     step(&|| drop(r.git(&["switch", "-q", "--detach"])), false);
     step(&|| drop(r.git(&["commit", "-q", "--allow-empty", "-m", "detached"])), true);
     r.git(&["symbolic-ref", "HEAD", "refs/heads/unborn"]);
-    assert_eq!(git_state(&common, &wts).tips[&root], None, "an unborn branch");
+    assert_eq!(git_state(&common, &wts, &digests).tips[&root], None, "an unborn branch");
 }

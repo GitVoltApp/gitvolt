@@ -9,7 +9,7 @@ use ::inotify::{EventMask, Inotify, WatchDescriptor, WatchMask, Watches};
 use futures_util::StreamExt;
 use notify::event::{CreateKind, DataChange, MetadataKind, ModifyKind, RemoveKind, RenameMode};
 use notify::{Config, Error, ErrorKind, Event, EventHandler, EventKind, RecursiveMode, Result, Watcher, WatcherKind};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -31,7 +31,8 @@ const SELF_MASK: WatchMask = MASK.union(WatchMask::DELETE_SELF).union(WatchMask:
 #[derive(Default)]
 struct State {
     /// Each watched folder: its descriptor, and whether its new subfolders are watched too.
-    paths: HashMap<PathBuf, (WatchDescriptor, bool)>,
+    /// Sorted, so a folder's subfolders come right after it (`remove`).
+    paths: BTreeMap<PathBuf, (WatchDescriptor, bool)>,
     wds: HashMap<WatchDescriptor, PathBuf>,
 }
 
@@ -68,7 +69,13 @@ impl State {
 
     /// Unwatches `path` and every watched folder under it. `false` if it wasn't watched.
     fn remove(&mut self, watches: &mut Watches, path: &Path) -> bool {
-        let under: Vec<PathBuf> = self.paths.keys().filter(|p| p.starts_with(path)).cloned().collect();
+        let under: Vec<PathBuf> = self
+            .paths
+            .range::<Path, _>((std::ops::Bound::Included(path), std::ops::Bound::Unbounded))
+            .map(|(p, _)| p)
+            .take_while(|p| p.starts_with(path))
+            .cloned()
+            .collect();
         for p in &under {
             if let Some((wd, _)) = self.paths.remove(p) {
                 self.wds.remove(&wd);

@@ -3,7 +3,8 @@
 
 use super::classify::WatchedWorktree;
 use crate::events::ChangeKind;
-use std::collections::{BTreeMap, BTreeSet};
+use crate::status::{FileStat, file_stat};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -21,11 +22,58 @@ pub(super) struct GitState {
     pub(super) tips: BTreeMap<PathBuf, Option<String>>,
 }
 
+/// What the last snapshot read of each file, by the stat it was read under: a file is read again
+/// only once its stat moved (`packed-refs` can be megabytes, and `refs/` hold thousands of loose
+/// refs). What a snapshot doesn't look at anymore is forgotten.
+#[derive(Default)]
+pub(super) struct FileDigests {
+    files: HashMap<PathBuf, (FileStat, u64)>,
+    /// `packed-refs`' contents, for `head_tip`.
+    packed: Option<(FileStat, std::sync::Arc<str>)>,
+}
+
+/// One snapshot's reads: what the last one read (`last`), and what this one did (`next`).
+struct Reads {
+    last: FileDigests,
+    next: FileDigests,
+}
+
+impl Reads {
+    /// A digest of `path`'s contents; `None` if it can't be read.
+    fn digest(&mut self, path: &Path) -> Option<u64> {
+        let stat = file_stat(path)?;
+        let digest = match self.last.files.get(path) {
+            Some((held, digest)) if *held == stat => *digest,
+            _ => {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                std::fs::read(path).ok()?.hash(&mut h);
+                h.finish()
+            }
+        };
+        self.next.files.insert(path.to_path_buf(), (stat, digest));
+        Some(digest)
+    }
+
+    /// `packed-refs`' contents, read at most once per snapshot however many worktrees ask, and
+    /// not at all while its stat holds.
+    fn packed(&mut self, common_dir: &Path) -> Option<std::sync::Arc<str>> {
+        if let Some((_, text)) = &self.next.packed {
+            return Some(text.clone());
+        }
+        let path = common_dir.join("packed-refs");
+        let stat = file_stat(&path)?;
+        let text = match self.last.packed.take() {
+            Some((held, text)) if held == stat => text,
+            _ => std::fs::read_to_string(&path).ok()?.into(),
+        };
+        self.next.packed = Some((stat, text.clone()));
+        Some(text)
+    }
+}
+
 /// The commit `git_dir`'s HEAD resolves to, from the files alone: loose refs, then
-/// `packed-refs` (`packed`: read at most once per snapshot, however many worktrees ask, since a
-/// fetch's ref change takes one and the file can be megabytes). `None` for an unborn branch (or a
-/// HEAD that can't be read).
-fn head_tip(git_dir: &Path, common_dir: &Path, packed: &std::cell::OnceCell<Option<String>>) -> Option<String> {
+/// `packed-refs` (`Reads::packed`). `None` for an unborn branch (or a HEAD that can't be read).
+fn head_tip(git_dir: &Path, common_dir: &Path, reads: &mut Reads) -> Option<String> {
     let mut target = std::fs::read_to_string(git_dir.join("HEAD")).ok()?.trim().to_string();
     // A symbolic ref may name another one; git stops after a few hops too.
     for _ in 0..5 {
@@ -33,8 +81,7 @@ fn head_tip(git_dir: &Path, common_dir: &Path, packed: &std::cell::OnceCell<Opti
         target = match std::fs::read_to_string(common_dir.join(&name)) {
             Ok(loose) => loose.trim().to_string(),
             Err(_) => {
-                let packed =
-                    packed.get_or_init(|| std::fs::read_to_string(common_dir.join("packed-refs")).ok()).as_deref()?;
+                let packed = reads.packed(common_dir)?;
                 packed.lines().find_map(|l| l.strip_suffix(name.as_str())?.strip_suffix(' ').map(str::to_string))?
             }
         };
@@ -42,45 +89,60 @@ fn head_tip(git_dir: &Path, common_dir: &Path, packed: &std::cell::OnceCell<Opti
     None
 }
 
-fn hash_file(h: &mut impl Hasher, path: &Path) {
+fn hash_file(h: &mut impl Hasher, path: &Path, reads: &mut Reads) {
     path.hash(h);
-    std::fs::read(path).ok().hash(h);
+    reads.digest(path).hash(h);
 }
 
-fn hash_tree(h: &mut impl Hasher, dir: &Path, skip: &Path) {
+fn hash_tree(h: &mut impl Hasher, dir: &Path, skip: &Path, reads: &mut Reads) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    let mut entries: Vec<(PathBuf, bool)> = rd
+        .flatten()
+        .map(|e| {
+            let p = e.path();
+            // A symlink is followed, as a stat of the path would.
+            let dir = e.file_type().is_ok_and(|t| if t.is_symlink() { p.is_dir() } else { t.is_dir() });
+            (p, dir)
+        })
+        .collect();
     entries.sort();
-    for p in entries {
+    for (p, dir) in entries {
         if p == skip {
             continue;
         }
-        if p.is_dir() {
-            hash_tree(h, &p, skip);
+        if dir {
+            hash_tree(h, &p, skip, reads);
         } else {
-            hash_file(h, &p);
+            hash_file(h, &p, reads);
         }
     }
 }
 
-pub(super) fn git_state(common_dir: &Path, worktrees: &[WatchedWorktree]) -> GitState {
-    let digest = |f: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)| {
+/// The snapshot now; `digests` keeps what it read, for the next one.
+pub(super) fn git_state(
+    common_dir: &Path,
+    worktrees: &[WatchedWorktree],
+    digests: &std::sync::Mutex<FileDigests>,
+) -> GitState {
+    let mut held = digests.lock().expect("file digests poisoned");
+    let reads = &mut Reads { last: std::mem::take(&mut *held), next: FileDigests::default() };
+    let digest = |reads: &mut Reads, f: &dyn Fn(&mut std::collections::hash_map::DefaultHasher, &mut Reads)| {
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        f(&mut h);
+        f(&mut h, reads);
         h.finish()
     };
-    GitState {
-        refs: digest(&|h| {
-            hash_tree(h, &common_dir.join("refs"), &common_dir.join("refs/stash"));
-            hash_file(h, &common_dir.join("packed-refs"));
+    let state = GitState {
+        refs: digest(reads, &|h, r| {
+            hash_tree(h, &common_dir.join("refs"), &common_dir.join("refs/stash"), r);
+            hash_file(h, &common_dir.join("packed-refs"), r);
         }),
-        stash: digest(&|h| {
-            hash_file(h, &common_dir.join("refs/stash"));
-            hash_file(h, &common_dir.join("logs/refs/stash"));
+        stash: digest(reads, &|h, r| {
+            hash_file(h, &common_dir.join("refs/stash"), r);
+            hash_file(h, &common_dir.join("logs/refs/stash"), r);
         }),
-        config: digest(&|h| hash_file(h, &common_dir.join("config"))),
-        heads: digest(&|h| worktrees.iter().for_each(|w| hash_file(h, &w.git_dir.join("HEAD")))),
-        state: digest(&|h| {
+        config: digest(reads, &|h, r| hash_file(h, &common_dir.join("config"), r)),
+        heads: digest(reads, &|h, r| worktrees.iter().for_each(|w| hash_file(h, &w.git_dir.join("HEAD"), r))),
+        state: digest(reads, &|h, r| {
             for w in worktrees {
                 for f in [
                     "MERGE_HEAD",
@@ -91,23 +153,14 @@ pub(super) fn git_state(common_dir: &Path, worktrees: &[WatchedWorktree]) -> Git
                     "rebase-merge/msgnum",
                     "rebase-apply/next",
                 ] {
-                    hash_file(h, &w.git_dir.join(f));
+                    hash_file(h, &w.git_dir.join(f), r);
                 }
             }
         }),
-        tips: {
-            let packed = std::cell::OnceCell::new();
-            worktrees.iter().map(|w| (w.root.clone(), head_tip(&w.git_dir, common_dir, &packed))).collect()
-        },
-    }
-}
-
-/// An index file's size and modification time: when neither moved, nor did its entries.
-pub(super) type IndexStat = (u64, std::time::SystemTime);
-
-pub(super) fn index_stat(file: &Path) -> Option<IndexStat> {
-    let m = std::fs::metadata(file).ok()?;
-    Some((m.len(), m.modified().ok()?))
+        tips: worktrees.iter().map(|w| (w.root.clone(), head_tip(&w.git_dir, common_dir, reads))).collect(),
+    };
+    *held = std::mem::take(&mut reads.next);
+    state
 }
 
 /// The worktrees in both snapshots whose HEAD now resolves to another commit.
