@@ -359,35 +359,88 @@ fn subject(message: &[u8]) -> String {
     out.to_str_lossy().into_owned()
 }
 
-/// (ours, theirs) → (ahead, behind).
-type Counts = HashMap<(gix::ObjectId, gix::ObjectId), (u32, u32)>;
-/// Ahead/behind counts already computed: see `Ancestry::ahead_behind`.
-static AHEAD_BEHIND: std::sync::OnceLock<std::sync::Mutex<Counts>> = std::sync::OnceLock::new();
-/// `AHEAD_BEHIND`'s bound: past it, the cache starts over.
-const AHEAD_BEHIND_MAX: usize = 20_000;
+/// A map of at most `2 * half` entries that keeps the ones used lately: once `new` holds
+/// `half`, it becomes `old` (the one before is dropped), and an entry found in `old` moves back
+/// to `new`. Every open repository shares the caches below, so one emptied whole at its bound
+/// made each of them count again.
+struct Recent<K, V> {
+    new: HashMap<K, V>,
+    old: HashMap<K, V>,
+    half: usize,
+}
+
+impl<K: std::hash::Hash + Eq + Clone, V: Clone> Recent<K, V> {
+    fn new(half: usize) -> Self {
+        Self { new: HashMap::new(), old: HashMap::new(), half }
+    }
+
+    fn get(&mut self, k: &K) -> Option<V> {
+        if let Some(v) = self.new.get(k) {
+            return Some(v.clone());
+        }
+        let v = self.old.remove(k)?;
+        self.insert(k.clone(), v.clone());
+        Some(v)
+    }
+
+    fn insert(&mut self, k: K, v: V) {
+        if self.new.len() >= self.half {
+            self.old = std::mem::take(&mut self.new);
+        }
+        self.new.insert(k, v);
+    }
+}
+
+type Recents<K, V> = std::sync::LazyLock<std::sync::Mutex<Recent<K, V>>>;
+
+/// Ahead/behind counts already computed, (ours, theirs) → (ahead, behind): see
+/// `Ancestry::ahead_behind`.
+static AHEAD_BEHIND: Recents<(gix::ObjectId, gix::ObjectId), (u32, u32)> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(Recent::new(10_000)));
+
+/// A commit's committer time and parents.
+type Node = (i64, Arc<[gix::ObjectId]>);
+
+/// Commits read by an ahead/behind count, by id: a commit never changes, whichever repository
+/// holds it, so the next refresh's counts (a branch moved on) read only the new ones.
+static NODES: Recents<gix::ObjectId, Node> = std::sync::LazyLock::new(|| std::sync::Mutex::new(Recent::new(50_000)));
 
 /// Commits' committer times and parents, each read once for all of a refresh's ahead/behind
-/// counts (most branches share most of their history).
+/// counts (most branches share most of their history), and kept for the next (`NODES`).
 struct Ancestry<'r> {
     repo: &'r gix::Repository,
-    commits: HashMap<gix::ObjectId, (i64, Vec<gix::ObjectId>)>,
+    commits: HashMap<gix::ObjectId, Node>,
+    /// A shallow clone's history grows with a deepening fetch: none of its counts is kept (nor
+    /// when the shallow file's configured path can't be read).
+    shallow: bool,
 }
 
 impl<'r> Ancestry<'r> {
     fn new(repo: &'r gix::Repository) -> Self {
-        Self { repo, commits: HashMap::new() }
+        Self { repo, commits: HashMap::new(), shallow: repo.is_shallow().unwrap_or(true) }
     }
 
-    fn read(&mut self, id: gix::ObjectId) -> &(i64, Vec<gix::ObjectId>) {
+    fn read(&mut self, id: gix::ObjectId) -> &Node {
         let repo = self.repo;
         self.commits.entry(id).or_insert_with(|| {
-            repo.find_commit(id)
-                .ok()
-                .and_then(|c| {
-                    let d = c.decode().ok()?;
-                    Some((d.committer().ok().map_or(0, |s| s.seconds()), d.parents().collect()))
-                })
-                .unwrap_or((0, Vec::new()))
+            if let Some(hit) = NODES.lock().ok().and_then(|mut n| n.get(&id)) {
+                return hit;
+            }
+            // One that can't be read now (a shallow clone's boundary) isn't kept: a fetch may
+            // bring it.
+            let read = repo.find_commit(id).ok().and_then(|c| {
+                let d = c.decode().ok()?;
+                Some((d.committer().ok().map_or(0, |s| s.seconds()), d.parents().collect::<Arc<[_]>>()))
+            });
+            match read {
+                Some(node) => {
+                    if let Ok(mut n) = NODES.lock() {
+                        n.insert(id, node.clone());
+                    }
+                    node
+                }
+                None => (0, Arc::from([])),
+            }
         })
     }
 
@@ -396,18 +449,16 @@ impl<'r> Ancestry<'r> {
     /// commits reachable from both are left (plus a few more, git's slop against clock skew).
     fn ahead_behind(&mut self, ours: gix::ObjectId, theirs: gix::ObjectId) -> (u32, u32) {
         // Commits never change, so neither does a pair's count: every refresh but the first
-        // reads it from here. Not in a shallow clone, whose history a deepening fetch extends
-        // (nor when the shallow file's configured path can't be read: no cache either way).
-        let cache = AHEAD_BEHIND.get_or_init(Default::default);
-        let shallow = self.repo.is_shallow().unwrap_or(true);
-        if !shallow && let Some(hit) = cache.lock().ok().and_then(|c| c.get(&(ours, theirs)).copied()) {
+        // reads it from here. Not in a shallow clone (`shallow`).
+        if !self.shallow
+            && let Some(hit) = AHEAD_BEHIND.lock().ok().and_then(|mut c| c.get(&(ours, theirs)))
+        {
             return hit;
         }
         let counts = self.paint(ours, theirs);
-        if !shallow && let Ok(mut c) = cache.lock() {
-            if c.len() >= AHEAD_BEHIND_MAX {
-                c.clear();
-            }
+        if !self.shallow
+            && let Ok(mut c) = AHEAD_BEHIND.lock()
+        {
             c.insert((ours, theirs), counts);
         }
         counts
@@ -436,7 +487,7 @@ impl<'r> Ancestry<'r> {
             if flags.get(&id) != Some(&f) {
                 continue; // repainted since: a newer entry follows
             }
-            for p in self.read(id).1.clone() {
+            for &p in self.read(id).1.clone().iter() {
                 let before = flags.get(&p).copied().unwrap_or(0);
                 let next = before | f;
                 if next != before {

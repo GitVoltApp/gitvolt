@@ -50,6 +50,14 @@ pub fn spawnable_program(cmd: &Command, env_cleared: bool) -> Option<PathBuf> {
     imp::spawnable_program(cmd, env_cleared)
 }
 
+/// The `PATH` [`spawnable_program`] would search for a bare program name in `cmd`, when every
+/// entry in it is absolute (so the result doesn't depend on `cmd`'s directory); `None` otherwise,
+/// and when no search happens here (the inherited `PATH`; Windows). The same file is found again
+/// for the same value, so a caller may keep what it found under it.
+pub fn search_path(cmd: &Command, env_cleared: bool) -> Option<std::ffi::OsString> {
+    imp::search_path(cmd, env_cleared)
+}
+
 /// Whether [`own_session`] gives a child a new session now (the app has a terminal).
 #[cfg(all(unix, test))]
 pub(crate) fn detaches_by_setsid() -> bool {
@@ -164,6 +172,16 @@ mod imp {
             .find(|p| is_executable(p))
     }
 
+    pub fn search_path(cmd: &Command, env_cleared: bool) -> Option<std::ffi::OsString> {
+        let path = match cmd.get_envs().find(|(k, _)| *k == OsStr::new("PATH")) {
+            Some((_, Some(path))) => path.to_owned(),
+            Some((_, None)) => DEFAULT_PATH.into(),
+            None if env_cleared => DEFAULT_PATH.into(),
+            None => return None,
+        };
+        std::env::split_paths(&path).all(|dir| dir.is_absolute()).then_some(path)
+    }
+
     /// A regular file (following links) this process may execute, as `execvp` tries it.
     fn is_executable(path: &Path) -> bool {
         path.is_file() && nix::unistd::access(path, nix::unistd::AccessFlags::X_OK).is_ok()
@@ -229,6 +247,10 @@ mod imp {
     }
 
     pub fn spawnable_program(_cmd: &Command, _env_cleared: bool) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    pub fn search_path(_cmd: &Command, _env_cleared: bool) -> Option<std::ffi::OsString> {
         None
     }
 

@@ -51,6 +51,12 @@ the same views, keys and settings as 1.8, without a browser underneath.
 
 ### Changed
 
+- **Fewer git processes per read (performance).** Selecting a WIP row runs two instead of four in a repository the
+  file watcher can't cover (past its folder limit): the staged list's diff is skipped while nothing is staged, the
+  commit identity is read again only after a git config change, and untracked files' line counts are kept while
+  the files are unchanged. Compare with working tree runs one instead of three, a long list of changed files is
+  diffed in one run instead of up to eight (Linux and macOS), and a commit's signature is checked once when two
+  views ask at the same time.
 - **Stage this line takes both halves of a changed line.** On a one-line edit, the gutter's + and the menu's Stage,
   Unstage or Discard this line now take the removed line and the added one together, rather than one half, which
   left the old line in place as well. An uneven change's extra lines still go alone; a selection takes what it covers.

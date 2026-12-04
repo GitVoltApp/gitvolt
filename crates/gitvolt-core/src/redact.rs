@@ -23,11 +23,21 @@ static AUTH_HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(authori
 /// Every message, stderr and log line goes through this before it's logged, stored (the activity
 /// log) or shown (toasts): `GitCli::run` redacts stderr before taking the error's message.
 pub fn redact(s: &str) -> String {
+    if !may_hold_secret(s) {
+        return s.to_string();
+    }
     let s = HTTP_USERINFO.replace_all(s, "${1}***@");
     let s = URL_PASSWORD.replace_all(&s, "${1}***@");
     let s = QUERY_TOKEN.replace_all(&s, "${1}***");
     let s = TOKENS.replace_all(&s, "***");
     AUTH_HEADER.replace_all(&s, "${1}***").into_owned()
+}
+
+/// Whether `s` has what one of the patterns above needs (a URL's `:`, a header's `:`, a query's
+/// `=`, a token's prefix): without, none can match, and the five passes are skipped (every git
+/// command's arguments are redacted for the log, a long pathspec list included).
+fn may_hold_secret(s: &str) -> bool {
+    s.contains([':', '=']) || ["gl", "gh", "github_pat_", "ATBB", "ATATT"].iter().any(|prefix| s.contains(prefix))
 }
 
 // --- secrets ---
@@ -146,6 +156,26 @@ mod tests {
     #[test]
     fn removes_authorization_header_values() {
         assert_eq!(redact("Authorization: Bearer abc.def"), "Authorization: ***");
+    }
+
+    /// Text none of the patterns can match skips them, whatever its length.
+    #[test]
+    fn plain_paths_skip_the_patterns() {
+        assert!(!super::may_hold_secret("src/m01/d042/f1.rs"));
+        assert!(!super::may_hold_secret("--no-abbrev"));
+        for secret in [
+            "https://x@h",
+            "ssh://a:b@h",
+            "?token=x",
+            "ghp_",
+            "glpat-",
+            "github_pat_",
+            "ATBB",
+            "ATATT",
+            "Authorization:",
+        ] {
+            assert!(super::may_hold_secret(secret), "{secret}");
+        }
     }
 
     #[test]

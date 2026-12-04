@@ -260,7 +260,8 @@ async fn the_unstaged_diff_covers_the_paths_status_found_changed() {
 fn pathspecs_go_in_argv_sized_chunks_and_too_many_mean_the_whole_worktree() {
     let paths: Vec<String> = (0..3000).map(|i| format!("dir/file-{i:05}.txt")).collect();
     let chunks = pathspec_chunks(&paths).unwrap();
-    assert!(chunks.len() > 1 && chunks.iter().all(|c| c.iter().map(|p| p.len() + 1).sum::<usize>() <= PATHSPEC_CHUNK));
+    assert!(chunks.iter().all(|c| c.iter().map(|p| p.len() + 1).sum::<usize>() <= PATHSPEC_CHUNK));
+    assert_eq!(chunks.len() > 1, cfg!(windows), "one command where argv holds them all");
     assert_eq!(chunks.concat(), paths, "every path, in order");
     assert_eq!(pathspec_chunks(&paths[..1]).unwrap(), vec![&paths[..1]]);
     let many: Vec<String> = (0..10_000).map(|i| format!("dir/file-{i:05}.txt")).collect();
@@ -857,4 +858,98 @@ async fn wip_pairs_within_one_stage_only() {
     );
     assert_eq!(rows(&staged.files), vec![("a.webp", Some("a.png"), "R"), ("b.png", None, "D")]);
     assert_eq!(rows(&unstaged.files), vec![("b.webp", None, "A")]);
+}
+
+/// Compare with working tree reads status and the index only for the records that may be
+/// stat-dirty phantoms, and only theirs: a text edit has a numstat, so one diff answers.
+#[tokio::test]
+async fn worktree_compare_checks_only_phantom_suspects() {
+    let r = TestRepo::new();
+    r.write("a.txt", "one\n");
+    r.write("b.txt", "same\n");
+    r.commit_all_as("c", "Ada Lovelace", "ada@example.com");
+    let from = r.git(&["rev-parse", "HEAD"]);
+    let repo = gix::ThreadSafeRepository::discover(r.path()).unwrap();
+    let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
+    let name = wt.to_string_lossy().into_owned();
+    r.write("a.txt", "two\n");
+    let spec = DiffSpec::Worktree { from, worktree: name };
+    let cli = cli();
+    let list = file_list(&repo, &cli, r.path(), &spec, Some(&wt)).await.unwrap();
+    assert_eq!(list.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a.txt"]);
+    assert_eq!(cli.log().entries().len(), 1, "{:?}", cli.log().entries());
+    // A stat-dirty but identical file: a suspect, checked (and dropped) by its own path.
+    bump_mtime(&wt.join("b.txt"));
+    let cli = self::cli();
+    let list = file_list(&repo, &cli, r.path(), &spec, Some(&wt)).await.unwrap();
+    assert_eq!(list.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a.txt"]);
+    let log = cli.log().entries();
+    assert_eq!(log.len(), 3, "{log:?}");
+    assert!(log.iter().skip(1).all(|e| e.args.last().is_some_and(|a| a == "b.txt")), "{log:?}");
+}
+
+/// Without a watch, a worktree's staged list runs no diff while its index and HEAD are as they
+/// were when nothing was staged (by the unstaged list's status, or an empty staged diff), and
+/// does once either changed: a stage, an unstage, a soft reset (HEAD alone moves).
+#[tokio::test]
+async fn unwatched_staged_list_skips_its_diff_while_nothing_is_staged() {
+    let r = TestRepo::new();
+    r.write("a.txt", "one\n");
+    r.commit_all_as("c1", "Ada Lovelace", "ada@example.com");
+    r.write("a.txt", "two\n");
+    r.commit_all_as("c2", "Ada Lovelace", "ada@example.com");
+    r.write("a.txt", "three\n");
+    let repo = gix::ThreadSafeRepository::discover(r.path()).unwrap();
+    let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
+    let name = wt.to_string_lossy().into_owned();
+    let memo = WipMemo::default();
+    let cli = cli();
+    let list = async |staged: bool| {
+        let spec = DiffSpec::Wip { worktree: name.clone(), staged };
+        let before = cli.log().entries().len();
+        let l = file_list_kept(&repo, &cli, r.path(), &spec, Some(&wt), Some(&memo)).await.unwrap();
+        (l.files.into_iter().map(|f| f.path).collect::<Vec<_>>(), cli.log().entries().len() - before)
+    };
+    assert_eq!(list(false).await, (vec!["a.txt".to_string()], 2), "status and the diff");
+    assert_eq!(list(true).await, (vec![], 0), "status found nothing staged");
+    r.git(&["add", "a.txt"]);
+    assert_eq!(list(true).await, (vec!["a.txt".to_string()], 1));
+    r.git(&["reset", "-q"]);
+    assert_eq!(list(true).await, (vec![], 1), "the index changed: its diff, empty");
+    assert_eq!(list(true).await, (vec![], 0));
+    r.git(&["reset", "-q", "--soft", "HEAD~"]);
+    assert_eq!(list(true).await, (vec!["a.txt".to_string()], 1), "HEAD moved, the index didn't");
+}
+
+/// Without a watch, an untracked file's line count is reused while its stamp (size, mtime,
+/// inode) stays, once it was settled when counted; a file written just before is read again.
+#[tokio::test]
+async fn unwatched_untracked_counts_are_reused_while_the_file_is_unchanged() {
+    let r = TestRepo::new();
+    r.commit("root");
+    let repo = gix::ThreadSafeRepository::discover(r.path()).unwrap();
+    let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
+    let spec = DiffSpec::Wip { worktree: wt.to_string_lossy().into_owned(), staged: false };
+    let memo = WipMemo::default();
+    let count = async |path: &str| {
+        let l = file_list_kept(&repo, &cli(), r.path(), &spec, Some(&wt), Some(&memo)).await.unwrap();
+        l.files.into_iter().find(|f| f.path == path).unwrap().additions
+    };
+    // Rewritten in place with the same size and mtime: only the count shows whether it was read.
+    let rewrite = |path: &str, content: &str, mtime: std::time::SystemTime| {
+        std::fs::write(wt.join(path), content).unwrap();
+        std::fs::File::options().write(true).open(wt.join(path)).unwrap().set_modified(mtime).unwrap();
+    };
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    rewrite("old.txt", "a\nb\n", old);
+    assert_eq!(count("old.txt").await, Some(2));
+    rewrite("old.txt", "abc\n", old);
+    assert_eq!(count("old.txt").await, Some(2), "same stamp: the count kept");
+    rewrite("old.txt", "a\nb\nc\n", old);
+    assert_eq!(count("old.txt").await, Some(3), "another size: counted again");
+    let recent = std::time::SystemTime::now();
+    rewrite("new.txt", "a\nb\n", recent);
+    assert_eq!(count("new.txt").await, Some(2));
+    rewrite("new.txt", "abc\n", recent);
+    assert_eq!(count("new.txt").await, Some(1), "written within the clock's tick: never kept");
 }

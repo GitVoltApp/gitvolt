@@ -338,6 +338,14 @@ pub fn config_stamp(
     include: Option<&Path>,
     loaded: Vec<PathBuf>,
 ) -> Vec<Option<SystemTime>> {
+    config_paths(git_dir, common_dir, include, loaded)
+        .iter()
+        .map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok())
+        .collect()
+}
+
+/// The files `config_stamp` stamps, whether they exist or not.
+pub fn config_paths(git_dir: &Path, common_dir: &Path, include: Option<&Path>, loaded: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut files = vec![common_dir.join("config"), git_dir.join("config.worktree")];
     let truthy = |v: std::ffi::OsString| {
         !matches!(v.to_string_lossy().to_ascii_lowercase().as_str(), "" | "0" | "false" | "no" | "off")
@@ -363,7 +371,7 @@ pub fn config_stamp(
             files.push(f);
         }
     }
-    files.iter().map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).collect()
+    files
 }
 
 /// Every file `repo`'s config was read from (system, global, local, included ones), in order.

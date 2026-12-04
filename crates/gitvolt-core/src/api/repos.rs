@@ -30,6 +30,10 @@ pub(crate) struct RepoHandle {
     /// The repository's `user.email` (`None`: unset) and the config it was read under
     /// (`Api::me_emails`).
     pub(crate) me_email: Mutex<Option<(crate::me::ConfigStamp, Option<String>)>>,
+    /// Each worktree's commit identity and the config it was read under (`Api::commit_identity`).
+    pub(crate) identities: Mutex<HashMap<PathBuf, crate::me::KnownIdentity>>,
+    /// What the WIP lists read without a watch keep for the next read (`diff::file_list_kept`).
+    pub(crate) wip_memo: crate::diff::WipMemo,
     /// The config file as it was just before `repo` opened: gix keeps the config it read then,
     /// so `Api::handle` reopens once the file changed.
     pub(crate) config: Option<FileStamp>,
@@ -46,12 +50,27 @@ pub(crate) struct FileStamp {
 
 /// The stamp of `common_dir`'s config file; `None` when it can't be read.
 pub(crate) fn config_stamp(common_dir: &Path) -> Option<FileStamp> {
-    let meta = std::fs::metadata(common_dir.join("config")).ok()?;
-    #[cfg(unix)]
-    let inode = std::os::unix::fs::MetadataExt::ino(&meta);
-    #[cfg(not(unix))]
-    let inode = 0;
-    Some(FileStamp { modified: meta.modified().ok()?, len: meta.len(), inode })
+    file_stamp(&common_dir.join("config"))
+}
+
+/// The stamp of the file at `path`; `None` when it can't be read.
+pub(crate) fn file_stamp(path: &Path) -> Option<FileStamp> {
+    FileStamp::of(&std::fs::metadata(path).ok()?)
+}
+
+impl FileStamp {
+    /// The stamp of a file's `meta`.
+    pub(crate) fn of(meta: &std::fs::Metadata) -> Option<Self> {
+        #[cfg(unix)]
+        let inode = std::os::unix::fs::MetadataExt::ino(meta);
+        #[cfg(not(unix))]
+        let inode = 0;
+        Some(FileStamp { modified: meta.modified().ok()?, len: meta.len(), inode })
+    }
+
+    pub(crate) fn modified(&self) -> std::time::SystemTime {
+        self.modified
+    }
 }
 
 /// The object store's index slots, one per pack index or multi-pack index: gix fixes their
@@ -220,6 +239,8 @@ impl Api {
             walk: old.walk.clone(),
             graphs: old.graphs.clone(),
             me_email: Mutex::default(),
+            identities: Mutex::default(),
+            wip_memo: Default::default(),
             config,
         });
         let mut repos = self.repos.lock().expect("repos poisoned");
@@ -298,6 +319,8 @@ impl Api {
                 walk: Arc::default(),
                 graphs: Arc::default(),
                 me_email: Mutex::default(),
+                identities: Mutex::default(),
+                wip_memo: Default::default(),
                 config,
             });
             repos.insert(id, h.clone());

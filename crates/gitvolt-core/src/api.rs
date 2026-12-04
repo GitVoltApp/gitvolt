@@ -33,13 +33,18 @@ mod router;
 mod writes;
 
 pub use reply::{AnyJson, Bytes, Reply};
-pub(crate) use repos::{FileStamp, RepoHandle, config_stamp, odb_nearly_full, open_options};
+pub(crate) use repos::{FileStamp, RepoHandle, config_stamp, file_stamp, odb_nearly_full, open_options};
 pub use request::Request;
 use request_log::name_in;
 
 /// Decides whether a write may touch a repository, given its canonical common
 /// dir. The app has none; the harness allows fixture repositories only (`fixture_guard`).
 pub type WriteGuard = Arc<dyn Fn(&Path) -> Result<(), GbError> + Send + Sync>;
+
+/// A signature check that runs once for everyone asking meanwhile (`Api::signing`).
+pub(crate) type SigningRead = futures_util::future::Shared<
+    futures_util::future::BoxFuture<'static, Result<crate::payload::SignaturePayload, GbError>>,
+>;
 
 /// The harness's refusal (verbatim).
 pub const FIXTURE_ONLY: &str = "writes are limited to fixture repositories";
@@ -60,6 +65,9 @@ pub struct Api {
     /// session, an unknown key or untrusted one briefly and only while the config files are
     /// unchanged (`signature::SignatureCache`).
     pub(crate) signatures: Mutex<crate::signature::SignatureCache>,
+    /// The signature checks running, by the same key: one for everyone who asks meanwhile
+    /// (the details panel and the graph's signature column ask for the same commit at once).
+    pub(crate) signing: Mutex<HashMap<(PathBuf, gix::ObjectId), SigningRead>>,
     /// The open File Histories' `git log --follow` walks, between pages.
     pub(crate) history_walks: crate::history::HistoryWalks,
     pub(crate) avatars: Option<Arc<dyn AvatarProvider>>,
@@ -224,6 +232,7 @@ impl Api {
             version: OnceCell::new(),
             lfs_version: std::sync::Mutex::new(None),
             signatures: Mutex::new(crate::signature::SignatureCache::new(SIGNATURE_CACHE_MAX)),
+            signing: Mutex::default(),
             history_walks: Default::default(),
             avatars: None,
             forge: None,

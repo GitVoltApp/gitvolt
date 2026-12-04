@@ -247,11 +247,41 @@ pub struct SubmoduleSupport {
     pub unmapped: Vec<String>,
 }
 
+/// `support` already read, by worktree, with the stamps of its index and `.gitmodules` taken
+/// before: the RepoInfo every tab on a repository asks for at open and after each refs change
+/// reads each worktree's index again only once it changed (git replaces it whole on a write).
+type Known = HashMap<PathBuf, ([Option<crate::api::FileStamp>; 2], Option<SubmoduleSupport>)>;
+static SUPPORT: std::sync::LazyLock<Mutex<Known>> = std::sync::LazyLock::new(Mutex::default);
+/// `SUPPORT`'s bound: past it, it starts over.
+const SUPPORT_MAX: usize = 512;
+
 /// Whether the worktree at `root` uses submodules, and which of its gitlinks git's submodule
-/// commands can't handle. `None`: it uses none. Reads the index: call it off the runtime.
+/// commands can't handle. `None`: it uses none. May read the index: call it off the runtime.
 pub fn support(root: &Path) -> Option<SubmoduleSupport> {
+    let Some(index) = crate::worktree::git_dir_of(root).map(|d| d.join("index")) else { return read_support(root) };
+    let stamps = [crate::api::file_stamp(&index), crate::api::file_stamp(&root.join(".gitmodules"))];
+    let known = SUPPORT.lock().unwrap_or_else(|e| e.into_inner()).get(root).cloned();
+    if let Some((_, value)) = known.filter(|(before, _)| *before == stamps) {
+        return value;
+    }
+    let value = read_support(root);
+    let mut known = SUPPORT.lock().unwrap_or_else(|e| e.into_inner());
+    if known.len() >= SUPPORT_MAX {
+        known.clear();
+    }
+    known.insert(root.to_path_buf(), (stamps, value.clone()));
+    value
+}
+
+fn read_support(root: &Path) -> Option<SubmoduleSupport> {
     let repo = gix::open(root).ok()?;
-    let links = gitlinks(root).ok()?;
+    let index = repo.index_or_empty().ok()?;
+    let links: Vec<String> = index
+        .entries()
+        .iter()
+        .filter(|e| e.mode == gix::index::entry::Mode::COMMIT)
+        .map(|e| e.path(&index).to_string())
+        .collect();
     if links.is_empty() && !root.join(".gitmodules").is_file() {
         return None;
     }
@@ -261,7 +291,7 @@ pub fn support(root: &Path) -> Option<SubmoduleSupport> {
         .flatten()
         .map(|subs| subs.filter_map(|s| s.path().ok().map(|p| p.to_string())).collect())
         .unwrap_or_default();
-    Some(SubmoduleSupport { unmapped: links.into_iter().map(|(p, _)| p).filter(|p| !mapped.contains(p)).collect() })
+    Some(SubmoduleSupport { unmapped: links.into_iter().filter(|p| !mapped.contains(p)).collect() })
 }
 
 /// `git submodule status` lines, matched to the gitlinks' `paths` (the line's text after the

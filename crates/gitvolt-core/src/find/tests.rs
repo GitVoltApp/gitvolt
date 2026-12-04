@@ -124,6 +124,31 @@ async fn nested_paths_are_indexed_whole_and_per_commit() {
     );
 }
 
+/// Typing on narrows the last query's hits; a query that doesn't hold the last one (deleting a
+/// character, another word) looks at every path again.
+#[tokio::test]
+async fn a_longer_query_narrows_the_last_one_and_another_scans_again() {
+    let r = TestRepo::new();
+    r.commit("root");
+    r.write("src/deep/a.txt", "a\n");
+    let a = r.commit_all_as("add a", "A", "a@example.com");
+    r.write("src/b.txt", "b\n");
+    let b = r.commit_all_as("add b", "A", "a@example.com");
+    r.write("c.txt", "c\n");
+    let c = r.commit_all_as("add c", "A", "a@example.com");
+    let api = api();
+    let id = opened(&api, &r, None).await;
+    let sorted = |mut v: Vec<String>| {
+        v.sort();
+        v
+    };
+    assert_eq!(sorted(api.find_paths(id, "src").await.unwrap()), sorted(vec![a.clone(), b.clone()]));
+    assert_eq!(api.find_paths(id, "src/b").await.unwrap(), vec![b.clone()]);
+    assert_eq!(sorted(api.find_paths(id, "sr").await.unwrap()), sorted(vec![a.clone(), b]), "shorter: all again");
+    assert_eq!(api.find_paths(id, "c.t").await.unwrap(), vec![c]);
+    assert_eq!(api.find_paths(id, "deep/a").await.unwrap(), vec![a]);
+}
+
 #[tokio::test]
 async fn a_new_graph_extends_the_path_index_instead_of_rebuilding_it() {
     let r = TestRepo::new();

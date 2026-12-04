@@ -840,7 +840,13 @@ impl SettingsStore {
     }
 
     pub fn active_profile(&self) -> Profile {
-        self.lock().state().profile
+        self.with_active_profile(Profile::clone)
+    }
+
+    /// `f` of the active profile, without copying it (every graph build reads it).
+    pub fn with_active_profile<T>(&self, f: impl FnOnce(&Profile) -> T) -> T {
+        let g = self.lock();
+        f(&g.profiles[&g.settings.active_profile])
     }
 
     /// An unknown `active_profile` keeps the current one: switching goes through `switch_profile`.

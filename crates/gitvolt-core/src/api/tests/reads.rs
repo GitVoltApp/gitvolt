@@ -156,7 +156,8 @@ async fn tree_files_and_signature_dispatch() {
     assert_eq!(api.command_log().entries().len(), before);
 }
 
-/// An OpenPGP signature costs one gpg run (no git), and asking again runs nothing.
+/// An OpenPGP signature costs one gpg run (no git), for two asks at once too, and asking again
+/// runs nothing.
 #[cfg(unix)] // signing: the test's gpg/ssh-keygen wrappers are sh scripts (not yet on Windows)
 #[tokio::test]
 async fn a_gpg_signature_is_checked_by_one_gpg_run_then_cached() {
@@ -185,9 +186,13 @@ async fn a_gpg_signature_is_checked_by_one_gpg_run_then_cached() {
     let id = open(&api, &r).await;
     let ask = || api.dispatch(req(serde_json::json!({"method": "signature", "params": {"repo": id, "id": head}})));
     let before = api.command_log().entries().len();
-    assert_eq!(ask().await.unwrap()["kind"], "verified");
+    let (first, second) = futures_util::future::join(ask(), ask()).await;
+    assert_eq!(
+        (first.unwrap()["kind"].clone(), second.unwrap()["kind"].clone()),
+        ("verified".into(), "verified".into())
+    );
     let runs = api.command_log().entries()[before..].to_vec();
-    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs.len(), 1, "one check for both: {runs:?}");
     assert_eq!(runs[0].args[0], gpg.program.to_str().unwrap(), "gpg, not git");
     let before = api.command_log().entries().len();
     assert_eq!(ask().await.unwrap()["kind"], "verified");

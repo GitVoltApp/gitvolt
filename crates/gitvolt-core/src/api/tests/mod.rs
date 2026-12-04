@@ -13,6 +13,7 @@ mod logs;
 mod never_writes;
 mod openers;
 mod reads;
+mod reads_bench;
 mod worktrees;
 
 fn api() -> Api {

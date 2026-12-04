@@ -83,6 +83,9 @@ pub struct PathIndex {
     by_commit: Vec<Vec<u32>>,
     /// How many commits this build diffed (the rest came from the seed).
     diffed: usize,
+    /// The last query matched and the paths it hit: a query holding it (typing on) checks only
+    /// those.
+    last: Mutex<Option<(String, Arc<[u32]>)>>,
 }
 
 impl PathIndex {
@@ -141,12 +144,24 @@ impl PathIndex {
                 mine
             })
             .collect();
-        Self { paths, intern, by_commit, diffed }
+        Self { paths, intern, by_commit, diffed, last: Mutex::default() }
     }
 
-    /// Positions (in the snapshot's commits) whose changed paths contain `q_lower`.
+    /// Positions (in the snapshot's commits) whose changed paths contain `q_lower`. A path
+    /// holding `q_lower` holds any part of it, so when the last query is one, only its hits are
+    /// checked. Scans every path otherwise: call it off the runtime.
     pub fn matching(&self, q_lower: &str) -> Vec<usize> {
-        let hit: Vec<bool> = self.paths.iter().map(|p| p.contains(q_lower)).collect();
+        let last = self.last.lock().expect("last poisoned").clone();
+        let holds = |i: &u32| self.paths[*i as usize].contains(q_lower);
+        let hits: Arc<[u32]> = match last.filter(|(q, _)| q_lower.contains(q.as_str())) {
+            Some((_, before)) => before.iter().copied().filter(holds).collect(),
+            None => (0..self.paths.len() as u32).filter(holds).collect(),
+        };
+        let mut hit = vec![false; self.paths.len()];
+        for &i in hits.iter() {
+            hit[i as usize] = true;
+        }
+        *self.last.lock().expect("last poisoned") = Some((q_lower.to_string(), hits));
         self.by_commit
             .iter()
             .enumerate()
@@ -334,7 +349,10 @@ impl Api {
             .await?;
         // Built: successors seed from `paths` now, so the previous index can go.
         s.seed.lock().expect("seed poisoned").take();
-        Ok(index.matching(&q).into_iter().map(|i| s.ids[i].to_string()).collect())
+        let (index, ids) = (index.clone(), s.ids.clone());
+        tokio::task::spawn_blocking(move || index.matching(&q).into_iter().map(|i| ids[i].to_string()).collect())
+            .await
+            .map_err(|e| GbError::other(format!("path search failed: {e}")))
     }
 
     /// Where `sha` is: `limit: null` if the window holds it, else the smallest window (at least

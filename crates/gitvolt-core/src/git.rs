@@ -6,10 +6,11 @@ use crate::platform::fs::FileId;
 use crate::platform::process::{Group, KILL_LEAVES_LOCKS};
 use crate::redact::redact;
 use crate::shellenv::{EnvVars, ShellEnv};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc::UnboundedSender;
@@ -42,6 +43,10 @@ pub struct GitCli {
     log: Arc<CommandLog>,
     shell_env: Option<Arc<ShellEnv>>,
     include: Arc<RwLock<Option<PathBuf>>>,
+    /// Each bare program name's full path, as found in the `PATH` it was searched in
+    /// (`platform::process::search_path`): the next command with that same `PATH` starts it
+    /// without the search. Shared by every clone of this runner.
+    found: Arc<Mutex<HashMap<PathBuf, (OsString, PathBuf)>>>,
 }
 
 /// Adjusts every command just before it starts, after the runner's own environment: the app
@@ -271,6 +276,7 @@ impl GitCli {
             log,
             shell_env: None,
             include: Arc::new(RwLock::new(None)),
+            found: Arc::default(),
         }
     }
 
@@ -326,7 +332,8 @@ impl GitCli {
     /// invocation's `envs`, the fixed variables below, then `PRIVATE_ENV` removal, then the hook.
     /// A bare `git` with the login shell's `PATH` would make std fork to search it, which can
     /// hang the child for good in this process (platform::process module docs): the same command
-    /// again, with the program found here.
+    /// again, with the program found here. Found once per `PATH` value (`found`): later commands
+    /// start by that path, checked against the `PATH` they get.
     fn command(
         &self,
         bin: &Path,
@@ -335,13 +342,36 @@ impl GitCli {
         shell_vars: Option<&EnvVars>,
         stdin: bool,
     ) -> std::process::Command {
+        use crate::platform::process::{search_path, spawnable_program};
+        let cleared = shell_vars.is_some();
+        let known = self.found.lock().unwrap_or_else(|e| e.into_inner()).get(bin).cloned();
+        if let Some((path, found)) = known {
+            #[cfg_attr(not(unix), allow(unused_mut))]
+            let mut std_cmd = self.command_for(&found, git, inv, shell_vars, stdin);
+            if search_path(&std_cmd, cleared).is_some_and(|p| p == path) {
+                #[cfg(unix)]
+                std::os::unix::process::CommandExt::arg0(&mut std_cmd, bin);
+                return std_cmd;
+            }
+        }
         let mut std_cmd = self.command_for(bin, git, inv, shell_vars, stdin);
-        if let Some(found) = crate::platform::process::spawnable_program(&std_cmd, shell_vars.is_some()) {
+        if let Some(found) = spawnable_program(&std_cmd, cleared) {
+            // Only a bare name's search depends on nothing but `PATH`.
+            let bare = bin.components().count() == 1 && bin.is_relative();
+            if let Some(path) = search_path(&std_cmd, cleared).filter(|_| bare && found.is_absolute()) {
+                self.found.lock().unwrap_or_else(|e| e.into_inner()).insert(bin.to_path_buf(), (path, found.clone()));
+            }
             std_cmd = self.command_for(&found, git, inv, shell_vars, stdin);
             #[cfg(unix)]
             std::os::unix::process::CommandExt::arg0(&mut std_cmd, bin);
         }
         std_cmd
+    }
+
+    /// Forgets where `bin` was found: it didn't start from there (removed, moved), so the next
+    /// command searches `PATH` again.
+    fn lost(&self, bin: &Path) {
+        self.found.lock().unwrap_or_else(|e| e.into_inner()).remove(bin);
     }
 
     fn command_for(
@@ -431,6 +461,7 @@ impl GitCli {
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
+                self.lost(&bin);
                 let msg = redact(&format!("{SPAWN_FAILED}git: {e}"));
                 self.log.push(CommandLogEntry {
                     duration_ms: started.elapsed().as_millis() as u64,
@@ -497,6 +528,7 @@ impl GitCli {
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
+                self.lost(bin);
                 let err_msg = if git {
                     format!("{SPAWN_FAILED}git: {e}")
                 } else {

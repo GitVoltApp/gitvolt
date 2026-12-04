@@ -5,7 +5,7 @@ use super::{Api, Bytes, RepoHandle, blocking};
 use crate::blob::{Side, diff_contents_renamed, safe_join, worktree_attrs};
 use crate::commit::{parse_commit, parse_oid, read_commit_message};
 use crate::details::{commit_details, read_commit, remotes};
-use crate::diff::{DiffSpec, file_list};
+use crate::diff::{DiffSpec, file_list_kept};
 use crate::error::{GbError, GbErrorKind};
 use crate::hunks::HunksPayload;
 use crate::lfs::LfsStatusPayload;
@@ -21,6 +21,7 @@ use crate::tree::{PathKind, tree_files};
 use crate::write::commit::CommitIdentity;
 use crate::write::stage_patch::SelectionLines;
 use crate::write::types::StagingUndoState;
+use futures_util::FutureExt;
 use gitvolt_graph::{GraphPayload, PresetPreview, RevealPayload};
 use serde::Serialize;
 use std::path::Path;
@@ -285,7 +286,7 @@ impl Api {
             }
             DiffSpec::Commit { .. } | DiffSpec::Compare { .. } => None,
         };
-        Ok(Arc::new(file_list(&h.repo, &self.cli, &h.workdir, &spec, wt.as_deref()).await?))
+        Ok(Arc::new(file_list_kept(&h.repo, &self.cli, &h.workdir, &spec, wt.as_deref(), Some(&h.wip_memo)).await?))
     }
 
     pub(super) async fn diff_contents(
@@ -363,10 +364,34 @@ impl Api {
         if let Some(s) = self.signatures.lock().expect("signatures poisoned").get(&cache_key, &stamp) {
             return Ok(s);
         }
-        let signed = parse_commit(&read_commit(&h.repo.to_thread_local(), id)?)?.signed;
-        let s = signature_status(&self.cli, &h.workdir, &self.tmp_dir()?, id, signed).await?;
-        self.signatures.lock().expect("signatures poisoned").put(cache_key, s.clone(), stamp);
-        Ok(s)
+        let flight = {
+            let mut flights = self.signing.lock().expect("signing poisoned");
+            match flights.get(&cache_key) {
+                Some(f) => f.clone(),
+                None => {
+                    let (cli, workdir, repo, tmp) =
+                        (self.cli.clone(), h.workdir.clone(), h.repo.clone(), self.tmp_dir());
+                    let f = async move {
+                        let signed = parse_commit(&read_commit(&repo.to_thread_local(), id)?)?.signed;
+                        signature_status(&cli, &workdir, &tmp?, id, signed).await
+                    }
+                    .boxed()
+                    .shared();
+                    flights.insert(cache_key.clone(), f.clone());
+                    f
+                }
+            }
+        };
+        let s = flight.clone().await;
+        // Kept before the flight goes, so a request in between finds one or the other.
+        if let Ok(s) = &s {
+            self.signatures.lock().expect("signatures poisoned").put(cache_key.clone(), s.clone(), stamp);
+        }
+        let mut flights = self.signing.lock().expect("signing poisoned");
+        if flights.get(&cache_key).is_some_and(|f| f.ptr_eq(&flight)) {
+            flights.remove(&cache_key);
+        }
+        s
     }
 
     pub(super) async fn repo_info(&self, repo: u32) -> Result<RepoInfoPayload, GbError> {
@@ -446,7 +471,7 @@ impl Api {
     pub(super) async fn commit_identity(&self, repo: u32, worktree: String) -> Result<Option<CommitIdentity>, GbError> {
         let h = self.handle(repo)?;
         let root = self.worktree_dir(&h, &worktree).await?;
-        crate::write::commit::identity(&self.cli, &root).await
+        self.commit_identity_of(&h, &root).await
     }
 
     pub(super) async fn wip_hunks(

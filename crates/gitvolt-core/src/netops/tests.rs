@@ -1059,6 +1059,8 @@ async fn a_handle_short_of_object_store_slots_is_reopened() {
             walk: Default::default(),
             graphs: Default::default(),
             me_email: Default::default(),
+            identities: Default::default(),
+            wip_memo: Default::default(),
             config: h.config,
         };
         repos.insert(id, Arc::new(short));

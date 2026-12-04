@@ -217,6 +217,18 @@ pub(crate) async fn list_worktrees_cli(cli: &crate::git::GitCli, cwd: &Path) -> 
     Ok(list)
 }
 
+/// The git dir of the worktree at `root`: its `.git` folder, or the one its `.git` file names
+/// (a linked worktree's). `None` when neither reads. No repository is opened.
+pub(crate) fn git_dir_of(root: &Path) -> Option<PathBuf> {
+    let dot = root.join(".git");
+    if dot.is_dir() {
+        return Some(dot);
+    }
+    let text = std::fs::read_to_string(&dot).ok()?;
+    let dir = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+    Some(root.join(dir))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -162,6 +162,8 @@ impl Api {
             walk: Arc::default(),
             graphs: Arc::default(),
             me_email: Mutex::default(),
+            identities: Mutex::default(),
+            wip_memo: Default::default(),
             config,
         });
         #[cfg(test)]

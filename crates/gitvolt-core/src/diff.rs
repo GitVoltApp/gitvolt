@@ -2,17 +2,20 @@
 //! `-z --raw --numstat`. Each `FileChange` carries the exact blob source of both sides, so the
 //! diff viewer never re-derives them.
 
+use crate::api::{FileStamp, file_stamp};
 use crate::blob::{read_bounded, safe_join};
 use crate::commit::{parse_commit, parse_oid};
 use crate::details::read_commit;
 use crate::error::{GbError, GbErrorKind};
 use crate::git::{GitCli, GitInvocation};
 use crate::payload::{BlobSource, FileChange, FileListPayload, SubmoduleState};
-use crate::status::{EntryKind, StatusEntry, SubmoduleFlags, status};
+use crate::status::{EntryKind, StatusEntry, SubmoduleFlags, status, status_of};
 use crate::write::queue::RefreshPermit;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
 use ts_rs::TS;
 
 /// Above this size (either side), the diff viewer asks before loading.
@@ -301,10 +304,11 @@ fn diff_refreshing(extra: &[&str]) -> Vec<String> {
 
 /// Past this many bytes of paths, the unstaged diff covers the whole worktree rather than the
 /// paths status found changed: one command's argv holds at most `PATHSPEC_CHUNK` of them
-/// (Windows caps a command line at 32K), and a few commands are still cheaper than one that
-/// re-reads every stat-dirty file.
+/// (Windows caps a command line at 32K; elsewhere it holds them all, so one command runs), and
+/// a few commands are still cheaper than one that re-reads every stat-dirty file. `git diff`
+/// takes no `--pathspec-from-file`.
 const PATHSPEC_LIMIT: usize = 64 * 1024;
-const PATHSPEC_CHUNK: usize = 8 * 1024;
+const PATHSPEC_CHUNK: usize = if cfg!(windows) { 8 * 1024 } else { PATHSPEC_LIMIT };
 
 /// `paths` in groups of at most `PATHSPEC_CHUNK` bytes, or `None` past `PATHSPEC_LIMIT` (the
 /// caller diffs everything).
@@ -370,13 +374,13 @@ async fn unstaged_raw(
 /// `None`) whether or not the bytes actually differ, so `has_numstat` alone can't rule out a
 /// phantom binary entry; `dirty` has to decide those too.
 fn drop_phantom_stat_dirty(raw: Vec<RawChange>, dirty: &HashSet<String>) -> Vec<RawChange> {
-    raw.into_iter()
-        .filter(|c| {
-            !(c.status == 'M'
-                && !dirty.contains(&c.path)
-                && (!c.has_numstat || (c.additions.is_none() && c.deletions.is_none())))
-        })
-        .collect()
+    raw.into_iter().filter(|c| !(may_be_phantom(c) && !dirty.contains(&c.path))).collect()
+}
+
+/// A record `drop_phantom_stat_dirty` drops unless `dirty` holds its path: an `M` whose numstat
+/// can't tell it changed.
+fn may_be_phantom(c: &RawChange) -> bool {
+    c.status == 'M' && (!c.has_numstat || (c.additions.is_none() && c.deletions.is_none()))
 }
 
 /// Every path `git status` considers not-clean: staged, unstaged, untracked or conflicted. Used
@@ -393,10 +397,15 @@ fn worktree_dirty_paths(entries: &[StatusEntry]) -> HashSet<String> {
     entries.iter().filter(|e| e.kind != EntryKind::Ignored && e.worktree != '.').map(|e| e.path.clone()).collect()
 }
 
-/// Each stage-0 index entry's blob id (`ls-files -s`), by path.
-async fn index_oids(cli: &GitCli, wt: &Path) -> Result<HashMap<String, String>, GbError> {
-    let args: Vec<String> = ["ls-files", "-s", "-z"].iter().map(|s| s.to_string()).collect();
-    let out = cli.run(GitInvocation::new(wt, args)).await?;
+/// The blob id of each stage-0 index entry among `paths` (`ls-files -s`; every entry when they
+/// don't fit one command line), by path.
+async fn index_oids(cli: &GitCli, wt: &Path, paths: &[String]) -> Result<HashMap<String, String>, GbError> {
+    let mut args: Vec<String> = ["ls-files", "-s", "-z"].iter().map(|s| s.to_string()).collect();
+    if paths.iter().map(|p| p.len() + 1).sum::<usize>() <= PATHSPEC_CHUNK {
+        args.push("--".into());
+        args.extend(paths.iter().cloned());
+    }
+    let out = cli.run(GitInvocation::new(wt, args).env("GIT_LITERAL_PATHSPECS", "1")).await?;
     Ok(out
         .stdout
         .split(|b| *b == 0)
@@ -632,12 +641,154 @@ pub(crate) async fn wip_lists(
     Ok((totals(staged?), totals(unstaged?)))
 }
 
+/// How long after its last write a file's stamp is trusted to change with its next one: a
+/// filesystem's clock ticks coarsely (FAT's 2 s).
+const SETTLED: Duration = Duration::from_secs(2);
+
+/// What a repository's WIP lists read without a watch (`file_list_kept`) keep for the next
+/// read of the same worktree, by worktree.
+#[derive(Debug, Default)]
+pub(crate) struct WipMemo(Mutex<HashMap<PathBuf, Memo>>);
+
+#[derive(Debug, Default)]
+struct Memo {
+    /// Untracked files' line counts, by path, with the stamp each had before it was counted:
+    /// reused while the file keeps it. Only files settled then (`SETTLED`).
+    counts: HashMap<String, (FileStamp, Option<u32>)>,
+    /// The index and HEAD under which nothing was staged: the staged list is empty while
+    /// they stay.
+    nothing_staged: Option<IndexHead>,
+}
+
+/// A worktree's index file stamp (git replaces the file on every write) and the commit its
+/// HEAD names (`None`: unborn).
+type IndexHead = (FileStamp, Option<gix::ObjectId>);
+
+/// `wt`'s `IndexHead`, read without opening it: `None` when it can't be read, or HEAD names
+/// something other than a branch.
+fn index_head(repo: &gix::ThreadSafeRepository, wt: &Path) -> Option<IndexHead> {
+    let git_dir = crate::worktree::git_dir_of(wt)?;
+    let index = file_stamp(&git_dir.join("index"))?;
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim();
+    let id = match head.strip_prefix("ref:").map(str::trim) {
+        // Branches are shared by every worktree, so the repository's own refs hold it.
+        Some(branch) if branch.starts_with("refs/heads/") => match repo.to_thread_local().try_find_reference(branch) {
+            Ok(Some(mut r)) => Some(r.peel_to_id().ok()?.detach()),
+            Ok(None) => None,
+            Err(_) => return None,
+        },
+        Some(_) => return None,
+        None => Some(gix::ObjectId::from_hex(head.as_bytes()).ok()?),
+    };
+    Some((index, id))
+}
+
+impl WipMemo {
+    fn nothing_staged(&self, wt: &Path) -> Option<IndexHead> {
+        self.0.lock().expect("wip memo poisoned").get(wt).and_then(|m| m.nothing_staged)
+    }
+
+    fn set_nothing_staged(&self, wt: &Path, under: IndexHead) {
+        self.0.lock().expect("wip memo poisoned").entry(wt.to_path_buf()).or_default().nothing_staged = Some(under);
+    }
+
+    /// `wt`'s kept counts, taken out (`keep_counts` puts the next ones back).
+    fn take_counts(&self, wt: &Path) -> HashMap<String, (FileStamp, Option<u32>)> {
+        self.0.lock().expect("wip memo poisoned").get_mut(wt).map(|m| std::mem::take(&mut m.counts)).unwrap_or_default()
+    }
+
+    fn keep_counts(&self, wt: &Path, counts: HashMap<String, (FileStamp, Option<u32>)>) {
+        self.0.lock().expect("wip memo poisoned").entry(wt.to_path_buf()).or_default().counts = counts;
+    }
+}
+
+/// The unstaged list without a watch, keeping what the next read of `wt` reuses in `memo`:
+/// the line counts of untracked files not written to since, and whether anything is staged.
+async fn unstaged_kept(
+    repo: &gix::ThreadSafeRepository,
+    cli: &GitCli,
+    wt: &Path,
+    memo: &WipMemo,
+) -> Result<Vec<FileChange>, GbError> {
+    let before = index_head(repo, wt);
+    let entries = status(cli, wt).await?;
+    let staged = entries.iter().any(|e| !matches!(e.kind, EntryKind::Untracked | EntryKind::Ignored) && e.index != '.');
+    if let Some(under) = before.filter(|b| !staged && index_head(repo, wt).as_ref() == Some(b)) {
+        memo.set_nothing_staged(wt, under);
+    }
+    let untracked: Vec<String> =
+        entries.iter().filter(|e| e.kind == EntryKind::Untracked).map(|e| e.path.clone()).collect();
+    let (kept, root) = (memo.take_counts(wt), wt.to_path_buf());
+    // Each untracked file's stamp before it's read: a write after it shows as a new one.
+    let (stamps, reuse) = off_runtime(move || {
+        let now = std::time::SystemTime::now();
+        let mut stamps = HashMap::new();
+        let mut reuse = HashMap::new();
+        for path in untracked {
+            let Some(stamp) = std::fs::symlink_metadata(root.join(&path)).ok().and_then(|m| FileStamp::of(&m)) else {
+                continue;
+            };
+            if let Some((was, count)) = kept.get(&path)
+                && *was == stamp
+            {
+                reuse.insert(path.clone(), *count);
+            }
+            if stamp.modified() + SETTLED <= now {
+                stamps.insert(path, stamp);
+            }
+        }
+        (stamps, reuse)
+    })
+    .await?;
+    let files = wip_unstaged(repo, cli, wt, entries, &reuse, None).await?;
+    let counts = files
+        .iter()
+        .filter(|f| f.old == BlobSource::Absent)
+        .filter_map(|f| Some((f.path.clone(), (*stamps.get(&f.path)?, f.additions))))
+        .collect();
+    memo.keep_counts(wt, counts);
+    Ok(files)
+}
+
+/// The staged list without a watch: none while the index and HEAD are as they were when
+/// nothing was staged (`memo`).
+async fn staged_kept(
+    repo: &gix::ThreadSafeRepository,
+    cli: &GitCli,
+    wt: &Path,
+    memo: &WipMemo,
+) -> Result<Vec<FileChange>, GbError> {
+    let now = index_head(repo, wt);
+    if now.is_some() && memo.nothing_staged(wt) == now {
+        return Ok(Vec::new());
+    }
+    let files = wip_staged(repo, cli, wt).await?;
+    if let Some(under) = now.filter(|_| files.is_empty()) {
+        memo.set_nothing_staged(wt, under);
+    }
+    Ok(files)
+}
+
 pub async fn file_list(
     repo: &gix::ThreadSafeRepository,
     cli: &GitCli,
     workdir: &Path,
     spec: &DiffSpec,
     worktree: Option<&Path>,
+) -> Result<FileListPayload, GbError> {
+    file_list_kept(repo, cli, workdir, spec, worktree, None).await
+}
+
+/// `file_list`, with a WIP list's read keeping what the next one reuses in `memo` (a
+/// repository's own).
+pub(crate) async fn file_list_kept(
+    repo: &gix::ThreadSafeRepository,
+    cli: &GitCli,
+    workdir: &Path,
+    spec: &DiffSpec,
+    worktree: Option<&Path>,
+    memo: Option<&WipMemo>,
 ) -> Result<FileListPayload, GbError> {
     let files = match spec {
         DiffSpec::Commit { id, parent } => {
@@ -671,19 +822,33 @@ pub async fn file_list(
             let from = parse_oid(from)?.to_string();
             let name = wt.to_string_lossy().into_owned();
             let raw = run(cli, wt, diff_porcelain(&["-M", from.as_str(), "--"])).await?;
-            // `status` compares worktree/index/HEAD, not an arbitrary `from`: a path clean there
-            // can still differ from a non-HEAD `from`. It's a phantom only if its `from` side is
-            // the index's blob too, so any other path counts as dirty.
-            let mut dirty = dirty_paths(&status(cli, wt).await?);
-            let index = index_oids(cli, wt).await?;
-            dirty.extend(raw.iter().filter(|c| index.get(&c.path) != Some(&c.old_oid)).map(|c| c.path.clone()));
-            let raw = drop_phantom_stat_dirty(raw, &dirty);
+            // Only the records that may be phantoms are checked, against their paths' status and
+            // index entries alone. `status` compares worktree/index/HEAD, not an arbitrary `from`:
+            // a path clean there can still differ from a non-HEAD `from`. It's a phantom only if
+            // its `from` side is the index's blob too, so any other path counts as dirty.
+            let suspects: Vec<String> = raw.iter().filter(|c| may_be_phantom(c)).map(|c| c.path.clone()).collect();
+            let raw = if suspects.is_empty() {
+                raw
+            } else {
+                let (entries, index) =
+                    futures_util::future::join(status_of(cli, wt, &suspects), index_oids(cli, wt, &suspects)).await;
+                let mut dirty = dirty_paths(&entries?);
+                let index = index?;
+                dirty.extend(raw.iter().filter(|c| index.get(&c.path) != Some(&c.old_oid)).map(|c| c.path.clone()));
+                drop_phantom_stat_dirty(raw, &dirty)
+            };
             changes(repo, raw, Some((wt.to_path_buf(), name))).await?
         }
-        DiffSpec::Wip { staged: true, .. } => wip_staged(repo, cli, resolved(worktree)?).await?,
+        DiffSpec::Wip { staged: true, .. } => match memo {
+            Some(memo) => staged_kept(repo, cli, resolved(worktree)?, memo).await?,
+            None => wip_staged(repo, cli, resolved(worktree)?).await?,
+        },
         DiffSpec::Wip { staged: false, .. } => {
             let wt = resolved(worktree)?;
-            wip_unstaged(repo, cli, wt, status(cli, wt).await?, &HashMap::new(), None).await?
+            match memo {
+                Some(memo) => unstaged_kept(repo, cli, wt, memo).await?,
+                None => wip_unstaged(repo, cli, wt, status(cli, wt).await?, &HashMap::new(), None).await?,
+            }
         }
     };
     Ok(totals(files))

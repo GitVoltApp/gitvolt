@@ -694,10 +694,10 @@ impl ForgeHub {
     /// a fork, and those an account covers. The graph's default trunk follows the root, and tells
     /// a fork, from these (`snapshot::default_pair`, `snapshot::fork_of`).
     pub fn cached_forks(&self, store: &SettingsStore, remotes: &[RemotePayload]) -> ForkFacts {
-        let profile = store.active_profile();
-        if profile.forge_accounts.is_empty() {
+        if store.with_active_profile(|p| p.forge_accounts.is_empty()) {
             return ForkFacts::default();
         }
+        let profile = store.active_profile();
         let cached = |account: &ForgeAccount, path: &str| -> Option<crate::forge::ForgeProject> {
             let key = crate::forge::cache::cache_key(&Self::key_for(&profile.id, account), path);
             if let Some(p) = self.projects.lock().expect("projects poisoned").get(&key) {

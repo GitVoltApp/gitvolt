@@ -869,3 +869,34 @@ async fn git_is_found_in_the_path_the_hook_leaves() {
     );
     assert_eq!(forks_here(), before);
 }
+
+/// Where git was found is kept per `PATH`: a command whose `PATH` differs searches it again,
+/// and one whose program is gone from there searches again after the failed start.
+#[cfg(unix)]
+#[tokio::test]
+async fn git_found_once_per_path() {
+    let r = TestRepo::new();
+    let bin = r.root().join("fake-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("git"), "#!/bin/sh\necho \"fake $*\"\n").unwrap();
+    crate::platform::fs::set_mode(bin.join("git"), 0o755).unwrap();
+    let real = std::env::var_os("PATH").unwrap();
+    let fake = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&real))).unwrap();
+    let shell = |path: &std::ffi::OsStr| {
+        cli().with_shell_env(crate::shellenv::ShellEnv::fixed(vec![
+            ("PATH".into(), path.to_owned()),
+            ("HOME".into(), r.root().as_os_str().to_owned()),
+        ]))
+    };
+    let (real_cli, fake_cli) = (shell(&real), shell(&fake));
+    let fake_cli = GitCli { found: real_cli.found.clone(), ..fake_cli };
+    let is_fake = |out: &GitOutput| String::from_utf8_lossy(&out.stdout).starts_with("fake ");
+    let run = async |cli: &GitCli| cli.run(GitInvocation::new(r.path(), ["rev-parse", "--git-dir"])).await;
+    assert!(!is_fake(&run(&real_cli).await.unwrap()));
+    assert!(is_fake(&run(&fake_cli).await.unwrap()), "another PATH is searched again");
+    assert!(!is_fake(&run(&real_cli).await.unwrap()));
+    assert!(is_fake(&run(&fake_cli).await.unwrap()));
+    std::fs::remove_file(bin.join("git")).unwrap();
+    assert!(run(&fake_cli).await.is_err(), "started from where it was found");
+    assert!(!is_fake(&run(&fake_cli).await.unwrap()), "then searched again");
+}

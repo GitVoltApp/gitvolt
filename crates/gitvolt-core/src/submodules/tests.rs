@@ -213,6 +213,7 @@ fn a_worktree_uses_submodules_with_a_gitmodules_file_or_a_gitlink() {
     std::fs::write(inner.join("x.txt"), "x\n").unwrap();
     e.git_in(&inner, &["add", "x.txt"]);
     e.git_in(&inner, &["commit", "-q", "-m", "inner"]);
+    assert_eq!(support(e.path()), None, "not staged yet");
     e.git(&["add", "inner"]);
     assert!(!e.path().join(".gitmodules").exists());
     assert_eq!(support(e.path()), Some(SubmoduleSupport { unmapped: vec!["inner".into()] }));

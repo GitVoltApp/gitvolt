@@ -23,18 +23,19 @@ impl Api {
     /// `hub::account_for_selected`).
     pub(crate) fn forge_remotes_of(&self, h: &RepoHandle) -> Vec<crate::payload::RemotePayload> {
         let mut list = crate::details::forge_remotes(&h.repo.to_thread_local());
-        let profile = self.store.active_profile();
-        let repo = profile.repos.get(h.workdir.to_string_lossy().as_ref());
-        if let Some(c) = repo.and_then(|r| r.forge_target_remote.as_ref()) {
-            for r in &mut list {
-                r.main = &r.name == c;
+        self.store.with_active_profile(|profile| {
+            let repo = profile.repos.get(h.workdir.to_string_lossy().as_ref());
+            if let Some(c) = repo.and_then(|r| r.forge_target_remote.as_ref()) {
+                for r in &mut list {
+                    r.main = &r.name == c;
+                }
             }
-        }
-        if let Some(account) = repo.and_then(|r| r.forge_account.as_ref()) {
-            for r in &mut list {
-                r.account = Some(account.clone());
+            if let Some(account) = repo.and_then(|r| r.forge_account.as_ref()) {
+                for r in &mut list {
+                    r.account = Some(account.clone());
+                }
             }
-        }
+        });
         list
     }
 

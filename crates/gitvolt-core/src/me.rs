@@ -1,9 +1,12 @@
 //! Who "me" is for a repository: its `user.email` and the emails of the active profile's forge
 //! accounts. Branch presets' "has commits by me" matches against these.
 
-use crate::api::{Api, FileStamp, RepoHandle, config_stamp};
+use crate::api::{Api, FileStamp, RepoHandle, config_stamp, file_stamp};
+use crate::error::{GbError, gix_err};
 use crate::git::GitInvocation;
-use std::path::PathBuf;
+use crate::write::commit::CommitIdentity;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// What `user.email` was read under: the repository's config file and the profile's extra
 /// gitconfig. The cache is dropped when either changed (the watcher's config change shows up
@@ -14,7 +17,62 @@ pub(crate) struct ConfigStamp {
     include: Option<PathBuf>,
 }
 
+/// A worktree's commit identity (`git var GIT_AUTHOR_IDENT`) and what it was read under: every
+/// config file git reads there (the system, global, repository and worktree ones, the includes,
+/// the profile's extra gitconfig) and the worktree's `HEAD` (an `includeIf "onbranch:"`). Each
+/// file's stamp is taken before git runs, so an edit meanwhile shows as a new stamp next time.
+/// A read costs a `stat` per file, and a git process only after a change.
+#[derive(Debug, Clone)]
+pub(crate) struct KnownIdentity {
+    files: Arc<Vec<PathBuf>>,
+    stamps: Vec<Option<FileStamp>>,
+    include: Option<PathBuf>,
+    identity: Option<CommitIdentity>,
+}
+
+fn stamps(files: &[PathBuf]) -> Vec<Option<FileStamp>> {
+    files.iter().map(|f| file_stamp(f)).collect()
+}
+
+/// The files `root`'s commit identity depends on (`KnownIdentity`).
+fn identity_files(root: &Path, include: Option<&Path>) -> Result<Vec<PathBuf>, GbError> {
+    let repo = gix::open(root).map_err(gix_err)?;
+    let loaded = crate::signature::config_files(&repo);
+    let mut files = crate::signature::config_paths(repo.git_dir(), repo.common_dir(), include, loaded);
+    files.push(repo.git_dir().join("HEAD"));
+    Ok(files)
+}
+
 impl Api {
+    /// Who a commit in the worktree `root` of `h` is made as (`write::commit::identity`), read
+    /// again only once a file it depends on changed (`KnownIdentity`).
+    pub(crate) async fn commit_identity_of(
+        &self,
+        h: &RepoHandle,
+        root: &Path,
+    ) -> Result<Option<CommitIdentity>, GbError> {
+        let include = self.cli.include_path();
+        let known = h.identities.lock().expect("identities poisoned").get(root).cloned();
+        if let Some(k) = known.filter(|k| k.include == include) {
+            let files = k.files.clone();
+            if crate::api::blocking(move || Ok(stamps(&files))).await? == k.stamps {
+                return Ok(k.identity);
+            }
+        }
+        // The list again too: a changed file may include another one now.
+        let (r, inc) = (root.to_path_buf(), include.clone());
+        let (files, before) = crate::api::blocking(move || {
+            let files = identity_files(&r, inc.as_deref())?;
+            let before = stamps(&files);
+            Ok((Arc::new(files), before))
+        })
+        .await?;
+        let identity = crate::write::commit::identity(&self.cli, root).await?;
+        let entry = KnownIdentity { files, stamps: before, include, identity: identity.clone() };
+        h.identities.lock().expect("identities poisoned").insert(root.to_path_buf(), entry);
+        Ok(identity)
+    }
+
     /// The repository's `user.email` (through `GitCli`, so the profile's extra gitconfig applies)
     /// and every email of the active profile's forge accounts, lower-cased and de-duplicated.
     pub(crate) async fn me_emails(&self, h: &RepoHandle) -> Vec<String> {
@@ -33,8 +91,9 @@ impl Api {
             }
         };
         let mut out: Vec<String> = Vec::new();
-        let accounts = self.store.active_profile().forge_accounts;
-        for e in repo_email.into_iter().chain(accounts.into_iter().flat_map(|a| a.user.emails)) {
+        let accounts: Vec<String> =
+            self.store.with_active_profile(|p| p.forge_accounts.iter().flat_map(|a| a.user.emails.clone()).collect());
+        for e in repo_email.into_iter().chain(accounts) {
             let e = e.trim().to_lowercase();
             if !e.is_empty() && !out.contains(&e) {
                 out.push(e);
@@ -61,6 +120,40 @@ mod tests {
     async fn handle(api: &Api, r: &TestRepo) -> Arc<crate::api::RepoHandle> {
         let id = api.open_repo(&r.path().display().to_string()).await.unwrap().id;
         api.handle(id).unwrap()
+    }
+
+    /// The commit identity is read once, and again only after a config file it depends on
+    /// changed: the repository's, an include added since, and that include's own edit.
+    #[tokio::test]
+    async fn commit_identity_is_read_again_only_after_a_config_change() {
+        let r = TestRepo::new();
+        r.git(&["config", "user.name", "Robin Vale"]);
+        r.git(&["config", "user.email", "robin@example.com"]);
+        // Without the isolated env's `GIT_AUTHOR_*`, which beat any config.
+        let cli = GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()).with_command_hook(Arc::new(
+            |cmd: &mut std::process::Command| {
+                cmd.env_remove("GIT_AUTHOR_NAME").env_remove("GIT_AUTHOR_EMAIL");
+            },
+        ));
+        let api = Api::new(cli, None);
+        let h = handle(&api, &r).await;
+        let root = crate::platform::fs::canonicalize(r.path()).unwrap();
+        let email = async || api.commit_identity_of(&h, &root).await.unwrap().unwrap().email;
+        let runs = || api.cli.log().entries().iter().filter(|e| e.args.iter().any(|a| a == "var")).count();
+        assert_eq!(email().await, "robin@example.com");
+        assert_eq!(email().await, "robin@example.com");
+        assert_eq!(runs(), 1, "the second read is the first's");
+        r.git(&["config", "user.email", "robin.vale@example.com"]);
+        assert_eq!(email().await, "robin.vale@example.com");
+        assert_eq!(runs(), 2);
+        let extra = r.root().join("extra.gitconfig");
+        std::fs::write(&extra, "[user]\n\temail = robin@work.example.com\n").unwrap();
+        r.git(&["config", "include.path", extra.to_str().unwrap()]);
+        assert_eq!(email().await, "robin@work.example.com", "an include added");
+        std::fs::write(&extra, "[user]\n\temail = r.vale@work.example.com\n").unwrap();
+        assert_eq!(email().await, "r.vale@work.example.com", "the include edited");
+        assert_eq!(email().await, "r.vale@work.example.com");
+        assert_eq!(runs(), 4);
     }
 
     #[tokio::test]
