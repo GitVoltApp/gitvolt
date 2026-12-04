@@ -10,8 +10,8 @@ mod view;
 pub(crate) use commit::{Commit, MessageEdit, avatar, initials_avatar, person_label};
 pub(crate) use files::{Cursor, Files, Reveal};
 pub(crate) use rows::{
-    FileChange, ListMode, ListRow, Origin, UNCHANGED, all_folders, file_at_commit, file_changes, file_in_worktree,
-    list_rows_in, rename_parts, status_icon,
+    FileChange, ListMode, ListRow, Origin, StatusCounts, UNCHANGED, all_folders, count_by_status, file_at_commit,
+    file_changes, file_in_worktree, list_rows_in, rename_parts, status_icon,
 };
 pub(crate) use ruler::{FilesRuler, FilesRulerView, files_ruler};
 pub(crate) use view::{

@@ -132,25 +132,23 @@ impl GitVolt {
         staged: &Value,
         cx: &mut Context<Self>,
     ) {
-        self.put_wip_lists(repo, worktree, unstaged, staged, cx);
+        self.put_wip_lists(repo, worktree.clone(), unstaged, staged, cx);
         self.open_restored(repo, cx);
         self.follow_to_wip(repo, cx);
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
         let Some(path) = tab.open_after_wip.clone() else { return };
-        let Some(file) = tab
-            .files
-            .as_ref()
-            .filter(|f| f.wip.is_some())
-            .and_then(|f| f.changes.iter().find(|c| c.path.as_ref() == path).cloned())
-        else {
-            return;
-        };
+        let Some(listed) = tab.files.as_ref().filter(|f| f.wip.is_some()) else { return };
+        let file = listed.changes.iter().find(|c| c.path.as_ref() == path).cloned();
         tab.open_after_wip = None;
         // Made to be typed into: a Markdown file in Source, a CSV or TSV file as text, whatever the picks are.
         if crate::md::files::is_markdown_path(&path) || crate::delimited::delimiter_of(&path).is_some() {
             crate::md::files::show_source_for(&path);
         }
-        self.open_change_as_file(file, cx);
+        match file {
+            Some(file) => self.open_change_as_file(file, cx),
+            // An ignored path isn't in the Unstaged list: its working-tree file, as View all files opens it.
+            None => self.open_worktree_file_in(&path, &worktree, cx),
+        }
     }
 
     /// Go to working directory changes' open file, once the lists are in: the same file (by either path of a rename) on
@@ -191,8 +189,22 @@ impl GitVolt {
         let open_conflict = tab.diff.as_ref().is_some_and(|d| crate::merge::is_conflict(&d.file));
         match tab.files.as_mut().filter(|f| f.wip.is_some()) {
             Some(files) => {
+                let listed = |f: &Files| -> Vec<(SharedString, bool)> {
+                    f.changes
+                        .iter()
+                        .filter(|c| c.status != UNCHANGED)
+                        .map(|c| (c.path.clone(), matches!(c.origin, Origin::Wip { staged: true, .. })))
+                        .collect()
+                };
+                let before = listed(files);
                 files.set_wip_lists(unstaged, staged);
                 files.recall_folders(self.folder_memory.get(&tab.repo_path));
+                let armed = tab.wip.discard_armed.take_if(|l| arm::armed_label(cx).as_ref() == Some(l));
+                if armed.is_some() && listed(files) != before {
+                    self.with_window(cx, arm::disarm);
+                } else {
+                    tab.wip.discard_armed = armed;
+                }
             }
             None => {
                 let mut files = Files::wip(worktree, unstaged, staged);
@@ -216,6 +228,12 @@ impl GitVolt {
             self.merge_left_resolved(repo, None, cx);
         }
         cx.notify();
+    }
+
+    fn set_discard_armed(&mut self, repo: u32, label: SharedString) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) {
+            tab.wip.discard_armed = Some(label);
+        }
     }
 
     /// The panel's worktree lists, read again: a watched change.
@@ -448,6 +466,7 @@ impl GitVolt {
         let mut req = ArmRequest::danger(discard_arm(n, &name), format!("Discard {name}?"), "Discard");
         req.body = "Its changes are removed. You can undo this.".into();
         let this = cx.weak_entity();
+        let (repo, label) = (ctx.repo, req.arm.clone());
         arm::request(
             req,
             origin,
@@ -460,6 +479,7 @@ impl GitVolt {
             window,
             cx,
         );
+        self.set_discard_armed(repo, label);
     }
 
     /// Discard all: staged, unstaged and untracked, of what the panel shows. One at a time per worktree.
@@ -483,6 +503,7 @@ impl GitVolt {
         let mut req = ArmRequest::danger(arm_label, "Discard all changes?", "Discard all").icon("trash-2");
         req.body = "Staged, unstaged and untracked changes are removed. You can undo this.".into();
         let this = cx.weak_entity();
+        let (repo, label) = (ctx.repo, req.arm.clone());
         arm::request(
             req,
             origin,
@@ -496,6 +517,7 @@ impl GitVolt {
             window,
             cx,
         );
+        self.set_discard_armed(repo, label);
     }
 
     fn discard_all_now(&mut self, ctx: WriteCtx, confirmed: Vec<String>, cx: &mut Context<Self>) {

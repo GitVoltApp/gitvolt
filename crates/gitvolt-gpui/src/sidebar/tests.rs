@@ -1,5 +1,5 @@
 use super::model::{
-    FlatRow, Panel, PanelSpec, build_panels, default_recent, divider_targets, layout_panels, resize_pair,
+    FlatRow, Panel, PanelSpec, build_panels, by_name, default_recent, divider_targets, layout_panels, resize_pair,
 };
 use super::state::{side_prefs, write_side_prefs};
 use super::view::{fetch_failed_tip, tilde_in};
@@ -7,6 +7,13 @@ use super::*;
 use serde_json::json;
 use std::collections::HashSet;
 use std::prelude::v1::test;
+
+#[test]
+fn names_sort_without_case_or_accents() {
+    let mut names = ["zeta", "Éclair", "eclat", "Alpha"];
+    names.sort_by(|a, b| by_name(a, b));
+    assert_eq!(names, ["Alpha", "Éclair", "eclat", "zeta"]);
+}
 
 #[test]
 fn the_home_folder_reads_as_a_tilde_but_on_windows() {
@@ -589,6 +596,7 @@ fn a_file_a_commit_deleted_offers_delete_rather_than_restore(cx: &mut gpui::Test
         new,
         origin: Origin::Commit { id: sha.clone() },
         conflict: None,
+        submodule: None,
     };
     let (gone, kept) = window
         .update(&mut cx, |v, _, cx| {
@@ -630,6 +638,7 @@ fn a_compares_file_restores_and_starts_its_history_at_the_compares_ends(cx: &mut
         new,
         origin: Origin::Commit { id: String::new() },
         conflict: None,
+        submodule: None,
     };
     let at = json!({"kind": "atCommit"});
     window

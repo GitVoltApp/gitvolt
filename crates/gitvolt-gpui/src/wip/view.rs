@@ -4,9 +4,7 @@
 use super::lists::{files_under, paths_of};
 use super::{COMMIT_QUEUED, DISCARDING, SPLIT_CHROME, SPLIT_DEFAULT, SPLIT_MIN_ROWS, VIEW_BAR_H, Which};
 use crate::app::{GitVolt, KeyArea, Tab, icon};
-use crate::details::{
-    FileChange, Files, ListMode, ListRow, ListView, file_list, segment_with_icon, segmented, status_icon,
-};
+use crate::details::{FileChange, Files, ListMode, ListRow, ListView, file_list, segment_with_icon, segmented};
 use crate::theme;
 use crate::ui::arm::Origin as ArmOrigin;
 use crate::ui::menu;
@@ -286,18 +284,23 @@ pub(crate) fn row_actions(
 }
 
 fn status_counts(files: &[FileChange], size: f32) -> Vec<AnyElement> {
-    let (mut added, mut changed, mut gone, mut renamed, mut conflicted) = (0, 0, 0, 0, 0);
-    for f in files {
-        match status_icon(f.status).0 {
-            "status-added" => added += 1,
-            "status-deleted" => gone += 1,
-            "status-renamed" => renamed += 1,
-            "status-conflicted" => conflicted += 1,
-            _ => changed += 1,
-        }
-    }
-    let count = |name: &'static str, n: usize, color: Hsla| {
-        (n > 0).then(|| {
+    status_count_items(crate::details::count_by_status(files), size)
+}
+
+/// Each kind's icon and number, the non-zero ones (web: `StatusCountsView`).
+pub(crate) fn status_count_items(counts: crate::details::StatusCounts, size: f32) -> Vec<AnyElement> {
+    let kinds = [
+        ("status-modified", theme::status_modified()),
+        ("status-added", theme::status_added()),
+        ("status-deleted", theme::status_deleted()),
+        ("status-renamed", theme::blue()),
+        ("status-conflicted", theme::status_conflicted()),
+    ];
+    kinds
+        .into_iter()
+        .zip(counts)
+        .filter(|(_, n)| *n > 0)
+        .map(|((name, color), n)| {
             div()
                 .flex()
                 .flex_none()
@@ -307,17 +310,7 @@ fn status_counts(files: &[FileChange], size: f32) -> Vec<AnyElement> {
                 .child(n.to_string())
                 .into_any_element()
         })
-    };
-    [
-        count("status-modified", changed, theme::status_modified()),
-        count("status-added", added, theme::status_added()),
-        count("status-deleted", gone, theme::status_deleted()),
-        count("status-renamed", renamed, theme::blue()),
-        count("status-conflicted", conflicted, theme::status_conflicted()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]

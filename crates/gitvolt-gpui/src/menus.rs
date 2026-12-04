@@ -150,7 +150,9 @@ fn copier(this: &WeakEntity<GitVolt>, text: String) -> impl Fn(&mut Window, &mut
 }
 
 /// A file list's Create file…: the inline input on top of that list. `prefill`: a folder's path.
+/// Disabled, with its reason, in a tab without a working tree.
 pub(crate) fn create_file_row(
+    tab: Option<&crate::app::Tab>,
     section: Option<crate::wip::Which>,
     prefill: Option<String>,
     this: &WeakEntity<GitVolt>,
@@ -166,6 +168,7 @@ pub(crate) fn create_file_row(
             weak.update(cx, |v, cx| v.open_create_file_inline(section, prefill, cx)).ok();
         },
     )
+    .disabled_if(crate::manage::create_file_blocked(tab))
 }
 
 pub(crate) fn copy_sha_row(id: &str, sha: &str, this: &WeakEntity<GitVolt>) -> MenuRow {
@@ -1368,7 +1371,7 @@ impl GitVolt {
             view,
             history,
             lfs,
-            vec![create_file_row(file_section(file), None, this)],
+            vec![create_file_row(self.tabs.get(self.active), file_section(file), None, this)],
         ])
     }
 
@@ -1411,7 +1414,7 @@ impl GitVolt {
                 ),
             ],
             vec![self.folder_open_in(&abs, this)],
-            vec![create_file_row(section, Some(format!("{path}/")), this)],
+            vec![create_file_row(Some(tab), section, Some(format!("{path}/")), this)],
         ])
     }
 
@@ -1576,6 +1579,7 @@ mod tests {
             new: serde_json::json!({ "kind": if deleted { "absent" } else { "object" } }),
             origin,
             conflict: None,
+            submodule: None,
         }
     }
 

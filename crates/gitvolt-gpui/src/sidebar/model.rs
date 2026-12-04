@@ -397,9 +397,9 @@ fn folder_key(kind: SectionKind, path: &str) -> String {
     format!("{}:{path}", kind.key())
 }
 
-/// Case-insensitive, as the web UI's `localeCompare` with `sensitivity: 'base'` sorts names.
-fn by_name(a: &str, b: &str) -> std::cmp::Ordering {
-    a.to_lowercase().cmp(&b.to_lowercase())
+/// Case- and accent-insensitive, as the web UI's `localeCompare` with `sensitivity: 'base'` sorts names.
+pub(super) fn by_name(a: &str, b: &str) -> std::cmp::Ordering {
+    crate::settings::search::fold(a).cmp(&crate::settings::search::fold(b))
 }
 
 #[derive(Default)]

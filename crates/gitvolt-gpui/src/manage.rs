@@ -17,6 +17,17 @@ use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+const NO_WORKTREE: &str = "This tab has no working tree to create a file in";
+
+/// Why Create file… can't make a file in `tab` (web: `createFileCtx`): a bare repository, a worktree that's gone.
+pub(crate) fn create_file_blocked(tab: Option<&crate::app::Tab>) -> Option<&'static str> {
+    let Some(g) = tab.filter(|t| !t.is_open_tab()).and_then(|t| t.graph.as_ref().map(|g| (t, g))) else {
+        return Some(NO_WORKTREE);
+    };
+    let (tab, g) = g;
+    (g.open_worktree.is_none() && !g.worktrees.iter().any(|w| w.path == tab.worktree)).then_some(NO_WORKTREE)
+}
+
 /// `None` when it can be used (web: `createFilePathError`).
 fn file_path_error(v: &str) -> Option<&'static str> {
     if v.trim().is_empty() {
@@ -269,6 +280,7 @@ impl GitVolt {
         let keep = [watch(&url, None, cx), watch(&name, Some(edited.clone()), cx)];
         let focus = url.read(cx).focus.clone();
         let forks_ui = self.forks_open(cx);
+        let overrides = self.profile["hostOverrides"].clone();
         let stops = [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)];
         let submit = send.clone();
         let mut m = modal::Modal::new(ID, move |window, cx| {
@@ -303,6 +315,16 @@ impl GitVolt {
                 .child(modal::title("Add remote"))
                 .child(boxed("URL", &url, focused_field(&url, cx)))
                 .children(parsed.map(|(host, path)| {
+                    // The forge's mark and name before the host (web: `RemoteIcon`, `HOST_KIND_NAMES`), as Settings › Hosts
+                    // has it.
+                    use crate::forge::text::{detect_host_kind, effective_kind, kind_of};
+                    let kind = kind_of(effective_kind(&host, detect_host_kind(&host), &overrides));
+                    let named = match kind {
+                        Some(gitvolt_core::forge::ForgeKind::GitLab) => "GitLab · ",
+                        Some(gitvolt_core::forge::ForgeKind::GitHub) => "GitHub · ",
+                        Some(gitvolt_core::forge::ForgeKind::Forgejo) => "Forgejo · ",
+                        None => "",
+                    };
                     div()
                         .flex()
                         .items_center()
@@ -310,8 +332,8 @@ impl GitVolt {
                         .mt(px(-4.))
                         .text_size(px(12.))
                         .text_color(theme::text_secondary())
-                        .child(crate::app::icon("cloud", 14., theme::text_secondary()))
-                        .child(format!("{host}/{path}"))
+                        .child(crate::forge::section::remote_icon("", kind, None, 12.))
+                        .child(format!("{named}{host}/{path}"))
                 }))
                 .child(boxed("Name", &name, focused_field(&name, cx)))
                 .when_some(error.clone().filter(|_| !u.is_empty()), |d, e| {
@@ -411,6 +433,9 @@ impl GitVolt {
     /// Create file…: a dialog. The core makes it empty, its folders too, and Undo removes it.
     /// The palette's Create file…: a dialog, a keyboard-started action.
     pub(crate) fn open_create_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(why) = create_file_blocked(self.tabs.get(self.active)) {
+            return self.show_toast(why, cx);
+        }
         let Some(tab) = self.tabs.get(self.active) else { return };
         let ctx = tab.write_target();
         let validate: modal::Validate = Rc::new(|v| file_path_error(v).map(str::to_string));
@@ -442,6 +467,9 @@ impl GitVolt {
         prefill: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if create_file_blocked(self.tabs.get(self.active)).is_some() {
+            return;
+        }
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let repo = tab.id;
         let input = cx.new(|cx| {
@@ -993,6 +1021,24 @@ mod tests {
             "Its 0 remote branches leave this repository. 3 local branches tracking it lose their upstream: a, b and c. The \
              main remote goes back to Automatic. Undo puts the rest back."
         );
+    }
+
+    #[gpui::test]
+    fn create_file_says_why_without_a_working_tree(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let this = cx.weak_entity();
+                let row = crate::menus::create_file_row(v.tabs.first(), None, None, &this);
+                let crate::ui::menu::MenuRow::Action(a) = row else { panic!("an action") };
+                assert_eq!(a.disabled.as_deref(), Some(NO_WORKTREE), "a bare repository's");
+                v.open_create_file_inline(None, None, cx);
+                assert!(v.tabs[0].create_file.is_none());
+                let g = std::rc::Rc::get_mut(v.tabs[0].graph.as_mut().unwrap()).unwrap();
+                g.open_worktree = Some("/w".into());
+                assert_eq!(create_file_blocked(v.tabs.first()), None);
+            })
+            .unwrap();
     }
 
     #[test]

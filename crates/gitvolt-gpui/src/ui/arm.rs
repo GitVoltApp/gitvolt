@@ -257,6 +257,11 @@ pub(crate) fn is_armed(cx: &App) -> bool {
     Ui::get(cx).arm.armed.is_some()
 }
 
+/// What the armed control says, if one is.
+pub(crate) fn armed_label(cx: &App) -> Option<SharedString> {
+    Some(Ui::get(cx).arm.armed.as_ref()?.req.arm.clone())
+}
+
 /// The key of the control that's armed, if one is.
 pub(crate) fn armed_control(cx: &App) -> Option<SharedString> {
     match &Ui::get(cx).arm.armed.as_ref()?.origin {

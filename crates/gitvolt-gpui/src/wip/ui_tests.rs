@@ -68,6 +68,7 @@ fn wip_window(
                 in_progress: Default::default(),
                 membership: Vec::new(),
                 pinned_refs: Vec::new(),
+                open_worktree: None,
                 view: None,
                 fork: None,
             }));
@@ -177,6 +178,33 @@ fn discard_all_arms_first_and_a_second_click_sends_what_it_confirmed(cx: &mut Te
     let s = sent(&window, &cx);
     assert_eq!(s[0]["params"]["scope"]["kind"], "all");
     assert_eq!(s[0]["params"]["scope"]["confirmed"], json!(["a.txt", "c.txt"]));
+}
+
+#[gpui::test]
+fn an_armed_discard_all_disarms_when_the_lists_change(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = wip_window(cx, &[("a.txt", "M")], &[("c.txt", "A")]);
+    let at = point(px(1600. - 400. + 12. + 11.), px(108. + 18.));
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| crate::ui::arm::is_armed(cx)));
+    window
+        .update(&mut cx, |v, _, cx| {
+            let (u, s) = (payload(&[("a.txt", "M")]), payload(&[("c.txt", "A")]));
+            v.put_wip(1, "/w".into(), &u, &s, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| crate::ui::arm::is_armed(cx)), "the same lists: still armed");
+    window
+        .update(&mut cx, |v, _, cx| {
+            let (u, s) = (payload(&[("a.txt", "M"), ("b.txt", "A")]), payload(&[("c.txt", "A")]));
+            v.put_wip(1, "/w".into(), &u, &s, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(!cx.update(|_, cx| crate::ui::arm::is_armed(cx)), "a new file: the label no longer says what it'd do");
 }
 
 #[gpui::test]
@@ -523,6 +551,7 @@ fn the_message_is_off_while_an_operation_runs_and_for_one_gitvolt_has_no_control
                 in_progress: [("/w".to_string(), gitvolt_graph::InProgress::Other { what: "am".into() })].into(),
                 membership: Vec::new(),
                 pinned_refs: Vec::new(),
+                open_worktree: None,
                 view: None,
                 fork: None,
             }));
@@ -562,6 +591,37 @@ fn go_to_wip_keeps_an_open_file_the_wip_changes_on_its_side_and_closes_any_other
                     assert_eq!(tab.keys, crate::app::KeyArea::Graph);
                 }
             }
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn a_created_file_the_lists_dont_show_opens_from_the_working_tree(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = wip_window(cx, &[("a.txt", "M")], &[]);
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.tabs[0].open_after_wip = Some("build/out.log".into());
+            let (u, s) = (payload(&[("a.txt", "M")]), payload(&[]));
+            v.put_wip(1, "/w".into(), &u, &s, cx);
+            let tab = &v.tabs[0];
+            assert!(tab.open_after_wip.is_none());
+            let d = tab.diff.as_ref().expect("opened");
+            assert_eq!((d.file.path.as_ref(), d.file.new["kind"].as_str()), ("build/out.log", Some("worktree")));
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn a_gone_worktrees_draft_is_dropped_and_the_others_stay(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = with_rows(cx, 0);
+    window
+        .update(&mut cx, |v, _, _| {
+            for w in ["/repo", "/repo-side"] {
+                v.drafts
+                    .insert(w.into(), super::commit::Draft { summary: format!("for {w}"), description: String::new() });
+            }
+            v.prune_drafts(&["/repo-side".to_string()]);
+            assert_eq!(v.drafts.keys().collect::<Vec<_>>(), ["/repo"]);
         })
         .unwrap();
 }

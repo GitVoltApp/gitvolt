@@ -73,7 +73,14 @@ impl GitVolt {
                         (run.clone(), ctx.clone(), name.clone(), tip.clone(), head.clone());
                     weak.update(cx, |v, cx| {
                         let full = format!("refs/heads/{name}");
+                        let (repo, worktree) = (ctx.repo, ctx.worktree.clone());
+                        let before = v.autostash_conflicts(repo, &worktree);
                         let then: crate::write::After = Rc::new(move |this, cx| {
+                            // Restored changes that conflict leave an unmerged index the action would fail on: the
+                            // user stays on B with the conflict banner, as after a checkout by hand (web: `checkedOut`).
+                            if this.autostash_conflicts(repo, &worktree).iter().any(|e| !before.contains(e)) {
+                                return;
+                            }
                             let run = run.clone();
                             this.with_window(cx, move |window, cx| run(window, cx));
                         });
@@ -92,6 +99,17 @@ impl GitVolt {
                 MenuRow::Action(a)
             })
             .collect()
+    }
+
+    /// The worktree's autostash-conflicts banners, by journal entry.
+    fn autostash_conflicts(&self, repo: u32, worktree: &str) -> Vec<u64> {
+        self.ops.journal(repo, worktree).map_or(Vec::new(), |j| {
+            j.banners
+                .iter()
+                .filter(|b| b.kind == gitvolt_core::journal::BannerKind::AutostashConflicts)
+                .map(|b| b.entry)
+                .collect()
+        })
     }
 }
 

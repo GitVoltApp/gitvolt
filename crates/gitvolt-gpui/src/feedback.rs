@@ -183,6 +183,10 @@ pub(crate) struct ActivityUi {
     /// What the user ran, newest last (`actionLog.ts`).
     pub(crate) actions: Vec<ActionEntry>,
     failed_only: bool,
+    /// The Requests tab's Slow only: over `SLOW_REQUEST_MS`.
+    slow_only: bool,
+    /// The open Commands or Requests tab reads its ring again every second (`REQUEST_POLL_MS`).
+    polling: bool,
     errors_only: bool,
     show_background: bool,
     focus_op: Option<u64>,

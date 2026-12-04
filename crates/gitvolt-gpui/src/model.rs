@@ -608,6 +608,8 @@ pub(crate) struct GraphView {
     /// Each row's branch, when it isn't that branch's tip.
     pub(crate) membership: Vec<Option<Arc<Membership>>>,
     pub(crate) pinned_refs: Vec<String>,
+    /// The tab's own worktree, when it has one (not a bare repository, not a worktree that's gone).
+    pub(crate) open_worktree: Option<String>,
     /// `ViewPayload`, under a preset; and the fork's facts, as the core says them.
     pub(crate) view: Option<serde_json::Value>,
     pub(crate) fork: Option<serde_json::Value>,
@@ -759,6 +761,7 @@ pub(crate) fn graph_view(g: &GraphPayload) -> GraphView {
         in_progress: g.in_progress.clone(),
         membership,
         pinned_refs: g.pinned_refs.clone(),
+        open_worktree: g.open_worktree.clone(),
         view: g.view.as_ref().and_then(|v| serde_json::to_value(v).ok()),
         fork: g.fork.as_ref().and_then(|v| serde_json::to_value(v).ok()),
     }
@@ -1026,6 +1029,7 @@ mod commit_after_wip_tests {
             in_progress: Default::default(),
             membership: Vec::new(),
             pinned_refs: Vec::new(),
+            open_worktree: None,
             view: None,
             fork: None,
         }

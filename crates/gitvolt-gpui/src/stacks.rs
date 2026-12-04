@@ -948,6 +948,7 @@ mod tests {
             in_progress: Default::default(),
             membership: Vec::new(),
             pinned_refs: Vec::new(),
+            open_worktree: None,
             view: None,
             fork: None,
         }

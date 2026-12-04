@@ -330,13 +330,20 @@ fn draw_page(pdf: &hayro::hayro_syntax::Pdf, page: u32, scale: f32) -> Result<Ve
     Ok(out)
 }
 
+/// The web's messages for pdf.js's `PasswordException`, `InvalidPDFException` and the rest.
+fn pdf_open_error(e: &hayro::hayro_syntax::LoadPdfError) -> &'static str {
+    use hayro::hayro_syntax::{DecryptionError, LoadPdfError};
+    match e {
+        LoadPdfError::Decryption(DecryptionError::PasswordProtected) => "This PDF is password-protected",
+        LoadPdfError::Invalid => "This file isn't a valid PDF",
+        LoadPdfError::Decryption(_) => "This PDF couldn't be opened",
+    }
+}
+
 fn serve(op: u8, payload: Vec<u8>, pdf: &mut Option<hayro::hayro_syntax::Pdf>) -> Result<Vec<u8>, String> {
     match op {
         OP_OPEN_PDF => {
-            let opened = hayro::hayro_syntax::Pdf::new(payload).map_err(|e| match format!("{e:?}") {
-                s if s.contains("assword") || s.contains("ncrypt") => "This PDF is password-protected".to_string(),
-                _ => "This PDF couldn't be opened".to_string(),
-            })?;
+            let opened = hayro::hayro_syntax::Pdf::new(payload).map_err(|e| pdf_open_error(&e).to_string())?;
             let mut out = Vec::new();
             for p in opened.pages().iter() {
                 let (w, h) = p.render_dimensions();
@@ -397,6 +404,12 @@ pub(crate) fn run_if_worker() -> bool {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn a_file_that_isnt_a_pdf_says_so() {
+        let e = hayro::hayro_syntax::Pdf::new(b"not a PDF at all".to_vec()).err().expect("refused");
+        assert_eq!(pdf_open_error(&e), "This file isn't a valid PDF");
+    }
 
     #[test]
     fn a_standard_font_is_asked_of_fontconfig_by_its_family_and_style() {

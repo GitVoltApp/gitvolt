@@ -246,6 +246,7 @@ fn a_panes_caret_takes_monacos_keys_and_clicks(cx: &mut TestAppContext) {
                 old: serde_json::Value::Null,
                 new: serde_json::Value::Null,
                 conflict: None,
+                submodule: None,
                 origin: Origin::Wip { worktree: "/w".into(), staged: false },
             };
             v.tabs[0].diff = Some(crate::diff::view::DiffState::new(file));
@@ -325,6 +326,7 @@ fn delete_file_arms_before_it_resolves(cx: &mut TestAppContext) {
                 old: serde_json::Value::Null,
                 new: serde_json::Value::Null,
                 conflict: None,
+                submodule: None,
                 origin: Origin::Wip { worktree: "/w".into(), staged: false },
             };
             let f = ConflictFile {

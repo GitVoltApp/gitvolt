@@ -19,7 +19,7 @@ fn fold_char(c: char) -> String {
     base.to_string()
 }
 
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     s.chars().map(fold_char).collect()
 }
 

@@ -638,7 +638,13 @@ Known, in the area that's there:
 - **Editing:** an editor with Monaco's keys ("The editors' keys, against Monaco"), not Monaco: no multiple cursors, no
   suggestions, no blink; Up and Down go by logical line, and so do Home and End in wrapped text. Colours catch up 120 ms after typing. A press on a removed line doesn't
   move the caret. An inline selection can take removed lines too.
-- **Activity log:** Requests and Actions are plain lists, without the web UI's filters and copy-all. The performance overlay counts the frames GPUI drew, so an idle window shows 0 fps where the web's `requestAnimationFrame` loop counts every vsync, and "dropped" is a frame whose render and draw took over 20 ms. Commands has the web's filter, Hide reads, Failed only, count and Copy all, but is read when the tab opens rather than every second while it's open. This build's log files are in its own cache folder (`gitvolt-gpui/logs`; a package build's are GitVolt's, `gitvolt/logs`), with Debug logging and Logs folder on them. Actions lists commands, not every menu row a view adds by itself.
+- **WIP drafts** are kept by the worktree's path alone (`drafts.json`), so a removed worktree's draft goes when a graph
+  read stops listing it, not, as the web's `pruneWipDrafts`, every draft of the repository's that no listed worktree has:
+  a worktree removed while GitVolt wasn't running keeps its draft.
+- **Activity log:** Requests has Slow only, Failed only and the count, but no text filter, no Copy all and no row that
+  opens on its git commands (the web's "Show git command #N"); Actions is a plain list, without each action's outcome,
+  time and error, Failed only or Copy entry. The performance overlay counts the frames GPUI drew, so an idle window shows 0 fps where the web's `requestAnimationFrame` loop counts every vsync, and "dropped" is a frame whose render and draw took over 20 ms. Commands has the web's filter, Hide reads, Failed only, count and Copy all; it and Requests are read again every second
+while they show, as the web's. This build's log files are in its own cache folder (`gitvolt-gpui/logs`; a package build's are GitVolt's, `gitvolt/logs`), with Debug logging and Logs folder on them. Actions lists commands, not every menu row a view adds by itself.
 - **Rendered Markdown:** raw HTML goes through a small parser rather than Chromium's: no adoption agency, only text is fostered out of a table, about 110 named entities, a nesting limit of 100 (Chromium's is 512, and past it they both flatten). `rowspan` is ignored, `ruby` is inline, a picture's `align` doesn't float. Footnotes number across the whole file, where the web's chunks each start again, and no margin breaks at a chunk's end. A checkbox and the disclosure triangle are drawn alike, the focus ring is near; emoji and ↩ come from the system's fonts, a little different in their advances. Positions are within a pixel of Chromium's after a scroll (its scroll snapping), the pane's content 0.19 px off. Find doesn't look in rendered text. `<video>` in Markdown is a box that opens the page or Open in; the `@user` hover card and the flavour by forge come with the forge views. A selection across blocks is by the text's order.
 - **Markdown field:** no resize handle on the textarea; compared against the web's styles and markup injected into a CEF page, as a forge view needs a forge.
 - **The forge (`src/forge`):** every view here was compared with the web UI in Playwright's Chromium (the engine the e2e runs on, at the same viewport) on the e2e bundle against the fake forge, by `tools/forgeref.mjs`, not with the CEF build, which can't be pointed at one. Headless hides its scrollbars. Compared by image: Accounts (add, connected), the sidebar's section and badges, the MR/PR view on GitLab, Submit review and the cards, Add remote's forks, Create on GitHub. Not compared: Create stack MRs, the Stack panel, the reaction picker's search, GitHub's and Forgejo's MR/PR views (looked at, no reference beside them). None against a real forge.
@@ -666,8 +672,8 @@ Known, in the area that's there:
   empty body: the web holds the last file shown until then.
 - **Embedded languages** load as a grammar names them. Shiki leaves a lazy one plain until it's been
   loaded, which depends on what was opened before: a Markdown fence is coloured here from the start.
-- **File History:** the list's width isn't remembered; a file with no history closes the panel instead
-  of opening over it; going back and forward to it isn't there.
+- **File History:** a file with no history closes the panel instead of opening over it; going back and forward to it
+  isn't there.
 - **Blame** from Diff View opens on Changes, with the toggle off, as the web UI does.
 - **Images:** AVIF isn't decoded; a GIF shows its first frame; an SVG draws through `usvg`, not Chromium;
   a side over 4096 px holds a smaller copy, and above 100% stays smooth where the crisp copy would pass
@@ -675,8 +681,8 @@ Known, in the area that's there:
   is copied at that size. No keyboard on the swipe handle, and the
   background pick lasts the session. As in the web UI, only Ctrl+wheel zooms.
 - **Hex:** the panes don't select or copy, and have no find.
-- **Open in:** the last one used lasts the session; the diff toolbar's split button isn't a Tab stop (none of that toolbar is), so ↓ on its toggle doesn't open the list; stored versions' copies go in a `gitvolt-gpui` cache folder of their own (GitVolt's in a package build).
-- **File list:** Folder rows have no change counts or guide lines. "Loading all files" is the web's line as it is with reduced motion, still, not
+- **Open in:** the diff toolbar's split button isn't a Tab stop (none of that toolbar is), so ↓ on its toggle doesn't open the list; stored versions' copies go in a `gitvolt-gpui` cache folder of their own (GitVolt's in a package build).
+- **File list:** Folder rows have no guide lines. "Loading all files" is the web's line as it is with reduced motion, still, not
   its sweep: an animation here repaints the whole window at the display's rate while it runs. A folder row's name is
   known to be cut off from the frame before (the box it was laid out in), so its full-path tooltip comes with the next
   pointer move after the panel first draws.
@@ -747,6 +753,9 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
 - **Enter in the graph's WIP summary** gives the keyboard back to the graph, as Esc does in both: the next arrow moves
   the selection. The web's Enter only blurs the field, and the next key lands on the page, where the graph's arrows don't
   reach until the graph has focus again.
+- **View all files** is each tab's own, the commits' and the WIP's, carried from commit to commit in that tab. The web's
+  is one for the whole session (`fileListPrefs.ts`), so turning it on in one repository's tab reads every other tab's
+  whole tree when it shows, a large repository's too.
 - **Closing a tab with unsaved edits in the background** (its ✕, a middle click, the tab menu's, a group's) shows it
   and asks with Save too: each tab keeps its open file's editor. The web's has one editor, the shown tab's, so for a
   hidden one it offers only Discard edits.

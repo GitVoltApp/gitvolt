@@ -95,6 +95,7 @@ fn file_target(row: &HistoryRow) -> FileChange {
         old: ABSENT(),
         new: at_commit(&row.sha),
         conflict: None,
+        submodule: None,
         origin: Origin::Commit { id: row.sha.to_string() },
     }
 }
@@ -132,6 +133,7 @@ fn changes_target(row: &HistoryRow, files: Option<&[FileChange]>) -> FileChange 
         old,
         new,
         conflict: None,
+        submodule: None,
         origin: Origin::Commit { id: row.sha.to_string() },
     }
 }
@@ -346,9 +348,12 @@ impl GitVolt {
         };
         // Recorded first: the place being left keeps what it was.
         self.record_place(place, false);
+        let list_w = self.saved_list_w();
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let saved = tab.diff.take();
-        tab.history = Some(FileHistory::new(start, blame, view, saved));
+        let mut next = FileHistory::new(start, blame, view, saved);
+        next.list_w = list_w;
+        tab.history = Some(next);
         tab.keys = KeyArea::History;
         tab.sidebar_open = false;
         self.load_history(cx);
@@ -411,6 +416,7 @@ impl GitVolt {
         blame: bool,
         cx: &mut Context<Self>,
     ) {
+        let list_w = self.saved_list_w();
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         if let Some(open) = tab.history.as_mut().filter(|h| h.shows(path, rev.as_deref(), worktree)) {
             open.blame_on = blame;
@@ -424,6 +430,7 @@ impl GitVolt {
         };
         let (repo, saved) = (tab.id, tab.history.as_mut().and_then(|h| h.saved.take()).or_else(|| tab.diff.take()));
         let mut next = FileHistory::new(start, blame, view, saved);
+        next.list_w = list_w;
         if let Some(was) = tab.history.as_ref() {
             next.list_w = was.list_w;
             next.generation = was.generation + 1;
@@ -647,6 +654,28 @@ impl GitVolt {
         if !h.loading {
             h.seek = Some((sha, pages - 1));
             self.load_history(cx);
+        }
+    }
+
+    /// The list's width the last drag left (the web's `gitvolt.historyListWidth.v1`).
+    fn saved_list_w(&self) -> f32 {
+        self.prefs["historyListWidth"].as_f64().map_or(LIST_W, |w| (w as f32).clamp(LIST_MIN, LIST_MAX).round())
+    }
+
+    /// A drag's end or a reset: the list's width is kept for the next File History, this run's and the next's.
+    fn keep_list_w(&mut self) {
+        let Some(w) = self.tabs.get(self.active).and_then(|t| t.history.as_ref()).map(|h| h.list_w) else { return };
+        if self.prefs["historyListWidth"].as_f64() != Some(f64::from(w)) {
+            self.prefs["historyListWidth"] = json!(w);
+            self.save_layout();
+        }
+    }
+
+    fn end_list_resize(&mut self) {
+        let mut was = false;
+        self.with_history(|h| was = h.resizing.take().is_some());
+        if was {
+            self.keep_list_w();
         }
     }
 

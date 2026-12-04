@@ -83,6 +83,7 @@ impl GitVolt {
                 self.prefs[k] = x.clone();
             }
         }
+        self.last_opener = self.prefs["openIn"].as_str().map(str::to_string);
         crate::metrics::set_density(self.prefs["density"].as_str().unwrap_or("standard"));
         crate::diff::view::load_saved_prefs(&self.prefs);
         crate::delimited::load_pick(&self.prefs);

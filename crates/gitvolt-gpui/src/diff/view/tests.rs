@@ -205,6 +205,7 @@ fn change() -> FileChange {
         old: Value::Null,
         new: Value::Null,
         conflict: None,
+        submodule: None,
         origin: crate::details::Origin::Commit { id: "c".into() },
     }
 }

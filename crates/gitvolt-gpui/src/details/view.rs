@@ -335,9 +335,9 @@ fn files_view(
         .min_h_0()
         .on_mouse_down(
             MouseButton::Right,
-            cx.listener(|_, e: &MouseDownEvent, window, cx| {
+            cx.listener(|v, e: &MouseDownEvent, window, cx| {
                 let weak = cx.weak_entity();
-                let rows = vec![crate::menus::create_file_row(None, None, &weak)];
+                let rows = vec![crate::menus::create_file_row(v.tabs.get(v.active), None, None, &weak)];
                 crate::ui::menu::open_context(rows, e.position, window, cx);
             }),
         )
@@ -396,7 +396,7 @@ pub(crate) fn file_list(
                     let group: SharedString = format!("{id}-{i}").into();
                     let tipped;
                     let row = match &rows[i] {
-                        ListRow::Folder { key, path, name, depth, collapsed } => {
+                        ListRow::Folder { key, path, name, depth, collapsed, counts, lines } => {
                             let on = on_keys && cursor.as_ref() == Some(&Cursor::Folder(key.clone()));
                             // Its full path only while its name doesn't fit: the name's box as the last frame laid it out.
                             let name_key: SharedString = format!("{id}:name:{key}").into();
@@ -433,7 +433,22 @@ pub(crate) fn file_list(
                                 .when_some(this.colours().and_then(|m| m.folder_tint(&menu_path)), |d, t| d.bg(t))
                                 .when(crate::ui::menu::is_target(&format!("folder:{menu_path}"), cx), |d| d.child(crate::ui::outline()))
                                 .child(icon(if *collapsed { "chevron-right" } else { "chevron-down" }, 14., theme::text_secondary()))
-                                .child(crate::ui::anchor(name_key, div().flex_1().min_w_0().truncate().child(name.clone())))
+                                .child(crate::ui::anchor(name_key, div().flex_initial().min_w_0().truncate().child(name.clone())))
+                                // Right after the name; the line totals at the right edge, on hover or under the cursor.
+                                .when_some(counts.filter(|c| c.iter().any(|n| *n > 0)), |d, c| d.child(div().flex().flex_none().items_center().gap(px(6.)).text_size(px(11.)).text_color(theme::text_secondary()).children(crate::wip::status_count_items(c, 10.))))
+                                .child(div().flex_1())
+                                .when_some(lines.filter(|_| actions.is_none()), |d, (added, deleted)| {
+                                    d.child(
+                                        div()
+                                            .flex()
+                                            .flex_none()
+                                            .gap(px(4.))
+                                            .text_size(px(11.))
+                                            .when(!on, |d| d.invisible().group_hover(group.clone(), |d| d.visible()))
+                                            .child(div().text_color(theme::status_added()).child(format!("+{added}")))
+                                            .child(div().text_color(theme::status_deleted()).child(format!("−{deleted}"))),
+                                    )
+                                })
                                 .children(actions)
                                 .when(menu_at, |d| d.child(menu_anchor(*depth)))
                         }
@@ -496,7 +511,8 @@ pub(crate) fn file_list(
                                 .children(this.lfs_mark(&change.path, cx).map(crate::lfs::lfs_mark_element))
                                 .child(div().flex_1())
                                 .when_some(change.conflict.as_deref().map(crate::wip::conflict_label), |d, label| d.child(div().flex_none().ml_auto().text_size(px(11.)).text_color(theme::status_conflicted()).child(label)))
-                                .when(!unchanged && actions.is_none() && change.conflict.is_none(), |d| {
+                                .when_some(change.submodule.clone().filter(|_| change.conflict.is_none()), |d, label| d.child(div().flex_initial().min_w_0().truncate().pl(px(8.)).text_size(px(11.)).text_color(theme::status_modified()).child(label)))
+                                .when(!unchanged && actions.is_none() && change.conflict.is_none() && change.submodule.is_none(), |d| {
                                     d.child(
                                         div()
                                             .flex()
@@ -773,7 +789,9 @@ pub(crate) fn details_panel(
         if g.head_sha.as_deref() == Some(c.full_id.as_ref()) {
             Some(false)
         } else {
-            rewordable_older(g, &c.full_id).then_some(true)
+            let remotes = tab.sidebar["remotes"].as_array();
+            let origin = remotes.and_then(|r| r.iter().find(|x| x["name"] == "origin"));
+            rewordable_older(g, origin.and_then(|o| o["defaultBranch"].as_str()), &c.full_id).then_some(true)
         }
     });
     let commit = tab.commit.as_ref().filter(|_| tab.compare.is_none()).map(|c| {

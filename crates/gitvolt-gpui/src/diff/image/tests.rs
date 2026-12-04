@@ -32,6 +32,7 @@ fn opened(v: &mut GitVolt, cx: &mut Context<GitVolt>, img: ImageView) {
         old: Value::Null,
         new: Value::Null,
         conflict: None,
+        submodule: None,
         origin: crate::details::Origin::Commit { id: "c".into() },
     });
     d.notice = None;

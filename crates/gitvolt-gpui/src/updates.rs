@@ -86,7 +86,7 @@ pub(crate) fn has_releases() -> bool {
 /// `percentOf`.
 fn percent_of(s: &Value) -> u32 {
     let (got, total) = (s["received"].as_f64().unwrap_or(0.), s["total"].as_f64().unwrap_or(0.));
-    if total > 0. { ((got / total * 100.).round() as u32).min(100) } else { 0 }
+    if total > 0. { ((got * 100. / total).floor() as u32).min(100) } else { 0 }
 }
 
 /// What GitVolt does with the verified package, per install kind (the core's `install.rs`).
@@ -137,6 +137,14 @@ fn release_day(iso: Option<&str>) -> String {
 }
 
 impl GitVolt {
+    /// `setState`: a state other than ready or installing drops the last install's outcome (a stale manual-install command).
+    pub(crate) fn set_update_state(&mut self, s: Value) {
+        if !matches!(s["state"].as_str(), Some("ready" | "installing")) {
+            self.update_outcome = Value::Null;
+        }
+        self.update_state = s;
+    }
+
     /// `updateStatus`, once at the start; `updateChanged` keeps it from there.
     pub(crate) fn read_update_state(&mut self, cx: &mut Context<Self>) {
         if cfg!(test) {
@@ -153,7 +161,7 @@ impl GitVolt {
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(s)) = read.await {
                 this.update(cx, |v, cx| {
-                    v.update_state = s;
+                    v.set_update_state(s);
                     cx.notify();
                 })
                 .ok();
@@ -170,7 +178,7 @@ impl GitVolt {
             this.update(cx, |v, cx| match answer {
                 Ok(Ok(s)) => {
                     if s["state"].is_string() {
-                        v.update_state = s;
+                        v.set_update_state(s);
                     }
                     cx.notify();
                 }
@@ -200,7 +208,7 @@ impl GitVolt {
             this.update(cx, |v, cx| match answer {
                 Ok(Ok(s)) => {
                     if s["state"].is_string() {
-                        v.update_state = s;
+                        v.set_update_state(s);
                     }
                     if v.update_state["release"].is_object() {
                         let weak = cx.weak_entity();
@@ -276,7 +284,7 @@ impl GitVolt {
                             // Its events may have moved it on already (a small, fast download).
                             Ok(Ok(s)) => {
                                 if downloadable(&v.update_state) && s["state"].is_string() {
-                                    v.update_state = s;
+                                    v.set_update_state(s);
                                 }
                                 true
                             }
@@ -873,8 +881,23 @@ mod tests {
     #[test]
     fn a_downloads_share_is_whole_and_bounded() {
         assert_eq!(percent_of(&json!({ "received": 1, "total": 3 })), 33);
+        assert_eq!(percent_of(&json!({ "received": 2, "total": 3 })), 66, "floored, as the web's");
         assert_eq!(percent_of(&json!({ "received": 9, "total": 3 })), 100);
         assert_eq!(percent_of(&json!({})), 0);
+    }
+
+    #[gpui::test]
+    fn a_new_state_drops_the_last_installs_outcome_unless_it_is_installing(cx: &mut gpui::TestAppContext) {
+        let (window, _cx, _runtime) = crate::app::tests::with_rows(cx, 0);
+        window
+            .update(cx, |v, _, _| {
+                v.update_outcome = json!({ "outcome": "manual", "command": "sudo apt install ./gitvolt.deb" });
+                v.set_update_state(json!({ "state": "installing" }));
+                assert!(v.update_outcome.is_object());
+                v.set_update_state(json!({ "state": "available" }));
+                assert!(v.update_outcome.is_null());
+            })
+            .unwrap();
     }
 
     #[test]

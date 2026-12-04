@@ -180,6 +180,17 @@ impl GitVolt {
         .detach();
     }
 
+    /// Drafts of worktrees that are gone (web: `pruneWipDrafts`). `drafts.json` keys them by path alone, so these are
+    /// the worktrees a graph read stopped listing; the main worktree is never one.
+    pub(crate) fn prune_drafts(&mut self, gone: &[String]) {
+        let before = self.drafts.len();
+        self.drafts.retain(|k, _| !gone.contains(k));
+        if self.drafts.len() != before {
+            self.drafts_dirty += 1;
+            self.flush_drafts();
+        }
+    }
+
     pub(crate) fn flush_drafts(&mut self) {
         if self.drafts_saved == self.drafts_dirty {
             return;

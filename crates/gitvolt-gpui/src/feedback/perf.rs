@@ -36,10 +36,15 @@ fn rss_mb() -> u64 {
 }
 
 /// The request log's last `CALLS`, newest first.
+/// The Debug tools' own traffic, not listed (web: `DEBUG_METHODS`).
+const DEBUG_METHODS: [&str; 7] =
+    ["commandLog", "requestLog", "logFrontend", "logsDir", "diagnostics", "openLogsFolder", "setDebugLogging"];
+
 fn calls_of(log: &serde_json::Value) -> Vec<(String, f64, bool)> {
     let list = log.as_array().map_or(&[][..], Vec::as_slice);
     list.iter()
         .rev()
+        .filter(|r| !r["method"].as_str().is_some_and(|m| DEBUG_METHODS.contains(&m)))
         .take(CALLS)
         .map(|r| {
             (
@@ -172,6 +177,12 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::prelude::v1::test;
+
+    #[test]
+    fn the_debug_tools_own_calls_arent_listed() {
+        let log = json!([{ "method": "graph", "durationMs": 2.0 }, { "method": "diagnostics", "durationMs": 9.0 }]);
+        assert_eq!(calls_of(&log), [("graph".to_string(), 2.0, true)]);
+    }
 
     #[test]
     fn the_calls_are_the_last_fifty_newest_first_failures_marked() {

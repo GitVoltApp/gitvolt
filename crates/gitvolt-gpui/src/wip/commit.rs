@@ -170,6 +170,10 @@ pub(crate) struct WipUi {
     pub(crate) committing_since: Option<std::time::Instant>,
     /// What Abort counted when it armed: a different count disarms it.
     pub(crate) abort_armed_at: Option<String>,
+    /// The label of the Discard (a row's, a folder's or Discard all) armed last: while it's still the armed one, a
+    /// change to the lists disarms it (web: `useDisarmOnChange`), so the second click never discards a set its label
+    /// didn't name.
+    pub(crate) discard_armed: Option<SharedString>,
 }
 
 impl WipUi {
@@ -222,6 +226,7 @@ impl WipUi {
             all_files: false,
             committing_since: None,
             abort_armed_at: None,
+            discard_armed: None,
         }
     }
 }

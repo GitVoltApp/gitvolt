@@ -18,6 +18,9 @@ pub(crate) struct FileChange {
     pub(crate) origin: Origin,
     /// An unmerged WIP path's conflict kind.
     pub(crate) conflict: Option<String>,
+    /// A submodule row's label, in place of its line counts: "submodule", or what's changed in it (web:
+    /// `submoduleStateText`).
+    pub(crate) submodule: Option<SharedString>,
 }
 
 /// The list a file came from.
@@ -49,8 +52,29 @@ pub(crate) fn file_changes(v: &Value, origin: &Origin) -> Vec<FileChange> {
             new: f["new"].clone(),
             origin: origin.clone(),
             conflict: f["conflict"].as_str().map(str::to_string),
+            submodule: (f["submodule"] == true).then(|| submodule_state_text(&f["submoduleState"]).into()),
         })
         .collect()
+}
+
+/// "submodule", and in a WIP list what's changed in `git status`'s words: new commits, which the row stages, before
+/// edits inside it (web: `submoduleStateText`).
+fn submodule_state_text(s: &Value) -> String {
+    if !s.is_object() {
+        return "submodule".into();
+    }
+    if s["uninitialized"] == true {
+        return "submodule: not initialised".into();
+    }
+    if s["newCommits"] == true {
+        return "submodule: new commits".into();
+    }
+    let inside: Vec<&str> = [("modifiedContent", "modified content"), ("untrackedContent", "untracked content")]
+        .into_iter()
+        .filter(|(k, _)| s[*k] == true)
+        .map(|(_, t)| t)
+        .collect();
+    if inside.is_empty() { "submodule".into() } else { format!("submodule: {}", inside.join(", ")) }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,12 +87,16 @@ pub(crate) enum ListMode {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ListRow {
     /// `key`: what its collapsed state and the cursor go by, `path` but for a WIP section's own.
+    /// `counts`: its changes by kind, while it's collapsed; `lines`: their lines added and deleted, binaries left out
+    /// (web: `buildRows`).
     Folder {
         key: SharedString,
         path: SharedString,
         name: SharedString,
         depth: u8,
         collapsed: bool,
+        counts: Option<StatusCounts>,
+        lines: Option<(u32, u32)>,
     },
     File {
         index: usize,
@@ -76,6 +104,31 @@ pub(crate) enum ListRow {
         dir: SharedString,
         depth: u8,
     },
+}
+
+/// Changes by kind, in the header's order: modified, added, deleted, renamed, conflicted (web: `countByStatus`).
+pub(crate) type StatusCounts = [u32; 5];
+
+pub(crate) fn count_by_status<'a>(files: impl IntoIterator<Item = &'a FileChange>) -> StatusCounts {
+    let mut c = [0; 5];
+    for f in files.into_iter().filter(|f| f.status != UNCHANGED) {
+        c[match f.status {
+            'A' | 'C' => 1,
+            'D' => 2,
+            'R' => 3,
+            'U' | 'X' => 4,
+            _ => 0,
+        }] += 1;
+    }
+    c
+}
+
+/// A folder's changed files, however deep (the unchanged ones of View all files don't count).
+fn subtree_changes<'a>(node: &Node, files: &'a [FileChange], out: &mut Vec<&'a FileChange>) {
+    out.extend(node.files.iter().map(|&i| &files[i]).filter(|f| f.status != UNCHANGED));
+    for child in node.folders.values() {
+        subtree_changes(child, files, out);
+    }
 }
 
 #[derive(Default)]
@@ -106,12 +159,20 @@ fn add_rows(
         let path = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
         let key = folder_key(scope, &path);
         let closed = collapsed.contains(&key);
+        let mut changes = Vec::new();
+        subtree_changes(child, files, &mut changes);
+        let lines = changes
+            .iter()
+            .filter_map(|c| Some((c.additions?, c.deletions.unwrap_or(0))))
+            .reduce(|a, b| (a.0 + b.0, a.1 + b.1));
         out.push(ListRow::Folder {
             key: key.into(),
             path: path.clone().into(),
             name: name.into(),
             depth,
             collapsed: closed,
+            counts: closed.then(|| count_by_status(changes)),
+            lines,
         });
         if !closed {
             add_rows(child, &path, depth + 1, files, collapsed, scope, offset, out);
@@ -211,6 +272,7 @@ fn unchanged_file(path: &str, id: &str) -> FileChange {
         old: serde_json::json!({ "kind": "absent" }),
         new: serde_json::json!({ "kind": "atCommit", "commit": id }),
         conflict: None,
+        submodule: None,
         origin: Origin::Commit { id: id.to_string() },
     }
 }
@@ -231,6 +293,7 @@ pub(crate) fn file_in_worktree(path: &str, worktree: &str) -> FileChange {
         old: serde_json::json!({ "kind": "absent" }),
         new: serde_json::json!({ "kind": "worktree", "worktree": worktree }),
         conflict: None,
+        submodule: None,
         origin: Origin::Wip { worktree: worktree.to_string(), staged: false },
     }
 }

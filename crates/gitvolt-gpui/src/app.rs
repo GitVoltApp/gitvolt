@@ -522,7 +522,9 @@ impl GitVolt {
                     self.read_repo_info(tab, cx);
                 }
             }
-            AppEvent::UpdateChanged { state } => self.update_state = serde_json::to_value(&state).unwrap_or_default(),
+            AppEvent::UpdateChanged { state } => {
+                self.set_update_state(serde_json::to_value(&state).unwrap_or_default())
+            }
             AppEvent::OpStarted { .. } => self.after_op_started(cx),
             AppEvent::AuthWaiting { .. } | AppEvent::AuthResolved { .. } | AppEvent::OpFinished { .. } => {
                 self.sync_auth_modal(cx)
@@ -1041,6 +1043,7 @@ pub(crate) mod tests {
                                 in_progress: Default::default(),
                                 membership: Vec::new(),
                                 pinned_refs: Vec::new(),
+                                open_worktree: None,
                                 view: None,
                                 fork: None,
                             }));

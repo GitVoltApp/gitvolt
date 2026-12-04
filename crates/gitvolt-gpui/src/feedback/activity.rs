@@ -56,22 +56,79 @@ fn debug_list(id: &'static str, lines: Vec<(bool, String, String)>, empty: &'sta
     list.into_any_element()
 }
 
-fn requests_body(v: &ActivityShown) -> AnyElement {
-    let lines = v
-        .activity
+/// How often the open Commands or Requests tab reads its ring again (`REQUEST_POLL_MS`).
+const POLL_MS: u64 = 1000;
+/// Slow only keeps the requests that took longer than this (`SLOW_REQUEST_MS`).
+const SLOW_REQUEST_MS: f64 = 100.;
+
+/// Most requests take well under a millisecond: those read to a tenth (`durationText`).
+fn duration_text(ms: f64) -> String {
+    if ms < 10. { format!("{ms:.1} ms") } else { seconds(ms.round() as u64) }
+}
+
+/// "ok", or the error's kind and message (`outcomeText`).
+fn outcome_text(r: &Value) -> String {
+    match (r["error"].as_str(), r["errorMessage"].as_str()) {
+        (None, _) => "ok".into(),
+        (Some(e), Some(m)) if !m.is_empty() => format!("{e}: {m}"),
+        (Some(e), _) => e.to_string(),
+    }
+}
+
+fn requests_body(v: &ActivityShown, weak: WeakEntity<GitVolt>) -> AnyElement {
+    let a = &v.activity;
+    let lines: Vec<(bool, String, String)> = a
         .requests
         .iter()
         .rev()
-        .filter(|r| !v.activity.failed_only || !r["error"].is_null())
+        .filter(|r| !a.failed_only || !r["error"].is_null())
+        .filter(|r| !a.slow_only || r["durationMs"].as_f64().unwrap_or(0.) > SLOW_REQUEST_MS)
         .map(|r| {
-            (
-                r["error"].is_null(),
-                format!("{} {}", r["method"].as_str().unwrap_or_default(), r["params"].as_str().unwrap_or_default()),
-                format!("{:.1} ms", r["durationMs"].as_f64().unwrap_or(0.)),
-            )
+            let (method, params) = (r["method"].as_str().unwrap_or_default(), r["params"].as_str().unwrap_or_default());
+            let line = if params.is_empty() { method.to_string() } else { format!("{method} {params}") };
+            let git = r["commands"].as_array().map_or(0, Vec::len);
+            let mut detail = format!("#{}", r["id"]);
+            if git > 0 {
+                detail += &format!(" · {git} git");
+            }
+            if !r["error"].is_null() {
+                detail += &format!(" · {}", outcome_text(r));
+            }
+            detail += &format!(" · {}", duration_text(r["durationMs"].as_f64().unwrap_or(0.)));
+            (r["error"].is_null(), line, detail)
         })
         .collect();
-    debug_list("requests-list", lines, "No requests yet")
+    let check = |id: &'static str, label: &'static str, on: bool, f: fn(&mut ActivityUi, bool)| {
+        let weak = weak.clone();
+        check_row(id, on, label, move |next, _, cx| {
+            weak.update(cx, |v, cx| {
+                f(&mut v.activity, next);
+                v.sync_activity_shown();
+                cx.refresh_windows();
+            })
+            .ok();
+        })
+    };
+    let empty = if a.requests.is_empty() { "No requests yet" } else { "No request matches" };
+    let count = format!("{} of {}", lines.len(), a.requests.len());
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(12.))
+                .child(check("requests-slow", "Slow only", a.slow_only, |a, on| a.slow_only = on))
+                .child(check("requests-failed", "Failed only", a.failed_only, |a, on| a.failed_only = on))
+                .child(div().text_size(px(11.)).text_color(theme::text_secondary()).child(count)),
+        )
+        .child(debug_list("requests-list", lines, empty))
+        .into_any_element()
 }
 
 fn actions_body(v: &ActivityShown) -> AnyElement {
@@ -99,9 +156,13 @@ impl GitVolt {
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(v)) = read.await {
                 this.update(cx, |t, cx| {
-                    t.activity.requests = v.as_array().cloned().unwrap_or_default();
-                    t.sync_activity_shown();
-                    cx.refresh_windows();
+                    let next = v.as_array().cloned().unwrap_or_default();
+                    // A poll that finds the same ring draws nothing.
+                    if next != t.activity.requests {
+                        t.activity.requests = next;
+                        t.sync_activity_shown();
+                        cx.refresh_windows();
+                    }
                 })
                 .ok();
             }
@@ -112,10 +173,8 @@ impl GitVolt {
     /// "Copy diagnostics": what the core says of itself, secrets scrubbed.
     fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
         let api = self.api.clone();
-        let tabs = self.tabs.len();
-        let ui = serde_json::from_value(
-            serde_json::json!({ "userAgent": "GPUI", "settings": { "zoom": crate::zoom::percent(), "theme": crate::theme::applied().id, "tabs": tabs } }),
-        );
+        // The settings whole, as the web's: the core scrubs the secrets.
+        let ui = serde_json::from_value(serde_json::json!({ "userAgent": "GPUI", "settings": self.settings }));
         let read = self.rt.spawn(async move {
             match ui {
                 Ok(ui) => api.dispatch(gitvolt_core::api::Request::Diagnostics { ui }).await,
@@ -223,8 +282,12 @@ impl GitVolt {
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(v)) = read.await {
                 this.update(cx, |this, cx| {
-                    this.activity.commands = v.as_array().cloned().unwrap_or_default();
-                    this.activity.commands.reverse();
+                    let mut next = v.as_array().cloned().unwrap_or_default();
+                    next.reverse();
+                    if this.activity.commands_read && next == this.activity.commands {
+                        return;
+                    }
+                    this.activity.commands = next;
                     this.activity.commands_read = true;
                     this.sync_activity_shown();
                     cx.notify();
@@ -236,7 +299,40 @@ impl GitVolt {
         .detach();
     }
 
+    /// While the window is open on Commands or Requests, its ring is read again every second, as the web's tabs
+    /// poll; it stops once neither shows.
+    fn poll_debug(&mut self, cx: &mut Context<Self>) {
+        if self.activity.polling || cfg!(test) {
+            return;
+        }
+        self.activity.polling = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(POLL_MS)).await;
+                let more = this
+                    .update(cx, |v, cx| {
+                        let open = v.activity_open(cx);
+                        match (open, v.activity.commands_view, v.activity.extra_view) {
+                            (true, true, None) => v.read_commands(cx),
+                            (true, _, Some("requests")) => v.read_requests(cx),
+                            _ => {
+                                v.activity.polling = false;
+                                return false;
+                            }
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !more {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn show_activity(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.poll_debug(cx);
         if modal::is_open(ACTIVITY_ID, cx) {
             cx.refresh_windows();
             return;
@@ -285,6 +381,7 @@ fn activity_view(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, 
                     v.activity.extra_view = None;
                     if go_commands {
                         v.read_commands(cx);
+                        v.poll_debug(cx);
                     }
                     cx.refresh_windows();
                 })
@@ -325,6 +422,7 @@ fn activity_view(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, 
                         v.activity.commands_view = false;
                         if which == "requests" {
                             v.read_requests(cx);
+                            v.poll_debug(cx);
                         }
                         v.sync_activity_shown();
                         cx.refresh_windows();
@@ -396,7 +494,7 @@ fn activity_view(v: &ActivityShown, weak: WeakEntity<GitVolt>, window: &Window, 
         )
         .child(close);
     let body = match extra {
-        Some("requests") => requests_body(v),
+        Some("requests") => requests_body(v, weak.clone()),
         Some(_) => actions_body(v),
         None if commands_view => commands_body(v, weak, window, cx),
         None => activity_body(v, weak),

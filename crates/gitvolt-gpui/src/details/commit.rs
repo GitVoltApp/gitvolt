@@ -445,7 +445,9 @@ pub(crate) struct MessageEdit {
 }
 
 /// An older commit of HEAD's branch "Edit message" can reword: one parent, under HEAD, and not what the trunk has (web: `rewordableOlder`).
-pub(super) fn rewordable_older(g: &crate::model::GraphView, id: &str) -> bool {
+/// The trunk is the core's: `origin_head` (origin's default branch, a full ref), else the first of main, master,
+/// origin/main, origin/master; among the loaded refs.
+pub(super) fn rewordable_older(g: &crate::model::GraphView, origin_head: Option<&str>, id: &str) -> bool {
     let (Some(target), branch) = (g.head_sha.as_deref(), g.head_branch.as_ref()) else { return false };
     if branch.is_empty() || target == id {
         return false;
@@ -454,8 +456,9 @@ pub(super) fn rewordable_older(g: &crate::model::GraphView, id: &str) -> bool {
     if row.parents.len() != 1 || crate::refs::is_ancestor(g, id, target) != Some(true) {
         return false;
     }
-    let trunk = ["refs/heads/main", "refs/heads/master", "refs/remotes/origin/main", "refs/remotes/origin/master"]
+    let trunk = origin_head
         .into_iter()
+        .chain(["refs/heads/main", "refs/heads/master", "refs/remotes/origin/main", "refs/remotes/origin/master"])
         .find_map(|t| crate::stacks::find_base(g, t).map(|f| (t, f)));
     if let Some((trunk, (at, name))) = trunk
         && branch != trunk

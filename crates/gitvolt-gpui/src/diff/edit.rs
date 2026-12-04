@@ -812,6 +812,7 @@ mod tests {
             old: json!({ "kind": "head" }),
             new: json!({ "kind": "index" }),
             conflict: None,
+            submodule: None,
             origin: Origin::Wip { worktree: "/w".into(), staged: true },
         };
         let (old, new) = sides_for(&staged, ViewKind::File);
@@ -832,6 +833,7 @@ mod tests {
             old: Value::Null,
             new: Value::Null,
             conflict: None,
+            submodule: None,
             origin: Origin::Wip { worktree: "/w".into(), staged: false },
         };
         let wt = json!({ "kind": "worktree" });
@@ -873,6 +875,7 @@ mod tests {
             old: Value::Null,
             new: json!({ "kind": "worktree", "worktree": "/w" }),
             conflict: None,
+            submodule: None,
             origin: Origin::Wip { worktree: "/w".into(), staged: false },
         }
     }

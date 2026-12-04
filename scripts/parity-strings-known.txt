@@ -27,7 +27,6 @@ ui/src/app/Licenses.tsx: npm packages, Shiki grammars and themes
 ui/src/chrome/TitleBar.tsx: Close the window
 ui/src/chrome/TitleBar.tsx: Minimize the window
 ui/src/debug/RequestLogView.tsx: Filter: method, params, error
-ui/src/debug/RequestLogView.tsx: Slow only
 ui/src/diff/HtmlPage.tsx: No new version
 ui/src/diff/HtmlPage.tsx: No old version
 ui/src/forge/create/CreateMrFlyout.tsx: Replace the description?

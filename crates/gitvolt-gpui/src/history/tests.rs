@@ -23,6 +23,7 @@ fn opened(v: &mut GitVolt, cx: &mut Context<GitVolt>, blame: bool) {
             old: Value::Null,
             new: Value::Null,
             conflict: None,
+            submodule: None,
             origin: Origin::Commit { id: "c".into() },
         })),
     );
@@ -216,6 +217,7 @@ fn a_rename_takes_its_sides_from_the_commits_list() {
         old: json!({"kind": "atCommit", "commit": "p"}),
         new: at_commit("c"),
         conflict: None,
+        submodule: None,
         origin: Origin::Commit { id: "c".into() },
     };
     let t = changes_target(&r, Some(&[entry]));
@@ -235,6 +237,7 @@ fn history_starts_at_the_commit_the_parent_or_head() {
         old: Value::Null,
         new,
         conflict: None,
+        submodule: None,
         origin,
     };
     let commit = Origin::Commit { id: "c".into() };
@@ -247,4 +250,23 @@ fn history_starts_at_the_commit_the_parent_or_head() {
     let head = history_start(&file('M', Value::Null, wip.clone()), None, "/w").unwrap();
     assert_eq!((head.path.as_str(), head.rev, head.worktree.as_str()), ("o.rs", None, "/x"));
     assert_eq!(history_start(&file('A', Value::Null, wip), None, "/w"), None, "new in the WIP");
+}
+
+#[gpui::test]
+fn the_lists_dragged_width_is_kept_for_the_next_file_history(cx: &mut TestAppContext) {
+    let (window, mut cx, _runtime) = with_rows(cx, 1);
+    window.update(&mut cx, |v, _, cx| opened(v, cx, false)).unwrap();
+    cx.run_until_parked();
+    let (from, to) = (point(px(41. + LIST_W), px(BODY_TOP + 200.)), point(px(41. + LIST_W + 60.), px(BODY_TOP + 200.)));
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    window
+        .update(&mut cx, |v, _, cx| {
+            assert_eq!(v.prefs["historyListWidth"], LIST_W as f64 + 60.);
+            v.close_history(cx);
+            v.open_history_at("other.rs", None, "/w", false, cx);
+            assert_eq!(v.tabs[0].history.as_ref().unwrap().list_w, LIST_W + 60.);
+        })
+        .unwrap();
 }

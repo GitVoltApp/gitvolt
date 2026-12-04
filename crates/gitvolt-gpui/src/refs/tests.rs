@@ -312,6 +312,7 @@ fn integrate_labels(cx: &mut gpui::TestAppContext, head_in_y: bool) -> Vec<Strin
                 in_progress: Default::default(),
                 membership: Vec::new(),
                 pinned_refs: Vec::new(),
+                open_worktree: None,
                 view: None,
                 fork: None,
             };
@@ -460,6 +461,7 @@ fn ancestry_is_exact_on_a_paged_graph_once_both_commits_are_loaded() {
         in_progress: Default::default(),
         membership: Vec::new(),
         pinned_refs: Vec::new(),
+        open_worktree: None,
         view: None,
         fork: None,
     };

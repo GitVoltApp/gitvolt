@@ -248,6 +248,16 @@ impl GitVolt {
                     Ok(Ok((graph, sections, raw))) => {
                         tab.sidebar = Rc::new(raw);
                         crate::inline::retake(tab);
+                        // Worktrees the last read listed and this one doesn't (removed): their drafts go.
+                        let gone: Vec<String> = match tab.graph.as_ref() {
+                            Some(old) if !graph.0.worktrees.is_empty() => old
+                                .worktrees
+                                .iter()
+                                .map(|w| w.path.clone())
+                                .filter(|p| *p != tab.repo_path && !graph.0.worktrees.iter().any(|w| w.path == *p))
+                                .collect(),
+                            _ => Vec::new(),
+                        };
                         // A commit that takes the selected WIP row's place is selected instead (below).
                         let took = was_wip
                             .then(|| {
@@ -308,6 +318,7 @@ impl GitVolt {
                         tab.sync_mr_section(cx);
                         tab.side.relist(cx);
                         tab.error = None;
+                        this.prune_drafts(&gone);
                         this.sync_row_drafts(repo, cx);
                         // An open menu that follows the repository (the Worktrees list) shows what's read now.
                         if crate::ui::menu::is_open(cx) {
@@ -706,6 +717,7 @@ mod tests {
             old: serde_json::Value::Null,
             new: serde_json::json!({ "kind": "worktree", "worktree": "/w" }),
             conflict: None,
+            submodule: None,
             origin: crate::details::Origin::Wip { worktree: "/w".into(), staged: false },
         };
         let mut d = crate::diff::view::DiffState::new(file);

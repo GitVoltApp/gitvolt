@@ -401,10 +401,16 @@ impl GitVolt {
 
     /// `open_file_with`, the cursor on `line` (1-based).
     fn open_file_at(&mut self, opener: Opener, file: FileChange, at: Option<u32>, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        if self.tabs.get(self.active).is_none() {
+            return;
+        }
         if opener.kind != "defaultApp" {
             self.last_opener = Some(opener.id.clone());
+            // The web's `gitvolt.openIn.v1`: the default next run too.
+            self.prefs["openIn"] = serde_json::json!(opener.id);
+            self.save_layout();
         }
+        let tab = &self.tabs[self.active];
         cx.notify();
         let mut request = match open_request(tab.id, &tab.worktree, &file, &opener.id) {
             Ok(r) => r,
@@ -691,6 +697,7 @@ mod tests {
             old,
             new,
             conflict: None,
+            submodule: None,
             origin,
         }
     }
@@ -860,6 +867,7 @@ mod tests {
                 assert!(v.activate_open_in(cx));
                 assert_eq!(v.tabs[0].open_in.menu, None);
                 assert_eq!(v.last_opener.as_deref(), Some("zed"), "remembered as the default");
+                assert_eq!(v.prefs["openIn"], "zed", "and kept for the next run");
                 assert!(!v.activate_open_in(cx), "no menu");
             })
             .unwrap();

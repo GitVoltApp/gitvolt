@@ -93,6 +93,7 @@ impl GitVolt {
             let (w, c, oid) = (weak.clone(), ctx.clone(), b.stash.clone());
             actions.push(BannerAction {
                 label: if restore { "Restore" } else { "Apply" }.into(),
+                tip: None,
                 run: Rc::new(move |_, cx| {
                     let c = c.clone();
                     w.update(cx, |v, cx| v.apply_kept_stash(c, entry, oid.clone(), cx)).ok();
@@ -103,6 +104,7 @@ impl GitVolt {
             let w = weak.clone();
             actions.push(BannerAction {
                 label: "Show".into(),
+                tip: None,
                 run: Rc::new(move |_, cx| {
                     let sha = sha.clone();
                     w.update(cx, |v, cx| {
@@ -120,6 +122,7 @@ impl GitVolt {
             let (w, c, binary) = (weak.clone(), ctx.clone(), b.binary);
             actions.push(BannerAction {
                 label: "Drop stash".into(),
+                tip: None,
                 run: Rc::new(move |window, cx| {
                     let (w2, c2) = (w.clone(), c.clone());
                     if binary {
@@ -144,8 +147,16 @@ impl GitVolt {
             });
         }
         let (w, c, label, stash_kept) = (weak, ctx.clone(), b.label.clone(), b.stash.is_some());
+        let dismiss_tip = if stash_kept {
+            "Dismiss: the stash stays"
+        } else if restore {
+            "Dismiss: the snapshot is dropped"
+        } else {
+            "Dismiss"
+        };
         actions.push(BannerAction {
             label: "×".into(),
+            tip: Some(dismiss_tip.into()),
             run: Rc::new(move |window, cx| {
                 let (w2, c2) = (w.clone(), c.clone());
                 if restore {
@@ -166,10 +177,14 @@ impl GitVolt {
                 } else {
                     w2.update(cx, |v, cx| v.dismiss_banner(c2, entry, false, cx)).ok();
                 }
-                let _ = stash_kept;
             }),
         });
-        let accent = if b.kind == BannerKind::Recovery { theme::blue() } else { theme::orange() };
+        // The web's `banner.css`: orange for the autostash notices, blue for recovery, none for an aborted operation's.
+        let accent = match b.kind {
+            BannerKind::Recovery => Some(theme::blue()),
+            BannerKind::AbortedWork | BannerKind::AbortInterrupted => None,
+            _ => Some(theme::orange()),
+        };
         Banner { id: format!("banner-{entry}").into(), text: banner_text(b).into(), accent, actions }
     }
 }

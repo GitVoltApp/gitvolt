@@ -18,6 +18,7 @@ fn file(editable: bool) -> FileChange {
         old: json!({ "kind": "head" }),
         new: if editable { json!({ "kind": "worktree", "worktree": "/w" }) } else { json!({ "kind": "commit" }) },
         conflict: None,
+        submodule: None,
         origin: if editable {
             Origin::Wip { worktree: "/w".into(), staged: false }
         } else {

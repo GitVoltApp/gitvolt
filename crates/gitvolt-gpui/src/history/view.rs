@@ -301,6 +301,7 @@ pub(crate) fn history_panel(tab: &Tab, width: f32, cx: &mut Context<GitVolt>) ->
             // A double click resets it.
             if e.click_count() == 2 {
                 this.with_history(|h| h.list_w = LIST_W);
+                this.keep_list_w();
                 cx.notify();
             }
         }));
@@ -329,14 +330,8 @@ pub(crate) fn history_panel(tab: &Tab, width: f32, cx: &mut Context<GitVolt>) ->
                             cx.notify();
                         }
                     }))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, _| this.with_history(|h| h.resizing = None)),
-                    )
-                    .on_mouse_up_out(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, _| this.with_history(|h| h.resizing = None)),
-                    )
+                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.end_list_resize()))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.end_list_resize()))
                     .child(left)
                     .child(right)
                     .child(resizer),

@@ -6,7 +6,7 @@ mod effects;
 pub(crate) mod fonts;
 pub(crate) mod frame;
 pub(crate) mod pages;
-mod search;
+pub(crate) mod search;
 pub(crate) mod themes;
 
 use crate::app::GitVolt;

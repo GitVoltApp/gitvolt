@@ -250,6 +250,7 @@ fn change(path: &str) -> FileChange {
         old: Value::Null,
         new: Value::Null,
         conflict: None,
+        submodule: None,
         origin: Origin::Commit { id: "c".into() },
     }
 }
@@ -293,6 +294,43 @@ fn a_collapsed_folder_hides_what_is_under_it() {
     let closed = HashSet::from(["a/b".to_string()]);
     assert_eq!(shown(&list_rows(&files, ListMode::Tree, &closed)), [("a/b/".to_string(), 0), ("d.txt".to_string(), 0)]);
     assert_eq!(all_folders(&files), closed);
+}
+
+#[test]
+fn a_collapsed_folder_counts_its_changes_and_every_folder_totals_its_lines() {
+    let mut added = change("src/new.rs");
+    (added.status, added.additions, added.deletions) = ('A', Some(5), Some(0));
+    let mut binary = change("src/deep/logo.png");
+    binary.additions = None;
+    let mut same = change("src/same.rs");
+    same.status = UNCHANGED;
+    let files = [change("src/a.rs"), binary, added, same];
+    let folder = |rows: &[ListRow]| match &rows[0] {
+        ListRow::Folder { counts, lines, .. } => (*counts, *lines),
+        ListRow::File { .. } => panic!("a folder first"),
+    };
+    let open = list_rows(&files, ListMode::Tree, &HashSet::new());
+    assert_eq!(folder(&open), (None, Some((6, 0))), "counts only while collapsed; the binary's lines don't count");
+    let closed = list_rows(&files, ListMode::Tree, &HashSet::from(["src".to_string()]));
+    assert_eq!(folder(&closed).0, Some([2, 1, 0, 0, 0]), "the unchanged one isn't a change");
+}
+
+#[test]
+fn a_submodule_row_says_what_changed_in_it() {
+    let list = |state: Value| {
+        let f = serde_json::json!({ "path": "vendor/lib", "status": "M", "additions": null, "deletions": null, "old": {}, "new": {}, "submodule": true, "submoduleState": state });
+        file_changes(&serde_json::json!({ "files": [f] }), &Origin::Commit { id: "c".into() })[0].submodule.clone()
+    };
+    assert_eq!(list(Value::Null).as_deref(), Some("submodule"));
+    assert_eq!(
+        list(serde_json::json!({ "newCommits": true, "modifiedContent": true })).as_deref(),
+        Some("submodule: new commits")
+    );
+    assert_eq!(
+        list(serde_json::json!({ "modifiedContent": true, "untrackedContent": true })).as_deref(),
+        Some("submodule: modified content, untracked content")
+    );
+    assert_eq!(list(serde_json::json!({ "uninitialized": true })).as_deref(), Some("submodule: not initialised"));
 }
 
 #[test]
@@ -733,4 +771,54 @@ fn the_details_panel_leaves_the_centre_its_room() {
     assert_eq!(details_max(1358.), DETAILS_MAX);
     assert_eq!(details_max(800.), 480.);
     assert_eq!(details_max(500.), DETAILS_MIN);
+}
+
+#[test]
+fn reword_keeps_off_what_origins_default_branch_has_first() {
+    use crate::model::{Chip, GraphView, RowView};
+    let row = |id: &str, parent: &str, chips: Vec<Chip>| RowView {
+        id: id.to_string().into(),
+        kind: gitvolt_graph::NodeKind::Commit,
+        parents: [parent].iter().filter(|p| !p.is_empty()).map(|p| p.to_string()).collect(),
+        chips,
+        ..crate::app::tests::row(0)
+    };
+    let local = |name: &str, remote: Option<&str>| Chip {
+        name: name.to_string().into(),
+        local: true,
+        remotes: remote.map(|r| ("origin".to_string(), r.to_string())).into_iter().collect(),
+        ..Default::default()
+    };
+    let rows = vec![
+        row("c", "b", vec![local("topic", None)]),
+        row("b", "a", vec![local("develop", Some("refs/remotes/origin/develop"))]),
+        row("a", "m", Vec::new()),
+        row("m", "", vec![local("main", None)]),
+    ];
+    let by_sha = rows.iter().enumerate().map(|(i, r)| (r.id.to_string(), i)).collect();
+    let g = GraphView {
+        rows,
+        max_lanes: 1,
+        head_row: Some(0),
+        head_branch: "topic".into(),
+        truncated: false,
+        by_sha,
+        head_sha: Some("c".into()),
+        worktrees: Vec::new(),
+        in_progress: Default::default(),
+        membership: Vec::new(),
+        pinned_refs: Vec::new(),
+        open_worktree: None,
+        view: None,
+        fork: None,
+    };
+    assert!(super::commit::rewordable_older(&g, None, "b"), "main's the trunk: b is the branch's");
+    assert!(
+        !super::commit::rewordable_older(&g, Some("refs/remotes/origin/develop"), "b"),
+        "develop's: b is the trunk's"
+    );
+    assert!(
+        super::commit::rewordable_older(&g, Some("refs/remotes/origin/gone"), "b"),
+        "a default not loaded: main again"
+    );
 }

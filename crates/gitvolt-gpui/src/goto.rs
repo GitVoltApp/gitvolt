@@ -415,9 +415,15 @@ impl GitVolt {
 
     /// Opens a file of the working tree, in its File View.
     pub(crate) fn open_worktree_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some(worktree) = self.tabs.get(self.active).map(|t| t.worktree.clone()) else { return };
+        self.open_worktree_file_in(path, &worktree, cx);
+    }
+
+    /// A file of `worktree`, in its File View.
+    pub(crate) fn open_worktree_file_in(&mut self, path: &str, worktree: &str, cx: &mut Context<Self>) {
         self.record_file_place(path, "worktree");
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
-        let file = crate::details::file_in_worktree(path, &tab.worktree);
+        let file = crate::details::file_in_worktree(path, worktree);
         tab.history = None;
         tab.diff = Some(crate::diff::view::DiffState::carrying(file, tab.diff.as_ref()));
         if let Some(d) = tab.diff.as_mut() {

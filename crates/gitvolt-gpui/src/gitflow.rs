@@ -685,7 +685,7 @@ impl GitVolt {
         let keep_subs: Vec<Subscription> = [(&tag, false), (&message, true)]
             .into_iter()
             .map(|(input, is_message)| {
-                let (send, edited) = (send.clone(), message_edited.clone());
+                let (send, edited, field) = (send.clone(), message_edited.clone(), input.clone());
                 App::subscribe(cx, input, move |_, e: &InputEvent, cx| match e {
                     InputEvent::Submit { .. } => {
                         let send = send.clone();
@@ -696,6 +696,14 @@ impl GitVolt {
                     InputEvent::Changed => {
                         if is_message {
                             edited.set(true);
+                        } else {
+                            // Trimmed as typed, as the web's: a space never reaches the tag.
+                            field.update(cx, |f, cx| {
+                                let t = f.text().trim().to_string();
+                                if t != f.text() {
+                                    f.set_text(&t, cx);
+                                }
+                            });
                         }
                         cx.refresh_windows();
                     }
@@ -1006,6 +1014,12 @@ mod tests {
     fn finish_starts_on_an_empty_tag(cx: &mut TestAppContext) {
         let p = finish_sent(cx, "release/spring", "2.0");
         assert_eq!(p["tag"], "2.0");
+    }
+
+    #[gpui::test]
+    fn a_typed_tag_is_trimmed_as_it_is_typed(cx: &mut TestAppContext) {
+        let p = finish_sent(cx, "release/spring", " 2.1 ");
+        assert_eq!(p["tag"], "2.1");
     }
 
     #[test]

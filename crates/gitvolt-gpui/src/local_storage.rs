@@ -6,9 +6,9 @@
 //!
 //! Copied: the commit message drafts (and 1.x's older per-key ones), a merge's message set aside, the MR/PR drafts, the
 //! zoom, the density, the diff's mode, whitespace, wrap, Markdown and table views, the file list's Path or Tree and
-//! sort, Advance after staging, the MR/PR panel's dock, the details and WIP splits and the Open screen's and branch
-//! picker's orders. Not copied: mirrors of `settings.json` (the theme, the UI font), and what 2.0 doesn't keep between
-//! runs (the image background, File History's list width, the last "Open in…" app).
+//! sort, Advance after staging, the MR/PR panel's dock, the details and WIP splits, File History's list width, the last
+//! "Open in…" app and the Open screen's and branch picker's orders. Not copied: mirrors of `settings.json` (the theme,
+//! the UI font), and what 2.0 doesn't keep between runs (the image background).
 
 use rusty_leveldb::env::Env;
 use rusty_leveldb::{LdbIterator, MemEnv};
@@ -180,6 +180,12 @@ fn import(stored: &BTreeMap<String, String>, layout: &mut Value, drafts: &mut Va
         set(prefs, "markdownView", one_of(&p["markdownView"], &["source", "rendered"]));
         set(prefs, "tableView", one_of(&p["tableView"], &["source", "rendered"]));
     }
+    if let Some(w) = text("gitvolt.historyListWidth.v1").and_then(|s| s.trim().parse::<f64>().ok()) {
+        set(prefs, "historyListWidth", json!(w));
+    }
+    if let Some(o) = json("gitvolt.openIn.v1").and_then(|o| o["last"].as_str().map(str::to_string)) {
+        set(prefs, "openIn", json!(o));
+    }
     if let Some(f) = json("gitvolt.flyoutDock.v1").filter(|f| f["docked"].is_boolean()) {
         set(prefs, "flyoutDock", json!({ "docked": f["docked"], "width": f["width"].as_f64() }));
     }
@@ -338,6 +344,8 @@ mod tests {
             ("gitvolt.fileList.v1", r#"{"mode":"path","sort":"status","advanceAfterStage":false}"#),
             ("gitvolt.wipPanel.v1", r#"{"ratio":0.4,"collapsed":{"unstaged":false,"staged":true,"conflicted":false}}"#),
             ("gitvolt.yourReposOrder.v1", "alpha"),
+            ("gitvolt.historyListWidth.v1", "420"),
+            ("gitvolt.openIn.v1", r#"{"last":"zed"}"#),
             ("gitvolt.branchPickerOrder.v1", "sideways"),
             ("gitvolt.wipDraft.v2", "{\"/repos/quay\\u0000/repos/quay\":{\"summary\":\"Fix the gate\",\"description\":\"\"},\"/repos/quay\\u0000/repos/quay-wt\":{\"summary\":\"Kept\",\"description\":\"\"}}"),
             ("gitvolt.wipBody.v1:/repos/quay\0/repos/quay", "Why the gate\r\nstuck."),
@@ -362,6 +370,7 @@ mod tests {
         );
         assert_eq!((p["fileListMode"].as_str(), p["fileListSort"].as_str()), (Some("path"), Some("status")));
         assert!(p.get("htmlView").is_none() && p.get("historyView").is_none());
+        assert_eq!((p["historyListWidth"].as_f64(), p["openIn"].as_str()), (Some(420.), Some("zed")));
         assert_eq!(p["mrDrafts"]["/repos/quay\0topic"]["savedAt"], 1_764_770_000., "seconds");
         assert_eq!((layout["wipRatio"].as_f64(), &layout["wipCollapsed"]), (Some(0.4), &json!([false, false, true])));
         assert_eq!(layout["yourReposOrder"], "alpha");

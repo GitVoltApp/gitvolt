@@ -111,9 +111,11 @@ impl OpenScreen {
 /// The destination's folder name for a clone URL (web: `repoNameFromUrl`).
 fn repo_name_from_url(url: &str) -> String {
     let s = url.trim().trim_end_matches(['/', '\\']);
-    let s = if s.len() >= 4 && s[s.len() - 4..].eq_ignore_ascii_case(".git") { &s[..s.len() - 4] } else { s };
+    let cut = s.len().saturating_sub(4);
+    let s = if s.get(cut..).is_some_and(|t| t.eq_ignore_ascii_case(".git")) { &s[..cut] } else { s };
     let last = s.rsplit(['/', ':', '\\']).next().unwrap_or("");
-    last.chars().filter(|c| c.is_alphanumeric() || *c == '_' || *c == '.' || *c == '-').collect()
+    // `\w` is ASCII: an accented letter drops, as the web's does.
+    last.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '.' || *c == '-').collect()
 }
 
 fn scheme_url(u: &str) -> bool {
@@ -307,6 +309,8 @@ mod tests {
         assert_eq!(repo_name_from_url("https://example.com/a/b/"), "b");
         assert_eq!(repo_name_from_url("/srv/git/thing.GIT"), "thing");
         assert_eq!(repo_name_from_url("  "), "");
+        assert_eq!(repo_name_from_url("https://example.com/projét"), "projt");
+        assert_eq!(repo_name_from_url("https://example.com/é"), "");
     }
 
     #[test]

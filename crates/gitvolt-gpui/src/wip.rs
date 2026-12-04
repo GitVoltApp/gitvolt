@@ -16,7 +16,7 @@ mod view;
 
 pub(crate) use commit::{CommitView, Draft, MergeAside, StopBox, WipUi, commit_view_of, conflict_label, resolve_first};
 pub(crate) use lists::WipList;
-pub(crate) use view::{row_actions, split_bounds, staging_buttons, wip_panel};
+pub(crate) use view::{row_actions, split_bounds, staging_buttons, status_count_items, wip_panel};
 
 pub(crate) const COMMIT_QUEUED: &str = "Commit queued";
 const DISCARDING: &str = "Discarding…";
