@@ -591,7 +591,8 @@ impl GitVolt {
             && let Some((i, pattern)) = m.explain(path)
             && let Some(name) = self.profile["fileColours"][&dir][i]["name"].as_str()
         {
-            rows.push(MenuRow::header("file.colour.scope", format!("Scope: {name} · {pattern}")));
+            let header = MenuRow::header("file.colour.scope", format!("Scope: {name}")).detail(pattern);
+            rows.push(self.scope_swatch(&dir, i, header));
         }
         let (pattern, label) = type_pattern(path);
         rows.push(self.colour_item("file.colour.type", format!("Colour {label} files…"), pattern, this));
@@ -611,12 +612,20 @@ impl GitVolt {
             && let Ok(i) = usize::try_from(m.folder_scope_of(path))
             && let Some(name) = self.profile["fileColours"][&dir][i]["name"].as_str()
         {
-            rows.push(MenuRow::header("folder.colour.scope", format!("Scope: {name}")));
+            rows.push(self.scope_swatch(&dir, i, MenuRow::header("folder.colour.scope", format!("Scope: {name}"))));
         }
         if let Some((pattern, label)) = folder_pattern(path, true) {
             rows.push(self.colour_item("folder.colour.folder", format!("Colour folder {label}…"), pattern, this));
         }
         rows
+    }
+
+    /// A Scope line with its scope's tint, when that's a colour.
+    fn scope_swatch(&self, dir: &str, i: usize, header: MenuRow) -> MenuRow {
+        match self.profile["fileColours"][dir][i]["tint"].as_str().and_then(tint_hex) {
+            Some(hex) => header.swatch(rgb(hex).into()),
+            None => header,
+        }
     }
 }
 

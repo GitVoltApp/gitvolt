@@ -112,6 +112,8 @@ pub(crate) struct DiffState {
     pub(super) pending_anchor: Option<ScrollAnchor>,
     /// Where the open's reveal of the first change left it: while it's still there, a change of mode reveals it again.
     pub(super) first_change_at: Option<f32>,
+    /// The change row the last Next or Previous went to, and the scroll it left.
+    pub(super) last_step: Option<(usize, f32)>,
     /// Review mode: its cards' places among the rows, what they measured, and the elements built for this frame.
     pub(crate) zones: Vec<crate::forge::review::zones::ZoneSlot>,
     pub(crate) zone_heights: Rc<std::cell::RefCell<HashMap<String, f32>>>,
@@ -281,6 +283,7 @@ impl DiffState {
             reveal_first: false,
             pending_anchor: None,
             first_change_at: None,
+            last_step: None,
             hover: None,
             hscroll: 0.,
             selection: None,

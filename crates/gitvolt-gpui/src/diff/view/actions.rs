@@ -127,9 +127,12 @@ impl GitVolt {
                     new_side["worktree"].as_str().unwrap_or_default().to_string(),
                 )
             });
-            // A WIP diff's hunks, so its header rows are laid out with it.
+            // A WIP diff's hunks, so its header rows are laid out with it. Not an LFS file's: git's hunks are of its
+            // pointers, so it's staged whole.
             let wip_hunks = match &file.origin {
-                crate::details::Origin::Wip { worktree, staged } if file.status != UNCHANGED && file.status != 'U' => {
+                crate::details::Origin::Wip { worktree, staged }
+                    if file.status != UNCHANGED && file.status != 'U' && !lfs =>
+                {
                     api.dispatch(Request::WipHunks {
                         repo: crate::app::core_repo(repo),
                         worktree: worktree.clone(),
@@ -578,10 +581,7 @@ impl GitVolt {
                 }
                 return;
             }
-            if let Some(row) = d.step_change(forward, d.layout.row_at(d.scroll + d.layout.height / 2.)) {
-                d.center_on(row);
-                d.cursor = row;
-            }
+            d.step(forward);
         });
     }
 

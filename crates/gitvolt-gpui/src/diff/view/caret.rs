@@ -8,8 +8,19 @@ use super::state::{DiffState, Selection, TextPos};
 use crate::app::{GitVolt, KeyArea};
 use crate::diff::model::RowKind;
 use crate::diff::motion::{self, At, Text};
+use crate::ui::tooltip;
 use gpui::*;
 use std::borrow::Cow;
+
+/// Monaco's words for an edit in a read-only editor.
+pub(crate) const READ_ONLY_EDIT: &str = "Cannot edit in read-only editor";
+
+/// The read-only hint goes once the caret, the text or the keys move on.
+pub(crate) fn hide_read_only_hint(cx: &mut App) {
+    if tooltip::shown_from_code(cx).is_some_and(|t| t.as_ref() == READ_ONLY_EDIT) {
+        tooltip::hide(cx);
+    }
+}
 
 /// A side's lines, by the rows that hold them.
 pub(crate) struct SideText<'a> {
@@ -189,6 +200,39 @@ impl GitVolt {
         tab.keys = KeyArea::Files;
         window.focus(&self.focus, cx);
         cx.notify();
+        true
+    }
+
+    /// Typing or Backspace/Delete in a read-only side: what Monaco says, under the caret's line for 3 s, or until another
+    /// key, a press in the text or the wheel. Whether it took the key.
+    pub(crate) fn read_only_edit(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        hide_read_only_hint(cx);
+        if !self.diff_text_keys() {
+            return false;
+        }
+        let m = &k.modifiers;
+        let edit = !m.control && !m.alt && !m.platform && !m.function && {
+            matches!(k.key.as_str(), "backspace" | "delete")
+                || (k.key_char.is_some() && !matches!(k.key.as_str(), "enter" | "tab" | "escape"))
+        };
+        if !edit {
+            return false;
+        }
+        let Some(diff) = self.tabs.get(self.active).and_then(|t| t.diff.as_ref()) else { return false };
+        let Some((_, _, below)) = super::mouse::caret_point(diff, window) else { return false };
+        let h = px(crate::metrics::line_h());
+        let line = Bounds::new(point(below.x, below.y - h), size(px(2.), h));
+        tooltip::show_at(READ_ONLY_EDIT, line, tooltip::Placement::Below, cx);
+        let shown = tooltip::generation(cx);
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
+            cx.update(|cx| {
+                if tooltip::generation(cx) == shown {
+                    tooltip::hide(cx);
+                }
+            });
+        })
+        .detach();
         true
     }
 

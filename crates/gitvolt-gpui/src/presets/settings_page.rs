@@ -77,7 +77,33 @@ fn home_of(settings: &Value, repo: &Value, id: &str) -> Option<&'static str> {
     (repo["customPreset"]["id"] == id).then_some("custom")
 }
 
-/// `parsePresetJson`, the fields it checks.
+/// A pasted rule's matcher, only what makes it (web: `matcher`).
+fn parse_matcher(v: &Value) -> Option<Value> {
+    let kind = v.as_object()?.get("kind")?.as_str()?;
+    match kind {
+        "trunk" | "checkedOut" | "remote" | "local" | "mergedIntoTrunk" => Some(json!({ "kind": kind })),
+        "commitsBy" => {
+            let a = v["author"].as_object()?;
+            let author = match a.get("kind")?.as_str()? {
+                "me" => json!({ "kind": "me" }),
+                "person" => {
+                    let who = a.get("who")?.as_str().filter(|w| !w.trim().is_empty())?;
+                    json!({ "kind": "person", "who": who })
+                }
+                _ => return None,
+            };
+            Some(json!({ "kind": kind, "author": author }))
+        }
+        "nameMatches" => Some(json!({ "kind": kind, "patterns": v["patterns"].as_str()? })),
+        "olderThan" => {
+            let days = v["days"].as_f64().filter(|d| d.fract() == 0. && *d >= 0.)?;
+            Some(json!({ "kind": kind, "days": days as u64 }))
+        }
+        _ => None,
+    }
+}
+
+/// `parsePresetJson`: a pasted preset, checked field by field (it's untrusted text).
 fn parse_preset(text: &str) -> Option<Value> {
     let (b, _) = parse_share(text, "branch-preset", 1)?;
     let name = b.get("name")?.as_str()?.trim().to_string();
@@ -90,14 +116,19 @@ fn parse_preset(text: &str) -> Option<Value> {
     if !is_action(otherwise) {
         return None;
     }
-    let rules = b.get("rules")?.as_array()?;
-    for r in rules {
-        if !is_action(&r["action"]) || !MATCHERS.iter().any(|m| r["matcher"]["kind"] == m.0) {
-            return None;
-        }
+    // Absent is off; anything but a boolean isn't a preset.
+    let flag = |key: &str| match b.get(key) {
+        None => Some(false),
+        Some(v) => v.as_bool(),
+    };
+    let (fold, lines, picks) = (flag("foldMerged")?, flag("ghostLines")?, flag("ghostPicks")?);
+    let mut rules = Vec::new();
+    for r in b.get("rules")?.as_array()? {
+        let action = r.as_object()?.get("action").filter(|a| is_action(a))?;
+        rules.push(json!({ "action": action, "matcher": parse_matcher(&r["matcher"])? }));
     }
     Some(
-        json!({ "name": name, "color": color, "rules": rules, "otherwise": otherwise, "foldMerged": b.get("foldMerged").cloned().unwrap_or(json!(false)), "ghostLines": b.get("ghostLines").cloned().unwrap_or(json!(false)), "ghostPicks": b.get("ghostPicks").cloned().unwrap_or(json!(false)) }),
+        json!({ "name": name, "color": color, "rules": rules, "otherwise": otherwise, "foldMerged": fold, "ghostLines": lines, "ghostPicks": picks }),
     )
 }
 
@@ -1582,6 +1613,23 @@ mod tests {
             None
         );
         assert_eq!(parse_preset("nope"), None);
+        let body = |extra: Value| {
+            let mut b = json!({ "gitvolt": "branch-preset", "version": 1, "name": "x", "color": "red", "rules": [], "otherwise": "show" });
+            b.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            b.to_string()
+        };
+        assert_eq!(parse_preset(&body(json!({ "ghostLines": true }))).unwrap()["ghostPicks"], false, "absent is off");
+        assert_eq!(parse_preset(&body(json!({ "ghostPicks": "yes" }))), None);
+        let rule = |m: Value| body(json!({ "rules": [{ "action": "hide", "matcher": m }] }));
+        assert_eq!(parse_preset(&rule(json!({ "kind": "olderThan", "days": -1 }))), None);
+        assert_eq!(parse_preset(&rule(json!({ "kind": "olderThan", "days": 1.5 }))), None);
+        assert_eq!(parse_preset(&rule(json!({ "kind": "nameMatches" }))), None);
+        assert_eq!(
+            parse_preset(&rule(json!({ "kind": "commitsBy", "author": { "kind": "person", "who": " " } }))),
+            None
+        );
+        let kept = parse_preset(&rule(json!({ "kind": "olderThan", "days": 30, "extra": 1 }))).unwrap();
+        assert_eq!(kept["rules"], json!([{ "action": "hide", "matcher": { "kind": "olderThan", "days": 30 } }]));
     }
 
     #[test]

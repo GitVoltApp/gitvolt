@@ -313,6 +313,32 @@ impl DiffState {
         self.reveal_first = !std::mem::take(&mut self.restored);
     }
 
+    /// Next or Previous change, centred, the caret on it: from the change the view was put on while it's still there,
+    /// else from the centre line (web: `stepTarget`).
+    pub(super) fn step(&mut self, forward: bool) {
+        let n = self.changes.len();
+        let row = match self.current_change() {
+            Some(i) if forward => self.changes.get((i + 1) % n).copied(),
+            Some(i) => self.changes.get((i + n - 1) % n).copied(),
+            None => self.step_change(forward, self.layout.row_at(self.scroll + self.layout.height / 2.)),
+        };
+        if let Some(row) = row {
+            self.center_on(row);
+            self.cursor = row;
+            self.last_step = Some((row, self.scroll));
+        }
+    }
+
+    /// The change the open's reveal or the last step put the view on, while it's still there: the steps go on from it
+    /// where the view couldn't centre it, on the first screen or at the end.
+    fn current_change(&self) -> Option<usize> {
+        let here = |at: f32| (self.scroll - at).abs() <= 1.;
+        match self.last_step.filter(|s| here(s.1)) {
+            Some((row, _)) => self.changes.iter().position(|c| *c == row),
+            None => self.first_change_at.filter(|at| here(*at) && !self.changes.is_empty()).map(|_| 0),
+        }
+    }
+
     /// The first change at or past the top (F7), or the last one before it (Shift+F7).
     pub(super) fn step_change(&mut self, forward: bool, top: usize) -> Option<usize> {
         let found = if forward {

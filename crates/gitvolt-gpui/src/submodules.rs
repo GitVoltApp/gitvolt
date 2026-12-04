@@ -115,7 +115,7 @@ impl GitVolt {
     fn submodule_blocked(&self) -> Option<String> {
         let tab = self.tabs.get(self.active)?;
         self.unmapped()
-            .or_else(|| tab.wip.committing.then(|| "A commit is queued".to_string()))
+            .or_else(|| tab.wip.committing.then(|| crate::wip::COMMIT_QUEUED.to_string()))
             .or_else(|| tab.busy_reason())
     }
 

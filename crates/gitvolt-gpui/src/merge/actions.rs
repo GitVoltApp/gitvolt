@@ -539,7 +539,7 @@ impl GitVolt {
         if let (Some(path), Some(head), Some(taken)) =
             (out["path"].as_str(), out["head"].as_str(), out["taken"].as_str())
         {
-            let short = |s: &str| s.chars().take(7).collect::<String>();
+            let short = |s: &str| s.chars().take(crate::model::SHORT_SHA).collect::<String>();
             toast::show_with(
                 format!(
                     "Submodule {path} is still checked out at {}: update it to {} before committing",

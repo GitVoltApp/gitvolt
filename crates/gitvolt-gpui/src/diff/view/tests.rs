@@ -469,6 +469,35 @@ fn stepping_changes_wraps_around() {
     assert_eq!(d.step_change(false, 0), Some(10), "before the first");
 }
 
+/// Changes on the first screen, which the view can't centre: each step goes on from the last (web: `stepTarget`'s
+/// `current`), until the view moves.
+#[test]
+fn steps_go_on_from_the_last_change_where_the_view_couldnt_centre_it() {
+    let old: String = (0..40).map(|i| format!("line {i}\n")).collect();
+    let new = old.replace("line 2\n", "two\n").replace("line 5\n", "five\n").replace("line 30\n", "thirty\n");
+    let mut d = state(&old, &new);
+    d.ensure_layout(800., 20. * crate::metrics::line_h());
+    let rows = d.changes.clone();
+    assert_eq!(rows.len(), 3);
+    let step = |d: &mut DiffState, forward| {
+        d.step(forward);
+        d.cursor
+    };
+    assert_eq!((d.scroll, d.first_change_at), (0., Some(0.)), "the open's reveal of the first, at the top");
+    assert_eq!(step(&mut d, true), rows[1], "on from the open's, not past the centre line");
+    assert_eq!(d.scroll, 0.);
+    assert_eq!(step(&mut d, true), rows[2]);
+    assert!(d.scroll > 0.);
+    assert_eq!(step(&mut d, true), rows[0], "wraps");
+    assert_eq!(step(&mut d, true), rows[1], "on from the last step");
+    assert_eq!(step(&mut d, false), rows[0]);
+    d.scroll_by(1.);
+    d.scroll_by(-1.);
+    assert_eq!(step(&mut d, true), rows[1], "back where it was: still on from it");
+    d.scroll_by(3. * crate::metrics::line_h());
+    assert_eq!(step(&mut d, true), rows[2], "moved: from the centre line");
+}
+
 #[test]
 fn file_view_lists_the_new_side_and_has_no_changes() {
     let mut d = state("a\nb", "a\nc\nd");

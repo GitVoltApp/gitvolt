@@ -833,6 +833,7 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
                             return;
                         }
                         cx.stop_propagation();
+                        super::caret::hide_read_only_hint(cx);
                         let delta = e.delta.pixel_delta(window.line_height());
                         // Ctrl+wheel sizes the code instead, and doesn't scroll.
                         if e.modifiers.control {

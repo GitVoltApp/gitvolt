@@ -156,8 +156,10 @@ impl GitVolt {
         let lh = self.settings["readingLineHeight"].as_f64().unwrap_or(1.55).clamp(1.2, 2.4) as f32;
         let family = self.settings["readingFontFamily"].as_str().unwrap_or("");
         let reading = crate::settings::fonts::families_of(family).into_iter().next();
-        let width = self.settings["readingLineWidth"].as_f64().unwrap_or(0.) as f32;
-        (Params { font_px: size, line_height: lh, editor_code: true }, reading, (width > 0.).then_some(width))
+        // Whole `ch` within 20-240; 0, or anything not above it, is none (web: `clampReadingWidth`).
+        let width = self.settings["readingLineWidth"].as_f64().unwrap_or(0.);
+        let width = (width > 0.).then(|| width.round().clamp(20., 240.) as f32);
+        (Params { font_px: size, line_height: lh, editor_code: true }, reading, width)
     }
 
     /// The open file's rendered view follows what's read and what's picked.

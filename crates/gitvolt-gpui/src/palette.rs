@@ -188,9 +188,14 @@ impl GitVolt {
     /// A custom theme's "Theme: <name>", and every setting (`#`).
     fn setting_entries(&self, this: &WeakEntity<GitVolt>) -> Vec<Entry> {
         let mut out: Vec<Entry> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for t in self.settings["customThemes"].as_array().cloned().unwrap_or_default() {
             let (id, name) =
                 (t["id"].as_str().unwrap_or_default().to_string(), t["name"].as_str().unwrap_or_default().to_string());
+            // A hand-edited file's duplicate id is listed once.
+            if !seen.insert(id.clone()) {
+                continue;
+            }
             let weak = this.clone();
             out.push(Entry {
                 group: PaletteGroup::Action,

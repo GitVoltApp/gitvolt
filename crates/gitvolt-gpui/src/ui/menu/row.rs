@@ -164,8 +164,18 @@ impl MenuRow {
     }
 
     pub(crate) fn swatch(mut self, color: Hsla) -> Self {
-        if let MenuRow::Action(a) = &mut self {
-            a.swatch = Some(color);
+        match &mut self {
+            MenuRow::Action(a) => a.swatch = Some(color),
+            MenuRow::Header { swatch, .. } => *swatch = Some(color),
+            _ => {}
+        }
+        self
+    }
+
+    /// A header's secondary text, at its end.
+    pub(crate) fn detail(mut self, text: impl Into<SharedString>) -> Self {
+        if let MenuRow::Header { detail, .. } = &mut self {
+            *detail = Some(text.into());
         }
         self
     }

@@ -866,6 +866,7 @@ impl Render for GitVolt {
                 if (matches!(k.key.as_str(), "home" | "end")
                     && !k.modifiers.modified()
                     && this.edge_open_in(k.key == "end", cx))
+                    || this.read_only_edit(k, window, cx)
                     || this.diff_caret_key(k, cx)
                     || (crate::menus::is_menu_key(k) && crate::diff::view::text_menu_key(this, window, cx))
                     || this.strip_key(k, window, cx)

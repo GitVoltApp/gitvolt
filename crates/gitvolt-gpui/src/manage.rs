@@ -214,13 +214,10 @@ pub(crate) fn create_file_input(c: &CreateFile, cx: &App) -> Div {
         )
 }
 
-/// A worktree's path as the row shows it: relative to the main one's parent when it's beside it.
+/// A worktree's path as the row shows it: `../name` beside the main one, else absolute (web: `worktreeDisplay`).
 pub(crate) fn worktree_shown(main: &str, path: &str) -> String {
-    let parent = main.rsplit_once('/').map_or("", |p| p.0);
-    match path.strip_prefix(parent).and_then(|p| p.strip_prefix('/')) {
-        Some(rest) if !parent.is_empty() => format!("../{rest}"),
-        _ => path.to_string(),
-    }
+    use crate::os_path::{basename, dirname};
+    if path != main && dirname(path) == dirname(main) { format!("../{}", basename(path)) } else { path.to_string() }
 }
 
 impl GitVolt {
@@ -884,12 +881,10 @@ impl GitVolt {
         cx: &mut Context<Self>,
     ) {
         let (repo, worktree, p) = (ctx.repo, ctx.worktree.clone(), path.clone());
-        // A tab on the removed worktree moves to the main one first.
-        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo && t.worktree == path) {
-            tab.worktree = worktree.clone();
-        }
+        let (moved, closing) = self.move_off_worktree(repo, &path, &worktree);
         let (c2, o2) = (ctx.clone(), origin.clone());
         let d2 = delete.clone();
+        let (back, gone) = (moved.clone(), path.clone());
         let w = Write::new(&ctx, move |_| {
             call(
                 "worktreeRemove",
@@ -897,15 +892,25 @@ impl GitVolt {
             )
         })
         .on_success(move |this, out, cx| {
-            this.reload(repo, cx);
             if out["status"] != "needsForce" {
+                // Twins on main stand in for the closed tabs, the write that follows included.
+                let ids: Vec<String> = closing.iter().map(|(id, _, _)| id.clone()).collect();
+                let twin = closing.iter().find(|(_, tab, _)| *tab == repo).map(|(_, _, twin)| twin.clone());
+                let active = this.tabs.get(this.active).map(|t| t.state_id.clone());
+                this.drop_tabs(&ids, [active.filter(|a| !ids.contains(a)), twin.clone()], false, cx);
+                let at = twin.and_then(|s| this.tabs.iter().find(|t| t.state_id == s).map(|t| t.id)).unwrap_or(repo);
+                for id in moved.iter().copied().chain((!moved.contains(&at)).then_some(at)) {
+                    this.reload(id, cx);
+                }
+                this.save_tabs(cx);
                 // With its branch: then the branch's delete, from the main worktree, with its unmerged question.
                 if let Some((name, oid)) = d2.clone() {
                     let plan = crate::refs::DeletePlan { branch: name, local: Some(oid), remote: None, unpushed: None };
-                    this.send_delete(c2.clone(), plan, false, o2.clone(), cx);
+                    this.send_delete(WriteCtx { repo: at, ..c2.clone() }, plan, false, o2.clone(), cx);
                 }
                 return;
             }
+            this.put_back_on_worktree(&moved, &path, cx);
             let delete = d2.clone();
             let body = format!("{shown} has changes that aren't committed. They're lost: this can't be undone.");
             let mut req = ArmRequest::danger(
@@ -933,8 +938,48 @@ impl GitVolt {
                     cx,
                 );
             });
+        })
+        .on_end(move |this, ok, cx| {
+            if !ok {
+                this.put_back_on_worktree(&back, &gone, cx);
+            }
         });
         self.write(w.origin(origin), cx);
+    }
+
+    /// Before a removal, each tab on the worktree moves to `main`, unless another tab already shows main: that one's
+    /// its twin, and it's closed after the removal instead (web: `removeWorktree`). The tabs moved, by id; those to
+    /// close, as (state id, id, its twin's state id).
+    fn move_off_worktree(&mut self, repo: u32, path: &str, main: &str) -> (Vec<u32>, Vec<(String, u32, String)>) {
+        let core = crate::app::core_repo(repo);
+        let (mut moved, mut closing) = (Vec::new(), Vec::new());
+        for ix in 0..self.tabs.len() {
+            let t = &self.tabs[ix];
+            if crate::app::core_repo(t.id) != core || t.is_open_tab() || t.worktree != path {
+                continue;
+            }
+            let twin = self.tabs.iter().find(|x| {
+                x.id != t.id && crate::app::core_repo(x.id) == core && !x.is_open_tab() && x.worktree == main
+            });
+            match twin {
+                Some(twin) => closing.push((t.state_id.clone(), t.id, twin.state_id.clone())),
+                None => {
+                    self.tabs[ix].worktree = main.to_string();
+                    moved.push(self.tabs[ix].id);
+                }
+            }
+        }
+        (moved, closing)
+    }
+
+    /// A removal that failed or asks again: the tabs it moved are back on the worktree.
+    fn put_back_on_worktree(&mut self, moved: &[u32], path: &str, cx: &mut Context<Self>) {
+        for &id in moved {
+            if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+                t.worktree = path.to_string();
+                self.reload(id, cx);
+            }
+        }
     }
 
     /// Switch worktree…: the repository field's menu of the worktrees, at the field (`openRepoMenu`).
@@ -1045,6 +1090,49 @@ mod tests {
     fn a_worktree_beside_the_main_one_is_shown_relative() {
         assert_eq!(worktree_shown("/w/shop", "/w/shop-x"), "../shop-x");
         assert_eq!(worktree_shown("/w/shop", "/other/x"), "/other/x");
+        assert_eq!(worktree_shown("/w/shop", "/w/shop"), "/w/shop");
+        assert_eq!(worktree_shown(r"C:\r\shop", r"C:\r\shop-feature-x"), "../shop-feature-x");
+        assert_eq!(worktree_shown(r"C:\r\shop", r"D:\wt"), r"D:\wt");
+    }
+
+    /// Removing a worktree moves its tabs to main, back when it fails, and closes one whose twin already shows main
+    /// (web: `remove.test.ts`).
+    #[gpui::test]
+    fn removing_a_worktree_moves_its_tabs_to_main_back_on_failure_and_closes_a_twin(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let (main, linked) = ("/work/ferry", "/work/ferry-lights");
+        let remove = |cx: &mut gpui::VisualTestContext, answer: Result<Value, gitvolt_core::error::GbError>| {
+            window
+                .update(cx, |v, _, cx| {
+                    let ctx = WriteCtx { repo: v.tabs[v.active].id, worktree: main.into() };
+                    v.send_worktree_remove(ctx, linked.into(), "../ferry-lights".into(), false, None, Origin::None, cx);
+                    let shown: Vec<String> = v.tabs.iter().map(|t| t.worktree.clone()).collect();
+                    v.answer_write(answer, cx);
+                    (shown, v.tabs.iter().map(|t| t.worktree.clone()).collect::<Vec<_>>())
+                })
+                .unwrap()
+        };
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.tabs[0].worktree = linked.into();
+                let mut other = crate::app::Tab::new(1 | (1 << 20), "ferry-x".into(), cx);
+                other.worktree = "/work/ferry-x".into();
+                v.tabs.push(other);
+            })
+            .unwrap();
+        let (during, after) = remove(&mut cx, Err(gitvolt_core::error::GbError::other("refused")));
+        assert_eq!(during, [main, "/work/ferry-x"], "on main while it runs");
+        assert_eq!(after, [linked, "/work/ferry-x"], "back on its worktree after a failure");
+        window
+            .update(&mut cx, |v, _, _| {
+                v.tabs[1].worktree = main.into();
+                v.active = 0;
+            })
+            .unwrap();
+        let (during, after) = remove(&mut cx, Ok(json!({ "outcome": { "status": "removed" } })));
+        assert_eq!(during, [linked, main], "a twin shows main: this one stays until it's removed");
+        assert_eq!(after, [main], "then it's closed, the twin left");
+        assert_eq!(window.read_with(&cx, |v, _| v.active).unwrap(), 0);
     }
 
     #[tokio::test]

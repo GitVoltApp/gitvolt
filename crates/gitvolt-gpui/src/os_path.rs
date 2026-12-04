@@ -18,6 +18,16 @@ pub(crate) fn dirname(p: &str) -> &str {
     t.rfind(is_sep(t)).map_or("", |i| &t[..i])
 }
 
+/// The last name in it.
+pub(crate) fn basename(p: &str) -> &str {
+    let t = p.trim_end_matches(is_sep(p));
+    match t.rfind(is_sep(t)) {
+        Some(i) => &t[i + 1..],
+        None if t.is_empty() => p,
+        None => t,
+    }
+}
+
 /// `rel` (written with `/`) under `base`, joined with the separator `base` uses.
 pub(crate) fn join_path(base: &str, rel: &str) -> String {
     let b = base.trim_end_matches(is_sep(base));

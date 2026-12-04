@@ -153,9 +153,18 @@ fn the_read_only_caret_moves_by_monacos_keys_past_removed_lines(cx: &mut TestApp
     assert_eq!(f.ends().1, (first, 0));
     f.keys("ctrl-shift-end shift-left");
     assert_eq!(f.ends().0, (first, 0), "the anchor stays");
-    // Read-only: typing and the editing keys change nothing.
+    // Read-only: typing and the editing keys change nothing, and say so near the caret, as Monaco does.
     let before = f.diff(|d| d.data.as_ref().unwrap().new.lines.len());
-    f.cx.simulate_input("x");
+    let hint = |f: &mut Fx| f.cx.update(|_, cx| crate::ui::tooltip::shown_from_code(cx)).map(|t| t.to_string());
+    f.keys("x");
+    assert_eq!(hint(&mut f).as_deref(), Some(super::caret::READ_ONLY_EDIT));
+    f.keys("right");
+    assert_eq!(hint(&mut f), None, "gone once the caret moves");
+    f.keys("delete");
+    assert_eq!(hint(&mut f).as_deref(), Some(super::caret::READ_ONLY_EDIT));
+    f.cx.executor().advance_clock(std::time::Duration::from_secs(3));
+    f.cx.run_until_parked();
+    assert_eq!(hint(&mut f), None, "and after 3 s");
     f.keys("backspace enter tab alt-up ctrl-shift-k");
     assert_eq!(f.diff(|d| d.data.as_ref().unwrap().new.lines.len()), before);
     assert_eq!(f.diff(|d| d.data.as_ref().unwrap().new.lines[0].text.to_string()), "let alpha = 1;");

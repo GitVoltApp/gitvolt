@@ -350,7 +350,7 @@ impl GitVolt {
         let list = self.profiles.as_array().cloned().unwrap_or_default();
         let label = |p: &Value| {
             let n = p["name"].as_str().unwrap_or_default().trim();
-            if n.is_empty() { "Unnamed".to_string() } else { n.to_string() }
+            if n.is_empty() { "Unnamed profile".to_string() } else { n.to_string() }
         };
         let mut rows: Vec<MenuRow> = list
             .iter()

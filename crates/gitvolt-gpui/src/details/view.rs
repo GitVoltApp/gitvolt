@@ -227,16 +227,8 @@ fn files_view(
     window: &Window,
     cx: &mut Context<GitVolt>,
 ) -> impl IntoElement + use<> {
-    let (mut added, mut changed, mut gone, mut renamed) = (0, 0, 0, 0);
-    for f in files.changed.iter() {
-        match status_icon(f.status).0 {
-            "status-added" => added += 1,
-            "status-deleted" => gone += 1,
-            "status-renamed" => renamed += 1,
-            _ => changed += 1,
-        }
-    }
-    let count = |name: &'static str, n: usize, color: Hsla| {
+    let [changed, added, gone, renamed, conflicted] = crate::details::count_by_status(files.changed.iter());
+    let count = |name: &'static str, n: u32, color: Hsla| {
         (n > 0).then(|| div().flex().items_center().gap(px(4.)).child(icon(name, 14., color)).child(n.to_string()))
     };
     let summary = div()
@@ -252,6 +244,7 @@ fn files_view(
         .children(count("status-added", added, theme::status_added()))
         .children(count("status-deleted", gone, theme::status_deleted()))
         .children(count("status-renamed", renamed, theme::blue()))
+        .children(count("status-conflicted", conflicted, theme::status_conflicted()))
         .child(div().flex_1())
         .child(
             div()
@@ -349,6 +342,8 @@ fn files_view(
     let filter_row = all_on.then(|| filter_row(files, input, window, cx));
     let tree_error = files.tree_error.clone().filter(|_| all_on).map(|e| {
         div()
+            .id("tree-error")
+            .role(Role::Alert)
             .flex()
             .flex_none()
             .gap(px(6.))

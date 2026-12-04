@@ -135,6 +135,7 @@ pub(super) fn content_width(data: &DiffData) -> f32 {
 }
 
 pub(super) fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<GitVolt>) {
+    super::caret::hide_read_only_hint(cx);
     let Some(tab) = this.tabs.get_mut(this.active) else { return };
     tab.keys = KeyArea::Diff;
     let Some(diff) = tab.diff.as_mut() else { return };
@@ -274,7 +275,7 @@ pub(super) fn on_text_menu(this: &mut GitVolt, e: &MouseDownEvent, window: &mut 
 }
 
 /// Where the caret is drawn: its text position, its side, and the point under it (the line's bottom at its x).
-fn caret_point(diff: &DiffState, window: &Window) -> Option<(TextPos, bool, Point<Pixels>)> {
+pub(super) fn caret_point(diff: &DiffState, window: &Window) -> Option<(TextPos, bool, Point<Pixels>)> {
     let sel = diff.selection?;
     let at = sel.head;
     let (data, b) = (diff.data.as_ref()?, diff.body.get());

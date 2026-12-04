@@ -44,6 +44,18 @@ pub(crate) fn state_label(s: MrState) -> &'static str {
     }
 }
 
+/// "Merge request !12: open": the badge's accessible name (web: `badgeLabel`).
+pub(crate) fn badge_label(k: ForgeKind, n: u64, s: MrState) -> String {
+    let word = match s {
+        MrState::Open => "open",
+        MrState::Draft => "draft",
+        MrState::Merged => "merged",
+        MrState::Merging => "merging",
+        MrState::Closed => "closed",
+    };
+    format!("{} {}: {word}", mr_name(k), mr_ref(k, n))
+}
+
 fn pipeline_word_of(s: PipelineStatus) -> &'static str {
     match s {
         PipelineStatus::Pending => "pending",

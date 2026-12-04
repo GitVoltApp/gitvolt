@@ -290,6 +290,8 @@ pub(crate) fn mr_badge(
     let key = format!("mr-badge:{tab}:{number}");
     let el = div()
         .id(ElementId::Name(key.clone().into()))
+        .role(Role::Button)
+        .aria_label(crate::forge::text::badge_label(kind, number, mr.state))
         .flex()
         .flex_none()
         .cursor_pointer()

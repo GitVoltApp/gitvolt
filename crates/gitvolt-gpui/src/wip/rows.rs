@@ -223,7 +223,12 @@ impl GitVolt {
                     move |_, cx| {
                         let (c, paths) = (c.clone(), paths.clone());
                         let origin = ArmOrigin::current(cx);
-                        weak.update(cx, |v, cx| v.mark_all_resolved(&c, paths, origin, cx)).ok();
+                        weak.update(cx, |v, cx| {
+                            if !v.merge_unsaved(c.repo, &paths, cx) {
+                                v.mark_all_resolved(&c, paths, origin, cx);
+                            }
+                        })
+                        .ok();
                     },
                 )
                 .disabled_if(reason),
@@ -331,7 +336,12 @@ impl GitVolt {
             MenuRow::action(id.to_string(), label.to_string(), glyph, tooltip, move |_, cx| {
                 let (c, p) = (c.clone(), p.clone());
                 let origin = ArmOrigin::current(cx);
-                weak.update(cx, |v, cx| v.resolve_file(&c, p, kind, None, origin, cx)).ok();
+                weak.update(cx, |v, cx| {
+                    if !v.merge_unsaved(c.repo, std::slice::from_ref(&p), cx) {
+                        v.resolve_file(&c, p, kind, None, origin, cx);
+                    }
+                })
+                .ok();
             })
             .disabled_if(reason)
         };
@@ -359,11 +369,28 @@ impl GitVolt {
                 move |_, cx| {
                     let (c, p) = (c.clone(), p.clone());
                     let origin = ArmOrigin::current(cx);
-                    weak.update(cx, |v, cx| v.mark_resolved(&c, p, origin, cx)).ok();
+                    weak.update(cx, |v, cx| {
+                        if !v.merge_unsaved(c.repo, std::slice::from_ref(&p), cx) {
+                            v.mark_resolved(&c, p, origin, cx);
+                        }
+                    })
+                    .ok();
                 },
             )
             .disabled_if(reason),
         ]
+    }
+
+    /// A row's resolution doesn't write over typing in the merge tool since its menu opened: it says so instead.
+    fn merge_unsaved(&self, repo: u32, paths: &[String], cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == repo) else { return false };
+        let Some(open) = paths.iter().find(|p| tab.merge_dirty_on(p)) else { return false };
+        crate::ui::toast::show_with(
+            format!("{}: {open} has unsaved merge-tool edits", crate::merge::MERGE_SAVE_FIRST),
+            crate::ui::toast::Options { error: true, ..Default::default() },
+            cx,
+        );
+        true
     }
 
     /// Several files at once, each as it is: one write, one question for those that still have markers.
