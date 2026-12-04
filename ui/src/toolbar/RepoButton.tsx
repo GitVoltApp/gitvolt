@@ -43,7 +43,7 @@ export function RepoButton() {
   });
   return (
     <HoverTooltip content="Worktrees of this repository">
-      <button type="button" className="tb-field tb-picker" data-testid="tb-repo" aria-haspopup="menu" aria-label={`Repository: ${name}${sub ? ` (${sub})` : ''}`} {...pressOpener((el) => openMenuAt(el, rows(tabId), undefined, () => rows(tabId), 'Worktrees'))}>
+      <button type="button" className="tb-field tb-picker tb-repo" data-testid="tb-repo" aria-haspopup="menu" aria-label={`Repository: ${name}${sub ? ` (${sub})` : ''}`} {...pressOpener((el) => openMenuAt(el, rows(tabId), undefined, () => rows(tabId), 'Worktrees'))}>
         <span className="tb-caption">repository</span>
         <span className="tb-value">{name}{sub && <span className="tb-sub"> · {sub}</span>}</span>
       </button>

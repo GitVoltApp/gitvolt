@@ -229,6 +229,7 @@ fn tb_action(a: TbAction, cx: &mut Context<GitVolt>) -> impl IntoElement + use<>
         .when(caret.is_some(), |d| d.pr(px(4.)).rounded_l(px(4.)))
         .when(caret.is_none(), |d| d.rounded(px(4.)))
         .text_size(px(11.))
+        .whitespace_nowrap()
         .text_color(color)
         .when(!off && !busy, |d| {
             d.cursor_pointer().hover(|d| d.bg(theme::hover_row()).text_color(theme::text_selected()))
@@ -289,6 +290,7 @@ fn tb_button(id: &'static str, name: &'static str, label: &'static str, enabled:
         .px(px(6.))
         .rounded(px(4.))
         .text_size(px(11.))
+        .whitespace_nowrap()
         .text_color(color)
         .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(theme::hover_row()).text_color(theme::text_selected())))
         .child(icon(name, 16., color))
@@ -458,6 +460,12 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
                 .justify_center()
                 .px(px(10.))
                 .min_w_0()
+                .max_w(px(260.))
+                // A narrow bar takes from the repository's name first: the tab shows it too.
+                .when(!branch, |mut d| {
+                    d.style().flex_shrink = Some(4.);
+                    d.min_w(px(56.))
+                })
                 .rounded(px(4.))
                 .cursor_pointer()
                 .when(open, |d| d.bg(theme::hover_row()))
@@ -482,21 +490,30 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
                 )
                 .child(
                     div()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .font_features(crate::glyphs::spacing(0.05))
                         .text_size(px(10.))
                         .text_color(theme::text_secondary())
                         .child(caption),
                 )
+                // One line, cut with an ellipsis when the bar is narrow, as the web's `.tb-value`: never wrapped.
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(4.))
+                        .min_w_0()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_selected())
-                        .when(branch, |d| d.child(icon("git-branch", 12., theme::text_selected())))
-                        .child(value)
-                        .when(branch, |d| d.child(icon("chevron-down", 13., theme::text_selected()))),
+                        .when(branch, |d| {
+                            d.child(div().flex_none().child(icon("git-branch", 12., theme::text_selected())))
+                        })
+                        .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(value))
+                        .when(branch, |d| {
+                            d.child(div().flex_none().child(icon("chevron-down", 13., theme::text_selected())))
+                        }),
                 ),
         )
     };
@@ -677,11 +694,15 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
         .bg(theme::action_bar_bg())
         .border_b_1()
         .border_color(theme::section_border())
+        // The outer groups share what the actions leave, the actions centred, as the web's grid. Too narrow for that,
+        // the end group keeps its buttons whole and the start one gives way, clipped, rather than either running over
+        // the actions.
         .child(
             div()
                 .flex()
                 .flex_1()
                 .min_w_0()
+                .overflow_hidden()
                 .gap(px(4.))
                 .child(field("toolbar.repo", "REPOSITORY", repo_name, false, repo_menu, cx))
                 .child(tip("Check out a local branch", field("toolbar.branch", "BRANCH", branch, true, repo_menu, cx)))
@@ -709,7 +730,6 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
             div()
                 .flex()
                 .flex_1()
-                .min_w_0()
                 .justify_end()
                 .items_center()
                 .gap(px(12.))
@@ -732,6 +752,7 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
                             .px(px(5.))
                             .rounded(px(4.))
                             .text_size(px(11.))
+                            .whitespace_nowrap()
                             .text_color(color)
                             .bg(theme::mix(theme::orange(), if pressed { 0.3 } else { 0.14 }, transparent_black()))
                             .border_1()

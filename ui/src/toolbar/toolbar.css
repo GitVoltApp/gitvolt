@@ -1,11 +1,15 @@
 /* The repo tab's toolbar. */
-.toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 4px; height: 44px; padding: 0 8px; box-sizing: border-box; background: var(--action-bar-bg); border-bottom: 1px solid var(--section-border); flex: none; user-select: none; }
+/* The outer columns share what the actions leave, the actions centred. Too narrow for that, the end column keeps its
+   buttons whole and the start one gives way, clipped, rather than either running over the actions. */
+.toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); align-items: stretch; gap: 4px; height: 44px; padding: 0 8px; box-sizing: border-box; background: var(--action-bar-bg); border-bottom: 1px solid var(--section-border); flex: none; user-select: none; }
 .tb-field { all: unset; display: flex; flex-direction: column; justify-content: center; padding: 0 10px; min-width: 0; max-width: 260px; }
+/* A narrow bar takes from the repository's name first: the tab shows it too. */
+.tb-repo { flex-shrink: 4; min-width: 56px; }
 .tb-picker { cursor: pointer; border-radius: 4px; transition: background-color var(--motion-fast); }
 .tb-picker:hover, .tb-picker[aria-expanded="true"] { background: var(--hover-row); }
 .tb-picker:focus-visible { outline: 1px solid var(--blue); }
 .tb-sub { color: var(--text-secondary); font-weight: 400; }
-.tb-caption { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); }
+.tb-caption { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); }
 .tb-value { display: inline-flex; align-items: center; gap: 4px; color: var(--text-selected); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tb-group { display: flex; align-items: stretch; gap: 4px; min-width: 0; }
 .tb-start { justify-self: start; max-width: 100%; overflow: hidden; }
@@ -13,7 +17,7 @@
 /* Separate actions sit 12px apart; a split button's halves touch. At the minimum window (900px) the
    centre group is 427px and each side column 224px: the end group (180px) still fits. */
 .tb-center, .tb-end { gap: 12px; }
-.tb-btn { all: unset; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 44px; height: 38px; align-self: center; padding: 0 6px; box-sizing: border-box; border-radius: 4px; color: var(--text-normal); font-size: 11px; cursor: pointer; transition: background-color var(--motion-fast); }
+.tb-btn { all: unset; white-space: nowrap; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 44px; height: 38px; align-self: center; padding: 0 6px; box-sizing: border-box; border-radius: 4px; color: var(--text-normal); font-size: 11px; cursor: pointer; transition: background-color var(--motion-fast); }
 .tb-btn:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--hover-row); color: var(--text-selected); }
 .tb-btn:focus-visible { outline: 1px solid var(--blue); }
 .tb-btn:disabled, .tb-btn[aria-disabled="true"] { opacity: 0.6; cursor: default; }
