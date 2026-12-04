@@ -312,6 +312,8 @@ pub(crate) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             .size_full()
             .occlude()
             .child(crate::ui::spin::cover())
+            // The wheel zooms a notch a step.
+            .child(crate::ui::wheel::steps_here())
             .key_context("Lightbox")
             .track_focus(&focus)
             // Theme-free: a dark backdrop in every theme.

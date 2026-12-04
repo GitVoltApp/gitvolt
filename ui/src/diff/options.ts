@@ -15,11 +15,12 @@ export const EDITOR_FONT_MAX = 32;
 /** The saved editor font size, whole px within 8-32 (13 for anything that isn't a number). */
 export const clampEditorFont = (px: number): number => (Number.isFinite(px) ? Math.min(EDITOR_FONT_MAX, Math.max(EDITOR_FONT_MIN, Math.round(px))) : EDITOR_FONT_SIZE);
 
-/** The app settings every editor is drawn with (Settings › Diffs and editors). */
-export type EditorSettings = Pick<AppSettings, 'editorFontSize' | 'editorFontFamily' | 'editorFontLigatures' | 'editorLineHeight' | 'editorTabSize' | 'editorWhitespace' | 'editorMinimap' | 'editorStickyScroll'>;
+/** The app settings every editor is drawn with (Settings › Diffs and editors, and Appearance's smooth scrolling). */
+export type EditorSettings = Pick<AppSettings, 'editorFontSize' | 'editorFontFamily' | 'editorFontLigatures' | 'editorLineHeight' | 'editorTabSize' | 'editorWhitespace' | 'editorMinimap' | 'editorStickyScroll' | 'smoothScrolling'>;
 /** `AppSettings::default()`'s. */
 export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   editorFontSize: EDITOR_FONT_SIZE, editorFontFamily: '', editorFontLigatures: false, editorLineHeight: 0, editorTabSize: 4, editorWhitespace: 'none', editorMinimap: true, editorStickyScroll: true,
+  smoothScrolling: false,
 };
 const EDITOR_KEYS = Object.keys(DEFAULT_EDITOR_SETTINGS) as (keyof EditorSettings)[];
 /** Whether a settings change touches the editors (anything else, they skip). */
@@ -62,7 +63,9 @@ export const renderWhitespaceOf = (w: EditorWhitespace): EditorWhitespace => (RE
 
 /** The options every code editor takes from the settings. A set line height is never below the
  * font size, so a zoomed-in editor's lines don't overlap. Sticky scroll's scopes are the folds
- * (monaco/setup.ts's `foldByIndentation`): with no language service there's no outline. */
+ * (monaco/setup.ts's `foldByIndentation`): with no language service there's no outline. Smooth
+ * scrolling is Monaco's own: it eases a mouse wheel's notch (it tells a touchpad apart) and a page
+ * key's jump; the page's other lists are the browser's to smooth. */
 export function editorDisplayOptions(s: EditorSettings) {
   const fontSize = clampEditorFont(s.editorFontSize);
   const lineHeight = clampLineHeight(s.editorLineHeight);
@@ -74,6 +77,7 @@ export function editorDisplayOptions(s: EditorSettings) {
     renderWhitespace: renderWhitespaceOf(s.editorWhitespace),
     minimap: { enabled: s.editorMinimap },
     stickyScroll: { enabled: s.editorStickyScroll, defaultModel: 'foldingProviderModel' as const },
+    smoothScrolling: s.smoothScrolling,
   };
 }
 

@@ -42,6 +42,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   updatePrereleases: false,
   systemTitleBar: false,
   compactTitleBar: false,
+  smoothScrolling: false,
   updateArchMethod: null,
   lastRunVersion: null,
   graphColorOverrides: {},

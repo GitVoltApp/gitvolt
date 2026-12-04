@@ -52,7 +52,7 @@ describe('settings pages', () => {
   it.each([
     ['advanceAfterStage', 'general'], ['updateCheck', 'general'], ['updatePrereleases', 'general'],
     ['theme', 'theme'], ['graphColors', 'theme'], ['themeColours', 'theme'], ['density', 'appearance'],
-    ['uiFontFamily', 'appearance'], ['readingFontFamily', 'appearance'], ['readingFontSize', 'appearance'], ['readingLineHeight', 'appearance'], ['readingLineWidth', 'appearance'],
+    ['uiFontFamily', 'appearance'], ['readingFontFamily', 'appearance'], ['readingFontSize', 'appearance'], ['readingLineHeight', 'appearance'], ['readingLineWidth', 'appearance'], ['smoothScrolling', 'appearance'],
     ['commitLimit', 'graph'], ['relativeDates', 'graph'], ['dateFormat', 'graph'], ['dateColumnTime', 'graph'], ['gravatar', 'graph'], ['forgeAvatars', 'graph'], ['collapseHoverOpen', 'graph'], ['collapsePlacement', 'graph'],
     ['editorFontSize', 'diffs'], ['editorFontFamily', 'diffs'], ['editorFontLigatures', 'diffs'], ['editorLineHeight', 'diffs'], ['editorTabSize', 'diffs'], ['editorWhitespace', 'diffs'], ['editorMinimap', 'diffs'],
     ['stickyScroll', 'diffs'], ['fetchInterval', 'fetch'], ['prune', 'fetch'], ['pushFollowTags', 'fetch'],
@@ -73,8 +73,8 @@ describe('settings pages', () => {
     const dialog = show();
     expect(groupTitles(dialog)).toEqual(['Staging', 'Updates']);
     openPage('Appearance');
-    // Density and the UI and reading fonts; the editor font is on Diffs and editors, the theme on Theme.
-    expect(groupTitles(dialog)).toEqual(['Density', 'Fonts']);
+    // Density, the UI and reading fonts, and scrolling; the editor font is on Diffs and editors, the theme on Theme.
+    expect(groupTitles(dialog)).toEqual(['Density', 'Fonts', 'Scrolling']);
     expect(within(dialog).queryByLabelText(/^font size/i)).toBeNull();
     openPage('Theme');
     expect(groupTitles(dialog)).toEqual(['Theme', 'Graph lanes · drag to reorder, click to change', 'Colours']);

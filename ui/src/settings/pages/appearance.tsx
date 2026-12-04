@@ -12,7 +12,7 @@ import { displayChord } from '../../ui/platformKeys';
 import { useToast } from '../../ui/toastStore';
 import { appSetting, storeBinding } from '../bindings';
 import { settingDef, type SettingsCtx } from '../registry';
-import { ChoiceGroup, choiceControl } from '../frame/controls';
+import { ChoiceGroup, choiceControl, switchControl } from '../frame/controls';
 import { NumberField } from '../frame/fields';
 import type { FontRole } from '../frame/FontPicker';
 import { FontSetting, ReadingFontPreview, UiFontPreview } from '../frame/FontSetting';
@@ -150,7 +150,7 @@ export function titleBarSetting(platform: 'linux' | 'windows' | 'macos'): Settin
 }
 
 const offs = [
-  registerSettingsPage({ id: 'appearance', label: 'Appearance', scope: 'app', order: 20, icon: Type, summary: 'Density, the window\'s title bar and fonts. The theme and colours are under Theme, the editor font under Diffs and editors, the zoom in the status bar.' }),
+  registerSettingsPage({ id: 'appearance', label: 'Appearance', scope: 'app', order: 20, icon: Type, summary: 'Density, the window\'s title bar, fonts and scrolling. The theme and colours are under Theme, the editor font under Diffs and editors, the zoom in the status bar.' }),
   registerSettings([
     {
       id: 'density', label: 'Density', page: 'appearance', group: 'Density', labelFor: 'group',
@@ -190,6 +190,12 @@ const offs = [
       keywords: 'markdown prose measure column max width characters ch',
       description: `The longest line in the Markdown view and the rendered diff, in characters, 20 to 240. Empty: none (their usual 880 px column); + from there starts at ${READING_WIDTH_START}.`,
       Control: ReadingWidthControl, binding: appSetting('readingLineWidth', F.readingLineWidth),
+    },
+    {
+      id: 'smoothScrolling', label: 'Smooth scrolling', page: 'appearance', group: 'Scrolling',
+      keywords: 'smooth scroll scrolling wheel mouse notch glide animate ease touchpad',
+      description: "A mouse wheel's notch glides to its place instead of jumping there. A touchpad scrolls the same either way.",
+      Control: switchControl('smoothScrolling'), binding: appSetting('smoothScrolling', false),
     },
   ]),
 ];

@@ -738,7 +738,7 @@ mod tests {
                 groups.push(d.group);
             }
         }
-        assert_eq!(groups, ["Density", "Window", "Fonts"]);
+        assert_eq!(groups, ["Density", "Window", "Fonts", "Scrolling"]);
         let lines = description_lines(&pages::def("titleBar").unwrap().description);
         assert_eq!(lines.iter().filter(|l| l.0).count(), 3);
         assert_eq!(lines.last().unwrap().1, "Takes effect when GitVolt restarts.");

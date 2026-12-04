@@ -247,6 +247,7 @@ impl GitVolt {
         }
         self.sync_relative_clock(cx);
         let s = &self.settings;
+        crate::ui::wheel::set_smooth(s["smoothScrolling"] == true);
         let size = s["editorFontSize"].as_f64().unwrap_or(13.).round().clamp(8., 32.) as f32;
         let set = s["editorLineHeight"].as_f64().unwrap_or(0.);
         let set = if set <= 0. { 0. } else { set.round().clamp(8., 64.) as f32 };

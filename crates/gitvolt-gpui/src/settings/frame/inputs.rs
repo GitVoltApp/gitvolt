@@ -73,6 +73,7 @@ pub(super) fn number_control(
     let is_focused = focus.is_focused(window);
     div()
         .id(ElementId::Name(format!("{id}-number").into()))
+        .relative()
         .flex()
         .flex_none()
         // The CSS's 132 is the content's; its border is on top.
@@ -108,6 +109,7 @@ pub(super) fn number_control(
                 }
             }
         }))
+        .when(is_focused, |d| d.child(crate::ui::wheel::steps_here()))
         .child(minus)
         .child({
             // Centred, as the CSS's `text-align`: the field is as wide as its text, and a press beside it still lands in it.

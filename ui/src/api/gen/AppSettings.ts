@@ -119,6 +119,11 @@ systemTitleBar: boolean,
  */
 compactTitleBar: boolean, 
 /**
+ * "Smooth scrolling" (Settings › Appearance): a mouse wheel's notch glides to its place
+ * instead of jumping there. Off by default; a touchpad's scrolling is the same either way.
+ */
+smoothScrolling: boolean, 
+/**
  * How an Arch install updates, once the update dialog asked; `None` until then.
  */
 updateArchMethod: ArchMethod | null, 

@@ -169,6 +169,9 @@ pub struct AppSettings {
     /// Only under GitVolt's own title bar (not with `system_title_bar`, which wins, nor in an X11
     /// session). Read when the window is built, so a change applies after a restart.
     pub compact_title_bar: bool,
+    /// "Smooth scrolling" (Settings › Appearance): a mouse wheel's notch glides to its place
+    /// instead of jumping there. Off by default; a touchpad's scrolling is the same either way.
+    pub smooth_scrolling: bool,
     /// How an Arch install updates, once the update dialog asked; `None` until then.
     pub update_arch_method: Option<crate::updates::install::ArchMethod>,
     /// The GitVolt version that last ran (`X.Y.Z`, as `app_info` reports it): a newer one at
@@ -288,6 +291,7 @@ impl Default for AppSettings {
             update_prereleases: false,
             system_title_bar: false,
             compact_title_bar: false,
+            smooth_scrolling: false,
             update_arch_method: None,
             last_run_version: None,
             graph_color_overrides: BTreeMap::new(),

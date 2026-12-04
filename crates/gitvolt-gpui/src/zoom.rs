@@ -35,6 +35,12 @@ thread_local! {
     static KEY_HELD: Cell<bool> = const { Cell::new(false) };
 }
 
+thread_local! {
+    /// Whether the scroll going through dispatch now was a wheel's notch: `wheel_delta` turns its lines into pixels, as a
+    /// touchpad's are, before any view sees it.
+    static WHEEL_NOTCH: Cell<bool> = const { Cell::new(false) };
+}
+
 pub(crate) fn key_held() -> bool {
     KEY_HELD.get()
 }
@@ -44,9 +50,20 @@ pub(crate) fn set_key_held(held: bool) {
     KEY_HELD.set(held);
 }
 
-fn note_key(e: &PlatformInput) {
-    if let PlatformInput::KeyDown(k) = e {
-        KEY_HELD.set(k.is_held);
+pub(crate) fn wheel_notch() -> bool {
+    WHEEL_NOTCH.get()
+}
+
+#[cfg(test)]
+pub(crate) fn set_wheel_notch(notch: bool) {
+    WHEEL_NOTCH.set(notch);
+}
+
+fn note_input(e: &PlatformInput) {
+    match e {
+        PlatformInput::KeyDown(k) => KEY_HELD.set(k.is_held),
+        PlatformInput::Scroll(s) => WHEEL_NOTCH.set(!s.delta.precise()),
+        _ => {}
     }
 }
 

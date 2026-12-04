@@ -30,6 +30,8 @@ the same views, keys and settings as 1.8, without a browser underneath.
 
 ### Added
 
+- **Smooth scrolling** (Settings › Appearance): a mouse wheel's notch glides into place instead of jumping there, in
+  every list and view. Off by default; a touchpad scrolls the same either way.
 - **The graph's Date column can show the author time** instead of the commit time: Settings › Graph › Date
   column shows, or the graph header's right-click menu. The header follows (Author date / time).
 - **View all files shows where the changes are.** Beside the list, in place of its scrollbar, a mark for each

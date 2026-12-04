@@ -601,6 +601,20 @@ fn relative_dates_default_off_and_round_trip() {
 }
 
 #[test]
+fn smooth_scrolling_defaults_off_and_round_trips() {
+    assert!(!AppSettings::default().smooth_scrolling);
+    let mut v = serde_json::to_value(AppSettings::default()).unwrap();
+    assert_eq!(v["smoothScrolling"], false);
+    v.as_object_mut().unwrap().remove("smoothScrolling");
+    let s: AppSettings = serde_json::from_value(v).unwrap();
+    assert!(!s.smooth_scrolling, "settings from before it keep the wheel's jumps");
+
+    let s = AppSettings { smooth_scrolling: true, ..AppSettings::default() };
+    let back: AppSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+    assert!(back.smooth_scrolling);
+}
+
+#[test]
 fn date_column_time_defaults_to_commit_and_round_trips() {
     let mut v = serde_json::to_value(AppSettings::default()).unwrap();
     v.as_object_mut().unwrap().remove("dateColumnTime");

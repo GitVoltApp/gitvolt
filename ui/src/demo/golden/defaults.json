@@ -68,6 +68,7 @@
     "readingLineHeight": 1.55,
     "readingLineWidth": 0,
     "relativeDates": false,
+    "smoothScrolling": false,
     "syncButton": "fetchAll",
     "systemTitleBar": false,
     "theme": "default-dark",

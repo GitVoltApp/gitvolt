@@ -568,6 +568,7 @@ fn slider(id: &'static str, slot: Slot, focused: bool, content: impl IntoElement
                 nudge(slot, if dy > 0. { 1. } else { -1. }, window, cx);
             }
         })
+        .child(super::wheel::steps_here())
         .child(content)
 }
 

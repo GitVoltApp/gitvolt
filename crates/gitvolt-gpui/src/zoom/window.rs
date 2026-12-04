@@ -1,7 +1,8 @@
 //! A zoomed window: `gpui`'s `PlatformWindow` and the raw handles, delegated method by method with sizes and input scaled.
 
 use super::{
-    OUTSIDE, ZoomWindow, down, factor, frame_drawn, input_down, moved_out, note_key, scaled_down, scaled_up, trace, up,
+    OUTSIDE, ZoomWindow, down, factor, frame_drawn, input_down, moved_out, note_input, scaled_down, scaled_up, trace,
+    up,
 };
 use anyhow::Result;
 use futures::channel::oneshot;
@@ -52,7 +53,7 @@ impl PlatformWindow for ZoomWindow {
         let out = self.out.clone();
         self.inner.on_input(Box::new(move |e| {
             trace(&e);
-            note_key(&e);
+            note_input(&e);
             if let Some(m) = moved_out(&e) {
                 out.set(true);
                 callback(m);

@@ -93,9 +93,9 @@ describe('editor font size', () => {
 describe('the editor settings', () => {
   const p = { mode: 'split', ignoreWhitespace: false, wordWrap: false } as const;
 
-  it("by default: JetBrains Mono's stack, no ligatures, automatic line height, no whitespace marks, the minimap and sticky scroll on", () => {
+  it("by default: JetBrains Mono's stack, no ligatures, automatic line height, no whitespace marks, the minimap and sticky scroll on, no smooth scrolling", () => {
     expect(DEFAULT_EDITOR_FONT_FAMILY).toBe("'JetBrains Mono', 'Noto Sans Mono', 'Ubuntu Sans Mono', 'Liberation Mono', monospace");
-    const want = { fontSize: 13, fontFamily: DEFAULT_EDITOR_FONT_FAMILY, fontLigatures: false, lineHeight: 0, renderWhitespace: 'none', minimap: { enabled: true }, stickyScroll: { enabled: true, defaultModel: 'foldingProviderModel' } };
+    const want = { fontSize: 13, fontFamily: DEFAULT_EDITOR_FONT_FAMILY, fontLigatures: false, lineHeight: 0, renderWhitespace: 'none', minimap: { enabled: true }, stickyScroll: { enabled: true, defaultModel: 'foldingProviderModel' }, smoothScrolling: false };
     expect(editorDisplayOptions(D)).toEqual(want);
     expect(diffEditorOptions(p, true)).toMatchObject(want);
     expect(fileViewOptions(false, true)).toMatchObject(want);
@@ -103,8 +103,8 @@ describe('the editor settings', () => {
   });
 
   it('each one reaches the diff and file options', () => {
-    const s = { ...D, editorFontSize: 15, editorFontFamily: "'Fira Code', monospace", editorFontLigatures: true, editorLineHeight: 22, editorWhitespace: 'boundary' as const, editorMinimap: false };
-    const want = { fontSize: 15, fontFamily: "'Fira Code', monospace", fontLigatures: true, lineHeight: 22, renderWhitespace: 'boundary', minimap: { enabled: false } };
+    const s = { ...D, editorFontSize: 15, editorFontFamily: "'Fira Code', monospace", editorFontLigatures: true, editorLineHeight: 22, editorWhitespace: 'boundary' as const, editorMinimap: false, smoothScrolling: true };
+    const want = { fontSize: 15, fontFamily: "'Fira Code', monospace", fontLigatures: true, lineHeight: 22, renderWhitespace: 'boundary', minimap: { enabled: false }, smoothScrolling: true };
     expect(diffEditorOptions(p, true, s)).toMatchObject(want);
     expect(fileViewOptions(false, true, s)).toMatchObject(want);
   });

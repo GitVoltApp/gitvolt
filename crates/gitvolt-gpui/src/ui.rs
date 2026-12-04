@@ -29,6 +29,7 @@ pub(crate) mod scrollbar;
 pub(crate) mod spin;
 pub(crate) mod toast;
 pub(crate) mod tooltip;
+pub(crate) mod wheel;
 
 use gpui::prelude::*;
 use gpui::*;

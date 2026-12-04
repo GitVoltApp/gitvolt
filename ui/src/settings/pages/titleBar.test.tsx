@@ -41,7 +41,7 @@ const restartButton = () => screen.queryByRole('button', { name: 'Restart GitVol
 it('"Title bar" is on Appearance › Window, before Fonts, and lists what each choice is on each platform', () => {
   expect(settingDef('titleBar')).toMatchObject({ page: 'appearance', group: 'Window', label: 'Title bar' });
   const groups = [...new Set(allSettings().filter((d) => d.page === 'appearance').map((d) => d.group))];
-  expect(groups).toEqual(['Density', 'Window', 'Fonts']);
+  expect(groups).toEqual(['Density', 'Window', 'Fonts', 'Scrolling']);
   expect(settingDef('titleBar')!.description!.split('\n')).toEqual([
     expect.stringMatching(/^• Separate: /),
     expect.stringMatching(/^• Combined: /),

@@ -1007,6 +1007,7 @@ impl Render for GitVolt {
             .line_height(relative(1.4))
             .bg(theme::app_bg())
             .text_color(theme::text_normal())
+            .child(crate::ui::wheel::listener())
             .child(app)
             .children(settings)
             .children(font_picker)
@@ -1195,6 +1196,69 @@ pub(crate) mod tests {
         cx.run_until_parked();
         let halfway = offset(&window, &mut cx);
         assert!(halfway < px(-10_000.) && halfway > px(-20_000.), "{halfway:?}");
+    }
+
+    #[gpui::test]
+    fn smooth_scrolling_glides_a_wheel_notch_into_place_and_leaves_a_touchpad_as_it_was(cx: &mut TestAppContext) {
+        use crate::ui::wheel;
+        use std::time::{Duration, Instant};
+        let (window, mut cx, _runtime) = with_rows(cx, 1000);
+        cx.run_until_parked();
+        let offset = |window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext| {
+            window.read_with(cx, |v, _| v.tabs[0].list.0.borrow().base_handle.offset().y.as_f32()).unwrap()
+        };
+        // As `zoom` gives them: a notch's lines already in pixels, with the notch noted.
+        let scroll = |cx: &mut VisualTestContext, notch: bool, dy: f32| {
+            crate::zoom::set_wheel_notch(notch);
+            cx.simulate_event(ScrollEvent {
+                position: point(px(800.), px(500.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+                ..Default::default()
+            });
+        };
+        let frame = |cx: &mut VisualTestContext, at: Instant| {
+            wheel::set_now(at);
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+        };
+        let t0 = Instant::now();
+        wheel::set_now(t0);
+        scroll(&mut cx, true, -53.);
+        assert_eq!(offset(&window, &mut cx), -53., "off, as by default: a notch jumps at once");
+
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.settings["smoothScrolling"] = serde_json::json!(true);
+                v.settings_changed(cx);
+            })
+            .unwrap();
+        scroll(&mut cx, true, -53.);
+        assert_eq!(offset(&window, &mut cx), -53., "on: nothing moves before the next frame");
+        frame(&mut cx, t0 + Duration::from_millis(30));
+        let early = offset(&window, &mut cx);
+        frame(&mut cx, t0 + Duration::from_millis(70));
+        let later = offset(&window, &mut cx);
+        assert!(-106. < later && later < early && early < -53., "on its way: {early}, then {later}");
+        frame(&mut cx, t0 + wheel::GLIDE);
+        assert!((offset(&window, &mut cx) + 106.).abs() < 1e-3, "in place: {}", offset(&window, &mut cx));
+        assert!(!wheel::gliding(), "and it asks for no more frames");
+
+        // A notch on its way takes the next one from where it is.
+        let t1 = t0 + Duration::from_secs(1);
+        wheel::set_now(t1);
+        scroll(&mut cx, true, -53.);
+        frame(&mut cx, t1 + Duration::from_millis(40));
+        let mid = offset(&window, &mut cx);
+        wheel::set_now(t1 + Duration::from_millis(40));
+        scroll(&mut cx, true, -53.);
+        frame(&mut cx, t1 + Duration::from_millis(60));
+        assert!(offset(&window, &mut cx) < mid, "it goes on");
+        frame(&mut cx, t1 + Duration::from_millis(40) + wheel::GLIDE);
+        assert!((offset(&window, &mut cx) + 212.).abs() < 1e-3, "both notches' way: {}", offset(&window, &mut cx));
+
+        scroll(&mut cx, false, -20.);
+        assert!((offset(&window, &mut cx) + 232.).abs() < 1e-3, "a touchpad's pixels go through as they come");
+        assert!(!wheel::gliding());
     }
 
     #[gpui::test]

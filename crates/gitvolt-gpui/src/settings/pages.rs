@@ -154,7 +154,7 @@ fn fixed(text: &'static str) -> fn(&GitVolt) -> String {
     match text {
         "general" => |_| "How GitVolt behaves day to day.".into(),
         "appearance" => |_| {
-            "Density, the window's title bar and fonts. The theme and colours are under Theme, the editor font under Diffs and editors, the zoom in the status bar.".into()
+            "Density, the window's title bar, fonts and scrolling. The theme and colours are under Theme, the editor font under Diffs and editors, the zoom in the status bar.".into()
         },
         "theme" => |_| {
             "The colours of the app, the commit graph and the editors. Density and fonts are under Appearance.".into()
@@ -491,6 +491,16 @@ fn build_defs() -> Vec<Def> {
                 placeholder: "None",
             }),
             app("readingLineWidth", || json!(0)),
+        ),
+        d(
+            "smoothScrolling",
+            "Smooth scrolling",
+            "appearance",
+            "Scrolling",
+            "smooth scroll scrolling wheel mouse notch glide animate ease touchpad",
+            "A mouse wheel's notch glides to its place instead of jumping there. A touchpad scrolls the same either way.",
+            Ctl::Switch,
+            app("smoothScrolling", || json!(false)),
         ),
         d(
             "theme",
