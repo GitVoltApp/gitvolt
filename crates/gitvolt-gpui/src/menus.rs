@@ -601,7 +601,11 @@ impl GitVolt {
                 "commit.compareHead",
                 "Compare with HEAD",
                 "git-compare",
-                format!("Compare {} with HEAD ({})", b.name, graph.head_branch),
+                format!(
+                    "Compare {} with HEAD ({})",
+                    b.name,
+                    Some(graph.head_branch.as_ref()).filter(|h| *h != "detached").unwrap_or("HEAD")
+                ),
                 move |_, cx| {
                     let (from, to) = (from.clone(), h.clone());
                     weak.update(cx, |v, cx| v.compare_commits(from, to, cx)).ok();
@@ -642,7 +646,7 @@ impl GitVolt {
         let path = row.worktree.clone().unwrap_or_else(|| tab.worktree.clone());
         let mut worktree = Vec::new();
         if path != tab.worktree {
-            let (weak, p, shown) = (this.clone(), path.clone(), path.clone());
+            let (weak, p, shown) = (this.clone(), path.clone(), self.worktree_shown(&path));
             worktree.push(MenuRow::action(
                 "wip.switch",
                 "Switch to this worktree",
@@ -828,6 +832,16 @@ impl GitVolt {
         self.tabs.get(self.active).and_then(|t| t.graph.as_ref()).is_some_and(|g| g.by_sha.contains_key(sha))
     }
 
+    /// A worktree as the menus name it: `../name` beside the main one (web: `env.worktreeShown`).
+    fn worktree_shown(&self, path: &str) -> String {
+        let main = self
+            .tabs
+            .get(self.active)
+            .and_then(|t| t.graph.as_ref())
+            .and_then(|g| g.worktrees.iter().find(|w| w.is_main).map(|w| w.path.clone()));
+        main.map_or_else(|| path.to_string(), |main| crate::manage::worktree_shown(&main, path))
+    }
+
     /// A worktree in the sidebar.
     /// Open in a new tab: none for this tab's own worktree; "Go to its tab" when another tab already shows it.
     fn open_tab_row(&self, id: &'static str, path: &str, this: &WeakEntity<GitVolt>) -> Option<MenuRow> {
@@ -836,11 +850,11 @@ impl GitVolt {
             return None;
         }
         let other = self.tabs.iter().any(|t| t.id != tab.id && !t.is_open_tab() && t.worktree == path);
-        let (weak, p) = (this.clone(), path.to_string());
+        let (weak, p, shown) = (this.clone(), path.to_string(), self.worktree_shown(path));
         let tooltip = if other {
-            format!("Switch to the tab already showing {path}")
+            format!("Switch to the tab already showing {shown}")
         } else {
-            format!("Open {path} in its own tab (the same repository, already loaded)")
+            format!("Open {shown} in its own tab (the same repository, already loaded)")
         };
         Some(MenuRow::action(
             id,
@@ -896,7 +910,7 @@ impl GitVolt {
             let mut rows = Vec::new();
             if tab.is_some_and(|t| t.worktree != path) {
                 let (weak, p) = (this.clone(), path.to_string());
-                let shown = path.to_string();
+                let shown = self.worktree_shown(path);
                 rows.push(MenuRow::action(
                     "sidebar.worktree.switch",
                     "Switch to",
@@ -1185,10 +1199,7 @@ impl GitVolt {
         let (a, b, c) = (this.clone(), this.clone(), this.clone());
         let last = self.closed_tabs.last();
         let reopen_label = last.map_or("Reopen closed tab".to_string(), |l| {
-            format!(
-                "Reopen {}",
-                l.alias.clone().unwrap_or_else(|| l.path.rsplit('/').next().unwrap_or_default().to_string())
-            )
+            format!("Reopen {}", l.alias.clone().unwrap_or_else(|| crate::os_path::basename(&l.path).to_string()))
         });
         let saved = self.saved_group_rows(this);
         grouped(vec![
@@ -1336,28 +1347,32 @@ impl GitVolt {
             ),
         ];
         let (e, fe) = (this.clone(), file.clone());
-        let history = vec![
-            MenuRow::action(
-                "file.fileHistory",
-                "File history",
-                "history",
-                format!("Show the commits that changed {path}"),
-                move |_, cx| {
-                    let f = fd.clone();
-                    d.update(cx, |v, cx| v.open_change_history(f, false, cx)).ok();
-                },
-            ),
-            MenuRow::action(
-                "file.blame",
-                "Blame",
-                "user",
-                format!("Show who last changed each line of {path}"),
-                move |_, cx| {
-                    let f = fe.clone();
-                    e.update(cx, |v, cx| v.open_change_history(f, true, cx)).ok();
-                },
-            ),
-        ];
+        // A file with no history to start from (one new in the WIP) offers none (web: `historyStart`).
+        let start = crate::history::start_of(tab, file).map(|s| s.path);
+        let history = start.map_or(Vec::new(), |start| {
+            vec![
+                MenuRow::action(
+                    "file.fileHistory",
+                    "File history",
+                    "history",
+                    format!("Show the commits that changed {start}"),
+                    move |_, cx| {
+                        let f = fd.clone();
+                        d.update(cx, |v, cx| v.open_change_history(f, false, cx)).ok();
+                    },
+                ),
+                MenuRow::action(
+                    "file.blame",
+                    "Blame",
+                    "user",
+                    format!("Show who last changed each line of {start}"),
+                    move |_, cx| {
+                        let f = fe.clone();
+                        e.update(cx, |v, cx| v.open_change_history(f, true, cx)).ok();
+                    },
+                ),
+            ]
+        });
         let lfs = self.lfs_rows(file, this);
         let submodule = self.file_submodule_rows(file, this);
         let (sha, at) = file_commits(file, self.tabs.get(self.active));
@@ -1481,7 +1496,7 @@ impl GitVolt {
             "Copy the selected text",
             copier(this, selection.unwrap_or_default()),
         )
-        .disabled_if((!has).then_some("No text selected"));
+        .disabled_if((!has).then_some("Nothing selected"));
         grouped(vec![
             vec![
                 copy,

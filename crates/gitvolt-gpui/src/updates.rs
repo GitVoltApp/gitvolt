@@ -802,6 +802,8 @@ pub(crate) fn update_pill(this: &GitVolt, cx: &mut Context<GitVolt>) -> Option<A
     let failed = state == "failed";
     let pct = percent_of(s);
     let downloading = state == "downloading";
+    // The install turns (web: `.sb-spin`), still with reduced motion.
+    let turning = state == "installing" && !cx.reduce_motion();
     let pill = crate::ui::anchor(
         "status-update",
         div()
@@ -829,7 +831,13 @@ pub(crate) fn update_pill(this: &GitVolt, cx: &mut Context<GitVolt>) -> Option<A
             .when(failed, |d| d.bg(theme::mix(theme::orange(), 0.85, theme::panel_bg())))
             .cursor_pointer()
             .on_click(cx.listener(|v, _, window, cx| v.open_update_dialog(window, cx)))
-            .when_some(glyph, |d, g| d.child(icon(g, 11., theme::text_on_accent())))
+            .when_some(glyph, |d, g| {
+                if turning {
+                    d.child(crate::ui::spin::spinner(g, 11., theme::text_on_accent()))
+                } else {
+                    d.child(icon(g, 11., theme::text_on_accent()))
+                }
+            })
             .when(downloading, |d| {
                 d.child(
                     div()

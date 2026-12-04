@@ -218,29 +218,27 @@ impl Files {
 
     /// "Previous/Next changed file": the next one with changes in the rows as shown, wrapping around.
     pub(super) fn jump_changed(&self, down: bool) -> Option<usize> {
-        let rows: Vec<usize> = self
-            .rows
-            .iter()
-            .filter_map(|r| if let ListRow::File { index, .. } = r { Some(*index) } else { None })
-            .filter(|i| self.changes[*i].status != UNCHANGED)
-            .collect();
-        let at = match &self.cursor {
+        let changed = |r: &ListRow| match r {
+            ListRow::File { index, .. } if self.changes[*index].status != UNCHANGED => Some(*index),
+            _ => None,
+        };
+        let pos = match &self.cursor {
             Some(Cursor::File(i)) => {
-                let all: Vec<usize> = self
-                    .rows
-                    .iter()
-                    .filter_map(|r| if let ListRow::File { index, .. } = r { Some(*index) } else { None })
-                    .collect();
-                let pos = all.iter().position(|o| o == i)?;
-                if down {
-                    all[pos + 1..].iter().find(|o| rows.contains(o)).copied()
-                } else {
-                    all[..pos].iter().rev().find(|o| rows.contains(o)).copied()
-                }
+                self.rows.iter().position(|r| matches!(r, ListRow::File { index, .. } if index == i)).or_else(|| {
+                    // Hidden in a collapsed folder: from the deepest folder shown that holds it, as the web's active row.
+                    self.rows.iter().rposition(|r| matches!(r, ListRow::Folder { key, .. } if self.in_folder(*i, key)))
+                })
             }
             _ => None,
         };
-        at.or_else(|| if down { rows.first().copied() } else { rows.last().copied() })
+        let at = pos.and_then(|p| {
+            if down {
+                self.rows[p + 1..].iter().find_map(changed)
+            } else {
+                self.rows[..p].iter().rev().find_map(changed)
+            }
+        });
+        at.or_else(|| if down { self.rows.iter().find_map(changed) } else { self.rows.iter().rev().find_map(changed) })
     }
 
     /// Opens the folders above file `index`, and puts the list there.
@@ -282,9 +280,15 @@ impl Files {
 
     /// Every folder row's key, whatever's collapsed: in a WIP list, each section's own.
     fn folder_keys(&self) -> HashSet<String> {
+        self.folders_of(None)
+    }
+
+    /// The folders listed, whatever's collapsed: a WIP list's section `which`, or all of it (web: `allFolderPaths`).
+    fn folders_of(&self, which: Option<crate::wip::Which>) -> HashSet<String> {
         let Some(wip) = self.wip.as_ref() else { return all_folders(&self.changes) };
         wip.sections
             .iter()
+            .filter(|s| which.is_none_or(|w| s.which == w))
             .flat_map(|s| {
                 list_rows_in(
                     &self.changes[s.start..s.start + s.count],
@@ -383,11 +387,23 @@ impl Files {
         }
     }
 
+    /// Every folder listed is open (web: `allExpanded`), in section `which` of a WIP list: Collapse all's label.
+    pub(crate) fn all_expanded(&self, which: Option<crate::wip::Which>) -> bool {
+        self.folders_of(which).iter().all(|k| !self.collapsed.contains(k))
+    }
+
     pub(crate) fn toggle_all(&mut self) {
-        if self.wip.is_some() {
-            return self.toggle_all_wip();
+        self.toggle_all_in(None);
+    }
+
+    /// Collapse all, or Expand all, of the folders listed: those the filter hides, or another section's, keep theirs.
+    pub(crate) fn toggle_all_in(&mut self, which: Option<crate::wip::Which>) {
+        let keys = self.folders_of(which);
+        if keys.iter().all(|k| !self.collapsed.contains(k)) {
+            self.collapsed.extend(keys);
+        } else {
+            self.collapsed.retain(|k| !keys.contains(k));
         }
-        self.collapsed = if self.collapsed.is_empty() { all_folders(&self.changes) } else { HashSet::new() };
         if let Some(Cursor::Folder(_)) = self.cursor {
             self.cursor = None;
         }

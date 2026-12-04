@@ -273,6 +273,20 @@ pub(super) fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut
 pub(super) fn on_text_menu(this: &mut GitVolt, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<GitVolt>) {
     let Some(diff) = this.tabs.get_mut(this.active).and_then(|t| t.diff.as_mut()) else { return };
     let Some((at, old_side)) = pos_at(diff, e.position, window) else { return };
+    let split = diff.split();
+    let inside = diff.selection.is_some_and(|s| {
+        let (a, b) = s.range();
+        a != b && (!split || s.old_side == old_side) && a <= at && at <= b
+    });
+    if !inside {
+        if diff.edit.is_some() && !old_side {
+            this.edit_press(at, false, 1, window, cx);
+        } else {
+            diff.selection = Some(Selection { anchor: at, head: at, old_side });
+            diff.cursor = at.row;
+            diff.want_col = None;
+        }
+    }
     open_text_menu(this, at, old_side, e.position, window, cx);
 }
 

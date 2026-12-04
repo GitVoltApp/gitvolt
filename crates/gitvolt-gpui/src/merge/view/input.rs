@@ -400,7 +400,7 @@ impl GitVolt {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                 let _ = &w1;
             })
-            .disabled_if((!has).then_some("No text selected")),
+            .disabled_if((!has).then_some("Nothing selected")),
         ];
         if index == 2 {
             let w2 = weak.clone();

@@ -40,6 +40,14 @@ describe('worktree rows', () => {
     expect(label()).toBe('Go to its tab');
   });
 
+  it('Create worktree from tracks origin when the branch is on several remotes, as Check out does', () => {
+    const labels = [{ tag: false, local: null, checkedOut: null, remotes: [{ remote: 'fork', fullName: 'refs/remotes/fork/x' }, { remote: 'origin', fullName: 'refs/remotes/origin/x' }] }];
+    const t: CommitTarget = { sha: 's1', mrRefs: [], isWip: false, isStash: false, branch: null };
+    const menu = buildMenu('commit', t, { ...env('/r'), labelsAt: () => labels } as unknown as MenuEnv);
+    const sub = menu.find((r) => r.kind === 'submenu' && r.id === 'branch.createWorktree');
+    expect(sub?.kind === 'submenu' && ids(sub.rows)).toContain('wt:refs/remotes/origin/x');
+  });
+
   it('Remove is not offered on the main worktree, and greyed for a locked one', () => {
     const rows = (path: string, locked = false) => buildMenu('sidebar', { what: 'worktree', path, branch: 'x', head: 'b' } as SidebarTarget, { ...env('/r'), sidebar: { locals: [], worktrees: [{ path: '/r', isMain: true, locked: false }, { path, isMain: path === '/r', locked }] } } as unknown as MenuEnv);
     const remove = (r: ReturnType<typeof buildMenu>) => r.find((x) => x.kind === 'action' && x.id === 'sidebar.worktree.remove');

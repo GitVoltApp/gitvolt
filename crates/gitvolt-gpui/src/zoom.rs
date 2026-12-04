@@ -200,7 +200,7 @@ pub(crate) fn next_zoom(current: u32, dir: i32) -> u32 {
 
 /// Anything that isn't one of the steps isn't a zoom (web: `parseZoom`).
 pub(crate) fn parse_zoom(raw: Option<u64>) -> Option<u32> {
-    raw.map(|n| n as u32).filter(|n| ZOOM_STEPS.contains(n))
+    raw.and_then(|n| u32::try_from(n).ok()).filter(|n| ZOOM_STEPS.contains(n))
 }
 
 /// Sets the zoom before the first window. A shown one takes it through `apply`.
@@ -407,6 +407,7 @@ mod tests {
         assert_eq!(next_zoom(175, 0), 100);
         assert_eq!(parse_zoom(Some(150)), Some(150));
         assert_eq!(parse_zoom(Some(151)), None);
+        assert_eq!(parse_zoom(Some(u64::from(u32::MAX) + 101)), None, "not 100 once cut to 32 bits");
     }
 }
 

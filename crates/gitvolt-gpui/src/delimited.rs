@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 mod select;
 
-/// Over this many characters (about 8 MB), a file shows its source rather than a table (`TABLE_MAX_CHARS`).
+/// Over this many characters (UTF-16 units, as the web counts; about 8 MB), a file shows its source rather than a table (`TABLE_MAX_CHARS`).
 const TABLE_MAX_CHARS: usize = 8 * 1024 * 1024;
 const TABLE_TOO_LARGE: &str = "Over 8 MB: the source shows instead of the table";
 /// Over this many columns, the source shows instead: every row draws all its cells.
@@ -396,7 +396,7 @@ fn row_ids<'a>(a: &'a [Vec<String>], b: &'a [Vec<String>]) -> (Vec<usize>, Vec<u
 
 /// File View's table of `text`, or why its source shows instead.
 fn file_table(text: &str, delimiter: u8) -> Result<Table, &'static str> {
-    if text.len() > TABLE_MAX_CHARS {
+    if crate::format::longer_than_utf16(text, TABLE_MAX_CHARS) {
         return Err(TABLE_TOO_LARGE);
     }
     let table = parse_table(text, delimiter, usize::MAX - 2);
@@ -408,7 +408,8 @@ fn file_table(text: &str, delimiter: u8) -> Result<Table, &'static str> {
 
 /// The table diff of two texts, or why the source diff shows instead.
 fn table_diff_of(old: &str, new: &str, delimiter: u8) -> Result<TableDiff, &'static str> {
-    if old.len() > TABLE_MAX_CHARS || new.len() > TABLE_MAX_CHARS {
+    if crate::format::longer_than_utf16(old, TABLE_MAX_CHARS) || crate::format::longer_than_utf16(new, TABLE_MAX_CHARS)
+    {
         return Err(TABLE_TOO_LARGE);
     }
     let (a, b) = (parse_table(old, delimiter, TABLE_DIFF_MAX_ROWS), parse_table(new, delimiter, TABLE_DIFF_MAX_ROWS));
@@ -430,7 +431,8 @@ pub(crate) enum Shown {
 
 /// The parse of what's shown, kept while the same text and view are (`DiffState::table`).
 pub(crate) struct Cached {
-    key: (usize, ViewKind),
+    /// The texts it was parsed from, held so that a new text can't be taken for them at their address.
+    key: ((std::sync::Arc<str>, std::sync::Arc<str>), ViewKind),
     shown: Rc<Shown>,
     /// Measured in the UI font when first drawn, under that font's "0" width: another font or size measures them again.
     columns: Option<(u32, Rc<Vec<Column>>)>,
@@ -447,10 +449,16 @@ impl DiffState {
         if self.hex.is_some() || self.image.is_some() || self.notice.is_some() {
             return None;
         }
-        let key = (std::sync::Arc::as_ptr(data) as *const u8 as usize, self.view);
-        if let Some(c) = self.table.borrow().as_ref().filter(|c| c.key == key) {
-            return Some(c.shown.clone());
+        if let Some(c) = self.table.borrow_mut().as_mut().filter(|c| c.key.1 == self.view) {
+            let ((o, n), _) = &c.key;
+            let same = std::sync::Arc::ptr_eq(o, &old) && std::sync::Arc::ptr_eq(n, &new);
+            // The same texts read again or built anew (the source under the table): the parse stays.
+            if same || (**o == *old && **n == *new) {
+                c.key.0 = (old, new);
+                return Some(c.shown.clone());
+            }
         }
+        let key = ((old.clone(), new.clone()), self.view);
         let shown = if self.view == ViewKind::File {
             let text = if new.is_empty() && !old.is_empty() { old } else { new };
             file_table(&text, delimiter).map_or_else(Shown::Note, Shown::File)
@@ -493,19 +501,6 @@ impl DiffState {
                 if r < 0 { &d.header } else { d.rows.get(r as usize).map_or(&[][..], |row| row.cells.as_slice()) }
             }),
             Shown::Note(_) => None,
-        }
-    }
-
-    /// The source diff built under the table (`GitVolt::build_source`): the same texts, so its parse and columns stay.
-    pub(crate) fn rekey_table(
-        &self,
-        from: &std::sync::Arc<crate::diff::view::DiffData>,
-        to: &std::sync::Arc<crate::diff::view::DiffData>,
-    ) {
-        if let Some(c) =
-            self.table.borrow_mut().as_mut().filter(|c| c.key.0 == std::sync::Arc::as_ptr(from) as *const u8 as usize)
-        {
-            c.key.0 = std::sync::Arc::as_ptr(to) as *const u8 as usize;
         }
     }
 

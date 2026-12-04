@@ -1130,7 +1130,7 @@ fn extra_gitconfig(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx:
     let input = this.settings_field(
         "extraGitconfig",
         &value,
-        &crate::settings::pages::example_path(".gitconfig-work"),
+        &crate::os_path::example_path(".gitconfig-work"),
         Rc::new(|v, text, cx| {
             let t = text.trim().to_string();
             if t != v.profile["extraGitconfig"].as_str().unwrap_or_default() {
@@ -1144,23 +1144,12 @@ fn extra_gitconfig(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx:
     input_box("input-extraGitconfig", input, false, window, cx).into_any_element()
 }
 
-/// A placeholder under a made-up home, as the web's (`/home/you/…`), not the user's own (web: `examplePath`).
-fn example_path(name: &str) -> String {
-    if cfg!(windows) {
-        format!("C:\\Users\\you\\{}", name.replace('/', "\\"))
-    } else if cfg!(target_os = "macos") {
-        format!("/Users/you/{name}")
-    } else {
-        format!("/home/you/{name}")
-    }
-}
-
 fn repos_folder(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
     let value = this.profile["reposFolder"].as_str().unwrap_or_default().to_string();
     let input = this.settings_field(
         "reposFolder",
         &value,
-        &example_path("repos"),
+        &crate::os_path::example_path("repos"),
         Rc::new(|v, text, cx| {
             let t = text.trim().to_string();
             if t != v.profile["reposFolder"].as_str().unwrap_or_default() {

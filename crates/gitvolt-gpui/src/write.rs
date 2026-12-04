@@ -448,8 +448,14 @@ impl GitVolt {
                                 this.update(cx, |this, cx| {
                                     if answer.ok {
                                         this.attempt(w.clone(), q.flag.set(asked), switched.clone(), cx);
-                                    } else if let Some(f) = &w.on_end {
-                                        f(this, false, cx);
+                                    } else {
+                                        // Declined, the action's over: no error, as the web's `runWrite` gives none.
+                                        if let Some(seq) = w.action {
+                                            this.settle_action(seq, None);
+                                        }
+                                        if let Some(f) = &w.on_end {
+                                            f(this, false, cx);
+                                        }
                                     }
                                 })
                                 .ok();

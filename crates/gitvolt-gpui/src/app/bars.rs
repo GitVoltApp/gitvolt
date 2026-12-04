@@ -582,7 +582,7 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
     let branch: SharedString = match (&head, tab.and_then(Tab::head_sha)) {
         (Some(b), _) => b.clone().into(),
         (None, Some(sha)) => format!("HEAD ({})", sha.chars().take(7).collect::<String>()).into(),
-        _ => tab.and_then(|t| t.graph.as_ref()).map(|g| g.head_branch.clone()).unwrap_or_default(),
+        _ => "—".into(),
     };
     let repo_name = tab.map(|t| t.name.clone()).unwrap_or_default();
     // The active worktree's folder after the name, when it isn't the main one.

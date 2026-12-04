@@ -71,16 +71,17 @@ impl GitVolt {
         let height = window.viewport_size().height.as_f32();
         let sign = if down { 1. } else { -1. };
         // In the graph, a page of rows from the keyboard's row.
-        if self
-            .tabs
-            .get(self.active)
-            .is_some_and(|t| t.keys == KeyArea::Graph && t.diff.is_none() && t.history.is_none())
+        if let Some(tab) =
+            self.tabs.get(self.active).filter(|t| t.keys == KeyArea::Graph && t.diff.is_none() && t.history.is_none())
         {
-            let rows = (((height - self.chrome.title_h() - TAB_H - TOOLBAR_H - STATUS_H - crate::table::HEADER_H)
-                / crate::metrics::row_h())
-            .floor()
-                - 1.)
-                .max(1.);
+            // The list's own height, without the banners above it (web: the scroller's `clientHeight`).
+            let list = tab.list.0.borrow().base_handle.bounds().size.height.as_f32();
+            let view = if list > 0. {
+                list
+            } else {
+                height - self.chrome.title_h() - TAB_H - TOOLBAR_H - STATUS_H - crate::table::HEADER_H
+            };
+            let rows = ((view / crate::metrics::row_h()).floor() - 1.).max(1.);
             return self.move_selection((sign * rows) as i64, cx);
         }
         if self.diff_text_keys() {

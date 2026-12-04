@@ -45,6 +45,7 @@
 .diff-banner { padding: 4px 12px; background: color-mix(in srgb, var(--yellow) 18%, transparent); color: var(--text-selected); flex: none; }
 .text-button { all: unset; cursor: pointer; padding: 3px 10px; border-radius: 4px; background: var(--blue); color: var(--text-on-accent); }
 .text-button:focus-visible { outline: 2px solid var(--text-selected); outline-offset: 1px; }
+.diff-save:disabled { opacity: 0.5; cursor: default; }
 /* The editor's scrollbars: the app's 10 px lane and grey thumb (tokens.css, F31; colours from the
    editor theme, monaco/theme.ts), but square and flush in the lane: the vertical one sits
    right beside the minimap and the overview ruler, whose edges are square. Monaco's own slider

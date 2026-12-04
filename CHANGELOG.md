@@ -60,6 +60,9 @@ the same views, keys and settings as 1.8, without a browser underneath.
 
 - **Undo and Redo work again after the interactive rebase's Reload drops the commit whose message was open.** They
   stayed disabled, "Finish editing the message first", with no message to finish.
+- **Create worktree from a branch on several remotes tracks origin,** as Check out does, not whichever remote
+  is listed first.
+- **A diff's Save looks unavailable while there's nothing to save,** instead of a live button that does nothing.
 - **The interactive rebase's chip × and "Add a branch here" are reachable by Tab.** They were hidden until the
   row was hovered, which also kept the keyboard off them; Shift+F10 on a chip's × opens the chip's menu.
 - **Ignored files that keep growing no longer make GitVolt re-read status (performance).** A log that a

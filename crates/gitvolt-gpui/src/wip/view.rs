@@ -4,7 +4,7 @@
 use super::lists::{files_under, paths_of};
 use super::{COMMIT_QUEUED, DISCARDING, SPLIT_CHROME, SPLIT_DEFAULT, SPLIT_MIN_ROWS, VIEW_BAR_H, Which};
 use crate::app::{GitVolt, KeyArea, Tab, icon};
-use crate::details::{FileChange, Files, ListMode, ListRow, ListView, file_list, segment_with_icon, segmented};
+use crate::details::{FileChange, ListMode, ListRow, ListView, file_list, segment_with_icon, segmented};
 use crate::theme;
 use crate::ui::arm::Origin as ArmOrigin;
 use crate::ui::menu;
@@ -470,7 +470,7 @@ fn section_view(
         // Unstaged lists the worktree's other files too, with View all files: its ruler shows where the changes are.
         let all_files = which == Which::Unstaged && f.wip.as_ref().is_some_and(|w| w.all_paths.is_some());
         let (mode, by_status) = (f.mode, f.by_status);
-        let expanded = f.collapsed.is_empty();
+        let expanded = f.all_expanded(Some(which));
         let has_folders = s.rows.iter().any(|r| matches!(r, ListRow::Folder { .. }));
         let tool = |id: &'static str, glyph: &'static str, label: &'static str, on: bool, off: bool| {
             div()
@@ -506,7 +506,9 @@ fn section_view(
                 false,
                 !has_folders,
             )
-            .when(has_folders, |d| d.on_click(cx.listener(|this, _, _, cx| this.with_files(cx, Files::toggle_all)))),
+            .when(has_folders, |d| {
+                d.on_click(cx.listener(move |this, _, _, cx| this.with_files(cx, |f| f.toggle_all_in(Some(which)))))
+            }),
             ListMode::Path => tool(
                 if which == Which::Unstaged {
                     "wip-sort-u"
@@ -885,6 +887,29 @@ pub(crate) fn wip_panel(
             .text_size(px(12.)),
         )
     });
+    let all_files_error = tab.wip.all_files_error.clone().filter(|_| all_on).map(|e| {
+        div()
+            .id("wip-tree-error")
+            .role(Role::Alert)
+            .flex()
+            .flex_none()
+            .gap(px(6.))
+            .px(px(12.))
+            .py(px(4.))
+            .text_size(px(12.))
+            .text_color(theme::text_secondary())
+            .child(format!("Couldn't list all files: {e}"))
+            .child(div().id("wip-tree-retry").cursor_pointer().text_color(theme::blue()).child("Retry").on_click(
+                cx.listener(|this, _, _, cx| {
+                    let Some(repo) = this.tabs.get(this.active).map(|t| t.id) else { return };
+                    if let Some(tab) = this.tabs.get_mut(this.active) {
+                        tab.wip.all_files_error = None;
+                    }
+                    this.read_worktree_paths(repo, cx);
+                    cx.notify();
+                }),
+            ))
+    });
     let both = !closed[1] && !closed[2];
     let split_h = crate::ui::Ui::get(cx).anchor("wip-split").map_or(0., |b| b.size.height.as_f32());
     let (lo, hi) = split_bounds(split_h);
@@ -997,6 +1022,7 @@ pub(crate) fn wip_panel(
                 .overflow_hidden()
                 .child(view_bar)
                 .children(filter_row)
+                .children(all_files_error)
                 .children(conflicted)
                 .child(split),
         )

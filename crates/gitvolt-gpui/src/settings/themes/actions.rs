@@ -218,26 +218,29 @@ impl GitVolt {
 impl GitVolt {
     pub(super) fn open_floating_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_ui.floating = true;
-        let filter = self
-            .settings_ui
-            .float_filter
-            .get_or_insert_with(|| {
-                cx.new(|cx| crate::ui::input::TextInput::new(cx).placeholder("Find a colour").claim_escape())
-            })
-            .clone();
-        cx.subscribe(&filter, |this, input, e: &crate::ui::input::InputEvent, cx| match e {
-            crate::ui::input::InputEvent::Changed => cx.notify(),
-            crate::ui::input::InputEvent::Escape => {
-                if input.read(cx).text().is_empty() {
-                    this.floating_done(cx);
-                } else {
-                    input.update(cx, |i, cx| i.set_text("", cx));
-                    cx.notify();
-                }
+        let filter = match self.settings_ui.float_filter.clone() {
+            Some(filter) => filter,
+            None => {
+                let filter =
+                    cx.new(|cx| crate::ui::input::TextInput::new(cx).placeholder("Find a colour").claim_escape());
+                // Once, with the field: a second subscription would close the editor on the Esc that clears the text.
+                cx.subscribe(&filter, |this, input, e: &crate::ui::input::InputEvent, cx| match e {
+                    crate::ui::input::InputEvent::Changed => cx.notify(),
+                    crate::ui::input::InputEvent::Escape => {
+                        if input.read(cx).text().is_empty() {
+                            this.floating_done(cx);
+                        } else {
+                            input.update(cx, |i, cx| i.set_text("", cx));
+                            cx.notify();
+                        }
+                    }
+                    _ => {}
+                })
+                .detach();
+                self.settings_ui.float_filter = Some(filter.clone());
+                filter
             }
-            _ => {}
-        })
-        .detach();
+        };
         let f = filter.read(cx).focus.clone();
         window.focus(&f, cx);
         cx.notify();

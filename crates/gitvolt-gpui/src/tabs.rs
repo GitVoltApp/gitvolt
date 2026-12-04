@@ -190,41 +190,7 @@ impl GitVolt {
         cx.spawn(async move |this, cx| {
             let Ok((opened, extra_opened)) = read.await else { return };
             this.update(cx, |this, cx| {
-                let mut active_at = None;
-                for ((state_id, kind, path, alias), found) in wanted.into_iter().zip(opened) {
-                    match found {
-                        Some(Ok(o)) => {
-                            let at = this.tabs.len();
-                            this.add_opened_tab(o, alias, Some(state_id.clone()), at, cx);
-                        }
-                        None if kind == "open" => {
-                            this.open_blank_tab(cx);
-                            let last = this.active;
-                            this.tabs[last].state_id = state_id.clone();
-                        }
-                        // It stays in the strip and the profile, saying why, and comes back if the repository does.
-                        Some(Err(error)) => {
-                            let path = path.unwrap_or_default();
-                            this.open_blank_tab(cx);
-                            let last = this.active;
-                            let name = std::path::Path::new(&path)
-                                .file_name()
-                                .map_or(path.clone(), |n| n.to_string_lossy().into_owned());
-                            let tab = &mut this.tabs[last];
-                            tab.state_id = state_id.clone();
-                            tab.name = alias.clone().unwrap_or(name).into();
-                            tab.alias = alias;
-                            if let Some(screen) = tab.open_screen.as_mut() {
-                                screen.error = Some(format!("Couldn't open {path}: {error}"));
-                            }
-                            tab.unopened = Some(path);
-                        }
-                        None => continue,
-                    }
-                    if active.as_deref() == Some(state_id.as_str()) {
-                        active_at = Some(this.tabs.len() - 1);
-                    }
-                }
+                let mut active_at = this.place_restored(wanted, opened, active.as_deref(), cx);
                 if let Some(o) = extra_opened {
                     let existing = this.tabs.iter().position(|t| {
                         !t.is_open_tab() && crate::app::core_repo(t.id) == o.id && t.worktree == o.worktree
@@ -249,6 +215,50 @@ impl GitVolt {
             .ok();
         })
         .detach();
+    }
+
+    /// The saved tabs, each at the strip's end so they keep their order; the index of the one saved as active.
+    fn place_restored(
+        &mut self,
+        wanted: Vec<(String, String, Option<String>, Option<String>)>,
+        opened: Vec<Option<Result<Opened, String>>>,
+        active: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let mut active_at = None;
+        for ((state_id, kind, path, alias), found) in wanted.into_iter().zip(opened) {
+            let at = self.tabs.len();
+            match found {
+                Some(Ok(o)) => {
+                    self.add_opened_tab(o, alias, Some(state_id.clone()), at, cx);
+                }
+                None if kind == "open" => {
+                    self.open_blank_tab_at(at, cx);
+                    self.tabs[at].state_id = state_id.clone();
+                }
+                // It stays in the strip and the profile, saying why, and comes back if the repository does.
+                Some(Err(error)) => {
+                    let path = path.unwrap_or_default();
+                    self.open_blank_tab_at(at, cx);
+                    let name = std::path::Path::new(&path)
+                        .file_name()
+                        .map_or(path.clone(), |n| n.to_string_lossy().into_owned());
+                    let tab = &mut self.tabs[at];
+                    tab.state_id = state_id.clone();
+                    tab.name = alias.clone().unwrap_or(name).into();
+                    tab.alias = alias;
+                    if let Some(screen) = tab.open_screen.as_mut() {
+                        screen.error = Some(format!("Couldn't open {path}: {error}"));
+                    }
+                    tab.unopened = Some(path);
+                }
+                None => continue,
+            }
+            if active == Some(state_id.as_str()) {
+                active_at = Some(at);
+            }
+        }
+        active_at
     }
 
     /// Every tab closes, asking first where there's unsaved work; the other profile's come up (web: `switchProfile`).
@@ -1236,6 +1246,29 @@ mod tests {
 
     fn order(v: &GitVolt) -> Vec<String> {
         v.tabs.iter().map(|t| t.name.to_string()).collect()
+    }
+
+    #[gpui::test]
+    fn restored_tabs_keep_their_saved_order_and_active_tab(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 0);
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.tabs.clear();
+                let repo = |id: u32, name: &str| Opened {
+                    id,
+                    name: name.into(),
+                    worktree: format!("/r/{name}"),
+                    path: format!("/r/{name}"),
+                };
+                let saved = |id: &str, kind: &str| (id.to_string(), kind.to_string(), None, None);
+                let wanted = vec![saved("s1", "repo"), saved("s2", "open"), saved("s3", "repo"), saved("s4", "open")];
+                let opened = vec![Some(Ok(repo(1, "a"))), None, Some(Ok(repo(2, "b"))), None];
+                let active = v.place_restored(wanted, opened, Some("s3"), cx);
+                let ids: Vec<&str> = v.tabs.iter().map(|t| t.state_id.as_str()).collect();
+                assert_eq!(ids, ["s1", "s2", "s3", "s4"]);
+                assert_eq!(active, Some(2), "the saved active tab, wherever the Open tabs went");
+            })
+            .unwrap();
     }
 
     #[gpui::test]

@@ -104,7 +104,7 @@ pub(crate) fn swatches(line: &str) -> Vec<(u32, Rgba)> {
     let bytes = line.as_bytes();
     if line.contains('#') {
         for (at, _) in line.match_indices('#') {
-            if at > 0 && !matches!(bytes[at - 1], b'\'' | b'"') && !(bytes[at - 1] as char).is_whitespace() {
+            if line[..at].chars().next_back().is_some_and(|c| !matches!(c, '\'' | '"') && !c.is_whitespace()) {
                 continue;
             }
             let digits = bytes[at + 1..].iter().take_while(|b| b.is_ascii_hexdigit()).count();
@@ -145,6 +145,7 @@ mod tests {
         assert_eq!(at("#fff"), [0]);
         assert_eq!(at("a:#fff; b(#fff) c#fff"), Vec::<u32>::new(), "only after a space or a quote");
         assert_eq!(at("x #abcd #abcde #abcdefg #12345678"), [2, 24]);
+        assert_eq!(at("à#fff\u{a0}#fff"), [8], "the character before, not its last byte");
         let c = swatches("#ffd23f")[0].1;
         assert_eq!((c.r, c.g, c.b, c.a), (1., 210. / 255., 63. / 255., 1.));
         assert_eq!(swatches("'#0008'")[0].1.a, 136. / 255.);

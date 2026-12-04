@@ -36,7 +36,8 @@ struct Injection {
 }
 
 /// What Shiki gives up on: a line this long stays plain, as does what a slow line didn't reach.
-const MAX_LINE_BYTES: usize = 20_000;
+/// In UTF-16 units, as Shiki counts.
+const MAX_LINE_UNITS: usize = 20_000;
 const LINE_BUDGET: Duration = Duration::from_millis(if cfg!(test) { 60_000 } else { 500 });
 pub(crate) const FONT_ITALIC: u8 = 1;
 pub(crate) const FONT_BOLD: u8 = 2;

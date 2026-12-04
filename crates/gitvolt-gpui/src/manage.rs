@@ -557,20 +557,27 @@ impl GitVolt {
         let suggest_error = Rc::new(RefCell::new(None::<String>));
         let open_tab = Rc::new(Cell::new(true));
         let (api, rt, repo) = (self.api.clone(), self.rt.clone(), tab.id);
+        // Only the latest name's answer counts: an earlier one arriving last is dropped.
+        let asked = Rc::new(Cell::new(0u64));
         let suggest: Suggest = {
             let (dir, edited, suggested, suggest_error) =
                 (dir.clone(), edited.clone(), suggested.clone(), suggest_error.clone());
             Rc::new(move |name: &str, cx: &mut App| {
+                asked.set(asked.get() + 1);
                 if edited.get() || name.is_empty() || branch_name_error(name).is_some() || cfg!(test) {
                     return;
                 }
                 let (api, branch, dir, suggested, suggest_error) =
                     (api.clone(), name.to_string(), dir.clone(), suggested.clone(), suggest_error.clone());
+                let (asked, mine) = (asked.clone(), asked.get());
                 let read = rt.spawn(async move {
                     api.dispatch(Request::SuggestWorktreePath { repo: crate::app::core_repo(repo), branch }).await
                 });
                 cx.spawn(async move |cx| {
                     let answer = read.await;
+                    if asked.get() != mine {
+                        return;
+                    }
                     cx.update(|cx| match answer {
                         Ok(Ok(path)) => {
                             let Some(path) = path.as_str().map(str::to_string) else { return };
@@ -790,7 +797,7 @@ impl GitVolt {
         modal::open(m, window, cx);
     }
 
-    /// `open`: the new worktree shows at once. One tab per repository here: it's this tab that goes to it.
+    /// `open`: the new worktree comes up in a tab of its own (web: `openWorktreeTab`).
     fn add_worktree(&mut self, ctx: WriteCtx, path: String, branch: Value, open: bool, cx: &mut Context<Self>) {
         let (repo, worktree, p) = (ctx.repo, ctx.worktree.clone(), path.clone());
         let w = Write::new(&ctx, move |_| {
@@ -801,11 +808,9 @@ impl GitVolt {
         })
         .on_success(move |this, out, cx| {
             let made = out["path"].as_str().map_or_else(|| path.clone(), str::to_string);
-            toast::show(format!("Created worktree {made}"), cx);
+            this.reload(repo, cx);
             if open {
-                this.switch_worktree(made, cx);
-            } else {
-                this.reload(repo, cx);
+                this.open_worktree_tab(made, cx);
             }
         });
         self.write(w, cx);
@@ -1093,6 +1098,27 @@ mod tests {
         assert_eq!(worktree_shown("/w/shop", "/w/shop"), "/w/shop");
         assert_eq!(worktree_shown(r"C:\r\shop", r"C:\r\shop-feature-x"), "../shop-feature-x");
         assert_eq!(worktree_shown(r"C:\r\shop", r"D:\wt"), r"D:\wt");
+    }
+
+    /// Create worktree's "Open in a new tab": the worktree comes up in a tab of its own, this one stays where it is
+    /// (web: `openWorktreeTab`).
+    #[gpui::test]
+    fn a_created_worktree_comes_up_in_its_own_tab(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.tabs[0].worktree = "/work/ferry".into();
+                let mut other = crate::app::Tab::new(1 | (1 << 20), "ferry-x".into(), cx);
+                other.worktree = "/work/ferry-x".into();
+                v.tabs.push(other);
+                v.active = 0;
+                let ctx = WriteCtx { repo: v.tabs[0].id, worktree: "/work/ferry".into() };
+                v.add_worktree(ctx, "/work/ferry-x".into(), json!({ "kind": "new", "name": "x" }), true, cx);
+                v.answer_write(Ok(json!({ "path": "/work/ferry-x" })), cx);
+                assert_eq!(v.tabs[0].worktree, "/work/ferry", "this tab stays on its worktree");
+                assert_eq!(v.active, 1, "the tab showing the new one comes up");
+            })
+            .unwrap();
     }
 
     /// Removing a worktree moves its tabs to main, back when it fails, and closes one whose twin already shows main

@@ -115,7 +115,8 @@ const createRows: MenuContribution<CommitTarget, MenuEnv> = {
         const name = l.local.replace(/^refs\/heads\//, '');
         return [row({ id: `wt:${l.local}`, label: name, icon: FolderPlus, tooltip: `A worktree on ${name}`, run: () => openCreateWorktree({ tabId, at: t.sha, branch: { kind: 'existing', name } }) })];
       }
-      const r = l.remotes[0];
+      // origin's first, as Check out's.
+      const r = l.remotes.find((x) => x.remote === 'origin') ?? l.remotes[0];
       if (!r) return [];
       const branch = r.fullName.slice(`refs/remotes/${r.remote}/`.length);
       return [row({ id: `wt:${r.fullName}`, label: `${r.remote}/${branch}`, icon: FolderPlus, tooltip: `A worktree on a new ${branch} tracking ${r.remote}/${branch}`, run: () => openCreateWorktree({ tabId, at: t.sha, branch: { kind: 'remote', remote: r.remote, branch, name: branch } }) })];

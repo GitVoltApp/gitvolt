@@ -2,7 +2,7 @@
 
 use super::{SECTIONS, Which};
 use crate::details::{
-    Cursor, FileChange, Files, ListMode, ListRow, Origin, UNCHANGED, file_changes, file_in_worktree, list_rows_in,
+    Cursor, FileChange, Files, ListRow, Origin, UNCHANGED, file_changes, file_in_worktree, list_rows_in,
 };
 use gpui::*;
 use serde_json::Value;
@@ -165,34 +165,6 @@ impl Files {
             );
         }
         out
-    }
-
-    /// Collapse all: of each section's folders.
-    pub(crate) fn toggle_all_wip(&mut self) {
-        if self.collapsed.is_empty() {
-            let Some(wip) = self.wip.as_ref() else { return };
-            let mut keys = HashSet::new();
-            for s in &wip.sections {
-                let rows = list_rows_in(
-                    &self.changes[s.start..s.start + s.count],
-                    ListMode::Tree,
-                    &HashSet::new(),
-                    s.which.scope(),
-                    s.start,
-                );
-                keys.extend(
-                    rows.iter()
-                        .filter_map(|r| if let ListRow::Folder { key, .. } = r { Some(key.to_string()) } else { None }),
-                );
-            }
-            self.collapsed = keys;
-        } else {
-            self.collapsed.clear();
-        }
-        if let Some(Cursor::Folder(_)) = self.cursor {
-            self.cursor = None;
-        }
-        self.relist();
     }
 
     /// The files of a section, shown ones.

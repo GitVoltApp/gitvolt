@@ -63,7 +63,7 @@ impl OpenScreen {
         let repos_filter =
             cx.new(|cx| TextInput::new(cx).placeholder("Filter your repositories").claim_escape_with_text());
         let url = cx.new(|cx| TextInput::new(cx).placeholder("git@gitlab.example.com:group/project.git"));
-        let dest = cx.new(|cx| TextInput::new(cx).placeholder("/home/you/repos/project"));
+        let dest = cx.new(|cx| TextInput::new(cx).placeholder(crate::os_path::example_path("repos/project")));
         let clear_on_escape =
             |this: &mut GitVolt, input: Entity<TextInput>, e: &InputEvent, cx: &mut Context<GitVolt>| {
                 if matches!(e, InputEvent::Escape) {

@@ -61,6 +61,28 @@ fn the_arrows_walk_the_files_into_collapsed_folders_and_wrap() {
 }
 
 #[test]
+fn expand_all_reads_the_folders_the_filter_shows() {
+    let mut f = files(&["a/x.rs", "b/y.rs"]);
+    f.toggle_folder("a");
+    f.filter = "y".into();
+    f.rebuild();
+    assert!(f.all_expanded(None), "a is hidden: every folder shown is open");
+    f.toggle_all();
+    assert!(f.collapsed.contains("a") && f.collapsed.contains("b"));
+    f.toggle_all();
+    assert!(f.collapsed.contains("a") && !f.collapsed.contains("b"), "Expand all opens what's shown");
+}
+
+#[test]
+fn next_changed_file_steps_on_from_a_file_hidden_in_a_folder() {
+    let mut f = files(&["a/x.rs", "a/y.rs", "b/z.rs"]);
+    f.cursor = Some(Cursor::File(0));
+    f.toggle_folder("a");
+    assert_eq!(f.jump_changed(true), Some(2), "past its folder");
+    assert_eq!(f.jump_changed(false), Some(2), "wrapping around");
+}
+
+#[test]
 fn a_revealed_folder_opens_with_the_folders_above_it_and_takes_the_cursor() {
     let mut f = files(&["a/b/c.rs", "a/b/d.rs", "z/y.rs", "z/w/x.rs"]);
     f.toggle_all();

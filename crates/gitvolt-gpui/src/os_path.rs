@@ -34,6 +34,17 @@ pub(crate) fn join_path(base: &str, rel: &str) -> String {
     if is_win(base) && base.contains('\\') { format!("{b}\\{}", rel.replace('/', "\\")) } else { format!("{b}/{rel}") }
 }
 
+/// A placeholder under a made-up home, as the web's (`/home/you/…`), not the user's own (web: `examplePath`).
+pub(crate) fn example_path(name: &str) -> String {
+    if cfg!(windows) {
+        format!("C:\\Users\\you\\{}", name.replace('/', "\\"))
+    } else if cfg!(target_os = "macos") {
+        format!("/Users/you/{name}")
+    } else {
+        format!("/home/you/{name}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

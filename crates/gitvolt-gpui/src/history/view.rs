@@ -271,7 +271,7 @@ pub(crate) fn history_panel(
                     diff.has_keys.set(tab.keys == crate::app::KeyArea::Diff);
                     diff_body(diff, editor - margin, &tab.zoom_input, None, cx)
                 })
-                .when_some(if let BlameState::Failed(e) = &h.blame { Some(e.clone()) } else { None }, |d, e| {
+                .when_some(blame_failure(h), |d, e| {
                     d.child(
                         div()
                             .absolute()
@@ -357,4 +357,12 @@ pub(crate) fn history_panel(
             )
             .into_any_element(),
     )
+}
+
+/// The blame's failure, shown with the blame: Blame on, in File view (web: inside `BlameLayer`).
+fn blame_failure(h: &FileHistory) -> Option<SharedString> {
+    match &h.blame {
+        BlameState::Failed(e) if h.blame_on && h.view == HistoryView::File => Some(e.clone()),
+        _ => None,
+    }
 }

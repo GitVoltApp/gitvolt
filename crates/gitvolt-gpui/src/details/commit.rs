@@ -287,6 +287,7 @@ impl GitVolt {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let Some(id) = tab.merge_shown_id(parent) else { return };
         tab.parent = parent;
+        tab.files_error = None;
         tab.diff = None;
         tab.put_merge(None);
         tab.history = None;
@@ -305,14 +306,21 @@ impl GitVolt {
             .await
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(files)) = read.await else { return };
+            let answer = read.await;
             this.update(cx, |this, cx| {
-                let Some(tab) = this.tabs.iter().find(|t| t.id == repo) else { return };
+                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
                 // Another commit or parent since: its own read shows it.
                 if tab.parent != parent || tab.commit.as_ref().is_none_or(|c| c.full_id.as_ref() != id) {
                     return;
                 }
-                this.show_commit_files(repo, &files, id, parent, cx);
+                let error: SharedString = match answer {
+                    Ok(Ok(files)) => return this.show_commit_files(repo, &files, id, parent, cx),
+                    Ok(Err(e)) => e.message.into(),
+                    Err(e) => e.to_string().into(),
+                };
+                // Said under the list, which stays the last parent's, its button pressed (web: the section's error).
+                tab.files_error = Some((id, error));
+                cx.notify();
             })
             .ok();
         })

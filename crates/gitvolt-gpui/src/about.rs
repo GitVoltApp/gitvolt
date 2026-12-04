@@ -209,7 +209,8 @@ fn open_licenses(view: WeakEntity<GitVolt>, window: &mut Window, cx: &mut App) {
     modal::close(ABOUT, window, cx);
     let dirs = notice_dirs();
     let list = available(&dirs);
-    let first = list.iter().find(|n| n.0 != "LICENSE").or(list.first()).map_or("LICENSE", |n| n.0);
+    // GitVolt's own first, as the web's.
+    let first = list.first().map_or("LICENSE", |n| n.0);
     let shown = Rc::new(RefCell::new(Shown { current: first, lines: lines_of(first, &dirs) }));
     let scroll = UniformListScrollHandle::new();
     let viewport = window.viewport_size();

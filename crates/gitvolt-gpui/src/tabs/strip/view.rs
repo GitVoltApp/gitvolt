@@ -32,6 +32,7 @@ fn tab_element(
         .id(("tab", i))
         .role(Role::Tab)
         .aria_label(tab.name.clone())
+        .aria_selected(active)
         .flex()
         // `.tab`'s `flex: 0 1 auto`: too many tabs shrink to their minimum before the strip scrolls.
         .flex_grow_0()
@@ -160,7 +161,8 @@ fn chip_element(this: &GitVolt, g: &Value, ring: bool, running: &mut bool, cx: &
     let fill = crate::ui::ease::eased(
         chip_fill_key(&id),
         if collapsed { 0. } else { 1. },
-        CHIP_FADE,
+        // `--motion-fast` is 0s under reduced motion.
+        if cx.reduce_motion() { std::time::Duration::ZERO } else { CHIP_FADE },
         crate::ui::ease::Curve::EaseIn,
         running,
     );
@@ -178,6 +180,9 @@ fn chip_element(this: &GitVolt, g: &Value, ring: bool, running: &mut bool, cx: &
         key,
         div()
             .id(ElementId::Name(format!("tab-group-{id}").into()))
+            .role(Role::Button)
+            .aria_label(format!("Tab group: {}", crate::tabs::group_label(g)))
+            .aria_expanded(!collapsed)
             .relative()
             .flex()
             .flex_none()

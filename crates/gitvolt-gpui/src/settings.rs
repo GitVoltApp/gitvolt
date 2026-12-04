@@ -17,6 +17,7 @@ use gpui::*;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 pub(crate) type Commit = Rc<dyn Fn(&mut GitVolt, &str, &mut Context<GitVolt>)>;
 pub(crate) type Cancel = Rc<dyn Fn(&mut GitVolt, &mut Context<GitVolt>)>;
@@ -98,6 +99,8 @@ pub(crate) struct SettingsUi {
     host_kind: String,
     pub(crate) keyboard_filter: Option<Entity<TextInput>>,
     pub(crate) accounts: crate::forge::accounts::AccountsUi,
+    /// The settings waiting to be saved, and whether a save is on its way.
+    saves: Arc<Mutex<(Option<Value>, bool)>>,
 }
 
 impl Default for SettingsUi {
@@ -112,6 +115,7 @@ impl Default for SettingsUi {
             float_at: (0., 0.),
             float_drag: None,
             float_filter: None,
+            saves: Default::default(),
             float_root: None,
             search: None,
             fields: HashMap::new(),
@@ -412,17 +416,42 @@ impl GitVolt {
             return;
         }
         change(&mut self.settings);
-        let body = crate::write::call("saveSettings", json!({ "settings": self.settings }));
         if !cfg!(test) {
-            let api = self.api.clone();
-            self.rt.spawn(async move {
-                if let Ok(req) = crate::write::request_of(body) {
-                    api.dispatch(req).await.ok();
-                }
-            });
+            self.save_settings();
         }
         self.settings_changed(cx);
         cx.notify();
+    }
+
+    /// One save at a time, the latest waiting for it (web: debounced): two on their way at once could land in either
+    /// order, and the core keeps whichever lands last.
+    fn save_settings(&mut self) {
+        let saves = self.settings_ui.saves.clone();
+        {
+            let mut s = saves.lock().unwrap_or_else(|e| e.into_inner());
+            s.0 = Some(self.settings.clone());
+            if s.1 {
+                return;
+            }
+            s.1 = true;
+        }
+        let api = self.api.clone();
+        self.rt.spawn(async move {
+            loop {
+                let next = {
+                    let mut s = saves.lock().unwrap_or_else(|e| e.into_inner());
+                    let next = s.0.take();
+                    s.1 = next.is_some();
+                    next
+                };
+                let Some(settings) = next else { break };
+                if let Ok(req) =
+                    crate::write::request_of(crate::write::call("saveSettings", json!({ "settings": settings })))
+                {
+                    api.dispatch(req).await.ok();
+                }
+            }
+        });
     }
 
     /// Fields that a close takes along: nothing to do beyond what their blur did.

@@ -282,7 +282,7 @@ fn files_view(
     };
     let start = match mode {
         ListMode::Tree => {
-            let expanded = files.collapsed.is_empty();
+            let expanded = files.all_expanded(None);
             let has_folders = files.rows.iter().any(|r| matches!(r, ListRow::Folder { .. }));
             tip(
                 if expanded { "Collapse every folder" } else { "Expand every folder" },
@@ -857,7 +857,12 @@ pub(crate) fn details_panel(
         .filter(|_| tab.compare.is_none())
         .map(|_| split_resizer(height, header, &v.edge_focus[3], cx));
     let details_error = tab.shown_error(&tab.details_error).filter(|_| tab.commit.is_none()).cloned().map(read_error);
-    let files_error = tab.shown_error(&tab.files_error).filter(|_| tab.files.is_none()).cloned().map(read_error);
+    // Also a merge's other parent that couldn't be read: the list stays the last one's.
+    let files_error = tab
+        .shown_error(&tab.files_error)
+        .filter(|_| tab.files.as_ref().is_none_or(|f| f.parent != tab.parent))
+        .cloned()
+        .map(read_error);
     let compare = tab.compare.as_ref().map(|c| crate::selection::compare_header(tab, c, cx));
     let multi = tab.multi_ids().map(|rows| crate::selection::multi_summary(tab, rows, cx));
     Some(

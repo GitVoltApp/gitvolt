@@ -338,6 +338,7 @@ impl GitVolt {
                         this.check_amend(repo, cx);
                         this.after_stop(repo, cx);
                         this.remap_picks(repo, &before, cx);
+                        this.rerun_find(repo, cx);
                     }
                     // The active worktree is gone (removed elsewhere): the tab falls back to the main one, saved so.
                     Ok(Err(e))

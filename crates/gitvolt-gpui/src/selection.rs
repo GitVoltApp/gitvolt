@@ -235,7 +235,8 @@ impl GitVolt {
             }
             "home" if !g.rows.is_empty() => self.select(0, cx),
             "end" if !g.rows.is_empty() => self.select(g.rows.len() - 1, cx),
-            "enter" if !m.shift && tab.selected.and_then(|i| g.rows.get(i)).is_some_and(|r| !r.ghosts.is_empty()) => {
+            // Shift too, as the web's (it checks Ctrl, Alt and Meta only).
+            "enter" if tab.selected.and_then(|i| g.rows.get(i)).is_some_and(|r| !r.ghosts.is_empty()) => {
                 let Some(ix) = tab.selected else { return false };
                 let ghosts = g.rows[ix].ghosts.clone();
                 let handle = tab.list.0.borrow().base_handle.clone();

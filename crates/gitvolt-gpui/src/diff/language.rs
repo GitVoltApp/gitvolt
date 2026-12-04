@@ -2,7 +2,8 @@
 
 use super::languages::LANGS;
 
-const HIGHLIGHT_MAX_BYTES: usize = 1_048_576;
+/// In UTF-16 units, as the web counts.
+const HIGHLIGHT_MAX_UNITS: usize = 1_048_576;
 const HIGHLIGHT_MAX_LINES: usize = 20_000;
 
 const EXTENSIONS: &[(&str, &str)] = &[
@@ -124,7 +125,9 @@ fn detect(path: &str, first_line: &str) -> Option<&'static str> {
 
 /// `detect`, or plain text above the highlighting limit (1 MiB or 20k lines).
 pub(crate) fn highlight_language(path: &str, text: &str) -> Option<&'static str> {
-    if text.len() > HIGHLIGHT_MAX_BYTES || text.bytes().filter(|b| *b == b'\n').count() > HIGHLIGHT_MAX_LINES {
+    if crate::format::longer_than_utf16(text, HIGHLIGHT_MAX_UNITS)
+        || text.bytes().filter(|b| *b == b'\n').count() > HIGHLIGHT_MAX_LINES
+    {
         return None;
     }
     detect(path, text.split('\n').next().unwrap_or(""))
@@ -144,6 +147,9 @@ mod tests {
         assert_eq!(detect(".env.local", ""), Some("dotenv"));
         assert_eq!(detect("run", "#!/usr/bin/env -S python3 -u"), Some("python"));
         assert_eq!(detect("run", "#!/bin/bash"), Some("shellscript"));
+        assert_eq!(detect("lib.tcl", ""), Some("tcl"), "GitVolt's own grammar");
+        assert_eq!(detect("run", "#!/usr/bin/tclsh"), Some("tcl"));
+        assert_eq!(detect("a.frag", ""), Some("glsl"));
         assert_eq!(detect("notes", "hello"), None);
         assert_eq!(detect(".rs", ""), None, "a dotfile has no extension");
     }
@@ -153,5 +159,6 @@ mod tests {
         assert_eq!(highlight_language("a.rs", &"x\n".repeat(20_001)), None);
         assert_eq!(highlight_language("a.rs", &"x".repeat(1_048_577)), None);
         assert_eq!(highlight_language("a.rs", "x\n"), Some("rust"));
+        assert_eq!(highlight_language("a.rs", &"é".repeat(1_048_576)), Some("rust"), "UTF-16 units, not bytes");
     }
 }

@@ -250,8 +250,10 @@ pub(crate) fn header(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoEl
                     .rounded(px(4.))
                     .bg(theme::blue())
                     .text_color(theme::text_on_accent())
-                    .cursor_pointer()
-                    .when(dirty, |d| d.on_click(cx.listener(|this, _, _, cx| this.save_working_copy(None, cx))))
+                    .when(!dirty, |d| d.opacity(0.5))
+                    .when(dirty, |d| {
+                        d.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.save_working_copy(None, cx)))
+                    })
                     .child("Save"),
             ))
         })

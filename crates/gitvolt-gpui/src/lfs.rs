@@ -57,6 +57,8 @@ pub(crate) struct Lfs {
     refresh_seq: HashMap<u32, u64>,
     rechecks: HashSet<u32>,
     last_focus: Option<Instant>,
+    /// Read once the focus recheck has answered, so they find git-lfs's new version in the core.
+    after_recheck: Vec<u32>,
 }
 
 /// An LFS side of a diff whose file isn't downloaded.
@@ -121,6 +123,11 @@ impl GitVolt {
             let answer = read.await;
             this.update(cx, |this, cx| {
                 this.lfs.loading.remove(&repo);
+                if recheck {
+                    for r in std::mem::take(&mut this.lfs.after_recheck) {
+                        this.load_lfs(r, true, false, cx);
+                    }
+                }
                 match answer {
                     Ok(Ok(v)) => {
                         let s = status_of(&v);
@@ -257,9 +264,8 @@ impl GitVolt {
             return;
         }
         self.lfs.last_focus = Some(Instant::now());
-        for (i, r) in repos.into_iter().enumerate() {
-            self.load_lfs(r, true, i == 0, cx);
-        }
+        self.lfs.after_recheck = repos[1..].to_vec();
+        self.load_lfs(repos[0], true, true, cx);
     }
 
     /// After a download, fetch or pull: every tab's open file reads its sides again, the one shown now, the others as

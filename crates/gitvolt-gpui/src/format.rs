@@ -149,10 +149,22 @@ pub(crate) fn format_bytes(n: Option<u64>) -> String {
     }
 }
 
+/// Whether `text` is over `max` UTF-16 units, the web's `length`; its byte length is the cheap upper bound.
+pub(crate) fn longer_than_utf16(text: &str, max: usize) -> bool {
+    text.len() > max && text.encode_utf16().count() > max
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn lengths_count_utf16_units_as_the_web() {
+        assert!(!longer_than_utf16("éé", 2));
+        assert!(longer_than_utf16("😀a", 2), "an emoji is two units");
+        assert!(!longer_than_utf16("ab", 2));
+    }
 
     #[test]
     fn relative_time_reads_as_the_web_uis() {

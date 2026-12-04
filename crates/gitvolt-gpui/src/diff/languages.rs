@@ -659,6 +659,14 @@ pub(super) const LANGS: &[Lang] = &[
         gz: include_bytes!("../../assets/grammars/glimmer-ts.json.gz"),
     },
     Lang {
+        id: "glsl",
+        scope: "source.glsl",
+        aliases: &[],
+        inject_to: &[],
+        deps: &[],
+        gz: include_bytes!("../../assets/grammars/glsl.json.gz"),
+    },
+    Lang {
         id: "gn",
         scope: "source.gn",
         aliases: &[],
@@ -1804,6 +1812,14 @@ pub(super) const LANGS: &[Lang] = &[
         gz: include_bytes!("../../assets/grammars/tasl.json.gz"),
     },
     Lang {
+        id: "tcl",
+        scope: "source.tcl",
+        aliases: &[],
+        inject_to: &[],
+        deps: &[],
+        gz: include_bytes!("../../assets/grammars/tcl.json.gz"),
+    },
+    Lang {
         id: "templ",
         scope: "source.templ",
         aliases: &[],
@@ -2241,14 +2257,6 @@ pub(super) const LANGS: &[Lang] = &[
         inject_to: &["source.ts.ng"],
         deps: &["inline-template.ng"],
         gz: include_bytes!("../../assets/grammars/angular-inline-template.json.gz"),
-    },
-    Lang {
-        id: "glsl",
-        scope: "source.glsl",
-        aliases: &[],
-        inject_to: &[],
-        deps: &["source.glsl"],
-        gz: include_bytes!("../../assets/grammars/glsl.json.gz"),
     },
     Lang {
         id: "cpp-macro",

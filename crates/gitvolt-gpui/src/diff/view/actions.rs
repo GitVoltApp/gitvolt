@@ -374,7 +374,6 @@ impl GitVolt {
                     return;
                 };
                 let data = Arc::new(data);
-                diff.rekey_table(&waiting, &data);
                 diff.set_data(data.clone());
                 diff.source_building = false;
                 diff.sync_selection();

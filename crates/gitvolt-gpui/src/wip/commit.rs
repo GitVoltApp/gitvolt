@@ -166,6 +166,8 @@ pub(crate) struct WipUi {
     /// `None`: not asked yet. `Some(None)`: git has no identity.
     pub(crate) identity: Option<Option<(String, String)>>,
     pub(crate) all_files: bool,
+    /// View all files couldn't list the worktree's files: why, in the list (`FileList`'s alert), with Retry.
+    pub(crate) all_files_error: Option<SharedString>,
     /// When Commit's write started: past 30 s the box says so.
     pub(crate) committing_since: Option<std::time::Instant>,
     /// What Abort counted when it armed: a different count disarms it.
@@ -224,6 +226,7 @@ impl WipUi {
             discarding_paths: Vec::new(),
             identity: None,
             all_files: false,
+            all_files_error: None,
             committing_since: None,
             abort_armed_at: None,
             discard_armed: None,

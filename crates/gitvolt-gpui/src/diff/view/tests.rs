@@ -749,3 +749,52 @@ fn ctrl_click_finds_the_web_or_mail_link_under_the_pointer() {
     assert_eq!(link_at(line, line.len() - 3).as_deref(), Some("http://x.example/y"), "an unopened bracket dropped");
     assert_eq!(link_at("ftp://x.example/a", 3), None, "only web and mail links open");
 }
+
+#[gpui::test]
+fn a_right_click_away_from_the_selection_moves_the_caret_there(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+    let text = "alpha one\nbeta two\ngamma three\n";
+    window
+        .update(&mut cx, |v, _, cx| {
+            let mut d = DiffState::new(FileChange {
+                path: "a.txt".into(),
+                old_path: None,
+                status: 'M',
+                additions: None,
+                deletions: None,
+                old: Value::Null,
+                new: Value::Null,
+                conflict: None,
+                submodule: None,
+                origin: crate::details::Origin::Commit { id: "c".into() },
+            });
+            d.view = ViewKind::File;
+            d.set_data(Arc::new(DiffData::build(Some(text), Some(text), false, SharedString::default(), None)));
+            let (anchor, head) = (TextPos { row: 0, byte: 0 }, TextPos { row: 1, byte: 4 });
+            d.selection = Some(Selection { anchor, head, old_side: false });
+            v.tabs[0].diff = Some(d);
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let body = window.read_with(&cx, |v, _| v.tabs[0].diff.as_ref().unwrap().body.get()).unwrap();
+    let line = |n: f32| body.origin.y + px(crate::metrics::line_h() * (n + 0.5));
+    let x = body.origin.x + body.size.width / 2.;
+    let right_click = |y: Pixels, cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(point(x, y), MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(point(x, y), MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        window
+            .read_with(cx, |v, _| {
+                let d = v.tabs[0].diff.as_ref().unwrap();
+                (d.selection.map(|s| s.range()), d.selected_text())
+            })
+            .unwrap()
+    };
+    let (kept, copied) = right_click(line(0.), &mut cx);
+    assert_eq!(copied.as_deref(), Some("alpha one\nbeta"), "inside the selection, it stays: {kept:?}");
+    let (moved, copied) = right_click(line(2.), &mut cx);
+    let (from, to) = moved.unwrap();
+    assert_eq!((from.row, from == to, copied), (2, true, None), "elsewhere, the caret goes there and Copy has nothing");
+}

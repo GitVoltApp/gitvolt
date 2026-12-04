@@ -4,7 +4,7 @@ use super::rules::{has_anchor, has_backrefs, resolve_backrefs, resolve_name, wit
 use super::selector::parse_selector;
 use super::theme::Theme;
 use super::{
-    CacheEntry, Capture, Captures, Groups, Injection, Kind, LINE_BUDGET, Lang, MAX_LINE_BYTES, Pattern, RegexId, Rule,
+    CacheEntry, Capture, Captures, Groups, Injection, Kind, LINE_BUDGET, Lang, MAX_LINE_UNITS, Pattern, RegexId, Rule,
     RuleId, Scanner, Scope, ScopeId, Span,
 };
 use crate::diff::languages::LANGS;
@@ -843,7 +843,7 @@ impl Engine {
     pub(super) fn tokenize_line(&mut self, raw: &str, state: &mut LineState) -> Vec<Span> {
         let default = self.theme.default;
         let content = raw.strip_suffix('\r').unwrap_or(raw);
-        if content.len() > MAX_LINE_BYTES {
+        if crate::format::longer_than_utf16(content, MAX_LINE_UNITS) {
             state.first_line = false;
             return vec![Span { start: 0, end: content.len() as u32, color: default.0, font: default.1 }];
         }

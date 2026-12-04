@@ -133,28 +133,28 @@ fn copy_image(cx: &mut App) {
 /// the lightbox's Copy, and an image diff's Copy Image.
 pub(crate) fn copy_png(image: Arc<RenderImage>, cx: &mut App) {
     let job = cx.background_executor().spawn(async move {
+        const NOT_ENCODED: &str = "Could not encode the image";
         let s = image.size(0);
-        let mut bytes = image.as_bytes(0)?.to_vec();
+        let mut bytes = image.as_bytes(0).ok_or(NOT_ENCODED)?.to_vec();
         for px in bytes.as_chunks_mut::<4>().0 {
             px.swap(0, 2);
         }
-        let rgba = image::RgbaImage::from_raw(s.width.0 as u32, s.height.0 as u32, bytes)?;
+        let rgba = image::RgbaImage::from_raw(s.width.0 as u32, s.height.0 as u32, bytes).ok_or(NOT_ENCODED)?;
         let mut out = std::io::Cursor::new(Vec::new());
-        rgba.write_to(&mut out, image::ImageFormat::Png).ok()?;
-        Some(out.into_inner())
+        rgba.write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+        Ok::<_, String>(out.into_inner())
     });
     cx.spawn(async move |cx| {
-        let made: Option<Vec<u8>> = job.await;
+        let made = job.await;
         cx.update(|cx| match made {
-            Some(bytes) => {
+            Ok(bytes) => {
                 cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, bytes)));
                 crate::ui::toast::show("Image copied", cx);
             }
-            None => crate::ui::toast::show_with(
-                "Couldn't copy the image",
-                crate::ui::toast::Options { error: true, ..Default::default() },
-                cx,
-            ),
+            // The reason alone, as the web's toast.
+            Err(e) => {
+                crate::ui::toast::show_with(e, crate::ui::toast::Options { error: true, ..Default::default() }, cx)
+            }
         });
     })
     .detach();

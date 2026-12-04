@@ -615,6 +615,10 @@ Known, in the area that's there:
 - **Text widths:** compared at 120 % app zoom on a 1x screen, a line of UI text is 1-2 % off Chromium's (wider at
   13 px, narrower at 12 px), so a description can wrap a word earlier or later: GPUI places glyphs at their fractional
   advances, and Chromium's placement at that zoom isn't that. Sizes, line heights and boxes are the web's.
+- **A secret field** (a token) shows a `*` for each byte typed, where a password input shows a dot for each character:
+  the field lays out, places its caret and selects by the text's bytes, one to one with the stars. Tokens are ASCII.
+- **Settings are saved** as they change, one save at a time with only the latest waiting, where the web debounces them
+  150 ms: either way the core keeps the last.
 - **About:** the licenses are this build's own (`scripts/licenses.sh`), read where each platform's package puts them.
   A package build checks for updates as the web's About does; a build from `target/` and the preview have no releases, so
   Check for updates is off there, with a line saying why. The version line names which build it is (GPUI, the preview)
@@ -627,7 +631,7 @@ Known, in the area that's there:
   one rather than a twin closing. Undo's menu opens once its entries are read. Finish's and Start's radio buttons and Set up's fields are the app's, drawn alike.
 - **Selecting rows:** the compare's sides and the multi list take their tooltips on the summary only, as there, without the web's keyboard path into them. The menu key opens the row's menu at its left under the row. Esc in the sidebar gives the keyboard back to the graph, the sidebar's stand-in for the web's focus leaving it (where Esc has no handler of its own).
 - **Open screen:** the window's title says the Open tab rather than the last repository's. Below 900 px wide the three columns don't stack. A group of "grouped" lists scrolls with its column rather than by even shares of the height.
-  Tab reaches the fields, Recent's rows, Open directory and Clone, not the pin and remove buttons or Your repos' rows. The directory picker doesn't start where the web's does: the portal is asked for no start.
+  Tab reaches the fields, Recent's rows, Open directory and Clone, not the pin and remove buttons or Your repos' rows. The directory picker doesn't start where the web's does: the portal is asked for no start (GPUI's `PathPromptOptions` has no field for one).
 - **Presets:** The ghost stub's hover zone on the graph isn't there: the "⋮ N hidden" text opens the list on a press, or Enter on the row; so the list needs a press, not a hover. The reveal panel's rows have no right-click, and no
   Up and Down inside it; a ⋮ row's dotted lane opens it after the same rest as the row, not at once; a fold's panel opens on a press, not a hover. It doesn't curve the merge's row into its lane. Going to a commit a preset hides (`revealCommit`) says it's not loaded rather than unfolding it. The preset button's two parts aren't Tab stops (Choose branch preset… and its shortcut open the list), so ▾ has no Enter, Space or ↓.
 - **Popovers:** a press outside one of the anchored family (a question, a picker, a menu-like list) closes it and doesn't reach what's under it, where the web's lets it land; the hidden branches list lets it through, as there. The graph's header has no keyboard way to its column menu: its controls aren't stops.

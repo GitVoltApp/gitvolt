@@ -92,6 +92,15 @@ fn picture(k: String, name: &str, row: bool, urgent: bool) -> Option<Arc<RenderI
     });
     match found {
         Some(Some(i)) => return Some(i),
+        // Still waiting: a later ask's name and repository are what it's looked up by (web: `noteRepo`).
+        Some(None) if !name.trim().is_empty() => QUEUE.with_borrow_mut(|q| {
+            if let Some(j) = q.waiting.iter_mut().find(|j| j.key == k) {
+                j.name = name.trim().to_string();
+                if repo.is_some() {
+                    j.repo = repo;
+                }
+            }
+        }),
         Some(None) => {}
         None => {
             if MISSING.with_borrow(|m| m.contains(&(k.clone(), repo))) {

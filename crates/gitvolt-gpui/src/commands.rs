@@ -828,6 +828,11 @@ impl GitVolt {
         if tab.selected == Some(0) && tab.compare.is_none() && tab.picks.rows.is_empty() {
             return;
         }
+        // Asked here, not in `select`: the follow below is set up once the edits are saved or discarded (`leaveThen`).
+        if self.ask_unsaved(|v, cx| v.go_to_wip(cx), cx) {
+            return;
+        }
+        let Some(tab) = self.tabs.get(self.active) else { return };
         let open = tab.diff.as_ref().map(|d| (d.file.clone(), d.view));
         self.select(0, cx);
         if let Some(tab) = self.tabs.get_mut(self.active).filter(|t| t.selected == Some(0)) {

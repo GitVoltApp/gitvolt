@@ -90,8 +90,9 @@ impl Spelling {
         self.misspelled.iter().filter(move |r| !(typing && r.start <= caret && caret <= r.end))
     }
 
-    fn at(&self, index: usize) -> Option<Range<usize>> {
-        self.misspelled.iter().find(|r| r.start <= index && index <= r.end).cloned()
+    /// The marked word at `index`: the one being typed has no squiggle, so no suggestions either.
+    fn shown_at(&self, index: usize, caret: usize, focused: bool) -> Option<Range<usize>> {
+        self.shown(caret, focused).find(|r| r.start <= index && index <= r.end).cloned()
     }
 }
 
@@ -168,9 +169,11 @@ impl TextInput {
             return;
         }
         cx.stop_propagation();
+        let focused = self.focus.is_focused(window);
         window.focus(&self.focus, cx);
         let at = self.index_at(e.position);
-        let misspelled = self.spell_check.then(|| self.spelling.at(at)).flatten();
+        let caret = self.buffer.caret();
+        let misspelled = self.spell_check.then(|| self.spelling.shown_at(at, caret, focused)).flatten();
         let sel = self.buffer.sel.clone();
         if let Some(r) = misspelled.clone() {
             self.buffer.sel = r;

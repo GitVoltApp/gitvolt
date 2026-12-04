@@ -20,7 +20,7 @@ const ui = new URL('file://' + process.cwd() + '/');
 const read = (rel) => readFileSync(new URL(rel, ui));
 
 const registry = read('src/diff/shikiLanguages.ts').toString();
-const entries = [...registry.matchAll(/\{ id: '([^']+)', name: '(?:[^'\\]|\\.)*'(?:, aliases: \[([^\]]*)\])?, import: \(\) => (own\(import\('\.\/grammars\/([^']+)'\)\)|import\('shiki\/langs\/([^']+)\.mjs'\))/g)];
+const entries = [...registry.matchAll(/\{ id: '([^']+)', name: '(?:[^'\\]|\\.)*'(?:, aliases: \[([^\]]*)\])?, import: \(\) => (own\(import\('\.\/grammars\/([^']+)'(?:, \{ with: \{ type: 'json' \} \})?\)\)|import\('shiki\/langs\/([^']+)\.mjs'\))/g)];
 rmSync(new URL('grammars/', out), { recursive: true, force: true });
 mkdirSync(new URL('grammars/', out), { recursive: true });
 // Each language's module lists what Shiki loads with it: other languages, and internal grammars (Vue's

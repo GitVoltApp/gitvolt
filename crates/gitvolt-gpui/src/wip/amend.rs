@@ -145,7 +145,11 @@ impl GitVolt {
         self.sync_merge_drafts(repo, cx);
         let Some(tab) = self.tabs.iter().find(|t| t.id == repo) else { return };
         // The WIP row went with the operation: its message goes too, and the draft shows when the row's next there.
-        if tab.wip.stop.is_some() && tab.graph.as_ref().is_some_and(|g| !g.in_progress.contains_key(&tab.worktree)) {
+        // The WIP row's worktree: the stop may be in a linked one, not the one the tab shows.
+        if tab.wip.stop.is_some()
+            && let Some(w) = tab.wip_worktree()
+            && tab.graph.as_ref().is_some_and(|g| !g.in_progress.contains_key(w))
+        {
             if let Some(tab) = self.wip_tab_mut(repo) {
                 tab.wip.stop = None;
             }

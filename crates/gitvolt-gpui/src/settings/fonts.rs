@@ -293,6 +293,8 @@ pub(crate) struct FontPicker {
     cursor: usize,
     scroll: UniformListScrollHandle,
     return_to: Option<FocusHandle>,
+    /// Whether the page was scrolled, once, to make room under the button.
+    made_room: bool,
     _sub: Subscription,
 }
 
@@ -416,6 +418,7 @@ impl GitVolt {
             cursor,
             scroll: UniformListScrollHandle::new(),
             return_to,
+            made_room: false,
             _sub: sub,
         });
         cx.notify();
@@ -840,6 +843,25 @@ pub(crate) fn font_picker_overlay(
         Some(a) => place_list(edges(a), chrome, rows, ROW, avoid, (0., 0., vp.width.as_f32(), vp.height.as_f32())),
         None => (100., 100., rows),
     };
+    // Squeezed below the button, it first scrolls the page up to make room for five rows, as far as the preview stays
+    // in view; the next frame places it again.
+    if let (Some(a), Some(p)) = (anchor, this.settings_ui.font_picker.as_mut())
+        && !p.made_room
+    {
+        p.made_room = true;
+        let (a, want) = (edges(a), rows.min(5. * ROW));
+        if top >= a.3 && view < want {
+            let lack = a.3 + 4. + chrome + want + 8. - vp.height.as_f32();
+            let page = &this.settings_ui.scroll;
+            let keep = a.1.min(avoid.map_or(f32::INFINITY, |v| v.1)) - page.bounds().top().as_f32();
+            let by = lack.min(keep).max(0.);
+            if by > 0. {
+                let at = page.offset();
+                page.set_offset(point(at.x, (at.y - px(by)).max(-page.max_offset().y)));
+                cx.notify();
+            }
+        }
+    }
     let weak = cx.weak_entity();
     let base_font = this.base_font.clone();
     let default_name = role_of(role).1;

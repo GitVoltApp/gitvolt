@@ -104,10 +104,16 @@ impl GitVolt {
 
     /// A new tab on the Open Repository screen, after the active one.
     pub(crate) fn open_blank_tab(&mut self, cx: &mut Context<Self>) -> u32 {
+        let at = if self.tabs.is_empty() { 0 } else { (self.active + 1).min(self.tabs.len()) };
+        self.open_blank_tab_at(at, cx)
+    }
+
+    /// An Open tab at `at` in the strip, made the active one.
+    pub(crate) fn open_blank_tab_at(&mut self, at: usize, cx: &mut Context<Self>) -> u32 {
         let id = self.next_open_id();
         let mut tab = Tab::new(id, "Open repository".into(), cx);
         tab.open_screen = Some(Box::new(OpenScreen::new(id, cx)));
-        let at = if self.tabs.is_empty() { 0 } else { (self.active + 1).min(self.tabs.len()) };
+        let at = at.min(self.tabs.len());
         self.tabs.insert(at, tab);
         self.active = at;
         self.refresh_open_tabs(cx);

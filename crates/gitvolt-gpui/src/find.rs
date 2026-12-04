@@ -54,6 +54,8 @@ pub(crate) struct FindState {
     pub(crate) keep: Option<Rc<HashSet<usize>>>,
     /// Bumped by each query: an answer for an older one is dropped.
     seq: u64,
+    /// A typed query is on its way: it searches the new graph itself, so a reload doesn't run it again.
+    typing: bool,
     /// The open file's matches, and the current one.
     pub(crate) text_matches: Rc<Vec<TextMatch>>,
     pub(crate) text_index: Option<usize>,
@@ -86,6 +88,7 @@ impl FindState {
             message: None,
             keep: None,
             seq: 0,
+            typing: false,
             text_matches: Rc::new(Vec::new()),
             text_index: None,
             flags: FindFlags::default(),
@@ -104,6 +107,7 @@ impl FindState {
         self.message = None;
         self.keep = None;
         self.seq += 1;
+        self.typing = false;
         self.text_matches = Rc::new(Vec::new());
         self.text_index = None;
     }
@@ -249,6 +253,7 @@ impl GitVolt {
             self.find_in_file(cx);
             return;
         }
+        tab.find.typing = true;
         let timer = cx.background_executor().timer(DEBOUNCE);
         cx.spawn(async move |this, cx| {
             timer.await;
@@ -266,6 +271,7 @@ impl GitVolt {
         }
         let q = tab.find.query.trim().to_string();
         if q.is_empty() {
+            tab.find.typing = false;
             tab.find.matches.clear();
             tab.find.rows.clear();
             tab.find.index = None;
@@ -289,6 +295,7 @@ impl GitVolt {
             let Ok(Ok(found)) = text.await else {
                 this.update(cx, |this, cx| {
                     if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo).filter(|t| t.find.seq == seq) {
+                        tab.find.typing = false;
                         tab.find.message = Some("Search failed".into());
                         cx.notify();
                     }
@@ -298,6 +305,9 @@ impl GitVolt {
             };
             let found = ids(&found);
             this.update(cx, |this, cx| {
+                if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo).filter(|t| t.find.seq == seq) {
+                    tab.find.typing = false;
+                }
                 this.show_matches(repo, seq, &found, select, cx);
                 if with_paths {
                     if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo).filter(|t| t.find.seq == seq) {
@@ -338,6 +348,17 @@ impl GitVolt {
             .ok();
         })
         .detach();
+    }
+
+    /// The open query again, on a graph read anew (web: `rerunFind`): the matches follow it, the selection stays.
+    pub(crate) fn rerun_find(&mut self, repo: u32, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        if !tab.find.open || tab.find.query.trim().is_empty() || tab.find.typing {
+            return;
+        }
+        tab.find.seq += 1;
+        let seq = tab.find.seq;
+        self.run_find(repo, seq, false, cx);
     }
 
     /// The current match stays current if it's still one; otherwise the first becomes it.

@@ -211,9 +211,10 @@ fn font_pane(
         .into_any_element()
 }
 
-/// A press on a font pane's scrollbars.
+/// A press on a font pane's scrollbars; elsewhere, it ends a drag whose release came outside the pane.
 fn d_grab(d: &mut crate::diff::view::DiffState, i: usize, e: &MouseDownEvent) {
     let Some(m) = d.media.as_mut() else { return };
+    m.drag = None;
     let (my, mx) = m.max_scroll(i);
     let (w, h) = (m.pane_w(), m.stage.1);
     let (_, top) = (0., m.stage_origin.get());

@@ -136,10 +136,13 @@ impl GitVolt {
         self.open_restored(repo, cx);
         self.follow_to_wip(repo, cx);
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
-        let Some(path) = tab.open_after_wip.clone() else { return };
+        if tab.wip_worktree().is_some_and(|w| w != worktree) {
+            return;
+        }
+        // This read's: with the WIP row left meanwhile, a later read doesn't open it out of the blue.
+        let Some(path) = tab.open_after_wip.take() else { return };
         let Some(listed) = tab.files.as_ref().filter(|f| f.wip.is_some()) else { return };
         let file = listed.changes.iter().find(|c| c.path.as_ref() == path).cloned();
-        tab.open_after_wip = None;
         // Made to be typed into: a Markdown file in Source, a CSV or TSV file as text, whatever the picks are.
         if crate::md::files::is_markdown_path(&path) || crate::delimited::delimiter_of(&path).is_some() {
             crate::md::files::show_source_for(&path);
@@ -599,6 +602,7 @@ impl GitVolt {
     pub(crate) fn toggle_wip_all_files(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         tab.wip.all_files = !tab.wip.all_files;
+        tab.wip.all_files_error = None;
         tab.all_files_restore = None;
         let (repo, on) = (tab.id, tab.wip.all_files);
         if on {
@@ -612,7 +616,7 @@ impl GitVolt {
         cx.notify();
     }
 
-    fn read_worktree_paths(&mut self, repo: u32, cx: &mut Context<Self>) {
+    pub(crate) fn read_worktree_paths(&mut self, repo: u32, cx: &mut Context<Self>) {
         let Some(worktree) = self.tabs.iter().find(|t| t.id == repo).and_then(|t| t.wip_worktree()).map(str::to_string)
         else {
             return;
@@ -629,24 +633,26 @@ impl GitVolt {
             this.update(cx, |this, cx| {
                 let path = this.wip_tab_mut(repo).map(|t| t.repo_path.clone()).unwrap_or_default();
                 let memory = this.folder_memory.get(&path).cloned();
-                let Some(files) = this.wip_tab_mut(repo).and_then(|t| t.files.as_mut()) else { return };
-                match result {
-                    Ok(Ok(v)) => {
-                        if let Some(w) = files.wip.as_mut() {
-                            w.all_paths = Some(
-                                v.as_array()
-                                    .map_or(&[][..], Vec::as_slice)
-                                    .iter()
-                                    .filter_map(|p| p.as_str().map(str::to_string))
-                                    .collect(),
-                            );
-                        }
-                        files.rebuild();
-                        files.recall_folders(memory.as_ref());
-                        this.take_reveal(repo);
+                let Some(tab) = this.wip_tab_mut(repo) else { return };
+                tab.wip.all_files_error = match &result {
+                    Ok(Err(e)) => Some(e.message.clone().into()),
+                    Err(e) => Some(e.to_string().into()),
+                    Ok(Ok(_)) => None,
+                };
+                let Some(files) = tab.files.as_mut() else { return };
+                if let Ok(Ok(v)) = result {
+                    if let Some(w) = files.wip.as_mut() {
+                        w.all_paths = Some(
+                            v.as_array()
+                                .map_or(&[][..], Vec::as_slice)
+                                .iter()
+                                .filter_map(|p| p.as_str().map(str::to_string))
+                                .collect(),
+                        );
                     }
-                    Ok(Err(e)) => this.show_toast(format!("Couldn't list all files: {}", e.message), cx),
-                    Err(e) => this.show_toast(format!("Couldn't list all files: {e}"), cx),
+                    files.rebuild();
+                    files.recall_folders(memory.as_ref());
+                    this.take_reveal(repo);
                 }
                 cx.notify();
             })

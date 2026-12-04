@@ -116,6 +116,17 @@ fn folders_of_the_same_name_collapse_section_by_section() {
 }
 
 #[test]
+fn collapse_all_folds_its_own_sections_folders() {
+    let mut f = Files::wip("/w".into(), &payload(&[("src/a", "M"), ("lib/b", "M")]), &payload(&[("doc/c", "M")]));
+    assert!(f.all_expanded(Some(Which::Unstaged)) && f.all_expanded(Some(Which::Staged)));
+    f.toggle_all_in(Some(Which::Unstaged));
+    assert!(!f.all_expanded(Some(Which::Unstaged)), "Unstaged reads Expand all");
+    assert!(f.all_expanded(Some(Which::Staged)), "Staged's folders stay open, and its button reads Collapse all");
+    f.toggle_all_in(Some(Which::Unstaged));
+    assert!(f.collapsed.is_empty());
+}
+
+#[test]
 fn the_arrows_run_on_through_the_sections_skipping_a_collapsed_one() {
     let mut f = lists();
     let order = |f: &Files| {
