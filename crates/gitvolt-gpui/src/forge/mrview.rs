@@ -238,6 +238,7 @@ impl GitVolt {
         t.create = None;
         t.forge.open_mr = Some(number);
         t.mr_views.entry(number).or_default();
+        self.flyout_kb = None;
         // A beat of grace: arrowing down the sidebar's list opens each row in turn; only the one it rests on loads.
         let weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
@@ -269,7 +270,9 @@ impl GitVolt {
             ui.bodies.clear();
             ui.picker = None;
             ui.reaction_picker = None;
+            ui.note_edit.clear();
         }
+        self.flyout_kb = None;
         self.mr_release_compare_ref(tab, cx);
         self.mr_focus.give_back = true;
         cx.notify();
@@ -714,7 +717,8 @@ pub(crate) fn mr_flyout(
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(move |v, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
-                    v.mr_escape(tab, number, window, cx);
+                    let ring = v.flyout_kb.clone();
+                    v.mr_escape(tab, number, ring.as_deref(), window, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -813,9 +817,27 @@ impl GitVolt {
     }
 
     /// Esc: an open form or popup first, else the view; docked, the view's a pane, and Esc closes it only from inside (it's here).
-    pub(crate) fn mr_escape(&mut self, tab: u32, number: u64, _window: &mut Window, cx: &mut Context<Self>) {
+    /// `ring`: the control Tab's ring was on.
+    pub(crate) fn mr_escape(
+        &mut self,
+        tab: u32,
+        number: u64,
+        ring: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(ui) = self.mr_ui(tab, number) {
             if ui.reaction_picker.take().is_some() || ui.picker.take().is_some() {
+                cx.notify();
+                return;
+            }
+            // Esc in a comment's edit (its field, or Tab's ring on its Cancel or Save) cancels it (`NoteEditor`'s).
+            let editing = ui.note_edit.iter().find_map(|(id, f)| {
+                let ringed = ring.is_some_and(|k| k.starts_with(&format!("mr-note:{id}:")));
+                (ringed || f.read(cx).has_focus(window, cx)).then(|| id.clone())
+            });
+            if let Some(id) = editing {
+                ui.note_edit.remove(&id);
                 cx.notify();
                 return;
             }
@@ -847,6 +869,34 @@ mod tests {
                 assert_eq!(v.tabs[0].forge.signed_refreshed_at, Some(1_000));
                 v.mr_refresh_signed(1, 62_000, cx);
                 assert_eq!(v.tabs[0].forge.signed_refreshed_at, Some(62_000));
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn esc_in_a_comments_edit_cancels_it_and_a_close_takes_the_ring_and_the_edits(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut vcx, |v, window, cx| {
+                let edit = FieldKey::NoteEdit("n1".into());
+                let editing = |v: &GitVolt| !v.tabs[0].mr_views[&7].note_edit.is_empty();
+                v.tabs[0].forge.kind = Some(ForgeKind::GitHub);
+                v.tabs[0].forge.open_mr = Some(7);
+                v.tabs[0].mr_views.insert(7, Default::default());
+                let field = v.mr_field(1, 7, edit.clone(), cx).expect("its field");
+                field.update(cx, |f, cx| f.focus(window, cx));
+                v.mr_escape(1, 7, None, window, cx);
+                assert!(!editing(v), "Esc in its field cancels the edit");
+                assert_eq!(v.tabs[0].forge.open_mr, Some(7), "and leaves the view");
+                v.mr_field(1, 7, edit.clone(), cx);
+                window.focus(&v.focus, cx);
+                v.mr_escape(1, 7, Some("mr-note:n1:save"), window, cx);
+                assert!(!editing(v), "so does Tab's ring on its Save");
+                v.mr_field(1, 7, edit.clone(), cx);
+                v.flyout_kb = Some("mr-close".into());
+                v.forge_close_mr(1, cx);
+                assert_eq!(v.flyout_kb, None, "the ring goes with the view");
+                assert!(!editing(v), "and so does the edit");
             })
             .unwrap();
     }

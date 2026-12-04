@@ -429,6 +429,30 @@ pub(crate) fn continue_button(op: &Operation, summary: &str, description: &str) 
     }
 }
 
+/// One of the box's controls as the web's `<button>`: a Tab stop (by `key`) that a click, Enter or Space runs, ringed while
+/// the keyboard has it. A blocked one is no stop.
+fn stop(
+    tab: &Tab,
+    key: &'static str,
+    el: Stateful<Div>,
+    enabled: bool,
+    run: impl Fn(&mut GitVolt, &mut Window, &mut Context<GitVolt>) + 'static,
+    window: &Window,
+    cx: &mut Context<GitVolt>,
+) -> Stateful<Div> {
+    if !enabled {
+        return el;
+    }
+    let focus = tab.stop(key, cx);
+    let run = std::rc::Rc::new(run);
+    let (r, weak) = (run.clone(), cx.weak_entity());
+    let el = el.on_click(cx.listener(move |this, _, window, cx| r(this, window, cx)));
+    let el = crate::ui::controls::tabbable_bare(el, &focus, move |window, cx| {
+        weak.update(cx, |this, cx| run(this, window, cx)).ok();
+    });
+    crate::settings::frame::focus_ring(el, &focus, 4., window)
+}
+
 fn button_base(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id)
@@ -598,7 +622,13 @@ pub(crate) fn message_fields_sized(
 
 /// Above the Commit button, in a fork, while the worktree is on a trunk branch: Create branch…, or Dismiss,
 /// remembered for the repository (web: `ForkTrunkNotice`).
-fn fork_trunk_notice(v: &GitVolt, tab: &Tab, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+fn fork_trunk_notice(
+    v: &GitVolt,
+    tab: &Tab,
+    commit: Option<FocusHandle>,
+    window: &Window,
+    cx: &mut Context<GitVolt>,
+) -> Option<AnyElement> {
     let g = tab.graph.as_ref()?;
     let fork = g.fork.as_ref()?;
     let worktree = tab.wip_worktree()?;
@@ -651,29 +681,47 @@ fn fork_trunk_notice(v: &GitVolt, tab: &Tab, cx: &mut Context<GitVolt>) -> Optio
                         ),
                         crate::ui::anchor(
                             "fork-create-branch",
-                            action("fork-create-branch")
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                            stop(
+                                tab,
+                                "fork-create-branch",
+                                action("fork-create-branch")
+                                    .child(icon("git-branch-plus", 12., theme::blue()))
+                                    .child("Create branch…"),
+                                true,
+                                move |this, window, cx| {
                                     this.create_branch_at(head.clone(), None, window, cx);
                                     if let Some(ed) = this.tabs.get_mut(this.active).and_then(|t| t.row_editor.as_mut())
                                     {
                                         ed.back_to_wip = true;
                                     }
-                                }))
-                                .child(icon("git-branch-plus", 12., theme::blue()))
-                                .child("Create branch…"),
+                                },
+                                window,
+                                cx,
+                            ),
                         ),
                     ))
                     .child(crate::ui::tooltip::tip(
                         "Don't show this again for this repository",
-                        action("fork-dismiss")
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                        stop(
+                            tab,
+                            "fork-dismiss",
+                            action("fork-dismiss").child("Dismiss"),
+                            true,
+                            move |this, _, cx| {
                                 this.update_repo(
                                     &path,
                                     |rs| rs["forkTrunkNoticeDismissed"] = serde_json::json!(true),
                                     cx,
                                 );
-                            }))
-                            .child("Dismiss"),
+                                // The notice goes with the keyboard on it: Commit takes it (web: `.commit-button`).
+                                if let Some(f) = &commit {
+                                    this.focus_next_frame = Some(f.clone());
+                                }
+                                cx.notify();
+                            },
+                            window,
+                            cx,
+                        ),
                     )),
             )
             .into_any_element(),
@@ -710,19 +758,20 @@ pub(crate) fn commit_box(
     let can_amend = head.is_some() && !committing;
     let shows_amend = operation.is_none() || state.edit_moved || (state.edit_staged && state.made_commits);
     let amend = shows_amend.then(|| {
+        let el = div()
+            .id("commit-amend")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .text_color(theme::text_secondary())
+            .when(can_amend, |d| d.cursor_pointer())
+            .when(!can_amend, |d| d.opacity(0.5))
+            .child(crate::ui::controls::check_box(amend_on, 13.).mt_0().ml(px(4.)).mr(px(3.)))
+            .child("Amend");
         tip(
             "Amend the previous commit",
-            div()
-                .id("commit-amend")
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(4.))
-                .text_color(theme::text_secondary())
-                .when(can_amend, |d| d.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.toggle_amend(cx))))
-                .when(!can_amend, |d| d.opacity(0.5))
-                .child(crate::ui::controls::check_box(amend_on, 13.).mt_0().ml(px(4.)).mr(px(3.)))
-                .child("Amend"),
+            stop(tab, "commit-amend", el, can_amend, |this, _, cx| this.toggle_amend(cx), window, cx),
         )
     });
     let identity = match &tab.wip.identity {
@@ -774,12 +823,19 @@ pub(crate) fn commit_box(
         tooltip,
         crate::ui::anchor(
             "commit-button",
-            positive("commit-button", label, blocked)
-                .w_full()
-                .min_h(px(30.))
-                .py(px(6.))
-                .when(committing, |d| d.child(spinner("commit-spin", 13., theme::text_secondary())))
-                .when(!blocked, |d| d.on_click(cx.listener(|this, _, _, cx| this.submit_commit(cx)))),
+            stop(
+                tab,
+                "commit-button",
+                positive("commit-button", label, blocked)
+                    .w_full()
+                    .min_h(px(30.))
+                    .py(px(6.))
+                    .when(committing, |d| d.child(spinner("commit-spin", 13., theme::text_secondary()))),
+                !blocked,
+                |this, _, cx| this.submit_commit(cx),
+                window,
+                cx,
+            ),
         ),
     );
     let status = operation.as_ref().map(|op| {
@@ -813,7 +869,8 @@ pub(crate) fn commit_box(
     });
     let op_actions =
         operation.as_ref().map(|op| operation_actions(tab, op, &state, committing || integrating, window, cx));
-    let notice = operation.is_none().then(|| fork_trunk_notice(v, tab, cx)).flatten();
+    let commit_stop = (!blocked).then(|| tab.stop("commit-button", cx));
+    let notice = operation.is_none().then(|| fork_trunk_notice(v, tab, commit_stop, window, cx)).flatten();
     let still = tab.wip.committing_since.filter(|at| at.elapsed() >= STILL_WORKING).map(|_| {
         let op = v.ops.user_write().map(|o| o.op);
         div()
@@ -828,14 +885,21 @@ pub(crate) fn commit_box(
             .when_some(op, |d, op| {
                 d.child(tip(
                     "Stop it: nothing is lost, and a rebase stays paused where it was",
-                    div()
-                        .id("commit-still-cancel")
-                        .ml_auto()
-                        .text_color(theme::blue())
-                        .cursor_pointer()
-                        .hover(|d| d.underline())
-                        .on_click(cx.listener(move |this, _, _, cx| this.cancel_op(op, cx)))
-                        .child("Cancel"),
+                    stop(
+                        tab,
+                        "commit-still-cancel",
+                        div()
+                            .id("commit-still-cancel")
+                            .ml_auto()
+                            .text_color(theme::blue())
+                            .cursor_pointer()
+                            .hover(|d| d.underline())
+                            .child("Cancel"),
+                        true,
+                        move |this, _, cx| this.cancel_op(op, cx),
+                        window,
+                        cx,
+                    ),
                 ))
             })
     });
@@ -920,11 +984,17 @@ fn operation_actions(
         let off = blocked || reason.is_some();
         tip(
             reason.unwrap_or(tip_text),
-            positive("op-continue", "Continue rebase", off).flex_1().when(!off, |d| {
-                d.on_click(cx.listener(move |this, _, _, cx| {
+            stop(
+                tab,
+                "op-continue",
+                positive("op-continue", "Continue rebase", off).flex_1(),
+                !off,
+                move |this, _, cx| {
                     this.operation_control(OpName::Rebase, "continue", message.clone(), Origin::None, cx)
-                }))
-            }),
+                },
+                window,
+                cx,
+            ),
         )
         .key("op-continue-at")
     });
@@ -940,11 +1010,15 @@ fn operation_actions(
             } else {
                 format!("Drop this commit's {name} and go on")
             },
-            neutral("op-skip", "Skip", blocked).flex_1().when(!blocked, |d| {
-                d.on_click(
-                    cx.listener(move |this, _, _, cx| this.operation_control(kind, "skip", None, Origin::None, cx)),
-                )
-            }),
+            stop(
+                tab,
+                "op-skip",
+                neutral("op-skip", "Skip", blocked).flex_1(),
+                !blocked,
+                move |this, _, cx| this.operation_control(kind, "skip", None, Origin::None, cx),
+                window,
+                cx,
+            ),
         )
         .key("op-skip-at")
     });
@@ -960,8 +1034,12 @@ fn operation_actions(
     let repo = tab.id;
     let abort = tip(
         abort_tip,
-        danger("op-abort", format!("Abort {name}"), blocked).flex_1().when(!blocked, |d| {
-            d.on_click(cx.listener(move |this, _, window, cx| {
+        stop(
+            tab,
+            "op-abort",
+            danger("op-abort", format!("Abort {name}"), blocked).flex_1(),
+            !blocked,
+            move |this, window, cx| {
                 let mut req =
                     ArmRequest::danger(arm_label.clone(), format!("Abort the {name}?"), format!("Abort {name}"));
                 req.body = body.clone().into();
@@ -980,8 +1058,10 @@ fn operation_actions(
                     window,
                     cx,
                 );
-            }))
-        }),
+            },
+            window,
+            cx,
+        ),
     )
     .key("op-abort-at");
     Some(crate::ui::anchor(

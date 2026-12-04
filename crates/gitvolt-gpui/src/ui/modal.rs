@@ -703,12 +703,14 @@ mod tests {
             prompt(req, move |a, _, _| log.borrow_mut().push(a), window, cx);
         });
         cx.run_until_parked();
-        cx.simulate_keystrokes("tab space");
+        cx.simulate_keystrokes("tab");
+        crate::ui::controls::press_space(&mut cx);
         cx.run_until_parked();
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert!(got.borrow().is_empty(), "Enter on the checkbox toggles it: Space and Enter both did");
-        cx.simulate_keystrokes("space tab tab enter");
+        crate::ui::controls::press_space(&mut cx);
+        cx.simulate_keystrokes("tab tab enter");
         cx.run_until_parked();
         assert_eq!(*got.borrow(), [Some(PromptAnswer { value: "a".into(), checked: false })]);
     }
@@ -730,7 +732,9 @@ mod tests {
             prompt(req, move |a, _, _| log.borrow_mut().push(a), window, cx);
         });
         cx.run_until_parked();
-        cx.simulate_keystrokes("tab space secondary-enter");
+        cx.simulate_keystrokes("tab");
+        crate::ui::controls::press_space(&mut cx);
+        cx.simulate_keystrokes("secondary-enter");
         cx.run_until_parked();
         assert_eq!(*got.borrow(), [Some(PromptAnswer { value: "a".into(), checked: false })]);
         assert!(!cx.update(|_, cx| is_open("prompt", cx)));

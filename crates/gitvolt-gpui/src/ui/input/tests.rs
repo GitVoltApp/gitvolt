@@ -231,6 +231,40 @@ fn a_read_only_field_selects_and_copies_but_takes_no_edit(cx: &mut TestAppContex
     assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("1.0"));
 }
 
+#[gpui::test]
+fn a_read_only_fields_cut_leaves_the_clipboard(cx: &mut TestAppContext) {
+    let (view, mut cx) = host(cx, false);
+    view.update(&mut cx, |h, cx| {
+        h.input.update(cx, |i, cx| {
+            i.set_text("1.0", cx);
+            i.set_read_only(true);
+        })
+    });
+    cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+    cx.simulate_keystrokes("ctrl-a ctrl-x");
+    assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("before"));
+}
+
+#[gpui::test]
+fn a_disabled_field_is_no_tab_stop_and_doesnt_submit(cx: &mut TestAppContext) {
+    let (view, mut cx) = host(cx, false);
+    view.update(&mut cx, |h, cx| h.input.update(cx, |i, cx| i.set_disabled(true, cx)));
+    cx.simulate_keystrokes("enter ctrl-enter");
+    assert!(view.read_with(&cx, |h, _| h.events.iter().all(|e| !matches!(e, InputEvent::Submit { .. }))));
+    let focus = view.read_with(&cx, |h, cx| h.input.read(cx).focus.clone());
+    let reached = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.blur(cx);
+            window.focus_next(cx);
+            focus.is_focused(window)
+        })
+    };
+    assert!(!reached(&mut cx), "Tab passes it");
+    view.update(&mut cx, |h, cx| h.input.update(cx, |i, cx| i.set_disabled(false, cx)));
+    cx.run_until_parked();
+    assert!(reached(&mut cx), "a stop again");
+}
+
 /// The string-based moves the rope's replaced, as they were.
 mod by_string {
     use unicode_segmentation::UnicodeSegmentation;

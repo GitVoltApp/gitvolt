@@ -201,7 +201,7 @@ fn head_button(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
 }
 
 /// The section header's stale note, refresh and filter.
-pub(crate) fn head_actions(tab: &Tab, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
+pub(crate) fn head_actions(tab: &Tab, window: &Window, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
     let Some(kind) = tab.forge.kind else { return Vec::new() };
     let mut out = Vec::new();
     if let Some(text) = stale_text(&tab.forge, now_ms()) {
@@ -236,28 +236,30 @@ pub(crate) fn head_actions(tab: &Tab, cx: &mut Context<GitVolt>) -> Vec<AnyEleme
     let current = FILTERS.iter().find(|x| x.0 == filter).map_or("All", |x| x.2);
     let label = format!("Filter {}: {current}", mr_section_label(kind).to_lowercase());
     let key = "mr-filter";
-    out.push(
-        tip(
-            label,
-            crate::ui::anchor(
-                key,
-                head_button(key, filter != MrFilter::All)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            let rows = this.mr_filter_rows(id, &cx.weak_entity());
-                            menu::open_below(key, rows, Default::default(), window, cx);
-                        }),
-                    )
-                    .child(icon(
-                        "list-filter",
-                        13.,
-                        if filter == MrFilter::All { theme::text_secondary() } else { theme::text_selected() },
-                    )),
-            ),
+    let button = head_button(key, filter != MrFilter::All)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                let rows = this.mr_filter_rows(id, &cx.weak_entity());
+                menu::open_below(key, rows, Default::default(), window, cx);
+            }),
         )
-        .into_any_element(),
+        .child(icon(
+            "list-filter",
+            13.,
+            if filter == MrFilter::All { theme::text_secondary() } else { theme::text_selected() },
+        ));
+    // A Tab stop, as the web's `<button>`: Enter or Space drops the menu.
+    let focus = tab.stop(key, cx);
+    let weak = cx.weak_entity();
+    let button = crate::ui::controls::tabbable_bare(button, &focus, move |window, cx| {
+        let Some(rows) = weak.upgrade().map(|v| v.read(cx).mr_filter_rows(id, &weak)) else { return };
+        menu::open_below(key, rows, Default::default(), window, cx);
+    });
+    out.push(
+        tip(label, crate::ui::anchor(key, crate::settings::frame::focus_ring(button, &focus, 3., window)))
+            .into_any_element(),
     );
     out
 }

@@ -472,28 +472,52 @@ impl GitVolt {
         });
         let view = input.clone();
         let s3 = submit.clone();
+        // The swatches and the buttons are Tab stops, as the web's buttons: Enter or Space presses one.
+        let stops: Rc<Vec<FocusHandle>> =
+            Rc::new((0..COLORS.len() + 2).map(|_| cx.focus_handle().tab_stop(true)).collect());
         let mut m = Modal::new(ID, move |window, cx| {
+            let keyed = |f: &FocusHandle| f.is_focused(window) && window.last_input_was_keyboard();
             let mut swatches = div().flex().gap(px(8.));
-            for c in COLORS {
+            for (k, c) in COLORS.into_iter().enumerate() {
                 let (on, col) = (*color.borrow() == c, color.clone());
+                let pick = move |_: &mut Window, cx: &mut App| {
+                    *col.borrow_mut() = c.to_string();
+                    cx.refresh_windows();
+                };
+                let pick = Rc::new(pick);
+                let p2 = pick.clone();
+                let swatch = div()
+                    .id(c)
+                    .role(Role::RadioButton)
+                    .aria_label(c)
+                    .relative()
+                    .size(px(22.))
+                    .rounded_full()
+                    .bg(theme::Col::parse(c).map_or(theme::blue(), theme::Col::hsla))
+                    .border_2()
+                    .border_color(if on { theme::text_selected() } else { transparent_black() })
+                    .cursor_pointer()
+                    .on_click(move |_, window, cx| pick(window, cx))
+                    // `:focus-visible`: 2 px, 3 px off it.
+                    .when(keyed(&stops[k]), |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(-5.))
+                                .left(px(-5.))
+                                .size(px(32.))
+                                .rounded_full()
+                                .border_2()
+                                .border_color(theme::focus_outline()),
+                        )
+                    });
                 swatches = swatches.child(crate::ui::anchor(
                     format!("profile-color:{c}"),
-                    div()
-                        .id(c)
-                        .size(px(22.))
-                        .rounded_full()
-                        .bg(theme::Col::parse(c).map_or(theme::blue(), theme::Col::hsla))
-                        .border_2()
-                        .border_color(if on { theme::text_selected() } else { transparent_black() })
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| {
-                            *col.borrow_mut() = c.to_string();
-                            cx.refresh_windows();
-                        }),
+                    controls::tabbable_bare(swatch, &stops[k], move |window, cx| p2(window, cx)),
                 ));
             }
+            let (s, s4) = (submit.clone(), submit.clone());
             let focused = view.read(cx).is_focused(window);
-            let s = submit.clone();
             div()
                 .flex()
                 .flex_col()
@@ -525,18 +549,26 @@ impl GitVolt {
                     modal::actions_row()
                         .child(crate::ui::anchor(
                             "profile-cancel",
-                            controls::button("profile-cancel", "Cancel", controls::ButtonKind::Plain, true)
-                                .on_click(|_, window, cx| modal::close(ID, window, cx)),
+                            controls::tabbable(
+                                controls::button("profile-cancel", "Cancel", controls::ButtonKind::Plain, true)
+                                    .on_click(|_, window, cx| modal::close(ID, window, cx)),
+                                &stops[COLORS.len()],
+                                |window, cx| modal::close(ID, window, cx),
+                            ),
                         ))
                         .child(crate::ui::anchor(
                             "profile-save",
-                            controls::button(
-                                "profile-save",
-                                if new { "Create" } else { "Save" },
-                                controls::ButtonKind::Primary,
-                                true,
-                            )
-                            .on_click(move |_, window, cx| s(window, cx)),
+                            controls::tabbable(
+                                controls::button(
+                                    "profile-save",
+                                    if new { "Create" } else { "Save" },
+                                    controls::ButtonKind::Primary,
+                                    true,
+                                )
+                                .on_click(move |_, window, cx| s(window, cx)),
+                                &stops[COLORS.len() + 1],
+                                move |window, cx| s4(window, cx),
+                            ),
                         )),
                 )
                 .into_any_element()

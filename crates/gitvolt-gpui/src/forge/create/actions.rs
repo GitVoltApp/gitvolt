@@ -78,6 +78,8 @@ impl GitVolt {
         });
         let (remote, project, error) = (t.forge.remote.clone(), t.forge.project.clone(), t.forge.error.clone());
         t.forge.open_mr = None;
+        // Tab's ring belongs to the flyout it was in: a new one starts without it.
+        self.flyout_kb = None;
         let problem = match (&remote, &project) {
             (None, _) => Some(NO_FORGE.to_string()),
             (_, None) => Some(error.unwrap_or_else(|| NO_FORGE.to_string())),
@@ -482,6 +484,7 @@ impl GitVolt {
 
     pub(crate) fn forge_close_create(&mut self, tab: u32, cx: &mut Context<Self>) {
         self.create_flush();
+        self.flyout_kb = None;
         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) {
             t.create = None;
         }
@@ -561,6 +564,7 @@ impl GitVolt {
                         v.save_layout();
                         if here && let Some(t) = v.tabs.iter_mut().find(|t| t.id == tab) {
                             t.create = None;
+                            v.flyout_kb = None;
                         }
                         v.create_show_outcome(
                             tab,

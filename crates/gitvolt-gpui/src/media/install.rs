@@ -117,19 +117,63 @@ fn check_again(cx: &mut App) {
     .detach();
 }
 
+/// The advice's actions, in their order: Copy (its command) or its link, then Check again.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum AdviceAction {
+    Copy,
+    Link,
+    Check,
+}
+
+/// What this system's advice offers.
+pub(crate) fn advice_actions() -> Vec<AdviceAction> {
+    let a = advice();
+    let mut out = Vec::new();
+    if a.command.is_some() {
+        out.push(AdviceAction::Copy);
+    }
+    if a.link.is_some() {
+        out.push(AdviceAction::Link);
+    }
+    out.push(AdviceAction::Check);
+    out
+}
+
+/// One of them, as its click does.
+pub(crate) fn run_advice(action: AdviceAction, cx: &mut App) {
+    let a = advice();
+    match action {
+        AdviceAction::Copy => {
+            if let Some(command) = a.command {
+                cx.write_to_clipboard(ClipboardItem::new_string(command.to_string()));
+                crate::ui::toast::show("Copied", cx);
+            }
+        }
+        AdviceAction::Link => {
+            if let Some((_, url)) = a.link {
+                cx.open_url(url);
+            }
+        }
+        AdviceAction::Check => check_again(cx),
+    }
+}
+
 /// The advice as a line under a video's note: its text, the command with Copy or the link, and Check again. `id` keeps
-/// two apart.
-pub(crate) fn advice_line(id: SharedString) -> AnyElement {
+/// two apart; `ring`: the action the keyboard's on, in a view that keeps its own (a Markdown body's).
+pub(crate) fn advice_line(id: SharedString, ring: Option<AdviceAction>) -> AnyElement {
     SHOWN.store(FRAME.load(Ordering::Relaxed), Ordering::Relaxed);
     let a = advice();
-    let link = |key: &str, label: &'static str| {
+    let link = |key: &str, label: &'static str, action: AdviceAction| {
         div()
             .id(SharedString::from(format!("{id}-{key}")))
+            .relative()
             .flex_none()
             .text_color(theme::blue())
             .cursor_pointer()
             .hover(|d| d.underline())
+            .on_click(move |_, _, cx| run_advice(action, cx))
             .child(label)
+            .when(ring == Some(action), |d| d.child(crate::ui::controls::key_ring(2.)))
     };
     // Its sentence wraps in a column of its own, its command or link and Check again under it.
     let actions = div()
@@ -151,17 +195,11 @@ pub(crate) fn advice_line(id: SharedString) -> AnyElement {
                     .text_color(theme::text_secondary())
                     .child(command),
             )
-            .child(link("copy", "Copy").on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(command.to_string()));
-                crate::ui::toast::show("Copied", cx);
-            }))
+            .child(link("copy", "Copy", AdviceAction::Copy))
         })
-        .when_some(a.link, |d, (label, url)| d.child(link("link", label).on_click(move |_, _, cx| cx.open_url(url))))
+        .when_some(a.link, |d, (label, _)| d.child(link("link", label, AdviceAction::Link)))
         // Anchored, so a script can press it (`clickon <id>-check`).
-        .child(crate::ui::anchor(
-            format!("{id}-check"),
-            link("check", "Check again").on_click(|_, _, cx| check_again(cx)),
-        ));
+        .child(crate::ui::anchor(format!("{id}-check"), link("check", "Check again", AdviceAction::Check)));
     div()
         .flex()
         .flex_col()

@@ -1,7 +1,7 @@
 //! The mouse and the keyboard: press, drag-select and release, the wheel, focus keys, and the link's context menu.
 
 use super::hit::Hit;
-use super::{BAR, Doc, Drag, Focus, MdEvent, MdState, MdView, SlotState};
+use super::{BAR, Doc, Drag, Focus, MdEvent, MdState, MdView, SlotState, focus};
 use crate::md::boxes::{BoxKind, BoxNode, Item, LinkSrc};
 use crate::md::links::{ImageSource, LinkTarget, MdContext, browser_url_for, link_tooltip};
 use crate::ui::menu::MenuRow;
@@ -102,17 +102,7 @@ impl MdView {
             self.copy_code(index, cx);
         } else if hit.load {
             if let Some(slot) = hit.slot {
-                let st = self.state.borrow();
-                let url = st.doc.as_ref().and_then(|d| d.slots.get(slot as usize)).and_then(|s| match &s.source {
-                    ImageSource::Remote { url, .. } | ImageSource::Forge { url } => Some(url.clone()),
-                    _ => None,
-                });
-                if let Some(u) = url {
-                    super::consent(u);
-                }
-                drop(st);
-                self.set_slot(slot, SlotState::Loading, cx);
-                self.load_image(slot, true, cx);
+                self.load_asked(slot, cx);
             }
         } else if let Some(link) = hit.link {
             self.activate(link, e.modifiers, cx);
@@ -288,27 +278,60 @@ impl MdView {
         }
     }
 
+    /// Load image/video from <host>: its host allowed, and it loads. Whether the slot was asking.
+    fn load_asked(&mut self, slot: u32, cx: &mut Context<Self>) -> bool {
+        let st = self.state.borrow();
+        let Some(s) = st.doc.as_ref().and_then(|d| d.slots.get(slot as usize)) else { return false };
+        if !matches!(s.state, SlotState::Ask { .. }) {
+            return false;
+        }
+        if let ImageSource::Remote { url, .. } | ImageSource::Forge { url } = &s.source {
+            super::consent(url.clone());
+        }
+        drop(st);
+        self.set_slot(slot, SlotState::Loading, cx);
+        self.load_image(slot, true, cx);
+        true
+    }
+
     /// Tab and Shift+Tab, among what's focusable; Enter or Space on it.
     fn move_focus(&mut self, back: bool, cx: &mut Context<Self>) -> bool {
         let mut st = self.state.borrow_mut();
         let Some(d) = st.doc.as_ref() else { return false };
-        if d.focusables.is_empty() {
+        // The stops as the slots stand now, each with the walk's place it comes from.
+        let stops: Vec<(Focus, usize, usize)> = d
+            .focusables
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &(f, offset))| {
+                let here = match f {
+                    Focus::Image(s) => d.slots.get(s as usize).map_or(Vec::new(), |slot| focus::slot_stops(s, slot)),
+                    f => vec![f],
+                };
+                here.into_iter().map(move |f| (f, offset, i))
+            })
+            .collect();
+        if stops.is_empty() {
             return false;
         }
-        let at = st.focused.and_then(|f| d.focusables.iter().position(|(x, _)| *x == f));
-        let next = match (at, back) {
-            (None, false) => 0,
-            (None, true) => d.focusables.len() - 1,
-            (Some(i), false) if i + 1 < d.focusables.len() => i + 1,
-            (Some(i), true) if i > 0 => i - 1,
-            _ => {
-                st.focused = None;
-                drop(st);
-                cx.notify();
-                return false;
-            }
+        // The keyboard's stop; one gone (a picture loading since) goes on from its place.
+        let at = st.focused.and_then(|f| stops.iter().position(|(x, _, _)| *x == f));
+        let from = st.focused.and_then(|f| d.focusables.iter().position(|(x, _)| *x == focus::owner(f)));
+        let next = match (at, from, back) {
+            (Some(i), _, false) => Some(i + 1).filter(|n| *n < stops.len()),
+            (Some(i), _, true) => i.checked_sub(1),
+            (None, Some(b), false) => stops.iter().position(|s| s.2 > b),
+            (None, Some(b), true) => stops.iter().rposition(|s| s.2 < b),
+            (None, None, false) => Some(0),
+            (None, None, true) => Some(stops.len() - 1),
         };
-        let (f, offset) = d.focusables[next];
+        let Some(next) = next else {
+            st.focused = None;
+            drop(st);
+            cx.notify();
+            return false;
+        };
+        let (f, offset, _) = stops[next];
         st.focused = Some(f);
         if let Some(d) = st.doc.as_ref()
             && let Some((_, y)) = MdState::y_of_offset(d, offset)
@@ -328,10 +351,16 @@ impl MdView {
         match f {
             Some(Focus::Link(l)) => self.activate(l, modifiers, cx),
             Some(Focus::Image(s)) => {
-                if !self.activate_video(s, cx) {
+                if !self.load_asked(s, cx) && !self.activate_video(s, cx) {
                     self.open_slot(s, modifiers, window, cx);
                 }
             }
+            Some(Focus::Browser(s)) => {
+                if let Some(url) = self.slot_url(s) {
+                    self.open_external(url, cx);
+                }
+            }
+            Some(Focus::Advice(_, a)) => crate::media::install::run_advice(a, cx),
             Some(Focus::Summary(id)) => self.toggle_details(id, cx),
             Some(Focus::Copy(i)) => self.copy_code(i, cx),
             None => return false,

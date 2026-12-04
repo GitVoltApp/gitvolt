@@ -54,10 +54,14 @@ impl GitVolt {
         if self.flyout_open() {
             let Some(area) = ui.anchor("flyout-frame") else { return Vec::new() };
             // What's in the frame, and only what's a control: not its head's title, not the frame itself.
+            let list = ui.anchor(crate::forge::mrview::header::COMMIT_LIST);
             let all: Vec<(String, Bounds<Pixels>)> = ui
                 .anchors_starting(&["mr-", "create-", "fork-", "side:"])
                 .into_iter()
-                .filter(|(k, _)| !k.starts_with("side:"))
+                .filter(|(k, b)| {
+                    !k.starts_with("side:")
+                        && !(k.starts_with("mr-commit:") && list.is_none_or(|l| !l.contains(&b.center())))
+                })
                 .collect();
             return stops(all, area);
         }
@@ -128,11 +132,11 @@ impl GitVolt {
             return false;
         }
         let (tab, create, open) = (t.id, t.create.is_some(), t.forge.open_mr);
-        self.flyout_kb = None;
+        let ring = self.flyout_kb.take();
         if create {
             self.forge_close_create(tab, cx);
         } else if let Some(n) = open {
-            self.mr_escape(tab, n, window, cx);
+            self.mr_escape(tab, n, ring.as_deref(), window, cx);
         }
         true
     }

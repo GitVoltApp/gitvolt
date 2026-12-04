@@ -328,6 +328,7 @@ fn player_pane(
             .when(video && !side.library, |d| {
                 d.child(super::install::advice_line(
                     if i == 0 { "media-libmpv-old" } else { "media-libmpv-new" }.into(),
+                    None,
                 ))
             }),
     )

@@ -237,7 +237,7 @@ pub(super) fn switch_control(this: &mut GitVolt, on: bool, def: &'static Def, cx
             .track_focus(&focus)
             .focus(|s| s.border_color(theme::blue()))
             // One flip a press: a held key's repeats don't (`Switch.tsx`).
-            .on_key_down(move |e: &KeyDownEvent, _, cx| {
+            .capture_key_down(move |e: &KeyDownEvent, _, cx| {
                 if controls::is_press(e) {
                     cx.stop_propagation();
                     if !e.is_held {

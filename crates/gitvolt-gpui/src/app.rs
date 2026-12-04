@@ -1231,8 +1231,8 @@ pub(crate) mod tests {
         });
         cx.run_until_parked();
         // The field, the checkbox, Cancel, Make, and round to the field and its checkbox again: none behind it.
-        cx.simulate_keystrokes("tab tab tab tab tab space");
-        cx.run_until_parked();
+        cx.simulate_keystrokes("tab tab tab tab tab");
+        crate::ui::controls::press_space(&mut cx);
         cx.simulate_keystrokes("shift-tab shift-tab shift-tab shift-tab shift-tab tab secondary-enter");
         cx.run_until_parked();
         assert_eq!(*got.borrow(), [Some(PromptAnswer { value: "a".into(), checked: false })]);

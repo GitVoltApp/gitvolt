@@ -199,9 +199,14 @@ struct Top {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Focus {
     Link(u32),
+    /// A shown picture, a playing video, a remote one's Load button, or an unplayable video's Open with default app.
     Image(u32),
     Summary(u32),
     Copy(u32),
+    /// An unplayable video's Open in browser.
+    Browser(u32),
+    /// The libmpv advice's action under an unplayable video.
+    Advice(u32, crate::media::install::AdviceAction),
 }
 
 #[derive(Clone, Copy, PartialEq)]

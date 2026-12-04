@@ -122,6 +122,8 @@ struct Row {
     id: String,
     label: String,
     keys: Vec<String>,
+    /// `keys` as they're written (`Mod+F`): the filter finds a row by either, the web's by these.
+    chords: Vec<String>,
     context: String,
 }
 
@@ -144,13 +146,12 @@ fn bound(id: &str) -> Vec<String> {
     HINTS.iter().find(|h| h.id == id).map_or(Vec::new(), |h| h.keys.iter().map(|k| k.to_string()).collect())
 }
 
-/// A key of the list that nothing binds, as this platform shows it: its Ctrl is the primary modifier.
-fn shown_key(key: &str) -> String {
-    let chord = match key.strip_prefix("Ctrl+") {
+/// A key of the list that nothing binds, as it's written: its Ctrl is the primary modifier.
+fn list_chord(key: &str) -> String {
+    match key.strip_prefix("Ctrl+") {
         Some(rest) => format!("Mod+{rest}"),
         None => key.to_string(),
-    };
-    commands::display_chord(&chord)
+    }
 }
 
 /// Every shortcut, usable now or not: the panel is the reference (web: `shortcutSections`).
@@ -167,20 +168,21 @@ fn sections() -> Vec<Section> {
                     let id = r["id"].as_str().unwrap_or_default().to_string();
                     let ours = bound(&id);
                     // What's bound, as off macOS it's the list's keys: macOS has a few of its own (⌘[, ⌃1).
-                    let keys = if ours.is_empty() {
+                    let chords: Vec<String> = if ours.is_empty() {
                         r["keys"]
                             .as_array()
                             .map_or(&[][..], Vec::as_slice)
                             .iter()
                             .filter_map(|k| k.as_str())
-                            .map(shown_key)
+                            .map(list_chord)
                             .collect()
                     } else {
-                        ours.iter().map(|k| commands::display_chord(k)).collect()
+                        ours
                     };
                     Row {
                         label: r["label"].as_str().unwrap_or_default().to_string(),
-                        keys,
+                        keys: chords.iter().map(|k| commands::display_chord(k)).collect(),
+                        chords,
                         context: r["context"].as_str().unwrap_or_default().to_string(),
                         id,
                     }
@@ -190,7 +192,7 @@ fn sections() -> Vec<Section> {
         .collect()
 }
 
-/// Rows whose section, label, context or keys contain every word (web: `filterSections`).
+/// Rows whose section, label, context or keys (as shown, or as written) contain every word (web: `filterSections`).
 fn filter(all: &[Section], q: &str) -> Vec<Section> {
     let q = q.to_lowercase();
     let words: Vec<&str> = q.split_whitespace().collect();
@@ -203,7 +205,9 @@ fn filter(all: &[Section], q: &str) -> Vec<Section> {
                 .rows
                 .iter()
                 .filter(|r| {
-                    let hay = format!("{} {} {} {}", s.title, r.label, r.context, r.keys.join(" ")).to_lowercase();
+                    let hay =
+                        format!("{} {} {} {} {}", s.title, r.label, r.context, r.keys.join(" "), r.chords.join(" "))
+                            .to_lowercase();
                     words.iter().all(|w| hay.contains(w))
                 })
                 .cloned()
@@ -277,7 +281,12 @@ fn list_view(input: &Entity<TextInput>, scroll: Option<&ScrollHandle>, window: &
             .flex_1()
             .min_h_0()
             .child(body)
+            // Its lane's room from the first frame: the bar comes a frame after the list's laid out, and the rows
+            // mustn't move over for it (nor back when a filter leaves too few to scroll).
             .child(crate::ui::scrollbar::vertical("sc-bar", h))
+            .when(!crate::ui::scrollbar::shows(h, Axis::Vertical), |d| {
+                d.child(div().flex_none().w(px(crate::ui::scrollbar::LANE)))
+            })
             .into_any_element(),
         None => body.into_any_element(),
     };
@@ -318,8 +327,9 @@ impl GitVolt {
         let sub = cx.subscribe(&input, |_, _, _: &crate::ui::input::InputEvent, cx| cx.notify());
         let view = input.clone();
         let scroll = ScrollHandle::new();
-        let height = window.viewport_size().height.as_f32() * 0.8;
         let mut m = Modal::new(ID, move |window, cx| {
+            // `height: 80vh`, as the window is now.
+            let height = window.viewport_size().height.as_f32() * 0.8;
             div()
                 .flex()
                 .flex_col()
@@ -448,5 +458,14 @@ mod tests {
         }));
         assert_eq!(filter(&all, "zzz nothing"), []);
         assert_eq!(filter(&all, "").len(), all.len());
+    }
+
+    #[test]
+    fn a_filter_finds_a_row_by_its_keys_as_written_and_as_shown() {
+        let all = sections();
+        let ids = |q: &str| filter(&all, q).into_iter().flat_map(|s| s.rows).map(|r| r.id).collect::<Vec<_>>();
+        assert!(ids("mod+/").contains(&"help.shortcuts".to_string()), "as the web's");
+        let shown = commands::display_chord("Mod+/").to_lowercase();
+        assert!(ids(&shown).contains(&"help.shortcuts".to_string()), "as it reads here");
     }
 }

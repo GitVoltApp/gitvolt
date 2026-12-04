@@ -606,6 +606,9 @@ Known, in the area that's there:
 - **Tooltips:** whole at once, with no 150 ms fade-in: the maintainer read the fade as a delay. One at a time, the innermost
   target's winning (an icon's over its chip's), as main's e7c11981; in a chip's hover stack they go beside the stack, at
   the hovered row's height (`Placement::RightOf`, the web's `inStack`).
+- **Space:** a button (`controls::tabbable`) acts as Space comes up, as a browser's, and not if the keyboard went on
+  meanwhile; a switch, a theme card or a settings radio still acts as it goes down, where a browser's checkbox waits
+  for the key's release too.
 - **The UI font** is `system-ui` as Chromium has it: GTK's `gtk-font-name` (GNOME's `font-name`, or `settings.ini`),
   fontconfig's `system-ui` only without one. Chromium draws it with the desktop's subpixel (LCD) antialiasing and slight
   hinting; GPUI's Linux renderer draws grayscale and unhinted, which reads heavier, and has no setting for either.
@@ -767,6 +770,9 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
   hidden one it offers only Discard edits.
 - **A forge token kept in a file** (Settings › Accounts) says how to secure it on this system: Windows Credential
   Manager, the login keychain on macOS, a Secret Service on Linux. The web's gives Linux's advice everywhere.
+- **The Keyboard Shortcuts panel's scroll bar** keeps its lane's room whether it shows or not: the rows never move
+  over for it, as the bar comes a frame after the list's first layout, nor back when a filter leaves too few to scroll.
+  The web's `overflow: auto` lane comes and goes with the filter, and its rows widen and narrow with it.
 
 ## Dependency
 

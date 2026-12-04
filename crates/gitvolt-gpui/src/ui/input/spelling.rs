@@ -237,23 +237,25 @@ impl TextInput {
         if !self.plain {
             rows.push(
                 MenuRow::action("edit.cut", "Cut", "", "", run(Self::cut))
-                    .shortcut("Ctrl+X")
+                    .shortcut(crate::commands::display_chord("Mod+X"))
                     .disabled_if(read_only.or(no_selection)),
             );
         }
         rows.push(
-            MenuRow::action("edit.copy", "Copy", "", "", run(Self::copy)).shortcut("Ctrl+C").disabled_if(no_selection),
+            MenuRow::action("edit.copy", "Copy", "", "", run(Self::copy))
+                .shortcut(crate::commands::display_chord("Mod+C"))
+                .disabled_if(no_selection),
         );
         if !self.plain {
             rows.push(
                 MenuRow::action("edit.paste", "Paste", "", "", run(Self::paste))
-                    .shortcut("Ctrl+V")
+                    .shortcut(crate::commands::display_chord("Mod+V"))
                     .disabled_if(read_only.or((!pasteable).then_some("Nothing to paste"))),
             );
         }
         rows.push(
             MenuRow::action("edit.selectAll", "Select all", "", "", run(Self::select_everything))
-                .shortcut("Ctrl+A")
+                .shortcut(crate::commands::display_chord("Mod+A"))
                 .disabled_if(self.buffer.is_empty().then_some("No text")),
         );
         rows

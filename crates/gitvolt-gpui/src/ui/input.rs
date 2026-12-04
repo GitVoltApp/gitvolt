@@ -438,8 +438,10 @@ impl TextInput {
         self.jump(true, if down { self.buffer.len() } else { 0 }, cx);
     }
 
+    /// A disabled field, as a browser's: Tab passes it, and it neither edits nor submits.
     pub(crate) fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         self.disabled = disabled;
+        self.focus = self.focus.clone().tab_stop(!disabled && !self.plain);
         cx.notify();
     }
 
@@ -546,7 +548,8 @@ impl TextInput {
     }
 
     fn cut(&mut self, cx: &mut Context<Self>) {
-        if !self.buffer.sel.is_empty() && !self.secret {
+        // A read-only field's Cut does nothing, as a browser's.
+        if !self.buffer.sel.is_empty() && !self.secret && !self.read_only && !self.disabled {
             cx.write_to_clipboard(ClipboardItem::new_string(self.buffer.selected().to_string()));
             self.edit(None, "", EditKind::Other, cx);
         }
@@ -762,6 +765,9 @@ impl TextInput {
     }
 
     fn enter(&mut self, shift: bool, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         // An input method's Enter is the composition's own.
         // A popup's pick, Shift or not (`useCompletion.tsx`).
         if self.emoji_ui.open && self.buffer.marked.is_none() {
@@ -778,6 +784,15 @@ impl TextInput {
             cx.emit(InputEvent::Submit { shift: false, ctrl: false });
         } else {
             cx.emit(InputEvent::Submit { shift, ctrl: false });
+        }
+    }
+
+    /// A disabled field has no keys of its own: the app's (Commit's Mod+Enter) take it, as a browser's page would.
+    fn ctrl_enter(&mut self, shift: bool, cx: &mut Context<Self>) {
+        if self.disabled {
+            cx.propagate();
+        } else {
+            cx.emit(InputEvent::Submit { shift, ctrl: true });
         }
     }
 }
@@ -930,10 +945,8 @@ impl Render for TextInput {
             }))
             .on_action(cx.listener(|this, _: &Enter, _, cx| this.enter(false, cx)))
             .on_action(cx.listener(|this, _: &ShiftEnter, _, cx| this.enter(true, cx)))
-            .on_action(cx.listener(|_, _: &CtrlEnter, _, cx| cx.emit(InputEvent::Submit { shift: false, ctrl: true })))
-            .on_action(
-                cx.listener(|_, _: &CtrlShiftEnter, _, cx| cx.emit(InputEvent::Submit { shift: true, ctrl: true })),
-            )
+            .on_action(cx.listener(|this, _: &CtrlEnter, _, cx| this.ctrl_enter(false, cx)))
+            .on_action(cx.listener(|this, _: &CtrlShiftEnter, _, cx| this.ctrl_enter(true, cx)))
             .on_action(cx.listener(Self::escape))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_down))

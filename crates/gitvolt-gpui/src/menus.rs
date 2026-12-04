@@ -4,6 +4,7 @@
 //! rows: there's no forge layer here yet.
 
 use crate::app::GitVolt;
+use crate::commands::display_chord;
 use crate::details::{FileChange, Origin};
 use crate::model::{Chip, RowView, SHORT_SHA};
 use crate::open_in::{
@@ -1124,7 +1125,8 @@ impl GitVolt {
             )],
             groups,
             vec![
-                close("tab.close", "Close", "x", "Close this tab", |v, i, cx| v.close_tab(i, cx)).shortcut("Ctrl+W"),
+                close("tab.close", "Close", "x", "Close this tab", |v, i, cx| v.close_tab(i, cx))
+                    .shortcut(display_chord("Mod+W")),
                 close("tab.closeOthers", "Close others", "square-x", "Close every other tab", |v, i, cx| {
                     v.close_other_tabs(i, cx)
                 })
@@ -1148,7 +1150,7 @@ impl GitVolt {
                         reopen_weak.update(cx, |v, cx| v.reopen_tab(cx)).ok();
                     },
                 )
-                .shortcut("Ctrl+Shift+T")
+                .shortcut(display_chord("Mod+Shift+T"))
                 .disabled_if(self.closed_tabs.is_empty().then_some("No recently closed tabs")),
             ],
             if is_repo {
@@ -1200,7 +1202,7 @@ impl GitVolt {
                         a.update(cx, |v, cx| v.reopen_tab(cx)).ok();
                     },
                 )
-                .shortcut("Ctrl+Shift+T")
+                .shortcut(display_chord("Mod+Shift+T"))
                 .disabled_if(self.closed_tabs.is_empty().then_some("No recently closed tabs")),
             ],
             saved,
@@ -1217,7 +1219,7 @@ impl GitVolt {
                         .ok();
                     },
                 )
-                .shortcut("Ctrl+O"),
+                .shortcut(display_chord("Mod+O")),
                 MenuRow::action(
                     "tabbar.clone",
                     "Clone repository…",

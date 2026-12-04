@@ -201,9 +201,16 @@ pub(crate) struct Tab {
     /// A reload is on its way; a change meanwhile asks for one more after it.
     pub(crate) loading: bool,
     pub(super) again: bool,
+    /// Its buttons' Tab stops (the commit box's, the MR/PR section's filter), by their element's key.
+    stops: std::cell::RefCell<HashMap<&'static str, FocusHandle>>,
 }
 
 impl Tab {
+    /// The Tab stop of the control `key`.
+    pub(crate) fn stop(&self, key: &'static str, cx: &mut App) -> FocusHandle {
+        self.stops.borrow_mut().entry(key).or_insert_with(|| cx.focus_handle().tab_stop(true)).clone()
+    }
+
     pub(crate) fn new(id: u32, name: SharedString, cx: &mut Context<GitVolt>) -> Self {
         let file_filter =
             cx.new(|cx| TextInput::new(cx).placeholder("Filter files").claim_escape_with_text().spell_check(true));
@@ -310,6 +317,7 @@ impl Tab {
             error: None,
             loading: false,
             again: false,
+            stops: Default::default(),
         }
     }
 

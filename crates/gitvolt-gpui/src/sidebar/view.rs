@@ -255,7 +255,7 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                     ))
                 },
             )
-            .when(kind == SectionKind::Mrs, |d| d.children(crate::forge::section::head_actions(tab, cx)))
+            .when(kind == SectionKind::Mrs, |d| d.children(crate::forge::section::head_actions(tab, window, cx)))
             .when(kind.nests() && !panel.collapsed, |d| {
                 let recent = panel.recent;
                 d.child(tip(

@@ -430,7 +430,7 @@ fn chip_column(
                 }])
             })
             // Enter, Space, Shift+F10 or the menu key: its menu, as its click and its right-click.
-            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+            .capture_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
                 if crate::ui::controls::is_press(e) || crate::menus::is_menu_key(&e.keystroke) {
                     cx.stop_propagation();
                     if !e.is_held {

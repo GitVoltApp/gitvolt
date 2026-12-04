@@ -11,6 +11,9 @@ use crate::ui::tooltip::tip;
 use gitvolt_core::api::Request;
 use gitvolt_core::forge::ForgeKind;
 use gitvolt_core::forge::types::{ForgeMr, ForgeMrDetail, MrState, PipelineStatus, ReviewDecision};
+
+/// The MR's commit list, by its anchor: its rows are Tab's stops only while they show in it. Not an `mr-` key: it's no stop.
+pub(crate) const COMMIT_LIST: &str = "mrlist-commits";
 use gpui::prelude::*;
 use gpui::*;
 use serde_json::{Value, json};
@@ -346,8 +349,9 @@ fn branch_card(
         .py(px(6.))
         .text_size(px(12.))
         .text_color(theme::text_secondary());
+    // Each control under an `mr-` anchor: Tab's ring in the flyout reaches it (`forge/keys.rs`).
     let meta_el: AnyElement = if has_commits {
-        counts(meta)
+        let toggle = counts(meta)
             .child(
                 div()
                     .flex()
@@ -370,34 +374,29 @@ fn branch_card(
                     ui.commits_open = !ui.commits_open;
                 }
                 cx.notify();
-            }))
-            .into_any_element()
+            }));
+        crate::ui::anchor("mr-flow-toggle", toggle).into_any_element()
     } else if matches!(ui.stats, RangeState::None) && open {
         let text = if ui.missed {
             "Still not in this repository. Fetching the source branch brings them in."
         } else {
             "Check again"
         };
-        tip(
-            text,
-            counts(meta)
-                .id("mr-flow-recheck")
-                .cursor_pointer()
-                .when(ui.rechecking, |d| {
-                    d.child(crate::commit_box::spinner("mr-flow-spin", 12., theme::text_disabled()))
-                })
-                .on_click(cx.listener(move |v, _, _, cx| {
-                    let Some(ui) = v.mr_ui(tab, number) else { return };
-                    if ui.rechecking {
-                        return;
-                    }
-                    ui.rechecking = true;
-                    ui.stats_for = None;
-                    v.mr_recount(tab, number, cx);
-                    cx.notify();
-                })),
-        )
-        .into_any_element()
+        let recheck = counts(meta)
+            .id("mr-flow-recheck")
+            .cursor_pointer()
+            .when(ui.rechecking, |d| d.child(crate::commit_box::spinner("mr-flow-spin", 12., theme::text_disabled())))
+            .on_click(cx.listener(move |v, _, _, cx| {
+                let Some(ui) = v.mr_ui(tab, number) else { return };
+                if ui.rechecking {
+                    return;
+                }
+                ui.rechecking = true;
+                ui.stats_for = None;
+                v.mr_recount(tab, number, cx);
+                cx.notify();
+            }));
+        tip(text, crate::ui::anchor("mr-flow-recheck", recheck)).into_any_element()
     } else {
         counts(meta).into_any_element()
     };
@@ -473,17 +472,20 @@ fn branch_card(
             list = list.child(if shown {
                 tip(
                     format!("Show {short} in the graph"),
-                    body.id(("mr-commit", i))
-                        .cursor_pointer()
-                        .hover(|d| d.bg(theme::hover_row()))
-                        .on_click(cx.listener(move |v, _, _, cx| v.go_to_sha_place(&sha, cx))),
+                    crate::ui::anchor(
+                        format!("mr-commit:{i}"),
+                        body.id(("mr-commit", i))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(theme::hover_row()))
+                            .on_click(cx.listener(move |v, _, _, cx| v.go_to_sha_place(&sha, cx))),
+                    ),
                 )
                 .into_any_element()
             } else {
                 tip("Not in the graph yet: fetch first", body).into_any_element()
             });
         }
-        list
+        crate::ui::anchor(COMMIT_LIST, list)
     });
     div()
         .id("mr-flow")

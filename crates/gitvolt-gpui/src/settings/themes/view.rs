@@ -590,7 +590,7 @@ fn theme_cards(this: &mut GitVolt, window: &Window, cx: &mut Context<GitVolt>) -
                 .cursor_pointer()
                 .hover(|d| d.text_color(theme::text_selected()).border_color(theme::text_secondary()))
                 .on_click(cx.listener(move |this, _, _, cx| paste(this, cx)))
-                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                .capture_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
                     if controls::is_press(e) {
                         cx.stop_propagation();
                         if !e.is_held {

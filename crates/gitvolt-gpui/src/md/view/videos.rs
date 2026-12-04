@@ -3,7 +3,7 @@
 //! through the diff's player, in a worker of its own, laid over the box the layout keeps for it; without, or when mpv
 //! can't play it, the box says so, with Open in browser, Open with default app and, without libmpv, how to get it.
 
-use super::{MdState, MdView, SlotState};
+use super::{Focus, MdState, MdView, SlotState};
 use crate::md::boxes::{BoxKind, BoxNode, Item};
 use crate::md::layout::{Laid, LaidKind};
 use crate::md::links::ImageSource;
@@ -99,6 +99,7 @@ pub(super) fn video_size(natural: (u32, u32), width: Option<f32>) -> (f32, f32) 
 fn load_button(id: SharedString, label: &'static str) -> Stateful<Div> {
     div()
         .id(id)
+        .relative()
         .flex_none()
         .px(px(8.))
         .py(px(2.))
@@ -277,7 +278,7 @@ impl MdView {
         }
     }
 
-    fn slot_url(&self, slot: u32) -> Option<String> {
+    pub(super) fn slot_url(&self, slot: u32) -> Option<String> {
         let st = self.state.borrow();
         match &st.doc.as_ref()?.slots.get(slot as usize)?.source {
             ImageSource::Forge { url } | ImageSource::Remote { url, .. } => Some(url.clone()),
@@ -330,10 +331,18 @@ impl MdView {
                         ImageSource::Forge { url } | ImageSource::Remote { url, .. } => url.clone(),
                         _ => continue,
                     };
+                    // Tab's stops are the body's own: the one it's on wears the ring.
+                    let ring = |f: Focus| (st.focused == Some(f)).then(|| crate::ui::controls::key_ring(4.));
                     let browser = load_button(format!("md-video-browser-{slot}").into(), "Open in browser")
+                        .children(ring(Focus::Browser(slot)))
                         .on_click(cx.listener(move |this, _, _, cx| this.open_external(url.clone(), cx)));
                     let app = load_button(format!("md-video-app-{slot}").into(), "Open with default app")
+                        .children(ring(Focus::Image(slot)))
                         .on_click(cx.listener(move |this, _, _, cx| this.open_video_in_app(slot, cx)));
+                    let advice = match st.focused {
+                        Some(Focus::Advice(s, a)) if s == slot => Some(a),
+                        _ => None,
+                    };
                     div()
                         .size_full()
                         .flex()
@@ -349,7 +358,7 @@ impl MdView {
                         .child(note.clone())
                         .child(div().flex().flex_wrap().justify_center().gap(px(6.)).child(browser).child(app))
                         .when(*missing, |d| {
-                            d.child(crate::media::install::advice_line(format!("md-libmpv-{slot}").into()))
+                            d.child(crate::media::install::advice_line(format!("md-libmpv-{slot}").into(), advice))
                         })
                         .into_any_element()
                 }

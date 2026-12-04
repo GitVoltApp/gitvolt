@@ -1,7 +1,36 @@
 //! Tab focus over a body's links, buttons and `<details>`, and opening or closing a `<details>` in the tree.
 
-use super::Focus;
+use super::{Focus, Slot, SlotState};
 use crate::md::boxes::{BoxKind, BoxNode, Item};
+use crate::md::links::ImageSource;
+
+/// Where Tab stops in an image's slot, as it stands: a shown picture or a playing video, a remote one's Load button, an
+/// unplayable video's buttons. One loading or broken is no stop (web: `MdImage`'s `role="img"`).
+pub(super) fn slot_stops(slot: u32, s: &Slot) -> Vec<Focus> {
+    match &s.state {
+        SlotState::Shown { .. } | SlotState::Ask { .. } | SlotState::Video { sized: true, .. } => {
+            vec![Focus::Image(slot)]
+        }
+        SlotState::Unplayable { missing, .. }
+            if matches!(s.source, ImageSource::Forge { .. } | ImageSource::Remote { .. }) =>
+        {
+            let mut out = vec![Focus::Browser(slot), Focus::Image(slot)];
+            if *missing {
+                out.extend(crate::media::install::advice_actions().into_iter().map(|a| Focus::Advice(slot, a)));
+            }
+            out
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The stop of the body's walk a slot's stop stands in for.
+pub(super) fn owner(f: Focus) -> Focus {
+    match f {
+        Focus::Browser(s) | Focus::Advice(s, _) => Focus::Image(s),
+        f => f,
+    }
+}
 
 pub(super) fn walk_focus(node: &BoxNode, out: &mut Vec<(Focus, usize)>) {
     match &node.kind {

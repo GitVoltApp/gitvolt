@@ -171,6 +171,13 @@ impl MarkdownField {
         self.input.update(cx, |i, cx| i.set_disabled(on, cx));
     }
 
+    /// The keyboard's in it: its text, its preview or its Write and Preview tabs.
+    pub(crate) fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.input.read(cx).focus.is_focused(window)
+            || self.preview_focus.is_focused(window)
+            || self.tab_focus.iter().any(|f| f.is_focused(window))
+    }
+
     pub(crate) fn focus(&self, window: &mut Window, cx: &mut App) {
         let h = self.input.read(cx).focus.clone();
         window.focus(&h, cx);
@@ -306,7 +313,7 @@ impl MarkdownField {
             .role(Role::Tab)
             .relative()
             .track_focus(focus)
-            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+            .capture_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
                 if crate::ui::controls::is_press(e) {
                     cx.stop_propagation();
                     this.show(mode, window, cx);

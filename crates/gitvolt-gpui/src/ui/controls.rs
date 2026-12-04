@@ -409,15 +409,58 @@ pub(crate) fn tabbable_bare(
     focus: &FocusHandle,
     run: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    el.track_focus(focus).on_key_down(move |e: &KeyDownEvent, window, cx| {
-        if is_press(e) {
-            cx.stop_propagation();
-            // A button's Space acts on its release, once; Enter repeats, as a browser's, but never onto an armed control.
-            if !(e.is_held && (e.keystroke.key == "space" || super::arm::is_armed(cx))) {
-                run(window, cx);
+    let run = Rc::new(run);
+    let (up, (on, mine)) = (run.clone(), (focus.downgrade(), focus.downgrade()));
+    // In the capture phase: GPUI's own keyboard click (a focused element's `on_click` on the key's release) records its
+    // press in the bubble phase, and the control would run twice.
+    el.track_focus(focus)
+        .capture_key_down(move |e: &KeyDownEvent, window, cx| {
+            if is_press(e) {
+                cx.stop_propagation();
+                // A button's Space acts on its release, once, if the keyboard's still on it; Enter repeats, as a
+                // browser's, but never onto an armed control.
+                if e.keystroke.key == "space" {
+                    if !e.is_held {
+                        SPACE_ON.set(Some(on.clone()));
+                    }
+                } else if !(e.is_held && super::arm::is_armed(cx)) {
+                    run(window, cx);
+                }
             }
-        }
-    })
+        })
+        .on_key_up(move |e: &KeyUpEvent, window, cx| {
+            if e.keystroke.key == "space" && SPACE_ON.take().is_some_and(|f| f == mine) {
+                cx.stop_propagation();
+                up(window, cx);
+            }
+        })
+}
+
+thread_local! {
+    /// The control Space went down on: its release presses it.
+    static SPACE_ON: std::cell::Cell<Option<WeakFocusHandle>> = const { std::cell::Cell::new(None) };
+}
+
+/// Space pressed and let go, as a person does: a button acts on the release.
+#[cfg(test)]
+pub(crate) fn press_space(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("space");
+    cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("space").unwrap() });
+    cx.run_until_parked();
+}
+
+/// `:focus-visible`'s ring over a control whose view keeps the keyboard's place itself (a Markdown body's): 2 px, a pixel
+/// off it. Its parent is `relative`.
+pub(crate) fn key_ring(radius: f32) -> Div {
+    div()
+        .absolute()
+        .top(px(-3.))
+        .left(px(-3.))
+        .right(px(-3.))
+        .bottom(px(-3.))
+        .rounded(px(radius + 3.))
+        .border_2()
+        .border_color(theme::focus_outline())
 }
 
 /// A chord as keycaps: `Ctrl+Shift+T` draws three.
@@ -613,6 +656,60 @@ mod tests {
         cx.simulate_event(held.clone());
         cx.simulate_event(held);
         assert!(!on.get(), "a held key's repeats don't");
+    }
+
+    struct Buttons {
+        pressed: Rc<std::cell::Cell<u32>>,
+        stops: [FocusHandle; 2],
+    }
+    impl Render for Buttons {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            super::super::begin_frame(window, cx);
+            // Its click and its keys press it alike, as a control's do: once a press, never twice.
+            let (pressed, clicked) = (self.pressed.clone(), self.pressed.clone());
+            let a = div().id("a").size(px(20.)).on_click(move |_, _, _| clicked.set(clicked.get() + 1));
+            div()
+                .size_full()
+                .child(tabbable_bare(a, &self.stops[0], move |_, _| pressed.set(pressed.get() + 1)))
+                .child(tabbable_bare(div().id("b").size(px(20.)), &self.stops[1], |_, _| {}))
+        }
+    }
+
+    #[gpui::test]
+    fn a_buttons_space_acts_on_its_release_while_the_keyboard_stays_on_it(cx: &mut TestAppContext) {
+        cx.update(super::super::init);
+        let pressed: Rc<std::cell::Cell<u32>> = Rc::default();
+        let state = pressed.clone();
+        let window = cx
+            .update(|cx| {
+                cx.open_window(WindowOptions::default(), move |_, cx| {
+                    cx.new(|cx| Buttons {
+                        pressed: state,
+                        stops: [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)],
+                    })
+                })
+            })
+            .unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("space");
+        assert_eq!(pressed.get(), 0, "not as it goes down");
+        cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("space").unwrap() });
+        cx.run_until_parked();
+        assert_eq!(pressed.get(), 1, "as it comes up");
+        cx.simulate_keystrokes("space");
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.run_until_parked();
+        cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("space").unwrap() });
+        cx.run_until_parked();
+        assert_eq!(pressed.get(), 1, "the keyboard went on before it came up");
+        cx.update(|window, cx| window.focus_prev(cx));
+        cx.simulate_keystrokes("enter");
+        cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("enter").unwrap() });
+        cx.run_until_parked();
+        assert_eq!(pressed.get(), 2, "Enter acts as it goes down, and only then");
     }
 
     struct Rows(f32);

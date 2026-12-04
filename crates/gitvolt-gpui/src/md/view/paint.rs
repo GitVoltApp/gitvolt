@@ -369,6 +369,17 @@ impl PaintCx<'_> {
                     BorderStyle::Solid,
                 );
                 paint_small_text(&label, bx + 9., base, theme::text_normal(), 11., window, cx);
+                if self.st.focused == Some(Focus::Image(slot)) {
+                    // The Load button's `:focus-visible`: 2 px, a pixel off it.
+                    window.paint_quad(PaintQuad {
+                        bounds: Bounds::new(point(px(bx), px(y + 5.)), size(px(run_w + 18.), px(bh))).dilate(px(3.)),
+                        corner_radii: Corners::all(px(7.)),
+                        background: gpui::transparent_black().into(),
+                        border_widths: Edges::all(px(2.)),
+                        border_color: theme::focus_outline(),
+                        border_style: BorderStyle::Solid,
+                    });
+                }
             }
             SlotState::Broken { why } if s.src.mermaid => {
                 paint_small_text(
