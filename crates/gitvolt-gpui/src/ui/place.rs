@@ -35,17 +35,24 @@ impl Rect {
     }
 }
 
-/// The top-left of a menu opened at the pointer: flipped left at the right edge; too tall, it still
-/// opens downward, shifted up just enough. Dropped from a button (`anchor`), it flips by the button.
+/// The top-left of a menu opened at the pointer: a pixel past it, as the desktop's menus, so a click where it opened
+/// closes it rather than landing on its edge; flipped left at the right edge; too tall, it still opens downward,
+/// shifted up just enough. Dropped from a button (`anchor`), it flips by the button.
 pub(crate) fn place_menu(x: f32, y: f32, w: f32, h: f32, vw: f32, vh: f32, anchor: Option<Rect>) -> (f32, f32) {
     if let Some(a) = anchor {
         let left = if a.left + w + MENU_M > vw { MENU_M.max(a.right - w) } else { a.left };
         let top = if a.bottom + h + MENU_M > vh { MENU_M.max(a.top - h) } else { a.bottom };
         return (left, top);
     }
-    let left = if x + w + MENU_M > vw { MENU_M.max(x - w) } else { x };
-    let top = MENU_M.max(y.min(vh - h - MENU_M));
+    let left = if x + 1. + w + MENU_M > vw { MENU_M.max(x - w) } else { x + 1. };
+    let top = MENU_M.max((y + 1.).min(vh - h - MENU_M));
     (left, top)
+}
+
+/// A menu's top-left on whole device pixels. The pointer's place is logical, a fraction of a device pixel at 120 % or
+/// under Wayland's fractional scale, and a menu there drew its text and icons a different fraction off each time.
+pub(crate) fn on_pixels((left, top): (f32, f32), scale: f32) -> (f32, f32) {
+    ((left * scale).round() / scale, (top * scale).round() / scale)
 }
 
 /// A submenu beside its row: to the right, else the left; clamped vertically.
@@ -265,10 +272,21 @@ mod tests {
 
     #[test]
     fn a_menu_flips_left_at_the_edge_and_shifts_up_when_too_tall() {
-        assert_eq!(place_menu(100., 100., 200., 100., 1000., 800., None), (100., 100.));
-        assert_eq!(place_menu(900., 100., 200., 100., 1000., 800., None), (700., 100.));
-        assert_eq!(place_menu(100., 750., 200., 100., 1000., 800., None), (100., 696.));
-        assert_eq!(place_menu(100., 10., 200., 900., 1000., 800., None), (100., 4.));
+        assert_eq!(
+            place_menu(100., 100., 200., 100., 1000., 800., None),
+            (101., 101.),
+            "the pointer's pixel outside it"
+        );
+        assert_eq!(place_menu(900., 100., 200., 100., 1000., 800., None), (700., 101.));
+        assert_eq!(place_menu(100., 750., 200., 100., 1000., 800., None), (101., 696.));
+        assert_eq!(place_menu(100., 10., 200., 900., 1000., 800., None), (101., 4.));
+    }
+
+    #[test]
+    fn a_menu_sits_on_whole_device_pixels() {
+        let (left, top) = on_pixels(place_menu(100.83, 200.41, 200., 100., 1000., 800., None), 1.2);
+        assert_eq!(((left * 1.2).fract(), (top * 1.2).fract()), (0., 0.));
+        assert!(left * 1.2 >= (100.83f32 * 1.2).floor() + 1., "still past the pointer's pixel");
     }
 
     #[test]

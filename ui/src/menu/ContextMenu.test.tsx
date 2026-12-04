@@ -448,6 +448,31 @@ describe('ContextMenu', () => {
     expect(levels[1].active).toBe(1);
   });
 
+  it('a second right-click where it opened closes it; one elsewhere opens it there', () => {
+    render(<><button type="button">before</button><ContextMenu /><TooltipHost /></>);
+    const before = screen.getByRole('button', { name: 'before' });
+    const rightClick = (x: number, y: number) => {
+      fireEvent.pointerDown(before, { button: 2, clientX: x, clientY: y });
+      act(() => openContextMenu(new MouseEvent('contextmenu', { clientX: x, clientY: y }), () => [action('a')]));
+      fireEvent.pointerUp(before, { button: 2, clientX: x, clientY: y });
+      act(() => { vi.runOnlyPendingTimers(); });
+    };
+    vi.useFakeTimers();
+    try {
+      rightClick(100, 200);
+      expect(useMenu.getState().rows).not.toBeNull();
+      rightClick(100, 200);
+      expect(useMenu.getState().rows, 'closed, not opened again').toBeNull();
+      rightClick(100, 200);
+      expect(useMenu.getState().rows, 'a third opens it').not.toBeNull();
+      rightClick(400, 300);
+      expect(useMenu.getState()).toMatchObject({ x: 400, y: 300 });
+      expect(useMenu.getState().rows).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a press outside closes it; a press inside does not', () => {
     open([action('a')]);
     fireEvent.pointerDown(screen.getByRole('menuitem', { name: 'A' }));

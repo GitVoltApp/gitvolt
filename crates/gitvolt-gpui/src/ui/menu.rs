@@ -177,6 +177,8 @@ pub(crate) struct MenuState {
     target: Option<SharedString>,
     pub(super) seq: u64,
     label: Option<SharedString>,
+    /// Where a context menu (one not dropped from an anchor) opened: a right press there again only closes it.
+    at: Option<(f32, f32)>,
     press: Option<Press>,
     down: Option<Hit>,
     trail: Vec<(f32, f32)>,
@@ -289,7 +291,7 @@ fn open(
     let (vw, vh) = (viewport.width.as_f32(), viewport.height.as_f32());
     let (w, h) = level_size(&rows, if o.narrow { 0. } else { ROOT_MIN_W }, cx);
     let bounds = anchor.as_ref().and_then(|k| Ui::get(cx).anchor(k)).map(Rect::of);
-    let (left, top) = place::place_menu(at.0, at.1, w, h, vw, vh, bounds);
+    let (left, top) = place::on_pixels(place::place_menu(at.0, at.1, w, h, vw, vh, bounds), window.scale_factor());
     let active = start_index(&rows, o.initial.as_deref());
     let press = Ui::get(cx).held_press().map(|(p, right)| Press { at: p, right, opened: Instant::now() });
     let ui = Ui::get_mut(cx);
@@ -302,6 +304,7 @@ fn open(
         target,
         seq,
         label: o.label,
+        at: bounds.is_none().then_some(at),
         press,
         down: None,
         trail: Vec::new(),
@@ -321,6 +324,9 @@ fn open(
 
 /// Opens at the pointer. `true` when it opened.
 pub(crate) fn open_context(rows: Vec<MenuRow>, at: Point<Pixels>, window: &mut Window, cx: &mut App) -> bool {
+    if std::mem::take(&mut Ui::get_mut(cx).swallow_context) {
+        return false;
+    }
     open(rows, (at.x.as_f32(), at.y.as_f32()), None, OpenOptions::default(), None, window, cx)
 }
 
@@ -333,6 +339,9 @@ pub(crate) fn open_context_for(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
+    if std::mem::take(&mut Ui::get_mut(cx).swallow_context) {
+        return false;
+    }
     open(rows, (at.x.as_f32(), at.y.as_f32()), None, OpenOptions::default(), Some(key.into()), window, cx)
 }
 
@@ -449,7 +458,7 @@ fn refresh(window: &mut Window, cx: &mut App) {
         };
         let (w, h) = if d == 0 { (root_w, root_h) } else { level_size(&cur, SUB_MIN_W, cx) };
         let (left, top) = match o.anchor {
-            Some(a) if d > 0 => place::place_submenu(a, w, h, vw, vh),
+            Some(a) if d > 0 => place::on_pixels(place::place_submenu(a, w, h, vw, vh), window.scale_factor()),
             _ => (o.left, o.top),
         };
         let variant = o

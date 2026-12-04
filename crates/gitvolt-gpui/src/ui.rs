@@ -64,6 +64,8 @@ pub(crate) struct Ui {
     held: Option<((f32, f32), bool)>,
     /// A press on this menu's opener closed it: its own handler mustn't reopen it.
     swallow_anchor: Option<SharedString>,
+    /// A right press where the context menu opened closed it: the right-click handler under it mustn't reopen it.
+    swallow_context: bool,
     /// The UI font, for sizing what floats before it's laid out.
     font: Option<Font>,
     measurer: Option<std::rc::Rc<WindowTextSystem>>,

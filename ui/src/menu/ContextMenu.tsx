@@ -4,7 +4,7 @@ import { OVERLAY_ATTR, runFromMenu } from '../ui/arm/origin';
 import { confirmable, confirmableKey, confirmArmed, consumeDisarmClick, disarm, isArmedOrigin, setArmOption, useArm, useHeld } from '../ui/arm/store';
 import { registerKeys } from '../ui/keyRouter';
 import { hideTooltip, showTooltip } from '../ui/tooltipStore';
-import { pressedAnchor, runMenuRowHook, useMenu } from './menuStore';
+import { pressedAgain, pressedAnchor, runMenuRowHook, useMenu } from './menuStore';
 import { placeMenu, placeSubmenu } from './position';
 import { beginPressDrag } from './pressDrag';
 import type { MenuRow, Variant } from './types';
@@ -252,7 +252,7 @@ export function ContextMenu() {
     // focuses whatever it hit) — so restore it, but only when it's still on the menu (not, say, a
     // pick's own focus move already in flight).
     const stillFocused = () => !!rootRef.current && rootRef.current.contains(document.activeElement);
-    const onDown = (e: PointerEvent) => { if (!inside(e.target)) { pressedAnchor(e.target); dismiss(false); } };
+    const onDown = (e: PointerEvent) => { if (!inside(e.target)) { pressedAnchor(e.target); pressedAgain(e); dismiss(false); } };
     const onAway = () => dismiss(stillFocused());
     // A window blur closes it only if the window stays unfocused (BLUR_SETTLE_MS): a press
     // under GNOME's window manager bounces the window focus (blur, then focus a few ms later).

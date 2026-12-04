@@ -4,7 +4,8 @@ const M = 4;
 export interface Rect { left: number; right: number; top: number; bottom: number }
 
 /**
- * Top-left for a menu opened at (x, y): flipped left when it would leave the viewport's right
+ * Top-left for a menu opened at (x, y): a pixel past it, as the desktop's menus, so a click where
+ * it opened closes it rather than landing on its edge; flipped left when it would leave the viewport's right
  * edge; too tall to fit below the pointer, it still opens downward but shifts up just enough, so
  * its first rows (the likeliest picks) stay by the pointer rather than at the far end of a menu
  * flipped above it. A menu dropped from a button (`anchor`) flips by the button instead:
@@ -17,8 +18,8 @@ export function placeMenu(x: number, y: number, menu: Size, vp: Size, anchor?: R
     const top = anchor.bottom + menu.h + M > vp.h ? Math.max(M, anchor.top - menu.h) : anchor.bottom;
     return { left, top };
   }
-  const left = x + menu.w + M > vp.w ? Math.max(M, x - menu.w) : x;
-  const top = Math.max(M, Math.min(y, vp.h - menu.h - M));
+  const left = x + 1 + menu.w + M > vp.w ? Math.max(M, x - menu.w) : x + 1;
+  const top = Math.max(M, Math.min(y + 1, vp.h - menu.h - M));
   return { left, top };
 }
 

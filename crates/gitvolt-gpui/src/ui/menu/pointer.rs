@@ -79,7 +79,7 @@ pub(super) fn open_sub(depth: usize, index: usize, window: &Window, cx: &mut App
     let a = lv.row_rect(index, m.option_after(depth, cx));
     let already = m.levels.get(depth + 1).is_some_and(|l| l.parent == Some(index) && Rc::ptr_eq(&l.rows, &rows));
     let (w, h) = level_size(&rows, SUB_MIN_W, cx);
-    let (left, top) = place::place_submenu(a, w, h, vw, vh);
+    let (left, top) = place::on_pixels(place::place_submenu(a, w, h, vw, vh), window.scale_factor());
     with_menu(cx, |m| {
         m.levels[depth].active = index;
         m.levels[depth].variant = None;
@@ -264,9 +264,11 @@ pub(in crate::ui) fn on_press(e: &MouseDownEvent, window: &mut Window, cx: &mut 
     let ui = Ui::get_mut(cx);
     ui.held = Some((p, e.button == MouseButton::Right));
     ui.swallow_anchor = None;
+    ui.swallow_context = false;
     let Some(m) = Ui::get(cx).menu.as_ref() else { return };
     let hit = m.hit(p, cx);
     let armed_row = m.armed_row;
+    let opened_at = m.at;
     match hit {
         Some(h) => {
             // A press on another row while one is armed only disarms it.
@@ -296,6 +298,10 @@ pub(in crate::ui) fn on_press(e: &MouseDownEvent, window: &mut Window, cx: &mut 
             if on_anchor {
                 Ui::get_mut(cx).swallow_anchor = anchor;
             }
+            // A second right-click where the menu opened closes it, rather than opening it again there.
+            let again = e.button == MouseButton::Right
+                && opened_at.is_some_and(|a| ((p.0 - a.0).powi(2) + (p.1 - a.1).powi(2)).sqrt() < PRESS_SLOP);
+            Ui::get_mut(cx).swallow_context = again;
             close(window, cx);
         }
     }

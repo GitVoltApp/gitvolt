@@ -4,13 +4,13 @@ import { placeMenu, placeSubmenu } from './position';
 const vp = { w: 1000, h: 800 };
 
 describe('menu placement', () => {
-  it('opens at the pointer when it fits', () => {
-    expect(placeMenu(100, 100, { w: 200, h: 300 }, vp)).toEqual({ left: 100, top: 100 });
+  it('opens a pixel past the pointer when it fits, so a click where it opened misses it', () => {
+    expect(placeMenu(100, 100, { w: 200, h: 300 }, vp)).toEqual({ left: 101, top: 101 });
   });
   it('flips left at the right edge; too low, it shifts up just enough, its first rows by the pointer', () => {
     expect(placeMenu(900, 700, { w: 200, h: 300 }, vp)).toEqual({ left: 700, top: 496 });
     // Mid-screen, a tall menu: the pointer lands a few rows down, not at the menu's bottom.
-    expect(placeMenu(100, 400, { w: 200, h: 460 }, vp)).toEqual({ left: 100, top: 336 });
+    expect(placeMenu(100, 400, { w: 200, h: 460 }, vp)).toEqual({ left: 101, top: 336 });
   });
   it('never leaves the viewport even when flipping would', () => {
     expect(placeMenu(50, 50, { w: 1200, h: 900 }, vp)).toEqual({ left: 4, top: 4 });

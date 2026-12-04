@@ -68,6 +68,11 @@ the same views, keys and settings as 1.8, without a browser underneath.
   Fetch or Pull. A server that refuses force pushes says so instead of asking again. Redoing a rebase or
   an amend, or a rebasing pull onto another remote's branch, now force-pushes with lease without asking,
   as the rebase did. The rejected push's choice is "Force push", not "Force push…".
+- **A click or a second right-click where a context menu opened closes it.** Menus open a pixel past the pointer, as
+  the desktop's do, so a click there no longer lands on the menu's edge, and a right-click there no longer opens the
+  menu again. A right-click elsewhere still opens it there.
+- **The toolbar in a narrow window.** The repository and branch names stay on one line, cut with an ellipsis, the
+  repository's first, and Actions, Search and the changes button no longer slide over Stash and Pop.
 
 ## [1.8.1] - 2026-12-01
 

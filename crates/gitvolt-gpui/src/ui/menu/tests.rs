@@ -306,3 +306,35 @@ fn the_wheel_outside_it_moves_nothing(cx: &mut TestAppContext) {
     });
     assert_eq!(levels(&mut cx).len(), 1, "a scroll doesn't close it");
 }
+
+#[gpui::test]
+fn a_click_where_it_opened_closes_it(cx: &mut TestAppContext) {
+    let (mut cx, log) = open_window(cx);
+    let at = point(px(100.), px(200.));
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    assert_eq!(levels(&mut cx).len(), 1);
+    cx.simulate_click(at, Modifiers::none());
+    assert!(levels(&mut cx).is_empty(), "the pointer's pixel is outside the menu");
+    assert!(log.borrow().is_empty(), "and picked nothing");
+}
+
+#[gpui::test]
+fn a_second_right_click_where_it_opened_closes_it_and_one_elsewhere_moves_it(cx: &mut TestAppContext) {
+    let (mut cx, _) = open_window(cx);
+    let right_click = |at: Point<Pixels>, cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    };
+    let at = point(px(100.), px(200.));
+    right_click(at, &mut cx);
+    assert_eq!(levels(&mut cx).len(), 1);
+    right_click(at, &mut cx);
+    assert!(levels(&mut cx).is_empty(), "closed, not opened again");
+    right_click(at, &mut cx);
+    assert_eq!(levels(&mut cx).len(), 1, "a third opens it");
+    right_click(point(px(600.), px(300.)), &mut cx);
+    assert_eq!(levels(&mut cx).len(), 1, "elsewhere, it opens there");
+    let left = cx.update(|_, cx| Ui::get(cx).menu.as_ref().map(|m| m.levels[0].left));
+    assert!(left.is_some_and(|l| l > 600.), "{left:?}");
+}

@@ -74,6 +74,7 @@ export type MenuEventLike = { preventDefault(): void; stopPropagation(): void; c
 export function openContextMenu(e: MenuEventLike, build: () => MenuRow[]): void {
   e.preventDefault();
   e.stopPropagation();
+  if (swallowContext) return;
   const rows = build();
   if (rows.length > 0) useMenu.getState().show(rows, e.clientX, e.clientY, e.timeStamp || performance.now(), build);
 }
@@ -109,6 +110,20 @@ export function pressClosedMenu(el: Element): boolean {
 }
 
 let swallowed: Element | null = null;
+let swallowContext = false;
+
+/** Called by the open menu's outside-press dismiss, as `pressedAnchor`: a right press where a context menu opened
+ * (within the press slop) closes it, and the contextmenu event that follows opens nothing, so a second right-click
+ * on the same spot closes the menu rather than opening it there again. */
+export function pressedAgain(e: { button: number; clientX: number; clientY: number }): void {
+  const s = useMenu.getState();
+  if (s.anchor || !s.rows || e.button !== 2 || Math.hypot(e.clientX - s.x, e.clientY - s.y) >= 4) return;
+  swallowContext = true;
+  // The contextmenu event comes with the press (Linux, macOS) or its release (Windows); the mark ends after both.
+  const clear = () => { setTimeout(() => { swallowContext = false; }, 0); };
+  window.addEventListener('pointerup', clear, { once: true, capture: true });
+  window.addEventListener('pointercancel', clear, { once: true, capture: true });
+}
 
 /** Called by the open menu's outside-press dismiss: a press on the element that opened it (the
  * toggle) closes the menu and the click that follows is swallowed, so clicking the button again
