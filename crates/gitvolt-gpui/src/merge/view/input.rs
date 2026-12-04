@@ -346,6 +346,7 @@ impl GitVolt {
             CaretMove::WordLeft => motion::word_left(lines, head),
             CaretMove::WordRight => motion::word_right(lines, head),
             CaretMove::Home => At::new(head.line, motion::home(&lines.line(head.line), head.byte)),
+            CaretMove::LineStart => At::new(head.line, 0),
             CaretMove::End => At::new(head.line, Text::len(lines, head.line)),
             CaretMove::DocStart => At::default(),
             CaretMove::DocEnd => {
@@ -359,33 +360,38 @@ impl GitVolt {
         cx.notify();
     }
 
-    /// A pane's keys with Ctrl (Alt for words on macOS): the word moves, the text's ends, a line's scroll. False: not
-    /// one of them.
+    /// A pane's keys with a modifier (`diff::view::text_key`): the word moves, the text's ends, a line's or a page's
+    /// scroll, and macOS' own. False: not one of them.
     pub(super) fn merge_pane_chord(&mut self, index: usize, k: &Keystroke, cx: &mut Context<Self>) -> bool {
-        use crate::diff::view::CaretMove;
-        let m = &k.modifiers;
-        let mac = cfg!(target_os = "macos");
-        let word = if mac { m.alt && !m.control && !m.platform } else { m.control && !m.alt };
-        let to = match k.key.as_str() {
-            "left" if word => CaretMove::WordLeft,
-            "right" if word => CaretMove::WordRight,
-            "left" if mac && m.platform => CaretMove::Home,
-            "right" if mac && m.platform => CaretMove::End,
-            "up" if mac && m.platform => CaretMove::DocStart,
-            "down" if mac && m.platform => CaretMove::DocEnd,
-            "home" if !mac && m.control => CaretMove::DocStart,
-            "end" if !mac && m.control => CaretMove::DocEnd,
-            "up" | "down" if !mac && m.control && !m.shift && !m.alt => {
-                let Some(t) = self.tabs.get_mut(self.active).and_then(Tab::merge_shown_mut) else { return false };
-                let by = if k.key == "down" { crate::metrics::line_h() } else { -crate::metrics::line_h() };
-                t.view_mut(index).scroll_by(by);
-                t.sync_scroll(index);
-                cx.notify();
+        self.merge_pane_chord_on(index, k, cfg!(target_os = "macos"), cx)
+    }
+
+    pub(crate) fn merge_pane_chord_on(
+        &mut self,
+        index: usize,
+        k: &Keystroke,
+        mac: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::diff::view::TextKey;
+        let line_h = crate::metrics::line_h();
+        let by = match crate::diff::view::text_key(k, mac) {
+            Some(TextKey::Move(to)) => {
+                self.merge_caret(index, to, k.modifiers.shift, cx);
                 return true;
             }
-            _ => return false,
+            Some(TextKey::Lines(n)) => n * line_h,
+            Some(TextKey::Pages(n)) => {
+                let Some(t) = self.tabs.get(self.active).and_then(Tab::merge_shown) else { return false };
+                let page = ((t.view(index).height / line_h).floor() as usize).saturating_sub(2).max(1);
+                n * page as f32 * line_h
+            }
+            None => return false,
         };
-        self.merge_caret(index, to, m.shift, cx);
+        let Some(t) = self.tabs.get_mut(self.active).and_then(Tab::merge_shown_mut) else { return false };
+        t.view_mut(index).scroll_by(by);
+        t.sync_scroll(index);
+        cx.notify();
         true
     }
 

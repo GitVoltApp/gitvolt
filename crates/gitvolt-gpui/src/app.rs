@@ -72,14 +72,19 @@ pub(crate) fn answer<T>(
 }
 
 pub(crate) fn bind_keys(cx: &mut App) {
+    bind_keys_on(cx, cfg!(target_os = "macos"));
+}
+
+/// Copy and Select all with the platform's primary modifier: Cmd on macOS, where Ctrl+A is a text's line start.
+pub(crate) fn bind_keys_on(cx: &mut App, mac: bool) {
     cx.bind_keys([
         KeyBinding::new("down", SelectNext, Some("GitVolt")),
         KeyBinding::new("up", SelectPrevious, Some("GitVolt")),
         KeyBinding::new("shift-down", ExtendNext, Some("GitVolt")),
         KeyBinding::new("shift-up", ExtendPrevious, Some("GitVolt")),
         KeyBinding::new("escape", ClearSelection, Some("GitVolt")),
-        KeyBinding::new("ctrl-c", Copy, Some("GitVolt")),
-        KeyBinding::new("ctrl-a", SelectAll, Some("GitVolt")),
+        KeyBinding::new(if mac { "cmd-c" } else { "ctrl-c" }, Copy, Some("GitVolt")),
+        KeyBinding::new(if mac { "cmd-a" } else { "ctrl-a" }, SelectAll, Some("GitVolt")),
         KeyBinding::new("pagedown", PageDown, Some("GitVolt")),
         KeyBinding::new("pageup", PageUp, Some("GitVolt")),
     ]);

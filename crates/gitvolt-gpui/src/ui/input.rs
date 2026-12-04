@@ -35,6 +35,7 @@ actions!(
         DeleteWordRight,
         DeleteToStart,
         DeleteToEnd,
+        DeleteToParagraphEnd,
         Left,
         Right,
         Up,
@@ -50,6 +51,8 @@ actions!(
         SelectAll,
         Home,
         End,
+        ParagraphStart,
+        ParagraphEnd,
         SelectHome,
         SelectEnd,
         DocStart,
@@ -74,41 +77,51 @@ actions!(
 );
 
 pub(super) fn bind_keys(cx: &mut App) {
+    bind_keys_on(cx, cfg!(target_os = "macos"));
+}
+
+/// A browser's text keys, Chromium's: Ctrl on Linux and Windows; on macOS Cmd for the clipboard, undo and the line's and
+/// the text's ends, Alt for words, and Ctrl for the Emacs-style keys every Cocoa text view has.
+pub(super) fn bind_keys_on(cx: &mut App, mac: bool) {
     let c = Some("TextInput");
+    macro_rules! m {
+        ($key:literal) => {
+            if mac { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
+        };
+    }
+    macro_rules! w {
+        ($key:literal) => {
+            if mac { concat!("alt-", $key) } else { concat!("ctrl-", $key) }
+        };
+    }
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, c),
         KeyBinding::new("shift-backspace", Backspace, c),
         KeyBinding::new("delete", Delete, c),
-        KeyBinding::new("ctrl-backspace", DeleteWordLeft, c),
-        KeyBinding::new("ctrl-delete", DeleteWordRight, c),
+        KeyBinding::new(w!("backspace"), DeleteWordLeft, c),
+        KeyBinding::new(w!("delete"), DeleteWordRight, c),
         KeyBinding::new("left", Left, c),
         KeyBinding::new("right", Right, c),
         KeyBinding::new("up", Up, c),
         KeyBinding::new("down", Down, c),
-        KeyBinding::new("ctrl-left", WordLeft, c),
-        KeyBinding::new("ctrl-right", WordRight, c),
+        KeyBinding::new(w!("left"), WordLeft, c),
+        KeyBinding::new(w!("right"), WordRight, c),
         KeyBinding::new("shift-left", SelectLeft, c),
         KeyBinding::new("shift-right", SelectRight, c),
         KeyBinding::new("shift-up", SelectUp, c),
         KeyBinding::new("shift-down", SelectDown, c),
-        KeyBinding::new("ctrl-shift-left", SelectWordLeft, c),
-        KeyBinding::new("ctrl-shift-right", SelectWordRight, c),
-        KeyBinding::new("ctrl-a", SelectAll, c),
+        KeyBinding::new(w!("shift-left"), SelectWordLeft, c),
+        KeyBinding::new(w!("shift-right"), SelectWordRight, c),
+        KeyBinding::new(m!("a"), SelectAll, c),
         KeyBinding::new("home", Home, c),
         KeyBinding::new("end", End, c),
         KeyBinding::new("shift-home", SelectHome, c),
         KeyBinding::new("shift-end", SelectEnd, c),
-        KeyBinding::new("ctrl-home", DocStart, c),
-        KeyBinding::new("ctrl-end", DocEnd, c),
-        KeyBinding::new("ctrl-shift-home", SelectDocStart, c),
-        KeyBinding::new("ctrl-shift-end", SelectDocEnd, c),
-        KeyBinding::new("ctrl-v", Paste, c),
-        KeyBinding::new("shift-insert", Paste, c),
-        KeyBinding::new("ctrl-x", Cut, c),
-        KeyBinding::new("ctrl-c", Copy, c),
-        KeyBinding::new("ctrl-z", Undo, c),
-        KeyBinding::new("ctrl-shift-z", Redo, c),
-        KeyBinding::new("ctrl-y", Redo, c),
+        KeyBinding::new(m!("v"), Paste, c),
+        KeyBinding::new(m!("x"), Cut, c),
+        KeyBinding::new(m!("c"), Copy, c),
+        KeyBinding::new(m!("z"), Undo, c),
+        KeyBinding::new(m!("shift-z"), Redo, c),
         KeyBinding::new("enter", Enter, c),
         KeyBinding::new("shift-enter", ShiftEnter, c),
         // Mod+Enter, which the web takes with Ctrl or Cmd (`ctrlKey || metaKey`) on any platform.
@@ -117,27 +130,60 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-enter", CtrlShiftEnter, c),
         KeyBinding::new("cmd-shift-enter", CtrlShiftEnter, c),
         KeyBinding::new("escape", Escape, c),
-        // Chromium's on Linux, and Monaco's.
-        KeyBinding::new("shift-delete", Cut, c),
-        KeyBinding::new("ctrl-insert", Copy, c),
+        // A page's text takes Copy only: the rest is the app's.
+        KeyBinding::new(m!("c"), Copy, Some("PlainText")),
     ]);
     // A field's, not the editors' (Monaco scrolls on Ctrl+↑ and indents on Tab).
     let f = Some("TextField");
     cx.bind_keys([
-        KeyBinding::new("ctrl-up", Up, f),
-        KeyBinding::new("ctrl-down", Down, f),
-        KeyBinding::new("ctrl-shift-up", SelectUp, f),
-        KeyBinding::new("ctrl-shift-down", SelectDown, f),
         KeyBinding::new("pageup", PageUp, f),
         KeyBinding::new("pagedown", PageDown, f),
         KeyBinding::new("shift-pageup", SelectPageUp, f),
         KeyBinding::new("shift-pagedown", SelectPageDown, f),
         KeyBinding::new("tab", crate::ui::modal::FocusNext, f),
         KeyBinding::new("shift-tab", crate::ui::modal::FocusPrev, f),
-        // A page's text takes Copy only: the rest is the app's.
-        KeyBinding::new("ctrl-c", Copy, Some("PlainText")),
-        KeyBinding::new("ctrl-insert", Copy, Some("PlainText")),
     ]);
+    if mac {
+        cx.bind_keys([
+            KeyBinding::new("cmd-left", Home, c),
+            KeyBinding::new("cmd-right", End, c),
+            KeyBinding::new("cmd-shift-left", SelectHome, c),
+            KeyBinding::new("cmd-shift-right", SelectEnd, c),
+            KeyBinding::new("cmd-up", DocStart, c),
+            KeyBinding::new("cmd-down", DocEnd, c),
+            KeyBinding::new("cmd-shift-up", SelectDocStart, c),
+            KeyBinding::new("cmd-shift-down", SelectDocEnd, c),
+            KeyBinding::new("cmd-backspace", DeleteToStart, c),
+            KeyBinding::new("cmd-delete", DeleteToEnd, c),
+            // Cocoa's, which Chromium's fields keep: Ctrl+A and Ctrl+E the line's ends, not Select all.
+            KeyBinding::new("ctrl-a", ParagraphStart, c),
+            KeyBinding::new("ctrl-e", ParagraphEnd, c),
+            KeyBinding::new("ctrl-b", Left, c),
+            KeyBinding::new("ctrl-f", Right, c),
+            KeyBinding::new("ctrl-p", Up, c),
+            KeyBinding::new("ctrl-n", Down, c),
+            KeyBinding::new("ctrl-h", Backspace, c),
+            KeyBinding::new("ctrl-d", Delete, c),
+            KeyBinding::new("ctrl-k", DeleteToParagraphEnd, c),
+        ]);
+    } else {
+        cx.bind_keys([
+            KeyBinding::new("ctrl-home", DocStart, c),
+            KeyBinding::new("ctrl-end", DocEnd, c),
+            KeyBinding::new("ctrl-shift-home", SelectDocStart, c),
+            KeyBinding::new("ctrl-shift-end", SelectDocEnd, c),
+            KeyBinding::new("ctrl-y", Redo, c),
+            // Chromium's on Linux, and Monaco's.
+            KeyBinding::new("shift-insert", Paste, c),
+            KeyBinding::new("shift-delete", Cut, c),
+            KeyBinding::new("ctrl-insert", Copy, c),
+            KeyBinding::new("ctrl-insert", Copy, Some("PlainText")),
+            KeyBinding::new("ctrl-up", Up, f),
+            KeyBinding::new("ctrl-down", Down, f),
+            KeyBinding::new("ctrl-shift-up", SelectUp, f),
+            KeyBinding::new("ctrl-shift-down", SelectDown, f),
+        ]);
+    }
 }
 
 /// Whether a field or an editor has the keyboard: the keys that mean something to text are its.
@@ -892,10 +938,22 @@ impl Render for TextInput {
             .on_action(cx.listener(|this, _: &DeleteWordRight, _, cx| {
                 this.delete_forward(words::delete_word_right, EditKind::WordForward, cx)
             }))
-            .on_action(cx.listener(|this, _: &DeleteToStart, _, cx| this.delete_back(|_, _| 0, EditKind::Other, cx)))
-            .on_action(
-                cx.listener(|this, _: &DeleteToEnd, _, cx| this.delete_forward(|b, _| b.len(), EditKind::Other, cx)),
-            )
+            .on_action(cx.listener(|this, _: &DeleteToStart, _, cx| {
+                let start = this.row_end(false);
+                this.delete_back(|_, _| start, EditKind::Other, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DeleteToEnd, _, cx| {
+                let end = this.row_end(true);
+                this.delete_forward(|_, _| end, EditKind::Other, cx)
+            }))
+            // Cocoa's kill: to the line's end, or its break when there already.
+            .on_action(cx.listener(|this, _: &DeleteToParagraphEnd, _, cx| {
+                this.delete_forward(
+                    |b, at| Some(b.line_at(at).end).filter(|&end| end > at).unwrap_or_else(|| b.next_grapheme(at)),
+                    EditKind::Other,
+                    cx,
+                )
+            }))
             .on_action(cx.listener(|this, _: &Left, _, cx| this.collapse_or(false, Buffer::prev_grapheme, cx)))
             .on_action(cx.listener(|this, _: &Right, _, cx| this.collapse_or(true, Buffer::next_grapheme, cx)))
             .on_action(cx.listener(|this, _: &Up, _, cx| this.arrow(false, false, cx)))
@@ -929,6 +987,12 @@ impl Render for TextInput {
             .on_action(cx.listener(|this, _: &End, _, cx| this.jump(false, this.row_end(true), cx)))
             .on_action(cx.listener(|this, _: &SelectHome, _, cx| this.jump(true, this.row_end(false), cx)))
             .on_action(cx.listener(|this, _: &SelectEnd, _, cx| this.jump(true, this.row_end(true), cx)))
+            .on_action(cx.listener(|this, _: &ParagraphStart, _, cx| {
+                this.jump(false, this.buffer.line_at(this.buffer.caret()).start, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ParagraphEnd, _, cx| {
+                this.jump(false, this.buffer.line_at(this.buffer.caret()).end, cx)
+            }))
             .on_action(cx.listener(|this, _: &DocStart, _, cx| this.jump(false, 0, cx)))
             .on_action(cx.listener(|this, _: &DocEnd, _, cx| this.jump(false, this.buffer.len(), cx)))
             .on_action(cx.listener(|this, _: &SelectDocStart, _, cx| this.jump(true, 0, cx)))

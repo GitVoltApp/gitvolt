@@ -68,9 +68,67 @@ pub(crate) enum CaretMove {
     WordLeft,
     WordRight,
     Home,
+    /// The line's very start, not its first word: macOS' Ctrl+A.
+    LineStart,
     End,
     DocStart,
     DocEnd,
+}
+
+/// What a key does in a read-only Monaco's text (the diff's sides, the merge tool's panes) that isn't one of the app's
+/// actions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum TextKey {
+    /// The caret moves; with Shift, the selection's head.
+    Move(CaretMove),
+    /// The view scrolls by lines, the caret where it is.
+    Lines(f32),
+    /// The view scrolls by pages (Alt+PageUp/PageDown, Cmd on macOS), the caret where it is.
+    Pages(f32),
+}
+
+/// Monaco's keys for `k`: ←/→, Home, End, the word moves (Ctrl, Alt on macOS), the text's ends (Ctrl+Home/End, Cmd+↑/↓
+/// on macOS), the page selects, a line's scroll (Ctrl+↑/↓) and a page's, and on macOS Cmd+←/→ and the Emacs-style
+/// Ctrl+A/E/B/F/P/N.
+pub(crate) fn text_key(k: &Keystroke, mac: bool) -> Option<TextKey> {
+    let m = &k.modifiers;
+    let word = if mac { m.alt && !m.control && !m.platform } else { m.control && !m.alt };
+    let plain = !m.control && !m.alt && !m.platform;
+    let emacs = mac && m.control && !m.alt && !m.platform;
+    let to = match k.key.as_str() {
+        "left" if word => CaretMove::WordLeft,
+        "right" if word => CaretMove::WordRight,
+        "left" if mac && m.platform => CaretMove::Home,
+        "right" if mac && m.platform => CaretMove::End,
+        "up" if mac && m.platform => CaretMove::DocStart,
+        "down" if mac && m.platform => CaretMove::DocEnd,
+        "home" if !mac && m.control => CaretMove::DocStart,
+        "end" if !mac && m.control => CaretMove::DocEnd,
+        "a" if emacs => CaretMove::LineStart,
+        "e" if emacs => CaretMove::End,
+        "b" | "f" | "p" | "n" if emacs && !m.shift => match k.key.as_str() {
+            "b" => CaretMove::Left,
+            "f" => CaretMove::Right,
+            "p" => CaretMove::Up,
+            _ => CaretMove::Down,
+        },
+        "left" if plain => CaretMove::Left,
+        "right" if plain => CaretMove::Right,
+        "home" if plain => CaretMove::Home,
+        "end" if plain => CaretMove::End,
+        "pageup" if plain && m.shift => CaretMove::PageUp,
+        "pagedown" if plain && m.shift => CaretMove::PageDown,
+        "up" | "down" if !mac && m.control && !m.shift && !m.alt => {
+            return Some(TextKey::Lines(if k.key == "down" { 1. } else { -1. }));
+        }
+        "pageup" | "pagedown"
+            if !m.shift && !m.control && if mac { m.platform && !m.alt } else { m.alt && !m.platform } =>
+        {
+            return Some(TextKey::Pages(if k.key == "pagedown" { 1. } else { -1. }));
+        }
+        _ => return None,
+    };
+    Some(TextKey::Move(to))
 }
 
 impl DiffState {
@@ -124,6 +182,7 @@ impl DiffState {
             CaretMove::WordLeft => motion::word_left(&t, head),
             CaretMove::WordRight => motion::word_right(&t, head),
             CaretMove::Home => At::new(head.line, motion::home(&t.line(head.line), head.byte)),
+            CaretMove::LineStart => At::new(head.line, 0),
             CaretMove::End => At::new(head.line, t.len(head.line)),
             CaretMove::DocStart => At::default(),
             CaretMove::DocEnd => At::new(t.count() - 1, t.len(t.count() - 1)),
@@ -236,46 +295,20 @@ impl GitVolt {
         true
     }
 
-    /// A key the caret takes that isn't one of the app's actions: ←/→, Home, End, the word and page-select keys, and
-    /// Ctrl+↑/↓, which scroll a line. False: not the caret's.
+    /// A key the caret takes that isn't one of the app's actions (`text_key`). False: not the caret's.
     pub(crate) fn diff_caret_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
         if !self.diff_text_keys() {
             return false;
         }
-        let m = &k.modifiers;
-        let mac = cfg!(target_os = "macos");
-        let word = if mac { m.alt && !m.control && !m.platform } else { m.control && !m.alt };
-        let plain = !m.control && !m.alt && !m.platform;
-        let to = match k.key.as_str() {
-            "left" if word => CaretMove::WordLeft,
-            "right" if word => CaretMove::WordRight,
-            "left" if mac && m.platform => CaretMove::Home,
-            "right" if mac && m.platform => CaretMove::End,
-            "up" if mac && m.platform => CaretMove::DocStart,
-            "down" if mac && m.platform => CaretMove::DocEnd,
-            "home" if !mac && m.control => CaretMove::DocStart,
-            "end" if !mac && m.control => CaretMove::DocEnd,
-            "left" if plain => CaretMove::Left,
-            "right" if plain => CaretMove::Right,
-            "home" if plain => CaretMove::Home,
-            "end" if plain => CaretMove::End,
-            "pageup" if plain && m.shift => CaretMove::PageUp,
-            "pagedown" if plain && m.shift => CaretMove::PageDown,
-            "up" | "down" if !mac && m.control && !m.shift && !m.alt => {
-                self.scroll_diff(if k.key == "down" { 1. } else { -1. }, cx);
-                return true;
-            }
-            // Alt+PageUp/PageDown (Cmd on macOS): the view a page, the caret where it is.
-            "pageup" | "pagedown"
-                if !m.shift && !m.control && if mac { m.platform && !m.alt } else { m.alt && !m.platform } =>
-            {
+        match text_key(k, cfg!(target_os = "macos")) {
+            Some(TextKey::Move(to)) => self.diff_caret(to, k.modifiers.shift, cx),
+            Some(TextKey::Lines(by)) => self.scroll_diff(by, cx),
+            Some(TextKey::Pages(by)) => {
                 let page = self.editor_page() as f32;
-                self.scroll_diff(if k.key == "pagedown" { page } else { -page }, cx);
-                return true;
+                self.scroll_diff(by * page, cx);
             }
-            _ => return false,
-        };
-        self.diff_caret(to, m.shift, cx);
+            None => return false,
+        }
         true
     }
 }

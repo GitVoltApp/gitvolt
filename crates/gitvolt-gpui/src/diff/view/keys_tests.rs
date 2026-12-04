@@ -426,3 +426,33 @@ fn a_drag_past_the_bottom_brings_the_text_to_the_pointer(cx: &mut TestAppContext
     assert_eq!(anchor, TextPos { row: r0, byte: 1 });
     f.release(below);
 }
+
+#[test]
+fn a_read_only_sides_keys_are_monacos_on_each_platform() {
+    let key = |s: &'static str, mac: bool| text_key(&Keystroke::parse(s).unwrap(), mac);
+    let to = |m: CaretMove| Some(TextKey::Move(m));
+    for (k, linux, mac) in [
+        ("ctrl-left", to(CaretMove::WordLeft), None),
+        ("alt-left", None, to(CaretMove::WordLeft)),
+        ("alt-shift-right", None, to(CaretMove::WordRight)),
+        ("ctrl-home", to(CaretMove::DocStart), None),
+        ("cmd-up", None, to(CaretMove::DocStart)),
+        ("cmd-down", None, to(CaretMove::DocEnd)),
+        ("cmd-left", None, to(CaretMove::Home)),
+        ("cmd-shift-right", None, to(CaretMove::End)),
+        ("ctrl-a", None, to(CaretMove::LineStart)),
+        ("ctrl-shift-e", None, to(CaretMove::End)),
+        ("ctrl-b", None, to(CaretMove::Left)),
+        ("ctrl-f", None, to(CaretMove::Right)),
+        ("ctrl-p", None, to(CaretMove::Up)),
+        ("ctrl-n", None, to(CaretMove::Down)),
+        ("ctrl-down", Some(TextKey::Lines(1.)), None),
+        ("alt-pagedown", Some(TextKey::Pages(1.)), None),
+        ("cmd-pageup", None, Some(TextKey::Pages(-1.))),
+        ("home", to(CaretMove::Home), to(CaretMove::Home)),
+        ("shift-pagedown", to(CaretMove::PageDown), to(CaretMove::PageDown)),
+    ] {
+        assert_eq!(key(k, false), linux, "{k} off macOS");
+        assert_eq!(key(k, true), mac, "{k} on macOS");
+    }
+}

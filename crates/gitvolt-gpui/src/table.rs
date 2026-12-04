@@ -97,7 +97,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
             .items_center()
             .justify_center()
             .text_color(theme::text_disabled())
-            .child("Open a repository (Ctrl+O)")
+            .child(format!("Open a repository ({})", crate::commands::display_chord("Mod+O")))
             .into_any_element();
     };
     let Some(graph) = tab.graph.clone() else {

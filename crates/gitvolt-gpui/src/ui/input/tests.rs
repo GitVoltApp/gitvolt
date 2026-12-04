@@ -275,6 +275,71 @@ fn a_disabled_field_is_no_tab_stop_and_doesnt_submit(cx: &mut TestAppContext) {
     assert!(reached(&mut cx), "a stop again");
 }
 
+/// A textarea with one platform's keys, and a run of keys from a text and a caret: the text, the selection, after.
+fn keys_on(cx: &mut TestAppContext, mac: bool) -> impl FnMut(&str, usize, &str) -> (String, Range<usize>) {
+    let (view, mut cx) = host(cx, true);
+    cx.update(|_, cx| {
+        cx.clear_key_bindings();
+        bind_keys_on(cx, mac);
+    });
+    move |text, caret, keys| {
+        view.update(&mut cx, |h, cx| h.input.update(cx, |i, cx| i.set_text_caret(text, caret, cx)));
+        cx.run_until_parked();
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        view.read_with(&cx, |h, cx| (h.input.read(cx).text().to_string(), h.input.read(cx).buffer.sel.clone()))
+    }
+}
+
+const TWO: &str = "one two\nthree four";
+
+#[gpui::test]
+fn on_macos_a_field_takes_cocoas_keys(cx: &mut TestAppContext) {
+    let mut run = keys_on(cx, true);
+    let at = |n: usize| (TWO.to_string(), n..n);
+    assert_eq!(run(TWO, 18, "alt-left"), at(14), "Option+← a word");
+    assert_eq!(run(TWO, 14, "alt-right"), at(18));
+    assert_eq!(run(TWO, 18, "alt-shift-left").1, 14..18);
+    assert_eq!(run(TWO, 18, "ctrl-left"), at(18), "Ctrl+← isn't a word on a Mac");
+    assert_eq!(run(TWO, 12, "cmd-left"), at(8), "Cmd+← the line's start");
+    assert_eq!(run(TWO, 12, "cmd-right"), at(18));
+    assert_eq!(run(TWO, 12, "cmd-shift-left").1, 8..12);
+    assert_eq!(run(TWO, 12, "cmd-up"), at(0), "Cmd+↑ the text's start");
+    assert_eq!(run(TWO, 2, "cmd-down"), at(18));
+    assert_eq!(run(TWO, 12, "ctrl-a"), at(8), "Ctrl+A the line's start, not Select all");
+    assert_eq!(run(TWO, 2, "ctrl-e"), at(7));
+    assert_eq!(run(TWO, 12, "ctrl-b ctrl-b ctrl-f"), at(11));
+    assert!(run(TWO, 12, "ctrl-p").1.end < 8, "Ctrl+P a line up");
+    assert!(run(TWO, 2, "ctrl-n").1.start > 8, "Ctrl+N a line down");
+    assert_eq!(run(TWO, 18, "alt-backspace").0, "one two\nthree ");
+    assert_eq!(run(TWO, 8, "alt-delete").0, "one two\n four");
+    assert_eq!(run(TWO, 14, "cmd-backspace").0, "one two\nfour", "Cmd+Backspace to the line's start");
+    assert_eq!(run(TWO, 10, "cmd-delete").0, "one two\nth");
+    assert_eq!(run(TWO, 9, "ctrl-h ctrl-d").0, "one two\nree four");
+    assert_eq!(run(TWO, 10, "ctrl-k").0, "one two\nth", "Ctrl+K to the line's end");
+    assert_eq!(run(TWO, 7, "ctrl-k").0, "one twothree four", "and at its end, its break");
+    assert_eq!(run(TWO, 12, "cmd-a").1, 0..18);
+    assert_eq!(run(TWO, 0, "alt-shift-right cmd-c cmd-x").0, " two\nthree four");
+    assert_eq!(run(TWO, 18, "cmd-v").0, "one two\nthree fourone", "Cmd+C copied, Cmd+V pastes");
+    assert_eq!(run(TWO, 18, "cmd-v cmd-z").0, TWO);
+    assert_eq!(run(TWO, 18, "cmd-v cmd-z cmd-shift-z").0, "one two\nthree fourone");
+}
+
+#[gpui::test]
+fn off_macos_a_fields_keys_are_chromiums_on_linux(cx: &mut TestAppContext) {
+    let mut run = keys_on(cx, false);
+    let at = |n: usize| (TWO.to_string(), n..n);
+    assert_eq!(run(TWO, 18, "ctrl-left"), at(14));
+    assert_eq!(run(TWO, 18, "alt-left"), at(18));
+    assert_eq!(run(TWO, 12, "ctrl-a").1, 0..18, "Ctrl+A selects all");
+    assert_eq!(run(TWO, 12, "ctrl-home"), at(0));
+    assert_eq!(run(TWO, 2, "ctrl-end"), at(18));
+    assert_eq!(run(TWO, 12, "cmd-left ctrl-e ctrl-k cmd-backspace").0, TWO, "macOS' keys do nothing");
+    assert_eq!(run(TWO, 18, "ctrl-backspace").0, "one two\nthree ");
+    assert_eq!(run(TWO, 0, "ctrl-shift-right ctrl-insert ctrl-x").0, " two\nthree four");
+    assert_eq!(run(TWO, 18, "shift-insert ctrl-z ctrl-y").0, "one two\nthree fourone");
+}
+
 /// The string-based moves the rope's replaced, as they were.
 mod by_string {
     use unicode_segmentation::UnicodeSegmentation;

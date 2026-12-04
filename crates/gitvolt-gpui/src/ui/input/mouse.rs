@@ -83,8 +83,8 @@ impl TextInput {
             Some(at) if (at >= drag.from.start && at <= drag.from.end) || at > self.buffer.len() => {}
             Some(at) => {
                 let text = self.buffer.slice(drag.from.clone()).into_owned();
-                // Ctrl copies, as Chromium's on Linux.
-                let copy = e.modifiers.control;
+                // Ctrl copies, as Chromium's on Linux; Alt on macOS.
+                let copy = if cfg!(target_os = "macos") { e.modifiers.alt } else { e.modifiers.control };
                 let mut ops = vec![(at..at, text.clone())];
                 if !copy {
                     ops.push((drag.from.clone(), String::new()));

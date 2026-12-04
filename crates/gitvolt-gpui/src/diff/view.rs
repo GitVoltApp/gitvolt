@@ -27,7 +27,7 @@ mod selection;
 mod state;
 mod strip;
 
-pub(crate) use caret::CaretMove;
+pub(crate) use caret::{CaretMove, TextKey, text_key};
 pub(crate) use data::{DiffData, Texts, ViewKind, load_saved_prefs};
 pub(crate) use mouse::{text_menu_key, word_at};
 pub(crate) use paint::runs;

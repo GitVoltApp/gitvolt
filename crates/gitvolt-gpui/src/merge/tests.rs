@@ -308,6 +308,39 @@ fn a_panes_caret_takes_monacos_keys_and_clicks(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(q, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
     assert_eq!(caret(&mut cx), (Some((2, 0)), (4, 3)));
+    // macOS' keys: Ctrl+A/E the line's ends, Alt the words, Cmd the line's and the text's ends, and Copy.
+    cx.update(|_, cx| {
+        cx.clear_key_bindings();
+        crate::app::bind_keys_on(cx, true);
+    });
+    let p = at(&mut cx, 2, 1);
+    press(&mut cx, p, 1);
+    cx.simulate_mouse_up(p, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let mut mac = |key: &'static str| {
+        let k = gpui::Keystroke::parse(key).unwrap();
+        window.update(&mut cx, |v, _, cx| assert!(v.merge_pane_chord_on(0, &k, true, cx), "{key}")).unwrap();
+        caret(&mut cx)
+    };
+    assert_eq!(mac("ctrl-e"), (None, (2, 3)));
+    assert_eq!(mac("ctrl-a"), (None, (2, 0)));
+    assert_eq!(mac("alt-right"), (None, (2, 3)));
+    assert_eq!(mac("cmd-left"), (None, (2, 0)));
+    assert_eq!(mac("ctrl-n"), (None, (3, 0)));
+    assert_eq!(mac("cmd-shift-up"), (Some((3, 0)), (0, 0)));
+    assert!(mac("cmd-down").1.0 > 3);
+    let p = at(&mut cx, 2, 1);
+    press(&mut cx, p, 1);
+    cx.simulate_mouse_up(p, MouseButton::Left, Modifiers::none());
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+    cx.simulate_keystrokes("ctrl-c");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|i| i.text()).as_deref(),
+        Some("before"),
+        "Ctrl+C isn't Copy on a Mac"
+    );
+    cx.simulate_keystrokes("cmd-c");
+    assert_eq!(cx.read_from_clipboard().and_then(|i| i.text()).as_deref(), Some("mid\n"), "Cmd+C is");
 }
 
 /// A press on the ruler or the minimap holds that one's slider (its thumb stays bright), until it's let go.

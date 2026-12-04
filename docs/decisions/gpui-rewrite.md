@@ -181,8 +181,8 @@ Gesture by gesture, against Monaco 0.57 as GitVolt configured it (`ui/src/diff/o
 | Ctrl+Home/End (+Shift; Cmd+↑/↓ on macOS) | the text's ends | the editor: so | everywhere |
 | PageUp/PageDown (+Shift) | the caret by the lines shown less two, the view after it | the editor: nothing; a read-only side: scrolled a page; a pane: a page, no Shift | Monaco's |
 | Ctrl+↑/↓ | the view a line, the caret stays | nothing | Monaco's |
-| Alt+PageUp/PageDown (Cmd on macOS) | the view a page (the lines shown less two), the caret stays | nothing | Monaco's, in the editor and a read-only side |
-| macOS: Ctrl+A/E (+Shift), Ctrl+B/F/P/N, Ctrl+H, Ctrl+D | the line's start or end, the arrows, Backspace, Delete (Cmd+A selects all) | the editor: Ctrl+A selected the whole diff, the others nothing | Monaco's in the editor (`bind_keys_on`, tested as on macOS) |
+| Alt+PageUp/PageDown (Cmd on macOS) | the view a page (the lines shown less two), the caret stays | nothing | Monaco's, in the editor, a read-only side and a pane |
+| macOS: Ctrl+A/E (+Shift), Ctrl+B/F/P/N, Ctrl+H, Ctrl+D | the line's start or end, the arrows, Backspace, Delete (Cmd+A selects all, Cmd+C copies) | Ctrl+A selected the whole diff, Ctrl+C copied, the others nothing | Monaco's in the editor (`bind_keys_on`), a read-only side and a pane (`text_key`, one table for both), tested as on macOS; Copy and Select all are Cmd's (`app::bind_keys_on`) |
 | Ctrl+A | that editor's text | so; Split took the new side always | the side the caret's on |
 | Ctrl+C, Ctrl+X, nothing selected | the caret's line and its break; Cut takes it out | nothing | Monaco's, the read-only sides' Copy too |
 | Ctrl+V of such a line | above the caret's line, the caret staying on its text (`pasteOnNewLine`, by the copy's text as Monaco's in-memory record) | at the caret | Monaco's |
@@ -481,6 +481,22 @@ their own words and undo, and the diff's own selection (its lane's).
 | Palette, find box | Palette: Shift+↑/↓ select, Ctrl+Enter nothing. Find: Shift+↑ the previous match, Shift+↓ selects | Shift+↑/↓ moved the palette's row; find dropped both; Ctrl+Enter ran an entry | The web's |
 | Dialog filters (shortcuts, the activity's commands) | Esc closes the dialog, text or not | First Esc cleared | The web's |
 | Tab group name, MR title, Settings' search | Enter closes the menu, back to the chip; a blur saves the MR draft; Esc with a query clears it and focuses the search | The menu stayed; no save on blur; the focus stayed | The web's |
+
+On macOS a field takes Chromium's Mac keys, which are Cocoa's text view's (`bind_keys_on`; `ui/input/tests.rs` binds each
+platform's set and runs it): it had Linux's before, so Cmd+C, V, X, A and Z did nothing in any field.
+
+| Gesture | Linux and Windows | macOS |
+|---|---|---|
+| Cut, Copy, Paste, Select all, Undo, Redo | Ctrl+X, C, V, A, Z, Shift+Z and Y; Shift+Delete, Ctrl+Insert, Shift+Insert | Cmd+X, C, V, A, Z, Shift+Z |
+| A word left or right (+Shift), delete one | Ctrl+←/→, Ctrl+Backspace/Delete | Option+←/→, Option+Backspace/Delete |
+| The visual line's start or end (+Shift) | Home, End | Home, End, Cmd+←/→ |
+| The text's start or end (+Shift) | Ctrl+Home/End; in a field Ctrl+↑/↓ too | Cmd+↑/↓ |
+| Delete to the line's start or end | nothing | Cmd+Backspace, Cmd+Delete |
+| Emacs-style | nothing | Ctrl+A/E the logical line's start and end, Ctrl+B/F/P/N the arrows, Ctrl+H Backspace, Ctrl+D Delete, Ctrl+K to the line's end (at its end, the break) |
+| A dragged selection dropped | Ctrl copies | Option copies |
+
+Ctrl+Enter and Cmd+Enter submit on every platform, as the web takes either. The editors' find box toggles with Monaco's
+chords, Alt+C/W/R/L, Option+Cmd on macOS (Option alone types a character there), and its tooltips say which.
 
 Read-only text the web let Chromium's page selection take was checked the same way (Chromium 153 on paragraphs, `br`, list
 items, a table's cells and a `pre`): rendered Markdown (`md/view`: MR and PR descriptions, comments, the rendered diff, File

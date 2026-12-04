@@ -546,6 +546,17 @@ fn toggle_find(this: &mut GitVolt, which: char, cx: &mut Context<GitVolt>) {
 }
 
 /// Monaco's find widget, over an open file: `right` is what's beside the text at the editor's right, its minimap or ruler.
+/// The find box's toggles' chords, Monaco's: Alt+C, W, R and L; Alt+Cmd on macOS, where Alt alone types a character.
+fn find_toggle_chord(k: &Keystroke, mac: bool) -> bool {
+    let m = &k.modifiers;
+    m.alt && !m.control && m.platform == mac
+}
+
+fn toggle_tip(label: &str, key: char) -> String {
+    let chord = if cfg!(target_os = "macos") { format!("Mod+Alt+{key}") } else { format!("Alt+{key}") };
+    format!("{label} ({})", crate::commands::display_chord(&chord))
+}
+
 pub(crate) fn editor_find(find: &FindState, right: f32, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
     let light = theme::light_now();
     let (bg, border, sash, input_bg, fg, focus) = if light {
@@ -556,36 +567,32 @@ pub(crate) fn editor_find(find: &FindState, right: f32, window: &Window, cx: &mu
     let fg: Hsla = fg.into();
     let focused = find.input.read(cx).is_focused(window);
     let flags = find.flags;
-    let toggle = |id: &'static str,
-                  letter: char,
-                  on: bool,
-                  tooltip: &'static str,
-                  face: AnyElement,
-                  cx: &mut Context<GitVolt>| {
-        tip(
-            tooltip,
-            crate::ui::anchor(
-                id,
-                div()
-                    .id(id)
-                    .flex()
-                    .flex_none()
-                    .size(px(20.))
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(3.))
-                    .border_1()
-                    .border_color(if on { focus.into() } else { transparent_black() })
-                    .when(on, |d| d.bg(Hsla { a: 0.4, ..focus.into() }))
-                    .when(!on, |d| d.hover(|d| d.bg(rgba(if light { 0xb8b8b850 } else { 0x5a5d5e50 }))))
-                    .text_color(fg)
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _, _, cx| toggle_find(this, letter, cx)))
-                    .child(face),
-            ),
-        )
-    };
+    let toggle =
+        |id: &'static str, letter: char, on: bool, tooltip: String, face: AnyElement, cx: &mut Context<GitVolt>| {
+            tip(
+                tooltip,
+                crate::ui::anchor(
+                    id,
+                    div()
+                        .id(id)
+                        .flex()
+                        .flex_none()
+                        .size(px(20.))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(3.))
+                        .border_1()
+                        .border_color(if on { focus.into() } else { transparent_black() })
+                        .when(on, |d| d.bg(Hsla { a: 0.4, ..focus.into() }))
+                        .when(!on, |d| d.hover(|d| d.bg(rgba(if light { 0xb8b8b850 } else { 0x5a5d5e50 }))))
+                        .text_color(fg)
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| toggle_find(this, letter, cx)))
+                        .child(face),
+                ),
+            )
+        };
     let glyphs = |t: &'static str, underline: bool| {
         div()
             .text_size(px(12.))
@@ -644,8 +651,7 @@ pub(crate) fn editor_find(find: &FindState, right: f32, window: &Window, cx: &mu
         .border_color(border)
         .shadow(crate::ui::shadow(theme::shadow_popup(), 0., 8.))
         .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-            let m = e.keystroke.modifiers;
-            if m.alt && !m.control {
+            if find_toggle_chord(&e.keystroke, cfg!(target_os = "macos")) {
                 match e.keystroke.key.as_str() {
                     "c" => toggle_find(this, 'c', cx),
                     "w" => toggle_find(this, 'w', cx),
@@ -682,13 +688,27 @@ pub(crate) fn editor_find(find: &FindState, right: f32, window: &Window, cx: &mu
                         .top(px(1.))
                         .flex()
                         .gap(px(2.))
-                        .child(toggle("find-case", 'c', flags.case, "Match Case (Alt+C)", glyphs("Aa", false), cx))
-                        .child(toggle("find-word", 'w', flags.word, "Match Whole Word (Alt+W)", glyphs("ab", true), cx))
+                        .child(toggle(
+                            "find-case",
+                            'c',
+                            flags.case,
+                            toggle_tip("Match Case", 'C'),
+                            glyphs("Aa", false),
+                            cx,
+                        ))
+                        .child(toggle(
+                            "find-word",
+                            'w',
+                            flags.word,
+                            toggle_tip("Match Whole Word", 'W'),
+                            glyphs("ab", true),
+                            cx,
+                        ))
                         .child(toggle(
                             "find-regex",
                             'r',
                             flags.regex,
-                            "Use Regular Expression (Alt+R)",
+                            toggle_tip("Use Regular Expression", 'R'),
                             glyphs(".*", false),
                             cx,
                         )),
@@ -722,7 +742,7 @@ pub(crate) fn editor_find(find: &FindState, right: f32, window: &Window, cx: &mu
                     "find-selection",
                     's',
                     flags.selection,
-                    "Find in Selection (Alt+L)",
+                    toggle_tip("Find in Selection", 'L'),
                     icon("list", 16., fg).into_any_element(),
                     cx,
                 ))
@@ -918,6 +938,16 @@ impl GitVolt {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn the_find_toggles_take_alt_and_on_macos_alt_cmd() {
+        let k = |s: &'static str| Keystroke::parse(s).unwrap();
+        assert!(find_toggle_chord(&k("alt-c"), false));
+        assert!(!find_toggle_chord(&k("alt-cmd-c"), false));
+        assert!(!find_toggle_chord(&k("ctrl-alt-c"), false));
+        assert!(find_toggle_chord(&k("alt-cmd-c"), true));
+        assert!(!find_toggle_chord(&k("alt-c"), true), "Option+C types ç");
+    }
 
     #[test]
     fn matches_come_in_graph_order() {
