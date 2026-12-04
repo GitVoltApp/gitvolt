@@ -970,6 +970,7 @@ impl GitVolt {
                 Some(twin) => closing.push((t.state_id.clone(), t.id, twin.state_id.clone())),
                 None => {
                     self.tabs[ix].worktree = main.to_string();
+                    self.tabs[ix].relabel();
                     moved.push(self.tabs[ix].id);
                 }
             }
@@ -982,6 +983,7 @@ impl GitVolt {
         for &id in moved {
             if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
                 t.worktree = path.to_string();
+                t.relabel();
                 self.reload(id, cx);
             }
         }
@@ -1021,6 +1023,7 @@ impl GitVolt {
         // A WIP row selected: the panel follows to the new worktree's, when it has changes.
         tab.reveal_wip = tab.is_wip_selected();
         tab.worktree = path.clone();
+        tab.relabel();
         self.load_journal(repo, path, cx);
         self.save_tabs(cx);
         self.reload(repo, cx);
@@ -1098,6 +1101,36 @@ mod tests {
         assert_eq!(worktree_shown("/w/shop", "/w/shop"), "/w/shop");
         assert_eq!(worktree_shown(r"C:\r\shop", r"C:\r\shop-feature-x"), "../shop-feature-x");
         assert_eq!(worktree_shown(r"C:\r\shop", r"D:\wt"), r"D:\wt");
+    }
+
+    /// A tab on a linked worktree is named after its folder, restored in the background or switched to, as the web's
+    /// `tabLabel` does; an alias wins, and main's tab is the repository's name.
+    #[gpui::test]
+    fn a_tab_on_a_linked_worktree_is_named_after_its_folder(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let opened = |id, worktree: &str| crate::tabs::Opened {
+                    id,
+                    name: "fleet".into(),
+                    worktree: worktree.into(),
+                    path: "/work/fleet".into(),
+                };
+                let at = v.tabs.len();
+                v.add_tab_on(opened(7 | (1 << 20), "/work/wt-1"), None, None, at, true, cx);
+                assert!(v.tabs[at].stale.is_some(), "restored in the background");
+                assert_eq!(v.tabs[at].name, "wt-1");
+                v.add_tab_on(opened(8 | (1 << 20), "/work/wt-1"), Some("mine".into()), None, at + 1, true, cx);
+                assert_eq!(v.tabs[at + 1].name, "mine");
+                v.add_tab_on(opened(9 | (1 << 20), "/work/fleet"), None, None, at + 2, true, cx);
+                assert_eq!(v.tabs[at + 2].name, "fleet");
+                v.active = at + 2;
+                v.switch_worktree("/work/wt-2".into(), cx);
+                assert_eq!(v.tabs[at + 2].name, "wt-2");
+                v.switch_worktree("/work/fleet".into(), cx);
+                assert_eq!(v.tabs[at + 2].name, "fleet");
+            })
+            .unwrap();
     }
 
     /// Create worktree's "Open in a new tab": the worktree comes up in a tab of its own, this one stays where it is

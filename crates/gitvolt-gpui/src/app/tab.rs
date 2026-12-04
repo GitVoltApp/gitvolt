@@ -56,6 +56,15 @@ impl HeadWatch {
     }
 }
 
+/// A tab's name without its alias, the web's `tabLabel`: a linked worktree's folder, else the repository's name.
+/// `None` when neither is known (a repository not open yet).
+pub(crate) fn worktree_label(repo_name: &str, worktree: &str, repo_path: &str) -> Option<String> {
+    if !worktree.is_empty() && worktree != repo_path {
+        return std::path::Path::new(worktree).file_name().map(|f| f.to_string_lossy().into_owned());
+    }
+    (!repo_name.is_empty()).then(|| repo_name.to_string())
+}
+
 pub(crate) struct Tab {
     pub(crate) id: u32,
     pub(crate) name: SharedString,
@@ -224,6 +233,15 @@ pub(crate) struct Stale {
 }
 
 impl Tab {
+    /// The strip's label, the web's `tabLabel`: the alias, else the worktree's folder or the repository's name.
+    pub(crate) fn relabel(&mut self) {
+        if let Some(a) = &self.alias {
+            self.name = a.clone().into();
+        } else if let Some(n) = worktree_label(&self.repo_name, &self.worktree, &self.repo_path) {
+            self.name = n.into();
+        }
+    }
+
     /// The Tab stop of the control `key`.
     pub(crate) fn stop(&self, key: &'static str, cx: &mut App) -> FocusHandle {
         self.stops.borrow_mut().entry(key).or_insert_with(|| cx.focus_handle().tab_stop(true)).clone()

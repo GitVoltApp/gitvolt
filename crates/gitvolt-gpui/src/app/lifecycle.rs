@@ -191,6 +191,7 @@ impl GitVolt {
         tab.repo_name = o.name.into();
         tab.worktree = o.worktree.clone();
         tab.repo_path = o.path;
+        tab.relabel();
         if let Some(s) = state_id {
             tab.state_id = s;
         }
@@ -436,6 +437,7 @@ impl GitVolt {
                             && e.message.ends_with(WORKTREE_GONE) =>
                     {
                         tab.worktree = tab.repo_path.clone();
+                        tab.relabel();
                         tab.again = false;
                         let main = tab.worktree.clone();
                         this.load_journal(repo, main, cx);

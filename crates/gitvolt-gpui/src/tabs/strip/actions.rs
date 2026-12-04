@@ -342,7 +342,7 @@ impl GitVolt {
         if let (Some(value), Some(tab)) = (value, self.tabs.iter_mut().find(|t| t.id == id)) {
             let name = value.trim().to_string();
             tab.alias = (!name.is_empty()).then(|| name.clone());
-            tab.name = if name.is_empty() { tab.repo_name.clone() } else { name.into() };
+            tab.relabel();
             self.save_tabs(cx);
         }
         cx.notify();

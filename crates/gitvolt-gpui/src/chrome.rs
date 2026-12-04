@@ -721,10 +721,7 @@ fn tab_title(open_screen: bool, repo_name: &str, worktree: &str, repo_path: &str
     if open_screen {
         return None;
     }
-    if !worktree.is_empty() && worktree != repo_path {
-        return std::path::Path::new(worktree).file_name().map(|f| f.to_string_lossy().into_owned());
-    }
-    (!repo_name.is_empty()).then(|| repo_name.to_string())
+    crate::app::worktree_label(repo_name, worktree, repo_path)
 }
 
 fn title_of(tab: Option<String>) -> String {
