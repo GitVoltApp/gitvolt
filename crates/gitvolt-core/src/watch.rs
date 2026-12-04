@@ -16,6 +16,10 @@
 //! FSEvents is given only the plan's outermost folders and events are sorted by the plan here
 //! (`covered`): its watches are all recursive, and thousands of them are slow to match.
 //!
+//! The first pass reads the shown worktree's status alone, its folders watched, and only then
+//! watches and reads the others: the tab's graph waits for the shown one's alone, and takes what's
+//! cached of the others until theirs land (`WipCache::use_owed`), each reported if it differs.
+//!
 //! When the window gets the focus back, `recheck` compares the refs/HEAD snapshot (and the shown
 //! worktree's index) with what the watcher last saw, in case an event was missed.
 //!
@@ -33,8 +37,8 @@ use crate::events::EventBus;
 use crate::git::GitCli;
 use crate::snapshot::WipCache;
 use crate::worktree::list_worktrees;
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -209,13 +213,24 @@ impl Drop for WatchHold {
     }
 }
 
+/// How far a watch's first pass is: the shown worktree's first status, then the others'.
+#[derive(Debug, Default, Clone)]
+struct FirstPass {
+    /// The shown worktree's folders are watched and its status read: its changes are reported.
+    ready: bool,
+    /// The worktrees whose first status is in.
+    read: BTreeSet<PathBuf>,
+    /// Every worktree's.
+    settled: bool,
+}
+
 /// The live watch of one repository. Dropping it stops the watch (no event is emitted after the
 /// drop returns, except one already being sent) and withdraws its status-cache coverage.
 pub struct RepoWatcher {
     shared: Arc<Shared>,
     stop: CancellationToken,
-    /// Becomes `true` once the first pass (a status of every worktree) is done.
-    ready: watch::Receiver<bool>,
+    /// The first pass's progress.
+    ready: watch::Receiver<FirstPass>,
     wip: Arc<WipCache>,
     #[cfg_attr(not(test), allow(dead_code))]
     inject: mpsc::UnboundedSender<notify::Event>,
@@ -227,7 +242,7 @@ pub struct RepoWatcher {
 struct Handles {
     shared: Arc<Shared>,
     stop: CancellationToken,
-    ready: watch::Sender<bool>,
+    ready: watch::Sender<FirstPass>,
     tx: mpsc::UnboundedSender<notify::Event>,
     rx: mpsc::UnboundedReceiver<notify::Event>,
     recheck: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
@@ -255,7 +270,7 @@ impl RepoWatcher {
             ignored: Default::default(),
         });
         let stop = CancellationToken::new();
-        let (ready_tx, ready) = watch::channel(false);
+        let (ready_tx, ready) = watch::channel(FirstPass::default());
         let (tx, rx) = mpsc::unbounded_channel();
         let (recheck, rechecks) = mpsc::unbounded_channel();
         let w = Self { shared: shared.clone(), stop: stop.clone(), ready, wip, inject: tx.clone(), recheck };
@@ -267,10 +282,10 @@ impl RepoWatcher {
     /// index against its last status (a stat, and its entries only if that moved). Whatever
     /// moved is handled as a change: reported, and the status of each worktree whose HEAD now
     /// resolves elsewhere (or of the shown one, its index or HEAD changed) read again. Nothing
-    /// moved runs no git. What's returned resolves once it's handled; `None` before the first
-    /// pass is done (which reads everything anyway).
+    /// moved runs no git. What's returned resolves once it's handled; `None` before the shown
+    /// worktree's first status is in (which reads everything anyway).
     fn recheck(&self) -> Option<oneshot::Receiver<()>> {
-        if !*self.ready.borrow() {
+        if !self.ready.borrow().ready {
             return None;
         }
         let (tx, rx) = oneshot::channel();
@@ -296,10 +311,15 @@ impl RepoWatcher {
         Ok(w)
     }
 
-    /// Waits for the first pass: after it, the WIP cache is current and every later change is
-    /// reported (or the watch has ended).
+    /// Waits for the shown worktree's first status: after it, its WIP is cached and every later
+    /// change there is reported (or the watch has ended). The other worktrees' come after.
     pub async fn ready(&self) {
-        let _ = self.ready.clone().wait_for(|r| *r).await;
+        let _ = self.ready.clone().wait_for(|p| p.ready).await;
+    }
+
+    /// Waits for every worktree's first status (or the end of the watch).
+    pub async fn settled(&self) {
+        let _ = self.ready.clone().wait_for(|p| p.settled).await;
     }
 
     /// Some worktree's directories aren't all watched (past the budget, or inotify's limit was
@@ -312,7 +332,7 @@ impl RepoWatcher {
     /// (`WipCache::covered`: those whose directories are all watched): set up, and no events
     /// lost.
     pub fn trusted(&self) -> bool {
-        *self.ready.borrow() && !self.shared.lost.load(Ordering::SeqCst)
+        self.ready.borrow().ready && !self.shared.lost.load(Ordering::SeqCst)
     }
 
     /// How many debounced batches of relevant events this watch has handled (tests use it to
@@ -362,7 +382,7 @@ impl Api {
     /// Starts watching `id` (the active tab's repo); if it's already watched, waits
     /// for that watch to be ready. The watcher is registered before its setup, so an
     /// `unwatchRepo` arriving meanwhile (requests run concurrently) stops it rather than being
-    /// overtaken by it. Returns once the first pass is done.
+    /// overtaken by it. Returns once the shown worktree's first status is in; the others' follow.
     pub(crate) async fn watch_repo(&self, id: u32) -> Result<(), GbError> {
         let h = self.handle(id)?;
         let (pending, handles) = RepoWatcher::pending(h.wip.clone());
@@ -386,7 +406,7 @@ impl Api {
             }
         };
         if let Some(mut ready) = existing {
-            let _ = ready.wait_for(|r| *r).await;
+            let _ = ready.wait_for(|p| p.ready).await;
             return Ok(());
         }
         let setup = async {
@@ -406,7 +426,7 @@ impl Api {
             return Err(e);
         }
         // Ends early (the sender is dropped) if it was unwatched meanwhile.
-        let _ = ready.wait_for(|r| *r).await;
+        let _ = ready.wait_for(|p| p.ready).await;
         Ok(())
     }
 
@@ -425,14 +445,25 @@ impl Api {
         drop(w);
     }
 
-    /// Waits for `id`'s watch, while one is being set up, to finish its first pass: a graph
-    /// asked for meanwhile (a tab just opened or shown) reads the status cache that pass filled,
-    /// rather than running a status of its own beside the watch's.
-    pub(crate) async fn watch_settled(&self, id: u32) {
+    /// Waits for `id`'s watch, while one is being set up, to read `worktree`'s first status (a
+    /// canonical root; the shown one's comes first): a graph asked for meanwhile (a tab just opened
+    /// or shown) reads the status cache that read filled, rather than running a status of its own
+    /// beside the watch's. The other worktrees' it takes as cached until theirs are in
+    /// (`WipCache::use_owed`).
+    pub(crate) async fn watch_settled(&self, id: u32, worktree: &Path) {
         let ready = self.watchers.lock().expect("watchers poisoned").get(&id).map(|w| w.ready.clone());
         if let Some(mut ready) = ready {
             // Ends early (the sender is dropped) if it's unwatched or fails meanwhile.
-            let _ = ready.wait_for(|r| *r).await;
+            let _ = ready.wait_for(|p| p.settled || p.read.contains(worktree)).await;
+        }
+    }
+
+    /// Waits for `id`'s watch, if any, to read every worktree's first status.
+    #[cfg(test)]
+    pub(crate) async fn watch_all_settled(&self, id: u32) {
+        let ready = self.watchers.lock().expect("watchers poisoned").get(&id).map(|w| w.ready.clone());
+        if let Some(mut ready) = ready {
+            let _ = ready.wait_for(|p| p.settled).await;
         }
     }
 

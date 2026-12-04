@@ -64,6 +64,10 @@ the same views, keys and settings as 1.8, without a browser underneath.
   folders past the limit went unseen. On a repository of 8 worktrees and 24,000 folders, a refresh after a save
   takes 3 ms instead of 50 to 120 ms and runs no `git status` instead of 8. A save or a terminal checkout also
   re-reads only the index that changed, and the watcher reads refs, `packed-refs` and indexes only when they did.
+- **A repository with many worktrees shows its graph without waiting for all of them.** Opening it, the file
+  watcher reads the worktree the tab shows first, and watches and reads the others after, in the background; their
+  WIP rows fill in as each one is read. On a repository of 8 worktrees and 24,000 folders, the graph shows in
+  60 to 120 ms instead of 290 to 320, and every worktree is read by 350 to 420 ms.
 - **Big repositories draw faster.** A frame of the window does a quarter of the work it did on a repository with
   thousands of branches and changed files: what the sidebar's folders, the graph's branch labels, the file list's
   folders, the review's badges and the commit details derive is worked out when it changes, not at each frame. A

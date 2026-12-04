@@ -67,6 +67,7 @@ async fn opening_a_repository_runs_one_status() {
     let wt = canonical(r.path());
     let unstaged = file_list(&api, id, &wt, false).await;
     assert_eq!(paths(&unstaged), ["file_1.txt"]);
+    api.watch_all_settled(id).await;
     let hotfix = r.root().join("wt-hotfix");
     assert_eq!(
         (ran_since(&api, m, "status", Some(r.path())), ran_since(&api, m, "status", Some(&hotfix))),
@@ -94,6 +95,7 @@ async fn showing_a_tab_again_runs_one_status() {
         futures_util::future::join(file_list(&api, id, &wt, true), file_list(&api, id, &wt, false)).await;
     assert_eq!((paths(&staged), paths(&unstaged)), (vec![], vec!["file_1.txt".to_string()]));
     assert!(unstaged["version"].is_string(), "kept lists, versioned");
+    api.watch_all_settled(id).await;
     let hotfix = r.root().join("wt-hotfix");
     assert_eq!(
         (ran_since(&api, m, "status", Some(r.path())), ran_since(&api, m, "status", Some(&hotfix))),

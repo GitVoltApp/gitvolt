@@ -148,6 +148,22 @@ pub(super) fn plan_capped(
     p
 }
 
+/// `plan_capped`, but of the `unplanned` worktrees (the first status of each not read yet,
+/// `Loop::first_read`) only their git dirs: their folders are watched once their turn comes.
+pub(super) fn plan_except(
+    common_dir: &Path,
+    worktrees: &[WatchedWorktree],
+    unplanned: &BTreeSet<PathBuf>,
+    cap: usize,
+    cache: &mut TrackedDirs,
+) -> WatchPlan {
+    let planned: Vec<WatchedWorktree> = worktrees.iter().filter(|w| !unplanned.contains(&w.root)).cloned().collect();
+    let mut p = plan_capped(common_dir, &planned, cap, cache);
+    let later = worktrees.iter().filter(|w| unplanned.contains(&w.root) && w.git_dir != common_dir);
+    p.flat.extend(later.map(|w| w.git_dir.clone()));
+    p
+}
+
 /// The inotify watches actually in place.
 pub(super) struct Watches {
     pub(super) w: Backend,

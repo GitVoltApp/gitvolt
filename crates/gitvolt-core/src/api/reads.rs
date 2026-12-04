@@ -170,14 +170,16 @@ impl Api {
     ) -> Result<GraphRead, GbError> {
         let h = self.handle(repo)?;
         let mut opts = self.build_options(&h, limit, pin, active, view).await?;
+        let laid_out = opts.active.as_deref().unwrap_or(&h.workdir);
         // The watcher keeps the worktree shown responsive (the others throttled).
         if shown {
-            h.wip.set_active(opts.active.as_deref().unwrap_or(&h.workdir));
+            h.wip.set_active(laid_out);
         }
-        // A watch being set up (the tab just opened or shown again): its first status
-        // stands in for this build's.
+        // A watch being set up (the tab just opened or shown again): its first status of this
+        // worktree stands in for this build's.
         if !rescan.unwrap_or(false) {
-            self.watch_settled(repo).await;
+            let root = crate::platform::fs::canonicalize(laid_out).unwrap_or_else(|_| laid_out.to_path_buf());
+            self.watch_settled(repo, &root).await;
         }
         opts.rescan = rescan.unwrap_or(false) || !self.status_is_watched(repo);
         let (payload, texts) = build_graph_with_text(h.repo.clone(), h.workdir.clone(), self.cli.clone(), opts).await?;

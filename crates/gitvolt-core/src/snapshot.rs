@@ -13,7 +13,7 @@ use gitvolt_graph::{
     GraphInput, HeadIn, Oid, PresetPreview, RefIn, RefsIn, RevealPayload, StashIn, ViewSpec, WorktreeIn,
 };
 use gix::ObjectId;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -207,6 +207,18 @@ struct WipInner {
     active: Option<PathBuf>,
     /// Worktrees whose kept lists were served (a `fileList`) since they were computed.
     served: HashSet<PathBuf>,
+    /// The worktrees a starting watcher (by serial) reads after the shown one (`owe`): a graph
+    /// built meanwhile takes what's cached for them rather than run a status of its own.
+    owed: Option<(u64, HashMap<PathBuf, Owed>)>,
+}
+
+/// An owed worktree's status, as graph builds have used it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Owed {
+    /// No build has used it.
+    Unused,
+    /// A build showed it with this cached status's digest (`None`: nothing cached, no WIP row).
+    Shown(Option<u64>),
 }
 
 impl WipCache {
@@ -365,10 +377,46 @@ impl WipCache {
         inner.coverage = Some((Some(owner), roots));
     }
 
+    /// The starting watcher `owner` reads these (canonical) worktrees' first status after the
+    /// shown one's: until it has (`settle_owed`), graph builds don't read them themselves.
+    pub(crate) fn owe(&self, owner: u64, roots: impl IntoIterator<Item = PathBuf>) {
+        let owed = roots.into_iter().map(|r| (r, Owed::Unused)).collect();
+        self.lock().owed = Some((owner, owed));
+    }
+
+    /// For a graph build: if the watcher still owes `path`'s first status, what's cached of it
+    /// (noted as shown), in place of a status read.
+    pub(crate) fn use_owed(&self, path: &Path) -> Option<Option<WipEntry>> {
+        let key = Self::key(path);
+        let inner = &mut *self.lock();
+        let (_, owed) = inner.owed.as_mut()?;
+        let seen = owed.get_mut(&key)?;
+        let entry = inner.entries.get(&key).map(|(_, e)| *e);
+        *seen = Owed::Shown(entry.map(|e| e.digest));
+        Some(entry)
+    }
+
+    /// `owner` has read these worktrees' first status: builds read them as usual again. Returns
+    /// how builds showed them meanwhile.
+    pub(crate) fn settle_owed(&self, owner: u64, roots: &BTreeSet<PathBuf>) -> HashMap<PathBuf, Owed> {
+        let mut inner = self.lock();
+        let Some((_, owed)) = inner.owed.as_mut().filter(|(who, _)| *who == owner) else {
+            return HashMap::new();
+        };
+        let settled = roots.iter().filter_map(|r| Some((r.clone(), owed.remove(r)?))).collect();
+        if owed.is_empty() {
+            inner.owed = None;
+        }
+        settled
+    }
+
     /// The watcher `owner` stopped (or can't keep up): nothing is covered, unless another
     /// watcher took over meanwhile, and its lists are dropped.
     pub fn uncover(&self, owner: u64) {
         let inner = &mut *self.lock();
+        if inner.owed.as_ref().is_some_and(|(who, _)| *who == owner) {
+            inner.owed = None;
+        }
         if let Some((who, roots)) = &mut inner.coverage
             && *who == Some(owner)
         {
@@ -590,6 +638,11 @@ async fn collect_wip(
             }
             if !rescan && let Some(e) = cache.and_then(|c| c.reusable(&w.path)) {
                 return Some((i, e.counts));
+            }
+            // A worktree the starting watcher reads after the shown one: what was last read of it,
+            // or no row, until that read lands (and reports itself if it shows otherwise).
+            if !rescan && let Some(e) = cache.and_then(|c| c.use_owed(&w.path)) {
+                return e.map(|e| (i, e.counts));
             }
             let read = match cache {
                 Some(c) => c.read_status(cli, &w.path, since, true).await.map(|r| r.parsed.entry),

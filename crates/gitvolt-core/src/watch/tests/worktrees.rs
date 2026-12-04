@@ -169,6 +169,7 @@ async fn deleting_the_opened_worktree_is_reported_once() {
         as u32;
     call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await;
     call(&api, serde_json::json!({"method": "watchRepo", "params": {"repo": id}})).await;
+    api.watch_all_settled(id).await;
     let mut rx = api.subscribe();
     std::fs::remove_dir_all(&wt).unwrap();
     loop {
@@ -214,4 +215,98 @@ async fn a_second_watch_waits_for_the_first_to_be_ready() {
         watch().await;
         assert!(api.status_is_watched(id), "the second call returned only once the watch was ready");
     });
+}
+
+/// Makes every `git status` in the worktree `wt` take `secs` seconds longer: its
+/// fsmonitor hook sleeps, then fails (git then looks at every file, as without one).
+fn slow_status(r: &TestRepo, wt: &Path, secs: u32) {
+    let hook = r.root().join("slow-fsmonitor");
+    std::fs::write(&hook, format!("#!/bin/sh\nsleep {secs}\nexit 1\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    r.git(&["config", "extensions.worktreeConfig", "true"]);
+    r.git_in(wt, &["config", "--worktree", "core.fsmonitor", &crate::platform::fs::to_git_path(&hook)]);
+}
+
+/// The names of the graph's WIP rows' worktrees (`None`: the main one's).
+fn wip_rows(g: &serde_json::Value) -> Vec<Option<String>> {
+    g["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["wip"].as_object().map(|w| w["worktreeName"].as_str().map(str::to_string)))
+        .collect()
+}
+
+/// A repository's first graph waits for the shown worktree's status alone: a slow linked
+/// worktree's is read after, by the watch (the graph runs none of its own), uncached until it's
+/// in, and its WIP row fills in once it lands (reported).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_graph_waits_only_for_the_shown_worktree() {
+    let r = TestRepo::new();
+    fixtures::basic(&r);
+    let hotfix = r.root().join("wt-hotfix");
+    slow_status(&r, &hotfix, 2);
+    let api = api();
+    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let mut rx = api.subscribe();
+    let m = mark(&api);
+    let watch = call(&api, serde_json::json!({"method": "watchRepo", "params": {"repo": id}}));
+    let graph = async {
+        while !api.watchers.lock().unwrap().contains_key(&id) {
+            tokio::task::yield_now().await;
+        }
+        call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await
+    };
+    let (_, g) = futures_util::future::join(watch, graph).await;
+    // A command is logged as it ends: the linked worktree's status is still running.
+    assert_eq!(ran_since(&api, m, "status", Some(&hotfix)), 0, "{:?}", ran_after(&api, m));
+    assert_eq!(wip_rows(&g), [None], "the main worktree's row, the linked one's not read yet");
+    let wip = api.handle(id).unwrap().wip.clone();
+    assert!(wip.covered(r.path()), "the shown worktree's status is cached");
+    assert!(!wip.covered(&hotfix), "a worktree not read yet isn't");
+
+    let want = canonical(&hotfix);
+    let (kinds, _) = loop {
+        let (kinds, wts) = next_change(&mut rx, Duration::from_secs(10)).await.expect("its status, reported");
+        if wts.contains(&want) {
+            break (kinds, wts);
+        }
+    };
+    assert!(kinds.contains(&ChangeKind::Worktree), "{kinds:?}");
+    api.watch_all_settled(id).await;
+    assert!(wip.covered(&hotfix));
+    let g = call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await;
+    assert_eq!(wip_rows(&g).len(), 2, "both rows: {:?}", wip_rows(&g));
+    assert_eq!(ran_since(&api, m, "status", Some(&hotfix)), 1, "the watch's alone: {:?}", ran_after(&api, m));
+}
+
+/// A tab on the linked worktree: its status is read first, and the main worktree's after.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_linked_worktree_tab_is_read_first() {
+    let r = TestRepo::new();
+    fixtures::basic(&r);
+    let hotfix = r.root().join("wt-hotfix");
+    slow_status(&r, r.path(), 2);
+    let api = api();
+    let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": hotfix}})).await["id"]
+        .as_u64()
+        .unwrap() as u32;
+    api.show_worktree(id, &hotfix.display().to_string());
+    let m = mark(&api);
+    call(&api, serde_json::json!({"method": "watchRepo", "params": {"repo": id}})).await;
+    let g = call(
+        &api,
+        serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null, "active": hotfix.display().to_string()}}),
+    )
+    .await;
+    assert_eq!(ran_since(&api, m, "status", Some(r.path())), 0, "{:?}", ran_after(&api, m));
+    assert_eq!(wip_rows(&g).len(), 1, "the linked worktree's row: {:?}", wip_rows(&g));
+    api.watch_all_settled(id).await;
+    assert_eq!(ran_since(&api, m, "status", Some(r.path())), 1, "{:?}", ran_after(&api, m));
 }

@@ -205,6 +205,8 @@ impl GitVolt {
                 if let Ok(o) = &opened {
                     let api = api.clone();
                     let repo = o.id;
+                    // Its watch reads the worktree shown first, the others' after.
+                    api.show_worktree(repo, &o.worktree);
                     first_watch = Some((repo, tokio::spawn(async move { watch_one(&api, repo).await })));
                 }
                 tx.unbounded_send((i, opened)).ok();

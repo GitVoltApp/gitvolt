@@ -141,3 +141,32 @@ async fn reported(rx: &mut broadcast::Receiver<AppEvent>, wt: &str) -> bool {
     .await
     .is_ok()
 }
+
+/// A start on the fixture, as a restore does it: the tab's graph asked for while its watch is
+/// set up. Times the graph, and the watch's setup and first pass of every worktree.
+/// `cargo nextest run --release -p gitvolt-core --run-ignored only --no-capture start_bench`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn start_bench() {
+    let r = fixture();
+    for n in 0..4 {
+        let api = Arc::new(api());
+        let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"]
+            .as_u64()
+            .unwrap() as u32;
+        let t = Clock::now();
+        let watch = {
+            let api = api.clone();
+            tokio::spawn(async move {
+                call(&api, serde_json::json!({"method": "watchRepo", "params": {"repo": id}})).await;
+                t.elapsed()
+            })
+        };
+        tokio::task::yield_now().await;
+        call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await;
+        let graphed = t.elapsed();
+        let watched = watch.await.unwrap();
+        api.watch_all_settled(id).await;
+        eprintln!("start {n}: graph {graphed:?}, watchRepo {watched:?}, every worktree read {:?}", t.elapsed());
+    }
+}

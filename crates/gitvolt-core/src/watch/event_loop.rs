@@ -5,13 +5,13 @@ use super::budget::Lease;
 use super::classify::{WatchedWorktree, classify, is_lock, relevant};
 use super::git_state::{GitState, changed_kinds, git_state, moved_tips};
 use super::lists::untracked_counts;
-use super::plan::{TrackedDirs, WatchPlan, Watches, plan_capped, untracked_dirs};
-use super::{AbsorbedRead, Backend, DEBOUNCE, Handles, MAX_WAIT, Shared, Tuning, WatchSpec};
+use super::plan::{TrackedDirs, WatchPlan, Watches, plan_except, untracked_dirs};
+use super::{AbsorbedRead, Backend, DEBOUNCE, FirstPass, Handles, MAX_WAIT, Shared, Tuning, WatchSpec};
 use crate::diff::wip_lists;
 use crate::error::{GbError, GbErrorKind};
 use crate::events::{AppEvent, ChangeKind, EventBus};
 use crate::git::GitCli;
-use crate::snapshot::{WipCache, WipLists};
+use crate::snapshot::{Owed, WipCache, WipLists};
 use crate::status::{FileStat, file_stat};
 use crate::worktree::{Worktree, list_worktrees};
 use notify::Watcher;
@@ -216,7 +216,9 @@ pub(super) fn launch(
     let cap = tuning.max_flat.min(lease.available());
     let mut tracked = TrackedDirs::new();
     let shown = shown_worktree(&wip, &spec);
-    let base = plan_capped(&spec.common_dir, &shown_first(&spec.worktrees, &shown), cap, &mut tracked);
+    // The shown worktree's folders first: the others' are watched as their first status is read.
+    let unplanned: BTreeSet<PathBuf> = spec.worktrees.iter().map(|w| w.root.clone()).filter(|r| *r != shown).collect();
+    let base = plan_except(&spec.common_dir, &shown_first(&spec.worktrees, &shown), &unplanned, cap, &mut tracked);
     let mut watches =
         Watches { w, applied: WatchPlan::default(), max: tuning.max_watches, full: false, limited: BTreeSet::new() };
     watches.sync(&base);
@@ -242,6 +244,8 @@ pub(super) fn launch(
     let armed = wip.now();
     let state = Loop {
         armed,
+        unread: BTreeSet::new(),
+        unplanned,
         partial: base.partial.clone(),
         base,
         rewatch_due: true,
@@ -297,6 +301,10 @@ struct Loop {
     tracked: TrackedDirs,
     /// The worktrees the last `rewatch` left directories of out.
     partial: BTreeSet<PathBuf>,
+    /// The worktrees whose first status isn't read yet (`first_read`): not covered until it is.
+    unread: BTreeSet<PathBuf>,
+    /// Those of them whose folders aren't watched yet: the shown one's are, from the start.
+    unplanned: BTreeSet<PathBuf>,
     /// The plan or the untracked directories changed (or a planned folder was missing) since
     /// the last `rewatch`.
     rewatch_due: bool,
@@ -352,24 +360,30 @@ impl Loop {
         mut self,
         mut rx: mpsc::UnboundedReceiver<notify::Event>,
         mut rechecks: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
-        ready: watch::Sender<bool>,
+        ready: watch::Sender<FirstPass>,
     ) {
         if self.stop.is_cancelled() {
             return;
         }
-        // The first pass: watch the untracked directories, and report a worktree whose status
-        // changed since the graph last read it (between that build and this watch starting).
-        // Which of its files or index changed is unknown, so it reports both kinds.
-        let all: BTreeSet<PathBuf> = self.roots().collect();
-        let changed = self.refresh_status(&all, true, &HashMap::new(), true).await;
-        let mut kinds = BTreeSet::from([ChangeKind::Worktree, ChangeKind::Index]);
-        if self.submodules_changed(&all).await {
-            kinds.insert(ChangeKind::Submodules);
+        // The first pass: the shown worktree's status alone (its graph waits for it), then the
+        // others' (graphs take what's cached of them meanwhile, `WipCache::use_owed`). Each
+        // worktree's shown first if the tab moved to it meanwhile.
+        self.unread = self.roots().collect();
+        let mut next = self.first_turn();
+        self.wip.owe(self.shared.serial, self.unread.difference(&next).cloned());
+        loop {
+            self.first_read(&next).await;
+            ready.send_modify(|p| {
+                p.ready = true;
+                p.read.extend(next.iter().cloned());
+            });
+            if self.unread.is_empty() || self.stop.is_cancelled() {
+                break;
+            }
+            next = self.first_turn();
         }
-        self.emit(kinds, changed);
-        self.update_trust();
         self.quiet_until = Instant::now() + DEBOUNCE;
-        let _ = ready.send(true);
+        ready.send_modify(|p| p.settled = true);
         loop {
             // Events, or the turn of changes held back.
             let due = self.deferred.values().map(|d| d.due).chain(self.held_rescan.as_ref().map(|(at, _)| *at)).min();
@@ -443,6 +457,49 @@ impl Loop {
                 let _ = reply.send(());
             }
         }
+    }
+
+    /// The first pass's next read of the `unread` worktrees: the shown one alone, else the rest.
+    fn first_turn(&self) -> BTreeSet<PathBuf> {
+        let active = self.active();
+        if self.unread.contains(&active) { BTreeSet::from([active]) } else { self.unread.clone() }
+    }
+
+    /// A step of the first pass: `roots`' folders watched (if they weren't yet), then their
+    /// status read, the untracked folders watched, and a worktree reported whose status changed
+    /// since a graph last read it, or that a graph showed otherwise meanwhile (owed). Which of its
+    /// files or index changed is unknown, so it reports both kinds.
+    async fn first_read(&mut self, roots: &BTreeSet<PathBuf>) {
+        if roots.iter().any(|r| self.unplanned.contains(r)) {
+            self.unplanned.retain(|r| !roots.contains(r));
+            self.replan().await;
+            self.rewatch();
+            // Their reads must start once their folders are watched.
+            self.armed = self.wip.now();
+        }
+        let mut changed = self.refresh_status(roots, true, &HashMap::new(), true).await;
+        self.unread.retain(|r| !roots.contains(r));
+        let mut kinds = BTreeSet::from([ChangeKind::Worktree, ChangeKind::Index]);
+        if self.submodules_changed(roots).await {
+            kinds.insert(ChangeKind::Submodules);
+        }
+        if self.trust_set {
+            // Read once their folders were watched: covered at once, not read again (`unconfirmed`).
+            let whole: Vec<PathBuf> = roots.iter().filter(|r| !self.partial.contains(*r)).cloned().collect();
+            self.whole.extend(whole);
+        }
+        self.update_trust();
+        for (root, owed) in self.wip.settle_owed(self.shared.serial, roots) {
+            if let Owed::Shown(seen) = owed
+                && self.wip.get(&root).is_some_and(|e| match seen {
+                    Some(digest) => digest != e.digest,
+                    None => !e.counts.is_empty() || crate::in_progress::mid_operation(&root),
+                })
+            {
+                changed.insert(root.display().to_string());
+            }
+        }
+        self.emit(kinds, changed);
     }
 
     fn roots(&self) -> impl Iterator<Item = PathBuf> + '_ {
@@ -666,9 +723,10 @@ impl Loop {
     /// Plans the watches again, reading only the indexes that changed (`TrackedDirs`).
     async fn replan(&mut self) {
         let (c, w, cap) = (self.spec.common_dir.clone(), shown_first(&self.spec.worktrees, &self.active()), self.cap());
+        let unplanned = self.unplanned.clone();
         let mut tracked = std::mem::take(&mut self.tracked);
         let Ok((next, tracked)) = tokio::task::spawn_blocking(move || {
-            let next = plan_capped(&c, &w, cap, &mut tracked);
+            let next = plan_except(&c, &w, &unplanned, cap, &mut tracked);
             (next, tracked)
         })
         .await
@@ -888,9 +946,11 @@ impl Loop {
     /// becomes whole is read again at once, and covered once that's in (`unconfirmed`).
     fn update_trust(&mut self) {
         let roots: BTreeSet<PathBuf> = self.roots().collect();
+        // Those whose first status isn't read yet are left out, not partial.
+        let read: BTreeSet<PathBuf> = roots.difference(&self.unread).cloned().collect();
         let whole: BTreeSet<PathBuf> =
-            if self.stop.is_cancelled() { BTreeSet::new() } else { roots.difference(&self.partial).cloned().collect() };
-        self.shared.degraded.store(whole.len() < roots.len(), Ordering::SeqCst);
+            if self.stop.is_cancelled() { BTreeSet::new() } else { read.difference(&self.partial).cloned().collect() };
+        self.shared.degraded.store(whole.len() < read.len(), Ordering::SeqCst);
         if self.trust_set {
             let now = self.wip.now();
             for root in whole.difference(&self.whole) {

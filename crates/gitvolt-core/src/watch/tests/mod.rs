@@ -37,6 +37,7 @@ async fn watched(r: &TestRepo) -> (Api, u32, broadcast::Receiver<AppEvent>) {
         .unwrap() as u32;
     call(&api, serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}})).await;
     call(&api, serde_json::json!({"method": "watchRepo", "params": {"repo": id}})).await;
+    api.watch_all_settled(id).await;
     let rx = api.subscribe();
     (api, id, rx)
 }
@@ -114,7 +115,7 @@ async fn watched_tuned_at(path: &Path, tuning: Tuning) -> (Api, u32, broadcast::
         .await
         .unwrap()
         .unwrap();
-    w.ready().await;
+    w.settled().await;
     api.watchers.lock().unwrap().insert(id, w);
     let rx = api.subscribe();
     (api, id, rx)

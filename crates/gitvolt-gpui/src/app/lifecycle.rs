@@ -77,6 +77,10 @@ impl GitVolt {
         let opened = self.rt.spawn(async move {
             let v = api.dispatch(Request::OpenRepo { path }).await?;
             let id = v["id"].as_u64().unwrap_or(0) as u32;
+            if activate {
+                // Its watch reads the worktree shown first, the others' after.
+                api.show_worktree(crate::app::core_repo(id), v["worktree"].as_str().unwrap_or_default());
+            }
             api.dispatch(Request::WatchRepo { repo: crate::app::core_repo(id) }).await?;
             Ok::<_, gitvolt_core::error::GbError>((
                 id,
